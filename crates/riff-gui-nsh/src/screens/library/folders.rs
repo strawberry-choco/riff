@@ -23,6 +23,7 @@ use riff_backend::app::MutexExt;
 use riff_backend::domain::Track;
 
 use crate::bridge::UiModel;
+use crate::bridge::covers::{COVER_THUMB, cover_cache_key};
 use crate::bridge::state::UiState;
 use crate::components::empty_state;
 use crate::components::track_row::{TrackRowView, row_of};
@@ -89,6 +90,7 @@ fn tree(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
         .child(dynamic(move || {
             let query = state.search.get();
             let _ = state.library_revision.get();
+            let _ = state.covers.get();
             let mut rows: Vec<AnyElement> = Vec::new();
             for root in state.folder_roots.get().iter() {
                 node_rows(model, &state, root.as_path(), 0, &query, &mut rows);
@@ -122,6 +124,14 @@ fn node_rows(
     if !has_audio || !matches {
         return;
     }
+    // The row is about to render, so its own directory's cover is wanted: the
+    // decision half dedups repeats and a miss keeps the folder glyph. Asked
+    // here rather than in a render binding, which may only read.
+    model.with(|m| {
+        let _ = m
+            .covers
+            .want_folder(m.rt.covers.as_ref(), path, COVER_THUMB);
+    });
     let open = state.folder_open.get().contains(path);
     rows.push(folder_row(model, *state, path, depth, open).into_element());
     if !open {
@@ -194,11 +204,16 @@ fn folder_row(
                 event.page_position,
             );
         })
-        .child(icon(
-            if open { Icon::FolderOpen } else { Icon::Folder },
-            Icon::ICON_SIZE,
-            move || palette.get().ink_2,
-        ))
+        .child(
+            view()
+                .w(px(tokens::ROW_COVER))
+                .h(px(tokens::ROW_COVER))
+                .rounded(px(tokens::RADIUS_SM))
+                .items_center()
+                .justify_center()
+                .test_id("folder-cover")
+                .child(folder_glyph(model, state, path, open)),
+        )
         .child(
             text(label)
                 .text_sm()
@@ -206,6 +221,54 @@ fn folder_row(
                 .text_color(move || palette.get().ink_2)
                 .test_id("folder-label"),
         )
+}
+
+/// One folder's leading glyph: the directory's own cover art when the View
+/// half holds it, the folder icon otherwise.
+///
+/// The slot is [`tokens::ROW_COVER`] whether it holds art or the glyph, so a
+/// covered and an uncovered row start their label in the same place — the
+/// egui tree row's `art_slot`. The art fills the square (cropping rather than
+/// letterboxing) the way the egui painter's `Fit::Fill` drew it.
+///
+/// The identity is the directory's path — the same key [`crate::bridge::covers::CoverCache::want_folder`]
+/// requested and the cover worker answers under — so the row and the request
+/// name one subject. The lookup reads the covers revision beside it so an
+/// arrival repaints the row that asked (P0 correction 21), and a directory
+/// with no `cover.*` keeps its glyph with no placeholder behind it.
+fn folder_glyph(
+    model: Stored<UiModel>,
+    state: UiState,
+    path: &Path,
+    open: bool,
+) -> impl IntoElement {
+    let palette = state.palette;
+    let covers = state.covers;
+    let identity = path.to_string_lossy().into_owned();
+    let resolve = move || {
+        let _ = covers.get();
+        let key = cover_cache_key(&identity, COVER_THUMB);
+        model.with(|m| m.cover_views.get(&key).cloned())
+    };
+    let hit = resolve.clone();
+    when(move || hit().is_some(), {
+        let resolve = resolve.clone();
+        move || {
+            let held = resolve();
+            image(move || held.clone().expect("the branch only shows on a hit"))
+                .w(px(tokens::ROW_COVER))
+                .h(px(tokens::ROW_COVER))
+                .object_fit(nsh_core::ResizeMode::Cover)
+                .test_id("folder-cover-image")
+        }
+    })
+    .otherwise(move || {
+        icon(
+            if open { Icon::FolderOpen } else { Icon::Folder },
+            tokens::ROW_COVER,
+            move || palette.get().ink_2,
+        )
+    })
 }
 
 /// One folder's direct track: the shared track row's anatomy at the node's
@@ -219,6 +282,18 @@ fn folder_track_row(
     depth: usize,
 ) -> impl IntoElement {
     let track = track.clone();
+    // The row's own cover is wanted here for the folder row's reason: the
+    // tree is not served by the list's prefetch window, so nothing else asks
+    // for these rows. A track with no art of its own falls back to the
+    // directory's `cover.*`, which is the same image the folder row shows.
+    model.with(|m| {
+        let _ = m.covers.want_track(
+            m.rt.covers.as_ref(),
+            track.id.clone(),
+            track.file_path.clone(),
+            COVER_THUMB,
+        );
+    });
     let list_focus = signal(None::<usize>);
     view().pl(px(indented(depth))).child(row_of(
         model,

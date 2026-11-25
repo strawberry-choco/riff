@@ -1299,6 +1299,7 @@ pub(crate) fn BrowseProbeApp() -> impl IntoElement {
         &Arc::new(Mutex::new(None)),
     );
 
+    let covers_mock = std::sync::Arc::new(crate::mocks::RecordingCovers::new());
     let runtime = AppRuntime {
         playback,
         library,
@@ -1315,13 +1316,24 @@ pub(crate) fn BrowseProbeApp() -> impl IntoElement {
         session_views: views,
         tag_edits: Box::new(crate::mocks::FakeTagEdits::new()),
         passes: Box::new(crate::mocks::RecordingPasses::default()),
-        covers: Box::new(crate::mocks::RecordingCovers::new()),
+        covers: Box::new(SharedCovers(Arc::clone(&covers_mock))),
         thumbnail_cache: Arc::new(StubThumbnailCache),
     };
 
     let model = stored(UiModel::new(runtime, None));
     install(model);
     let state = model.with(|m| m.signals());
+    let folder_paths = [
+        folder_root.clone(),
+        folder_artist_a.clone(),
+        folder_artist_b.clone(),
+        folder_album_a1.clone(),
+        folder_album_b1.clone(),
+    ];
+    let folder_requests_read = Arc::clone(&covers_mock);
+    let folder_requests_serve = Arc::clone(&covers_mock);
+    let folder_requests_line = signal(String::new());
+    let folder_requests_out = folder_requests_line;
     let session = signal(String::new());
     let session_line = session;
     let model_for_query = model;
@@ -1380,6 +1392,46 @@ pub(crate) fn BrowseProbeApp() -> impl IntoElement {
                         .child(text("escape")),
                 ),
         )
+        .child(
+            button()
+                .test_id("read-folder-requests")
+                .on_press(move || {
+                    let mut names: Vec<String> = folder_requests_read
+                        .requested()
+                        .into_iter()
+                        .filter(|(_, path, _)| folder_paths.contains(path))
+                        .filter_map(|(_, path, _)| {
+                            path.file_name()
+                                .map(|name| name.to_string_lossy().into_owned())
+                        })
+                        .collect();
+                    names.sort();
+                    names.dedup();
+                    folder_requests_line.set(format!("folders {}", names.join(",")));
+                })
+                .child(text("read folder requests")),
+        )
+        .child(
+            button()
+                .test_id("serve-folder-covers")
+                .on_press(move || {
+                    for (id, _, size) in folder_requests_serve.requested() {
+                        let (width, height) = (size.width, size.height);
+                        let pixels = usize::try_from(width * height).unwrap_or(0) * 4;
+                        folder_requests_serve.serve_cover(
+                            id,
+                            size,
+                            Some(DecodedCover {
+                                rgba: [0x40u8, 0x80, 0xC0, 0xFF].repeat(pixels / 4),
+                                width,
+                                height,
+                            }),
+                        );
+                    }
+                })
+                .child(text("serve folder covers")),
+        )
+        .child(text(move || folder_requests_out.get()).test_id("folder-requests"))
 }
 
 fn browse_desktop() -> EngineConfig {
@@ -1570,6 +1622,49 @@ fn the_folder_tree_loads_children_on_expand() {
     app.wait_for("text:Neon One")
         .expect("the album folder's direct tracks");
     app.wait_for("text:Neon Two").expect("both of them");
+}
+
+/// A folder row wants the cover of the directory it *is*: the roots on mount,
+/// and a child's directory when it expands. The tree then paints a
+/// `cover.jpg` / `cover.png` found there in place of the folder glyph.
+#[test]
+fn the_folder_tree_wants_each_rows_own_cover() {
+    let mut app = start_browse();
+    app.press("id:nav-folders").unwrap();
+    app.wait_for("id:folder-tree")
+        .expect("the folder stage mounted");
+    app.wait_for("label:music-lib")
+        .expect("the registered root");
+
+    app.press("id:read-folder-requests").unwrap();
+    app.wait_for("text:folders music-lib")
+        .expect("the root asks for its own directory's cover");
+
+    app.press("id:folder-row >> nth=0").unwrap();
+    app.wait_for("label:Paper Lanterns")
+        .expect("the children rendered at expand time");
+    app.press("id:read-folder-requests").unwrap();
+    app.wait_for("text:folders Amber Signals,Paper Lanterns,music-lib")
+        .expect("the expanded children ask for their own covers too");
+
+    // Drill to an album so its direct track rows render.
+    app.press("id:folder-row >> nth=1").unwrap();
+    app.wait_for("label:Neon Tide")
+        .expect("the album folder rendered");
+    app.press("id:folder-row >> nth=2").unwrap();
+    app.wait_for("text:Neon One")
+        .expect("the album's direct tracks rendered");
+    app.wait_for("id:folder-tree >> id:row-cover >> id:cover-placeholder")
+        .expect("the direct tracks start on the placeholder");
+
+    app.press("id:serve-folder-covers").unwrap();
+    app.wait_for("id:folder-row >> nth=0 >> id:folder-cover-image")
+        .expect("the root's cover replaces the folder glyph once it arrives");
+    app.wait_for_gone(
+        "id:folder-tree >> id:row-cover >> id:cover-placeholder",
+        Duration::from_secs(2),
+    )
+    .expect("the direct tracks paint a cover instead of the music glyph");
 }
 
 /// The scroll memory: the flat stage's position survives a stage switch —

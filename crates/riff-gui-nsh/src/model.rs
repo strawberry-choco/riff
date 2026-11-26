@@ -852,11 +852,13 @@ pub const COVER_VIEWS_BYTE_BUDGET: usize = 64 * 1024 * 1024;
 /// row that asks again after eviction gets a request, not a blank.
 ///
 /// The eviction order is insertion order (`lru_insert`, no touch on read):
-/// a read inside a render binding stays read-only, and with the cap at 200
-/// entries the difference from a true LRU is one entry's residency at the
-/// steady state — the window refill re-asks what the scroll walked away
-/// from either way. The order's pairs carry each entry's byte cost, the
-/// number the budget is enforced against, so the map needs no second index.
+/// a read inside a render binding stays read-only. That order is sound only
+/// because the list's ask window is bounded by this cap
+/// ([`crate::screens::library::list::COVER_LOOKAHEAD`]): the list never wants
+/// more covers than the map holds around the viewport, so what an arrival
+/// pushes out is a cover the scroll walked away from, not one on screen.
+/// The order's pairs carry each entry's byte cost, the number the budget is
+/// enforced against, so the map needs no second index.
 #[derive(Default)]
 pub struct CoverViews {
     map: CoverMap,

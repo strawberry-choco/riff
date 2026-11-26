@@ -11,10 +11,13 @@
 //! ascending index order, so the projection's page fetches stay sequential)
 //! and the row bindings index into it with no store read; a binding the
 //! window does not cover (the first frame, a jump faster than the report)
-//! falls back to the seam's own read. Covers ride the same window: the
-//! handler asks the View half for every row it read, ahead of the viewport
-//! (P0 correction 24), and the arrivals land through the covers revision
-//! signal.
+//! falls back to the seam's own read. Covers ride their own, narrower window
+//! over the same rows — the viewport plus its lookback and
+//! [`COVER_LOOKAHEAD`] — because the View half holding them is bounded
+//! ([`crate::model::COVER_VIEWS_CAP`]) and evicts in insertion order: asking
+//! it for more covers than it can hold makes it push out the covers the
+//! viewport is showing, and the tiles flicker between art and placeholder as
+//! the list scrolls. The arrivals land through the covers revision signal.
 
 use nsh_core::prelude::*;
 use riff_backend::domain::Track;
@@ -31,11 +34,24 @@ use crate::theme::tokens;
 /// How far behind the viewport the warm window keeps rows, in rows (one
 /// viewport's worth: the reverse scroll's grace).
 pub const PREFETCH_LOOKBACK: usize = 50;
-/// How far ahead of the viewport the warm window reaches, in rows — cover
-/// decode is the limiter (P0 correction 24), so the ask goes out before the
-/// row can be scrolled to. With the projection's 8-window page cache this
-/// also bounds the read burst per report.
+/// How far ahead of the viewport the warm row window reaches, in rows. With
+/// the projection's 8-window page cache this bounds the read burst per
+/// report; the covers ahead of the viewport reach far less ([`COVER_LOOKAHEAD`]),
+/// because what holds them is bounded.
 pub const PREFETCH_LOOKAHEAD: usize = 250;
+
+/// How far ahead of the viewport the *covers* are asked for, in rows.
+///
+/// Far shorter than [`PREFETCH_LOOKAHEAD`] on purpose. A prefetched row costs
+/// only its `Arc`, while a cover lives in the View half only until
+/// [`crate::model::COVER_VIEWS_CAP`] pushes it out, and the View half evicts
+/// in insertion order. An ask window wider than that cap therefore makes each
+/// report re-ask the covers the viewport is showing — its own arrivals have
+/// already evicted them — so the tiles flip between art and placeholder while
+/// the list scrolls. The lookback (50), a viewport's ~20 rows and this reach
+/// fit the 200-entry cap with room for the inspector's card, so what an
+/// arrival evicts is a cover the scroll walked away from, never one on screen.
+pub const COVER_LOOKAHEAD: usize = 100;
 
 /// The stage: the list beside the inspector. The list keeps its scroll
 /// while mounted (the framework's own) and its element ref reaches the
@@ -188,10 +204,11 @@ fn facts_from(index: usize, track: Option<Arc<Track>>) -> TrackRowView {
 /// The prefetch window: the report's viewable range widened by the lookback
 /// and the lookahead, clamped to the listing. Rows the window already holds
 /// are kept (no re-read); the missing ones are read in ascending index
-/// order — the sorted-read discipline P0 correction 22 asks for — and every
-/// row's cover is asked for at the thumbnail box, ahead of the viewport.
-/// No signal is written here: the covers repaint through the pump's
-/// revision bump, the rows through the cells' own rebinds.
+/// order — the sorted-read discipline P0 correction 22 asks for. Covers are
+/// asked for over their own, narrower window ([`cover_bounds`]): ahead of the
+/// viewport, but bounded by what the View half can hold. No signal is written
+/// here: the covers repaint through the pump's revision bump, the rows
+/// through the cells' own rebinds.
 pub fn prefetch(model: Stored<UiModel>, state: &UiState, viewable: (usize, usize)) {
     prefetch_as(model, state, viewable, Listing::Flat);
 }
@@ -212,9 +229,12 @@ pub(crate) fn prefetch_as(
     let Some((start, end)) = window_bounds(first, last, total) else {
         return;
     };
+    let Some((cover_start, cover_end)) = cover_bounds(first, last, total) else {
+        return;
+    };
     model.with(|m| {
         refill_window(m, start, end, kind);
-        want_covers(m);
+        want_covers(m, cover_start, cover_end);
     });
 }
 
@@ -240,6 +260,20 @@ fn window_bounds(first: usize, last: usize, total: usize) -> Option<(usize, usiz
     }
     let start = first.saturating_sub(PREFETCH_LOOKBACK);
     let end = last.saturating_add(PREFETCH_LOOKAHEAD).min(total - 1);
+    (start <= end).then_some((start, end))
+}
+
+/// The cover-ask window over the report `[first, last]`, or `None` when the
+/// listing holds nothing. Deliberately narrower than [`window_bounds`] — see
+/// [`COVER_LOOKAHEAD`] — and never wider, so every row it names is one the
+/// row refill just read.
+#[must_use]
+fn cover_bounds(first: usize, last: usize, total: usize) -> Option<(usize, usize)> {
+    if total == 0 {
+        return None;
+    }
+    let start = first.saturating_sub(PREFETCH_LOOKBACK);
+    let end = last.saturating_add(COVER_LOOKAHEAD).min(total - 1);
     (start <= end).then_some((start, end))
 }
 
@@ -286,13 +320,12 @@ pub(crate) fn refill_window(model: &mut UiModel, start: usize, end: usize, kind:
     model.list_window.fill(start, rows);
 }
 
-/// Ask the View half for every row the window serves, in ascending row
-/// order; the decision half's arrived and in-flight sets absorb the repeats.
-fn want_covers(model: &mut UiModel) {
-    let Some((window_start, window_end)) = model.list_window.covers() else {
-        return;
-    };
-    for index in window_start..=window_end {
+/// Ask the View half for every row of the cover window `[start, end]`, in
+/// ascending row order; the decision half's arrived and in-flight sets absorb
+/// the repeats. The window is [`cover_bounds`]', a subset of the row window
+/// the refill just filled, so every row it names is in hand.
+fn want_covers(model: &mut UiModel, start: usize, end: usize) {
+    for index in start..=end {
         let Some(track) = model.list_window.row(index) else {
             continue;
         };
@@ -403,5 +436,32 @@ mod tests {
             None,
             "an empty listing has no window"
         );
+    }
+
+    #[test]
+    fn the_cover_window_fits_the_view_half_so_visible_covers_survive_the_scroll() {
+        // A report deep in a 50k listing. The View half holds its covers in
+        // insertion order, up to 200; were the cover window the row window
+        // (~320 rows), the lookahead's own arrivals would push out the
+        // viewport's covers, and every later report would re-ask them — the
+        // tiles flip between art and placeholder while the list scrolls.
+        let (first, last) = (20_000, 20_019);
+        let (start, end) = cover_bounds(first, last, 50_000).expect("a cover window");
+        let key = |index: usize| {
+            crate::bridge::covers::cover_cache_key(
+                &format!("/music/{index:05}.wav"),
+                crate::bridge::covers::COVER_THUMB,
+            )
+        };
+        let mut views = crate::model::CoverViews::default();
+        for index in start..=end {
+            views.insert(key(index), nsh_core::element::ImageSrc::rgba(1, 1, vec![0; 4]), 4);
+        }
+        for index in first..=last {
+            assert!(
+                views.get(&key(index)).is_some(),
+                "row {index}'s cover survived the window's arrivals"
+            );
+        }
     }
 }

@@ -1,0 +1,198 @@
+//! Layout regressions headless: the real shell over the mock runtime, read
+//! through `nsh_testing`'s laid-out boxes rather than a screenshot. The first
+//! case is the inspector's art block: its cover is a square image in a wider
+//! box, so the tile has to fill the box the panel gives it instead of growing
+//! past it and painting over the title below.
+
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use crossbeam_channel::unbounded;
+use nsh_core::ViewKind;
+use nsh_core::prelude::*;
+use nsh_engine::{EngineConfig, Root};
+use nsh_testing::{Headless, LayoutNode};
+use riff_backend::app::MutexExt;
+use riff_backend::app::StubThumbnailCache;
+use riff_backend::app::events::BackendEvents;
+use riff_backend::app::preferences::Preferences;
+use riff_backend::app::state::{LibrarySession, PlaybackSession};
+use riff_backend::app::store::StoreChanged;
+use riff_backend::app::traits::DecodedCover;
+use riff_backend::app::transport::ChannelTransport;
+use riff_backend::app::views::SessionViews;
+use riff_backend::composition::AppRuntime;
+use riff_backend::domain::{PlaybackCommand, Track, TrackId};
+use riff_gui_nsh::bridge::{UiModel, install};
+
+use crate::mocks::{
+    MockLibraryMutationStore, MockLibraryQueryStore, MockPlaylistStore, MockScans,
+    MockSettingsStore, RecordingCovers, RecordingPasses,
+};
+use crate::nsh_bridge_tests::{probe_tracks, spawn_command_applier};
+
+/// One decoded square cover at the service's card box.
+fn card_cover() -> DecodedCover {
+    DecodedCover {
+        rgba: vec![0x80; 200 * 200 * 4],
+        width: 200,
+        height: 200,
+    }
+}
+
+/// The shell over the mock runtime, with the Cover Service answering every
+/// request so the inspector's tile takes its real image branch.
+#[component]
+pub(crate) fn LayoutProbeApp() -> impl IntoElement {
+    let (one, two) = probe_tracks();
+    let library_ids = vec![one.id.clone(), two.id.clone()];
+    let playback = Arc::new(Mutex::new(PlaybackSession::default()));
+    let (cmd_tx, cmd_rx) = unbounded::<PlaybackCommand>();
+    spawn_command_applier(cmd_rx, Arc::clone(&playback), library_ids);
+
+    let backend_events = Arc::new(Mutex::new(BackendEvents::default()));
+    let (_change_tx, change_rx) = unbounded::<StoreChanged>();
+    backend_events
+        .lock_or_recover()
+        .subscribe_to_backend_changes(change_rx);
+    let (_notice_tx, notice_rx) = unbounded::<String>();
+    backend_events
+        .lock_or_recover()
+        .subscribe_playback_notices(notice_rx);
+
+    let library = Arc::new(Mutex::new(LibrarySession::default()));
+    let settings_store = MockSettingsStore::default();
+    let preferences = Preferences::hydrate(
+        &playback,
+        &library,
+        &settings_store,
+        &ChannelTransport::new(unbounded().0),
+        &Arc::new(Mutex::new(None)),
+    );
+
+    let tracks = vec![one, two];
+    let library_map: std::collections::HashMap<TrackId, Track> = tracks
+        .iter()
+        .map(|track| (track.id.clone(), track.clone()))
+        .collect();
+    let views = SessionViews::new(
+        Box::new(MockLibraryQueryStore {
+            library: library_map,
+            flat: tracks,
+            library_counts: riff_persistence::store::LibraryCounts {
+                tracks: 2,
+                artists: 1,
+                albums: 1,
+                genres: 1,
+            },
+            ..MockLibraryQueryStore::default()
+        }),
+        Box::new(MockPlaylistStore::default()),
+    );
+
+    let mut covers = RecordingCovers::new();
+    covers.answer_every_request(Some(card_cover()));
+
+    let runtime = AppRuntime {
+        playback,
+        library,
+        backend_events,
+        ui_transport: Box::new(ChannelTransport::new(cmd_tx)),
+        tray_transport: ChannelTransport::new(unbounded().0),
+        preferences,
+        scans: Box::new(MockScans::default()),
+        watcher_manager: Arc::new(Mutex::new(None)),
+        quit_flag: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        settings: Box::new(settings_store),
+        playlists: Box::new(MockPlaylistStore::default()),
+        library_mutations: Box::new(MockLibraryMutationStore::new()),
+        session_views: views,
+        tag_edits: Box::new(crate::mocks::FakeTagEdits::default()),
+        passes: Box::new(RecordingPasses::default()),
+        covers: Box::new(covers),
+        thumbnail_cache: Arc::new(StubThumbnailCache),
+    };
+
+    let model = stored(UiModel::new(runtime, None));
+    install(model);
+    view()
+        .flex_1()
+        .flex_col()
+        .child(riff_gui_nsh::shell::install(model))
+}
+
+fn layout_desktop() -> EngineConfig {
+    let mut config = EngineConfig::new(Root::of::<LayoutProbeApp>());
+    config.environment.os = nsh_core::platform::Os::Windows;
+    config.viewport = size(px(1280.0), px(800.0));
+    config
+}
+
+fn by_test_id<'a>(nodes: &'a [LayoutNode], test_id: &str) -> &'a LayoutNode {
+    nodes
+        .iter()
+        .find(|node| node.test_id.as_deref() == Some(test_id))
+        .unwrap_or_else(|| panic!("`{test_id}` is on screen"))
+}
+
+fn inside(nodes: &[LayoutNode], node: &LayoutNode, ancestor: &LayoutNode) -> bool {
+    let mut parent = node.parent;
+    loop {
+        if parent == ancestor.id {
+            return true;
+        }
+        let Some(next) = nodes.iter().find(|candidate| candidate.id == parent) else {
+            return false;
+        };
+        if next.parent == parent {
+            return false;
+        }
+        parent = next.parent;
+    }
+}
+
+#[test]
+fn the_inspector_cover_fills_its_block_and_the_title_stays_below_it() {
+    let mut app = Headless::start(layout_desktop()).unwrap();
+    app.wait_for("id:track-row").unwrap();
+    app.press("id:track-row >> nth=0").unwrap();
+    app.wait_until(
+        "the inspector cover image arrives",
+        Duration::from_secs(5),
+        |screen| {
+            let nodes = screen.layout_nodes();
+            let cover = by_test_id(&nodes, "inspector-cover");
+            nodes
+                .iter()
+                .any(|node| node.kind == ViewKind::Image && inside(&nodes, node, cover))
+        },
+    )
+    .unwrap();
+
+    let nodes = app.screen().layout_nodes();
+    let cover = by_test_id(&nodes, "inspector-cover");
+    let image = nodes
+        .iter()
+        .find(|node| node.kind == ViewKind::Image && inside(&nodes, node, cover))
+        .expect("the cover image is inside the art block");
+    let title = by_test_id(&nodes, "inspector-title");
+
+    let block_bottom = cover.bounds.origin.y.0 + cover.bounds.size.height.0;
+    let image_bottom = image.bounds.origin.y.0 + image.bounds.size.height.0;
+    let image_height = image.bounds.size.height.0;
+    let block_height = cover.bounds.size.height.0;
+    let title_top = title.bounds.origin.y.0;
+
+    assert!(
+        image_height <= block_height + 0.5,
+        "the cover image is {image_height} px tall in a {block_height} px art block"
+    );
+    assert!(
+        image_bottom <= block_bottom + 0.5,
+        "the cover image ends at {image_bottom}, past the art block's {block_bottom}"
+    );
+    assert!(
+        title_top >= block_bottom + 0.5,
+        "the title starts at {title_top}, before the art block ends at {block_bottom}"
+    );
+}

@@ -1,9 +1,11 @@
 //! The title bar: the port of the egui chrome's strip (`ui/chrome.rs`'s
 //! `show_titlebar`) — drag region first, then the controls that sit on top
 //! of it — with the platform's own bar hidden and its height reserved. The
-//! search field is the Ctrl+K target; the status line is the titlebar
-//! feedback slot the egui app's `FeedbackBoard` filled, fed here from the
-//! notices signal's newest entry.
+//! brand sits at the left, the search field on the window's center line,
+//! the status line fills the cluster between them, and the Settings
+//! control sits at the right end; the status slot is the titlebar feedback
+//! the egui app's `FeedbackBoard` filled, fed here from the notices
+//! signal's newest entry.
 //!
 //! Under `TitleBarStyle::Hidden` the platform draws the system caption
 //! buttons inside the `title_bar().right` region (P0 correction 23), and
@@ -22,6 +24,7 @@ use crate::bridge::state::UiState;
 use crate::theme::Palette;
 use crate::theme::brand::MARK_SVG;
 use crate::theme::fonts::{INTER_FAMILY, WEIGHT_SEMIBOLD};
+use crate::theme::icons::{Icon, icon};
 use crate::theme::tokens;
 
 use super::focus;
@@ -29,8 +32,8 @@ use super::ring;
 
 /// The window's chrome: the platform's title bar hidden and reserved at the
 /// token height, so the strip below is the only bar and the system's
-/// caption buttons land inside the `title_bar().right` region the strip
-/// pads past. Idempotent: the same options every time.
+/// caption buttons land inside the `title_bar().right` region the strip's
+/// right flank reserves. Idempotent: the same options every time.
 pub fn install_chrome() {
     let mut bar = TitleBarOptions::default();
     bar.style = TitleBarStyle::Hidden;
@@ -41,9 +44,16 @@ pub fn install_chrome() {
 }
 
 /// The strip: drag region first (the whole bar), then the children that
-/// take pointer events over their slice of it. The right padding reserves
-/// the platform caption buttons' region reactively, as the chrome spike
-/// proved the widths report.
+/// take pointer events over their slice of it. Its three slots are the
+/// brand-and-status cluster, the search field, and the settings flank
+/// mirroring the first: the two flanks split every leftover width equally,
+/// so the field between them sits on the window's center line. The
+/// platform's window controls are handled by the flanks rather than by the
+/// strip's padding — the left inset starts the brand past them, the right
+/// inset is the settings flank's own padding, which reserves the caption
+/// buttons' width (as the chrome spike proved the widths report) while
+/// leaving the strip's padding box symmetric, which is what keeps the
+/// center true.
 pub fn bar(
     model: Stored<UiModel>,
     state: UiState,
@@ -60,12 +70,63 @@ pub fn bar(
         .bg(move || palette.get().surface)
         .border_b(px(1.0))
         .border_color(move || palette.get().line)
-        .pl(move || title_bar().left + px(tokens::SPACE_LG))
-        .pr(move || title_bar().right + px(tokens::SPACE_LG))
         .test_id("titlebar")
+        .child(left_cluster(palette, state))
+        .child(search_field(model, state, search, focus))
+        .child(right_flank(model, state))
+}
+
+/// The left cluster: the brand, then the status line, on the flank that
+/// takes half the leftover width. The platform's left inset is this flank's
+/// padding, so the wordmark starts where the strip's own padding used to
+/// put it.
+fn left_cluster(palette: Signal<Palette>, state: UiState) -> impl IntoElement {
+    view()
+        .flex_1()
+        .min_w(px(0.0))
+        .flex_row()
+        .items_center()
+        .gap(px(tokens::SPACE_LG))
+        .pl(move || title_bar().left + px(tokens::SPACE_LG))
         .child(brand(palette))
         .child(status(state))
-        .child(search_field(model, state, search, focus))
+}
+
+/// The right flank: the Settings control at its end and the mirror that
+/// keeps the search field centered — it takes the other half of the
+/// leftover width. Its right padding is the caption buttons' region, the
+/// strip's former right inset, and its minimum width is that same region:
+/// when the window narrows far enough, the field gives up its own width
+/// before the flank lets it slide under the platform's buttons.
+fn right_flank(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
+    let palette = state.palette;
+    view()
+        .flex_1()
+        .min_w(move || title_bar().right + px(tokens::SPACE_LG))
+        .flex_row()
+        .items_center()
+        .justify_end()
+        .pr(move || title_bar().right + px(tokens::SPACE_LG))
+        .child(settings_button(model, state, palette))
+}
+
+/// The Settings control: the gear alone at the bar's right end, the
+/// affordance the sidebar footer used to carry.
+fn settings_button(
+    model: Stored<UiModel>,
+    state: UiState,
+    palette: Signal<Palette>,
+) -> impl IntoElement {
+    view()
+        .on_press(move || crate::screens::settings::open(model, state))
+        .test_id("settings-open")
+        .label("Settings")
+        .p(px(tokens::SPACE_XS))
+        .rounded(px(tokens::RADIUS_SM))
+        .hover(|s| s.bg(move || palette.get().row_hover))
+        .child(icon(Icon::Settings, Icon::ICON_SIZE, move || {
+            palette.get().ink_2
+        }))
 }
 
 /// The brand cluster: the equalizer mark, then the "riff" wordmark — the
@@ -95,10 +156,9 @@ fn wordmark(palette: Signal<Palette>) -> impl IntoElement {
         .test_id("wordmark")
 }
 
-/// The status line: the newest typed notice, or nothing. `flex_1` gives
-/// every leftover width to it so the search field sits right of the
-/// wordmark cluster like the egui strip's did, and `truncate` keeps a long
-/// message from pushing the bar's layout around.
+/// The status line: the newest typed notice, or nothing. `flex_1` takes
+/// whatever the brand leaves in the left cluster, and `truncate` keeps a
+/// long message from pushing the bar's layout around.
 fn status(state: UiState) -> impl IntoElement {
     let palette = state.palette;
     let line = move || {
@@ -112,6 +172,7 @@ fn status(state: UiState) -> impl IntoElement {
     };
     text(line)
         .flex_1()
+        .min_w(px(0.0))
         .text_xs()
         .truncate()
         .text_color(move || palette.get().ink_3)

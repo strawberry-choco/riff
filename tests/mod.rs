@@ -25,6 +25,7 @@ pub mod domain_tests;
 pub mod integration_tests;
 pub mod nsh_bridge_tests;
 pub mod nsh_flow_tests;
+pub mod nsh_layout_tests;
 pub mod nsh_perf_fixture;
 pub mod nsh_shell_tests;
 pub mod repo_invariant_tests;
@@ -2563,6 +2564,7 @@ pub mod mocks {
     pub struct RecordingCovers {
         requested: Mutex<Vec<(TrackId, PathBuf, RequestedSize)>>,
         answers: Mutex<VecDeque<(TrackId, RequestedSize, Option<DecodedCover>)>>,
+        auto_answer: Option<Option<DecodedCover>>,
         clears: AtomicUsize,
         clear_outcomes: Mutex<VecDeque<ClearCacheOutcome>>,
     }
@@ -2572,9 +2574,16 @@ pub mod mocks {
             Self {
                 requested: Mutex::new(Vec::new()),
                 answers: Mutex::new(VecDeque::new()),
+                auto_answer: None,
                 clears: AtomicUsize::new(0),
                 clear_outcomes: Mutex::new(VecDeque::new()),
             }
+        }
+
+        /// Answer every request at once with `cover`, so a probe can show real
+        /// cover pixels without a handle the test has to find and serve later.
+        pub fn answer_every_request(&mut self, cover: Option<DecodedCover>) {
+            self.auto_answer = Some(cover);
         }
 
         pub fn requested(&self) -> Vec<(TrackId, PathBuf, RequestedSize)> {
@@ -2613,7 +2622,16 @@ pub mod mocks {
 
     impl Covers for RecordingCovers {
         fn request(&self, track_id: TrackId, path: PathBuf, size: RequestedSize) {
-            self.requested.lock().unwrap().push((track_id, path, size));
+            self.requested
+                .lock()
+                .unwrap()
+                .push((track_id.clone(), path, size));
+            if let Some(cover) = self.auto_answer.clone() {
+                self.answers
+                    .lock()
+                    .unwrap()
+                    .push_back((track_id, size, cover));
+            }
         }
 
         /// A folder request lands in the same recording: its identity is its

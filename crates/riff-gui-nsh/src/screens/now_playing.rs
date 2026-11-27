@@ -19,7 +19,7 @@ use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
 use crate::components::cover;
 use crate::components::empty_state;
-use crate::shell::player_bar::{mmss, slider_parts};
+use crate::shell::player_bar::{mmss, seek_parts};
 use crate::theme::icons::{Icon, icon};
 use crate::theme::tokens;
 
@@ -194,7 +194,7 @@ fn seek_slider(model: Stored<UiModel>, state: UiState) -> nsh_base::SliderElemen
                 m.rt.ui_transport.seek(&session, target);
             });
         });
-    slider_parts(slider, palette)
+    seek_parts(slider, palette)
 }
 
 /// Up Next: the queue's window, each row promoting on click.

@@ -275,11 +275,10 @@ impl ScanWorker {
         match self.scan_directory(&path) {
             ScanEnd::Completed { files, errors } => {
                 // A completed full scan records its summary (design-handoff
-                // issues 05 and 12) so the sidebar footer and the Settings
-                // Library pane can answer "when did I last scan, and what
-                // did it see". The batches are already committed, so a
-                // record failure only warns: it must not turn a landed scan
-                // into a reported failure.
+                // issues 05 and 12) so the Settings Library pane can answer
+                // "when did I last scan, and what did it see". The batches
+                // are already committed, so a record failure only warns: it
+                // must not turn a landed scan into a reported failure.
                 let summary = FullScanSummary {
                     at: SystemTime::now(),
                     files,

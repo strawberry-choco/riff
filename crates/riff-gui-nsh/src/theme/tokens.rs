@@ -140,6 +140,71 @@ pub const SWITCH_H: f32 = 12.0;
 /// together.
 pub const BORDER_HAIRLINE: f32 = 1.0;
 
+// --- Player bar (`geometry::playerbar` and `geometry::seek`) ------------------
+//
+// The 88 px strip's inner geometry, carried over from the egui store's
+// `geometry::playerbar` and `geometry::seek` so the bar's two rows and its
+// five-zone cluster keep the proportions the port lost.
+
+/// The bar's side inset, the egui bar's 16 px.
+pub const PLAYERBAR_INSET_X: f32 = 16.0;
+/// The bar's vertical inset at the full 88 px height, which leaves the 64 px
+/// inner band: a 32 px seek row over a 40 px transport row.
+pub const PLAYERBAR_INSET_Y: f32 = 12.0;
+/// The now-playing cover square (`size-14`): exactly 56 x 56.
+pub const PLAYERBAR_COVER: f32 = 56.0;
+/// The gap between the cover and the title column.
+pub const PLAYERBAR_COVER_GAP: f32 = 12.0;
+/// The gap between the title line and the artist-album line.
+pub const PLAYERBAR_LINE_GAP: f32 = 2.0;
+/// The widest the now-playing zone grows before the center column takes the
+/// remaining width.
+pub const PLAYERBAR_NOW_PLAYING_W: f32 = 250.0;
+/// The primary play/pause circle's diameter.
+pub const PLAYERBAR_PLAY_BTN: f32 = 40.0;
+/// The circular ghost transport and toggle button diameter.
+pub const PLAYERBAR_GHOST_BTN: f32 = 32.0;
+/// The glyph size inside a ghost button.
+pub const PLAYERBAR_GLYPH: f32 = 16.0;
+/// The glyph size inside the primary play/pause circle.
+pub const PLAYERBAR_PLAY_GLYPH: f32 = 18.0;
+/// The volume slider track's width.
+pub const PLAYERBAR_VOLUME_W: f32 = 90.0;
+/// The volume slider's permanent thumb diameter.
+pub const PLAYERBAR_VOLUME_THUMB: f32 = 10.0;
+/// Room reserved for the queue position readout (`"999/999"`).
+pub const PLAYERBAR_QUEUE_LABEL_W: f32 = 52.0;
+/// The smallest center column the bar protects: the transport row plus room
+/// for a usable seek row and its two time readouts.
+pub const PLAYERBAR_CENTER_MIN_W: f32 = 152.0;
+/// The horizontal gap between the three bar zones (now-playing, center,
+/// cluster).
+pub const PLAYERBAR_CENTER_GAP: f32 = 20.0;
+/// The seek row's hit band: the top 32 px of the inner 64, with the 4 px
+/// rail centered in it.
+pub const PLAYERBAR_SEEK_ROW_H: f32 = 32.0;
+/// The gap between previous, play, next and the advanced-only stop.
+pub const PLAYERBAR_TRANSPORT_GAP: f32 = 12.0;
+/// The gap between the queue position readout and the shuffle toggle.
+pub const PLAYERBAR_QUEUE_LABEL_GAP: f32 = 10.0;
+/// The gap between the queue toggle and the mute toggle.
+pub const PLAYERBAR_CLUSTER_GAP: f32 = 14.0;
+/// The gap between the volume slider and the expand toggle at the bar's
+/// right edge.
+pub const PLAYERBAR_CLUSTER_EDGE_GAP: f32 = 16.0;
+/// The hover ring around the primary play/pause circle.
+pub const PLAYERBAR_HOVER_RING: f32 = 1.5;
+
+/// The seek and volume tracks' rail thickness.
+pub const SEEK_TRACK_H: f32 = 4.0;
+/// The seek surface's grab thumb diameter, shown while the pointer is on
+/// the bar; the volume surface's standing thumb is
+/// [`PLAYERBAR_VOLUME_THUMB`].
+pub const SEEK_THUMB: f32 = 12.0;
+/// Horizontal room reserved at each end of the seek row for the monospace
+/// time readouts.
+pub const SEEK_TIME_LABEL_W: f32 = 44.0;
+
 // --- Elevation (`--riff-shadow-*`) ---------------------------------------------
 //
 // The source speaks elevation in Tailwind box-shadows — a soft,

@@ -6,17 +6,13 @@
 //! selections: the session's view fields through the guard, the open-list
 //! slots through the nav signal, both from one [`apply`]. The active row's
 //! band reads the nav signal, so it survives a pump tick without any
-//! session lock in a render binding. The footer keeps the Add-folder
-//! affordance (the picker is N14's platform integration) and the last full
-//! scan's stamp, pinned below the scrolling rows like the egui footer's
-//! bottom panel.
+//! session lock in a render binding.
 
 use nsh_base::input;
 use nsh_core::prelude::*;
 use riff_backend::app::MutexExt;
 use riff_backend::app::state::{BrowseMode, LibrarySection, LibrarySession, ViewMode};
 use riff_backend::domain::{PlaylistId, SmartPlaylistKind};
-use std::time::SystemTime;
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
@@ -151,9 +147,7 @@ fn count_of(view: &SidebarView, section: LibrarySection) -> usize {
     }
 }
 
-/// The panel: sections and rows over the scrolling region, the footer
-/// pinned below it. The egui footer was a bottom panel for exactly this —
-/// the rows may outgrow the window, the footer may not.
+/// The panel: sections and rows over the scrolling region.
 pub fn panel(
     model: Stored<UiModel>,
     state: UiState,
@@ -198,7 +192,6 @@ pub fn panel(
                     })
                 })),
         )
-        .child(footer(model, state))
 }
 
 /// The rows of one section, cut out of the display order by `keep` — the
@@ -625,81 +618,6 @@ fn toggle_smart_lists(model: Stored<UiModel>) {
     nav_signal.set(nav);
 }
 
-/// The footer: the Add-folder affordance (inert — the egui contract routes
-/// it to the native folder picker, N14's platform integration here) and the
-/// last full scan's stamp, the two facts the egui footer carried.
-fn footer(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
-    let palette = state.palette;
-    view()
-        .flex_col()
-        .gap(px(tokens::SPACE_SM))
-        .test_id("sidebar-footer")
-        .child(
-            view()
-                .flex_row()
-                .items_center()
-                .gap(px(tokens::SPACE_SM))
-                .p(px(tokens::SPACE_SM))
-                .rounded(px(tokens::RADIUS_SM))
-                .test_id("settings-open")
-                .label("Settings")
-                .hover(|s| s.bg(move || palette.get().row_hover))
-                .on_press(move || crate::screens::settings::open(model, state))
-                .child(icon(Icon::Settings, Icon::ICON_SIZE, move || {
-                    palette.get().ink_2
-                }))
-                .child(
-                    text("Settings")
-                        .text_sm()
-                        .text_color(move || palette.get().ink_2),
-                ),
-        )
-        .child(
-            view()
-                .flex_row()
-                .items_center()
-                .gap(px(tokens::SPACE_SM))
-                .p(px(tokens::SPACE_SM))
-                .rounded(px(tokens::RADIUS_SM))
-                .border(px(tokens::BORDER_HAIRLINE))
-                .border_color(move || palette.get().border)
-                .test_id("add-folder")
-                .label("Add folder")
-                .on_press(move || {
-                    crate::platform::library_paths::pick_folders(model, state);
-                })
-                .child(icon(Icon::Plus, Icon::ICON_SIZE, move || {
-                    palette.get().ink_2
-                }))
-                .child(
-                    text("Add folder")
-                        .text_sm()
-                        .text_color(move || palette.get().ink_2),
-                ),
-        )
-        .child(
-            text(move || last_scan_line(state.sidebar.get().last_scan))
-                .text_xs()
-                .text_color(move || palette.get().ink_3)
-                .test_id("last-scan"),
-        )
-}
-
-/// The "Last scan X ago" stamp, `features.md`'s footer wording: never
-/// scanned reads as never, a fresh stamp as just now.
-pub fn last_scan_line(last_scan: Option<SystemTime>) -> String {
-    let Some(at) = last_scan else {
-        return "Last scan never".to_owned();
-    };
-    match at.elapsed() {
-        Ok(ago) if ago.as_secs() < 60 => "Last scan just now".to_owned(),
-        Ok(ago) if ago.as_secs() < 3600 => format!("Last scan {}m ago", ago.as_secs() / 60),
-        Ok(ago) if ago.as_secs() < 86400 => format!("Last scan {}h ago", ago.as_secs() / 3600),
-        Ok(ago) => format!("Last scan {}d ago", ago.as_secs() / 86400),
-        Err(_) => "Last scan never".to_owned(),
-    }
-}
-
 /// A row's test id, derived from its label so the sweep of row ids stays
 /// one place: "All Tracks" rows as `nav-all-tracks`. A playlist row keys
 /// on its id, whose slug the name's label would only re-slug.
@@ -719,16 +637,6 @@ fn nav_id(label: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
-
-    #[test]
-    fn the_stamp_reads_ago_words_and_never() {
-        assert_eq!(last_scan_line(None), "Last scan never");
-        assert_eq!(
-            last_scan_line(Some(SystemTime::now() - Duration::from_secs(90))),
-            "Last scan 1m ago"
-        );
-    }
 
     #[test]
     fn row_ids_slug_their_labels() {

@@ -24,6 +24,14 @@ use nsh_core::element::{FontAsset, FontWeight, asset, register_font, spawn};
 /// and what [`register_inter_fonts`] registers the four files under.
 pub const INTER_FAMILY: &str = "Inter";
 
+/// The platform's monospace family, which the player bar's time readouts
+/// and queue position name. The egui store's readouts used the framework's
+/// built-in Hack face; nsh resolves `monospace` through the system font
+/// database instead (Consolas on Windows, Menlo on macOS, `DejaVu` Sans Mono
+/// on Linux), so the digits stay tabular and the readouts keep their shape
+/// without a fifth vendored face.
+pub const MONO_FAMILY: &str = "monospace";
+
 /// The vendored Inter Regular face — the primary UI font
 /// (`--riff-font-sans` head of chain). Registration happens through
 /// [`register_inter_fonts`]; this constant is the compile-time check that

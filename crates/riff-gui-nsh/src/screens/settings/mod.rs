@@ -3,7 +3,7 @@
 //! the same session field or backend lever it wrote there, so the pump's
 //! frame-end diff-commit lands it in the Application Store.
 //!
-//! The screen is a view mode of the shell: the sidebar's Settings control
+//! The screen is a view mode of the shell: the titlebar's Settings control
 //! opens it, Back returns to the Library view.
 
 pub mod about;

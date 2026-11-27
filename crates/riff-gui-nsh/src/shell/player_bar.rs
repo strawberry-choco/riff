@@ -1,70 +1,245 @@
-//! The player bar: the port of the egui `ui/playerbar.rs` behavior, not
-//! pixels — seek row over a three-zone row of track info, transport and
-//! controls. Every control reflects the `PlaybackView` signal and
+//! The player bar: the egui `ui/playerbar.rs` surface rebuilt on the nsh
+//! tree — a 56 px cover with the title and artist-album lines at the left,
+//! the seek row over the centered transport in the middle column, and the
+//! queue and view toggles at the right, all on the 88 px strip's 64 px
+//! inner band. Every control reflects the `PlaybackView` signal and
 //! dispatches through `rt.ui_transport`; seek and volume ride the nsh
-//! slider, seek only interactive while the track's duration is known
-//! (`--:--` and a disabled thumb otherwise, as the egui seek row did).
+//! slider under the riff store's own track, rail and thumb geometry, and
+//! seek is interactive only while the track's duration is known
+//! (`--:--` and a disabled bar otherwise, as the egui seek row was).
 
 use std::sync::Arc;
 
 use nsh_base::{SliderValue, slider};
 use nsh_core::prelude::*;
 use riff_backend::app::MutexExt;
-use riff_backend::app::state::{PlaybackState, RepeatMode};
+use riff_backend::app::state::{PlaybackState, RepeatMode, ViewMode};
 use riff_backend::domain::Track;
 
 use crate::bridge::UiModel;
+use crate::bridge::covers::COVER_THUMB;
 use crate::bridge::state::UiState;
-use crate::theme::Palette;
+use crate::components::cover::{self, Placeholder};
+use crate::theme::fonts::MONO_FAMILY;
 use crate::theme::icons::{Icon, icon};
-use crate::theme::tokens;
+use crate::theme::palette::BRAND_GRADIENT;
+use crate::theme::{Palette, tokens};
 
 use super::focus;
 use super::ring;
 
-/// The bar: seek row spanning the top, then info | transport | controls.
+/// The bar: the now-playing zone, the center column and the right cluster,
+/// separated by the store's 20 px zone gap.
 pub fn bar(
     model: Stored<UiModel>,
     state: UiState,
     focus: Signal<Option<usize>>,
 ) -> impl IntoElement {
+    request_cover(model, state);
     let palette = state.palette;
     view()
         .h(px(tokens::PLAYERBAR_H))
         .flex_col()
         .test_id("player-bar")
         .bg(move || palette.get().surface)
-        .border_t(px(1.0))
+        .border_t(px(tokens::BORDER_HAIRLINE))
         .border_color(move || palette.get().line)
-        .px(px(tokens::SPACE_LG))
-        .py(px(tokens::SPACE_SM))
-        .gap(px(tokens::SPACE_XS))
-        .child(seek_row(model, state))
+        .px(px(tokens::PLAYERBAR_INSET_X))
+        .py(px(tokens::PLAYERBAR_INSET_Y))
         .child(
             view()
                 .flex_1()
                 .flex_row()
                 .items_center()
-                .gap(px(tokens::SPACE_LG))
-                .child(info(state))
-                .child(transport(model, state, focus))
+                .gap(px(tokens::PLAYERBAR_CENTER_GAP))
+                .child(info(model, state))
+                .child(center(model, state, focus))
                 .child(controls(model, state, focus)),
         )
 }
 
-/// The seek row: elapsed, the slider, total. The slider's `max` tracks the
-/// duration signal so a longer track's bar stretches, and its value reads
-/// the pump-quantized position.
+/// Ask the Cover Service for the current track's thumbnail, the box the bar
+/// paints. An effect, not a render binding: the request mutates the
+/// decision half's sets, and a handler context is where mutation belongs.
+/// It re-runs when the playing track changes and when the covers revision
+/// moves, because an eviction can drop the thumbnail the bar is showing.
+fn request_cover(model: Stored<UiModel>, state: UiState) {
+    effect(move || {
+        let _ = state.covers.get();
+        let Some(track) = state.playback.get().current else {
+            return;
+        };
+        model.with(|m| {
+            m.covers.want_track(
+                m.rt.covers.as_ref(),
+                track.id.clone(),
+                track.file_path.clone(),
+                COVER_THUMB,
+            );
+        });
+    });
+}
+
+/// The left zone: the cover, the two text lines, and the press that opens or
+/// closes the enlarged Now Playing view — the egui bar's zone button. The
+/// zone shrinks below its preferred width before the protected center
+/// column does, and the title elides in the space that is left.
+fn info(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
+    let palette = state.palette;
+    let open = move || state.nav.get().view_mode == ViewMode::NowPlaying;
+    view()
+        .on_press(move || {
+            if open() {
+                crate::screens::now_playing::close(model, state);
+            } else {
+                crate::screens::now_playing::open(model, state);
+            }
+        })
+        .test_id("player-now-playing")
+        .label(move || now_playing_label(state.playback.get().current))
+        .w(px(tokens::PLAYERBAR_NOW_PLAYING_W))
+        .min_w(px(0.0))
+        .flex_shrink(1.0)
+        .flex_row()
+        .items_center()
+        .gap(px(tokens::PLAYERBAR_COVER_GAP))
+        .child(
+            view()
+                .w(px(tokens::PLAYERBAR_COVER))
+                .h(px(tokens::PLAYERBAR_COVER))
+                .flex_shrink_0()
+                .rounded(px(tokens::RADIUS_MD))
+                .border(px(tokens::BORDER_HAIRLINE))
+                .border_color(move || palette.get().border)
+                .overflow_hidden()
+                .test_id("player-cover")
+                .child(cover::tile_with(
+                    model,
+                    state,
+                    move || {
+                        state
+                            .playback
+                            .get()
+                            .current
+                            .map_or_else(String::new, |track| track.id.0.clone())
+                    },
+                    COVER_THUMB,
+                    Placeholder::Gradient {
+                        radius: tokens::RADIUS_MD,
+                    },
+                )),
+        )
+        .child(
+            view()
+                .flex_1()
+                .min_w(px(0.0))
+                .flex_col()
+                .gap(px(tokens::PLAYERBAR_LINE_GAP))
+                .child(
+                    text(move || title_line(state.playback.get().current))
+                        .text_sm()
+                        .truncate()
+                        .text_color(move || {
+                            if state.playback.get().current.is_some() {
+                                palette.get().ink
+                            } else {
+                                palette.get().ink_2
+                            }
+                        })
+                        .test_id("track-title"),
+                )
+                .child(
+                    text(move || meta_line(state.playback.get().current))
+                        .text_xs()
+                        .truncate()
+                        .text_color(move || {
+                            if state.playback.get().current.is_some() {
+                                palette.get().ink_2
+                            } else {
+                                palette.get().ink_3
+                            }
+                        })
+                        .test_id("track-meta"),
+                ),
+        )
+}
+
+/// The zone's title line: the playing track's display title, or the egui
+/// bar's idle copy.
+fn title_line(current: Option<Arc<Track>>) -> String {
+    current.map_or_else(
+        || "Nothing playing".to_owned(),
+        |track| track.metadata.display_title(&track.file_path),
+    )
+}
+
+/// The zone's meta line: `"Artist - Album"` while a track plays, the idle
+/// hint otherwise.
+fn meta_line(current: Option<Arc<Track>>) -> String {
+    let Some(track) = current else {
+        return "Pick a track from your library to start".to_owned();
+    };
+    let artist = track.metadata.artist.clone().unwrap_or_default();
+    let album = track.metadata.album.clone().unwrap_or_default();
+    match (artist.is_empty(), album.is_empty()) {
+        (true, true) => String::new(),
+        (false, true) => artist,
+        (true, false) => album,
+        (false, false) => format!("{artist} - {album}"),
+    }
+}
+
+/// The zone's accessible name and tooltip: the full un-elided
+/// `"Title — Meta"`, or the idle copy.
+fn now_playing_label(current: Option<Arc<Track>>) -> String {
+    let Some(track) = current else {
+        return "Nothing playing".to_owned();
+    };
+    let title = track.metadata.display_title(&track.file_path);
+    let meta = meta_line(Some(Arc::clone(&track)));
+    if meta.is_empty() {
+        title
+    } else {
+        format!("{title} \u{2014} {meta}")
+    }
+}
+
+/// The center column: the seek row across the top 32 px, the transport row
+/// along the bottom 40 px, both laid over the column so the rail's center
+/// sits 16 px down and the transport's 44 px down, the egui bar's bands.
+fn center(
+    model: Stored<UiModel>,
+    state: UiState,
+    focus: Signal<Option<usize>>,
+) -> impl IntoElement {
+    view()
+        .flex_1()
+        .flex_shrink_0()
+        .min_w(px(tokens::PLAYERBAR_CENTER_MIN_W))
+        .h_full()
+        .relative()
+        .child(seek_row(model, state))
+        .child(transport(model, state, focus))
+}
+
+/// The seek row: elapsed and total in the monospace readout font, with the
+/// rail between them. The 44 px label columns reserve the room the egui row
+/// did, so the rail's ends stay put while the digits count.
 fn seek_row(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
     let palette = state.palette;
     view()
-        .flex_1()
+        .absolute()
+        .left(px(0.0))
+        .right(px(0.0))
+        .top(px(0.0))
+        .h(px(tokens::PLAYERBAR_SEEK_ROW_H))
         .flex_row()
         .items_center()
-        .gap(px(tokens::SPACE_MD))
         .child(
             text(move || mmss(state.playback.get().position_secs))
+                .w(px(tokens::SEEK_TIME_LABEL_W))
                 .text_xs()
+                .font_family(MONO_FAMILY)
                 .text_color(move || palette.get().ink_2)
                 .test_id("elapsed"),
         )
@@ -77,7 +252,10 @@ fn seek_row(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                     .duration_secs
                     .map_or_else(|| "--:--".to_owned(), mmss)
             })
+            .w(px(tokens::SEEK_TIME_LABEL_W))
             .text_xs()
+            .font_family(MONO_FAMILY)
+            .text_right()
             .text_color(move || palette.get().ink_2)
             .test_id("total"),
         )
@@ -107,26 +285,25 @@ fn seek_slider(model: Stored<UiModel>, state: UiState) -> nsh_base::SliderElemen
                 m.rt.ui_transport.seek(&session, target);
             });
         });
-    slider_parts(slider, palette)
+    seek_parts(slider, palette)
 }
 
-/// The nsh slider's anatomy, Rust-mode: the component's Tailwind classes are
-/// TS-side defaults and arrive as `None` here, so track, rail, range and
-/// thumb carry no size at all until this view sets them. The geometry is
-/// the framework's own documented slider shape (`h-6` track, `h-1.5`-tall
-/// rail, thumb over it); the colors are the riff palette's, with the range
-/// in the brand fill the egui seek row painted.
+/// The seek surface's slider anatomy: the 4 px rail in `surface_3`, the
+/// brand fill, and a 12 px grab thumb that appears while the pointer is on
+/// the bar and stays out of the way otherwise. The nsh slider's parts take
+/// their Tailwind classes from props, so a Rust caller sets the geometry
+/// here; the store owns the numbers.
 #[must_use]
-pub fn slider_parts(
+pub fn seek_parts(
     slider: nsh_base::SliderElement,
     palette: Signal<Palette>,
 ) -> nsh_base::SliderElement {
     slider
-        .track_class("w-full h-6 justify-center")
-        .track_style(|s| s.bg(move || palette.get().surface_3))
+        .track_class("w-full justify-center")
+        .track_style(|s| s.h(px(tokens::PLAYERBAR_SEEK_ROW_H)))
         .indicator_class("w-full")
         .indicator_style(|s| {
-            s.h(px(tokens::SPACE_SM))
+            s.h(px(tokens::SEEK_TRACK_H))
                 .rounded(px(tokens::RADIUS_FULL))
                 .bg(move || palette.get().surface_3)
         })
@@ -135,66 +312,17 @@ pub fn slider_parts(
             s.rounded(px(tokens::RADIUS_FULL))
                 .bg(move || palette.get().brand_primary)
         })
+        .thumb_class("opacity-0 group-hover:opacity-100 group-active:opacity-100")
         .thumb_style(|s| {
-            s.w(px(tokens::SPACE_LG))
-                .h(px(tokens::SPACE_LG))
+            s.w(px(tokens::SEEK_THUMB))
+                .h(px(tokens::SEEK_THUMB))
                 .rounded(px(tokens::RADIUS_FULL))
                 .bg(move || palette.get().ink)
         })
 }
 
-/// Track info: title over the artist-album meta line, the egui idle copy
-/// when nothing plays.
-fn info(state: UiState) -> impl IntoElement {
-    let palette = state.palette;
-    view()
-        .flex_1()
-        .flex_row()
-        .items_center()
-        .gap(px(tokens::SPACE_SM))
-        .child(
-            view()
-                .flex_1()
-                .flex_col()
-                .gap(px(tokens::SPACE_XS))
-                .child(
-                    text(move || {
-                        state.playback.get().current.map_or_else(
-                            || "Nothing playing".to_owned(),
-                            |track| track.metadata.title.clone().unwrap_or_default(),
-                        )
-                    })
-                    .text_sm()
-                    .truncate()
-                    .text_color(move || palette.get().ink)
-                    .test_id("track-title"),
-                )
-                .child(
-                    text(move || meta_line(state.playback.get().current))
-                        .text_xs()
-                        .truncate()
-                        .text_color(move || palette.get().ink_3)
-                        .test_id("track-meta"),
-                ),
-        )
-}
-
-/// `"Artist — Album"`, empty while nothing plays.
-fn meta_line(current: Option<Arc<Track>>) -> String {
-    let Some(track) = current else {
-        return String::new();
-    };
-    let artist = track.metadata.artist.clone().unwrap_or_default();
-    let album = track.metadata.album.clone().unwrap_or_default();
-    match (artist.is_empty(), album.is_empty()) {
-        (true, true) => String::new(),
-        (false, true) => artist,
-        (true, false) => album,
-        (false, false) => format!("{artist} — {album}"),
-    }
-}
-
-/// The transport cluster: previous, the state-driven primary, next.
+/// The transport cluster: previous, the state-driven primary, next, and the
+/// advanced-only stop, centered on the column's bottom band.
 fn transport(
     model: Stored<UiModel>,
     state: UiState,
@@ -202,33 +330,59 @@ fn transport(
 ) -> impl IntoElement {
     let palette = state.palette;
     view()
+        .absolute()
+        .left(px(0.0))
+        .right(px(0.0))
+        .bottom(px(0.0))
+        .h(px(tokens::PLAYERBAR_PLAY_BTN))
         .flex_row()
         .items_center()
-        .gap(px(tokens::SPACE_SM))
+        .justify_center()
+        .gap(px(tokens::PLAYERBAR_TRANSPORT_GAP))
         .child(ghost(
             palette,
             focus,
-            Icon::SkipBack,
-            focus::PREVIOUS,
+            || Icon::SkipBack,
+            Some(focus::PREVIOUS),
             "transport-previous",
-            "Previous",
+            "Previous track",
+            || false,
             move || model.with(|m| m.rt.ui_transport.previous()),
         ))
         .child(primary(model, state, focus))
         .child(ghost(
             palette,
             focus,
-            Icon::SkipForward,
-            focus::NEXT,
+            || Icon::SkipForward,
+            Some(focus::NEXT),
             "transport-next",
-            "Next",
+            "Next track",
+            || false,
             move || model.with(|m| m.rt.ui_transport.next()),
         ))
+        .child(dynamic(move || {
+            if state.settings.get().flags.advanced_mode {
+                ghost(
+                    palette,
+                    focus,
+                    || Icon::Square,
+                    None,
+                    "transport-stop",
+                    "Stop",
+                    || false,
+                    move || model.with(|m| m.rt.ui_transport.stop()),
+                )
+                .into_element()
+            } else {
+                view().into_element()
+            }
+        }))
 }
 
 /// The primary button: pause while playing, resume while paused, and —
 /// stopped, with no selection to play until N5 brings one — a fresh random
-/// session, exactly the egui bar's stopped branch.
+/// session, exactly the egui bar's stopped branch. Brand gradient fill, the
+/// on-brand glyph, and the hover ring the egui face painted.
 fn primary(
     model: Stored<UiModel>,
     state: UiState,
@@ -246,195 +400,147 @@ fn primary(
             }
         });
     };
-    ring(
-        view()
-            .on_press(on_press)
-            .test_id("transport-play")
-            .label(move || if playing() { "Pause" } else { "Play" })
-            .p(px(tokens::SPACE_MD))
-            .rounded(px(tokens::RADIUS_FULL))
-            .bg(move || palette.get().brand_primary)
-            .child(
-                when(playing, {
-                    move || icon(Icon::Pause, Icon::ICON_SIZE, move || palette.get().on_brand)
-                })
-                .otherwise({
-                    move || icon(Icon::Play, Icon::ICON_SIZE, move || palette.get().on_brand)
-                }),
-            ),
-        focus::PLAY,
-        focus,
-        palette,
-    )
+    let [from, to] = BRAND_GRADIENT;
+    let element = view()
+        .on_press(on_press)
+        .test_id("transport-play")
+        .label(move || if playing() { "Pause" } else { "Play" })
+        .w(px(tokens::PLAYERBAR_PLAY_BTN))
+        .h(px(tokens::PLAYERBAR_PLAY_BTN))
+        .flex_shrink_0()
+        .items_center()
+        .justify_center()
+        .rounded(px(tokens::RADIUS_FULL))
+        .border(px(tokens::PLAYERBAR_HOVER_RING))
+        .border_color(transparent_black())
+        .bg_linear_to_b()
+        .gradient_from(from)
+        .gradient_to(to)
+        .hover(|s| s.border_color(move || palette.get().border))
+        .active(|s| s.bg_gradient_none().bg(move || palette.get().surface_3))
+        .child(dynamic(move || {
+            icon(
+                if playing() { Icon::Pause } else { Icon::Play },
+                tokens::PLAYERBAR_PLAY_GLYPH,
+                move || palette.get().on_brand,
+            )
+        }));
+    ring(element, focus::PLAY, focus, palette)
+        .rounded(px(tokens::RADIUS_FULL))
+        .border(px(tokens::PLAYERBAR_HOVER_RING))
 }
 
-/// A ghost control: the glyph, a hover wash, and its ring slot.
-#[allow(clippy::too_many_arguments)]
-fn ghost(
-    palette: Signal<Palette>,
-    focus: Signal<Option<usize>>,
-    glyph: Icon,
-    slot: usize,
-    id: &'static str,
-    label: &'static str,
-    on_press: impl Fn() + 'static,
-) -> impl IntoElement {
-    ring(
-        view()
-            .on_press(on_press)
-            .test_id(id)
-            .label(label)
-            .p(px(tokens::SPACE_SM))
-            .rounded(px(tokens::RADIUS_FULL))
-            .hover(|s| s.bg(move || palette.get().row_hover))
-            .child(icon(glyph, Icon::ICON_SIZE, move || palette.get().ink)),
-        slot,
-        focus,
-        palette,
-    )
-}
-
-/// The right cluster: shuffle, repeat, the queue position, mute and the
-/// volume slider — every toggle carrying the active brand tint while its
-/// mode is engaged, as the egui bar's toggles did.
+/// The right cluster: the queue position, shuffle, repeat, the queue panel
+/// toggle, mute, the volume slider and the expand toggle at the bar's
+/// right edge, in the egui bar's order. Each control reads the playback
+/// signal; the toggles carry the brand tint while their mode is engaged.
 fn controls(
     model: Stored<UiModel>,
     state: UiState,
     focus: Signal<Option<usize>>,
 ) -> impl IntoElement {
+    let palette = state.palette;
     view()
-        .flex_1()
+        .flex_shrink_0()
+        .h_full()
         .flex_row()
         .items_center()
-        .justify_end()
-        .gap(px(tokens::SPACE_MD))
-        .child(shuffle(model, state, focus))
-        .child(repeat(model, state, focus))
-        .child(now_playing_toggle(model, state))
-        .child(queue_toggle(model, state))
-        .child(queue_position(state))
-        .child(mute(model, state, focus))
-        .child(volume(model, state))
+        .child(trailing(
+            queue_position(state),
+            tokens::PLAYERBAR_QUEUE_LABEL_GAP,
+        ))
+        .child(trailing(
+            ghost(
+                palette,
+                focus,
+                || Icon::Shuffle,
+                Some(focus::SHUFFLE),
+                "shuffle",
+                "Toggle shuffle",
+                move || state.playback.get().shuffle,
+                move || {
+                    model.with(|m| {
+                        m.rt.ui_transport
+                            .toggle_shuffle(&mut m.rt.playback.lock_or_recover());
+                    });
+                },
+            ),
+            tokens::SPACE_SM,
+        ))
+        .child(trailing(
+            ghost(
+                palette,
+                focus,
+                move || {
+                    if state.playback.get().repeat == RepeatMode::One {
+                        Icon::RepeatOne
+                    } else {
+                        Icon::Repeat
+                    }
+                },
+                Some(focus::REPEAT),
+                "repeat",
+                "Cycle repeat mode",
+                move || state.playback.get().repeat != RepeatMode::None,
+                move || {
+                    model.with(|m| {
+                        m.rt.ui_transport
+                            .toggle_repeat(&mut m.rt.playback.lock_or_recover());
+                    });
+                },
+            ),
+            tokens::SPACE_SM,
+        ))
+        .child(trailing(
+            ghost(
+                palette,
+                focus,
+                || Icon::ListMusic,
+                None,
+                "queue-toggle",
+                "Open queue",
+                move || state.queue_open.get(),
+                move || toggle_queue(model),
+            ),
+            tokens::PLAYERBAR_CLUSTER_GAP,
+        ))
+        .child(trailing(
+            ghost(
+                palette,
+                focus,
+                move || {
+                    if state.playback.get().muted {
+                        Icon::VolumeMuted
+                    } else {
+                        Icon::VolumeHigh
+                    }
+                },
+                Some(focus::MUTE),
+                "volume-mute",
+                "Mute",
+                move || state.playback.get().muted,
+                move || {
+                    model.with(|m| {
+                        m.rt.ui_transport
+                            .toggle_mute(&mut m.rt.playback.lock_or_recover());
+                    });
+                },
+            ),
+            tokens::SPACE_MD,
+        ))
+        .child(trailing(
+            volume(model, state),
+            tokens::PLAYERBAR_CLUSTER_EDGE_GAP,
+        ))
+        .child(expand_toggle(model, state))
 }
 
-fn shuffle(
-    model: Stored<UiModel>,
-    state: UiState,
-    focus: Signal<Option<usize>>,
-) -> impl IntoElement {
-    let palette = state.palette;
-    let active = move || state.playback.get().shuffle;
-    ghost_active(
-        palette,
-        focus,
-        Icon::Shuffle,
-        focus::SHUFFLE,
-        "shuffle",
-        "Shuffle",
-        active,
-        move || {
-            model.with(|m| {
-                m.rt.ui_transport
-                    .toggle_shuffle(&mut m.rt.playback.lock_or_recover());
-            });
-        },
-    )
+/// One cluster item carrying the gap that follows it, so the cluster reads
+/// left to right at the egui bar's own spacing without a uniform flex gap.
+fn trailing<E: IntoElement>(element: E, gap: f32) -> impl IntoElement {
+    view().mr(px(gap)).child(element)
 }
 
-fn repeat(
-    model: Stored<UiModel>,
-    state: UiState,
-    focus: Signal<Option<usize>>,
-) -> impl IntoElement {
-    let palette = state.palette;
-    let active = move || state.playback.get().repeat != RepeatMode::None;
-    let glyph = move || {
-        if state.playback.get().repeat == RepeatMode::One {
-            Icon::RepeatOne
-        } else {
-            Icon::Repeat
-        }
-    };
-    let tint = move || {
-        if active() {
-            palette.get().brand_primary
-        } else {
-            palette.get().ink
-        }
-    };
-    ring(
-        view()
-            .on_press(move || {
-                model.with(|m| {
-                    m.rt.ui_transport
-                        .toggle_repeat(&mut m.rt.playback.lock_or_recover());
-                });
-            })
-            .test_id("repeat")
-            .label("Repeat")
-            .p(px(tokens::SPACE_SM))
-            .rounded(px(tokens::RADIUS_FULL))
-            .hover(|s| s.bg(move || palette.get().row_hover))
-            .child(dynamic(move || icon(glyph(), Icon::ICON_SIZE, tint))),
-        focus::REPEAT,
-        focus,
-        palette,
-    )
-}
-
-/// The Now Playing toggle: the egui bar's `ToggleExpanded`, flipped through
-/// the session's view mode and mirrored to the nav signal the stage reads.
-fn now_playing_toggle(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
-    let palette = state.palette;
-    let open = move || state.nav.get().view_mode == riff_backend::app::state::ViewMode::NowPlaying;
-    let glyph = move || if open() { Icon::Collapse } else { Icon::Expand };
-    view()
-        .on_press(move || {
-            if open() {
-                crate::screens::now_playing::close(model, state);
-            } else {
-                crate::screens::now_playing::open(model, state);
-            }
-        })
-        .test_id("now-playing-toggle")
-        .label(move || {
-            if open() {
-                "Close Now Playing"
-            } else {
-                "Now Playing"
-            }
-        })
-        .p(px(tokens::SPACE_SM))
-        .rounded(px(tokens::RADIUS_FULL))
-        .hover(|s| s.bg(move || palette.get().row_hover))
-        .child(dynamic(move || {
-            icon(glyph(), Icon::ICON_SIZE, move || palette.get().ink)
-        }))
-}
-
-/// The queue panel's toggle: the egui bar's `ToggleQueue`, opening the panel
-/// above the bar.
-fn queue_toggle(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
-    let palette = state.palette;
-    let open = move || state.queue_open.get();
-    let tint = move || {
-        if open() {
-            palette.get().brand_primary
-        } else {
-            palette.get().ink
-        }
-    };
-    view()
-        .on_press(move || toggle_queue(model))
-        .test_id("queue-toggle")
-        .label(move || if open() { "Close queue" } else { "Open queue" })
-        .p(px(tokens::SPACE_SM))
-        .rounded(px(tokens::RADIUS_FULL))
-        .hover(|s| s.bg(move || palette.get().row_hover))
-        .child(icon(Icon::ListMusic, Icon::ICON_SIZE, tint))
-}
-
-/// Flip the queue panel's flag: the session field plus the signal mirror.
 fn toggle_queue(model: Stored<UiModel>) {
     let open = model.with(|m| m.state.queue_open);
     let next = model.with(|m| {
@@ -445,64 +551,33 @@ fn toggle_queue(model: Stored<UiModel>) {
     open.set(next);
 }
 
-/// `"1/2"` — the egui bar's queue readout; nothing while the queue is
-/// empty.
+/// `"1/12"` — the egui bar's queue readout, monospace and right-aligned in
+/// its reserved 52 px, `0/0` while nothing is queued.
 fn queue_position(state: UiState) -> impl IntoElement {
     let palette = state.palette;
     let line = move || {
         let view = state.playback.get();
-        if view.queue_len > 0 {
-            format!("{}/{}", view.queue_index + 1, view.queue_len)
+        if view.queue_len == 0 {
+            "0/0".to_owned()
         } else {
-            String::new()
+            format!("{}/{}", view.queue_index + 1, view.queue_len)
         }
     };
     text(line)
+        .min_w(px(tokens::PLAYERBAR_QUEUE_LABEL_W))
+        .number_of_lines(1u32)
         .text_xs()
-        .text_color(move || palette.get().ink_3)
+        .font_family(MONO_FAMILY)
+        .text_right()
+        .text_color(move || palette.get().ink_2)
         .test_id("queue-position")
 }
 
-fn mute(model: Stored<UiModel>, state: UiState, focus: Signal<Option<usize>>) -> impl IntoElement {
-    let palette = state.palette;
-    let muted = move || state.playback.get().muted;
-    let glyph = move || {
-        if muted() {
-            Icon::VolumeMuted
-        } else {
-            Icon::VolumeHigh
-        }
-    };
-    let tint = move || {
-        if muted() {
-            palette.get().brand_primary
-        } else {
-            palette.get().ink
-        }
-    };
-    ring(
-        view()
-            .on_press(move || {
-                model.with(|m| {
-                    m.rt.ui_transport
-                        .toggle_mute(&mut m.rt.playback.lock_or_recover());
-                });
-            })
-            .test_id("volume-mute")
-            .label("Mute")
-            .p(px(tokens::SPACE_SM))
-            .rounded(px(tokens::RADIUS_FULL))
-            .hover(|s| s.bg(move || palette.get().row_hover))
-            .child(dynamic(move || icon(glyph(), Icon::ICON_SIZE, tint))),
-        focus::MUTE,
-        focus,
-        palette,
-    )
-}
-
 /// The volume slider: `0..=1`, reading the session's `current_volume` —
-/// which keeps its value while muted, so unmuting restores the level
-/// (the egui bar's contract).
+/// which keeps its value while muted, so unmuting restores the level (the
+/// egui bar's contract). The thumb is permanent and 10 px, the marker that
+/// says this bar always has a position; the seek bar's appears on hover
+/// instead.
 // Same step-quantized f64-to-f32 handoff as the seek slider above.
 #[allow(clippy::cast_possible_truncation)]
 fn volume(model: Stored<UiModel>, state: UiState) -> nsh_base::SliderElement {
@@ -514,7 +589,7 @@ fn volume(model: Stored<UiModel>, state: UiState) -> nsh_base::SliderElement {
         .min(0.0)
         .max(1.0)
         .step(0.01)
-        .w(px(tokens::COLUMN_MIN_W))
+        .w(px(tokens::PLAYERBAR_VOLUME_W))
         .on_change(move |value: &SliderValue| {
             let level = value.start() as f32;
             model.with(|m| {
@@ -522,52 +597,154 @@ fn volume(model: Stored<UiModel>, state: UiState) -> nsh_base::SliderElement {
                     .set_volume(&mut m.rt.playback.lock_or_recover(), level);
             });
         });
-    slider_parts(slider, palette)
+    volume_parts(slider, palette)
 }
 
-/// A ghost whose glyph tints with the brand while `active` holds — the
-/// shuffle case; the repeat and mute glyphs swap by mode and tint inline.
+/// The volume surface's anatomy: the same 4 px rail and brand fill as the
+/// seek row, with the standing 10 px ink thumb and a 32 px hit band.
+#[must_use]
+pub fn volume_parts(
+    slider: nsh_base::SliderElement,
+    palette: Signal<Palette>,
+) -> nsh_base::SliderElement {
+    slider
+        .track_class("w-full justify-center")
+        .track_style(|s| s.h(px(tokens::PLAYERBAR_GHOST_BTN)))
+        .indicator_class("w-full")
+        .indicator_style(|s| {
+            s.h(px(tokens::SEEK_TRACK_H))
+                .rounded(px(tokens::RADIUS_FULL))
+                .bg(move || palette.get().surface_3)
+        })
+        .range_class("h-full")
+        .range_style(|s| {
+            s.rounded(px(tokens::RADIUS_FULL))
+                .bg(move || palette.get().brand_primary)
+        })
+        .thumb_style(|s| {
+            s.w(px(tokens::PLAYERBAR_VOLUME_THUMB))
+                .h(px(tokens::PLAYERBAR_VOLUME_THUMB))
+                .rounded(px(tokens::RADIUS_FULL))
+                .bg(move || palette.get().ink)
+        })
+}
+
+/// The expand toggle at the bar's right corner: the corner-bracket glyph
+/// flips to the collapse variant while the enlarged view is up, and the
+/// tint engages with it.
+fn expand_toggle(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
+    let palette = state.palette;
+    let open = move || state.nav.get().view_mode == ViewMode::NowPlaying;
+    let tint = move || {
+        if open() {
+            palette.get().brand_primary
+        } else {
+            palette.get().ink_2
+        }
+    };
+    let hot = move || {
+        if open() {
+            palette.get().brand_primary
+        } else {
+            palette.get().ink
+        }
+    };
+    view()
+        .group()
+        .on_press(move || {
+            if open() {
+                crate::screens::now_playing::close(model, state);
+            } else {
+                crate::screens::now_playing::open(model, state);
+            }
+        })
+        .test_id("now-playing-toggle")
+        .label(move || {
+            if open() {
+                "Exit expanded player"
+            } else {
+                "Expand player"
+            }
+        })
+        .w(px(tokens::PLAYERBAR_GHOST_BTN))
+        .h(px(tokens::PLAYERBAR_GHOST_BTN))
+        .flex_shrink_0()
+        .items_center()
+        .justify_center()
+        .rounded(px(tokens::RADIUS_FULL))
+        .hover(|s| s.bg(move || palette.get().surface_2))
+        .active(|s| s.bg(move || palette.get().surface_3))
+        .child(dynamic(move || {
+            icon(
+                if open() { Icon::Collapse } else { Icon::Expand },
+                tokens::PLAYERBAR_GLYPH,
+                tint,
+            )
+            .group_hover(move |s| s.text_color(hot))
+        }))
+}
+
+/// A circular ghost control: a 32 px disc, invisible until hovered (then a
+/// `surface_2` wash, `surface_3` while pressed), carrying a 16 px glyph in
+/// `ink_2` that warms to `ink` under the pointer. An active mode tints the
+/// glyph brand in every state, the egui toggles' precedence.
 #[allow(clippy::too_many_arguments)]
-fn ghost_active(
+fn ghost(
     palette: Signal<Palette>,
     focus: Signal<Option<usize>>,
-    glyph: Icon,
-    slot: usize,
+    glyph: impl Fn() -> Icon + Copy + 'static,
+    slot: Option<usize>,
     id: &'static str,
     label: &'static str,
     active: impl Fn() -> bool + Copy + 'static,
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
-    let tint = move || {
+    let rest = move || {
+        if active() {
+            palette.get().brand_primary
+        } else {
+            palette.get().ink_2
+        }
+    };
+    let hot = move || {
         if active() {
             palette.get().brand_primary
         } else {
             palette.get().ink
         }
     };
-    ring(
-        view()
-            .on_press(on_press)
-            .test_id(id)
-            .label(label)
-            .p(px(tokens::SPACE_SM))
+    let element = view()
+        .group()
+        .on_press(on_press)
+        .test_id(id)
+        .label(label)
+        .w(px(tokens::PLAYERBAR_GHOST_BTN))
+        .h(px(tokens::PLAYERBAR_GHOST_BTN))
+        .flex_shrink_0()
+        .items_center()
+        .justify_center()
+        .hover(|s| s.bg(move || palette.get().surface_2))
+        .active(|s| s.bg(move || palette.get().surface_3))
+        .child(dynamic(move || {
+            icon(glyph(), tokens::PLAYERBAR_GLYPH, rest).group_hover(move |s| s.text_color(hot))
+        }));
+    match slot {
+        Some(slot) => ring(element, slot, focus, palette)
             .rounded(px(tokens::RADIUS_FULL))
-            .hover(|s| s.bg(move || palette.get().row_hover))
-            .child(icon(glyph, Icon::ICON_SIZE, tint)),
-        slot,
-        focus,
-        palette,
-    )
+            .into_element(),
+        None => element.rounded(px(tokens::RADIUS_FULL)).into_element(),
+    }
 }
 
-/// The bar's clock: whole seconds as `m:ss`, the egui seek row's readout
-/// shape. `max(0.0)` bounds the value first, so the cast cannot truncate a
-/// negative into a huge magnitude.
+/// The bar's clock: whole seconds as `mm:ss`, zero-padded like the egui seek
+/// row's readouts so the digits keep their place as they count. `max(0.0)`
+/// bounds the value first, so the cast cannot truncate a negative into a
+/// huge magnitude.
 #[must_use]
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 pub fn mmss(secs: f32) -> String {
     let whole = secs.max(0.0).round() as u64;
-    format!("{}:{:02}", whole / 60, whole % 60)
+    format!("{:02}:{:02}", whole / 60, whole % 60)
 }
 
 #[cfg(test)]
@@ -575,9 +752,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_clock_reads_minutes_seconds() {
-        assert_eq!(mmss(0.0), "0:00");
-        assert_eq!(mmss(74.4), "1:14");
-        assert_eq!(mmss(-3.0), "0:00");
+    fn the_clock_reads_zero_padded_minutes_and_seconds() {
+        assert_eq!(mmss(0.0), "00:00");
+        assert_eq!(mmss(74.4), "01:14");
+        assert_eq!(mmss(-3.0), "00:00");
     }
 }

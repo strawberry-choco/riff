@@ -6,9 +6,9 @@
 //! The screen is a view mode of the shell: the titlebar's Settings control
 //! opens it, Back returns to the Library view. The rail is page navigation
 //! only, the page header names the page and carries Back, and the page body
-//! is a column of headed cards on a bounded content column — a setting reads
-//! as a label, its explanation, and the control that owns it, never as a
-//! bare row on the window's background.
+//! is a column of headed cards across the page's width — a setting reads as
+//! a label, its explanation, and the control that owns it, never as a bare
+//! row on the window's background.
 
 pub mod about;
 pub mod advanced;
@@ -43,31 +43,19 @@ pub fn screen(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
             scroll()
                 .flex_1()
                 .flex_col()
+                .gap(px(tokens::SPACE_XXL))
                 .p(px(tokens::SPACE_XXL))
                 .test_id("settings-page")
-                // The row is load-bearing: it is what lets the fixed-width
-                // column shrink on a narrow window, which a column child
-                // cannot do on its own cross axis.
-                .child(
-                    view().flex_row().child(
-                        view()
-                            .w(px(tokens::SETTINGS_COLUMN_W))
-                            .flex_shrink(1.0)
-                            .flex_col()
-                            .gap(px(tokens::SPACE_XXL))
-                            .child(header(model, state))
-                            .child(dynamic(move || {
-                                // Rebuild on a session change so a toggle
-                                // flips its own row without a page-local
-                                // signal; typing in a field writes only
-                                // that field's draft, so the rebuild never
-                                // interrupts it.
-                                let _ = state.settings.get();
-                                let _ = state.library_paths.get();
-                                page(model, state)
-                            })),
-                    ),
-                ),
+                .child(header(model, state))
+                .child(dynamic(move || {
+                    // Rebuild on a session change so a toggle flips its own
+                    // row without a page-local signal; typing in a field
+                    // writes only that field's draft, so the rebuild never
+                    // interrupts it.
+                    let _ = state.settings.get();
+                    let _ = state.library_paths.get();
+                    page(model, state)
+                })),
         )
 }
 

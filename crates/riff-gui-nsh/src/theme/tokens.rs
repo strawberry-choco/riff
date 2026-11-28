@@ -147,10 +147,6 @@ pub const SWITCH_INSET: f32 = 2.0;
 /// The settings radio's box, and the dot it carries when selected.
 pub const RADIO_D: f32 = 16.0;
 pub const RADIO_DOT: f32 = 8.0;
-/// The settings content column: cards stop stretching once the stage is
-/// wider than this, so a setting's label and its control stay one glance
-/// apart on a large window.
-pub const SETTINGS_COLUMN_W: f32 = 640.0;
 
 /// The 1 px hairline border: the width every separator, panel edge and
 /// focus ring paints at. The egui shell spoke this width as a bare `1.0`

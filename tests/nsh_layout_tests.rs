@@ -152,6 +152,57 @@ fn inside(nodes: &[LayoutNode], node: &LayoutNode, ancestor: &LayoutNode) -> boo
     }
 }
 
+/// The width of the node carrying `test_id`, laid out.
+fn width_of(app: &Headless, test_id: &str) -> f32 {
+    let nodes = app.screen().layout_nodes();
+    by_test_id(&nodes, test_id).bounds.size.width.0
+}
+
+#[test]
+fn the_settings_page_takes_the_width_the_window_gives_it() {
+    let mut app = Headless::start(layout_desktop()).unwrap();
+    app.wait_for("id:player-bar").unwrap();
+    app.press("id:settings-open").unwrap();
+    app.wait_for("id:settings-library").unwrap();
+
+    let padding = 2.0 * riff_gui_nsh::theme::tokens::SPACE_XXL;
+    let at = |app: &Headless| -> (f32, f32) {
+        (
+            width_of(app, "settings-page"),
+            width_of(app, "settings-library"),
+        )
+    };
+
+    let (page, content) = at(&app);
+    assert!(
+        (content - (page - padding)).abs() < 0.5,
+        "the content column is {content} px in a {page} px page"
+    );
+
+    app.set_viewport(size(px(1600.0), px(800.0))).unwrap();
+    let (wide_page, wide_content) = at(&app);
+    assert!(
+        (wide_content - (wide_page - padding)).abs() < 0.5,
+        "the content column is {wide_content} px in a {wide_page} px page"
+    );
+    assert!(
+        wide_content - content >= 300.0,
+        "a 320 px wider window grew the content column by {} px",
+        wide_content - content
+    );
+
+    app.set_viewport(size(px(900.0), px(800.0))).unwrap();
+    let (narrow_page, narrow_content) = at(&app);
+    assert!(
+        (narrow_content - (narrow_page - padding)).abs() < 0.5,
+        "the content column is {narrow_content} px in a {narrow_page} px page"
+    );
+    assert!(
+        narrow_content < content - 300.0,
+        "a 380 px narrower window shrank the content column to {narrow_content} px"
+    );
+}
+
 #[test]
 fn the_inspector_cover_keeps_its_ratio_and_the_title_stays_below_it() {
     let mut app = Headless::start(layout_desktop()).unwrap();

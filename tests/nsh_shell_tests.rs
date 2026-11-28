@@ -1477,6 +1477,10 @@ fn the_artists_walk_lands_on_albums_then_tracks() {
         .expect("the artist's albums");
     app.wait_for("id:column-artists >> label:Quiet Foxes")
         .expect("the parent column stays mounted");
+    app.wait_for("id:inspector-header >> text:Artist")
+        .expect("the artist's readout is the deepest selection");
+    app.wait_for("id:inspector >> text:1 album")
+        .expect("the artist's album count");
 
     app.press("id:column-artist-albums >> id:entity-row >> nth=0")
         .unwrap();
@@ -1511,6 +1515,43 @@ fn the_albums_root_walks_to_its_tracks() {
         .expect("both rows");
 }
 
+/// Selecting an album opens that album in the stage's rightmost column. The
+/// inspector resolves the live selection, the selected track first and the
+/// deepest entity of the drill-down path (`album > artist > genre`) next, so
+/// an album row press reads the album's title, artist-year line, aggregated
+/// tag section and details, and a track press takes the panel back to the
+/// track.
+#[test]
+fn selecting_an_album_opens_its_readout_in_the_inspector() {
+    let mut app = start_browse();
+    app.press("id:nav-albums").unwrap();
+    app.wait_for("id:column-albums >> label:Neon Tide")
+        .expect("the albums root");
+
+    app.press("id:column-albums >> id:entity-row >> nth=0")
+        .unwrap();
+    app.wait_for("id:column-tracks >> text:Neon One")
+        .expect("the album's tracks open");
+
+    app.wait_for("id:inspector-header >> text:Album")
+        .expect("the readout's chip names the album");
+    app.wait_for("id:inspector >> text:Paper Lanterns \u{b7} 2024")
+        .expect("the album's artist and year line");
+    app.wait_for("id:inspector >> text:/(different)/")
+        .expect("the two tracks' titles aggregate to (different)");
+    app.wait_for("id:inspector >> text:2")
+        .expect("the album's track count");
+    app.wait_for_gone("text:Nothing selected", Duration::from_secs(2))
+        .expect("the empty state gave way to the album readout");
+
+    app.press("id:column-tracks >> id:track-row >> nth=1")
+        .unwrap();
+    app.wait_for("id:inspector-header >> text:Track")
+        .expect("the track selection wins the panel");
+    app.wait_for("id:inspector >> text:Neon Two")
+        .expect("the track readout");
+}
+
 /// The Genres walk: genre, its artists, an artist's genre albums, and the
 /// album's genre-scoped tracks, four columns deep.
 #[test]
@@ -1526,6 +1567,10 @@ fn the_genres_walk_reaches_the_tracks() {
         .unwrap();
     app.wait_for("id:column-genre-artists >> label:Paper Lanterns")
         .expect("the genre's artists");
+    app.wait_for("id:inspector-header >> text:Genre")
+        .expect("the genre's readout is the deepest selection");
+    app.wait_for("id:inspector >> text:4 tracks")
+        .expect("the genre's track count");
 
     app.press("id:column-genre-artists >> id:entity-row >> nth=0")
         .unwrap();

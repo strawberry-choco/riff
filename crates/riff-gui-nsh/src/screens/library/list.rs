@@ -188,10 +188,10 @@ fn facts_from(index: usize, track: Option<Arc<Track>>) -> TrackRowView {
 /// and the lookahead, clamped to the listing. Rows the window already holds
 /// are kept (no re-read); the missing ones are read in ascending index
 /// order — the sorted-read discipline P0 correction 22 asks for. Covers are
-/// asked for over their own, narrower window ([`cover_bounds`]): ahead of the
-/// viewport, but bounded by what the View half can hold. No signal is written
-/// here: the covers repaint through the pump's revision bump, the rows
-/// through the cells' own rebinds.
+/// asked for over their own, narrower window ([`window_bounds`] with
+/// [`COVER_LOOKAHEAD`]): ahead of the viewport, but bounded by what the View
+/// half can hold. No signal is written here: the covers repaint through the
+/// pump's revision bump, the rows through the cells' own rebinds.
 pub fn prefetch(model: Stored<UiModel>, state: &UiState, viewable: (usize, usize)) {
     prefetch_as(model, state, viewable, Listing::Flat);
 }
@@ -209,10 +209,10 @@ pub(crate) fn prefetch_as(
 ) {
     let (first, last) = viewable;
     let total = state.list_total.get();
-    let Some((start, end)) = window_bounds(first, last, total) else {
+    let Some((start, end)) = window_bounds(first, last, total, PREFETCH_LOOKAHEAD) else {
         return;
     };
-    let Some((cover_start, cover_end)) = cover_bounds(first, last, total) else {
+    let Some((cover_start, cover_end)) = window_bounds(first, last, total, COVER_LOOKAHEAD) else {
         return;
     };
     model.with(|m| {
@@ -231,37 +231,33 @@ pub(crate) enum Listing {
     Album,
 }
 
-/// The prefetch window's clamped bounds over `[start, end]`, or `None` when
-/// the range holds nothing: a report computed against an older, larger
+/// The window's clamped bounds over the report `[first, last]`, reaching
+/// `lookahead` rows ahead of it and [`PREFETCH_LOOKBACK`] behind, or `None`
+/// when the range holds nothing: a report computed against an older, larger
 /// total can clamp below its own start once the listing shrinks under it
 /// (a library shrink while scrolled deep), and an inverted range would
-/// underflow the refill's length arithmetic.
+/// underflow the refill's length arithmetic. Each caller chooses its reach —
+/// the row window [`PREFETCH_LOOKAHEAD`], the cover window [`COVER_LOOKAHEAD`]
+/// — so the cover window can never outrun the row window.
 #[must_use]
-fn window_bounds(first: usize, last: usize, total: usize) -> Option<(usize, usize)> {
+fn window_bounds(
+    first: usize,
+    last: usize,
+    total: usize,
+    lookahead: usize,
+) -> Option<(usize, usize)> {
     if total == 0 {
         return None;
     }
     let start = first.saturating_sub(PREFETCH_LOOKBACK);
-    let end = last.saturating_add(PREFETCH_LOOKAHEAD).min(total - 1);
-    (start <= end).then_some((start, end))
-}
-
-/// The cover-ask window over the report `[first, last]`, or `None` when the
-/// listing holds nothing. Deliberately narrower than [`window_bounds`] — see
-/// [`COVER_LOOKAHEAD`] — and never wider, so every row it names is one the
-/// row refill just read.
-#[must_use]
-fn cover_bounds(first: usize, last: usize, total: usize) -> Option<(usize, usize)> {
-    if total == 0 {
-        return None;
-    }
-    let start = first.saturating_sub(PREFETCH_LOOKBACK);
-    let end = last.saturating_add(COVER_LOOKAHEAD).min(total - 1);
+    let end = last.saturating_add(lookahead).min(total - 1);
     (start <= end).then_some((start, end))
 }
 
 /// Fill the window over `[start, end]`, keeping the rows it already holds
-/// and reading the missing ones ascending. `start` may not exceed `end` —
+/// and reading the missing ones ascending. The missing rows are [`track_at`]'s
+/// read, so the warm window and the keyboard traversal can never disagree
+/// about which row an index is. `start` may not exceed `end` —
 /// [`window_bounds`] guarantees it for the handler.
 pub(crate) fn refill_window(model: &mut UiModel, start: usize, end: usize, kind: Listing) {
     if let Some((held_start, held_end)) = model.list_window.covers()
@@ -286,27 +282,22 @@ pub(crate) fn refill_window(model: &mut UiModel, start: usize, end: usize, kind:
         }
     }
     // The reads, ascending — the projection's page fetches stay sequential
-    // and the FIFO window cache never thrashes (the span is bounded). The
-    // album listing's rows are already in hand (one read per stage build),
-    // so its refill copies with no store read at all.
+    // and the FIFO window cache never thrashes (the span is bounded). Each
+    // missing row is the traversal's own read ([`track_at`]), so a listing
+    // kind is added in one place: the window it probes is empty here (the
+    // rows were taken above), and the album kind copies the stage's display
+    // copy, so its refill still costs no store read at all.
     for index in &missing {
-        rows[*index - start] = match kind {
-            Listing::Flat => reads::track_row(
-                &mut model.rt.session_views,
-                model.list_window.query(),
-                model.list_window.sort(),
-                *index,
-            ),
-            Listing::Album => model.album_rows.get(*index).cloned(),
-        };
+        rows[*index - start] = track_at(model, *index, kind);
     }
     model.list_window.fill(start, rows);
 }
 
 /// Ask the View half for every row of the cover window `[start, end]`, in
 /// ascending row order; the decision half's arrived and in-flight sets absorb
-/// the repeats. The window is [`cover_bounds`]', a subset of the row window
-/// the refill just filled, so every row it names is in hand.
+/// the repeats. The window is [`window_bounds`]' with [`COVER_LOOKAHEAD`], a
+/// subset of the row window the refill just filled, so every row it names is
+/// in hand.
 fn want_covers(model: &mut UiModel, start: usize, end: usize) {
     for index in start..=end {
         let Some(track) = model.list_window.row(index) else {
@@ -406,16 +397,19 @@ mod tests {
         // the library shrank to 100: the clamp pins the end below the
         // start, and the bounds answer None instead of underflowing the
         // refill's length arithmetic.
-        let bounds = window_bounds(40000, 40028, 100);
+        let bounds = window_bounds(40000, 40028, 100, PREFETCH_LOOKAHEAD);
         assert_eq!(bounds, None, "the shrunk total yields no window");
         // The healthy cases stand: the full clamp, and the last row's tail.
-        assert_eq!(window_bounds(0, 28, 50_000), Some((0, 278)));
         assert_eq!(
-            window_bounds(49_990, 49_999, 50_000),
+            window_bounds(0, 28, 50_000, PREFETCH_LOOKAHEAD),
+            Some((0, 278))
+        );
+        assert_eq!(
+            window_bounds(49_990, 49_999, 50_000, PREFETCH_LOOKAHEAD),
             Some((49_940, 49_999))
         );
         assert_eq!(
-            window_bounds(10, 20, 0),
+            window_bounds(10, 20, 0, PREFETCH_LOOKAHEAD),
             None,
             "an empty listing has no window"
         );
@@ -429,7 +423,17 @@ mod tests {
         // viewport's covers, and every later report would re-ask them — the
         // tiles flip between art and placeholder while the list scrolls.
         let (first, last) = (20_000, 20_019);
-        let (start, end) = cover_bounds(first, last, 50_000).expect("a cover window");
+        let (start, end) =
+            window_bounds(first, last, 50_000, COVER_LOOKAHEAD).expect("a cover window");
+        // The invariant the narrower reach exists for: the cover window lies
+        // inside the row window for the same report, so every row the covers
+        // are asked for is one the refill already read.
+        let (row_start, row_end) =
+            window_bounds(first, last, 50_000, PREFETCH_LOOKAHEAD).expect("a row window");
+        assert!(
+            row_start <= start && end <= row_end,
+            "the cover window [{start}, {end}] lies inside the row window [{row_start}, {row_end}]"
+        );
         let key = |index: usize| {
             crate::bridge::covers::cover_cache_key(
                 &format!("/music/{index:05}.wav"),

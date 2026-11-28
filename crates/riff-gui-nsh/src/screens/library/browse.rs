@@ -31,8 +31,8 @@ use crate::shell::Focus;
 use crate::theme::tokens;
 
 /// The single-list stage's shell: the listing beside the inspector — the
-/// flat stage's shape and the playlist and smart-list stages'. The browse
-/// sections compose their own columns in [`stage`].
+/// flat stage's shape, the Folders stage's and the smart-list stages'. The
+/// browse sections compose their own columns in [`stage`].
 pub(crate) fn stage_shell(
     model: Stored<UiModel>,
     state: UiState,
@@ -398,10 +398,7 @@ pub fn select_entity(model: Stored<UiModel>, level: usize, selection: BrowserSel
     nav = model.with(|m| {
         let mut library = m.rt.library.lock_or_recover();
         library.select_at(level, selection);
-        nav.view_mode = library.view_mode;
-        nav.browse_mode = library.browse_mode;
-        nav.library_section = library.library_section;
-        library.browser_path.clone_into(&mut nav.browser_path);
+        crate::model::mirror_view_fields(&library, &mut nav);
         nav
     });
     nav_signal.set(nav);

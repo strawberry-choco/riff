@@ -35,19 +35,6 @@ pub struct TrackMenuSubject {
     pub playlist: Option<PlaylistId>,
 }
 
-impl TrackMenuSubject {
-    /// A resolved track row outside any playlist (every Library listing).
-    #[must_use]
-    pub fn library(id: TrackId, favorite: bool) -> Self {
-        Self {
-            id,
-            favorite,
-            resolved: true,
-            playlist: None,
-        }
-    }
-}
-
 /// Open the menu at the context event's page position. Opening selects the
 /// row first, exactly the egui host's order.
 pub fn open_track_menu(model: Stored<UiModel>, subject: TrackMenuSubject, at: Point<Points>) {

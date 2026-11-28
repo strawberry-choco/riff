@@ -8,9 +8,7 @@
 //! still read so a device with it on paints no hover transitions the
 //! framework would otherwise run.
 
-use nsh_base::{SliderValue, slider};
 use nsh_core::prelude::*;
-use riff_backend::app::MutexExt;
 use riff_backend::app::state::ViewMode;
 use riff_backend::domain::Track;
 use std::sync::Arc;
@@ -19,7 +17,7 @@ use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
 use crate::components::cover;
 use crate::components::empty_state;
-use crate::shell::player_bar::{mmss, seek_parts};
+use crate::shell::player_bar::{mmss, seek_slider};
 use crate::theme::icons::{Icon, icon};
 use crate::theme::tokens;
 
@@ -79,11 +77,9 @@ fn body(model: Stored<UiModel>, state: UiState) -> AnyElement {
             .items_center()
             .justify_center()
             .py(px(tokens::SPACE_LG))
-            .child(empty_state::state(
-                palette,
-                "Nothing playing",
-                "Play a track to see it here.",
-            ))
+            .child(empty_state::state(palette, "Nothing playing", || {
+                "Play a track to see it here.".to_owned()
+            }))
             .into_element();
     };
     let cover_id = track.id.0.clone();
@@ -163,38 +159,12 @@ fn seek_row(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                 .text_xs()
                 .text_color(move || palette.get().ink_2),
         )
-        .child(seek_slider(model, state).flex_1())
+        .child(seek_slider(model, state, "now-playing-seek-slider").flex_1())
         .child(
             text(move || total_text.map_or_else(|| "--:--".to_owned(), mmss))
                 .text_xs()
                 .text_color(move || palette.get().ink_2),
         )
-}
-
-// The step-quantized f64-to-f32 handoff the player bar's sliders use.
-#[allow(clippy::cast_possible_truncation)]
-fn seek_slider(model: Stored<UiModel>, state: UiState) -> nsh_base::SliderElement {
-    let palette = state.palette;
-    let slider = slider()
-        .test_id("now-playing-seek-slider")
-        .accessibility_label("Seek")
-        .value(move || {
-            let view = state.playback.get();
-            view.duration_secs
-                .map(|total| SliderValue::Single(f64::from(view.position_secs.min(total))))
-        })
-        .min(0.0)
-        .max(move || f64::from(state.playback.get().duration_secs.unwrap_or(1.0)))
-        .step(0.1)
-        .disabled(move || state.playback.get().duration_secs.is_none())
-        .on_change(move |value: &SliderValue| {
-            let target = value.start() as f32;
-            model.with(|m| {
-                let session = m.rt.playback.lock_or_recover();
-                m.rt.ui_transport.seek(&session, target);
-            });
-        });
-    seek_parts(slider, palette)
 }
 
 /// Up Next: the queue's window, each row promoting on click. The identity, the

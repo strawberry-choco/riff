@@ -357,6 +357,13 @@ fn the_settings_toggle_writes_the_session() {
     app.press("id:flow-read-session").unwrap();
     app.wait_for("text:flow session advanced true")
         .expect("Advanced mode reached the session");
+
+    app.press("id:settings-page-library").unwrap();
+    app.wait_for("id:settings-library").unwrap();
+    app.press("id:library-add").unwrap();
+    app.wait_for("id:settings-status").unwrap();
+    app.wait_for("text:Enter a folder path")
+        .expect("the empty draft's refusal stands in the page's status line");
 }
 
 #[test]

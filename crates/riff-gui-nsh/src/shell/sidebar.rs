@@ -322,16 +322,7 @@ fn create_row(model: Stored<UiModel>, state: UiState) -> AnyElement {
                 ),
         )
         .child(dynamic(move || {
-            state.playlist_error.get().map_or_else(
-                || view().into_element(),
-                |reason| {
-                    text(move || reason.clone())
-                        .text_xs()
-                        .text_color(move || palette.get().error)
-                        .test_id("playlist-error")
-                        .into_element()
-                },
-            )
+            crate::screens::playlists::error_line(state)
         }))
         .into_element()
 }
@@ -378,7 +369,7 @@ fn smart_lists_header(model: Stored<UiModel>, state: UiState) -> impl IntoElemen
         )
         .child(
             view()
-                .on_press(move || crate::screens::smart_playlists::editor::create_new(model, state))
+                .on_press(move || crate::screens::smart_playlists::editor::create_new(state))
                 .test_id("smart-list-create")
                 .label("New smart playlist")
                 .p(px(tokens::SPACE_XS))

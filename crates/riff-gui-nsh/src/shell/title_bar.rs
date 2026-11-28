@@ -68,7 +68,7 @@ pub fn bar(
         .gap(px(tokens::SPACE_LG))
         .window_drag(true)
         .bg(move || palette.get().surface)
-        .border_b(px(1.0))
+        .border_b(px(tokens::BORDER_HAIRLINE))
         .border_color(move || palette.get().line)
         .test_id("titlebar")
         .child(left_cluster(palette, state))
@@ -208,7 +208,8 @@ fn search_field(
             })
             .on_key_down(move |event: &nsh_core::keyboard::KeyEvent| {
                 if event.key == "Escape" {
-                    crate::screens::library::search::escape(model, query_clear, search_ref);
+                    query_clear.set(String::new());
+                    crate::screens::library::search::escape(model, search_ref);
                 }
             })
             .placeholder("Search")

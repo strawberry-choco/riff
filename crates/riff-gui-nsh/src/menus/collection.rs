@@ -9,9 +9,7 @@ use nsh_core::prelude::*;
 
 use crate::bridge::UiModel;
 
-use super::{
-    CollectionTarget, add_batch_to_queue, play_batch, play_next_batch, shuffle_batch, target_ids,
-};
+use super::{CollectionTarget, add_batch_to_queue, play_batch, play_next_batch, shuffle_batch};
 
 /// Open the menu at the context event's page position.
 pub fn open_collection_menu(model: Stored<UiModel>, target: CollectionTarget, at: Point<Points>) {
@@ -28,17 +26,26 @@ pub fn collection_menu_items(model: Stored<UiModel>, target: &CollectionTarget) 
     let shuffle = target.clone();
     vec![
         MenuItem::new("Play").on_select(move || {
-            play_batch(model, model.with(|m| target_ids(m, &play)));
+            play_batch(
+                model,
+                model.with(|m| play.track_ids(&mut m.rt.session_views)),
+            );
         }),
         MenuItem::new("Play Next").on_select(move || {
-            let tracks = model.with(|m| target_ids(m, &next));
+            let tracks = model.with(|m| next.track_ids(&mut m.rt.session_views));
             play_next_batch(model, &tracks);
         }),
         MenuItem::new("Add to Queue").on_select(move || {
-            add_batch_to_queue(model, model.with(|m| target_ids(m, &queue)));
+            add_batch_to_queue(
+                model,
+                model.with(|m| queue.track_ids(&mut m.rt.session_views)),
+            );
         }),
         MenuItem::new("Shuffle").on_select(move || {
-            shuffle_batch(model, model.with(|m| target_ids(m, &shuffle)));
+            shuffle_batch(
+                model,
+                model.with(|m| shuffle.track_ids(&mut m.rt.session_views)),
+            );
         }),
     ]
 }

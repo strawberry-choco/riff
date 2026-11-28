@@ -74,8 +74,6 @@ pub fn App() -> impl IntoElement {
     #[cfg(debug_assertions)]
     let show_fixture = crate::screens::dev_tokens::install_switcher(palette);
     #[cfg(debug_assertions)]
-    show_fixture.set(false);
-    #[cfg(debug_assertions)]
     let show_readout = crate::screens::bridge_readout::install();
     #[cfg(debug_assertions)]
     crate::screens::bridge_readout::install_transport_keys(model);

@@ -16,8 +16,6 @@ use nsh_core::prelude::*;
 use riff_backend::app::MutexExt;
 
 use crate::bridge::UiModel;
-use crate::theme::icons::{Icon, icon};
-use crate::theme::tokens;
 
 /// One keystroke in the field: the session write and the signal mirror,
 /// outside the borrow. The pump's next tick retargets the listing (the
@@ -38,16 +36,15 @@ pub fn query_input(model: Stored<UiModel>, text: &str) {
 /// edited (the framework last pushed the empty initial, the native edit
 /// happened outside its diff), the windowed drive's one open gap,
 /// recorded in the trail.
-pub fn escape(model: Stored<UiModel>, value: Signal<String>, search: ElementRef) {
+pub fn escape(model: Stored<UiModel>, search: ElementRef) {
     query_input(model, "");
-    value.set(String::new());
     search.blur();
 }
 
 /// The empty state a listing shows, query-aware: the stage's own copy when
 /// no needle stands, the filtered copy (the query in the hint) when one
-/// does. The egui columns' empty copies ported; the anatomy is the shared
-/// empty state's, rebuilt here because the hint carries the query.
+/// does. The egui columns' empty copies ported; both branches are the
+/// shared empty block, this helper choosing the words alone.
 pub fn empty_state_for(
     palette: Signal<crate::theme::Palette>,
     query: impl Fn() -> String + Clone + 'static,
@@ -59,7 +56,10 @@ pub fn empty_state_for(
         move || query().is_empty()
     };
     when(is_plain, {
-        move || crate::components::empty_state::state(palette, plain.0, plain.1).into_element()
+        move || {
+            crate::components::empty_state::state(palette, plain.0, move || plain.1.to_owned())
+                .into_element()
+        }
     })
     .otherwise({
         let query = query.clone();
@@ -67,27 +67,10 @@ pub fn empty_state_for(
             let query = query.clone();
             let filtered_title = filtered.0;
             let filtered_hint = filtered.1;
-            view()
-                .flex_1()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap(px(tokens::SPACE_SM))
-                .test_id("empty-state")
-                .child(icon(Icon::Music, Icon::ICON_SIZE, move || {
-                    palette.get().ink_3
-                }))
-                .child(
-                    text(filtered_title)
-                        .text_sm()
-                        .text_color(move || palette.get().ink_2),
-                )
-                .child(
-                    text(move || format!("{} '{}'.", filtered_hint, query()))
-                        .text_xs()
-                        .text_color(move || palette.get().ink_3),
-                )
-                .into_element()
+            crate::components::empty_state::state(palette, filtered_title, move || {
+                format!("{} '{}'.", filtered_hint, query())
+            })
+            .into_element()
         }
     })
 }

@@ -567,15 +567,19 @@ pub(crate) fn choice_row(
         .child(view().flex_row().child(segments))
 }
 
-/// The page's status line, when one stands.
-pub(crate) fn status_line(state: UiState) -> AnyElement {
-    let palette = state.palette;
-    let Some(status) = state.settings_status.get() else {
+/// A status line: one message in the muted ink under its card or page, with
+/// the id its site gives it.
+pub(crate) fn status_line(
+    palette: Signal<Palette>,
+    message: Option<String>,
+    id: &'static str,
+) -> AnyElement {
+    let Some(message) = message else {
         return view().into_element();
     };
-    text(move || status.clone())
+    text(message)
         .text_xs()
         .text_color(move || palette.get().ink_2)
-        .test_id("settings-status")
+        .test_id(id)
         .into_element()
 }

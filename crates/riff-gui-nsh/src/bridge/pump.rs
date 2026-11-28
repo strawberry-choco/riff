@@ -65,7 +65,7 @@ struct TickOutcome {
     list_revision: Option<u64>,
     columns: Option<Arc<[StageRows]>>,
     folder_roots: Option<Arc<[PathBuf]>>,
-    custom_lists: Option<Result<Arc<[crate::model::CustomListRow]>, String>>,
+    custom_lists: Option<Arc<[crate::model::CustomListRow]>>,
     #[allow(clippy::option_option)]
     // Some(None) clears the signal when the open list goes; None keeps it.
     playlist_detail: Option<Option<crate::model::PlaylistDetail>>,
@@ -279,14 +279,8 @@ pub fn install(model: Stored<UiModel>) {
         if let Some(roots) = outcome.folder_roots {
             sigs.folder_roots.set(roots);
         }
-        if let Some(read) = outcome.custom_lists {
-            match read {
-                Ok(rows) => {
-                    sigs.custom_lists.set(rows);
-                    sigs.custom_lists_error.set(None);
-                }
-                Err(reason) => sigs.custom_lists_error.set(Some(reason)),
-            }
+        if let Some(rows) = outcome.custom_lists {
+            sigs.custom_lists.set(rows);
         }
         if let Some(detail) = outcome.playlist_detail {
             sigs.playlist_detail.set(detail);
@@ -558,25 +552,21 @@ fn tick(
     //     editor's load both read them. They move with the playlist
     //     generation (names and identity) and with the Library generation
     //     (membership is a query over tracks), so the same dirty flag
-    //     serves. The failure reason travels alone, never a degraded empty.
-    if sidebar_dirty || cache.custom_lists.is_none() {
-        match reads::try_custom_smart_playlists(&mut rt.session_views) {
-            Ok(lists) => {
-                let rows: Vec<crate::model::CustomListRow> = lists
-                    .into_iter()
-                    .map(|list| crate::model::CustomListRow {
-                        id: list.id,
-                        name: list.name,
-                    })
-                    .collect();
-                if cache.custom_lists.as_ref() != Some(&rows) {
-                    cache.custom_lists = Some(rows.clone());
-                    outcome.custom_lists = Some(Ok(rows.into()));
-                }
-            }
-            Err(reason) => {
-                outcome.custom_lists = Some(Err(reason));
-            }
+    //     serves. A failed read writes nothing; the sidebar's empty SMART
+    //     LISTS section is the failure's one representation.
+    if (sidebar_dirty || cache.custom_lists.is_none())
+        && let Ok(lists) = reads::try_custom_smart_playlists(&mut rt.session_views)
+    {
+        let rows: Vec<crate::model::CustomListRow> = lists
+            .into_iter()
+            .map(|list| crate::model::CustomListRow {
+                id: list.id,
+                name: list.name,
+            })
+            .collect();
+        if cache.custom_lists.as_ref() != Some(&rows) {
+            cache.custom_lists = Some(rows.clone());
+            outcome.custom_lists = Some(rows.into());
         }
     }
 

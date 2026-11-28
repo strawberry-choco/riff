@@ -13,12 +13,11 @@ use nsh_core::prelude::*;
 use riff_backend::app::MutexExt;
 
 use crate::bridge::UiModel;
-use crate::bridge::state::UiState;
 use crate::platform::window_state;
 use crate::theme::brand::MARK_SVG;
 
 /// Install the tray. Off desktops `set_tray` is a no-op.
-pub fn install(model: Stored<UiModel>, _state: UiState) {
+pub fn install(model: Stored<UiModel>) {
     let show = window_state::show;
     let play_pause = move || {
         model.with(|m| {

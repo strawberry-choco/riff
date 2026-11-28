@@ -166,11 +166,6 @@ pub(crate) fn shuffle_batch(model: Stored<UiModel>, ids: Vec<TrackId>) {
     play_batch(model, ids);
 }
 
-/// The batch a target names, read at dispatch time.
-pub(crate) fn target_ids(model: &mut UiModel, target: &CollectionTarget) -> Vec<TrackId> {
-    target.track_ids(&mut model.rt.session_views)
-}
-
 /// One playlist row's summary for the Add-to-Playlist submenu.
 #[derive(Debug, Clone)]
 pub(crate) struct PlaylistChoice {

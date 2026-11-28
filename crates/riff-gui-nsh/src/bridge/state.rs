@@ -87,12 +87,6 @@ pub struct UiState {
     /// bindings subscribe to). The stage empty copies and the folder tree's
     /// pruning read it; the pump never touches it.
     pub search: Signal<String>,
-    /// The search field's own text, the controlled value — in the bundle
-    /// (not the field's local signal) so the shell's Escape, the one
-    /// `When::Always` binding, can clear it: a native input's raw key path
-    /// serves custom views only, so the restore cannot ride a listener on
-    /// the field itself.
-    pub search_text: Signal<String>,
     /// The active browse plan's entity stages' rows (the artists/albums/
     /// genres columns), read and shaped by the pump — one batched read per
     /// entity stage build. `Flat`/`Tracks` render track rows out of the row
@@ -127,9 +121,6 @@ pub struct UiState {
     /// section read; written by the pump when the playlist generation or the
     /// library moves, and after a save.
     pub custom_lists: Signal<Arc<[CustomListRow]>>,
-    /// Why the custom-list read failed, if it did — the honest reason the
-    /// sidebar and editor show instead of an empty list.
-    pub custom_lists_error: Signal<Option<String>>,
     /// The opened user playlist's detail, refreshed by the pump when the
     /// playlist or library generation moves.
     pub playlist_detail: Signal<Option<PlaylistDetail>>,
@@ -210,7 +201,6 @@ impl UiState {
             notices: signal(Vec::new()),
             covers: signal(0),
             search: signal(String::new()),
-            search_text: signal(String::new()),
             columns: signal(Arc::from([])),
             folder_roots: signal(Arc::from([])),
             folder_open: signal(Arc::new(HashSet::new())),
@@ -218,7 +208,6 @@ impl UiState {
             tag_edit: signal(None),
             queue_open: signal(false),
             custom_lists: signal(Arc::from([])),
-            custom_lists_error: signal(None),
             playlist_detail: signal(None),
             playlist_creating: signal(false),
             playlist_draft: signal(String::new()),

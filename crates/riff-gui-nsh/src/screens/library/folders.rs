@@ -28,7 +28,6 @@ use crate::bridge::state::UiState;
 use crate::components::empty_state;
 use crate::components::track_row::{TrackRowView, row_of};
 use crate::model::reads;
-use crate::screens::inspector;
 use crate::theme::icons::{Icon, icon};
 use crate::theme::tokens;
 
@@ -49,33 +48,17 @@ fn indented(depth: usize) -> f32 {
 pub fn stage(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
     let palette = state.palette;
     let roots = state.folder_roots;
-    view()
-        .flex_1()
-        .flex_row()
-        .test_id("folders-stage")
-        .bg(move || palette.get().surface_row)
-        .child(
-            view()
-                .flex_1()
-                .flex_col()
-                .test_id("folders-body")
-                .p(px(tokens::SPACE_LG))
-                .child(
-                    when(
-                        move || roots.get().is_empty(),
-                        move || {
-                            empty_state::state(
-                                palette,
-                                "No folders yet",
-                                "Add a folder from the sidebar to start scanning your library.",
-                            )
-                            .into_element()
-                        },
-                    )
-                    .otherwise(move || tree(model, state).into_element()),
-                ),
-        )
-        .child(inspector::panel(model, state))
+    let listing = when(
+        move || roots.get().is_empty(),
+        move || {
+            empty_state::state(palette, "No folders yet", || {
+                "Add a folder from the sidebar to start scanning your library.".to_owned()
+            })
+            .into_element()
+        },
+    )
+    .otherwise(move || tree(model, state).into_element());
+    crate::screens::library::browse::stage_shell(model, state, listing)
 }
 
 /// The tree: one scrolling region whose rows the dynamic rebuilds when the

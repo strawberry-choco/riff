@@ -20,7 +20,11 @@ pub fn page(model: Stored<UiModel>, state: UiState) -> AnyElement {
         .child(interface_card(model, state))
         .child(cache_card(model, state))
         .child(pass_card(model, state))
-        .child(status_line(state))
+        .child(status_line(
+            state.palette,
+            state.settings_status.get(),
+            "settings-status",
+        ))
         .into_element()
 }
 
@@ -106,12 +110,7 @@ fn cache_card(model: Stored<UiModel>, state: UiState) -> AnyElement {
                 };
                 view()
                     .pb(px(tokens::SPACE_SM))
-                    .child(
-                        text(move || status.clone())
-                            .text_xs()
-                            .text_color(move || palette.get().ink_2)
-                            .test_id("settings-cache-status"),
-                    )
+                    .child(status_line(palette, Some(status), "settings-cache-status"))
                     .into_element()
             })
             .into_element(),
@@ -223,12 +222,7 @@ fn pass_card(model: Stored<UiModel>, state: UiState) -> AnyElement {
                 };
                 view()
                     .pb(px(tokens::SPACE_SM))
-                    .child(
-                        text(move || status.clone())
-                            .text_xs()
-                            .text_color(move || palette.get().ink_2)
-                            .test_id("settings-pass-status"),
-                    )
+                    .child(status_line(palette, Some(status), "settings-pass-status"))
                     .into_element()
             })
             .into_element(),

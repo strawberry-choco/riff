@@ -22,15 +22,16 @@ use crate::theme::tokens;
 
 /// The fixture's control surface, installed by the app under
 /// `#[cfg(debug_assertions)]`: the four variant keys (mod+alt+1..4) and the
-/// fixture toggle (mod+alt+t). Returns the toggle signal — debug builds
-/// open on the fixture, mod+alt+t returns to the home view.
+/// fixture toggle (mod+alt+t). Returns the toggle signal — it starts
+/// hidden, so debug builds open on the shell; mod+alt+t brings the fixture
+/// up and hides it again.
 ///
 /// The shape is P0's palette-switching proof: a press (here a keystroke)
 /// writes the signal, bindings read it. All signal writes stay on the
 /// engine thread (P0 correction 9); `Palette` is `Copy`, so nothing here
 /// needs `stored`.
 pub fn install_switcher(palette: Signal<Palette>) -> Signal<bool> {
-    let show = signal(true);
+    let show = signal(false);
     on_key("mod+alt+t", move |_| show.update(|s| *s = !*s));
     let keys: [(&str, Variant); 4] = [
         ("mod+alt+1", Variant::Dark),
@@ -64,7 +65,7 @@ fn header(palette: Signal<Palette>) -> impl IntoElement {
         .flex_col()
         .gap(px(tokens::SPACE_MD))
         .p(px(tokens::SPACE_LG))
-        .border_b(px(1.0))
+        .border_b(px(tokens::BORDER_HAIRLINE))
         .border_color(move || palette.get().line)
         .child(
             text(title)
@@ -126,7 +127,7 @@ fn switch_button(palette: Signal<Palette>, variant: Variant) -> impl IntoElement
                 p.surface_2
             }
         })
-        .border(px(1.0))
+        .border(px(tokens::BORDER_HAIRLINE))
         .border_color(move || {
             let p = palette.get();
             if p == Palette::of(variant) {
@@ -202,7 +203,10 @@ fn colors_section(palette: Signal<Palette>) -> impl IntoElement {
     view()
         .flex_col()
         .gap(px(tokens::SPACE_MD))
-        .child(section_title(palette, "Palette — 18 slots"))
+        .child(section_title(
+            palette,
+            &format!("Palette — {} slots", slots.len()),
+        ))
         .child(
             view()
                 .flex_col()
@@ -227,7 +231,7 @@ fn swatch_row(
         .child(
             view()
                 .rounded(px(tokens::RADIUS_SM))
-                .border(px(1.0))
+                .border(px(tokens::BORDER_HAIRLINE))
                 .border_color(move || palette.get().border)
                 .w(px(40.0))
                 .h(px(24.0))
@@ -254,7 +258,10 @@ fn radii_section(palette: Signal<Palette>) -> impl IntoElement {
     view()
         .flex_col()
         .gap(px(tokens::SPACE_MD))
-        .child(section_title(palette, "Radii — 6 steps"))
+        .child(section_title(
+            palette,
+            &format!("Radii — {} steps", steps.len()),
+        ))
         .child(
             view()
                 .flex_row()
@@ -272,7 +279,7 @@ fn radii_section(palette: Signal<Palette>) -> impl IntoElement {
                                 .w(px(56.0))
                                 .h(px(32.0))
                                 .bg(move || palette.get().surface_3)
-                                .border(px(1.0))
+                                .border(px(tokens::BORDER_HAIRLINE))
                                 .border_color(move || palette.get().border),
                         )
                         .child(
@@ -305,7 +312,10 @@ fn spaces_section(palette: Signal<Palette>) -> impl IntoElement {
     view()
         .flex_col()
         .gap(px(tokens::SPACE_MD))
-        .child(section_title(palette, "Spacing — 6 steps"))
+        .child(section_title(
+            palette,
+            &format!("Spacing — {} steps", steps.len()),
+        ))
         .child(
             view()
                 .flex_col()
@@ -341,14 +351,32 @@ fn type_section(palette: Signal<Palette>) -> impl IntoElement {
             view()
                 .flex_col()
                 .gap(px(tokens::SPACE_SM))
-                .child(text("text-xs — 12px muted labels").text_size(px(tokens::TEXT_XS)))
-                .child(text("text-sm — 14px the workhorse size").text_size(px(tokens::TEXT_SM)))
-                .child(text("text-xl — 20px section headings").text_size(px(tokens::TEXT_XL)))
                 .child(
-                    text("text-3xl — 30px Now Playing title")
-                        .text_size(px(tokens::TEXT_3XL))
-                        .font_family(INTER_FAMILY)
-                        .font_weight(WEIGHT_SEMIBOLD),
+                    text(format!("text-xs — {:.0}px muted labels", tokens::TEXT_XS))
+                        .text_size(px(tokens::TEXT_XS)),
+                )
+                .child(
+                    text(format!(
+                        "text-sm — {:.0}px the workhorse size",
+                        tokens::TEXT_SM
+                    ))
+                    .text_size(px(tokens::TEXT_SM)),
+                )
+                .child(
+                    text(format!(
+                        "text-xl — {:.0}px section headings",
+                        tokens::TEXT_XL
+                    ))
+                    .text_size(px(tokens::TEXT_XL)),
+                )
+                .child(
+                    text(format!(
+                        "text-3xl — {:.0}px Now Playing title",
+                        tokens::TEXT_3XL
+                    ))
+                    .text_size(px(tokens::TEXT_3XL))
+                    .font_family(INTER_FAMILY)
+                    .font_weight(WEIGHT_SEMIBOLD),
                 ),
         )
 }
@@ -359,7 +387,10 @@ fn icons_section(palette: Signal<Palette>) -> impl IntoElement {
     view()
         .flex_col()
         .gap(px(tokens::SPACE_MD))
-        .child(section_title(palette, "Icons — 35 Lucide glyphs"))
+        .child(section_title(
+            palette,
+            &format!("Icons — {} Lucide glyphs", Icon::ALL.len()),
+        ))
         .child(
             view()
                 .flex_row()
@@ -451,13 +482,10 @@ fn gradient_section(palette: Signal<Palette>) -> impl IntoElement {
     view()
         .flex_col()
         .gap(px(tokens::SPACE_MD))
-        .child(
-            text("Brand gradient — brand-400 to brand-500")
-                .text_sm()
-                .font_family(INTER_FAMILY)
-                .font_weight(WEIGHT_MEDIUM)
-                .text_color(move || palette.get().ink_2),
-        )
+        .child(section_title(
+            palette,
+            "Brand gradient — brand-400 to brand-500",
+        ))
         .child(
             view()
                 .rounded(px(tokens::RADIUS_MD))
@@ -483,16 +511,14 @@ fn fonts_section(palette: Signal<Palette>) -> impl IntoElement {
     view()
         .flex_col()
         .gap(px(tokens::SPACE_MD))
-        .child(
-            text(format!(
-                "Fonts — the four Inter weights (family {:?})",
+        .child(section_title(
+            palette,
+            &format!(
+                "Fonts — the {} Inter weights (family {:?})",
+                samples.len(),
                 INTER_FACES[0].family
-            ))
-            .text_sm()
-            .font_family(INTER_FAMILY)
-            .font_weight(WEIGHT_MEDIUM)
-            .text_color(move || palette.get().ink_2),
-        )
+            ),
+        ))
         .child(
             view()
                 .flex_col()

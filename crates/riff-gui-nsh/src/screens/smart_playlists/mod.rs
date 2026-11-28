@@ -42,7 +42,6 @@ pub fn stage(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
 /// The built-in list: header over the shared track listing.
 fn builtin_stage(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
     let listing = {
-        let never_focus = crate::shell::Focus::OFF;
         view()
             .flex_1()
             .flex_col()
@@ -67,7 +66,7 @@ fn builtin_stage(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                                     |track| TrackRowView::of(&track, 0),
                                 )
                         };
-                        row_of(model, state, facts, never_focus)
+                        row_of(model, state, facts, crate::shell::Focus::OFF)
                     },
                 )
                 .estimated_item_size(px(tokens::ROW_H))
@@ -128,7 +127,6 @@ fn builtin_header(model: Stored<UiModel>, state: UiState) -> AnyElement {
 /// The saved custom list: header with Edit/Delete, the delete confirmation,
 /// and its virtual listing.
 fn custom_list_stage(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
-    let palette = state.palette;
     let listing = view()
         .flex_1()
         .flex_col()
@@ -162,19 +160,8 @@ fn custom_list_stage(model: Stored<UiModel>, state: UiState) -> impl IntoElement
             .estimated_item_size(px(tokens::ROW_H))
             .flex_1()
             .test_id("custom-list-list"),
-        )
-        .bg(move || palette.get().surface_row);
-    view()
-        .flex_1()
-        .flex_row()
-        .child(
-            view()
-                .flex_1()
-                .flex_col()
-                .p(px(tokens::SPACE_LG))
-                .child(listing),
-        )
-        .child(crate::screens::inspector::panel(model, state))
+        );
+    crate::screens::library::browse::stage_shell(model, state, listing)
 }
 
 fn custom_header(model: Stored<UiModel>, state: UiState) -> AnyElement {

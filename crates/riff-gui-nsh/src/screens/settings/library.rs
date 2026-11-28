@@ -55,7 +55,11 @@ pub fn page(model: Stored<UiModel>, state: UiState) -> AnyElement {
             ],
         ))
         .child(dynamic(move || clear_band(model, state)))
-        .child(status_line(state))
+        .child(status_line(
+            state.palette,
+            state.settings_status.get(),
+            "settings-status",
+        ))
         .into_element()
 }
 

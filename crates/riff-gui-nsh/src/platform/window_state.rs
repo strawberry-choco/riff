@@ -9,10 +9,9 @@ use nsh_core::prelude::*;
 use riff_backend::app::MutexExt;
 
 use crate::bridge::UiModel;
-use crate::bridge::state::UiState;
 
 /// Install the close handler and stop the platform's own close-on-press.
-pub fn install(model: Stored<UiModel>, _state: UiState) {
+pub fn install(model: Stored<UiModel>) {
     let mut attributes = WindowAttributes::default();
     attributes.close_on_press = Some(false);
     current_window().set(attributes);

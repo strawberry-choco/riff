@@ -153,7 +153,7 @@ fn middle(
 fn clear_list_focus_on_stage_switch(state: UiState, position: Signal<Option<super::Slot>>) {
     let nav = state.nav;
     effect(move || {
-        let _ = crate::model::stage_of(&nav.get());
+        let _ = nav.get();
         // Untracked: the effect answers the nav, and a tracked read here would
         // make its own write re-run it and clear the segment the arrows just
         // entered.
@@ -241,8 +241,10 @@ fn keyboard(
     });
     // Escape, wherever the focus is (`When::Always`): the field is a
     // native input and the raw key path serves custom views only, so the
-    // egui field's `dismiss_on_escape` lands here — the query clears and
-    // the full list restores through the same retarget a keystroke takes.
+    // egui field's `dismiss_on_escape` lands here — the needle clears (the
+    // `search` mirror `query_input` writes) and the full list restores
+    // through the same retarget a keystroke takes. The field's visible
+    // text is not touched here; the field's own handler owns its clear.
     let search_ref = search;
     on_key_with(
         "escape",
@@ -251,7 +253,7 @@ fn keyboard(
             ..nsh_core::element::KeyOptions::default()
         },
         move |_| {
-            crate::screens::library::search::escape(model, state.search_text, search_ref);
+            crate::screens::library::search::escape(model, search_ref);
             focus.set(None);
         },
     );
@@ -352,8 +354,8 @@ fn new_playlist(_: Stored<UiModel>, state: UiState, _: ElementRef) {
 }
 
 #[cfg(debug_assertions)]
-fn new_smart_list(model: Stored<UiModel>, state: UiState, _: ElementRef) {
-    crate::screens::smart_playlists::editor::create_new(model, state);
+fn new_smart_list(_: Stored<UiModel>, state: UiState, _: ElementRef) {
+    crate::screens::smart_playlists::editor::create_new(state);
 }
 
 /// Enter or Space on a traversal-focused list row: the row's press write

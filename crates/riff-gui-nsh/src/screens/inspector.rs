@@ -109,11 +109,9 @@ fn selected_word(selected: bool) -> &'static str {
 /// The no-selection state: the egui panel's copy, through the shared empty
 /// state.
 fn nothing_selected(palette: Signal<crate::theme::Palette>) -> impl IntoElement {
-    empty_state::state(
-        palette,
-        "Nothing selected",
-        "Select a track in the browser to see it here.",
-    )
+    empty_state::state(palette, "Nothing selected", || {
+        "Select a track in the browser to see it here.".to_owned()
+    })
 }
 
 /// The selected track, read through the seam at dispatch time — a

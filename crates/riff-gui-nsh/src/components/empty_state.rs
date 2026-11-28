@@ -9,11 +9,13 @@ use crate::theme::icons::{Icon, icon};
 use crate::theme::tokens;
 
 /// The empty state: glyph, title, hint. The title is the surface's own
-/// words; the hint says what would fill the space.
+/// words; the hint says what would fill the space, produced lazily so a
+/// surface whose hint depends on live state (a needle, a count) uses this
+/// block instead of copying it.
 pub fn state(
     palette: Signal<crate::theme::Palette>,
     title: &'static str,
-    hint: &'static str,
+    hint: impl Fn() -> String + Clone + 'static,
 ) -> impl IntoElement {
     view()
         .flex_1()

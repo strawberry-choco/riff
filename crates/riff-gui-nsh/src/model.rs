@@ -367,33 +367,23 @@ pub fn stage_plan_parts(
     }
 }
 
-/// The deepest stage for one Library session's view state, the plan's last
-/// entry. Path entries of the wrong kind for their level are ignored, so a
-/// stale or foreign entry falls back to the deepest valid prefix.
-#[must_use]
-pub fn stage_of_parts(
-    browse_mode: BrowseMode,
-    section: LibrarySection,
-    path: &[BrowserSelection],
-) -> StageKind {
-    stage_plan_parts(browse_mode, section, path)
-        .pop()
-        .expect("every stage plan names at least the section root")
-}
-
-/// The stage the shell mounts for the nav state: `None` when the Library
-/// stage table does not own the view — a list opened over it, or a
-/// non-Library view mode (Now Playing, Settings; their own units).
+/// The stage the shell mounts for the nav state — the plan's last entry:
+/// `None` when the Library stage table does not own the view — a list opened
+/// over it, or a non-Library view mode (Now Playing, Settings; their own
+/// units).
+///
+/// Path entries of the wrong kind for their level are ignored, so a stale or
+/// foreign entry falls back to the deepest valid prefix.
 #[must_use]
 pub fn stage_of(nav: &NavView) -> Option<StageKind> {
     if nav.open.is_some() || nav.view_mode != ViewMode::Library {
         return None;
     }
-    Some(stage_of_parts(
-        nav.browse_mode,
-        nav.library_section,
-        &nav.browser_path,
-    ))
+    Some(
+        stage_plan_parts(nav.browse_mode, nav.library_section, &nav.browser_path)
+            .pop()
+            .expect("every stage plan names at least the section root"),
+    )
 }
 
 /// One entity row of a browse stage — the egui `BrowserItem`'s facts minus
@@ -1224,17 +1214,16 @@ impl ScrollMemory {
 /// no second projection instance, no sharing across threads).
 ///
 /// The pump reads two of these every tick; the rest are the plan's named
-/// read seam, wired in by the screens as their units land (N5 the library
-/// lists, N10 playlists, N12 smart playlists). They are declared here so
-/// the seam is one place from day one, hence the dead-code allowance until
-/// their consumers arrive.
-#[allow(dead_code)]
+/// read seam, wired in by the screens as their units landed (N5 the library
+/// lists, N10 playlists, N12 smart playlists). Every delegation here has a
+/// caller, so a member that loses its last one fails the build rather than
+/// sitting under a module-wide allowance.
 pub(crate) mod reads {
     use super::{PlaylistView, SessionViews};
     use riff_backend::app::state::TrackSort;
     use riff_backend::app::store::{CustomSmartPlaylist, SortDirection};
     use riff_backend::domain::{
-        Album, Artist, GenreCount, Playlist, PlaylistId, SmartPlaylistKind, Track, TrackId,
+        Album, Artist, Playlist, PlaylistId, SmartPlaylistKind, Track, TrackId,
     };
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
@@ -1428,10 +1417,6 @@ pub(crate) mod reads {
 
     pub(crate) fn playlist_view(views: &mut SessionViews, id: &PlaylistId) -> Option<PlaylistView> {
         views.playlist_view(id)
-    }
-
-    pub(crate) fn genres(views: &mut SessionViews) -> Arc<[GenreCount]> {
-        views.genres()
     }
 
     pub(crate) fn last_scan(views: &mut SessionViews) -> Option<SystemTime> {

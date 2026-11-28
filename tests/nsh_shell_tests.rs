@@ -1040,6 +1040,10 @@ const ALBUM_B1: &str = "Golden Fields";
 const ALBUM_C1: &str = "Harbor Lights";
 const GENRE_ONE: &str = "Ambient";
 
+/// The needle the browse probe's store matches nothing against: its
+/// `matching_searches` lists only `"neon"`, so this one empties the listing.
+const NO_MATCH_NEEDLE: &str = "zzz";
+
 fn browse_track(path: &str, title: &str, artist: &str, album: &str) -> Track {
     crate::test_utils::create_test_track_with_metadata(path, path, artist, title, album)
 }
@@ -1114,9 +1118,10 @@ fn browse_seed() -> BrowseSeed {
 }
 
 /// The browse probe: the mock runtime over the seeded store under the real
-/// shell, plus the two query triggers (the titlebar field's own write and
-/// its Escape flow, driven by buttons because a headless engine has no
-/// text-input surface) and the readouts the assertions read.
+/// shell, plus the three query triggers (the titlebar field's own write, a
+/// needle nothing matches, and its Escape flow, driven by buttons because a
+/// headless engine has no text-input surface) and the readouts the
+/// assertions read.
 #[component]
 pub(crate) fn BrowseProbeApp() -> impl IntoElement {
     let seed = browse_seed();
@@ -1338,10 +1343,9 @@ pub(crate) fn BrowseProbeApp() -> impl IntoElement {
     let session = signal(String::new());
     let session_line = session;
     let model_for_query = model;
+    let model_for_no_match = model;
     let model_for_escape = model;
     let model_for_read = model;
-    let escape_value = signal(String::new());
-    let escape_value_handle = escape_value;
     let escape_ref = element_ref();
     let search_line = state.search;
     let nav_line = state.nav;
@@ -1384,11 +1388,18 @@ pub(crate) fn BrowseProbeApp() -> impl IntoElement {
                         .child(text("set query")),
                 )
                 .child(
+                    // The needle the store matches nothing against: the
+                    // filtered listing's empty block.
+                    button()
+                        .test_id("set-nomatch-query")
+                        .on_press(move || search::query_input(model_for_no_match, NO_MATCH_NEEDLE))
+                        .child(text("set no-match query")),
+                )
+                .child(
                     button()
                         .test_id("escape-query")
                         .on_press(move || {
-                            escape_value_handle.set(String::new());
-                            search::escape(model_for_escape, escape_value, escape_ref);
+                            search::escape(model_for_escape, escape_ref);
                         })
                         .child(text("escape")),
                 ),
@@ -1531,7 +1542,9 @@ fn the_genres_walk_reaches_the_tracks() {
 
 /// The search: the titlebar field's write filters the flat listing in real
 /// time (the pump retargets the listing and the window reset is announced),
-/// and the Escape flow restores the full list and clears the needle.
+/// a needle nothing matches paints the empty block with the needle quoted
+/// in its hint, and the Escape flow restores the full list and clears the
+/// needle.
 #[test]
 fn the_search_filters_the_flat_list_and_escape_restores() {
     let mut app = start_browse();
@@ -1546,6 +1559,20 @@ fn the_search_filters_the_flat_list_and_escape_restores() {
     app.wait_for("text:Neon One").expect("the matching rows");
     app.wait_for("text:needle neon")
         .expect("the needle's signal mirror");
+
+    // A needle the store matches nothing against: the listing empties and
+    // the shared empty block paints the filtered copy, the needle quoted in
+    // the hint — the copy only the filtered branch produces (`id:empty-state`
+    // is already on screen from the inspector's no-selection block).
+    app.press("id:set-nomatch-query").unwrap();
+    app.wait_for("text:No matching tracks")
+        .expect("the filtered empty title");
+    app.wait_for(&format!(
+        "text:Nothing in your library matches '{NO_MATCH_NEEDLE}'."
+    ))
+    .expect("the filtered hint quotes the needle");
+    app.wait_for_gone("text:Neon One", Duration::from_secs(2))
+        .expect("the filtered rows went with the listing");
 
     app.press("id:escape-query").unwrap();
     app.wait_for("text:Paper Heart")
@@ -1835,7 +1862,7 @@ fn n7_stage_drive_over_the_fixture_store() {
     });
     timed_stage("nav-folders -> folders stage (no roots)", &mut || {
         app.press("id:nav-folders").unwrap();
-        app.wait_for("id:folders-stage").unwrap();
+        app.wait_for("text:No folders yet").unwrap();
     });
     // The warm re-entry: the projection's caches hold the first build's
     // reads, so the same stage costs its machinery alone.

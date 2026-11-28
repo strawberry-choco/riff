@@ -9,8 +9,7 @@
 use riff_backend::app::store::{SmartPlaylistTree, UnreadableRule};
 use riff_backend::domain::PlaylistId;
 use riff_backend::domain::{
-    CivilDateTime, Combine, Comparison, MatchableField, RootBox, Rule, RuleBox, RuleChild,
-    RuleValue,
+    Combine, Comparison, MatchableField, RootBox, Rule, RuleBox, RuleChild, RuleValue,
 };
 use riff_backend::domain::{ValueType, field_catalog};
 
@@ -319,12 +318,6 @@ pub fn value_hint(field: MatchableField, comparison: Comparison) -> &'static str
         field_catalog::ValueWidget::Text | field_catalog::ValueWidget::ChooseFromLibrary => "text",
     })
 }
-
-/// The zone-less day a `CivilDateTime` names, for the "Today" shortcut.
-pub use crate::screens::smart_playlists::date_picker::today;
-
-#[allow(unused_imports)]
-use CivilDateTime as _;
 
 #[cfg(test)]
 mod tests {

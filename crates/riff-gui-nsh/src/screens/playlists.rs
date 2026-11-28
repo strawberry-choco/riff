@@ -243,11 +243,9 @@ fn body(model: Stored<UiModel>, state: UiState) -> AnyElement {
         return view()
             .flex_1()
             .p(px(tokens::SPACE_LG))
-            .child(empty_state::state(
-                palette,
-                "Playlist not found",
-                "It may have been deleted. Pick another list from the sidebar.",
-            ))
+            .child(empty_state::state(palette, "Playlist not found", || {
+                "It may have been deleted. Pick another list from the sidebar.".to_owned()
+            }))
             .into_element();
     };
     if detail.rows.is_empty() {
@@ -257,13 +255,12 @@ fn body(model: Stored<UiModel>, state: UiState) -> AnyElement {
             .child(empty_state::state(
                 palette,
                 "This playlist is empty",
-                "Right-click a track and choose Add to Playlist.",
+                || "Right-click a track and choose Add to Playlist.".to_owned(),
             ))
             .into_element();
     }
     let drag_from = signal(None::<usize>);
     let playlist = detail.id.clone();
-    let never_focus = crate::shell::Focus::OFF;
     view()
         .flex_1()
         .flex_col()
@@ -283,15 +280,7 @@ fn body(model: Stored<UiModel>, state: UiState) -> AnyElement {
                         rows.get()
                             .and_then(|detail| detail.rows.get(at.index()).cloned())
                     };
-                    row(
-                        model,
-                        state,
-                        facts,
-                        playlist,
-                        never_focus,
-                        drag_from,
-                        at.index(),
-                    )
+                    row(model, state, facts, playlist, drag_from, at.index())
                 },
             )
             .estimated_item_size(px(tokens::ROW_H))
@@ -306,7 +295,6 @@ fn row(
     state: UiState,
     facts: impl Fn() -> Option<PlaylistRowView> + Clone + 'static,
     playlist: PlaylistId,
-    never_focus: crate::shell::Focus,
     drag_from: Signal<Option<usize>>,
     index: usize,
 ) -> impl IntoElement {
@@ -347,14 +335,7 @@ fn row(
                 missing_row(palette, missing_facts.clone()).into_element()
             })
             .otherwise(move || {
-                resolved_row(
-                    model,
-                    state,
-                    resolved_facts.clone(),
-                    playlist.clone(),
-                    never_focus,
-                )
-                .into_element()
+                resolved_row(model, state, resolved_facts.clone(), playlist.clone()).into_element()
             }),
         )
 }
@@ -364,7 +345,6 @@ fn resolved_row(
     state: UiState,
     facts: impl Fn() -> Option<PlaylistRowView> + Clone + 'static,
     playlist: PlaylistId,
-    never_focus: crate::shell::Focus,
 ) -> impl IntoElement {
     let view_facts = move || {
         facts().map_or_else(
@@ -378,7 +358,13 @@ fn resolved_row(
             },
         )
     };
-    row_of_in(model, state, view_facts, never_focus, Some(playlist))
+    row_of_in(
+        model,
+        state,
+        view_facts,
+        crate::shell::Focus::OFF,
+        Some(playlist),
+    )
 }
 
 /// A dangling entry: its file path, struck through, with the `(missing)`
@@ -410,7 +396,7 @@ fn missing_row(
         )
 }
 
-fn error_line(state: UiState) -> AnyElement {
+pub(crate) fn error_line(state: UiState) -> AnyElement {
     let Some(reason) = state.playlist_error.get() else {
         return view().into_element();
     };

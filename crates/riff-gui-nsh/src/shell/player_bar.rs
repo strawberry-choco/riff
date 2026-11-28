@@ -235,7 +235,7 @@ fn seek_row(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                 .text_color(move || palette.get().ink_2)
                 .test_id("elapsed"),
         )
-        .child(seek_slider(model, state).flex_1())
+        .child(seek_slider(model, state, "seek").flex_1())
         .child(
             text(move || {
                 state
@@ -253,13 +253,21 @@ fn seek_row(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
         )
 }
 
+/// The seek control's behaviour, stated once for every surface that shows
+/// it: interactive only while a duration is known, and every movement it
+/// reports written through the Transport. The callers own the row and the
+/// test id; the rule lives here.
 // The slider's f64 steps to the transport's f32 seconds: the step already
 // quantized the value, nothing to lose.
 #[allow(clippy::cast_possible_truncation)]
-fn seek_slider(model: Stored<UiModel>, state: UiState) -> nsh_base::SliderElement {
+pub(crate) fn seek_slider(
+    model: Stored<UiModel>,
+    state: UiState,
+    id: &'static str,
+) -> nsh_base::SliderElement {
     let palette = state.palette;
     let slider = slider()
-        .test_id("seek")
+        .test_id(id)
         .accessibility_label("Seek")
         .value(move || {
             let view = state.playback.get();
@@ -333,7 +341,7 @@ fn transport(model: Stored<UiModel>, state: UiState, focus: super::Focus) -> imp
             || Icon::SkipBack,
             Some(focus::PREVIOUS),
             "transport-previous",
-            "Previous track",
+            || "Previous track",
             || false,
             move || model.with(|m| m.rt.ui_transport.previous()),
         ))
@@ -344,7 +352,7 @@ fn transport(model: Stored<UiModel>, state: UiState, focus: super::Focus) -> imp
             || Icon::SkipForward,
             Some(focus::NEXT),
             "transport-next",
-            "Next track",
+            || "Next track",
             || false,
             move || model.with(|m| m.rt.ui_transport.next()),
         ))
@@ -356,7 +364,7 @@ fn transport(model: Stored<UiModel>, state: UiState, focus: super::Focus) -> imp
                     || Icon::Square,
                     None,
                     "transport-stop",
-                    "Stop",
+                    || "Stop",
                     || false,
                     move || model.with(|m| m.rt.ui_transport.stop()),
                 )
@@ -436,7 +444,7 @@ fn controls(model: Stored<UiModel>, state: UiState, focus: super::Focus) -> impl
                 || Icon::Shuffle,
                 Some(focus::SHUFFLE),
                 "shuffle",
-                "Toggle shuffle",
+                || "Toggle shuffle",
                 move || state.playback.get().shuffle,
                 move || {
                     model.with(|m| {
@@ -460,7 +468,7 @@ fn controls(model: Stored<UiModel>, state: UiState, focus: super::Focus) -> impl
                 },
                 Some(focus::REPEAT),
                 "repeat",
-                "Cycle repeat mode",
+                || "Cycle repeat mode",
                 move || state.playback.get().repeat != RepeatMode::None,
                 move || {
                     model.with(|m| {
@@ -478,7 +486,7 @@ fn controls(model: Stored<UiModel>, state: UiState, focus: super::Focus) -> impl
                 || Icon::ListMusic,
                 None,
                 "queue-toggle",
-                "Open queue",
+                || "Open queue",
                 move || state.queue_open.get(),
                 move || toggle_queue(model),
             ),
@@ -497,7 +505,7 @@ fn controls(model: Stored<UiModel>, state: UiState, focus: super::Focus) -> impl
                 },
                 Some(focus::MUTE),
                 "volume-mute",
-                "Mute",
+                || "Mute",
                 move || state.playback.get().muted,
                 move || {
                     model.with(|m| {
@@ -512,7 +520,7 @@ fn controls(model: Stored<UiModel>, state: UiState, focus: super::Focus) -> impl
             volume(model, state),
             tokens::PLAYERBAR_CLUSTER_EDGE_GAP,
         ))
-        .child(expand_toggle(model, state))
+        .child(expand_toggle(model, state, focus))
 }
 
 /// One cluster item carrying the gap that follows it, so the cluster reads
@@ -607,56 +615,33 @@ pub fn volume_parts(
 /// The expand toggle at the bar's right corner: the corner-bracket glyph
 /// flips to the collapse variant while the enlarged view is up, and the
 /// tint engages with it.
-fn expand_toggle(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
+fn expand_toggle(model: Stored<UiModel>, state: UiState, focus: super::Focus) -> impl IntoElement {
     let palette = state.palette;
     let open = move || state.nav.get().view_mode == ViewMode::NowPlaying;
-    let tint = move || {
-        if open() {
-            palette.get().brand_primary
-        } else {
-            palette.get().ink_2
-        }
-    };
-    let hot = move || {
-        if open() {
-            palette.get().brand_primary
-        } else {
-            palette.get().ink
-        }
-    };
-    view()
-        .group()
-        .on_press(move || {
-            if open() {
-                crate::screens::now_playing::close(model, state);
-            } else {
-                crate::screens::now_playing::open(model, state);
-            }
-        })
-        .test_id("now-playing-toggle")
-        .label(move || {
+    ghost(
+        palette,
+        focus,
+        move || {
+            if open() { Icon::Collapse } else { Icon::Expand }
+        },
+        None,
+        "now-playing-toggle",
+        move || {
             if open() {
                 "Exit expanded player"
             } else {
                 "Expand player"
             }
-        })
-        .w(px(tokens::PLAYERBAR_GHOST_BTN))
-        .h(px(tokens::PLAYERBAR_GHOST_BTN))
-        .flex_shrink_0()
-        .items_center()
-        .justify_center()
-        .rounded(px(tokens::RADIUS_FULL))
-        .hover(|s| s.bg(move || palette.get().surface_2))
-        .active(|s| s.bg(move || palette.get().surface_3))
-        .child(dynamic(move || {
-            icon(
-                if open() { Icon::Collapse } else { Icon::Expand },
-                tokens::PLAYERBAR_GLYPH,
-                tint,
-            )
-            .group_hover(move |s| s.text_color(hot))
-        }))
+        },
+        open,
+        move || {
+            if open() {
+                crate::screens::now_playing::close(model, state);
+            } else {
+                crate::screens::now_playing::open(model, state);
+            }
+        },
+    )
 }
 
 /// A circular ghost control: a 32 px disc, invisible until hovered (then a
@@ -670,7 +655,7 @@ fn ghost(
     glyph: impl Fn() -> Icon + Copy + 'static,
     slot: Option<usize>,
     id: &'static str,
-    label: &'static str,
+    label: impl Fn() -> &'static str + Clone + 'static,
     active: impl Fn() -> bool + Copy + 'static,
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {

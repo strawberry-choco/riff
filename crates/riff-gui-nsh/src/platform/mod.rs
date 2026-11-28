@@ -37,7 +37,7 @@ pub fn window_icon() -> Option<PathBuf> {
 /// attributes are the same set each mount, the tray's last set wins, and the
 /// effects own their own state.
 pub fn install(model: Stored<UiModel>, state: UiState) {
-    window_state::install(model, state);
-    tray::install(model, state);
+    window_state::install(model);
+    tray::install(model);
     notifications::install(model, state);
 }

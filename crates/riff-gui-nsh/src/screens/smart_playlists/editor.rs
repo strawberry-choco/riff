@@ -22,14 +22,13 @@ use crate::theme::icons::{Icon, icon};
 use crate::theme::tokens;
 
 /// Start a fresh draft and open the editor.
-pub fn create_new(model: Stored<UiModel>, state: UiState) {
+pub fn create_new(state: UiState) {
     state.smart_draft.set(Some(SmartDraft::new()));
     state.smart_saved.set(None);
     state.smart_editing.set(true);
     state.smart_status.set(None);
     state.smart_confirm_discard.set(false);
     state.smart_draft_rev.update(|rev| *rev += 1);
-    let _ = model;
 }
 
 /// Load a saved list into the draft and open the editor.
@@ -81,14 +80,14 @@ pub fn screen(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                     view()
                         .flex_col()
                         .gap(px(tokens::SPACE_MD))
-                        .children(render_box(model, state, &draft.root, Vec::new(), 0))
+                        .children(render_box(state, &draft.root, Vec::new(), 0))
                         .into_element()
                 }))
-                .child(unreadable(model, state))
+                .child(unreadable(state))
                 .child(count_line(model, state))
                 .child(dynamic(move || status_line(state))),
         )
-        .child(discard_band(model, state))
+        .child(discard_band(state))
 }
 
 /// The editor header: name field, Save, Back.
@@ -148,7 +147,7 @@ fn header(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
             "smart-back",
             "Back to the lists",
             "Back",
-            move || back(model, state),
+            move || back(state),
         ))
 }
 
@@ -176,13 +175,7 @@ fn button_like(
 
 /// One box: the combine toggle, its rows, and its add/remove controls.
 #[allow(clippy::cast_precision_loss)]
-fn render_box(
-    model: Stored<UiModel>,
-    state: UiState,
-    draft: &BoxDraft,
-    path: Vec<usize>,
-    depth: usize,
-) -> Vec<AnyElement> {
+fn render_box(state: UiState, draft: &BoxDraft, path: Vec<usize>, depth: usize) -> Vec<AnyElement> {
     let palette = state.palette;
     let mut rows = Vec::new();
     let is_root = path.is_empty();
@@ -207,7 +200,7 @@ fn render_box(
                 rules::combine_label(draft.combine),
                 {
                     let path = path.clone();
-                    move || toggle_combine(model, state, &path)
+                    move || toggle_combine(state, &path)
                 },
             ))
             .child(button_like(
@@ -217,13 +210,13 @@ fn render_box(
                 "+ Rule",
                 {
                     let path = path.clone();
-                    move || add_rule(model, state, &path)
+                    move || add_rule(state, &path)
                 },
             ))
             .children((depth + 1 < MAX_RULE_BOX_LEVELS).then(|| {
                 button_like(palette, "smart-add-group", "Add group", "+ Group", {
                     let path = path.clone();
-                    move || add_group(model, state, &path)
+                    move || add_group(state, &path)
                 })
             }))
             .children((!is_root).then(|| {
@@ -234,7 +227,7 @@ fn render_box(
                     Icon::Trash,
                     {
                         let path = path.clone();
-                        move || remove_child(model, state, &path)
+                        move || remove_child(state, &path)
                     },
                 )
             }))
@@ -243,12 +236,12 @@ fn render_box(
     for (at, child) in draft.children.iter().enumerate() {
         match child {
             ChildDraft::Rule(rule) => {
-                rows.push(rule_row(model, state, rule, path.clone(), at));
+                rows.push(rule_row(state, rule, path.clone(), at));
             }
             ChildDraft::Box(inner) => {
                 let mut child_path = path.clone();
                 child_path.push(at);
-                rows.extend(render_box(model, state, inner, child_path, depth + 1));
+                rows.extend(render_box(state, inner, child_path, depth + 1));
             }
         }
     }
@@ -256,13 +249,7 @@ fn render_box(
 }
 
 /// One rule row: field, comparison, value, negation, remove.
-fn rule_row(
-    model: Stored<UiModel>,
-    state: UiState,
-    rule: &RuleDraft,
-    box_path: Vec<usize>,
-    at: usize,
-) -> AnyElement {
+fn rule_row(state: UiState, rule: &RuleDraft, box_path: Vec<usize>, at: usize) -> AnyElement {
     let palette = state.palette;
     let field = rule.field;
     let comparison = rule.comparison;
@@ -285,7 +272,7 @@ fn rule_row(
             field_display(field),
             {
                 let path = path.clone();
-                move || cycle_field(model, state, &path, at)
+                move || cycle_field(state, &path, at)
             },
         ))
         .child(button_like(
@@ -295,7 +282,7 @@ fn rule_row(
             rules::comparison_label(comparison),
             {
                 let path = path.clone();
-                move || cycle_comparison(model, state, &path, at)
+                move || cycle_comparison(state, &path, at)
             },
         ))
         .child(
@@ -305,7 +292,7 @@ fn rule_row(
                     let path = path.clone();
                     move |text: &str| {
                         write.set(text.to_owned());
-                        set_rule(model, state, &path, at, |rule| {
+                        set_rule(state, &path, at, |rule| {
                             text.clone_into(&mut rule.value);
                         });
                     }
@@ -327,7 +314,7 @@ fn rule_row(
             if negated { "not" } else { "-" },
             move || {
                 let path = negation_path.clone();
-                set_rule(model, state, &path, at, |rule| rule.negated = !rule.negated);
+                set_rule(state, &path, at, |rule| rule.negated = !rule.negated);
             },
         ))
         .child(icon_button(
@@ -337,7 +324,7 @@ fn rule_row(
             Icon::Close,
             {
                 let path = path.clone();
-                move || remove_child(model, state, &path)
+                move || remove_child(state, &path)
             },
         ))
         .into_element()
@@ -349,7 +336,7 @@ fn field_display(field: riff_backend::domain::MatchableField) -> &'static str {
 
 /// The unreadable rows: shown with the spec's words, each removable, and a
 /// save blocker until gone.
-fn unreadable(_model: Stored<UiModel>, state: UiState) -> AnyElement {
+fn unreadable(state: UiState) -> AnyElement {
     let palette = state.palette;
     let Some(draft) = state.smart_draft.get() else {
         return view().into_element();
@@ -449,7 +436,7 @@ fn status_line(state: UiState) -> AnyElement {
 }
 
 /// The unsaved guard: Back with a dirty draft asks before discarding.
-fn discard_band(model: Stored<UiModel>, state: UiState) -> AnyElement {
+fn discard_band(state: UiState) -> AnyElement {
     let palette = state.palette;
     if !state.smart_confirm_discard.get() {
         return view().into_element();
@@ -472,7 +459,7 @@ fn discard_band(model: Stored<UiModel>, state: UiState) -> AnyElement {
             "smart-discard",
             "Discard changes",
             "Discard",
-            move || close(model, state),
+            move || close(state),
         ))
         .child(button_like(
             palette,
@@ -514,7 +501,7 @@ fn box_mut<'a>(root: &'a mut BoxDraft, path: &[usize]) -> Option<&'a mut BoxDraf
     Some(current)
 }
 
-fn add_rule(model: Stored<UiModel>, state: UiState, path: &[usize]) {
+fn add_rule(state: UiState, path: &[usize]) {
     state.smart_draft.update(|draft| {
         if let Some(draft) = draft
             && let Some(boxed) = box_mut(&mut draft.root, path)
@@ -528,10 +515,9 @@ fn add_rule(model: Stored<UiModel>, state: UiState, path: &[usize]) {
         }
     });
     state.smart_draft_rev.update(|rev| *rev += 1);
-    let _ = model;
 }
 
-fn add_group(model: Stored<UiModel>, state: UiState, path: &[usize]) {
+fn add_group(state: UiState, path: &[usize]) {
     state.smart_draft.update(|draft| {
         if let Some(draft) = draft
             && let Some(boxed) = box_mut(&mut draft.root, path)
@@ -548,12 +534,11 @@ fn add_group(model: Stored<UiModel>, state: UiState, path: &[usize]) {
         }
     });
     state.smart_draft_rev.update(|rev| *rev += 1);
-    let _ = model;
 }
 
 /// Remove the child at `path` (the last index addresses the child in its
 /// parent box).
-fn remove_child(model: Stored<UiModel>, state: UiState, path: &[usize]) {
+fn remove_child(state: UiState, path: &[usize]) {
     let Some((&at, parent)) = path.split_last() else {
         return;
     };
@@ -566,10 +551,9 @@ fn remove_child(model: Stored<UiModel>, state: UiState, path: &[usize]) {
         }
     });
     state.smart_draft_rev.update(|rev| *rev += 1);
-    let _ = model;
 }
 
-fn toggle_combine(model: Stored<UiModel>, state: UiState, path: &[usize]) {
+fn toggle_combine(state: UiState, path: &[usize]) {
     state.smart_draft.update(|draft| {
         if let Some(draft) = draft
             && let Some(boxed) = box_mut(&mut draft.root, path)
@@ -581,16 +565,9 @@ fn toggle_combine(model: Stored<UiModel>, state: UiState, path: &[usize]) {
         }
     });
     state.smart_draft_rev.update(|rev| *rev += 1);
-    let _ = model;
 }
 
-fn set_rule(
-    model: Stored<UiModel>,
-    state: UiState,
-    box_path: &[usize],
-    at: usize,
-    edit: impl FnOnce(&mut RuleDraft),
-) {
+fn set_rule(state: UiState, box_path: &[usize], at: usize, edit: impl FnOnce(&mut RuleDraft)) {
     state.smart_draft.update(|draft| {
         if let Some(draft) = draft
             && let Some(boxed) = box_mut(&mut draft.root, box_path)
@@ -599,19 +576,18 @@ fn set_rule(
             edit(rule);
         }
     });
-    let _ = model;
 }
 
-fn cycle_field(model: Stored<UiModel>, state: UiState, box_path: &[usize], at: usize) {
-    set_rule(model, state, box_path, at, |rule| {
+fn cycle_field(state: UiState, box_path: &[usize], at: usize) {
+    set_rule(state, box_path, at, |rule| {
         rule.field = rules::next_field(rule.field);
         rule.comparison = rules::next_comparison(rule.field, rule.comparison);
     });
     state.smart_draft_rev.update(|rev| *rev += 1);
 }
 
-fn cycle_comparison(model: Stored<UiModel>, state: UiState, box_path: &[usize], at: usize) {
-    set_rule(model, state, box_path, at, |rule| {
+fn cycle_comparison(state: UiState, box_path: &[usize], at: usize) {
+    set_rule(state, box_path, at, |rule| {
         rule.comparison = rules::next_comparison(rule.field, rule.comparison);
     });
     state.smart_draft_rev.update(|rev| *rev += 1);
@@ -652,7 +628,7 @@ fn save(model: Stored<UiModel>, state: UiState) {
     }
 }
 
-fn back(model: Stored<UiModel>, state: UiState) {
+fn back(state: UiState) {
     let dirty = state
         .smart_draft
         .get()
@@ -662,15 +638,14 @@ fn back(model: Stored<UiModel>, state: UiState) {
         state.smart_confirm_discard.set(true);
         return;
     }
-    close(model, state);
+    close(state);
 }
 
-fn close(model: Stored<UiModel>, state: UiState) {
+fn close(state: UiState) {
     state.smart_editing.set(false);
     state.smart_confirm_discard.set(false);
     state.smart_status.set(None);
     state.smart_draft.set(None);
-    let _ = model;
 }
 
 /// Navigate to a saved list: the nav's open slot and the pump's mirror of it.

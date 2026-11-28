@@ -123,6 +123,7 @@ fn info(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                     Placeholder::Gradient {
                         radius: tokens::RADIUS_MD,
                     },
+                    cover::Sizing::Fill,
                 )),
         )
         .child(

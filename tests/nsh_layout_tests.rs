@@ -1,8 +1,9 @@
 //! Layout regressions headless: the real shell over the mock runtime, read
 //! through `nsh_testing`'s laid-out boxes rather than a screenshot. The first
-//! case is the inspector's art block: its cover is a square image in a wider
-//! box, so the tile has to fill the box the panel gives it instead of growing
-//! past it and painting over the title below.
+//! case is the inspector's art block: the cover takes the panel's width and
+//! the height its own aspect ratio asks for, so the whole art shows and the
+//! readout below it starts under the displayed cover, not under a fixed box
+//! the art would be cropped into.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -152,7 +153,7 @@ fn inside(nodes: &[LayoutNode], node: &LayoutNode, ancestor: &LayoutNode) -> boo
 }
 
 #[test]
-fn the_inspector_cover_fills_its_block_and_the_title_stays_below_it() {
+fn the_inspector_cover_keeps_its_ratio_and_the_title_stays_below_it() {
     let mut app = Headless::start(layout_desktop()).unwrap();
     app.wait_for("id:track-row").unwrap();
     app.press("id:track-row >> nth=0").unwrap();
@@ -177,19 +178,33 @@ fn the_inspector_cover_fills_its_block_and_the_title_stays_below_it() {
         .expect("the cover image is inside the art block");
     let title = by_test_id(&nodes, "inspector-title");
 
-    let block_bottom = cover.bounds.origin.y.0 + cover.bounds.size.height.0;
-    let image_bottom = image.bounds.origin.y.0 + image.bounds.size.height.0;
+    let image_width = image.bounds.size.width.0;
     let image_height = image.bounds.size.height.0;
+    let block_width = cover.bounds.size.width.0;
     let block_height = cover.bounds.size.height.0;
+    let image_bottom = image.bounds.origin.y.0 + image_height;
+    let block_bottom = cover.bounds.origin.y.0 + block_height;
     let title_top = title.bounds.origin.y.0;
 
+    // The card cover is 200×200, so at the panel's width it lays out square:
+    // the whole art shows instead of being cropped top and bottom.
     assert!(
-        image_height <= block_height + 0.5,
-        "the cover image is {image_height} px tall in a {block_height} px art block"
+        (image_width - image_height).abs() < 0.5,
+        "the square cover lays out {image_width}×{image_height}"
     );
     assert!(
-        image_bottom <= block_bottom + 0.5,
-        "the cover image ends at {image_bottom}, past the art block's {block_bottom}"
+        (image_width - block_width).abs() < 0.5,
+        "the cover image is {image_width} px wide in a {block_width} px art block"
+    );
+    // The block takes the art's own height, so what follows starts under the
+    // displayed cover rather than under a taller fixed box.
+    assert!(
+        (block_height - image_height).abs() < 0.5,
+        "the art block is {block_height} px tall around a {image_height} px cover"
+    );
+    assert!(
+        (block_bottom - image_bottom).abs() < 0.5,
+        "the cover image ends at {image_bottom}, off the art block's {block_bottom}"
     );
     assert!(
         title_top >= block_bottom + 0.5,

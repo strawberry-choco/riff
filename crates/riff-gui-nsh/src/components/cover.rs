@@ -15,6 +15,13 @@
 //! Requests are NOT made here: rows are served by the list's prefetch
 //! window, the inspector asks in its own effect — a render binding must
 //! never mutate the cache's sets.
+//!
+//! Two sizings, one lookup. The row, bar and hero slots are fixed squares,
+//! so their art fills the box ([`Sizing::Fill`]). The inspector's column has
+//! no fixed art height, so its tile fills the width and takes the height the
+//! pixels' aspect ratio asks for ([`Sizing::Aspect`]) — the readout below it
+//! flows under the art that is drawn, not under a box the art is cropped
+//! into.
 
 use nsh_core::prelude::*;
 use riff_backend::app::traits::RequestedSize;
@@ -42,6 +49,30 @@ pub fn tile(
         Placeholder::Well {
             radius: tokens::RADIUS_XS,
         },
+        Sizing::Fill,
+    )
+}
+
+/// [`tile`] for a slot with no art height of its own: the image fills the
+/// caller's width and takes the height its own aspect ratio asks for, so the
+/// siblings after it sit below the displayed art. The inspector's readout is
+/// the one such surface; an artless well turns square, since there are no
+/// pixels to take a ratio from.
+pub fn tile_natural(
+    model: Stored<UiModel>,
+    state: UiState,
+    identity: impl Fn() -> String + Clone + 'static,
+    requested: RequestedSize,
+) -> impl IntoElement {
+    tile_with(
+        model,
+        state,
+        identity,
+        requested,
+        Placeholder::Well {
+            radius: tokens::RADIUS_XS,
+        },
+        Sizing::Aspect,
     )
 }
 
@@ -55,6 +86,7 @@ pub fn tile_with(
     identity: impl Fn() -> String + Clone + 'static,
     requested: RequestedSize,
     placeholder: Placeholder,
+    sizing: Sizing,
 ) -> impl IntoElement {
     let palette = state.palette;
     let covers = state.covers;
@@ -68,12 +100,25 @@ pub fn tile_with(
         let resolve = resolve.clone();
         move || {
             let held = resolve();
-            image(move || held.clone().expect("the branch only shows on a hit"))
-                .w_full()
-                .h_full()
+            let art = image(move || held.clone().expect("the branch only shows on a hit")).w_full();
+            match sizing {
+                Sizing::Fill => art.h_full().into_element(),
+                Sizing::Aspect => art.into_element(),
+            }
         }
     })
-    .otherwise(move || paint_placeholder(palette, placeholder))
+    .otherwise(move || paint_placeholder(palette, placeholder, sizing))
+}
+
+/// How a tile fills the slot its caller gives it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sizing {
+    /// Fill the caller's box on both axes. Every such slot is square, so
+    /// only art that is not square gets cropped.
+    Fill,
+    /// Fill the caller's width and take the height the art's pixels ask for
+    /// (their own aspect ratio). An artless well turns square.
+    Aspect,
 }
 
 /// The idle block a cover miss paints.
@@ -109,12 +154,11 @@ impl Placeholder {
 fn paint_placeholder(
     palette: Signal<crate::theme::Palette>,
     placeholder: Placeholder,
+    sizing: Sizing,
 ) -> impl IntoElement {
     let radius = placeholder.radius();
-    match placeholder {
+    let block = match placeholder {
         Placeholder::Well { .. } => view()
-            .w_full()
-            .h_full()
             .bg(move || palette.get().surface_2)
             .rounded(px(radius))
             .items_center()
@@ -124,15 +168,15 @@ fn paint_placeholder(
                 text("\u{266a}")
                     .text_size(px(tokens::PLACEHOLDER_GLYPH))
                     .text_color(move || palette.get().ink_3),
-            )
-            .into_element(),
+            ),
         Placeholder::Gradient { .. } => view()
-            .w_full()
-            .h_full()
             .bg_linear_to_b()
             .gradient_from(move || palette.get().surface_2)
             .gradient_to(move || palette.get().surface_3)
-            .rounded(px(radius))
-            .into_element(),
+            .rounded(px(radius)),
+    };
+    match sizing {
+        Sizing::Fill => block.w_full().h_full().into_element(),
+        Sizing::Aspect => block.w_full().aspect_square().into_element(),
     }
 }

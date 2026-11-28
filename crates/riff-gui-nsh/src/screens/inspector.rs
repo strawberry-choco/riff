@@ -251,9 +251,8 @@ fn readout_view(model: Stored<UiModel>, state: UiState, readout: Readout) -> imp
         .child(
             view()
                 .w_full()
-                .h(px(tokens::INSPECTOR_ART_H))
                 .test_id("inspector-cover")
-                .child(cover::tile(
+                .child(cover::tile_natural(
                     model,
                     state,
                     move || art.clone().map_or_else(String::new, |id| id.0),

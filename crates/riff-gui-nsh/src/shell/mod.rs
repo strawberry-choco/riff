@@ -38,12 +38,44 @@ pub(crate) mod focus {
 /// One arrow-traversal position: a [`focus`] chrome slot, a sidebar row
 /// past the chrome slots (the row's index in the sidebar's display order,
 /// which runs LIBRARY, SMART LISTS, PLAYLISTS), or a track-listing row past
-/// the sidebar (its index in the listing).
+/// the sidebar (its index in the listing). The three segments are one
+/// sequence, and a surface holds at most one of them: the enum is what
+/// makes that the only representable state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Slot {
+pub enum Slot {
     Chrome(usize),
     Sidebar(usize),
     List(usize),
+}
+
+/// The traversal's focus as a chrome region or a listing holds it: the
+/// shell's one focus signal, or [`Focus::OFF`] for a surface the arrows
+/// cannot reach (the folder tree's rows, a playlist's entries, a smart
+/// list's tracks).
+///
+/// The three segments are [`Slot`]'s variants rather than three signals kept
+/// exclusive by hand, so a step writes one handle and every leaf asks the one
+/// question it has — "does the focus stand on my slot?".
+#[derive(Clone, Copy)]
+pub struct Focus(Option<Signal<Option<Slot>>>);
+
+impl Focus {
+    /// A surface inside the traversal, over the shell's focus signal.
+    #[must_use]
+    pub(crate) fn on(focus: Signal<Option<Slot>>) -> Self {
+        Self(Some(focus))
+    }
+
+    /// A surface outside the traversal. Its ring is a constant `false`, so no
+    /// caller has to fabricate a signal that never fires.
+    pub const OFF: Self = Self(None);
+
+    /// Whether the traversal stands on `slot`. Reads the signal, so a call
+    /// inside a render binding subscribes it (P0 correction 21).
+    #[must_use]
+    pub(crate) fn is(self, slot: Slot) -> bool {
+        self.0.is_some_and(|focus| focus.get() == Some(slot))
+    }
 }
 
 /// Steps the traversal by `delta`, wrapping through the chrome slots, the
@@ -109,10 +141,10 @@ pub(crate) fn ring_when<E: nsh_core::element::Interactive + nsh_core::element::S
 pub(crate) fn ring<E: nsh_core::element::Interactive + nsh_core::element::Styled>(
     element: E,
     slot: usize,
-    focus: Signal<Option<usize>>,
+    focus: Focus,
     palette: Signal<Palette>,
 ) -> E {
-    ring_when(element, move || focus.get() == Some(slot), palette)
+    ring_when(element, move || focus.is(Slot::Chrome(slot)), palette)
 }
 
 #[cfg(test)]

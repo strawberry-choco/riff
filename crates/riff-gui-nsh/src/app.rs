@@ -39,14 +39,16 @@ pub fn App() -> impl IntoElement {
 
     // The persisted High Contrast flag opens the app on its variant; the
     // base family stays the session's Dark default (the store carries no
-    // light/dark column, exactly as the egui store did not).
+    // light/dark column, exactly as the egui store did not). The mode is what
+    // resolves the palette, so the two cannot disagree.
     let high_contrast = model.with(|m| {
         use riff_backend::app::MutexExt;
         m.rt.library.lock_or_recover().ui_flags.high_contrast
     });
     if high_contrast {
-        palette.set(Palette::dark().high_contrast());
-        state.appearance.set(AppearanceMode::DarkHighContrast);
+        let mode = AppearanceMode::DarkHighContrast;
+        palette.set(mode.palette());
+        state.appearance.set(mode);
     }
 
     // The window's own scheme follows the palette, not the desktop's. The

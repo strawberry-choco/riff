@@ -18,7 +18,7 @@ use riff_backend::domain::{PlaylistId, SmartPlaylistKind};
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
-use crate::model::{NavView, StageKind};
+use crate::model::{NavView, OpenedList, SettingsPage, StageKind};
 
 use super::player_bar;
 use super::sidebar;
@@ -38,8 +38,12 @@ pub fn install(model: Stored<UiModel>) -> impl IntoElement {
 
     let search = element_ref();
     let list = element_ref();
-    let (focus, nav_focus, list_focus) = keyboard(model, search, list);
-    clear_list_focus_on_stage_switch(state, list_focus);
+    // The shell owns the traversal's one position; the leaves get [`Focus`]
+    // over it and never see the signal itself.
+    let position = signal(None::<super::Slot>);
+    let focus = super::Focus::on(position);
+    keyboard(model, state, position, search, list);
+    clear_list_focus_on_stage_switch(state, position);
     let nav = state.nav;
     let branch = computed(move || ShellBranch::of(&nav.get()));
 
@@ -50,7 +54,7 @@ pub fn install(model: Stored<UiModel>) -> impl IntoElement {
         .bg(move || palette.get().background)
         .text_color(move || palette.get().ink)
         .child(title_bar::bar(model, state, &search, focus))
-        .child(middle(model, state, nav_focus, list_focus, list, branch))
+        .child(middle(model, state, focus, list, branch))
         .child(dynamic(move || {
             if state.queue_open.get() {
                 crate::screens::queue::panel(model, state).into_element()
@@ -87,14 +91,11 @@ impl ShellBranch {
         if nav.view_mode == ViewMode::Settings {
             return Self::Settings;
         }
-        if let Some(playlist) = &nav.playlist {
-            return Self::Playlist(playlist.clone());
-        }
-        if let Some(kind) = nav.smart_list {
-            return Self::SmartList(kind);
-        }
-        if let Some(list) = &nav.custom_list {
-            return Self::CustomList(list.clone());
+        match &nav.open {
+            Some(OpenedList::Playlist(id)) => return Self::Playlist(id.clone()),
+            Some(OpenedList::SmartList(kind)) => return Self::SmartList(*kind),
+            Some(OpenedList::CustomList(id)) => return Self::CustomList(id.clone()),
+            None => {}
         }
         if nav.browse_mode == BrowseMode::Folders {
             return Self::Folders;
@@ -111,15 +112,14 @@ impl ShellBranch {
 fn middle(
     model: Stored<UiModel>,
     state: UiState,
-    nav_focus: Signal<Option<usize>>,
-    list_focus: Signal<Option<usize>>,
+    focus: super::Focus,
     list: ElementRef,
     branch: Memo<ShellBranch>,
 ) -> impl IntoElement {
     view()
         .flex_1()
         .flex_row()
-        .child(sidebar::panel(model, state, nav_focus))
+        .child(sidebar::panel(model, state, focus))
         .child(dynamic(move || match branch.get() {
             ShellBranch::NowPlaying => {
                 crate::screens::now_playing::screen(model, state).into_element()
@@ -136,27 +136,30 @@ fn middle(
             }
             ShellBranch::Section(section) => match section {
                 LibrarySection::AllTracks => {
-                    crate::screens::library::list::stage(model, state, list, list_focus)
-                        .into_element()
+                    crate::screens::library::list::stage(model, state, list, focus).into_element()
                 }
-                _ => {
-                    crate::screens::library::browse::stage(model, state, section, list, list_focus)
-                        .into_element()
-                }
+                _ => crate::screens::library::browse::stage(model, state, section, list, focus)
+                    .into_element(),
             },
         }))
 }
 /// The phantom-segment cleanup (N6's carried-forward flag): a stage switch
-/// unmounts the rows the traversal focused, and `list_focus` naming a row
-/// of a dead stage left the arrows walking an invisible segment. Every nav
-/// move clears the segment, not just Escape. The search retarget keeps the
-/// listing (its rows move under an unchanged focus, which the egui frame
-/// also kept) — the cleanup reads only the nav.
-fn clear_list_focus_on_stage_switch(state: UiState, list_focus: Signal<Option<usize>>) {
+/// unmounts the rows the traversal focused, and the focus naming a row of a
+/// dead stage left the arrows walking an invisible segment. Every nav move
+/// clears the listing segment, not just Escape — the chrome and sidebar
+/// segments survive it, as they did when each had its own signal. The search
+/// retarget keeps the listing (its rows move under an unchanged focus, which
+/// the egui frame also kept) — the cleanup reads only the nav.
+fn clear_list_focus_on_stage_switch(state: UiState, position: Signal<Option<super::Slot>>) {
     let nav = state.nav;
     effect(move || {
         let _ = crate::model::stage_of(&nav.get());
-        list_focus.set(None);
+        // Untracked: the effect answers the nav, and a tracked read here would
+        // make its own write re-run it and clear the segment the arrows just
+        // entered.
+        if matches!(position.get_untracked(), Some(super::Slot::List(_))) {
+            position.set(None);
+        }
     });
 }
 
@@ -177,18 +180,13 @@ fn clear_list_focus_on_stage_switch(state: UiState, list_focus: Signal<Option<us
 /// reads the session through the model, and the activations write the
 /// signals their handlers own.
 #[allow(clippy::type_complexity)]
-type FocusSegments = (
-    Signal<Option<usize>>,
-    Signal<Option<usize>>,
-    Signal<Option<usize>>,
-);
-
-fn keyboard(model: Stored<UiModel>, search: ElementRef, list: ElementRef) -> FocusSegments {
-    let state = model.with(|m| m.signals());
-    let focus = signal(None::<usize>);
-    let nav_focus = signal(None::<usize>);
-    let list_focus = signal(None::<usize>);
-
+fn keyboard(
+    model: Stored<UiModel>,
+    state: UiState,
+    focus: Signal<Option<super::Slot>>,
+    search: ElementRef,
+    list: ElementRef,
+) {
     // The sidebar's rows, as the traversal counts them: the fold and the
     // playlists move the count, so every step reads it fresh.
     let row_count = move || {
@@ -208,62 +206,37 @@ fn keyboard(model: Stored<UiModel>, search: ElementRef, list: ElementRef) -> Foc
 
     let reveal = list;
     let step_traversal = move |delta: i32| {
-        let at = match (focus.get(), nav_focus.get(), list_focus.get()) {
-            (Some(slot), _, _) => Some(super::Slot::Chrome(slot)),
-            (None, Some(row), _) => Some(super::Slot::Sidebar(row)),
-            (None, None, Some(row)) => Some(super::Slot::List(row)),
-            (None, None, None) => None,
-        };
-        match super::step(at, delta, row_count(), list_count()) {
-            super::Slot::Chrome(slot) => {
-                focus.set(Some(slot));
-                nav_focus.set(None);
-                list_focus.set(None);
-            }
-            super::Slot::Sidebar(row) => {
-                focus.set(None);
-                nav_focus.set(Some(row));
-                list_focus.set(None);
-            }
-            super::Slot::List(row) => {
-                focus.set(None);
-                nav_focus.set(None);
-                list_focus.set(Some(row));
-                reveal.scroll_to_index(
-                    u32::try_from(row).unwrap_or(u32::MAX),
-                    percentage(0.5),
-                    px(0.0),
-                    false,
-                );
-            }
+        let next = super::step(focus.get(), delta, row_count(), list_count());
+        focus.set(Some(next));
+        if let super::Slot::List(row) = next {
+            reveal.scroll_to_index(
+                u32::try_from(row).unwrap_or(u32::MAX),
+                percentage(0.5),
+                px(0.0),
+                false,
+            );
         }
     };
 
-    on_key("space", move |_| {
-        match (nav_focus.get(), list_focus.get()) {
-            (Some(row), _) => sidebar::activate(model, row),
-            (None, Some(_)) => select_focused(model, state, list_focus),
-            (None, None) => model.with(|m| {
-                let session = m.rt.playback.lock_or_recover();
-                if session.playback_state == riff_backend::app::state::PlaybackState::Playing {
-                    m.rt.ui_transport.pause();
-                } else {
-                    m.rt.ui_transport.resume();
-                }
-            }),
-        }
+    on_key("space", move |_| match focus.get() {
+        Some(super::Slot::Sidebar(row)) => sidebar::activate(model, row),
+        Some(super::Slot::List(_)) => select_focused(model, state, focus),
+        Some(super::Slot::Chrome(_)) | None => model.with(|m| {
+            let session = m.rt.playback.lock_or_recover();
+            if session.playback_state == riff_backend::app::state::PlaybackState::Playing {
+                m.rt.ui_transport.pause();
+            } else {
+                m.rt.ui_transport.resume();
+            }
+        }),
     });
-    on_key("enter", move |_| {
-        match (nav_focus.get(), list_focus.get()) {
-            (Some(row), _) => sidebar::activate(model, row),
-            (None, Some(_)) => select_focused(model, state, list_focus),
-            (None, None) => {}
-        }
+    on_key("enter", move |_| match focus.get() {
+        Some(super::Slot::Sidebar(row)) => sidebar::activate(model, row),
+        Some(super::Slot::List(_)) => select_focused(model, state, focus),
+        Some(super::Slot::Chrome(_)) | None => {}
     });
     on_key("mod+k", move |_| {
         focus.set(None);
-        nav_focus.set(None);
-        list_focus.set(None);
         search.focus();
     });
     // Escape, wherever the focus is (`When::Always`): the field is a
@@ -280,8 +253,6 @@ fn keyboard(model: Stored<UiModel>, search: ElementRef, list: ElementRef) -> Foc
         move |_| {
             crate::screens::library::search::escape(model, state.search_text, search_ref);
             focus.set(None);
-            nav_focus.set(None);
-            list_focus.set(None);
         },
     );
     on_key("left", move |_| step_traversal(-1));
@@ -292,127 +263,105 @@ fn keyboard(model: Stored<UiModel>, search: ElementRef, list: ElementRef) -> Foc
     debug_keys(model, state, list);
     #[cfg(not(debug_assertions))]
     let _ = list;
-    (focus, nav_focus, list_focus)
 }
 
-/// Debug-only evidence levers. Each performs its control's own write, and
-/// release builds carry none of them.
+/// Debug-only evidence levers: one row per action, every key that fires it.
+/// Each action performs its control's own write, so the screenshots record the
+/// production state rather than a special path; release builds carry none of
+/// them.
+///
+/// Two spellings reach most levers because Windows folds Ctrl+Alt into
+/// `AltGr`, which `SendKeys` cannot produce: the `mod+alt+*` forms are the
+/// readable ones, the `mod+shift+*` forms the evidence drive's reliable ones.
+/// The page keys open Settings on the page they name, so a row never depends
+/// on another row having been pressed first.
 #[cfg(debug_assertions)]
 fn debug_keys(model: Stored<UiModel>, state: UiState, list: ElementRef) {
-    // The perf drive's jump (N6 evidence): the production UI has no deep
-    // jump affordance, so the drive script presses this debug key to land
-    // the list on a deep row before timing its scroll steps.
-    #[cfg(debug_assertions)]
-    on_key("mod+alt+j", move |_| {
-        list.scroll_to_index(40000, percentage(0.5), px(0.0), false);
-    });
-    // The evidence drive's navigation levers (N15/N16). Each one is the
-    // control's own write, so the screenshots record the production state,
-    // not a special path; release builds carry none of them.
-    #[cfg(debug_assertions)]
-    on_key("mod+alt+n", move |_| {
-        if state.nav.get().view_mode == riff_backend::app::state::ViewMode::NowPlaying {
-            crate::screens::now_playing::close(model, state);
-        } else {
-            crate::screens::now_playing::open(model, state);
+    type Lever = fn(Stored<UiModel>, UiState, ElementRef);
+    const LEVERS: &[(&[&str], Lever)] = &[
+        // The perf drive's jump (N6 evidence): the production UI has no deep
+        // jump affordance, so the drive script lands the list on a deep row
+        // before timing its scroll steps.
+        (&["mod+alt+j"], jump_deep),
+        (&["mod+alt+n"], toggle_now_playing),
+        (&["mod+alt+q"], toggle_queue),
+        (&["mod+alt+s"], open_settings),
+        (
+            &["mod+alt+p", "mod+alt+shift+p", "mod+shift+p"],
+            new_playlist,
+        ),
+        (
+            &["mod+alt+m", "mod+alt+shift+m", "mod+shift+m"],
+            new_smart_list,
+        ),
+    ];
+    const PAGE_KEYS: &[(SettingsPage, [&str; 2])] = &[
+        (SettingsPage::Library, ["mod+alt+shift+1", "mod+shift+1"]),
+        (SettingsPage::Playback, ["mod+alt+shift+2", "mod+shift+2"]),
+        (SettingsPage::Appearance, ["mod+alt+shift+3", "mod+shift+3"]),
+        (SettingsPage::Advanced, ["mod+alt+shift+4", "mod+shift+4"]),
+        (SettingsPage::About, ["mod+alt+shift+5", "mod+shift+5"]),
+    ];
+    for &(keys, action) in LEVERS {
+        for &key in keys {
+            on_key(key, move |_| action(model, state, list));
         }
-    });
-    #[cfg(debug_assertions)]
-    on_key("mod+alt+q", move |_| {
-        state.queue_open.update(|open| *open = !*open);
-    });
-    #[cfg(debug_assertions)]
-    on_key("mod+alt+s", move |_| {
-        crate::screens::settings::open(model, state);
-    });
-    #[cfg(debug_assertions)]
-    on_key("mod+alt+p", move |_| {
-        state.playlist_creating.set(true);
-    });
-    #[cfg(debug_assertions)]
-    on_key("mod+alt+m", move |_| {
-        crate::screens::smart_playlists::editor::create_new(model, state);
-    });
-    #[cfg(debug_assertions)]
-    on_key("mod+alt+shift+p", move |_| {
-        state.playlist_creating.set(true);
-    });
-    #[cfg(debug_assertions)]
-    on_key("mod+alt+shift+m", move |_| {
-        crate::screens::smart_playlists::editor::create_new(model, state);
-    });
-    #[cfg(debug_assertions)]
-    on_key("mod+alt+shift+1", move |_| {
-        crate::screens::settings::open(model, state);
-        state.settings_page.set(crate::model::SettingsPage::Library);
-    });
-    #[cfg(debug_assertions)]
-    on_key("mod+alt+shift+2", move |_| {
-        state
-            .settings_page
-            .set(crate::model::SettingsPage::Playback);
-    });
-    #[cfg(debug_assertions)]
-    on_key("mod+alt+shift+3", move |_| {
-        state
-            .settings_page
-            .set(crate::model::SettingsPage::Appearance);
-    });
-    #[cfg(debug_assertions)]
-    on_key("mod+alt+shift+4", move |_| {
-        state
-            .settings_page
-            .set(crate::model::SettingsPage::Advanced);
-    });
-    #[cfg(debug_assertions)]
-    on_key("mod+alt+shift+5", move |_| {
-        state.settings_page.set(crate::model::SettingsPage::About);
-    });
-    // The drive's reliable set: Windows folds Ctrl+Alt into AltGr, so the
-    // Alt-bearing forms above are not reachable from SendKeys; these are.
-    #[cfg(debug_assertions)]
-    on_key("mod+shift+p", move |_| {
-        state.playlist_creating.set(true);
-    });
-    #[cfg(debug_assertions)]
-    on_key("mod+shift+m", move |_| {
-        crate::screens::smart_playlists::editor::create_new(model, state);
-    });
-    #[cfg(debug_assertions)]
-    on_key("mod+shift+1", move |_| {
-        crate::screens::settings::open(model, state);
-        state.settings_page.set(crate::model::SettingsPage::Library);
-    });
-    #[cfg(debug_assertions)]
-    on_key("mod+shift+2", move |_| {
-        state
-            .settings_page
-            .set(crate::model::SettingsPage::Playback);
-    });
-    #[cfg(debug_assertions)]
-    on_key("mod+shift+3", move |_| {
-        state
-            .settings_page
-            .set(crate::model::SettingsPage::Appearance);
-    });
-    #[cfg(debug_assertions)]
-    on_key("mod+shift+4", move |_| {
-        state
-            .settings_page
-            .set(crate::model::SettingsPage::Advanced);
-    });
-    #[cfg(debug_assertions)]
-    on_key("mod+shift+5", move |_| {
-        state.settings_page.set(crate::model::SettingsPage::About);
-    });
+    }
+    for &(page, keys) in PAGE_KEYS {
+        for key in keys {
+            on_key(key, move |_| {
+                open_settings_page(model, state, page);
+            });
+        }
+    }
+}
+
+#[cfg(debug_assertions)]
+fn jump_deep(_: Stored<UiModel>, _: UiState, list: ElementRef) {
+    list.scroll_to_index(40000, percentage(0.5), px(0.0), false);
+}
+
+#[cfg(debug_assertions)]
+fn toggle_now_playing(model: Stored<UiModel>, state: UiState, _: ElementRef) {
+    if state.nav.get().view_mode == ViewMode::NowPlaying {
+        crate::screens::now_playing::close(model, state);
+    } else {
+        crate::screens::now_playing::open(model, state);
+    }
+}
+
+#[cfg(debug_assertions)]
+fn toggle_queue(model: Stored<UiModel>, state: UiState, _: ElementRef) {
+    crate::bridge::runtime::toggle_queue_open(model, state);
+}
+
+#[cfg(debug_assertions)]
+fn open_settings(model: Stored<UiModel>, state: UiState, _: ElementRef) {
+    crate::screens::settings::open(model, state);
+}
+
+#[cfg(debug_assertions)]
+fn open_settings_page(model: Stored<UiModel>, state: UiState, page: SettingsPage) {
+    crate::screens::settings::open(model, state);
+    state.settings_page.set(page);
+}
+
+#[cfg(debug_assertions)]
+fn new_playlist(_: Stored<UiModel>, state: UiState, _: ElementRef) {
+    state.playlist_creating.set(true);
+}
+
+#[cfg(debug_assertions)]
+fn new_smart_list(model: Stored<UiModel>, state: UiState, _: ElementRef) {
+    crate::screens::smart_playlists::editor::create_new(model, state);
 }
 
 /// Enter or Space on a traversal-focused list row: the row's press write
 /// (the egui click's same selection), read at the focused index. The read
 /// follows the stage the nav names — an album's tracks stage selects out
 /// of its display copy, the flat stage out of the seam.
-fn select_focused(model: Stored<UiModel>, state: UiState, list_focus: Signal<Option<usize>>) {
-    if let Some(index) = list_focus.get() {
+fn select_focused(model: Stored<UiModel>, state: UiState, focus: Signal<Option<super::Slot>>) {
+    if let Some(super::Slot::List(index)) = focus.get() {
         let kind = match crate::model::stage_of(&state.nav.get()) {
             Some(StageKind::Tracks { .. }) => crate::screens::library::list::Listing::Album,
             _ => crate::screens::library::list::Listing::Flat,

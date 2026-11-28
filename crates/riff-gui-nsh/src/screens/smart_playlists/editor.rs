@@ -10,7 +10,6 @@
 
 use nsh_base::input;
 use nsh_core::prelude::*;
-use riff_backend::app::state::TrackSort;
 use riff_backend::app::store::SmartPlaylistTree;
 use riff_backend::domain::Combine;
 
@@ -624,16 +623,13 @@ fn save(model: Stored<UiModel>, state: UiState) {
     let Some(draft) = state.smart_draft.get() else {
         return;
     };
-    let name = draft.name.trim().to_owned();
-    if name.is_empty() {
-        state.smart_status.set(Some("Enter a list name".to_owned()));
-        return;
-    }
-    if let Some(reason) = riff_backend::app::playlist_name::builtin_smart_list_name_conflict(&name)
-    {
-        state.smart_status.set(Some(reason));
-        return;
-    }
+    let name = match crate::model::judged_name(&draft.name, "Enter a list name") {
+        Ok(name) => name,
+        Err(reason) => {
+            state.smart_status.set(Some(reason));
+            return;
+        }
+    };
     let tree = match draft.to_tree() {
         Ok(tree) => SmartPlaylistTree::new(tree),
         Err(reasons) => {
@@ -677,33 +673,28 @@ fn close(model: Stored<UiModel>, state: UiState) {
     let _ = model;
 }
 
-/// Navigate to a saved list: the nav slots and the pump's open custom list.
+/// Navigate to a saved list: the nav's open slot and the pump's mirror of it.
 pub fn open_list(model: Stored<UiModel>, state: UiState, id: riff_backend::domain::PlaylistId) {
     let nav = state.nav;
     let mut view = nav.get();
-    view.custom_list = Some(id.clone());
-    view.playlist = None;
-    view.smart_list = None;
+    view.open = Some(crate::model::OpenedList::CustomList(id));
+    let open = view.open.clone();
     nav.set(view);
-    model.with(|m| {
-        m.open_custom_list = Some(id.clone());
-        m.open_playlist = None;
-        m.open_smart_list = None;
-    });
+    model.with(|m| m.open = open);
 }
 
 /// Delete the open custom list after its confirmation.
 pub fn delete_open(model: Stored<UiModel>, state: UiState) {
-    let Some(id) = state.nav.get().custom_list else {
+    let Some(id) = state.nav.get().custom_list() else {
         return;
     };
     match model.with(|m| m.rt.library_mutations.delete_smart_playlist(&id)) {
         Ok(_) => {
             let nav = state.nav;
             let mut view = nav.get();
-            view.custom_list = None;
+            view.open = None;
             nav.set(view);
-            model.with(|m| m.open_custom_list = None);
+            model.with(|m| m.open = None);
             state.smart_delete_confirm.set(false);
             state.custom_list_total.set(0);
         }
@@ -717,20 +708,5 @@ pub fn open_list_ids(
     model: &mut UiModel,
     id: &riff_backend::domain::PlaylistId,
 ) -> Vec<riff_backend::domain::TrackId> {
-    let total = model
-        .rt
-        .session_views
-        .custom_list_count(id, TrackSort::NumberAsc, None)
-        .unwrap_or_default();
-    (0..total)
-        .filter_map(|at| {
-            model
-                .rt
-                .session_views
-                .custom_list_row(id, TrackSort::NumberAsc, None, at)
-                .ok()
-                .flatten()
-        })
-        .map(|track| track.id.clone())
-        .collect()
+    crate::model::custom_list_ids(&mut model.rt.session_views, id)
 }

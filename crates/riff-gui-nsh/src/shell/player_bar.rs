@@ -30,11 +30,7 @@ use super::ring;
 
 /// The bar: the now-playing zone, the center column and the right cluster,
 /// separated by the store's 20 px zone gap.
-pub fn bar(
-    model: Stored<UiModel>,
-    state: UiState,
-    focus: Signal<Option<usize>>,
-) -> impl IntoElement {
+pub fn bar(model: Stored<UiModel>, state: UiState, focus: super::Focus) -> impl IntoElement {
     request_cover(model, state);
     let palette = state.palette;
     view()
@@ -207,11 +203,7 @@ fn now_playing_label(current: Option<Arc<Track>>) -> String {
 /// The center column: the seek row across the top 32 px, the transport row
 /// along the bottom 40 px, both laid over the column so the rail's center
 /// sits 16 px down and the transport's 44 px down, the egui bar's bands.
-fn center(
-    model: Stored<UiModel>,
-    state: UiState,
-    focus: Signal<Option<usize>>,
-) -> impl IntoElement {
+fn center(model: Stored<UiModel>, state: UiState, focus: super::Focus) -> impl IntoElement {
     view()
         .flex_1()
         .flex_shrink_0()
@@ -323,11 +315,7 @@ pub fn seek_parts(
 
 /// The transport cluster: previous, the state-driven primary, next, and the
 /// advanced-only stop, centered on the column's bottom band.
-fn transport(
-    model: Stored<UiModel>,
-    state: UiState,
-    focus: Signal<Option<usize>>,
-) -> impl IntoElement {
+fn transport(model: Stored<UiModel>, state: UiState, focus: super::Focus) -> impl IntoElement {
     let palette = state.palette;
     view()
         .absolute()
@@ -383,11 +371,7 @@ fn transport(
 /// stopped, with no selection to play until N5 brings one — a fresh random
 /// session, exactly the egui bar's stopped branch. Brand gradient fill, the
 /// on-brand glyph, and the hover ring the egui face painted.
-fn primary(
-    model: Stored<UiModel>,
-    state: UiState,
-    focus: Signal<Option<usize>>,
-) -> impl IntoElement {
+fn primary(model: Stored<UiModel>, state: UiState, focus: super::Focus) -> impl IntoElement {
     let palette = state.palette;
     let playing = move || state.playback.get().state == PlaybackState::Playing;
     let on_press = move || {
@@ -434,11 +418,7 @@ fn primary(
 /// toggle, mute, the volume slider and the expand toggle at the bar's
 /// right edge, in the egui bar's order. Each control reads the playback
 /// signal; the toggles carry the brand tint while their mode is engaged.
-fn controls(
-    model: Stored<UiModel>,
-    state: UiState,
-    focus: Signal<Option<usize>>,
-) -> impl IntoElement {
+fn controls(model: Stored<UiModel>, state: UiState, focus: super::Focus) -> impl IntoElement {
     let palette = state.palette;
     view()
         .flex_shrink_0()
@@ -542,13 +522,8 @@ fn trailing<E: IntoElement>(element: E, gap: f32) -> impl IntoElement {
 }
 
 fn toggle_queue(model: Stored<UiModel>) {
-    let open = model.with(|m| m.state.queue_open);
-    let next = model.with(|m| {
-        let mut library = m.rt.library.lock_or_recover();
-        library.queue_open = !library.queue_open;
-        library.queue_open
-    });
-    open.set(next);
+    let state = model.with(|m| m.signals());
+    crate::bridge::runtime::toggle_queue_open(model, state);
 }
 
 /// `"1/12"` — the egui bar's queue readout, monospace and right-aligned in
@@ -691,7 +666,7 @@ fn expand_toggle(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
 #[allow(clippy::too_many_arguments)]
 fn ghost(
     palette: Signal<Palette>,
-    focus: Signal<Option<usize>>,
+    focus: super::Focus,
     glyph: impl Fn() -> Icon + Copy + 'static,
     slot: Option<usize>,
     id: &'static str,

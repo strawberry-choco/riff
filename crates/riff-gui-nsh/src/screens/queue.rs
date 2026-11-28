@@ -80,41 +80,48 @@ fn header(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
         )
 }
 
+/// The playing identity the up-next rows compare against: the playback view's
+/// current track id, without cloning the track.
+#[must_use]
+pub(crate) fn current_id(state: UiState) -> Option<String> {
+    state.playback.get().current.map(|track| track.id.0.clone())
+}
+
+/// The empty copy both up-next surfaces show.
+pub(crate) fn empty_copy(palette: Signal<crate::theme::Palette>) -> impl IntoElement {
+    view()
+        .flex_1()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(px(tokens::SPACE_XS))
+        .py(px(tokens::SPACE_LG))
+        .test_id("queue-empty")
+        .child(
+            text("Queue is empty")
+                .text_sm()
+                .text_color(move || palette.get().ink_2),
+        )
+        .child(
+            text("Play a track to start your queue.")
+                .text_xs()
+                .text_color(move || palette.get().ink_3),
+        )
+}
+
 /// The rows, or the empty copy. Rebuilt when the playback view moves.
 fn rows(model: Stored<UiModel>, state: UiState) -> AnyElement {
     let palette = state.palette;
     let up_next = state.playback.get().up_next;
     if up_next.is_empty() {
-        return view()
-            .flex_1()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .gap(px(tokens::SPACE_XS))
-            .py(px(tokens::SPACE_LG))
-            .test_id("queue-empty")
-            .child(
-                text("Queue is empty")
-                    .text_sm()
-                    .text_color(move || palette.get().ink_2),
-            )
-            .child(
-                text("Play a track to start your queue.")
-                    .text_xs()
-                    .text_color(move || palette.get().ink_3),
-            )
-            .into_element();
+        return empty_copy(palette).into_element();
     }
-    let current = state
-        .playback
-        .get()
-        .current
-        .map_or_else(String::new, |track| track.id.0.clone());
+    let current = current_id(state);
     view()
         .flex_col()
         .children(up_next.iter().take(QUEUE_ROWS).map(|track| {
             let id = track.id.clone();
-            let is_current = id.0 == current;
+            let is_current = current.as_deref() == Some(id.0.as_str());
             let title = track.metadata.display_title(&track.file_path);
             let artist = track.metadata.display_artist();
             let press_id = id.clone();
@@ -135,9 +142,7 @@ fn rows(model: Stored<UiModel>, state: UiState) -> AnyElement {
                     }
                 })
                 .hover(|s| s.bg(move || palette.get().row_hover))
-                .on_press(move || {
-                    model.with(|m| m.rt.ui_transport.play_next(press_id.clone()));
-                })
+                .on_press(move || crate::menus::track::play_next(model, press_id.clone()))
                 .child(
                     text(move || title.clone())
                         .flex_1()

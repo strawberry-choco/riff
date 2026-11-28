@@ -263,7 +263,7 @@ fn body(model: Stored<UiModel>, state: UiState) -> AnyElement {
     }
     let drag_from = signal(None::<usize>);
     let playlist = detail.id.clone();
-    let never_focus = signal(None::<usize>);
+    let never_focus = crate::shell::Focus::OFF;
     view()
         .flex_1()
         .flex_col()
@@ -306,7 +306,7 @@ fn row(
     state: UiState,
     facts: impl Fn() -> Option<PlaylistRowView> + Clone + 'static,
     playlist: PlaylistId,
-    never_focus: Signal<Option<usize>>,
+    never_focus: crate::shell::Focus,
     drag_from: Signal<Option<usize>>,
     index: usize,
 ) -> impl IntoElement {
@@ -364,43 +364,16 @@ fn resolved_row(
     state: UiState,
     facts: impl Fn() -> Option<PlaylistRowView> + Clone + 'static,
     playlist: PlaylistId,
-    never_focus: Signal<Option<usize>>,
+    never_focus: crate::shell::Focus,
 ) -> impl IntoElement {
     let view_facts = move || {
         facts().map_or_else(
-            || TrackRowView {
-                index: 0,
-                id: TrackId(String::new()),
-                title: String::new(),
-                artist: String::new(),
-                album: String::new(),
-                duration: None,
-                favorite: false,
-                missing: true,
-            },
+            || TrackRowView::missing(TrackId(String::new())),
             |row| {
                 let track = row.track;
                 track.map_or_else(
-                    || TrackRowView {
-                        index: 0,
-                        id: row.id,
-                        title: String::new(),
-                        artist: String::new(),
-                        album: String::new(),
-                        duration: None,
-                        favorite: false,
-                        missing: true,
-                    },
-                    |track| TrackRowView {
-                        index: 0,
-                        id: track.id.clone(),
-                        title: track.metadata.display_title(&track.file_path),
-                        artist: track.metadata.display_artist(),
-                        album: track.metadata.display_album().into_owned(),
-                        duration: track.duration,
-                        favorite: track.favorite,
-                        missing: false,
-                    },
+                    || TrackRowView::missing(row.id),
+                    |track| TrackRowView::of(&track, 0),
                 )
             },
         )
@@ -454,18 +427,14 @@ fn rename(model: Stored<UiModel>, state: UiState) {
     let Some(detail) = state.playlist_detail.get() else {
         return;
     };
-    let name = state.playlist_draft.get().trim().to_owned();
-    if name.is_empty() {
-        state
-            .playlist_error
-            .set(Some("Enter a playlist name".to_owned()));
-        return;
-    }
-    if let Some(reason) = riff_backend::app::playlist_name::builtin_smart_list_name_conflict(&name)
+    let name = match crate::model::judged_name(&state.playlist_draft.get(), "Enter a playlist name")
     {
-        state.playlist_error.set(Some(reason));
-        return;
-    }
+        Ok(name) => name,
+        Err(reason) => {
+            state.playlist_error.set(Some(reason));
+            return;
+        }
+    };
     match model.with(|m| m.rt.playlists.rename_playlist(&detail.id, &name)) {
         Ok(true) => {
             state.playlist_renaming.set(false);
@@ -489,10 +458,10 @@ fn delete(model: Stored<UiModel>, state: UiState) {
         Ok(_) => {
             let nav = state.nav;
             let mut view = nav.get();
-            view.playlist = None;
+            view.open = None;
             nav.set(view);
             model.with(|m| {
-                m.open_playlist = None;
+                m.open = None;
                 m.rt.library.lock_or_recover().view_mode = ViewMode::Library;
             });
             state.playlist_detail.set(None);

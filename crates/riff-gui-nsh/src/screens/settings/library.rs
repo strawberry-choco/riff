@@ -217,6 +217,11 @@ fn clear_band(model: Stored<UiModel>, state: UiState) -> AnyElement {
         .into_element()
 }
 
+/// Add the typed path: the empty draft is this field's own refusal, and
+/// everything else — the existence check, the canonical form, the dedupe and
+/// the report — is the one acceptance rule the picker and the drop handler
+/// share ([`crate::platform::library_paths::accept_paths`]). A refusal keeps
+/// the draft so the text can be corrected.
 fn add_path(model: Stored<UiModel>, state: UiState) {
     let text = state.library_add_draft.get().trim().to_owned();
     if text.is_empty() {
@@ -225,24 +230,15 @@ fn add_path(model: Stored<UiModel>, state: UiState) {
             .set(Some("Enter a folder path".to_owned()));
         return;
     }
-    let path = std::path::PathBuf::from(&text);
-    if !path.is_dir() {
-        state
-            .settings_status
-            .set(Some(format!("{} is not a folder", path.display())));
-        return;
+    let added = crate::platform::library_paths::accept_paths(
+        model,
+        state,
+        &[std::path::PathBuf::from(&text)],
+        false,
+    );
+    if added > 0 {
+        state.library_add_draft.set(String::new());
     }
-    model.with(|m| {
-        let mut library = m.rt.library.lock_or_recover();
-        library
-            .library_paths
-            .register(path.clone(), m.rt.settings.as_mut());
-    });
-    state.library_add_draft.set(String::new());
-    state.settings_status.set(Some(format!(
-        "Added {}. Rescan it to index its tracks.",
-        path.display()
-    )));
 }
 
 fn remove_path_row(model: Stored<UiModel>, path: std::path::PathBuf) {

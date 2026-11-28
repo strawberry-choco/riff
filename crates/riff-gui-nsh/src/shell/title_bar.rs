@@ -58,7 +58,7 @@ pub fn bar(
     model: Stored<UiModel>,
     state: UiState,
     search: &ElementRef,
-    focus: Signal<Option<usize>>,
+    focus: super::Focus,
 ) -> impl IntoElement {
     let palette = state.palette;
     view()
@@ -191,7 +191,7 @@ fn search_field(
     model: Stored<UiModel>,
     state: UiState,
     search: &ElementRef,
-    focus: Signal<Option<usize>>,
+    focus: super::Focus,
 ) -> impl IntoElement {
     let palette = state.palette;
     let query = signal(String::new());

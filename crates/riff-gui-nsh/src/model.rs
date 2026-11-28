@@ -114,16 +114,13 @@ pub struct PlaylistRow {
 }
 
 /// Where the app's navigation stands: the Library session's view fields as
-/// the shell's selection handlers last wrote them, plus the two open-list
-/// slots the egui frame kept as frontend state (`parts::smart_playlist_view`
-/// and `parts::playlist_view`). The handlers write both sides together —
-/// the session through its guard, this view through the signal — so the
-/// sidebar's active-row highlight survives a pump tick without any session
+/// the shell's selection handlers last wrote them, plus the list a selection
+/// opened over the Library view (the egui frame's `parts::smart_playlist_view`
+/// and `parts::playlist_view`, as one slot). The handlers write both sides
+/// together — the session through its guard, this view through the signal — so
+/// the sidebar's active-row highlight survives a pump tick without any session
 /// lock in a render binding (the pump never writes this signal; a selection
 /// write mutates no store, so its sidebar rebuild would not fire).
-///
-/// The custom smart lists' identity joins the slot with N10's rows; today
-/// the six built-ins are the whole SMART LISTS surface.
 #[derive(Debug, Clone, PartialEq)]
 pub struct NavView {
     pub view_mode: ViewMode,
@@ -134,12 +131,94 @@ pub struct NavView {
     /// write mutates no store, so the pump cannot see it; the mirror is the
     /// same contract the other view fields ride). The stage table reads it.
     pub browser_path: Vec<BrowserSelection>,
-    /// The built-in smart list opened over the Library view.
-    pub smart_list: Option<SmartPlaylistKind>,
-    /// The playlist opened over the Library view.
-    pub playlist: Option<PlaylistId>,
-    /// The custom smart playlist opened over the Library view.
-    pub custom_list: Option<PlaylistId>,
+    /// The list opened over the Library view; `None` = the Library's own
+    /// stage. One at a time, which [`OpenedList`] makes the only state a
+    /// writer can express.
+    pub open: Option<OpenedList>,
+}
+
+/// What a selection opened over the Library view: a user playlist, a built-in
+/// smart list, or a saved custom smart playlist.
+///
+/// The shell renders exactly one of them, and every reader used to re-derive
+/// which of three parallel slots had won; the enum is that rule, and a writer
+/// can no longer leave two open at once.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OpenedList {
+    /// A user playlist.
+    Playlist(PlaylistId),
+    /// A built-in smart list.
+    SmartList(SmartPlaylistKind),
+    /// A saved custom smart playlist.
+    CustomList(PlaylistId),
+}
+
+impl OpenedList {
+    /// The user playlist this opens, when it is one.
+    #[must_use]
+    pub fn as_playlist(&self) -> Option<&PlaylistId> {
+        match self {
+            Self::Playlist(id) => Some(id),
+            Self::SmartList(_) | Self::CustomList(_) => None,
+        }
+    }
+
+    /// The built-in smart list this opens, when it is one.
+    #[must_use]
+    pub fn as_smart_list(&self) -> Option<SmartPlaylistKind> {
+        match self {
+            Self::SmartList(kind) => Some(*kind),
+            Self::Playlist(_) | Self::CustomList(_) => None,
+        }
+    }
+
+    /// The saved custom list this opens, when it is one.
+    #[must_use]
+    pub fn as_custom_list(&self) -> Option<&PlaylistId> {
+        match self {
+            Self::CustomList(id) => Some(id),
+            Self::Playlist(_) | Self::SmartList(_) => None,
+        }
+    }
+}
+
+impl NavView {
+    /// The user playlist the stage shows, if that is what is open.
+    #[must_use]
+    pub fn playlist(&self) -> Option<PlaylistId> {
+        self.open
+            .as_ref()
+            .and_then(OpenedList::as_playlist)
+            .cloned()
+    }
+
+    /// The built-in smart list the stage shows, if that is what is open.
+    #[must_use]
+    pub fn smart_list(&self) -> Option<SmartPlaylistKind> {
+        self.open.as_ref().and_then(OpenedList::as_smart_list)
+    }
+
+    /// The saved custom list the stage shows, if that is what is open.
+    #[must_use]
+    pub fn custom_list(&self) -> Option<PlaylistId> {
+        self.open
+            .as_ref()
+            .and_then(OpenedList::as_custom_list)
+            .cloned()
+    }
+}
+
+/// Re-read the Library session's view fields into the nav mirror — the write a
+/// handler makes after it has changed the session, because those fields mutate
+/// no store row and so the pump's rebuild cannot carry them.
+///
+/// The one place the mirrored set is named: a field added to
+/// [`LibrarySession`]'s view state reaches every handler by landing here.
+pub(crate) fn mirror_view_fields(library: &LibrarySession, nav: &mut NavView) {
+    nav.view_mode = library.view_mode;
+    nav.browse_mode = library.browse_mode;
+    nav.library_section = library.library_section;
+    library.browser_path.clone_into(&mut nav.browser_path);
 }
 
 impl Default for NavView {
@@ -152,9 +231,7 @@ impl Default for NavView {
             browse_mode: BrowseMode::default(),
             library_section: LibrarySection::default(),
             browser_path: Vec::new(),
-            smart_list: None,
-            playlist: None,
-            custom_list: None,
+            open: None,
         }
     }
 }
@@ -305,16 +382,11 @@ pub fn stage_of_parts(
 }
 
 /// The stage the shell mounts for the nav state: `None` when the Library
-/// stage table does not own the view — a playlist or smart list opened over
-/// it (N10/N12's stages), or a non-Library view mode (Now Playing, Settings;
-/// their own units).
+/// stage table does not own the view — a list opened over it, or a
+/// non-Library view mode (Now Playing, Settings; their own units).
 #[must_use]
 pub fn stage_of(nav: &NavView) -> Option<StageKind> {
-    if nav.playlist.is_some()
-        || nav.smart_list.is_some()
-        || nav.custom_list.is_some()
-        || nav.view_mode != ViewMode::Library
-    {
+    if nav.open.is_some() || nav.view_mode != ViewMode::Library {
         return None;
     }
     Some(stage_of_parts(
@@ -460,6 +532,45 @@ impl PartialEq for PlaylistRowView {
                 _ => false,
             }
     }
+}
+
+/// The name a sidebar-row draft stands for, or the sentence to show instead:
+/// the trimmed text, refused when nothing is left of it (`empty` is the
+/// surface's own wording) or when a Built-in Smart Playlist already answers to
+/// it — `riff_backend::app::playlist_name`'s reason, verbatim.
+///
+/// Every gesture that names a row asks this one function: the sidebar's inline
+/// create, the playlist header's rename, and the smart-list editor's save. The
+/// store's own cross-table half of the rule sits behind the commit calls, so a
+/// caller that asks this cannot ship half a check.
+pub(crate) fn judged_name(draft: &str, empty: &str) -> Result<String, String> {
+    let name = draft.trim().to_owned();
+    if name.is_empty() {
+        return Err(empty.to_owned());
+    }
+    match riff_backend::app::playlist_name::builtin_smart_list_name_conflict(&name) {
+        Some(reason) => Err(reason),
+        None => Ok(name),
+    }
+}
+
+/// Every track id one custom smart list matches, in listing order — the walk
+/// the collection menu's Play/Queue batch and the open list's own Play/Shuffle
+/// both need. Rows are read ascending through the seam's bounded window, the
+/// same order the list renders in.
+pub(crate) fn custom_list_ids(views: &mut SessionViews, id: &PlaylistId) -> Vec<TrackId> {
+    let total = views
+        .custom_list_count(id, TrackSort::NumberAsc, None)
+        .unwrap_or_default();
+    (0..total)
+        .filter_map(|at| {
+            views
+                .custom_list_row(id, TrackSort::NumberAsc, None, at)
+                .ok()
+                .flatten()
+        })
+        .map(|track| track.id.clone())
+        .collect()
 }
 
 /// Build one playlist's detail from the read seam, or `None` when the store

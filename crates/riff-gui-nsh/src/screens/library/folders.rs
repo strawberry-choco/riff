@@ -294,29 +294,12 @@ fn folder_track_row(
             COVER_THUMB,
         );
     });
-    let list_focus = signal(None::<usize>);
     view().pl(px(indented(depth))).child(row_of(
         model,
         state,
-        move || track_view(&track),
-        list_focus,
+        move || TrackRowView::of(&track, 0),
+        crate::shell::Focus::OFF,
     ))
-}
-
-/// The track row's display facts, straight off the store row — the folder
-/// listing carries only scanned-and-present rows, so `missing` fills
-/// `false` like the flat listing's.
-fn track_view(track: &Track) -> TrackRowView {
-    TrackRowView {
-        index: 0,
-        id: track.id.clone(),
-        title: track.metadata.display_title(&track.file_path),
-        artist: track.metadata.display_artist(),
-        album: track.metadata.display_album().into_owned(),
-        duration: track.duration,
-        favorite: track.favorite,
-        missing: false,
-    }
 }
 
 /// The folder row's press: toggle the expansion (the set signal is the

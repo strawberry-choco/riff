@@ -16,12 +16,12 @@ use riff_backend::domain::{PlaylistId, SmartPlaylistKind};
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
-use crate::model::{NavView, SidebarView};
+use crate::model::{NavView, OpenedList, SidebarView};
 use crate::theme::Palette;
 use crate::theme::icons::{Icon, icon};
 use crate::theme::tokens;
 
-use super::ring_when;
+use super::{Focus, Slot, ring_when};
 
 /// The rows' selection identity: what one nav row opens, exactly the egui
 /// sidebar's action set (`SidebarAction::Navigate`, `NavigateFolders`,
@@ -148,11 +148,7 @@ fn count_of(view: &SidebarView, section: LibrarySection) -> usize {
 }
 
 /// The panel: sections and rows over the scrolling region.
-pub fn panel(
-    model: Stored<UiModel>,
-    state: UiState,
-    nav_focus: Signal<Option<usize>>,
-) -> impl IntoElement {
+pub fn panel(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl IntoElement {
     let palette = state.palette;
     view()
         .w(px(tokens::SIDEBAR_W))
@@ -171,13 +167,13 @@ pub fn panel(
                 .test_id("sidebar-rows")
                 .child(header(palette, "LIBRARY"))
                 .child(dynamic(move || {
-                    section_rows(model, state, nav_focus, |target| {
+                    section_rows(model, state, focus, |target| {
                         matches!(target, SidebarTarget::Section(_) | SidebarTarget::Folders)
                     })
                 }))
                 .child(smart_lists_header(model, state))
                 .child(dynamic(move || {
-                    section_rows(model, state, nav_focus, |target| {
+                    section_rows(model, state, focus, |target| {
                         matches!(
                             target,
                             SidebarTarget::SmartList(_) | SidebarTarget::CustomList(_)
@@ -187,7 +183,7 @@ pub fn panel(
                 .child(playlists_header(state))
                 .child(dynamic(move || create_row(model, state)))
                 .child(dynamic(move || {
-                    section_rows(model, state, nav_focus, |target| {
+                    section_rows(model, state, focus, |target| {
                         matches!(target, SidebarTarget::Playlist(_))
                     })
                 })),
@@ -201,7 +197,7 @@ pub fn panel(
 fn section_rows(
     model: Stored<UiModel>,
     state: UiState,
-    nav_focus: Signal<Option<usize>>,
+    focus: Focus,
     keep: impl Fn(&SidebarTarget) -> bool,
 ) -> Vec<impl IntoElement> {
     let view = state.sidebar.get();
@@ -216,7 +212,7 @@ fn section_rows(
     .into_iter()
     .enumerate()
     .filter(|(_, row)| keep(&row.target))
-    .map(|(at, row)| nav_row(model, state, nav_focus, at, row))
+    .map(|(at, row)| nav_row(model, state, focus, at, row))
     .collect()
 }
 
@@ -344,18 +340,14 @@ fn create_row(model: Stored<UiModel>, state: UiState) -> AnyElement {
 /// then open the new list. The store's own refusal (a name another row
 /// holds) is shown verbatim.
 fn create_playlist(model: Stored<UiModel>, state: UiState) {
-    let name = state.playlist_draft.get().trim().to_owned();
-    if name.is_empty() {
-        state
-            .playlist_error
-            .set(Some("Enter a playlist name".to_owned()));
-        return;
-    }
-    if let Some(reason) = riff_backend::app::playlist_name::builtin_smart_list_name_conflict(&name)
+    let name = match crate::model::judged_name(&state.playlist_draft.get(), "Enter a playlist name")
     {
-        state.playlist_error.set(Some(reason));
-        return;
-    }
+        Ok(name) => name,
+        Err(reason) => {
+            state.playlist_error.set(Some(reason));
+            return;
+        }
+    };
     match model.with(|m| m.rt.playlists.create_playlist(&name, &[])) {
         Ok(id) => {
             state.playlist_creating.set(false);
@@ -430,7 +422,7 @@ fn smart_lists_header(model: Stored<UiModel>, state: UiState) -> impl IntoElemen
 fn nav_row(
     model: Stored<UiModel>,
     state: UiState,
-    nav_focus: Signal<Option<usize>>,
+    focus: Focus,
     at: usize,
     row: NavRow,
 ) -> impl IntoElement {
@@ -480,7 +472,7 @@ fn nav_row(
                     .text_xs()
                     .text_color(move || palette.get().ink_3)
             })),
-        move || nav_focus.get() == Some(at),
+        move || focus.is(Slot::Sidebar(at)),
         palette,
     )
 }
@@ -494,16 +486,21 @@ fn is_active(nav: NavView, target: &SidebarTarget) -> bool {
         SidebarTarget::Section(section) => {
             nav.view_mode == ViewMode::Library
                 && nav.browse_mode == BrowseMode::Library
-                && nav.smart_list.is_none()
-                && nav.playlist.is_none()
+                && nav.open.is_none()
                 && nav.library_section == *section
         }
         SidebarTarget::Folders => {
             nav.view_mode == ViewMode::Library && nav.browse_mode == BrowseMode::Folders
         }
-        SidebarTarget::SmartList(kind) => nav.smart_list == Some(*kind),
-        SidebarTarget::CustomList(id) => nav.custom_list.as_ref() == Some(id),
-        SidebarTarget::Playlist(id) => nav.playlist.as_ref() == Some(id),
+        SidebarTarget::SmartList(kind) => {
+            matches!(&nav.open, Some(OpenedList::SmartList(open)) if open == kind)
+        }
+        SidebarTarget::CustomList(id) => {
+            matches!(&nav.open, Some(OpenedList::CustomList(open)) if open == id)
+        }
+        SidebarTarget::Playlist(id) => {
+            matches!(&nav.open, Some(OpenedList::Playlist(open)) if open == id)
+        }
     }
 }
 
@@ -529,60 +526,41 @@ pub(crate) fn activate(model: Stored<UiModel>, at: usize) {
 /// mutates no store, so the pump's sidebar rebuild cannot see it — the
 /// signal is the handler's own record of what it wrote, and the pump never
 /// touches it.
+///
+/// The list the selection opens is one value the two sides both carry, so a
+/// section write clearing the open list and a list write opening one are the
+/// same line — there is no second slot to forget.
 pub(crate) fn apply(model: Stored<UiModel>, target: SidebarTarget) {
     let nav_signal = model.with(|m| m.state.nav);
     let mut nav = nav_signal.get();
     nav = model.with(|m| {
         let mut library = m.rt.library.lock_or_recover();
-        match &target {
+        let open = match &target {
             SidebarTarget::Section(section) => {
                 land_on_library(&mut library);
                 library.library_section = *section;
-                nav.smart_list = None;
-                nav.playlist = None;
+                None
             }
             SidebarTarget::Folders => {
                 land_on_library(&mut library);
                 library.browse_mode = BrowseMode::Folders;
-                nav.smart_list = None;
-                nav.playlist = None;
+                None
             }
             SidebarTarget::SmartList(kind) => {
                 land_on_library(&mut library);
-                nav.smart_list = Some(*kind);
-                nav.playlist = None;
-                nav.custom_list = None;
-                m.open_smart_list = Some(*kind);
+                Some(OpenedList::SmartList(*kind))
             }
             SidebarTarget::CustomList(id) => {
                 land_on_library(&mut library);
-                nav.smart_list = None;
-                nav.playlist = None;
-                nav.custom_list = Some(id.clone());
-                m.open_custom_list = Some(id.clone());
+                Some(OpenedList::CustomList(id.clone()))
             }
-            SidebarTarget::Playlist(id) => {
-                // The egui row's Open is slots only: no view field moves,
-                // the list draws over whatever the Library view stands in.
-                nav.playlist = Some(id.clone());
-                nav.smart_list = None;
-                nav.custom_list = None;
-                m.open_playlist = Some(id.clone());
-            }
-        }
-        if !matches!(target, SidebarTarget::Playlist(_)) {
-            m.open_playlist = None;
-        }
-        if !matches!(target, SidebarTarget::SmartList(_)) {
-            m.open_smart_list = None;
-        }
-        if !matches!(target, SidebarTarget::CustomList(_)) {
-            m.open_custom_list = None;
-        }
-        nav.view_mode = library.view_mode;
-        nav.browse_mode = library.browse_mode;
-        nav.library_section = library.library_section;
-        library.browser_path.clone_into(&mut nav.browser_path);
+            // The egui row's Open is slots only: no view field moves, the
+            // list draws over whatever the Library view stands in.
+            SidebarTarget::Playlist(id) => Some(OpenedList::Playlist(id.clone())),
+        };
+        m.open = open.clone();
+        nav.open = open;
+        crate::model::mirror_view_fields(&library, &mut nav);
         nav
     });
     nav_signal.set(nav);
@@ -605,14 +583,19 @@ fn land_on_library(library: &mut LibrarySession) {
 fn toggle_smart_lists(model: Stored<UiModel>) {
     let nav_signal = model.with(|m| m.state.nav);
     let mut nav = nav_signal.get();
-    nav.smart_list = None;
+    let shown = matches!(nav.open, Some(OpenedList::SmartList(_)));
+    if shown {
+        nav.open = None;
+    }
     nav = model.with(|m| {
         let mut library = m.rt.library.lock_or_recover();
         library.ui_flags.smart_lists_collapsed = !library.ui_flags.smart_lists_collapsed;
-        nav.view_mode = library.view_mode;
-        nav.browse_mode = library.browse_mode;
-        nav.library_section = library.library_section;
-        library.browser_path.clone_into(&mut nav.browser_path);
+        if shown {
+            // The folded rows are the only way back to the list, so the open
+            // slot closes on both sides in the same write.
+            m.open = None;
+        }
+        crate::model::mirror_view_fields(&library, &mut nav);
         nav
     });
     nav_signal.set(nav);

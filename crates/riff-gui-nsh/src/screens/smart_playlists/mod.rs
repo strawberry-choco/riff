@@ -15,6 +15,7 @@ use std::sync::Arc;
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
 use crate::components::track_row::{TrackRowView, row_of};
+use crate::model::OpenedList;
 use crate::theme::icons::{Icon, icon};
 use crate::theme::tokens;
 
@@ -30,7 +31,7 @@ pub fn stage(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
         move || editor::screen(model, state).into_element(),
     )
     .otherwise(move || {
-        if state.nav.get().custom_list.is_some() {
+        if matches!(state.nav.get().open, Some(OpenedList::CustomList(_))) {
             custom_list_stage(model, state).into_element()
         } else {
             builtin_stage(model, state).into_element()
@@ -41,7 +42,7 @@ pub fn stage(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
 /// The built-in list: header over the shared track listing.
 fn builtin_stage(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
     let listing = {
-        let never_focus = signal(None::<usize>);
+        let never_focus = crate::shell::Focus::OFF;
         view()
             .flex_1()
             .flex_col()
@@ -61,7 +62,10 @@ fn builtin_stage(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                             detail
                                 .get()
                                 .and_then(|detail| detail.tracks.get(at.index()).cloned())
-                                .map_or_else(TrackRowView::empty, row_view)
+                                .map_or_else(
+                                    || TrackRowView::blank(0),
+                                    |track| TrackRowView::of(&track, 0),
+                                )
                         };
                         row_of(model, state, facts, never_focus)
                     },
@@ -135,10 +139,10 @@ fn custom_list_stage(model: Stored<UiModel>, state: UiState) -> impl IntoElement
             virtual_list(
                 move || state.custom_list_total.get(),
                 move |at| {
-                    let id = state.nav.get().custom_list;
+                    let id = state.nav.get().custom_list();
                     let facts = move || {
                         let Some(id) = id.clone() else {
-                            return TrackRowView::empty();
+                            return TrackRowView::blank(0);
                         };
                         model
                             .with(|m| {
@@ -147,9 +151,12 @@ fn custom_list_stage(model: Stored<UiModel>, state: UiState) -> impl IntoElement
                                     .ok()
                                     .flatten()
                             })
-                            .map_or_else(TrackRowView::empty, |track| row_view((*track).clone()))
+                            .map_or_else(
+                                || TrackRowView::blank(0),
+                                |track| TrackRowView::of(&track, 0),
+                            )
                     };
-                    row_of(model, state, facts, signal(None::<usize>))
+                    row_of(model, state, facts, crate::shell::Focus::OFF)
                 },
             )
             .estimated_item_size(px(tokens::ROW_H))
@@ -172,7 +179,7 @@ fn custom_list_stage(model: Stored<UiModel>, state: UiState) -> impl IntoElement
 
 fn custom_header(model: Stored<UiModel>, state: UiState) -> AnyElement {
     let palette = state.palette;
-    let Some(id) = state.nav.get().custom_list else {
+    let Some(id) = state.nav.get().custom_list() else {
         return view().into_element();
     };
     let name = state
@@ -315,18 +322,4 @@ fn icon_action(
 
 fn ids_of(tracks: &[Track]) -> Vec<TrackId> {
     tracks.iter().map(|track| track.id.clone()).collect()
-}
-
-/// One store row as the display view the shared row renders.
-fn row_view(track: Track) -> TrackRowView {
-    TrackRowView {
-        index: 0,
-        id: track.id.clone(),
-        title: track.metadata.display_title(&track.file_path),
-        artist: track.metadata.display_artist(),
-        album: track.metadata.display_album().into_owned(),
-        duration: track.duration,
-        favorite: track.favorite,
-        missing: false,
-    }
 }

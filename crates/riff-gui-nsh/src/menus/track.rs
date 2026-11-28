@@ -1,12 +1,16 @@
-//! The track context menu: the egui components crate's track menu ported to
-//! a native popup. The item order and labels are that renderer's — Play,
-//! Play Next, Add to Queue, Add to Playlist, the Favourite flip, Remove from
-//! Playlist (playlist rows), Edit Tags and Measure `ReplayGain` (resolved
-//! tracks) — with a missing row reduced to what needs no Track.
+//! The track context menu, and the single-track actions it dispatches: the
+//! egui components crate's track menu ported to a native popup, over one home
+//! for what a track's own controls do. The item order and labels are that
+//! renderer's — Play, Play Next, Add to Queue, Add to Playlist, the Favourite
+//! flip, Remove from Playlist (playlist rows), Edit Tags and Measure
+//! `ReplayGain` (resolved tracks) — with a missing row reduced to what needs
+//! no Track.
 //!
 //! The dispatch is the egui host's: every playback item is one transport
 //! call, the playlist items are one durable store call, and the Favourite
-//! item writes through the same port method the row's heart does.
+//! item writes through the same port method the row's heart does. The row's
+//! own heart, double-press and the queue panel's rows call the same functions
+//! rather than respelling them, so one track's actions have one home.
 
 use nsh_core::element::desktop::{MenuItem, popup_menu_at};
 use nsh_core::prelude::*;
@@ -126,6 +130,10 @@ pub(crate) fn add_to_queue(model: Stored<UiModel>, id: TrackId) {
     model.with(|m| m.rt.ui_transport.add_to_queue(id));
 }
 
+/// Commit one track's favorite flag: the egui `commit_track_favorite` — one
+/// immediate durable write through the mutations port, a failure logged and
+/// otherwise silent (the committed mutation bumps the generation, so the
+/// projections and the pump answer with no caller action).
 pub(crate) fn set_favorite(model: Stored<UiModel>, id: TrackId, favorite: bool) {
     model.with(|m| {
         if let Err(e) = m.rt.library_mutations.set_track_favorite(&id, favorite) {

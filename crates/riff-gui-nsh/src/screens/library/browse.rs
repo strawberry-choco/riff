@@ -27,6 +27,7 @@ use crate::components::cover;
 use crate::model::{EntityView, StageKind, StageRows, stage_plan_parts};
 use crate::screens::library::list::{self, Listing, remember_position, restore_position};
 use crate::screens::library::search;
+use crate::shell::Focus;
 use crate::theme::tokens;
 
 /// The single-list stage's shell: the listing beside the inspector — the
@@ -64,7 +65,7 @@ pub fn stage(
     state: UiState,
     section: LibrarySection,
     list: ElementRef,
-    list_focus: Signal<Option<usize>>,
+    focus: Focus,
 ) -> impl IntoElement {
     let palette = state.palette;
     let nav = state.nav;
@@ -77,7 +78,7 @@ pub fn stage(
             move || stage_plan_parts(BrowseMode::Library, section, &nav.get().browser_path),
             StageKind::clone,
             move |stage: ReadSignal<StageKind>, index: ReadSignal<usize>| {
-                column(model, state, section, stage.get(), index, list, list_focus)
+                column(model, state, section, stage.get(), index, list, focus)
             },
         ))
         .child(crate::screens::inspector::panel(model, state))
@@ -93,7 +94,7 @@ fn column(
     kind: StageKind,
     index: ReadSignal<usize>,
     list: ElementRef,
-    list_focus: Signal<Option<usize>>,
+    focus: Focus,
 ) -> AnyElement {
     let palette = state.palette;
     let nav = state.nav;
@@ -106,7 +107,7 @@ fn column(
             model,
             state,
             list,
-            list_focus,
+            focus,
             list::TrackListingSpec {
                 kind: Listing::Album,
                 stage_id: kind.clone(),

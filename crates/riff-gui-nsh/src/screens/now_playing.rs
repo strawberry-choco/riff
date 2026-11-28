@@ -197,7 +197,9 @@ fn seek_slider(model: Stored<UiModel>, state: UiState) -> nsh_base::SliderElemen
     seek_parts(slider, palette)
 }
 
-/// Up Next: the queue's window, each row promoting on click.
+/// Up Next: the queue's window, each row promoting on click. The identity, the
+/// action and the empty copy are the queue panel's own rules
+/// ([`crate::screens::queue`]); this surface contributes only its row anatomy.
 fn up_next(model: Stored<UiModel>, state: UiState) -> AnyElement {
     let palette = state.palette;
     let queue = state.playback.get().up_next;
@@ -211,27 +213,14 @@ fn up_next(model: Stored<UiModel>, state: UiState) -> AnyElement {
             .text_color(move || palette.get().ink_3),
     );
     if queue.is_empty() {
-        list = list
-            .child(
-                text("Queue is empty")
-                    .text_sm()
-                    .text_color(move || palette.get().ink_2),
-            )
-            .child(
-                text("Play a track to start your queue.")
-                    .text_xs()
-                    .text_color(move || palette.get().ink_3),
-            );
-        return list.into_element();
+        return list
+            .child(crate::screens::queue::empty_copy(palette))
+            .into_element();
     }
-    let current = state
-        .playback
-        .get()
-        .current
-        .map_or_else(String::new, |track| track.id.0.clone());
+    let current = crate::screens::queue::current_id(state);
     list.children(queue.iter().take(UP_NEXT_ROWS).map(|track| {
         let id = track.id.clone();
-        let is_current = id.0 == current;
+        let is_current = current.as_deref() == Some(id.0.as_str());
         let title = track.metadata.display_title(&track.file_path);
         let press_id = id.clone();
         view()
@@ -251,9 +240,7 @@ fn up_next(model: Stored<UiModel>, state: UiState) -> AnyElement {
                 }
             })
             .hover(|s| s.bg(move || palette.get().row_hover))
-            .on_press(move || {
-                model.with(|m| m.rt.ui_transport.play_next(press_id.clone()));
-            })
+            .on_press(move || crate::menus::track::play_next(model, press_id.clone()))
             .child(
                 text(move || title.clone())
                     .flex_1()
@@ -275,22 +262,10 @@ fn up_next(model: Stored<UiModel>, state: UiState) -> AnyElement {
 /// Close: back to the Library view, the session field and the nav mirror
 /// written together.
 pub fn close(model: Stored<UiModel>, state: UiState) {
-    let nav = state.nav;
-    let mut view = nav.get();
-    model.with(|m| {
-        m.rt.library.lock_or_recover().view_mode = ViewMode::Library;
-    });
-    view.view_mode = ViewMode::Library;
-    nav.set(view);
+    crate::bridge::runtime::set_view_mode(model, state, ViewMode::Library);
 }
 
 /// Open: the Now Playing mode, mirrored to the nav signal.
 pub fn open(model: Stored<UiModel>, state: UiState) {
-    let nav = state.nav;
-    let mut view = nav.get();
-    model.with(|m| {
-        m.rt.library.lock_or_recover().view_mode = ViewMode::NowPlaying;
-    });
-    view.view_mode = ViewMode::NowPlaying;
-    nav.set(view);
+    crate::bridge::runtime::set_view_mode(model, state, ViewMode::NowPlaying);
 }

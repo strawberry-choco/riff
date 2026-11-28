@@ -29,6 +29,7 @@ use crate::components::track_row::{TrackRowView, row_of};
 use crate::model::StageKind;
 use crate::model::reads;
 use crate::screens::library::search;
+use crate::shell::Focus;
 use crate::theme::tokens;
 
 /// How far behind the viewport the warm window keeps rows, in rows (one
@@ -62,13 +63,13 @@ pub fn stage(
     model: Stored<UiModel>,
     state: UiState,
     list: ElementRef,
-    list_focus: Signal<Option<usize>>,
+    focus: Focus,
 ) -> impl IntoElement {
     let listing = track_listing(
         model,
         state,
         list,
-        list_focus,
+        focus,
         TrackListingSpec {
             kind: Listing::Flat,
             stage_id: StageKind::Flat,
@@ -108,7 +109,7 @@ pub(crate) fn track_listing(
     model: Stored<UiModel>,
     state: UiState,
     list: ElementRef,
-    list_focus: Signal<Option<usize>>,
+    focus: Focus,
     spec: TrackListingSpec,
 ) -> impl IntoElement {
     let palette = state.palette;
@@ -136,7 +137,7 @@ pub(crate) fn track_listing(
                 let _ = revision.get();
                 facts_of(model, at.index(), kind)
             };
-            row_of(model, state, facts, list_focus)
+            row_of(model, state, facts, focus)
         },
     )
     .estimated_item_size(px(tokens::ROW_H))
@@ -177,28 +178,10 @@ fn facts_of(model: Stored<UiModel>, index: usize, kind: Listing) -> TrackRowView
 /// one frame — the egui flat view's `continue`.
 #[must_use]
 fn facts_from(index: usize, track: Option<Arc<Track>>) -> TrackRowView {
-    match track {
-        Some(track) => TrackRowView {
-            index,
-            id: track.id.clone(),
-            title: track.metadata.display_title(&track.file_path),
-            artist: track.metadata.display_artist(),
-            album: track.metadata.display_album().into_owned(),
-            duration: track.duration,
-            favorite: track.favorite,
-            missing: false,
-        },
-        None => TrackRowView {
-            index,
-            id: riff_backend::domain::TrackId(String::new()),
-            title: String::new(),
-            artist: String::new(),
-            album: String::new(),
-            duration: None,
-            favorite: false,
-            missing: false,
-        },
-    }
+    track.map_or_else(
+        || TrackRowView::blank(index),
+        |track| TrackRowView::of(&track, index),
+    )
 }
 
 /// The prefetch window: the report's viewable range widened by the lookback
@@ -455,7 +438,11 @@ mod tests {
         };
         let mut views = crate::model::CoverViews::default();
         for index in start..=end {
-            views.insert(key(index), nsh_core::element::ImageSrc::rgba(1, 1, vec![0; 4]), 4);
+            views.insert(
+                key(index),
+                nsh_core::element::ImageSrc::rgba(1, 1, vec![0; 4]),
+                4,
+            );
         }
         for index in first..=last {
             assert!(

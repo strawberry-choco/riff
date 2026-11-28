@@ -9,6 +9,9 @@
 //! the runtime's owned projection seam (P0 correction 6) and every read goes
 //! through `&mut` under the model's single borrow.
 
+use nsh_core::prelude::Stored;
+use riff_backend::app::MutexExt;
+use riff_backend::app::state::ViewMode;
 use riff_backend::composition::{AppRuntime, RuntimeLifecycle};
 use riff_backend::domain::Track;
 use std::sync::Arc;
@@ -53,15 +56,11 @@ pub struct UiModel {
     pub(crate) scroll_memory: ScrollMemory,
     /// The pump's per-tick comparison cache.
     pub(crate) pump: PumpCache,
-    /// The playlist the stage currently shows, written by the sidebar's
-    /// selection handler (and cleared by every other navigation) so the pump
-    /// can refresh its detail without reading the nav signal.
-    pub(crate) open_playlist: Option<riff_backend::domain::PlaylistId>,
-    /// The built-in smart list the stage currently shows, written by the
-    /// sidebar's selection handler and cleared by every other navigation.
-    pub(crate) open_smart_list: Option<riff_backend::domain::SmartPlaylistKind>,
-    /// The custom smart playlist the stage currently shows.
-    pub(crate) open_custom_list: Option<riff_backend::domain::PlaylistId>,
+    /// The list the stage currently shows, written by the sidebar's selection
+    /// handler (and cleared by every other navigation) so the pump can refresh
+    /// its detail without reading the nav signal. One slot, because one list
+    /// stands open (see [`crate::model::OpenedList`]).
+    pub(crate) open: Option<crate::model::OpenedList>,
 }
 
 impl UiModel {
@@ -79,9 +78,7 @@ impl UiModel {
             album_rows: Vec::new(),
             scroll_memory: ScrollMemory::default(),
             pump: PumpCache::new(),
-            open_playlist: None,
-            open_smart_list: None,
-            open_custom_list: None,
+            open: None,
         }
     }
 
@@ -93,6 +90,35 @@ impl UiModel {
     pub fn signals(&self) -> UiState {
         self.state
     }
+}
+
+/// One view-mode change, written on both sides: the session field the screens
+/// and the pump read, and the nav mirror every render binding reads. A
+/// view-mode write mutates no store row, so the pump cannot carry it — a
+/// handler that wrote only one side would leave the shell showing one mode
+/// while the session held another.
+pub(crate) fn set_view_mode(model: Stored<UiModel>, state: UiState, mode: ViewMode) {
+    let nav = state.nav;
+    let mut view = nav.get();
+    model.with(|m| {
+        let mut library = m.rt.library.lock_or_recover();
+        library.view_mode = mode;
+        crate::model::mirror_view_fields(&library, &mut view);
+    });
+    nav.set(view);
+}
+
+/// Flip the Up Next panel, written on both sides for [`set_view_mode`]'s
+/// reason: the session's flag is the durable half, the signal is what repaints
+/// the shell, and a caller that wrote only one would leave them disagreeing.
+pub(crate) fn toggle_queue_open(model: Stored<UiModel>, state: UiState) {
+    let open = state.queue_open;
+    let next = model.with(|m| {
+        let mut library = m.rt.library.lock_or_recover();
+        library.queue_open = !library.queue_open;
+        library.queue_open
+    });
+    open.set(next);
 }
 
 /// Spawn the runtime for the app's synthetic store. The store path is

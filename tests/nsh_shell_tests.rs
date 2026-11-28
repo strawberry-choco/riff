@@ -420,12 +420,13 @@ fn the_fold_chevron_collapses_the_smart_lists() {
 
     app.wait_for("label:Favorites").unwrap();
     app.press("id:nav-favorites").unwrap();
-    app.wait_for("text:/smart_list: Some.Favorites./").unwrap();
+    app.wait_for("text:/open: Some.SmartList.Favorites../")
+        .unwrap();
 
     app.press("id:smart-lists-collapse").unwrap();
     app.wait_for_gone("label:Favorites", Duration::from_secs(2))
         .unwrap();
-    app.wait_for("text:/smart_list: None/")
+    app.wait_for("text:/open: None/")
         .expect("the fold closed the opened list");
     app.press("id:read-session").unwrap();
     app.wait_for("text:session Library Library AllTracks")
@@ -458,6 +459,7 @@ use riff_backend::app::traits::{DecodedCover, RequestedSize};
 use riff_backend::domain::Track;
 use riff_gui_nsh::components::track_row::{TrackRowView, row_of};
 use riff_gui_nsh::screens::library::list::{PREFETCH_LOOKAHEAD, PREFETCH_LOOKBACK};
+use riff_gui_nsh::shell::Focus;
 
 /// How many rows the list probe's store carries: enough that scrolling
 /// recycles every visible cell several times over, small enough that a
@@ -700,7 +702,6 @@ pub(crate) fn MissingRowProbeApp() -> impl IntoElement {
     };
     let model = stored(UiModel::new(runtime, None));
     let state = model.with(|m| m.signals());
-    let list_focus = signal(None::<usize>);
     let facts = || TrackRowView {
         index: 0,
         id: TrackId("/music/gone.wav".to_owned()),
@@ -715,7 +716,7 @@ pub(crate) fn MissingRowProbeApp() -> impl IntoElement {
         .flex_1()
         .flex_col()
         .p(px(8.0))
-        .child(row_of(model, state, facts, list_focus))
+        .child(row_of(model, state, facts, Focus::OFF))
 }
 
 // --- The N6 tests -----------------------------------------------------------

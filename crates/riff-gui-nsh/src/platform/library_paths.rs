@@ -31,8 +31,15 @@ pub fn judge(path: &Path) -> Result<PathBuf, String> {
 
 /// Register every accepted candidate, deduping against the session, and
 /// (for a drop) request each new root's scan. Refusals win the status line,
-/// exactly the egui report order.
-pub fn accept_paths(model: Stored<UiModel>, state: UiState, candidates: &[PathBuf], scan: bool) {
+/// exactly the egui report order. Answers how many roots the batch added —
+/// the typed-path field clears its draft on a registration and keeps the text
+/// on a refusal.
+pub fn accept_paths(
+    model: Stored<UiModel>,
+    state: UiState,
+    candidates: &[PathBuf],
+    scan: bool,
+) -> usize {
     let mut registered = Vec::new();
     let mut rejections = Vec::new();
     for candidate in candidates {
@@ -80,6 +87,7 @@ pub fn accept_paths(model: Stored<UiModel>, state: UiState, candidates: &[PathBu
         state.action_status.set(Some(refusal.clone()));
         state.settings_status.set(Some(refusal));
     }
+    registered.len()
 }
 
 /// Open the system folder picker. A platform whose dialog errors lands on
@@ -94,7 +102,9 @@ pub fn pick_folders(model: Stored<UiModel>, state: UiState) {
         )
         .await;
         match answer {
-            Ok(Some(paths)) => accept_paths(model, state, &paths, false),
+            Ok(Some(paths)) => {
+                let _ = accept_paths(model, state, &paths, false);
+            }
             Ok(None) => {}
             Err(e) => {
                 state.action_status.set(Some(format!(
@@ -110,7 +120,7 @@ pub fn pick_folders(model: Stored<UiModel>, state: UiState) {
 /// Accept one drop's `file:` URIs.
 pub fn accept_drop(model: Stored<UiModel>, state: UiState, uris: &[String]) {
     let paths: Vec<PathBuf> = uris.iter().filter_map(|uri| path_from_uri(uri)).collect();
-    accept_paths(model, state, &paths, true);
+    let _ = accept_paths(model, state, &paths, true);
 }
 
 /// A `file:` URI as a local path: the scheme stripped, percent escapes

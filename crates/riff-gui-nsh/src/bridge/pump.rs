@@ -101,12 +101,9 @@ pub(crate) struct PumpCache {
     /// The custom smart lists last read, as the id/name pairs the sidebar
     /// and editor paint.
     custom_lists: Option<Vec<crate::model::CustomListRow>>,
-    /// The playlist whose detail the last build served.
-    open_playlist: Option<riff_backend::domain::PlaylistId>,
-    /// The built-in smart list whose detail the last build served.
-    open_smart_list: Option<riff_backend::domain::SmartPlaylistKind>,
-    /// The custom list whose total the last build served, and the total.
-    open_custom_list: Option<riff_backend::domain::PlaylistId>,
+    /// The list whose detail the last build served.
+    open: Option<crate::model::OpenedList>,
+    /// The custom list's live total.
     custom_total: usize,
     /// The pass progress and outcome the last tick reported, and the
     /// thumbnail-cache clear's last reported outcome.
@@ -135,9 +132,7 @@ impl PumpCache {
             stage: None,
             entity_rows: Vec::new(),
             custom_lists: None,
-            open_playlist: None,
-            open_smart_list: None,
-            open_custom_list: None,
+            open: None,
             custom_total: 0,
             pass_progress: (0, 0),
             pass_status: None,
@@ -240,9 +235,7 @@ pub fn install(model: Stored<UiModel>) {
     let sigs = model.with(|m| m.state);
     set_interval(TICK, move || {
         let outcome = model.with(|m| {
-            let open_playlist = m.open_playlist.clone();
-            let open_smart_list = m.open_smart_list;
-            let open_custom_list = m.open_custom_list.clone();
+            let open = m.open.clone();
             tick(
                 &mut m.rt,
                 &mut m.pump,
@@ -250,9 +243,7 @@ pub fn install(model: Stored<UiModel>) {
                 &mut m.cover_views,
                 &mut m.list_window,
                 &mut m.album_rows,
-                open_playlist.as_ref(),
-                open_smart_list,
-                open_custom_list.as_ref(),
+                open.as_ref(),
             )
         });
         // Every write below is outside the borrow: `set` notifies bindings
@@ -327,7 +318,7 @@ pub fn install(model: Stored<UiModel>) {
 }
 
 /// One tick: read the backend, decide what moved, return the writes.
-#[allow(clippy::too_many_lines, clippy::too_many_arguments)]
+#[allow(clippy::too_many_lines)]
 fn tick(
     rt: &mut AppRuntime,
     cache: &mut PumpCache,
@@ -335,9 +326,7 @@ fn tick(
     cover_views: &mut CoverViews,
     list_window: &mut ListWindow,
     album_rows_out: &mut Vec<Arc<riff_backend::domain::Track>>,
-    open_playlist: Option<&riff_backend::domain::PlaylistId>,
-    open_smart_list: Option<riff_backend::domain::SmartPlaylistKind>,
-    open_custom_list: Option<&riff_backend::domain::PlaylistId>,
+    open: Option<&crate::model::OpenedList>,
 ) -> TickOutcome {
     let mut outcome = TickOutcome {
         playback: None,
@@ -591,46 +580,36 @@ fn tick(
         }
     }
 
-    // 6c. The open playlist's detail: rebuilt when the open list changes or
-    //     either generation behind its rows moved. The nav signal is not
+    // 6c. The open list's detail. One slot stands open at a time, so one
+    //     comparison serves all three surfaces: the detail is rebuilt when the
+    //     slot changes or either generation behind its rows moves (a
+    //     playlist's rows resolve track metadata through the Library, a
+    //     custom list's membership is a Library query). The nav signal is not
     //     read here — the selection handler records the open list on the
-    //     model instead.
-    let detail_moved = cache.open_playlist.as_ref() != open_playlist
-        || outcome.playlist_revision.is_some()
-        || outcome.library_revision.is_some();
-    if detail_moved {
-        cache.open_playlist = open_playlist.cloned();
-        outcome.playlist_detail = Some(
-            open_playlist.and_then(|id| crate::model::playlist_detail(&mut rt.session_views, id)),
-        );
-    }
-
-    // 6d. The open built-in smart list: its tracks re-read when the list
-    //     opens or the Library generation moves.
-    let smart_moved =
-        cache.open_smart_list != open_smart_list || outcome.library_revision.is_some();
-    if smart_moved {
-        cache.open_smart_list = open_smart_list;
+    //     model instead. Every rebuild writes all three detail signals, so
+    //     the ones that are not the open surface are cleared rather than left
+    //     stale; a clear of an already-clear signal dedups.
+    let open_moved = cache.open.as_ref() != open;
+    if open_moved || outcome.playlist_revision.is_some() || outcome.library_revision.is_some() {
+        cache.open = open.cloned();
+        outcome.playlist_detail =
+            Some(match open.and_then(crate::model::OpenedList::as_playlist) {
+                Some(id) => crate::model::playlist_detail(&mut rt.session_views, id),
+                None => None,
+            });
         outcome.smart_list_detail = Some(
-            open_smart_list
-                .map(|kind| crate::model::smart_list_detail(&mut rt.session_views, kind)),
+            match open.and_then(crate::model::OpenedList::as_smart_list) {
+                Some(kind) => Some(crate::model::smart_list_detail(&mut rt.session_views, kind)),
+                None => None,
+            },
         );
-    }
-
-    // 6e. The open custom smart list's total: re-read when the list opens or
-    //     either generation moves (membership is a Library query, identity a
-    //     playlist one). Rows are read by the stage's virtual list through
-    //     the seam's own bounded window.
-    let custom_moved = cache.open_custom_list.as_ref() != open_custom_list
-        || outcome.library_revision.is_some()
-        || outcome.playlist_revision.is_some();
-    if custom_moved {
-        cache.open_custom_list = open_custom_list.cloned();
-        let total = open_custom_list.map_or(0, |id| {
-            rt.session_views
-                .custom_list_count(id, TrackSort::NumberAsc, None)
-                .unwrap_or_default()
-        });
+        let total = open
+            .and_then(crate::model::OpenedList::as_custom_list)
+            .map_or(0, |id| {
+                rt.session_views
+                    .custom_list_count(id, TrackSort::NumberAsc, None)
+                    .unwrap_or_default()
+            });
         if total != cache.custom_total {
             cache.custom_total = total;
             outcome.custom_list_total = Some(total);

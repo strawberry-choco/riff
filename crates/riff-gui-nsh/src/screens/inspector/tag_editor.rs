@@ -13,7 +13,6 @@ use std::path::PathBuf;
 
 use nsh_base::input;
 use nsh_core::prelude::*;
-use riff_backend::app::MutexExt;
 use riff_backend::app::tag_edit_service::{TagEditOutcome, TagEditRequest};
 use riff_backend::app::traits::{ReplayGainTags, TagEdit};
 use riff_backend::domain::{Track, TrackId};
@@ -30,14 +29,11 @@ const POLL: std::time::Duration = std::time::Duration::from_millis(150);
 /// Open the editor for `id`: select the track and raise the editor signal.
 pub fn begin(model: Stored<UiModel>, id: TrackId) {
     let state = model.with(|m| m.signals());
-    model.with(|m| {
-        m.rt.library.lock_or_recover().selected_track = Some(id.clone());
-    });
+    crate::components::track_row::select_track(model, id.clone());
     let draft = model.with(|m| {
         reads::selected_track(&mut m.rt.session_views, &id)
             .map_or_else(TagDraft::default, |track| TagDraft::of_track(&track))
     });
-    state.selection.set(Some(id.clone()));
     state.tag_edit.set(Some(id));
     state.tag_album_mode.set(false);
     state.tag_draft.set(draft);

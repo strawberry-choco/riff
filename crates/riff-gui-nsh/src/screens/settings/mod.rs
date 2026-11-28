@@ -20,7 +20,6 @@ use std::borrow::Cow;
 
 use nsh_core::Checked;
 use nsh_core::prelude::*;
-use riff_backend::app::MutexExt;
 use riff_backend::app::state::ViewMode;
 
 use crate::bridge::UiModel;
@@ -222,26 +221,14 @@ fn page(model: Stored<UiModel>, state: UiState) -> AnyElement {
 
 /// Open the Settings view, mirrored to the nav signal.
 pub fn open(model: Stored<UiModel>, state: UiState) {
-    let nav = state.nav;
-    let mut view = nav.get();
-    model.with(|m| {
-        m.rt.library.lock_or_recover().view_mode = ViewMode::Settings;
-    });
-    view.view_mode = ViewMode::Settings;
-    nav.set(view);
+    crate::bridge::runtime::set_view_mode(model, state, ViewMode::Settings);
     state.clear_confirm.set(false);
     state.settings_status.set(None);
 }
 
 /// Close: back to the Library view.
 pub fn close(model: Stored<UiModel>, state: UiState) {
-    let nav = state.nav;
-    let mut view = nav.get();
-    model.with(|m| {
-        m.rt.library.lock_or_recover().view_mode = ViewMode::Library;
-    });
-    view.view_mode = ViewMode::Library;
-    nav.set(view);
+    crate::bridge::runtime::set_view_mode(model, state, ViewMode::Library);
     state.clear_confirm.set(false);
 }
 

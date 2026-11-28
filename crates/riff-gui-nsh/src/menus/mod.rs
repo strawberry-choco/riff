@@ -110,25 +110,7 @@ impl CollectionTarget {
                 .iter()
                 .map(|track| track.id.clone())
                 .collect(),
-            CollectionTarget::CustomList(id) => {
-                let total = views
-                    .custom_list_count(id, riff_backend::app::state::TrackSort::NumberAsc, None)
-                    .unwrap_or_default();
-                (0..total)
-                    .filter_map(|at| {
-                        views
-                            .custom_list_row(
-                                id,
-                                riff_backend::app::state::TrackSort::NumberAsc,
-                                None,
-                                at,
-                            )
-                            .ok()
-                            .flatten()
-                    })
-                    .map(|track| track.id.clone())
-                    .collect()
-            }
+            CollectionTarget::CustomList(id) => crate::model::custom_list_ids(views, id),
         }
     }
 }

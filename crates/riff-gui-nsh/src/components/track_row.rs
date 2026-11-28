@@ -3,8 +3,9 @@
 //! playing marker), with the selection contract the egui crate's
 //! `ui/app.rs` `interactive_track_row` ported: a press selects (the session
 //! write mirrored to the selection signal, [`select_track`]), the heart
-//! toggles the favorite flag (the egui heart's same durable write,
-//! [`set_favorite`]).
+//! toggles the favorite flag through the one durable write
+//! ([`crate::menus::track::set_favorite`], the same call the context menu
+//! makes).
 //!
 //! One display model, [`TrackRowView`]: the caller resolves the row's facts
 //! (the list reads its warm window), and the builder reads them inside
@@ -18,10 +19,11 @@ use std::time::Duration;
 
 use nsh_core::prelude::*;
 use riff_backend::app::MutexExt;
-use riff_backend::domain::{PlaylistId, TrackId};
+use riff_backend::domain::{PlaylistId, Track, TrackId};
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
+use crate::shell::{Focus, Slot};
 use crate::theme::icons::{Icon, icon};
 use crate::theme::tokens;
 
@@ -29,6 +31,10 @@ use super::cover;
 
 /// One row's display facts, resolved by the caller (the egui `TrackRow`'s
 /// shape, widened to the columns the nsh row shows).
+///
+/// Every listing builds these through [`TrackRowView::of`]: the mapping from a
+/// store row's columns (the display title, artist and album, the length, the
+/// favorite flag) is one rule, and four listings had each spelled it out.
 #[derive(Debug, Clone)]
 pub struct TrackRowView {
     /// The row's position in the listing — the traversal's address.
@@ -47,20 +53,52 @@ pub struct TrackRowView {
     pub missing: bool,
 }
 
-/// The blank row a listing's tail answers with while the count signal and
-/// the rows disagree for one frame.
 impl TrackRowView {
+    /// The row a store row shows, at its position in the listing. The one
+    /// place a track's columns become a row's, so a new column reaches every
+    /// listing at once.
     #[must_use]
-    pub fn empty() -> Self {
+    pub fn of(track: &Track, index: usize) -> Self {
         Self {
-            index: 0,
-            id: TrackId(String::new()),
+            index,
+            id: track.id.clone(),
+            title: track.metadata.display_title(&track.file_path),
+            artist: track.metadata.display_artist(),
+            album: track.metadata.display_album().into_owned(),
+            duration: track.duration,
+            favorite: track.favorite,
+            // A row that resolved to a store row is present by definition;
+            // the marker is a dangling entry's, and its caller sets it.
+            missing: false,
+        }
+    }
+
+    /// The blank row a listing's tail answers with while the count signal and
+    /// the rows disagree for one frame, at `index`.
+    #[must_use]
+    pub(crate) fn blank(index: usize) -> Self {
+        Self::unread(index, TrackId(String::new()), false)
+    }
+
+    /// A dangling playlist entry: its id is known, its columns are not, and
+    /// the missing marker paints.
+    #[must_use]
+    pub(crate) fn missing(id: TrackId) -> Self {
+        Self::unread(0, id, true)
+    }
+
+    /// A row with no columns read: the shape both blanks share, so the two
+    /// differ only in the marker they paint.
+    fn unread(index: usize, id: TrackId, missing: bool) -> Self {
+        Self {
+            index,
+            id,
             title: String::new(),
             artist: String::new(),
             album: String::new(),
             duration: None,
             favorite: false,
-            missing: false,
+            missing,
         }
     }
 }
@@ -71,9 +109,9 @@ pub fn row_of(
     model: Stored<UiModel>,
     state: UiState,
     facts: impl Fn() -> TrackRowView + Clone + 'static,
-    list_focus: Signal<Option<usize>>,
+    focus: Focus,
 ) -> impl IntoElement {
-    row_of_in(model, state, facts, list_focus, None)
+    row_of_in(model, state, facts, focus, None)
 }
 
 /// The row inside a user playlist: the same anatomy plus the menu's Remove
@@ -82,7 +120,7 @@ pub fn row_of_in(
     model: Stored<UiModel>,
     state: UiState,
     facts: impl Fn() -> TrackRowView + Clone + 'static,
-    list_focus: Signal<Option<usize>>,
+    focus: Focus,
     playlist: Option<PlaylistId>,
 ) -> impl IntoElement {
     let palette = state.palette;
@@ -114,7 +152,7 @@ pub fn row_of_in(
     let missing_facts = facts.clone();
     let focused = {
         let facts = facts.clone();
-        move || list_focus.get() == Some(facts().index)
+        move || focus.is(Slot::List(facts().index))
     };
     let title_facts = facts.clone();
     let artist_facts = facts.clone();
@@ -279,7 +317,13 @@ fn favorite_cell(
         .items_center()
         .justify_center()
         .test_id("row-favorite")
-        .on_press(move || set_favorite(model, press_facts().id.clone(), !press_facts().favorite))
+        .on_press(move || {
+            crate::menus::track::set_favorite(
+                model,
+                press_facts().id.clone(),
+                !press_facts().favorite,
+            );
+        })
         .child(icon(Icon::Heart, tokens::PLACEHOLDER_GLYPH, move || {
             if favorite().favorite {
                 palette.get().brand_primary
@@ -330,18 +374,6 @@ pub(crate) fn select_track(model: Stored<UiModel>, id: TrackId) {
         m.rt.library.lock_or_recover().selected_track = Some(id.clone());
     });
     selection.set(Some(id));
-}
-
-/// Commit one track's favorite flag: the egui `commit_track_favorite` — one
-/// immediate durable write through the mutations port, a failure logged and
-/// otherwise silent (the committed mutation bumps the generation, so the
-/// projections and the pump answer with no caller action).
-pub(crate) fn set_favorite(model: Stored<UiModel>, id: TrackId, favorite: bool) {
-    model.with(|m| {
-        if let Err(e) = m.rt.library_mutations.set_track_favorite(&id, favorite) {
-            tracing::warn!("Failed to commit the favorite flag for {}: {e}", id.0);
-        }
-    });
 }
 
 #[cfg(test)]

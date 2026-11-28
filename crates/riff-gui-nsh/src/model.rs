@@ -1269,6 +1269,17 @@ pub(crate) mod reads {
         views.artist_first_track(artist)
     }
 
+    /// One genre's track count from the genre read model, the inspector's
+    /// genre readout. `None` answers for a genre the Library no longer
+    /// carries.
+    pub(crate) fn genre_track_count(views: &mut SessionViews, genre: &str) -> Option<usize> {
+        views
+            .genres()
+            .iter()
+            .find(|row| row.genre == genre)
+            .map(|row| row.tracks)
+    }
+
     // The browse roots and the search-hit roots, paged (the egui root
     // columns' reads): a count and one row by index, the projection's
     // bounded-window reads. `direction` is part of the query signature —
@@ -1617,7 +1628,7 @@ fn album_view(album: &Album, cover: Option<TrackId>) -> EntityView {
 }
 
 /// The "N albums" detail line's plural shape, the egui count line's.
-fn album_word(count: usize) -> String {
+pub(crate) fn album_word(count: usize) -> String {
     if count == 1 {
         "1 album".to_owned()
     } else {
@@ -1626,7 +1637,7 @@ fn album_word(count: usize) -> String {
 }
 
 /// The "N tracks" detail line's plural shape.
-fn track_word(count: usize) -> String {
+pub(crate) fn track_word(count: usize) -> String {
     if count == 1 {
         "1 track".to_owned()
     } else {

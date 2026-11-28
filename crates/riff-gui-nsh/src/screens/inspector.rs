@@ -1,30 +1,113 @@
-//! The inspector: the stage's rightmost column, the readout of the selected
-//! track — the egui crate's `ui/selection.rs` + `ui/app/selection_pane.rs`
-//! ported at this unit's scope. It follows the selection signal: cover (the
-//! card box), title, artist subtitle, the details list (plays, last played,
-//! path), and the tag section as a read-only placeholder (the full
-//! editable section is the tag editor's own unit). With nothing selected it
-//! shows the empty state, the egui panel's `Nothing selected` copy.
+//! The inspector: the stage's rightmost column, the readout of the live
+//! selection. It follows the selection the way the egui crate's
+//! `resolve_inspector` did, which is the contract `ui/selection.rs` and
+//! `ui/app/selection_pane.rs` set. The selected track wins when a track row
+//! was pressed in any listing. Otherwise the deepest entity of the browser's
+//! drill-down path (`album > artist > genre`) is read out, each kind with its
+//! cover, title, secondary line, tag section and detail rows. With nothing
+//! selected it shows the empty state, the egui panel's `Nothing selected`
+//! copy.
+//!
+//! One readout shape for all four kinds. The panel's anatomy is stated once
+//! ([`readout_view`]) and each kind fills facts, so an entity readout cannot
+//! drift from the track readout's layout. That shared shape is what this port
+//! dropped when it resolved the track selection alone.
 //!
 //! A READOUT, not a control surface: it reports nothing, dispatches
 //! nothing. Its one outward effect is the cover request, which rides an
-//! effect on the selection — a handler context, not a render binding, so
-//! the cache's sets stay out of the render path.
+//! effect on the selection, a handler context rather than a render binding,
+//! so the cache's sets stay out of the render path. The tag section's pencil
+//! is the Inline Tag Editor's door and is offered only on a single-track
+//! readout, the one target the editor takes.
 
 use nsh_core::prelude::*;
-use riff_backend::domain::Track;
-use std::sync::Arc;
+use riff_backend::app::state::BrowserSelection;
+use riff_backend::app::views::SessionViews;
+use riff_backend::domain::{Track, TrackId};
 use std::time::SystemTime;
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
 use crate::components::cover;
 use crate::components::empty_state;
-use crate::model::reads;
+use crate::model::{TagDraft, album_word, reads, track_word};
 use crate::theme::icons::{Icon, icon};
 use crate::theme::tokens;
 
 pub mod tag_editor;
+
+/// What the panel reads out: the selection, resolved to the facts the panel
+/// paints. The header's chip names the kind, so the readout can never
+/// introduce itself as an Album it is not.
+#[derive(Debug, Clone)]
+struct Readout {
+    kind: ReadoutKind,
+    title: String,
+    subtitle: String,
+    /// The selection's cover identity: the track's own, the album's first
+    /// track, the artist's first album's first track. `None` paints the
+    /// placeholder well (a genre carries no art of its own).
+    art: Option<TrackId>,
+    /// The tag section's rows; empty for the kinds that carry no tags.
+    tags: Vec<TagRow>,
+    /// The detail rows: label over value.
+    details: Vec<(&'static str, String)>,
+    /// The track whose tags the tag section's pencil opens the editor on.
+    /// `None` on an entity readout: the tag rows display the aggregation,
+    /// and the editor's target is one track.
+    edit: Option<TrackId>,
+}
+
+/// Which of the four selections a readout shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ReadoutKind {
+    Track,
+    Album,
+    Artist,
+    Genre,
+}
+
+impl ReadoutKind {
+    /// The header chip's word.
+    fn label(self) -> &'static str {
+        match self {
+            Self::Track => "Track",
+            Self::Album => "Album",
+            Self::Artist => "Artist",
+            Self::Genre => "Genre",
+        }
+    }
+}
+
+/// One tag row's display state. The `Tag Aggregation` rule as a value, so a
+/// row cannot show one state's word in another's color.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum TagValue {
+    /// Every track carries this value.
+    Text(String),
+    /// The album's tracks disagree (orange).
+    Different,
+    /// No track carries the field (muted).
+    Missing,
+}
+
+impl TagValue {
+    /// The row's text: the value itself, or the state's own word.
+    fn text(&self) -> &str {
+        match self {
+            Self::Text(value) => value,
+            Self::Different => "(different)",
+            Self::Missing => "(none)",
+        }
+    }
+}
+
+/// One row of the tag section: the field's label and its display state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct TagRow {
+    label: &'static str,
+    value: TagValue,
+}
 
 /// The panel: the column and its content. The egui column renders only
 /// while a selection exists; here it stays mounted and shows the empty
@@ -41,7 +124,7 @@ pub fn panel(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
         .border_color(move || palette.get().line)
         .bg(move || palette.get().surface)
         .test_id("inspector")
-        .child(header(state))
+        .child(header(model, state))
         .child(
             scroll()
                 .flex_1()
@@ -55,11 +138,9 @@ pub fn panel(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                         move || tag_editor::form(model, state).into_element(),
                     )
                     .otherwise(move || {
-                        dynamic(move || {
-                            let Some(track) = selected_track(model, state) else {
-                                return nothing_selected(palette).into_element();
-                            };
-                            readout(model, state, track).into_element()
+                        dynamic(move || match resolve(model, state) {
+                            Some(readout) => readout_view(model, state, readout).into_element(),
+                            None => nothing_selected(palette).into_element(),
                         })
                     }),
                 ),
@@ -79,8 +160,10 @@ fn close_editor_on_selection_move(state: UiState) {
 }
 
 /// The `SELECTION` header, with the readout kind's chip at the right edge
-/// (the egui header's shape).
-fn header(state: UiState) -> impl IntoElement {
+/// (the egui header's shape). The chip resolves through the same
+/// [`resolve`] the body does, so the two cannot disagree about what is on
+/// show.
+fn header(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
     let palette = state.palette;
     view()
         .flex_row()
@@ -93,17 +176,13 @@ fn header(state: UiState) -> impl IntoElement {
                 .flex_1()
                 .text_color(move || palette.get().ink_3),
         )
-        .child(
-            text(move || selected_word(state.selection.get().is_some()))
+        .child(dynamic(move || {
+            let word = resolve(model, state).map_or("", |readout| readout.kind.label());
+            text(word)
                 .text_xs()
-                .text_color(move || palette.get().ink_2),
-        )
-}
-
-/// The chip: `Track` while a selection stands (the egui panel's kind chip;
-/// the entity readouts join at N7), nothing when the panel is empty.
-fn selected_word(selected: bool) -> &'static str {
-    if selected { "Track" } else { "" }
+                .text_color(move || palette.get().ink_2)
+                .into_element()
+        }))
 }
 
 /// The no-selection state: the egui panel's copy, through the shared empty
@@ -114,28 +193,51 @@ fn nothing_selected(palette: Signal<crate::theme::Palette>) -> impl IntoElement 
     })
 }
 
-/// The selected track, read through the seam at dispatch time — a
-/// `dynamic` block runs on the engine thread (its reads ride the model's
-/// stored borrow), and a stale id (the store dropped the track) reads as
-/// the empty state, the egui resolve's fall-through. The signal reads ride
-/// the copied handles OUTSIDE the borrow: a read inside `with` subscribes
-/// nothing (the dynamic would never re-run on a moved selection).
-fn selected_track(model: Stored<UiModel>, state: UiState) -> Option<Arc<Track>> {
+/// The live selection resolved through the read seam, at dispatch time. A
+/// `dynamic` block runs on the engine thread, and its reads ride the model's
+/// stored borrow, so the signal reads stay outside the borrow. A read inside
+/// `with` subscribes nothing, and the block would never re-run.
+///
+/// The rule is the egui `resolve_inspector`'s. The selected track wins when a
+/// single press in any track listing sets it. Otherwise the deepest entry of
+/// the drill-down path answers, because `LibrarySession::select_at` clears the
+/// track selection, so the two never compete. A stale selection, where the
+/// store dropped the track, the album or the genre, answers `None`. The panel
+/// shows its empty state rather than a readout of facts the Library no longer
+/// carries.
+fn resolve(model: Stored<UiModel>, state: UiState) -> Option<Readout> {
     let selection = state.selection.get();
+    let nav = state.nav.get();
     let _ = state.list_revision.get();
     let _ = state.library_revision.get();
     model.with(|m| {
-        selection.and_then(|id| reads::selected_track(&mut m.rt.session_views, &id).map(Arc::new))
+        let views = &mut m.rt.session_views;
+        if let Some(id) = selection
+            && let Some(track) = reads::selected_track(views, &id)
+        {
+            return Some(track_readout(&track));
+        }
+        match nav.browser_path.last()? {
+            BrowserSelection::Album { artist, title } => album_readout(views, artist, title),
+            BrowserSelection::Artist(name) => artist_readout(views, name),
+            BrowserSelection::Genre(genre) => genre_readout(views, genre),
+        }
     })
 }
 
-/// The readout: art, title, subtitle, the tag section placeholder, the
-/// details list (the egui `track_inspector`'s body, in its boundary order).
-fn readout(model: Stored<UiModel>, state: UiState, track: Arc<Track>) -> impl IntoElement {
+/// The readout's body: art, title, secondary line, tag section, details. One
+/// anatomy for every kind, in the egui panel's boundary order.
+fn readout_view(model: Stored<UiModel>, state: UiState, readout: Readout) -> impl IntoElement {
     let palette = state.palette;
-    let track_id = track.id.clone();
-    let title_track = Arc::clone(&track);
-    let subtitle_track = Arc::clone(&track);
+    let Readout {
+        kind: _,
+        title,
+        subtitle,
+        art,
+        tags,
+        details,
+        edit,
+    } = readout;
     view()
         .flex_col()
         .gap(px(tokens::SPACE_LG))
@@ -147,36 +249,36 @@ fn readout(model: Stored<UiModel>, state: UiState, track: Arc<Track>) -> impl In
                 .child(cover::tile(
                     model,
                     state,
-                    move || track_id.0.clone(),
+                    move || art.clone().map_or_else(String::new, |id| id.0),
                     crate::bridge::covers::COVER_CARD,
                 )),
         )
         .child(
-            text(move || title_track.metadata.display_title(&title_track.file_path))
+            text(move || title.clone())
                 .text_xl()
                 .test_id("inspector-title"),
         )
         .child(
-            text(move || subtitle_track.metadata.display_artist())
+            text(move || subtitle.clone())
                 .text_sm()
                 .text_color(move || palette.get().ink_2)
                 .test_id("inspector-subtitle"),
         )
-        .child(tag_section(model, state, &track))
-        .child(details(state, &track))
+        .child(tag_section(model, state, edit, tags))
+        .child(details_view(palette, details))
 }
 
-/// The tag section: the metadata fields' values with the egui panel's
-/// `(none)` for what the track does not carry, plus the Edit control the
-/// inline editor opens from.
-fn tag_section(model: Stored<UiModel>, state: UiState, track: &Track) -> impl IntoElement {
+/// The tag section: the metadata fields' values as the readout's tracks carry
+/// them (an album's rows aggregate over its tracks), plus the Edit control
+/// the inline editor opens from where a single track is the target.
+fn tag_section(
+    model: Stored<UiModel>,
+    state: UiState,
+    edit: Option<TrackId>,
+    rows: Vec<TagRow>,
+) -> impl IntoElement {
     let palette = state.palette;
-    let title = track.metadata.title.clone();
-    let artist = track.metadata.artist.clone();
-    let album = track.metadata.album.clone();
-    let genre = track.metadata.genre.clone();
-    let year = track.metadata.year.map(|y| y.to_string());
-    let edit_id = track.id.clone();
+    let editable = edit.is_some();
     view()
         .flex_col()
         .gap(px(tokens::SPACE_MD))
@@ -192,33 +294,42 @@ fn tag_section(model: Stored<UiModel>, state: UiState, track: &Track) -> impl In
                         .text_color(move || palette.get().ink_3),
                 )
                 .child(
-                    view()
-                        .on_press(move || tag_editor::begin(model, edit_id.clone()))
-                        .test_id("tag-edit-open")
-                        .label("Edit tags")
-                        .p(px(tokens::SPACE_XS))
-                        .rounded(px(tokens::RADIUS_SM))
-                        .hover(|s| s.bg(move || palette.get().row_hover))
-                        .child(icon(Icon::Pencil, Icon::ICON_SIZE, move || {
-                            palette.get().ink_2
-                        })),
+                    when(
+                        move || editable,
+                        move || edit_control(model, state, edit.clone()).into_element(),
+                    )
+                    .otherwise(|| view().into_element()),
                 ),
         )
-        .child(tag_row(palette, "Title", title))
-        .child(tag_row(palette, "Artist", artist))
-        .child(tag_row(palette, "Album", album))
-        .child(tag_row(palette, "Genre", genre))
-        .child(tag_row(palette, "Year", year))
+        .children(rows.into_iter().map(move |row| tag_row(palette, row)))
 }
 
-/// One tag row: the field's muted label over its value, `(none)` when the
-/// track carries none (the egui `TagRowState::None`'s word).
-fn tag_row(
-    palette: Signal<crate::theme::Palette>,
-    label: &'static str,
-    value: Option<String>,
-) -> impl IntoElement {
-    let carried = value.is_some();
+/// The pencil the Inline Tag Editor opens from.
+fn edit_control(model: Stored<UiModel>, state: UiState, edit: Option<TrackId>) -> impl IntoElement {
+    let palette = state.palette;
+    view()
+        .on_press(move || {
+            if let Some(id) = edit.clone() {
+                tag_editor::begin(model, id);
+            }
+        })
+        .test_id("tag-edit-open")
+        .label("Edit tags")
+        .p(px(tokens::SPACE_XS))
+        .rounded(px(tokens::RADIUS_SM))
+        .hover(|s| s.bg(move || palette.get().row_hover))
+        .child(icon(Icon::Pencil, Icon::ICON_SIZE, move || {
+            palette.get().ink_2
+        }))
+}
+
+/// One tag row: the field's muted label over its value, `(different)` in the
+/// warning color and `(none)` muted (the egui `TagRowState`'s three states).
+fn tag_row(palette: Signal<crate::theme::Palette>, row: TagRow) -> impl IntoElement {
+    let TagRow { label, value } = row;
+    let text_value = value.text().to_owned();
+    let different = matches!(value, TagValue::Different);
+    let missing = matches!(value, TagValue::Missing);
     view()
         .flex_col()
         .gap(px(tokens::SPACE_XS))
@@ -228,26 +339,27 @@ fn tag_row(
                 .text_color(move || palette.get().ink_3),
         )
         .child(
-            text(move || value.clone().unwrap_or_else(|| "(none)".to_owned()))
+            text(move || text_value.clone())
                 .text_sm()
                 .text_color(move || {
-                    if carried {
-                        palette.get().ink
+                    let palette = palette.get();
+                    if different {
+                        palette.warning
+                    } else if missing {
+                        palette.ink_3
                     } else {
-                        palette.get().ink_3
+                        palette.ink
                     }
                 })
                 .test_id("inspector-tag"),
         )
 }
 
-/// The details list: the egui track readout's three rows (plays, last
-/// played, path), the label-above-value rhythm.
-fn details(state: UiState, track: &Track) -> impl IntoElement {
-    let palette = state.palette;
-    let plays = track.play_count.to_string();
-    let last_played = last_played_line(track.last_played);
-    let path = track.file_path.to_string_lossy().into_owned();
+/// The details list: the readout's own rows under the muted `DETAILS` header.
+fn details_view(
+    palette: Signal<crate::theme::Palette>,
+    rows: Vec<(&'static str, String)>,
+) -> impl IntoElement {
     view()
         .flex_col()
         .gap(px(tokens::SPACE_MD))
@@ -257,17 +369,15 @@ fn details(state: UiState, track: &Track) -> impl IntoElement {
                 .text_xs()
                 .text_color(move || palette.get().ink_3),
         )
-        .child(detail_row(palette, "Plays", plays))
-        .child(detail_row(palette, "Last played", last_played))
-        .child(detail_row(palette, "Path", path))
+        .children(rows.into_iter().map(move |row| detail_row(palette, row)))
 }
 
 /// One detail row: the muted label over the value.
 fn detail_row(
     palette: Signal<crate::theme::Palette>,
-    label: &'static str,
-    value: String,
+    row: (&'static str, String),
 ) -> impl IntoElement {
+    let (label, value) = row;
     view()
         .flex_col()
         .gap(px(tokens::SPACE_XS))
@@ -280,8 +390,177 @@ fn detail_row(
             text(move || value.clone())
                 .text_sm()
                 .truncate()
-                .text_color(move || palette.get().ink),
+                .text_color(move || palette.get().ink)
+                .test_id("inspector-detail"),
         )
+}
+
+/// The track readout: the track's own values, the compact shape the egui
+/// `track_inspector` served.
+fn track_readout(track: &Track) -> Readout {
+    Readout {
+        kind: ReadoutKind::Track,
+        title: track.metadata.display_title(&track.file_path),
+        subtitle: track.metadata.display_artist(),
+        art: Some(track.id.clone()),
+        tags: vec![
+            tag_field("Title", track.metadata.title.clone()),
+            tag_field("Artist", track.metadata.artist.clone()),
+            tag_field("Album", track.metadata.album.clone()),
+            tag_field("Genre", track.metadata.genre.clone()),
+            tag_field("Year", track.metadata.year.map(|year| year.to_string())),
+        ],
+        details: vec![
+            ("Plays", track.play_count.to_string()),
+            ("Last played", last_played_line(track.last_played)),
+            ("Path", track.file_path.to_string_lossy().into_owned()),
+        ],
+        edit: Some(track.id.clone()),
+    }
+}
+
+/// The album readout: cover, title, the `artist · year` line, the tag section
+/// aggregated over every track, and the details the egui `album_inspector`
+/// resolved (artist, track count and total time, plays, last played, folder).
+fn album_readout(views: &mut SessionViews, artist: &str, title: &str) -> Option<Readout> {
+    let tracks = reads::album_tracks(views, artist, title);
+    if tracks.is_empty() {
+        return None;
+    }
+    let year = reads::artist_albums(views, artist)
+        .iter()
+        .find(|album| album.title == title)
+        .and_then(|album| album.year);
+    let count = tracks.len();
+    let tracks_line = album_duration(&tracks).map_or_else(
+        || count.to_string(),
+        |total| {
+            format!(
+                "{count} \u{b7} {}",
+                crate::shell::player_bar::mmss(total.as_secs_f32())
+            )
+        },
+    );
+    Some(Readout {
+        kind: ReadoutKind::Album,
+        title: title.to_owned(),
+        subtitle: year.map_or_else(
+            || artist.to_owned(),
+            |year| format!("{artist} \u{b7} {year}"),
+        ),
+        art: tracks.first().map(|track| track.id.clone()),
+        tags: album_tag_rows(&tracks),
+        details: vec![
+            ("Artist", artist.to_owned()),
+            ("Tracks", tracks_line),
+            (
+                "Plays",
+                tracks
+                    .iter()
+                    .map(|track| track.play_count)
+                    .sum::<u32>()
+                    .to_string(),
+            ),
+            (
+                "Last played",
+                last_played_line(tracks.iter().filter_map(|track| track.last_played).max()),
+            ),
+            (
+                "Path",
+                tracks.first().map_or_else(String::new, |track| {
+                    track
+                        .file_path
+                        .parent()
+                        .map_or_else(String::new, |folder| folder.to_string_lossy().into_owned())
+                }),
+            ),
+        ],
+        edit: None,
+    })
+}
+
+/// The artist readout: name, album count, the first album's first track as
+/// its cover, and the two counts the egui `artist_inspector` carried. An
+/// artist carries no tags, which belong to tracks and albums.
+fn artist_readout(views: &mut SessionViews, name: &str) -> Option<Readout> {
+    let albums = reads::artist_albums(views, name);
+    if albums.is_empty() {
+        return None;
+    }
+    let count = albums.len();
+    let tracks: usize = albums.iter().map(|album| album.tracks.len()).sum();
+    Some(Readout {
+        kind: ReadoutKind::Artist,
+        title: name.to_owned(),
+        subtitle: album_word(count),
+        art: albums
+            .first()
+            .and_then(|album| album.tracks.first().cloned()),
+        tags: Vec::new(),
+        details: vec![
+            ("Albums", album_word(count)),
+            ("Tracks", tracks.to_string()),
+        ],
+        edit: None,
+    })
+}
+
+/// The genre readout: name and track count, the egui `genre_inspector`'s
+/// facts. A genre has no cover and no tags.
+fn genre_readout(views: &mut SessionViews, genre: &str) -> Option<Readout> {
+    let tracks = reads::genre_track_count(views, genre)?;
+    Some(Readout {
+        kind: ReadoutKind::Genre,
+        title: genre.to_owned(),
+        subtitle: track_word(tracks),
+        art: None,
+        tags: Vec::new(),
+        details: vec![("Tracks", tracks.to_string())],
+        edit: None,
+    })
+}
+
+/// The album's tag rows: each field aggregated over every track of the album
+/// through the one aggregation the editor's draft also uses ([`TagDraft`]),
+/// then narrowed to the five rows the panel shows.
+fn album_tag_rows(tracks: &[Track]) -> Vec<TagRow> {
+    let draft = TagDraft::of_album(tracks);
+    [
+        (0usize, "Title"),
+        (1, "Artist"),
+        (2, "Album"),
+        (4, "Genre"),
+        (5, "Year"),
+    ]
+    .into_iter()
+    .map(|(index, label)| TagRow {
+        label,
+        value: if draft.different[index] {
+            TagValue::Different
+        } else if draft.field(index).is_empty() {
+            TagValue::Missing
+        } else {
+            TagValue::Text(draft.field(index).to_owned())
+        },
+    })
+    .collect()
+}
+
+/// One tag row from a single track's field: the value, or the missing state.
+fn tag_field(label: &'static str, value: Option<String>) -> TagRow {
+    TagRow {
+        label,
+        value: value.map_or(TagValue::Missing, TagValue::Text),
+    }
+}
+
+/// The album's known durations, summed; `None` when no track carries one (the
+/// count then reads alone, without a `·` total).
+fn album_duration(tracks: &[Track]) -> Option<std::time::Duration> {
+    tracks
+        .iter()
+        .filter_map(|track| track.duration)
+        .reduce(|a, b| a + b)
 }
 
 /// The `Last played` line: never, or the ago-words the egui footer stamps
@@ -299,27 +578,26 @@ fn last_played_line(last_played: Option<SystemTime>) -> String {
     }
 }
 
-/// Ask the View half for the selected track's card-box cover when the
-/// selection moves — and when the covers revision moves, because an
-/// eviction can drop the card the panel is showing (the egui panel asked
-/// and resolved every frame; here the effect's re-runs are the frame, and
-/// the want call is idempotent per `(identity, box)`, so the repeats are
-/// set lookups). An effect, not a render binding: the request mutates the
-/// decision half's sets, and a handler context is where mutation belongs.
+/// Ask the View half for the readout's card-box cover when the selection
+/// moves, and again when the covers revision moves, because an eviction can
+/// drop the card the panel is showing. The egui panel asked and resolved every
+/// frame. Here the effect's re-runs are the frame, and the want call is
+/// idempotent per `(identity, box)`, so the repeats are set lookups. An
+/// effect, not a render binding, because the request mutates the decision
+/// half's sets and a handler context is where mutation belongs.
 fn request_cover_on_selection(model: Stored<UiModel>, state: UiState) {
     effect(move || {
-        let Some(id) = state.selection.get() else {
+        let _ = state.covers.get();
+        let Some(id) = resolve(model, state).and_then(|readout| readout.art) else {
             return;
         };
-        let _ = state.covers.get();
+        // A track id IS its file path (the store's identity), so the ask
+        // carries the id's own path, the entity rows' rule.
         model.with(|m| {
-            let Some(track) = reads::selected_track(&mut m.rt.session_views, &id) else {
-                return;
-            };
             m.covers.want_track(
                 m.rt.covers.as_ref(),
-                track.id.clone(),
-                track.file_path.clone(),
+                id.clone(),
+                std::path::PathBuf::from(id.0.as_str()),
                 crate::bridge::covers::COVER_CARD,
             );
         });
@@ -340,8 +618,17 @@ mod tests {
     }
 
     #[test]
-    fn the_empty_panel_chips_nothing() {
-        assert_eq!(selected_word(true), "Track");
-        assert_eq!(selected_word(false), "");
+    fn every_kind_chips_its_own_word() {
+        assert_eq!(ReadoutKind::Track.label(), "Track");
+        assert_eq!(ReadoutKind::Album.label(), "Album");
+        assert_eq!(ReadoutKind::Artist.label(), "Artist");
+        assert_eq!(ReadoutKind::Genre.label(), "Genre");
+    }
+
+    #[test]
+    fn the_tag_states_read_their_own_words() {
+        assert_eq!(TagValue::Text("Ambient".to_owned()).text(), "Ambient");
+        assert_eq!(TagValue::Different.text(), "(different)");
+        assert_eq!(TagValue::Missing.text(), "(none)");
     }
 }

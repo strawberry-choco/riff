@@ -20,6 +20,7 @@ use std::sync::Arc;
 use crate::model::{
     AppearanceMode, CustomListRow, LibraryPathView, NavView, PlaybackView, PlaylistDetail,
     SettingsPage, SettingsSnapshot, SidebarView, SmartListDetail, StageRows, TagDraft,
+    TagEditTarget,
 };
 use crate::screens::smart_playlists::rules::SmartDraft;
 use crate::theme::Palette;
@@ -109,11 +110,11 @@ pub struct UiState {
     /// the nav signal is for the view fields (a folder select mutates no
     /// store). The row bands read it.
     pub folder_selected: Signal<Option<PathBuf>>,
-    /// The track whose tag editor the inspector shows; `None` = read-only.
-    /// Set by the track menu's Edit Tags and the inspector's edit control,
-    /// cleared by Cancel and by a successful save. The draft itself lives in
-    /// the editor's own stored state.
-    pub tag_edit: Signal<Option<TrackId>>,
+    /// What the tag editor shows; `None` = read-only. Set by the track menu's
+    /// Edit Tags and the inspector's edit control, cleared by Cancel and by a
+    /// successful save. The draft itself lives in the editor's own stored
+    /// state.
+    pub tag_edit: Signal<Option<TagEditTarget>>,
     /// Whether the Up Next panel shows above the player bar, mirrored from
     /// the session's `queue_open` so the toggle's write repaints the shell.
     pub queue_open: Signal<bool>,
@@ -136,9 +137,8 @@ pub struct UiState {
     pub playlist_error: Signal<Option<String>>,
     /// The opened built-in smart list's detail, refreshed by the pump.
     pub smart_list_detail: Signal<Option<SmartListDetail>>,
-    /// The tag editor's draft, its album mode, and its save status.
+    /// The tag editor's draft and its save status.
     pub tag_draft: Signal<TagDraft>,
-    pub tag_album_mode: Signal<bool>,
     pub tag_saving: Signal<bool>,
     pub tag_status: Signal<Option<String>>,
     /// The files still waiting for a tag-edit outcome, oldest first — the
@@ -216,7 +216,6 @@ impl UiState {
             playlist_error: signal(None),
             smart_list_detail: signal(None),
             tag_draft: signal(TagDraft::default()),
-            tag_album_mode: signal(false),
             tag_saving: signal(false),
             tag_status: signal(None),
             tag_pending: signal(Vec::new()),

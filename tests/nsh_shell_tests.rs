@@ -1543,6 +1543,8 @@ fn selecting_an_album_opens_its_readout_in_the_inspector() {
         .expect("the album's track count");
     app.wait_for_gone("text:Nothing selected", Duration::from_secs(2))
         .expect("the empty state gave way to the album readout");
+    app.wait_for("id:tag-edit-open")
+        .expect("the album readout offers the tag editor");
 
     app.press("id:column-tracks >> id:track-row >> nth=1")
         .unwrap();

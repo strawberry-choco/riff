@@ -18,6 +18,7 @@ use riff_backend::domain::{PlaylistId, TrackId};
 
 use crate::bridge::UiModel;
 use crate::components::track_row::select_track;
+use crate::model::TagEditTarget;
 
 use super::{add_to_playlist_items, playlist_choices};
 
@@ -95,7 +96,10 @@ pub fn track_menu_items(model: Stored<UiModel>, subject: &TrackMenuSubject) -> V
         items.push(MenuItem::separator());
         let edit_id = subject.id.clone();
         items.push(MenuItem::new("Edit Tags").on_select(move || {
-            crate::screens::inspector::tag_editor::begin(model, edit_id.clone());
+            crate::screens::inspector::tag_editor::begin(
+                model,
+                TagEditTarget::Track(edit_id.clone()),
+            );
         }));
         items.push(MenuItem::new("Measure ReplayGain").on_select({
             let id = subject.id.clone();

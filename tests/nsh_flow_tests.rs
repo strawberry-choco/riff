@@ -22,7 +22,7 @@ use riff_backend::app::transport::{ChannelTransport, Transport};
 use riff_backend::app::views::SessionViews;
 use riff_backend::composition::AppRuntime;
 use riff_backend::domain::Playlist;
-use riff_backend::domain::{PlaybackCommand, PlaylistId, Track, TrackId};
+use riff_backend::domain::{Album, PlaybackCommand, PlaylistId, Track, TrackId};
 use riff_gui_nsh::bridge::{UiModel, install};
 use riff_persistence::errors::StoreError;
 
@@ -195,6 +195,13 @@ pub(crate) fn FlowProbeApp() -> impl IntoElement {
     let tracks = vec![one.clone(), two.clone()];
     let library_map: std::collections::HashMap<TrackId, Track> =
         tracks.iter().map(|t| (t.id.clone(), t.clone())).collect();
+    let album = Album {
+        title: "Probe Album".to_owned(),
+        artist: "Probe Artist".to_owned(),
+        tracks: vec![one.id.clone(), two.id.clone()],
+        year: None,
+        genre: None,
+    };
     let playlists = FlowPlaylists::new(tracks.clone());
     let views = SessionViews::new(
         Box::new(MockLibraryQueryStore {
@@ -206,6 +213,14 @@ pub(crate) fn FlowProbeApp() -> impl IntoElement {
                 albums: 1,
                 genres: 1,
             },
+            albums: vec![album.clone()],
+            paged_albums: vec![album],
+            tracks_by_album: [(
+                ("Probe Artist".to_owned(), "Probe Album".to_owned()),
+                vec![one, two],
+            )]
+            .into_iter()
+            .collect(),
             ..MockLibraryQueryStore::default()
         }),
         Box::new(playlists.clone()),
@@ -213,6 +228,7 @@ pub(crate) fn FlowProbeApp() -> impl IntoElement {
 
     let tag_edits = FakeTagEdits::new();
     let tags_handle = tag_edits.clone();
+    let payload_handle = tag_edits.clone();
 
     let runtime = AppRuntime {
         playback,
@@ -241,6 +257,8 @@ pub(crate) fn FlowProbeApp() -> impl IntoElement {
     let session_out = session_line;
     let tags_line = signal(String::new());
     let tags_out = tags_line;
+    let payload_line = signal(String::new());
+    let payload_out = payload_line;
     let queue_len = move || state.playback.get().queue_len;
     let seed_state = state;
 
@@ -277,6 +295,35 @@ pub(crate) fn FlowProbeApp() -> impl IntoElement {
                 )
                 .child(
                     button()
+                        .test_id("flow-read-tag-payload")
+                        .on_press(move || {
+                            let requests = payload_handle.requests();
+                            let years: Vec<String> = requests
+                                .iter()
+                                .map(|request| {
+                                    request
+                                        .edit
+                                        .year
+                                        .map_or_else(|| "-".to_owned(), |year| year.to_string())
+                                })
+                                .collect();
+                            let titles: Vec<String> = requests
+                                .iter()
+                                .map(|request| {
+                                    request.edit.title.clone().unwrap_or_else(|| "-".to_owned())
+                                })
+                                .collect();
+                            payload_out.set(format!(
+                                "flow payload {} year {} title {}",
+                                requests.len(),
+                                years.join(","),
+                                titles.join(",")
+                            ));
+                        })
+                        .child(text("read payload")),
+                )
+                .child(
+                    button()
                         .test_id("flow-seed-queue")
                         .on_press(move || {
                             let _ = seed_state;
@@ -289,6 +336,7 @@ pub(crate) fn FlowProbeApp() -> impl IntoElement {
         .child(text(move || format!("flow queue {}", queue_len())).test_id("flow-queue"))
         .child(text(move || session_out.get()).test_id("flow-session"))
         .child(text(move || tags_out.get()).test_id("flow-tags"))
+        .child(text(move || payload_line.get()).test_id("flow-payload"))
 }
 
 fn flow_desktop() -> EngineConfig {
@@ -342,6 +390,94 @@ fn a_tag_edit_submits_one_request() {
     app.press("id:flow-read-tags").unwrap();
     app.wait_for("text:flow tags 1")
         .expect("one tag-edit request reached the service");
+}
+
+#[test]
+fn the_tag_editor_shows_each_selections_values() {
+    let mut app = Headless::start(flow_desktop()).unwrap();
+    app.wait_for("id:track-row").unwrap();
+
+    app.press("id:track-row >> nth=0").unwrap();
+    app.wait_for("id:tag-edit-open").unwrap();
+    app.press("id:tag-edit-open").unwrap();
+    app.wait_for("id:tag-field-0").unwrap();
+    app.wait_until(
+        "the editor holds Probe One",
+        Duration::from_secs(2),
+        |screen| screen.input_text("id:tag-field-0").ok().flatten() == Some("Probe One"),
+    )
+    .unwrap();
+
+    app.press("id:tag-cancel").unwrap();
+    app.press("id:track-row >> nth=1").unwrap();
+    app.wait_for("id:tag-edit-open").unwrap();
+    app.press("id:tag-edit-open").unwrap();
+    app.wait_for("id:tag-field-0").unwrap();
+    app.wait_until(
+        "the editor holds Probe Two",
+        Duration::from_secs(2),
+        |screen| screen.input_text("id:tag-field-0").ok().flatten() == Some("Probe Two"),
+    )
+    .unwrap();
+}
+
+#[test]
+fn edit_tags_on_the_open_track_keeps_its_draft_and_fields_together() {
+    let mut app = Headless::start(flow_desktop()).unwrap();
+    app.wait_for("id:track-row").unwrap();
+
+    app.press("id:track-row >> nth=0").unwrap();
+    app.wait_for("id:tag-edit-open").unwrap();
+    app.press("id:tag-edit-open").unwrap();
+    app.wait_for("id:tag-field-0").unwrap();
+    app.clear("id:tag-field-0").unwrap();
+    app.type_text("id:tag-field-0", "Renamed").unwrap();
+
+    app.right_click("id:track-row >> nth=0").unwrap();
+    app.choose_menu_item("Edit Tags").unwrap();
+    app.wait_until(
+        "the editor still holds the typed title",
+        Duration::from_secs(2),
+        |screen| screen.input_text("id:tag-field-0").ok().flatten() == Some("Renamed"),
+    )
+    .unwrap();
+
+    app.press("id:tag-save-track").unwrap();
+    app.press("id:flow-read-tag-payload").unwrap();
+    app.wait_for("text:flow payload 1 year - title Renamed")
+        .expect("the save still carries the text the fields show");
+}
+
+#[test]
+fn an_album_tag_edit_saves_every_track() {
+    let mut app = Headless::start(flow_desktop()).unwrap();
+    app.wait_for("id:player-bar").unwrap();
+
+    app.press("id:nav-albums").unwrap();
+    app.wait_for("id:column-albums >> label:Probe Album")
+        .unwrap();
+    app.press("id:column-albums >> id:entity-row").unwrap();
+    app.wait_for("id:column-tracks >> text:Probe One").unwrap();
+    app.wait_for("id:inspector-header >> text:Album").unwrap();
+    app.press("id:tag-edit-open").unwrap();
+    app.wait_for("id:tag-editor").unwrap();
+    app.wait_for("id:tag-field-5").unwrap();
+    app.wait_until(
+        "the editor holds the album's shared artist",
+        Duration::from_secs(2),
+        |screen| screen.input_text("id:tag-field-1").ok().flatten() == Some("Probe Artist"),
+    )
+    .unwrap();
+    assert_eq!(
+        app.screen().input_text("id:tag-field-0").unwrap(),
+        Some(""),
+        "the title the two tracks disagree on starts blank"
+    );
+    app.type_text("id:tag-field-5", "2001").unwrap();
+    app.press("id:tag-save-album").unwrap();
+    app.press("id:flow-read-tag-payload").unwrap();
+    app.wait_for("text:flow payload 2 year 2001,2001 title -,-")
+        .expect("both tracks got the typed year and neither the (different) title");
 }
 
 #[test]

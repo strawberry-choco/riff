@@ -17,8 +17,8 @@
 //! nothing. Its one outward effect is the cover request, which rides an
 //! effect on the selection, a handler context rather than a render binding,
 //! so the cache's sets stay out of the render path. The tag section's pencil
-//! is the Inline Tag Editor's door and is offered only on a single-track
-//! readout, the one target the editor takes.
+//! is the Inline Tag Editor's door; the selection kind decides the scope it
+//! opens, the pressed track or the selected album.
 
 use nsh_core::prelude::*;
 use riff_backend::app::state::BrowserSelection;
@@ -30,7 +30,7 @@ use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
 use crate::components::cover;
 use crate::components::empty_state;
-use crate::model::{TagDraft, album_word, reads, track_word};
+use crate::model::{TagDraft, TagEditTarget, album_word, reads, track_word};
 use crate::theme::icons::{Icon, icon};
 use crate::theme::tokens;
 
@@ -52,10 +52,10 @@ struct Readout {
     tags: Vec<TagRow>,
     /// The detail rows: label over value.
     details: Vec<(&'static str, String)>,
-    /// The track whose tags the tag section's pencil opens the editor on.
-    /// `None` on an entity readout: the tag rows display the aggregation,
-    /// and the editor's target is one track.
-    edit: Option<TrackId>,
+    /// The target the tag section's pencil opens the editor on: the track on
+    /// a track readout, the album on an album readout. `None` on the kinds
+    /// that carry no tags of their own.
+    edit: Option<TagEditTarget>,
 }
 
 /// Which of the four selections a readout shows.
@@ -116,7 +116,7 @@ pub fn panel(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
     let palette = state.palette;
     request_cover_on_selection(model, state);
     tag_editor::install(model, state);
-    close_editor_on_selection_move(state);
+    close_editor_on_selection_move(model, state);
     view()
         .w(px(tokens::INSPECTOR_WIDTH))
         .flex_col()
@@ -148,11 +148,18 @@ pub fn panel(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
 }
 
 /// The editor follows the selection: picking another row closes the open
-/// draft, the egui reconciliation's rule.
-fn close_editor_on_selection_move(state: UiState) {
+/// draft, the egui reconciliation's rule. The live readout answers for both
+/// kinds, so a nav path move closes an album session and a row press closes a
+/// track session.
+fn close_editor_on_selection_move(model: Stored<UiModel>, state: UiState) {
     effect(move || {
-        if let Some(editing) = state.tag_edit.get()
-            && state.selection.get().as_ref() != Some(&editing)
+        let Some(editing) = state.tag_edit.get() else {
+            return;
+        };
+        if resolve(model, state)
+            .and_then(|readout| readout.edit)
+            .as_ref()
+            != Some(&editing)
         {
             state.tag_edit.set(None);
         }
@@ -269,12 +276,12 @@ fn readout_view(model: Stored<UiModel>, state: UiState, readout: Readout) -> imp
 }
 
 /// The tag section: the metadata fields' values as the readout's tracks carry
-/// them (an album's rows aggregate over its tracks), plus the Edit control
-/// the inline editor opens from where a single track is the target.
+/// them (an album's rows aggregate over its tracks), plus the Edit control the
+/// inline editor opens from.
 fn tag_section(
     model: Stored<UiModel>,
     state: UiState,
-    edit: Option<TrackId>,
+    edit: Option<TagEditTarget>,
     rows: Vec<TagRow>,
 ) -> impl IntoElement {
     let palette = state.palette;
@@ -305,12 +312,16 @@ fn tag_section(
 }
 
 /// The pencil the Inline Tag Editor opens from.
-fn edit_control(model: Stored<UiModel>, state: UiState, edit: Option<TrackId>) -> impl IntoElement {
+fn edit_control(
+    model: Stored<UiModel>,
+    state: UiState,
+    edit: Option<TagEditTarget>,
+) -> impl IntoElement {
     let palette = state.palette;
     view()
         .on_press(move || {
-            if let Some(id) = edit.clone() {
-                tag_editor::begin(model, id);
+            if let Some(target) = edit.clone() {
+                tag_editor::begin(model, target);
             }
         })
         .test_id("tag-edit-open")
@@ -415,7 +426,7 @@ fn track_readout(track: &Track) -> Readout {
             ("Last played", last_played_line(track.last_played)),
             ("Path", track.file_path.to_string_lossy().into_owned()),
         ],
-        edit: Some(track.id.clone()),
+        edit: Some(TagEditTarget::Track(track.id.clone())),
     }
 }
 
@@ -475,7 +486,10 @@ fn album_readout(views: &mut SessionViews, artist: &str, title: &str) -> Option<
                 }),
             ),
         ],
-        edit: None,
+        edit: Some(TagEditTarget::Album {
+            artist: artist.to_owned(),
+            title: title.to_owned(),
+        }),
     })
 }
 

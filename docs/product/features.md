@@ -39,7 +39,7 @@ The system that discovers, indexes, and organizes local audio files: scanning di
 | Drag-and-Drop Library Paths | Drop folders from the file manager onto the window to register library paths and start scanning immediately | implemented | Music Library Management |
 | Library Persistence | Persist scanned tracks in the Application Store so the library loads instantly on startup | implemented | Library Scanning, Music Library Management |
 | Folder Watching | Auto-detect added and deleted files, per-path toggle, debounced rescan | implemented | Library Scanning |
-| Tag Editing | Edit a track's tags from the UI; written via lofty on a background thread | implemented | Metadata Extraction |
+| Tag Editing | Edit a track's or an album's tags from the UI; an album save writes the changed fields to every track of the album; written via lofty on a background thread | implemented | Metadata Extraction |
 | Smart Playlists | Locally generated discovery lists computed from the user's own listening | implemented | Library Persistence |
 | Custom Smart Playlists | User-authored Rules composed in all-of/any-of Rule Boxes; the matching tracks are recomputed from the Library whenever the list is opened | implemented | Smart Playlists, Library Persistence |
 | Custom Playlists | Named playlists with ordered tracks; create, rename, delete, persist | implemented | Playback Queue, Library Scanning |

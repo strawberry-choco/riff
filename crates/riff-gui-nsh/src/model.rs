@@ -14,6 +14,7 @@ use riff_backend::app::state::{
     ReplayGainMode, ScanPrefs, TrackSort, UiFlags, ViewMode,
 };
 use riff_backend::app::store::SortDirection;
+use riff_backend::app::traits::{ReplayGainTags, TagEdit};
 use riff_backend::app::views::{PlaylistView, SessionViews};
 use riff_backend::domain::{Album, PlaylistId, SmartPlaylistKind, Track, TrackId};
 
@@ -616,6 +617,14 @@ pub(crate) fn smart_list_detail(
     }
 }
 
+/// The target one inline tag-edit session writes: the pressed track, or the
+/// selected album and therefore every track in it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TagEditTarget {
+    Track(TrackId),
+    Album { artist: String, title: String },
+}
+
 /// The tag editor's draft: the eleven editable values as the fields show
 /// them (empty = unset), plus the album aggregate's per-field `(different)`
 /// marks. The draft is engine-thread state in the bridge signals; the save
@@ -764,41 +773,39 @@ impl TagDraft {
         }
     }
 
-    /// The text/number half of the draft as a `TagEdit`: only non-empty
-    /// fields travel, so a blank field never clears a file's tag.
+    /// The payload of a save: only the fields the user changed against
+    /// `baseline`. In album mode the baseline is the aggregate `of_album`, so a
+    /// `(different)` field left blank stays out and the batch can never blank a
+    /// shared tag or copy one track's value onto another.
     #[must_use]
-    pub fn edit(&self) -> riff_backend::app::traits::TagEdit {
-        riff_backend::app::traits::TagEdit {
-            title: non_empty(&self.title),
-            artist: non_empty(&self.artist),
-            album: non_empty(&self.album),
-            album_artist: non_empty(&self.album_artist),
-            genre: non_empty(&self.genre),
-            track_number: self.track_number.trim().parse().ok(),
-            disc_number: None,
-            year: self.year.trim().parse().ok(),
-            composer: None,
-            comment: None,
+    pub fn changed_from(&self, baseline: &Self) -> (TagEdit, ReplayGainTags) {
+        let mut edit = TagEdit::default();
+        let mut replaygain = ReplayGainTags::default();
+        for index in 0..TAG_FIELDS.len() {
+            let current = self.field(index);
+            let dirty = if baseline.different.get(index).copied().unwrap_or(false) {
+                non_empty(current).is_some()
+            } else {
+                current != baseline.field(index)
+            };
+            if !dirty {
+                continue;
+            }
+            match index {
+                0 => edit.title = non_empty(current),
+                1 => edit.artist = non_empty(current),
+                2 => edit.album = non_empty(current),
+                3 => edit.album_artist = non_empty(current),
+                4 => edit.genre = non_empty(current),
+                5 => edit.year = current.trim().parse().ok(),
+                6 => edit.track_number = current.trim().parse().ok(),
+                7 => replaygain.track_gain = current.trim().parse().ok(),
+                8 => replaygain.track_peak = current.trim().parse().ok(),
+                9 => replaygain.album_gain = current.trim().parse().ok(),
+                _ => replaygain.album_peak = current.trim().parse().ok(),
+            }
         }
-    }
-
-    /// The `ReplayGain` half of the draft, only non-empty values.
-    #[must_use]
-    pub fn replaygain(&self) -> riff_backend::app::traits::ReplayGainTags {
-        riff_backend::app::traits::ReplayGainTags {
-            track_gain: self.track_gain.trim().parse().ok(),
-            track_peak: self.track_peak.trim().parse().ok(),
-            album_gain: self.album_gain.trim().parse().ok(),
-            album_peak: self.album_peak.trim().parse().ok(),
-        }
-    }
-
-    /// Whether the draft differs from `track` in any field — the per-track
-    /// save's dirtiness and the album save's skip rule.
-    #[must_use]
-    pub fn differs_from(&self, track: &Track) -> bool {
-        let theirs = Self::of_track(track);
-        (0..11).any(|index| self.field(index) != theirs.field(index))
+        (edit, replaygain)
     }
 }
 
@@ -1956,31 +1963,56 @@ mod tests {
         );
     }
 
-    /// Only non-empty fields travel: a blank field never clears a tag, and a
-    /// bad number is no number.
+    /// Only dirty fields travel: a typed field goes, a blank field and an
+    /// unreadable number do not, and an untouched field stays out.
     #[test]
     fn the_draft_writes_only_what_it_carries() {
-        let mut draft = TagDraft::of_track(&tag_track("One", 2001));
+        let track = tag_track("One", 2001);
+        let baseline = TagDraft::of_track(&track);
+        let mut draft = baseline.clone();
+        draft.title = "Renamed".to_owned();
         draft.genre = "  ".to_owned();
         draft.track_number = "not a number".to_owned();
-        let edit = draft.edit();
-        assert_eq!(edit.title.as_deref(), Some("One"));
+        let (edit, replaygain) = draft.changed_from(&baseline);
+        assert_eq!(edit.title.as_deref(), Some("Renamed"));
         assert_eq!(edit.genre, None, "blank text is not written");
         assert_eq!(
             edit.track_number, None,
             "an unreadable number is not written"
         );
-        assert_eq!(edit.year, Some(2001));
+        assert_eq!(edit.year, None, "the untouched year stays out");
+        assert_eq!(edit.artist, None, "the untouched artist stays out");
+        assert!(replaygain.is_empty(), "no ReplayGain field was typed");
     }
 
-    /// Dirtiness compares against the track's own values.
+    /// The album baseline: a field the tracks disagree on is marked, stays
+    /// out of the payload when untouched, and is written when typed; a shared
+    /// field the user never changed never travels.
     #[test]
-    fn a_draft_is_dirty_only_when_a_field_moves() {
-        let track = tag_track("One", 2001);
-        let same = TagDraft::of_track(&track);
-        assert!(!same.differs_from(&track));
-        let mut changed = same.clone();
-        changed.title = "Renamed".to_owned();
-        assert!(changed.differs_from(&track));
+    fn the_album_draft_saves_the_changed_fields_only() {
+        let tracks = [tag_track("One", 2001), tag_track("Two", 2002)];
+        let baseline = TagDraft::of_album(&tracks);
+        assert!(baseline.different[0], "the titles differ");
+
+        let untouched = baseline.clone();
+        assert_eq!(untouched, baseline, "an opened draft is the baseline");
+        let (edit, replaygain) = untouched.changed_from(&baseline);
+        assert_eq!(edit.title, None, "an untouched (different) field stays out");
+        assert_eq!(edit.album, None, "a shared field the user kept stays out");
+        assert_eq!(edit.year, None, "the differing year stays out");
+        assert!(
+            edit.is_empty() && replaygain.is_empty(),
+            "nothing is written"
+        );
+
+        let mut typed = baseline.clone();
+        typed.title = "Both".to_owned();
+        let (edit, _) = typed.changed_from(&baseline);
+        assert_eq!(
+            edit.title.as_deref(),
+            Some("Both"),
+            "the typed title travels"
+        );
+        assert_eq!(edit.artist, None, "the shared artist stays out");
     }
 }

@@ -458,7 +458,7 @@ fn an_album_tag_edit_saves_every_track() {
         .unwrap();
     app.press("id:column-albums >> id:entity-row").unwrap();
     app.wait_for("id:column-tracks >> text:Probe One").unwrap();
-    app.wait_for("id:inspector-header >> text:Album").unwrap();
+    app.wait_for("id:inspector >> text:Probe Album").unwrap();
     app.press("id:tag-edit-open").unwrap();
     app.wait_for("id:tag-editor").unwrap();
     app.wait_for("id:tag-field-5").unwrap();

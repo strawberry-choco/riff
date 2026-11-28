@@ -37,11 +37,9 @@ use crate::theme::tokens;
 pub mod tag_editor;
 
 /// What the panel reads out: the selection, resolved to the facts the panel
-/// paints. The header's chip names the kind, so the readout can never
-/// introduce itself as an Album it is not.
+/// paints.
 #[derive(Debug, Clone)]
 struct Readout {
-    kind: ReadoutKind,
     title: String,
     subtitle: String,
     /// The selection's cover identity: the track's own, the album's first
@@ -56,27 +54,6 @@ struct Readout {
     /// a track readout, the album on an album readout. `None` on the kinds
     /// that carry no tags of their own.
     edit: Option<TagEditTarget>,
-}
-
-/// Which of the four selections a readout shows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ReadoutKind {
-    Track,
-    Album,
-    Artist,
-    Genre,
-}
-
-impl ReadoutKind {
-    /// The header chip's word.
-    fn label(self) -> &'static str {
-        match self {
-            Self::Track => "Track",
-            Self::Album => "Album",
-            Self::Artist => "Artist",
-            Self::Genre => "Genre",
-        }
-    }
 }
 
 /// One tag row's display state. The `Tag Aggregation` rule as a value, so a
@@ -124,7 +101,6 @@ pub fn panel(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
         .border_color(move || palette.get().line)
         .bg(move || palette.get().surface)
         .test_id("inspector")
-        .child(header(model, state))
         .child(
             scroll()
                 .flex_1()
@@ -164,32 +140,6 @@ fn close_editor_on_selection_move(model: Stored<UiModel>, state: UiState) {
             state.tag_edit.set(None);
         }
     });
-}
-
-/// The `SELECTION` header, with the readout kind's chip at the right edge
-/// (the egui header's shape). The chip resolves through the same
-/// [`resolve`] the body does, so the two cannot disagree about what is on
-/// show.
-fn header(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
-    let palette = state.palette;
-    view()
-        .flex_row()
-        .items_center()
-        .p(px(tokens::SPACE_LG))
-        .test_id("inspector-header")
-        .child(
-            text("SELECTION")
-                .text_xs()
-                .flex_1()
-                .text_color(move || palette.get().ink_3),
-        )
-        .child(dynamic(move || {
-            let word = resolve(model, state).map_or("", |readout| readout.kind.label());
-            text(word)
-                .text_xs()
-                .text_color(move || palette.get().ink_2)
-                .into_element()
-        }))
 }
 
 /// The no-selection state: the egui panel's copy, through the shared empty
@@ -237,7 +187,6 @@ fn resolve(model: Stored<UiModel>, state: UiState) -> Option<Readout> {
 fn readout_view(model: Stored<UiModel>, state: UiState, readout: Readout) -> impl IntoElement {
     let palette = state.palette;
     let Readout {
-        kind: _,
         title,
         subtitle,
         art,
@@ -409,7 +358,6 @@ fn detail_row(
 /// `track_inspector` served.
 fn track_readout(track: &Track) -> Readout {
     Readout {
-        kind: ReadoutKind::Track,
         title: track.metadata.display_title(&track.file_path),
         subtitle: track.metadata.display_artist(),
         art: Some(track.id.clone()),
@@ -452,7 +400,6 @@ fn album_readout(views: &mut SessionViews, artist: &str, title: &str) -> Option<
         },
     );
     Some(Readout {
-        kind: ReadoutKind::Album,
         title: title.to_owned(),
         subtitle: year.map_or_else(
             || artist.to_owned(),
@@ -503,7 +450,6 @@ fn artist_readout(views: &mut SessionViews, name: &str) -> Option<Readout> {
     let count = albums.len();
     let tracks: usize = albums.iter().map(|album| album.tracks.len()).sum();
     Some(Readout {
-        kind: ReadoutKind::Artist,
         title: name.to_owned(),
         subtitle: album_word(count),
         art: albums
@@ -523,7 +469,6 @@ fn artist_readout(views: &mut SessionViews, name: &str) -> Option<Readout> {
 fn genre_readout(views: &mut SessionViews, genre: &str) -> Option<Readout> {
     let tracks = reads::genre_track_count(views, genre)?;
     Some(Readout {
-        kind: ReadoutKind::Genre,
         title: genre.to_owned(),
         subtitle: track_word(tracks),
         art: None,
@@ -628,14 +573,6 @@ mod tests {
             last_played_line(Some(SystemTime::now() - std::time::Duration::from_secs(90))),
             "1m ago"
         );
-    }
-
-    #[test]
-    fn every_kind_chips_its_own_word() {
-        assert_eq!(ReadoutKind::Track.label(), "Track");
-        assert_eq!(ReadoutKind::Album.label(), "Album");
-        assert_eq!(ReadoutKind::Artist.label(), "Artist");
-        assert_eq!(ReadoutKind::Genre.label(), "Genre");
     }
 
     #[test]

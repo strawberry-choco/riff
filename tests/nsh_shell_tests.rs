@@ -1477,7 +1477,7 @@ fn the_artists_walk_lands_on_albums_then_tracks() {
         .expect("the artist's albums");
     app.wait_for("id:column-artists >> label:Quiet Foxes")
         .expect("the parent column stays mounted");
-    app.wait_for("id:inspector-header >> text:Artist")
+    app.wait_for("id:inspector >> text:Amber Signals")
         .expect("the artist's readout is the deepest selection");
     app.wait_for("id:inspector >> text:1 album")
         .expect("the artist's album count");
@@ -1533,8 +1533,8 @@ fn selecting_an_album_opens_its_readout_in_the_inspector() {
     app.wait_for("id:column-tracks >> text:Neon One")
         .expect("the album's tracks open");
 
-    app.wait_for("id:inspector-header >> text:Album")
-        .expect("the readout's chip names the album");
+    app.wait_for("id:inspector >> text:Neon Tide")
+        .expect("the readout shows the selected album");
     app.wait_for("id:inspector >> text:Paper Lanterns \u{b7} 2024")
         .expect("the album's artist and year line");
     app.wait_for("id:inspector >> text:/(different)/")
@@ -1548,8 +1548,6 @@ fn selecting_an_album_opens_its_readout_in_the_inspector() {
 
     app.press("id:column-tracks >> id:track-row >> nth=1")
         .unwrap();
-    app.wait_for("id:inspector-header >> text:Track")
-        .expect("the track selection wins the panel");
     app.wait_for("id:inspector >> text:Neon Two")
         .expect("the track readout");
 }
@@ -1569,10 +1567,8 @@ fn the_genres_walk_reaches_the_tracks() {
         .unwrap();
     app.wait_for("id:column-genre-artists >> label:Paper Lanterns")
         .expect("the genre's artists");
-    app.wait_for("id:inspector-header >> text:Genre")
-        .expect("the genre's readout is the deepest selection");
     app.wait_for("id:inspector >> text:4 tracks")
-        .expect("the genre's track count");
+        .expect("the genre's readout is the deepest selection");
 
     app.press("id:column-genre-artists >> id:entity-row >> nth=0")
         .unwrap();

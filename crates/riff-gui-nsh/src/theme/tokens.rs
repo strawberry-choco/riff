@@ -49,8 +49,10 @@ pub const RADIUS_FULL: f32 = 999.0;
 
 // --- Spacing scale -------------------------------------------------------------
 //
-// The gaps view code leaves between items. Every step is a value the app
-// already used before the scale was declared.
+// The gaps view code leaves between items. The four inner steps are values
+// the app already used before the scale was declared; the two outer steps
+// are the settings page's density, where a card owns its own border and
+// padding rather than sharing the row plane with the window.
 
 /// 4 px — the tightest gap: a glyph beside its label inside one control.
 pub const SPACE_XS: f32 = 4.0;
@@ -61,6 +63,12 @@ pub const SPACE_MD: f32 = 8.0;
 /// 12 px — the gap at a boundary between grouped regions (the inspector's
 /// sections).
 pub const SPACE_LG: f32 = 12.0;
+/// 16 px — a settings card's inner padding, and the gutter between a
+/// setting's label and its control.
+pub const SPACE_XL: f32 = 16.0;
+/// 24 px — the settings page's gutter and the gap between its cards, one
+/// step wider than [`SPACE_LG`] because each card already owns a border.
+pub const SPACE_XXL: f32 = 24.0;
 
 // --- Motion --------------------------------------------------------------------
 //
@@ -130,9 +138,21 @@ pub const NOW_PLAYING_SEEK_W: f32 = 440.0;
 /// The Up Next panel above the player bar: its width and height.
 pub const QUEUE_PANEL_W: f32 = 360.0;
 pub const QUEUE_PANEL_H: f32 = 280.0;
-/// The settings switch's box: a pill twice as wide as it is tall.
-pub const SWITCH_W: f32 = 24.0;
-pub const SWITCH_H: f32 = 12.0;
+/// The settings switch's box: a pill wide enough to carry a knob and show
+/// both states at once, and tall enough to be a comfortable press target.
+pub const SWITCH_W: f32 = 32.0;
+pub const SWITCH_H: f32 = 18.0;
+/// The switch's knob: the track's inner height once its inset is subtracted.
+pub const SWITCH_KNOB: f32 = 14.0;
+/// The gap between the switch's track edge and its knob.
+pub const SWITCH_INSET: f32 = 2.0;
+/// The settings radio's box, and the dot it carries when selected.
+pub const RADIO_D: f32 = 16.0;
+pub const RADIO_DOT: f32 = 8.0;
+/// The settings content column: cards stop stretching once the stage is
+/// wider than this, so a setting's label and its control stay one glance
+/// apart on a large window.
+pub const SETTINGS_COLUMN_W: f32 = 640.0;
 
 /// The 1 px hairline border: the width every separator, panel edge and
 /// focus ring paints at. The egui shell spoke this width as a bare `1.0`

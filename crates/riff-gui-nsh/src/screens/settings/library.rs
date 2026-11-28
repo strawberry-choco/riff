@@ -4,51 +4,56 @@
 use nsh_base::input;
 use nsh_core::prelude::*;
 use riff_backend::app::MutexExt;
+use std::borrow::Cow;
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
 use crate::theme::tokens;
 
-use super::{action_row, heading, status_line};
+use super::{action_row, danger_row, primary_row, section, setting_row, status_line, switch};
 
 /// The page.
 pub fn page(model: Stored<UiModel>, state: UiState) -> AnyElement {
-    let palette = state.palette;
     view()
         .flex_col()
-        .gap(px(tokens::SPACE_MD))
+        .gap(px(tokens::SPACE_XXL))
         .test_id("settings-library")
-        .child(heading(state, "Library folders"))
-        .child(
-            text("riff indexes the audio files under these folders. Add a folder, then rescan.")
-                .text_xs()
-                .text_color(move || palette.get().ink_3),
-        )
-        .child(add_row(model, state))
-        .child(
-            view()
-                .flex_col()
-                .gap(px(tokens::SPACE_XS))
-                .test_id("library-paths")
-                .child(dynamic(move || path_rows(model, state))),
-        )
-        .child(
-            view()
-                .flex_row()
-                .gap(px(tokens::SPACE_SM))
-                .child(action_row(
+        .child(section(
+            state,
+            "settings-library-folders",
+            "Folders",
+            [
+                add_row(model, state).into_element(),
+                dynamic(move || path_rows(model, state)).into_element(),
+            ],
+        ))
+        .child(section(
+            state,
+            "settings-library-data",
+            "Library data",
+            [
+                setting_row(
                     state,
-                    "library-rescan-all",
+                    "library-rescan-row",
                     "Rescan all folders",
-                    move || rescan_all(model),
-                ))
-                .child(action_row(
+                    "Re-index every registered folder.",
+                    action_row(state, "library-rescan-all", "Rescan all", move || {
+                        rescan_all(model);
+                    }),
+                )
+                .into_element(),
+                setting_row(
                     state,
-                    "library-clear",
-                    "Clear Library",
-                    move || state.clear_confirm.set(true),
-                )),
-        )
+                    "library-clear-row",
+                    "Clear the library",
+                    "Remove every indexed track.",
+                    danger_row(state, "library-clear", "Clear library", move || {
+                        state.clear_confirm.set(true);
+                    }),
+                )
+                .into_element(),
+            ],
+        ))
         .child(dynamic(move || clear_band(model, state)))
         .child(status_line(state))
         .into_element()
@@ -64,6 +69,7 @@ fn add_row(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
         .flex_row()
         .items_center()
         .gap(px(tokens::SPACE_SM))
+        .py(px(tokens::SPACE_SM))
         .test_id("library-add-row")
         .child(
             input()
@@ -79,7 +85,7 @@ fn add_row(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                 .bg(move || palette.get().surface_2)
                 .text_color(move || palette.get().ink),
         )
-        .child(action_row(state, "library-add", "Add folder", move || {
+        .child(primary_row(state, "library-add", "Add folder", move || {
             add_path(model, state);
         }))
         .child(action_row(
@@ -91,45 +97,49 @@ fn add_row(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
 }
 
 /// One row per registered path: path and readiness on the left, the watch
-/// toggle and the two actions on the right.
+/// switch and the two actions on the right.
 fn path_rows(model: Stored<UiModel>, state: UiState) -> AnyElement {
     let palette = state.palette;
     let rows = state.library_paths.get();
     if rows.is_empty() {
-        return text("No folders registered yet.")
-            .text_xs()
-            .text_color(move || {
-                let palette = palette;
-                palette.get().ink_3
-            })
-            .test_id("library-paths-empty")
+        return view()
+            .py(px(tokens::SPACE_SM))
+            .child(
+                text("No folders registered yet.")
+                    .text_xs()
+                    .text_color(move || palette.get().ink_3)
+                    .test_id("library-paths-empty"),
+            )
             .into_element();
     }
     view()
         .flex_col()
-        .gap(px(tokens::SPACE_SM))
-        .children(rows.iter().map(|row| {
+        .test_id("library-paths")
+        .children(rows.iter().enumerate().map(|(index, row)| {
             let path = row.path.clone();
             let readiness = row.readiness.clone();
-            let remove_path = path.clone();
-            let rescan_path = path.clone();
-            let watch_path = path.clone();
-            let watching = row.watching;
             let warning = row.watch_warning.clone();
-            view()
+            let watching = row.watching;
+            let watch_path = path.clone();
+            let rescan_path = path.clone();
+            let remove_path = path.clone();
+            let mut element = view()
                 .flex_row()
                 .items_center()
                 .gap(px(tokens::SPACE_MD))
-                .px(px(tokens::SPACE_SM))
-                .py(px(tokens::SPACE_XS))
-                .rounded(px(tokens::RADIUS_SM))
-                .border(px(tokens::BORDER_HAIRLINE))
-                .border_color(move || palette.get().line)
-                .test_id("library-path")
+                .py(px(tokens::SPACE_SM))
+                .test_id("library-path");
+            if index > 0 {
+                element = element
+                    .border_t(px(tokens::BORDER_HAIRLINE))
+                    .border_color(move || palette.get().line);
+            }
+            element
                 .child(
                     view()
                         .flex_1()
                         .flex_col()
+                        .gap(px(tokens::SPACE_XS))
                         .child(
                             text(move || path.display().to_string())
                                 .text_sm()
@@ -148,36 +158,17 @@ fn path_rows(model: Stored<UiModel>, state: UiState) -> AnyElement {
                         ),
                 )
                 .child(
-                    view()
-                        .on_press(move || set_watch(model, watch_path.clone(), !watching))
-                        .px(px(tokens::SPACE_SM))
-                        .py(px(tokens::SPACE_XS))
-                        .rounded(px(tokens::RADIUS_SM))
-                        .bg(move || {
-                            if watching {
-                                palette.get().brand_primary
-                            } else {
-                                palette.get().surface_2
-                            }
-                        })
-                        .test_id("library-watch")
-                        .label("Watch for changes")
-                        .child(
-                            text(if watching {
-                                "Watching"
-                            } else {
-                                "Watch for changes"
-                            })
-                            .text_xs()
-                            .text_color(move || {
-                                if watching {
-                                    palette.get().on_brand
-                                } else {
-                                    palette.get().ink_2
-                                }
-                            }),
-                        ),
+                    text("Watch")
+                        .text_xs()
+                        .text_color(move || palette.get().ink_3),
                 )
+                .child(switch(
+                    state,
+                    Cow::Borrowed("library-watch"),
+                    "Watch for changes",
+                    move || watching,
+                    move |on| set_watch(model, watch_path.clone(), on),
+                ))
                 .child(action_row(state, "library-rescan", "Rescan", move || {
                     model.with(|m| m.rt.scans.request(rescan_path.clone()));
                 }))
@@ -199,10 +190,11 @@ fn clear_band(model: Stored<UiModel>, state: UiState) -> AnyElement {
         .flex_row()
         .items_center()
         .gap(px(tokens::SPACE_MD))
-        .p(px(tokens::SPACE_MD))
-        .rounded(px(tokens::RADIUS_SM))
+        .p(px(tokens::SPACE_LG))
+        .rounded(px(tokens::RADIUS_MD))
         .border(px(tokens::BORDER_HAIRLINE))
         .border_color(move || palette.get().error)
+        .bg(move || palette.get().surface)
         .test_id("library-clear-band")
         .child(
             text("Clear the library? Tracks are removed; your playlists and settings stay.")
@@ -210,10 +202,10 @@ fn clear_band(model: Stored<UiModel>, state: UiState) -> AnyElement {
                 .text_sm()
                 .text_color(move || palette.get().ink_2),
         )
-        .child(action_row(
+        .child(danger_row(
             state,
             "library-clear-confirm",
-            "Clear Library",
+            "Clear library",
             move || clear_library(model, state),
         ))
         .child(action_row(

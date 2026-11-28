@@ -7,89 +7,105 @@ use riff_backend::app::MutexExt;
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
-use crate::model::{AppearanceMode, SettingsPage};
+use crate::model::AppearanceMode;
 use crate::theme::tokens;
 
-use super::{heading, toggle_row};
+use super::{section, toggle_row};
 
 /// The page.
 pub fn page(model: Stored<UiModel>, state: UiState) -> AnyElement {
-    let palette = state.palette;
     let reduce_motion = move || {
         let _ = state.settings.get();
         model.with(|m| m.rt.library.lock_or_recover().ui_flags.reduce_motion)
     };
     view()
         .flex_col()
-        .gap(px(tokens::SPACE_MD))
+        .gap(px(tokens::SPACE_XXL))
         .test_id("settings-appearance")
-        .child(heading(state, "Theme"))
-        .child(view().flex_col().gap(px(tokens::SPACE_XS)).children(
-            AppearanceMode::ALL.iter().map(|mode| {
-                let mode = *mode;
-                let selected = move || state.appearance.get() == mode;
-                view()
-                    .on_press(move || choose(model, state, mode))
-                    .test_id(&format!(
-                        "settings-appearance-{}",
-                        mode.label().to_lowercase().replace(' ', "-")
-                    ))
-                    .label(mode.label())
-                    .flex_row()
-                    .items_center()
-                    .gap(px(tokens::SPACE_SM))
-                    .px(px(tokens::SPACE_SM))
-                    .py(px(tokens::SPACE_XS))
-                    .rounded(px(tokens::RADIUS_SM))
-                    .bg(move || {
-                        if selected() {
-                            palette.get().surface_3
-                        } else {
-                            transparent_black()
-                        }
-                    })
-                    .hover(|s| s.bg(move || palette.get().row_hover))
-                    .child(
-                        view()
-                            .w(px(tokens::SWITCH_H))
-                            .h(px(tokens::SWITCH_H))
-                            .rounded(px(tokens::RADIUS_FULL))
-                            .bg(move || {
-                                if selected() {
-                                    palette.get().brand_primary
-                                } else {
-                                    palette.get().line
-                                }
-                            }),
-                    )
-                    .child(
-                        text(mode.label())
-                            .text_sm()
-                            .text_color(move || palette.get().ink),
-                    )
-                    .into_element()
-            }),
-        ))
-        .child(heading(state, "Motion"))
-        .child(toggle_row(
+        .child(section(
             state,
-            "settings-reduce-motion",
-            "Reduce motion",
-            "Suppress non-essential transitions.",
-            reduce_motion,
-            move |on| {
-                model.with(|m| {
-                    m.rt.library.lock_or_recover().ui_flags.reduce_motion = on;
-                });
-            },
+            "settings-appearance-theme",
+            "Theme",
+            AppearanceMode::ALL
+                .iter()
+                .map(|mode| theme_row(model, state, *mode)),
         ))
+        .child(section(
+            state,
+            "settings-appearance-motion",
+            "Motion",
+            [toggle_row(
+                state,
+                "settings-reduce-motion",
+                "Reduce motion",
+                "Suppress non-essential transitions.",
+                reduce_motion,
+                move |on| {
+                    model.with(|m| {
+                        m.rt.library.lock_or_recover().ui_flags.reduce_motion = on;
+                    });
+                },
+            )
+            .into_element()],
+        ))
+        .into_element()
+}
+
+/// One theme choice: a radio, the mode's name, and the selected ring.
+fn theme_row(model: Stored<UiModel>, state: UiState, mode: AppearanceMode) -> AnyElement {
+    let palette = state.palette;
+    let selected = move || state.appearance.get() == mode;
+    view()
+        .on_press(move || choose(model, state, mode))
+        .test_id(&format!(
+            "settings-appearance-{}",
+            mode.label().to_lowercase().replace(' ', "-")
+        ))
+        .label(mode.label())
+        .accessibility_state(move || AccessibilityState {
+            selected: selected(),
+            ..AccessibilityState::default()
+        })
+        .flex_row()
+        .items_center()
+        .gap(px(tokens::SPACE_MD))
+        .py(px(tokens::SPACE_MD))
+        .rounded(px(tokens::RADIUS_XS))
+        .hover(|s| s.bg(move || palette.get().row_hover))
         .child(
-            text(match state.settings_page.get() {
-                SettingsPage::Appearance => "High contrast is one of the theme choices above.",
-                _ => "",
-            })
-            .text_xs()
-            .text_color(move || palette.get().ink_3),
+            view()
+                .flex_shrink(0.0)
+                .items_center()
+                .justify_center()
+                .w(px(tokens::RADIO_D))
+                .h(px(tokens::RADIO_D))
+                .rounded(px(tokens::RADIUS_FULL))
+                .border(px(tokens::BORDER_HAIRLINE))
+                .border_color(move || {
+                    if selected() {
+                        palette.get().brand_primary
+                    } else {
+                        palette.get().border
+                    }
+                })
+                .child(
+                    view()
+                        .w(px(tokens::RADIO_DOT))
+                        .h(px(tokens::RADIO_DOT))
+                        .rounded(px(tokens::RADIUS_FULL))
+                        .bg(move || {
+                            if selected() {
+                                palette.get().brand_primary
+                            } else {
+                                transparent_black()
+                            }
+                        }),
+                ),
+        )
+        .child(
+            text(mode.label())
+                .text_sm()
+                .text_color(move || palette.get().ink),
         )
         .into_element()
 }

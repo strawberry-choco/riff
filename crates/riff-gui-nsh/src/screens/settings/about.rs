@@ -6,40 +6,57 @@ use nsh_core::prelude::*;
 use crate::bridge::state::UiState;
 use crate::theme::tokens;
 
+use super::{section, value_row};
+
 /// The page.
 pub fn page(state: UiState) -> AnyElement {
     let palette = state.palette;
     view()
         .flex_col()
-        .gap(px(tokens::SPACE_MD))
+        .gap(px(tokens::SPACE_XXL))
         .test_id("settings-about")
-        .child(
-            text(format!("{} {}", crate::APP_NAME, env!("CARGO_PKG_VERSION")))
-                .text_xl()
-                .test_id("about-version"),
-        )
-        .child(
-            text("A local-first music player. Your library, playlists and settings stay on this machine.")
-                .text_sm()
-                .text_color(move || palette.get().ink_2)
-                .test_id("about-offline"),
-        )
-        .child(
-            text("riff works offline. Nothing about your listening leaves your computer.")
-                .text_xs()
-                .text_color(move || palette.get().ink_3),
-        )
-        .child(
-            text("Licensed under the MIT License.")
-                .text_xs()
-                .text_color(move || palette.get().ink_3)
-                .test_id("about-license"),
-        )
-        .child(
-            text("Bundled: Inter (SIL Open Font License), Lucide icons (ISC License), nsh (MIT).")
-                .text_xs()
-                .text_color(move || palette.get().ink_3)
-                .test_id("about-third-party"),
-        )
+        .child(section(
+            state,
+            "settings-about-build",
+            "This build",
+            [
+                value_row(
+                    state,
+                    "about-version",
+                    "Version",
+                    env!("CARGO_PKG_VERSION"),
+                )
+                .into_element(),
+                value_row(state, "about-license", "License", "MIT").into_element(),
+                value_row(
+                    state,
+                    "about-third-party",
+                    "Bundled",
+                    "Inter, Lucide icons, nsh",
+                )
+                .into_element(),
+            ],
+        ))
+        .child(section(
+            state,
+            "settings-about-privacy",
+            "Privacy",
+            [view()
+                .flex_col()
+                .gap(px(tokens::SPACE_XS))
+                .py(px(tokens::SPACE_SM))
+                .child(
+                    text("riff works offline. Nothing about your listening leaves this computer.")
+                        .text_sm()
+                        .text_color(move || palette.get().ink_2)
+                        .test_id("about-offline"),
+                )
+                .child(
+                    text("A local-first music player: your library, playlists and settings stay on this machine.")
+                        .text_xs()
+                        .text_color(move || palette.get().ink_3),
+                )
+                .into_element()],
+        ))
         .into_element()
 }

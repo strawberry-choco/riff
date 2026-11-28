@@ -292,18 +292,20 @@ fn radius_label(radius: f32) -> String {
     }
 }
 
-/// The four spacing steps as bars of their own width.
+/// The six spacing steps as bars of their own width.
 fn spaces_section(palette: Signal<Palette>) -> impl IntoElement {
-    let steps: [(&str, f32); 4] = [
+    let steps: [(&str, f32); 6] = [
         ("XS", tokens::SPACE_XS),
         ("SM", tokens::SPACE_SM),
         ("MD", tokens::SPACE_MD),
         ("LG", tokens::SPACE_LG),
+        ("XL", tokens::SPACE_XL),
+        ("XXL", tokens::SPACE_XXL),
     ];
     view()
         .flex_col()
         .gap(px(tokens::SPACE_MD))
-        .child(section_title(palette, "Spacing — 4 steps"))
+        .child(section_title(palette, "Spacing — 6 steps"))
         .child(
             view()
                 .flex_col()

@@ -14,6 +14,7 @@
 use nsh_core::prelude::*;
 
 use crate::bridge::{UiModel, install, runtime::spawn_runtime};
+use crate::model::AppearanceMode;
 use crate::theme::Palette;
 
 /// The app's root: the bridge model on the engine thread, and the shell
@@ -45,10 +46,26 @@ pub fn App() -> impl IntoElement {
     });
     if high_contrast {
         palette.set(Palette::dark().high_contrast());
-        state
-            .appearance
-            .set(crate::model::AppearanceMode::DarkHighContrast);
+        state.appearance.set(AppearanceMode::DarkHighContrast);
     }
+
+    // The window's own scheme follows the palette, not the desktop's. The
+    // platform paints the caption buttons over the title bar (and the
+    // window's background, its menus, its native controls) in the
+    // appearance the app asks for; left unasked they follow the system, so
+    // a light palette on a dark desktop drew light glyphs on the light bar
+    // and a dark hover wash. System is the one choice that hands the window
+    // back to the OS, which is also the scheme that choice resolved its
+    // palette from.
+    let mode = state.appearance;
+    effect(move || {
+        let appearance = match mode.get() {
+            AppearanceMode::System => Appearance::System,
+            _ if palette.get().dark => Appearance::Dark,
+            _ => Appearance::Light,
+        };
+        set_color_scheme(appearance);
+    });
 
     // The dev fixture's control surface (N2), plus the N3 readout's toggles.
     // Both are compiled out in release with their screens.

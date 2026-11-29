@@ -1267,12 +1267,24 @@ pub(crate) fn BrowseProbeApp() -> impl IntoElement {
                     albums: vec![ALBUM_B1.to_owned()],
                 },
             ],
-            genre_albums: vec![albums_of(ARTIST_A).remove(0)],
+            genre_albums: albums_of(ARTIST_A),
             genre_album_tracks: album_rows_for(ARTIST_A, ALBUM_A1),
             hit_artists: vec![Artist {
                 name: ARTIST_A.to_owned(),
                 albums: vec![ALBUM_A1.to_owned()],
             }],
+            // The needle's genre-scoped hits: one genre (two hit tracks), one
+            // artist, one album — the non-hit genre, artist and album filter
+            // away under it.
+            hit_genre_counts: vec![GenreCount {
+                genre: GENRE_ONE.to_owned(),
+                tracks: 2,
+            }],
+            hit_artists_in_genre: vec![Artist {
+                name: ARTIST_A.to_owned(),
+                albums: vec![ALBUM_A1.to_owned()],
+            }],
+            hit_albums_in_genre: vec![albums_of(ARTIST_A).remove(0)],
             folder_children_by_dir: [
                 (
                     folder_root.clone(),
@@ -1641,6 +1653,75 @@ fn the_search_filters_the_artists_root_to_the_hits() {
     app.press("id:escape-query").unwrap();
     app.wait_for("label:Amber Signals")
         .expect("the root restored");
+}
+
+/// The search over the Genres root: the genre list narrows to the genres
+/// carrying a hit track, and each row's count line is the hit-scoped count
+/// (two tracks, not the genre's four).
+#[test]
+fn the_search_filters_the_genres_root_to_the_hits() {
+    let mut app = start_browse();
+    app.press("id:nav-genres").unwrap();
+    app.wait_for("id:column-genres >> label:Ambient")
+        .expect("the unfiltered root");
+    app.wait_for("id:column-genres >> label:Jazz")
+        .expect("the second genre");
+    app.wait_for("id:column-genres >> text:4 tracks")
+        .expect("the unfiltered count line");
+
+    app.press("id:set-query").unwrap();
+    app.wait_for_gone("id:column-genres >> label:Jazz", Duration::from_secs(2))
+        .expect("the genre with no hit track filtered away");
+    app.wait_for("id:column-genres >> label:Ambient")
+        .expect("the hit genre stands");
+    app.wait_for("id:column-genres >> text:2 tracks")
+        .expect("the hit-scoped count line");
+
+    app.press("id:escape-query").unwrap();
+    app.wait_for("id:column-genres >> label:Jazz")
+        .expect("the root restored");
+    app.wait_for("id:column-genres >> text:4 tracks")
+        .expect("the unfiltered count line restored");
+}
+
+/// The search over the genre drills: the artists holding a genre-scoped hit
+/// stand, the rest filter away, and the artist's albums column keeps only
+/// the hit ones.
+#[test]
+fn the_search_filters_the_genre_drills_to_the_hits() {
+    let mut app = start_browse();
+    app.press("id:nav-genres").unwrap();
+    app.press("id:column-genres >> id:entity-row >> nth=0")
+        .unwrap();
+    app.wait_for("id:column-genre-artists >> label:Paper Lanterns")
+        .expect("the genre's artists");
+    app.wait_for("id:column-genre-artists >> label:Amber Signals")
+        .expect("the second artist");
+
+    app.press("id:set-query").unwrap();
+    app.wait_for_gone(
+        "id:column-genre-artists >> label:Amber Signals",
+        Duration::from_secs(2),
+    )
+    .expect("the artist with no genre-scoped hit filtered away");
+    app.wait_for("id:column-genre-artists >> label:Paper Lanterns")
+        .expect("the hit artist stands");
+
+    app.press("id:column-genre-artists >> id:entity-row >> nth=0")
+        .unwrap();
+    app.wait_for("id:column-genre-artist-albums >> label:Neon Tide")
+        .expect("the hit album stands");
+    app.wait_for_gone(
+        "id:column-genre-artist-albums >> label:Paper Hearts",
+        Duration::from_secs(2),
+    )
+    .expect("the album with no genre-scoped hit filtered away");
+
+    app.press("id:escape-query").unwrap();
+    app.wait_for("id:column-genre-artists >> label:Amber Signals")
+        .expect("the artists restored");
+    app.wait_for("id:column-genre-artist-albums >> label:Paper Hearts")
+        .expect("the albums restored");
 }
 
 /// The Escape restore with the field focused: the needle rides the

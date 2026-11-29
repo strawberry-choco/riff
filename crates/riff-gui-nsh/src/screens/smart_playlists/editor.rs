@@ -641,7 +641,10 @@ fn back(state: UiState) {
     close(state);
 }
 
-fn close(state: UiState) {
+/// Abandon the editor: the flag, the draft and every line it carried go
+/// together. The editor is a stage occupant, so the navigation that lands
+/// another surface calls this rather than clearing the flag alone.
+pub(crate) fn close(state: UiState) {
     state.smart_editing.set(false);
     state.smart_confirm_discard.set(false);
     state.smart_status.set(None);

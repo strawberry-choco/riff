@@ -23,20 +23,15 @@ pub mod date_picker;
 pub mod editor;
 pub mod rules;
 
-/// The stage: the editor when it is open, the opened custom list, or the
-/// opened built-in list.
+/// The stage: the opened custom list or the opened built-in list. The rule
+/// editor is its own shell branch, so it never reaches here; the branches
+/// this module serves are the listings.
 pub fn stage(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
-    when(
-        move || state.smart_editing.get(),
-        move || editor::screen(model, state).into_element(),
-    )
-    .otherwise(move || {
-        if matches!(state.nav.get().open, Some(OpenedList::CustomList(_))) {
-            custom_list_stage(model, state).into_element()
-        } else {
-            builtin_stage(model, state).into_element()
-        }
-    })
+    if matches!(state.nav.get().open, Some(OpenedList::CustomList(_))) {
+        custom_list_stage(model, state).into_element()
+    } else {
+        builtin_stage(model, state).into_element()
+    }
 }
 
 /// The built-in list: header over the shared track listing.

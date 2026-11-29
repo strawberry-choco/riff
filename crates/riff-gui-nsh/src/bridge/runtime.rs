@@ -98,6 +98,9 @@ impl UiModel {
 /// handler that wrote only one side would leave the shell showing one mode
 /// while the session held another.
 pub(crate) fn set_view_mode(model: Stored<UiModel>, state: UiState, mode: ViewMode) {
+    // A view-mode move names the stage's occupant, so it closes the Smart
+    // Playlist editor the same way a sidebar row does.
+    crate::screens::smart_playlists::editor::close(state);
     let nav = state.nav;
     let mut view = nav.get();
     model.with(|m| {

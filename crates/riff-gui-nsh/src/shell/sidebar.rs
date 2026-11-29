@@ -522,7 +522,11 @@ pub(crate) fn activate(model: Stored<UiModel>, at: usize) {
 /// section write clearing the open list and a list write opening one are the
 /// same line — there is no second slot to forget.
 pub(crate) fn apply(model: Stored<UiModel>, target: SidebarTarget) {
-    let nav_signal = model.with(|m| m.state.nav);
+    let state = model.with(|m| m.signals());
+    // Every row press closes the rule editor: it occupies the stage, and the
+    // row names the surface that takes it back.
+    crate::screens::smart_playlists::editor::close(state);
+    let nav_signal = state.nav;
     let mut nav = nav_signal.get();
     nav = model.with(|m| {
         let mut library = m.rt.library.lock_or_recover();

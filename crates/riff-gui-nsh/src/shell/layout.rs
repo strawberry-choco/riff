@@ -45,7 +45,8 @@ pub fn install(model: Stored<UiModel>) -> impl IntoElement {
     keyboard(model, state, position, search, list);
     clear_list_focus_on_stage_switch(state, position);
     let nav = state.nav;
-    let branch = computed(move || ShellBranch::of(&nav.get()));
+    let editing = state.smart_editing;
+    let branch = computed(move || ShellBranch::of(&nav.get(), editing.get()));
 
     view()
         .flex_1()
@@ -74,6 +75,10 @@ pub fn install(model: Stored<UiModel>) -> impl IntoElement {
 /// place instead of remounting every column.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum ShellBranch {
+    /// The Smart Playlist editor on the stage: the `+` route's new draft or a
+    /// saved list's Edit. It is a stage occupant of its own, so it wins over
+    /// whichever View the nav names.
+    SmartEditor,
     NowPlaying,
     Settings,
     Playlist(PlaylistId),
@@ -84,7 +89,10 @@ enum ShellBranch {
 }
 
 impl ShellBranch {
-    fn of(nav: &NavView) -> Self {
+    fn of(nav: &NavView, smart_editing: bool) -> Self {
+        if smart_editing {
+            return Self::SmartEditor;
+        }
         if nav.view_mode == ViewMode::NowPlaying {
             return Self::NowPlaying;
         }
@@ -121,6 +129,9 @@ fn middle(
         .flex_row()
         .child(sidebar::panel(model, state, focus))
         .child(dynamic(move || match branch.get() {
+            ShellBranch::SmartEditor => {
+                crate::screens::smart_playlists::editor::screen(model, state).into_element()
+            }
             ShellBranch::NowPlaying => {
                 crate::screens::now_playing::screen(model, state).into_element()
             }

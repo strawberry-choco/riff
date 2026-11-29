@@ -76,6 +76,7 @@ struct TickOutcome {
     cache_status: Option<String>,
     pass_progress: Option<(usize, usize)>,
     pass_status: Option<String>,
+    track_sort: Option<TrackSort>,
 }
 
 /// The pump's per-tick comparison state: what the last tick saw, so a tick
@@ -105,6 +106,8 @@ pub(crate) struct PumpCache {
     open: Option<crate::model::OpenedList>,
     /// The custom list's live total.
     custom_total: usize,
+    /// The Library session's listing sort the last tick saw.
+    track_sort: TrackSort,
     /// The pass progress and outcome the last tick reported, and the
     /// thumbnail-cache clear's last reported outcome.
     pass_progress: (usize, usize),
@@ -134,6 +137,7 @@ impl PumpCache {
             custom_lists: None,
             open: None,
             custom_total: 0,
+            track_sort: TrackSort::default(),
             pass_progress: (0, 0),
             pass_status: None,
             cache_status: None,
@@ -280,7 +284,13 @@ pub fn install(model: Stored<UiModel>) {
             sigs.folder_roots.set(roots);
         }
         if let Some(rows) = outcome.custom_lists {
-            sigs.custom_lists.set(rows);
+            // A moved enumeration is the only moment a rename or a delete can
+            // reach the editor's draft, so the adoption/close runs here.
+            sigs.custom_lists.set(rows.clone());
+            crate::screens::smart_playlists::editor::reconcile(sigs, &rows);
+        }
+        if let Some(sort) = outcome.track_sort {
+            sigs.track_sort.set(sort);
         }
         if let Some(detail) = outcome.playlist_detail {
             sigs.playlist_detail.set(detail);
@@ -342,6 +352,7 @@ fn tick(
         cache_status: None,
         pass_progress: None,
         pass_status: None,
+        track_sort: None,
     };
     let mut sidebar_dirty = cache.primed;
 
@@ -445,6 +456,16 @@ fn tick(
         }
     }
     outcome.library_paths = path_views;
+
+    // 3b. The listing sort the header's dropdown writes: published as the
+    //     custom listing's own signal, and the reason its total is re-read
+    //     below. The stage plan's own sort comparison above already reset the
+    //     Library listing's row window when it moved.
+    let sort_moved = track_sort != cache.track_sort;
+    if sort_moved {
+        cache.track_sort = track_sort;
+        outcome.track_sort = Some(track_sort);
+    }
 
     // 4. PlaybackView: built only when the cheap comparison moved (or on the
     //    priming tick), with the identity `Arc`s reused when the playing
@@ -580,7 +601,11 @@ fn tick(
     //     the ones that are not the open surface are cleared rather than left
     //     stale; a clear of an already-clear signal dedups.
     let open_moved = cache.open.as_ref() != open;
-    if open_moved || outcome.playlist_revision.is_some() || outcome.library_revision.is_some() {
+    if open_moved
+        || sort_moved
+        || outcome.playlist_revision.is_some()
+        || outcome.library_revision.is_some()
+    {
         cache.open = open.cloned();
         outcome.playlist_detail =
             Some(match open.and_then(crate::model::OpenedList::as_playlist) {
@@ -597,7 +622,7 @@ fn tick(
             .and_then(crate::model::OpenedList::as_custom_list)
             .map_or(0, |id| {
                 rt.session_views
-                    .custom_list_count(id, TrackSort::NumberAsc, None)
+                    .custom_list_count(id, track_sort, None)
                     .unwrap_or_default()
             });
         if total != cache.custom_total {

@@ -1,15 +1,19 @@
 //! The SMART LISTS stage: the built-in lists' read-only track listings, the
 //! saved custom lists' listings, and the custom rule editor. The header of
 //! every listing carries its name, its count and the whole-list Play and
-//! Shuffle actions; a custom list adds Edit and Delete.
+//! Shuffle actions; a custom list adds its sort control, Edit, Rename,
+//! Duplicate, the shared collection menu, and Delete.
 //!
 //! Tracks arrive through the bridge signals — the built-in list's detail is
 //! rebuilt by the pump, a custom list's rows are read through the seam's
 //! bounded window by its virtual list.
 
+use nsh_base::input;
+use nsh_base::{MenuButtonItem, SelectItem, SelectValue, menu_button, select};
 use nsh_core::prelude::*;
+use riff_backend::app::MutexExt;
 use riff_backend::app::state::TrackSort;
-use riff_backend::domain::{Track, TrackId};
+use riff_backend::domain::{PlaylistId, Track, TrackId};
 use std::sync::Arc;
 
 use crate::bridge::UiModel;
@@ -17,7 +21,7 @@ use crate::bridge::state::UiState;
 use crate::components::track_row::{TrackRowView, row_of};
 use crate::model::OpenedList;
 use crate::theme::icons::{Icon, icon};
-use crate::theme::tokens;
+use crate::theme::{Palette, tokens};
 
 pub mod date_picker;
 pub mod editor;
@@ -119,14 +123,16 @@ fn builtin_header(model: Stored<UiModel>, state: UiState) -> AnyElement {
         .into_element()
 }
 
-/// The saved custom list: header with Edit/Delete, the delete confirmation,
-/// and its virtual listing.
+/// The saved custom list: header with its actions, the rename and delete
+/// bands, the settled-action line, and its virtual listing.
 fn custom_list_stage(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
     let listing = view()
         .flex_1()
         .flex_col()
         .test_id("custom-list-stage")
         .child(dynamic(move || custom_header(model, state)))
+        .child(dynamic(move || status_line(state)))
+        .child(dynamic(move || rename_band(model, state)))
         .child(dynamic(move || delete_band(model, state)))
         .child(
             virtual_list(
@@ -137,10 +143,14 @@ fn custom_list_stage(model: Stored<UiModel>, state: UiState) -> impl IntoElement
                         let Some(id) = id.clone() else {
                             return TrackRowView::blank(0);
                         };
+                        // Read inside the binding: a sort change repaints the
+                        // rows in place, and each row re-reads the order it
+                        // must draw at.
+                        let sort = state.track_sort.get();
                         model
                             .with(|m| {
                                 m.rt.session_views
-                                    .custom_list_row(&id, TrackSort::NumberAsc, None, at.index())
+                                    .custom_list_row(&id, sort, None, at.index())
                                     .ok()
                                     .flatten()
                             })
@@ -171,11 +181,18 @@ fn custom_header(model: Stored<UiModel>, state: UiState) -> AnyElement {
         .find(|row| row.id == id)
         .map_or_else(|| id.0.clone(), |row| row.name.clone());
     let count = state.custom_list_total.get();
+    let sort = state.track_sort.get();
     let edit_id = id.clone();
+    let rename_id = id.clone();
+    let duplicate_id = id.clone();
+    let delete_id = id.clone();
+    let play_id = id.clone();
+    let shuffle_id = id.clone();
+    let more_id = id;
     view()
         .flex_row()
         .items_center()
-        .gap(px(tokens::SPACE_MD))
+        .gap(px(tokens::SPACE_SM))
         .pb(px(tokens::SPACE_MD))
         .test_id("custom-list-header")
         .child(
@@ -192,10 +209,13 @@ fn custom_header(model: Stored<UiModel>, state: UiState) -> AnyElement {
                 .test_id("custom-list-count"),
         )
         .child(view().flex_1())
+        .child(sort_select(model, palette, state, sort))
         .child(action(palette, "custom-list-play", "Play list", "Play", {
-            let id = id.clone();
+            let id = play_id;
             move || {
-                let ids = model.with(|m| editor::open_list_ids(m, &id));
+                let ids = model.with(|m| {
+                    crate::model::custom_list_ids_sorted(&mut m.rt.session_views, &id, sort)
+                });
                 crate::menus::play_batch(model, ids);
             }
         }))
@@ -205,9 +225,11 @@ fn custom_header(model: Stored<UiModel>, state: UiState) -> AnyElement {
             "Shuffle list",
             "Shuffle",
             {
-                let id = id.clone();
+                let id = shuffle_id;
                 move || {
-                    let ids = model.with(|m| editor::open_list_ids(m, &id));
+                    let ids = model.with(|m| {
+                        crate::model::custom_list_ids_sorted(&mut m.rt.session_views, &id, sort)
+                    });
                     crate::menus::shuffle_batch(model, ids);
                 }
             },
@@ -216,17 +238,306 @@ fn custom_header(model: Stored<UiModel>, state: UiState) -> AnyElement {
             palette,
             "custom-list-edit",
             "Edit rules",
-            Icon::Pencil,
+            Icon::List,
             move || editor::edit_list(model, state, edit_id.clone()),
         ))
+        .child(icon_action(
+            palette,
+            "custom-list-rename",
+            "Rename list",
+            Icon::Pencil,
+            move || begin_rename(state, &rename_id),
+        ))
+        .child(icon_action(
+            palette,
+            "custom-list-duplicate",
+            "Duplicate list",
+            Icon::Plus,
+            move || duplicate(model, state, &duplicate_id),
+        ))
+        .child(more_action(model, palette, more_id))
         .child(icon_action(
             palette,
             "custom-list-delete",
             "Delete list",
             Icon::Trash,
-            move || state.smart_delete_confirm.set(true),
+            move || request_delete(model, state, &delete_id),
         ))
         .into_element()
+}
+
+/// The listing's sort control: the current order's word as a chip, opening
+/// the four orders the Library's track listings share.
+fn sort_select(
+    model: Stored<UiModel>,
+    palette: Signal<Palette>,
+    state: UiState,
+    current: TrackSort,
+) -> impl IntoElement {
+    select()
+        .items(vec![
+            SelectItem::new("number_asc", "Track order"),
+            SelectItem::new("number_desc", "Track order (reversed)"),
+            SelectItem::new("title_asc", "Title A-Z"),
+            SelectItem::new("title_desc", "Title Z-A"),
+        ])
+        .value(SelectValue::Controlled(Some(SharedString::from(sort_id(
+            current,
+        )))))
+        .accessibility_label("Sort")
+        .trigger(sort_chip(palette, sort_label(current).to_owned()))
+        .on_change(move |value: &Option<SharedString>| {
+            let Some(sort) = value.as_deref().and_then(sort_of) else {
+                return;
+            };
+            // The session owns the listing order (the pump reads it to size
+            // and reset the custom listing); the signal is the same fact
+            // mirrored for this frame's rows and chip.
+            model.with(|m| m.rt.library.lock_or_recover().track_sort = sort);
+            state.track_sort.set(sort);
+        })
+}
+
+fn sort_chip(palette: Signal<Palette>, label: String) -> impl IntoElement {
+    view()
+        .test_id("custom-list-sort")
+        .label(label.clone())
+        .flex_row()
+        .items_center()
+        .gap(px(tokens::SPACE_XS))
+        .px(px(tokens::SPACE_SM))
+        .py(px(tokens::SPACE_XS))
+        .rounded(px(tokens::RADIUS_SM))
+        .border(px(tokens::BORDER_HAIRLINE))
+        .border_color(move || palette.get().border)
+        .bg(move || palette.get().surface_2)
+        .hover(|s| s.bg(move || palette.get().surface_3))
+        .child(
+            text(label)
+                .text_xs()
+                .text_color(move || palette.get().ink_2),
+        )
+        .child(text("▾").text_xs().text_color(move || palette.get().ink_3))
+}
+
+/// The whole-list menu's handle: the shared collection menu (Play, Play Next,
+/// Add to Queue, Shuffle) over every Track the list matches. A `MenuButton`
+/// opens the platform's menu from a press, which is the machinery a
+/// press-opened popup cannot use.
+fn more_action(
+    model: Stored<UiModel>,
+    palette: Signal<Palette>,
+    id: PlaylistId,
+) -> impl IntoElement {
+    let target = crate::menus::CollectionTarget::CustomList(id);
+    menu_button()
+        .items(vec![
+            MenuButtonItem::new("play", "Play"),
+            MenuButtonItem::new("play_next", "Play Next"),
+            MenuButtonItem::new("add_to_queue", "Add to Queue"),
+            MenuButtonItem::new("shuffle", "Shuffle"),
+        ])
+        .on_select(move |choice: &SharedString| match choice.as_ref() {
+            "play" => crate::menus::play_batch(
+                model,
+                model.with(|m| target.track_ids(&mut m.rt.session_views)),
+            ),
+            "play_next" => {
+                let tracks = model.with(|m| target.track_ids(&mut m.rt.session_views));
+                crate::menus::play_next_batch(model, &tracks);
+            }
+            "add_to_queue" => crate::menus::add_batch_to_queue(
+                model,
+                model.with(|m| target.track_ids(&mut m.rt.session_views)),
+            ),
+            "shuffle" => crate::menus::shuffle_batch(
+                model,
+                model.with(|m| target.track_ids(&mut m.rt.session_views)),
+            ),
+            _ => {}
+        })
+        .test_id("custom-list-more")
+        .accessibility_label("More list actions")
+        .px(px(tokens::SPACE_SM))
+        .py(px(tokens::SPACE_XS))
+        .rounded(px(tokens::RADIUS_FULL))
+        .hover(|s| s.bg(move || palette.get().row_hover))
+        .child(text("…").text_lg().text_color(move || palette.get().ink_2))
+}
+
+/// The settled action's line: a duplicate or a failed read reports the
+/// store's own sentence here, under the header.
+fn status_line(state: UiState) -> AnyElement {
+    let palette = state.palette;
+    match state.smart_status.get() {
+        Some(status) => text(status)
+            .text_xs()
+            .text_color(move || palette.get().error)
+            .test_id("custom-list-status")
+            .into_element(),
+        None => view().into_element(),
+    }
+}
+
+/// The rename band: a prefilled name field and Save/Cancel, with the built-in
+/// rule's or the store's refusal under it.
+fn rename_band(model: Stored<UiModel>, state: UiState) -> AnyElement {
+    let palette = state.palette;
+    if !state.smart_renaming.get() {
+        return view().into_element();
+    }
+    let draft = state.smart_rename_draft;
+    let write = draft;
+    view()
+        .flex_col()
+        .gap(px(tokens::SPACE_XS))
+        .pb(px(tokens::SPACE_MD))
+        .test_id("custom-list-rename-band")
+        .child(
+            input()
+                .value(draft)
+                .on_change(move |text: &str| write.set(text.to_owned()))
+                .placeholder("List name")
+                .test_id("custom-list-rename-input")
+                .label("List name")
+                .text_sm()
+                .w(px(tokens::COLUMN_MIN_W))
+                .p(px(tokens::SPACE_SM))
+                .rounded(px(tokens::RADIUS_SM))
+                .bg(move || palette.get().surface_2)
+                .text_color(move || palette.get().ink),
+        )
+        .child(
+            view()
+                .flex_row()
+                .gap(px(tokens::SPACE_SM))
+                .child(action(
+                    palette,
+                    "custom-list-rename-save",
+                    "Save name",
+                    "Save",
+                    move || commit_rename(model, state),
+                ))
+                .child(action(
+                    palette,
+                    "custom-list-rename-cancel",
+                    "Cancel",
+                    "Cancel",
+                    move || cancel_rename(state),
+                )),
+        )
+        .child(dynamic(move || rename_error_line(state)))
+        .into_element()
+}
+
+fn rename_error_line(state: UiState) -> AnyElement {
+    let palette = state.palette;
+    match state.smart_rename_error.get() {
+        Some(reason) => text(reason)
+            .text_xs()
+            .text_color(move || palette.get().error)
+            .test_id("custom-list-rename-error")
+            .into_element(),
+        None => view().into_element(),
+    }
+}
+
+/// Open the rename band, prefilled with the list's current name.
+pub(crate) fn begin_rename(state: UiState, id: &PlaylistId) {
+    let name = state
+        .custom_lists
+        .get()
+        .iter()
+        .find(|row| &row.id == id)
+        .map_or_else(|| id.0.clone(), |row| row.name.clone());
+    state.smart_rename_draft.set(name);
+    state.smart_rename_error.set(None);
+    state.smart_delete_confirm.set(false);
+    state.smart_renaming.set(true);
+}
+
+fn cancel_rename(state: UiState) {
+    state.smart_renaming.set(false);
+    state.smart_rename_draft.set(String::new());
+    state.smart_rename_error.set(None);
+}
+
+/// Rename: trim, the built-in rule, then the store's own decision.
+fn commit_rename(model: Stored<UiModel>, state: UiState) {
+    let Some(id) = state.nav.get().custom_list() else {
+        return;
+    };
+    let name = match crate::model::judged_name(&state.smart_rename_draft.get(), "Enter a list name")
+    {
+        Ok(name) => name,
+        Err(reason) => {
+            state.smart_rename_error.set(Some(reason));
+            return;
+        }
+    };
+    match model.with(|m| m.rt.library_mutations.rename_smart_playlist(&id, &name)) {
+        Ok(true) => cancel_rename(state),
+        Ok(false) => state
+            .smart_rename_error
+            .set(Some("That list no longer exists".to_owned())),
+        Err(e) => state.smart_rename_error.set(Some(e.to_string())),
+    }
+}
+
+/// Copy the list through the store, then open the copy — the sidebar row's
+/// Duplicate and the header's duplicate control share this one path.
+pub(crate) fn duplicate(model: Stored<UiModel>, state: UiState, id: &PlaylistId) {
+    match model.with(|m| m.rt.library_mutations.duplicate_smart_playlist(id)) {
+        Ok(Some(new_id)) => {
+            state.smart_status.set(None);
+            editor::close(state);
+            editor::open_list(model, state, new_id);
+        }
+        Ok(None) => state
+            .smart_status
+            .set(Some("That list no longer exists".to_owned())),
+        Err(e) => state.smart_status.set(Some(e.to_string())),
+    }
+}
+
+/// Ask for the delete confirmation on the list, opening it first when it is
+/// not the one on stage. The band itself is the one delete path.
+pub(crate) fn request_delete(model: Stored<UiModel>, state: UiState, id: &PlaylistId) {
+    let open = state.nav.get().custom_list().as_ref() == Some(id);
+    editor::close(state);
+    if !open {
+        editor::open_list(model, state, id.clone());
+    }
+    state.smart_renaming.set(false);
+    state.smart_delete_confirm.set(true);
+}
+
+fn sort_id(sort: TrackSort) -> &'static str {
+    match sort {
+        TrackSort::NumberAsc => "number_asc",
+        TrackSort::NumberDesc => "number_desc",
+        TrackSort::TitleAsc => "title_asc",
+        TrackSort::TitleDesc => "title_desc",
+    }
+}
+
+fn sort_of(id: &str) -> Option<TrackSort> {
+    match id {
+        "number_asc" => Some(TrackSort::NumberAsc),
+        "number_desc" => Some(TrackSort::NumberDesc),
+        "title_asc" => Some(TrackSort::TitleAsc),
+        "title_desc" => Some(TrackSort::TitleDesc),
+        _ => None,
+    }
+}
+
+fn sort_label(sort: TrackSort) -> &'static str {
+    match sort {
+        TrackSort::NumberAsc => "Track order",
+        TrackSort::NumberDesc => "Track order (reversed)",
+        TrackSort::TitleAsc => "Title A-Z",
+        TrackSort::TitleDesc => "Title Z-A",
+    }
 }
 
 fn delete_band(model: Stored<UiModel>, state: UiState) -> AnyElement {

@@ -61,6 +61,13 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 color-eyre = "0.6"
 
+# The Smart Playlist editor's date picker hands a `chrono::NaiveDateTime` in
+# and out (`nsh_base`'s `DatePicker` value type), so the rule editor's
+# conversion has to name the same type. The workspace already resolves chrono
+# through nsh; this edge only makes the type nameable here, with the same
+# minimal feature set nsh declares so nothing extra is compiled in.
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+
 # The platform backend, one per desktop OS. The feature list lives in the
 # root manifest and is identical on all three, so there is no per-platform
 # divergence to keep in sync.

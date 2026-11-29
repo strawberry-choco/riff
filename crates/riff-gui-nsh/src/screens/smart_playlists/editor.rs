@@ -1,33 +1,80 @@
 //! The Custom Smart Playlist editor: the rule tree, its name, the live
 //! match count, and the save gate.
 //!
-//! The draft lives in the bridge signals. The tree's structure rebuilds on
-//! a revision bump (add/remove/cycle), while a text field's keystrokes only
-//! update the draft, so typing never loses its focus. Save asks the draft
-//! for a whole tree first: an unreadable stored row, an empty tree or a
-//! half-filled row refuses with the egui editor's own sentence before any
-//! store write.
+//! The draft lives in the bridge signals. The tree's structure rebuilds on a
+//! revision bump (a commit, an add, a remove, a move or a selection), while a
+//! text field's keystrokes only update the draft, so typing never rebuilds
+//! the tree and never loses its focus. The header's name buffer is its own
+//! signal, so a name change repaints the field and nothing else.
+//!
+//! Everything a row offers comes from the catalog: the field list, the
+//! comparison list (with `is not missing` exactly where a value can be
+//! absent), and the value control the catalog's widget idea names. Save asks
+//! the draft for the reasons its rows block with first, then the name, and
+//! only then performs one store write.
+
+use std::borrow::Cow;
+use std::rc::Rc;
+use std::sync::Arc;
 
 use nsh_base::input;
+use nsh_base::{
+    DatePickerValue, DateRangePreset, DateTime as PickedDateTime, PickedDate, SelectEvent,
+    SelectItem, SelectValue, TimePrecision, date_picker, number_input, select,
+};
 use nsh_core::prelude::*;
-use riff_backend::app::store::SmartPlaylistTree;
-use riff_backend::domain::Combine;
+use riff_backend::app::store::{SmartPlaylistTree, UnreadableRule};
+use riff_backend::domain::field_catalog::{ValueWidget, spec};
+use riff_backend::domain::{CivilDateTime, Combine, Comparison, MatchableField, RuleValue};
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
+use crate::screens::smart_playlists::date_picker as dates;
 use crate::screens::smart_playlists::rules::{
-    self, BoxDraft, ChildDraft, MAX_RULE_BOX_LEVELS, RuleDraft, SmartDraft, UNREADABLE_ROW_WORDS,
+    self, BoxDraft, ChildDraft, MAX_RULE_BOX_LEVELS, PICKER_LIMIT, RuleDraft, RuleProblem,
+    RuleValueDraft, SmartDraft, UNREADABLE_ROW_WORDS, problem_at,
 };
 use crate::theme::icons::{Icon, icon};
-use crate::theme::tokens;
+use crate::theme::palette::BRAND_400;
+use crate::theme::{Palette, tokens};
+
+/// The shared surface every dropdown and the calendar float on: a filled,
+/// bordered, rounded panel, so a popup reads as a layer above the page
+/// instead of blending into it. `popover` and `border` are the theme's own
+/// tokens (`theme.json`), and `bg-popover` is what paints the fill.
+const POPUP_CLASS: &str = "bg-popover border border-border rounded-lg shadow-lg p-1";
+/// The list's own inset, inside the popup's padding.
+const POPUP_LIST_CLASS: &str = "p-1";
+
+/// The width of a text or Library-value well.
+fn value_width() -> f32 {
+    tokens::COLUMN_MIN_W
+}
+
+/// The width of a numeric well — half the column's minimum, which keeps a
+/// year or a play count from wearing a text field's full width.
+fn number_width() -> f32 {
+    tokens::COLUMN_MIN_W / 2.0
+}
+
+/// The width of one duration well: a third of the column's minimum, so the
+/// three sit beside each other at the stage's narrowest useful width.
+fn part_width() -> f32 {
+    tokens::COLUMN_MIN_W / 3.0
+}
 
 /// Start a fresh draft and open the editor.
 pub fn create_new(state: UiState) {
-    state.smart_draft.set(Some(SmartDraft::new()));
-    state.smart_saved.set(None);
-    state.smart_editing.set(true);
+    let draft = SmartDraft::new();
+    state.smart_draft.set(Some(draft.clone()));
+    state.smart_saved.set(Some(draft));
+    state.smart_name.set(String::new());
+    state.smart_name_reason.set(None);
+    state.smart_row_reasons.set(Vec::new());
     state.smart_status.set(None);
     state.smart_confirm_discard.set(false);
+    clear_picker(state);
+    state.smart_editing.set(true);
     state.smart_draft_rev.update(|rev| *rev += 1);
 }
 
@@ -46,20 +93,59 @@ pub fn edit_list(model: Stored<UiModel>, state: UiState, id: riff_backend::domai
             .set(Some("This list could not be read".to_owned()));
         return;
     };
-    let draft = SmartDraft::of_list(id, name, &tree);
+    let draft = SmartDraft::of_list(id, name.clone(), &tree);
     state.smart_draft.set(Some(draft.clone()));
     state.smart_saved.set(Some(draft));
-    state.smart_editing.set(true);
+    state.smart_name.set(name);
+    state.smart_name_reason.set(None);
+    state.smart_row_reasons.set(Vec::new());
     state.smart_status.set(None);
     state.smart_confirm_discard.set(false);
+    clear_picker(state);
+    state.smart_editing.set(true);
     state.smart_draft_rev.update(|rev| *rev += 1);
 }
 
+/// Keep the open draft aligned with the saved lists: a draft whose list is no
+/// longer there cannot be written against it, and a rename committed
+/// elsewhere is adopted while the listener has typed no name of their own.
+///
+/// Called by the pump, never by this screen: the frame's own order owns it.
+pub fn reconcile(state: UiState, lists: &[crate::model::CustomListRow]) {
+    let Some(draft) = state.smart_draft.get_untracked() else {
+        return;
+    };
+    let Some(id) = draft.id.clone() else {
+        // A new, unsaved draft belongs to the page and to no row.
+        return;
+    };
+    let Some(row) = lists.iter().find(|row| row.id == id) else {
+        close(state);
+        return;
+    };
+    let snapshot_name = state
+        .smart_saved
+        .get_untracked()
+        .map_or_else(|| draft.name.clone(), |saved| saved.name);
+    if row.name != snapshot_name && draft.name == snapshot_name {
+        let adopted = row.name.clone();
+        state.smart_draft.update(|draft| {
+            if let Some(draft) = draft {
+                draft.name.clone_from(&adopted);
+            }
+        });
+        state.smart_saved.update(|saved| {
+            if let Some(saved) = saved {
+                saved.name.clone_from(&adopted);
+            }
+        });
+        state.smart_name.set(row.name.clone());
+    }
+}
+
 /// The editor screen.
-#[allow(clippy::too_many_lines)]
 pub fn screen(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
     let palette = state.palette;
-    let rev = state.smart_draft_rev;
     view()
         .flex_1()
         .flex_col()
@@ -72,33 +158,17 @@ pub fn screen(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                 .flex_col()
                 .p(px(tokens::SPACE_LG))
                 .gap(px(tokens::SPACE_MD))
-                .child(dynamic(move || {
-                    let _ = rev.get();
-                    let Some(draft) = state.smart_draft.get() else {
-                        return view().into_element();
-                    };
-                    view()
-                        .flex_col()
-                        .gap(px(tokens::SPACE_MD))
-                        .children(render_box(state, &draft.root, Vec::new(), 0))
-                        .into_element()
-                }))
-                .child(unreadable(state))
-                .child(count_line(model, state))
-                .child(dynamic(move || status_line(state))),
+                .child(name_band(model, state))
+                .child(dynamic(move || tree(model, state)))
+                .child(dynamic(move || status_line(state)))
+                .child(save_cancel_row(model, state)),
         )
-        .child(discard_band(state))
+        .child(dynamic(move || discard_band(state)))
 }
 
-/// The editor header: name field, Save, Back.
+/// The editor header: the surface's name, Save and Back.
 fn header(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
     let palette = state.palette;
-    let name = state
-        .smart_draft
-        .get()
-        .map_or_else(String::new, |draft| draft.name);
-    let name_signal = signal(name);
-    let write = name_signal;
     view()
         .flex_row()
         .items_center()
@@ -107,40 +177,17 @@ fn header(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
         .py(px(tokens::SPACE_MD))
         .test_id("smart-editor-header")
         .child(
-            text("SMART LIST")
-                .text_xs()
-                .text_color(move || palette.get().ink_3),
-        )
-        .child(
-            input()
-                .value(name_signal)
-                .on_change(move |text: &str| {
-                    write.set(text.to_owned());
-                    state.smart_draft.update(|draft| {
-                        if let Some(draft) = draft {
-                            text.clone_into(&mut draft.name);
-                        }
-                    });
-                })
-                .placeholder("List name")
-                .test_id("smart-name")
-                .label("List name")
-                .text_sm()
-                .w(px(tokens::COLUMN_MIN_W))
-                .p(px(tokens::SPACE_SM))
-                .rounded(px(tokens::RADIUS_SM))
-                .bg(move || palette.get().surface_2)
+            text("Smart Playlists")
+                .text_xl()
                 .text_color(move || palette.get().ink),
         )
         .child(view().flex_1())
-        .child(button_like(
+        .child(primary_button(
             palette,
             "smart-save",
             "Save list",
             "Save",
-            move || {
-                save(model, state);
-            },
+            move || save(model, state),
         ))
         .child(button_like(
             palette,
@@ -151,8 +198,1075 @@ fn header(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
         ))
 }
 
+/// The name field with the live count beside it, the draft's title above it,
+/// and the name's own refusal under it.
+fn name_band(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
+    let palette = state.palette;
+    view()
+        .flex_col()
+        .gap(px(tokens::SPACE_XS))
+        .child(dynamic(move || {
+            let _ = state.smart_draft_rev.get();
+            let is_new = state
+                .smart_draft
+                .get_untracked()
+                .is_none_or(|draft| draft.id.is_none());
+            title(is_new, state.palette).into_element()
+        }))
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(tokens::SPACE_MD))
+                .child(
+                    input()
+                        .value(state.smart_name)
+                        .on_change(move |text: &str| {
+                            state.smart_name.set(text.to_owned());
+                            state.smart_name_reason.set(None);
+                            state.smart_draft.update(|draft| {
+                                if let Some(draft) = draft {
+                                    text.clone_into(&mut draft.name);
+                                }
+                            });
+                        })
+                        .auto_focus(true)
+                        .placeholder("Name this playlist")
+                        .test_id("smart-name")
+                        .label("Playlist name")
+                        .text_sm()
+                        .w(px(tokens::COLUMN_MIN_W))
+                        .p(px(tokens::SPACE_SM))
+                        .rounded(px(tokens::RADIUS_SM))
+                        .bg(move || palette.get().surface_2)
+                        .text_color(move || palette.get().ink),
+                )
+                .child(dynamic(move || count_line(model, state))),
+        )
+        .child(dynamic(move || {
+            let palette = state.palette;
+            match state.smart_name_reason.get() {
+                Some(reason) => text(reason)
+                    .text_xs()
+                    .text_color(move || palette.get().error)
+                    .test_id("smart-name-reason")
+                    .into_element(),
+                None => view().into_element(),
+            }
+        }))
+}
+
+fn title(is_new: bool, palette: Signal<Palette>) -> impl IntoElement {
+    text(if is_new {
+        "New smart playlist"
+    } else {
+        "Edit smart playlist"
+    })
+    .text_sm()
+    .text_color(move || palette.get().ink_2)
+    .test_id("smart-title")
+}
+
+/// The live count — derived from the committed answers only, so it holds
+/// still while the listener types and re-queries only on a commit.
+fn count_line(model: Stored<UiModel>, state: UiState) -> AnyElement {
+    let palette = state.palette;
+    dynamic(move || {
+        let _ = state.smart_draft_rev.get();
+        let line = match state.smart_draft.get_untracked() {
+            None => String::new(),
+            Some(draft) => match draft.committed_tree() {
+                Ok(tree) => count_of(model, tree),
+                Err(reasons) => reasons.first().cloned().unwrap_or_default(),
+            },
+        };
+        text(line)
+            .text_xs()
+            .text_color(move || palette.get().ink_3)
+            .test_id("smart-count")
+            .into_element()
+    })
+}
+
+/// How many Tracks the committed tree matches, or the gateway's own sentence
+/// saying why no fresh count is in hand.
+fn count_of(model: Stored<UiModel>, tree: riff_backend::domain::RootBox) -> String {
+    match model.with(|m| {
+        m.rt.session_views
+            .custom_list_match_count(&SmartPlaylistTree::new(tree))
+    }) {
+        Ok(1) => "1 song".to_owned(),
+        Ok(total) => format!("{total} songs"),
+        Err(degraded) => degraded.reason,
+    }
+}
+
+/// The tree: one card per box, nested one step in.
+fn tree(model: Stored<UiModel>, state: UiState) -> AnyElement {
+    let _ = state.smart_draft_rev.get();
+    let problems = state.smart_row_reasons.get();
+    match state.smart_draft.get_untracked() {
+        Some(draft) => render_box(model, state, &draft.root, &[], 0, None, &problems),
+        None => view().into_element(),
+    }
+}
+
+/// One box's card: its own line, its children in their one interleaved order,
+/// and its add controls under them.
+fn render_box(
+    model: Stored<UiModel>,
+    state: UiState,
+    draft: &BoxDraft,
+    path: &[usize],
+    depth: usize,
+    slot: Option<usize>,
+    problems: &[RuleProblem],
+) -> AnyElement {
+    let palette = state.palette;
+    let mut card = view()
+        .flex_col()
+        .gap(px(tokens::SPACE_SM))
+        .p(px(tokens::SPACE_MD))
+        .rounded(px(tokens::RADIUS_SM))
+        .bg(move || palette.get().surface)
+        .border_l(px(2.0))
+        .border_color(move || palette.get().ink_3);
+    card = card.child(box_line(state, draft, path, slot));
+    for (at, child) in draft.children.iter().enumerate() {
+        card = card.child(match child {
+            ChildDraft::Rule(rule) => rule_row(model, state, rule, path, at, problems),
+            ChildDraft::Box(nested) => {
+                let mut child_path = path.to_vec();
+                child_path.push(at);
+                view()
+                    .pl(px(tokens::SPACE_LG))
+                    .child(render_box(
+                        model,
+                        state,
+                        nested,
+                        &child_path,
+                        depth + 1,
+                        Some(at),
+                        problems,
+                    ))
+                    .into_element()
+            }
+            ChildDraft::Unreadable(rule) => unreadable_row(state, rule, path, at, problems),
+        });
+    }
+    card.child(add_controls(state, path, depth)).into_element()
+}
+
+/// A box's own line: the root reads as the sentence its children finish, a
+/// nested box as a clause with its own move and remove controls.
+fn box_line(state: UiState, draft: &BoxDraft, path: &[usize], slot: Option<usize>) -> AnyElement {
+    let palette = state.palette;
+    let Some(at) = slot else {
+        return view()
+            .flex_row()
+            .items_center()
+            .gap(px(tokens::SPACE_XS))
+            .child(sentence(palette, "Match songs where"))
+            .child(combine_select(state, path, draft.combine, false))
+            .child(sentence(palette, "of the following are true"))
+            .into_element();
+    };
+    let remove_path = path.to_vec();
+    view()
+        .flex_row()
+        .items_center()
+        .gap(px(tokens::SPACE_XS))
+        .child(combine_select(state, path, draft.combine, true))
+        .child(move_controls(state, path, at))
+        .child(icon_button(
+            palette,
+            "smart-remove-group",
+            "Remove group",
+            Icon::Trash,
+            move || remove_child(state, &remove_path, at),
+        ))
+        .into_element()
+}
+
+/// The combine control: a chip opening the two words the choice is made of.
+fn combine_select(
+    state: UiState,
+    path: &[usize],
+    combine: Combine,
+    phrase: bool,
+) -> impl IntoElement {
+    let palette = state.palette;
+    let label = if phrase {
+        rules::combine_phrase(combine)
+    } else {
+        rules::combine_label(combine)
+    };
+    let path = path.to_vec();
+    select()
+        .items(vec![
+            SelectItem::new("all", rules::combine_phrase(Combine::All)),
+            SelectItem::new("any", rules::combine_phrase(Combine::Any)),
+        ])
+        .value(SelectValue::Controlled(Some(SharedString::from(
+            combine.stored_id(),
+        ))))
+        .accessibility_label("Combine")
+        .popup_class(POPUP_CLASS)
+        .list_class(POPUP_LIST_CLASS)
+        .trigger(chip(palette, label.to_owned(), "smart-combine"))
+        .on_change(move |value: &Option<SharedString>| {
+            let Some(combine) = value.as_deref().and_then(Combine::from_stored_id) else {
+                return;
+            };
+            state.smart_draft.update(|draft| {
+                if let Some(draft) = draft {
+                    draft.root.set_combine(&path, combine);
+                }
+            });
+            state.smart_row_reasons.set(Vec::new());
+            state.smart_draft_rev.update(|rev| *rev += 1);
+        })
+}
+
+/// One rule row: field, comparison, Not, the value control, and its move and
+/// remove controls.
+fn rule_row(
+    model: Stored<UiModel>,
+    state: UiState,
+    rule: &RuleDraft,
+    path: &[usize],
+    at: usize,
+    problems: &[RuleProblem],
+) -> AnyElement {
+    let palette = state.palette;
+    let remove_path = path.to_vec();
+    let boolean = rule.field_chosen && rules::is_boolean(rule.field);
+    let mut line = view()
+        .flex_row()
+        .items_center()
+        .flex_wrap()
+        .gap(px(tokens::SPACE_XS))
+        .test_id("smart-rule")
+        .child(field_select(state, rule, path, at));
+    if boolean {
+        // A plain flag has one comparison and no absence: the choice *is*
+        // the value, so the row offers it directly.
+        line = line.child(bool_control(state, rule, path, at));
+    } else {
+        line = line.child(comparison_select(state, rule, path, at));
+        if rule.field_chosen {
+            line = line
+                .child(
+                    text("Not")
+                        .text_xs()
+                        .text_color(move || palette.get().ink_2),
+                )
+                .child(not_switch(state, rule, path, at))
+                .child(value_control(model, state, rule, path, at));
+        }
+    }
+    let line = line
+        .child(move_controls(state, path, at))
+        .child(icon_button(
+            palette,
+            "smart-rule-remove",
+            "Remove rule",
+            Icon::Trash,
+            move || remove_child(state, &remove_path, at),
+        ));
+    let mut cell = view().flex_col().gap(px(tokens::SPACE_XS)).child(line);
+    if let Some(reason) = problem_at(problems, path, at) {
+        let reason = reason.to_owned();
+        cell = cell.child(
+            text(reason)
+                .text_xs()
+                .text_color(move || palette.get().error)
+                .test_id("smart-rule-reason"),
+        );
+    }
+    cell.into_element()
+}
+
+/// The field chip and its catalog-ordered list. A fresh row invites a choice
+/// instead of presenting the catalog's first field as already chosen.
+fn field_select(state: UiState, rule: &RuleDraft, path: &[usize], at: usize) -> impl IntoElement {
+    let palette = state.palette;
+    let chosen = rule.field_chosen.then_some(rule.field);
+    let path = path.to_vec();
+    let items: Vec<SelectItem> = MatchableField::ALL
+        .iter()
+        .map(|field| SelectItem::new(field.stored_id(), spec(*field).display_name()))
+        .collect();
+    let value = SelectValue::Controlled(chosen.map(|field| SharedString::from(field.stored_id())));
+    let label = chosen.map_or("Choose a field", |field| spec(field).display_name());
+    // The select's own box is pinned to the chip's measured width, and a
+    // little dead space follows both. A press aimed at the control beside the
+    // chip (the Boolean choice, the comparison) therefore cannot land on the
+    // select's box instead.
+    let chip_width = signal(None::<f32>);
+    let measured = chip_width;
+    hug(view().child(
+        select()
+            .items(items)
+            .value(value)
+            .searchable(true)
+            .search_placeholder("Search fields")
+            .search_accessibility_label("Search fields")
+            .search_test_id("smart-field-search")
+            .accessibility_label("Field")
+            .popup_class(POPUP_CLASS)
+            .list_class(POPUP_LIST_CLASS)
+            .trigger(
+                chip(palette, label.to_owned(), "smart-rule-field").on_layout(
+                    move |frame: &Bounds<Points>| {
+                        if measured.get_untracked().is_none() && frame.size.width.0 > 0.0 {
+                            measured.set(Some(frame.size.width.0));
+                        }
+                    },
+                ),
+            )
+            .w(move || {
+                chip_width
+                    .get()
+                    .map_or(Length::Auto, |width| Length::from(px(width)))
+            })
+            .on_change(move |value: &Option<SharedString>| {
+                let Some(field) = value
+                    .as_deref()
+                    .and_then(riff_backend::domain::MatchableField::from_stored_id)
+                else {
+                    return;
+                };
+                edit_rule(state, &path, at, |rule| rule.choose_field(field));
+                state.smart_row_reasons.set(Vec::new());
+                state.smart_draft_rev.update(|rev| *rev += 1);
+            }),
+    ))
+}
+
+/// The comparison chip and this field's permitted list, plus the negated
+/// absence spelling where the catalog says a value can be absent. Nothing is
+/// choosable until a field is.
+fn comparison_select(
+    state: UiState,
+    rule: &RuleDraft,
+    path: &[usize],
+    at: usize,
+) -> impl IntoElement {
+    let palette = state.palette;
+    let chip_width = signal(None::<f32>);
+    let measured = chip_width;
+    if !rule.field_chosen {
+        let anchor = measured;
+        return hug(view().child(
+            select()
+                .items(Vec::new())
+                .disabled(true)
+                .accessibility_label("Comparison")
+                .trigger(
+                    chip(
+                        palette,
+                        "Choose a comparison".to_owned(),
+                        "smart-rule-comparison",
+                    )
+                    .on_layout(move |frame: &Bounds<Points>| {
+                        if anchor.get_untracked().is_none() && frame.size.width.0 > 0.0 {
+                            anchor.set(Some(frame.size.width.0));
+                        }
+                    }),
+                )
+                .w(move || {
+                    chip_width
+                        .get()
+                        .map_or(Length::Auto, |width| Length::from(px(width)))
+                }),
+        ));
+    }
+    let row = spec(rule.field);
+    let mut items: Vec<SelectItem> = row
+        .comparisons()
+        .iter()
+        .map(|comparison| {
+            SelectItem::new(comparison.stored_id(), rules::comparison_label(*comparison))
+        })
+        .collect();
+    if row.can_be_absent() {
+        items.push(SelectItem::new("is_not_missing", "is not missing"));
+    }
+    let current = if rule.comparison == Comparison::IsMissing && rule.negated {
+        "is_not_missing"
+    } else {
+        rule.comparison.stored_id()
+    };
+    let path = path.to_vec();
+    hug(view().child(
+        select()
+            .items(items)
+            .value(SelectValue::Controlled(Some(SharedString::from(current))))
+            .accessibility_label("Comparison")
+            .popup_class(POPUP_CLASS)
+            .list_class(POPUP_LIST_CLASS)
+            .trigger(
+                chip(
+                    palette,
+                    if current == "is_not_missing" {
+                        "is not missing".to_owned()
+                    } else {
+                        rules::comparison_label(rule.comparison).to_owned()
+                    },
+                    "smart-rule-comparison",
+                )
+                .on_layout(move |frame: &Bounds<Points>| {
+                    if measured.get_untracked().is_none() && frame.size.width.0 > 0.0 {
+                        measured.set(Some(frame.size.width.0));
+                    }
+                }),
+            )
+            .w(move || {
+                chip_width
+                    .get()
+                    .map_or(Length::Auto, |width| Length::from(px(width)))
+            })
+            .on_change(move |value: &Option<SharedString>| {
+                let Some(chosen) = value.as_deref() else {
+                    return;
+                };
+                let (comparison, negate) = if chosen == "is_not_missing" {
+                    (Comparison::IsMissing, Some(true))
+                } else {
+                    let Some(comparison) = Comparison::from_stored_id(chosen) else {
+                        return;
+                    };
+                    (comparison, None)
+                };
+                edit_rule(state, &path, at, |rule| {
+                    rule.choose_comparison(comparison, negate);
+                });
+                state.smart_row_reasons.set(Vec::new());
+                state.smart_draft_rev.update(|rev| *rev += 1);
+            }),
+    ))
+}
+
+/// A select's chip with a step of dead space after it. The select itself stops
+/// at the chip (its width is pinned to the chip), and the next control starts a
+/// full step later — so a near-miss on that control lands on nothing, never on
+/// the select beside it.
+fn hug(select: View) -> impl IntoElement {
+    view().flex_none().pr(px(tokens::SPACE_XS)).child(select)
+}
+
+/// A plain flag's `No | Yes` segmented choice: the two sides of the answer,
+/// with neither lit until the row holds a committed value, so a fresh row
+/// invites a click instead of guessing one. Pressing a side commits it at
+/// once, which is what makes the count move on the click.
+fn bool_control(state: UiState, rule: &RuleDraft, path: &[usize], at: usize) -> impl IntoElement {
+    let palette = state.palette;
+    let chosen = match rule.committed.as_ref() {
+        Some(RuleValue::YesNo(yes)) => Some(*yes),
+        _ => None,
+    };
+    let no_path = path.to_vec();
+    let yes_path = path.to_vec();
+    view()
+        .flex_row()
+        .items_center()
+        .gap(px(tokens::SPACE_XS))
+        .rounded(px(tokens::RADIUS_SM))
+        .border(px(tokens::BORDER_HAIRLINE))
+        .border_color(move || palette.get().border)
+        .bg(move || palette.get().surface_2)
+        .test_id("smart-rule-bool")
+        .child(bool_choice(
+            palette,
+            "smart-rule-bool-no",
+            "No",
+            chosen == Some(false),
+            move || commit_value(state, &no_path, at, RuleValue::YesNo(false)),
+        ))
+        .child(bool_choice(
+            palette,
+            "smart-rule-bool-yes",
+            "Yes",
+            chosen == Some(true),
+            move || commit_value(state, &yes_path, at, RuleValue::YesNo(true)),
+        ))
+}
+
+/// One side of the segmented choice. The active side wears the brand fill;
+/// a side nobody has chosen yet stays a quiet invitation.
+fn bool_choice(
+    palette: Signal<Palette>,
+    id: &'static str,
+    label: &'static str,
+    active: bool,
+    on_press: impl Fn() + 'static,
+) -> impl IntoElement {
+    view()
+        .on_press(on_press)
+        .test_id(id)
+        .label(label)
+        .px(px(tokens::SPACE_MD))
+        .py(px(tokens::SPACE_XS))
+        .rounded(px(tokens::RADIUS_XS))
+        .bg(move || {
+            if active {
+                palette.get().brand_primary
+            } else {
+                palette.get().surface_2
+            }
+        })
+        .hover(|s| {
+            s.bg(move || {
+                if active {
+                    palette.get().brand_primary
+                } else {
+                    palette.get().surface_3
+                }
+            })
+        })
+        .child(text(label).text_xs().text_color(move || {
+            if active {
+                palette.get().on_brand
+            } else {
+                palette.get().ink_2
+            }
+        }))
+}
+
+/// The single Not control: a painted label beside the shared switch.
+fn not_switch(state: UiState, rule: &RuleDraft, path: &[usize], at: usize) -> impl IntoElement {
+    let negated = rule.negated;
+    let path = path.to_vec();
+    let id = format!("smart-rule-not-{}", slot_key(&path, at));
+    crate::screens::settings::switch(
+        state,
+        Cow::Owned(id),
+        "Not",
+        move || negated,
+        move |on| {
+            edit_rule(state, &path, at, |rule| rule.set_negated(on));
+            state.smart_row_reasons.set(Vec::new());
+            state.smart_draft_rev.update(|rev| *rev += 1);
+        },
+    )
+}
+
+/// The value part: whatever control the catalog's widget idea names.
+fn value_control(
+    model: Stored<UiModel>,
+    state: UiState,
+    rule: &RuleDraft,
+    path: &[usize],
+    at: usize,
+) -> AnyElement {
+    let widgets = rule.value_widgets();
+    let mut row = view()
+        .flex_row()
+        .items_center()
+        .flex_wrap()
+        .gap(px(tokens::SPACE_XS));
+    if widgets.is_empty() {
+        return row.into_element();
+    }
+    let commit: Rc<dyn Fn()> = {
+        let path = path.to_vec();
+        Rc::new(move || commit_live_rule(state, &path, at))
+    };
+    if widgets.contains(&ValueWidget::Duration) {
+        let (hours, minutes, seconds) = match &rule.value {
+            RuleValueDraft::Duration {
+                hours,
+                minutes,
+                seconds,
+                ..
+            } => (hours.clone(), minutes.clone(), seconds.clone()),
+            _ => (String::new(), String::new(), String::new()),
+        };
+        for (slot, part, initial, hint) in [
+            (Slot::Hours, "h", hours, "hh"),
+            (Slot::Minutes, "m", minutes, "mm"),
+            (Slot::Seconds, "s", seconds, "ss"),
+        ] {
+            row = row.child(value_input(
+                state,
+                format!("smart-rule-{}-{part}", slot_key(path, at)),
+                &initial,
+                hint,
+                part_width(),
+                true,
+                buffer_writer(state, path, at, slot),
+                Rc::clone(&commit),
+            ));
+        }
+    } else if widgets.contains(&ValueWidget::DateWindow) {
+        let initial = match &rule.value {
+            RuleValueDraft::Days(days) => days.clone(),
+            _ => String::new(),
+        };
+        row = row.child(number_well(
+            state,
+            format!("smart-rule-{}-days", slot_key(path, at)),
+            &initial,
+            "days",
+            number_width(),
+            buffer_writer(state, path, at, Slot::Days),
+            Rc::clone(&commit),
+        ));
+    } else if widgets.contains(&ValueWidget::DateTime) {
+        row = row.child(date_control(state, rule, path, at));
+    } else if widgets.contains(&ValueWidget::YesNo) {
+        row = row.child(yes_no_select(state, rule, path, at));
+    } else if widgets.contains(&ValueWidget::Number) {
+        let initial = match &rule.value {
+            RuleValueDraft::Number(text) => text.clone(),
+            _ => String::new(),
+        };
+        row = row.child(number_well(
+            state,
+            format!("smart-rule-{}-value", slot_key(path, at)),
+            &initial,
+            "0",
+            number_width(),
+            buffer_writer(state, path, at, Slot::Number),
+            Rc::clone(&commit),
+        ));
+    } else {
+        let initial = match &rule.value {
+            RuleValueDraft::Text(text) => text.clone(),
+            _ => String::new(),
+        };
+        row = row.child(value_input(
+            state,
+            format!("smart-rule-{}-value", slot_key(path, at)),
+            &initial,
+            "value",
+            value_width(),
+            false,
+            buffer_writer(state, path, at, Slot::Text),
+            Rc::clone(&commit),
+        ));
+    }
+    if widgets.contains(&ValueWidget::ChooseFromLibrary) {
+        row = row.child(library_select(model, state, rule, path, at));
+    }
+    row.into_element()
+}
+
+/// Whose well a typed buffer belongs to.
+#[derive(Clone, Copy)]
+enum Slot {
+    Text,
+    Number,
+    Days,
+    Hours,
+    Minutes,
+    Seconds,
+}
+
+/// One typed well, committing on Enter. `digits_only` keeps a duration well
+/// to whole digits: the merge refuses a fraction, so the well never lets one
+/// reach the buffer.
+#[allow(clippy::too_many_arguments)]
+fn value_input(
+    state: UiState,
+    id: String,
+    initial: &str,
+    hint: &'static str,
+    width: f32,
+    digits_only: bool,
+    write: impl Fn(&str) + 'static,
+    commit: Rc<dyn Fn()>,
+) -> impl IntoElement {
+    let palette = state.palette;
+    let value = signal(initial.to_owned());
+    let set = value;
+    input()
+        .value(value)
+        .on_change(move |text: &str| {
+            let text = if digits_only {
+                text.chars()
+                    .filter(char::is_ascii_digit)
+                    .collect::<String>()
+            } else {
+                text.to_owned()
+            };
+            set.set(text.clone());
+            write(&text);
+        })
+        .on_submit(move |_: &str| commit.as_ref()())
+        .placeholder(hint)
+        .test_id(&id)
+        .label(hint)
+        .text_sm()
+        .w(px(width))
+        .p(px(tokens::SPACE_XS))
+        .rounded(px(tokens::RADIUS_SM))
+        .bg(move || palette.get().surface_2)
+        .text_color(move || palette.get().ink)
+}
+
+/// One numeric well: nsh's number input, so only a number can be keyed and a
+/// step is a click. `min(0)` and `step(1)` keep it to whole, non-negative
+/// counts — a year, a play count, a day window — and Enter or leaving the
+/// field is what commits the row.
+fn number_well(
+    state: UiState,
+    id: String,
+    initial: &str,
+    placeholder: &'static str,
+    width: f32,
+    write: impl Fn(&str) + 'static,
+    commit: Rc<dyn Fn()>,
+) -> impl IntoElement {
+    let palette = state.palette;
+    let value = signal(initial.trim().parse::<f64>().ok());
+    let set = value;
+    let submit = Rc::clone(&commit);
+    let blur = Rc::clone(&commit);
+    number_input()
+        .value(move || value.get())
+        .min(Some(0.0))
+        .step(1.0)
+        .controls_right(false)
+        .placeholder(placeholder)
+        .accessibility_label(placeholder)
+        .decrement_button_class("hidden")
+        .increment_button_class("hidden")
+        .test_id(&id)
+        .w(px(width))
+        .rounded(px(tokens::RADIUS_SM))
+        .bg(move || palette.get().surface_2)
+        .on_change(move |reported: &Option<f64>| {
+            // The buffer is an integer, which is what the field then shows:
+            // a typed fraction snaps to its whole part instead of reaching
+            // the rule.
+            let whole = (*reported).map(f64::trunc);
+            set.set(whole);
+            let buffer = whole.map_or_else(String::new, |n| format!("{n:.0}"));
+            write(&buffer);
+        })
+        .on_submit(move |_: &Option<f64>| submit.as_ref()())
+        .on_blur(move || blur.as_ref()())
+}
+
+/// A writer into one typed well of the row at `path`/`at`.
+fn buffer_writer(state: UiState, path: &[usize], at: usize, slot: Slot) -> impl Fn(&str) + 'static {
+    let path = path.to_vec();
+    move |text: &str| {
+        write_rule(state, &path, at, |rule| match (&mut rule.value, slot) {
+            (RuleValueDraft::Text(buffer), Slot::Text)
+            | (RuleValueDraft::Number(buffer), Slot::Number)
+            | (RuleValueDraft::Days(buffer), Slot::Days) => text.clone_into(buffer),
+            (
+                RuleValueDraft::Duration {
+                    hours,
+                    exact_millis,
+                    ..
+                },
+                Slot::Hours,
+            ) => {
+                text.clone_into(hours);
+                *exact_millis = None;
+            }
+            (
+                RuleValueDraft::Duration {
+                    minutes,
+                    exact_millis,
+                    ..
+                },
+                Slot::Minutes,
+            ) => {
+                text.clone_into(minutes);
+                *exact_millis = None;
+            }
+            (
+                RuleValueDraft::Duration {
+                    seconds,
+                    exact_millis,
+                    ..
+                },
+                Slot::Seconds,
+            ) => {
+                text.clone_into(seconds);
+                *exact_millis = None;
+            }
+            _ => {}
+        });
+    }
+}
+
+/// The date picker: a calendar with whole seconds, and a chip showing the
+/// stored value or the invitation to pick one.
+fn date_control(state: UiState, rule: &RuleDraft, path: &[usize], at: usize) -> impl IntoElement {
+    let palette = state.palette;
+    let current = match &rule.value {
+        RuleValueDraft::DateTime(at) => *at,
+        _ => None,
+    };
+    let label = current.map_or_else(|| "Pick a date".to_owned(), dates::format_civil);
+    let presets: Vec<DateRangePreset> = dates::today_preset()
+        .map(|day| vec![DateRangePreset::single("Today", day)])
+        .unwrap_or_default();
+    let path = path.to_vec();
+    date_picker()
+        .time_precision(Some(TimePrecision::Second))
+        .value(DatePickerValue::Controlled(PickedDateTime::Single(
+            current.and_then(dates::to_naive_date_time),
+        )))
+        .presets(presets)
+        .accessibility_label("Date and time")
+        .popup_class(POPUP_CLASS)
+        .trigger(chip(palette, label, "smart-rule-date"))
+        .on_change(move |picked: &PickedDate| {
+            let value = picked.value.start().and_then(dates::from_naive);
+            set_date(state, &path, at, value);
+        })
+}
+
+/// The yes/no answer: a two-item list, committing at once.
+fn yes_no_select(state: UiState, rule: &RuleDraft, path: &[usize], at: usize) -> impl IntoElement {
+    let palette = state.palette;
+    let yes = matches!(rule.value, RuleValueDraft::YesNo(true));
+    let path = path.to_vec();
+    select()
+        .items(vec![
+            SelectItem::new("yes", "Yes"),
+            SelectItem::new("no", "No"),
+        ])
+        .value(SelectValue::Controlled(Some(SharedString::from(if yes {
+            "yes"
+        } else {
+            "no"
+        }))))
+        .accessibility_label("Value")
+        .popup_class(POPUP_CLASS)
+        .list_class(POPUP_LIST_CLASS)
+        .trigger(chip(
+            palette,
+            if yes { "Yes" } else { "No" }.to_owned(),
+            "smart-rule-yes-no",
+        ))
+        .on_change(move |value: &Option<SharedString>| {
+            let yes = value.as_deref() == Some("yes");
+            commit_value(state, &path, at, RuleValue::YesNo(yes));
+        })
+}
+
+/// The "Choose…" list of the values this Library actually holds, read once
+/// when it opens and kept in a signal — never read per frame.
+fn library_select(
+    model: Stored<UiModel>,
+    state: UiState,
+    rule: &RuleDraft,
+    path: &[usize],
+    at: usize,
+) -> impl IntoElement {
+    let palette = state.palette;
+    let field = rule.field;
+    let numeric = rules::picker_is_numeric(field);
+    let path = path.to_vec();
+    let items = move || -> Vec<SelectItem> {
+        if state.smart_picker_field.get() != Some(field) {
+            return Vec::new();
+        }
+        if numeric {
+            let numbers = state.smart_picker_numbers.get();
+            numbers
+                .iter()
+                .map(|number| SelectItem::new(number.to_string(), number.to_string()))
+                .collect()
+        } else {
+            let texts = state.smart_picker_texts.get();
+            texts
+                .iter()
+                .map(|text| SelectItem::new(text.clone(), text.clone()))
+                .collect()
+        }
+    };
+    select()
+        .items(items)
+        .accessibility_label("Choose a library value")
+        .popup_class(POPUP_CLASS)
+        .list_class(POPUP_LIST_CLASS)
+        .trigger(chip(palette, "Choose…".to_owned(), "smart-rule-choose"))
+        .on_open_change(move |event: &SelectEvent| {
+            if let SelectEvent::OpenChange(true, _) = event {
+                read_picker(model, state, field);
+            }
+        })
+        .on_change(move |value: &Option<SharedString>| {
+            let Some(text) = value.as_deref() else {
+                return;
+            };
+            let value = if numeric {
+                text.parse::<i64>().ok().map(RuleValue::Number)
+            } else {
+                Some(RuleValue::Text(text.to_owned()))
+            };
+            if let Some(value) = value {
+                commit_value(state, &path, at, value);
+            }
+        })
+}
+
+/// Read the Library values for one open picker, once.
+fn read_picker(model: Stored<UiModel>, state: UiState, field: MatchableField) {
+    state.smart_picker_field.set(Some(field));
+    if rules::picker_is_numeric(field) {
+        let values = model.with(|m| m.rt.session_views.picker_numbers(field, PICKER_LIMIT));
+        state.smart_picker_numbers.set(Arc::from(values));
+        state.smart_picker_texts.set(Arc::from([]));
+    } else {
+        let values = model.with(|m| m.rt.session_views.picker_texts(field, PICKER_LIMIT));
+        state.smart_picker_texts.set(Arc::from(values));
+        state.smart_picker_numbers.set(Arc::from([]));
+    }
+}
+
+fn clear_picker(state: UiState) {
+    state.smart_picker_field.set(None);
+    state.smart_picker_texts.set(Arc::from([]));
+    state.smart_picker_numbers.set(Arc::from([]));
+}
+
+/// One Unreadable Rule, drawn where it was stored: the row's words and the
+/// delete control that is the only way out.
+fn unreadable_row(
+    state: UiState,
+    rule: &UnreadableRule,
+    path: &[usize],
+    at: usize,
+    problems: &[RuleProblem],
+) -> AnyElement {
+    let palette = state.palette;
+    let ids = format!("{} {}", rule.field_id(), rule.operator_id());
+    let remove_path = path.to_vec();
+    let line = view()
+        .flex_row()
+        .items_center()
+        .gap(px(tokens::SPACE_XS))
+        .test_id("smart-unreadable")
+        .child(
+            text(UNREADABLE_ROW_WORDS)
+                .text_xs()
+                .text_color(move || palette.get().ink_2),
+        )
+        .child(text(ids).text_xs().text_color(move || palette.get().ink_3))
+        .child(view().flex_1())
+        .child(icon_button(
+            palette,
+            "smart-unreadable-remove",
+            "Delete this unreadable rule",
+            Icon::Trash,
+            move || remove_child(state, &remove_path, at),
+        ));
+    let mut cell = view().flex_col().gap(px(tokens::SPACE_XS)).child(line);
+    if let Some(reason) = problem_at(problems, path, at) {
+        let reason = reason.to_owned();
+        cell = cell.child(
+            text(reason)
+                .text_xs()
+                .text_color(move || palette.get().error)
+                .test_id("smart-rule-reason"),
+        );
+    }
+    cell.into_element()
+}
+
+/// A box's add controls, under the children they append to.
+fn add_controls(state: UiState, path: &[usize], depth: usize) -> AnyElement {
+    let palette = state.palette;
+    let rule_path = path.to_vec();
+    let group_path = path.to_vec();
+    view()
+        .flex_row()
+        .items_center()
+        .gap(px(tokens::SPACE_XS))
+        .child(button_like(
+            palette,
+            "smart-add-rule",
+            "Add rule",
+            "+ Rule",
+            move || add_rule(state, &rule_path),
+        ))
+        .children((depth + 1 < MAX_RULE_BOX_LEVELS).then(|| {
+            button_like(
+                palette,
+                "smart-add-group",
+                "Add group",
+                "+ Group",
+                move || {
+                    add_group(state, &group_path);
+                },
+            )
+        }))
+        .into_element()
+}
+
+/// Move a child one place up or down inside its parent's sibling list. A group
+/// moves with everything inside it.
+fn move_controls(state: UiState, path: &[usize], at: usize) -> impl IntoElement {
+    let palette = state.palette;
+    let up_path = path.to_vec();
+    let down_path = path.to_vec();
+    view()
+        .flex_row()
+        .items_center()
+        .gap(px(tokens::SPACE_XS))
+        .child(icon_button_turned(
+            palette,
+            "smart-move-up",
+            "Move up",
+            Icon::ChevronDown,
+            180.0,
+            move || shift_child(state, &up_path, at, true),
+        ))
+        .child(icon_button_turned(
+            palette,
+            "smart-move-down",
+            "Move down",
+            Icon::ChevronDown,
+            0.0,
+            move || shift_child(state, &down_path, at, false),
+        ))
+}
+
+/// One half of a box's sentence.
+fn sentence(palette: Signal<Palette>, words: &'static str) -> impl IntoElement {
+    text(words)
+        .text_xs()
+        .text_color(move || palette.get().ink_2)
+}
+
+/// One chip: the current choice's own word as a bordered button, which is what
+/// the select it belongs to opens its list from. A concrete [`View`] so a
+/// caller can put a listener on the chip itself (its measured width) without a
+/// wrapper changing the box.
+fn chip(palette: Signal<Palette>, label: String, id: &'static str) -> View {
+    view()
+        .test_id(id)
+        .label(label.clone())
+        .flex_row()
+        .items_center()
+        .gap(px(tokens::SPACE_XS))
+        .px(px(tokens::SPACE_SM))
+        .py(px(tokens::SPACE_XS))
+        .rounded(px(tokens::RADIUS_SM))
+        .border(px(tokens::BORDER_HAIRLINE))
+        .border_color(move || palette.get().border)
+        .bg(move || palette.get().surface_2)
+        .hover(|s| s.bg(move || palette.get().surface_3))
+        .child(
+            text(label)
+                .text_xs()
+                .text_color(move || palette.get().ink_2),
+        )
+        .child(text("▾").text_xs().text_color(move || palette.get().ink_3))
+}
+
 fn button_like(
-    palette: Signal<crate::theme::Palette>,
+    palette: Signal<Palette>,
     id: &'static str,
     label: &'static str,
     text_label: &'static str,
@@ -173,266 +1287,104 @@ fn button_like(
         )
 }
 
-/// One box: the combine toggle, its rows, and its add/remove controls.
-#[allow(clippy::cast_precision_loss)]
-fn render_box(state: UiState, draft: &BoxDraft, path: Vec<usize>, depth: usize) -> Vec<AnyElement> {
-    let palette = state.palette;
-    let mut rows = Vec::new();
-    let is_root = path.is_empty();
-    rows.push(
-        view()
-            .flex_row()
-            .items_center()
-            .gap(px(tokens::SPACE_SM))
-            .pl(px(
-                tokens::SPACE_MD * u32::try_from(depth).unwrap_or(0) as f32
-            ))
-            .test_id("smart-box")
-            .child(
-                text("MATCH")
-                    .text_xs()
-                    .text_color(move || palette.get().ink_3),
-            )
-            .child(button_like(
-                palette,
-                "smart-combine",
-                "Toggle all or any",
-                rules::combine_label(draft.combine),
-                {
-                    let path = path.clone();
-                    move || toggle_combine(state, &path)
-                },
-            ))
-            .child(button_like(
-                palette,
-                "smart-add-rule",
-                "Add rule",
-                "+ Rule",
-                {
-                    let path = path.clone();
-                    move || add_rule(state, &path)
-                },
-            ))
-            .children((depth + 1 < MAX_RULE_BOX_LEVELS).then(|| {
-                button_like(palette, "smart-add-group", "Add group", "+ Group", {
-                    let path = path.clone();
-                    move || add_group(state, &path)
-                })
-            }))
-            .children((!is_root).then(|| {
-                icon_button(
-                    palette,
-                    "smart-remove-group",
-                    "Remove group",
-                    Icon::Trash,
-                    {
-                        let path = path.clone();
-                        move || remove_child(state, &path)
-                    },
-                )
-            }))
-            .into_element(),
-    );
-    for (at, child) in draft.children.iter().enumerate() {
-        match child {
-            ChildDraft::Rule(rule) => {
-                rows.push(rule_row(state, rule, path.clone(), at));
-            }
-            ChildDraft::Box(inner) => {
-                let mut child_path = path.clone();
-                child_path.push(at);
-                rows.extend(render_box(state, inner, child_path, depth + 1));
-            }
-        }
-    }
-    rows
+/// The one action that commits the draft: a brand-filled button, not the
+/// quiet text control the secondary actions wear.
+fn primary_button(
+    palette: Signal<Palette>,
+    id: &'static str,
+    label: &'static str,
+    text_label: &'static str,
+    on_press: impl Fn() + 'static,
+) -> impl IntoElement {
+    view()
+        .on_press(on_press)
+        .test_id(id)
+        .label(label)
+        .px(px(tokens::SPACE_MD))
+        .py(px(tokens::SPACE_XS))
+        .rounded(px(tokens::RADIUS_SM))
+        .bg(move || palette.get().brand_primary)
+        .hover(|s| s.bg(BRAND_400))
+        .child(
+            text(text_label)
+                .text_xs()
+                .text_color(move || palette.get().on_brand),
+        )
 }
 
-/// One rule row: field, comparison, value, negation, remove.
-fn rule_row(state: UiState, rule: &RuleDraft, box_path: Vec<usize>, at: usize) -> AnyElement {
+fn icon_button(
+    palette: Signal<Palette>,
+    id: &'static str,
+    label: &'static str,
+    glyph: Icon,
+    on_press: impl Fn() + 'static,
+) -> impl IntoElement {
+    view()
+        .on_press(on_press)
+        .test_id(id)
+        .label(label)
+        .p(px(tokens::SPACE_XS))
+        .rounded(px(tokens::RADIUS_SM))
+        .hover(|s| s.bg(move || palette.get().row_hover))
+        .child(icon(glyph, Icon::ICON_SIZE, move || palette.get().ink_3))
+}
+
+/// An icon control with the glyph turned by `degrees` — the vendored set has
+/// no up arrow, so `ChevronDown` turned half a turn is the one the move
+/// controls use.
+fn icon_button_turned(
+    palette: Signal<Palette>,
+    id: &'static str,
+    label: &'static str,
+    glyph: Icon,
+    degrees: f32,
+    on_press: impl Fn() + 'static,
+) -> impl IntoElement {
+    view()
+        .on_press(on_press)
+        .test_id(id)
+        .label(label)
+        .p(px(tokens::SPACE_XS))
+        .rounded(px(tokens::RADIUS_SM))
+        .hover(|s| s.bg(move || palette.get().row_hover))
+        .child(icon(glyph, Icon::ICON_SIZE, move || palette.get().ink_3).rotate(deg(degrees)))
+}
+
+/// The Save/Cancel line at the bottom of the column.
+fn save_cancel_row(model: Stored<UiModel>, state: UiState) -> AnyElement {
     let palette = state.palette;
-    let field = rule.field;
-    let comparison = rule.comparison;
-    let negated = rule.negated;
-    let value = signal(rule.value.clone());
-    let write = value;
-    let path = box_path.clone();
-    let negation_path = box_path.clone();
-    let hint = rules::value_hint(field, comparison);
     view()
         .flex_row()
         .items_center()
-        .gap(px(tokens::SPACE_XS))
-        .pl(px(tokens::SPACE_MD))
-        .test_id("smart-rule")
-        .child(button_like(
+        .gap(px(tokens::SPACE_SM))
+        .child(primary_button(
             palette,
-            "smart-rule-field",
-            "Change field",
-            field_display(field),
-            {
-                let path = path.clone();
-                move || cycle_field(state, &path, at)
-            },
+            "smart-save-bottom",
+            "Save list",
+            "Save",
+            move || save(model, state),
         ))
         .child(button_like(
             palette,
-            "smart-rule-comparison",
-            "Change comparison",
-            rules::comparison_label(comparison),
-            {
-                let path = path.clone();
-                move || cycle_comparison(state, &path, at)
-            },
-        ))
-        .child(
-            input()
-                .value(value)
-                .on_change({
-                    let path = path.clone();
-                    move |text: &str| {
-                        write.set(text.to_owned());
-                        set_rule(state, &path, at, |rule| {
-                            text.clone_into(&mut rule.value);
-                        });
-                    }
-                })
-                .placeholder(hint)
-                .test_id("smart-rule-value")
-                .label("Rule value")
-                .text_sm()
-                .w(px(tokens::COLUMN_MIN_W))
-                .p(px(tokens::SPACE_XS))
-                .rounded(px(tokens::RADIUS_SM))
-                .bg(move || palette.get().surface_2)
-                .text_color(move || palette.get().ink),
-        )
-        .child(button_like(
-            palette,
-            "smart-rule-negate",
-            "Invert this rule",
-            if negated { "not" } else { "-" },
-            move || {
-                let path = negation_path.clone();
-                set_rule(state, &path, at, |rule| rule.negated = !rule.negated);
-            },
-        ))
-        .child(icon_button(
-            palette,
-            "smart-rule-remove",
-            "Remove rule",
-            Icon::Close,
-            {
-                let path = path.clone();
-                move || remove_child(state, &path)
-            },
+            "smart-cancel",
+            "Cancel and close the editor",
+            "Cancel",
+            move || close(state),
         ))
         .into_element()
 }
 
-fn field_display(field: riff_backend::domain::MatchableField) -> &'static str {
-    riff_backend::domain::spec(field).display_name()
-}
-
-/// The unreadable rows: shown with the spec's words, each removable, and a
-/// save blocker until gone.
-fn unreadable(state: UiState) -> AnyElement {
-    let palette = state.palette;
-    let Some(draft) = state.smart_draft.get() else {
-        return view().into_element();
-    };
-    if draft.unreadable.is_empty() {
-        return view().into_element();
-    }
-    view()
-        .flex_col()
-        .gap(px(tokens::SPACE_XS))
-        .px(px(tokens::SPACE_LG))
-        .test_id("smart-unreadable")
-        .child(
-            text(UNREADABLE_ROW_WORDS)
-                .text_xs()
-                .text_color(move || palette.get().error),
-        )
-        .children((0..draft.unreadable.len()).map(|at| {
-            view()
-                .flex_row()
-                .items_center()
-                .gap(px(tokens::SPACE_SM))
-                .child(
-                    text(move || {
-                        state
-                            .smart_draft
-                            .get()
-                            .and_then(|draft| {
-                                draft
-                                    .unreadable
-                                    .get(at)
-                                    .map(|row| format!("{} {}", row.field_id(), row.operator_id()))
-                            })
-                            .unwrap_or_default()
-                    })
-                    .text_xs()
-                    .text_color(move || palette.get().ink_3),
-                )
-                .child(icon_button(
-                    palette,
-                    "smart-unreadable-remove",
-                    "Delete this unreadable rule",
-                    Icon::Trash,
-                    move || {
-                        state.smart_draft.update(|draft| {
-                            if let Some(draft) = draft
-                                && at < draft.unreadable.len()
-                            {
-                                draft.unreadable.remove(at);
-                            }
-                        });
-                        state.smart_draft_rev.update(|rev| *rev += 1);
-                    },
-                ))
-                .into_element()
-        }))
-        .into_element()
-}
-
-/// The live count line, or why no count can be shown.
-fn count_line(model: Stored<UiModel>, state: UiState) -> AnyElement {
-    let palette = state.palette;
-    let line = model.with(|m| {
-        let Some(draft) = state.smart_draft.get() else {
-            return "0 songs".to_owned();
-        };
-        match draft.to_tree() {
-            Ok(tree) => match m
-                .rt
-                .session_views
-                .custom_list_match_count(&SmartPlaylistTree::new(tree))
-            {
-                Ok(1) => "1 song".to_owned(),
-                Ok(total) => format!("{total} songs"),
-                Err(_) => "The count could not be read".to_owned(),
-            },
-            Err(reasons) => reasons.first().cloned().unwrap_or_default(),
-        }
-    });
-    text(move || line.clone())
-        .text_xs()
-        .text_color(move || palette.get().ink_3)
-        .test_id("smart-count")
-        .into_element()
-}
-
+/// The store's own refusal of the whole write, above the Save line.
 fn status_line(state: UiState) -> AnyElement {
     let palette = state.palette;
-    let Some(status) = state.smart_status.get() else {
-        return view().into_element();
-    };
-    text(move || status.clone())
-        .text_xs()
-        .text_color(move || palette.get().error)
-        .test_id("smart-status")
-        .into_element()
+    match state.smart_status.get() {
+        Some(status) => text(status)
+            .text_xs()
+            .text_color(move || palette.get().error)
+            .test_id("smart-status")
+            .into_element(),
+        None => view().into_element(),
+    }
 }
 
 /// The unsaved guard: Back with a dirty draft asks before discarding.
@@ -471,106 +1423,18 @@ fn discard_band(state: UiState) -> AnyElement {
         .into_element()
 }
 
-fn icon_button(
-    palette: Signal<crate::theme::Palette>,
-    id: &'static str,
-    label: &'static str,
-    glyph: Icon,
-    on_press: impl Fn() + 'static,
-) -> impl IntoElement {
-    view()
-        .on_press(on_press)
-        .test_id(id)
-        .label(label)
-        .p(px(tokens::SPACE_XS))
-        .rounded(px(tokens::RADIUS_SM))
-        .hover(|s| s.bg(move || palette.get().row_hover))
-        .child(icon(glyph, Icon::ICON_SIZE, move || palette.get().ink_3))
-}
-
 // --- Draft mutation helpers ------------------------------------------------
 
-fn box_mut<'a>(root: &'a mut BoxDraft, path: &[usize]) -> Option<&'a mut BoxDraft> {
-    let mut current = root;
-    for at in path {
-        match current.children.get_mut(*at)? {
-            ChildDraft::Box(inner) => current = inner,
-            ChildDraft::Rule(_) => return None,
-        }
-    }
-    Some(current)
+/// A stable key for one child slot, for the controls that need unique ids.
+fn slot_key(path: &[usize], at: usize) -> String {
+    let steps: Vec<String> = path.iter().map(usize::to_string).collect();
+    format!("{}-{at}", steps.join("-"))
 }
 
-fn add_rule(state: UiState, path: &[usize]) {
+fn edit_rule(state: UiState, path: &[usize], at: usize, edit: impl FnOnce(&mut RuleDraft)) {
     state.smart_draft.update(|draft| {
         if let Some(draft) = draft
-            && let Some(boxed) = box_mut(&mut draft.root, path)
-        {
-            boxed.children.push(ChildDraft::Rule(RuleDraft {
-                field: riff_backend::domain::MatchableField::Artist,
-                comparison: riff_backend::domain::Comparison::Is,
-                negated: false,
-                value: String::new(),
-            }));
-        }
-    });
-    state.smart_draft_rev.update(|rev| *rev += 1);
-}
-
-fn add_group(state: UiState, path: &[usize]) {
-    state.smart_draft.update(|draft| {
-        if let Some(draft) = draft
-            && let Some(boxed) = box_mut(&mut draft.root, path)
-        {
-            boxed.children.push(ChildDraft::Box(BoxDraft {
-                combine: Combine::All,
-                children: vec![ChildDraft::Rule(RuleDraft {
-                    field: riff_backend::domain::MatchableField::Artist,
-                    comparison: riff_backend::domain::Comparison::Is,
-                    negated: false,
-                    value: String::new(),
-                })],
-            }));
-        }
-    });
-    state.smart_draft_rev.update(|rev| *rev += 1);
-}
-
-/// Remove the child at `path` (the last index addresses the child in its
-/// parent box).
-fn remove_child(state: UiState, path: &[usize]) {
-    let Some((&at, parent)) = path.split_last() else {
-        return;
-    };
-    state.smart_draft.update(|draft| {
-        if let Some(draft) = draft
-            && let Some(boxed) = box_mut(&mut draft.root, parent)
-            && at < boxed.children.len()
-        {
-            boxed.children.remove(at);
-        }
-    });
-    state.smart_draft_rev.update(|rev| *rev += 1);
-}
-
-fn toggle_combine(state: UiState, path: &[usize]) {
-    state.smart_draft.update(|draft| {
-        if let Some(draft) = draft
-            && let Some(boxed) = box_mut(&mut draft.root, path)
-        {
-            boxed.combine = match boxed.combine {
-                Combine::All => Combine::Any,
-                Combine::Any => Combine::All,
-            };
-        }
-    });
-    state.smart_draft_rev.update(|rev| *rev += 1);
-}
-
-fn set_rule(state: UiState, box_path: &[usize], at: usize, edit: impl FnOnce(&mut RuleDraft)) {
-    state.smart_draft.update(|draft| {
-        if let Some(draft) = draft
-            && let Some(boxed) = box_mut(&mut draft.root, box_path)
+            && let Some(boxed) = draft.root.box_at_mut(path)
             && let Some(ChildDraft::Rule(rule)) = boxed.children.get_mut(at)
         {
             edit(rule);
@@ -578,19 +1442,85 @@ fn set_rule(state: UiState, box_path: &[usize], at: usize, edit: impl FnOnce(&mu
     });
 }
 
-fn cycle_field(state: UiState, box_path: &[usize], at: usize) {
-    set_rule(state, box_path, at, |rule| {
-        rule.field = rules::next_field(rule.field);
-        rule.comparison = rules::next_comparison(rule.field, rule.comparison);
+/// A buffer edit: lands on the draft, forgets a commit the edit moved past,
+/// and rebuilds nothing.
+fn write_rule(state: UiState, path: &[usize], at: usize, edit: impl FnOnce(&mut RuleDraft)) {
+    edit_rule(state, path, at, |rule| {
+        edit(rule);
+        rule.settle();
+    });
+}
+
+/// Enter in a well: commit the live buffers when they spell a whole answer.
+fn commit_live_rule(state: UiState, path: &[usize], at: usize) {
+    let mut committed = false;
+    edit_rule(state, path, at, |rule| committed = rule.commit_live());
+    if committed {
+        state.smart_draft_rev.update(|rev| *rev += 1);
+    }
+}
+
+/// A chosen answer: a yes/no half, a Library value or a picked date.
+fn commit_value(state: UiState, path: &[usize], at: usize, value: RuleValue) {
+    edit_rule(state, path, at, |rule| rule.commit(value));
+    state.smart_draft_rev.update(|rev| *rev += 1);
+}
+
+fn set_date(state: UiState, path: &[usize], at: usize, value: Option<CivilDateTime>) {
+    edit_rule(state, path, at, |rule| {
+        if let RuleValueDraft::DateTime(slot) = &mut rule.value {
+            *slot = value;
+        }
+        rule.committed = value.map(RuleValue::DateTime);
     });
     state.smart_draft_rev.update(|rev| *rev += 1);
 }
 
-fn cycle_comparison(state: UiState, box_path: &[usize], at: usize) {
-    set_rule(state, box_path, at, |rule| {
-        rule.comparison = rules::next_comparison(rule.field, rule.comparison);
+fn add_rule(state: UiState, path: &[usize]) {
+    state.smart_draft.update(|draft| {
+        if let Some(draft) = draft {
+            draft.root.add_rule(path);
+        }
     });
+    state.smart_row_reasons.set(Vec::new());
     state.smart_draft_rev.update(|rev| *rev += 1);
+}
+
+fn add_group(state: UiState, path: &[usize]) {
+    state.smart_draft.update(|draft| {
+        if let Some(draft) = draft {
+            draft.root.add_box(path);
+        }
+    });
+    state.smart_row_reasons.set(Vec::new());
+    state.smart_draft_rev.update(|rev| *rev += 1);
+}
+
+fn remove_child(state: UiState, path: &[usize], at: usize) {
+    state.smart_draft.update(|draft| {
+        if let Some(draft) = draft {
+            draft.root.remove_child(path, at);
+        }
+    });
+    state.smart_row_reasons.set(Vec::new());
+    state.smart_draft_rev.update(|rev| *rev += 1);
+}
+
+fn shift_child(state: UiState, path: &[usize], at: usize, up: bool) {
+    let to = if up { at.checked_sub(1) } else { Some(at + 1) };
+    let Some(to) = to else {
+        return;
+    };
+    let mut moved = false;
+    state.smart_draft.update(|draft| {
+        if let Some(draft) = draft {
+            moved = draft.root.move_child(path, at, to);
+        }
+    });
+    if moved {
+        state.smart_row_reasons.set(Vec::new());
+        state.smart_draft_rev.update(|rev| *rev += 1);
+    }
 }
 
 // --- Save and navigation ----------------------------------------------------
@@ -599,10 +1529,25 @@ fn save(model: Stored<UiModel>, state: UiState) {
     let Some(draft) = state.smart_draft.get() else {
         return;
     };
-    let name = match crate::model::judged_name(&draft.name, "Enter a list name") {
+    state.smart_status.set(None);
+    state.smart_name_reason.set(None);
+    let problems = draft.problems();
+    if !problems.is_empty() {
+        state.smart_row_reasons.set(problems);
+        state.smart_draft_rev.update(|rev| *rev += 1);
+        return;
+    }
+    state.smart_row_reasons.set(Vec::new());
+    if draft.rule_count() == 0 {
+        state
+            .smart_status
+            .set(Some("Add a rule to save this list.".to_owned()));
+        return;
+    }
+    let name = match crate::model::judged_name(&state.smart_name.get(), "Enter a list name") {
         Ok(name) => name,
         Err(reason) => {
-            state.smart_status.set(Some(reason));
+            state.smart_name_reason.set(Some(reason));
             return;
         }
     };
@@ -620,6 +1565,8 @@ fn save(model: Stored<UiModel>, state: UiState) {
     match saved {
         Ok(id) => {
             state.smart_status.set(None);
+            state.smart_row_reasons.set(Vec::new());
+            state.smart_name_reason.set(None);
             state.smart_editing.set(false);
             state.smart_confirm_discard.set(false);
             open_list(model, state, id);
@@ -642,13 +1589,16 @@ fn back(state: UiState) {
 }
 
 /// Abandon the editor: the flag, the draft and every line it carried go
-/// together. The editor is a stage occupant, so the navigation that lands
-/// another surface calls this rather than clearing the flag alone.
+/// together.
 pub(crate) fn close(state: UiState) {
     state.smart_editing.set(false);
     state.smart_confirm_discard.set(false);
     state.smart_status.set(None);
+    state.smart_name_reason.set(None);
+    state.smart_row_reasons.set(Vec::new());
     state.smart_draft.set(None);
+    state.smart_name.set(String::new());
+    clear_picker(state);
 }
 
 /// Navigate to a saved list: the nav's open slot and the pump's mirror of it.

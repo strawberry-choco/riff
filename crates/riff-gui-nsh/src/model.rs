@@ -550,16 +550,21 @@ pub(crate) fn judged_name(draft: &str, empty: &str) -> Result<String, String> {
 /// both need. Rows are read ascending through the seam's bounded window, the
 /// same order the list renders in.
 pub(crate) fn custom_list_ids(views: &mut SessionViews, id: &PlaylistId) -> Vec<TrackId> {
-    let total = views
-        .custom_list_count(id, TrackSort::NumberAsc, None)
-        .unwrap_or_default();
+    custom_list_ids_sorted(views, id, TrackSort::NumberAsc)
+}
+
+/// Every track id one custom smart list matches under `sort`, in the order the
+/// listing renders them — what the header's Play/Shuffle batch needs so it
+/// plays the order on screen. Rows are read through the same bounded window
+/// the virtual list reads.
+pub(crate) fn custom_list_ids_sorted(
+    views: &mut SessionViews,
+    id: &PlaylistId,
+    sort: TrackSort,
+) -> Vec<TrackId> {
+    let total = views.custom_list_count(id, sort, None).unwrap_or_default();
     (0..total)
-        .filter_map(|at| {
-            views
-                .custom_list_row(id, TrackSort::NumberAsc, None, at)
-                .ok()
-                .flatten()
-        })
+        .filter_map(|at| views.custom_list_row(id, sort, None, at).ok().flatten())
         .map(|track| track.id.clone())
         .collect()
 }

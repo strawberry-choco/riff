@@ -598,3 +598,176 @@ fn ordering_of(column: &FieldColumn, semantic: Semantic, placeholder: String) ->
     };
     format!("{} {operator} {placeholder}", column.column)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rusqlite::Connection;
+
+    /// One leaf Rule over the stored ids.
+    fn leaf(field: &str, operator: &str, negated: bool, value: Option<RuleValue>) -> RuleTree {
+        RuleTree::Rule {
+            field_id: field.to_owned(),
+            operator_id: operator.to_owned(),
+            negated,
+            value,
+        }
+    }
+
+    /// The ids the predicate matches over a tiny `tracks` table, so a negation
+    /// is proven against the rows it lets through rather than against the
+    /// shape of its SQL alone.
+    fn matched(predicate: &Predicate, rows: &[(i64, Option<i64>, Option<&str>)]) -> Vec<i64> {
+        let connection = Connection::open_in_memory().expect("an in-memory sqlite");
+        connection
+            .execute_batch(
+                "CREATE TABLE tracks (id INTEGER PRIMARY KEY, duration_nanos INTEGER, title TEXT);",
+            )
+            .expect("the miniature schema");
+        for (id, duration, title) in rows {
+            connection
+                .execute(
+                    "INSERT INTO tracks (id, duration_nanos, title) VALUES (?1, ?2, ?3)",
+                    rusqlite::params![id, duration, title],
+                )
+                .expect("a miniature row");
+        }
+        let sql = format!("SELECT id FROM tracks WHERE {} ORDER BY id", predicate.sql);
+        let mut statement = connection.prepare(&sql).expect("the predicate prepares");
+        let params: Vec<&dyn ToSql> = predicate
+            .params
+            .iter()
+            .map(|bound| bound as &dyn ToSql)
+            .collect();
+        statement
+            .query_map(params.as_slice(), |row| row.get::<_, i64>(0))
+            .expect("the predicate runs")
+            .map(|id| id.expect("an id"))
+            .collect()
+    }
+
+    /// The row set the duration tests read: 30 s, 60 s, 90 s, and a missing
+    /// duration.
+    const DURATIONS: &[(i64, Option<i64>, Option<&str>)] = &[
+        (1, Some(30_000_000_000), None),
+        (2, Some(60_000_000_000), None),
+        (3, Some(90_000_000_000), None),
+        (4, None, None),
+    ];
+
+    #[test]
+    fn a_negated_duration_greater_than_matches_the_complement_and_missing() {
+        let threshold = RuleValue::DurationMillis(60_000);
+        let positive = compile(
+            &leaf("duration", "greater_than", false, Some(threshold.clone())),
+            None,
+        )
+        .expect("a duration rule compiles");
+        assert_eq!(
+            matched(&positive, DURATIONS),
+            vec![3],
+            "greater than one minute"
+        );
+
+        let negated = compile(
+            &leaf("duration", "greater_than", true, Some(threshold)),
+            None,
+        )
+        .expect("a negated duration rule compiles");
+        assert!(
+            negated.sql.starts_with("NOT (coalesce(duration_nanos > "),
+            "the negation wraps the folded test: {}",
+            negated.sql
+        );
+        assert_eq!(
+            matched(&negated, DURATIONS),
+            vec![1, 2, 4],
+            "not greater than one minute is the complement, missing included"
+        );
+    }
+
+    #[test]
+    fn a_negated_duration_less_than_matches_the_complement_and_missing() {
+        let negated = compile(
+            &leaf(
+                "duration",
+                "less_than",
+                true,
+                Some(RuleValue::DurationMillis(60_000)),
+            ),
+            None,
+        )
+        .expect("a negated duration rule compiles");
+        assert!(negated.sql.starts_with("NOT (coalesce(duration_nanos < "));
+        assert_eq!(
+            matched(&negated, DURATIONS),
+            vec![2, 3, 4],
+            "not less than one minute is the complement, missing included"
+        );
+    }
+
+    /// Title rows: a tagged rock track, another tag, and an untagged track.
+    const TITLES: &[(i64, Option<i64>, Option<&str>)] = &[
+        (1, None, Some("Rock")),
+        (2, None, Some("Pop")),
+        (3, None, None),
+    ];
+
+    #[test]
+    fn a_negated_text_is_matches_everything_the_positive_does_not() {
+        let positive = compile(
+            &leaf(
+                "title",
+                "is",
+                false,
+                Some(RuleValue::Text("rock".to_owned())),
+            ),
+            None,
+        )
+        .expect("a text rule compiles");
+        assert_eq!(matched(&positive, TITLES), vec![1]);
+
+        let negated = compile(
+            &leaf(
+                "title",
+                "is",
+                true,
+                Some(RuleValue::Text("rock".to_owned())),
+            ),
+            None,
+        )
+        .expect("a negated text rule compiles");
+        assert_eq!(
+            matched(&negated, TITLES),
+            vec![2, 3],
+            "absent text folds into the empty string, so it is swept up by the Not"
+        );
+    }
+
+    #[test]
+    fn a_negated_text_contains_matches_everything_the_positive_does_not() {
+        let positive = compile(
+            &leaf(
+                "title",
+                "contains",
+                false,
+                Some(RuleValue::Text("ock".to_owned())),
+            ),
+            None,
+        )
+        .expect("a contains rule compiles");
+        assert_eq!(matched(&positive, TITLES), vec![1]);
+
+        let negated = compile(
+            &leaf(
+                "title",
+                "contains",
+                true,
+                Some(RuleValue::Text("ock".to_owned())),
+            ),
+            None,
+        )
+        .expect("a negated contains rule compiles");
+        assert_eq!(matched(&negated, TITLES), vec![2, 3]);
+    }
+}

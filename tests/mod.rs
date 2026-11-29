@@ -832,6 +832,13 @@ pub mod mocks {
         removed: Arc<Mutex<Vec<PathBuf>>>,
         /// How many `clear_library` calls landed.
         clears: Arc<Mutex<usize>>,
+        /// The id `save_smart_playlist` answers with — empty by default, which
+        /// is the "nothing changed" answer the other smart-list writes give.
+        smart_playlist_id: PlaylistId,
+        /// Every smart-list save this mock took, as `(name, tree)`, in call
+        /// order. Shared so a suite can read the write back after the store
+        /// has been boxed into the runtime.
+        smart_saves: Arc<Mutex<Vec<(String, SmartPlaylistTree)>>>,
     }
 
     impl Default for MockLibraryMutationStore {
@@ -852,6 +859,8 @@ pub mod mocks {
                 favorites: Arc::new(Mutex::new(Vec::new())),
                 removed: Arc::new(Mutex::new(Vec::new())),
                 clears: Arc::new(Mutex::new(0)),
+                smart_playlist_id: PlaylistId(String::new()),
+                smart_saves: Arc::new(Mutex::new(Vec::new())),
             }
         }
 
@@ -862,13 +871,25 @@ pub mod mocks {
         pub fn failing_refresh() -> Self {
             Self {
                 fail_tag_refresh: true,
-                refreshed: Arc::new(Mutex::new(Vec::new())),
-                batches: Arc::new(Mutex::new(Vec::new())),
-                played: Arc::new(Mutex::new(Vec::new())),
-                favorites: Arc::new(Mutex::new(Vec::new())),
-                removed: Arc::new(Mutex::new(Vec::new())),
-                clears: Arc::new(Mutex::new(0)),
+                ..Self::new()
             }
+        }
+
+        /// A mutation store whose `save_smart_playlist` answers with `id` — the
+        /// row a suite seeds in its query store, so the editor's Save lands on
+        /// the list the stage then reads back.
+        #[must_use]
+        pub fn with_smart_playlist(id: PlaylistId) -> Self {
+            Self {
+                smart_playlist_id: id,
+                ..Self::new()
+            }
+        }
+
+        /// A handle on every smart-list save this mock takes.
+        #[must_use]
+        pub fn smart_saves(&self) -> Arc<Mutex<Vec<(String, SmartPlaylistTree)>>> {
+            Arc::clone(&self.smart_saves)
         }
 
         /// Every Track handed to `apply_scan_batch`, flat, in call order.
@@ -967,14 +988,20 @@ pub mod mocks {
         // a mutation answers "nothing changed" and records nothing. A suite that
         // has to observe a save, a rename, a delete or a Duplicate uses a real
         // `SqliteStore` — the semantics are transactional and the fake has no
-        // transaction to give them.
+        // transaction to give them. A save is the one exception: its `(name,
+        // tree)` is recorded and its id is the one `with_smart_playlist` chose,
+        // which is what lets a headless flow land on a seeded row.
         fn save_smart_playlist(
             &mut self,
             _id: Option<&PlaylistId>,
-            _name: &str,
-            _tree: &SmartPlaylistTree,
+            name: &str,
+            tree: &SmartPlaylistTree,
         ) -> Result<PlaylistId, StoreError> {
-            Ok(PlaylistId(String::new()))
+            self.smart_saves
+                .lock()
+                .unwrap()
+                .push((name.to_owned(), tree.clone()));
+            Ok(self.smart_playlist_id.clone())
         }
 
         fn rename_smart_playlist(

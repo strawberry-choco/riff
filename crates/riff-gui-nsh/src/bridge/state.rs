@@ -12,7 +12,8 @@
 
 use nsh_core::element::{Signal, signal};
 use riff_backend::app::events::NoticePayload;
-use riff_backend::domain::TrackId;
+use riff_backend::app::state::TrackSort;
+use riff_backend::domain::{MatchableField, TrackId};
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -22,7 +23,7 @@ use crate::model::{
     SettingsPage, SettingsSnapshot, SidebarView, SmartListDetail, StageRows, TagDraft,
     TagEditTarget,
 };
-use crate::screens::smart_playlists::rules::SmartDraft;
+use crate::screens::smart_playlists::rules::{RuleProblem, SmartDraft};
 use crate::theme::Palette;
 
 /// The number of typed notices the signal's history keeps. The notices
@@ -157,6 +158,27 @@ pub struct UiState {
     pub smart_draft_rev: Signal<u64>,
     pub smart_status: Signal<Option<String>>,
     pub smart_confirm_discard: Signal<bool>,
+    /// The editor's name buffer, mirrored by the header's name field and the
+    /// draft. A separate signal so typing never rebuilds the tree.
+    pub smart_name: Signal<String>,
+    /// The reasons the last Save refused the draft's rows, each at the slot of
+    /// the row it is about.
+    pub smart_row_reasons: Signal<Vec<RuleProblem>>,
+    /// The reason the last Save refused the name, painted under the field.
+    pub smart_name_reason: Signal<Option<String>>,
+    /// The Library values the open "Choose…" picker read, and the field they
+    /// were read for — one read per open, never per frame.
+    pub smart_picker_field: Signal<Option<MatchableField>>,
+    pub smart_picker_texts: Signal<Arc<[String]>>,
+    pub smart_picker_numbers: Signal<Arc<[i64]>>,
+    /// The custom-list listing's sort, written by the pump and read by the
+    /// listing's own row window.
+    pub track_sort: Signal<TrackSort>,
+    /// The custom list header's rename band: whether it is open, its name
+    /// draft, and the refusal the last Save produced.
+    pub smart_renaming: Signal<bool>,
+    pub smart_rename_draft: Signal<String>,
+    pub smart_rename_error: Signal<Option<String>>,
     /// The custom list header's delete confirmation.
     pub smart_delete_confirm: Signal<bool>,
     /// The open custom list's live match total, built by the pump.
@@ -227,6 +249,16 @@ impl UiState {
             smart_draft_rev: signal(0),
             smart_status: signal(None),
             smart_confirm_discard: signal(false),
+            smart_name: signal(String::new()),
+            smart_row_reasons: signal(Vec::new()),
+            smart_name_reason: signal(None),
+            smart_picker_field: signal(None),
+            smart_picker_texts: signal(Arc::from([])),
+            smart_picker_numbers: signal(Arc::from([])),
+            track_sort: signal(TrackSort::default()),
+            smart_renaming: signal(false),
+            smart_rename_draft: signal(String::new()),
+            smart_rename_error: signal(None),
             smart_delete_confirm: signal(false),
             custom_list_total: signal(0),
             settings_page: signal(SettingsPage::default()),

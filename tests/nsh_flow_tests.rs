@@ -17,12 +17,18 @@ use riff_backend::app::StubThumbnailCache;
 use riff_backend::app::events::BackendEvents;
 use riff_backend::app::preferences::Preferences;
 use riff_backend::app::state::{LibrarySession, PlaybackSession};
-use riff_backend::app::store::{PlaylistEntry, PlaylistStore, StoreChanged, StoreGeneration};
+use riff_backend::app::store::{
+    CustomSmartPlaylist, PlaylistEntry, PlaylistStore, SmartPlaylistTree, StoreChanged,
+    StoreGeneration,
+};
 use riff_backend::app::transport::{ChannelTransport, Transport};
 use riff_backend::app::views::SessionViews;
 use riff_backend::composition::AppRuntime;
 use riff_backend::domain::Playlist;
-use riff_backend::domain::{Album, PlaybackCommand, PlaylistId, Track, TrackId};
+use riff_backend::domain::{
+    Album, Combine, Comparison, MatchableField, PlaybackCommand, PlaylistId, RootBox, Rule,
+    RuleBox, RuleChild, RuleValue, Track, TrackId,
+};
 use riff_gui_nsh::bridge::{UiModel, install};
 use riff_persistence::errors::StoreError;
 
@@ -161,6 +167,38 @@ impl PlaylistStore for FlowPlaylists {
     }
 }
 
+/// The id the flow runtime's smart-list write answers with — the row its query
+/// store seeds, so the editor's Save lands on the list the open stage reads
+/// back.
+fn probe_smart_list_id() -> PlaylistId {
+    PlaylistId("spl-probe-picks".to_owned())
+}
+
+/// The stored tree the flow runtime answers for its seeded smart list — the
+/// one rule the editor writes, so the list's count read has a readable tree.
+fn probe_smart_tree() -> SmartPlaylistTree {
+    SmartPlaylistTree::new(RootBox::new(RuleBox::new(Combine::All).with_children(
+        vec![RuleChild::Rule(Rule::new(
+            MatchableField::Artist,
+            Comparison::Contains,
+            Some(RuleValue::Text("Probe".to_owned())),
+        ))],
+    )))
+}
+
+/// The yes/no answer a saved tree's single Rule holds, as the readout's word:
+/// `yes`, `no`, or `other` for anything that is not a whole flag rule.
+fn smart_flag_word(tree: &SmartPlaylistTree) -> &'static str {
+    match tree.root().children() {
+        [RuleChild::Rule(rule)] => match rule.value() {
+            Some(RuleValue::YesNo(true)) => "yes",
+            Some(RuleValue::YesNo(false)) => "no",
+            _ => "other",
+        },
+        _ => "other",
+    }
+}
+
 /// The flow probe: the mock runtime with mutating playlists, under the real
 /// shell, plus readout buttons for facts only the engine thread holds.
 #[component]
@@ -215,6 +253,17 @@ pub(crate) fn FlowProbeApp() -> impl IntoElement {
             },
             albums: vec![album.clone()],
             paged_albums: vec![album],
+            // One saved smart list, the row the editor's Save answers with —
+            // so the stage it opens can show the name and the count.
+            custom_smart_playlists: vec![CustomSmartPlaylist::new(
+                probe_smart_list_id(),
+                "Probe Picks".to_owned(),
+                std::time::SystemTime::UNIX_EPOCH,
+            )],
+            custom_page: vec![one.clone(), two.clone()],
+            smart_playlist_trees: [(probe_smart_list_id(), probe_smart_tree())]
+                .into_iter()
+                .collect(),
             tracks_by_album: [(
                 ("Probe Artist".to_owned(), "Probe Album".to_owned()),
                 vec![one, two],
@@ -229,6 +278,8 @@ pub(crate) fn FlowProbeApp() -> impl IntoElement {
     let tag_edits = FakeTagEdits::new();
     let tags_handle = tag_edits.clone();
     let payload_handle = tag_edits.clone();
+    let smart_lists = MockLibraryMutationStore::with_smart_playlist(probe_smart_list_id());
+    let smart_saves = smart_lists.smart_saves();
 
     let runtime = AppRuntime {
         playback,
@@ -242,7 +293,7 @@ pub(crate) fn FlowProbeApp() -> impl IntoElement {
         quit_flag: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         settings: Box::new(settings_store),
         playlists: Box::new(playlists),
-        library_mutations: Box::new(MockLibraryMutationStore::new()),
+        library_mutations: Box::new(smart_lists),
         session_views: views,
         tag_edits: Box::new(tag_edits),
         passes: Box::new(RecordingPasses::default()),
@@ -259,6 +310,11 @@ pub(crate) fn FlowProbeApp() -> impl IntoElement {
     let tags_out = tags_line;
     let payload_line = signal(String::new());
     let payload_out = payload_line;
+    let smart_line = signal(String::new());
+    let smart_out = smart_line;
+    let smart_flag_line = signal(String::new());
+    let smart_flag_out = smart_flag_line;
+    let smart_saves_flag = Arc::clone(&smart_saves);
     let queue_len = move || state.playback.get().queue_len;
     let seed_state = state;
 
@@ -324,6 +380,31 @@ pub(crate) fn FlowProbeApp() -> impl IntoElement {
                 )
                 .child(
                     button()
+                        .test_id("flow-read-smart-save")
+                        .on_press(move || {
+                            let saves = smart_saves.lock_or_recover();
+                            let summary: Vec<String> = saves
+                                .iter()
+                                .map(|(name, tree)| format!("{name}:{}", tree.rule_count()))
+                                .collect();
+                            smart_out.set(format!("flow smart saves {}", summary.join(",")));
+                        })
+                        .child(text("read smart save")),
+                )
+                .child(
+                    button()
+                        .test_id("flow-read-smart-flag")
+                        .on_press(move || {
+                            let saves = smart_saves_flag.lock_or_recover();
+                            let word = saves
+                                .first()
+                                .map_or("none", |(_, tree)| smart_flag_word(tree));
+                            smart_flag_out.set(format!("flow smart flag {word}"));
+                        })
+                        .child(text("read smart flag")),
+                )
+                .child(
+                    button()
                         .test_id("flow-seed-queue")
                         .on_press(move || {
                             let _ = seed_state;
@@ -337,6 +418,8 @@ pub(crate) fn FlowProbeApp() -> impl IntoElement {
         .child(text(move || session_out.get()).test_id("flow-session"))
         .child(text(move || tags_out.get()).test_id("flow-tags"))
         .child(text(move || payload_line.get()).test_id("flow-payload"))
+        .child(text(move || smart_line.get()).test_id("flow-smart-save"))
+        .child(text(move || smart_flag_line.get()).test_id("flow-smart-flag"))
 }
 
 fn flow_desktop() -> EngineConfig {
@@ -399,6 +482,95 @@ fn a_navigation_row_closes_the_smart_list_editor() {
         .expect("the pressed row's stage lands");
     app.wait_for_gone("id:smart-editor", Duration::from_secs(3))
         .expect("the navigation closes the editor");
+}
+
+/// The editor's whole authoring loop through the production controls: a name,
+/// a field chosen from the searchable popup, a comparison, a typed needle, and
+/// one Save that lands on the saved list's own stage.
+#[test]
+fn a_custom_smart_list_is_authored_and_saved_from_the_editor() {
+    let mut app = Headless::start(flow_desktop()).unwrap();
+    app.wait_for("id:player-bar").unwrap();
+
+    app.press("id:smart-list-create").unwrap();
+    app.wait_for("id:smart-editor").unwrap();
+    app.type_text("id:smart-name", "Probe Picks").unwrap();
+
+    // The field: the popup's search narrows the catalog, then the item chooses.
+    app.press("id:smart-rule-field").unwrap();
+    app.wait_for("id:smart-field-search").unwrap();
+    app.type_text("id:smart-field-search", "Artist").unwrap();
+    app.press("role:option[Artist]").unwrap();
+
+    // The comparison: the field's own list.
+    app.press("id:smart-rule-comparison").unwrap();
+    app.press("role:option[contains]").unwrap();
+
+    // The root row's value well: `smart-rule-{slot}-value`, the root slot `-0`.
+    app.clear("id:smart-rule--0-value").unwrap();
+    app.type_text("id:smart-rule--0-value", "Probe").unwrap();
+
+    app.press("id:smart-save").unwrap();
+    app.wait_for_gone("id:smart-editor", Duration::from_secs(3))
+        .expect("a saved draft leaves the editor");
+    app.wait_for("id:custom-list-stage")
+        .expect("Save opens the list it wrote");
+    app.wait_for("id:custom-list-header >> text:Probe Picks")
+        .expect("the stage names the saved list");
+    app.wait_for("id:custom-list-header >> text:2 tracks")
+        .expect("the stage counts the saved list's tracks");
+
+    app.press("id:flow-read-smart-save").unwrap();
+    app.wait_for("text:flow smart saves Probe Picks:1")
+        .expect("one rule reached the store under the typed name");
+}
+
+#[test]
+fn a_favorite_rule_commits_yes_from_the_boolean_control() {
+    let mut app = Headless::start(flow_desktop()).unwrap();
+    app.wait_for("id:player-bar").unwrap();
+
+    app.press("id:smart-list-create").unwrap();
+    app.wait_for("id:smart-editor").unwrap();
+    app.type_text("id:smart-name", "Probe Picks").unwrap();
+
+    app.press("id:smart-rule-field").unwrap();
+    app.wait_for("id:smart-field-search").unwrap();
+    app.type_text("id:smart-field-search", "Favorite").unwrap();
+    app.press("role:option[Favorite]").unwrap();
+
+    // The field chip and the Boolean choice are separate targets with a real
+    // dead gap between them: a near-miss on the button cannot land on the
+    // select's box, so the press below is the button's.
+    let nodes = app.screen().layout_nodes();
+    let bounds = |id: &str| {
+        nodes
+            .iter()
+            .find(|node| node.test_id.as_deref() == Some(id))
+            .map(|node| node.bounds)
+            .unwrap_or_else(|| panic!("{id} lays out"))
+    };
+    let field = bounds("smart-rule-field");
+    let boolean = bounds("smart-rule-bool-no");
+    let gap = boolean.origin.x.0 - (field.origin.x.0 + field.size.width.0);
+    assert!(
+        gap >= riff_gui_nsh::theme::tokens::SPACE_MD,
+        "the field chip and the Boolean choice keep a real gap, got {gap}"
+    );
+
+    // The Boolean choice owns its own press: if the field select's box still
+    // reaches over it, this press lands on the select and the step fails.
+    app.press("id:smart-rule-bool-yes")
+        .expect("the Boolean choice takes the press, not the field select");
+    app.wait_for("text:2 songs")
+        .expect("pressing Yes commits `is favorite`, which the count line shows");
+
+    // Save writes the committed answer, not an empty row.
+    app.press("id:smart-save").unwrap();
+    app.wait_for("id:custom-list-stage").unwrap();
+    app.press("id:flow-read-smart-flag").unwrap();
+    app.wait_for("text:flow smart flag yes")
+        .expect("the saved tree holds YesNo(true)");
 }
 
 #[test]

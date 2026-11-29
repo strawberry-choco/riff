@@ -9,6 +9,7 @@
 //! session lock in a render binding.
 
 use nsh_base::input;
+use nsh_core::element::desktop::{MenuItem, popup_menu_at};
 use nsh_core::prelude::*;
 use riff_backend::app::MutexExt;
 use riff_backend::app::state::{BrowseMode, LibrarySection, LibrarySession, ViewMode};
@@ -424,48 +425,80 @@ fn nav_row(
     let active = move || is_active(state.nav.get(), &active_target);
     let selected_a11y = active.clone();
     let press_target = row.target.clone();
+    let menu_target = row.target.clone();
     let leading = row
         .glyph
         .map(|glyph| icon(glyph, Icon::ICON_SIZE, move || palette.get().ink_2).into_element());
-    ring_when(
-        view()
-            .on_press(move || apply(model, press_target.clone()))
-            .test_id(&id)
-            .label(label)
-            .accessibility_state(move || AccessibilityState {
-                selected: selected_a11y(),
-                ..AccessibilityState::default()
-            })
-            .flex_row()
-            .items_center()
-            .gap(px(tokens::SPACE_SM))
-            .py(px(tokens::SPACE_XS))
-            .px(px(tokens::SPACE_SM))
-            .rounded(px(tokens::RADIUS_SM))
-            .bg(move || {
-                if active() {
-                    palette.get().surface_3
-                } else {
-                    transparent_black()
-                }
-            })
-            .hover(|s| s.bg(move || palette.get().row_hover))
-            .children(leading)
-            .child(
-                text(move || row.label.clone())
-                    .text_sm()
-                    .flex_1()
-                    .truncate()
-                    .text_color(move || palette.get().ink_2),
-            )
-            .children(row.count.map(|count| {
-                text(move || count.to_string())
-                    .text_xs()
-                    .text_color(move || palette.get().ink_3)
-            })),
-        move || focus.is(Slot::Sidebar(at)),
-        palette,
-    )
+    let mut element = view()
+        .on_press(move || apply(model, press_target.clone()))
+        .test_id(&id)
+        .label(label)
+        .accessibility_state(move || AccessibilityState {
+            selected: selected_a11y(),
+            ..AccessibilityState::default()
+        })
+        .flex_row()
+        .items_center()
+        .gap(px(tokens::SPACE_SM))
+        .py(px(tokens::SPACE_XS))
+        .px(px(tokens::SPACE_SM))
+        .rounded(px(tokens::RADIUS_SM))
+        .bg(move || {
+            if active() {
+                palette.get().surface_3
+            } else {
+                transparent_black()
+            }
+        })
+        .hover(|s| s.bg(move || palette.get().row_hover))
+        .children(leading)
+        .child(
+            text(move || row.label.clone())
+                .text_sm()
+                .flex_1()
+                .truncate()
+                .text_color(move || palette.get().ink_2),
+        )
+        .children(row.count.map(|count| {
+            text(move || count.to_string())
+                .text_xs()
+                .text_color(move || palette.get().ink_3)
+        }));
+    if let SidebarTarget::CustomList(list) = menu_target {
+        element = element.on_context_menu(move |event: &ContextMenuEvent| {
+            custom_list_menu(model, state, list.clone(), event.page_position);
+        });
+    }
+    ring_when(element, move || focus.is(Slot::Sidebar(at)), palette)
+}
+
+/// A custom list row's menu, the egui row's four choices in their old order:
+/// open the rule editor, copy the list, rename it in the header band, or ask
+/// the header band to confirm its deletion.
+fn custom_list_menu(model: Stored<UiModel>, state: UiState, id: PlaylistId, at: Point<Points>) {
+    let edit_id = id.clone();
+    let duplicate_id = id.clone();
+    let rename_id = id.clone();
+    let delete_id = id;
+    let items = vec![
+        MenuItem::new("Edit").on_select(move || {
+            crate::screens::smart_playlists::editor::edit_list(model, state, edit_id.clone());
+        }),
+        MenuItem::new("Duplicate").on_select(move || {
+            crate::screens::smart_playlists::duplicate(model, state, &duplicate_id);
+        }),
+        MenuItem::new("Rename").on_select(move || {
+            crate::screens::smart_playlists::editor::close(state);
+            crate::screens::smart_playlists::editor::open_list(model, state, rename_id.clone());
+            crate::screens::smart_playlists::begin_rename(state, &rename_id);
+        }),
+        MenuItem::new("Delete")
+            .destructive(true)
+            .on_select(move || {
+                crate::screens::smart_playlists::request_delete(model, state, &delete_id);
+            }),
+    ];
+    drop(popup_menu_at(items, at));
 }
 
 /// Whether the row's selection is live, the egui sidebar's highlight

@@ -469,9 +469,9 @@ fn collection_target(stage: &StageKind, key: &str) -> Option<crate::menus::Colle
 
 /// The stage's empty copy: the egui columns' wording, the plain pair for a
 /// library that holds none of the entity, the filtered pair for a needle
-/// that matched nothing. The stages whose reads ignore the query (the
-/// Genres root and the genre drills — hit-scoped genre counts are the egui
-/// spec's isolated cut) carry the plain pair for both.
+/// that matched nothing. Every entity stage honors the needle, the Genres
+/// root and its drills through the genre-scoped hit reads, so a filtered
+/// pair answers there too.
 fn entity_copy(stage: &StageKind) -> ((&'static str, &'static str), (&'static str, &'static str)) {
     match stage {
         StageKind::ArtistsRoot => (
@@ -493,30 +493,21 @@ fn entity_copy(stage: &StageKind) -> ((&'static str, &'static str), (&'static st
                 "No genres yet",
                 "Genres come from your tracks' tags \u{2014} add music and rescan.",
             ),
-            (
-                "No genres yet",
-                "Genres come from your tracks' tags \u{2014} add music and rescan.",
-            ),
+            ("No matching genres", "Nothing in your library matches"),
         ),
         StageKind::GenreArtists { .. } => (
             (
                 "No artists in this genre",
                 "This genre has no artists in your library.",
             ),
-            (
-                "No artists in this genre",
-                "This genre has no artists in your library.",
-            ),
+            ("No matching artists", "Nothing in this genre matches"),
         ),
         StageKind::GenreArtistAlbums { .. } => (
             (
                 "No albums in this genre",
                 "This artist has no albums carrying this genre.",
             ),
-            (
-                "No albums in this genre",
-                "This artist has no albums carrying this genre.",
-            ),
+            ("No matching albums", "Nothing in this genre matches"),
         ),
         StageKind::Flat | StageKind::Tracks { .. } | StageKind::Folders => (
             ("Nothing here yet", "This selection has nothing to show."),

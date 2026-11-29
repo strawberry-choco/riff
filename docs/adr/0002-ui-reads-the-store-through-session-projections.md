@@ -145,3 +145,28 @@ two of this record's amendments described it as though it were.
   2026-09-06 amendment's per-projection rule. The two scoped hit reads that remain are
   scoped — they answer about one album's rows — so their signatures advertise no window
   and none is performed.
+
+## Amendment (2026-11-29)
+
+The decision above stands. One claim in the 2026-09-29 amendment no longer holds, and the
+reason it was true was a product gap rather than a read nobody wanted.
+
+- **The three genre-scoped hit reads have production callers again.** The Genres section
+  now honors the search needle like every other Library section. The Genres root lists the
+  genres carrying a hit track with their hit-track counts (`hit_genre_counts`), the genre's
+  Artists column the artists holding a genre-scoped hit (`hit_artists_in_genre`), and an
+  artist's Albums column that artist's genre-scoped hit albums (`hit_albums_in_genre`).
+  Those three ports keep their signatures unchanged, so the port narrowing this record
+  deferred is no longer a question.
+- **The seam's three new read methods are lists, not paged reads.** `hit_genres`,
+  `hit_genre_artists` and `hit_genre_albums` answer `Arc<[T]>` from the restored
+  `HitProjection` levels (`genre_counts`, `genre_artists`, `genre_albums`), each keyed by
+  its full (genre, query) signature per generation, exactly like the genre projection's own
+  levels. The two list ports materialize the genre's hit keys and slice in Rust, so a
+  window would save no store work, and every Genres column is built from a whole list
+  anyway.
+- **"No production caller" was the port's state, not a product decision.** The 2026-09-29
+  deletion was justified by the seam having no caller for those reads, which in turn was a
+  search scoping gap carried over from the egui columns, not a rule that genres never
+  filter. When a caller arrives, the reads and their projection levels come back rather
+  than the caller re-deriving the store's matching rules.

@@ -1230,7 +1230,7 @@ pub(crate) mod reads {
     use riff_backend::app::state::TrackSort;
     use riff_backend::app::store::{CustomSmartPlaylist, SortDirection};
     use riff_backend::domain::{
-        Album, Artist, Playlist, PlaylistId, SmartPlaylistKind, Track, TrackId,
+        Album, Artist, GenreCount, Playlist, PlaylistId, SmartPlaylistKind, Track, TrackId,
     };
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
@@ -1399,6 +1399,29 @@ pub(crate) mod reads {
         views.artist_albums_in_genre(artist, genre)
     }
 
+    // The genre-scoped hit reads: what the three Genres stages render under
+    // a query, each the hit-scoped sibling of the read above it.
+
+    pub(crate) fn hit_genres(views: &mut SessionViews, query: &str) -> Arc<[GenreCount]> {
+        views.hit_genres(query)
+    }
+
+    pub(crate) fn hit_genre_artists(
+        views: &mut SessionViews,
+        genre: &str,
+        query: &str,
+    ) -> Arc<[Artist]> {
+        views.hit_genre_artists(genre, query)
+    }
+
+    pub(crate) fn hit_genre_albums(
+        views: &mut SessionViews,
+        genre: &str,
+        query: &str,
+    ) -> Arc<[Album]> {
+        views.hit_genre_albums(genre, query)
+    }
+
     // The folder tree's reads, one cached answer per generation: the
     // children of an expanded folder, the tracks directly inside it, and
     // the two probes the egui node renderer gates and prunes with.
@@ -1456,10 +1479,10 @@ pub(crate) mod reads {
 /// drill reads are one generation-cached list each, the roots' rows are
 /// read ascending so the paged projections' window fetches stay sequential
 /// (the same discipline the row window keeps). The query filters per the
-/// backend's matching rules, the egui columns' scoping ported: the hit
-/// roots under a query, the Genres root never (hit-scoped genre counts are
-/// the egui spec's isolated cut), a name-hit drill expanding to its full
-/// list.
+/// backend's matching rules, and every stage honors it: the hit roots under
+/// a query, the Genres root and its drills through the genre-scoped hit
+/// reads, a name-hit drill expanding to its full list.
+#[allow(clippy::too_many_lines)]
 pub(crate) fn entity_rows(
     views: &mut SessionViews,
     stage: &StageKind,
@@ -1518,16 +1541,22 @@ pub(crate) fn entity_rows(
                 })
                 .collect()
         }
-        StageKind::GenresRoot => views
-            .genres()
-            .iter()
-            .map(|genre| EntityView {
-                cover_track: None,
-                key: genre.genre.clone(),
-                label: genre.genre.clone(),
-                detail: track_word(genre.tracks),
-            })
-            .collect(),
+        StageKind::GenresRoot => {
+            let genres = if query.is_empty() {
+                views.genres()
+            } else {
+                reads::hit_genres(views, query)
+            };
+            genres
+                .iter()
+                .map(|genre| EntityView {
+                    cover_track: None,
+                    key: genre.genre.clone(),
+                    label: genre.genre.clone(),
+                    detail: track_word(genre.tracks),
+                })
+                .collect()
+        }
         StageKind::ArtistAlbums { artist } => {
             let all = reads::artist_albums(views, artist);
             // A name-hit artist drills to *all* its albums (the downward
@@ -1551,26 +1580,45 @@ pub(crate) fn entity_rows(
             };
             albums.iter().map(|album| album_view(album, None)).collect()
         }
-        StageKind::GenreArtists { genre } => reads::artists_in_genre(views, genre)
-            .iter()
-            .map(|artist| {
-                let albums = reads::artist_albums_in_genre(views, &artist.name, genre);
-                EntityView {
-                    cover_track: albums
-                        .first()
-                        .and_then(|album| album.tracks.first())
-                        .cloned(),
-                    key: artist.name.clone(),
-                    label: artist.name.clone(),
-                    detail: album_word(albums.len()),
-                }
-            })
-            .collect(),
-        StageKind::GenreArtistAlbums { artist, genre } => {
-            reads::artist_albums_in_genre(views, artist, genre)
+        StageKind::GenreArtists { genre } => {
+            let artists = if query.is_empty() {
+                reads::artists_in_genre(views, genre)
+            } else {
+                reads::hit_genre_artists(views, genre, query)
+            };
+            artists
                 .iter()
-                .map(|album| album_view(album, None))
+                .map(|artist| {
+                    let albums = reads::artist_albums_in_genre(views, &artist.name, genre);
+                    EntityView {
+                        cover_track: albums
+                            .first()
+                            .and_then(|album| album.tracks.first())
+                            .cloned(),
+                        key: artist.name.clone(),
+                        label: artist.name.clone(),
+                        detail: album_word(artist.albums.len()),
+                    }
+                })
                 .collect()
+        }
+        StageKind::GenreArtistAlbums { artist, genre } => {
+            let albums: Vec<Album> = if query.is_empty() {
+                reads::artist_albums_in_genre(views, artist, genre)
+                    .as_ref()
+                    .to_vec()
+            } else {
+                // A genre-scoped hit album may belong to another artist in
+                // the same genre, so the genre's hit list is filtered down to
+                // this column's artist; a name-hit artist's albums all hit
+                // through their album artist, so the drill never dead-ends.
+                reads::hit_genre_albums(views, genre, query)
+                    .iter()
+                    .filter(|album| &album.artist == artist)
+                    .cloned()
+                    .collect()
+            };
+            albums.iter().map(|album| album_view(album, None)).collect()
         }
         // Track stages ride the row window; the folder tree renders itself.
         StageKind::Flat | StageKind::Tracks { .. } | StageKind::Folders => Vec::new(),

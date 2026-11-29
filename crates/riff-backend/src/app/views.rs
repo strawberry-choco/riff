@@ -82,6 +82,14 @@ const ARTIST_FIRST_TRACK_CACHE_CAP: usize = 1000;
 /// the total it returns is the listing's own.
 const COUNT_ROWS: usize = 0;
 
+/// The row bound the genre-scoped hit listings are read with. Both store
+/// reads behind them (`hit_artists_in_genre`, `hit_albums_in_genre`)
+/// materialize the genre's hit keys and slice in Rust, so there is no page
+/// to walk: the seam reads the whole list once per (genre, query) and
+/// caches it, exactly like the genre projection's own levels. The Genres
+/// section builds a whole column from one of these lists either way.
+const EVERY_ROW: usize = usize::MAX;
+
 /// The counts read model behind every sidebar row (design-handoff issue
 /// 05). Library-side fields carry the store's answer as of the latest
 /// generation; `folder_roots` mirrors the session's library-path list; the
@@ -686,6 +694,60 @@ impl SessionViews {
             || {
                 format!(
                     "Failed to load hit tracks for {album_title} in genre {genre:?} (query {query:?}) from the store"
+                )
+            },
+            || Arc::from([]),
+        )
+    }
+
+    /// Every genre carrying at least one hit track for `query`,
+    /// name-ascending, each with its hit-track count, cached per query per
+    /// generation — what the Genres root renders under a query, the
+    /// hit-scoped sibling of [`Self::genres`]. Empty on a store error.
+    pub fn hit_genres(&mut self, query: &str) -> Arc<[GenreCount]> {
+        let result = self
+            .hits
+            .genre_counts(query, &mut |q| self.queries.hit_genre_counts(q));
+        degrade(
+            result,
+            || format!("Failed to load hit genre counts (query {query:?}) from the store"),
+            || Arc::from([]),
+        )
+    }
+
+    /// The artists holding a genre-scoped hit for `query` in `genre`,
+    /// name-ascending, each with its genre-scoped hit-album keys, cached per
+    /// (genre, query) per generation — what the genre's Artists column
+    /// renders under a query. Empty on a store error.
+    pub fn hit_genre_artists(&mut self, genre: &str, query: &str) -> Arc<[Artist]> {
+        let result = self.hits.genre_artists(genre, query, &mut |g, q| {
+            self.queries.hit_artists_in_genre(g, q, 0, EVERY_ROW)
+        });
+        degrade(
+            result,
+            || {
+                format!(
+                    "Failed to load hit artists in genre {genre:?} (query {query:?}) from the store"
+                )
+            },
+            || Arc::from([]),
+        )
+    }
+
+    /// The albums holding a genre-scoped hit for `query` in `genre`, in
+    /// canonical browsing order, each carrying its genre-bearing hit track
+    /// ids, cached per (genre, query) per generation — what a genre artist's
+    /// Albums column keeps under a query (the caller filters by artist).
+    /// Empty on a store error.
+    pub fn hit_genre_albums(&mut self, genre: &str, query: &str) -> Arc<[Album]> {
+        let result = self.hits.genre_albums(genre, query, &mut |g, q| {
+            self.queries.hit_albums_in_genre(g, q, 0, EVERY_ROW)
+        });
+        degrade(
+            result,
+            || {
+                format!(
+                    "Failed to load hit albums in genre {genre:?} (query {query:?}) from the store"
                 )
             },
             || Arc::from([]),

@@ -4,7 +4,7 @@
 //! generation like the browsing/genre projections.
 
 use crate::app::store::{GenerationCache, StoreError, StoreGeneration};
-use crate::domain::{GenreCount, Track};
+use crate::domain::{Album, Artist, GenreCount, Track};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -16,6 +16,8 @@ struct HitLevels {
     album_name_hits: HashMap<(String, String, String), bool>,
     artist_name_hits: HashMap<(String, String), bool>,
     genre_counts: HashMap<String, Arc<[GenreCount]>>,
+    genre_artists: HashMap<(String, String), Arc<[Artist]>>,
+    genre_albums: HashMap<(String, String), Arc<[Album]>>,
 }
 
 /// Loader for one album's hit tracks (factored out for readability).
@@ -35,6 +37,12 @@ type ArtistNameHitLoader<'a> = &'a mut dyn FnMut(&str, &str) -> Result<bool, Sto
 
 /// Loader for the hit-scoped genre counts (factored out for readability).
 type GenreCountsLoader<'a> = &'a mut dyn FnMut(&str) -> Result<Vec<GenreCount>, StoreError>;
+
+/// Loader for a genre's hit-scoped artists (factored out for readability).
+type GenreArtistsLoader<'a> = &'a mut dyn FnMut(&str, &str) -> Result<Vec<Artist>, StoreError>;
+
+/// Loader for a genre's hit-scoped albums (factored out for readability).
+type GenreAlbumsLoader<'a> = &'a mut dyn FnMut(&str, &str) -> Result<Vec<Album>, StoreError>;
 
 /// Session Projection for the scoped hit reads (ADR 0002): every non-paged
 /// entity hit view — what a hit album's Tracks column and the drill-through
@@ -201,6 +209,54 @@ impl HitProjection {
             || loader(query).map(Arc::from),
             |levels, answer| {
                 levels.genre_counts.insert(key.clone(), Arc::clone(&answer));
+                answer
+            },
+        )
+    }
+
+    /// The artists carrying a hit within `genre` for `query`, cached per
+    /// (genre, query) per generation.
+    ///
+    /// # Errors
+    /// Propagates loader failures without touching the cache.
+    pub fn genre_artists(
+        &mut self,
+        genre: &str,
+        query: &str,
+        loader: GenreArtistsLoader<'_>,
+    ) -> Result<Arc<[Artist]>, StoreError> {
+        let key = (genre.to_string(), query.to_string());
+        self.cache.level(
+            &(),
+            |levels| levels.genre_artists.get(&key).cloned(),
+            || loader(genre, query).map(Arc::from),
+            |levels, answer| {
+                levels
+                    .genre_artists
+                    .insert(key.clone(), Arc::clone(&answer));
+                answer
+            },
+        )
+    }
+
+    /// The albums carrying a hit within `genre` for `query`, cached per
+    /// (genre, query) per generation.
+    ///
+    /// # Errors
+    /// Propagates loader failures without touching the cache.
+    pub fn genre_albums(
+        &mut self,
+        genre: &str,
+        query: &str,
+        loader: GenreAlbumsLoader<'_>,
+    ) -> Result<Arc<[Album]>, StoreError> {
+        let key = (genre.to_string(), query.to_string());
+        self.cache.level(
+            &(),
+            |levels| levels.genre_albums.get(&key).cloned(),
+            || loader(genre, query).map(Arc::from),
+            |levels, answer| {
+                levels.genre_albums.insert(key.clone(), Arc::clone(&answer));
                 answer
             },
         )

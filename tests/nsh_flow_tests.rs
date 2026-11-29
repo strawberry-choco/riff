@@ -375,6 +375,33 @@ fn a_playlist_is_created_renamed_and_deleted() {
 }
 
 #[test]
+fn the_smart_lists_plus_opens_the_editor_over_any_stage() {
+    let mut app = Headless::start(flow_desktop()).unwrap();
+    app.wait_for("id:player-bar").unwrap();
+
+    // The shell opens on a Library section, so the editor must take the stage
+    // from a view that has no smart list of its own.
+    app.wait_for("id:library-stage").unwrap();
+    app.press("id:smart-list-create").unwrap();
+    app.wait_for("id:smart-editor")
+        .expect("the plus puts the editor on the stage");
+}
+
+#[test]
+fn a_navigation_row_closes_the_smart_list_editor() {
+    let mut app = Headless::start(flow_desktop()).unwrap();
+    app.wait_for("id:player-bar").unwrap();
+    app.press("id:smart-list-create").unwrap();
+    app.wait_for("id:smart-editor").unwrap();
+
+    app.press("id:nav-albums").unwrap();
+    app.wait_for("id:column-albums")
+        .expect("the pressed row's stage lands");
+    app.wait_for_gone("id:smart-editor", Duration::from_secs(3))
+        .expect("the navigation closes the editor");
+}
+
+#[test]
 fn a_tag_edit_submits_one_request() {
     let mut app = Headless::start(flow_desktop()).unwrap();
     app.wait_for("id:track-row").unwrap();

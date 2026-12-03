@@ -367,13 +367,16 @@ pub(crate) fn duration_line(duration: Option<Duration>) -> String {
 /// One selection: the egui row's click write, through the library guard and
 /// mirrored to the selection signal outside the borrow (the sidebar's
 /// `apply` shape — a selection write mutates no store, so the pump is not
-/// its carrier).
+/// its carrier). The press is also what opens the inspector: a close
+/// dismisses the readout, and picking a row is how the user asks for it
+/// back.
 pub(crate) fn select_track(model: Stored<UiModel>, id: TrackId) {
-    let selection = model.with(|m| m.state.selection);
+    let (selection, inspector_open) = model.with(|m| (m.state.selection, m.state.inspector_open));
     model.with(|m| {
         m.rt.library.lock_or_recover().selected_track = Some(id.clone());
     });
     selection.set(Some(id));
+    inspector_open.set(true);
 }
 
 #[cfg(test)]

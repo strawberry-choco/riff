@@ -4,9 +4,16 @@
 //! `ui/app/selection_pane.rs` set. The selected track wins when a track row
 //! was pressed in any listing. Otherwise the deepest entity of the browser's
 //! drill-down path (`album > artist > genre`) is read out, each kind with its
-//! cover, title, secondary line, tag section and detail rows. With nothing
-//! selected it shows the empty state, the egui panel's `Nothing selected`
-//! copy.
+//! cover, title, secondary line, tag section and detail rows.
+//!
+//! The column is the selection's, not the window's: with nothing selected it
+//! does not mount at all, and the stage takes its width (the product's
+//! "fully hidden when nothing is selected"). A selection press mounts it; a
+//! 40 px header names the kind and carries the panel's one control, the
+//! close, which dismisses the readout until the next selection press. The
+//! empty state below is the leftover case the two rules cannot cover — a
+//! selection the store no longer carries — where the panel would otherwise
+//! paint facts that are gone.
 //!
 //! One readout shape for all four kinds. The panel's anatomy is stated once
 //! ([`readout_view`]) and each kind fills facts, so an entity readout cannot
@@ -37,9 +44,11 @@ use crate::theme::tokens;
 pub mod tag_editor;
 
 /// What the panel reads out: the selection, resolved to the facts the panel
-/// paints.
+/// paints. The header names the kind, so the readout can never introduce
+/// itself as an Album it is not.
 #[derive(Debug, Clone)]
 struct Readout {
+    kind: ReadoutKind,
     title: String,
     subtitle: String,
     /// The selection's cover identity: the track's own, the album's first
@@ -54,6 +63,28 @@ struct Readout {
     /// a track readout, the album on an album readout. `None` on the kinds
     /// that carry no tags of their own.
     edit: Option<TagEditTarget>,
+}
+
+/// Which of the four selections a readout shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ReadoutKind {
+    Track,
+    Album,
+    Artist,
+    Genre,
+}
+
+impl ReadoutKind {
+    /// The header's word, in the section-label spelling the panel's own
+    /// `TAGS` and `DETAILS` labels use.
+    fn label(self) -> &'static str {
+        match self {
+            Self::Track => "TRACK",
+            Self::Album => "ALBUM",
+            Self::Artist => "ARTIST",
+            Self::Genre => "GENRE",
+        }
+    }
 }
 
 /// One tag row's display state. The `Tag Aggregation` rule as a value, so a
@@ -86,14 +117,37 @@ struct TagRow {
     value: TagValue,
 }
 
-/// The panel: the column and its content. The egui column renders only
-/// while a selection exists; here it stays mounted and shows the empty
-/// state instead (the acceptance's no-selection surface).
+/// The panel: the column and its content, mounted only while it has a
+/// readout to paint. With no selection — or with the readout dismissed —
+/// the stage takes the width instead of a column saying it has nothing to
+/// say.
 pub fn panel(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
-    let palette = state.palette;
     request_cover_on_selection(model, state);
     tag_editor::install(model, state);
     close_editor_on_selection_move(model, state);
+    dynamic(move || {
+        if !state.inspector_open.get() || !has_selection(state) {
+            return view().into_element();
+        }
+        column(model, state).into_element()
+    })
+}
+
+/// Whether the library holds a selection for the panel to read out: the
+/// selected track, or the browser path's deepest entry. The cheap form of
+/// [`resolve`]'s rule — the column's mount asks this every time the
+/// selection moves, and it must not read the store to answer. The facts
+/// themselves still come from [`resolve`], which answers `None` when the
+/// store no longer carries what the signals name.
+fn has_selection(state: UiState) -> bool {
+    state.selection.get().is_some() || !state.nav.get().browser_path.is_empty()
+}
+
+/// The column: the header strip over the scrolling readout. The body keeps
+/// its `when` over the tag editor's slot, so a readout re-query never
+/// remounts an open draft's fields.
+fn column(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
+    let palette = state.palette;
     view()
         .w(px(tokens::INSPECTOR_WIDTH))
         .flex_col()
@@ -101,6 +155,7 @@ pub fn panel(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
         .border_color(move || palette.get().line)
         .bg(move || palette.get().surface)
         .test_id("inspector")
+        .child(header(model, state))
         .child(
             scroll()
                 .flex_1()
@@ -123,6 +178,63 @@ pub fn panel(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
         )
 }
 
+/// The header: the selection's kind at the left, the panel's close at the
+/// right. It resolves through the same [`resolve`] the body does, so the
+/// word cannot name a kind the body is not showing.
+fn header(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
+    let palette = state.palette;
+    dynamic(move || {
+        let Some(readout) = resolve(model, state) else {
+            return view().into_element();
+        };
+        view()
+            .flex_row()
+            .items_center()
+            .gap(px(tokens::SPACE_MD))
+            .px(px(tokens::SPACE_LG))
+            .py(px(tokens::SPACE_MD))
+            .test_id("inspector-header")
+            .child(
+                text(readout.kind.label())
+                    .flex_1()
+                    .text_xs()
+                    .text_color(move || palette.get().ink_3)
+                    .test_id("inspector-kind"),
+            )
+            .child(close_control(model, state))
+            .into_element()
+    })
+}
+
+/// The header's close: the panel's one control, 24 px square around the
+/// 14 px glyph.
+fn close_control(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
+    let palette = state.palette;
+    view()
+        .on_press(move || close(model, state))
+        .test_id("inspector-close")
+        .label("Close the inspector")
+        .w(px(tokens::INSPECTOR_CLOSE))
+        .h(px(tokens::INSPECTOR_CLOSE))
+        .items_center()
+        .justify_center()
+        .rounded(px(tokens::RADIUS_SM))
+        .hover(|s| s.bg(move || palette.get().row_hover))
+        .child(icon(Icon::Close, tokens::TEXT_SM, move || {
+            palette.get().ink_3
+        }))
+}
+
+/// Close: a dismissal, not a mode. The selection stays where it is and the
+/// stage takes the width back; the next press on a row — the act that asked
+/// for the panel in the first place — opens it again (`select_track` and
+/// `select_entity` both raise the flag). An open tag draft closes with the
+/// panel: hiding the form would leave a draft no surface can reach.
+fn close(model: Stored<UiModel>, state: UiState) {
+    tag_editor::cancel(model);
+    state.inspector_open.set(false);
+}
+
 /// The editor follows the selection: picking another row closes the open
 /// draft, the egui reconciliation's rule. The live readout answers for both
 /// kinds, so a nav path move closes an album session and a row press closes a
@@ -143,7 +255,8 @@ fn close_editor_on_selection_move(model: Stored<UiModel>, state: UiState) {
 }
 
 /// The no-selection state: the egui panel's copy, through the shared empty
-/// state.
+/// state. Reachable only when a signal names a selection the store no
+/// longer carries — the column does not mount with nothing selected.
 fn nothing_selected(palette: Signal<crate::theme::Palette>) -> impl IntoElement {
     empty_state::state(palette, "Nothing selected", || {
         "Select a track in the browser to see it here.".to_owned()
@@ -187,6 +300,7 @@ fn resolve(model: Stored<UiModel>, state: UiState) -> Option<Readout> {
 fn readout_view(model: Stored<UiModel>, state: UiState, readout: Readout) -> impl IntoElement {
     let palette = state.palette;
     let Readout {
+        kind: _,
         title,
         subtitle,
         art,
@@ -358,6 +472,7 @@ fn detail_row(
 /// `track_inspector` served.
 fn track_readout(track: &Track) -> Readout {
     Readout {
+        kind: ReadoutKind::Track,
         title: track.metadata.display_title(&track.file_path),
         subtitle: track.metadata.display_artist(),
         art: Some(track.id.clone()),
@@ -400,6 +515,7 @@ fn album_readout(views: &mut SessionViews, artist: &str, title: &str) -> Option<
         },
     );
     Some(Readout {
+        kind: ReadoutKind::Album,
         title: title.to_owned(),
         subtitle: year.map_or_else(
             || artist.to_owned(),
@@ -450,6 +566,7 @@ fn artist_readout(views: &mut SessionViews, name: &str) -> Option<Readout> {
     let count = albums.len();
     let tracks: usize = albums.iter().map(|album| album.tracks.len()).sum();
     Some(Readout {
+        kind: ReadoutKind::Artist,
         title: name.to_owned(),
         subtitle: album_word(count),
         art: albums
@@ -469,6 +586,7 @@ fn artist_readout(views: &mut SessionViews, name: &str) -> Option<Readout> {
 fn genre_readout(views: &mut SessionViews, genre: &str) -> Option<Readout> {
     let tracks = reads::genre_track_count(views, genre)?;
     Some(Readout {
+        kind: ReadoutKind::Genre,
         title: genre.to_owned(),
         subtitle: track_word(tracks),
         art: None,

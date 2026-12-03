@@ -763,16 +763,19 @@ fn a_row_press_selects_and_the_inspector_follows() {
     let mut app = Headless::start(list_desktop()).unwrap();
     app.wait_for("id:track-list").unwrap();
     app.wait_for("text:Probe 000").expect("rows primed");
-    app.wait_for("text:Nothing selected")
-        .expect("the empty inspector");
+    assert_eq!(
+        app.screen().count("id:inspector").unwrap(),
+        0,
+        "nothing selected, no column"
+    );
 
     app.press("id:track-row >> nth=0").unwrap();
-    app.wait_for("text:Probe 000").unwrap();
-    app.wait_for_gone("text:Nothing selected", Duration::from_secs(2))
-        .unwrap();
+    app.wait_for("id:inspector >> text:Probe 000")
+        .expect("the press mounted the readout");
 
     app.press("id:track-row >> nth=1").unwrap();
-    app.wait_for("text:Probe 001").unwrap();
+    app.wait_for("id:inspector >> text:Probe 001")
+        .expect("the readout followed the selection");
 
     // The band follows the selection: the pressed row paints it, the other
     // does not.
@@ -786,6 +789,38 @@ fn a_row_press_selects_and_the_inspector_follows() {
         first.is_none_or(|style| style.background_color.is_none()),
         "the deselected row's band drops"
     );
+}
+
+/// The inspector belongs to the selection, not to the window: with nothing
+/// selected it does not mount and the stage owns the width, a press mounts
+/// it under its kind header, and the header's close dismisses it — the
+/// selection surviving, the next press on the row bringing the readout
+/// back.
+#[test]
+fn the_inspector_mounts_on_selection_and_closes() {
+    let mut app = Headless::start(list_desktop()).unwrap();
+    app.wait_for("id:track-list").unwrap();
+    app.wait_for("text:Probe 000").expect("rows primed");
+
+    app.press("id:track-row >> nth=0").unwrap();
+    app.wait_for("id:inspector >> text:TRACK")
+        .expect("the track readout names its kind");
+    app.wait_for("id:inspector-close")
+        .expect("the header carries the close");
+
+    app.press("id:inspector-close").unwrap();
+    app.wait_for_gone("id:inspector", Duration::from_secs(2))
+        .expect("the close dismissed the column");
+    let row = app.screen().view_style("id:track-row >> nth=0").unwrap();
+    assert!(
+        row.is_some_and(|style| style.background_color.is_some()),
+        "the close is view state only: the row keeps its selection"
+    );
+
+    // The way back is the act that opened it: a press on the row.
+    app.press("id:track-row >> nth=0").unwrap();
+    app.wait_for("id:inspector")
+        .expect("the press mounted the readout again");
 }
 
 #[test]
@@ -915,19 +950,22 @@ fn the_traversal_reaches_the_list_and_enter_selects() {
     let mut app = Headless::start(list_desktop()).unwrap();
     app.wait_for("id:track-list").unwrap();
     app.wait_for("text:Probe 000").expect("rows primed");
-    app.wait_for("text:Nothing selected")
-        .expect("the inspector opens empty");
+    assert_eq!(
+        app.screen().count("id:inspector").unwrap(),
+        0,
+        "the inspector is a selection's, not the window's"
+    );
 
     // Through the chrome ring (7) and the sidebar's ten rows, into the
     // list; the step reveals the focused row and Enter selects it —
     // asserted by the selection's own facts, not by row 0's text (which
-    // the mount already shows): the inspector's empty state goes, and the
-    // focused row's band paints.
+    // the mount already shows): the readout mounts, and the focused row's
+    // band paints.
     for _ in 0..(7 + 10) {
         app.press_key("down").unwrap();
     }
     app.press_key("enter").unwrap();
-    app.wait_for_gone("text:Nothing selected", Duration::from_secs(2))
+    app.wait_for("id:inspector")
         .expect("Enter selected the focused row");
     let first = app.screen().view_style("id:track-row >> nth=0").unwrap();
     assert!(
@@ -1555,8 +1593,8 @@ fn selecting_an_album_opens_its_readout_in_the_inspector() {
         .expect("the two tracks' titles aggregate to (different)");
     app.wait_for("id:inspector >> text:2")
         .expect("the album's track count");
-    app.wait_for_gone("text:Nothing selected", Duration::from_secs(2))
-        .expect("the empty state gave way to the album readout");
+    app.wait_for("id:inspector >> text:ALBUM")
+        .expect("the header names the readout's kind");
     app.wait_for("id:tag-edit-open")
         .expect("the album readout offers the tag editor");
 
@@ -1619,8 +1657,7 @@ fn the_search_filters_the_flat_list_and_escape_restores() {
 
     // A needle the store matches nothing against: the listing empties and
     // the shared empty block paints the filtered copy, the needle quoted in
-    // the hint — the copy only the filtered branch produces (`id:empty-state`
-    // is already on screen from the inspector's no-selection block).
+    // the hint — the copy only the filtered branch produces.
     app.press("id:set-nomatch-query").unwrap();
     app.wait_for("text:No matching tracks")
         .expect("the filtered empty title");
@@ -1858,7 +1895,7 @@ fn a_stage_switch_clears_the_list_focus() {
         app.press_key("down").unwrap();
     }
     app.press_key("enter").unwrap();
-    app.wait_for_gone("text:Nothing selected", Duration::from_secs(2))
+    app.wait_for("id:inspector")
         .expect("Enter selected a track row in the list");
 
     app.press("id:nav-artists").unwrap();

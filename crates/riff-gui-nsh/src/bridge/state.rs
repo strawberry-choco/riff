@@ -119,6 +119,11 @@ pub struct UiState {
     /// Whether the Up Next panel shows above the player bar, mirrored from
     /// the session's `queue_open` so the toggle's write repaints the shell.
     pub queue_open: Signal<bool>,
+    /// Whether the inspector column shows, while the library holds a
+    /// selection for it to read out. A row press opens it and its header's
+    /// close dismisses it — view state, so no store row carries it: the
+    /// inspector is a readout of a selection, never a panel of its own.
+    pub inspector_open: Signal<bool>,
     /// The custom smart playlists the editor and the sidebar's SMART LISTS
     /// section read; written by the pump when the playlist generation or the
     /// library moves, and after a save.
@@ -234,6 +239,7 @@ impl UiState {
             folder_selected: signal(None),
             tag_edit: signal(None),
             queue_open: signal(false),
+            inspector_open: signal(true),
             custom_lists: signal(Arc::from([])),
             playlist_detail: signal(None),
             playlist_creating: signal(false),

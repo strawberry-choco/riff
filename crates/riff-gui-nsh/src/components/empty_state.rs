@@ -1,7 +1,7 @@
 //! The empty state: the one block every empty surface paints instead of
 //! nothing — the egui crate's `ui/browser.rs` `empty_state` (title over
-//! hint, centered, muted). The inspector's no-selection state and an empty
-//! listing share it; the caller supplies the copy.
+//! hint, centered, muted). An empty listing and the inspector's stale
+//! selection share it; the caller supplies the copy.
 
 use nsh_core::prelude::*;
 

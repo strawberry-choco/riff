@@ -115,6 +115,9 @@ pub const COLUMN_MIN_W: f32 = 200.0;
 pub const LAST_COLUMN_MIN_W: f32 = 320.0;
 /// Width of the collapsible inspector (the former selection panel).
 pub const INSPECTOR_WIDTH: f32 = 300.0;
+/// The inspector header's close target: 24 px square — the header's own
+/// control box, around a [`TEXT_SM`] glyph.
+pub const INSPECTOR_CLOSE: f32 = 24.0;
 /// Height of a track-listing row, and the row estimate the virtual list
 /// lays unmeasured rows out with (the plan's N6 line).
 pub const ROW_H: f32 = 44.0;

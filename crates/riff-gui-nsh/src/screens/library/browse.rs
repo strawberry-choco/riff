@@ -430,10 +430,12 @@ fn entity_row(
 /// the stage table and the row highlights read it) and to the selection
 /// signal outside the borrow. `select_at` clears the track selection: the
 /// two selections are mutually exclusive, and the signal follows the
-/// session the same way the row presses' mirror does.
+/// session the same way the row presses' mirror does. The press opens the
+/// inspector, the way a track row's press does.
 pub fn select_entity(model: Stored<UiModel>, level: usize, selection: BrowserSelection) {
     let nav_signal = model.with(|m| m.state.nav);
     let selection_signal = model.with(|m| m.state.selection);
+    let inspector_open = model.with(|m| m.state.inspector_open);
     let mut nav = nav_signal.get();
     nav = model.with(|m| {
         let mut library = m.rt.library.lock_or_recover();
@@ -443,6 +445,7 @@ pub fn select_entity(model: Stored<UiModel>, level: usize, selection: BrowserSel
     });
     nav_signal.set(nav);
     selection_signal.set(None);
+    inspector_open.set(true);
 }
 
 /// The selection a row's key denotes, at the depth its stage renders: the

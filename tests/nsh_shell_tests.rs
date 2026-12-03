@@ -798,11 +798,13 @@ fn the_selection_survives_recycling() {
     app.wait_for("text:Probe 000").unwrap();
 
     // Away: far enough that every cell the selection was bound to is
-    // recycled into other rows.
+    // recycled into other rows. Which deep row the clamped offset lands on
+    // depends on the list's height (the sort header took 28px of it), so
+    // the wait names the neighbourhood, not one index.
     for _ in 0..8 {
         app.scroll("id:track-list", px(1000.0)).unwrap();
     }
-    app.wait_for("text:Probe 160").expect("scrolled deep");
+    app.wait_for("text:/^Probe 1[6-9]/").expect("scrolled deep");
 
     // Back: the same rows, re-bound by fresh cells.
     for _ in 0..8 {

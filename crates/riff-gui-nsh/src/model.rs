@@ -287,6 +287,17 @@ impl StageKind {
         )
     }
 
+    /// Whether the stage is a section root's entity listing (Artists,
+    /// Albums, Genres) rather than a drill column's — the split the browser's
+    /// two A–Z directions follow, so each group can be flipped on its own.
+    #[must_use]
+    pub fn is_root_listing(&self) -> bool {
+        matches!(
+            self,
+            Self::ArtistsRoot | Self::AlbumsRoot | Self::GenresRoot
+        )
+    }
+
     /// Whether the stage keeps a remembered scroll position. Section roots
     /// remember; every deeper column, the Tracks column included, resets on
     /// a selection or content change (the egui scroll-memory contract).
@@ -1499,7 +1510,7 @@ pub(crate) fn entity_rows(
     } else {
         SortDirection::Ascending
     };
-    let rows: Vec<EntityView> = match stage {
+    let mut rows: Vec<EntityView> = match stage {
         StageKind::ArtistsRoot => {
             let count = if query.is_empty() {
                 reads::artist_count(views, direction)
@@ -1628,6 +1639,15 @@ pub(crate) fn entity_rows(
         // Track stages ride the row window; the folder tree renders itself.
         StageKind::Flat | StageKind::Tracks { .. } | StageKind::Folders => Vec::new(),
     };
+    // The two roots ask their paged reads for the direction, so they arrive
+    // ordered. Every other entity stage reads its whole list in canonical
+    // order, and the descending order is that list's **exact reversal** —
+    // the view seam's own contract for the albums, the genres and both genre
+    // drills — so the reversal is the honest Z–A, not a second collation
+    // that could disagree with the roots beside it.
+    if desc && !matches!(stage, StageKind::ArtistsRoot | StageKind::AlbumsRoot) {
+        rows.reverse();
+    }
     rows.into()
 }
 

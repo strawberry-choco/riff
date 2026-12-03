@@ -118,6 +118,11 @@ pub const INSPECTOR_WIDTH: f32 = 300.0;
 /// Height of a track-listing row, and the row estimate the virtual list
 /// lays unmeasured rows out with (the plan's N6 line).
 pub const ROW_H: f32 = 44.0;
+/// `--riff-header-h` — 28 px: the strip above a listing that carries its
+/// sort control. The egui browser column's `HEADER_H`, carried over: tall
+/// enough for a 12 px label in its own 6 px-radius press target, short
+/// enough that it reads as a header rather than a second row.
+pub const HEADER_H: f32 = 28.0;
 /// The leading cover tile in a track-listing row: the egui store's
 /// `ROW_H - 8` square, carried over.
 pub const ROW_COVER: f32 = 32.0;

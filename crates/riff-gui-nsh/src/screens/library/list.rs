@@ -81,7 +81,12 @@ pub fn stage(
             test_id: "track-list",
         },
     );
-    crate::screens::library::browse::stage_shell(model, state, listing)
+    crate::screens::library::browse::stage_shell_with_header(
+        model,
+        state,
+        Some(crate::components::sort_header::track_sort_bar(model, state).into_element()),
+        listing,
+    )
 }
 
 /// Which listing a track stage renders and what it says when empty — the

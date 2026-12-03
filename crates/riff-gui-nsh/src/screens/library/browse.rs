@@ -38,19 +38,30 @@ pub(crate) fn stage_shell(
     state: UiState,
     listing: impl IntoElement,
 ) -> impl IntoElement {
+    stage_shell_with_header(model, state, None, listing)
+}
+
+/// The same shell with a header strip above the listing: the track stages
+/// pass their sort bar here, so the control sits on the listing's own 12 px
+/// gutter rather than inside the virtual list it heads.
+pub(crate) fn stage_shell_with_header(
+    model: Stored<UiModel>,
+    state: UiState,
+    header: Option<AnyElement>,
+    listing: impl IntoElement,
+) -> impl IntoElement {
     let palette = state.palette;
+    let column = view().flex_1().flex_col().p(px(tokens::SPACE_LG));
+    let column = match header {
+        Some(header) => column.child(header),
+        None => column,
+    };
     view()
         .flex_1()
         .flex_row()
         .test_id("library-stage")
         .bg(move || palette.get().surface_row)
-        .child(
-            view()
-                .flex_1()
-                .flex_col()
-                .p(px(tokens::SPACE_LG))
-                .child(listing),
-        )
+        .child(column.child(listing))
         .child(crate::screens::inspector::panel(model, state))
 }
 
@@ -119,6 +130,29 @@ fn column(
         .into_element(),
         _ => entity_listing(model, state, kind.clone()).into_element(),
     };
+    // Every column heads with its own order control: a track column with the
+    // four-way track menu, an entity column with the A–Z toggle that flips
+    // its group's direction (the section roots' or the drill columns').
+    let header = match &kind {
+        StageKind::Tracks { .. } => {
+            Some(crate::components::sort_header::track_sort_bar(model, state).into_element())
+        }
+        entity if entity.is_entity_listing() => {
+            let rows_kind = kind.clone();
+            let rows_signal = state.columns;
+            let total = move || stage_rows(rows_signal, &rows_kind).len();
+            Some(
+                crate::components::sort_header::entity_sort_bar(model, state, kind.clone(), total)
+                    .into_element(),
+            )
+        }
+        _ => None,
+    };
+    let body = view().flex_1().flex_col().p(px(tokens::SPACE_LG));
+    let body = match header {
+        Some(header) => body.child(header),
+        None => body,
+    };
     view()
         .flex_col()
         .min_w(px(0.0))
@@ -135,13 +169,7 @@ fn column(
         })
         .border_color(move || palette.get().line)
         .test_id(column_test_id(&kind))
-        .child(
-            view()
-                .flex_1()
-                .flex_col()
-                .p(px(tokens::SPACE_LG))
-                .child(listing),
-        )
+        .child(body.child(listing))
         .into_element()
 }
 
@@ -165,9 +193,15 @@ fn column_test_id(kind: &StageKind) -> &'static str {
 fn entity_listing(model: Stored<UiModel>, state: UiState, kind: StageKind) -> impl IntoElement {
     let palette = state.palette;
     let restore_armed = stored(true);
+    // The last range the list reported as viewable. A direction flip re-reads
+    // the rows behind the same indices, so no new report arrives and the
+    // covers would stay placeholders; the effect below re-asks over this range
+    // whenever the columns move.
+    let shown = stored((0_usize, 0_usize));
     let list = element_ref();
     let memory_stage = kind.clone();
     let covers_kind = kind.clone();
+    let effect_kind = kind.clone();
     let remembers_scroll = kind.remembers_scroll();
     let rows_signal = state.columns;
     let rows_for = {
@@ -177,6 +211,11 @@ fn entity_listing(model: Stored<UiModel>, state: UiState, kind: StageKind) -> im
     let count_rows = rows_for.clone();
     let (plain, filtered) = entity_copy(&kind);
     let empty = search::empty_state_for(palette, move || state.search.get(), plain, filtered);
+    effect(move || {
+        // Subscribes the column batches; a sort flip writes them.
+        let _ = state.columns.get();
+        want_entity_covers(model, &state, &effect_kind, shown.get());
+    });
     virtual_list(
         move || count_rows().len(),
         move |at| {
@@ -192,6 +231,7 @@ fn entity_listing(model: Stored<UiModel>, state: UiState, kind: StageKind) -> im
     .test_id("entity-list")
     .on_viewable_items_change(move |items: &ViewableItems| {
         if let Some(viewable) = items.viewable {
+            shown.replace(viewable);
             if remembers_scroll {
                 restore_position(model, &state, &memory_stage, list, restore_armed);
                 remember_position(model, &state, &memory_stage, viewable.0);

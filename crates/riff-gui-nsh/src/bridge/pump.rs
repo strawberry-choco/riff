@@ -77,6 +77,19 @@ struct TickOutcome {
     pass_progress: Option<(usize, usize)>,
     pass_status: Option<String>,
     track_sort: Option<TrackSort>,
+    entity_desc: Option<(bool, bool)>,
+}
+
+/// The content identity a stage rebuild is keyed against: the column plan,
+/// the search needle, the listing's sort and the entity columns' two
+/// directions (the section roots' first, then the drill columns'). One
+/// value, because the listing moves when any part of it moves.
+#[derive(Clone, PartialEq, Eq)]
+struct StageStamp {
+    plan: Vec<StageKind>,
+    query: String,
+    track_sort: TrackSort,
+    entity_desc: (bool, bool),
 }
 
 /// The pump's per-tick comparison state: what the last tick saw, so a tick
@@ -92,10 +105,8 @@ pub(crate) struct PumpCache {
     primed: bool,
     list_total: usize,
     list_revision: u64,
-    /// The column plan the last build served, the search needle, the listing
-    /// sort and the entity roots' direction — the content identity a move
-    /// rebuilds against.
-    stage: Option<(Vec<StageKind>, String, TrackSort, bool)>,
+    /// The content identity the last build served — see [`StageStamp`].
+    stage: Option<StageStamp>,
     /// The entity stages' rows the last build read, kept across a plan move
     /// so a drill-down reads only the column it added.
     entity_rows: Vec<(StageKind, Arc<[EntityView]>)>,
@@ -108,6 +119,8 @@ pub(crate) struct PumpCache {
     custom_total: usize,
     /// The Library session's listing sort the last tick saw.
     track_sort: TrackSort,
+    /// The entity columns' two directions the last tick saw.
+    entity_desc: (bool, bool),
     /// The pass progress and outcome the last tick reported, and the
     /// thumbnail-cache clear's last reported outcome.
     pass_progress: (usize, usize),
@@ -138,6 +151,7 @@ impl PumpCache {
             open: None,
             custom_total: 0,
             track_sort: TrackSort::default(),
+            entity_desc: (false, false),
             pass_progress: (0, 0),
             pass_status: None,
             cache_status: None,
@@ -292,6 +306,9 @@ pub fn install(model: Stored<UiModel>) {
         if let Some(sort) = outcome.track_sort {
             sigs.track_sort.set(sort);
         }
+        if let Some(pair) = outcome.entity_desc {
+            sigs.entity_desc.set(pair);
+        }
         if let Some(detail) = outcome.playlist_detail {
             sigs.playlist_detail.set(detail);
         }
@@ -319,6 +336,13 @@ pub fn install(model: Stored<UiModel>) {
             sigs.covers.update(|revision| *revision += 1);
         }
     });
+}
+
+/// The direction one entity column sorts by: a section root reads the roots'
+/// flag, a drill column the drills' — the two session flags the browser's
+/// A–Z controls write.
+fn entity_desc_of(stage: &StageKind, (root, drill): (bool, bool)) -> bool {
+    if stage.is_root_listing() { root } else { drill }
 }
 
 /// One tick: read the backend, decide what moved, return the writes.
@@ -353,6 +377,7 @@ fn tick(
         pass_progress: None,
         pass_status: None,
         track_sort: None,
+        entity_desc: None,
     };
     let mut sidebar_dirty = cache.primed;
 
@@ -402,7 +427,7 @@ fn tick(
     let folder_roots;
     let track_sort;
     let plan;
-    let stage_desc;
+    let entity_desc;
     let mut stage_query: Option<String> = None;
     let mut path_views: Option<Arc<[crate::model::LibraryPathView]>> = None;
     {
@@ -436,11 +461,14 @@ fn tick(
             library.library_section,
             &library.browser_path,
         );
-        stage_desc = library.browser_sort_desc;
+        // The two directions the entity columns sort by: the section
+        // roots' and the drill columns', independent of each other as
+        // the egui frame's two flags were.
+        entity_desc = (library.browser_sort_desc, library.drill_sort_desc);
         if cache
             .stage
             .as_ref()
-            .is_none_or(|(_, held, _, _)| held != library.search_query.as_str())
+            .is_none_or(|held| held.query != library.search_query.as_str())
         {
             stage_query = Some(library.search_query.clone());
         }
@@ -465,6 +493,10 @@ fn tick(
     if sort_moved {
         cache.track_sort = track_sort;
         outcome.track_sort = Some(track_sort);
+    }
+    if entity_desc != cache.entity_desc {
+        cache.entity_desc = entity_desc;
+        outcome.entity_desc = Some(entity_desc);
     }
 
     // 4. PlaybackView: built only when the cheap comparison moved (or on the
@@ -647,36 +679,30 @@ fn tick(
     // 8. The stage's signals: the listing's total (the track stages' virtual
     //    list sizes with it; other stages size nothing), the warm row
     //    window's freshness, and every entity column's rows. The plan,
-    //    search needle, listing sort and entity direction form the content
-    //    identity a move rebuilds against; a plan move that only appends the
-    //    Tracks column reuses the parent columns' rows and reads just the
-    //    stage it added.
+    //    search needle, listing sort and the entity columns' two directions
+    //    form the content identity a move rebuilds against; a plan move that
+    //    only appends the Tracks column reuses the parent columns' rows and
+    //    reads just the stage it added.
     let listing_moved = match cache.stage.as_ref() {
         None => true,
-        Some((_, held_query, held_sort, held_desc)) => {
+        Some(held) => {
             stage_query
                 .as_deref()
-                .is_some_and(|needle| needle != held_query.as_str())
-                || *held_sort != track_sort
-                || *held_desc != stage_desc
+                .is_some_and(|needle| needle != held.query.as_str())
+                || held.track_sort != track_sort
+                || held.entity_desc != entity_desc
         }
     };
-    let plan_moved = cache
-        .stage
-        .as_ref()
-        .is_none_or(|(held, _, _, _)| held != &plan);
+    let plan_moved = cache.stage.as_ref().is_none_or(|held| held.plan != plan);
     let stage_moved = listing_moved || plan_moved;
     let entity_columns_moved = {
         let next: Vec<&StageKind> = plan.iter().filter(|s| s.is_entity_listing()).collect();
         let held: Vec<&StageKind> = cache.entity_rows.iter().map(|(stage, _)| stage).collect();
         listing_moved || next != held
     };
-    let query: &str = stage_query.as_deref().unwrap_or_else(|| {
-        cache
-            .stage
-            .as_ref()
-            .map_or("", |(_, held, _, _)| held.as_str())
-    });
+    let query: &str = stage_query
+        .as_deref()
+        .unwrap_or_else(|| cache.stage.as_ref().map_or("", |held| held.query.as_str()));
     let deepest = plan
         .last()
         .expect("every stage plan names at least the section root");
@@ -699,9 +725,21 @@ fn tick(
                 .find(|(held, _)| held == stage)
                 .map(|(_, rows)| rows.clone());
             let stage_rows = if listing_moved {
-                entity_rows(&mut rt.session_views, stage, query, stage_desc)
+                entity_rows(
+                    &mut rt.session_views,
+                    stage,
+                    query,
+                    entity_desc_of(stage, entity_desc),
+                )
             } else {
-                held.unwrap_or_else(|| entity_rows(&mut rt.session_views, stage, query, stage_desc))
+                held.unwrap_or_else(|| {
+                    entity_rows(
+                        &mut rt.session_views,
+                        stage,
+                        query,
+                        entity_desc_of(stage, entity_desc),
+                    )
+                })
             };
             rows.push(StageRows {
                 stage: stage.clone(),
@@ -717,9 +755,14 @@ fn tick(
     if stage_moved {
         let needle = stage_query
             .clone()
-            .or_else(|| cache.stage.as_ref().map(|(_, held, _, _)| held.clone()))
+            .or_else(|| cache.stage.as_ref().map(|held| held.query.clone()))
             .unwrap_or_default();
-        cache.stage = Some((plan.clone(), needle.clone(), track_sort, stage_desc));
+        cache.stage = Some(StageStamp {
+            plan: plan.clone(),
+            query: needle.clone(),
+            track_sort,
+            entity_desc,
+        });
         list_window.set_query(needle.as_str());
         list_window.set_sort(track_sort);
         list_window.reset();

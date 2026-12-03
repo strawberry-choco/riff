@@ -103,11 +103,19 @@ const SPACING_CALLS: [&str; 14] = [
 
 /// True when a line sets one of the spacing setters to a numeric literal
 /// rather than a token read: the number must start right at the call's
-/// argument, so `px(tokens::SPACE_MD)` passes and `px(8.0)` fails.
+/// argument, so `px(tokens::SPACE_MD)` passes and `px(8.0)` fails. The
+/// argument is the text between the call's own `(` and its closing brace —
+/// slicing from the call's *length* instead made the verdict depend on
+/// where the call sat in the line, so a chain that merely contained a digit
+/// earlier (`view().flex_1()...`) was flagged while a real literal was not.
 fn numeric_spacing(line: &str) -> bool {
-    SPACING_CALLS
-        .iter()
-        .any(|call| line.contains(call) && sets_a_nonzero_number(&line[call.len()..]))
+    SPACING_CALLS.iter().any(|call| {
+        line.match_indices(call).any(|(at, _)| {
+            let argument = &line[at + call.len()..];
+            let argument = argument.split(')').next().unwrap_or(argument);
+            sets_a_nonzero_number(argument)
+        })
+    })
 }
 
 /// Every `(path, line number, trimmed source)` triple the sweeps judge:

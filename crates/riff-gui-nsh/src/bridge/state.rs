@@ -174,6 +174,11 @@ pub struct UiState {
     /// The custom-list listing's sort, written by the pump and read by the
     /// listing's own row window.
     pub track_sort: Signal<TrackSort>,
+    /// The entity columns' two directions — the section roots' then the
+    /// drill columns' — as the session carries them. Written by the pump
+    /// when the pair moves; the A–Z controls paint their label from it and
+    /// the columns' rows re-read behind it.
+    pub entity_desc: Signal<(bool, bool)>,
     /// The custom list header's rename band: whether it is open, its name
     /// draft, and the refusal the last Save produced.
     pub smart_renaming: Signal<bool>,
@@ -256,6 +261,7 @@ impl UiState {
             smart_picker_texts: signal(Arc::from([])),
             smart_picker_numbers: signal(Arc::from([])),
             track_sort: signal(TrackSort::default()),
+            entity_desc: signal((false, false)),
             smart_renaming: signal(false),
             smart_rename_draft: signal(String::new()),
             smart_rename_error: signal(None),

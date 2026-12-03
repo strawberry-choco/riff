@@ -274,6 +274,9 @@ fn create_row(model: Stored<UiModel>, state: UiState) -> AnyElement {
             input()
                 .value(draft)
                 .on_change(move |text: &str| write.set(text.to_owned()))
+                // The plus opens this row to be typed in: the field takes the
+                // focus as it appears, so the name can be typed straight away.
+                .auto_focus(true)
                 .placeholder("Playlist name")
                 .test_id("playlist-name")
                 .label("Playlist name")

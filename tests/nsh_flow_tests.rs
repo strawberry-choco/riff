@@ -436,6 +436,11 @@ fn a_playlist_is_created_renamed_and_deleted() {
 
     app.press("id:playlist-create").unwrap();
     app.wait_for("id:playlist-name").unwrap();
+    // The plus hands the focus to the field it opens: a key typed at no
+    // target lands in the name input, with no click on it first.
+    app.press_key("n").unwrap();
+    app.wait_for("id:playlist-create-row >> text:n").unwrap();
+    app.clear("id:playlist-name").unwrap();
     app.type_text("id:playlist-name", "Night Drive").unwrap();
     app.wait_for("id:playlist-create-commit").unwrap();
     app.press("id:playlist-create-commit").unwrap();
@@ -444,6 +449,11 @@ fn a_playlist_is_created_renamed_and_deleted() {
 
     app.press("id:playlist-rename").unwrap();
     app.wait_for("id:playlist-rename-input").unwrap();
+    // The pencil hands the focus to the band it opens: Backspace at no target
+    // edits the prefilled name, with no click on the field first.
+    app.press_key("backspace").unwrap();
+    app.wait_for("id:playlist-rename-band >> text:Night Driv")
+        .unwrap();
     app.clear("id:playlist-rename-input").unwrap();
     app.type_text("id:playlist-rename-input", "Dawn Drive")
         .unwrap();

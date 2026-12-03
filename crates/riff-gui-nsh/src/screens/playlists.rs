@@ -164,6 +164,9 @@ fn rename_band(model: Stored<UiModel>, state: UiState) -> AnyElement {
             input()
                 .value(draft)
                 .on_change(move |text: &str| write.set(text.to_owned()))
+                // The pencil opens this band to be typed in: the field takes
+                // the focus as it appears, so the name can be edited at once.
+                .auto_focus(true)
                 .placeholder("Playlist name")
                 .test_id("playlist-rename-input")
                 .label("Playlist name")

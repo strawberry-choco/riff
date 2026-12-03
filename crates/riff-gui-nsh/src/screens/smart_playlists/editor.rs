@@ -151,7 +151,7 @@ pub fn screen(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
         .flex_col()
         .test_id("smart-editor")
         .bg(move || palette.get().surface_row)
-        .child(header(model, state))
+        .child(header(state))
         .child(
             scroll()
                 .flex_1()
@@ -166,8 +166,9 @@ pub fn screen(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
         .child(dynamic(move || discard_band(state)))
 }
 
-/// The editor header: the surface's name, Save and Back.
-fn header(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
+/// The editor header: the surface's name and Back. Save lives once, at the
+/// bottom of the column, beside Cancel.
+fn header(state: UiState) -> impl IntoElement {
     let palette = state.palette;
     view()
         .flex_row()
@@ -182,13 +183,6 @@ fn header(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                 .text_color(move || palette.get().ink),
         )
         .child(view().flex_1())
-        .child(primary_button(
-            palette,
-            "smart-save",
-            "Save list",
-            "Save",
-            move || save(model, state),
-        ))
         .child(button_like(
             palette,
             "smart-back",
@@ -198,21 +192,15 @@ fn header(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
         ))
 }
 
-/// The name field with the live count beside it, the draft's title above it,
-/// and the name's own refusal under it.
+/// The name field with the live count beside it, and the name's own refusal
+/// under it. Nothing labels it in words: the placeholder invites the name, and
+/// a new draft opens empty while a saved one opens holding its name — the two
+/// cases tell themselves apart without a line of text saying so.
 fn name_band(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
     let palette = state.palette;
     view()
         .flex_col()
         .gap(px(tokens::SPACE_XS))
-        .child(dynamic(move || {
-            let _ = state.smart_draft_rev.get();
-            let is_new = state
-                .smart_draft
-                .get_untracked()
-                .is_none_or(|draft| draft.id.is_none());
-            title(is_new, state.palette).into_element()
-        }))
         .child(
             view()
                 .flex_row()
@@ -254,17 +242,6 @@ fn name_band(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                 None => view().into_element(),
             }
         }))
-}
-
-fn title(is_new: bool, palette: Signal<Palette>) -> impl IntoElement {
-    text(if is_new {
-        "New smart playlist"
-    } else {
-        "Edit smart playlist"
-    })
-    .text_sm()
-    .text_color(move || palette.get().ink_2)
-    .test_id("smart-title")
 }
 
 /// The live count — derived from the committed answers only, so it holds
@@ -1350,7 +1327,7 @@ fn icon_button_turned(
         .child(icon(glyph, Icon::ICON_SIZE, move || palette.get().ink_3).rotate(deg(degrees)))
 }
 
-/// The Save/Cancel line at the bottom of the column.
+/// The Save/Cancel line at the bottom of the column — the editor's only Save.
 fn save_cancel_row(model: Stored<UiModel>, state: UiState) -> AnyElement {
     let palette = state.palette;
     view()
@@ -1359,7 +1336,7 @@ fn save_cancel_row(model: Stored<UiModel>, state: UiState) -> AnyElement {
         .gap(px(tokens::SPACE_SM))
         .child(primary_button(
             palette,
-            "smart-save-bottom",
+            "smart-save",
             "Save list",
             "Save",
             move || save(model, state),

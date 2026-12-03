@@ -1,0 +1,477 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-03T09:05:00+08:00",
+  "title": "Design System: riff",
+  "extensions": {
+    "colorMeta": {
+      "unlit": {
+        "role": "neutral",
+        "displayName": "Lights-Out Charcoal",
+        "canonical": "#0e0d0c",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#242423",
+          "#403f3f",
+          "#5e5d5c",
+          "#7e7d7c",
+          "#9f9e9d",
+          "#c5c4c3",
+          "#e8e8e7"
+        ]
+      },
+      "floor": {
+        "role": "neutral",
+        "displayName": "Floor Shade",
+        "canonical": "#121110",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#242423",
+          "#403f3f",
+          "#5e5d5c",
+          "#7e7d7c",
+          "#9f9e9d",
+          "#c5c4c3",
+          "#e8e8e7"
+        ]
+      },
+      "wall": {
+        "role": "neutral",
+        "displayName": "Wall Shade",
+        "canonical": "#161514",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#242423",
+          "#403f3f",
+          "#5e5d5c",
+          "#7e7d7c",
+          "#9f9e9d",
+          "#c5c4c3",
+          "#e8e8e7"
+        ]
+      },
+      "lamp-wash": {
+        "role": "neutral",
+        "displayName": "Lamp Wash",
+        "canonical": "#1f1d1b",
+        "tonalRamp": [
+          "#0c0b0a",
+          "#252423",
+          "#413f3e",
+          "#5f5d5b",
+          "#7f7d7a",
+          "#a09e9c",
+          "#c5c4c2",
+          "#e9e7e6"
+        ]
+      },
+      "raised": {
+        "role": "neutral",
+        "displayName": "Raised Slab",
+        "canonical": "#282521",
+        "tonalRamp": [
+          "#0c0b0a",
+          "#252422",
+          "#423f3c",
+          "#605d59",
+          "#807d78",
+          "#a19e9a",
+          "#c6c4c1",
+          "#e9e7e5"
+        ]
+      },
+      "amber-spill": {
+        "role": "neutral",
+        "displayName": "Amber Spill",
+        "canonical": "#2a1c0e",
+        "tonalRamp": [
+          "#0f0a06",
+          "#2a221b",
+          "#493d33",
+          "#695b4d",
+          "#8a7a6b",
+          "#aa9c8f",
+          "#cdc2b8",
+          "#eee6df"
+        ]
+      },
+      "bone": {
+        "role": "neutral",
+        "displayName": "Bone",
+        "canonical": "#ededf0",
+        "tonalRamp": [
+          "#0b0b0c",
+          "#242425",
+          "#3f3f41",
+          "#5d5d60",
+          "#7d7d7f",
+          "#9e9ea0",
+          "#c4c4c5",
+          "#e8e8e9"
+        ]
+      },
+      "bone-dim": {
+        "role": "neutral",
+        "displayName": "Bone Dim",
+        "canonical": "#a8a8b4",
+        "tonalRamp": [
+          "#0b0b0e",
+          "#232329",
+          "#3f3f46",
+          "#5d5d66",
+          "#7c7c87",
+          "#9d9da6",
+          "#c3c3ca",
+          "#e7e7ec"
+        ]
+      },
+      "smoke": {
+        "role": "neutral",
+        "displayName": "Smoke",
+        "canonical": "#8e8e9a",
+        "tonalRamp": [
+          "#0b0b0e",
+          "#232329",
+          "#3f3f46",
+          "#5c5c66",
+          "#7c7c87",
+          "#9d9da7",
+          "#c3c3cb",
+          "#e7e7ed"
+        ]
+      },
+      "lamp-amber": {
+        "role": "primary",
+        "displayName": "Lamp Amber",
+        "canonical": "#f0821e",
+        "tonalRamp": [
+          "#1d0200",
+          "#431200",
+          "#6d2700",
+          "#993f00",
+          "#c15e00",
+          "#db8749",
+          "#f6b486",
+          "#ffddbc"
+        ]
+      },
+      "lamp-amber-bright": {
+        "role": "primary",
+        "displayName": "Lamp Amber Bright",
+        "canonical": "#ffb833",
+        "tonalRamp": [
+          "#180600",
+          "#3a1c00",
+          "#603400",
+          "#884f00",
+          "#ad6f00",
+          "#c8943a",
+          "#e6bd7e",
+          "#ffe3b7"
+        ]
+      },
+      "focus-violet": {
+        "role": "secondary",
+        "displayName": "Focus Violet",
+        "canonical": "#a78bfa",
+        "tonalRamp": [
+          "#0d0422",
+          "#27184a",
+          "#443076",
+          "#6349a5",
+          "#8368cc",
+          "#a28fe3",
+          "#c6b9fb",
+          "#e9e0ff"
+        ]
+      },
+      "confirm-green": {
+        "role": "tertiary",
+        "displayName": "Confirm Green",
+        "canonical": "#22c55e",
+        "tonalRamp": [
+          "#001200",
+          "#003000",
+          "#00520b",
+          "#00761c",
+          "#00993b",
+          "#50b76a",
+          "#8ed99d",
+          "#c3f7cc"
+        ]
+      },
+      "caution-amber": {
+        "role": "tertiary",
+        "displayName": "Caution Amber",
+        "canonical": "#eab308",
+        "tonalRamp": [
+          "#160700",
+          "#371e00",
+          "#5b3800",
+          "#815400",
+          "#a57400",
+          "#c19834",
+          "#dfc07c",
+          "#fce6b5"
+        ]
+      },
+      "fault-red": {
+        "role": "tertiary",
+        "displayName": "Fault Red",
+        "canonical": "#ff5252",
+        "tonalRamp": [
+          "#240000",
+          "#4e0003",
+          "#7d0010",
+          "#af1020",
+          "#da3a3d",
+          "#f2706b",
+          "#ffa49c",
+          "#ffd2cb"
+        ]
+      },
+      "info-blue": {
+        "role": "tertiary",
+        "displayName": "Info Blue",
+        "canonical": "#3b82f6",
+        "tonalRamp": [
+          "#000728",
+          "#002055",
+          "#0a3a86",
+          "#1957ba",
+          "#3779e4",
+          "#679ef7",
+          "#9ac5ff",
+          "#caeaff"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "The Now Playing title only. One per screen."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Settings page title."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "The riff wordmark."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Nav rows, track titles, artist/album columns, buttons, setting names."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Durations, counts, readouts, section headers, hints."
+      },
+      "label-strong": {
+        "displayName": "Label Strong",
+        "purpose": "Card headings and the settings rail header."
+      },
+      "readout": {
+        "displayName": "Readout",
+        "purpose": "Elapsed/total time and queue position — tabular digits."
+      }
+    },
+    "shadows": [
+      {
+        "name": "menu-dark",
+        "value": "0 8px 20px rgba(0, 0, 0, 0.45)",
+        "purpose": "Framework popovers, context menus, tooltips over the dark family."
+      },
+      {
+        "name": "menu-light",
+        "value": "0 8px 20px rgba(0, 0, 0, 0.18)",
+        "purpose": "Same geometry at the lower coverage a bright canvas needs."
+      },
+      {
+        "name": "window-dark",
+        "value": "0 12px 28px rgba(0, 0, 0, 0.47)",
+        "purpose": "Floating windows over the dark family."
+      },
+      {
+        "name": "window-light",
+        "value": "0 12px 28px rgba(0, 0, 0, 0.20)",
+        "purpose": "Floating windows over the light family."
+      }
+    ],
+    "motion": [
+      {
+        "name": "motion-default",
+        "value": "0.18s",
+        "purpose": "Global default for everything the framework animates on its own."
+      },
+      {
+        "name": "motion-hover",
+        "value": "0.10s",
+        "purpose": "riff-authored hover washes — the tween the user is watching."
+      },
+      {
+        "name": "motion-reduced",
+        "value": "0s",
+        "purpose": "Every duration collapses to zero when Reduce Motion is on."
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The one affirmative action in a card or band. Amber fill, reversed text.",
+      "html": "<button class=\"ds-btn-primary\">Scan library</button>",
+      "css": ".ds-btn-primary{background:#f0821e;color:#0e0d0c;border:0;border-radius:6px;padding:6px 8px;font-family:Inter, system-ui, sans-serif;font-size:14px;line-height:1.2;cursor:pointer;transition:filter .1s ease}.ds-btn-primary:hover{filter:brightness(1.06)}.ds-btn-primary:active{filter:brightness(.92)}.ds-btn-primary:focus-visible{outline:1px solid #a78bfa;outline-offset:1px}"
+    },
+    {
+      "name": "Secondary Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Hairline outline, secondary ink. Hover fills with the amber spill.",
+      "html": "<button class=\"ds-btn-secondary\">Rescan all</button>",
+      "css": ".ds-btn-secondary{background:transparent;color:#a8a8b4;border:1px solid rgba(255,255,255,.10);border-radius:6px;padding:6px 8px;font-family:Inter, system-ui, sans-serif;font-size:14px;line-height:1.2;cursor:pointer;transition:background .1s ease}.ds-btn-secondary:hover{background:#2a1c0e;color:#ededf0}.ds-btn-secondary:focus-visible{outline:1px solid #a78bfa;outline-offset:1px}"
+    },
+    {
+      "name": "Icon Ghost Button",
+      "kind": "button",
+      "refersTo": "button-icon-ghost",
+      "description": "A 32px transport control: invisible at rest, wash on hover, raised on press.",
+      "html": "<button class=\"ds-btn-ghost\" aria-label=\"Shuffle\"><svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M16 3h5v5\"/><path d=\"M4 20 21 3\"/><path d=\"M21 16v5h-5\"/><path d=\"m15 15 6 6\"/><path d=\"M4 4l5 5\"/></svg></button>",
+      "css": ".ds-btn-ghost{width:32px;height:32px;display:inline-flex;align-items:center;justify-content:center;background:transparent;color:#a8a8b4;border:0;border-radius:999px;cursor:pointer;transition:background .1s ease,color .1s ease}.ds-btn-ghost:hover{background:#1f1d1b;color:#ededf0}.ds-btn-ghost:active{background:#282521}.ds-btn-ghost:focus-visible{outline:1px solid #a78bfa;outline-offset:1px}.ds-btn-ghost.is-on{color:#f0821e}"
+    },
+    {
+      "name": "Play / Pause Circle",
+      "kind": "button",
+      "refersTo": "play-primary",
+      "description": "The 40px amber-gradient circle that starts the room. Ring appears on hover, gradient drops on press.",
+      "html": "<button class=\"ds-play\" aria-label=\"Play\"><svg viewBox=\"0 0 24 24\" width=\"18\" height=\"18\" fill=\"currentColor\"><path d=\"M8 5.5v13l11-6.5z\"/></svg></button>",
+      "css": ".ds-play{width:40px;height:40px;display:inline-flex;align-items:center;justify-content:center;border:1.5px solid transparent;border-radius:999px;background:linear-gradient(to bottom,#ffb833,#f0821e);color:#0e0d0c;cursor:pointer;transition:border-color .1s ease,background .1s ease}.ds-play:hover{border-color:rgba(255,255,255,.10)}.ds-play:active{background:#282521;color:#ededf0}.ds-play:focus-visible{outline:1px solid #a78bfa;outline-offset:2px}"
+    },
+    {
+      "name": "Nav Row",
+      "kind": "nav",
+      "refersTo": "nav-row-active",
+      "description": "Sidebar row: transparent at rest, amber spill on hover, raised slab and bone ink when active.",
+      "html": "<a class=\"ds-nav\" href=\"#\"><svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\"><circle cx=\"12\" cy=\"12\" r=\"9\"/><circle cx=\"12\" cy=\"12\" r=\"3\"/></svg><span class=\"ds-nav-label\">Albums</span><span class=\"ds-nav-count\">412</span></a><a class=\"ds-nav is-active\" href=\"#\"><svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\"><path d=\"M4 6h16M4 12h16M4 18h10\"/></svg><span class=\"ds-nav-label\">All tracks</span><span class=\"ds-nav-count\">4 182</span></a>",
+      "css": ".ds-nav{display:flex;align-items:center;gap:6px;padding:4px 6px;border-radius:6px;color:#a8a8b4;font-family:Inter, system-ui, sans-serif;font-size:14px;text-decoration:none;transition:background .1s ease}.ds-nav:hover{background:#2a1c0e}.ds-nav:focus-visible{outline:1px solid #a78bfa;outline-offset:1px}.ds-nav-label{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ds-nav-count{font-size:12px;color:#8e8e9a}.ds-nav.is-active{background:#282521;color:#ededf0}"
+    },
+    {
+      "name": "Track Row",
+      "kind": "custom",
+      "refersTo": "track-row-selected",
+      "description": "The signature reading surface: heart, cover, three truncating columns, duration. 44px, no rules, no zebra.",
+      "html": "<div class=\"ds-row\"><span class=\"ds-row-heart\"><svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><path d=\"M12 20s-7-4.4-7-9a4 4 0 0 1 7-2.6A4 4 0 0 1 19 11c0 4.6-7 9-7 9z\"/></svg></span><span class=\"ds-row-cover\"></span><span class=\"ds-row-title\">Sunset Lament</span><span class=\"ds-row-artist\">Maya Rowe</span><span class=\"ds-row-album\">Night Drive</span><span class=\"ds-row-time\">4:12</span></div><div class=\"ds-row is-playing\"><span class=\"ds-row-heart is-on\"><svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"currentColor\"><path d=\"M12 20s-7-4.4-7-9a4 4 0 0 1 7-2.6A4 4 0 0 1 19 11c0 4.6-7 9-7 9z\"/></svg></span><span class=\"ds-row-cover\"></span><span class=\"ds-row-title\">A Quiet Hour</span><span class=\"ds-row-artist\">Hollow Pines</span><span class=\"ds-row-album\">Long Way Home</span><span class=\"ds-row-time\">3:21</span></div>",
+      "css": ".ds-row{display:flex;align-items:center;gap:6px;height:44px;padding:0 6px;border-radius:6px;font-family:Inter, system-ui, sans-serif;font-size:14px;transition:background .1s ease;cursor:default}.ds-row:hover{background:#2a1c0e}.ds-row.is-selected{background:#282521}.ds-row-heart{width:24px;display:flex;justify-content:center;color:#8e8e9a;flex:0 0 auto}.ds-row-heart.is-on{color:#f0821e}.ds-row-cover{width:32px;height:32px;border-radius:3px;background:#1f1d1b;flex:0 0 auto}.ds-row-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#ededf0}.ds-row-artist,.ds-row-album{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#a8a8b4}.ds-row-time{font-size:12px;color:#8e8e9a;flex:0 0 auto}.ds-row.is-playing .ds-row-title{color:#f0821e}"
+    },
+    {
+      "name": "Search Field",
+      "kind": "input",
+      "refersTo": "search-field",
+      "description": "The only input in the chrome: a 280px pill on the titlebar centre line.",
+      "html": "<input class=\"ds-search\" type=\"search\" placeholder=\"Search\" aria-label=\"Search\" />",
+      "css": ".ds-search{width:280px;box-sizing:border-box;padding:8px;border:1px solid transparent;border-radius:999px;background:#1f1d1b;color:#ededf0;font-family:Inter, system-ui, sans-serif;font-size:14px;transition:border-color .1s ease}.ds-search::placeholder{color:#8e8e9a}.ds-search:focus-visible{outline:1px solid #a78bfa;outline-offset:1px}"
+    },
+    {
+      "name": "Switch",
+      "kind": "custom",
+      "refersTo": "switch",
+      "description": "32x18 pill; the whole track is the target. Amber when on, raised slab when off.",
+      "html": "<button class=\"ds-switch\" role=\"switch\" aria-checked=\"false\"><span class=\"ds-switch-knob\"></span></button><button class=\"ds-switch is-on\" role=\"switch\" aria-checked=\"true\"><span class=\"ds-switch-knob\"></span></button>",
+      "css": ".ds-switch{width:32px;height:18px;box-sizing:border-box;padding:2px;display:inline-flex;align-items:center;background:#282521;border:1px solid rgba(255,255,255,.10);border-radius:999px;cursor:pointer;transition:background .1s ease,border-color .1s ease}.ds-switch-knob{width:14px;height:14px;border-radius:999px;background:#a8a8b4;transition:margin .1s ease,background .1s ease}.ds-switch.is-on{background:#f0821e;border-color:#f0821e;justify-content:flex-end}.ds-switch.is-on .ds-switch-knob{background:#0e0d0c}.ds-switch:focus-visible{outline:1px solid #a78bfa;outline-offset:2px}"
+    },
+    {
+      "name": "Settings Card",
+      "kind": "card",
+      "refersTo": "settings-card",
+      "description": "A headed card of setting rows on the floor canvas: wall fill, hairline border, no shadow.",
+      "html": "<section class=\"ds-card\"><h3 class=\"ds-card-title\">Library</h3><div class=\"ds-setting\"><div class=\"ds-setting-text\"><span class=\"ds-setting-label\">Watch folders for changes</span><span class=\"ds-setting-detail\">New albums index themselves a couple of seconds after they land.</span></div><button class=\"ds-switch is-on\" role=\"switch\" aria-checked=\"true\"><span class=\"ds-switch-knob\"></span></button></div><div class=\"ds-divider\"></div><div class=\"ds-setting\"><div class=\"ds-setting-text\"><span class=\"ds-setting-label\">ReplayGain</span><span class=\"ds-setting-detail\">Level a quiet track and a loud one inside the same playlist.</span></div><button class=\"ds-switch\" role=\"switch\" aria-checked=\"false\"><span class=\"ds-switch-knob\"></span></button></div></section>",
+      "css": ".ds-card{background:#161514;border:1px solid rgba(255,255,255,.08);border-radius:10px;padding:12px 16px 8px;font-family:Inter, system-ui, sans-serif}.ds-card-title{margin:0 0 8px;font-size:12px;font-weight:500;color:#8e8e9a}.ds-setting{display:flex;align-items:center;gap:16px;padding:6px 0}.ds-setting-text{flex:1;display:flex;flex-direction:column;gap:4px}.ds-setting-label{font-size:14px;color:#ededf0}.ds-setting-detail{font-size:12px;color:#8e8e9a}.ds-divider{height:1px;background:rgba(255,255,255,.08)}.ds-switch{width:32px;height:18px;box-sizing:border-box;padding:2px;display:inline-flex;align-items:center;background:#282521;border:1px solid rgba(255,255,255,.10);border-radius:999px;cursor:pointer}.ds-switch .ds-switch-knob{width:14px;height:14px;border-radius:999px;background:#a8a8b4}.ds-switch.is-on{background:#f0821e;border-color:#f0821e;justify-content:flex-end}.ds-switch.is-on .ds-switch-knob{background:#0e0d0c}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Listening Room",
+    "overview": "A room that is dark until something is playing. The walls are warm charcoal, never pure black; the only light in the room is one amber lamp, and it is pointed at whatever is live — the track that is playing, the row you selected, the switch you turned on, the one button that starts everything. Everything else recedes into the wall so thoroughly that you notice it only when your pointer or your arrow keys land on it.\n\nThis is an application, not a stage. The room's job is to disappear behind the music, so the system's expression lives in restraint and exactness: a four-step type scale with no intermediate sizes, a neutral ladder where every grey is tinted warm, hairline separators instead of boxes, and 44px rows that make a 400-track listing feel unhurried.\n\nThe visual anti-reference is the streaming client: gradient cards, cover-art walls, colored genre tags, glowing primary buttons, accent color sprayed across the chrome. The second refusal is skeuomorphism — no wood, no leather, no chrome knobs, no drop shadows inside the window.",
+    "keyCharacteristics": [
+      "One material: warm near-black surfaces in five tonal steps, #0e0d0c to #282521.",
+      "One lamp: amber #f0821e reserved for live state (playing, selected, on, primary action) and the brand mark.",
+      "Amber-tinted hover washes instead of grey ones — hovering a row warms it rather than lightening it.",
+      "Four type sizes (12 / 14 / 20 / 30), one family (Inter), one monospace role (clock readouts).",
+      "Flat at rest, hairline-separated; no riff-authored surface casts a shadow.",
+      "Chrome is a fixed three-band frame — 56px titlebar, 280px sidebar, 88px player bar — that never scrolls away.",
+      "Every control is invisible until pointed at or keyboard-focused."
+    ],
+    "rules": [
+      {
+        "name": "The One Lamp Rule",
+        "body": "Amber marks what is live — playing, selected, on, primary. If a surface is not in one of those four states, it does not get amber. A screen with six amber marks has failed; a screen with one or two has found the lamp.",
+        "section": "colors"
+      },
+      {
+        "name": "The Warm Black Rule",
+        "body": "There is no pure black and no neutral grey in this system. Dark surfaces lean warm brown (#161514, not #161616); light surfaces lean cool blue.",
+        "section": "colors"
+      },
+      {
+        "name": "The Spill Rule",
+        "body": "Hover warms; it does not lighten. A hovered row takes #2a1c0e, an amber-tinted spill, never rgba(255,255,255,0.05). Selection then steps up to #282521.",
+        "section": "colors"
+      },
+      {
+        "name": "The Four Steps Rule",
+        "body": "12, 14, 20, 30. Nothing between them. A 16px heading or a 13px hint is a bug, not a refinement.",
+        "section": "typography"
+      },
+      {
+        "name": "The One Family Rule",
+        "body": "Inter for everything except clock and counter readouts. No second sans, no serif for warmth, no decorative face for the Now Playing title.",
+        "section": "typography"
+      },
+      {
+        "name": "The Three Bands Rule",
+        "body": "56 / 280 / 88. The titlebar, the sidebar and the player bar are the frame, and the frame does not scroll with the content — the stage scrolls, the room stays put.",
+        "section": "layout"
+      },
+      {
+        "name": "The Absorbing Column Rule",
+        "body": "Lists add columns to the right until the window runs out of room; the last column is the one that grows, never below 320px because it holds the track table.",
+        "section": "layout"
+      },
+      {
+        "name": "The Flat Wall Rule",
+        "body": "A surface riff draws is flat. If you reach for a shadow to separate two regions, use a tonal step or a hairline instead. The only permitted exception is a framework-rendered popover.",
+        "section": "elevation"
+      },
+      {
+        "name": "The Two-Device Rule",
+        "body": "Separation is either a step on the surface ladder or a 1px line — one of the two. Never both, and never a border plus a shadow.",
+        "section": "elevation"
+      },
+      {
+        "name": "The Radius Follows Size Rule",
+        "body": "A control is always 6px regardless of its height; a panel is always 10px; only the hero gets 18px. The radius ladder is read from the surface role, never from one screenshot.",
+        "section": "shapes"
+      }
+    ],
+    "dos": [
+      "Do paint amber only for live state: playing, selected, on, primary action, brand mark.",
+      "Do use the amber spill (#2a1c0e) for hover and the raised step (#282521) for selection, in that order.",
+      "Do separate regions with a tonal step or a 1px hairline — pick one per boundary.",
+      "Do keep to 12 / 14 / 20 / 30, and to Inter at four weights.",
+      "Do keep the frame fixed at 56 / 280 / 88 so the room never moves while the stage scrolls.",
+      "Do give the keyboard a 1px violet ring on every focusable control.",
+      "Do render a missing file as a still-visible row with muted (missing) text.",
+      "Do size the radius from the surface role: 6 for controls, 10 for panels, 18 for the hero only."
+    ],
+    "donts": [
+      "Don't build a streaming client: no gradient cards, cover-art walls, colored genre chips, glowing buttons.",
+      "Don't use pure black or a neutral grey. Dark surfaces are warm; light surfaces are cool.",
+      "Don't apply a shadow to anything riff draws.",
+      "Don't introduce a second typeface, a display serif, italics for emphasis, or a size between the four steps.",
+      "Don't use the focus violet as decoration, a category colour, or a brand accent.",
+      "Don't use status colours as surface fills or tags.",
+      "Don't box a track row in a card, or alternate row stripes.",
+      "Don't add a texture: no wood, leather, brushed metal, noise overlay, or skeuomorphic knob."
+    ]
+  }
+}

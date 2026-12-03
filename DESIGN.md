@@ -1,0 +1,329 @@
+---
+name: riff
+description: A quiet, offline music player for the collection you already own.
+colors:
+  unlit: "#0e0d0c"
+  floor: "#121110"
+  wall: "#161514"
+  lamp-wash: "#1f1d1b"
+  raised: "#282521"
+  amber-spill: "#2a1c0e"
+  bone: "#ededf0"
+  bone-dim: "#a8a8b4"
+  smoke: "#8e8e9a"
+  hairline: "rgba(255, 255, 255, 0.08)"
+  edge: "rgba(255, 255, 255, 0.10)"
+  lamp-amber: "#f0821e"
+  lamp-amber-bright: "#ffb833"
+  focus-violet: "#a78bfa"
+  confirm-green: "#22c55e"
+  caution-amber: "#eab308"
+  fault-red: "#ff5252"
+  info-blue: "#3b82f6"
+typography:
+  display:
+    fontFamily: "Inter"
+    fontSize: "30px"
+    fontWeight: 600
+  headline:
+    fontFamily: "Inter"
+    fontSize: "20px"
+    fontWeight: 600
+  title:
+    fontFamily: "Inter"
+    fontSize: "18px"
+    fontWeight: 600
+  body:
+    fontFamily: "Inter"
+    fontSize: "14px"
+    fontWeight: 400
+  label:
+    fontFamily: "Inter"
+    fontSize: "12px"
+    fontWeight: 400
+  label-strong:
+    fontFamily: "Inter"
+    fontSize: "12px"
+    fontWeight: 500
+  readout:
+    fontFamily: "monospace"
+    fontSize: "12px"
+    fontWeight: 400
+rounded:
+  xs: "3px"
+  sm: "6px"
+  md: "10px"
+  lg: "14px"
+  xl: "18px"
+  full: "999px"
+spacing:
+  xs: "4px"
+  sm: "6px"
+  md: "8px"
+  lg: "12px"
+  xl: "16px"
+  xxl: "24px"
+components:
+  button-primary:
+    backgroundColor: "{colors.lamp-amber}"
+    textColor: "{colors.unlit}"
+    rounded: "{rounded.sm}"
+    padding: "6px 8px"
+  button-secondary:
+    backgroundColor: "transparent"
+    textColor: "{colors.bone-dim}"
+    rounded: "{rounded.sm}"
+    padding: "6px 8px"
+  button-danger:
+    backgroundColor: "transparent"
+    textColor: "{colors.fault-red}"
+    rounded: "{rounded.sm}"
+    padding: "6px 8px"
+  button-icon-ghost:
+    backgroundColor: "transparent"
+    textColor: "{colors.bone-dim}"
+    rounded: "{rounded.full}"
+    size: "32px"
+    width: "32px"
+    height: "32px"
+  play-primary:
+    backgroundColor: "{colors.lamp-amber}"
+    textColor: "{colors.unlit}"
+    rounded: "{rounded.full}"
+    size: "40px"
+    width: "40px"
+    height: "40px"
+  nav-row:
+    backgroundColor: "transparent"
+    textColor: "{colors.bone-dim}"
+    rounded: "{rounded.sm}"
+    padding: "4px 6px"
+  nav-row-active:
+    backgroundColor: "{colors.raised}"
+    textColor: "{colors.bone}"
+    rounded: "{rounded.sm}"
+    padding: "4px 6px"
+  track-row:
+    backgroundColor: "transparent"
+    textColor: "{colors.bone}"
+    rounded: "{rounded.sm}"
+    padding: "0 6px"
+    height: "44px"
+  track-row-selected:
+    backgroundColor: "{colors.raised}"
+    textColor: "{colors.bone}"
+    rounded: "{rounded.sm}"
+    padding: "0 6px"
+    height: "44px"
+  search-field:
+    backgroundColor: "{colors.lamp-wash}"
+    textColor: "{colors.bone}"
+    rounded: "{rounded.full}"
+    padding: "8px"
+    width: "280px"
+  settings-card:
+    backgroundColor: "{colors.wall}"
+    rounded: "{rounded.md}"
+    padding: "12px 16px"
+  switch:
+    backgroundColor: "{colors.raised}"
+    rounded: "{rounded.full}"
+    width: "32px"
+    height: "18px"
+---
+
+# Design System: riff
+
+## Overview
+
+**Creative North Star: "The Listening Room"**
+
+A room that is dark until something is playing. The walls are warm charcoal, never pure black; the only light in the room is one amber lamp, and it is pointed at whatever is live — the track that is playing, the row you selected, the switch you turned on, the one button that starts everything. Everything else in the room recedes into the wall so thoroughly that you notice it only when your pointer or your arrow keys land on it.
+
+This is an application, not a stage. The room's job is to disappear behind the music, so the system's expression lives in restraint and in exactness: a four-step type scale with no intermediate sizes, a neutral ladder where every grey is tinted warm, hairline separators instead of boxes, and generous 44px rows that make a 400-track listing feel unhurried. Density is high — columns of artists, albums and tracks sit side by side — but the air between them is deliberate, never tight.
+
+The visual anti-reference is the streaming client: gradient cards, cover-art walls, colored genre tags, glowing primary buttons, and accent color sprayed across the chrome. riff's surface is one material (warm dark), one lamp (amber), and the discipline to leave 90% of the screen unlit. The second refusal is skeuomorphism — no wood, no leather, no chrome knobs, no drop shadows inside the window. Depth is a tonal step plus a 1px line, never a cast shadow.
+
+**Key Characteristics:**
+- One material: warm near-black surfaces in five tonal steps, #0e0d0c to #282521.
+- One lamp: amber `#f0821e` reserved for live state (playing, selected, on, primary action) and the brand mark.
+- Amber-tinted hover washes instead of grey ones — hovering a row warms it rather than lightening it.
+- Four type sizes (12 / 14 / 20 / 30), one family (Inter), one monospace role (clock readouts).
+- Flat at rest, hairline-separated; no riff-authored surface casts a shadow.
+- Chrome is a fixed three-band frame — 56px titlebar, 280px sidebar, 88px player bar — that never scrolls away.
+- Every control is invisible until pointed at or keyboard-focused.
+
+## Colors
+
+A single warm neutral ladder carrying one amber accent, with a keyboard-focus violet that deliberately shares no hue with the brand.
+
+### Primary
+- **Lamp Amber** (`#f0821e`): the room's only lamp. It appears on the brand mark and wordmark, the title of the row that is currently playing, a favorited heart, an engaged toggle (shuffle, repeat, mute, queue), the fill of the play/pause circle, the played portion of a seek rail, the fill of a switch in the on position, and the primary action button. It is never decoration and never a section tint.
+- **Lamp Amber Bright** (`#ffb833`): used only as the light stop of the play circle's vertical gradient (bright at the top, `#f0821e` at the bottom). It does not appear as a flat fill anywhere.
+
+### Secondary
+- **Focus Violet** (`#a78bfa`): the keyboard-focus ring, and nothing else. A violet no other token wears, so focus can never be mistaken for brand emphasis. On light surfaces it deepens to `#6d28d9`; under High Contrast it becomes gold (`#ffd700` on dark, `#7a5f00` on light) because violet cannot hold 3:1 against a dimmed surface.
+
+### Tertiary
+- **Confirm Green** (`#22c55e`), **Caution Amber** (`#eab308`), **Fault Red** (`#ff5252`), **Info Blue** (`#3b82f6`): status only, never surface fills. On the light family, warning and error move to the deep end of their own hue (`#854d0e`, `#991b1b`) because those slots paint text and a bright yellow reads 1.25:1 on a light panel.
+
+### Neutral
+- **Unlit** (`#0e0d0c`): the window background — the room with the lights off.
+- **Floor** (`#121110`): the track/row plane and the settings page canvas, one step up from the window so a listing reads as a floor you walk on.
+- **Wall** (`#161514`): panels and cards — the titlebar, the sidebar, the player bar, a settings card.
+- **Lamp Wash** (`#1f1d1b`): hover fills on solid controls, popover background, the search field's well.
+- **Raised** (`#282521`): the selected band — the active sidebar row, the selected track row, a pressed control, the switch track when off.
+- **Amber Spill** (`#2a1c0e`): the wash under a hovered row. Hovering warms a row toward amber rather than lightening it toward grey; this is the single most distinctive move in the system.
+- **Bone** (`#ededf0`), **Bone Dim** (`#a8a8b4`), **Smoke** (`#8e8e9a`): the three ink rungs. Bone is primary text and the wordmark's neighbours; Bone Dim is every secondary column, nav label and icon; Smoke is metadata, durations, counts, section headers and hints.
+- **Hairline** (`rgba(255,255,255,0.08)`), **Edge** (`rgba(255,255,255,0.10)`): the 1px separators between bands and the slightly stronger 1px outline on bordered controls.
+
+The light family is **derived, not designed separately**: surfaces mirror channel-wise (the warm cast flips cool — `#0e0d0c` becomes `#f1f2f3`, `#282521` becomes `#d7dade`), ink mirrors its ladder (`#ededf0` becomes `#12120f`), lines flip white to black at unchanged alphas, and the amber is untouched. Two exceptions are deliberate: the amber spill is re-derived from the amber itself at ~9% coverage rather than mirrored (mirroring it would turn it blue), and the two muted ink rungs, warning and error are chosen against the light surfaces directly at the same AA floor rather than inverted. High Contrast is a **token-set variant over each base**, never a third design: text pinned to the extreme, secondary ink strengthened, line alphas roughly doubled, and the ring swapped to gold.
+
+### Named Rules
+
+**The One Lamp Rule.** Amber marks what is *live* — playing, selected, on, primary. If a surface is not in one of those four states, it does not get amber. A screen with six amber marks has failed; a screen with one or two has found the lamp.
+
+**The Warm Black Rule.** There is no pure black and no neutral grey in this system. Dark surfaces lean warm brown (`#161514`, not `#161616`); light surfaces lean cool blue. If a colour looks like a default slate from a UI kit, it is wrong.
+
+**The Spill Rule.** Hover warms; it does not lighten. A hovered row takes `#2a1c0e`, an amber-tinted spill, never `rgba(255,255,255,0.05)`. Selection then steps up to `#282521`. Hover and selection must remain distinguishable at a glance.
+
+## Typography
+
+**Display Font:** Inter (embedded Regular / Medium / SemiBold / Bold — no system fallback chain, the four TTFs ship in the binary)
+**Body Font:** Inter
+**Label/Mono Font:** the platform's `monospace` (Consolas / Menlo / DejaVu Sans Mono), used only for time readouts and queue-position counters
+
+**Character:** one humanist sans at four weights, doing every job in the room. Inter's tall x-height and tight apertures keep 12px metadata legible at a glance and 14px track rows scannable down a column of four hundred. There is no display face: the largest type in the app is the same family as the smallest, scaled up and given weight. The restraint is the point — a second family would be a second voice in a room built for one.
+
+### Hierarchy
+- **Display** (600, 30px): the Now Playing title, and nothing else. One per screen.
+- **Headline** (600, 20px): the settings page title. Also unset elsewhere — section headings inside a page are labels, not headlines.
+- **Title** (600, 18px): the `riff` wordmark. Sized large enough to sit beside an 18×20 mark, not large enough to be a headline.
+- **Body** (400, 14px): the workhorse. Nav rows, track titles, artist and album columns, button labels, setting names. Medium (500) is the variant for nav section labels in the settings rail and for card headings.
+- **Label** (400, 12px): metadata and structure — durations, counts, artist/album readouts, section headers (`LIBRARY`, `PLAYLISTS`, `SETTINGS`), hints. Medium (500) when it is a card heading.
+- **Readout** (400, 12px, monospace): elapsed and total time, queue position. Tabular by nature so the digits do not shift as they count.
+
+No line-height or letter-spacing tokens are declared: the framework's defaults carry them. Section headers are uppercase at 12px with no added tracking — the uppercase itself does the work.
+
+### Named Rules
+
+**The Four Steps Rule.** 12, 14, 20, 30. Nothing between them. A 16px heading or a 13px hint is a bug, not a refinement — the scale's power is that every jump is visible.
+
+**The One Family Rule.** Inter for everything except clock and counter readouts. No second sans, no serif for "warmth", no decorative face for the Now Playing title.
+
+## Layout
+
+A fixed three-band frame around one elastic stage:
+
+- **Titlebar** — 56px, full width, drag region. Brand cluster at the left, one 280px pill search field on the window's center line, the settings gear at the right flank (whose right padding reserves the platform's caption-button region).
+- **Middle** — fills all remaining height. A 280px sidebar with a 1px right hairline, then the stage.
+- **Player bar** — 88px, pinned at the bottom, never scrolls. Inside it, 16px side insets and a 12px vertical inset leave a 64px band: a 32px seek row over a 40px transport row. The bar splits into three zones — a 250px-max now-playing cluster, a center column protected at a 152px minimum, and a right cluster — with 20px gaps between them.
+- **Up Next** — a 360×280 panel that floats above the player bar when the queue is open.
+
+The stage is a **row of elastic columns**: every list column prefers 280px, shrinks to a 200px floor, and the last (absorbing) column keeps 320px because it usually carries the track table. There are no breakpoints — the window resizes and columns shrink proportionally. The inspector, when open, is 300px at the right edge. The settings screen replaces the stage with a 200px page rail beside a scrolling page padded 24px, whose cards sit 24px apart.
+
+Rhythm comes from six spacing steps: 4 (a glyph beside its label inside one control), 6 (a thumbnail beside its text, the row's own horizontal padding), 8 (siblings in a row), 12 (boundary between grouped regions, and the sidebar's own padding), 16 (a card's inner padding, the gap between a setting's label and its control), 24 (the settings page gutter and the gap between cards). Track rows are 44px tall; the cover tile inside them is 32px.
+
+### Named Rules
+
+**The Three Bands Rule.** 56 / 280 / 88. The titlebar, the sidebar and the player bar are the frame, and the frame does not scroll with the content — the stage scrolls, the room stays put.
+
+**The Absorbing Column Rule.** Lists add columns to the right until the window runs out of room; the last column is the one that grows, and it is never allowed below 320px because it holds the track table. A new column is never inserted in the middle.
+
+## Elevation & Depth
+
+**The window is flat.** No riff-authored surface casts a shadow — not the sidebar, not the queue panel, not a settings card, not a menu a riff module builds. Depth inside the window is conveyed by exactly two devices: the five-step surface ladder (Unlit → Floor → Wall → Lamp Wash → Raised) and the 1px hairline. A settings card is `Wall` on a `Floor` canvas with a hairline border; a selected row is `Raised` on `Floor` with no border at all.
+
+Four shadow tokens do exist — menu and window, each in a dark and a light variant — because the framework draws popovers and context menus itself and reads them. They are not applied by any surface riff authors: outside the token catalogue screen, no call site uses them. Treat them as a framework contract, not as an available elevation.
+
+### Shadow Vocabulary
+- **Menu, dark** (`0 8px 20px rgba(0,0,0,0.45)`): framework popovers, context menus and tooltips over the dark family.
+- **Menu, light** (`0 8px 20px rgba(0,0,0,0.18)`): the same geometry at the lower coverage a bright canvas needs.
+- **Window, dark** (`0 12px 28px rgba(0,0,0,0.47)`): floating windows over the dark family, one step larger than a menu.
+- **Window, light** (`0 12px 28px rgba(0,0,0,0.20)`): the same drop, light coverage.
+
+### Named Rules
+
+**The Flat Wall Rule.** A surface riff draws is flat. If you find yourself reaching for a shadow to separate two regions, use a tonal step or a hairline instead. The only permitted exception is a framework-rendered popover, which the framework shadows on its own.
+
+**The Two-Device Rule.** Separation is either a step on the surface ladder or a 1px line — one of the two, decided by whether the boundary is a change of plane (ladder) or a change of region within one plane (hairline). Never both, and never a border plus a shadow.
+
+## Shapes
+
+Soft industrial: corners grow with the surface. A 3px radius on a 32px cover tile, 6px on every control (buttons, nav rows, track rows, inputs, segmented choice), 10px on cards, popovers and the queue panel, 14px for large containers, 18px for the Now Playing hero cover, and full-round for pills, the switch, the seek rail, the volume rail and every circular transport button.
+
+Borders are always 1px and always a token: `Hairline` between regions and bands, `Edge` on bordered controls and segmented buttons. The primary play/pause circle carries a 1.5px border that is transparent at rest and takes `Edge` on hover — a ring that appears rather than a fill that changes.
+
+The brand mark is four rounded bars (`[0.55, 0.95, 0.70, 0.40]` of the box height, 10% inset, radius half the bar width) in flat amber, 18×20 in the titlebar. One SVG file feeds both the titlebar and the tray icon so they cannot drift.
+
+### Named Rules
+
+**The Radius Follows Size Rule.** Small object, small radius. A control is always 6px regardless of its height; a panel is always 10px; only the hero gets 18px. The radius ladder is read from the surface's role, never from how it looks in one screenshot.
+
+## Components
+
+### Buttons
+- **Shape:** 6px radius (`{rounded.sm}`), 6px vertical and 8px horizontal padding, `body` type at 14px.
+- **Primary:** amber fill, `Unlit` text on it — the reverse of the room, so the one affirmative action reads as lit from within. One per card or band, never two.
+- **Secondary:** transparent with a 1px `Edge` border and `Bone Dim` text; hover fills with `Amber Spill`.
+- **Danger:** the same hairline box as secondary, with `Fault Red` text. Weight lives in the colour, never in a louder fill.
+- **Hover / Focus:** hover is a wash or a border shift at 100ms; keyboard focus adds the 1px violet ring (see Focus, below).
+
+### Icon buttons
+- **Shape:** a 32px circle with a 16px glyph, transparent at rest. Hover fills `Lamp Wash`, press fills `Raised`, and the glyph warms from `Bone Dim` to `Bone`.
+- **Engaged state:** a toggle that is *on* (shuffle, repeat, mute, queue) paints its glyph amber in **every** state, including rest. Amber states outrank hover ink.
+- **Primary play/pause:** a 40px circle carrying the amber vertical gradient, an 18px `Unlit` glyph, a transparent 1.5px ring that turns `Edge` on hover, and `Raised` fill while pressed (the gradient is removed on press).
+
+### Search field
+- **Style:** a full-round pill, 280px wide, on `Lamp Wash`, 8px padding, 14px `Bone` text, `Smoke` placeholder. It sits on the titlebar's center line and is the only input in the chrome.
+- **Focus:** `Ctrl+K` sends the cursor into it; the violet ring appears around the pill. Escape clears the needle, restores the full listing, and surrenders focus.
+
+### Track row (signature)
+The central reading surface of the app — the anatomy every listing repeats: a 24px favorite cell, a 32px cover tile, then title / artist / album as three truncating 14px columns, then the tail (missing marker, playing marker, duration). 44px tall, 6px radius, transparent at rest, amber spill on hover, `Raised` when selected, a 1px violet ring when the keyboard traversal names it.
+
+- **Playing row:** the title — and only the title — turns amber. No background change, no left bar, no icon.
+- **Favorite:** a 16px heart in the leading cell, `Smoke` when unset and amber when set. The whole cell is the press target.
+- **Missing:** a `(missing)` label in 12px `Smoke` plus a `▸` playing marker, both muted. A dangling playlist entry stays visible and struck through at the text level rather than removed.
+
+### Navigation
+- **Sidebar rows:** 14px `Bone Dim` label, optional 16px leading glyph, optional 12px `Smoke` count at the right, 4px/6px padding, 6px radius. Transparent at rest, amber spill on hover, `Raised` with a `Bone` label when active.
+- **Section headers:** 12px uppercase `Smoke` (`LIBRARY`, `PLAYLISTS`). Not a link, not clickable, never amber.
+- **Settings rail:** a 200px column of the same rows, `Raised` when active, with the 12px `SETTINGS` header pinned at the top.
+
+### Cards
+- **Corner Style:** 10px (`{rounded.md}`).
+- **Background:** `Wall` on a `Floor` canvas.
+- **Border:** 1px `Hairline`. No shadow.
+- **Internal Padding:** 16px horizontal, 12px top, 8px bottom; rows inside separated by 1px `Hairline` dividers.
+- **Header:** the card's name in 12px Medium `Smoke`, above the first row and below no rule.
+
+### Form controls
+- **Switch:** a 32×18 pill with a 14px knob and a 2px inset. Off: `Raised` track, `Edge` border, `Bone Dim` knob. On: amber track, amber border, `Unlit` knob. The whole pill is the target, not the knob.
+- **Segmented choice:** a `Lamp Wash` pill containing 6px-radius segments separated by 4px; the selected segment takes `Raised` fill and a 1px `Edge` border with `Bone` text, the others transparent with `Bone Dim`.
+- **Text input:** `Lamp Wash` fill, 6px radius, 8px padding, `Bone` text.
+- **Focus:** every focusable control paints a 1px ring in `Focus Violet` (`#a78bfa`; `#6d28d9` on light; gold under High Contrast) — a border, not a glow, not an outline offset.
+
+### Empty state (signature)
+Icon, title, hint — 16px glyph in `Smoke`, 14px `Bone Dim` line, 12px `Smoke` hint, centred in the available space with 6px gaps. Every surface with nothing to show uses this block rather than blank space; the copy is the surface's own words.
+
+## Do's and Don'ts
+
+### Do:
+- **Do** paint amber only for live state: playing, selected, on, primary action, brand mark. Audit any screen for more than three amber marks and remove the weakest.
+- **Do** use the amber spill (`#2a1c0e`) for hover and the `Raised` step (`#282521`) for selection, in that order, so hover and selection never collapse into the same tone.
+- **Do** separate regions with a tonal step **or** a 1px hairline — pick one per boundary, and use `Hairline` between bands and `Edge` on controls.
+- **Do** keep to 12 / 14 / 20 / 30, and to Inter at four weights.
+- **Do** keep the frame fixed at 56 / 280 / 88 so the room never moves while the stage scrolls.
+- **Do** give the keyboard a 1px violet ring on every focusable control, and keep the traversal order matching the visual order — sidebar, stage, chrome.
+- **Do** render a missing file as a still-visible row with muted `(missing)` text; the collection can be broken and the interface must not flinch.
+- **Do** size the radius from the surface's role: 6 for controls, 10 for panels, 18 for the hero only.
+
+### Don't:
+- **Don't** build a streaming client: no gradient cards, no cover-art walls, no colored genre chips, no glowing buttons, no accent sprayed across the chrome.
+- **Don't** use pure black or a neutral grey. Dark surfaces are warm; light surfaces are cool.
+- **Don't** apply a shadow to anything riff draws. Depth inside the window is tonal plus hairline; shadows belong to framework popovers alone.
+- **Don't** introduce a second typeface, a display serif, italics for emphasis, or a size between the four steps.
+- **Don't** use the focus violet as decoration, a category colour, or a brand accent — it means "the keyboard is here" and nothing else.
+- **Don't** use status colours (`#22c55e`, `#eab308`, `#ff5252`, `#3b82f6`) as surface fills or tags; they paint small status text and nothing more.
+- **Don't** box a track row in a card, or alternate row stripes. Rows live on the floor, separated by spacing, never by lines or zebra fills.
+- **Don't** add a texture: no wood, leather, brushed metal, noise overlay, or skeuomorphic knob.

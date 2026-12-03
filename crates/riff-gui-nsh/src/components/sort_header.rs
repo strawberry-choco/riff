@@ -199,8 +199,8 @@ pub fn track_header(model: Stored<UiModel>, state: UiState, mode: RowMode) -> im
         RowMode::Library => {
             cells.push(view().w(px(tokens::ROW_COVER)).into_element());
             cells.push(field_cell(model, state, SortField::Title, true).into_element());
-            cells.push(label_cell(state, "Artist", "header-artist", true, false).into_element());
-            cells.push(label_cell(state, "Album", "header-album", true, false).into_element());
+            cells.push(label_cell(state, "Artist", "header-artist", true).into_element());
+            cells.push(label_cell(state, "Album", "header-album", true).into_element());
         }
         RowMode::Album => {
             cells.push(field_cell(model, state, SortField::Number, false).into_element());
@@ -210,13 +210,13 @@ pub fn track_header(model: Stored<UiModel>, state: UiState, mode: RowMode) -> im
             cells.push(field_cell(model, state, SortField::Number, false).into_element());
             cells.push(view().w(px(tokens::ROW_COVER)).into_element());
             cells.push(field_cell(model, state, SortField::Title, true).into_element());
-            cells.push(label_cell(state, "Artist", "header-artist", true, false).into_element());
+            cells.push(label_cell(state, "Artist", "header-artist", true).into_element());
         }
     }
     // The tail mirrors the row's: the playing marker's held-open column,
     // then the duration's box with the Time label on its right edge.
     cells.push(view().w(px(tokens::ROW_MARK_W)).into_element());
-    cells.push(label_cell(state, "Time", "header-time", false, true).into_element());
+    cells.push(label_cell(state, "Time", "header-time", false).into_element());
 
     view()
         .h(px(tokens::HEADER_H))
@@ -230,8 +230,8 @@ pub fn track_header(model: Stored<UiModel>, state: UiState, mode: RowMode) -> im
 
 /// The leading cell: the standing order in the egui control's own words,
 /// which opens the four-row menu. It is the listing's one statement of the
-/// order when no column owns it — the flat listing's file order has no
-/// column to hang an arrow on.
+/// order when no column names it — the flat listing's file order has no
+/// column of its own.
 fn order_control(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
     let palette = state.palette;
     let sort = state.track_sort;
@@ -310,28 +310,25 @@ fn label_of(field: SortField) -> &'static str {
 
 /// A column name with no order of its own: plain text, no hover, no press —
 /// a control that does nothing when pressed is worse than a label. `grow`
-/// marks a text column; `time` puts the label in the duration's own box at
-/// the tail, right-aligned on the digits' edge.
+/// marks a text column; the other case is the tail's Time label, which sits
+/// in the duration's own box and right-aligns on the digits' edge.
 fn label_cell(
     state: UiState,
     name: &'static str,
     test_id: &'static str,
     grow: bool,
-    time: bool,
 ) -> impl IntoElement {
     let palette = state.palette;
     let cell = view().h_full().justify_center().test_id(test_id);
     let cell = if grow {
         cell.flex_1()
-    } else if time {
+    } else {
         cell.w(px(tokens::ROW_DURATION_W))
-    } else {
-        cell
     };
-    let label = if time {
-        text(name).text_right()
-    } else {
+    let label = if grow {
         text(name)
+    } else {
+        text(name).text_right()
     };
     cell.child(
         label

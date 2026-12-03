@@ -118,6 +118,10 @@ pub const INSPECTOR_WIDTH: f32 = 300.0;
 /// The inspector header's close target: 24 px square — the header's own
 /// control box, around a [`TEXT_SM`] glyph.
 pub const INSPECTOR_CLOSE: f32 = 24.0;
+/// The widest a tooltip's bubble grows before its text wraps: 220 px, a
+/// gloss measured against the inspector's 300 px column rather than the
+/// window, so a bubble never outgrows the surface that raised it.
+pub const TOOLTIP_MAX_W: f32 = 220.0;
 /// Height of a track-listing row, and the row estimate the virtual list
 /// lays unmeasured rows out with (the plan's N6 line).
 pub const ROW_H: f32 = 44.0;

@@ -88,27 +88,68 @@ impl ReadoutKind {
 }
 
 /// One tag row's display state. The `Tag Aggregation` rule as a value, so a
-/// row cannot show one state's word in another's color.
+/// row cannot show one state's word in another's ink.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum TagValue {
     /// Every track carries this value.
     Text(String),
-    /// The album's tracks disagree (orange).
-    Different,
+    /// The album's tracks disagree. The row states the album's own scope —
+    /// `Mixed across 7 tracks` — and its tooltip names the values the tracks
+    /// carry, because `(different)` answered neither "from what?" nor
+    /// "which?".
+    Different {
+        /// The tracks the readout aggregated: the count the row states.
+        tracks: usize,
+        /// What they carry, distinct, in track order, each written as a
+        /// single track's readout writes it (`(none)` for a track without
+        /// one).
+        values: Vec<String>,
+    },
     /// No track carries the field (muted).
     Missing,
 }
 
 impl TagValue {
-    /// The row's text: the value itself, or the state's own word.
-    fn text(&self) -> &str {
+    /// The row's line: the value itself, or the state's own words.
+    fn text(&self) -> String {
         match self {
-            Self::Text(value) => value,
-            Self::Different => "(different)",
-            Self::Missing => "(none)",
+            Self::Text(value) => value.clone(),
+            Self::Different { tracks, .. } => format!("Mixed across {}", track_word(*tracks)),
+            Self::Missing => NO_VALUE.to_owned(),
         }
     }
+
+    /// The tooltip's line, for the one state a row cannot state within its
+    /// own width: the values the album's tracks carry. `None` for the states
+    /// that need no gloss — a value is itself, and `(none)` is the absence
+    /// of one.
+    fn detail(&self) -> Option<String> {
+        let Self::Different { values, .. } = self else {
+            return None;
+        };
+        let mut shown = values
+            .iter()
+            .take(DETAIL_VALUES)
+            .map(String::as_str)
+            .collect::<Vec<_>>();
+        let rest = values.len().saturating_sub(DETAIL_VALUES);
+        let tail;
+        if rest > 0 {
+            tail = format!("and {rest} more");
+            shown.push(&tail);
+        }
+        Some(shown.join(" \u{b7} "))
+    }
 }
+
+/// The word a field with no value shows: the missing state's own line, and
+/// the stand-in a mixed field's tooltip lists for a track that carries none.
+const NO_VALUE: &str = "(none)";
+
+/// How many distinct values a mixed field's tooltip names before it counts
+/// the rest. A gloss, not a dump: four values is two wrapped lines of the
+/// bubble, which is as tall as a hint on a readout should get.
+const DETAIL_VALUES: usize = 4;
 
 /// One row of the tag section: the field's label and its display state.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -396,13 +437,18 @@ fn edit_control(
         }))
 }
 
-/// One tag row: the field's muted label over its value, `(different)` in the
-/// warning color and `(none)` muted (the egui `TagRowState`'s three states).
+/// One tag row: the field's muted label over its line. A value the tracks
+/// share is `ink`; a state — mixed or missing — is `ink_3`, because neither
+/// carries a value to read and neither may spend the lamp: amber means
+/// live, and a fact about the library is not live (the One Lamp Rule).
+///
+/// A mixed row is also a tooltip's trigger: the row can only say that the
+/// album's tracks disagree, so the bubble says what they disagree with.
 fn tag_row(palette: Signal<crate::theme::Palette>, row: TagRow) -> impl IntoElement {
     let TagRow { label, value } = row;
-    let text_value = value.text().to_owned();
-    let different = matches!(value, TagValue::Different);
-    let missing = matches!(value, TagValue::Missing);
+    let line = value.text();
+    let detail = value.detail();
+    let muted = !matches!(&value, TagValue::Text(_));
     view()
         .flex_col()
         .gap(px(tokens::SPACE_XS))
@@ -412,19 +458,36 @@ fn tag_row(palette: Signal<crate::theme::Palette>, row: TagRow) -> impl IntoElem
                 .text_color(move || palette.get().ink_3),
         )
         .child(
-            text(move || text_value.clone())
+            text(move || line.clone())
                 .text_sm()
                 .text_color(move || {
                     let palette = palette.get();
-                    if different {
-                        palette.warning
-                    } else if missing {
-                        palette.ink_3
-                    } else {
-                        palette.ink
-                    }
+                    if muted { palette.ink_3 } else { palette.ink }
                 })
                 .test_id("inspector-tag"),
+        )
+        .when_some(detail, move |row, detail| {
+            row.tooltip(detail_bubble(palette, detail).into_element())
+        })
+}
+
+/// The bubble a mixed row raises: the values the album's tracks carry, which
+/// the row could not hold. A surface riff draws is flat — a `Lamp Wash`
+/// panel with a hairline edge and no shadow — and it wraps at
+/// [`tokens::TOOLTIP_MAX_W`] rather than stretching the inspector.
+fn detail_bubble(palette: Signal<crate::theme::Palette>, detail: String) -> impl IntoElement {
+    view()
+        .max_w(px(tokens::TOOLTIP_MAX_W))
+        .p(px(tokens::SPACE_MD))
+        .rounded(px(tokens::RADIUS_MD))
+        .border(px(tokens::BORDER_HAIRLINE))
+        .border_color(move || palette.get().border)
+        .bg(move || palette.get().surface_2)
+        .test_id("inspector-tag-detail")
+        .child(
+            text(move || detail.clone())
+                .text_xs()
+                .text_color(move || palette.get().ink_2),
         )
 }
 
@@ -598,9 +661,12 @@ fn genre_readout(views: &mut SessionViews, genre: &str) -> Option<Readout> {
 
 /// The album's tag rows: each field aggregated over every track of the album
 /// through the one aggregation the editor's draft also uses ([`TagDraft`]),
-/// then narrowed to the five rows the panel shows.
+/// then narrowed to the five rows the panel shows. A field the tracks
+/// disagree on keeps the per-track drafts too, because the aggregate blanks
+/// the value and the row's tooltip has to name what replaced it.
 fn album_tag_rows(tracks: &[Track]) -> Vec<TagRow> {
     let draft = TagDraft::of_album(tracks);
+    let per_track: Vec<TagDraft> = tracks.iter().map(TagDraft::of_track).collect();
     [
         (0usize, "Title"),
         (1, "Artist"),
@@ -612,7 +678,10 @@ fn album_tag_rows(tracks: &[Track]) -> Vec<TagRow> {
     .map(|(index, label)| TagRow {
         label,
         value: if draft.different[index] {
-            TagValue::Different
+            TagValue::Different {
+                tracks: tracks.len(),
+                values: distinct_values(&per_track, index),
+            }
         } else if draft.field(index).is_empty() {
             TagValue::Missing
         } else {
@@ -620,6 +689,22 @@ fn album_tag_rows(tracks: &[Track]) -> Vec<TagRow> {
         },
     })
     .collect()
+}
+
+/// The distinct values the album's tracks hold for `index`, in track order,
+/// each written as that track's own readout writes it — [`NO_VALUE`] for a
+/// track that carries none. Distinctness is over the written form, so a
+/// field half the album leaves empty lists that empty as a value of its own.
+fn distinct_values(drafts: &[TagDraft], index: usize) -> Vec<String> {
+    let mut values: Vec<String> = Vec::new();
+    for draft in drafts {
+        let field = draft.field(index);
+        let written = if field.is_empty() { NO_VALUE } else { field };
+        if !values.iter().any(|held| held == written) {
+            values.push(written.to_owned());
+        }
+    }
+    values
 }
 
 /// One tag row from a single track's field: the value, or the missing state.
@@ -696,7 +781,77 @@ mod tests {
     #[test]
     fn the_tag_states_read_their_own_words() {
         assert_eq!(TagValue::Text("Ambient".to_owned()).text(), "Ambient");
-        assert_eq!(TagValue::Different.text(), "(different)");
+        assert_eq!(
+            TagValue::Different {
+                tracks: 7,
+                values: Vec::new()
+            }
+            .text(),
+            "Mixed across 7 tracks"
+        );
         assert_eq!(TagValue::Missing.text(), "(none)");
+    }
+
+    /// A mixed row carries the album's count; its tooltip names the values
+    /// the tracks hold, capped, and the states that do carry a value stay
+    /// silent.
+    #[test]
+    fn a_mixed_row_glosses_its_values_and_the_other_states_have_none() {
+        let mixed = TagValue::Different {
+            tracks: 3,
+            values: vec!["Ambient".to_owned(), NO_VALUE.to_owned()],
+        };
+        assert_eq!(mixed.detail().as_deref(), Some("Ambient \u{b7} (none)"));
+        assert_eq!(TagValue::Text("Ambient".to_owned()).detail(), None);
+        assert_eq!(TagValue::Missing.detail(), None);
+
+        let long = TagValue::Different {
+            tracks: 6,
+            values: ["a", "b", "c", "d", "e", "f"].map(str::to_owned).to_vec(),
+        };
+        assert_eq!(
+            long.detail().as_deref(),
+            Some("a \u{b7} b \u{b7} c \u{b7} d \u{b7} and 2 more")
+        );
+    }
+
+    /// The distinct list keeps track order and drops repeats: two tracks
+    /// sharing a genre and a third without one reads as both facts.
+    #[test]
+    fn the_album_rows_list_each_distinct_value_once() {
+        let tracks = [
+            tag_track("Neon One", Some("Ambient")),
+            tag_track("Neon Two", Some("Ambient")),
+            tag_track("Neon Three", None),
+        ];
+        let drafts: Vec<TagDraft> = tracks.iter().map(TagDraft::of_track).collect();
+        assert_eq!(
+            distinct_values(&drafts, 4),
+            vec!["Ambient".to_owned(), NO_VALUE.to_owned()]
+        );
+        assert_eq!(
+            distinct_values(&drafts, 0),
+            vec![
+                "Neon One".to_owned(),
+                "Neon Two".to_owned(),
+                "Neon Three".to_owned()
+            ]
+        );
+    }
+
+    fn tag_track(title: &str, genre: Option<&str>) -> Track {
+        Track::fresh_scan(
+            TrackId(format!("/music/{title}.wav")),
+            std::path::PathBuf::from(format!("/music/{title}.wav")),
+            riff_backend::domain::TrackMetadata {
+                title: Some(title.to_owned()),
+                genre: genre.map(str::to_owned),
+                ..riff_backend::domain::TrackMetadata::default()
+            },
+            None,
+            None,
+            None,
+            None,
+        )
     }
 }

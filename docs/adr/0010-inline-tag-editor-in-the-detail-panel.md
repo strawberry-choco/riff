@@ -65,3 +65,29 @@ backed by a named owner rather than by a routing convention.
 - The Detail Panel widget seam ([`crate::ui::selection`](../../crates/riff-gui/src/ui/selection.rs)) gains tag-row rendering modes (value / edit field / `(different)` / `(none)`) and a Save bar; `app.rs` resolves per-field aggregation from the Session Views and owns the batch submission loop.
 - Golden images re-baselined with the change, and a golden comparison now fails if the behaviour regresses. The tag-edit outcome already surfaces through the titlebar status line (`apply_tag_edit_outcome`), so outcome plumbing reuses an existing surface.
 - Advanced-product policy changes: the advanced-only gating of tag editing is removed; editing and its display are available to all users. New user-facing copy is introduced for partial batch failure ("Saved N of M tracks — k failed: <reason>") and for missing values (grey `(none)`).
+
+## Amendment (2026-12-03) — the mixed row stops spending the lamp
+
+The decision stands; one display rule changes.
+
+The aggregation rule above says values that differ render "orange `(different)` text".
+The Album readout now renders **`Mixed across N tracks` in `Smoke`**, N being the
+number of Tracks the readout aggregated, and the row's tooltip lists the distinct
+values those Tracks carry (`(none)` for a Track that carries none; four named, the
+rest counted).
+
+Two reasons, both from the design system rather than the data model:
+
+- **Amber means live.** The One Lamp Rule reserves amber for state — the playing
+  row, the focused control, the switch that is on. A warning-coloured tag value
+  spent the room's one lamp on a fact about the library.
+- **The word answered nothing.** `(different)` states a comparison without its
+  terms: different from what? The row now names the album's own scope, and the
+  bubble names the field's actual spread, so the state is explained where the word
+  was not.
+
+`(none)` keeps its place and its muted ink: it is the absence of a value, and the
+row says so in as many words. The tag editor's field placeholder keeps the terse
+`(different)`: it is a hint inside an empty input, where a sentence would read as
+a value the save might carry, and the readout above it has already said the
+sentence.

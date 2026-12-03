@@ -309,6 +309,11 @@ The central reading surface of the app — one anatomy, three column sets, chose
 ### Empty state (signature)
 Icon, title, hint — 16px glyph in `Smoke`, 14px `Bone Dim` line, 12px `Smoke` hint, centred in the available space with 6px gaps. Every surface with nothing to show uses this block rather than blank space; the copy is the surface's own words.
 
+### Tooltip
+- **Bubble:** a `Lamp Wash` panel, 1px `Edge` border, 10px radius, 8px padding, 12px `Bone Dim` text, at most 220px wide before it wraps. No shadow: a tooltip is a surface riff draws, and riff draws flat.
+- **When:** a gloss on something the surface states too tersely for its own good — a state word ("Mixed across 7 tracks" → the values the album's tracks carry), a name cut to fit. Never a second copy of its trigger's words, and never the only route to an action or to a fact the keyboard cannot reach.
+- **Timing:** the framework's half second under the pointer; the keyboard's focus shows it at once, and Escape dismisses it.
+
 ## Do's and Don'ts
 
 ### Do:
@@ -328,5 +333,6 @@ Icon, title, hint — 16px glyph in `Smoke`, 14px `Bone Dim` line, 12px `Smoke` 
 - **Don't** introduce a second typeface, a display serif, italics for emphasis, or a size between the four steps.
 - **Don't** use the focus violet as decoration, a category colour, or a brand accent — it means "the keyboard is here" and nothing else.
 - **Don't** use status colours (`#22c55e`, `#eab308`, `#ff5252`, `#3b82f6`) as surface fills or tags; they paint small status text and nothing more.
+- **Don't** spend a status colour on library data: `warning` means the app could not do what you asked, never that the files disagree with each other. A readout states that fact in words and the muted ink rungs.
 - **Don't** box a track row in a card, or alternate row stripes. Rows live on the floor, separated by spacing, never by lines or zebra fills.
 - **Don't** add a texture: no wood, leather, brushed metal, noise overlay, or skeuomorphic knob.

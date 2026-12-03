@@ -1780,14 +1780,22 @@ fn selecting_an_album_opens_its_readout_in_the_inspector() {
         .expect("the readout shows the selected album");
     app.wait_for("id:inspector >> text:Paper Lanterns \u{b7} 2024")
         .expect("the album's artist and year line");
-    app.wait_for("id:inspector >> text:/(different)/")
-        .expect("the two tracks' titles aggregate to (different)");
+    app.wait_for("id:inspector >> text:Mixed across 2 tracks")
+        .expect("the two tracks' titles aggregate to a mixed row");
     app.wait_for("id:inspector >> text:2")
         .expect("the album's track count");
     app.wait_for("id:inspector >> text:ALBUM")
         .expect("the header names the readout's kind");
     app.wait_for("id:tag-edit-open")
         .expect("the album readout offers the tag editor");
+
+    // The mixed row is the only gloss: its tooltip names the titles the two
+    // tracks carry, and it waits for the pointer like every hint.
+    app.wait_for_gone("id:inspector-tag-detail", Duration::from_millis(500))
+        .expect("the gloss waits for the pointer");
+    app.hover("id:inspector-tag >> nth=0").unwrap();
+    app.wait_for("id:inspector-tag-detail >> text:Neon One \u{b7} Neon Two")
+        .expect("the mixed title row's tooltip names both titles");
 
     app.press("id:column-tracks >> id:track-row >> nth=1")
         .unwrap();

@@ -289,6 +289,43 @@ fn box_of(node: &LayoutNode) -> (f32, f32, f32, f32) {
     )
 }
 
+/// A header press takes that column's order, a second press reverses it, and
+/// the arrow moves to the field that holds the listing — the strip says the
+/// order once, never twice.
+#[test]
+fn a_header_press_takes_that_columns_order() {
+    let mut app = Headless::start(layout_desktop()).unwrap();
+    app.wait_for("id:track-row").unwrap();
+
+    // The flat listing opens in the file order, which has no column of its
+    // own: the leading cell states it and no label carries an arrow.
+    assert_eq!(
+        app.screen().count("id:track-sort-label").unwrap(),
+        1,
+        "the file order shows in the leading cell"
+    );
+    assert_eq!(app.screen().count("text:Title \u{2191}").unwrap(), 0);
+
+    app.press("id:header-artist").unwrap();
+    app.wait_for("text:Artist \u{2191}").unwrap();
+    assert_eq!(
+        app.screen().count("id:track-sort-label").unwrap(),
+        0,
+        "a column carries the order now, so the leading cell is the menu alone"
+    );
+
+    app.press("id:header-artist").unwrap();
+    app.wait_for("text:Artist \u{2193}").unwrap();
+
+    // Another column takes the order, and the arrow leaves the first one.
+    app.press("id:header-album").unwrap();
+    app.wait_for("text:Album \u{2191}").unwrap();
+    assert_eq!(app.screen().count("text:Artist \u{2193}").unwrap(), 0);
+
+    app.press("id:header-time").unwrap();
+    app.wait_for("text:Time \u{2191}").unwrap();
+}
+
 /// The first listing header names every column of the row beneath it, and
 /// each label stands over the cells it names rather than floating in the
 /// strip's corner.

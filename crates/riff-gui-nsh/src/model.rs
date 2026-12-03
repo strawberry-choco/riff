@@ -426,9 +426,11 @@ pub struct StageRows {
 
 /// The track listings' display sort, the egui `sort_tracks` ported: the
 /// canonical order the store served is the `NumberAsc` anchor, `NumberDesc`
-/// its exact reversal, the title modes compare case-insensitively and —
-/// being stable sorts — keep the canonical order on ties. The display
-/// vocabulary's one crossing onto a copy the caller owns.
+/// its exact reversal, the column modes compare case-insensitively (lengths
+/// by their value, an unknown length as zero) and — being stable sorts —
+/// keep the canonical order on ties. The store's `ORDER BY` spells the same
+/// keys for the listings that page from it; this is the display vocabulary's
+/// one crossing onto a copy the caller owns.
 pub(crate) fn sort_tracks(rows: &mut [Arc<Track>], sort: TrackSort) {
     match sort {
         TrackSort::NumberAsc => {}
@@ -447,6 +449,26 @@ pub(crate) fn sort_tracks(rows: &mut [Arc<Track>], sort: TrackSort) {
                     .to_lowercase(),
             )
         }),
+        TrackSort::ArtistAsc => {
+            rows.sort_by_key(|track| track.metadata.display_artist().to_lowercase());
+        }
+        TrackSort::ArtistDesc => {
+            rows.sort_by_key(|track| {
+                std::cmp::Reverse(track.metadata.display_artist().to_lowercase())
+            });
+        }
+        TrackSort::AlbumAsc => {
+            rows.sort_by_key(|track| track.metadata.display_album().to_lowercase());
+        }
+        TrackSort::AlbumDesc => {
+            rows.sort_by_key(|track| {
+                std::cmp::Reverse(track.metadata.display_album().to_lowercase())
+            });
+        }
+        TrackSort::DurationAsc => rows.sort_by_key(|track| track.duration.unwrap_or_default()),
+        TrackSort::DurationDesc => {
+            rows.sort_by_key(|track| std::cmp::Reverse(track.duration.unwrap_or_default()));
+        }
     }
 }
 

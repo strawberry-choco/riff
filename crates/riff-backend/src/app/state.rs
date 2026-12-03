@@ -107,7 +107,7 @@ pub use riff_playback::app::state::{
 /// track-number ascending within an album, playlist order for a playlist,
 /// path order for the flat list. `TrackSort::as_sort_key` feeds the Scroll
 /// Memory's content fingerprint, so the discriminants are part of its
-/// contract.
+/// contract: a new order appends, it never renumbers the ones before it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum TrackSort {
@@ -120,6 +120,18 @@ pub enum TrackSort {
     TitleAsc = 2,
     /// Title Z–A (case-insensitive; ties keep the canonical order).
     TitleDesc = 3,
+    /// Artist A–Z (case-insensitive; ties keep the canonical order).
+    ArtistAsc = 4,
+    /// Artist Z–A (case-insensitive; ties keep the canonical order).
+    ArtistDesc = 5,
+    /// Album A–Z (case-insensitive; ties keep the canonical order).
+    AlbumAsc = 6,
+    /// Album Z–A (case-insensitive; ties keep the canonical order).
+    AlbumDesc = 7,
+    /// Length, shortest first; unknown lengths lead (they sort as zero).
+    DurationAsc = 8,
+    /// Length, longest first; unknown lengths trail.
+    DurationDesc = 9,
 }
 
 impl TrackSort {

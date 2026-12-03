@@ -29,6 +29,8 @@ use nsh_core::element::{AdaptiveColor, ImageSrc, IntoReactive, Styled, Svg, px, 
 pub enum Icon {
     /// Lucide `arrow-left`.
     ArrowLeft,
+    /// Lucide `arrow-up-down`, the listing's sort menu.
+    Sort,
     /// The Lucide chevron glyphs for collapsible section headers: down when
     /// expanded, right when folded.
     ChevronDown,
@@ -111,6 +113,7 @@ impl Icon {
     /// Every glyph the shell vendors; later tickets pick from this list.
     pub const ALL: &'static [Icon] = &[
         Icon::ArrowLeft,
+        Icon::Sort,
         Icon::ChevronDown,
         Icon::ChevronRight,
         Icon::Close,
@@ -152,6 +155,7 @@ impl Icon {
     pub fn asset_name(self) -> &'static str {
         match self {
             Icon::ArrowLeft => "arrow-left",
+            Icon::Sort => "arrow-up-down",
             Icon::ChevronDown => "chevron-down",
             Icon::ChevronRight => "chevron-right",
             Icon::Close => "x",
@@ -199,6 +203,7 @@ impl Icon {
     pub fn markup(self) -> &'static str {
         match self {
             Icon::ArrowLeft => include_str!("../../assets/icons/arrow-left.svg"),
+            Icon::Sort => include_str!("../../assets/icons/arrow-up-down.svg"),
             Icon::ChevronDown => include_str!("../../assets/icons/chevron-down.svg"),
             Icon::ChevronRight => include_str!("../../assets/icons/chevron-right.svg"),
             Icon::Close => include_str!("../../assets/icons/x.svg"),

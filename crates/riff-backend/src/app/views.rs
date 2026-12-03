@@ -379,6 +379,12 @@ impl SessionViews {
             TrackSort::NumberDesc => TrackListOrder::PathDesc,
             TrackSort::TitleAsc => TrackListOrder::TitleAsc,
             TrackSort::TitleDesc => TrackListOrder::TitleDesc,
+            TrackSort::ArtistAsc => TrackListOrder::ArtistAsc,
+            TrackSort::ArtistDesc => TrackListOrder::ArtistDesc,
+            TrackSort::AlbumAsc => TrackListOrder::AlbumAsc,
+            TrackSort::AlbumDesc => TrackListOrder::AlbumDesc,
+            TrackSort::DurationAsc => TrackListOrder::DurationAsc,
+            TrackSort::DurationDesc => TrackListOrder::DurationDesc,
         }
     }
 

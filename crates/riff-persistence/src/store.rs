@@ -900,11 +900,16 @@ pub enum SortDirection {
 
 /// The explicit order of a flat track-listing read
 /// ([`LibraryQueryStore::tracks_page`] / [`LibraryQueryStore::search_page`]):
-/// the canonical path order and its reversal, or the title A–Z / Z–A order
-/// the listing's sort control offers. The order lands in the query's
-/// `ORDER BY` — page offsets stay aligned when it changes, and no in-memory
-/// copy of a window is ever reversed (the same contract [`SortDirection`]
-/// gives the browse reads).
+/// the canonical path order and its reversal, a title, artist, album or
+/// duration order, each ascending and descending. The order lands in the
+/// query's `ORDER BY` — page offsets stay aligned when it changes, and no
+/// in-memory copy of a window is ever reversed (the same contract
+/// [`SortDirection`] gives the browse reads).
+///
+/// Every order ends in the path, which is unique, so each is total: two
+/// windows cut at different offsets can never show the same row twice. The
+/// descending order is its ascending twin with every key reversed — the
+/// exact reversal the store's paging contract is pinned against.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum TrackListOrder {
     /// Path-ascending: the flat list's canonical order (ADR 0003).
@@ -916,11 +921,24 @@ pub enum TrackListOrder {
     TitleAsc,
     /// Title Z–A, case-insensitive, path as the tiebreak.
     TitleDesc,
+    /// Artist A–Z, case-insensitive, path as the tiebreak.
+    ArtistAsc,
+    /// Artist Z–A, case-insensitive, path as the tiebreak.
+    ArtistDesc,
+    /// Album A–Z, case-insensitive, path as the tiebreak.
+    AlbumAsc,
+    /// Album Z–A, case-insensitive, path as the tiebreak.
+    AlbumDesc,
+    /// Shortest first; a track whose length is unknown (a NULL) sorts as the
+    /// shortest, the reading the empty `Option` has in memory.
+    DurationAsc,
+    /// Longest first, unknown lengths last.
+    DurationDesc,
 }
 
 impl TrackListOrder {
-    /// The `ORDER BY` clause this order compiles to. One house for the four
-    /// spellings, so the listing window and any future count read cannot
+    /// The `ORDER BY` clause this order compiles to. One house for every
+    /// spelling, so the listing window and any future count read cannot
     /// disagree.
     #[must_use]
     pub fn order_by(self) -> &'static str {
@@ -929,6 +947,12 @@ impl TrackListOrder {
             Self::PathDesc => "path DESC",
             Self::TitleAsc => "title COLLATE NOCASE ASC, path ASC",
             Self::TitleDesc => "title COLLATE NOCASE DESC, path DESC",
+            Self::ArtistAsc => "artist COLLATE NOCASE ASC, path ASC",
+            Self::ArtistDesc => "artist COLLATE NOCASE DESC, path DESC",
+            Self::AlbumAsc => "album COLLATE NOCASE ASC, path ASC",
+            Self::AlbumDesc => "album COLLATE NOCASE DESC, path DESC",
+            Self::DurationAsc => "duration_nanos ASC, path ASC",
+            Self::DurationDesc => "duration_nanos DESC, path DESC",
         }
     }
 }

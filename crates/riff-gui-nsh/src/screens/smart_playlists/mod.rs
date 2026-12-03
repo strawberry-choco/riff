@@ -296,6 +296,12 @@ fn sort_select(
             SelectItem::new("number_desc", "Track order (reversed)"),
             SelectItem::new("title_asc", "Title A-Z"),
             SelectItem::new("title_desc", "Title Z-A"),
+            SelectItem::new("artist_asc", "Artist A-Z"),
+            SelectItem::new("artist_desc", "Artist Z-A"),
+            SelectItem::new("album_asc", "Album A-Z"),
+            SelectItem::new("album_desc", "Album Z-A"),
+            SelectItem::new("time_asc", "Time (short first)"),
+            SelectItem::new("time_desc", "Time (long first)"),
         ])
         .value(SelectValue::Controlled(Some(SharedString::from(sort_id(
             current,
@@ -534,6 +540,12 @@ fn sort_id(sort: TrackSort) -> &'static str {
         TrackSort::NumberDesc => "number_desc",
         TrackSort::TitleAsc => "title_asc",
         TrackSort::TitleDesc => "title_desc",
+        TrackSort::ArtistAsc => "artist_asc",
+        TrackSort::ArtistDesc => "artist_desc",
+        TrackSort::AlbumAsc => "album_asc",
+        TrackSort::AlbumDesc => "album_desc",
+        TrackSort::DurationAsc => "time_asc",
+        TrackSort::DurationDesc => "time_desc",
     }
 }
 
@@ -543,6 +555,12 @@ fn sort_of(id: &str) -> Option<TrackSort> {
         "number_desc" => Some(TrackSort::NumberDesc),
         "title_asc" => Some(TrackSort::TitleAsc),
         "title_desc" => Some(TrackSort::TitleDesc),
+        "artist_asc" => Some(TrackSort::ArtistAsc),
+        "artist_desc" => Some(TrackSort::ArtistDesc),
+        "album_asc" => Some(TrackSort::AlbumAsc),
+        "album_desc" => Some(TrackSort::AlbumDesc),
+        "time_asc" => Some(TrackSort::DurationAsc),
+        "time_desc" => Some(TrackSort::DurationDesc),
         _ => None,
     }
 }
@@ -553,6 +571,12 @@ fn sort_label(sort: TrackSort) -> &'static str {
         TrackSort::NumberDesc => "Track order (reversed)",
         TrackSort::TitleAsc => "Title A-Z",
         TrackSort::TitleDesc => "Title Z-A",
+        TrackSort::ArtistAsc => "Artist A-Z",
+        TrackSort::ArtistDesc => "Artist Z-A",
+        TrackSort::AlbumAsc => "Album A-Z",
+        TrackSort::AlbumDesc => "Album Z-A",
+        TrackSort::DurationAsc => "Time (short first)",
+        TrackSort::DurationDesc => "Time (long first)",
     }
 }
 

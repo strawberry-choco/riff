@@ -720,13 +720,19 @@ fn test_every_generated_rule_tree_answers_the_reference_track_for_track() {
     );
 }
 
-/// The four shared sort directions the paged contract is pinned under — the
+/// The shared sort directions the paged contract is pinned under — the
 /// enum's own variant list, not a restatement of any catalog fact.
-const PAGED_ORDERS: [TrackListOrder; 4] = [
+const PAGED_ORDERS: [TrackListOrder; 10] = [
     TrackListOrder::PathAsc,
     TrackListOrder::PathDesc,
     TrackListOrder::TitleAsc,
     TrackListOrder::TitleDesc,
+    TrackListOrder::ArtistAsc,
+    TrackListOrder::ArtistDesc,
+    TrackListOrder::AlbumAsc,
+    TrackListOrder::AlbumDesc,
+    TrackListOrder::DurationAsc,
+    TrackListOrder::DurationDesc,
 ];
 /// Needles for the half of the contract that `AND`s a search into the tree: one
 /// that hits titles, one that hits artists, and one that is a `LIKE` wildcard
@@ -814,22 +820,25 @@ fn test_generated_trees_page_one_ordered_answer_under_every_sort_and_needle() {
         }
 
         // The window respects the shared sort directions, asked of the read's
-        // own four answers: `path` is unique and the title order flips its
+        // own answers: `path` is unique and every descending order flips its
         // `path` tiebreak together with its key, so each descending answer is
         // the exact reversal of its ascending twin. This is what an
         // order-blind read fails — the tiling above and the set comparison
         // before it would both stay green if `order` never reached the
         // `ORDER BY`.
-        assert_eq!(
-            ids_in(&wholes, TrackListOrder::PathDesc),
-            reversed(ids_in(&wholes, TrackListOrder::PathAsc)),
-            "{text}: path-descending must be the exact reversal of path-ascending"
-        );
-        assert_eq!(
-            ids_in(&wholes, TrackListOrder::TitleDesc),
-            reversed(ids_in(&wholes, TrackListOrder::TitleAsc)),
-            "{text}: title Z-A must be the exact reversal of title A-Z"
-        );
+        for (ascending, descending) in [
+            (TrackListOrder::PathAsc, TrackListOrder::PathDesc),
+            (TrackListOrder::TitleAsc, TrackListOrder::TitleDesc),
+            (TrackListOrder::ArtistAsc, TrackListOrder::ArtistDesc),
+            (TrackListOrder::AlbumAsc, TrackListOrder::AlbumDesc),
+            (TrackListOrder::DurationAsc, TrackListOrder::DurationDesc),
+        ] {
+            assert_eq!(
+                ids_in(&wholes, descending),
+                reversed(ids_in(&wholes, ascending)),
+                "{text}: {descending:?} must be the exact reversal of {ascending:?}"
+            );
+        }
 
         // The needle is ANDed with the tree inside the store read — never chosen
         // against it, and never applied after the window is cut.

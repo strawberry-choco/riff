@@ -2320,6 +2320,89 @@ fn test_flat_list_orders_land_in_sql_per_track_list_order() {
     );
 }
 
+/// The three column orders added with the listing header's sortable fields:
+/// artist, album and length, each in both directions, ranked by SQL rather
+/// than by a reversed copy — and each descending answer the exact reversal of
+/// its ascending twin, path tiebreak included.
+#[test]
+fn artist_album_and_length_orders_rank_their_columns_in_sql() {
+    use riff_persistence::store::TrackListOrder as Order;
+
+    let (_dir, mut store, _changes_rx) = open_store();
+
+    // Three rows that disagree in every column at once, so each order's
+    // answer is distinguishable from the other two. One row has no length —
+    // the unknown a track read off a damaged file carries — which is the
+    // NULL the duration arms must sort, not skip.
+    let track = |path: &str, title: &str, artist: &str, album: &str, secs: Option<u64>| {
+        Track::fresh_scan(
+            TrackId::from_path(std::path::Path::new(path)),
+            PathBuf::from(path),
+            TrackMetadata {
+                title: Some(title.to_owned()),
+                artist: Some(artist.to_owned()),
+                album: Some(album.to_owned()),
+                ..TrackMetadata::default()
+            },
+            secs.map(Duration::from_secs),
+            None,
+            None,
+            None,
+        )
+    };
+    let batch = [
+        track("m:\\a.mp3", "Alpha", "Zed", "Late", Some(30)),
+        track("m:\\b.mp3", "Bravo", "amy", "Early", None),
+        track("m:\\c.mp3", "Charlie", "Bob", "Middle", Some(10)),
+    ];
+    store.apply_scan_batch(&batch).expect("batch applies");
+
+    let ordered = |order: TrackListOrder| {
+        store
+            .tracks_page(order, 0, 10)
+            .expect("tracks page reads")
+            .rows()
+            .iter()
+            .map(|t| t.metadata.title.clone().unwrap())
+            .collect::<Vec<_>>()
+    };
+
+    // NOCASE folds 'amy' beside 'Bob', where a byte-wise order would put it
+    // last; 'Zed' closes both directions' ascending answer.
+    assert_eq!(
+        ordered(Order::ArtistAsc),
+        ["Bravo", "Charlie", "Alpha"],
+        "artist order is case-insensitive, path as the tiebreak"
+    );
+    assert_eq!(
+        ordered(Order::ArtistDesc),
+        ["Alpha", "Charlie", "Bravo"],
+        "artist-descending is the exact SQL reversal"
+    );
+    assert_eq!(
+        ordered(Order::AlbumAsc),
+        ["Bravo", "Alpha", "Charlie"],
+        "album order ranks the album column (Early, Late, Middle), not the artist's"
+    );
+    assert_eq!(
+        ordered(Order::AlbumDesc),
+        ["Charlie", "Alpha", "Bravo"],
+        "album-descending is the exact SQL reversal"
+    );
+    // The unknown length sorts as the shortest, the reading an empty
+    // `Option<Duration>` has in memory; descending trails it.
+    assert_eq!(
+        ordered(Order::DurationAsc),
+        ["Bravo", "Charlie", "Alpha"],
+        "length order leads with the unknown length, then 0:10, then 0:30"
+    );
+    assert_eq!(
+        ordered(Order::DurationDesc),
+        ["Alpha", "Charlie", "Bravo"],
+        "length-descending is the exact SQL reversal"
+    );
+}
+
 #[test]
 fn title_order_ends_on_the_path_when_two_titles_collide_under_nocase() {
     use riff_persistence::store::TrackListOrder as Order;

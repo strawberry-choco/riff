@@ -18,7 +18,7 @@ use std::sync::Arc;
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
-use crate::components::track_row::{TrackRowView, row_of};
+use crate::components::track_row::{RowMode, TrackRowView, row_of};
 use crate::model::OpenedList;
 use crate::theme::icons::{Icon, icon};
 use crate::theme::{Palette, tokens};
@@ -61,11 +61,19 @@ fn builtin_stage(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                                 .get()
                                 .and_then(|detail| detail.tracks.get(at.index()).cloned())
                                 .map_or_else(
-                                    || TrackRowView::blank(0),
-                                    |track| TrackRowView::of(&track, 0),
+                                    || TrackRowView::blank(at.index()),
+                                    |track| TrackRowView::of(&track, at.index()),
                                 )
                         };
-                        row_of(model, state, facts, crate::shell::Focus::OFF)
+                        // A smart list is an ordered list of chosen tracks:
+                        // its rows carry their place, like a playlist's.
+                        row_of(
+                            model,
+                            state,
+                            RowMode::Playlist,
+                            facts,
+                            crate::shell::Focus::OFF,
+                        )
                     },
                 )
                 .estimated_item_size(px(tokens::ROW_H))
@@ -155,11 +163,19 @@ fn custom_list_stage(model: Stored<UiModel>, state: UiState) -> impl IntoElement
                                     .flatten()
                             })
                             .map_or_else(
-                                || TrackRowView::blank(0),
-                                |track| TrackRowView::of(&track, 0),
+                                || TrackRowView::blank(at.index()),
+                                |track| TrackRowView::of(&track, at.index()),
                             )
                     };
-                    row_of(model, state, facts, crate::shell::Focus::OFF)
+                    // A saved list is an ordered list of chosen tracks: its
+                    // rows carry their place, like a playlist's.
+                    row_of(
+                        model,
+                        state,
+                        RowMode::Playlist,
+                        facts,
+                        crate::shell::Focus::OFF,
+                    )
                 },
             )
             .estimated_item_size(px(tokens::ROW_H))

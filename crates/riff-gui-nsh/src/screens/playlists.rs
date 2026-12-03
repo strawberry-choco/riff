@@ -17,7 +17,7 @@ use riff_backend::domain::{PlaylistId, TrackId};
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
 use crate::components::empty_state;
-use crate::components::track_row::{TrackRowView, row_of_in};
+use crate::components::track_row::{RowMode, TrackRowView, row_of_in, sequence_cell};
 use crate::model::{PlaylistDetail, PlaylistRowView, reads};
 use crate::theme::icons::{Icon, icon};
 use crate::theme::tokens;
@@ -335,10 +335,17 @@ fn row(
         })
         .child(
             when(missing, move || {
-                missing_row(palette, missing_facts.clone()).into_element()
+                missing_row(palette, missing_facts.clone(), index).into_element()
             })
             .otherwise(move || {
-                resolved_row(model, state, resolved_facts.clone(), playlist.clone()).into_element()
+                resolved_row(
+                    model,
+                    state,
+                    resolved_facts.clone(),
+                    playlist.clone(),
+                    index,
+                )
+                .into_element()
             }),
         )
 }
@@ -348,6 +355,7 @@ fn resolved_row(
     state: UiState,
     facts: impl Fn() -> Option<PlaylistRowView> + Clone + 'static,
     playlist: PlaylistId,
+    index: usize,
 ) -> impl IntoElement {
     let view_facts = move || {
         facts().map_or_else(
@@ -356,7 +364,7 @@ fn resolved_row(
                 let track = row.track;
                 track.map_or_else(
                     || TrackRowView::missing(row.id),
-                    |track| TrackRowView::of(&track, 0),
+                    |track| TrackRowView::of(&track, index),
                 )
             },
         )
@@ -364,17 +372,23 @@ fn resolved_row(
     row_of_in(
         model,
         state,
+        // A playlist is its order: the row's place in the list leads it, and
+        // the art and the artist say what the entry is.
+        RowMode::Playlist,
         view_facts,
         crate::shell::Focus::OFF,
         Some(playlist),
     )
 }
 
-/// A dangling entry: its file path, struck through, with the `(missing)`
-/// marker. No press action: there is nothing to play or select.
+/// A dangling entry: its place in the list, its file path struck through,
+/// and the `(missing)` marker. The number is the list's own — a broken entry
+/// still holds its place, and the column stays in sequence for the rows
+/// around it. No press action: there is nothing to play or select.
 fn missing_row(
     palette: Signal<crate::theme::Palette>,
     facts: impl Fn() -> Option<PlaylistRowView> + Clone + 'static,
+    index: usize,
 ) -> impl IntoElement {
     view()
         .h(px(tokens::ROW_H))
@@ -384,6 +398,12 @@ fn missing_row(
         .px(px(tokens::SPACE_SM))
         .rounded(px(tokens::RADIUS_SM))
         .test_id("playlist-missing")
+        // There is no heart to press here; its cell keeps the number under
+        // the numbers above and below.
+        .child(view().w(px(tokens::FAVORITE_COL_W)))
+        .child(sequence_cell(palette, move || {
+            index.saturating_add(1).to_string()
+        }))
         .child(
             text(move || facts().map(|row| row.id.0).unwrap_or_default())
                 .flex_1()

@@ -26,7 +26,7 @@ use crate::bridge::UiModel;
 use crate::bridge::covers::{COVER_THUMB, cover_cache_key};
 use crate::bridge::state::UiState;
 use crate::components::empty_state;
-use crate::components::track_row::{TrackRowView, row_of};
+use crate::components::track_row::{RowMode, TrackRowView, row_of};
 use crate::model::reads;
 use crate::theme::icons::{Icon, icon};
 use crate::theme::tokens;
@@ -280,6 +280,9 @@ fn folder_track_row(
     view().pl(px(indented(depth))).child(row_of(
         model,
         state,
+        // A folder is a way of seeing the collection: its rows keep the
+        // collection's columns.
+        RowMode::Library,
         move || TrackRowView::of(&track, 0),
         crate::shell::Focus::OFF,
     ))

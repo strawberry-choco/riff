@@ -25,7 +25,7 @@ use std::sync::Arc;
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
-use crate::components::track_row::{TrackRowView, row_of};
+use crate::components::track_row::{RowMode, TrackRowView, row_of};
 use crate::model::StageKind;
 use crate::model::reads;
 use crate::screens::library::search;
@@ -127,6 +127,7 @@ pub(crate) fn track_listing(
         spec.filtered,
     );
     let kind = spec.kind;
+    let mode = kind.row_mode();
     let memory_stage = spec.stage_id;
     let remembers_scroll = memory_stage.remembers_scroll();
     virtual_list(
@@ -142,7 +143,7 @@ pub(crate) fn track_listing(
                 let _ = revision.get();
                 facts_of(model, at.index(), kind)
             };
-            row_of(model, state, facts, focus)
+            row_of(model, state, mode, facts, focus)
         },
     )
     .estimated_item_size(px(tokens::ROW_H))
@@ -234,6 +235,20 @@ pub(crate) enum Listing {
     Flat,
     /// An album's tracks: rows index the stage's display copy.
     Album,
+}
+
+impl Listing {
+    /// The row columns this listing draws. The listing is the context the
+    /// row cannot read for itself: the flat list is the whole collection, so
+    /// a row carries its own art and all three names; an album's column
+    /// names and pictures the album beside the row, so its rows spend the
+    /// width on the sequence number instead ([`RowMode`]).
+    fn row_mode(self) -> RowMode {
+        match self {
+            Self::Flat => RowMode::Library,
+            Self::Album => RowMode::Album,
+        }
+    }
 }
 
 /// The window's clamped bounds over the report `[first, last]`, reaching

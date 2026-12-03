@@ -132,6 +132,10 @@ pub const ROW_COVER: f32 = 32.0;
 /// Width of the favorite cell at a track row's leading edge, before the
 /// cover tile (the egui row's heart cell).
 pub const FAVORITE_COL_W: f32 = 24.0;
+/// Width of a track row's sequence cell — the track number an album's own
+/// listing leads with, the position a playlist's does. Three 12 px tabular
+/// digits fit with the right edge held, so 9 and 10 line up.
+pub const ROW_NUMBER_W: f32 = 24.0;
 /// The music glyph inside a placeholder well: the egui tile's glyph is
 /// drawn at half the tile, carried over.
 pub const PLACEHOLDER_GLYPH: f32 = 16.0;

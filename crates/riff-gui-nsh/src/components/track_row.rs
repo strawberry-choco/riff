@@ -1,9 +1,12 @@
-//! The track row: the anatomy every track listing shows (the plan's N6 line
-//! — favorite, cover, title, artist, album, duration, missing marker,
-//! playing marker), with the selection contract the egui crate's
-//! `ui/app.rs` `interactive_track_row` ported: a press selects (the session
-//! write mirrored to the selection signal, [`select_track`]), the heart
-//! toggles the favorite flag through the one durable write
+//! The track row: one anatomy every track listing shows — favorite, an
+//! identity cell, truncating text columns, duration, missing marker, playing
+//! marker — with the cells chosen by the listing that hosts it ([`RowMode`]):
+//! the whole collection shows art and all three names, an album's own list
+//! shows the curator's number instead, a playlist prefixes the position. The
+//! selection contract is the egui crate's `ui/app.rs`
+//! `interactive_track_row` ported: a press selects (the session write
+//! mirrored to the selection signal, [`select_track`]), the heart toggles the
+//! favorite flag through the one durable write
 //! ([`crate::menus::track::set_favorite`], the same call the context menu
 //! makes).
 //!
@@ -37,12 +40,17 @@ use super::cover;
 /// favorite flag) is one rule, and four listings had each spelled it out.
 #[derive(Debug, Clone)]
 pub struct TrackRowView {
-    /// The row's position in the listing — the traversal's address.
+    /// The row's position in the listing — the traversal's address, and the
+    /// number a playlist row paints.
     pub index: usize,
     pub id: TrackId,
     pub title: String,
     pub artist: String,
     pub album: String,
+    /// The file's own track number — the curator's sequence an album's
+    /// listing paints. `None` reads as the dash, the same "unknown" the
+    /// duration column uses.
+    pub track_number: Option<u32>,
     /// `None` paints the dash (unknown duration).
     pub duration: Option<Duration>,
     pub favorite: bool,
@@ -65,6 +73,7 @@ impl TrackRowView {
             title: track.metadata.display_title(&track.file_path),
             artist: track.metadata.display_artist(),
             album: track.metadata.display_album().into_owned(),
+            track_number: track.metadata.track_number,
             duration: track.duration,
             favorite: track.favorite,
             // A row that resolved to a store row is present by definition;
@@ -96,6 +105,7 @@ impl TrackRowView {
             title: String::new(),
             artist: String::new(),
             album: String::new(),
+            track_number: None,
             duration: None,
             favorite: false,
             missing,
@@ -103,15 +113,58 @@ impl TrackRowView {
     }
 }
 
-/// One track row: band, favorite heart, cover, the three text columns,
-/// duration, the missing and playing markers.
+/// The column set a listing's rows show — one anatomy, the cells the listing
+/// around the row makes worth their width.
+///
+/// The row itself cannot tell where it is drawn, and the same row used to
+/// serve every context: an album's track list repeated the artist and album
+/// on all seven lines while the album stood named 20 px to the left, and the
+/// one fact that list alone carried — its sequence — was absent. The mode is
+/// the caller's statement of that context, so a listing chooses the columns
+/// it can fill and none it repeats.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RowMode {
+    /// The whole collection — All Tracks, a folder's tracks, search results:
+    /// the art identifies a track whose album is named nowhere else on
+    /// screen, so the row carries the cover and all three names.
+    Library,
+    /// One album's own track list, in the Tracks column: the album is named
+    /// and pictured beside the column, so its rows spend the width on the
+    /// curator's number instead of repeating the names and the art.
+    Album,
+    /// An ordered list of chosen tracks — a playlist or a smart list: the
+    /// position carries the list's order, the art and the artist name each
+    /// entry, and the album column would be noise.
+    Playlist,
+}
+
+impl RowMode {
+    /// The sequence cell's text. The library listing has no sequence of its
+    /// own and builds no cell; an album's rows carry the file's own number,
+    /// the dash when it carries none; a playlist's rows carry their place in
+    /// the list.
+    fn number(self, row: &TrackRowView) -> String {
+        match self {
+            Self::Library => String::new(),
+            Self::Album => row
+                .track_number
+                .map_or_else(|| "-".to_owned(), |number| number.to_string()),
+            Self::Playlist => row.index.saturating_add(1).to_string(),
+        }
+    }
+}
+
+/// One track row: band, favorite heart, the mode's identity cell (cover or
+/// number), the mode's text columns, duration, the missing and playing
+/// markers.
 pub fn row_of(
     model: Stored<UiModel>,
     state: UiState,
+    mode: RowMode,
     facts: impl Fn() -> TrackRowView + Clone + 'static,
     focus: Focus,
 ) -> impl IntoElement {
-    row_of_in(model, state, facts, focus, None)
+    row_of_in(model, state, mode, facts, focus, None)
 }
 
 /// The row inside a user playlist: the same anatomy plus the menu's Remove
@@ -119,6 +172,7 @@ pub fn row_of(
 pub fn row_of_in(
     model: Stored<UiModel>,
     state: UiState,
+    mode: RowMode,
     facts: impl Fn() -> TrackRowView + Clone + 'static,
     focus: Focus,
     playlist: Option<PlaylistId>,
@@ -149,6 +203,7 @@ pub fn row_of_in(
     let menu_facts = facts.clone();
     let menu_playlist = playlist;
     let cover_facts = facts.clone();
+    let number_facts = facts.clone();
     let missing_facts = facts.clone();
     let focused = {
         let facts = facts.clone();
@@ -159,6 +214,31 @@ pub fn row_of_in(
     let album_facts = facts.clone();
     let duration_facts = facts.clone();
     let playing_tint = playing.clone();
+
+    // The leading cells follow the listing's context: the number stands where
+    // the art would in an album's own list — the album is pictured beside the
+    // column — and in front of the art in a playlist, whose rows are drawn
+    // from everywhere.
+    let mut cells: Vec<AnyElement> = Vec::with_capacity(5);
+    cells.push(favorite_cell(model, state, heart_facts).into_element());
+    if mode != RowMode::Library {
+        cells.push(number_cell(palette, mode, number_facts).into_element());
+    }
+    if mode != RowMode::Album {
+        cells.push(cover_cell(model, state, cover_facts).into_element());
+    }
+    cells.push(
+        columns(
+            palette,
+            playing_tint,
+            mode,
+            title_facts,
+            artist_facts,
+            album_facts,
+        )
+        .into_element(),
+    );
+    cells.push(tail(palette, playing, missing_facts, duration_facts).into_element());
 
     let row = view()
         .h(px(tokens::ROW_H))
@@ -199,75 +279,112 @@ pub fn row_of_in(
             };
             crate::menus::track::open_track_menu(model, subject, event.page_position);
         })
-        .child(favorite_cell(model, state, heart_facts))
-        .child(
-            view()
-                .w(px(tokens::ROW_COVER))
-                .h(px(tokens::ROW_COVER))
-                .rounded(px(tokens::RADIUS_XS))
-                .test_id("row-cover")
-                .child(cover::tile(
-                    model,
-                    state,
-                    move || cover_facts().id.0,
-                    crate::bridge::covers::COVER_THUMB,
-                )),
-        )
-        .child(columns(
-            palette,
-            playing_tint,
-            title_facts,
-            artist_facts,
-            album_facts,
-        ))
-        .child(tail(palette, playing, missing_facts, duration_facts));
+        .children(cells);
     crate::shell::ring_when(row, focused, palette)
 }
 
-/// The three text columns: the title (brand-tinted while the row is the
-/// player's current track), the artist, the album — each truncating, each
-/// reading its facts inside its own binding.
+/// The row's art: the 32 px tile the library and playlist listings lead
+/// with, where the tracks are not all one album's.
+fn cover_cell(
+    model: Stored<UiModel>,
+    state: UiState,
+    facts: impl Fn() -> TrackRowView + Clone + 'static,
+) -> impl IntoElement {
+    view()
+        .w(px(tokens::ROW_COVER))
+        .h(px(tokens::ROW_COVER))
+        .rounded(px(tokens::RADIUS_XS))
+        .test_id("row-cover")
+        .child(cover::tile(
+            model,
+            state,
+            move || facts().id.0,
+            crate::bridge::covers::COVER_THUMB,
+        ))
+}
+
+/// The row's sequence cell: the album's own track number in its track list,
+/// the position in a playlist. Right-aligned and tabular, so the digits line
+/// up down the column, and in the 12 px `Smoke` the durations read in.
+fn number_cell(
+    palette: Signal<crate::theme::Palette>,
+    mode: RowMode,
+    facts: impl Fn() -> TrackRowView + Clone + 'static,
+) -> impl IntoElement {
+    sequence_cell(palette, move || mode.number(&facts()))
+}
+
+/// The sequence cell's chrome — the fixed box, the right-aligned tabular
+/// digits in the durations' 12 px `Smoke` — shared by every row that carries
+/// a place in its listing, the dangling playlist entry included.
+pub(crate) fn sequence_cell(
+    palette: Signal<crate::theme::Palette>,
+    line: impl Fn() -> String + Clone + 'static,
+) -> impl IntoElement {
+    text(line)
+        .w(px(tokens::ROW_NUMBER_W))
+        .text_right()
+        .tabular_nums()
+        .text_xs()
+        .text_color(move || palette.get().ink_3)
+        .test_id("row-number")
+}
+
+/// The mode's text columns: the title (brand-tinted while the row is the
+/// player's current track) always; the artist everywhere but an album's own
+/// list; the album only in the library listing. Each truncates, each reads
+/// its facts inside its own binding.
 fn columns(
     palette: Signal<crate::theme::Palette>,
     playing: impl Fn() -> bool + Clone + 'static,
+    mode: RowMode,
     title: impl Fn() -> TrackRowView + Clone + 'static,
     artist: impl Fn() -> TrackRowView + Clone + 'static,
     album: impl Fn() -> TrackRowView + Clone + 'static,
 ) -> impl IntoElement {
-    view()
-        .flex_1()
-        .flex_row()
-        .gap(px(tokens::SPACE_SM))
-        .child(
-            text(move || title().title)
-                .flex_1()
-                .text_sm()
-                .truncate()
-                .text_color(move || {
-                    if playing() {
-                        palette.get().brand_primary
-                    } else {
-                        palette.get().ink
-                    }
-                })
-                .test_id("row-title"),
-        )
-        .child(
+    let mut cells: Vec<AnyElement> = Vec::with_capacity(3);
+    cells.push(
+        text(move || title().title)
+            .flex_1()
+            .text_sm()
+            .truncate()
+            .text_color(move || {
+                if playing() {
+                    palette.get().brand_primary
+                } else {
+                    palette.get().ink
+                }
+            })
+            .test_id("row-title")
+            .into_element(),
+    );
+    if mode != RowMode::Album {
+        cells.push(
             text(move || artist().artist)
                 .flex_1()
                 .text_sm()
                 .truncate()
                 .text_color(move || palette.get().ink_2)
-                .test_id("row-artist"),
-        )
-        .child(
+                .test_id("row-artist")
+                .into_element(),
+        );
+    }
+    if mode == RowMode::Library {
+        cells.push(
             text(move || album().album)
                 .flex_1()
                 .text_sm()
                 .truncate()
                 .text_color(move || palette.get().ink_2)
-                .test_id("row-album"),
-        )
+                .test_id("row-album")
+                .into_element(),
+        );
+    }
+    view()
+        .flex_1()
+        .flex_row()
+        .gap(px(tokens::SPACE_SM))
+        .children(cells)
 }
 
 /// The row's tail: the missing marker, the playing marker, the duration.
@@ -383,9 +500,43 @@ pub(crate) fn select_track(model: Stored<UiModel>, id: TrackId) {
 mod tests {
     use super::*;
 
+    fn view_at(index: usize, track_number: Option<u32>) -> TrackRowView {
+        TrackRowView {
+            index,
+            id: TrackId(format!("/music/{index}.wav")),
+            title: "A Track".to_owned(),
+            artist: "An Artist".to_owned(),
+            album: "An Album".to_owned(),
+            track_number,
+            duration: Some(Duration::from_secs(201)),
+            favorite: false,
+            missing: false,
+        }
+    }
+
     #[test]
     fn an_unknown_duration_reads_as_a_dash() {
         assert_eq!(duration_line(None), "-");
         assert_eq!(duration_line(Some(Duration::from_secs(201))), "3:21");
+    }
+
+    /// The sequence cell names the listing's own order: an album's rows the
+    /// file's number (the dash when it carries none, the duration's own
+    /// "unknown"), a playlist's rows their place in the list.
+    #[test]
+    fn the_sequence_cell_names_the_listings_own_order() {
+        assert_eq!(RowMode::Album.number(&view_at(4, Some(3))), "3");
+        assert_eq!(RowMode::Album.number(&view_at(4, None)), "-");
+        assert_eq!(RowMode::Playlist.number(&view_at(4, Some(3))), "5");
+        assert_eq!(
+            RowMode::Playlist.number(&view_at(4, None)),
+            "5",
+            "a playlist numbers its rows by place, not by tag"
+        );
+        assert_eq!(
+            RowMode::Library.number(&view_at(4, Some(3))),
+            "",
+            "the library listing builds no sequence cell"
+        );
     }
 }

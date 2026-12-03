@@ -279,8 +279,11 @@ The brand mark is four rounded bars (`[0.55, 0.95, 0.70, 0.40]` of the box heigh
 - **Focus:** `Ctrl+K` sends the cursor into it; the violet ring appears around the pill. Escape clears the needle, restores the full listing, and surrenders focus.
 
 ### Track row (signature)
-The central reading surface of the app — the anatomy every listing repeats: a 24px favorite cell, a 32px cover tile, then title / artist / album as three truncating 14px columns, then the tail (missing marker, playing marker, duration). 44px tall, 6px radius, transparent at rest, amber spill on hover, `Raised` when selected, a 1px violet ring when the keyboard traversal names it.
+The central reading surface of the app — one anatomy, three column sets, chosen by the listing that hosts the row: a 24px favorite cell, an identity cell, truncating 14px text columns, then the tail (missing marker, playing marker, duration). 44px tall, 6px radius, transparent at rest, amber spill on hover, `Raised` when selected, a 1px violet ring when the keyboard traversal names it.
 
+- **Library row** (All Tracks, a folder's tracks, search results): the 32px cover tile, then title / artist / album / time. The art identifies a track whose album is named nowhere else on screen.
+- **Album row** (the Tracks column): the file's own track number in the cover's place, then title / time. The album is named and pictured beside the column, so the row spends its width on the one fact only it can carry — the curator's sequence. A file with no number shows `-`, the same "unknown" the duration column uses.
+- **Playlist row** (a playlist or a smart list): the row's place in the list, the cover, then title / artist / time. A list is an order of tracks from everywhere, so the position leads and the album column would be noise.
 - **Playing row:** the title — and only the title — turns amber. No background change, no left bar, no icon.
 - **Favorite:** a 16px heart in the leading cell, `Smoke` when unset and amber when set. The whole cell is the press target.
 - **Missing:** a `(missing)` label in 12px `Smoke` plus a `▸` playing marker, both muted. A dangling playlist entry stays visible and struck through at the text level rather than removed.

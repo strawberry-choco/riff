@@ -457,7 +457,7 @@ fn the_shell_restores_the_persisted_frame_at_launch() {
 
 use riff_backend::app::traits::{DecodedCover, RequestedSize};
 use riff_backend::domain::Track;
-use riff_gui_nsh::components::track_row::{TrackRowView, row_of};
+use riff_gui_nsh::components::track_row::{RowMode, TrackRowView, row_of};
 use riff_gui_nsh::screens::library::list::{PREFETCH_LOOKAHEAD, PREFETCH_LOOKBACK};
 use riff_gui_nsh::shell::Focus;
 
@@ -655,12 +655,10 @@ pub(crate) fn ListProbeApp() -> impl IntoElement {
         .child(text(move || requested_out.get()).test_id("requests-count"))
 }
 
-/// The missing-row probe: the row component over a synthetic display model
-/// the store cannot serve — the flat All Tracks listing carries only
-/// scanned-and-present rows, so the marker's proof is synthetic by
-/// construction (recorded in the N6 trail).
-#[component]
-pub(crate) fn MissingRowProbeApp() -> impl IntoElement {
+/// The runtime the synthetic row probes mount: no seeded content — the rows
+/// draw a caller's own display model — only the ports a row's bindings touch
+/// (the favorite write's transport, the covers service, the tray).
+fn row_probe_runtime() -> UiModel {
     let playback = Arc::new(Mutex::new(PlaybackSession::default()));
     let (cmd_tx, cmd_rx) = unbounded::<PlaybackCommand>();
     spawn_command_applier(cmd_rx, Arc::clone(&playback), Vec::new());
@@ -679,28 +677,39 @@ pub(crate) fn MissingRowProbeApp() -> impl IntoElement {
         Box::new(crate::mocks::MockLibraryQueryStore::default()),
         Box::new(crate::mocks::MockPlaylistStore::default()),
     );
-    let runtime = AppRuntime {
-        playback,
-        library: Arc::new(Mutex::new(
-            riff_backend::app::state::LibrarySession::default(),
-        )),
-        backend_events,
-        ui_transport: Box::new(ChannelTransport::new(cmd_tx)),
-        tray_transport: ChannelTransport::new(unbounded().0),
-        preferences: Preferences::default(),
-        scans: Box::new(crate::mocks::MockScans::default()),
-        watcher_manager: Arc::new(Mutex::new(None)),
-        quit_flag: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-        settings: Box::new(crate::mocks::MockSettingsStore::default()),
-        playlists: Box::new(crate::mocks::MockPlaylistStore::default()),
-        library_mutations: Box::new(crate::mocks::MockLibraryMutationStore::new()),
-        session_views: views,
-        tag_edits: Box::new(crate::mocks::FakeTagEdits::new()),
-        passes: Box::new(crate::mocks::RecordingPasses::default()),
-        covers: Box::new(crate::mocks::RecordingCovers::new()),
-        thumbnail_cache: Arc::new(StubThumbnailCache),
-    };
-    let model = stored(UiModel::new(runtime, None));
+    UiModel::new(
+        AppRuntime {
+            playback,
+            library: Arc::new(Mutex::new(
+                riff_backend::app::state::LibrarySession::default(),
+            )),
+            backend_events,
+            ui_transport: Box::new(ChannelTransport::new(cmd_tx)),
+            tray_transport: ChannelTransport::new(unbounded().0),
+            preferences: Preferences::default(),
+            scans: Box::new(crate::mocks::MockScans::default()),
+            watcher_manager: Arc::new(Mutex::new(None)),
+            quit_flag: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            settings: Box::new(crate::mocks::MockSettingsStore::default()),
+            playlists: Box::new(crate::mocks::MockPlaylistStore::default()),
+            library_mutations: Box::new(crate::mocks::MockLibraryMutationStore::new()),
+            session_views: views,
+            tag_edits: Box::new(crate::mocks::FakeTagEdits::new()),
+            passes: Box::new(crate::mocks::RecordingPasses::default()),
+            covers: Box::new(crate::mocks::RecordingCovers::new()),
+            thumbnail_cache: Arc::new(StubThumbnailCache),
+        },
+        None,
+    )
+}
+
+/// The missing-row probe: the row component over a synthetic display model
+/// the store cannot serve — the flat All Tracks listing carries only
+/// scanned-and-present rows, so the marker's proof is synthetic by
+/// construction (recorded in the N6 trail).
+#[component]
+pub(crate) fn MissingRowProbeApp() -> impl IntoElement {
+    let model = stored(row_probe_runtime());
     let state = model.with(|m| m.signals());
     let facts = || TrackRowView {
         index: 0,
@@ -708,15 +717,61 @@ pub(crate) fn MissingRowProbeApp() -> impl IntoElement {
         title: "Ghost Track".to_owned(),
         artist: "Ghost Artist".to_owned(),
         album: "Ghost Album".to_owned(),
+        track_number: None,
         duration: Some(Duration::from_secs(61)),
         favorite: true,
         missing: true,
+    };
+    view().flex_1().flex_col().p(px(8.0)).child(row_of(
+        model,
+        state,
+        RowMode::Library,
+        facts,
+        Focus::OFF,
+    ))
+}
+
+/// The row-mode probe: the same display model drawn in each [`RowMode`], one
+/// row per container so a test can count a row's cells. The seeded screens
+/// prove the library and album contexts; no fixture carries a playlist whose
+/// entries resolve, so the playlist row's shape is pinned here, against the
+/// row's own contract rather than one screen's wiring.
+#[component]
+pub(crate) fn RowModesProbeApp() -> impl IntoElement {
+    let model = stored(row_probe_runtime());
+    let state = model.with(|m| m.signals());
+    let facts = |index: usize| TrackRowView {
+        index,
+        id: TrackId(format!("/music/row-{index}.wav")),
+        title: "Probe Track".to_owned(),
+        artist: "Probe Artist".to_owned(),
+        album: "Probe Album".to_owned(),
+        // The tag every row shares: an album's row paints it, a playlist's
+        // paints its own place instead.
+        track_number: Some(3),
+        duration: Some(Duration::from_secs(61)),
+        favorite: false,
+        missing: false,
+    };
+    let row = |mode: RowMode, index: usize| {
+        let facts = facts(index);
+        row_of(model, state, mode, move || facts.clone(), Focus::OFF)
     };
     view()
         .flex_1()
         .flex_col()
         .p(px(8.0))
-        .child(row_of(model, state, facts, Focus::OFF))
+        .child(
+            view()
+                .test_id("row-library")
+                .child(row(RowMode::Library, 0)),
+        )
+        .child(view().test_id("row-album").child(row(RowMode::Album, 0)))
+        .child(
+            view()
+                .test_id("row-playlist")
+                .child(row(RowMode::Playlist, 4)),
+        )
 }
 
 // --- The N6 tests -----------------------------------------------------------
@@ -733,6 +788,13 @@ fn list_desktop() -> EngineConfig {
 
 fn missing_desktop() -> EngineConfig {
     let mut config = EngineConfig::new(Root::of::<MissingRowProbeApp>());
+    config.environment.os = nsh_core::platform::Os::Windows;
+    config.viewport = size(px(1280.0), px(800.0));
+    config
+}
+
+fn row_modes_desktop() -> EngineConfig {
+    let mut config = EngineConfig::new(Root::of::<RowModesProbeApp>());
     config.environment.os = nsh_core::platform::Os::Windows;
     config.viewport = size(px(1280.0), px(800.0));
     config
@@ -945,6 +1007,64 @@ fn the_missing_marker_renders_on_a_synthetic_row() {
     );
 }
 
+/// One row anatomy, three column sets. The library listing leads with the
+/// art and names all three facts; an album's listing stands beside its own
+/// name and art, so its rows lead with the file's number and repeat neither
+/// name; a playlist numbers its rows by place and names the artist, with no
+/// album column. The two numbered rows carry the same tag, so the numbers
+/// they paint prove which rule filled the cell.
+#[test]
+fn a_row_draws_the_columns_its_context_names() {
+    fn count(app: &Headless, selector: &str) -> usize {
+        app.screen().count(selector).unwrap()
+    }
+    let mut app = Headless::start(row_modes_desktop()).unwrap();
+    app.wait_for("id:track-row").expect("the three rows");
+
+    assert_eq!(
+        count(&app, "id:row-library >> id:row-cover"),
+        1,
+        "library art"
+    );
+    assert_eq!(
+        count(&app, "id:row-library >> id:row-number"),
+        0,
+        "no sequence"
+    );
+    assert_eq!(count(&app, "id:row-library >> id:row-artist"), 1);
+    assert_eq!(count(&app, "id:row-library >> id:row-album"), 1);
+
+    assert_eq!(
+        count(&app, "id:row-album >> id:row-cover"),
+        0,
+        "no repeated art"
+    );
+    assert_eq!(count(&app, "id:row-album >> id:row-number"), 1);
+    assert_eq!(
+        count(&app, "id:row-album >> id:row-artist"),
+        0,
+        "no repeats"
+    );
+    assert_eq!(count(&app, "id:row-album >> id:row-album"), 0, "no repeats");
+    app.wait_for("id:row-album >> text:3")
+        .expect("the file's own number");
+
+    assert_eq!(
+        count(&app, "id:row-playlist >> id:row-cover"),
+        1,
+        "playlist art"
+    );
+    assert_eq!(count(&app, "id:row-playlist >> id:row-number"), 1);
+    assert_eq!(count(&app, "id:row-playlist >> id:row-artist"), 1);
+    assert_eq!(
+        count(&app, "id:row-playlist >> id:row-album"),
+        0,
+        "no album"
+    );
+    app.wait_for("id:row-playlist >> text:5")
+        .expect("the place in the list, not the tag");
+}
+
 #[test]
 fn the_traversal_reaches_the_list_and_enter_selects() {
     let mut app = Headless::start(list_desktop()).unwrap();
@@ -1088,13 +1208,15 @@ fn browse_track(path: &str, title: &str, artist: &str, album: &str) -> Track {
     crate::test_utils::create_test_track_with_metadata(path, path, artist, title, album)
 }
 
-/// The album's track rows, in canonical order.
+/// The album's track rows, in canonical order, numbered as a real album's
+/// files are — the album listing's sequence column reads the files' own
+/// numbers.
 fn browse_album_tracks(artist: &str, album: &str, titles: &[&str]) -> Vec<Track> {
     titles
         .iter()
         .enumerate()
         .map(|(at, title)| {
-            browse_track(
+            let mut track = browse_track(
                 &format!(
                     "/music/{}/{}.wav",
                     album.to_lowercase().replace(' ', "-"),
@@ -1103,7 +1225,9 @@ fn browse_album_tracks(artist: &str, album: &str, titles: &[&str]) -> Vec<Track>
                 title,
                 artist,
                 album,
-            )
+            );
+            track.metadata.track_number = u32::try_from(at + 1).ok();
+            track
         })
         .collect()
 }
@@ -1565,6 +1689,73 @@ fn the_albums_root_walks_to_its_tracks() {
         .expect("the album's tracks");
     app.wait_for("id:column-tracks >> text:Neon Two")
         .expect("both rows");
+}
+
+/// One row anatomy, the columns its listing can fill. The album's track
+/// column stands beside the album's name and art, so its rows carry the
+/// files' own numbers where the library listing carries the cover, and drop
+/// the artist and album columns that would repeat the column to their left.
+/// The library listing — the whole collection — keeps the art and all three
+/// names, and has no sequence of its own to number.
+#[test]
+fn the_album_track_row_draws_the_sequence_not_the_names() {
+    let mut app = start_browse();
+    app.press("id:nav-albums").unwrap();
+    app.wait_for("id:column-albums >> label:Neon Tide")
+        .expect("the albums root");
+
+    app.press("id:column-albums >> id:entity-row >> nth=0")
+        .unwrap();
+    app.wait_for("id:column-tracks >> text:Neon One")
+        .expect("the album's tracks");
+
+    app.wait_for("id:column-tracks >> text:1")
+        .expect("the first track's own number");
+    app.wait_for("id:column-tracks >> text:2")
+        .expect("the second track's own number");
+    assert_eq!(
+        app.screen()
+            .count("id:column-tracks >> id:row-cover")
+            .unwrap(),
+        0,
+        "the album's art is not repeated on every row"
+    );
+    assert_eq!(
+        app.screen()
+            .count("id:column-tracks >> id:row-artist")
+            .unwrap(),
+        0,
+        "the artist column would repeat the column beside it"
+    );
+    assert_eq!(
+        app.screen()
+            .count("id:column-tracks >> id:row-album")
+            .unwrap(),
+        0,
+        "the album column would repeat the column beside it"
+    );
+
+    app.press("id:nav-all-tracks").unwrap();
+    app.wait_for("id:track-list").unwrap();
+    app.wait_for("text:Neon One").expect("the flat listing");
+    assert_eq!(
+        app.screen()
+            .count("id:track-list >> id:row-number")
+            .unwrap(),
+        0,
+        "the library listing has no sequence of its own"
+    );
+    assert!(
+        app.screen()
+            .count("id:track-list >> id:row-artist")
+            .unwrap()
+            > 0,
+        "the flat listing still names each row's artist"
+    );
+    assert!(
+        app.screen().count("id:track-list >> id:row-cover").unwrap() > 0,
+        "the flat listing still shows each row's art"
+    );
 }
 
 /// Selecting an album opens that album in the stage's rightmost column. The

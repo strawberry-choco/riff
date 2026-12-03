@@ -134,9 +134,10 @@ fn column(
     // four-way track menu, an entity column with the A–Z toggle that flips
     // its group's direction (the section roots' or the drill columns').
     let header = match &kind {
-        StageKind::Tracks { .. } => {
-            Some(crate::components::sort_header::track_sort_bar(model, state).into_element())
-        }
+        StageKind::Tracks { .. } => Some(
+            crate::components::sort_header::track_header(model, state, Listing::Album.row_mode())
+                .into_element(),
+        ),
         entity if entity.is_entity_listing() => {
             let rows_kind = kind.clone();
             let rows_signal = state.columns;

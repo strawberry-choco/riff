@@ -2,10 +2,12 @@
 //! middle over the player bar — plus the two behaviors the egui frame owned
 //! as composition: the keyboard map (`ui/frame.rs`'s `apply_keyboard` and
 //! the arrows) and the window-geometry loop (the nsh frontend's own: the
-//! egui app opens at a fixed size). Geometry restores at mount and reports
-//! its settled frame to the `Preferences` handle, whose frame-end
-//! diff-commit lands it in the Application Store — the sessions know
-//! nothing of the window.
+//! egui app opens at a fixed size). The Up Next panel is not a row of that
+//! column: it hangs over the stage's lower right, anchored to the bar's top
+//! edge, so opening it never resizes what it covers. Geometry restores at
+//! mount and reports its settled frame to the `Preferences` handle, whose
+//! frame-end diff-commit lands it in the Application Store — the sessions
+//! know nothing of the window.
 
 use nsh_core::desktop::{WindowFrame, WindowMode, WindowPlacement};
 use nsh_core::element::desktop::current_window;
@@ -19,6 +21,7 @@ use riff_backend::domain::{PlaylistId, SmartPlaylistKind};
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
 use crate::model::{NavView, OpenedList, SettingsPage, StageKind};
+use crate::theme::tokens;
 
 use super::player_bar;
 use super::sidebar;
@@ -47,6 +50,10 @@ pub fn install(model: Stored<UiModel>) -> impl IntoElement {
     let nav = state.nav;
     let editing = state.smart_editing;
     let branch = computed(move || ShellBranch::of(&nav.get(), editing.get()));
+    // Now Playing's own answer to "is the queue panel wanted here": a memo on
+    // the one field that decides it, so a selection or a stage switch with
+    // the panel open never rebuilds — and resets — the panel's own list.
+    let now_playing = computed(move || nav.get().view_mode == ViewMode::NowPlaying);
 
     view()
         .flex_1()
@@ -55,18 +62,57 @@ pub fn install(model: Stored<UiModel>) -> impl IntoElement {
         .bg(move || palette.get().background)
         .text_color(move || palette.get().ink)
         .child(title_bar::bar(model, state, &search, focus))
-        .child(middle(model, state, focus, list, branch))
-        .child(dynamic(move || {
-            if state.queue_open.get() {
-                crate::screens::queue::panel(model, state).into_element()
-            } else {
-                view().into_element()
-            }
-        }))
+        // The stage and the panel that floats over it share one box, so the
+        // panel is placed against the stage's own edges and takes no height
+        // from it: opening Up Next must not move the columns it covers.
+        .child(
+            view()
+                .flex_1()
+                .relative()
+                .child(middle(model, state, focus, list, branch))
+                .child(queue_layer(model, state, now_playing)),
+        )
         .child(player_bar::bar(model, state, focus))
         .on_file_drop(move |event: &FileDropEvent| {
             crate::platform::library_paths::accept_drop(model, state, &event.uris);
         })
+}
+
+/// The Up Next panel where it belongs: the stage's lower right, hanging off
+/// the player bar's top edge, out of the layout's flow. Opening it must not
+/// resize the columns under it — the listener opens it to choose what plays
+/// next, the moment they can least afford the row they were reading to move.
+///
+/// The layer itself takes no presses ([`PointerEvents::BoxNone`]): the card
+/// inside it does, and everything the card does not cover still belongs to
+/// the stage beneath.
+///
+/// Now Playing draws the queue's own content inline, so the panel is not
+/// shown there — a second "Up Next" heading over the first one is nonsense,
+/// and the player bar hides its queue toggle on that screen to match.
+fn queue_layer(
+    model: Stored<UiModel>,
+    state: UiState,
+    now_playing: Memo<bool>,
+) -> impl IntoElement {
+    dynamic(move || {
+        if !state.queue_open.get() || now_playing.get() {
+            return view().into_element();
+        }
+        view()
+            .absolute()
+            .left(px(0.0))
+            .right(px(0.0))
+            .bottom(px(0.0))
+            .flex_row()
+            .items_end()
+            .justify_end()
+            .px(px(tokens::SPACE_LG))
+            .pb(px(tokens::SPACE_LG))
+            .pointer_events(PointerEvents::BoxNone)
+            .child(crate::screens::queue::panel(model, state))
+            .into_element()
+    })
 }
 
 /// Which top-level surface the stage slot mounts. It names only the fields

@@ -388,29 +388,60 @@ fn columns(
 }
 
 /// The row's tail: the missing marker, the playing marker, the duration.
+///
+/// The playing marker's column is held open in every row, playing or not:
+/// the marker is the row's statement about the player, and letting it eat
+/// width out of the text columns would shift those columns under the one
+/// row the eye is on. The missing marker keeps no room when it is absent —
+/// neither width nor gap — so an ordinary row's tail is exactly the playing
+/// column and the duration, and the listing's header can name Time over a
+/// fixed edge. The gaps are cells' own margins for the same reason: the
+/// marker's slot must not pay a gap for a cell that draws nothing.
 fn tail(
     palette: Signal<crate::theme::Palette>,
     playing: impl Fn() -> bool + Clone + 'static,
     missing: impl Fn() -> TrackRowView + Clone + 'static,
     duration: impl Fn() -> TrackRowView + Clone + 'static,
 ) -> impl IntoElement {
+    let missing_margin = {
+        let missing = missing.clone();
+        move || {
+            if missing().missing {
+                px(tokens::SPACE_SM)
+            } else {
+                px(0.0)
+            }
+        }
+    };
     view()
         .flex_row()
         .items_center()
-        .gap(px(tokens::SPACE_SM))
         .child(
-            when(
-                move || missing().missing,
-                move || missing_marker(palette).into_element(),
-            )
-            .otherwise(|| view().into_element()),
+            view().mr(missing_margin).child(
+                when(
+                    move || missing().missing,
+                    move || missing_marker(palette).into_element(),
+                )
+                .otherwise(|| view().into_element()),
+            ),
         )
         .child(
-            when(playing, move || now_playing_marker(palette).into_element())
-                .otherwise(|| view().into_element()),
+            view()
+                .w(px(tokens::ROW_MARK_W))
+                .items_center()
+                .justify_center()
+                .mr(px(tokens::SPACE_SM))
+                .test_id("row-playing-slot")
+                .child(
+                    when(playing, move || now_playing_marker(palette).into_element())
+                        .otherwise(|| view().into_element()),
+                ),
         )
         .child(
             text(move || duration_line(duration().duration))
+                .w(px(tokens::ROW_DURATION_W))
+                .text_right()
+                .tabular_nums()
                 .text_xs()
                 .text_color(move || palette.get().ink_3)
                 .test_id("row-duration"),

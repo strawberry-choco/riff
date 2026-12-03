@@ -76,10 +76,25 @@ pub(crate) fn LayoutProbeApp() -> impl IntoElement {
         .iter()
         .map(|track| (track.id.clone(), track.clone()))
         .collect();
+    // One artist holding one album holding both tracks, so the browse
+    // columns reach their Tracks stage and its header.
+    let album_tracks = tracks.clone();
     let views = SessionViews::new(
         Box::new(MockLibraryQueryStore {
             library: library_map,
             flat: tracks,
+            artists: vec![riff_backend::domain::Artist {
+                name: "Probe Artist".to_owned(),
+                albums: vec!["Probe Album".to_owned()],
+            }],
+            albums: vec![riff_backend::domain::Album {
+                title: "Probe Album".to_owned(),
+                artist: "Probe Artist".to_owned(),
+                tracks: album_tracks.iter().map(|track| track.id.clone()).collect(),
+                year: None,
+                genre: None,
+            }],
+            album_tracks,
             library_counts: riff_persistence::store::LibraryCounts {
                 tracks: 2,
                 artists: 1,
@@ -260,5 +275,225 @@ fn the_inspector_cover_keeps_its_ratio_and_the_title_stays_below_it() {
     assert!(
         title_top >= block_bottom + 0.5,
         "the title starts at {title_top}, before the art block ends at {block_bottom}"
+    );
+}
+
+/// The node's laid-out box, as `(left, top, right, bottom)`.
+fn box_of(node: &LayoutNode) -> (f32, f32, f32, f32) {
+    let origin = node.bounds.origin;
+    (
+        origin.x.0,
+        origin.y.0,
+        origin.x.0 + node.bounds.size.width.0,
+        origin.y.0 + node.bounds.size.height.0,
+    )
+}
+
+/// The first listing header names every column of the row beneath it, and
+/// each label stands over the cells it names rather than floating in the
+/// strip's corner.
+#[test]
+fn the_listing_header_names_every_column_of_the_row() {
+    let mut app = Headless::start(layout_desktop()).unwrap();
+    app.wait_for("id:track-row").unwrap();
+
+    let nodes = app.screen().layout_nodes();
+    let header = by_test_id(&nodes, "sort-header");
+    let title = by_test_id(&nodes, "header-title");
+    let artist = by_test_id(&nodes, "header-artist");
+    let album = by_test_id(&nodes, "header-album");
+    let time = by_test_id(&nodes, "header-time");
+
+    for (name, label) in [
+        ("Title", title),
+        ("Artist", artist),
+        ("Album", album),
+        ("Time", time),
+    ] {
+        assert!(
+            inside(&nodes, label, header),
+            "the {name} label sits inside the header strip"
+        );
+    }
+
+    // The row's own cells are the columns the labels name: the boxes share
+    // their left edges (Time its right edge, on the duration's digits).
+    let row_title = by_test_id(&nodes, "row-title");
+    let row_artist = by_test_id(&nodes, "row-artist");
+    let row_album = by_test_id(&nodes, "row-album");
+    let row_duration = by_test_id(&nodes, "row-duration");
+    for (name, label, cell) in [
+        ("Title", title, row_title),
+        ("Artist", artist, row_artist),
+        ("Album", album, row_album),
+    ] {
+        let (label_left, ..) = box_of(label);
+        let (cell_left, ..) = box_of(cell);
+        assert!(
+            (label_left - cell_left).abs() < 1.5,
+            "the {name} label starts at {label_left}, its column at {cell_left}"
+        );
+    }
+    let (.., label_right, _) = box_of(time);
+    let (.., duration_right, _) = box_of(row_duration);
+    assert!(
+        (label_right - duration_right).abs() < 1.5,
+        "the Time label ends at {label_right}, the durations at {duration_right}"
+    );
+}
+
+/// An album's track column heads with the number, the title and the time —
+/// the cells its rows fill — and names no artist or album column it does not
+/// draw.
+#[test]
+fn the_album_listing_header_heads_the_number_title_and_time() {
+    let mut app = Headless::start(layout_desktop()).unwrap();
+    app.wait_for("id:nav-artists").unwrap();
+    app.press("id:nav-artists").unwrap();
+    app.wait_for("id:column-artists >> id:entity-row").unwrap();
+    app.press("id:column-artists >> id:entity-row >> nth=0")
+        .unwrap();
+    app.wait_for("id:column-artist-albums >> id:entity-row")
+        .unwrap();
+    app.press("id:column-artist-albums >> id:entity-row >> nth=0")
+        .unwrap();
+    app.wait_for("id:column-tracks >> id:row-title").unwrap();
+
+    let nodes = app.screen().layout_nodes();
+    let number = by_test_id(&nodes, "header-number");
+    let title = by_test_id(&nodes, "header-title");
+    let time = by_test_id(&nodes, "header-time");
+    let row_number = by_test_id(&nodes, "row-number");
+    let row_title = by_test_id(&nodes, "row-title");
+    let row_duration = by_test_id(&nodes, "row-duration");
+
+    let (.., number_right, _) = box_of(number);
+    let (.., cell_right, _) = box_of(row_number);
+    assert!(
+        (number_right - cell_right).abs() < 1.5,
+        "the # label ends at {number_right}, the numbers at {cell_right}"
+    );
+    let (title_left, ..) = box_of(title);
+    let (row_title_left, ..) = box_of(row_title);
+    assert!(
+        (title_left - row_title_left).abs() < 1.5,
+        "the Title label starts at {title_left}, the titles at {row_title_left}"
+    );
+    let (.., time_right, _) = box_of(time);
+    let (.., duration_right, _) = box_of(row_duration);
+    assert!(
+        (time_right - duration_right).abs() < 1.5,
+        "the Time label ends at {time_right}, the durations at {duration_right}"
+    );
+
+    assert_eq!(
+        app.screen().count("id:header-artist").unwrap(),
+        0,
+        "an album's column draws no artist cells, so its header names none"
+    );
+}
+
+/// Up Next floats over the stage: opening it must leave the listing its full
+/// height, and the panel must hang above the bar inside the stage's flank.
+#[test]
+fn the_queue_panel_floats_over_the_stage_without_resizing_it() {
+    let mut app = Headless::start(layout_desktop()).unwrap();
+    app.wait_for("id:track-list").unwrap();
+
+    let closed = box_of(by_test_id(&app.screen().layout_nodes(), "library-stage"));
+    app.press("id:queue-toggle").unwrap();
+    app.wait_for("id:queue-panel").unwrap();
+    let nodes = app.screen().layout_nodes();
+    let open = box_of(by_test_id(&nodes, "library-stage"));
+
+    assert!(
+        (open.3 - closed.3).abs() < 0.5,
+        "the stage ends at {} with the queue open, {} with it closed",
+        open.3,
+        closed.3
+    );
+
+    let panel = box_of(by_test_id(&nodes, "queue-panel"));
+    let bar = box_of(by_test_id(&nodes, "player-bar"));
+    assert!(
+        panel.3 <= bar.1 + 0.5,
+        "the panel's bottom {} clears the bar's top {}",
+        panel.3,
+        bar.1
+    );
+    assert!(
+        panel.0 >= open.0 && panel.2 <= open.2,
+        "the panel [{}, {}] lies inside the stage's [{}, {}]",
+        panel.0,
+        panel.2,
+        open.0,
+        open.2
+    );
+    assert!(
+        panel.1 >= open.1 && panel.3 <= open.3,
+        "the panel [{}, {}] covers the stage's lower flank [{}, {}]",
+        panel.1,
+        panel.3,
+        open.1,
+        open.3
+    );
+}
+
+/// Now Playing draws the queue inline, so the floating panel stays down
+/// there and the bar drops its toggle: one Up Next, one empty sentence.
+#[test]
+fn now_playing_shows_one_up_next_and_no_floating_panel() {
+    let mut app = Headless::start(layout_desktop()).unwrap();
+    app.wait_for("id:player-bar").unwrap();
+    app.press("id:queue-toggle").unwrap();
+    app.wait_for("id:queue-panel").unwrap();
+
+    app.press("id:now-playing-toggle").unwrap();
+    app.wait_for("id:now-playing").unwrap();
+
+    assert_eq!(
+        app.screen().count("id:queue-panel").unwrap(),
+        0,
+        "the floating panel is down on Now Playing"
+    );
+    assert_eq!(
+        app.screen().count("text:Queue is empty").unwrap(),
+        1,
+        "the screen's own Up Next block is the only one"
+    );
+    assert_eq!(
+        app.screen().count("id:queue-toggle").unwrap(),
+        0,
+        "the bar does not offer a panel the screen has no room for"
+    );
+}
+
+/// The title bar is painted in the palette the window shows: the strip's own
+/// fill follows the theme, so a light window never keeps a dark strip.
+#[test]
+fn the_title_bar_follows_the_palette() {
+    let mut app = Headless::start(layout_desktop()).unwrap();
+    app.wait_for("id:titlebar").unwrap();
+    let fill = |app: &Headless| {
+        app.screen()
+            .view_style("id:titlebar")
+            .unwrap()
+            .expect("the title bar is on screen")
+            .background_color
+    };
+    let dark = fill(&app);
+    assert_eq!(dark, Some(0x1615_14ff), "the dark strip");
+
+    app.press("id:settings-open").unwrap();
+    app.wait_for("id:settings-library").unwrap();
+    app.press("id:settings-page-appearance").unwrap();
+    app.wait_for("id:settings-appearance").unwrap();
+    app.press("id:settings-appearance-light").unwrap();
+
+    let light = fill(&app);
+    assert_eq!(
+        light,
+        Some(0xe9ea_ebff),
+        "the light family's surface, not the dark strip the theme left behind"
     );
 }

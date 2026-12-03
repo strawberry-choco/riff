@@ -481,16 +481,7 @@ fn controls(model: Stored<UiModel>, state: UiState, focus: super::Focus) -> impl
             tokens::SPACE_SM,
         ))
         .child(trailing(
-            ghost(
-                palette,
-                focus,
-                || Icon::ListMusic,
-                None,
-                "queue-toggle",
-                || "Open queue",
-                move || state.queue_open.get(),
-                move || toggle_queue(model),
-            ),
+            queue_toggle(model, state, palette, focus),
             tokens::PLAYERBAR_CLUSTER_GAP,
         ))
         .child(trailing(
@@ -528,6 +519,35 @@ fn controls(model: Stored<UiModel>, state: UiState, focus: super::Focus) -> impl
 /// left to right at the egui bar's own spacing without a uniform flex gap.
 fn trailing<E: IntoElement>(element: E, gap: f32) -> impl IntoElement {
     view().mr(px(gap)).child(element)
+}
+
+/// The Up Next toggle, while it has a panel to open. Now Playing draws the
+/// queue inline, and the shell suppresses the floating panel there, so the
+/// toggle would light up with nothing behind it; the cluster drops it on
+/// that screen instead.
+fn queue_toggle(
+    model: Stored<UiModel>,
+    state: UiState,
+    palette: Signal<Palette>,
+    focus: super::Focus,
+) -> impl IntoElement {
+    when(
+        move || state.nav.get().view_mode != ViewMode::NowPlaying,
+        move || {
+            ghost(
+                palette,
+                focus,
+                || Icon::ListMusic,
+                None,
+                "queue-toggle",
+                || "Open queue",
+                move || state.queue_open.get(),
+                move || toggle_queue(model),
+            )
+            .into_element()
+        },
+    )
+    .otherwise(|| view().into_element())
 }
 
 fn toggle_queue(model: Stored<UiModel>) {

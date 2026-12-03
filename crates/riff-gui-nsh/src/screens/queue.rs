@@ -3,6 +3,11 @@
 //! the queue's own order, the current row marked, a click promoting a row to
 //! play next, and a Clear control that stops and empties the queue.
 //!
+//! The panel floats: the shell hangs it over the stage against the bar's top
+//! edge, so opening it never resizes the columns behind it — the row being
+//! read stays where it was. Now Playing is the one screen it does not show
+//! on; that screen's own Up Next block is the same content.
+//!
 //! The rows read the `PlaybackView` signal (`up_next` is the projection's
 //! window) and every action rides `rt.ui_transport`, so the panel owns no
 //! state of its own beyond the open flag the player bar toggles.
@@ -19,32 +24,28 @@ use crate::theme::tokens;
 /// How many rows the panel shows — the egui panel's cap.
 const QUEUE_ROWS: usize = 50;
 
-/// The panel: header, rows (virtual-free: the cap is 50), empty copy.
+/// The panel: header, rows (virtual-free: the cap is 50), empty copy. The
+/// card alone — where it sits is the shell's business ([`crate::shell`]
+/// floats it over the stage, against the player bar's top edge), so nothing
+/// here takes part in the shell's layout.
 pub fn panel(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
     let palette = state.palette;
     view()
+        .w(px(tokens::QUEUE_PANEL_W))
         .h(px(tokens::QUEUE_PANEL_H))
-        .w_full()
-        .flex_row()
-        .justify_end()
-        .px(px(tokens::SPACE_LG))
+        .flex_col()
+        .rounded(px(tokens::RADIUS_MD))
+        .border(px(tokens::BORDER_HAIRLINE))
+        .border_color(move || palette.get().border)
+        .bg(move || palette.get().surface)
+        .test_id("queue-panel")
+        .child(header(model, state))
         .child(
-            view()
-                .w(px(tokens::QUEUE_PANEL_W))
+            scroll()
+                .flex_1()
                 .flex_col()
-                .rounded(px(tokens::RADIUS_MD))
-                .border(px(tokens::BORDER_HAIRLINE))
-                .border_color(move || palette.get().border)
-                .bg(move || palette.get().surface)
-                .test_id("queue-panel")
-                .child(header(model, state))
-                .child(
-                    scroll()
-                        .flex_1()
-                        .flex_col()
-                        .test_id("queue-rows")
-                        .child(dynamic(move || rows(model, state))),
-                ),
+                .test_id("queue-rows")
+                .child(dynamic(move || rows(model, state))),
         )
 }
 

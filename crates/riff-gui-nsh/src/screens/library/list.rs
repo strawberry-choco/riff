@@ -84,7 +84,10 @@ pub fn stage(
     crate::screens::library::browse::stage_shell_with_header(
         model,
         state,
-        Some(crate::components::sort_header::track_sort_bar(model, state).into_element()),
+        Some(
+            crate::components::sort_header::track_header(model, state, Listing::Flat.row_mode())
+                .into_element(),
+        ),
         listing,
     )
 }
@@ -242,8 +245,10 @@ impl Listing {
     /// row cannot read for itself: the flat list is the whole collection, so
     /// a row carries its own art and all three names; an album's column
     /// names and pictures the album beside the row, so its rows spend the
-    /// width on the sequence number instead ([`RowMode`]).
-    fn row_mode(self) -> RowMode {
+    /// width on the sequence number instead ([`RowMode`]). The listing's
+    /// header takes the same answer, so the strip names exactly the columns
+    /// the rows fill.
+    pub(crate) fn row_mode(self) -> RowMode {
         match self {
             Self::Flat => RowMode::Library,
             Self::Album => RowMode::Album,

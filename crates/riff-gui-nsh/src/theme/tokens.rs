@@ -140,6 +140,14 @@ pub const FAVORITE_COL_W: f32 = 24.0;
 /// listing leads with, the position a playlist's does. Three 12 px tabular
 /// digits fit with the right edge held, so 9 and 10 line up.
 pub const ROW_NUMBER_W: f32 = 24.0;
+/// Width of a track row's duration and the header's Time label above it:
+/// one box for both, so the digits and the column's name share a right
+/// edge. Five 12 px tabular glyphs fit, the widest a `m:ss` length reaches.
+pub const ROW_DURATION_W: f32 = 44.0;
+/// Width of the playing marker's column in a track row: held open in every
+/// row so a playing track never narrows its own text cells (and the header
+/// can name Time over the durations' fixed edge).
+pub const ROW_MARK_W: f32 = 16.0;
 /// The music glyph inside a placeholder well: the egui tile's glyph is
 /// drawn at half the tile, carried over.
 pub const PLACEHOLDER_GLYPH: f32 = 16.0;

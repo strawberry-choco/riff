@@ -14,6 +14,7 @@ use riff_backend::domain::Track;
 use std::sync::Arc;
 
 use crate::bridge::UiModel;
+use crate::bridge::covers::COVER_HERO;
 use crate::bridge::state::UiState;
 use crate::components::cover;
 use crate::components::empty_state;
@@ -24,8 +25,12 @@ use crate::theme::tokens;
 /// How many Up Next rows the screen lists.
 const UP_NEXT_ROWS: usize = 50;
 
+/// The widest the Up Next column grows, the egui stage's cap.
+const UP_NEXT_MAX_W: f32 = 480.0;
+
 /// The screen: close control, hero block, the queue under it.
 pub fn screen(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
+    request_cover(model, state);
     let palette = state.palette;
     view()
         .flex_1()
@@ -67,6 +72,28 @@ pub fn screen(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                 .child(dynamic(move || body(model, state)))
                 .child(dynamic(move || up_next(model, state))),
         )
+}
+
+/// Ask the Cover Service for the current track's hero box, the pixels the
+/// cover above the fold paints. An effect, not a render binding, for the same
+/// reason the player bar's ask is one: the request mutates the decision
+/// half's sets. It re-runs when the playing track changes and when the covers
+/// revision moves, because an eviction can drop the hero the screen shows.
+fn request_cover(model: Stored<UiModel>, state: UiState) {
+    effect(move || {
+        let _ = state.covers.get();
+        let Some(track) = state.playback.get().current else {
+            return;
+        };
+        model.with(|m| {
+            m.covers.want_track(
+                m.rt.covers.as_ref(),
+                track.id.clone(),
+                track.file_path.clone(),
+                COVER_HERO,
+            );
+        });
+    });
 }
 
 /// The current track's block, or the empty state.
@@ -170,63 +197,75 @@ fn seek_row(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
 /// Up Next: the queue's window, each row promoting on click. The identity, the
 /// action and the empty copy are the queue panel's own rules
 /// ([`crate::screens::queue`]); this surface contributes only its row anatomy.
+///
+/// The block is the stage's centered column, capped at [`UP_NEXT_MAX_W`] the
+/// way the egui stage capped it, so the queue reads under the hero rather
+/// than stretching across the stage.
 fn up_next(model: Stored<UiModel>, state: UiState) -> AnyElement {
     let palette = state.palette;
     let queue = state.playback.get().up_next;
     let mut list = view()
+        .w_full()
+        .max_w(px(UP_NEXT_MAX_W))
         .flex_col()
         .gap(px(tokens::SPACE_XS))
         .test_id("now-playing-up-next");
     list = list.child(
         text("Up Next")
+            .w_full()
+            .text_center()
             .text_xs()
             .text_color(move || palette.get().ink_3),
     );
     if queue.is_empty() {
-        return list
-            .child(crate::screens::queue::empty_copy(palette))
-            .into_element();
+        list = list.child(crate::screens::queue::empty_copy(palette));
+    } else {
+        let current = crate::screens::queue::current_id(state);
+        list = list.children(queue.iter().take(UP_NEXT_ROWS).map(|track| {
+            let id = track.id.clone();
+            let is_current = current.as_deref() == Some(id.0.as_str());
+            let title = track.metadata.display_title(&track.file_path);
+            let press_id = id.clone();
+            view()
+                .h(px(tokens::ROW_H))
+                .flex_row()
+                .items_center()
+                .gap(px(tokens::SPACE_SM))
+                .px(px(tokens::SPACE_SM))
+                .rounded(px(tokens::RADIUS_SM))
+                .test_id("now-playing-up-next-row")
+                .label(title.clone())
+                .bg(move || {
+                    if is_current {
+                        palette.get().surface_3
+                    } else {
+                        transparent_black()
+                    }
+                })
+                .hover(|s| s.bg(move || palette.get().row_hover))
+                .on_press(move || crate::menus::track::play_next(model, press_id.clone()))
+                .child(
+                    text(move || title.clone())
+                        .flex_1()
+                        .truncate()
+                        .text_sm()
+                        .text_color(move || {
+                            if is_current {
+                                palette.get().brand_primary
+                            } else {
+                                palette.get().ink
+                            }
+                        }),
+                )
+                .into_element()
+        }));
     }
-    let current = crate::screens::queue::current_id(state);
-    list.children(queue.iter().take(UP_NEXT_ROWS).map(|track| {
-        let id = track.id.clone();
-        let is_current = current.as_deref() == Some(id.0.as_str());
-        let title = track.metadata.display_title(&track.file_path);
-        let press_id = id.clone();
-        view()
-            .h(px(tokens::ROW_H))
-            .flex_row()
-            .items_center()
-            .gap(px(tokens::SPACE_SM))
-            .px(px(tokens::SPACE_SM))
-            .rounded(px(tokens::RADIUS_SM))
-            .test_id("now-playing-up-next-row")
-            .label(title.clone())
-            .bg(move || {
-                if is_current {
-                    palette.get().surface_3
-                } else {
-                    transparent_black()
-                }
-            })
-            .hover(|s| s.bg(move || palette.get().row_hover))
-            .on_press(move || crate::menus::track::play_next(model, press_id.clone()))
-            .child(
-                text(move || title.clone())
-                    .flex_1()
-                    .truncate()
-                    .text_sm()
-                    .text_color(move || {
-                        if is_current {
-                            palette.get().brand_primary
-                        } else {
-                            palette.get().ink
-                        }
-                    }),
-            )
-            .into_element()
-    }))
-    .into_element()
+    view()
+        .w_full()
+        .flex_col()
+        .items_center()
+        .child(list)
+        .into_element()
 }
 
 /// Close: back to the Library view, the session field and the nav mirror

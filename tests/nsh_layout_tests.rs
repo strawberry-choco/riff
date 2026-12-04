@@ -505,6 +505,49 @@ fn now_playing_shows_one_up_next_and_no_floating_panel() {
     );
 }
 
+/// The Now Playing stage asks for the hero cover itself — the bar only asks
+/// for the thumbnail — and its Up Next block sits on the stage's centered
+/// column rather than stretching across it.
+#[test]
+fn the_now_playing_hero_shows_the_cover_and_up_next_is_centered() {
+    let mut app = Headless::start(layout_desktop()).unwrap();
+    app.wait_for("id:track-row").unwrap();
+    app.press("id:track-row >> nth=0").unwrap();
+    app.press("id:track-row >> nth=0").unwrap();
+    app.wait_for("id:player-bar >> text:Probe One").unwrap();
+
+    app.press("id:now-playing-toggle").unwrap();
+    app.wait_for("id:now-playing").unwrap();
+
+    app.wait_until(
+        "the Now Playing hero cover image arrives",
+        Duration::from_secs(5),
+        |screen| {
+            let nodes = screen.layout_nodes();
+            let cover = by_test_id(&nodes, "now-playing-cover");
+            nodes
+                .iter()
+                .any(|node| node.kind == ViewKind::Image && inside(&nodes, node, cover))
+        },
+    )
+    .unwrap();
+
+    let nodes = app.screen().layout_nodes();
+    let stage = box_of(by_test_id(&nodes, "now-playing"));
+    let up_next = box_of(by_test_id(&nodes, "now-playing-up-next"));
+    let stage_center = (stage.0 + stage.2) / 2.0;
+    let up_next_center = (up_next.0 + up_next.2) / 2.0;
+    assert!(
+        (up_next_center - stage_center).abs() < 0.5,
+        "Up Next's center {up_next_center} sits on the stage's {stage_center}"
+    );
+    assert!(
+        up_next.2 - up_next.0 <= 480.5,
+        "Up Next is capped at 480 px, got {}",
+        up_next.2 - up_next.0
+    );
+}
+
 /// The title bar is painted in the palette the window shows: the strip's own
 /// fill follows the theme, so a light window never keeps a dark strip.
 #[test]

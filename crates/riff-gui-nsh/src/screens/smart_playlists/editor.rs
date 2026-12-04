@@ -51,14 +51,14 @@ fn value_width() -> f32 {
     tokens::COLUMN_MIN_W
 }
 
-/// The width of a numeric well — half the column's minimum, which keeps a
-/// year or a play count from wearing a text field's full width.
+/// The width of a numeric well: half the editor's 200 px value well, which
+/// keeps a year or a play count from wearing a text field's full width.
 fn number_width() -> f32 {
     tokens::COLUMN_MIN_W / 2.0
 }
 
-/// The width of one duration well: a third of the column's minimum, so the
-/// three sit beside each other at the stage's narrowest useful width.
+/// The width of one duration well: a third of the editor's 200 px value
+/// well, so the three sit beside each other in the form.
 fn part_width() -> f32 {
     tokens::COLUMN_MIN_W / 3.0
 }

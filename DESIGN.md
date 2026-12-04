@@ -220,7 +220,7 @@ A fixed three-band frame around one elastic stage:
 - **Player bar** — 88px, pinned at the bottom, never scrolls. Inside it, 16px side insets and a 12px vertical inset leave a 64px band: a 32px seek row over a 40px transport row. The bar splits into three zones — a 250px-max now-playing cluster, a center column protected at a 152px minimum, and a right cluster — with 20px gaps between them.
 - **Up Next** — a 360×280 panel that floats above the player bar when the queue is open.
 
-The stage is a **row of elastic columns**: every list column prefers 280px, shrinks to a 200px floor, and the last (absorbing) column keeps 320px because it usually carries the track table. There are no breakpoints — the window resizes and columns shrink proportionally. The inspector, when open, is 300px at the right edge. The settings screen replaces the stage with a 200px page rail beside a scrolling page padded 24px, whose cards sit 24px apart.
+The stage is a **row of elastic columns**: every list column prefers 280px, and the columns carve up the stage's width between them — shrinking proportionally when it is tight, with the last (absorbing) column taking the remainder when there is room to spare. There are no breakpoints and no horizontal scrolling. The inspector, when open, is 300px at the right edge. The settings screen replaces the stage with a 200px page rail beside a scrolling page padded 24px, whose cards sit 24px apart.
 
 Rhythm comes from six spacing steps: 4 (a glyph beside its label inside one control), 6 (a thumbnail beside its text, the row's own horizontal padding), 8 (siblings in a row), 12 (boundary between grouped regions, and the sidebar's own padding), 16 (a card's inner padding, the gap between a setting's label and its control), 24 (the settings page gutter and the gap between cards). Track rows are 44px tall; the cover tile inside them is 32px.
 
@@ -228,7 +228,7 @@ Rhythm comes from six spacing steps: 4 (a glyph beside its label inside one cont
 
 **The Three Bands Rule.** 56 / 280 / 88. The titlebar, the sidebar and the player bar are the frame, and the frame does not scroll with the content — the stage scrolls, the room stays put.
 
-**The Absorbing Column Rule.** Lists add columns to the right until the window runs out of room; the last column is the one that grows, and it is never allowed below 320px because it holds the track table. A new column is never inserted in the middle.
+**The Absorbing Column Rule.** Lists add columns to the right until the window runs out of room; the last column is the one that grows into the remainder, and when the stage is short of room every column shrinks proportionally instead of the stage scrolling sideways. A new column is never inserted in the middle.
 
 ## Elevation & Depth
 

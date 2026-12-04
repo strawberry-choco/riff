@@ -107,11 +107,12 @@ pub const SIDEBAR_W: f32 = 280.0;
 /// Preferred width of an entity list column in the elastic column stage:
 /// every non-last list column keeps this width while the window allows it.
 pub const COLUMN_WIDTH: f32 = 280.0;
-/// Minimum width an entity list column shrinks to before proportional
-/// shrinking takes over.
+/// A 200 px width token: the settings rail's width and the smart-list
+/// editor's well sizes. The stage layout does not enforce it as a floor;
+/// its elastic columns shrink proportionally without one.
 pub const COLUMN_MIN_W: f32 = 200.0;
-/// Minimum width of the stage's last (absorbing) column, kept wider than
-/// [`COLUMN_MIN_W`] because it usually carries the track table.
+/// A 320 px width token. The stage layout does not enforce it; the last
+/// (absorbing) column grows into spare room and shrinks with the rest.
 pub const LAST_COLUMN_MIN_W: f32 = 320.0;
 /// Width of the collapsible inspector (the former selection panel).
 pub const INSPECTOR_WIDTH: f32 = 300.0;

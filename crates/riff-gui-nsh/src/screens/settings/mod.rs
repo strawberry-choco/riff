@@ -214,6 +214,13 @@ pub fn open(model: Stored<UiModel>, state: UiState) {
     state.settings_status.set(None);
 }
 
+/// Open Settings on the Library page — the one place a folder is added. The
+/// picker's error fallback and the library empty states share this target.
+pub fn open_library(model: Stored<UiModel>, state: UiState) {
+    open(model, state);
+    state.settings_page.set(SettingsPage::Library);
+}
+
 /// Close: back to the Library view.
 pub fn close(model: Stored<UiModel>, state: UiState) {
     crate::bridge::runtime::set_view_mode(model, state, ViewMode::Library);

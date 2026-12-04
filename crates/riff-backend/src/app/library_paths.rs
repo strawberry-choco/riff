@@ -80,8 +80,9 @@ impl LibraryPaths {
     /// the path list is committed. A store failure is logged, not fatal — the
     /// session keeps working and the next save writes the list again.
     ///
-    /// Registering starts no Library Scan and no watcher: indexing waits for
-    /// the user's rescan, and following a root is a separate choice.
+    /// Registering starts no Library Scan and no watcher: the screen that
+    /// accepts a path requests the scan, and following a root is a separate
+    /// choice.
     pub fn register(&mut self, path: PathBuf, settings: &mut dyn SettingsStore) {
         let canonical = std::fs::canonicalize(&path).unwrap_or(path);
         if self.paths.contains(&canonical) {

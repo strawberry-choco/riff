@@ -125,6 +125,7 @@ fn column(
                 plain: ("No tracks here yet", "This selection has nothing to show."),
                 filtered: ("No matching tracks", "Nothing in this view matches"),
                 test_id: "entity-track-list",
+                empty_action: false,
             },
         )
         .into_element(),
@@ -211,7 +212,18 @@ fn entity_listing(model: Stored<UiModel>, state: UiState, kind: StageKind) -> im
     };
     let count_rows = rows_for.clone();
     let (plain, filtered) = entity_copy(&kind);
-    let empty = search::empty_state_for(palette, move || state.search.get(), plain, filtered);
+    let empty = if kind.is_root_listing() {
+        search::empty_state_for_with_action(
+            palette,
+            move || state.search.get(),
+            plain,
+            filtered,
+            move || crate::screens::library::open_library_settings(model, state),
+        )
+        .into_element()
+    } else {
+        search::empty_state_for(palette, move || state.search.get(), plain, filtered).into_element()
+    };
     effect(move || {
         // Subscribes the column batches; a sort flip writes them.
         let _ = state.columns.get();
@@ -519,23 +531,18 @@ fn collection_target(stage: &StageKind, key: &str) -> Option<crate::menus::Colle
 fn entity_copy(stage: &StageKind) -> ((&'static str, &'static str), (&'static str, &'static str)) {
     match stage {
         StageKind::ArtistsRoot => (
-            (
-                "No artists yet",
-                "Add a folder from the sidebar to start scanning your library.",
-            ),
+            ("No artists yet", super::ADD_FOLDER_HINT),
             ("No matching artists", "Nothing in your library matches"),
         ),
         StageKind::AlbumsRoot | StageKind::ArtistAlbums { .. } => (
-            (
-                "No albums yet",
-                "Add a folder from the sidebar to start scanning your library.",
-            ),
+            ("No albums yet", super::ADD_FOLDER_HINT),
             ("No matching albums", "Nothing in your library matches"),
         ),
         StageKind::GenresRoot => (
             (
                 "No genres yet",
-                "Genres come from your tracks' tags \u{2014} add music and rescan.",
+                "Genres come from your tracks' tags \u{2014} \
+                 add a folder in Settings \u{2192} Library.",
             ),
             ("No matching genres", "Nothing in your library matches"),
         ),

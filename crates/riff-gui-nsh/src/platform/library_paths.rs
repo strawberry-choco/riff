@@ -4,8 +4,9 @@
 //! The acceptance and the report wording are the egui crate's
 //! (`ui/app/library_picker.rs`): a candidate must exist and be a directory,
 //! the canonical form is what registers, a re-drop of a registered root never
-//! rescans, and a refusal reads as the standard sentence. A drop indexes
-//! immediately; the picker registers and waits for the user's rescan.
+//! rescans, and a refusal reads as the standard sentence. Every accepted root
+//! indexes immediately, whether it came from the picker, the typed field, or a
+//! drop.
 
 use std::path::{Path, PathBuf};
 
@@ -15,7 +16,6 @@ use riff_backend::app::MutexExt;
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
-use crate::model::SettingsPage;
 
 /// The shared acceptance judgment: the canonical directory, or the standard
 /// refusal sentence.
@@ -30,16 +30,10 @@ pub fn judge(path: &Path) -> Result<PathBuf, String> {
 }
 
 /// Register every accepted candidate, deduping against the session, and
-/// (for a drop) request each new root's scan. Refusals win the status line,
-/// exactly the egui report order. Answers how many roots the batch added —
-/// the typed-path field clears its draft on a registration and keeps the text
-/// on a refusal.
-pub fn accept_paths(
-    model: Stored<UiModel>,
-    state: UiState,
-    candidates: &[PathBuf],
-    scan: bool,
-) -> usize {
+/// request each new root's scan. Refusals win the status line, exactly the
+/// egui report order. Answers how many roots the batch added — the typed-path
+/// field clears its draft on a registration and keeps the text on a refusal.
+pub fn accept_paths(model: Stored<UiModel>, state: UiState, candidates: &[PathBuf]) -> usize {
     let mut registered = Vec::new();
     let mut rejections = Vec::new();
     for candidate in candidates {
@@ -62,23 +56,15 @@ pub fn accept_paths(
                         .library_paths
                         .register(canonical.clone(), m.rt.settings.as_mut());
                 });
-                if scan {
-                    model.with(|m| m.rt.scans.request(canonical.clone()));
-                }
+                model.with(|m| m.rt.scans.request(canonical.clone()));
                 registered.push(canonical);
             }
         }
     }
     if !registered.is_empty() {
-        let line = if scan {
-            "Added library path, scanning\u{2026}".to_owned()
-        } else {
-            format!(
-                "Added library path. Rescan it to index {}.",
-                registered[0].display()
-            )
-        };
-        state.action_status.set(Some(line));
+        state
+            .action_status
+            .set(Some("Added library path, scanning\u{2026}".to_owned()));
         state
             .settings_status
             .set(Some(format!("Added {} folder(s)", registered.len())));
@@ -103,15 +89,14 @@ pub fn pick_folders(model: Stored<UiModel>, state: UiState) {
         .await;
         match answer {
             Ok(Some(paths)) => {
-                let _ = accept_paths(model, state, &paths, false);
+                let _ = accept_paths(model, state, &paths);
             }
             Ok(None) => {}
             Err(e) => {
                 state.action_status.set(Some(format!(
                     "The folder picker could not open ({e}). Type the path in Settings \u{2192} Library."
                 )));
-                crate::screens::settings::open(model, state);
-                state.settings_page.set(SettingsPage::Library);
+                crate::screens::settings::open_library(model, state);
             }
         }
     });
@@ -120,7 +105,7 @@ pub fn pick_folders(model: Stored<UiModel>, state: UiState) {
 /// Accept one drop's `file:` URIs.
 pub fn accept_drop(model: Stored<UiModel>, state: UiState, uris: &[String]) {
     let paths: Vec<PathBuf> = uris.iter().filter_map(|uri| path_from_uri(uri)).collect();
-    let _ = accept_paths(model, state, &paths, true);
+    let _ = accept_paths(model, state, &paths);
 }
 
 /// A `file:` URI as a local path: the scheme stripped, percent escapes

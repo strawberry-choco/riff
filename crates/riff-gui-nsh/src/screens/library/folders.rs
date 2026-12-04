@@ -51,9 +51,12 @@ pub fn stage(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
     let listing = when(
         move || roots.get().is_empty(),
         move || {
-            empty_state::state(palette, "No folders yet", || {
-                "Add a folder from the sidebar to start scanning your library.".to_owned()
-            })
+            empty_state::state_with_action(
+                palette,
+                "No folders yet",
+                || crate::screens::library::ADD_FOLDER_HINT.to_owned(),
+                move || crate::screens::library::open_library_settings(model, state),
+            )
             .into_element()
         },
     )

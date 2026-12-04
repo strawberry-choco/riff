@@ -868,12 +868,15 @@ pub struct LibraryPathView {
 }
 
 impl LibraryPathView {
-    /// The readiness column for a session status.
+    /// The readiness column for a session status. `Idle` means "registered,
+    /// no scan has reported this session" — at launch that includes a
+    /// restored, already-indexed library, and after Clear Library it means
+    /// the collection is empty — so it reads "Registered", never "Ready".
     #[must_use]
     pub fn readiness_of(status: &riff_backend::app::state::LibraryStatus) -> String {
         use riff_backend::app::state::LibraryStatus;
         match status {
-            LibraryStatus::Idle => "Ready".to_owned(),
+            LibraryStatus::Idle => "Registered".to_owned(),
             LibraryStatus::Scanning { files_found } => format!("Scanning ({files_found})"),
             LibraryStatus::Scanned(count) => format!("Scanned ({count})"),
             LibraryStatus::Unavailable => "Folder unavailable".to_owned(),

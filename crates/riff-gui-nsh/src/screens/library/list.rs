@@ -73,12 +73,10 @@ pub fn stage(
         TrackListingSpec {
             kind: Listing::Flat,
             stage_id: StageKind::Flat,
-            plain: (
-                "No tracks yet",
-                "Add a folder from the sidebar to start scanning your library.",
-            ),
+            plain: ("No tracks yet", super::ADD_FOLDER_HINT),
             filtered: ("No matching tracks", "Nothing in your library matches"),
             test_id: "track-list",
+            empty_action: true,
         },
     );
     crate::screens::library::browse::stage_shell_with_header(
@@ -107,6 +105,10 @@ pub(crate) struct TrackListingSpec {
     pub filtered: (&'static str, &'static str),
     /// The virtual list's test id.
     pub test_id: &'static str,
+    /// Whether the plain empty state offers the way to Settings → Library.
+    /// Only the flat stage does: an empty album or playlist is not the
+    /// first-run library.
+    pub empty_action: bool,
 }
 
 /// The one track listing every track stage renders: the virtual list over
@@ -123,12 +125,24 @@ pub(crate) fn track_listing(
     let palette = state.palette;
     let total = state.list_total;
     let restore_armed = stored(true);
-    let empty = search::empty_state_for(
-        palette,
-        move || state.search.get(),
-        spec.plain,
-        spec.filtered,
-    );
+    let empty = if spec.empty_action {
+        search::empty_state_for_with_action(
+            palette,
+            move || state.search.get(),
+            spec.plain,
+            spec.filtered,
+            move || crate::screens::library::open_library_settings(model, state),
+        )
+        .into_element()
+    } else {
+        search::empty_state_for(
+            palette,
+            move || state.search.get(),
+            spec.plain,
+            spec.filtered,
+        )
+        .into_element()
+    };
     let kind = spec.kind;
     let mode = kind.row_mode();
     let memory_stage = spec.stage_id;

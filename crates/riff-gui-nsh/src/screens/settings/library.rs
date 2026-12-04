@@ -238,7 +238,6 @@ fn add_path(model: Stored<UiModel>, state: UiState) {
         model,
         state,
         &[std::path::PathBuf::from(&text)],
-        false,
     );
     if added > 0 {
         state.library_add_draft.set(String::new());

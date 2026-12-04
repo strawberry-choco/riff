@@ -17,7 +17,40 @@ pub fn state(
     title: &'static str,
     hint: impl Fn() -> String + Clone + 'static,
 ) -> impl IntoElement {
-    view()
+    block(palette, title, hint, None)
+}
+
+/// The empty state with one action under the hint — a first-run surface's
+/// way into the one place its next step lives, so the copy and the control
+/// agree.
+pub fn state_with_action(
+    palette: Signal<crate::theme::Palette>,
+    title: &'static str,
+    hint: impl Fn() -> String + Clone + 'static,
+    action: impl Fn() -> AnyElement + 'static,
+) -> impl IntoElement {
+    block(palette, title, hint, Some(action()))
+}
+
+/// [`state`] with the action optional at build time, for the query-aware
+/// chooser: its filtered branch has no next step to offer. The option is
+/// not a placeholder child — a zero-height child would still take a `gap`.
+pub(crate) fn state_with_optional_action(
+    palette: Signal<crate::theme::Palette>,
+    title: &'static str,
+    hint: impl Fn() -> String + Clone + 'static,
+    action: Option<AnyElement>,
+) -> impl IntoElement {
+    block(palette, title, hint, action)
+}
+
+fn block(
+    palette: Signal<crate::theme::Palette>,
+    title: &'static str,
+    hint: impl Fn() -> String + Clone + 'static,
+    action: Option<AnyElement>,
+) -> impl IntoElement {
+    let mut block = view()
         .flex_1()
         .flex_col()
         .items_center()
@@ -32,5 +65,9 @@ pub fn state(
                 .text_sm()
                 .text_color(move || palette.get().ink_2),
         )
-        .child(text(hint).text_xs().text_color(move || palette.get().ink_3))
+        .child(text(hint).text_xs().text_color(move || palette.get().ink_3));
+    if let Some(action) = action {
+        block = block.child(action);
+    }
+    block
 }

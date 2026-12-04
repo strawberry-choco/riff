@@ -51,15 +51,41 @@ pub fn empty_state_for(
     plain: (&'static str, &'static str),
     filtered: (&'static str, &'static str),
 ) -> impl IntoElement {
+    empty_state_choice(palette, query, plain, filtered, || None)
+}
+
+/// [`empty_state_for`] with the plain branch's one action. The filtered
+/// branch stays actionless: a query that matched nothing is not the
+/// empty-library state, and adding a folder would not answer it.
+pub fn empty_state_for_with_action(
+    palette: Signal<crate::theme::Palette>,
+    query: impl Fn() -> String + Clone + 'static,
+    plain: (&'static str, &'static str),
+    filtered: (&'static str, &'static str),
+    action: impl Fn() -> AnyElement + 'static,
+) -> impl IntoElement {
+    empty_state_choice(palette, query, plain, filtered, move || Some(action()))
+}
+
+fn empty_state_choice(
+    palette: Signal<crate::theme::Palette>,
+    query: impl Fn() -> String + Clone + 'static,
+    plain: (&'static str, &'static str),
+    filtered: (&'static str, &'static str),
+    action: impl Fn() -> Option<AnyElement> + 'static,
+) -> impl IntoElement {
     let is_plain = {
         let query = query.clone();
         move || query().is_empty()
     };
-    when(is_plain, {
-        move || {
-            crate::components::empty_state::state(palette, plain.0, move || plain.1.to_owned())
-                .into_element()
-        }
+    when(is_plain, move || {
+        crate::components::empty_state::state_with_optional_action(
+            palette,
+            plain.0,
+            move || plain.1.to_owned(),
+            action(),
+        )
+        .into_element()
     })
     .otherwise({
         let query = query.clone();

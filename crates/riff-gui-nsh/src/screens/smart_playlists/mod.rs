@@ -166,8 +166,13 @@ fn custom_list_stage(model: Stored<UiModel>, state: UiState, focus: Focus) -> im
                         };
                         // Read inside the binding: a sort change repaints the
                         // rows in place, and each row re-reads the order it
-                        // must draw at.
+                        // must draw at. The Library generation is read for
+                        // the same reason: a committed mutation (the favorite
+                        // toggle is the standing case) moves the columns'
+                        // facts, and the projection's generation key is what
+                        // makes the re-read fresh.
                         let sort = state.track_sort.get();
+                        let _ = state.library_revision.get();
                         model
                             .with(|m| {
                                 m.rt.session_views

@@ -712,6 +712,12 @@ fn tick(
     };
     let plan_moved = cache.stage.as_ref().is_none_or(|held| held.plan != plan);
     let stage_moved = listing_moved || plan_moved;
+    // A committed Library mutation moved the rows behind the bindings even
+    // when the listing's own identity (plan, query, sort) did not — the
+    // favorite toggle is the standing case. The window holds `Track`
+    // handles, so without this the row bindings keep the pre-mutation flag
+    // and a second heart press re-sends the value already stored.
+    let library_moved = outcome.library_revision.is_some();
     let entity_columns_moved = {
         let next: Vec<&StageKind> = plan.iter().filter(|s| s.is_entity_listing()).collect();
         let held: Vec<&StageKind> = cache.entity_rows.iter().map(|(stage, _)| stage).collect();
@@ -726,7 +732,10 @@ fn tick(
     let total = match deepest {
         StageKind::Flat => reads::track_count(&mut rt.session_views, query, track_sort),
         StageKind::Tracks { .. } => {
-            if stage_moved {
+            // The album listing's rows are the stage's display copy; a
+            // Library mutation must refresh them alongside the window, or
+            // the rows' fallback read serves the pre-mutation handles.
+            if stage_moved || library_moved {
                 *album_rows_out = album_rows(&mut rt.session_views, deepest, query, track_sort);
             }
             album_rows_out.len()
@@ -782,6 +791,11 @@ fn tick(
         });
         list_window.set_query(needle.as_str());
         list_window.set_sort(track_sort);
+    }
+    // The reset is the one announcement a committed Library mutation and a
+    // listing move share: the window's handles are the pre-mutation rows,
+    // and the bindings repaint only when the revision they read moves.
+    if stage_moved || library_moved {
         list_window.reset();
         cache.list_revision += 1;
         outcome.list_revision = Some(cache.list_revision);

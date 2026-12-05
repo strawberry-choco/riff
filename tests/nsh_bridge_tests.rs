@@ -482,9 +482,17 @@ fn library_and_playlist_revisions_move_with_their_generations() {
     app.wait_for("text:/pl 1/")
         .expect("playlist revision primed");
 
+    app.wait_for("text:/list revision 1/")
+        .expect("the priming build announced once");
+
+    // A committed Library mutation (the favorite toggle is the standing
+    // case) resets the warm row window and announces through the same
+    // revision the search retarget uses.
     app.press("id:lib-change").expect("lib trigger presses");
     app.wait_for("text:/lib 3/")
         .expect("library generation landed");
+    app.wait_for("text:/list revision 2/")
+        .expect("the library mutation reset the row window");
 
     app.press("id:playlist-change")
         .expect("playlist trigger presses");

@@ -1011,6 +1011,11 @@ fn an_album_tag_save_settles_one_toast_for_the_whole_batch() {
     app.wait_for("text:flow tag status Saving 2...").unwrap();
 
     app.press("id:flow-serve-tag-saved").unwrap();
+    app.wait_for("text:flow tag status Saving 1 of 2...")
+        .expect("the first outcome leaves a per-file progress line");
+    app.wait_for("id:tag-editor")
+        .expect("the one remaining file keeps the batch open");
+
     app.press("id:flow-serve-tag-saved").unwrap();
     app.wait_for("text:flow toast Success Tags saved 2 files in 1")
         .expect("two saved files still make one toast");
@@ -1076,6 +1081,52 @@ fn a_tag_batch_settles_after_the_inspector_closes() {
         .expect("the closed inspector's batch still settles a toast");
     app.wait_for("text:flow tag status Saved")
         .expect("the settled signal updates with the panel gone");
+}
+
+/// The settle closes only the editor session that saved: cancel the saving
+/// session and open another track's editor before the outcome lands, and
+/// the new draft must stay open.
+#[test]
+fn a_settled_batch_does_not_close_a_reopened_editor() {
+    let mut app = Headless::start(flow_desktop()).unwrap();
+    app.wait_for("id:track-row").unwrap();
+
+    app.press("id:track-row >> nth=0").unwrap();
+    app.wait_for("id:tag-edit-open").unwrap();
+    app.press("id:tag-edit-open").unwrap();
+    app.wait_for("id:tag-field-0").unwrap();
+    app.clear("id:tag-field-0").unwrap();
+    app.type_text("id:tag-field-0", "Renamed").unwrap();
+    app.press("id:tag-save-track").unwrap();
+    app.wait_for("text:flow tag status Saving 1...").unwrap();
+
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:tag-editor", Duration::from_secs(2))
+        .expect("Escape cancels the saving session");
+
+    // A different target opens while the first batch is still in flight.
+    app.press("id:track-row >> nth=1").unwrap();
+    app.wait_for("id:tag-edit-open").unwrap();
+    app.press("id:tag-edit-open").unwrap();
+    app.wait_for("id:tag-field-0").unwrap();
+    app.wait_until(
+        "the new editor holds Probe Two",
+        Duration::from_secs(2),
+        |screen| screen.input_text("id:tag-field-0").ok().flatten() == Some("Probe Two"),
+    )
+    .unwrap();
+
+    app.press("id:flow-serve-tag-saved").unwrap();
+    app.wait_for("text:flow toast Success Tags saved 1 file in 1")
+        .expect("the first session's outcome still toasts");
+    app.wait_for("id:tag-editor")
+        .expect("the reopened editor stays open");
+    app.wait_until(
+        "the new session keeps its draft",
+        Duration::from_secs(2),
+        |screen| screen.input_text("id:tag-field-0").ok().flatten() == Some("Probe Two"),
+    )
+    .unwrap();
 }
 
 #[test]

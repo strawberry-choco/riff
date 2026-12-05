@@ -399,12 +399,13 @@ fn save(model: Stored<UiModel>, state: UiState) {
         .into_iter()
         .map(|track| (track.id, track.file_path, edit.clone(), replaygain))
         .collect();
-    submit(model, state, requests);
+    submit(model, state, target, requests);
 }
 
 fn submit(
     model: Stored<UiModel>,
     state: UiState,
+    target: TagEditTarget,
     requests: Vec<(TrackId, PathBuf, TagEdit, ReplayGainTags)>,
 ) {
     let pending: Vec<PathBuf> = requests
@@ -419,6 +420,9 @@ fn submit(
             pending,
             saved: 0,
             failures: Vec::new(),
+            target: Some(target),
+            total: count,
+            reported: 0,
         };
         for (id, path, edit, replaygain) in requests {
             m.rt.tag_edits.submit(TagEditRequest {

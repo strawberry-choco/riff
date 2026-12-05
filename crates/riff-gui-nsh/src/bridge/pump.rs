@@ -42,7 +42,7 @@ use crate::bridge::runtime::UiModel;
 use crate::bridge::toasts::ToastEvent;
 use crate::model::{
     CoverViews, EntityView, ListWindow, PlaybackView, PlaylistRow, SettingsSnapshot, SidebarView,
-    StageKind, StageRows, album_rows, entity_rows, stage_plan_parts,
+    StageKind, StageRows, TagEditTarget, album_rows, entity_rows, stage_plan_parts,
 };
 
 /// How far ahead of the current track the projection's Up Next window is
@@ -88,10 +88,12 @@ struct TickOutcome {
     cache_status: Option<String>,
     pass_progress: Option<(usize, usize)>,
     pass_status: Option<String>,
-    /// The tag batch's settled inline line, when the last outcome arrived.
+    /// The tag batch's inline line: progress after a drained outcome, or the
+    /// settled line when the last one arrives.
     tag_status: Option<String>,
-    /// The batch saved cleanly: the editor closes on the same tick.
-    tag_close: bool,
+    /// The batch saved cleanly: close this editor session on the same tick,
+    /// and only if it still owns the editor.
+    tag_close: Option<TagEditTarget>,
     track_sort: Option<TrackSort>,
     entity_desc: Option<(bool, bool)>,
 }
@@ -119,12 +121,20 @@ struct ScanTracker {
 /// One in-flight tag batch: the files still awaiting an outcome, oldest
 /// first, the count saved so far, and the failures as `<path>: <reason>`.
 /// Seeded by the editor's Save; drained here so the batch settles even when
-/// the inspector unmounts before the outcomes arrive.
+/// the inspector unmounts before the outcomes arrive. The saved target and
+/// total let the settle close only the editor session that submitted it and
+/// report the intermediate progress.
 #[derive(Default)]
 pub(crate) struct TagBatch {
     pub(crate) pending: Vec<PathBuf>,
     pub(crate) saved: usize,
     pub(crate) failures: Vec<String>,
+    /// The editor session that submitted the batch.
+    pub(crate) target: Option<TagEditTarget>,
+    /// The request count, for the `Saving {done} of {total}` progress line.
+    pub(crate) total: usize,
+    /// The outcome count the last tick's progress line named.
+    pub(crate) reported: usize,
 }
 
 /// The pump's per-tick comparison state: what the last tick saw, so a tick
@@ -415,7 +425,9 @@ pub fn install(model: Stored<UiModel>) {
         if let Some(status) = outcome.tag_status {
             sigs.tag_status.set(Some(status));
         }
-        if outcome.tag_close {
+        if let Some(target) = outcome.tag_close
+            && sigs.tag_edit.get_untracked().as_ref() == Some(&target)
+        {
             sigs.tag_edit.set(None);
         }
         if outcome.covers_arrived {
@@ -494,7 +506,7 @@ fn tick(
         pass_progress: None,
         pass_status: None,
         tag_status: None,
-        tag_close: false,
+        tag_close: None,
         track_sort: None,
         entity_desc: None,
     };
@@ -1079,7 +1091,7 @@ fn tick(
             let batch = std::mem::take(&mut cache.tag);
             outcome.tag_status = Some(status_line(batch.saved, &batch.failures));
             if batch.failures.is_empty() {
-                outcome.tag_close = true;
+                outcome.tag_close = batch.target;
                 outcome.settled.push(ToastEvent {
                     severity: riff_backend::app::events::NoticeSeverity::Success,
                     title: "Tags saved",
@@ -1095,6 +1107,12 @@ fn tick(
                     title: "Tags not saved",
                     body: batch.failures.join("; "),
                 });
+            }
+        } else {
+            let done = cache.tag.saved + cache.tag.failures.len();
+            if done != cache.tag.reported {
+                cache.tag.reported = done;
+                outcome.tag_status = Some(format!("Saving {done} of {}...", cache.tag.total));
             }
         }
     }

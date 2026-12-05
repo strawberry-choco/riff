@@ -25,7 +25,7 @@ use crate::theme::tokens;
 use crate::theme::type_roles::TypeRole;
 
 /// The screen: close control, hero block, the queue under it.
-pub fn screen(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
+pub fn screen(model: Stored<UiModel>, state: UiState, close_ref: ElementRef) -> impl IntoElement {
     request_cover(model, state);
     let palette = state.palette;
     view()
@@ -46,8 +46,15 @@ pub fn screen(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                         .role_label()
                         .text_color(move || palette.get().ink_3),
                 )
-                .child(
+                .child(crate::shell::tab_ring(
                     view()
+                        .element_ref(&close_ref)
+                        .on_layout(move |_: &Bounds<Points>| {
+                            if state.now_playing_focus.get_untracked() != 0 {
+                                state.now_playing_focus.set(0);
+                                close_ref.focus();
+                            }
+                        })
                         .on_press(move || close(model, state))
                         .test_id("now-playing-close")
                         .label("Close Now Playing")
@@ -58,7 +65,8 @@ pub fn screen(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                         .child(icon(Icon::Close, tokens::ICON_INLINE, move || {
                             palette.get().ink_2
                         })),
-                ),
+                    palette,
+                )),
         )
         .child(
             scroll()
@@ -183,7 +191,14 @@ fn seek_row(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                 .role_readout()
                 .text_color(move || palette.get().ink_2),
         )
-        .child(seek_slider(model, state, "now-playing-seek-slider").flex_1())
+        .child(
+            crate::shell::player_bar::slider_ring(
+                palette,
+                "now-playing-seek-ring",
+                seek_slider(model, state, "now-playing-seek-slider").w_full(),
+            )
+            .flex_1(),
+        )
         .child(
             text(move || {
                 total_text.map_or_else(|| "--:--".to_owned(), crate::components::time::clock)
@@ -279,9 +294,13 @@ pub fn open(model: Stored<UiModel>, state: UiState) {
     crate::bridge::runtime::set_view_mode(model, state, ViewMode::NowPlaying);
 }
 
-// ticket 07: Escape closes Now Playing back to the Library view; 09 only
-// settled the signature both tickets share. Until the screen owns that
-// dismissal this layer never matches.
-pub(crate) fn dismiss_escape(_model: Stored<UiModel>, _state: UiState) -> bool {
-    false
+/// Escape closes Now Playing back to the Library view. The dispatcher calls
+/// this at the stage-overlay layer, after the query and the bands, so a
+/// listener always gets the same way out.
+pub(crate) fn dismiss_escape(model: Stored<UiModel>, state: UiState) -> bool {
+    if state.nav.get_untracked().view_mode != ViewMode::NowPlaying {
+        return false;
+    }
+    close(model, state);
+    true
 }

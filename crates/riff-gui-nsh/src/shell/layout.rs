@@ -56,6 +56,10 @@ pub fn install(model: Stored<UiModel>) -> impl IntoElement {
     // when Enter or Space arrives. It is one transparent, unlabelled point,
     // painted by nothing; among the shell's own stops it comes last.
     let anchor = element_ref();
+    // The Now Playing close control's ref is made here, once, not inside the
+    // branch's `dynamic`: a ref made in the dynamic's scope is gone with the
+    // rebuild, while this one carries the node a keyboard open focuses.
+    let now_playing_close = element_ref();
     keyboard(model, state, position, search, list, tree, anchor);
     normalize_focus(state, position);
     let nav = state.nav;
@@ -80,7 +84,15 @@ pub fn install(model: Stored<UiModel>) -> impl IntoElement {
             view()
                 .flex_1()
                 .relative()
-                .child(middle(model, state, focus, list, tree, branch))
+                .child(middle(
+                    model,
+                    state,
+                    focus,
+                    list,
+                    tree,
+                    now_playing_close,
+                    branch,
+                ))
                 .child(queue_layer(model, state, now_playing)),
         )
         .child(player_bar::bar(model, state, focus, search))
@@ -195,6 +207,7 @@ fn middle(
     focus: super::Focus,
     list: ElementRef,
     tree: ElementRef,
+    now_playing_close: ElementRef,
     branch: Memo<ShellBranch>,
 ) -> impl IntoElement {
     view()
@@ -206,7 +219,7 @@ fn middle(
                 crate::screens::smart_playlists::editor::screen(model, state).into_element()
             }
             ShellBranch::NowPlaying => {
-                crate::screens::now_playing::screen(model, state).into_element()
+                crate::screens::now_playing::screen(model, state, now_playing_close).into_element()
             }
             ShellBranch::Settings => crate::screens::settings::screen(model, state).into_element(),
             ShellBranch::Playlist(_) => {
@@ -356,18 +369,33 @@ fn keyboard(
         }
     };
 
+    // A chrome activation from the keyboard: the slot's own action, then —
+    // only when the key opened Now Playing — a request to move the platform
+    // focus into the view. The pointer presses call `actions::chrome`
+    // directly and never bump the request, so a press does not steal focus.
+    let activate_chrome = move |slot: super::ChromeSlot| {
+        actions::chrome(model, state, slot, search);
+        if matches!(slot, super::ChromeSlot::Info | super::ChromeSlot::Expand)
+            && state.nav.get_untracked().view_mode == ViewMode::NowPlaying
+        {
+            state
+                .now_playing_focus
+                .update(|request| *request = request.wrapping_add(1));
+        }
+    };
+
     // Enter and Space activate the cursor's segment. A chrome slot runs its
     // control's own action (never the global play/pause); a stage row runs
     // Enter's selection. With no cursor, Space keeps the global play/pause
     // and Enter does nothing.
     on_key("space", move |_| match focus.get_untracked() {
-        Some(super::Slot::Chrome(slot)) => actions::chrome(model, state, slot, search),
+        Some(super::Slot::Chrome(slot)) => activate_chrome(slot),
         Some(super::Slot::Sidebar(row)) => sidebar::activate(model, row),
         Some(super::Slot::Stage { .. }) => actions::row(model, state, focus, RowVerb::Activate),
         Some(super::Slot::Queue(_)) | None => play_pause(model),
     });
     on_key("enter", move |_| match focus.get_untracked() {
-        Some(super::Slot::Chrome(slot)) => actions::chrome(model, state, slot, search),
+        Some(super::Slot::Chrome(slot)) => activate_chrome(slot),
         Some(super::Slot::Sidebar(row)) => sidebar::activate(model, row),
         Some(super::Slot::Stage { .. }) => actions::row(model, state, focus, RowVerb::Activate),
         Some(super::Slot::Queue(_)) | None => {}

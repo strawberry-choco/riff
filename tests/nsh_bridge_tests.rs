@@ -32,8 +32,10 @@ use nsh_core::prelude::*;
 use nsh_engine::{EngineConfig, Root};
 use nsh_testing::Headless;
 use riff_backend::app::StubThumbnailCache;
+use riff_backend::app::cover_service::ClearCacheOutcome;
 use riff_backend::app::events::BackendEvents;
 use riff_backend::app::preferences::Preferences;
+use riff_backend::app::replaygain_pass::PassReport;
 use riff_backend::app::state::{LibrarySession, PlaybackQueue, PlaybackSession, PlaybackState};
 use riff_backend::app::store::{LibraryCounts, StoreChanged};
 use riff_backend::app::transport::{ChannelTransport, Transport};
@@ -216,6 +218,10 @@ pub(crate) fn BridgeProbeApp() -> impl IntoElement {
     let scans_progress = scans.clone();
     let scans_complete = scans.clone();
     let scans_fail = scans.clone();
+    let covers = RecordingCovers::new();
+    let covers_line = covers.clone();
+    let passes = RecordingPasses::default();
+    let passes_line = passes.clone();
 
     let runtime = AppRuntime {
         playback,
@@ -232,8 +238,8 @@ pub(crate) fn BridgeProbeApp() -> impl IntoElement {
         library_mutations: Box::new(MockLibraryMutationStore::new()),
         session_views: views,
         tag_edits: Box::new(FakeTagEdits::new()),
-        passes: Box::new(RecordingPasses::default()),
-        covers: Box::new(RecordingCovers::new()),
+        passes: Box::new(passes),
+        covers: Box::new(covers),
         thumbnail_cache: Arc::new(StubThumbnailCache),
     };
 
@@ -248,7 +254,17 @@ pub(crate) fn BridgeProbeApp() -> impl IntoElement {
     let notices_sig = state.notices;
     let toasts_sig = state.toasts;
     let list_revision_sig = state.list_revision;
+    let cache_status_sig = state.cache_status;
+    let pass_status_sig = state.pass_status;
+    let pass_progress_sig = state.pass_progress;
     let model_for_query = model;
+    let covers_ok = covers_line.clone();
+    let covers_fail = covers_line;
+    let passes_clean = passes_line.clone();
+    let passes_skipped = passes_line.clone();
+    let passes_cancelled = passes_line.clone();
+    let passes_failed = passes_line.clone();
+    let passes_progress = passes_line;
 
     let transport = ChannelTransport::new(cmd_tx.clone());
     let transport_playpause = transport.clone();
@@ -352,6 +368,30 @@ pub(crate) fn BridgeProbeApp() -> impl IntoElement {
                 )
             })
             .test_id("toasts"),
+        )
+        .child(
+            text(move || {
+                cache_status_sig.get().map_or_else(
+                    || "cache none".to_owned(),
+                    |status| format!("cache {status}"),
+                )
+            })
+            .test_id("cache-status"),
+        )
+        .child(
+            text(move || {
+                pass_status_sig
+                    .get()
+                    .map_or_else(|| "pass none".to_owned(), |status| format!("pass {status}"))
+            })
+            .test_id("pass-status"),
+        )
+        .child(
+            text(move || {
+                let (done, total) = pass_progress_sig.get();
+                format!("progress {done}/{total}")
+            })
+            .test_id("pass-progress"),
         )
         .child(
             view()
@@ -464,6 +504,79 @@ pub(crate) fn BridgeProbeApp() -> impl IntoElement {
                             });
                         })
                         .child(text("ScanFail")),
+                )
+                .child(
+                    button()
+                        .test_id("clear-ok")
+                        .on_press(move || covers_ok.serve_clear(ClearCacheOutcome::Cleared))
+                        .child(text("ClearOk")),
+                )
+                .child(
+                    button()
+                        .test_id("clear-fail")
+                        .on_press(move || {
+                            covers_fail.serve_clear(ClearCacheOutcome::Failed {
+                                reason: "the disk is busy".to_owned(),
+                            });
+                        })
+                        .child(text("ClearFail")),
+                )
+                .child(
+                    button()
+                        .test_id("pass-clean")
+                        .on_press(move || {
+                            passes_clean.serve_report(PassReport {
+                                measured: 4,
+                                skipped: 0,
+                                ..PassReport::default()
+                            });
+                        })
+                        .child(text("PassClean")),
+                )
+                .child(
+                    button()
+                        .test_id("pass-skipped")
+                        .on_press(move || {
+                            passes_skipped.serve_report(PassReport {
+                                measured: 3,
+                                skipped: 2,
+                                ..PassReport::default()
+                            });
+                        })
+                        .child(text("PassSkipped")),
+                )
+                .child(
+                    button()
+                        .test_id("pass-cancelled")
+                        .on_press(move || {
+                            passes_cancelled.serve_report(PassReport {
+                                measured: 2,
+                                skipped: 0,
+                                cancelled: true,
+                                ..PassReport::default()
+                            });
+                        })
+                        .child(text("PassCancelled")),
+                )
+                .child(
+                    button()
+                        .test_id("pass-failed")
+                        .on_press(move || {
+                            passes_failed.serve_report(PassReport {
+                                measured: 1,
+                                skipped: 0,
+                                failed: 1,
+                                first_failure: Some("unreadable".to_owned()),
+                                ..PassReport::default()
+                            });
+                        })
+                        .child(text("PassFailed")),
+                )
+                .child(
+                    button()
+                        .test_id("pass-progress")
+                        .on_press(move || passes_progress.serve_progress(3, 10))
+                        .child(text("PassProgress")),
                 ),
         )
 }
@@ -631,6 +744,103 @@ fn a_playback_notice_becomes_a_persistent_error_toast() {
     app.run_for(Duration::from_secs(6)).unwrap();
     app.wait_for("text:/toast Error Playback error the engine said something in 1/")
         .expect("an Error toast has no expiry");
+}
+
+/// A cleared thumbnail cache keeps its inline verdict and adds a Success
+/// toast. A second identical outcome leaves the inline string untouched, yet
+/// the toast still refreshes: it outlives the first card's five seconds.
+#[test]
+fn a_cleared_cache_updates_the_inline_status_and_refreshes_its_toast() {
+    let mut app = start_probe_manual();
+    app.wait_for("text:/^cache none$/")
+        .expect("empty cache status");
+
+    app.press("id:clear-ok").expect("clear outcome");
+    app.wait_for("text:/^cache Thumbnail cache cleared$/")
+        .expect("inline status landed");
+    app.wait_for("text:/toast Success Thumbnail cache cleared Thumbnail cache cleared in 1/")
+        .expect("success toast landed");
+
+    app.run_for(Duration::from_secs(4)).unwrap();
+    app.press("id:clear-ok").expect("same clear outcome again");
+    app.wait_for("text:/toast Success Thumbnail cache cleared Thumbnail cache cleared in 1/")
+        .expect("the identical outcome refreshed the toast");
+    app.run_for(Duration::from_secs(2)).unwrap();
+    app.wait_for("text:/toast Success Thumbnail cache cleared Thumbnail cache cleared in 1/")
+        .expect("the toast outlived the first card's five seconds");
+    app.run_for(Duration::from_secs(3)).unwrap();
+    app.wait_for("text:/no toasts/")
+        .expect("the refreshed lifetime ended");
+}
+
+/// A failed clear keeps the reason inline and settles a sticky Error toast
+/// with the same sentence.
+#[test]
+fn a_failed_cache_clear_keeps_the_reason_inline_and_in_a_sticky_error_toast() {
+    let mut app = start_probe_manual();
+    app.press("id:clear-fail").expect("failed clear outcome");
+    app.wait_for("text:/^cache Could not clear the thumbnail cache: the disk is busy$/")
+        .expect("inline reason landed");
+    app.wait_for(
+        "text:/toast Error Thumbnail cache cleared Could not clear the thumbnail cache: the disk is busy in 1/",
+    )
+    .expect("error toast landed with the reason");
+
+    app.run_for(Duration::from_secs(6)).unwrap();
+    app.wait_for("text:/toast Error Thumbnail cache cleared/")
+        .expect("an Error toast has no expiry");
+}
+
+/// A pass with nothing skipped settles Success with both counts, while the
+/// inline progress and status keep their own updates.
+#[test]
+fn a_clean_replaygain_pass_reports_success_with_its_counts() {
+    let mut app = start_probe();
+    app.wait_for("text:/^pass none$/")
+        .expect("empty pass status");
+    app.wait_for("text:/^progress 0\\/0$/")
+        .expect("idle progress");
+
+    app.press("id:pass-progress").expect("progress moves");
+    app.wait_for("text:/^progress 3\\/10$/")
+        .expect("inline progress landed");
+
+    app.press("id:pass-clean").expect("clean report");
+    app.wait_for("text:/^pass ReplayGain pass: measured 4, skipped 0, failed 0$/")
+        .expect("inline status landed");
+    app.wait_for("text:/toast Success ReplayGain complete 4 analyzed, 0 skipped in 1/")
+        .expect("success toast landed");
+}
+
+/// Skips make the settled pass a Warning, not a Success, and the toast still
+/// carries the measured/skipped counts while the inline line carries all
+/// three counters.
+#[test]
+fn a_pass_that_skipped_tracks_warns_with_both_counts() {
+    let mut app = start_probe();
+    app.press("id:pass-skipped").expect("skipped report");
+    app.wait_for("text:/toast Warning ReplayGain complete 3 analyzed, 2 skipped in 1/")
+        .expect("warning toast landed");
+    app.wait_for("text:/^pass ReplayGain pass: measured 3, skipped 2, failed 0$/")
+        .expect("inline status landed");
+}
+
+/// A cancelled or failed pass warns too, so neither reads as success.
+#[test]
+fn cancelled_and_failed_passes_warn_instead_of_reading_as_success() {
+    let mut app = start_probe();
+
+    app.press("id:pass-cancelled").expect("cancelled report");
+    app.wait_for("text:/toast Warning ReplayGain complete 2 analyzed, 0 skipped/")
+        .expect("cancelled pass warned");
+    app.wait_for("text:/^pass ReplayGain pass: measured 2, skipped 0, failed 0 \\(cancelled\\)$/")
+        .expect("cancelled inline status landed");
+
+    app.press("id:pass-failed").expect("failed report");
+    app.wait_for("text:/toast Warning ReplayGain complete 1 analyzed, 0 skipped in 2/")
+        .expect("failed pass warned");
+    app.wait_for("text:/^pass ReplayGain pass: measured 1, skipped 0, failed 1: unreadable$/")
+        .expect("failed inline status landed");
 }
 
 #[test]

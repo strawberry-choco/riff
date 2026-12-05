@@ -17,8 +17,10 @@ use nsh_engine::{EngineConfig, Root};
 use nsh_testing::{Headless, LayoutNode};
 use riff_backend::app::MutexExt;
 use riff_backend::app::StubThumbnailCache;
+use riff_backend::app::cover_service::ClearCacheOutcome;
 use riff_backend::app::events::{BackendEvents, NoticeSeverity};
 use riff_backend::app::preferences::Preferences;
+use riff_backend::app::replaygain_pass::PassReport;
 use riff_backend::app::state::{LibrarySession, PlaybackSession};
 use riff_backend::app::store::StoreChanged;
 use riff_backend::app::traits::DecodedCover;
@@ -112,6 +114,9 @@ pub(crate) fn LayoutProbeApp() -> impl IntoElement {
 
     let mut covers = RecordingCovers::new();
     covers.answer_every_request(Some(card_cover()));
+    let covers_line = covers.clone();
+    let passes = RecordingPasses::default();
+    let passes_line = passes.clone();
 
     let runtime = AppRuntime {
         playback,
@@ -128,7 +133,7 @@ pub(crate) fn LayoutProbeApp() -> impl IntoElement {
         library_mutations: Box::new(MockLibraryMutationStore::new()),
         session_views: views,
         tag_edits: Box::new(crate::mocks::FakeTagEdits::default()),
-        passes: Box::new(RecordingPasses::default()),
+        passes: Box::new(passes),
         covers: Box::new(covers),
         thumbnail_cache: Arc::new(StubThumbnailCache),
     };
@@ -140,16 +145,26 @@ pub(crate) fn LayoutProbeApp() -> impl IntoElement {
         .flex_1()
         .flex_col()
         .child(riff_gui_nsh::shell::install(model))
-        .child(toast_controls(model, state))
+        .child(toast_controls(model, state, covers_line, passes_line))
 }
 
 /// The toast probes: visible press targets that push through the production
 /// writers, plus a readout of the queue's severity/title/body so a test can
 /// assert what the stack holds without a screenshot. An absolute overlay, so
 /// the shell's own geometry is untouched.
-fn toast_controls(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
+fn toast_controls(
+    model: Stored<UiModel>,
+    state: UiState,
+    covers: RecordingCovers,
+    passes: RecordingPasses,
+) -> impl IntoElement {
     let accepted = std::env::temp_dir();
     let refused = std::env::temp_dir().join("riff-toast-probe-missing-folder");
+    let covers_ok = covers.clone();
+    let covers_fail = covers;
+    let passes_clean = passes.clone();
+    let passes_skipped = passes.clone();
+    let passes_progress = passes;
     view()
         .absolute()
         .left(px(0.0))
@@ -231,6 +246,52 @@ fn toast_controls(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                     );
                 })
                 .child(text("R")),
+        )
+        .child(
+            button()
+                .test_id("serve-clear-ok")
+                .on_press(move || covers_ok.serve_clear(ClearCacheOutcome::Cleared))
+                .child(text("CO")),
+        )
+        .child(
+            button()
+                .test_id("serve-clear-fail")
+                .on_press(move || {
+                    covers_fail.serve_clear(ClearCacheOutcome::Failed {
+                        reason: "the disk is busy".to_owned(),
+                    });
+                })
+                .child(text("CF")),
+        )
+        .child(
+            button()
+                .test_id("serve-pass-progress")
+                .on_press(move || passes_progress.serve_progress(3, 10))
+                .child(text("PP")),
+        )
+        .child(
+            button()
+                .test_id("serve-pass-clean")
+                .on_press(move || {
+                    passes_clean.serve_report(PassReport {
+                        measured: 4,
+                        skipped: 0,
+                        ..PassReport::default()
+                    });
+                })
+                .child(text("PC")),
+        )
+        .child(
+            button()
+                .test_id("serve-pass-skipped")
+                .on_press(move || {
+                    passes_skipped.serve_report(PassReport {
+                        measured: 3,
+                        skipped: 2,
+                        ..PassReport::default()
+                    });
+                })
+                .child(text("PS")),
         )
         .child(
             text(move || {
@@ -1360,6 +1421,99 @@ fn folder_outcomes_become_success_and_warning_toasts() {
     app.press("id:refuse-folder").unwrap();
     app.wait_for("text:/Warning:Folder not added:Path does not exist:/")
         .unwrap();
+}
+
+/// Over Settings → Advanced, the cache clear and the ReplayGain pass keep
+/// their inline status and also settle a toast: the ticket's golden is this
+/// laid-out proof, because the repo has no image harness.
+#[test]
+fn settings_outcomes_settle_toasts_over_their_inline_status() {
+    let mut app = start_toast_probe();
+    app.press("id:settings-open").unwrap();
+    app.wait_for("id:settings-page-advanced").unwrap();
+    app.press("id:settings-page-advanced").unwrap();
+    app.wait_for("id:settings-advanced").unwrap();
+    app.wait_for("id:settings-advanced-cache").unwrap();
+
+    // The real Clear control, then the service's settled verdict: both the
+    // inline line and a Success toast.
+    app.press("id:settings-clear-thumbnails").unwrap();
+    app.press("id:serve-clear-ok").unwrap();
+    app.wait_for("id:settings-cache-status").unwrap();
+    app.wait_for("text:/Success:Thumbnail cache cleared:Thumbnail cache cleared/")
+        .unwrap();
+    assert_eq!(
+        text_of(&app, "settings-cache-status"),
+        "Thumbnail cache cleared"
+    );
+    assert!(count_test_id(&app, "toast-card") >= 1);
+
+    app.press("id:serve-clear-fail").unwrap();
+    app.wait_for(
+        "text:/Error:Thumbnail cache cleared:Could not clear the thumbnail cache: the disk is busy/",
+    )
+    .unwrap();
+    assert_eq!(
+        text_of(&app, "settings-cache-status"),
+        "Could not clear the thumbnail cache: the disk is busy"
+    );
+
+    // Inline progress during the pass, then its two settled outcomes.
+    app.press("id:serve-pass-progress").unwrap();
+    app.wait_for("text:/3\\/10/").unwrap();
+    assert_eq!(text_of(&app, "settings-pass-progress"), "3/10");
+
+    app.press("id:serve-pass-clean").unwrap();
+    app.wait_for("text:/Success:ReplayGain complete:4 analyzed, 0 skipped/")
+        .unwrap();
+    assert_eq!(
+        text_of(&app, "settings-pass-status"),
+        "ReplayGain pass: measured 4, skipped 0, failed 0"
+    );
+
+    app.press("id:serve-pass-skipped").unwrap();
+    app.wait_for("text:/Warning:ReplayGain complete:3 analyzed, 2 skipped/")
+        .unwrap();
+    assert_eq!(
+        text_of(&app, "settings-pass-status"),
+        "ReplayGain pass: measured 3, skipped 2, failed 0"
+    );
+}
+
+/// The ticket's "one toast of each severity" golden, as cards: three stack,
+/// with three distinct titles beside their severity words. The glyph mapping
+/// (check, triangle, octagon) is asserted in `shell::toasts`' unit test, since
+/// the layout tree carries no icon content.
+#[test]
+fn three_severities_stack_as_three_cards_with_distinct_titles() {
+    let mut app = start_toast_probe();
+    for trigger in ["toast-success", "toast-warning", "toast-error"] {
+        app.press(&format!("id:{trigger}")).unwrap();
+    }
+    app.wait_for("id:toast-card").unwrap();
+    assert_eq!(count_test_id(&app, "toast-card"), 3);
+
+    let nodes = app.screen().layout_nodes();
+    let mut titles: Vec<String> = nodes
+        .iter()
+        .filter(|node| node.test_id.as_deref() == Some("toast-title"))
+        .filter_map(|node| node.text.as_ref().map(|text| text.text.text.clone()))
+        .collect();
+    titles.sort();
+    assert_eq!(
+        titles,
+        ["Folder added", "Library scan", "Playback error"],
+        "one title per severity"
+    );
+
+    let readout = text_of(&app, "toast-readout");
+    for pair in [
+        "Success:Folder added",
+        "Warning:Library scan",
+        "Error:Playback error",
+    ] {
+        assert!(readout.contains(pair), "{pair} in {readout}");
+    }
 }
 
 /// The picker's failure body names the typed-path fallback the user needs

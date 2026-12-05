@@ -83,7 +83,7 @@ struct TickOutcome {
     library_paths: Option<Arc<[crate::model::LibraryPathView]>>,
     /// The rendered titlebar scan line when it moved.
     scan_line: Option<String>,
-    /// The scan outcomes that settled this tick, each one toast.
+    /// The settled outcomes this tick, each one toast.
     settled: Vec<ToastEvent>,
     cache_status: Option<String>,
     pass_progress: Option<(usize, usize)>,
@@ -954,6 +954,16 @@ fn tick(
         outcome.pass_progress = Some(progress);
     }
     if let Some(report) = rt.passes.poll() {
+        let severity = if report.skipped > 0 || report.failed > 0 || report.cancelled {
+            riff_backend::app::events::NoticeSeverity::Warning
+        } else {
+            riff_backend::app::events::NoticeSeverity::Success
+        };
+        outcome.settled.push(ToastEvent {
+            severity,
+            title: "ReplayGain complete",
+            body: format!("{} analyzed, {} skipped", report.measured, report.skipped),
+        });
         let mut line = format!(
             "ReplayGain pass: measured {}, skipped {}, failed {}",
             report.measured, report.skipped, report.failed
@@ -971,14 +981,21 @@ fn tick(
         }
     }
     if let Some(clear) = rt.covers.poll_cache_clear() {
-        let line = match clear {
-            riff_backend::app::cover_service::ClearCacheOutcome::Cleared => {
-                "Thumbnail cache cleared".to_owned()
-            }
-            riff_backend::app::cover_service::ClearCacheOutcome::Failed { reason } => {
-                format!("Could not clear the thumbnail cache: {reason}")
-            }
+        let (line, severity) = match clear {
+            riff_backend::app::cover_service::ClearCacheOutcome::Cleared => (
+                "Thumbnail cache cleared".to_owned(),
+                riff_backend::app::events::NoticeSeverity::Success,
+            ),
+            riff_backend::app::cover_service::ClearCacheOutcome::Failed { reason } => (
+                format!("Could not clear the thumbnail cache: {reason}"),
+                riff_backend::app::events::NoticeSeverity::Error,
+            ),
         };
+        outcome.settled.push(ToastEvent {
+            severity,
+            title: "Thumbnail cache cleared",
+            body: line.clone(),
+        });
         if cache.cache_status.as_deref() != Some(line.as_str()) {
             cache.cache_status = Some(line.clone());
             outcome.cache_status = Some(line);

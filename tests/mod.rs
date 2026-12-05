@@ -2591,10 +2591,32 @@ pub mod mocks {
 
     /// A [`Passes`](riff_backend::app::pass_service::Passes) that records every
     /// submission, so a menu test can assert exactly which pass command its
-    /// item chose. Polls answer idle.
-    #[derive(Default)]
+    /// item chose. Cloned handles share the recording and the scripted
+    /// outcomes, so a probe can serve a report from a press target.
+    #[derive(Default, Clone)]
     pub struct RecordingPasses {
-        pub submitted: Mutex<Vec<riff_backend::app::replaygain_pass::PassCommand>>,
+        pub submitted: Arc<Mutex<Vec<riff_backend::app::replaygain_pass::PassCommand>>>,
+        outcomes: Arc<Mutex<VecDeque<riff_backend::app::replaygain_pass::PassReport>>>,
+        progress: Arc<Mutex<(usize, usize)>>,
+    }
+
+    impl RecordingPasses {
+        /// Serve one settled report from the next `poll`.
+        pub fn serve_report(&self, report: riff_backend::app::replaygain_pass::PassReport) {
+            self.outcomes.lock().unwrap().push_back(report);
+        }
+
+        /// A recorder that already has one settled report queued.
+        pub fn with_report(report: riff_backend::app::replaygain_pass::PassReport) -> Self {
+            let passes = Self::default();
+            passes.serve_report(report);
+            passes
+        }
+
+        /// Set the `(done, total)` the next `poll_progress` answers.
+        pub fn serve_progress(&self, done: usize, total: usize) {
+            *self.progress.lock().unwrap() = (done, total);
+        }
     }
 
     impl riff_backend::app::pass_service::Passes for crate::mocks::RecordingPasses {
@@ -2606,35 +2628,40 @@ pub mod mocks {
             false
         }
         fn poll(&self) -> Option<riff_backend::app::replaygain_pass::PassReport> {
-            None
+            self.outcomes.lock().unwrap().pop_front()
         }
         fn poll_progress(&self) -> (usize, usize) {
-            (0, 0)
+            *self.progress.lock().unwrap()
         }
     }
+
+    /// One queued cover answer: the request identity and its settled pixels.
+    type CoverAnswer = (TrackId, RequestedSize, Option<DecodedCover>);
 
     /// Recording [`Covers`] fake: captures request intent, and answers with
     /// whatever settled outcomes were queued for it (the N6 list needs a
     /// mock that can hand back decoded cover bytes, so a headless row can
     /// show a real arrival through the RGBA path). Records cache-clear
     /// requests too, and can be handed a scripted clear outcome, so the
-    /// in-progress → settled transition is driven without a thread.
+    /// in-progress → settled transition is driven without a thread. Cloned
+    /// handles share the recording and the queue.
+    #[derive(Clone)]
     pub struct RecordingCovers {
-        requested: Mutex<Vec<(TrackId, PathBuf, RequestedSize)>>,
-        answers: Mutex<VecDeque<(TrackId, RequestedSize, Option<DecodedCover>)>>,
+        requested: Arc<Mutex<Vec<(TrackId, PathBuf, RequestedSize)>>>,
+        answers: Arc<Mutex<VecDeque<CoverAnswer>>>,
         auto_answer: Option<Option<DecodedCover>>,
-        clears: AtomicUsize,
-        clear_outcomes: Mutex<VecDeque<ClearCacheOutcome>>,
+        clears: Arc<AtomicUsize>,
+        clear_outcomes: Arc<Mutex<VecDeque<ClearCacheOutcome>>>,
     }
 
     impl RecordingCovers {
         pub fn new() -> Self {
             Self {
-                requested: Mutex::new(Vec::new()),
-                answers: Mutex::new(VecDeque::new()),
+                requested: Arc::new(Mutex::new(Vec::new())),
+                answers: Arc::new(Mutex::new(VecDeque::new())),
                 auto_answer: None,
-                clears: AtomicUsize::new(0),
-                clear_outcomes: Mutex::new(VecDeque::new()),
+                clears: Arc::new(AtomicUsize::new(0)),
+                clear_outcomes: Arc::new(Mutex::new(VecDeque::new())),
             }
         }
 

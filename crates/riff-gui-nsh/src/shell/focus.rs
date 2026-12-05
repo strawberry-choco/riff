@@ -33,12 +33,13 @@ pub(crate) enum ChromeSlot {
     Mute,
     Expand,
     Settings,
+    Toast,
 }
 
 impl ChromeSlot {
     /// Every chrome control, in paint order — the order the cursor walks
     /// and the order the player bar paints.
-    pub(crate) const ALL: [Self; 12] = [
+    pub(crate) const ALL: [Self; 13] = [
         Self::Search,
         Self::Info,
         Self::Previous,
@@ -51,18 +52,21 @@ impl ChromeSlot {
         Self::Mute,
         Self::Expand,
         Self::Settings,
+        Self::Toast,
     ];
 }
 
 /// The chrome controls available in one state, in paint order. `Stop` is
 /// Advanced-only; the queue toggle is drawn on every screen but Now
-/// Playing, which shows the queue inline.
-pub(crate) fn chrome_slots(advanced: bool, now_playing: bool) -> Vec<ChromeSlot> {
+/// Playing, which shows the queue inline; the toast slot exists only while
+/// the stack has a card.
+pub(crate) fn chrome_slots(advanced: bool, now_playing: bool, toast: bool) -> Vec<ChromeSlot> {
     ChromeSlot::ALL
         .into_iter()
         .filter(|slot| match slot {
             ChromeSlot::Stop => advanced,
             ChromeSlot::Queue => !now_playing,
+            ChromeSlot::Toast => toast,
             _ => true,
         })
         .collect()
@@ -115,6 +119,8 @@ pub(crate) struct Shape {
     pub stage: Vec<usize>,
     /// The queue segment's row count; 0 = no queue segment.
     pub queue_rows: usize,
+    /// Whether the toast stack has a card, so `ChromeSlot::Toast` is live.
+    pub toast: bool,
 }
 
 /// The shape of what is on screen now: the chrome's availability, the
@@ -170,8 +176,13 @@ pub(crate) fn shape(state: &UiState) -> Shape {
             },
         }
     };
+    let toast = !state.toasts.get().is_empty();
     Shape {
-        chrome: chrome_slots(flags.advanced_mode, nav.view_mode == ViewMode::NowPlaying),
+        chrome: chrome_slots(
+            flags.advanced_mode,
+            nav.view_mode == ViewMode::NowPlaying,
+            toast,
+        ),
         sidebar_rows: sidebar::nav_rows(
             &view,
             flags.smart_lists_collapsed,
@@ -191,6 +202,7 @@ pub(crate) fn shape(state: &UiState) -> Shape {
         } else {
             0
         },
+        toast,
     }
 }
 
@@ -389,17 +401,18 @@ mod tests {
 
     fn base_shape() -> Shape {
         Shape {
-            chrome: chrome_slots(false, false),
+            chrome: chrome_slots(false, false, false),
             sidebar_rows: 3,
             stage: vec![3],
             queue_rows: 3,
+            toast: false,
         }
     }
 
     #[test]
     fn the_chrome_order_is_the_paint_order_with_the_conditional_slots() {
         assert_eq!(
-            chrome_slots(false, false),
+            chrome_slots(false, false, false),
             vec![
                 ChromeSlot::Search,
                 ChromeSlot::Info,
@@ -414,11 +427,18 @@ mod tests {
                 ChromeSlot::Settings,
             ]
         );
-        assert_eq!(chrome_slots(false, false).len(), 11);
-        assert_eq!(chrome_slots(true, false).len(), 12);
-        assert_eq!(chrome_slots(false, true).len(), 10);
+        assert_eq!(chrome_slots(false, false, false).len(), 11);
+        assert_eq!(chrome_slots(true, false, false).len(), 12);
+        assert_eq!(chrome_slots(false, true, false).len(), 10);
         assert_eq!(
-            chrome_slots(true, false)[5],
+            chrome_slots(false, false, true).last().copied(),
+            Some(ChromeSlot::Toast),
+            "the toast slot is appended after Settings"
+        );
+        assert_eq!(chrome_slots(false, false, true).len(), 12);
+        assert_eq!(chrome_slots(true, true, true).len(), 12);
+        assert_eq!(
+            chrome_slots(true, false, false)[5],
             ChromeSlot::Stop,
             "Stop sits between Next and Shuffle"
         );
@@ -466,7 +486,7 @@ mod tests {
     #[test]
     fn stepping_skips_a_slot_that_is_not_on_screen() {
         let mut shape = base_shape();
-        shape.chrome = chrome_slots(false, false);
+        shape.chrome = chrome_slots(false, false, false);
         assert_eq!(
             step(Some(Slot::Chrome(ChromeSlot::Next)), Dir::Down, &shape),
             Some(Slot::Chrome(ChromeSlot::Shuffle)),
@@ -477,7 +497,7 @@ mod tests {
             Some(Slot::Chrome(ChromeSlot::Queue))
         );
 
-        shape.chrome = chrome_slots(false, true);
+        shape.chrome = chrome_slots(false, true, false);
         assert_eq!(
             step(Some(Slot::Chrome(ChromeSlot::Repeat)), Dir::Down, &shape),
             Some(Slot::Chrome(ChromeSlot::Mute)),
@@ -492,10 +512,11 @@ mod tests {
     #[test]
     fn the_sidebar_wraps_and_enters_the_last_stage_column() {
         let shape = Shape {
-            chrome: chrome_slots(false, false),
+            chrome: chrome_slots(false, false, false),
             sidebar_rows: 3,
             stage: vec![2, 0, 4],
             queue_rows: 0,
+            toast: false,
         };
         assert_eq!(
             step(Some(Slot::Sidebar(2)), Dir::Down, &shape),
@@ -543,10 +564,11 @@ mod tests {
     #[test]
     fn the_stage_wraps_within_its_column_and_skips_empty_columns() {
         let shape = Shape {
-            chrome: chrome_slots(false, false),
+            chrome: chrome_slots(false, false, false),
             sidebar_rows: 3,
             stage: vec![2, 0, 4],
             queue_rows: 0,
+            toast: false,
         };
         assert_eq!(
             step(Some(Slot::Stage { column: 2, row: 3 }), Dir::Down, &shape),
@@ -647,10 +669,11 @@ mod tests {
     #[test]
     fn normalize_clamps_a_shrunk_or_emptied_stage() {
         let shape = Shape {
-            chrome: chrome_slots(false, false),
+            chrome: chrome_slots(false, false, false),
             sidebar_rows: 3,
             stage: vec![0, 2, 0],
             queue_rows: 0,
+            toast: false,
         };
         assert_eq!(
             normalize(Some(Slot::Stage { column: 2, row: 4 }), &shape),
@@ -673,7 +696,7 @@ mod tests {
     #[test]
     fn normalize_moves_an_unavailable_chrome_slot_to_its_neighbour() {
         let shape = Shape {
-            chrome: chrome_slots(false, false),
+            chrome: chrome_slots(false, false, false),
             ..base_shape()
         };
         assert_eq!(
@@ -683,7 +706,7 @@ mod tests {
         );
 
         let now_playing = Shape {
-            chrome: chrome_slots(false, true),
+            chrome: chrome_slots(false, true, false),
             ..base_shape()
         };
         assert_eq!(

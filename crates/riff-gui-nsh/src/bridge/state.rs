@@ -157,6 +157,9 @@ pub struct UiState {
     pub palette: Signal<Palette>,
     /// The typed notices' recent history, oldest first.
     pub notices: Signal<Vec<NoticePayload>>,
+    /// The visible toast stack, oldest first. Written only by
+    /// [`crate::bridge::toasts`].
+    pub toasts: Signal<Vec<crate::bridge::toasts::Toast>>,
     /// The cover map's revision count: bumped on every arrival batch. A
     /// screen's `dynamic` block reads this signal so its closure re-runs
     /// when covers land (P0 correction 21); the pixels live in the model's
@@ -354,9 +357,6 @@ pub struct UiState {
     /// The `ReplayGain` pass's force switch (session state, like the egui
     /// Settings surface's).
     pub pass_force: Signal<bool>,
-    /// The newest handler-reported line (a drop's outcome, a picker's
-    /// refusal); the titlebar's status slot prefers it over the notice log.
-    pub action_status: Signal<Option<String>>,
 }
 
 impl UiState {
@@ -378,6 +378,7 @@ impl UiState {
             settings: signal(SettingsSnapshot::default()),
             palette: signal(Palette::dark()),
             notices: signal(Vec::new()),
+            toasts: signal(Vec::new()),
             covers: signal(0),
             search: signal(String::new()),
             search_epoch: signal(0),
@@ -443,7 +444,6 @@ impl UiState {
             pass_progress: signal((0, 0)),
             pass_status: signal(None),
             pass_force: signal(false),
-            action_status: signal(None),
         }
     }
 

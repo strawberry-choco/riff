@@ -13,7 +13,9 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use nsh_core::element::Styled;
-use nsh_core::prelude::reduce_motion;
+use nsh_core::prelude::{
+    Keyframe, KeyframeTiming, Motion, MotionChannel, MotionSpec, motion, reduce_motion,
+};
 
 use crate::theme::tokens;
 
@@ -30,8 +32,9 @@ pub fn set_reduce_motion(on: bool) {
 }
 
 /// Whether a riff-authored tween should play: the app's preference or the
-/// platform's.
-fn wants_reduced_motion() -> bool {
+/// platform's. Also gates the toast entrance, which has no style transition
+/// to collapse to zero.
+pub(crate) fn wants_reduced_motion() -> bool {
     REDUCE_MOTION.load(Ordering::Relaxed) || reduce_motion()
 }
 
@@ -77,3 +80,27 @@ pub trait MotionWash: Styled {
 }
 
 impl<T: Styled> MotionWash for T {}
+
+/// The toast card's arrival: a 120 ms fade plus a 6 px rise, or nothing at
+/// all under Reduce Motion. Lives in the store because the token sweeps ban
+/// `.opacity(` in view files; the card binds the returned motion when it is
+/// `Some`.
+#[must_use]
+pub(crate) fn toast_entrance() -> Option<Motion> {
+    if wants_reduced_motion() {
+        return None;
+    }
+    Some(
+        motion().entering(
+            MotionSpec::new(KeyframeTiming::new(tokens::MOTION_ENTRANCE_MS))
+                .track(
+                    MotionChannel::Opacity,
+                    [Keyframe::new(0.0), Keyframe::new(1.0)],
+                )
+                .track(
+                    MotionChannel::TranslateY,
+                    [Keyframe::new(tokens::TOAST_RISE), Keyframe::new(0.0)],
+                ),
+        ),
+    )
+}

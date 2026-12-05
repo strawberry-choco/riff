@@ -69,6 +69,9 @@ struct TickOutcome {
     sidebar: Option<SidebarView>,
     settings: Option<SettingsSnapshot>,
     notices: Option<Vec<NoticePayload>>,
+    /// Only the notices drained this tick, so the install loop can push one
+    /// toast per newly arrived notice. `notices` above stays the history.
+    new_notices: Vec<NoticePayload>,
     covers_arrived: bool,
     list_total: Option<usize>,
     list_revision: Option<u64>,
@@ -290,6 +293,7 @@ pub fn install(model: Stored<UiModel>) {
     // the borrow (P0 correction 20).
     let sigs = model.with(|m| m.state);
     set_interval(TICK, move || {
+        crate::bridge::toasts::sweep(sigs, nsh_core::time::now());
         let outcome = model.with(|m| {
             let open = m.open.clone();
             tick(
@@ -322,6 +326,9 @@ pub fn install(model: Stored<UiModel>) {
         }
         if let Some(notices) = outcome.notices {
             sigs.notices.set(notices);
+        }
+        for notice in &outcome.new_notices {
+            crate::bridge::toasts::notice(sigs, notice);
         }
         if let Some(total) = outcome.list_total {
             sigs.list_total.set(total);
@@ -426,6 +433,7 @@ fn tick(
         sidebar: None,
         settings: None,
         notices: None,
+        new_notices: Vec::new(),
         covers_arrived: false,
         list_total: None,
         list_revision: None,
@@ -452,6 +460,7 @@ fn tick(
     for event in rt.backend_events.lock_or_recover().events() {
         match event {
             BackendEvent::TypedNotice(notice) => {
+                outcome.new_notices.push(notice.clone());
                 outcome.notices = Some(cache.push_notice(notice));
             }
             BackendEvent::LibraryChanged { generation } => {

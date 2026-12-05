@@ -118,7 +118,8 @@ pub fn install(model: Stored<UiModel>) -> impl IntoElement {
                     now_playing_close,
                     branch,
                 ))
-                .child(queue_layer(model, state, focus, now_playing)),
+                .child(queue_layer(model, state, focus, now_playing))
+                .child(super::toasts::layer(state, focus)),
         )
         .child(player_bar::bar(model, state, focus, search))
         // The keyboard reference: a modal layer that presents itself only
@@ -308,6 +309,9 @@ fn normalize_focus(state: UiState, position: Signal<Option<super::Slot>>) {
         let _ = state.smart_list_detail.get();
         let _ = state.custom_list_total.get();
         let _ = state.folder_open.get();
+        // A toast leaving the stack retires the Toast chrome slot: the
+        // cursor clamps back to Settings instead of standing on nothing.
+        let _ = state.toasts.get();
         // The folder tree's flattened targets are the shape its cursor is
         // clamped against: a query, an expansion or a refresh rewrites them.
         let _ = state.folder_targets.get();

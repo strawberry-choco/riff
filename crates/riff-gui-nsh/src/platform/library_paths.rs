@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use nsh_core::file_dialog::OpenDialog;
 use nsh_core::prelude::*;
 use riff_backend::app::MutexExt;
+use riff_backend::app::events::NoticeSeverity;
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
@@ -62,18 +63,37 @@ pub fn accept_paths(model: Stored<UiModel>, state: UiState, candidates: &[PathBu
         }
     }
     if !registered.is_empty() {
-        state
-            .action_status
-            .set(Some("Added library path, scanning\u{2026}".to_owned()));
+        for path in &registered {
+            crate::bridge::toasts::push(
+                state,
+                NoticeSeverity::Success,
+                "Folder added",
+                format!("{} \u{00b7} scanning", path.display()),
+            );
+        }
         state
             .settings_status
             .set(Some(format!("Added {} folder(s)", registered.len())));
     }
     for refusal in rejections {
-        state.action_status.set(Some(refusal.clone()));
+        crate::bridge::toasts::push(
+            state,
+            NoticeSeverity::Warning,
+            "Folder not added",
+            refusal.clone(),
+        );
         state.settings_status.set(Some(refusal));
     }
     registered.len()
+}
+
+/// The folder picker's failure sentence: the platform's error plus the
+/// typed-path fallback, the one body every picker failure toast carries.
+#[must_use]
+pub fn picker_failure_body(error: &dyn std::fmt::Display) -> String {
+    format!(
+        "The folder picker could not open ({error}). Type the path in Settings \u{2192} Library."
+    )
 }
 
 /// Open the system folder picker. A platform whose dialog errors lands on
@@ -93,9 +113,12 @@ pub fn pick_folders(model: Stored<UiModel>, state: UiState) {
             }
             Ok(None) => {}
             Err(e) => {
-                state.action_status.set(Some(format!(
-                    "The folder picker could not open ({e}). Type the path in Settings \u{2192} Library."
-                )));
+                crate::bridge::toasts::push(
+                    state,
+                    NoticeSeverity::Warning,
+                    "Folder picker failed",
+                    picker_failure_body(&e),
+                );
                 crate::screens::settings::open_library(model, state);
             }
         }

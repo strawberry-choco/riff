@@ -384,15 +384,15 @@ fn the_brand_gradient_runs_light_to_deep() {
     assert_eq!(palette::BRAND_GRADIENT[1], palette::BRAND_500);
 }
 
-/// The icon set: 37 vendored glyphs, every asset name unique, every source
+/// The icon set: 41 vendored glyphs, every asset name unique, every source
 /// a 24-box Lucide document painting `currentColor` (the tint path's one
 /// requirement), and `ALL` covering the enum exactly.
 #[test]
 fn the_icon_set_is_complete() {
     assert_eq!(
         Icon::ALL.len(),
-        37,
-        "the listing's sort glyph and the favorite's filled heart join the 35"
+        41,
+        "the toast severity glyphs join the 35 and the favorite's filled heart"
     );
     let mut names: Vec<&str> = Icon::ALL.iter().map(|i| i.asset_name()).collect();
     names.sort_unstable();

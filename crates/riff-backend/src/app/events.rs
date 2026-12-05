@@ -30,14 +30,15 @@ use crate::app::store::StoreChanged;
 
 /// Typed notices carry severity and source so the frontend can route them to
 /// persistent slots instead of a single catch-all status string (issue 07).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NoticeSeverity {
+    Success,
     Info,
     Warning,
     Error,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NoticeSource {
     Playback,
     Scan,

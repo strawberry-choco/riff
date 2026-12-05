@@ -19,6 +19,7 @@ pub mod covers;
 pub mod pump;
 pub mod runtime;
 pub mod state;
+pub mod toasts;
 
 pub use pump::install;
 pub use runtime::UiModel;

@@ -103,6 +103,10 @@ pub const MOTION_HOVER_MS: f32 = 100.0;
 /// The default transition length, in milliseconds, for everything the
 /// framework animates on its own.
 pub const MOTION_DEFAULT_MS: f32 = 180.0;
+/// The toast card's arrival: 120 ms fade plus a 6 px rise.
+pub const MOTION_ENTRANCE_MS: f32 = 120.0;
+/// The toast card's rise on arrival, in points.
+pub const TOAST_RISE: f32 = 6.0;
 /// The reduced-motion duration, in milliseconds: `0.0`, the value every
 /// motion token collapses to when the Reduce Motion preference is on.
 /// Reduce Motion is a flag, not a color — a separate axis, never a
@@ -217,6 +221,14 @@ pub const NOW_PLAYING_SEEK_W: f32 = 440.0;
 /// The Up Next panel above the player bar: its width and height.
 pub const QUEUE_PANEL_W: f32 = 360.0;
 pub const QUEUE_PANEL_H: f32 = 280.0;
+/// The toast stack: card width, gap between cards, and the stack's cap.
+pub const TOAST_W: f32 = 320.0;
+pub const TOAST_GAP: f32 = 8.0;
+pub const TOAST_MAX: usize = 3;
+/// The dismiss control's square press target, and the lift that clears the
+/// open Up Next panel ([`QUEUE_PANEL_H`] plus [`SPACE_MD`]).
+pub const TOAST_DISMISS: f32 = 32.0;
+pub const TOAST_LIFT: f32 = 288.0;
 /// A queue row's position/current readout cell: wide enough for `"NOW"` or
 /// a two-digit index, held open so a double-digit position never narrows
 /// the title cell.

@@ -2,24 +2,20 @@
 //! `show_titlebar`) — drag region first, then the controls that sit on top
 //! of it — with the platform's own bar hidden and its height reserved. The
 //! brand sits at the left, the search field on the window's center line,
-//! the status line fills the cluster between them, and the Settings
-//! control sits at the right end; the status slot is the titlebar feedback
-//! the egui app's `FeedbackBoard` filled, fed here from the notices
-//! signal's newest entry.
+//! the status slot fills the cluster between them, and the Settings
+//! control sits at the right end. The status slot is empty: settled events
+//! live in the toast stack (`shell::toasts`), not in a pinned chrome line.
 //!
 //! Under `TitleBarStyle::Hidden` the platform draws the system caption
 //! buttons inside the `title_bar().right` region (P0 correction 23), and
 //! they work — the live answer on Windows — so the shell draws no second
 //! set and keeps the reservation as its only gesture toward them.
 
-use std::time::Duration;
-
 use nsh_base::input;
 use nsh_core::desktop::{TitleBarOptions, TitleBarStyle, WindowAttributes};
 use nsh_core::element::desktop::{current_window, title_bar};
 use nsh_core::element::{ImageSrc, svg};
 use nsh_core::prelude::*;
-use riff_backend::app::events::{NoticeSeverity, NoticeSource};
 
 use crate::APP_NAME;
 use crate::bridge::UiModel;
@@ -70,39 +66,11 @@ pub fn bar(
     focus: super::Focus,
 ) -> impl IntoElement {
     let palette = state.palette;
-    // The status line's clock: the revision names the line on screen, and
-    // the dismissed marker names the revision the reader or the timer hid.
-    // A newer notice or action status increments the revision, which is what
-    // un-hides the slot, so a dismiss only ever silences the line it saw.
-    let status_revision = signal(0u64);
-    let status_dismissed = signal(0u64);
-    let status_seen = signal((0usize, None::<String>, None::<String>));
     // The clear control's one-shot focus request: the epoch remount drops
     // the field's focus, so the new input's first layout consumes this and
     // focuses its node. Local to the strip because nothing outside the
     // search pill asks the field for focus.
     let search_refocus = signal(0u64);
-    effect(move || {
-        let notices = state.notices.get();
-        let key = (
-            notices.len(),
-            notices.last().map(|notice| notice.message.clone()),
-            state.action_status.get(),
-        );
-        if status_seen.get_untracked() != key {
-            status_seen.set(key);
-            status_revision.update(|revision| *revision += 1);
-            let current = status_revision.get_untracked();
-            set_timeout(Duration::from_secs(6), move || {
-                if status_revision.get_untracked() == current {
-                    status_dismissed.set(current);
-                    // A handler line must not outlive its display and mask a
-                    // newer typed notice; clearing it lets the notice show.
-                    state.action_status.set(None);
-                }
-            });
-        }
-    });
     view()
         .relative()
         .h(px(tokens::TITLEBAR_H))
@@ -113,12 +81,7 @@ pub fn bar(
         .border_b(px(tokens::BORDER_HAIRLINE))
         .border_color(move || palette.get().line)
         .test_id("titlebar")
-        .child(left_cluster(
-            palette,
-            state,
-            status_revision,
-            status_dismissed,
-        ))
+        .child(left_cluster(palette, state))
         // The field's own layer takes the whole strip's width, so the pill's
         // center is the strip's center whatever the flanks' minimums are.
         // The layer itself takes no pointer; the field inside it does.
@@ -145,12 +108,7 @@ pub fn bar(
 /// field's move to its own layer must not let a long notice run under it.
 /// The platform's left inset is this flank's padding, so the wordmark starts
 /// where the strip's own padding used to put it.
-fn left_cluster(
-    palette: Signal<Palette>,
-    state: UiState,
-    status_revision: Signal<u64>,
-    status_dismissed: Signal<u64>,
-) -> impl IntoElement {
+fn left_cluster(palette: Signal<Palette>, state: UiState) -> impl IntoElement {
     view()
         .flex_1()
         .min_w(px(0.0))
@@ -161,7 +119,7 @@ fn left_cluster(
         .pr(px(tokens::TITLEBAR_STATUS_RESERVE))
         .pointer_events(PointerEvents::BoxNone)
         .child(brand(palette))
-        .child(status(state, status_revision, status_dismissed))
+        .child(status(state))
 }
 
 /// The right flank: the Settings control at its end, under the centered
@@ -278,139 +236,18 @@ fn wordmark(palette: Signal<Palette>) -> impl IntoElement {
         .test_id("wordmark")
 }
 
-/// The status line: the handler's action status or the newest typed notice,
-/// painted at the notice's own severity (error, warning, muted ink for
-/// info), with the source's glyph and a dismiss control. `flex_1` takes
-/// whatever the brand leaves in the left cluster, and `truncate` keeps a
-/// long message from pushing the bar's layout around.
-///
-/// The line hides when the reader dismisses it or six seconds pass, and a
-/// newer notice or action status brings the slot back: the revision signal
-/// is the line's identity, the dismissed signal the revision that was
-/// silenced. `action_status` carries no typed severity, so it paints as
-/// secondary ink without a source glyph.
-fn status(state: UiState, revision: Signal<u64>, dismissed: Signal<u64>) -> impl IntoElement {
+/// The status slot: empty. It used to carry `action_status` and the newest
+/// notice; both moved to the toast stack, which keeps a settled outcome on
+/// screen without pinning a stale line into the chrome.
+fn status(state: UiState) -> impl IntoElement {
     let palette = state.palette;
-    let line = move || -> Option<StatusLine> {
-        if revision.get() <= dismissed.get() {
-            return None;
-        }
-        if let Some(message) = state.action_status.get().filter(|line| !line.is_empty()) {
-            return Some(StatusLine {
-                message,
-                ink: palette.get().ink_2,
-                glyph: None,
-            });
-        }
-        state.notices.get().last().map(|notice| StatusLine {
-            message: notice.message.clone(),
-            ink: severity_ink(&notice.severity, palette.get()),
-            glyph: Some(source_glyph(&notice.source)),
-        })
-    };
-    view()
+    text("")
         .flex_1()
         .min_w(px(0.0))
-        .flex_row()
-        .items_center()
-        .gap(px(tokens::SPACE_XS))
-        .child(dynamic(move || {
-            let line = line();
-            let message = line
-                .as_ref()
-                .map_or_else(String::new, |line| line.message.clone());
-            let ink = line
-                .as_ref()
-                .map_or_else(|| palette.get().ink_3, |line| line.ink);
-            let glyph = line.as_ref().and_then(|line| line.glyph);
-            let shown = line.is_some();
-            let row = view()
-                .flex_1()
-                .min_w(px(0.0))
-                .flex_row()
-                .items_center()
-                .gap(px(tokens::SPACE_XS))
-                .when_some(glyph, move |row, glyph| {
-                    row.child(icon(glyph, tokens::ICON_INLINE, move || ink))
-                })
-                .child(
-                    text(message)
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .role_label()
-                        .truncate()
-                        .text_color(move || ink)
-                        .test_id("status"),
-                );
-            let row = if shown {
-                row.child(dismiss(palette, state, revision, dismissed))
-            } else {
-                row
-            };
-            row.into_element()
-        }))
-}
-
-/// One rendered status line: the words, the ink the severity earns, and the
-/// source's glyph when the line came from a typed notice.
-struct StatusLine {
-    message: String,
-    ink: Hsla,
-    glyph: Option<Icon>,
-}
-
-/// The severity's ink: an error paints the error token, a warning the
-/// warning token, and info stays at secondary ink, the same hierarchy the
-/// settings rows use for outcomes.
-fn severity_ink(severity: &NoticeSeverity, palette: Palette) -> Hsla {
-    match severity {
-        NoticeSeverity::Error => palette.error,
-        NoticeSeverity::Warning => palette.warning,
-        NoticeSeverity::Info => palette.ink_2,
-    }
-}
-
-/// The glyph that names where a notice came from, so "Tag save failed" does
-/// not look like a scan failure or a playback error.
-fn source_glyph(source: &NoticeSource) -> Icon {
-    match source {
-        NoticeSource::Playback => Icon::Play,
-        NoticeSource::Scan => Icon::RefreshCw,
-        NoticeSource::TagEdit => Icon::Pencil,
-        NoticeSource::Library => Icon::Library,
-        NoticeSource::Settings => Icon::Settings,
-        NoticeSource::System => Icon::Music,
-        NoticeSource::ReplayGain => Icon::VolumeHigh,
-    }
-}
-
-/// The status line's dismiss control: a small close at the line's end that
-/// silences the revision on screen. It is a native Tab stop with the same
-/// ring as every other chrome control.
-fn dismiss(
-    palette: Signal<Palette>,
-    state: UiState,
-    revision: Signal<u64>,
-    dismissed: Signal<u64>,
-) -> impl IntoElement {
-    let button = view()
-        .on_press(move || {
-            dismissed.set(revision.get_untracked());
-            // The dismissed handler line is gone, not merely hidden, so the
-            // next notice can take the slot.
-            state.action_status.set(None);
-        })
-        .test_id("status-dismiss")
-        .label("Dismiss notification")
-        .flex_shrink_0()
-        .p(px(tokens::SPACE_XS))
-        .rounded(px(tokens::RADIUS_XS))
-        .hover_wash()
-        .hover(|s| s.bg(move || palette.get().row_hover))
-        .child(icon(Icon::Close, tokens::ICON_INLINE, move || {
-            palette.get().ink_3
-        }));
-    tab_ring(button, palette)
+        .role_label()
+        .truncate()
+        .text_color(move || palette.get().ink_3)
+        .test_id("status")
 }
 
 /// The global search field — the pill Ctrl+K focuses, now wired to the

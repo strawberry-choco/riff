@@ -9,13 +9,14 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crossbeam_channel::unbounded;
+use nsh_base::button;
 use nsh_core::ViewKind;
 use nsh_core::prelude::*;
 use nsh_engine::{EngineConfig, Root};
 use nsh_testing::{Headless, LayoutNode};
 use riff_backend::app::MutexExt;
 use riff_backend::app::StubThumbnailCache;
-use riff_backend::app::events::BackendEvents;
+use riff_backend::app::events::{BackendEvents, NoticeSeverity};
 use riff_backend::app::preferences::Preferences;
 use riff_backend::app::state::{LibrarySession, PlaybackSession};
 use riff_backend::app::store::StoreChanged;
@@ -24,6 +25,7 @@ use riff_backend::app::transport::ChannelTransport;
 use riff_backend::app::views::SessionViews;
 use riff_backend::composition::AppRuntime;
 use riff_backend::domain::{PlaybackCommand, Track, TrackId};
+use riff_gui_nsh::bridge::state::UiState;
 use riff_gui_nsh::bridge::{UiModel, install};
 
 use crate::mocks::{
@@ -131,10 +133,118 @@ pub(crate) fn LayoutProbeApp() -> impl IntoElement {
 
     let model = stored(UiModel::new(runtime, None));
     install(model);
+    let state = model.with(|m| m.signals());
     view()
         .flex_1()
         .flex_col()
         .child(riff_gui_nsh::shell::install(model))
+        .child(toast_controls(model, state))
+}
+
+/// The toast probes: visible press targets that push through the production
+/// writers, plus a readout of the queue's severity/title/body so a test can
+/// assert what the stack holds without a screenshot. An absolute overlay, so
+/// the shell's own geometry is untouched.
+fn toast_controls(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
+    let accepted = std::env::temp_dir();
+    let refused = std::env::temp_dir().join("riff-toast-probe-missing-folder");
+    view()
+        .absolute()
+        .left(px(0.0))
+        .top(px(0.0))
+        .flex_row()
+        .gap_2()
+        .child(
+            button()
+                .test_id("toast-success")
+                .on_press(move || {
+                    riff_gui_nsh::bridge::toasts::push(
+                        state,
+                        NoticeSeverity::Success,
+                        "Folder added",
+                        "probe folder \u{00b7} scanning".to_owned(),
+                    );
+                })
+                .child(text("S")),
+        )
+        .child(
+            button()
+                .test_id("toast-warning")
+                .on_press(move || {
+                    riff_gui_nsh::bridge::toasts::push(
+                        state,
+                        NoticeSeverity::Warning,
+                        "Library scan",
+                        "scan stopped".to_owned(),
+                    );
+                })
+                .child(text("W")),
+        )
+        .child(
+            button()
+                .test_id("toast-error")
+                .on_press(move || {
+                    riff_gui_nsh::bridge::toasts::push(
+                        state,
+                        NoticeSeverity::Error,
+                        "Playback error",
+                        "Track not found".to_owned(),
+                    );
+                })
+                .child(text("E")),
+        )
+        .child(
+            button()
+                .test_id("toast-info")
+                .on_press(move || {
+                    riff_gui_nsh::bridge::toasts::push(
+                        state,
+                        NoticeSeverity::Info,
+                        "System",
+                        "fourth toast".to_owned(),
+                    );
+                })
+                .child(text("I")),
+        )
+        .child(
+            button()
+                .test_id("add-folder")
+                .on_press(move || {
+                    let _ = riff_gui_nsh::platform::library_paths::accept_paths(
+                        model,
+                        state,
+                        std::slice::from_ref(&accepted),
+                    );
+                })
+                .child(text("A")),
+        )
+        .child(
+            button()
+                .test_id("refuse-folder")
+                .on_press(move || {
+                    let _ = riff_gui_nsh::platform::library_paths::accept_paths(
+                        model,
+                        state,
+                        std::slice::from_ref(&refused),
+                    );
+                })
+                .child(text("R")),
+        )
+        .child(
+            text(move || {
+                let toasts = state.toasts.get();
+                if toasts.is_empty() {
+                    "toasts none".to_owned()
+                } else {
+                    toasts
+                        .iter()
+                        .map(|toast| format!("{:?}:{}:{}", toast.severity, toast.title, toast.body))
+                        .collect::<Vec<_>>()
+                        .join(" | ")
+                }
+            })
+            .test_id("toast-readout"),
+        )
 }
 
 fn layout_desktop() -> EngineConfig {
@@ -788,4 +898,191 @@ fn the_clear_control_clears_and_keeps_focus() {
         Some("x"),
         "the field holds the focus the remount dropped"
     );
+}
+fn start_toast_probe() -> Headless {
+    let mut app = Headless::start(layout_desktop()).unwrap();
+    app.wait_for("id:player-bar").unwrap();
+    app
+}
+
+fn count_test_id(app: &Headless, test_id: &str) -> usize {
+    app.screen()
+        .layout_nodes()
+        .iter()
+        .filter(|node| node.test_id.as_deref() == Some(test_id))
+        .count()
+}
+
+fn text_of(app: &Headless, test_id: &str) -> String {
+    let nodes = app.screen().layout_nodes();
+    by_test_id(&nodes, test_id)
+        .text
+        .as_ref()
+        .map_or_else(String::new, |text| text.text.text.clone())
+}
+
+/// The empty stack is no card at all: no card, no dismiss target, and the
+/// traversal has no toast slot.
+#[test]
+fn an_empty_toast_stack_paints_no_card() {
+    let mut app = start_toast_probe();
+    app.wait_for("id:toast-readout").unwrap();
+    assert_eq!(count_test_id(&app, "toast-card"), 0);
+    assert!(app.screen().id("id:toast-dismiss").is_err());
+    assert_eq!(count_test_id(&app, "toast-stack"), 1);
+    assert_eq!(text_of(&app, "toast-readout"), "toasts none");
+}
+
+/// One card: 320 px wide, 16 px from the stage's right edge and 16 px above
+/// the player bar, with its title, body, and dismiss control on screen.
+#[test]
+fn a_toast_card_is_320_wide_and_inset_16() {
+    let mut app = start_toast_probe();
+    app.press("id:toast-success").unwrap();
+    app.wait_for("id:toast-card").unwrap();
+    app.wait_for("text:/probe folder/").unwrap();
+
+    let nodes = app.screen().layout_nodes();
+    let card = by_test_id(&nodes, "toast-card");
+    let stage = by_test_id(&nodes, "library-stage");
+    let bar = box_of(by_test_id(&nodes, "player-bar"));
+    let (left, _top, right, bottom) = box_of(card);
+    let (stage_left, _stage_top, stage_right, stage_bottom) = box_of(stage);
+    assert!((right - left - 320.0).abs() < 0.5, "the card is 320 wide");
+    assert!(
+        (stage_right - right - 16.0).abs() < 0.5,
+        "the card sits 16 px from the stage's right edge"
+    );
+    assert!(
+        (stage_bottom - bottom - 16.0).abs() < 0.5,
+        "the card sits 16 px above the stage's bottom edge"
+    );
+    assert!(
+        (bar.1 - bottom - 16.0).abs() < 0.5,
+        "the stage's bottom is the player bar's top"
+    );
+    assert!(stage_left < left);
+    assert!(count_test_id(&app, "toast-dismiss") == 1);
+    assert_eq!(text_of(&app, "toast-title"), "Folder added");
+    assert!(text_of(&app, "toast-body").contains("probe folder"));
+}
+
+/// The dismiss control removes its own card; the stack returns to empty.
+#[test]
+fn the_dismiss_control_removes_its_card() {
+    let mut app = start_toast_probe();
+    app.press("id:toast-success").unwrap();
+    app.wait_for("id:toast-card").unwrap();
+    app.press("id:toast-dismiss").unwrap();
+    app.wait_for_gone("id:toast-card", Duration::from_secs(2))
+        .unwrap();
+    app.wait_for("text:/toasts none/").unwrap();
+}
+
+/// Opening Up Next lifts the stack above the panel: the same card moves up
+/// by the panel height plus the standard 8 px gap.
+#[test]
+fn the_open_queue_lifts_the_stack_clear_of_its_panel() {
+    let mut app = start_toast_probe();
+    app.press("id:toast-success").unwrap();
+    app.wait_for("id:toast-card").unwrap();
+    let low = box_of(by_test_id(&app.screen().layout_nodes(), "toast-card")).3;
+
+    app.press("id:queue-toggle").unwrap();
+    app.wait_for("id:queue-panel").unwrap();
+    let high = box_of(by_test_id(&app.screen().layout_nodes(), "toast-card")).3;
+
+    assert!(
+        (low - high - 288.0).abs() < 0.5,
+        "the open queue lifted the card by {}, not 288",
+        low - high
+    );
+}
+
+/// The cap is three: the fourth toast evicts the oldest non-Error and the
+/// Error survives.
+#[test]
+fn the_stack_caps_at_three_evicting_the_oldest_non_error() {
+    let mut app = start_toast_probe();
+    for trigger in [
+        "toast-success",
+        "toast-warning",
+        "toast-error",
+        "toast-info",
+    ] {
+        app.press(&format!("id:{trigger}")).unwrap();
+    }
+    app.wait_for("text:/fourth toast/").unwrap();
+    assert_eq!(count_test_id(&app, "toast-card"), 3);
+    let readout = text_of(&app, "toast-readout");
+    assert!(
+        !readout.contains("Folder added"),
+        "the oldest non-Error left"
+    );
+    assert!(readout.contains("Warning:Library scan"));
+    assert!(readout.contains("Error:Playback error"));
+    assert!(readout.contains("Info:System"));
+}
+
+/// The two folder outcomes: acceptance is a Success, a refusal a Warning.
+#[test]
+fn folder_outcomes_become_success_and_warning_toasts() {
+    let mut app = start_toast_probe();
+    app.press("id:add-folder").unwrap();
+    app.wait_for("text:/Success:Folder added:/").unwrap();
+
+    app.press("id:refuse-folder").unwrap();
+    app.wait_for("text:/Warning:Folder not added:Path does not exist:/")
+        .unwrap();
+}
+
+/// The picker's failure body names the typed-path fallback the user needs
+/// after the dialog could not open.
+#[test]
+fn a_picker_failure_names_the_typed_path_fallback() {
+    let body = riff_gui_nsh::platform::library_paths::picker_failure_body(&"no display");
+    assert!(body.contains("no display"), "the platform error is carried");
+    assert!(body.contains("Type the path in Settings \u{2192} Library"));
+}
+
+/// With a toast, the traversal's last slot is Toast: twelve Downs reach it,
+/// Enter dismisses the newest card, and the cursor clamps back to Settings.
+#[test]
+fn the_toast_slot_follows_the_stack_and_enter_dismisses() {
+    let mut app = start_toast_probe();
+    app.press("id:toast-success").unwrap();
+    app.wait_for("id:toast-card").unwrap();
+
+    for _ in 0..12 {
+        app.press_key("down").unwrap();
+    }
+    app.press_key("enter").unwrap();
+    app.wait_for_gone("id:toast-card", Duration::from_secs(2))
+        .unwrap();
+    app.wait_for("text:/toasts none/").unwrap();
+
+    // The cursor clamped to Settings when the toast slot disappeared.
+    app.press_key("enter").unwrap();
+    app.wait_for("id:settings-library").unwrap();
+}
+
+/// With no toast, the last chrome slot is Settings: eleven Downs and Enter
+/// still open Settings, never a phantom Toast slot.
+#[test]
+fn an_empty_stack_leaves_the_last_chrome_slot_at_settings() {
+    let mut app = start_toast_probe();
+    for _ in 0..11 {
+        app.press_key("down").unwrap();
+    }
+    app.press_key("enter").unwrap();
+    app.wait_for("id:settings-library").unwrap();
+}
+
+/// The title bar keeps its slot but paints no toast or notice text.
+#[test]
+fn the_titlebar_paints_no_toast_text() {
+    let mut app = start_toast_probe();
+    app.press("id:toast-error").unwrap();
+    app.wait_for("id:toast-card").unwrap();
+    assert_eq!(text_of(&app, "status"), "");
 }

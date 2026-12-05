@@ -246,6 +246,7 @@ pub(crate) fn BridgeProbeApp() -> impl IntoElement {
     let playlist_sig = state.playlist_revision;
     let covers_sig = state.covers;
     let notices_sig = state.notices;
+    let toasts_sig = state.toasts;
     let list_revision_sig = state.list_revision;
     let model_for_query = model;
 
@@ -335,8 +336,22 @@ pub(crate) fn BridgeProbeApp() -> impl IntoElement {
             .test_id("notice"),
         )
         .child(
-            text(move || format!("status {}", state.action_status.get().unwrap_or_default()))
-                .test_id("scan-status"),
+            text(move || {
+                let toasts = toasts_sig.get();
+                toasts.last().map_or_else(
+                    || "no toasts".to_owned(),
+                    |toast| {
+                        format!(
+                            "toast {:?} {} {} in {}",
+                            toast.severity,
+                            toast.title,
+                            toast.body,
+                            toasts.len()
+                        )
+                    },
+                )
+            })
+            .test_id("toasts"),
         )
         .child(
             view()
@@ -471,6 +486,16 @@ fn start_probe() -> Headless {
     app
 }
 
+/// The probe on a manual clock, so `run_for` can skip real time and prove a
+/// toast lifetime.
+fn start_probe_manual() -> Headless {
+    let mut config = EngineConfig::new(Root::of::<BridgeProbeApp>());
+    config.clock = nsh_core::time::Clock::manual(std::time::SystemTime::now());
+    let mut app = Headless::start(config).expect("headless probe starts");
+    app.wait_for("text:/^stopped/").expect("initial readout");
+    app
+}
+
 #[test]
 fn scan_outcomes_reach_the_status_line_and_the_notice_log() {
     let mut app = start_probe();
@@ -589,6 +614,23 @@ fn notices_reach_the_signal() {
     app.press("id:notice").expect("notice trigger presses");
     app.wait_for("text:/notice the engine said something/")
         .expect("notice landed in the signal");
+}
+
+/// The same drained notice also becomes one persistent Error toast, titled
+/// by its source and with the redundant playback prefix stripped. It stays
+/// after six seconds of frames: Error has no deadline.
+#[test]
+fn a_playback_notice_becomes_a_persistent_error_toast() {
+    let mut app = start_probe_manual();
+    app.wait_for("text:/no toasts/").expect("empty toast slot");
+
+    app.press("id:notice").expect("notice trigger presses");
+    app.wait_for("text:/toast Error Playback error the engine said something in 1/")
+        .expect("the notice landed as one Error toast");
+
+    app.run_for(Duration::from_secs(6)).unwrap();
+    app.wait_for("text:/toast Error Playback error the engine said something in 1/")
+        .expect("an Error toast has no expiry");
 }
 
 #[test]

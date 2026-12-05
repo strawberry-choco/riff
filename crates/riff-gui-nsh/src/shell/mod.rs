@@ -9,7 +9,6 @@ pub mod layout;
 pub mod player_bar;
 pub mod sidebar;
 pub mod title_bar;
-
 pub use layout::install;
 
 use nsh_core::prelude::*;
@@ -22,6 +21,7 @@ pub(crate) mod escape;
 pub(crate) mod focus;
 pub(crate) mod sheet;
 pub(crate) mod shortcuts;
+pub(crate) mod toasts;
 
 pub(crate) use focus::{ChromeSlot, Dir, Shape, Slot, normalize, shape, step};
 

@@ -1,8 +1,8 @@
 //! The riff icon set on nsh, ported from the egui design system's
-//! `icons.rs`: the same 35 vendored Lucide glyphs, plus the filled heart the
-//! favorite control's active state needs (ISC license, see
-//! `assets/icons/LICENSE-Lucide.txt`), drawn through nsh's `svg()` element
-//! from the vendored sources.
+//! `icons.rs`: the vendored Lucide glyphs, plus the filled heart the
+//! favorite control's active state needs and the four toast severity glyphs
+//! (ISC license, see `assets/icons/LICENSE-Lucide.txt`), drawn through
+//! nsh's `svg()` element from the vendored sources.
 //!
 //! The path taken is **SVG with tint through the `svg()` element**, the
 //! plan's first choice, verified in the nsh source rather than assumed: a
@@ -37,6 +37,8 @@ pub enum Icon {
     ChevronDown,
     /// Lucide `chevron-right`.
     ChevronRight,
+    /// Lucide `check`, the Success toast glyph.
+    Check,
     /// Lucide `x`, the close affordance.
     Close,
     /// Lucide `disc-3`, the Library empty-state disc.
@@ -56,6 +58,8 @@ pub enum Icon {
     /// path painted `currentColor` inside as well as stroked, so the two
     /// states share one silhouette.
     HeartFilled,
+    /// Lucide `info`, the Info toast glyph.
+    Info,
     /// Lucide `library`.
     Library,
     /// Lucide `layout-grid`.
@@ -70,6 +74,8 @@ pub enum Icon {
     Moon,
     /// Lucide `music`.
     Music,
+    /// Lucide `octagon-alert`, the Error toast glyph.
+    OctagonAlert,
     /// Lucide `pause`.
     Pause,
     /// Lucide `pencil`, the tag editor.
@@ -102,6 +108,8 @@ pub enum Icon {
     Sun,
     /// Lucide `trash-2`, the destructive affordance.
     Trash,
+    /// Lucide `triangle-alert`, the Warning toast glyph.
+    TriangleAlert,
     /// Lucide `volume-2`.
     VolumeHigh,
     /// Lucide `volume-x`.
@@ -115,6 +123,7 @@ impl Icon {
         Icon::Sort,
         Icon::ChevronDown,
         Icon::ChevronRight,
+        Icon::Check,
         Icon::Close,
         Icon::Disc,
         Icon::Expand,
@@ -123,6 +132,7 @@ impl Icon {
         Icon::FolderOpen,
         Icon::Heart,
         Icon::HeartFilled,
+        Icon::Info,
         Icon::Library,
         Icon::LayoutGrid,
         Icon::List,
@@ -130,6 +140,7 @@ impl Icon {
         Icon::Minimize,
         Icon::Moon,
         Icon::Music,
+        Icon::OctagonAlert,
         Icon::Pause,
         Icon::Pencil,
         Icon::Play,
@@ -146,6 +157,7 @@ impl Icon {
         Icon::Square,
         Icon::Sun,
         Icon::Trash,
+        Icon::TriangleAlert,
         Icon::VolumeHigh,
         Icon::VolumeMuted,
     ];
@@ -158,6 +170,7 @@ impl Icon {
             Icon::Sort => "arrow-up-down",
             Icon::ChevronDown => "chevron-down",
             Icon::ChevronRight => "chevron-right",
+            Icon::Check => "check",
             Icon::Close => "x",
             Icon::Disc => "disc-3",
             Icon::Expand => "maximize",
@@ -166,6 +179,7 @@ impl Icon {
             Icon::FolderOpen => "folder-open",
             Icon::Heart => "heart",
             Icon::HeartFilled => "heart-filled",
+            Icon::Info => "info",
             Icon::Library => "library",
             Icon::LayoutGrid => "layout-grid",
             Icon::List => "list",
@@ -173,6 +187,7 @@ impl Icon {
             Icon::Minimize => "minus",
             Icon::Moon => "moon",
             Icon::Music => "music",
+            Icon::OctagonAlert => "octagon-alert",
             Icon::Pause => "pause",
             Icon::Pencil => "pencil",
             Icon::Play => "play",
@@ -189,6 +204,7 @@ impl Icon {
             Icon::Square => "square",
             Icon::Sun => "sun",
             Icon::Trash => "trash-2",
+            Icon::TriangleAlert => "triangle-alert",
             Icon::VolumeHigh => "volume-2",
             Icon::VolumeMuted => "volume-x",
         }
@@ -207,6 +223,7 @@ impl Icon {
             Icon::Sort => include_str!("../../assets/icons/arrow-up-down.svg"),
             Icon::ChevronDown => include_str!("../../assets/icons/chevron-down.svg"),
             Icon::ChevronRight => include_str!("../../assets/icons/chevron-right.svg"),
+            Icon::Check => include_str!("../../assets/icons/check.svg"),
             Icon::Close => include_str!("../../assets/icons/x.svg"),
             Icon::Disc => include_str!("../../assets/icons/disc-3.svg"),
             Icon::Expand => include_str!("../../assets/icons/maximize.svg"),
@@ -215,6 +232,7 @@ impl Icon {
             Icon::FolderOpen => include_str!("../../assets/icons/folder-open.svg"),
             Icon::Heart => include_str!("../../assets/icons/heart.svg"),
             Icon::HeartFilled => include_str!("../../assets/icons/heart-filled.svg"),
+            Icon::Info => include_str!("../../assets/icons/info.svg"),
             Icon::Library => include_str!("../../assets/icons/library.svg"),
             Icon::LayoutGrid => include_str!("../../assets/icons/layout-grid.svg"),
             Icon::List => include_str!("../../assets/icons/list.svg"),
@@ -222,6 +240,7 @@ impl Icon {
             Icon::Minimize => include_str!("../../assets/icons/minus.svg"),
             Icon::Moon => include_str!("../../assets/icons/moon.svg"),
             Icon::Music => include_str!("../../assets/icons/music.svg"),
+            Icon::OctagonAlert => include_str!("../../assets/icons/octagon-alert.svg"),
             Icon::Pause => include_str!("../../assets/icons/pause.svg"),
             Icon::Pencil => include_str!("../../assets/icons/pencil.svg"),
             Icon::Play => include_str!("../../assets/icons/play.svg"),
@@ -238,6 +257,7 @@ impl Icon {
             Icon::Square => include_str!("../../assets/icons/square.svg"),
             Icon::Sun => include_str!("../../assets/icons/sun.svg"),
             Icon::Trash => include_str!("../../assets/icons/trash-2.svg"),
+            Icon::TriangleAlert => include_str!("../../assets/icons/triangle-alert.svg"),
             Icon::VolumeHigh => include_str!("../../assets/icons/volume-2.svg"),
             Icon::VolumeMuted => include_str!("../../assets/icons/volume-x.svg"),
         }

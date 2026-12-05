@@ -19,7 +19,9 @@ use riff_backend::app::state::PlaybackQueue;
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
 use crate::theme::icons::{Icon, icon};
+use crate::theme::motion::MotionWash;
 use crate::theme::tokens;
+use crate::theme::type_roles::TypeRole;
 
 /// How many rows the panel shows — the egui panel's cap.
 const QUEUE_ROWS: usize = 50;
@@ -61,7 +63,7 @@ fn header(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
         .child(
             text("Up Next")
                 .flex_1()
-                .text_xs()
+                .role_label()
                 .text_color(move || palette.get().ink_3),
         )
         .child(
@@ -72,10 +74,10 @@ fn header(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                 .px(px(tokens::SPACE_SM))
                 .py(px(tokens::SPACE_XS))
                 .rounded(px(tokens::RADIUS_SM))
-                .hover(|s| s.bg(move || palette.get().row_hover))
+                .hover_wash().hover(|s| s.bg(move || palette.get().row_hover))
                 .child(
                     text("Clear")
-                        .text_xs()
+                        .role_label()
                         .text_color(move || palette.get().ink_2),
                 ),
         )
@@ -100,12 +102,12 @@ pub(crate) fn empty_copy(palette: Signal<crate::theme::Palette>) -> impl IntoEle
         .test_id("queue-empty")
         .child(
             text("Queue is empty")
-                .text_sm()
+                .role_body()
                 .text_color(move || palette.get().ink_2),
         )
         .child(
             text("Play a track to start your queue.")
-                .text_xs()
+                .role_label()
                 .text_color(move || palette.get().ink_3),
         )
 }
@@ -142,12 +144,12 @@ fn rows(model: Stored<UiModel>, state: UiState) -> AnyElement {
                         transparent_black()
                     }
                 })
-                .hover(|s| s.bg(move || palette.get().row_hover))
+                .hover_wash().hover(|s| s.bg(move || palette.get().row_hover))
                 .on_press(move || crate::menus::track::play_next(model, press_id.clone()))
                 .child(
                     text(move || title.clone())
                         .flex_1()
-                        .text_sm()
+                        .role_body()
                         .truncate()
                         .text_color(move || {
                             if is_current {
@@ -159,12 +161,12 @@ fn rows(model: Stored<UiModel>, state: UiState) -> AnyElement {
                 )
                 .child(
                     text(move || artist.clone())
-                        .text_xs()
+                        .role_label()
                         .truncate()
                         .text_color(move || palette.get().ink_3),
                 )
                 .children(is_current.then(|| {
-                    icon(Icon::Play, Icon::ICON_SIZE, move || {
+                    icon(Icon::Play, tokens::ICON_INLINE, move || {
                         palette.get().brand_primary
                     })
                 }))

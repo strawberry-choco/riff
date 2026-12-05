@@ -18,15 +18,14 @@ use crate::bridge::covers::COVER_HERO;
 use crate::bridge::state::UiState;
 use crate::components::cover;
 use crate::components::empty_state;
-use crate::shell::player_bar::{mmss, seek_slider};
+use crate::shell::player_bar::seek_slider;
 use crate::theme::icons::{Icon, icon};
+use crate::theme::motion::MotionWash;
 use crate::theme::tokens;
+use crate::theme::type_roles::TypeRole;
 
 /// How many Up Next rows the screen lists.
 const UP_NEXT_ROWS: usize = 50;
-
-/// The widest the Up Next column grows, the egui stage's cap.
-const UP_NEXT_MAX_W: f32 = 480.0;
 
 /// The screen: close control, hero block, the queue under it.
 pub fn screen(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
@@ -47,7 +46,7 @@ pub fn screen(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                 .child(
                     text("NOW PLAYING")
                         .flex_1()
-                        .text_xs()
+                        .role_label()
                         .text_color(move || palette.get().ink_3),
                 )
                 .child(
@@ -57,8 +56,8 @@ pub fn screen(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                         .label("Close Now Playing")
                         .p(px(tokens::SPACE_SM))
                         .rounded(px(tokens::RADIUS_FULL))
-                        .hover(|s| s.bg(move || palette.get().row_hover))
-                        .child(icon(Icon::Close, Icon::ICON_SIZE, move || {
+                        .hover_wash().hover(|s| s.bg(move || palette.get().row_hover))
+                        .child(icon(Icon::Close, tokens::ICON_INLINE, move || {
                             palette.get().ink_2
                         })),
                 ),
@@ -133,7 +132,7 @@ fn body(model: Stored<UiModel>, state: UiState) -> AnyElement {
                 let track = Arc::clone(&track);
                 move || track.metadata.display_title(&track.file_path)
             })
-            .text_3xl()
+            .role_display()
             .truncate()
             .test_id("now-playing-title"),
         )
@@ -142,13 +141,13 @@ fn body(model: Stored<UiModel>, state: UiState) -> AnyElement {
                 let track = Arc::clone(&track);
                 move || track.metadata.display_artist()
             })
-            .text_sm()
+            .role_body()
             .text_color(move || palette.get().ink_2)
             .test_id("now-playing-artist"),
         )
         .child(
             text(move || meta_line(&track))
-                .text_xs()
+                .role_label()
                 .text_color(move || palette.get().ink_3)
                 .test_id("now-playing-meta"),
         )
@@ -166,7 +165,7 @@ fn meta_line(track: &Track) -> String {
         parts.push(genre);
     }
     if let Some(duration) = track.duration {
-        parts.push(mmss(duration.as_secs_f32()));
+        parts.push(crate::components::time::clock(duration.as_secs_f32()));
     }
     parts.join(" \u{b7} ")
 }
@@ -182,14 +181,14 @@ fn seek_row(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
         .gap(px(tokens::SPACE_MD))
         .test_id("now-playing-seek")
         .child(
-            text(move || mmss(state.playback.get().position_secs))
-                .text_xs()
+            text(move || crate::components::time::clock(state.playback.get().position_secs))
+                .role_label()
                 .text_color(move || palette.get().ink_2),
         )
         .child(seek_slider(model, state, "now-playing-seek-slider").flex_1())
         .child(
-            text(move || total_text.map_or_else(|| "--:--".to_owned(), mmss))
-                .text_xs()
+            text(move || total_text.map_or_else(|| "--:--".to_owned(), crate::components::time::clock))
+                .role_label()
                 .text_color(move || palette.get().ink_2),
         )
 }
@@ -198,7 +197,7 @@ fn seek_row(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
 /// action and the empty copy are the queue panel's own rules
 /// ([`crate::screens::queue`]); this surface contributes only its row anatomy.
 ///
-/// The block is the stage's centered column, capped at [`UP_NEXT_MAX_W`] the
+/// The block is the stage's centered column, capped at [`tokens::UP_NEXT_MAX_W`] the
 /// way the egui stage capped it, so the queue reads under the hero rather
 /// than stretching across the stage.
 fn up_next(model: Stored<UiModel>, state: UiState) -> AnyElement {
@@ -206,7 +205,7 @@ fn up_next(model: Stored<UiModel>, state: UiState) -> AnyElement {
     let queue = state.playback.get().up_next;
     let mut list = view()
         .w_full()
-        .max_w(px(UP_NEXT_MAX_W))
+        .max_w(px(tokens::UP_NEXT_MAX_W))
         .flex_col()
         .gap(px(tokens::SPACE_XS))
         .test_id("now-playing-up-next");
@@ -214,7 +213,7 @@ fn up_next(model: Stored<UiModel>, state: UiState) -> AnyElement {
         text("Up Next")
             .w_full()
             .text_center()
-            .text_xs()
+            .role_label()
             .text_color(move || palette.get().ink_3),
     );
     if queue.is_empty() {
@@ -242,13 +241,13 @@ fn up_next(model: Stored<UiModel>, state: UiState) -> AnyElement {
                         transparent_black()
                     }
                 })
-                .hover(|s| s.bg(move || palette.get().row_hover))
+                .hover_wash().hover(|s| s.bg(move || palette.get().row_hover))
                 .on_press(move || crate::menus::track::play_next(model, press_id.clone()))
                 .child(
                     text(move || title.clone())
                         .flex_1()
                         .truncate()
-                        .text_sm()
+                        .role_body()
                         .text_color(move || {
                             if is_current {
                                 palette.get().brand_primary

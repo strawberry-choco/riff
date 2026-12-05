@@ -20,7 +20,9 @@ use crate::components::empty_state;
 use crate::components::track_row::{RowMode, TrackRowView, row_of_in, sequence_cell};
 use crate::model::{PlaylistDetail, PlaylistRowView, reads};
 use crate::theme::icons::{Icon, icon};
+use crate::theme::motion::MotionWash;
 use crate::theme::tokens;
+use crate::theme::type_roles::TypeRole;
 
 /// The stage: header, rename/confirm bands, the rows.
 pub fn stage(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
@@ -55,14 +57,14 @@ fn header(model: Stored<UiModel>, state: UiState) -> AnyElement {
         .test_id("playlist-header")
         .child(
             text(move || detail.name.clone())
-                .text_xl()
+                .role_headline()
                 .truncate()
                 .text_color(move || palette.get().ink)
                 .test_id("playlist-name"),
         )
         .child(
             text(move || format!("{count} tracks"))
-                .text_xs()
+                .role_label()
                 .text_color(move || palette.get().ink_3)
                 .test_id("playlist-count"),
         )
@@ -120,10 +122,11 @@ fn header_action(
         .px(px(tokens::SPACE_SM))
         .py(px(tokens::SPACE_XS))
         .rounded(px(tokens::RADIUS_SM))
+        .hover_wash()
         .hover(|s| s.bg(move || palette.get().row_hover))
         .child(
             text(text_label)
-                .text_xs()
+                .role_label()
                 .text_color(move || palette.get().ink_2),
         )
 }
@@ -141,8 +144,11 @@ fn icon_action(
         .label(label)
         .p(px(tokens::SPACE_SM))
         .rounded(px(tokens::RADIUS_FULL))
+        .hover_wash()
         .hover(|s| s.bg(move || palette.get().row_hover))
-        .child(icon(glyph, Icon::ICON_SIZE, move || palette.get().ink_2))
+        .child(icon(glyph, tokens::ICON_INLINE, move || {
+            palette.get().ink_2
+        }))
 }
 
 /// The rename band: a prefilled name field and Save/Cancel, with the store's
@@ -170,7 +176,7 @@ fn rename_band(model: Stored<UiModel>, state: UiState) -> AnyElement {
                 .placeholder("Playlist name")
                 .test_id("playlist-rename-input")
                 .label("Playlist name")
-                .text_sm()
+                .role_body()
                 .p(px(tokens::SPACE_SM))
                 .rounded(px(tokens::RADIUS_SM))
                 .bg(move || palette.get().surface_2)
@@ -219,7 +225,7 @@ fn delete_band(model: Stored<UiModel>, state: UiState) -> AnyElement {
         .child(
             text("Delete this playlist? Its tracks stay in your library.")
                 .flex_1()
-                .text_sm()
+                .role_body()
                 .text_color(move || palette.get().ink_2),
         )
         .child(header_action(
@@ -407,14 +413,14 @@ fn missing_row(
         .child(
             text(move || facts().map(|row| row.id.0).unwrap_or_default())
                 .flex_1()
-                .text_sm()
+                .role_body()
                 .truncate()
                 .line_through()
                 .text_color(move || palette.get().ink_3),
         )
         .child(
             text("(missing)")
-                .text_xs()
+                .role_label()
                 .text_color(move || palette.get().ink_3),
         )
 }
@@ -425,7 +431,7 @@ pub(crate) fn error_line(state: UiState) -> AnyElement {
     };
     let palette = state.palette;
     text(move || reason.clone())
-        .text_xs()
+        .role_label()
         .text_color(move || palette.get().error)
         .test_id("playlist-error")
         .into_element()

@@ -20,7 +20,9 @@ use crate::bridge::state::UiState;
 use crate::model::{NavView, OpenedList, SidebarView};
 use crate::theme::Palette;
 use crate::theme::icons::{Icon, icon};
+use crate::theme::motion::MotionWash;
 use crate::theme::tokens;
+use crate::theme::type_roles::TypeRole;
 
 use super::{Focus, Slot, ring_when};
 
@@ -221,7 +223,7 @@ fn section_rows(
 /// sections with.
 fn header(palette: Signal<Palette>, label: &'static str) -> impl IntoElement {
     text(label)
-        .text_xs()
+        .role_label()
         .text_color(move || palette.get().ink_3)
         .test_id("sidebar-section")
 }
@@ -237,7 +239,7 @@ fn playlists_header(state: UiState) -> impl IntoElement {
         .child(
             text("PLAYLISTS")
                 .flex_1()
-                .text_xs()
+                .role_label()
                 .text_color(move || palette.get().ink_3),
         )
         .child(
@@ -250,8 +252,9 @@ fn playlists_header(state: UiState) -> impl IntoElement {
                 .label("New playlist")
                 .p(px(tokens::SPACE_XS))
                 .rounded(px(tokens::RADIUS_SM))
+                .hover_wash()
                 .hover(|s| s.bg(move || palette.get().row_hover))
-                .child(icon(Icon::Plus, Icon::ICON_SIZE, move || {
+                .child(icon(Icon::Plus, tokens::ICON_INLINE, move || {
                     palette.get().ink_2
                 })),
         )
@@ -280,7 +283,7 @@ fn create_row(model: Stored<UiModel>, state: UiState) -> AnyElement {
                 .placeholder("Playlist name")
                 .test_id("playlist-name")
                 .label("Playlist name")
-                .text_sm()
+                .role_body()
                 .p(px(tokens::SPACE_SM))
                 .rounded(px(tokens::RADIUS_SM))
                 .bg(move || palette.get().surface_2)
@@ -301,7 +304,7 @@ fn create_row(model: Stored<UiModel>, state: UiState) -> AnyElement {
                         .bg(move || palette.get().brand_primary)
                         .child(
                             text("Create")
-                                .text_xs()
+                                .role_label()
                                 .text_color(move || palette.get().on_brand),
                         ),
                 )
@@ -317,10 +320,11 @@ fn create_row(model: Stored<UiModel>, state: UiState) -> AnyElement {
                         .px(px(tokens::SPACE_SM))
                         .py(px(tokens::SPACE_XS))
                         .rounded(px(tokens::RADIUS_SM))
+                        .hover_wash()
                         .hover(|s| s.bg(move || palette.get().row_hover))
                         .child(
                             text("Cancel")
-                                .text_xs()
+                                .role_label()
                                 .text_color(move || palette.get().ink_2),
                         ),
                 ),
@@ -368,7 +372,7 @@ fn smart_lists_header(model: Stored<UiModel>, state: UiState) -> impl IntoElemen
         .child(
             text("SMART LISTS")
                 .flex_1()
-                .text_xs()
+                .role_label()
                 .text_color(move || palette.get().ink_3),
         )
         .child(
@@ -378,8 +382,9 @@ fn smart_lists_header(model: Stored<UiModel>, state: UiState) -> impl IntoElemen
                 .label("New smart playlist")
                 .p(px(tokens::SPACE_XS))
                 .rounded(px(tokens::RADIUS_SM))
+                .hover_wash()
                 .hover(|s| s.bg(move || palette.get().row_hover))
-                .child(icon(Icon::Plus, Icon::ICON_SIZE, move || {
+                .child(icon(Icon::Plus, tokens::ICON_INLINE, move || {
                     palette.get().ink_2
                 })),
         )
@@ -396,6 +401,7 @@ fn smart_lists_header(model: Stored<UiModel>, state: UiState) -> impl IntoElemen
                 })
                 .p(px(tokens::SPACE_XS))
                 .rounded(px(tokens::RADIUS_SM))
+                .hover_wash()
                 .hover(|s| s.bg(move || palette.get().row_hover))
                 .child(dynamic(move || {
                     let glyph = if collapsed() {
@@ -403,7 +409,7 @@ fn smart_lists_header(model: Stored<UiModel>, state: UiState) -> impl IntoElemen
                     } else {
                         Icon::ChevronDown
                     };
-                    icon(glyph, Icon::ICON_SIZE, move || palette.get().ink_2)
+                    icon(glyph, tokens::ICON_INLINE, move || palette.get().ink_2)
                 })),
         )
 }
@@ -431,7 +437,7 @@ fn nav_row(
     let menu_target = row.target.clone();
     let leading = row
         .glyph
-        .map(|glyph| icon(glyph, Icon::ICON_SIZE, move || palette.get().ink_2).into_element());
+        .map(|glyph| icon(glyph, tokens::ICON_INLINE, move || palette.get().ink_2).into_element());
     let mut element = view()
         .on_press(move || apply(model, press_target.clone()))
         .test_id(&id)
@@ -453,18 +459,19 @@ fn nav_row(
                 transparent_black()
             }
         })
+        .hover_wash()
         .hover(|s| s.bg(move || palette.get().row_hover))
         .children(leading)
         .child(
             text(move || row.label.clone())
-                .text_sm()
+                .role_body()
                 .flex_1()
                 .truncate()
                 .text_color(move || palette.get().ink_2),
         )
         .children(row.count.map(|count| {
             text(move || count.to_string())
-                .text_xs()
+                .role_label()
                 .text_color(move || palette.get().ink_3)
         }));
     if let SidebarTarget::CustomList(list) = menu_target {

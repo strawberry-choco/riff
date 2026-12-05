@@ -21,6 +21,8 @@ use crate::bridge::state::UiState;
 use crate::components::track_row::{RowMode, TrackRowView, row_of};
 use crate::model::OpenedList;
 use crate::theme::icons::{Icon, icon};
+use crate::theme::motion::MotionWash;
+use crate::theme::type_roles::TypeRole;
 use crate::theme::{Palette, tokens};
 
 pub mod date_picker;
@@ -102,14 +104,14 @@ fn builtin_header(model: Stored<UiModel>, state: UiState) -> AnyElement {
         .test_id("smart-list-header")
         .child(
             text(move || name.clone())
-                .text_xl()
+                .role_headline()
                 .truncate()
                 .text_color(move || palette.get().ink)
                 .test_id("smart-list-name"),
         )
         .child(
             text(move || format!("{count} tracks, read-only"))
-                .text_xs()
+                .role_label()
                 .text_color(move || palette.get().ink_3)
                 .test_id("smart-list-count"),
         )
@@ -213,14 +215,14 @@ fn custom_header(model: Stored<UiModel>, state: UiState) -> AnyElement {
         .test_id("custom-list-header")
         .child(
             text(move || name.clone())
-                .text_xl()
+                .role_headline()
                 .truncate()
                 .text_color(move || palette.get().ink)
                 .test_id("custom-list-name"),
         )
         .child(
             text(move || format!("{count} tracks"))
-                .text_xs()
+                .role_label()
                 .text_color(move || palette.get().ink_3)
                 .test_id("custom-list-count"),
         )
@@ -333,13 +335,18 @@ fn sort_chip(palette: Signal<Palette>, label: String) -> impl IntoElement {
         .border(px(tokens::BORDER_HAIRLINE))
         .border_color(move || palette.get().border)
         .bg(move || palette.get().surface_2)
+        .hover_wash()
         .hover(|s| s.bg(move || palette.get().surface_3))
         .child(
             text(label)
-                .text_xs()
+                .role_label()
                 .text_color(move || palette.get().ink_2),
         )
-        .child(text("▾").text_xs().text_color(move || palette.get().ink_3))
+        .child(
+            text("▾")
+                .role_label()
+                .text_color(move || palette.get().ink_3),
+        )
 }
 
 /// The whole-list menu's handle: the shared collection menu (Play, Play Next,
@@ -383,8 +390,13 @@ fn more_action(
         .px(px(tokens::SPACE_SM))
         .py(px(tokens::SPACE_XS))
         .rounded(px(tokens::RADIUS_FULL))
+        .hover_wash()
         .hover(|s| s.bg(move || palette.get().row_hover))
-        .child(text("…").text_lg().text_color(move || palette.get().ink_2))
+        .child(
+            text("…")
+                .role_body()
+                .text_color(move || palette.get().ink_2),
+        )
 }
 
 /// The settled action's line: a duplicate or a failed read reports the
@@ -393,7 +405,7 @@ fn status_line(state: UiState) -> AnyElement {
     let palette = state.palette;
     match state.smart_status.get() {
         Some(status) => text(status)
-            .text_xs()
+            .role_label()
             .text_color(move || palette.get().error)
             .test_id("custom-list-status")
             .into_element(),
@@ -422,8 +434,8 @@ fn rename_band(model: Stored<UiModel>, state: UiState) -> AnyElement {
                 .placeholder("List name")
                 .test_id("custom-list-rename-input")
                 .label("List name")
-                .text_sm()
-                .w(px(tokens::COLUMN_MIN_W))
+                .role_body()
+                .w(px(tokens::EDITOR_WELL_W))
                 .p(px(tokens::SPACE_SM))
                 .rounded(px(tokens::RADIUS_SM))
                 .bg(move || palette.get().surface_2)
@@ -456,7 +468,7 @@ fn rename_error_line(state: UiState) -> AnyElement {
     let palette = state.palette;
     match state.smart_rename_error.get() {
         Some(reason) => text(reason)
-            .text_xs()
+            .role_label()
             .text_color(move || palette.get().error)
             .test_id("custom-list-rename-error")
             .into_element(),
@@ -594,7 +606,7 @@ fn delete_band(model: Stored<UiModel>, state: UiState) -> AnyElement {
         .child(
             text("Delete this smart list? Your library is untouched.")
                 .flex_1()
-                .text_sm()
+                .role_body()
                 .text_color(move || palette.get().ink_2),
         )
         .child(action(
@@ -628,10 +640,11 @@ fn action(
         .px(px(tokens::SPACE_SM))
         .py(px(tokens::SPACE_XS))
         .rounded(px(tokens::RADIUS_SM))
+        .hover_wash()
         .hover(|s| s.bg(move || palette.get().row_hover))
         .child(
             text(text_label)
-                .text_xs()
+                .role_label()
                 .text_color(move || palette.get().ink_2),
         )
 }
@@ -649,8 +662,11 @@ fn icon_action(
         .label(label)
         .p(px(tokens::SPACE_SM))
         .rounded(px(tokens::RADIUS_FULL))
+        .hover_wash()
         .hover(|s| s.bg(move || palette.get().row_hover))
-        .child(icon(glyph, Icon::ICON_SIZE, move || palette.get().ink_2))
+        .child(icon(glyph, tokens::ICON_INLINE, move || {
+            palette.get().ink_2
+        }))
 }
 
 fn ids_of(tracks: &[Track]) -> Vec<TrackId> {

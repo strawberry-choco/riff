@@ -9,6 +9,7 @@ use std::borrow::Cow;
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
 use crate::theme::tokens;
+use crate::theme::type_roles::TypeRole;
 
 use super::{action_row, danger_row, primary_row, section, setting_row, status_line, switch};
 
@@ -83,7 +84,7 @@ fn add_row(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                 .test_id("library-add-path")
                 .label("Folder path")
                 .flex_1()
-                .text_sm()
+                .role_body()
                 .p(px(tokens::SPACE_SM))
                 .rounded(px(tokens::RADIUS_SM))
                 .bg(move || palette.get().surface_2)
@@ -110,7 +111,7 @@ fn path_rows(model: Stored<UiModel>, state: UiState) -> AnyElement {
             .py(px(tokens::SPACE_SM))
             .child(
                 text("No folders registered yet.")
-                    .text_xs()
+                    .role_label()
                     .text_color(move || palette.get().ink_3)
                     .test_id("library-paths-empty"),
             )
@@ -146,7 +147,7 @@ fn path_rows(model: Stored<UiModel>, state: UiState) -> AnyElement {
                         .gap(px(tokens::SPACE_XS))
                         .child(
                             text(move || path.display().to_string())
-                                .text_sm()
+                                .role_body()
                                 .truncate()
                                 .text_color(move || palette.get().ink),
                         )
@@ -157,13 +158,13 @@ fn path_rows(model: Stored<UiModel>, state: UiState) -> AnyElement {
                                 }
                                 None => readiness.clone(),
                             })
-                            .text_xs()
+                            .role_label()
                             .text_color(move || palette.get().ink_3),
                         ),
                 )
                 .child(
                     text("Watch")
-                        .text_xs()
+                        .role_label()
                         .text_color(move || palette.get().ink_3),
                 )
                 .child(switch(
@@ -203,7 +204,7 @@ fn clear_band(model: Stored<UiModel>, state: UiState) -> AnyElement {
         .child(
             text("Clear the library? Tracks are removed; your playlists and settings stay.")
                 .flex_1()
-                .text_sm()
+                .role_body()
                 .text_color(move || palette.get().ink_2),
         )
         .child(danger_row(

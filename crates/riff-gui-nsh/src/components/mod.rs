@@ -5,4 +5,5 @@
 pub mod cover;
 pub mod empty_state;
 pub mod sort_header;
+pub mod time;
 pub mod track_row;

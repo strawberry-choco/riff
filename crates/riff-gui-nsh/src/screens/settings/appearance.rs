@@ -8,7 +8,9 @@ use riff_backend::app::MutexExt;
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
 use crate::model::AppearanceMode;
+use crate::theme::motion::MotionWash;
 use crate::theme::tokens;
+use crate::theme::type_roles::TypeRole;
 
 use super::{section, toggle_row};
 
@@ -44,6 +46,7 @@ pub fn page(model: Stored<UiModel>, state: UiState) -> AnyElement {
                     model.with(|m| {
                         m.rt.library.lock_or_recover().ui_flags.reduce_motion = on;
                     });
+                    crate::theme::motion::set_reduce_motion(on);
                 },
             )
             .into_element()],
@@ -71,6 +74,7 @@ fn theme_row(model: Stored<UiModel>, state: UiState, mode: AppearanceMode) -> An
         .gap(px(tokens::SPACE_MD))
         .py(px(tokens::SPACE_MD))
         .rounded(px(tokens::RADIUS_XS))
+        .hover_wash()
         .hover(|s| s.bg(move || palette.get().row_hover))
         .child(
             view()
@@ -104,7 +108,7 @@ fn theme_row(model: Stored<UiModel>, state: UiState, mode: AppearanceMode) -> An
         )
         .child(
             text(mode.label())
-                .text_sm()
+                .role_body()
                 .text_color(move || palette.get().ink),
         )
         .into_element()

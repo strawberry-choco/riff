@@ -1,0 +1,68 @@
+//! The motion tokens, applied: the durations nsh's `.duration(ms)` reads,
+//! collapsed to `0.0` under Reduce Motion.
+//!
+//! One trait covers the only riff-authored tween there is — a color
+//! transition around a hover wash — as a one-call append right where
+//! Tailwind would write `transition-colors duration-100`: the declaration
+//! sits on the base element, so the wash animates in **and** out. The
+//! framework's own animations read the OS ambient flag; riff's Reduce
+//! Motion toggle is a persisted app flag, carried here through a single
+//! atomic that the appearance page writes, so a hover is either 100 ms or
+//! instant and nothing needs signal plumbing through the builders.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use nsh_core::element::Styled;
+use nsh_core::prelude::reduce_motion;
+
+use crate::theme::tokens;
+
+/// riff's own Reduce Motion preference, read by every wash. Written by the
+/// appearance toggle and at startup (`crate::app`); the OS ambient flag is
+/// OR-ed in when a host wires it (desktop hosts leave it false today).
+static REDUCE_MOTION: AtomicBool = AtomicBool::new(false);
+
+/// Record the persisted Reduce Motion preference. Called from the
+/// appearance page's toggle and once at startup alongside the High
+/// Contrast read; engine-thread writes, engine-thread reads.
+pub fn set_reduce_motion(on: bool) {
+    REDUCE_MOTION.store(on, Ordering::Relaxed);
+}
+
+/// Whether a riff-authored tween should play: the app's preference or the
+/// platform's.
+fn wants_reduced_motion() -> bool {
+    REDUCE_MOTION.load(Ordering::Relaxed) || reduce_motion()
+}
+
+/// The hover-wash transition: colors animate at [`tokens::MOTION_HOVER_MS`],
+/// or jump immediately when the user asked for less motion. Appended to the
+/// base element (`view()…hover(|s| s.bg(…)).hover_wash()`), never inside the
+/// hover closure — the transition must be present in both states or the
+/// wash snaps on the way out.
+pub trait MotionWash: Styled {
+    /// The wash transition on this element.
+    #[must_use]
+    fn hover_wash(self) -> Self {
+        self.transition_colors()
+            .duration(if wants_reduced_motion() {
+                tokens::MOTION_REDUCED_MS
+            } else {
+                tokens::MOTION_HOVER_MS
+            })
+    }
+
+    /// A default-tempo color transition, for surfaces that animate on
+    /// something other than hover (a state change the engine transitions).
+    #[must_use]
+    fn transition_default(self) -> Self {
+        self.transition_colors()
+            .duration(if wants_reduced_motion() {
+                tokens::MOTION_REDUCED_MS
+            } else {
+                tokens::MOTION_DEFAULT_MS
+            })
+    }
+}
+
+impl<T: Styled> MotionWash for T {}

@@ -53,7 +53,6 @@ rounded:
   xs: "3px"
   sm: "6px"
   md: "10px"
-  lg: "14px"
   xl: "18px"
   full: "999px"
 spacing:
@@ -189,18 +188,18 @@ The light family is **derived, not designed separately**: surfaces mirror channe
 
 ## Typography
 
-**Display Font:** Inter (embedded Regular / Medium / SemiBold / Bold — no system fallback chain, the four TTFs ship in the binary)
+**Display Font:** Inter (embedded Regular / Medium / SemiBold — no system fallback chain, the three TTFs ship in the binary)
 **Body Font:** Inter
 **Label/Mono Font:** the platform's `monospace` (Consolas / Menlo / DejaVu Sans Mono), used only for time readouts and queue-position counters
 
-**Character:** one humanist sans at four weights, doing every job in the room. Inter's tall x-height and tight apertures keep 12px metadata legible at a glance and 14px track rows scannable down a column of four hundred. There is no display face: the largest type in the app is the same family as the smallest, scaled up and given weight. The restraint is the point — a second family would be a second voice in a room built for one.
+**Character:** one humanist sans at three weights, doing every job in the room. Inter's tall x-height and tight apertures keep 12px metadata legible at a glance and 14px track rows scannable down a column of four hundred. There is no display face: the largest type in the app is the same family as the smallest, scaled up and given weight. The restraint is the point — a second family would be a second voice in a room built for one.
 
 ### Hierarchy
 - **Display** (600, 30px): the Now Playing title, and nothing else. One per screen.
-- **Headline** (600, 20px): the settings page title. Also unset elsewhere — section headings inside a page are labels, not headlines.
-- **Title** (600, 18px): the `riff` wordmark. Sized large enough to sit beside an 18×20 mark, not large enough to be a headline.
-- **Body** (400, 14px): the workhorse. Nav rows, track titles, artist and album columns, button labels, setting names. Medium (500) is the variant for nav section labels in the settings rail and for card headings.
-- **Label** (400, 12px): metadata and structure — durations, counts, artist/album readouts, section headers (`LIBRARY`, `PLAYLISTS`, `SETTINGS`), hints. Medium (500) when it is a card heading.
+- **Headline** (600, 20px): the current screen or panel title — the settings page, a playlist's, a smart list's, the rule editor's, the inspector's. One per screen; section headings inside a page stay labels.
+- **Title** (600, 18px): the `riff` wordmark. Sized large enough to sit beside an 18×20 mark, not large enough to be a headline. The one size outside the four steps; the only text tier a role setter does not cover.
+- **Body** (400, 14px): the workhorse. Nav rows, track titles, artist and album columns, button labels, setting names.
+- **Label** (400, 12px): metadata and structure — durations, counts, artist/album readouts, section headers (`LIBRARY`, `PLAYLISTS`, `SETTINGS`), hints. Medium (500) for the settings rail's `SETTINGS` header and for card headings.
 - **Readout** (400, 12px, monospace): elapsed and total time, queue position. Tabular by nature so the digits do not shift as they count.
 
 No line-height or letter-spacing tokens are declared: the framework's defaults carry them. Section headers are uppercase at 12px with no added tracking — the uppercase itself does the work.
@@ -250,7 +249,7 @@ Four shadow tokens do exist — menu and window, each in a dark and a light vari
 
 ## Shapes
 
-Soft industrial: corners grow with the surface. A 3px radius on a 32px cover tile, 6px on every control (buttons, nav rows, track rows, inputs, segmented choice), 10px on cards, popovers and the queue panel, 14px for large containers, 18px for the Now Playing hero cover, and full-round for pills, the switch, the seek rail, the volume rail and every circular transport button.
+Soft industrial: corners grow with the surface. A 3px radius on a 32px cover tile, 6px on every control (buttons, nav rows, track rows, inputs, segmented choice), 10px on cards, popovers and the queue panel, 18px for large containers and the Now Playing hero cover, and full-round for pills, the switch, the seek rail, the volume rail and every circular transport button.
 
 Borders are always 1px and always a token: `Hairline` between regions and bands, `Edge` on bordered controls and segmented buttons. The primary play/pause circle carries a 1.5px border that is transparent at rest and takes `Edge` on hover — a ring that appears rather than a fill that changes.
 
@@ -321,7 +320,7 @@ Icon, title, hint — 16px glyph in `Smoke`, 14px `Bone Dim` line, 12px `Smoke` 
 - **Do** paint amber only for live state: playing, selected, on, primary action, brand mark. Audit any screen for more than three amber marks and remove the weakest.
 - **Do** use the amber spill (`#2a1c0e`) for hover and the `Raised` step (`#282521`) for selection, in that order, so hover and selection never collapse into the same tone.
 - **Do** separate regions with a tonal step **or** a 1px hairline — pick one per boundary, and use `Hairline` between bands and `Edge` on controls.
-- **Do** keep to 12 / 14 / 20 / 30, and to Inter at four weights.
+- **Do** keep to 12 / 14 / 20 / 30 (plus the 18px wordmark), and to Inter at three weights.
 - **Do** keep the frame fixed at 56 / 280 / 88 so the room never moves while the stage scrolls.
 - **Do** give the keyboard a 1px violet ring on every focusable control, and keep the traversal order matching the visual order — sidebar, stage, chrome.
 - **Do** render a missing file as a still-visible row with muted `(missing)` text; the collection can be broken and the interface must not flinch.

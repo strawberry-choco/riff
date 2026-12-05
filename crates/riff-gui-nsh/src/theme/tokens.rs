@@ -15,19 +15,40 @@ use nsh_core::BoxShadow;
 use nsh_core::Color;
 use nsh_core::geometry::Points;
 
-// --- Type scale (`text-xs/sm/xl/3xl`) ----------------------------------------
+// --- Type scale (the four text steps, plus the logotype) --------------------
 //
 // Sized from the mockup pages' Tailwind usage: xs and sm carry nearly all
-// UI text, xl heads sections, 3xl is the Now Playing title.
+// UI text, xl heads sections, 3xl is the Now Playing title. Views apply
+// these through the role setters in [`super::type_roles`], never by naming
+// a size; the text-* classes remain nsh's own names for the same values.
+// The 18 px logotype is the one size outside the four steps: it is the
+// wordmark alone (the DESIGN.md `title` role), sized to sit beside an
+// 18 x 20 mark.
 
-/// Tailwind `text-xs` — 12 px: muted labels, meta lines.
+/// The 12 px text step (nsh `text-xs`): muted labels, meta lines.
 pub const TEXT_XS: f32 = 12.0;
-/// Tailwind `text-sm` — 14 px: the workhorse size for body and buttons.
+/// The 14 px text step (nsh `text-sm`): the workhorse body and buttons.
 pub const TEXT_SM: f32 = 14.0;
-/// Tailwind `text-xl` — 20 px: section headings (mockup h1s).
+/// The 20 px text step (nsh `text-xl`): screen and panel titles.
 pub const TEXT_XL: f32 = 20.0;
-/// Tailwind `text-3xl` — 30 px: the Now Playing title.
+/// The 30 px text step (nsh `text-3xl`): the Now Playing title.
 pub const TEXT_3XL: f32 = 30.0;
+/// The logotype's size — 18 px, the `riff` wordmark only.
+pub const LOGOTYPE_SIZE: f32 = 18.0;
+
+// --- Icon scale -------------------------------------------------------------
+//
+// The glyph sizes a Lucide source is drawn at. The source's own
+// `viewBox 0 0 24 24` is the base; a role names where each size belongs.
+
+/// The glyph beside a label inside one control — the sort indicator: 12 px.
+pub const ICON_MICRO: f32 = 12.0;
+/// The glyph inside a nav row, icon button or empty state: 16 px.
+pub const ICON_INLINE: f32 = 16.0;
+/// The glyph inside the primary play/pause circle: 18 px.
+pub const ICON_PRIMARY: f32 = 18.0;
+/// The glyph of a chrome or page mark: the Lucide source size, 24 px.
+pub const ICON_CHROME: f32 = 24.0;
 
 // --- Radius scale (`--riff-radius-*`) -----------------------------------------
 //
@@ -40,8 +61,6 @@ pub const RADIUS_XS: f32 = 3.0;
 pub const RADIUS_SM: f32 = 6.0;
 /// `--riff-radius-md` — 10 px: cards, menus, popovers.
 pub const RADIUS_MD: f32 = 10.0;
-/// `--riff-radius-lg` — 14 px: windows and large containers.
-pub const RADIUS_LG: f32 = 14.0;
 /// `--riff-radius-xl` — 18 px: hero surfaces such as the Now Playing cover.
 pub const RADIUS_XL: f32 = 18.0;
 /// `--riff-radius-full` — 999 px: pills and circular elements.
@@ -72,23 +91,23 @@ pub const SPACE_XXL: f32 = 24.0;
 
 // --- Motion --------------------------------------------------------------------
 //
-// Durations, in seconds — the one family whose unit is not a pixel. Motion
-// is family-invariant (four motion token sets would be four things to keep
-// coherent for no gain), so these are flat consts, not [`Palette`] slots,
-// exactly as the source has them.
+// Durations, in milliseconds — the unit nsh's `.duration(ms)` reads, so a
+// token needs no conversion at the call site. Motion is family-invariant
+// (four motion token sets would be four things to keep coherent for no
+// gain), so these are flat consts, not [`Palette`] slots.
 
-/// The global default duration, in seconds, for everything the framework
-/// animates on its own.
-pub const MOTION_DEFAULT: f32 = 0.18;
-/// The hover duration, in seconds, for riff-authored hover washes only: a
-/// little over half the default, because a hover wash is the one tween the
-/// user is looking at when it runs.
-pub const MOTION_HOVER: f32 = 0.10;
-/// The reduced-motion duration, in seconds: `0.0`, the value every motion
-/// token collapses to when the Reduce Motion preference is on. Reduce
-/// Motion is a flag, not a color — a separate axis, never a `Palette`
-/// slot.
-pub const MOTION_REDUCED: f32 = 0.0;
+/// The hover duration, in milliseconds: a riff-authored hover wash's
+/// transition length — a little over half the default, because a hover wash
+/// is the one tween the user is looking at when it runs.
+pub const MOTION_HOVER_MS: f32 = 100.0;
+/// The default transition length, in milliseconds, for everything the
+/// framework animates on its own.
+pub const MOTION_DEFAULT_MS: f32 = 180.0;
+/// The reduced-motion duration, in milliseconds: `0.0`, the value every
+/// motion token collapses to when the Reduce Motion preference is on.
+/// Reduce Motion is a flag, not a color — a separate axis, never a
+/// `Palette` slot.
+pub const MOTION_REDUCED_MS: f32 = 0.0;
 
 // --- Chrome dimensions (`--riff-titlebar-h`, `--riff-sidebar-w`,
 // `--riff-playerbar-h`) ---------------------------------------------------------
@@ -100,24 +119,22 @@ pub const WORDMARK_MARK_W: f32 = 18.0;
 pub const WORDMARK_MARK_H: f32 = 20.0;
 /// The gap between the mark and the "riff" text: the egui strip's 16 px.
 pub const WORDMARK_GAP: f32 = 16.0;
-/// The "riff" wordmark's type size: the egui strip's 18 px `SemiBold`.
-pub const WORDMARK_TEXT: f32 = 18.0;
 /// `--riff-sidebar-w` — 280 px sidebar.
 pub const SIDEBAR_W: f32 = 280.0;
 /// Preferred width of an entity list column in the elastic column stage:
 /// every non-last list column keeps this width while the window allows it.
 pub const COLUMN_WIDTH: f32 = 280.0;
-/// A 200 px width token: the settings rail's width and the smart-list
-/// editor's well sizes. The stage layout does not enforce it as a floor;
-/// its elastic columns shrink proportionally without one.
-pub const COLUMN_MIN_W: f32 = 200.0;
-/// A 320 px width token. The stage layout does not enforce it; the last
-/// (absorbing) column grows into spare room and shrinks with the rest.
-pub const LAST_COLUMN_MIN_W: f32 = 320.0;
+/// The settings screen's page rail: a 200 px column that navigates and
+/// nothing else.
+pub const SETTINGS_RAIL_W: f32 = 200.0;
+/// A smart-list form well's width: the text and Library-value wells at
+/// 200 px; a numeric well is half of it and a duration well a third, so the
+/// form's three duration wells sit beside each other.
+pub const EDITOR_WELL_W: f32 = 200.0;
 /// Width of the collapsible inspector (the former selection panel).
 pub const INSPECTOR_WIDTH: f32 = 300.0;
 /// The inspector header's close target: 24 px square — the header's own
-/// control box, around a [`TEXT_SM`] glyph.
+/// control box, around an [`ICON_INLINE`] glyph.
 pub const INSPECTOR_CLOSE: f32 = 24.0;
 /// The widest a tooltip's bubble grows before its text wraps: 220 px, a
 /// gloss measured against the inspector's 300 px column rather than the
@@ -161,6 +178,12 @@ pub const NOW_PLAYING_SEEK_W: f32 = 440.0;
 /// The Up Next panel above the player bar: its width and height.
 pub const QUEUE_PANEL_W: f32 = 360.0;
 pub const QUEUE_PANEL_H: f32 = 280.0;
+/// A queue row's position/current readout cell: wide enough for `"NOW"` or
+/// a two-digit index, held open so a double-digit position never narrows
+/// the title cell.
+pub const QUEUE_POSITION_W: f32 = 28.0;
+/// The Now Playing screen's Up Next column cap, the egui stage's 480 px.
+pub const UP_NEXT_MAX_W: f32 = 480.0;
 /// The settings switch's box: a pill wide enough to carry a knob and show
 /// both states at once, and tall enough to be a comfortable press target.
 pub const SWITCH_W: f32 = 32.0;
@@ -203,10 +226,6 @@ pub const PLAYERBAR_NOW_PLAYING_W: f32 = 250.0;
 pub const PLAYERBAR_PLAY_BTN: f32 = 40.0;
 /// The circular ghost transport and toggle button diameter.
 pub const PLAYERBAR_GHOST_BTN: f32 = 32.0;
-/// The glyph size inside a ghost button.
-pub const PLAYERBAR_GLYPH: f32 = 16.0;
-/// The glyph size inside the primary play/pause circle.
-pub const PLAYERBAR_PLAY_GLYPH: f32 = 18.0;
 /// The volume slider track's width.
 pub const PLAYERBAR_VOLUME_W: f32 = 90.0;
 /// The volume slider's permanent thumb diameter.

@@ -28,7 +28,9 @@ use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
 use crate::shell::{Focus, Slot};
 use crate::theme::icons::{Icon, icon};
+use crate::theme::motion::MotionWash;
 use crate::theme::tokens;
+use crate::theme::type_roles::TypeRole;
 
 use super::cover;
 
@@ -259,6 +261,7 @@ pub fn row_of_in(
                 transparent_black()
             }
         })
+        .hover_wash()
         .hover(|s| s.bg(move || palette.get().row_hover))
         .on_press(move |event: &PressEvent| {
             let row = press_facts();
@@ -325,7 +328,7 @@ pub(crate) fn sequence_cell(
         .w(px(tokens::ROW_NUMBER_W))
         .text_right()
         .tabular_nums()
-        .text_xs()
+        .role_label()
         .text_color(move || palette.get().ink_3)
         .test_id("row-number")
 }
@@ -346,7 +349,7 @@ fn columns(
     cells.push(
         text(move || title().title)
             .flex_1()
-            .text_sm()
+            .role_body()
             .truncate()
             .text_color(move || {
                 if playing() {
@@ -362,7 +365,7 @@ fn columns(
         cells.push(
             text(move || artist().artist)
                 .flex_1()
-                .text_sm()
+                .role_body()
                 .truncate()
                 .text_color(move || palette.get().ink_2)
                 .test_id("row-artist")
@@ -373,7 +376,7 @@ fn columns(
         cells.push(
             text(move || album().album)
                 .flex_1()
-                .text_sm()
+                .role_body()
                 .truncate()
                 .text_color(move || palette.get().ink_2)
                 .test_id("row-album")
@@ -438,11 +441,11 @@ fn tail(
                 ),
         )
         .child(
-            text(move || duration_line(duration().duration))
+            text(move || crate::components::time::duration(duration().duration))
                 .w(px(tokens::ROW_DURATION_W))
                 .text_right()
                 .tabular_nums()
-                .text_xs()
+                .role_label()
                 .text_color(move || palette.get().ink_3)
                 .test_id("row-duration"),
         )
@@ -472,7 +475,7 @@ fn favorite_cell(
                 !press_facts().favorite,
             );
         })
-        .child(icon(Icon::Heart, tokens::PLACEHOLDER_GLYPH, move || {
+        .child(icon(Icon::Heart, tokens::ICON_INLINE, move || {
             if favorite().favorite {
                 palette.get().brand_primary
             } else {
@@ -485,7 +488,7 @@ fn favorite_cell(
 /// its own muted label.
 fn missing_marker(palette: Signal<crate::theme::Palette>) -> impl IntoElement {
     text("(missing)")
-        .text_xs()
+        .role_label()
         .text_color(move || palette.get().ink_3)
         .test_id("row-missing")
 }
@@ -502,18 +505,11 @@ fn now_playing_marker(palette: Signal<crate::theme::Palette>) -> impl IntoElemen
         .test_id("row-playing")
 }
 
-/// The duration's right-aligned value: `m:ss`, or the dash for an unknown
-/// length (the egui `TrackRow`'s `None` contract).
-pub(crate) fn duration_line(duration: Option<Duration>) -> String {
-    let Some(duration) = duration else {
-        return "-".to_owned();
-    };
-    let secs = duration.as_secs();
-    format!("{}:{:02}", secs / 60, secs % 60)
-}
-
+/// The duration's right-aligned value lives in
+/// [`crate::components::time`]: one grammar for the row cell, the seek
+/// readouts and the bar clocks.
+///
 /// One selection: the egui row's click write, through the library guard and
-/// mirrored to the selection signal outside the borrow (the sidebar's
 /// `apply` shape — a selection write mutates no store, so the pump is not
 /// its carrier). The press is also what opens the inspector: a close
 /// dismisses the readout, and picking a row is how the user asks for it
@@ -545,15 +541,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn an_unknown_duration_reads_as_a_dash() {
-        assert_eq!(duration_line(None), "-");
-        assert_eq!(duration_line(Some(Duration::from_secs(201))), "3:21");
-    }
-
-    /// The sequence cell names the listing's own order: an album's rows the
-    /// file's number (the dash when it carries none, the duration's own
-    /// "unknown"), a playlist's rows their place in the list.
     #[test]
     fn the_sequence_cell_names_the_listings_own_order() {
         assert_eq!(RowMode::Album.number(&view_at(4, Some(3))), "3");

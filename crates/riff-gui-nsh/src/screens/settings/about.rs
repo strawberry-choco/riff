@@ -5,6 +5,7 @@ use nsh_core::prelude::*;
 
 use crate::bridge::state::UiState;
 use crate::theme::tokens;
+use crate::theme::type_roles::TypeRole;
 
 use super::{section, value_row};
 
@@ -47,13 +48,13 @@ pub fn page(state: UiState) -> AnyElement {
                 .py(px(tokens::SPACE_SM))
                 .child(
                     text("riff works offline. Nothing about your listening leaves this computer.")
-                        .text_sm()
+                        .role_body()
                         .text_color(move || palette.get().ink_2)
                         .test_id("about-offline"),
                 )
                 .child(
                     text("A local-first music player: your library, playlists and settings stay on this machine.")
-                        .text_xs()
+                        .role_label()
                         .text_color(move || palette.get().ink_3),
                 )
                 .into_element()],

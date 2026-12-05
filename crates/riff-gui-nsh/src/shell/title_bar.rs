@@ -23,9 +23,10 @@ use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
 use crate::theme::Palette;
 use crate::theme::brand::MARK_SVG;
-use crate::theme::fonts::{INTER_FAMILY, WEIGHT_SEMIBOLD};
 use crate::theme::icons::{Icon, icon};
+use crate::theme::motion::MotionWash;
 use crate::theme::tokens;
+use crate::theme::type_roles::TypeRole;
 
 use super::focus;
 use super::ring;
@@ -123,8 +124,9 @@ fn settings_button(
         .label("Settings")
         .p(px(tokens::SPACE_XS))
         .rounded(px(tokens::RADIUS_SM))
+        .hover_wash()
         .hover(|s| s.bg(move || palette.get().row_hover))
-        .child(icon(Icon::Settings, Icon::ICON_SIZE, move || {
+        .child(icon(Icon::Settings, tokens::ICON_CHROME, move || {
             palette.get().ink_2
         }))
 }
@@ -149,9 +151,7 @@ fn brand(palette: Signal<Palette>) -> impl IntoElement {
 /// orange.
 fn wordmark(palette: Signal<Palette>) -> impl IntoElement {
     text(APP_NAME)
-        .text_size(px(tokens::WORDMARK_TEXT))
-        .font_family(INTER_FAMILY)
-        .font_weight(WEIGHT_SEMIBOLD)
+        .role_wordmark()
         .text_color(move || palette.get().brand_primary)
         .test_id("wordmark")
 }
@@ -173,7 +173,7 @@ fn status(state: UiState) -> impl IntoElement {
     text(line)
         .flex_1()
         .min_w(px(0.0))
-        .text_xs()
+        .role_label()
         .truncate()
         .text_color(move || palette.get().ink_3)
         .test_id("status")
@@ -215,7 +215,7 @@ fn search_field(
             .placeholder("Search")
             .test_id("search")
             .label("Search")
-            .text_sm()
+            .role_body()
             .w(px(tokens::SIDEBAR_W))
             .p(px(tokens::SPACE_MD))
             .rounded(px(tokens::RADIUS_FULL))

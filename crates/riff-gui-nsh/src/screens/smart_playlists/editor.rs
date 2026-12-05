@@ -35,7 +35,9 @@ use crate::screens::smart_playlists::rules::{
     RuleValueDraft, SmartDraft, UNREADABLE_ROW_WORDS, problem_at,
 };
 use crate::theme::icons::{Icon, icon};
+use crate::theme::motion::MotionWash;
 use crate::theme::palette::BRAND_400;
+use crate::theme::type_roles::TypeRole;
 use crate::theme::{Palette, tokens};
 
 /// The shared surface every dropdown and the calendar float on: a filled,
@@ -48,19 +50,19 @@ const POPUP_LIST_CLASS: &str = "p-1";
 
 /// The width of a text or Library-value well.
 fn value_width() -> f32 {
-    tokens::COLUMN_MIN_W
+    tokens::EDITOR_WELL_W
 }
 
 /// The width of a numeric well: half the editor's 200 px value well, which
 /// keeps a year or a play count from wearing a text field's full width.
 fn number_width() -> f32 {
-    tokens::COLUMN_MIN_W / 2.0
+    tokens::EDITOR_WELL_W / 2.0
 }
 
 /// The width of one duration well: a third of the editor's 200 px value
 /// well, so the three sit beside each other in the form.
 fn part_width() -> f32 {
-    tokens::COLUMN_MIN_W / 3.0
+    tokens::EDITOR_WELL_W / 3.0
 }
 
 /// Start a fresh draft and open the editor.
@@ -179,7 +181,7 @@ fn header(state: UiState) -> impl IntoElement {
         .test_id("smart-editor-header")
         .child(
             text("Smart Playlists")
-                .text_xl()
+                .role_headline()
                 .text_color(move || palette.get().ink),
         )
         .child(view().flex_1())
@@ -222,8 +224,8 @@ fn name_band(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                         .placeholder("Name this playlist")
                         .test_id("smart-name")
                         .label("Playlist name")
-                        .text_sm()
-                        .w(px(tokens::COLUMN_MIN_W))
+                        .role_body()
+                        .w(px(tokens::EDITOR_WELL_W))
                         .p(px(tokens::SPACE_SM))
                         .rounded(px(tokens::RADIUS_SM))
                         .bg(move || palette.get().surface_2)
@@ -235,7 +237,7 @@ fn name_band(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
             let palette = state.palette;
             match state.smart_name_reason.get() {
                 Some(reason) => text(reason)
-                    .text_xs()
+                    .role_label()
                     .text_color(move || palette.get().error)
                     .test_id("smart-name-reason")
                     .into_element(),
@@ -258,7 +260,7 @@ fn count_line(model: Stored<UiModel>, state: UiState) -> AnyElement {
             },
         };
         text(line)
-            .text_xs()
+            .role_label()
             .text_color(move || palette.get().ink_3)
             .test_id("smart-count")
             .into_element()
@@ -435,7 +437,7 @@ fn rule_row(
             line = line
                 .child(
                     text("Not")
-                        .text_xs()
+                        .role_label()
                         .text_color(move || palette.get().ink_2),
                 )
                 .child(not_switch(state, rule, path, at))
@@ -456,7 +458,7 @@ fn rule_row(
         let reason = reason.to_owned();
         cell = cell.child(
             text(reason)
-                .text_xs()
+                .role_label()
                 .text_color(move || palette.get().error)
                 .test_id("smart-rule-reason"),
         );
@@ -693,6 +695,7 @@ fn bool_choice(
                 palette.get().surface_2
             }
         })
+        .hover_wash()
         .hover(|s| {
             s.bg(move || {
                 if active {
@@ -702,7 +705,7 @@ fn bool_choice(
                 }
             })
         })
-        .child(text(label).text_xs().text_color(move || {
+        .child(text(label).role_label().text_color(move || {
             if active {
                 palette.get().on_brand
             } else {
@@ -875,7 +878,7 @@ fn value_input(
         .placeholder(hint)
         .test_id(&id)
         .label(hint)
-        .text_sm()
+        .role_body()
         .w(px(width))
         .p(px(tokens::SPACE_XS))
         .rounded(px(tokens::RADIUS_SM))
@@ -1126,10 +1129,14 @@ fn unreadable_row(
         .test_id("smart-unreadable")
         .child(
             text(UNREADABLE_ROW_WORDS)
-                .text_xs()
+                .role_label()
                 .text_color(move || palette.get().ink_2),
         )
-        .child(text(ids).text_xs().text_color(move || palette.get().ink_3))
+        .child(
+            text(ids)
+                .role_label()
+                .text_color(move || palette.get().ink_3),
+        )
         .child(view().flex_1())
         .child(icon_button(
             palette,
@@ -1143,7 +1150,7 @@ fn unreadable_row(
         let reason = reason.to_owned();
         cell = cell.child(
             text(reason)
-                .text_xs()
+                .role_label()
                 .text_color(move || palette.get().error)
                 .test_id("smart-rule-reason"),
         );
@@ -1212,7 +1219,7 @@ fn move_controls(state: UiState, path: &[usize], at: usize) -> impl IntoElement 
 /// One half of a box's sentence.
 fn sentence(palette: Signal<Palette>, words: &'static str) -> impl IntoElement {
     text(words)
-        .text_xs()
+        .role_label()
         .text_color(move || palette.get().ink_2)
 }
 
@@ -1233,13 +1240,18 @@ fn chip(palette: Signal<Palette>, label: String, id: &'static str) -> View {
         .border(px(tokens::BORDER_HAIRLINE))
         .border_color(move || palette.get().border)
         .bg(move || palette.get().surface_2)
+        .hover_wash()
         .hover(|s| s.bg(move || palette.get().surface_3))
         .child(
             text(label)
-                .text_xs()
+                .role_label()
                 .text_color(move || palette.get().ink_2),
         )
-        .child(text("▾").text_xs().text_color(move || palette.get().ink_3))
+        .child(
+            text("▾")
+                .role_label()
+                .text_color(move || palette.get().ink_3),
+        )
 }
 
 fn button_like(
@@ -1256,10 +1268,11 @@ fn button_like(
         .px(px(tokens::SPACE_MD))
         .py(px(tokens::SPACE_XS))
         .rounded(px(tokens::RADIUS_SM))
+        .hover_wash()
         .hover(|s| s.bg(move || palette.get().row_hover))
         .child(
             text(text_label)
-                .text_xs()
+                .role_label()
                 .text_color(move || palette.get().ink_2),
         )
 }
@@ -1281,10 +1294,11 @@ fn primary_button(
         .py(px(tokens::SPACE_XS))
         .rounded(px(tokens::RADIUS_SM))
         .bg(move || palette.get().brand_primary)
+        .hover_wash()
         .hover(|s| s.bg(BRAND_400))
         .child(
             text(text_label)
-                .text_xs()
+                .role_label()
                 .text_color(move || palette.get().on_brand),
         )
 }
@@ -1302,8 +1316,11 @@ fn icon_button(
         .label(label)
         .p(px(tokens::SPACE_XS))
         .rounded(px(tokens::RADIUS_SM))
+        .hover_wash()
         .hover(|s| s.bg(move || palette.get().row_hover))
-        .child(icon(glyph, Icon::ICON_SIZE, move || palette.get().ink_3))
+        .child(icon(glyph, tokens::ICON_INLINE, move || {
+            palette.get().ink_3
+        }))
 }
 
 /// An icon control with the glyph turned by `degrees` — the vendored set has
@@ -1323,8 +1340,9 @@ fn icon_button_turned(
         .label(label)
         .p(px(tokens::SPACE_XS))
         .rounded(px(tokens::RADIUS_SM))
+        .hover_wash()
         .hover(|s| s.bg(move || palette.get().row_hover))
-        .child(icon(glyph, Icon::ICON_SIZE, move || palette.get().ink_3).rotate(deg(degrees)))
+        .child(icon(glyph, tokens::ICON_INLINE, move || palette.get().ink_3).rotate(deg(degrees)))
 }
 
 /// The Save/Cancel line at the bottom of the column — the editor's only Save.
@@ -1356,7 +1374,7 @@ fn status_line(state: UiState) -> AnyElement {
     let palette = state.palette;
     match state.smart_status.get() {
         Some(status) => text(status)
-            .text_xs()
+            .role_label()
             .text_color(move || palette.get().error)
             .test_id("smart-status")
             .into_element(),
@@ -1380,7 +1398,7 @@ fn discard_band(state: UiState) -> AnyElement {
         .child(
             text("Discard unsaved changes?")
                 .flex_1()
-                .text_sm()
+                .role_body()
                 .text_color(move || palette.get().ink_2),
         )
         .child(button_like(

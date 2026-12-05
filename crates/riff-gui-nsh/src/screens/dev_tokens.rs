@@ -14,7 +14,7 @@ use nsh_core::prelude::*;
 
 use crate::theme::Variant;
 use crate::theme::fonts::{
-    INTER_FACES, INTER_FAMILY, WEIGHT_BOLD, WEIGHT_MEDIUM, WEIGHT_REGULAR, WEIGHT_SEMIBOLD,
+    INTER_FACES, INTER_FAMILY, WEIGHT_MEDIUM, WEIGHT_REGULAR, WEIGHT_SEMIBOLD,
 };
 use crate::theme::icons::{Icon, icon};
 use crate::theme::palette::{self, Palette};
@@ -245,13 +245,12 @@ fn swatch_row(
         )
 }
 
-/// The six radius steps as chips of their own corner.
+/// The five radius steps as chips of their own corner.
 fn radii_section(palette: Signal<Palette>) -> impl IntoElement {
-    let steps: [(&str, f32); 6] = [
+    let steps: [(&str, f32); 5] = [
         ("XS", tokens::RADIUS_XS),
         ("SM", tokens::RADIUS_SM),
         ("MD", tokens::RADIUS_MD),
-        ("LG", tokens::RADIUS_LG),
         ("XL", tokens::RADIUS_XL),
         ("FULL", tokens::RADIUS_FULL),
     ];
@@ -403,7 +402,7 @@ fn icons_section(palette: Signal<Palette>) -> impl IntoElement {
                         .items_center()
                         .gap(px(tokens::SPACE_XS))
                         .w(px(72.0))
-                        .child(icon(*glyph, Icon::ICON_SIZE, move || palette.get().ink))
+                        .child(icon(*glyph, tokens::ICON_CHROME, move || palette.get().ink))
                         .child(text(name).text_xs().text_color(move || palette.get().ink_3))
                 })),
         )
@@ -497,16 +496,19 @@ fn gradient_section(palette: Signal<Palette>) -> impl IntoElement {
         )
 }
 
-/// The four vendored Inter weights, on one family line each, under the
+/// The three vendored Inter weights, on one family line each, under the
 /// family name the asset macros read from the TTFs at compile time (the
 /// one `font_family` value riff text names; registration itself happens
-/// through `assets!()`).
+/// through `assets!()`). The wordmark rides `SemiBold`, so no Bold face
+/// ships.
 fn fonts_section(palette: Signal<Palette>) -> impl IntoElement {
-    let samples: [(&str, FontWeight); 4] = [
+    let samples: [(&str, FontWeight); 3] = [
         ("Regular 400 — body text", WEIGHT_REGULAR),
         ("Medium 500 — buttons, row labels", WEIGHT_MEDIUM),
-        ("SemiBold 600 — headers, hero title", WEIGHT_SEMIBOLD),
-        ("Bold 700 — wordmark accents", WEIGHT_BOLD),
+        (
+            "SemiBold 600 — headers, hero title, wordmark",
+            WEIGHT_SEMIBOLD,
+        ),
     ];
     view()
         .flex_col()

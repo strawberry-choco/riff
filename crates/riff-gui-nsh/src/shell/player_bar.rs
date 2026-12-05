@@ -20,9 +20,10 @@ use crate::bridge::UiModel;
 use crate::bridge::covers::COVER_THUMB;
 use crate::bridge::state::UiState;
 use crate::components::cover::{self, Placeholder};
-use crate::theme::fonts::MONO_FAMILY;
 use crate::theme::icons::{Icon, icon};
+use crate::theme::motion::MotionWash;
 use crate::theme::palette::BRAND_GRADIENT;
+use crate::theme::type_roles::TypeRole;
 use crate::theme::{Palette, tokens};
 
 use super::focus;
@@ -134,7 +135,7 @@ fn info(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                 .gap(px(tokens::PLAYERBAR_LINE_GAP))
                 .child(
                     text(move || title_line(state.playback.get().current))
-                        .text_sm()
+                        .role_body()
                         .truncate()
                         .text_color(move || {
                             if state.playback.get().current.is_some() {
@@ -147,7 +148,7 @@ fn info(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                 )
                 .child(
                     text(move || meta_line(state.playback.get().current))
-                        .text_xs()
+                        .role_label()
                         .truncate()
                         .text_color(move || {
                             if state.playback.get().current.is_some() {
@@ -229,10 +230,9 @@ fn seek_row(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
         .flex_row()
         .items_center()
         .child(
-            text(move || mmss(state.playback.get().position_secs))
+            text(move || crate::components::time::clock(state.playback.get().position_secs))
                 .w(px(tokens::SEEK_TIME_LABEL_W))
-                .text_xs()
-                .font_family(MONO_FAMILY)
+                .role_readout()
                 .text_color(move || palette.get().ink_2)
                 .test_id("elapsed"),
         )
@@ -243,11 +243,10 @@ fn seek_row(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                     .playback
                     .get()
                     .duration_secs
-                    .map_or_else(|| "--:--".to_owned(), mmss)
+                    .map_or_else(|| "--:--".to_owned(), crate::components::time::clock)
             })
             .w(px(tokens::SEEK_TIME_LABEL_W))
-            .text_xs()
-            .font_family(MONO_FAMILY)
+            .role_readout()
             .text_right()
             .text_color(move || palette.get().ink_2)
             .test_id("total"),
@@ -409,12 +408,13 @@ fn primary(model: Stored<UiModel>, state: UiState, focus: super::Focus) -> impl 
         .bg_linear_to_b()
         .gradient_from(from)
         .gradient_to(to)
+        .hover_wash()
         .hover(|s| s.border_color(move || palette.get().border))
         .active(|s| s.bg_gradient_none().bg(move || palette.get().surface_3))
         .child(dynamic(move || {
             icon(
                 if playing() { Icon::Pause } else { Icon::Play },
-                tokens::PLAYERBAR_PLAY_GLYPH,
+                tokens::ICON_PRIMARY,
                 move || palette.get().on_brand,
             )
         }));
@@ -561,17 +561,12 @@ fn queue_position(state: UiState) -> impl IntoElement {
     let palette = state.palette;
     let line = move || {
         let view = state.playback.get();
-        if view.queue_len == 0 {
-            "0/0".to_owned()
-        } else {
-            format!("{}/{}", view.queue_index + 1, view.queue_len)
-        }
+        crate::components::time::queue_position(view.queue_index, view.queue_len)
     };
     text(line)
         .min_w(px(tokens::PLAYERBAR_QUEUE_LABEL_W))
         .number_of_lines(1u32)
-        .text_xs()
-        .font_family(MONO_FAMILY)
+        .role_readout()
         .text_right()
         .text_color(move || palette.get().ink_2)
         .test_id("queue-position")
@@ -704,10 +699,11 @@ fn ghost(
         .flex_shrink_0()
         .items_center()
         .justify_center()
+        .hover_wash()
         .hover(|s| s.bg(move || palette.get().surface_2))
         .active(|s| s.bg(move || palette.get().surface_3))
         .child(dynamic(move || {
-            icon(glyph(), tokens::PLAYERBAR_GLYPH, rest).group_hover(move |s| s.text_color(hot))
+            icon(glyph(), tokens::ICON_INLINE, rest).group_hover(move |s| s.text_color(hot))
         }));
     match slot {
         Some(slot) => ring(element, slot, focus, palette)
@@ -717,25 +713,13 @@ fn ghost(
     }
 }
 
-/// The bar's clock: whole seconds as `mm:ss`, zero-padded like the egui seek
-/// row's readouts so the digits keep their place as they count. `max(0.0)`
-/// bounds the value first, so the cast cannot truncate a negative into a
-/// huge magnitude.
-#[must_use]
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-pub fn mmss(secs: f32) -> String {
-    let whole = secs.max(0.0).round() as u64;
-    format!("{:02}:{:02}", whole / 60, whole % 60)
-}
-
+/// The bar's clocks live in [`crate::components::time`]: one grammar for
+/// the seek readouts, the queue position and the track-row cells.
 #[cfg(test)]
 mod tests {
-    use super::*;
-
     #[test]
-    fn the_clock_reads_zero_padded_minutes_and_seconds() {
-        assert_eq!(mmss(0.0), "00:00");
-        assert_eq!(mmss(74.4), "01:14");
-        assert_eq!(mmss(-3.0), "00:00");
+    fn the_queue_position_reads_only_while_queued() {
+        assert_eq!(crate::components::time::queue_position(0, 0), "");
+        assert_eq!(crate::components::time::queue_position(2, 12), "3/12");
     }
 }

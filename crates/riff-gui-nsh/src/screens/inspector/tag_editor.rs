@@ -22,7 +22,9 @@ use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
 use crate::model::{TAG_FIELDS, TagDraft, TagEditTarget, reads};
 use crate::theme::icons::{Icon, icon};
+use crate::theme::motion::MotionWash;
 use crate::theme::tokens;
+use crate::theme::type_roles::TypeRole;
 
 /// How often the mounted editor asks the tag-edit service for outcomes.
 const POLL: std::time::Duration = std::time::Duration::from_millis(150);
@@ -155,7 +157,7 @@ pub fn form(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                 .gap(px(tokens::SPACE_XS))
                 .child(
                     text(*label)
-                        .text_xs()
+                        .role_label()
                         .text_color(move || palette.get().ink_3),
                 )
                 .child(
@@ -168,7 +170,7 @@ pub fn form(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                         .placeholder(placeholder)
                         .test_id(&format!("tag-field-{index}"))
                         .label(*label)
-                        .text_sm()
+                        .role_body()
                         .p(px(tokens::SPACE_SM))
                         .rounded(px(tokens::RADIUS_SM))
                         .bg(move || palette.get().surface_2)
@@ -188,7 +190,7 @@ pub fn form(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                 .child(
                     text("EDIT TAGS")
                         .flex_1()
-                        .text_xs()
+                        .role_label()
                         .text_color(move || palette.get().ink_3),
                 )
                 .child(
@@ -198,8 +200,9 @@ pub fn form(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                         .label("Cancel tag edit")
                         .p(px(tokens::SPACE_SM))
                         .rounded(px(tokens::RADIUS_FULL))
+                        .hover_wash()
                         .hover(|s| s.bg(move || palette.get().row_hover))
-                        .child(icon(Icon::Close, Icon::ICON_SIZE, move || {
+                        .child(icon(Icon::Close, tokens::ICON_INLINE, move || {
                             palette.get().ink_2
                         })),
                 ),
@@ -216,7 +219,7 @@ pub fn form(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                 .bg(move || palette.get().brand_primary)
                 .child(
                     text(save_label)
-                        .text_xs()
+                        .role_label()
                         .text_color(move || palette.get().on_brand),
                 ),
         )
@@ -225,7 +228,7 @@ pub fn form(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                 return view().into_element();
             };
             text(move || status.clone())
-                .text_xs()
+                .role_label()
                 .text_color(move || palette.get().ink_2)
                 .test_id("tag-status")
                 .into_element()

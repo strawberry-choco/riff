@@ -50,6 +50,15 @@ pub fn App() -> impl IntoElement {
         palette.set(mode.palette());
         state.appearance.set(mode);
     }
+    // The persisted Reduce Motion flag mirrors into the motion helper, so a
+    // session that starts with the preference set never paints a transient
+    // tween before the toggle is touched. Mirror after the high-contrast
+    // read; the flag is independent of the palette write above.
+    let reduce_motion = model.with(|m| {
+        use riff_backend::app::MutexExt;
+        m.rt.library.lock_or_recover().ui_flags.reduce_motion
+    });
+    crate::theme::motion::set_reduce_motion(reduce_motion);
 
     // The window's own scheme follows the palette, not the desktop's. The
     // platform paints the caption buttons over the title bar (and the

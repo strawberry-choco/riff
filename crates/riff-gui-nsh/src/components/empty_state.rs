@@ -7,6 +7,7 @@ use nsh_core::prelude::*;
 
 use crate::theme::icons::{Icon, icon};
 use crate::theme::tokens;
+use crate::theme::type_roles::TypeRole;
 
 /// The empty state: glyph, title, hint. The title is the surface's own
 /// words; the hint says what would fill the space, produced lazily so a
@@ -57,15 +58,19 @@ fn block(
         .justify_center()
         .gap(px(tokens::SPACE_SM))
         .test_id("empty-state")
-        .child(icon(Icon::Music, Icon::ICON_SIZE, move || {
+        .child(icon(Icon::Music, tokens::ICON_INLINE, move || {
             palette.get().ink_3
         }))
         .child(
             text(title)
-                .text_sm()
+                .role_body()
                 .text_color(move || palette.get().ink_2),
         )
-        .child(text(hint).text_xs().text_color(move || palette.get().ink_3));
+        .child(
+            text(hint)
+                .role_label()
+                .text_color(move || palette.get().ink_3),
+        );
     if let Some(action) = action {
         block = block.child(action);
     }

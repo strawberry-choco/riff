@@ -26,9 +26,10 @@ use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
 use crate::model::SettingsPage;
 use crate::theme::Palette;
-use crate::theme::fonts::{INTER_FAMILY, WEIGHT_MEDIUM, WEIGHT_SEMIBOLD};
 use crate::theme::icons::{Icon, icon};
+use crate::theme::motion::MotionWash;
 use crate::theme::tokens;
+use crate::theme::type_roles::TypeRole;
 
 /// The screen: the page list beside the selected page.
 pub fn screen(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
@@ -74,15 +75,13 @@ fn header(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                 .gap(px(tokens::SPACE_XS))
                 .child(
                     text(move || state.settings_page.get().label().to_owned())
-                        .text_xl()
-                        .font_family(INTER_FAMILY)
-                        .font_weight(WEIGHT_SEMIBOLD)
+                        .role_headline()
                         .text_color(move || palette.get().ink)
                         .test_id("settings-title"),
                 )
                 .child(
                     text(move || blurb(state.settings_page.get()).to_owned())
-                        .text_xs()
+                        .role_label()
                         .text_color(move || palette.get().ink_3),
                 ),
         )
@@ -97,13 +96,14 @@ fn header(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                 .px(px(tokens::SPACE_MD))
                 .py(px(tokens::SPACE_SM))
                 .rounded(px(tokens::RADIUS_SM))
+                .hover_wash()
                 .hover(|s| s.bg(move || palette.get().row_hover))
-                .child(icon(Icon::ArrowLeft, tokens::TEXT_SM, move || {
+                .child(icon(Icon::ArrowLeft, tokens::ICON_INLINE, move || {
                     palette.get().ink_2
                 }))
                 .child(
                     text("Back")
-                        .text_sm()
+                        .role_body()
                         .text_color(move || palette.get().ink_2),
                 ),
         )
@@ -124,7 +124,7 @@ fn blurb(page: SettingsPage) -> &'static str {
 fn nav(state: UiState) -> impl IntoElement {
     let palette = state.palette;
     view()
-        .w(px(tokens::COLUMN_MIN_W))
+        .w(px(tokens::SETTINGS_RAIL_W))
         .flex_col()
         .gap(px(tokens::SPACE_XS))
         .p(px(tokens::SPACE_LG))
@@ -134,8 +134,7 @@ fn nav(state: UiState) -> impl IntoElement {
         .test_id("settings-nav")
         .child(
             text("SETTINGS")
-                .text_xs()
-                .font_weight(WEIGHT_MEDIUM)
+                .role_label_strong()
                 .px(px(tokens::SPACE_SM))
                 .py(px(tokens::SPACE_SM))
                 .text_color(move || palette.get().ink_3),
@@ -168,15 +167,16 @@ fn nav_row(state: UiState, page: SettingsPage) -> impl IntoElement {
                 transparent_black()
             }
         })
+        .hover_wash()
         .hover(|s| s.bg(move || palette.get().row_hover))
-        .child(icon(page_icon(page), Icon::ICON_SIZE, move || {
+        .child(icon(page_icon(page), tokens::ICON_INLINE, move || {
             if active() {
                 palette.get().ink
             } else {
                 palette.get().ink_2
             }
         }))
-        .child(text(page.label()).text_sm().text_color(move || {
+        .child(text(page.label()).role_body().text_color(move || {
             if active() {
                 palette.get().ink
             } else {
@@ -258,8 +258,7 @@ pub(crate) fn section(
         .bg(move || palette.get().surface)
         .child(
             text(title)
-                .text_xs()
-                .font_weight(WEIGHT_MEDIUM)
+                .role_label_strong()
                 .text_color(move || palette.get().ink_3)
                 .px(px(tokens::SPACE_XL))
                 .pt(px(tokens::SPACE_LG))
@@ -296,10 +295,14 @@ pub(crate) fn setting_row(
                 .flex_1()
                 .flex_col()
                 .gap(px(tokens::SPACE_XS))
-                .child(text(label).text_sm().text_color(move || palette.get().ink))
+                .child(
+                    text(label)
+                        .role_body()
+                        .text_color(move || palette.get().ink),
+                )
                 .children((!detail.is_empty()).then(|| {
                     text(detail)
-                        .text_xs()
+                        .role_label()
                         .text_color(move || palette.get().ink_3)
                 })),
         )
@@ -323,12 +326,12 @@ pub(crate) fn value_row(
         .child(
             text(label)
                 .flex_1()
-                .text_sm()
+                .role_body()
                 .text_color(move || palette.get().ink),
         )
         .child(
             text(value)
-                .text_sm()
+                .role_body()
                 .text_color(move || palette.get().ink_2),
         )
 }
@@ -489,7 +492,7 @@ fn button(
         .px(px(tokens::SPACE_MD))
         .py(px(tokens::SPACE_SM))
         .rounded(px(tokens::RADIUS_SM))
-        .child(text(label).text_sm().text_color(move || match kind {
+        .child(text(label).role_body().text_color(move || match kind {
             ButtonKind::Primary => palette.get().on_brand,
             ButtonKind::Danger => palette.get().error,
             ButtonKind::Secondary => palette.get().ink_2,
@@ -502,6 +505,7 @@ fn button(
                 ButtonKind::Danger => palette.get().line,
                 _ => palette.get().border,
             })
+            .hover_wash()
             .hover(|s| s.bg(move || palette.get().row_hover)),
     }
 }
@@ -543,8 +547,9 @@ pub(crate) fn choice_row(
                         transparent_black()
                     }
                 })
+                .hover_wash()
                 .hover(|s| s.bg(move || palette.get().row_hover))
-                .child(text(text_label).text_sm().text_color(move || {
+                .child(text(text_label).role_body().text_color(move || {
                     if selected {
                         palette.get().ink
                     } else {
@@ -558,7 +563,11 @@ pub(crate) fn choice_row(
         .gap(px(tokens::SPACE_MD))
         .py(px(tokens::SPACE_SM))
         .test_id(id)
-        .child(text(label).text_sm().text_color(move || palette.get().ink))
+        .child(
+            text(label)
+                .role_body()
+                .text_color(move || palette.get().ink),
+        )
         .child(view().flex_row().child(segments))
 }
 
@@ -573,7 +582,7 @@ pub(crate) fn status_line(
         return view().into_element();
     };
     text(message)
-        .text_xs()
+        .role_label()
         .text_color(move || palette.get().ink_2)
         .test_id(id)
         .into_element()

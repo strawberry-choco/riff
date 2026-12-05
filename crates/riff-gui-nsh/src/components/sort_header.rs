@@ -26,7 +26,9 @@ use crate::bridge::state::UiState;
 use crate::components::track_row::RowMode;
 use crate::model::StageKind;
 use crate::theme::icons::{Icon, icon};
+use crate::theme::motion::MotionWash;
 use crate::theme::tokens;
+use crate::theme::type_roles::TypeRole;
 
 /// Every order the menu offers, field by field and direction by direction.
 pub(crate) const TRACK_SORTS: [TrackSort; 10] = [
@@ -122,11 +124,12 @@ pub fn entity_sort_bar(
                     .rounded(px(tokens::RADIUS_SM))
                     .test_id("entity-sort")
                     .label(move || entity_label(desc()).1)
+                    .hover_wash()
                     .hover(|s| s.bg(move || palette.get().row_hover))
                     .on_press(move || toggle_entity_sort(model, root))
                     .child(
                         text(move || entity_label(desc()).0)
-                            .text_xs()
+                            .role_label()
                             .text_color(move || palette.get().ink_3)
                             .test_id("entity-sort-label"),
                     ),
@@ -306,6 +309,7 @@ fn order_control(model: Stored<UiModel>, state: UiState, number_column: bool) ->
         .rounded(px(tokens::RADIUS_XS))
         .test_id("track-sort")
         .label(move || format!("Sort tracks, now {}", item_label(sort.get())))
+        .hover_wash()
         .hover(|s| s.bg(move || palette.get().row_hover))
         .on_press(move |event: &PressEvent| {
             open_sort_menu(model, sort.get(), event.page_position);
@@ -313,13 +317,13 @@ fn order_control(model: Stored<UiModel>, state: UiState, number_column: bool) ->
         .child(
             when(shows_file_order, move || {
                 text(move || file_order_label(sort.get()))
-                    .text_xs()
+                    .role_label()
                     .text_color(move || palette.get().ink_3)
                     .test_id("track-sort-label")
                     .into_element()
             })
             .otherwise(move || {
-                icon(Icon::Sort, tokens::TEXT_XS, move || palette.get().ink_3).into_element()
+                icon(Icon::Sort, tokens::ICON_MICRO, move || palette.get().ink_3).into_element()
             }),
         )
 }
@@ -352,9 +356,10 @@ fn field_cell(model: Stored<UiModel>, state: UiState, field: SortField) -> impl 
         SortField::Duration => "header-time",
     })
     .label(move || format!("Sort by {}", field.name()))
+    .hover_wash()
     .hover(|s| s.bg(move || palette.get().row_hover))
     .on_press(move || set_sort(model, field.pressed(sort.get())))
-    .child(label.text_xs().text_color(move || {
+    .child(label.role_label().text_color(move || {
         if field.holds(sort.get()) {
             palette.get().ink_2
         } else {

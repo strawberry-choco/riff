@@ -39,7 +39,9 @@ use crate::components::cover;
 use crate::components::empty_state;
 use crate::model::{TagDraft, TagEditTarget, album_word, reads, track_word};
 use crate::theme::icons::{Icon, icon};
+use crate::theme::motion::MotionWash;
 use crate::theme::tokens;
+use crate::theme::type_roles::TypeRole;
 
 pub mod tag_editor;
 
@@ -238,7 +240,7 @@ fn header(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
             .child(
                 text(readout.kind.label())
                     .flex_1()
-                    .text_xs()
+                    .role_label()
                     .text_color(move || palette.get().ink_3)
                     .test_id("inspector-kind"),
             )
@@ -260,8 +262,9 @@ fn close_control(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
         .items_center()
         .justify_center()
         .rounded(px(tokens::RADIUS_SM))
+        .hover_wash()
         .hover(|s| s.bg(move || palette.get().row_hover))
-        .child(icon(Icon::Close, tokens::TEXT_SM, move || {
+        .child(icon(Icon::Close, tokens::ICON_INLINE, move || {
             palette.get().ink_3
         }))
 }
@@ -365,12 +368,12 @@ fn readout_view(model: Stored<UiModel>, state: UiState, readout: Readout) -> imp
         )
         .child(
             text(move || title.clone())
-                .text_xl()
+                .role_headline()
                 .test_id("inspector-title"),
         )
         .child(
             text(move || subtitle.clone())
-                .text_sm()
+                .role_body()
                 .text_color(move || palette.get().ink_2)
                 .test_id("inspector-subtitle"),
         )
@@ -400,7 +403,7 @@ fn tag_section(
                 .child(
                     text("TAGS")
                         .flex_1()
-                        .text_xs()
+                        .role_label()
                         .text_color(move || palette.get().ink_3),
                 )
                 .child(
@@ -431,8 +434,9 @@ fn edit_control(
         .label("Edit tags")
         .p(px(tokens::SPACE_XS))
         .rounded(px(tokens::RADIUS_SM))
+        .hover_wash()
         .hover(|s| s.bg(move || palette.get().row_hover))
-        .child(icon(Icon::Pencil, Icon::ICON_SIZE, move || {
+        .child(icon(Icon::Pencil, tokens::ICON_INLINE, move || {
             palette.get().ink_2
         }))
 }
@@ -454,12 +458,12 @@ fn tag_row(palette: Signal<crate::theme::Palette>, row: TagRow) -> impl IntoElem
         .gap(px(tokens::SPACE_XS))
         .child(
             text(label)
-                .text_xs()
+                .role_label()
                 .text_color(move || palette.get().ink_3),
         )
         .child(
             text(move || line.clone())
-                .text_sm()
+                .role_body()
                 .text_color(move || {
                     let palette = palette.get();
                     if muted { palette.ink_3 } else { palette.ink }
@@ -486,7 +490,7 @@ fn detail_bubble(palette: Signal<crate::theme::Palette>, detail: String) -> impl
         .test_id("inspector-tag-detail")
         .child(
             text(move || detail.clone())
-                .text_xs()
+                .role_label()
                 .text_color(move || palette.get().ink_2),
         )
 }
@@ -502,7 +506,7 @@ fn details_view(
         .test_id("inspector-details")
         .child(
             text("DETAILS")
-                .text_xs()
+                .role_label()
                 .text_color(move || palette.get().ink_3),
         )
         .children(rows.into_iter().map(move |row| detail_row(palette, row)))
@@ -519,12 +523,12 @@ fn detail_row(
         .gap(px(tokens::SPACE_XS))
         .child(
             text(label)
-                .text_xs()
+                .role_label()
                 .text_color(move || palette.get().ink_3),
         )
         .child(
             text(move || value.clone())
-                .text_sm()
+                .role_body()
                 .truncate()
                 .text_color(move || palette.get().ink)
                 .test_id("inspector-detail"),
@@ -573,7 +577,7 @@ fn album_readout(views: &mut SessionViews, artist: &str, title: &str) -> Option<
         |total| {
             format!(
                 "{count} \u{b7} {}",
-                crate::shell::player_bar::mmss(total.as_secs_f32())
+                crate::components::time::clock(total.as_secs_f32())
             )
         },
     );

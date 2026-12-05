@@ -28,7 +28,9 @@ use crate::model::{EntityView, StageKind, StageRows, stage_plan_parts};
 use crate::screens::library::list::{self, Listing, remember_position, restore_position};
 use crate::screens::library::search;
 use crate::shell::Focus;
+use crate::theme::motion::MotionWash;
 use crate::theme::tokens;
+use crate::theme::type_roles::TypeRole;
 
 /// The single-list stage's shell: the listing beside the inspector — the
 /// flat stage's shape, the Folders stage's and the smart-list stages'. The
@@ -382,6 +384,7 @@ fn entity_row(
                 transparent_black()
             }
         })
+        .hover_wash()
         .hover(|s| s.bg(move || palette.get().row_hover))
         .on_press(move || {
             if let Some((level, selection)) =
@@ -423,14 +426,14 @@ fn entity_row(
                 .flex_col()
                 .child(
                     text(move || label_facts().map_or_else(String::new, |row| row.label))
-                        .text_sm()
+                        .role_body()
                         .truncate()
                         .text_color(move || palette.get().ink)
                         .test_id("entity-label"),
                 )
                 .child(
                     text(move || detail_facts().map_or_else(String::new, |row| row.detail))
-                        .text_xs()
+                        .role_label()
                         .truncate()
                         .text_color(move || palette.get().ink_3)
                         .test_id("entity-detail"),

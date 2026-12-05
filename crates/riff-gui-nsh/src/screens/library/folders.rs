@@ -29,7 +29,9 @@ use crate::components::empty_state;
 use crate::components::track_row::{RowMode, TrackRowView, row_of};
 use crate::model::reads;
 use crate::theme::icons::{Icon, icon};
+use crate::theme::motion::MotionWash;
 use crate::theme::tokens;
+use crate::theme::type_roles::TypeRole;
 
 /// The node indent: one spacing step per tree level — the token scale
 /// stepped, never a raw literal.
@@ -181,6 +183,7 @@ fn folder_row(
                 transparent_black()
             }
         })
+        .hover_wash()
         .hover(|s| s.bg(move || palette.get().row_hover))
         .on_press(move || toggle_folder(model, press_path.clone()))
         .on_context_menu(move |event: &ContextMenuEvent| {
@@ -202,7 +205,7 @@ fn folder_row(
         )
         .child(
             text(label)
-                .text_sm()
+                .role_body()
                 .truncate()
                 .text_color(move || palette.get().ink_2)
                 .test_id("folder-label"),

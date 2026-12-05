@@ -252,11 +252,11 @@
       },
       "headline": {
         "displayName": "Headline",
-        "purpose": "Settings page title."
+        "purpose": "The current screen or panel title: settings, a playlist, a smart list, the rule editor, the inspector. One per screen."
       },
       "title": {
         "displayName": "Title",
-        "purpose": "The riff wordmark."
+        "purpose": "The riff wordmark; the one size outside the four steps."
       },
       "body": {
         "displayName": "Body",

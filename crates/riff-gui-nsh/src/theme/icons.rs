@@ -104,12 +104,6 @@ pub enum Icon {
 }
 
 impl Icon {
-    /// The natural 24 pt size every Lucide source carries
-    /// (`viewBox 0 0 24 24`), the size an unstyled glyph lays out at.
-    /// Exposed so a call site can name the icon scale's base instead of a
-    /// bare 24.0.
-    pub const ICON_SIZE: f32 = 24.0;
-
     /// Every glyph the shell vendors; later tickets pick from this list.
     pub const ALL: &'static [Icon] = &[
         Icon::ArrowLeft,

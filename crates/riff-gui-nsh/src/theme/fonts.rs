@@ -42,18 +42,17 @@ pub const INTER_REGULAR: FontAsset = asset!("fonts/Inter-Regular.ttf");
 /// (`font-medium`).
 pub const INTER_MEDIUM: FontAsset = asset!("fonts/Inter-Medium.ttf");
 
-/// The vendored Inter `SemiBold` face — section headers, h1s, the Now
-/// Playing title (`font-semibold`).
+/// The vendored Inter `SemiBold` face — section headers, screen titles,
+/// the Now Playing title, the wordmark (`font-semibold`).
 pub const INTER_SEMIBOLD: FontAsset = asset!("fonts/Inter-SemiBold.ttf");
 
-/// The vendored Inter Bold face — the wordmark accent (`font-bold`).
-pub const INTER_BOLD: FontAsset = asset!("fonts/Inter-Bold.ttf");
-
 /// Every vendored Inter face; Regular comes first and doubles as the
-/// primary face `theme.json`'s `font-sans` names.
-pub const INTER_FACES: [FontAsset; 4] = [INTER_REGULAR, INTER_MEDIUM, INTER_SEMIBOLD, INTER_BOLD];
+/// primary face `theme.json`'s `font-sans` names. Three weights ship: the
+/// wordmark rides `SemiBold`, so no Bold face exists (DESIGN.md's weight
+/// scale ends at 600).
+pub const INTER_FACES: [FontAsset; 3] = [INTER_REGULAR, INTER_MEDIUM, INTER_SEMIBOLD];
 
-/// Registers the four vendored Inter weights under [`INTER_FAMILY`]. Called
+/// Registers the three vendored Inter weights under [`INTER_FAMILY`]. Called
 /// once at startup, before the first frame; text naming the family lays out
 /// with them from then on. Each registration's answer is awaited in a task
 /// so a failed face is a log line, never a silent fallback to the system
@@ -72,10 +71,6 @@ pub fn register_inter_fonts() {
             INTER_SEMIBOLD,
             include_bytes!("../../assets/fonts/Inter-SemiBold.ttf").as_slice(),
         ),
-        (
-            INTER_BOLD,
-            include_bytes!("../../assets/fonts/Inter-Bold.ttf").as_slice(),
-        ),
     ] {
         debug_assert_eq!(face.family, INTER_FAMILY);
         let face_name = face.family;
@@ -92,7 +87,6 @@ pub fn register_inter_fonts() {
 pub const WEIGHT_REGULAR: FontWeight = FontWeight::NORMAL;
 /// Inter Medium, the weight the egui store maps buttons and row labels to.
 pub const WEIGHT_MEDIUM: FontWeight = FontWeight::MEDIUM;
-/// Inter `SemiBold`, the weight of section headers and the hero title.
+/// Inter `SemiBold`, the weight of section headers, screen titles and the
+/// hero title — and the wordmark, so it is the heaviest face shipped.
 pub const WEIGHT_SEMIBOLD: FontWeight = FontWeight::SEMIBOLD;
-/// Inter Bold, the wordmark accent's weight.
-pub const WEIGHT_BOLD: FontWeight = FontWeight::BOLD;

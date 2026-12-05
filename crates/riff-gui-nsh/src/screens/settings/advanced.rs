@@ -8,6 +8,7 @@ use riff_backend::app::replaygain_pass::PassCommand;
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
 use crate::theme::tokens;
+use crate::theme::type_roles::TypeRole;
 
 use super::{action_row, section, setting_row, status_line, toggle_row};
 
@@ -148,7 +149,7 @@ fn pass_card(model: Stored<UiModel>, state: UiState) -> AnyElement {
                 .py(px(tokens::SPACE_SM))
                 .child(
                     text("Measure the whole library and write the values you pick.")
-                        .text_xs()
+                        .role_label()
                         .text_color(move || palette.get().ink_3),
                 )
                 .into_element(),
@@ -206,13 +207,13 @@ fn pass_card(model: Stored<UiModel>, state: UiState) -> AnyElement {
                 ))
                 .child(
                     text(progress)
-                        .text_xs()
+                        .role_label()
                         .text_color(move || palette.get().ink_3)
                         .test_id("settings-pass-progress"),
                 )
                 .children(running().then(|| {
                     text("Running")
-                        .text_xs()
+                        .role_label()
                         .text_color(move || palette.get().brand_primary)
                 }))
                 .into_element(),

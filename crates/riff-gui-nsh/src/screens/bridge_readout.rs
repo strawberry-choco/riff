@@ -18,8 +18,8 @@ use riff_backend::app::MutexExt;
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
-use crate::theme::fonts::{INTER_FAMILY, WEIGHT_SEMIBOLD};
 use crate::theme::tokens;
+use crate::theme::type_roles::TypeRole;
 
 /// The readout's control surface: mod+alt+r toggles it. It starts hidden, so
 /// debug builds open on the shell; the fixture stays reachable on mod+alt+t.
@@ -51,9 +51,7 @@ pub fn readout(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
 /// The header.
 fn title(state: UiState) -> impl IntoElement {
     text("riff bridge — playback readout (debug)")
-        .text_xl()
-        .font_family(INTER_FAMILY)
-        .font_weight(WEIGHT_SEMIBOLD)
+        .role_headline()
         .text_color(move || state.palette.get().ink)
 }
 
@@ -72,7 +70,7 @@ fn playback_line(state: UiState) -> impl IntoElement {
             v.muted,
         )
     };
-    text(line).text_sm().test_id("playback")
+    text(line).role_body().test_id("playback")
 }
 
 /// The queue line: position in queue, shuffle and repeat.
@@ -84,7 +82,7 @@ fn queue_line(state: UiState) -> impl IntoElement {
             v.queue_index, v.queue_len, v.shuffle, v.repeat
         )
     };
-    text(line).text_sm().test_id("queue")
+    text(line).role_body().test_id("queue")
 }
 
 /// The current track line.
@@ -99,7 +97,7 @@ fn track_line(state: UiState) -> impl IntoElement {
             },
         )
     };
-    text(line).text_sm().test_id("track")
+    text(line).role_body().test_id("track")
 }
 
 /// The revisions line: the counters a screen's `dynamic` blocks read.
@@ -112,7 +110,7 @@ fn revisions_line(state: UiState) -> impl IntoElement {
             state.covers.get(),
         )
     };
-    text(line).text_sm().test_id("revisions")
+    text(line).role_body().test_id("revisions")
 }
 
 /// The last typed notice, if any.
@@ -123,7 +121,7 @@ fn notice_line(state: UiState) -> impl IntoElement {
             |notice| format!("notice {:?}: {}", notice.severity, notice.message),
         )
     };
-    text(line).text_sm().test_id("notice")
+    text(line).role_body().test_id("notice")
 }
 
 /// The transport button row. Each handler dispatches through the model's

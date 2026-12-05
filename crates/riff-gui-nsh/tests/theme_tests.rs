@@ -244,21 +244,20 @@ fn the_token_scale_matches_the_egui_store() {
         ("RADIUS_XS", tokens::RADIUS_XS, 3.0),
         ("RADIUS_SM", tokens::RADIUS_SM, 6.0),
         ("RADIUS_MD", tokens::RADIUS_MD, 10.0),
-        ("RADIUS_LG", tokens::RADIUS_LG, 14.0),
         ("RADIUS_XL", tokens::RADIUS_XL, 18.0),
         ("RADIUS_FULL", tokens::RADIUS_FULL, 999.0),
         ("SPACE_XS", tokens::SPACE_XS, 4.0),
         ("SPACE_SM", tokens::SPACE_SM, 6.0),
         ("SPACE_MD", tokens::SPACE_MD, 8.0),
         ("SPACE_LG", tokens::SPACE_LG, 12.0),
-        ("MOTION_DEFAULT", tokens::MOTION_DEFAULT, 0.18),
-        ("MOTION_HOVER", tokens::MOTION_HOVER, 0.10),
-        ("MOTION_REDUCED", tokens::MOTION_REDUCED, 0.0),
+        ("MOTION_DEFAULT_MS", tokens::MOTION_DEFAULT_MS, 180.0),
+        ("MOTION_HOVER_MS", tokens::MOTION_HOVER_MS, 100.0),
+        ("MOTION_REDUCED_MS", tokens::MOTION_REDUCED_MS, 0.0),
         ("TITLEBAR_H", tokens::TITLEBAR_H, 56.0),
         ("SIDEBAR_W", tokens::SIDEBAR_W, 280.0),
         ("COLUMN_WIDTH", tokens::COLUMN_WIDTH, 280.0),
-        ("COLUMN_MIN_W", tokens::COLUMN_MIN_W, 200.0),
-        ("LAST_COLUMN_MIN_W", tokens::LAST_COLUMN_MIN_W, 320.0),
+        ("SETTINGS_RAIL_W", tokens::SETTINGS_RAIL_W, 200.0),
+        ("EDITOR_WELL_W", tokens::EDITOR_WELL_W, 200.0),
         ("INSPECTOR_WIDTH", tokens::INSPECTOR_WIDTH, 300.0),
         ("PLAYERBAR_H", tokens::PLAYERBAR_H, 88.0),
     ] {
@@ -277,9 +276,9 @@ fn the_token_scale_matches_the_egui_store() {
 /// has only color and flag fields, and `slots` covers every color.
 #[test]
 fn reduce_motion_is_not_a_color() {
-    assert!((tokens::MOTION_DEFAULT - 0.18).abs() < f32::EPSILON);
-    assert!((tokens::MOTION_HOVER - 0.10).abs() < f32::EPSILON);
-    assert!((tokens::MOTION_REDUCED - 0.0).abs() < f32::EPSILON);
+    assert!((tokens::MOTION_DEFAULT_MS - 180.0).abs() < f32::EPSILON);
+    assert!((tokens::MOTION_HOVER_MS - 100.0).abs() < f32::EPSILON);
+    assert!((tokens::MOTION_REDUCED_MS - 0.0).abs() < f32::EPSILON);
     let _ = slots(&Palette::dark());
 }
 

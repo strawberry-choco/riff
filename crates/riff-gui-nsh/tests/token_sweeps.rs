@@ -118,12 +118,79 @@ fn numeric_spacing(line: &str) -> bool {
     })
 }
 
+/// A raw nsh text-preset class or a raw weight/family setter: the things a
+/// view must not do when roles exist. The class list is **every** nsh
+/// text preset (the four steps plus the in-between ones a drift could hide
+/// in), so an off-scale size cannot slip through as a "variant"; weight and
+/// family setters are banned because the role owns both. `text_size` stays
+/// legal — it is how the placeholder and playing glyphs size their
+/// drawings, which is not a text tier.
+const RAW_TYPE: [&str; 15] = [
+    ".text_xs",
+    ".text_sm",
+    ".text_base",
+    ".text_lg",
+    ".text_xl",
+    ".text_2xl",
+    ".text_3xl",
+    ".text_4xl",
+    ".text_5xl",
+    ".text_6xl",
+    ".text_7xl",
+    ".text_8xl",
+    ".text_9xl",
+    ".font_weight(",
+    ".font_family(",
+];
+
+/// True when a line applies a raw type setting instead of a role. The
+/// prefix form (`.text_xs`) is deliberately broader than the exhaustive
+/// call list — a variant the list misses still trips the scan.
+fn raw_type_class(line: &str) -> bool {
+    RAW_TYPE.iter().any(|call| line.contains(call))
+}
+
+/// The files allowed to name a raw type setting: the token store that
+/// declares the scale, the fixture that demonstrates every scale step, and
+/// the type-roles file whose whole job is mapping sizes to roles. Every
+/// other file must chain a role.
+const TYPE_EXEMPT_FILES: [&str; 3] = ["dev_tokens.rs", "tokens.rs", "type_roles.rs"];
+
+/// True when a line applies a raw type class from a file that is not
+/// allowed to.
+fn raw_type_outside_store(lines: &[&(std::path::PathBuf, usize, String)]) -> Vec<String> {
+    violations(
+        raw_type_class,
+        lines.iter().filter_map(|entry| {
+            let (path, _, _) = entry;
+            if path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| TYPE_EXEMPT_FILES.contains(&name))
+            {
+                None
+            } else {
+                Some(*entry)
+            }
+        }),
+    )
+}
 /// Every `(path, line number, trimmed source)` triple the sweeps judge:
 /// `.rs` files under this crate's `src`, minus the store files, minus
 /// comment lines, so prose may name the APIs a sweep bans.
 fn source_lines() -> Vec<(std::path::PathBuf, usize, String)> {
     /// The store files the sweeps skip: the ported design system itself.
-    const EXEMPT_FILES: [&str; 4] = ["palette.rs", "tokens.rs", "fonts.rs", "icons.rs"];
+    /// `type_roles.rs` (the size/weight/family contract) and `motion.rs`
+    /// (the duration helpers) are store too — they style by construction,
+    /// exactly what the sweeps exempt the store for.
+    const EXEMPT_FILES: [&str; 6] = [
+        "palette.rs",
+        "tokens.rs",
+        "fonts.rs",
+        "icons.rs",
+        "type_roles.rs",
+        "motion.rs",
+    ];
 
     fn scan_dir(
         exempt: &[&str],
@@ -212,6 +279,21 @@ fn test_view_code_sets_no_spacing_by_number() {
     );
 }
 
+/// No file outside the store + fixture names a raw text class: a view
+/// applies a role (`.role_label()`, …), so hierarchy cannot drift back to
+/// ad-hoc `.text_xs()` calls.
+#[test]
+fn test_view_code_names_raw_type_classes_nowhere() {
+    let lines = source_lines();
+    let violations = raw_type_outside_store(&lines.iter().collect::<Vec<_>>());
+    assert!(
+        violations.is_empty(),
+        "text applies a role (type_roles.rs), not a raw size class (ADR 0004); \
+         found raw classes:\n{}",
+        violations.join("\n")
+    );
+}
+
 /// The color sweep flags derivations, not channel reads.
 #[test]
 fn test_the_color_sweep_flags_constructions_and_derivations() {
@@ -283,6 +365,25 @@ fn test_the_dimension_sweep_flags_f32_consts_only() {
             !dimension_declaration(benign),
             "sweep false-positives {benign}"
         );
+    }
+}
+
+/// The type sweep flags raw size classes, not roles or prose.
+#[test]
+fn test_the_type_sweep_flags_raw_classes_only() {
+    for offender in [
+        "    .child(text(title).text_xl().text_color(ink))",
+        "        .text_3xl()",
+        "    text(label).text_sm()",
+    ] {
+        assert!(raw_type_class(offender), "sweep misses {offender}");
+    }
+    for benign in [
+        "    .child(text(title).role_headline().text_color(ink))",
+        "        .role_readout()",
+        "    text(\"text-xs — 12px muted labels\")",
+    ] {
+        assert!(!raw_type_class(benign), "sweep false-positives {benign}");
     }
 }
 

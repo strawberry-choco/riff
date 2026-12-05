@@ -17,16 +17,23 @@ use riff_backend::domain::{PlaylistId, TrackId};
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
 use crate::components::empty_state;
-use crate::components::track_row::{RowMode, TrackRowView, row_of_in, sequence_cell};
+use crate::components::track_row::{RowMode, TrackRowView, row_of_in, select_track, sequence_cell};
+use crate::menus::track::{self, TrackMenuSubject};
 use crate::model::{PlaylistDetail, PlaylistRowView, reads};
+use crate::shell::actions::RowVerb;
+use crate::shell::{Focus, Slot, tab_ring};
 use crate::theme::icons::{Icon, icon};
 use crate::theme::motion::MotionWash;
 use crate::theme::tokens;
 use crate::theme::type_roles::TypeRole;
 
-/// The stage: header, rename/confirm bands, the rows.
-pub fn stage(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
+/// The stage: header, rename/confirm bands, the rows. `focus` is the shell's
+/// traversal: every entry, the dangling ones included, paints the cursor
+/// ring and reveals on a step.
+pub fn stage(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl IntoElement {
     let palette = state.palette;
+    let list = element_ref();
+    reveal(state, focus, list);
     view()
         .flex_1()
         .flex_col()
@@ -35,7 +42,24 @@ pub fn stage(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
         .child(dynamic(move || header(model, state)))
         .child(dynamic(move || rename_band(model, state)))
         .child(dynamic(move || delete_band(model, state)))
-        .child(dynamic(move || body(model, state)))
+        .child(dynamic(move || body(model, state, focus, list)))
+}
+
+/// Scroll the focused entry into the middle of the list. The effect watches
+/// the cursor and the detail's length: a step reveals, and a remove that
+/// shortens the list re-runs the clamp's landing.
+fn reveal(state: UiState, focus: Focus, list: ElementRef) {
+    effect(move || {
+        let _ = state.playlist_detail.get().map(|detail| detail.rows.len());
+        if let Some(Slot::Stage { column: 0, row }) = focus.slot() {
+            list.scroll_to_index(
+                u32::try_from(row).unwrap_or(u32::MAX),
+                percentage(0.5),
+                px(0.0),
+                false,
+            );
+        }
+    });
 }
 
 /// The header: name and count on the left, the actions on the right.
@@ -115,20 +139,23 @@ fn header_action(
     text_label: &'static str,
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
-    view()
-        .on_press(on_press)
-        .test_id(id)
-        .label(label)
-        .px(px(tokens::SPACE_SM))
-        .py(px(tokens::SPACE_XS))
-        .rounded(px(tokens::RADIUS_SM))
-        .hover_wash()
-        .hover(|s| s.bg(move || palette.get().row_hover))
-        .child(
-            text(text_label)
-                .role_label()
-                .text_color(move || palette.get().ink_2),
-        )
+    tab_ring(
+        view()
+            .on_press(on_press)
+            .test_id(id)
+            .label(label)
+            .px(px(tokens::SPACE_SM))
+            .py(px(tokens::SPACE_XS))
+            .rounded(px(tokens::RADIUS_SM))
+            .hover_wash()
+            .hover(|s| s.bg(move || palette.get().row_hover))
+            .child(
+                text(text_label)
+                    .role_label()
+                    .text_color(move || palette.get().ink_2),
+            ),
+        palette,
+    )
 }
 
 fn icon_action(
@@ -138,17 +165,20 @@ fn icon_action(
     glyph: Icon,
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
-    view()
-        .on_press(on_press)
-        .test_id(id)
-        .label(label)
-        .p(px(tokens::SPACE_SM))
-        .rounded(px(tokens::RADIUS_FULL))
-        .hover_wash()
-        .hover(|s| s.bg(move || palette.get().row_hover))
-        .child(icon(glyph, tokens::ICON_INLINE, move || {
-            palette.get().ink_2
-        }))
+    tab_ring(
+        view()
+            .on_press(on_press)
+            .test_id(id)
+            .label(label)
+            .p(px(tokens::SPACE_SM))
+            .rounded(px(tokens::RADIUS_FULL))
+            .hover_wash()
+            .hover(|s| s.bg(move || palette.get().row_hover))
+            .child(icon(glyph, tokens::ICON_INLINE, move || {
+                palette.get().ink_2
+            })),
+        palette,
+    )
 }
 
 /// The rename band: a prefilled name field and Save/Cancel, with the store's
@@ -246,7 +276,7 @@ fn delete_band(model: Stored<UiModel>, state: UiState) -> AnyElement {
 }
 
 /// The rows: the detail's entries over a virtual list.
-fn body(model: Stored<UiModel>, state: UiState) -> AnyElement {
+fn body(model: Stored<UiModel>, state: UiState, focus: Focus, list: ElementRef) -> AnyElement {
     let palette = state.palette;
     let Some(detail) = state.playlist_detail.get() else {
         return view()
@@ -289,16 +319,18 @@ fn body(model: Stored<UiModel>, state: UiState) -> AnyElement {
                         rows.get()
                             .and_then(|detail| detail.rows.get(at.index()).cloned())
                     };
-                    row(model, state, facts, playlist, drag_from, at.index())
+                    row(model, state, facts, playlist, drag_from, at.index(), focus)
                 },
             )
             .estimated_item_size(px(tokens::ROW_H))
             .flex_1()
+            .element_ref(&list)
             .test_id("playlist-list"),
         )
         .into_element()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn row(
     model: Stored<UiModel>,
     state: UiState,
@@ -306,6 +338,7 @@ fn row(
     playlist: PlaylistId,
     drag_from: Signal<Option<usize>>,
     index: usize,
+    focus: Focus,
 ) -> impl IntoElement {
     let palette = state.palette;
     let row_facts = facts.clone();
@@ -341,7 +374,7 @@ fn row(
         })
         .child(
             when(missing, move || {
-                missing_row(palette, missing_facts.clone(), index).into_element()
+                missing_row(palette, missing_facts.clone(), index, focus).into_element()
             })
             .otherwise(move || {
                 resolved_row(
@@ -350,18 +383,21 @@ fn row(
                     resolved_facts.clone(),
                     playlist.clone(),
                     index,
+                    focus,
                 )
                 .into_element()
             }),
         )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn resolved_row(
     model: Stored<UiModel>,
     state: UiState,
     facts: impl Fn() -> Option<PlaylistRowView> + Clone + 'static,
     playlist: PlaylistId,
     index: usize,
+    focus: Focus,
 ) -> impl IntoElement {
     let view_facts = move || {
         facts().map_or_else(
@@ -383,7 +419,7 @@ fn resolved_row(
         RowMode::Playlist,
         0,
         view_facts,
-        crate::shell::Focus::OFF,
+        focus,
         Some(playlist),
     )
 }
@@ -396,8 +432,9 @@ fn missing_row(
     palette: Signal<crate::theme::Palette>,
     facts: impl Fn() -> Option<PlaylistRowView> + Clone + 'static,
     index: usize,
+    focus: Focus,
 ) -> impl IntoElement {
-    view()
+    let row = view()
         .h(px(tokens::ROW_H))
         .flex_row()
         .items_center()
@@ -424,6 +461,18 @@ fn missing_row(
                 .role_label()
                 .text_color(move || palette.get().ink_3),
         )
+        // A dangling entry has nothing to play or select, but it still holds
+        // a place the keyboard can reorder and remove; the cursor and the
+        // Tab ring both land on it like any other row. It carries no press,
+        // so its stop does nothing on activation.
+        .focusable(true);
+    let focused = move || {
+        focus.is(Slot::Stage {
+            column: 0,
+            row: index,
+        })
+    };
+    crate::shell::ring_when(tab_ring(row, palette), focused, palette)
 }
 
 pub(crate) fn error_line(state: UiState) -> AnyElement {
@@ -511,6 +560,90 @@ pub fn reorder(model: Stored<UiModel>, playlist: PlaylistId, from: usize, to: us
             tracing::warn!("Failed to reorder the playlist: {e}");
         }
     });
+}
+
+/// One playlist entry's keyboard verbs. The row is resolved through the same
+/// detail the stage renders, so the entry the cursor names is the entry the
+/// verb acts on. A dangling entry has no playback verb, but keeps its place
+/// for the reorder and removal ones.
+pub(crate) fn entry_verb(
+    model: Stored<UiModel>,
+    state: UiState,
+    focus: Signal<Option<Slot>>,
+    playlist: &PlaylistId,
+    row: usize,
+    verb: RowVerb,
+) {
+    let Some(detail) = state.playlist_detail.get_untracked() else {
+        return;
+    };
+    let Some(entry) = detail.rows.get(row).cloned() else {
+        return;
+    };
+    let track_id = entry.track.as_ref().map(|track| track.id.clone());
+    match verb {
+        RowVerb::Activate => {
+            // The resolved row's press selects; a dangling row has no press.
+            if entry.track.is_some() {
+                select_track(model, entry.id.clone());
+            }
+        }
+        RowVerb::Play => {
+            if let Some(id) = track_id {
+                track::play(model, id);
+            }
+        }
+        RowVerb::PlayNext => {
+            if let Some(id) = track_id {
+                track::play_next(model, id);
+            }
+        }
+        RowVerb::AddToQueue => {
+            if let Some(id) = track_id {
+                track::add_to_queue(model, id);
+            }
+        }
+        RowVerb::Menu => {
+            // The row press selects first; a dangling entry cannot be
+            // selected (there is no Track), but its menu still offers the
+            // reorder and removal items its place holds.
+            if entry.track.is_some() {
+                select_track(model, entry.id.clone());
+            }
+            let subject = TrackMenuSubject {
+                id: entry.id,
+                favorite: entry.track.as_ref().is_some_and(|track| track.favorite),
+                resolved: entry.track.is_some(),
+                playlist: Some(playlist.clone()),
+                entry_position: Some(row),
+            };
+            drop(nsh_core::element::desktop::popup_menu(
+                track::track_menu_items(model, &subject),
+            ));
+        }
+        RowVerb::ReorderUp | RowVerb::ReorderDown => {
+            let len = detail.rows.len();
+            let to = match verb {
+                RowVerb::ReorderUp => row.checked_sub(1),
+                RowVerb::ReorderDown => (row + 1 < len).then_some(row + 1),
+                _ => None,
+            };
+            let Some(to) = to else { return };
+            reorder(model, playlist.clone(), row, to);
+            // The cursor stays on the entry that moved: its new index.
+            focus.set(Some(Slot::Stage { column: 0, row: to }));
+        }
+        RowVerb::Remove => {
+            track::remove_from_playlist(model, playlist.clone(), entry.id);
+            let new_len = detail.rows.len().saturating_sub(1);
+            // The neighbour that falls into the removed row's place, or no
+            // row at all when the list emptied.
+            focus.set((new_len > 0).then_some(Slot::Stage {
+                column: 0,
+                row: row.min(new_len - 1),
+            }));
+        }
+    }
 }
 
 /// One playlist's valid ids, in order — the header's Play/Shuffle batch.

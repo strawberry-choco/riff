@@ -20,7 +20,8 @@ use riff_backend::domain::{PlaylistId, SmartPlaylistKind};
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
-use crate::model::{NavView, OpenedList, SettingsPage};
+use crate::model::{NavView, OpenedList, SettingsPage, StageKind};
+use crate::screens::library::folders;
 use crate::theme::tokens;
 
 use super::actions;
@@ -43,6 +44,9 @@ pub fn install(model: Stored<UiModel>) -> impl IntoElement {
 
     let search = element_ref();
     let list = element_ref();
+    // The folder tree's scroll region: a plain scroll, so the step's reveal
+    // scrolls it by the focused target's accumulated row offset.
+    let tree = element_ref();
     // The shell owns the traversal's one position; the leaves get [`Focus`]
     // over it and never see the signal itself.
     let position = signal(None::<super::Slot>);
@@ -52,7 +56,7 @@ pub fn install(model: Stored<UiModel>) -> impl IntoElement {
     // when Enter or Space arrives. It is one transparent, unlabelled point,
     // painted by nothing; among the shell's own stops it comes last.
     let anchor = element_ref();
-    keyboard(model, state, position, search, list, anchor);
+    keyboard(model, state, position, search, list, tree, anchor);
     normalize_focus(state, position);
     let nav = state.nav;
     let editing = state.smart_editing;
@@ -76,7 +80,7 @@ pub fn install(model: Stored<UiModel>) -> impl IntoElement {
             view()
                 .flex_1()
                 .relative()
-                .child(middle(model, state, focus, list, branch))
+                .child(middle(model, state, focus, list, tree, branch))
                 .child(queue_layer(model, state, now_playing)),
         )
         .child(player_bar::bar(model, state, focus, search))
@@ -190,6 +194,7 @@ fn middle(
     state: UiState,
     focus: super::Focus,
     list: ElementRef,
+    tree: ElementRef,
     branch: Memo<ShellBranch>,
 ) -> impl IntoElement {
     view()
@@ -205,14 +210,12 @@ fn middle(
             }
             ShellBranch::Settings => crate::screens::settings::screen(model, state).into_element(),
             ShellBranch::Playlist(_) => {
-                crate::screens::playlists::stage(model, state).into_element()
+                crate::screens::playlists::stage(model, state, focus).into_element()
             }
             ShellBranch::SmartList(_) | ShellBranch::CustomList(_) => {
-                crate::screens::smart_playlists::stage(model, state).into_element()
+                crate::screens::smart_playlists::stage(model, state, focus).into_element()
             }
-            ShellBranch::Folders => {
-                crate::screens::library::folders::stage(model, state).into_element()
-            }
+            ShellBranch::Folders => folders::stage(model, state, tree, focus).into_element(),
             ShellBranch::Section(section) => match section {
                 LibrarySection::AllTracks => {
                     crate::screens::library::list::stage(model, state, list, focus).into_element()
@@ -245,8 +248,25 @@ fn normalize_focus(state: UiState, position: Signal<Option<super::Slot>>) {
         let _ = state.smart_list_detail.get();
         let _ = state.custom_list_total.get();
         let _ = state.folder_open.get();
+        // The folder tree's flattened targets are the shape its cursor is
+        // clamped against: a query, an expansion or a refresh rewrites them.
+        let _ = state.folder_targets.get();
         let switched = last_nav.replace(Some(nav.clone())) != Some(nav.clone());
         let at = position.get_untracked();
+        let shape = super::shape(&state);
+        // A browse drill's nav write is a stage switch, so the ordinary rule
+        // would clear the cursor. The handler names the column it opened in
+        // the one-shot request instead: write it now, and the next normalize
+        // pass (once the pump publishes the column's rows) clamps it if that
+        // column turned out to be empty. The request is cleared either way,
+        // and every other nav change keeps the ordinary clear.
+        if let Some(requested) = state.focus_request.get_untracked() {
+            state.focus_request.set(None);
+            if Some(requested) != at {
+                position.set(Some(requested));
+            }
+            return;
+        }
         let kept = if switched {
             match at {
                 Some(super::Slot::Stage { .. } | super::Slot::Queue(_)) | None => None,
@@ -255,7 +275,7 @@ fn normalize_focus(state: UiState, position: Signal<Option<super::Slot>>) {
         } else {
             at
         };
-        let next = super::normalize(kept, &super::shape(&state));
+        let next = super::normalize(kept, &shape);
         if next != at {
             position.set(next);
         }
@@ -279,13 +299,14 @@ fn normalize_focus(state: UiState, position: Signal<Option<super::Slot>>) {
 /// the sidebar's selection writes own theirs): the transport dispatch
 /// reads the session through the model, and the activations write the
 /// signals their handlers own.
-#[allow(clippy::type_complexity)]
+#[allow(clippy::type_complexity, clippy::too_many_lines)]
 fn keyboard(
     model: Stored<UiModel>,
     state: UiState,
     focus: Signal<Option<super::Slot>>,
     search: ElementRef,
     list: ElementRef,
+    tree: ElementRef,
     anchor: ElementRef,
 ) {
     // The step's shape is read fresh every time: the fold and the playlists
@@ -293,6 +314,21 @@ fn keyboard(
     // moves which chrome slots exist.
     let reveal = list;
     let step_traversal = move |dir: super::Dir| {
+        // The folder tree's own Left/Right grammar runs before the generic
+        // step: expanding, entering the first child and climbing to the
+        // parent are tree moves, not column moves. The hook declines every
+        // key it does not own, so the other stages keep the generic rules.
+        if let Some(next) = folders::tree_step(model, state, focus, dir) {
+            focus.set(Some(next));
+            // The arrows own the cursor; leaving the platform's keyboard
+            // focus on the anchor keeps a stale Tab stop from pressing itself
+            // when Enter or Space arrives.
+            anchor.focus();
+            if let super::Slot::Stage { row, .. } = next {
+                folders::reveal_focused(tree, state, row);
+            }
+            return;
+        }
         let shape: super::Shape = super::shape(&state);
         let next = super::step(focus.get(), dir, &shape);
         focus.set(next);
@@ -300,7 +336,17 @@ fn keyboard(
         // on the anchor keeps a stale Tab stop from pressing itself when
         // Enter or Space arrives.
         anchor.focus();
-        if let Some(super::Slot::Stage { row, .. }) = next {
+        if let Some(super::Slot::Stage { row, .. }) = next
+            && !folders::reveal_focused(tree, state, row)
+            // The shell's one ref is the flat listing's. A browse stage's
+            // columns each reveal their own row (the column's local effect),
+            // so a step there must not also scroll the Tracks column the ref
+            // may hold.
+            && matches!(
+                crate::model::stage_of(&state.nav.get_untracked()),
+                Some(StageKind::Flat)
+            )
+        {
             reveal.scroll_to_index(
                 u32::try_from(row).unwrap_or(u32::MAX),
                 percentage(0.5),
@@ -336,6 +382,20 @@ fn keyboard(
         ("shift+f10", RowVerb::Menu),
     ] {
         on_key(key, move |_| actions::row(model, state, focus, verb));
+    }
+    // A playlist entry's own verbs: Alt+Up/Down moves it and keeps the
+    // cursor on the entry, Delete/Backspace removes it and lands the cursor
+    // on the neighbour. Every other surface's arm is a no-op.
+    for (key, verb) in [
+        ("alt+up", RowVerb::ReorderUp),
+        ("alt+down", RowVerb::ReorderDown),
+    ] {
+        on_key(key, move |_| actions::row(model, state, focus, verb));
+    }
+    for key in ["delete", "backspace"] {
+        on_key(key, move |_| {
+            actions::row(model, state, focus, RowVerb::Remove);
+        });
     }
     // The global transport shortcuts. Each performs its button's own
     // `ui_transport` call and takes the same session lock, so the keys and

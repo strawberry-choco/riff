@@ -17,9 +17,10 @@ use nsh_core::element::desktop::popup_menu;
 use nsh_core::prelude::*;
 use riff_backend::app::MutexExt;
 use riff_backend::app::state::{PlaybackState, ViewMode};
+use riff_backend::domain::Track;
 
 use crate::bridge::UiModel;
-use crate::bridge::state::UiState;
+use crate::bridge::state::{FolderTarget, UiState};
 use crate::menus::track::{self, TrackMenuSubject};
 use crate::model::StageKind;
 use crate::screens::library::list::{self, Listing};
@@ -96,26 +97,129 @@ pub(crate) enum RowVerb {
     Remove,
 }
 
-/// Activate the traversal-focused stage row. The flat and album listings
-/// resolve the row through the same read their Enter selection takes, so the
-/// verbs and the selection can never name different rows.
+/// Activate the traversal-focused stage row. Every listing resolves the row
+/// through the same read its pointer press takes — the flat and album
+/// listings through the row window, the folder tree through the cached
+/// flattened targets, a browse entity row through its own press, the opened
+/// lists through their own lookups — so the verbs and the selection can
+/// never name different rows. A browse entity row mirrors its press — the
+/// selection write that drills the next column and asks the cursor to follow
+/// it — while the Tracks column keeps the track verbs. The opened lists own
+/// their own verbs, one arm each.
 pub(crate) fn row(
     model: Stored<UiModel>,
     state: UiState,
     focus: Signal<Option<Slot>>,
     verb: RowVerb,
 ) {
-    let Some(Slot::Stage { column: 0, row }) = focus.get_untracked() else {
+    let Some(Slot::Stage { column, row }) = focus.get_untracked() else {
         return;
     };
-    let kind = match crate::model::stage_of(&state.nav.get_untracked()) {
-        Some(StageKind::Flat) => Listing::Flat,
-        Some(StageKind::Tracks { .. }) => Listing::Album,
+    let nav = state.nav.get_untracked();
+    // The opened lists are single-column stages: a focused entry resolves
+    // through the list's own read and takes its own verbs, one arm each.
+    if column == 0 {
+        match nav.open.as_ref() {
+            Some(crate::model::OpenedList::Playlist(id)) => {
+                crate::screens::playlists::entry_verb(model, state, focus, id, row, verb);
+                return;
+            }
+            Some(crate::model::OpenedList::SmartList(_)) => {
+                crate::screens::smart_playlists::builtin_entry_verb(model, state, row, verb);
+                return;
+            }
+            Some(crate::model::OpenedList::CustomList(id)) => {
+                crate::screens::smart_playlists::custom_entry_verb(model, state, id, row, verb);
+                return;
+            }
+            None => {}
+        }
+    }
+    // The folder tree is its own single-column stage: a folder row's press
+    // toggles the expansion and selects the folder, a track row keeps the
+    // track verbs.
+    if crate::model::stage_of(&nav) == Some(StageKind::Folders) {
+        let targets = state.folder_targets.get_untracked();
+        match targets.get(row) {
+            // Enter and Space on a folder row are the row's press:
+            // toggle the expansion and select the folder.
+            Some(FolderTarget::Folder { path, .. }) => {
+                if verb == RowVerb::Activate {
+                    crate::screens::library::folders::toggle_folder(model, path.clone());
+                }
+            }
+            Some(FolderTarget::Track { track, .. }) => {
+                track_verb(model, track.as_ref(), verb);
+            }
+            None => {}
+        }
+        return;
+    }
+    if crate::model::stage_of(&nav).is_none() {
+        return;
+    }
+    let plan =
+        crate::model::stage_plan_parts(nav.browse_mode, nav.library_section, &nav.browser_path);
+    let Some(kind) = plan.get(column) else {
+        return;
+    };
+    if kind.is_entity_listing() {
+        if verb != RowVerb::Activate {
+            return;
+        }
+        let Some(entity) = crate::screens::library::browse::stage_rows(state.columns, kind)
+            .get(row)
+            .cloned()
+        else {
+            return;
+        };
+        let Some((level, selection)) =
+            crate::screens::library::browse::selection_at(kind, &entity.key)
+        else {
+            return;
+        };
+        crate::screens::library::browse::select_entity(model, level, selection);
+        // The drill's nav write is a stage switch: name the column it opened
+        // in the one-shot request so the cursor follows it instead of
+        // clearing. The next normalize pass clamps it if the column is empty.
+        let target = Slot::Stage {
+            column: column + 1,
+            row: 0,
+        };
+        let after = state.nav.get_untracked();
+        if column + 1
+            < crate::model::stage_plan_parts(
+                after.browse_mode,
+                after.library_section,
+                &after.browser_path,
+            )
+            .len()
+        {
+            if after == nav {
+                // The row was already the path's selection, so no nav write
+                // will run the normalize effect; move the cursor here.
+                focus.set(Some(target));
+            } else {
+                state.focus_request.set(Some(target));
+            }
+        }
+        return;
+    }
+    let listing = match kind {
+        StageKind::Flat => Listing::Flat,
+        StageKind::Tracks { .. } => Listing::Album,
         _ => return,
     };
-    let Some(track) = model.with(|m| list::track_at(m, row, kind)) else {
+    let Some(track) = model.with(|m| list::track_at(m, row, listing)) else {
         return;
     };
+    track_verb(model, track.as_ref(), verb);
+}
+
+/// One focused track's verbs. The folder tree and the flat/album listings
+/// share this dispatch, so a key names the same action in every listing that
+/// shows a track row.
+fn track_verb(model: Stored<UiModel>, track: &Track, verb: RowVerb) {
     match verb {
         RowVerb::Activate => {
             crate::components::track_row::select_track(model, track.id.clone());
@@ -132,6 +236,7 @@ pub(crate) fn row(
                 favorite: track.favorite,
                 resolved: true,
                 playlist: None,
+                entry_position: None,
             };
             drop(popup_menu(track::track_menu_items(model, &subject)));
         }

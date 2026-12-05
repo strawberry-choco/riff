@@ -51,6 +51,13 @@ impl Focus {
     pub(crate) fn is(self, slot: Slot) -> bool {
         self.0.is_some_and(|focus| focus.get() == Some(slot))
     }
+
+    /// The slot the traversal stands on, if any. A screen's reveal effect
+    /// reads it (subscribing the effect) and scrolls only its own column.
+    #[must_use]
+    pub(crate) fn slot(self) -> Option<Slot> {
+        self.0.and_then(|focus| focus.get())
+    }
 }
 
 /// The ring's one treatment: a hairline border the palette's focus ring

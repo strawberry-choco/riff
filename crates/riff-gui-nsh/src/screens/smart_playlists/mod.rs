@@ -18,8 +18,11 @@ use std::sync::Arc;
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
-use crate::components::track_row::{RowMode, TrackRowView, row_of};
+use crate::components::track_row::{RowMode, TrackRowView, row_of, select_track};
+use crate::menus::track::{self, TrackMenuSubject};
 use crate::model::OpenedList;
+use crate::shell::actions::RowVerb;
+use crate::shell::{Focus, Slot, tab_ring};
 use crate::theme::icons::{Icon, icon};
 use crate::theme::motion::MotionWash;
 use crate::theme::type_roles::TypeRole;
@@ -32,16 +35,40 @@ pub mod rules;
 /// The stage: the opened custom list or the opened built-in list. The rule
 /// editor is its own shell branch, so it never reaches here; the branches
 /// this module serves are the listings.
-pub fn stage(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
+pub fn stage(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl IntoElement {
     if matches!(state.nav.get().open, Some(OpenedList::CustomList(_))) {
-        custom_list_stage(model, state).into_element()
+        custom_list_stage(model, state, focus).into_element()
     } else {
-        builtin_stage(model, state).into_element()
+        builtin_stage(model, state, focus).into_element()
     }
 }
 
+/// Scroll the focused row into the middle of the list. The effect watches the
+/// cursor and the listing's length: a step reveals, and a listing that
+/// shrinks re-runs the clamp's landing.
+fn reveal(focus: Focus, list: ElementRef, len: impl Fn() -> usize + Copy + 'static) {
+    effect(move || {
+        let _ = len();
+        if let Some(Slot::Stage { column: 0, row }) = focus.slot() {
+            list.scroll_to_index(
+                u32::try_from(row).unwrap_or(u32::MAX),
+                percentage(0.5),
+                px(0.0),
+                false,
+            );
+        }
+    });
+}
+
 /// The built-in list: header over the shared track listing.
-fn builtin_stage(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
+fn builtin_stage(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl IntoElement {
+    let list = element_ref();
+    reveal(focus, list, move || {
+        state
+            .smart_list_detail
+            .get()
+            .map_or(0, |detail| detail.tracks.len())
+    });
     let listing = {
         view()
             .flex_1()
@@ -69,18 +96,12 @@ fn builtin_stage(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                         };
                         // A smart list is an ordered list of chosen tracks:
                         // its rows carry their place, like a playlist's.
-                        row_of(
-                            model,
-                            state,
-                            RowMode::Playlist,
-                            0,
-                            facts,
-                            crate::shell::Focus::OFF,
-                        )
+                        row_of(model, state, RowMode::Playlist, 0, facts, focus)
                     },
                 )
                 .estimated_item_size(px(tokens::ROW_H))
                 .flex_1()
+                .element_ref(&list)
                 .test_id("smart-list-list"),
             )
     };
@@ -136,7 +157,9 @@ fn builtin_header(model: Stored<UiModel>, state: UiState) -> AnyElement {
 
 /// The saved custom list: header with its actions, the rename and delete
 /// bands, the settled-action line, and its virtual listing.
-fn custom_list_stage(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
+fn custom_list_stage(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl IntoElement {
+    let list = element_ref();
+    reveal(focus, list, move || state.custom_list_total.get());
     let listing = view()
         .flex_1()
         .flex_col()
@@ -172,18 +195,12 @@ fn custom_list_stage(model: Stored<UiModel>, state: UiState) -> impl IntoElement
                     };
                     // A saved list is an ordered list of chosen tracks: its
                     // rows carry their place, like a playlist's.
-                    row_of(
-                        model,
-                        state,
-                        RowMode::Playlist,
-                        0,
-                        facts,
-                        crate::shell::Focus::OFF,
-                    )
+                    row_of(model, state, RowMode::Playlist, 0, facts, focus)
                 },
             )
             .estimated_item_size(px(tokens::ROW_H))
             .flex_1()
+            .element_ref(&list)
             .test_id("custom-list-list"),
         );
     crate::screens::library::browse::stage_shell(model, state, listing)
@@ -635,20 +652,23 @@ fn action(
     text_label: &'static str,
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
-    view()
-        .on_press(on_press)
-        .test_id(id)
-        .label(label)
-        .px(px(tokens::SPACE_SM))
-        .py(px(tokens::SPACE_XS))
-        .rounded(px(tokens::RADIUS_SM))
-        .hover_wash()
-        .hover(|s| s.bg(move || palette.get().row_hover))
-        .child(
-            text(text_label)
-                .role_label()
-                .text_color(move || palette.get().ink_2),
-        )
+    tab_ring(
+        view()
+            .on_press(on_press)
+            .test_id(id)
+            .label(label)
+            .px(px(tokens::SPACE_SM))
+            .py(px(tokens::SPACE_XS))
+            .rounded(px(tokens::RADIUS_SM))
+            .hover_wash()
+            .hover(|s| s.bg(move || palette.get().row_hover))
+            .child(
+                text(text_label)
+                    .role_label()
+                    .text_color(move || palette.get().ink_2),
+            ),
+        palette,
+    )
 }
 
 fn icon_action(
@@ -658,19 +678,89 @@ fn icon_action(
     glyph: Icon,
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
-    view()
-        .on_press(on_press)
-        .test_id(id)
-        .label(label)
-        .p(px(tokens::SPACE_SM))
-        .rounded(px(tokens::RADIUS_FULL))
-        .hover_wash()
-        .hover(|s| s.bg(move || palette.get().row_hover))
-        .child(icon(glyph, tokens::ICON_INLINE, move || {
-            palette.get().ink_2
-        }))
+    tab_ring(
+        view()
+            .on_press(on_press)
+            .test_id(id)
+            .label(label)
+            .p(px(tokens::SPACE_SM))
+            .rounded(px(tokens::RADIUS_FULL))
+            .hover_wash()
+            .hover(|s| s.bg(move || palette.get().row_hover))
+            .child(icon(glyph, tokens::ICON_INLINE, move || {
+                palette.get().ink_2
+            })),
+        palette,
+    )
 }
 
 fn ids_of(tracks: &[Track]) -> Vec<TrackId> {
     tracks.iter().map(|track| track.id.clone()).collect()
+}
+
+/// One built-in smart-list row's keyboard verbs. The row is resolved through
+/// the detail the stage renders; the list's order is rule-derived, so there
+/// is no reorder or removal verb.
+pub(crate) fn builtin_entry_verb(
+    model: Stored<UiModel>,
+    state: UiState,
+    row: usize,
+    verb: RowVerb,
+) {
+    let Some(track) = state
+        .smart_list_detail
+        .get_untracked()
+        .and_then(|detail| detail.tracks.get(row).cloned())
+    else {
+        return;
+    };
+    smart_track_verb(model, &track, verb);
+}
+
+/// One custom smart-list row's keyboard verbs. The row is read through the
+/// same bounded listing the stage draws from; its order is rule- or
+/// sort-derived, so there is no reorder or removal verb.
+pub(crate) fn custom_entry_verb(
+    model: Stored<UiModel>,
+    state: UiState,
+    id: &PlaylistId,
+    row: usize,
+    verb: RowVerb,
+) {
+    let sort = state.track_sort.get_untracked();
+    let Some(track) = model.with(|m| {
+        m.rt.session_views
+            .custom_list_row(id, sort, None, row)
+            .ok()
+            .flatten()
+    }) else {
+        return;
+    };
+    smart_track_verb(model, &track, verb);
+}
+
+/// The verbs a smart-list track row shares with every other track row:
+/// activate, play, play next, add to queue and the context menu. Reorder and
+/// removal do not exist for a rule- or sort-derived list.
+fn smart_track_verb(model: Stored<UiModel>, track: &Track, verb: RowVerb) {
+    match verb {
+        RowVerb::Activate => select_track(model, track.id.clone()),
+        RowVerb::Play => track::play(model, track.id.clone()),
+        RowVerb::PlayNext => track::play_next(model, track.id.clone()),
+        RowVerb::AddToQueue => track::add_to_queue(model, track.id.clone()),
+        RowVerb::Menu => {
+            select_track(model, track.id.clone());
+            let subject = TrackMenuSubject {
+                id: track.id.clone(),
+                favorite: track.favorite,
+                resolved: true,
+                playlist: None,
+                entry_position: None,
+            };
+            drop(nsh_core::element::desktop::popup_menu(
+                track::track_menu_items(model, &subject),
+            ));
+        }
+        RowVerb::ReorderUp | RowVerb::ReorderDown | RowVerb::Remove => {}
+    }
 }

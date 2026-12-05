@@ -34,6 +34,9 @@ pub struct TrackMenuSubject {
     pub resolved: bool,
     /// `Some` only for a user playlist's row.
     pub playlist: Option<PlaylistId>,
+    /// The row's place in its playlist, when it is an entry: the Move Up and
+    /// Move Down items act on it. `None` everywhere else.
+    pub entry_position: Option<usize>,
 }
 
 /// Open the menu at the context event's page position. Opening selects the
@@ -80,8 +83,44 @@ pub fn track_menu_items(model: Stored<UiModel>, subject: &TrackMenuSubject) -> V
                 .on_select(move || set_favorite(model, id.clone(), favorite)),
         );
     }
-    if subject.playlist.is_some() {
+    if let Some(playlist) = subject.playlist.clone() {
         items.push(MenuItem::separator());
+        if let Some(position) = subject.entry_position {
+            let len = model.with(|m| {
+                crate::model::reads::playlist_view(&mut m.rt.session_views, &playlist)
+                    .map_or(0, |view| view.rows.len())
+            });
+            items.push(MenuItem::new("Move Up").disabled(position == 0).on_select({
+                let playlist = playlist.clone();
+                move || {
+                    if position > 0 {
+                        crate::screens::playlists::reorder(
+                            model,
+                            playlist.clone(),
+                            position,
+                            position - 1,
+                        );
+                    }
+                }
+            }));
+            items.push(
+                MenuItem::new("Move Down")
+                    .disabled(position + 1 >= len)
+                    .on_select({
+                        let playlist = playlist.clone();
+                        move || {
+                            if position + 1 < len {
+                                crate::screens::playlists::reorder(
+                                    model,
+                                    playlist.clone(),
+                                    position,
+                                    position + 1,
+                                );
+                            }
+                        }
+                    }),
+            );
+        }
         items.push(MenuItem::new("Remove from Playlist").on_select({
             let playlist = subject.playlist.clone();
             let id = subject.id.clone();

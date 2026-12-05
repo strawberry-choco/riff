@@ -587,3 +587,10 @@ pub(crate) fn status_line(
         .test_id(id)
         .into_element()
 }
+
+// ticket 09: Escape closes Settings back to the Library view (after the
+// clear band's own layer has had its chance). Until then this layer never
+// matches.
+pub(crate) fn dismiss_escape(_: UiState) -> bool {
+    false
+}

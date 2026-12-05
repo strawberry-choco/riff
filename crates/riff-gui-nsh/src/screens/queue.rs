@@ -294,3 +294,10 @@ pub(crate) fn up_next_row(
                 .into_element()
         }))
 }
+
+// ticket 08: Escape closes the Up Next panel and returns the traversal
+// cursor to the queue toggle. Until the panel owns that dismissal this
+// layer never matches.
+pub(crate) fn dismiss_escape(_: UiState) -> bool {
+    false
+}

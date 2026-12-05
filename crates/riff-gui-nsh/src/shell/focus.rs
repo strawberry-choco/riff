@@ -82,10 +82,10 @@ pub(crate) enum Slot {
         column: usize,
         row: usize,
     },
-    /// A row of the Up Next segment: 0 is the pinned current row. Ticket 08
-    /// lands the producer (the panel's shape); the step and normalize rules
-    /// exist now so the segment slot is typed from the start.
-    #[allow(dead_code)]
+    /// A row of the Up Next segment: 0 is the pinned current row. The queue
+    /// surface is live exactly while its rows are drawn — the floating panel
+    /// on every screen but Now Playing, that screen's inline block always —
+    /// so the segment exists only when [`Shape::queue_rows`] is non-zero.
     Queue(usize),
 }
 
@@ -185,9 +185,15 @@ pub(crate) fn shape(state: &UiState) -> Shape {
         )
         .len(),
         stage: stage_rows,
-        // The queue segment arrives with ticket 08; until then there is no
-        // row to land on, and the variant's normalize rule already exists.
-        queue_rows: 0,
+        // The queue segment is live while its rows are drawn: the floating
+        // panel on every screen but Now Playing, and that screen's inline
+        // block always. Row 0 is the pinned current track; row `n` is
+        // upcoming window position `n - 1`.
+        queue_rows: if nav.view_mode == ViewMode::NowPlaying || state.queue_open.get() {
+            1 + state.playback.get().up_next.len()
+        } else {
+            0
+        },
     }
 }
 

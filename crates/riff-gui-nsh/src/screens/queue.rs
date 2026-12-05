@@ -15,9 +15,12 @@
 //! state of its own beyond the open flag the player bar toggles.
 
 use nsh_core::prelude::*;
+use riff_backend::app::state::ViewMode;
+use std::rc::Rc;
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
+use crate::shell::{Focus, Slot};
 use crate::theme::icons::{Icon, icon};
 use crate::theme::motion::MotionWash;
 use crate::theme::tokens;
@@ -29,11 +32,46 @@ use crate::theme::type_roles::TypeRole;
 /// of the upcoming window, so it must be distinguishable from position 0.
 pub(crate) const ROW_KIND_CURRENT: usize = usize::MAX;
 
+/// One element ref per queue row index (0 = the pinned current track, `n` =
+/// upcoming window position `n - 1`). Both queue surfaces draw the same
+/// rows, so both own one set: a step onto a row asks the element's enclosing
+/// scroll to show it ([`reveal`]).
+pub(crate) type QueueRefs = Rc<Vec<ElementRef>>;
+
+/// A fresh set of row refs, one per addressable queue row. The window is the
+/// pump's own cap, so a row the projection can publish always has a ref.
+pub(crate) fn refs() -> QueueRefs {
+    Rc::new(
+        (0..=crate::bridge::pump::UP_NEXT_LIMIT)
+            .map(|_| element_ref())
+            .collect(),
+    )
+}
+
+/// Scroll the cursor's queue row into view. The effect watches the traversal
+/// and reveals only the row it stands on; the refs belong to the surface
+/// that drew the rows, so the panel and Now Playing's inline block each
+/// reveal their own copy.
+pub(crate) fn reveal(focus: Focus, rows: QueueRefs) {
+    effect(move || {
+        if let Some(Slot::Queue(row)) = focus.slot()
+            && let Some(row_ref) = rows.get(row)
+        {
+            row_ref.reveal(RevealOptions::default().animated(false));
+        }
+    });
+}
+
 /// The panel: header, rows (virtual-free: the cap is 50), empty copy. The
 /// card alone — where it sits is the shell's business ([`crate::shell`]
 /// floats it over the stage, against the player bar's top edge), so nothing
 /// here takes part in the shell's layout.
-pub fn panel(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
+pub fn panel(
+    model: Stored<UiModel>,
+    state: UiState,
+    focus: Focus,
+    row_refs: QueueRefs,
+) -> impl IntoElement {
     let palette = state.palette;
     view()
         .w(px(tokens::QUEUE_PANEL_W))
@@ -50,7 +88,7 @@ pub fn panel(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                 .flex_1()
                 .flex_col()
                 .test_id("queue-rows")
-                .child(dynamic(move || rows(model, state))),
+                .child(dynamic(move || rows(model, state, focus, &row_refs))),
         )
 }
 
@@ -91,7 +129,7 @@ fn header(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
             } else {
                 "Clear queue"
             };
-            view()
+            let clear = view()
                 .on_press(move || crate::menus::track::clear_upcoming(model))
                 .test_id("queue-clear")
                 .label(label)
@@ -104,8 +142,10 @@ fn header(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                     text(label)
                         .role_label()
                         .text_color(move || palette.get().ink_2),
-                )
-                .into_element()
+                );
+            // Clear is a native Tab stop: the ring follows the core's focus
+            // state, the same token the cursor ring uses.
+            crate::shell::tab_ring(clear, palette).into_element()
         }))
 }
 
@@ -135,7 +175,12 @@ pub(crate) fn empty_copy(palette: Signal<crate::theme::Palette>) -> impl IntoEle
 /// window (it is never part of `up_next`), then the upcoming rows with
 /// position readouts and per-row actions, then an honest "N more" footer
 /// when the queue outlives the window (F8, F10).
-fn rows(model: Stored<UiModel>, state: UiState) -> AnyElement {
+fn rows(
+    model: Stored<UiModel>,
+    state: UiState,
+    focus: Focus,
+    row_refs: &[ElementRef],
+) -> AnyElement {
     let palette = state.palette;
     let view_snapshot = state.playback.get();
     if view_snapshot.up_next.is_empty() && view_snapshot.current.is_none() {
@@ -146,6 +191,8 @@ fn rows(model: Stored<UiModel>, state: UiState) -> AnyElement {
         list = list.child(up_next_row(
             model,
             state,
+            focus,
+            row_refs[0],
             ROW_KIND_CURRENT,
             current.metadata.display_title(&current.file_path),
             current.metadata.display_artist(),
@@ -153,7 +200,7 @@ fn rows(model: Stored<UiModel>, state: UiState) -> AnyElement {
     }
     // The upcoming window renders whenever it has rows — a parked queue with
     // nothing playing is still a queue, and "Clear queue" must be able to
-    // show what it clears.
+    // show what it clears. Row `n` in the segment is upcoming position `n-1`.
     list = list.children(
         view_snapshot
             .up_next
@@ -162,7 +209,7 @@ fn rows(model: Stored<UiModel>, state: UiState) -> AnyElement {
             .map(|(pos, track)| {
                 let title = track.metadata.display_title(&track.file_path);
                 let artist = track.metadata.display_artist();
-                up_next_row(model, state, pos, title, artist)
+                up_next_row(model, state, focus, row_refs[pos + 1], pos, title, artist)
             }),
     );
     let total = view_snapshot.up_next_total;
@@ -186,21 +233,30 @@ fn rows(model: Stored<UiModel>, state: UiState) -> AnyElement {
 /// appears twice in the queue stays two distinct rows (F10). Both queue
 /// surfaces (the floating panel and Now Playing) render through this one
 /// builder so their rows cannot drift apart (F8's artist-line gap).
+///
+/// The row is a cursor stop (`0` is the pinned current, `n` the upcoming
+/// position `n - 1`) and a native Tab stop: it paints both rings, and its
+/// ref is the one the surface's reveal scrolls to.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn up_next_row(
     model: Stored<UiModel>,
     state: UiState,
+    focus: Focus,
+    row_ref: ElementRef,
     position: usize,
     title: String,
     artist: String,
 ) -> impl IntoElement {
     let palette = state.palette;
     let is_current = position == ROW_KIND_CURRENT;
+    let queue_row = if is_current { 0 } else { position + 1 };
     let readout = if is_current {
         "NOW".to_owned()
     } else {
         format!("{:2}", position + 1)
     };
-    view()
+    let row = view()
+        .element_ref(&row_ref)
         .h(px(tokens::ROW_H))
         .flex_row()
         .items_center()
@@ -263,11 +319,36 @@ pub(crate) fn up_next_row(
         } else {
             None
         })
-        .children((!is_current).then(|| {
+        .children((!is_current).then(|| row_actions(model, position, palette)))
+        // A queue row carries no press of its own (the verbs ride the
+        // traversal keys), but it is still a native Tab stop with the same
+        // ring, like every other listing row.
+        .focusable(true);
+    // The cursor ring's reactive base goes last so the Tab helper's
+    // transparent rest colour cannot paint over it; the `focus_visible`
+    // state style still wins while native focus holds the row.
+    crate::shell::ring_when(
+        crate::shell::tab_ring(row, palette),
+        move || focus.is(Slot::Queue(queue_row)),
+        palette,
+    )
+}
+
+/// The two always-visible row actions: promote to play next (`↳`) and remove
+/// (`×`). Both address the same upcoming window position the row does. The
+/// pinned current row draws neither ([`up_next_row`] skips this).
+fn row_actions(
+    model: Stored<UiModel>,
+    position: usize,
+    palette: Signal<crate::theme::Palette>,
+) -> impl IntoElement {
+    view()
+        .flex_row()
+        .items_center()
+        .gap(px(tokens::SPACE_SM))
+        .child(
             view()
-                .on_press(move || {
-                    crate::menus::track::promote_upcoming(model, position);
-                })
+                .on_press(move || crate::menus::track::promote_upcoming(model, position))
                 .test_id("queue-promote")
                 .label("Play next")
                 .p(px(tokens::SPACE_XS))
@@ -276,10 +357,9 @@ pub(crate) fn up_next_row(
                 .hover(|s| s.bg(move || palette.get().row_hover))
                 .child(icon(Icon::SkipForward, tokens::ICON_INLINE, move || {
                     palette.get().ink_2
-                }))
-                .into_element()
-        }))
-        .children((!is_current).then(|| {
+                })),
+        )
+        .child(
             view()
                 .on_press(move || crate::menus::track::remove_upcoming(model, position))
                 .test_id("queue-remove")
@@ -290,14 +370,21 @@ pub(crate) fn up_next_row(
                 .hover(|s| s.bg(move || palette.get().row_hover))
                 .child(icon(Icon::Close, tokens::ICON_INLINE, move || {
                     palette.get().ink_2
-                }))
-                .into_element()
-        }))
+                })),
+        )
 }
 
-// ticket 08: Escape closes the Up Next panel and returns the traversal
-// cursor to the queue toggle. Until the panel owns that dismissal this
-// layer never matches.
-pub(crate) fn dismiss_escape(_: UiState) -> bool {
-    false
+/// Escape closes the floating panel and reports so; the dispatcher then
+/// lands the cursor on the queue toggle. Now Playing's inline Up Next is
+/// that screen's own surface, so this layer declines there and the stage
+/// overlay's close layer runs.
+pub(crate) fn dismiss_escape(model: Stored<UiModel>, state: UiState) -> bool {
+    if state.nav.get_untracked().view_mode == ViewMode::NowPlaying {
+        return false;
+    }
+    if !state.queue_open.get_untracked() {
+        return false;
+    }
+    crate::bridge::runtime::toggle_queue_open(model, state);
+    true
 }

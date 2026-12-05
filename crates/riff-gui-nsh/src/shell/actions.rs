@@ -112,6 +112,14 @@ pub(crate) fn row(
     focus: Signal<Option<Slot>>,
     verb: RowVerb,
 ) {
+    // The queue is its own segment: row 0 is the pinned current track and
+    // refuses every row verb; row `n > 0` is upcoming window position
+    // `n - 1`, the same position the row's own press passes. No stage lookup
+    // applies, so this arm returns.
+    if let Some(Slot::Queue(row)) = focus.get_untracked() {
+        queue_verb(model, state, focus, row, verb);
+        return;
+    }
     let Some(Slot::Stage { column, row }) = focus.get_untracked() else {
         return;
     };
@@ -214,6 +222,37 @@ pub(crate) fn row(
         return;
     };
     track_verb(model, track.as_ref(), verb);
+}
+
+/// One focused queue row's verbs. Row 0 is the pinned current track: it is
+/// focusable but takes no promote or remove. Row `n > 0` addresses upcoming
+/// window position `n - 1`; a removal shortens the segment by one, so the
+/// cursor clamps at once (the row that was below the removed one keeps the
+/// same index, and the last row moves up to the new end).
+fn queue_verb(
+    model: Stored<UiModel>,
+    state: UiState,
+    focus: Signal<Option<Slot>>,
+    row: usize,
+    verb: RowVerb,
+) {
+    if row == 0 {
+        return;
+    }
+    match verb {
+        RowVerb::Activate => track::promote_upcoming(model, row - 1),
+        RowVerb::Remove => {
+            track::remove_upcoming(model, row - 1);
+            let upcoming = state.playback.get_untracked().up_next.len();
+            focus.set((upcoming > 0).then(|| Slot::Queue(row.min(upcoming - 1))));
+        }
+        RowVerb::Play
+        | RowVerb::PlayNext
+        | RowVerb::AddToQueue
+        | RowVerb::Menu
+        | RowVerb::ReorderUp
+        | RowVerb::ReorderDown => {}
+    }
 }
 
 /// One focused track's verbs. The folder tree and the flat/album listings

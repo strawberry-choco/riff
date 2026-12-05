@@ -93,7 +93,7 @@ pub fn install(model: Stored<UiModel>) -> impl IntoElement {
                     now_playing_close,
                     branch,
                 ))
-                .child(queue_layer(model, state, now_playing)),
+                .child(queue_layer(model, state, focus, now_playing)),
         )
         .child(player_bar::bar(model, state, focus, search))
         // The neutral anchor, last in tree order: one transparent point out
@@ -131,8 +131,14 @@ pub fn install(model: Stored<UiModel>) -> impl IntoElement {
 fn queue_layer(
     model: Stored<UiModel>,
     state: UiState,
+    focus: super::Focus,
     now_playing: Memo<bool>,
 ) -> impl IntoElement {
+    // One ref per queue row, made once with the shell: the panel's rows
+    // reuse them across opens and closes, and the reveal effect lives with
+    // the shell instead of inside the rebuild.
+    let row_refs = crate::screens::queue::refs();
+    crate::screens::queue::reveal(focus, row_refs.clone());
     dynamic(move || {
         if !state.queue_open.get() || now_playing.get() {
             return view().into_element();
@@ -148,7 +154,12 @@ fn queue_layer(
             .px(px(tokens::SPACE_LG))
             .pb(px(tokens::SPACE_LG))
             .pointer_events(PointerEvents::BoxNone)
-            .child(crate::screens::queue::panel(model, state))
+            .child(crate::screens::queue::panel(
+                model,
+                state,
+                focus,
+                row_refs.clone(),
+            ))
             .into_element()
     })
 }
@@ -219,7 +230,8 @@ fn middle(
                 crate::screens::smart_playlists::editor::screen(model, state).into_element()
             }
             ShellBranch::NowPlaying => {
-                crate::screens::now_playing::screen(model, state, now_playing_close).into_element()
+                crate::screens::now_playing::screen(model, state, focus, now_playing_close)
+                    .into_element()
             }
             ShellBranch::Settings => crate::screens::settings::screen(model, state).into_element(),
             ShellBranch::Playlist(_) => {
@@ -371,10 +383,17 @@ fn keyboard(
 
     // A chrome activation from the keyboard: the slot's own action, then —
     // only when the key opened Now Playing — a request to move the platform
-    // focus into the view. The pointer presses call `actions::chrome`
-    // directly and never bump the request, so a press does not steal focus.
+    // focus into the view. The queue toggle is the same: opened from the
+    // keyboard it lands the cursor on the pinned row; a pointer press calls
+    // `actions::chrome` directly, so it never moves the cursor. The pointer
+    // presses also never bump the request, so a press does not steal focus.
     let activate_chrome = move |slot: super::ChromeSlot| {
+        let queue_was_open = state.queue_open.get_untracked();
         actions::chrome(model, state, slot, search);
+        if slot == super::ChromeSlot::Queue && !queue_was_open {
+            focus.set(Some(super::Slot::Queue(0)));
+            anchor.focus();
+        }
         if matches!(slot, super::ChromeSlot::Info | super::ChromeSlot::Expand)
             && state.nav.get_untracked().view_mode == ViewMode::NowPlaying
         {
@@ -386,19 +405,35 @@ fn keyboard(
 
     // Enter and Space activate the cursor's segment. A chrome slot runs its
     // control's own action (never the global play/pause); a stage row runs
-    // Enter's selection. With no cursor, Space keeps the global play/pause
-    // and Enter does nothing.
+    // Enter's selection; a queue row promotes (the pinned row is inert).
+    // With no cursor, Space keeps the global play/pause and Enter does
+    // nothing.
     on_key("space", move |_| match focus.get_untracked() {
         Some(super::Slot::Chrome(slot)) => activate_chrome(slot),
         Some(super::Slot::Sidebar(row)) => sidebar::activate(model, row),
-        Some(super::Slot::Stage { .. }) => actions::row(model, state, focus, RowVerb::Activate),
-        Some(super::Slot::Queue(_)) | None => play_pause(model),
+        Some(super::Slot::Stage { .. } | super::Slot::Queue(_)) => {
+            actions::row(model, state, focus, RowVerb::Activate);
+        }
+        None => play_pause(model),
     });
     on_key("enter", move |_| match focus.get_untracked() {
         Some(super::Slot::Chrome(slot)) => activate_chrome(slot),
         Some(super::Slot::Sidebar(row)) => sidebar::activate(model, row),
-        Some(super::Slot::Stage { .. }) => actions::row(model, state, focus, RowVerb::Activate),
-        Some(super::Slot::Queue(_)) | None => {}
+        Some(super::Slot::Stage { .. } | super::Slot::Queue(_)) => {
+            actions::row(model, state, focus, RowVerb::Activate);
+        }
+        None => {}
+    });
+    // Ctrl+U makes Up Next a keyboard surface: the panel is open (if it was
+    // not) and the cursor is on its pinned row, the first step of the queue
+    // segment. On Now Playing the same segment is that screen's inline
+    // block, so the cursor lands there with or without the floating panel.
+    on_key("ctrl+u", move |_| {
+        if !state.queue_open.get_untracked() {
+            crate::bridge::runtime::toggle_queue_open(model, state);
+        }
+        focus.set(Some(super::Slot::Queue(0)));
+        anchor.focus();
     });
     // The focused row's verbs: play, play next, add to queue, and the
     // context menu that names the same actions. The screens behind the row

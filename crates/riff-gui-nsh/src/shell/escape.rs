@@ -13,7 +13,7 @@ use nsh_core::prelude::*;
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
 
-use super::Slot;
+use super::{ChromeSlot, Slot};
 
 /// Escape, in order: the framework menu (OS-owned, nothing to call here);
 /// the shortcut sheet; an armed destructive confirmation; an inline edit
@@ -45,8 +45,9 @@ pub(crate) fn handle(
         return;
     }
     // 5. Up Next (ticket 08 closes the panel and returns the cursor to the
-    //    queue toggle).
-    if crate::screens::queue::dismiss_escape(state) {
+    //    queue toggle, so the next Enter reopens it).
+    if crate::screens::queue::dismiss_escape(model, state) {
+        focus.set(Some(Slot::Chrome(ChromeSlot::Queue)));
         return;
     }
     // 6. The search query, then the field's visible text (the epoch remount).

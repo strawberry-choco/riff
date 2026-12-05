@@ -23,7 +23,7 @@ use nsh_base::button;
 use nsh_core::prelude::*;
 use nsh_core::{Command, MountItem, NodeId};
 use nsh_engine::{EngineConfig, Root};
-use nsh_testing::Headless;
+use nsh_testing::{Headless, Screen};
 use riff_backend::app::StubThumbnailCache;
 use riff_backend::app::events::BackendEvents;
 use riff_backend::app::preferences::{Preferences, WindowGeometry};
@@ -33,8 +33,8 @@ use riff_backend::app::transport::ChannelTransport;
 use riff_backend::app::views::SessionViews;
 use riff_backend::composition::AppRuntime;
 use riff_backend::domain::{
-    PlaybackCommand, PlaybackPosition, PlaybackQueue, PlaybackState, Playlist, PlaylistId,
-    SmartPlaylistKind, TrackId,
+    Continuation, PlaybackCommand, PlaybackPosition, PlaybackQueue, PlaybackState, Playlist,
+    PlaylistId, SmartPlaylistKind, Track, TrackId, Trigger,
 };
 use riff_gui_nsh::bridge::{UiModel, install};
 
@@ -463,7 +463,6 @@ fn the_shell_restores_the_persisted_frame_at_launch() {
 // --- The N6 list and inspector probes ---------------------------------------
 
 use riff_backend::app::traits::{DecodedCover, RequestedSize};
-use riff_backend::domain::Track;
 use riff_gui_nsh::components::track_row::{RowMode, TrackRowView, row_of};
 use riff_gui_nsh::screens::library::list::{PREFETCH_LOOKAHEAD, PREFETCH_LOOKBACK};
 use riff_gui_nsh::shell::Focus;
@@ -3071,10 +3070,7 @@ fn tab_until_ring(
 }
 
 /// A fresh probe app with the mount-batch border observer attached.
-fn ring_probe() -> (Headless, BorderMap) {
-    let mut app = Headless::start(browse_desktop()).unwrap();
-    app.wait_for("id:track-list").unwrap();
-    app.wait_for("text:Neon One").unwrap();
+fn border_observer(app: &mut Headless) -> BorderMap {
     let borders = BorderMap::default();
     let sink = Arc::clone(&borders);
     app.observe(move |_step, batch| {
@@ -3087,6 +3083,14 @@ fn ring_probe() -> (Headless, BorderMap) {
             }
         }
     });
+    borders
+}
+
+fn ring_probe() -> (Headless, BorderMap) {
+    let mut app = Headless::start(browse_desktop()).unwrap();
+    app.wait_for("id:track-list").unwrap();
+    app.wait_for("text:Neon One").unwrap();
+    let borders = border_observer(&mut app);
     (app, borders)
 }
 
@@ -3402,18 +3406,7 @@ fn actions_desktop() -> EngineConfig {
 fn actions_ring_probe() -> (Headless, BorderMap) {
     let mut app = Headless::start(actions_desktop()).unwrap();
     app.wait_for("id:player-bar").unwrap();
-    let borders = BorderMap::default();
-    let sink = Arc::clone(&borders);
-    app.observe(move |_step, batch| {
-        let mut map = sink
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        for item in &batch.items {
-            if let MountItem::ViewStyle { id, style } = item {
-                map.insert(*id, style.borders.colors.map(|color| color.0));
-            }
-        }
-    });
+    let borders = border_observer(&mut app);
     (app, borders)
 }
 
@@ -3579,7 +3572,7 @@ fn enter_on_the_session_toggles_flips_their_flags() {
 }
 
 #[test]
-fn enter_on_the_queue_slot_toggles_the_panel() {
+fn enter_on_the_queue_slot_opens_up_next_and_escape_returns_to_it() {
     let mut app = Headless::start(actions_desktop()).unwrap();
     app.wait_for("id:player-bar").unwrap();
 
@@ -3587,9 +3580,19 @@ fn enter_on_the_queue_slot_toggles_the_panel() {
     app.press_key("enter").unwrap();
     app.wait_for("id:queue-panel")
         .expect("Enter on the queue toggle opens Up Next");
+
+    // The keyboard open lands the cursor on the pinned row, so a second
+    // Enter is the row's inert activation — not the toggle.
     app.press_key("enter").unwrap();
+    app.wait_for("id:queue-panel")
+        .expect("Enter on the pinned row leaves the panel open");
+
+    app.press_key("escape").unwrap();
     app.wait_for_gone("id:queue-panel", Duration::from_secs(2))
-        .expect("Enter again closes it");
+        .expect("Escape closes it and returns the cursor to the toggle");
+    app.press_key("enter").unwrap();
+    app.wait_for("id:queue-panel")
+        .expect("Enter on the toggle it returned to reopens Up Next");
 }
 
 #[test]

@@ -129,8 +129,8 @@ fn dismiss_screen(model: Stored<UiModel>, state: UiState) -> bool {
     if crate::screens::settings::dismiss_escape(model, state) {
         return true;
     }
-    if crate::screens::inspector::dismiss_escape(model, state) {
+    if crate::screens::smart_playlists::editor::dismiss_escape(model, state) {
         return true;
     }
-    crate::screens::smart_playlists::editor::dismiss_escape(model, state)
+    crate::screens::inspector::dismiss_escape(model, state)
 }

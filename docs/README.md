@@ -67,6 +67,7 @@ The numbering skips 0008: no ADR 0008 was ever written, so a missing `0008` is e
 How riff is built and how it works at runtime.
 
 - [Architecture](technical/architecture.md) — the workspace crate split, the dependency chain, each crate's membership criterion, boundary rules, validation checklist, and anti-patterns.
+- [Keyboard contract](technical/keyboard-contract.md) — the one focus model, the full binding table, the Escape order, the focus-ring rule, the headless test seam and the manual Windows/macOS/Linux verification checklist.
 - [Design tokens](engineering/coding-standards.md#design-tokens) — where a design value lives (`riff-gui-nsh`'s `theme/` module), what view code may read and derive, and the per-crate source sweeps that enforce it.
 - [Threading model](technical/threading-model.md) — the threads (all workers spawned by the Composition Root), the crossbeam channels between them, shared state, and real-time constraints.
 - [Data flow](technical/data-flow.md) — step-by-step sequences for the three primary flows: play a track, scan a library, resolve cover art.

@@ -5388,3 +5388,179 @@ fn now_playing_inline_queue_rows_focus_and_take_the_row_verbs() {
     app.wait_for("id:track-list")
         .expect("the Library listing is back");
 }
+
+// --- The shortcut sheet and the keyboard contract (ticket 10) ---------------
+
+/// F1 opens the reference from anywhere: the groups, a representative slice
+/// of the implemented keys, and the focus starting on Close. Escape closes
+/// it again.
+#[test]
+fn f1_opens_the_shortcut_sheet_with_every_group_and_close_focused() {
+    let mut app = Headless::start(actions_desktop()).unwrap();
+    app.wait_for("id:player-bar").unwrap();
+
+    app.press_key("f1").unwrap();
+    app.wait_for("id:shortcut-sheet")
+        .expect("F1 opens the shortcut sheet");
+
+    let close = app.screen().id("id:shortcut-sheet-close").unwrap();
+    app.wait_until(
+        "the sheet's Close control takes the keyboard focus",
+        Duration::from_secs(3),
+        move |screen| {
+            screen
+                .commands()
+                .iter()
+                .any(|(id, command)| *id == close && *command == Command::Focus)
+        },
+    )
+    .expect("focus starts inside the sheet, on Close");
+
+    // The six groups, in their documented order, and the keys the merged
+    // handlers really bind. The sheet's rows are the one source of truth.
+    for marker in [
+        "text:Global",
+        "text:Transport",
+        "text:Navigation",
+        "text:Lists",
+        "text:Queue",
+        "text:Forms",
+        "text:Ctrl+K",
+        "text:Ctrl+U",
+        "text:F1",
+        "text:/^[?]$/",
+        "text:Ctrl+Enter",
+        "text:Shift+F10",
+    ] {
+        app.wait_for(&format!("id:shortcut-sheet >> {marker}"))
+            .unwrap_or_else(|error| panic!("the sheet lists {marker}: {error}"));
+    }
+
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:shortcut-sheet", Duration::from_secs(2))
+        .expect("Escape dismisses the sheet");
+}
+
+/// `?` opens the sheet from a listing, but typing `?` in the search field
+/// types a question mark instead — the Auto gate the ticket asks for.
+#[test]
+fn shift_slash_opens_the_sheet_but_types_a_question_mark_in_a_field() {
+    let mut app = Headless::start(actions_desktop()).unwrap();
+    app.wait_for("id:track-list").unwrap();
+
+    app.press_key("shift+/").unwrap();
+    app.wait_for("id:shortcut-sheet")
+        .expect("`?` opens the shortcut sheet");
+    app.press("id:shortcut-sheet-close").unwrap();
+    app.wait_for_gone("id:shortcut-sheet", Duration::from_secs(2))
+        .expect("Close dismisses the sheet");
+
+    // A focused field owns `?`: it must reach the input, not the sheet.
+    app.press_key("ctrl+k").unwrap();
+    app.wait_for("id:search").unwrap();
+    app.press_key("shift+/").unwrap();
+    assert_eq!(
+        app.screen().input_text("id:search").unwrap(),
+        Some("?"),
+        "the field takes the typed question mark"
+    );
+    assert!(
+        app.screen().id("id:shortcut-sheet").is_err(),
+        "typing ? in a field must not open the sheet"
+    );
+}
+
+/// The sheet's keys are the handlers' keys: close the sheet, `Ctrl+K`
+/// focuses search, `Ctrl+U` opens Up Next, and F1 opens the sheet again.
+/// The opener's logical cursor survives, so the next Enter acts on the same
+/// chrome slot that opened it.
+#[test]
+fn the_sheet_keys_match_the_handlers_and_the_opener_cursor_returns() {
+    let mut app = Headless::start(actions_desktop()).unwrap();
+    app.wait_for("id:player-bar").unwrap();
+
+    // The Search chrome slot opens the sheet, so the next Enter should reach
+    // the field after the sheet closes.
+    step_to_chrome(&mut app, 0);
+    app.press_key("f1").unwrap();
+    app.wait_for("id:shortcut-sheet").unwrap();
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:shortcut-sheet", Duration::from_secs(2))
+        .unwrap();
+
+    app.clear_commands();
+    app.press_key("enter").unwrap();
+    let search = app.screen().id("id:search").unwrap();
+    app.wait_until(
+        "Enter after the sheet acts on the opener's Search slot",
+        Duration::from_secs(3),
+        move |screen| {
+            screen
+                .commands()
+                .iter()
+                .any(|(id, command)| *id == search && *command == Command::Focus)
+        },
+    )
+    .expect("the opener's chrome cursor and Enter action survive the sheet");
+
+    // The same keys the sheet lists drive the real handlers.
+    app.press_key("ctrl+k").unwrap();
+    app.wait_for("id:search").unwrap();
+    // F1 fires even over a focused field, where `?` types instead.
+    app.press_key("f1").unwrap();
+    app.wait_for("id:shortcut-sheet").unwrap();
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:shortcut-sheet", Duration::from_secs(2))
+        .unwrap();
+
+    app.press_key("ctrl+u").unwrap();
+    app.wait_for("id:queue-panel")
+        .expect("Ctrl+U opens Up Next");
+
+    app.press_key("f1").unwrap();
+    app.wait_for("id:shortcut-sheet")
+        .expect("F1 reopens the sheet over Up Next");
+    app.press("id:shortcut-sheet-close").unwrap();
+    app.wait_for_gone("id:shortcut-sheet", Duration::from_secs(2))
+        .unwrap();
+    app.wait_for("id:queue-panel")
+        .expect("closing the sheet leaves the queue panel alone");
+}
+
+/// F1 is a window-level layer: it opens over Now Playing as it does over the
+/// listing, and closing the sheet leaves the enlarged view where it was.
+#[test]
+fn f1_opens_over_now_playing_and_returns_to_it() {
+    let mut app = Headless::start(actions_desktop()).unwrap();
+    app.wait_for("id:player-bar").unwrap();
+    open_now_playing_from_the_keyboard(&mut app);
+
+    app.press_key("f1").unwrap();
+    app.wait_for("id:shortcut-sheet").unwrap();
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:shortcut-sheet", Duration::from_secs(2))
+        .unwrap();
+    app.wait_for("id:now-playing")
+        .expect("closing the sheet leaves Now Playing open");
+}
+
+/// The About page's action opens the same reference, so the contract is
+/// discoverable without knowing F1 in advance.
+#[test]
+fn about_links_to_the_shortcut_sheet() {
+    let mut app = Headless::start(actions_desktop()).unwrap();
+    app.wait_for("id:player-bar").unwrap();
+
+    app.press("id:settings-open").unwrap();
+    app.wait_for("id:settings").unwrap();
+    app.press("id:settings-page-about").unwrap();
+    app.wait_for("id:about-shortcuts").unwrap();
+    app.press("id:about-shortcuts").unwrap();
+    app.wait_for("id:shortcut-sheet")
+        .expect("the About action opens the sheet");
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:shortcut-sheet", Duration::from_secs(2))
+        .unwrap();
+    app.wait_for("id:settings-about")
+        .expect("closing the sheet leaves Settings where it was");
+}

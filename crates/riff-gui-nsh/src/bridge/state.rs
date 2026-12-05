@@ -125,6 +125,15 @@ pub struct UiState {
     /// is written instead of the ordinary stage-switch clear, then the
     /// shape's next normalize pass clamps it if the column has no rows.
     pub(crate) focus_request: Signal<Option<crate::shell::Slot>>,
+    /// Whether the keyboard shortcut sheet covers the app (ticket 10).
+    /// Written only by `shell::sheet::{open, dismiss}`: the F1/? bindings,
+    /// the About action and the Escape layer all go through those two.
+    pub(crate) shortcut_sheet: Signal<bool>,
+    /// The sheet opener's one-shot request to move the platform's keyboard
+    /// focus to the Close control. The control consumes it in its first
+    /// layout, when its node exists; a pointer opener (About) still focuses
+    /// Close, but the request is only a keyboard-path safeguard.
+    pub(crate) shortcut_sheet_focus: Signal<u64>,
     /// The selected track, the Library session's `selected_track` as the
     /// row-press handlers last wrote it — the same mirror the nav signal
     /// is for the view fields (a selection write mutates no store, the
@@ -321,6 +330,8 @@ impl UiState {
             sidebar: signal(SidebarView::default()),
             nav: signal(NavView::default()),
             focus_request: signal(None),
+            shortcut_sheet: signal(false),
+            shortcut_sheet_focus: signal(0),
             selection: signal(None),
             list_total: signal(0),
             list_revision: signal(0),

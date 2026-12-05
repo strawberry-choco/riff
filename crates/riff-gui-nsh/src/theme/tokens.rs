@@ -312,3 +312,15 @@ pub const SHADOW_WINDOW_LIGHT: BoxShadow = BoxShadow {
     color: Color(0x0000_0032), // black at 50/255
     inset: false,
 };
+
+// --- Shortcut sheet (ticket 10) ---------------------------------------------
+
+/// The shortcut sheet's card: wide enough for a key column and a full
+/// sentence, narrow enough to read as one reference.
+pub const SHORTCUT_SHEET_W: f32 = 620.0;
+/// The card's height cap; the body scrolls past it so a long reference
+/// never outgrows the window.
+pub const SHORTCUT_SHEET_MAX_H: f32 = 540.0;
+/// The sheet row's key column, held open so every action starts on one
+/// line.
+pub const SHORTCUT_KEY_W: f32 = 128.0;

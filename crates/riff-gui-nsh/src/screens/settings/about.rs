@@ -7,7 +7,7 @@ use crate::bridge::state::UiState;
 use crate::theme::tokens;
 use crate::theme::type_roles::TypeRole;
 
-use super::{section, value_row};
+use super::{action_row, section, value_row};
 
 /// The page.
 pub fn page(state: UiState) -> AnyElement {
@@ -37,6 +37,27 @@ pub fn page(state: UiState) -> AnyElement {
                 )
                 .into_element(),
             ],
+        ))
+        .child(section(
+            state,
+            "settings-about-help",
+            "Help",
+            [view()
+                .flex_col()
+                .gap(px(tokens::SPACE_XS))
+                .py(px(tokens::SPACE_SM))
+                .child(
+                    action_row(state, "about-shortcuts", "Keyboard shortcuts", move || {
+                        crate::shell::sheet::open(state);
+                    })
+                    .into_element(),
+                )
+                .child(
+                    text("The same reference opens with F1 or ? from anywhere in riff.")
+                        .role_label()
+                        .text_color(move || palette.get().ink_3),
+                )
+                .into_element()],
         ))
         .child(section(
             state,

@@ -20,6 +20,8 @@ use crate::theme::tokens;
 pub(crate) mod actions;
 pub(crate) mod escape;
 pub(crate) mod focus;
+pub(crate) mod sheet;
+pub(crate) mod shortcuts;
 
 pub(crate) use focus::{ChromeSlot, Dir, Shape, Slot, normalize, shape, step};
 

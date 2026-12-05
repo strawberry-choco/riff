@@ -96,6 +96,10 @@ pub fn install(model: Stored<UiModel>) -> impl IntoElement {
                 .child(queue_layer(model, state, focus, now_playing)),
         )
         .child(player_bar::bar(model, state, focus, search))
+        // The keyboard reference: a modal layer that presents itself only
+        // while its flag holds. Mounted here, once, so its Close ref and
+        // the one-shot focus request outlive every open/close rebuild.
+        .child(super::sheet::sheet(state))
         // The neutral anchor, last in tree order: one transparent point out
         // of the layout's flow. A zero-sized view is not `shown`, so the
         // focus call would ignore it; a point is shown, paints nothing,
@@ -307,6 +311,14 @@ fn normalize_focus(state: UiState, position: Signal<Option<super::Slot>>) {
     });
 }
 
+/// Whether the shortcut sheet owns the keyboard right now. While it shows,
+/// the global map stands down: only the sheet's own controls, Escape and the
+/// two openers act, so pressing Down or M does not move or toggle the app
+/// behind the reference.
+fn sheet_covers(state: UiState) -> bool {
+    super::sheet::is_open(state)
+}
+
 /// The global shortcuts: Space toggles playback exactly like the egui
 /// frame's `apply_keyboard` (pause while playing, resume otherwise — a
 /// stopped session stays stopped, the play button is the one that starts
@@ -339,6 +351,9 @@ fn keyboard(
     // moves which chrome slots exist.
     let reveal = list;
     let step_traversal = move |dir: super::Dir| {
+        if sheet_covers(state) {
+            return;
+        }
         // The folder tree's own Left/Right grammar runs before the generic
         // step: expanding, entering the first child and climbing to the
         // parent are tree moves, not column moves. The hook declines every
@@ -388,6 +403,9 @@ fn keyboard(
     // `actions::chrome` directly, so it never moves the cursor. The pointer
     // presses also never bump the request, so a press does not steal focus.
     let activate_chrome = move |slot: super::ChromeSlot| {
+        if sheet_covers(state) {
+            return;
+        }
         let queue_was_open = state.queue_open.get_untracked();
         // Settings has a keyboard-only open: the rail takes the focus. Every
         // other slot runs the control's own action; the queue toggle then
@@ -415,27 +433,40 @@ fn keyboard(
     // Enter's selection; a queue row promotes (the pinned row is inert).
     // With no cursor, Space keeps the global play/pause and Enter does
     // nothing.
-    on_key("space", move |_| match focus.get_untracked() {
-        Some(super::Slot::Chrome(slot)) => activate_chrome(slot),
-        Some(super::Slot::Sidebar(row)) => sidebar::activate(model, row),
-        Some(super::Slot::Stage { .. } | super::Slot::Queue(_)) => {
-            actions::row(model, state, focus, RowVerb::Activate);
+    on_key("space", move |_| {
+        if sheet_covers(state) {
+            return;
         }
-        None => play_pause(model),
+        match focus.get_untracked() {
+            Some(super::Slot::Chrome(slot)) => activate_chrome(slot),
+            Some(super::Slot::Sidebar(row)) => sidebar::activate(model, row),
+            Some(super::Slot::Stage { .. } | super::Slot::Queue(_)) => {
+                actions::row(model, state, focus, RowVerb::Activate);
+            }
+            None => play_pause(model),
+        }
     });
-    on_key("enter", move |_| match focus.get_untracked() {
-        Some(super::Slot::Chrome(slot)) => activate_chrome(slot),
-        Some(super::Slot::Sidebar(row)) => sidebar::activate(model, row),
-        Some(super::Slot::Stage { .. } | super::Slot::Queue(_)) => {
-            actions::row(model, state, focus, RowVerb::Activate);
+    on_key("enter", move |_| {
+        if sheet_covers(state) {
+            return;
         }
-        None => {}
+        match focus.get_untracked() {
+            Some(super::Slot::Chrome(slot)) => activate_chrome(slot),
+            Some(super::Slot::Sidebar(row)) => sidebar::activate(model, row),
+            Some(super::Slot::Stage { .. } | super::Slot::Queue(_)) => {
+                actions::row(model, state, focus, RowVerb::Activate);
+            }
+            None => {}
+        }
     });
     // Ctrl+U makes Up Next a keyboard surface: the panel is open (if it was
     // not) and the cursor is on its pinned row, the first step of the queue
     // segment. On Now Playing the same segment is that screen's inline
     // block, so the cursor lands there with or without the floating panel.
     on_key("ctrl+u", move |_| {
+        if sheet_covers(state) {
+            return;
+        }
         if !state.queue_open.get_untracked() {
             crate::bridge::runtime::toggle_queue_open(model, state);
         }
@@ -451,7 +482,12 @@ fn keyboard(
         ("ctrl+shift+enter", RowVerb::AddToQueue),
         ("shift+f10", RowVerb::Menu),
     ] {
-        on_key(key, move |_| actions::row(model, state, focus, verb));
+        on_key(key, move |_| {
+            if sheet_covers(state) {
+                return;
+            }
+            actions::row(model, state, focus, verb);
+        });
     }
     // A playlist entry's own verbs: Alt+Up/Down moves it and keeps the
     // cursor on the entry, Delete/Backspace removes it and lands the cursor
@@ -460,10 +496,18 @@ fn keyboard(
         ("alt+up", RowVerb::ReorderUp),
         ("alt+down", RowVerb::ReorderDown),
     ] {
-        on_key(key, move |_| actions::row(model, state, focus, verb));
+        on_key(key, move |_| {
+            if sheet_covers(state) {
+                return;
+            }
+            actions::row(model, state, focus, verb);
+        });
     }
     for key in ["delete", "backspace"] {
         on_key(key, move |_| {
+            if sheet_covers(state) {
+                return;
+            }
             actions::row(model, state, focus, RowVerb::Remove);
         });
     }
@@ -471,16 +515,40 @@ fn keyboard(
     // `ui_transport` call and takes the same session lock, so the keys and
     // the bar cannot disagree about the fact they produce.
     on_key("ctrl+right", move |_| {
-        model.with(|m| m.rt.ui_transport.next());
+        if !sheet_covers(state) {
+            model.with(|m| m.rt.ui_transport.next());
+        }
     });
     on_key("ctrl+left", move |_| {
-        model.with(|m| m.rt.ui_transport.previous());
+        if !sheet_covers(state) {
+            model.with(|m| m.rt.ui_transport.previous());
+        }
     });
-    on_key("shift+right", move |_| seek_by(model, state, 5.0));
-    on_key("shift+left", move |_| seek_by(model, state, -5.0));
-    on_key("ctrl+up", move |_| nudge_volume(model, 0.05));
-    on_key("ctrl+down", move |_| nudge_volume(model, -0.05));
-    on_key("m", move |_| toggle_mute(model));
+    on_key("shift+right", move |_| {
+        if !sheet_covers(state) {
+            seek_by(model, state, 5.0);
+        }
+    });
+    on_key("shift+left", move |_| {
+        if !sheet_covers(state) {
+            seek_by(model, state, -5.0);
+        }
+    });
+    on_key("ctrl+up", move |_| {
+        if !sheet_covers(state) {
+            nudge_volume(model, 0.05);
+        }
+    });
+    on_key("ctrl+down", move |_| {
+        if !sheet_covers(state) {
+            nudge_volume(model, -0.05);
+        }
+    });
+    on_key("m", move |_| {
+        if !sheet_covers(state) {
+            toggle_mute(model);
+        }
+    });
     // Tab and Shift+Tab own the platform's focus and nothing in the app:
     // the cursor clears (only the native ring shows), and `pass_through`
     // lets the key still move the focus.
@@ -492,7 +560,11 @@ fn keyboard(
                 pass_through: true,
                 ..nsh_core::element::KeyOptions::default()
             },
-            move |_| focus.set(None),
+            move |_| {
+                if !sheet_covers(state) {
+                    focus.set(None);
+                }
+            },
         );
     }
     // Ctrl+K lands the Library listing the query filters, then puts the
@@ -500,12 +572,22 @@ fn keyboard(
     // (non-empty) keystroke takes, so both paths agree. A dirty smart-list
     // draft keeps the stage and asks in its discard band instead.
     on_key("mod+k", move |_| {
+        if sheet_covers(state) {
+            return;
+        }
         let landed = crate::screens::library::search::retarget(model, state);
         focus.set(None);
         if landed {
             search.focus();
         }
     });
+    // The keyboard reference: F1 and `?` open it from anywhere. `Auto` is
+    // the right gate for both — F-keys fire even over a focused field, and
+    // `?` is an editing character there, so typing a question mark stays
+    // typing.
+    for key in ["f1", "shift+/"] {
+        on_key(key, move |_| super::sheet::open(state));
+    }
     // Escape, wherever the focus is (`When::Always`): a native field owns
     // its keys and the raw `on_key_down` path is dead on desktops, so the
     // one shell-root dispatcher is the only Escape path — the same one a

@@ -96,6 +96,17 @@ pub fn picker_failure_body(error: &dyn std::fmt::Display) -> String {
     )
 }
 
+/// Report a picker failure: the one Warning toast every platform error
+/// carries, before the typed-path fallback opens.
+pub fn report_picker_failure(state: UiState, error: &dyn std::fmt::Display) {
+    crate::bridge::toasts::push(
+        state,
+        NoticeSeverity::Warning,
+        "Folder picker failed",
+        picker_failure_body(error),
+    );
+}
+
 /// Open the system folder picker. A platform whose dialog errors lands on
 /// the typed-path fallback: the Settings Library page, whose field takes the
 /// same path.
@@ -113,12 +124,7 @@ pub fn pick_folders(model: Stored<UiModel>, state: UiState) {
             }
             Ok(None) => {}
             Err(e) => {
-                crate::bridge::toasts::push(
-                    state,
-                    NoticeSeverity::Warning,
-                    "Folder picker failed",
-                    picker_failure_body(&e),
-                );
+                report_picker_failure(state, &e);
                 crate::screens::settings::open_library(model, state);
             }
         }

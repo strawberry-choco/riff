@@ -89,6 +89,12 @@ pub struct UiState {
     /// bindings subscribe to). The stage empty copies and the folder tree's
     /// pruning read it; the pump never touches it.
     pub search: Signal<String>,
+    /// The search remount epoch: Escape bumps it, and the titlebar field is
+    /// keyed on it so the native input is made again with the cleared
+    /// query — a controlled value alone cannot guarantee the field's
+    /// visible text after an edit the user made. The field's own diff never
+    /// touches it; only the Escape dispatcher does.
+    pub search_epoch: Signal<u32>,
     /// The active browse plan's entity stages' rows (the artists/albums/
     /// genres columns), read and shaped by the pump — one batched read per
     /// entity stage build. `Flat`/`Tracks` render track rows out of the row
@@ -233,6 +239,7 @@ impl UiState {
             notices: signal(Vec::new()),
             covers: signal(0),
             search: signal(String::new()),
+            search_epoch: signal(0),
             columns: signal(Arc::from([])),
             folder_roots: signal(Arc::from([])),
             folder_open: signal(Arc::new(HashSet::new())),

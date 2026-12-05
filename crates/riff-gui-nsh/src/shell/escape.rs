@@ -1,0 +1,132 @@
+//! The one Escape dispatcher: one documented order, first match wins, every
+//! layer idempotent and read untracked. Ticket 03 owns the order and the
+//! search, band and cursor layers; tickets 07/08/09/10 fill their own layer
+//! functions below — they never reorder the list or bind a second Escape.
+//!
+//! The shell binds this once at the root with `When::Always`, the only
+//! reliable path while a native field owns the keyboard: `Input`'s own
+//! `on_key_down` never sees Escape on a desktop backend (and headless never
+//! delivers it), so a field-local copy is not the hook it looks like.
+
+use nsh_core::prelude::*;
+
+use crate::bridge::UiModel;
+use crate::bridge::state::UiState;
+
+use super::Slot;
+
+/// Escape, in order: the framework menu (OS-owned, nothing to call here);
+/// the shortcut sheet; an armed destructive confirmation; an inline edit
+/// band; Up Next; the search field and its query; Now Playing, Settings or
+/// the smart-list editor; then the traversal cursor. The last layer always
+/// consumes the key, so Escape never falls through to a platform default.
+pub(crate) fn handle(
+    model: Stored<UiModel>,
+    state: UiState,
+    focus: Signal<Option<Slot>>,
+    search: ElementRef,
+) {
+    // 1. The framework's native menu is OS-owned: the platform dismisses it
+    //    before the app sees the key. Headless closes it through the
+    //    framework's own `close_menu`, so there is nothing to call here.
+    // 2. The shortcut sheet (ticket 10): its own flag decides; until the
+    //    sheet lands this layer never matches.
+    if dismiss_sheet(state) {
+        return;
+    }
+    // 3. An armed destructive confirmation: close the band only, never the
+    //    surface under it.
+    if dismiss_confirmation(state) {
+        return;
+    }
+    // 4. An inline edit band: cancel the edit, keep the surface (the tag
+    //    editor closes, the inspector stays).
+    if dismiss_inline_edit(model, state) {
+        return;
+    }
+    // 5. Up Next (ticket 08 closes the panel and returns the cursor to the
+    //    queue toggle).
+    if crate::screens::queue::dismiss_escape(state) {
+        return;
+    }
+    // 6. The search query, then the field's visible text (the epoch remount).
+    if dismiss_search(model, state, search) {
+        return;
+    }
+    // 7. Now Playing (07), Settings (09) and the smart-list editor (09).
+    if dismiss_screen(model, state) {
+        return;
+    }
+    // 8. The traversal cursor: the last thing Escape owns.
+    focus.set(None);
+}
+
+/// Layer 2, the shortcut sheet. Ticket 10 replaces this body with the
+/// sheet's open flag and `crate::shell::shortcut_sheet::dismiss(state)`;
+/// the layer's position is already fixed here.
+fn dismiss_sheet(_: UiState) -> bool {
+    false
+}
+
+/// Layer 3, an armed destructive confirmation: the playlist delete band,
+/// the Settings clear-library band, the smart editor's discard band. Only
+/// the band closes; the surface that asked stays.
+fn dismiss_confirmation(state: UiState) -> bool {
+    if state.playlist_delete_confirm.get_untracked() {
+        state.playlist_delete_confirm.set(false);
+        return true;
+    }
+    if state.clear_confirm.get_untracked() {
+        state.clear_confirm.set(false);
+        return true;
+    }
+    if state.smart_confirm_discard.get_untracked() {
+        state.smart_confirm_discard.set(false);
+        return true;
+    }
+    false
+}
+
+/// Layer 4, an inline edit band: the playlist and custom-list rename bands
+/// cancel; the tag editor cancels while the inspector stays open.
+fn dismiss_inline_edit(model: Stored<UiModel>, state: UiState) -> bool {
+    if state.playlist_renaming.get_untracked() {
+        state.playlist_renaming.set(false);
+        return true;
+    }
+    if state.smart_renaming.get_untracked() {
+        state.smart_renaming.set(false);
+        return true;
+    }
+    if state.tag_edit.get_untracked().is_some() {
+        crate::screens::inspector::tag_editor::cancel(model);
+        return true;
+    }
+    false
+}
+
+/// Layer 6, the search: a non-empty query clears through the search flow
+/// (the full listing restores, the field blurs) and the visible text is
+/// emptied by the epoch remount. An empty query is not consumed here.
+fn dismiss_search(model: Stored<UiModel>, state: UiState, search: ElementRef) -> bool {
+    if state.search.get_untracked().is_empty() {
+        return false;
+    }
+    crate::screens::library::search::escape(model, search);
+    state
+        .search_epoch
+        .update(|epoch| *epoch = epoch.wrapping_add(1));
+    true
+}
+
+/// Layer 7, the stage overlays: Now Playing (07), Settings (09), the
+/// smart-list editor (09). Each ticket fills its own function.
+fn dismiss_screen(model: Stored<UiModel>, state: UiState) -> bool {
+    if crate::screens::now_playing::dismiss_escape(state) {
+        return true;
+    }
+    if crate::screens::settings::dismiss_escape(state) {
+        return true;
+    }
+    crate::screens::smart_playlists::editor::dismiss_escape(model, state)
+}

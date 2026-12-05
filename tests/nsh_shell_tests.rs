@@ -2107,7 +2107,9 @@ fn the_search_filters_the_genre_drills_to_the_hits() {
 /// trigger button (a headless engine has no typing surface), mod+k puts
 /// the keyboard focus in the field, and Escape - bound `When::Always`, the
 /// native input's own raw key path being custom-view-only - clears the
-/// needle and restores the full list.
+/// needle, restores the full list and empties the field itself. A second
+/// Escape on the now-empty query falls through to the cursor layer and
+/// changes nothing else.
 #[test]
 fn escape_with_the_field_focused_restores_the_full_list() {
     let mut app = start_browse();
@@ -2124,6 +2126,228 @@ fn escape_with_the_field_focused_restores_the_full_list() {
     app.wait_for("text:needle ").expect("the needle cleared");
     app.wait_for("text:Paper Heart")
         .expect("the full list restored");
+    assert_eq!(
+        app.screen().input_text("id:search").unwrap(),
+        Some(""),
+        "the focused field's Escape goes through the same clears-and-remount path"
+    );
+
+    app.press_key("escape").unwrap();
+    app.wait_for("id:track-list").expect("the view stays");
+    assert_eq!(
+        app.screen().input_text("id:search").unwrap(),
+        Some(""),
+        "the empty query's Escape is idempotent for the field"
+    );
+}
+
+/// The search's own Escape layer: the session query clears, the visible
+/// field text clears (the epoch remount, asserted through the input), the
+/// unfiltered listing returns and the selected track stays valid — its
+/// inspector readout does not fall away with the needle.
+#[test]
+fn escape_clears_the_query_and_the_visible_field_text() {
+    let mut app = start_browse();
+    app.wait_for("text:Paper Heart")
+        .expect("the full flat list");
+
+    // A selection the query must not invalidate.
+    app.press("id:track-row >> nth=0").unwrap();
+    app.wait_for("id:inspector >> text:Neon One")
+        .expect("the first row's selection readout");
+
+    // Typed through the real field: the visible text is what the remount
+    // has to empty.
+    app.type_text("id:search", "neon").unwrap();
+    app.wait_for("text:needle neon")
+        .expect("the field's keystroke reached the session mirror");
+    app.wait_for_gone("text:Paper Heart", Duration::from_secs(2))
+        .expect("the needle filtered the listing");
+    assert_eq!(
+        app.screen().input_text("id:search").unwrap(),
+        Some("neon"),
+        "the field holds what was typed"
+    );
+
+    app.press_key("escape").unwrap();
+    app.wait_for("text:needle ")
+        .expect("the session query cleared");
+    app.wait_for("text:Paper Heart")
+        .expect("the unfiltered listing restored");
+    assert_eq!(
+        app.screen().input_text("id:search").unwrap(),
+        Some(""),
+        "Escape empties the visible field"
+    );
+    app.wait_for("id:inspector >> text:Neon One")
+        .expect("the selection stays valid after the query clears");
+}
+
+/// The pill's discoverability: its documented placeholder and the muted
+/// Ctrl K hint, alongside the field's existing label.
+#[test]
+fn the_search_pill_shows_its_placeholder_and_the_ctrl_k_hint() {
+    let mut app = start_browse();
+    app.wait_for("id:search-hint")
+        .expect("the pill carries the shortcut hint");
+    assert!(
+        app.screen().texts().join("\n").contains("Ctrl K"),
+        "the hint names the shortcut"
+    );
+    app.wait_for("text:Search or jump to…")
+        .expect("the field's documented placeholder");
+    assert_eq!(app.screen().input_text("id:search").unwrap(), Some(""));
+}
+
+/// Ctrl+K and the first non-empty keystroke are one retarget: both land
+/// the Library listing with no opened list, from Settings, from Now
+/// Playing, over an opened smart list, and from a Settings keystroke — no
+/// screen keeps filtering a listing the listener cannot see.
+#[test]
+fn ctrl_k_and_typing_land_the_library_listing_from_another_view() {
+    let mut app = start_browse();
+
+    // Settings: the stage is the Settings page, the listing is not there.
+    app.press("id:settings-open").unwrap();
+    app.wait_for("id:settings").expect("Settings opened");
+    app.press_key("mod+k").unwrap();
+    app.wait_for("id:track-list")
+        .expect("Ctrl+K landed the Library listing");
+    app.wait_for("text:/open: None/")
+        .expect("no opened list stands over the listing");
+    app.wait_for(r"text:/library_section: AllTracks, browser_path: \[\]/")
+        .expect("the nav mirror landed on the All Tracks root");
+
+    // Now Playing: same landing.
+    app.press("id:player-now-playing").unwrap();
+    app.wait_for("id:now-playing").expect("Now Playing opened");
+    app.press_key("mod+k").unwrap();
+    app.wait_for("id:track-list")
+        .expect("Ctrl+K left Now Playing for the listing");
+    app.wait_for("text:/open: None/").unwrap();
+    app.wait_for(r"text:/library_section: AllTracks, browser_path: \[\]/")
+        .expect("the nav mirror landed on the All Tracks root");
+
+    // An opened list does not survive it either.
+    app.press("id:nav-favorites").unwrap();
+    app.wait_for("text:/open: Some.SmartList.Favorites../")
+        .expect("the smart list opened");
+    app.wait_for_gone("id:track-list", Duration::from_secs(2))
+        .expect("the opened list took the stage");
+    app.press_key("mod+k").unwrap();
+    app.wait_for("id:track-list")
+        .expect("Ctrl+K closed the opened list");
+    app.wait_for("text:/open: None/")
+        .expect("the nav mirror closed with the session");
+
+    // The first non-empty keystroke does the same: typing in Settings
+    // lands the listing the query filters.
+    app.press("id:settings-open").unwrap();
+    app.wait_for("id:settings").unwrap();
+    app.type_text("id:search", "neon").unwrap();
+    app.wait_for("id:track-list")
+        .expect("the first keystroke landed the Library listing");
+    app.wait_for(r"text:/library_section: AllTracks, browser_path: \[\]/")
+        .expect("the nav mirror landed on the All Tracks root");
+    app.wait_for("text:needle neon")
+        .expect("the retarget keeps the needle being typed");
+}
+
+/// The dispatcher's order across two layers: an armed band closes before a
+/// live search query, and the next Escape reaches the query. Settings
+/// staying open after the query clears is ticket 09's layer (still false
+/// here), so this test pins only the order it owns.
+#[test]
+fn escape_closes_the_armed_band_before_it_clears_the_query() {
+    let mut app = start_browse();
+    app.type_text("id:search", "neon").unwrap();
+    app.wait_for("text:needle neon").expect("the needle set");
+
+    app.press("id:settings-open").unwrap();
+    app.wait_for("id:settings").expect("Settings opened");
+    app.press("id:library-clear").unwrap();
+    app.wait_for("id:library-clear-band")
+        .expect("the clear band is armed");
+
+    // Layer 3 (armed confirmation) sits above layer 6 (search).
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:library-clear-band", Duration::from_secs(2))
+        .expect("Escape closed the band");
+    app.wait_for("id:settings")
+        .expect("the band's layer leaves the surface under it");
+    app.wait_for("text:needle neon")
+        .expect("the query survives the band's Escape");
+
+    // The next Escape reaches the search layer.
+    app.press_key("escape").unwrap();
+    app.wait_for("text:needle ").expect("the query cleared");
+    assert_eq!(
+        app.screen().input_text("id:search").unwrap(),
+        Some(""),
+        "the visible field is empty too"
+    );
+    app.wait_for("id:settings")
+        .expect("closing Settings is layer 7, ticket 09's");
+}
+
+/// The playlist's inline bands: layer 4's rename band cancels first, and
+/// layer 3's armed delete band closes while the playlist stays open.
+#[test]
+fn escape_closes_the_playlist_edit_bands_without_leaving_the_playlist() {
+    // The shell probe's default headless viewport is the phone; the
+    // playlist header's actions need the desktop stage beside the sidebar.
+    let mut wide = desktop();
+    wide.viewport = size(px(1280.0), px(800.0));
+    let mut app = Headless::start(wide).unwrap();
+    app.wait_for("id:sidebar-view").unwrap();
+    // The playlist row arrives with the pump's priming tick, not at mount.
+    app.wait_for("label:Mix (3)").unwrap();
+
+    app.press("id:nav-list-mix").unwrap();
+    app.wait_for("id:playlist-header")
+        .expect("the playlist opened");
+
+    app.press("id:playlist-rename").unwrap();
+    app.wait_for("id:playlist-rename-band")
+        .expect("the rename band opened");
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:playlist-rename-band", Duration::from_secs(2))
+        .expect("Escape cancelled the rename");
+    app.wait_for("id:playlist-header")
+        .expect("the playlist keeps the stage");
+
+    app.press("id:playlist-delete").unwrap();
+    app.wait_for("id:playlist-delete-band")
+        .expect("the delete band is armed");
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:playlist-delete-band", Duration::from_secs(2))
+        .expect("Escape disarmed the delete");
+    app.wait_for("id:playlist-header")
+        .expect("the band's Escape deletes nothing");
+}
+
+/// Escape's last layer: with no query and no band open, the traversal
+/// cursor clears — the chrome ring drops back to its reserved transparent
+/// hairline.
+#[test]
+fn escape_with_nothing_open_clears_the_traversal_cursor() {
+    let (mut app, borders) = ring_probe();
+    let search = app.screen().id("id:search").unwrap();
+    let ring = ring_color(riff_gui_nsh::theme::Palette::dark());
+
+    app.press_key("down").unwrap();
+    assert_eq!(
+        top_border(&borders, search),
+        ring,
+        "the first step rings the Search chrome slot"
+    );
+
+    app.press_key("escape").unwrap();
+    assert_ne!(
+        top_border(&borders, search),
+        ring,
+        "Escape with nothing open clears the cursor"
+    );
 }
 
 /// The Folders tree: roots from the session's registered paths, children

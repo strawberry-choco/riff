@@ -578,21 +578,21 @@ pub(crate) fn apply(model: Stored<UiModel>, target: SidebarTarget) {
         let mut library = m.rt.library.lock_or_recover();
         let open = match &target {
             SidebarTarget::Section(section) => {
-                land_on_library(&mut library);
+                land_on_library(&mut library, false);
                 library.library_section = *section;
                 None
             }
             SidebarTarget::Folders => {
-                land_on_library(&mut library);
+                land_on_library(&mut library, false);
                 library.browse_mode = BrowseMode::Folders;
                 None
             }
             SidebarTarget::SmartList(kind) => {
-                land_on_library(&mut library);
+                land_on_library(&mut library, false);
                 Some(OpenedList::SmartList(*kind))
             }
             SidebarTarget::CustomList(id) => {
-                land_on_library(&mut library);
+                land_on_library(&mut library, false);
                 Some(OpenedList::CustomList(id.clone()))
             }
             // The egui row's Open is slots only: no view field moves, the
@@ -609,12 +609,16 @@ pub(crate) fn apply(model: Stored<UiModel>, target: SidebarTarget) {
 
 /// The shared "land on the Library view" reset, the egui frame's
 /// `land_on_library`: the Library view in Library browse mode, drill-down
-/// path and search filter cleared.
-fn land_on_library(library: &mut LibrarySession) {
+/// path and search filter cleared. `keep_search` is the search retarget's
+/// one difference — typing moves the view to the listing its query filters
+/// without discarding the needle being typed.
+pub(crate) fn land_on_library(library: &mut LibrarySession, keep_search: bool) {
     library.view_mode = ViewMode::Library;
     library.browse_mode = BrowseMode::Library;
     library.reset_browser_path();
-    library.search_query.clear();
+    if !keep_search {
+        library.search_query.clear();
+    }
 }
 
 /// The fold chevron's write, the egui `ToggleSmartListsCollapsed`: the

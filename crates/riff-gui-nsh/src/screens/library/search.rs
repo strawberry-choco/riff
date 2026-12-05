@@ -14,28 +14,87 @@
 
 use nsh_core::prelude::*;
 use riff_backend::app::MutexExt;
+use riff_backend::app::state::ViewMode;
 
 use crate::bridge::UiModel;
+use crate::bridge::state::UiState;
 
 /// One keystroke in the field: the session write and the signal mirror,
 /// outside the borrow. The pump's next tick retargets the listing (the
 /// window re-stamps, drops its rows and bumps the revision) — the
 /// `set_sort` seam, now answering for the search needle too.
+///
+/// A non-empty keystroke also retargets the view: search may never filter a
+/// listing the listener cannot see (Now Playing, Settings, an opened
+/// playlist), so the first character lands the Library listing the query
+/// answers, through the same [`retarget`] Ctrl+K takes. The needle itself
+/// is kept — moving the view is not clearing the query.
 pub fn query_input(model: Stored<UiModel>, text: &str) {
-    let search = model.with(|m| m.state.search);
+    let state = model.with(|m| m.signals());
+    let search = state.search;
     model.with(|m| {
         text.clone_into(&mut m.rt.library.lock_or_recover().search_query);
     });
     search.set(text.to_owned());
+    if !text.is_empty() {
+        retarget(model, state);
+    }
 }
 
-/// Escape while the field is focused: the query clears (the full list
-/// restores through the same retarget a keystroke takes) and the field
-/// blurs. The field's own visible text stays until typed over — a
-/// controlled value reset does not rewrite a native control the user
-/// edited (the framework last pushed the empty initial, the native edit
-/// happened outside its diff), the windowed drive's one open gap,
-/// recorded in the trail.
+/// The one search retarget, shared by Ctrl+K and the first non-empty
+/// keystroke: when the stage is not already the Library listing the query
+/// filters (another View, an opened list, the smart editor), the Library
+/// view in Library browse mode takes the stage, the drill-down path resets
+/// and no list stays open (the session and the nav signal move together).
+/// The query is not cleared — the listener is usually typing it.
+///
+/// A visible Library listing (the flat list, a browse drill, the folder
+/// tree) is left exactly as it is: the query filters what the listener can
+/// see, and a retarget there would throw away the drill they are reading.
+///
+/// A dirty smart-list draft is not thrown away: the retarget opens the
+/// editor's discard band instead and reports that it did not land, so the
+/// caller knows the editor still owns the stage.
+///
+/// Returns whether the Library listing owns the stage when the call
+/// returns.
+pub(crate) fn retarget(model: Stored<UiModel>, state: UiState) -> bool {
+    if state.smart_editing.get_untracked() {
+        let saved = state.smart_saved.get_untracked();
+        let draft = state.smart_draft.get_untracked();
+        let dirty = saved
+            .as_ref()
+            .zip(draft.as_ref())
+            .is_none_or(|(saved, draft)| draft.differs_from(saved));
+        if dirty {
+            state.smart_confirm_discard.set(true);
+            return false;
+        }
+        crate::screens::smart_playlists::editor::close(state);
+    }
+    let nav_signal = state.nav;
+    let mut nav = nav_signal.get_untracked();
+    if nav.view_mode == ViewMode::Library && nav.open.is_none() {
+        return true;
+    }
+    nav = model.with(|m| {
+        let mut library = m.rt.library.lock_or_recover();
+        crate::shell::sidebar::land_on_library(&mut library, true);
+        m.open = None;
+        nav.open = None;
+        crate::model::mirror_view_fields(&library, &mut nav);
+        nav
+    });
+    nav_signal.set(nav);
+    true
+}
+
+/// Escape's search layer: the query clears (the full list restores through
+/// the same retarget a keystroke takes) and the field blurs. The visible
+/// field text is the dispatcher's remount (the search epoch), not this
+/// function: a native field the user edited does not reliably take a
+/// controlled reset. The dispatcher calls this same path for every Escape;
+/// the field's dead `on_key_down` hook is gone.
 pub fn escape(model: Stored<UiModel>, search: ElementRef) {
     query_input(model, "");
     search.blur();

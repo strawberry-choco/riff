@@ -374,7 +374,13 @@ fn keyboard(
     // focus into the view. The pointer presses call `actions::chrome`
     // directly and never bump the request, so a press does not steal focus.
     let activate_chrome = move |slot: super::ChromeSlot| {
-        actions::chrome(model, state, slot, search);
+        // Settings has a keyboard-only open: the rail takes the focus. Every
+        // other slot runs the control's own action.
+        if slot == super::ChromeSlot::Settings {
+            crate::screens::settings::open_keyboard(model, state);
+        } else {
+            actions::chrome(model, state, slot, search);
+        }
         if matches!(slot, super::ChromeSlot::Info | super::ChromeSlot::Expand)
             && state.nav.get_untracked().view_mode == ViewMode::NowPlaying
         {

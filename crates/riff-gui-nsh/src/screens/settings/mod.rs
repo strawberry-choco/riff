@@ -32,34 +32,10 @@ use crate::theme::motion::MotionWash;
 use crate::theme::tokens;
 use crate::theme::type_roles::TypeRole;
 
-/// The keyboard opener's arm: when `settings_focus` ticks while the
-/// Settings view is showing, move the focus to the rail's first row once
-/// the surface's nodes exist — the refs attach during the commit after the
-/// one that renders the screen, so the focus is deferred with
-/// `after_answer` (the popup lifecycle's own timing). A pointer open never
-/// ticks the clock and leaves the focus where the click put it.
-fn rail_first_armed(state: UiState, rail_first: ElementRef) {
-    let last = stored(0u64);
-    effect(move || {
-        let clock = state.settings_focus.get();
-        if clock == 0 {
-            return;
-        }
-        if state.nav.get().view_mode != ViewMode::Settings {
-            return;
-        }
-        let previous = last.replace(clock);
-        if previous != clock {
-            after_answer(move || rail_first.focus());
-        }
-    });
-}
-
 /// The screen: the page list beside the selected page.
 pub fn screen(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
     let palette = state.palette;
     let rail_first = element_ref();
-    rail_first_armed(state, rail_first);
     view()
         .flex_1()
         .flex_row()
@@ -216,7 +192,17 @@ fn nav_row(state: UiState, page: SettingsPage, first_ref: Option<ElementRef>) ->
             }
         }));
     let element = if let Some(first_ref) = first_ref {
-        element.element_ref(&first_ref)
+        // The keyboard opener's arm: the first row consumes the request on
+        // its first layout, when its node exists, and moves the platform
+        // focus there. A pointer open never ticks the clock.
+        element
+            .element_ref(&first_ref)
+            .on_layout(move |_: &Bounds<Points>| {
+                if state.settings_focus.get_untracked() != 0 {
+                    state.settings_focus.set(0);
+                    first_ref.focus();
+                }
+            })
     } else {
         element
     };

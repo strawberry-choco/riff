@@ -150,8 +150,8 @@ pub fn form(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
     // the commit that mounts the form, so the focus waits one answer, the
     // popup lifecycle's own timing.
     let first = element_ref();
+    let focused = stored(false);
     let focus_first = first;
-    after_answer(move || focus_first.focus());
     let mut fields = view().flex_col().gap(px(tokens::SPACE_SM));
     for (index, label) in TAG_FIELDS.iter().enumerate() {
         let value = signal(draft.field(index).to_owned());
@@ -173,7 +173,13 @@ pub fn form(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
             .bg(move || palette.get().surface_2)
             .text_color(move || palette.get().ink);
         let input = if index == 0 {
-            input.element_ref(&first)
+            input
+                .element_ref(&first)
+                .on_layout(move |_: &Bounds<Points>| {
+                    if !focused.replace(true) {
+                        focus_first.focus();
+                    }
+                })
         } else {
             input
         }

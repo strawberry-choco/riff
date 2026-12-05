@@ -2779,7 +2779,7 @@ fn enter_on_a_folder_track_selects_it_and_ctrl_enter_plays_it() {
         .expect("Enter selected the focused direct track");
 
     app.press_key("ctrl+enter").unwrap();
-    app.wait_for("text:1/1")
+    app.wait_for("label:Pause")
         .expect("Ctrl+Enter played the focused folder track");
     app.press("id:queue-toggle").unwrap();
     app.wait_for("id:queue-panel >> label:Neon One")
@@ -2794,20 +2794,23 @@ fn the_folder_track_uses_the_shared_queue_verbs() {
     focus_first_folder_track(&mut app);
 
     app.press_key("ctrl+enter").unwrap();
-    app.wait_for("text:1/1")
+    app.wait_for("label:Pause")
         .expect("the first folder track becomes the current track");
 
     app.press_key("down").unwrap();
     app.press_key("shift+enter").unwrap();
-    app.wait_for("text:1/2")
-        .expect("Shift+Enter queued the next folder track to play next");
     app.press_key("ctrl+shift+enter").unwrap();
-    app.wait_for("text:1/3")
-        .expect("Ctrl+Shift+Enter appended the focused folder track");
 
     app.press("id:queue-toggle").unwrap();
     app.wait_for("id:queue-panel >> label:Neon Two")
         .expect("both queued rows name the focused track");
+    app.wait_for("id:queue-row >> nth=1")
+        .expect("both queued rows are drawn");
+    assert_eq!(
+        app.screen().count("id:queue-row").unwrap(),
+        2,
+        "Shift+Enter inserted and Ctrl+Shift+Enter appended the focused track"
+    );
     let next = bounds_of(&app, app.screen().id("id:queue-row >> nth=0").unwrap());
     let appended = bounds_of(&app, app.screen().id("id:queue-row >> nth=1").unwrap());
     assert!(
@@ -2836,8 +2839,6 @@ fn shift_f10_opens_the_folder_tracks_menu() {
         .expect("opening the menu selects the focused track first");
 
     app.choose_menu_item("Play Next").unwrap();
-    app.wait_for("text:1/1")
-        .expect("the menu's Play Next acts on the focused folder track");
     app.press("id:queue-toggle").unwrap();
     app.wait_for("id:queue-panel >> label:Neon One")
         .expect("the queued row is the focused one");
@@ -3496,7 +3497,7 @@ fn a_double_press_plays_the_row() {
 
     app.press("id:track-row >> nth=0").unwrap();
     app.press("id:track-row >> nth=0").unwrap();
-    app.wait_for("text:1/1")
+    app.wait_for("label:Pause")
         .expect("the second press starts the row's track");
 }
 
@@ -3844,7 +3845,7 @@ fn ctrl_enter_plays_the_focused_flat_row_without_selecting() {
 
     focus_flat_row(&mut app, 1);
     app.press_key("ctrl+enter").unwrap();
-    app.wait_for("text:1/1")
+    app.wait_for("label:Pause")
         .expect("Ctrl+Enter starts the focused row's track");
 
     app.press("id:queue-toggle").unwrap();
@@ -3863,7 +3864,7 @@ fn shift_enter_plays_the_focused_flat_row_next() {
     app.wait_for("id:track-row").unwrap();
     app.press("id:track-row >> nth=0").unwrap();
     app.press("id:track-row >> nth=0").unwrap();
-    app.wait_for("text:1/1").unwrap();
+    app.wait_for("label:Pause").unwrap();
 
     // An existing upcoming track: the keyboard insert must land before it.
     app.right_click("id:track-row >> nth=2").unwrap();
@@ -3873,10 +3874,15 @@ fn shift_enter_plays_the_focused_flat_row_next() {
 
     focus_flat_row(&mut app, 1);
     app.press_key("shift+enter").unwrap();
-    app.wait_for("text:1/3")
-        .expect("Shift+Enter inserts the focused row into the queue");
 
     app.press("id:queue-toggle").unwrap();
+    app.wait_for("id:queue-row >> nth=1")
+        .expect("the insert leaves two upcoming rows");
+    assert_eq!(
+        app.screen().count("id:queue-row").unwrap(),
+        2,
+        "Shift+Enter inserts the focused row ahead of the queued one"
+    );
     let inserted = bounds_of(&app, queue_label(&app, "Probe 001"));
     let existing = bounds_of(&app, queue_label(&app, "Probe 002"));
     assert!(
@@ -3893,7 +3899,7 @@ fn ctrl_shift_enter_adds_the_focused_flat_row_to_the_queue() {
     app.wait_for("id:track-row").unwrap();
     app.press("id:track-row >> nth=0").unwrap();
     app.press("id:track-row >> nth=0").unwrap();
-    app.wait_for("text:1/1").unwrap();
+    app.wait_for("label:Pause").unwrap();
 
     app.right_click("id:track-row >> nth=2").unwrap();
     app.choose_menu_item("Add to Queue").unwrap();
@@ -3902,10 +3908,15 @@ fn ctrl_shift_enter_adds_the_focused_flat_row_to_the_queue() {
 
     focus_flat_row(&mut app, 1);
     app.press_key("ctrl+shift+enter").unwrap();
-    app.wait_for("text:1/3")
-        .expect("Ctrl+Shift+Enter appends the focused row to the queue");
 
     app.press("id:queue-toggle").unwrap();
+    app.wait_for("id:queue-row >> nth=1")
+        .expect("the append leaves two upcoming rows");
+    assert_eq!(
+        app.screen().count("id:queue-row").unwrap(),
+        2,
+        "Ctrl+Shift+Enter appends the focused row behind the queued one"
+    );
     let appended = bounds_of(&app, queue_label(&app, "Probe 001"));
     let existing = bounds_of(&app, queue_label(&app, "Probe 002"));
     assert!(
@@ -3935,10 +3946,8 @@ fn shift_f10_opens_the_focused_flat_rows_context_menu() {
         .expect("opening the row menu selects the focused row first");
 
     app.choose_menu_item("Play Next").unwrap();
-    app.wait_for("text:1/1")
-        .expect("the menu's Play Next acts on the focused row");
     app.press("id:queue-toggle").unwrap();
-    app.wait_for("label:Probe 001")
+    app.wait_for("id:queue-panel >> label:Probe 001")
         .expect("the queued row is the focused one");
 }
 
@@ -3954,7 +3963,7 @@ fn space_on_a_focused_flat_row_selects_it_and_does_not_play() {
     app.wait_for("id:inspector >> text:Probe 001")
         .expect("the selected row is the focused one");
     assert_eq!(
-        app.screen().count("text:1/1").unwrap(),
+        app.screen().count("label:Pause").unwrap(),
         0,
         "Space on a row must not fall through to playback"
     );

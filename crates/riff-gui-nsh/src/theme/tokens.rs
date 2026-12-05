@@ -236,8 +236,6 @@ pub const PLAYERBAR_GHOST_BTN: f32 = 32.0;
 pub const PLAYERBAR_VOLUME_W: f32 = 90.0;
 /// The volume slider's permanent thumb diameter.
 pub const PLAYERBAR_VOLUME_THUMB: f32 = 10.0;
-/// Room reserved for the queue position readout (`"999/999"`).
-pub const PLAYERBAR_QUEUE_LABEL_W: f32 = 52.0;
 /// The smallest center column the bar protects: the transport row plus room
 /// for a usable seek row and its two time readouts.
 pub const PLAYERBAR_CENTER_MIN_W: f32 = 152.0;
@@ -249,8 +247,6 @@ pub const PLAYERBAR_CENTER_GAP: f32 = 20.0;
 pub const PLAYERBAR_SEEK_ROW_H: f32 = 32.0;
 /// The gap between previous, play, next and the advanced-only stop.
 pub const PLAYERBAR_TRANSPORT_GAP: f32 = 12.0;
-/// The gap between the queue position readout and the shuffle toggle.
-pub const PLAYERBAR_QUEUE_LABEL_GAP: f32 = 10.0;
 /// The gap between the queue toggle and the mute toggle.
 pub const PLAYERBAR_CLUSTER_GAP: f32 = 14.0;
 /// The gap between the volume slider and the expand toggle at the bar's

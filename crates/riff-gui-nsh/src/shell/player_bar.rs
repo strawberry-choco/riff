@@ -475,9 +475,9 @@ fn primary(
     )
 }
 
-/// The right cluster: the queue position, shuffle, repeat, the queue panel
-/// toggle, mute, the volume slider and the expand toggle at the bar's
-/// right edge, in the egui bar's order. Each control reads the playback
+/// The right cluster: shuffle, repeat, the queue panel toggle, mute, the
+/// volume slider and the expand toggle at the bar's right edge, in the egui
+/// bar's order. Each control reads the playback
 /// signal; the toggles carry the brand tint while their mode is engaged.
 fn controls(
     model: Stored<UiModel>,
@@ -491,10 +491,6 @@ fn controls(
         .h_full()
         .flex_row()
         .items_center()
-        .child(trailing(
-            queue_position(state),
-            tokens::PLAYERBAR_QUEUE_LABEL_GAP,
-        ))
         .child(trailing(
             ghost(
                 palette,
@@ -591,23 +587,6 @@ fn queue_toggle(
         },
     )
     .otherwise(|| view().into_element())
-}
-
-/// `"1/12"` — the egui bar's queue readout, monospace and right-aligned in
-/// its reserved 52 px, `0/0` while nothing is queued.
-fn queue_position(state: UiState) -> impl IntoElement {
-    let palette = state.palette;
-    let line = move || {
-        let view = state.playback.get();
-        crate::components::time::queue_position(view.queue_index, view.queue_len)
-    };
-    text(line)
-        .min_w(px(tokens::PLAYERBAR_QUEUE_LABEL_W))
-        .number_of_lines(1u32)
-        .role_readout()
-        .text_right()
-        .text_color(move || palette.get().ink_2)
-        .test_id("queue-position")
 }
 
 /// The volume slider: `0..=1`, reading the session's `current_volume` —
@@ -746,15 +725,4 @@ fn ghost(
         ring(element, slot, focus, palette).rounded(px(tokens::RADIUS_FULL)),
         palette,
     )
-}
-
-/// The bar's clocks live in [`crate::components::time`]: one grammar for
-/// the seek readouts, the queue position and the track-row cells.
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn the_queue_position_reads_only_while_queued() {
-        assert_eq!(crate::components::time::queue_position(0, 0), "");
-        assert_eq!(crate::components::time::queue_position(2, 12), "3/12");
-    }
 }

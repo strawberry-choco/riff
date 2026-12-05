@@ -190,7 +190,7 @@ The light family is **derived, not designed separately**: surfaces mirror channe
 
 **Display Font:** Inter (embedded Regular / Medium / SemiBold — no system fallback chain, the three TTFs ship in the binary)
 **Body Font:** Inter
-**Label/Mono Font:** the platform's `monospace` (Consolas / Menlo / DejaVu Sans Mono), used only for time readouts and queue-position counters
+**Label/Mono Font:** the platform's `monospace` (Consolas / Menlo / DejaVu Sans Mono), used only for time readouts
 
 **Character:** one humanist sans at three weights, doing every job in the room. Inter's tall x-height and tight apertures keep 12px metadata legible at a glance and 14px track rows scannable down a column of four hundred. There is no display face: the largest type in the app is the same family as the smallest, scaled up and given weight. The restraint is the point — a second family would be a second voice in a room built for one.
 
@@ -200,7 +200,7 @@ The light family is **derived, not designed separately**: surfaces mirror channe
 - **Title** (600, 18px): the `riff` wordmark. Sized large enough to sit beside an 18×20 mark, not large enough to be a headline. The one size outside the four steps; the only text tier a role setter does not cover.
 - **Body** (400, 14px): the workhorse. Nav rows, track titles, artist and album columns, button labels, setting names.
 - **Label** (400, 12px): metadata and structure — durations, counts, artist/album readouts, section headers (`LIBRARY`, `PLAYLISTS`, `SETTINGS`), hints. Medium (500) for the settings rail's `SETTINGS` header and for card headings.
-- **Readout** (400, 12px, monospace): elapsed and total time, queue position. Tabular by nature so the digits do not shift as they count.
+- **Readout** (400, 12px, monospace): elapsed and total time. Tabular by nature so the digits do not shift as they count.
 
 No line-height or letter-spacing tokens are declared: the framework's defaults carry them. Section headers are uppercase at 12px with no added tracking — the uppercase itself does the work.
 
@@ -208,7 +208,7 @@ No line-height or letter-spacing tokens are declared: the framework's defaults c
 
 **The Four Steps Rule.** 12, 14, 20, 30. Nothing between them. A 16px heading or a 13px hint is a bug, not a refinement — the scale's power is that every jump is visible.
 
-**The One Family Rule.** Inter for everything except clock and counter readouts. No second sans, no serif for "warmth", no decorative face for the Now Playing title.
+**The One Family Rule.** Inter for everything except clock readouts. No second sans, no serif for "warmth", no decorative face for the Now Playing title.
 
 ## Layout
 

@@ -1,6 +1,6 @@
 //! The time-readout grammar: every clock, position or length the app shows
-//! in one module, so the row cell, the seek readouts and the queue position
-//! can never disagree. Two formats, one rule:
+//! in one module, so the row cell and the seek readouts can never disagree.
+//! Two formats, one rule:
 //!
 //! - [`clock`] is minutes + unpadded seconds (`3:21`, `0:09`): the live
 //!   seek readouts. Unpadded because every holder is a fixed-width box with
@@ -39,17 +39,6 @@ pub fn duration(length: Option<std::time::Duration>) -> String {
     format!("{}:{:02}", secs / 60, secs % 60)
 }
 
-/// The queue position readout: `"3/12"`, or nothing while nothing is queued
-/// (the empty `0/0` the bar used to wear is a state the readout hides).
-#[must_use]
-pub fn queue_position(index: usize, len: usize) -> String {
-    if len == 0 {
-        String::new()
-    } else {
-        format!("{}/{}", index + 1, len)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -65,11 +54,5 @@ mod tests {
     fn an_unknown_length_reads_as_a_dash() {
         assert_eq!(duration(None), "-");
         assert_eq!(duration(Some(std::time::Duration::from_secs(201))), "3:21");
-    }
-
-    #[test]
-    fn the_queue_position_reads_only_while_queued() {
-        assert_eq!(queue_position(0, 0), "");
-        assert_eq!(queue_position(2, 12), "3/12");
     }
 }

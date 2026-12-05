@@ -272,7 +272,7 @@
       },
       "readout": {
         "displayName": "Readout",
-        "purpose": "Elapsed/total time and queue position — tabular digits."
+        "purpose": "Elapsed/total time — tabular digits."
       }
     },
     "shadows": [
@@ -424,7 +424,7 @@
       },
       {
         "name": "The One Family Rule",
-        "body": "Inter for everything except clock and counter readouts. No second sans, no serif for warmth, no decorative face for the Now Playing title.",
+        "body": "Inter for everything except clock readouts. No second sans, no serif for warmth, no decorative face for the Now Playing title.",
         "section": "typography"
       },
       {

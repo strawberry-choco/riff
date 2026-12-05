@@ -62,11 +62,11 @@ pub(crate) fn handle(
     focus.set(None);
 }
 
-/// Layer 2, the shortcut sheet. Ticket 10 replaces this body with the
-/// sheet's open flag and `crate::shell::shortcut_sheet::dismiss(state)`;
-/// the layer's position is already fixed here.
-fn dismiss_sheet(_: UiState) -> bool {
-    false
+/// Layer 2, the shortcut sheet: close it before any band or screen under it
+/// is touched. `close_on_escape` reports the same dismissal through
+/// `on_cancel`, and both paths are idempotent.
+fn dismiss_sheet(state: UiState) -> bool {
+    crate::shell::sheet::dismiss(state)
 }
 
 /// Layer 3, an armed destructive confirmation: the playlist delete band,

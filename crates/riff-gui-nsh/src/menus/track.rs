@@ -19,6 +19,7 @@ use riff_backend::domain::{PlaylistId, TrackId};
 use crate::bridge::UiModel;
 use crate::components::track_row::select_track;
 use crate::model::TagEditTarget;
+use crate::shell::shortcuts::{ADD_TO_QUEUE, PLAY, PLAY_NEXT, REMOVE};
 
 use super::{add_to_playlist_items, playlist_choices};
 
@@ -54,18 +55,30 @@ pub fn track_menu_items(model: Stored<UiModel>, subject: &TrackMenuSubject) -> V
     let mut items = Vec::new();
     if subject.resolved {
         let id = subject.id.clone();
-        items.push(MenuItem::new("Play").on_select({
-            let id = id.clone();
-            move || play(model, id.clone())
-        }));
-        items.push(MenuItem::new("Play Next").on_select({
-            let id = id.clone();
-            move || play_next(model, id.clone())
-        }));
-        items.push(MenuItem::new("Add to Queue").on_select({
-            let id = id.clone();
-            move || add_to_queue(model, id.clone())
-        }));
+        items.push(
+            MenuItem::new("Play")
+                .shortcut(PLAY.menu_keystroke())
+                .on_select({
+                    let id = id.clone();
+                    move || play(model, id.clone())
+                }),
+        );
+        items.push(
+            MenuItem::new("Play Next")
+                .shortcut(PLAY_NEXT.menu_keystroke())
+                .on_select({
+                    let id = id.clone();
+                    move || play_next(model, id.clone())
+                }),
+        );
+        items.push(
+            MenuItem::new("Add to Queue")
+                .shortcut(ADD_TO_QUEUE.menu_keystroke())
+                .on_select({
+                    let id = id.clone();
+                    move || add_to_queue(model, id.clone())
+                }),
+        );
         let choices = model.with(playlist_choices);
         items.push(MenuItem::submenu(
             "Add to Playlist",
@@ -84,52 +97,7 @@ pub fn track_menu_items(model: Stored<UiModel>, subject: &TrackMenuSubject) -> V
         );
     }
     if let Some(playlist) = subject.playlist.clone() {
-        items.push(MenuItem::separator());
-        if let Some(position) = subject.entry_position {
-            let len = model.with(|m| {
-                crate::model::reads::playlist_view(&mut m.rt.session_views, &playlist)
-                    .map_or(0, |view| view.rows.len())
-            });
-            items.push(MenuItem::new("Move Up").disabled(position == 0).on_select({
-                let playlist = playlist.clone();
-                move || {
-                    if position > 0 {
-                        crate::screens::playlists::reorder(
-                            model,
-                            playlist.clone(),
-                            position,
-                            position - 1,
-                        );
-                    }
-                }
-            }));
-            items.push(
-                MenuItem::new("Move Down")
-                    .disabled(position + 1 >= len)
-                    .on_select({
-                        let playlist = playlist.clone();
-                        move || {
-                            if position + 1 < len {
-                                crate::screens::playlists::reorder(
-                                    model,
-                                    playlist.clone(),
-                                    position,
-                                    position + 1,
-                                );
-                            }
-                        }
-                    }),
-            );
-        }
-        items.push(MenuItem::new("Remove from Playlist").on_select({
-            let playlist = subject.playlist.clone();
-            let id = subject.id.clone();
-            move || {
-                if let Some(playlist) = playlist.clone() {
-                    remove_from_playlist(model, playlist, id.clone());
-                }
-            }
-        }));
+        playlist_entry_items(model, playlist, subject, &mut items);
     }
     if subject.resolved {
         items.push(MenuItem::separator());
@@ -146,6 +114,62 @@ pub fn track_menu_items(model: Stored<UiModel>, subject: &TrackMenuSubject) -> V
         }));
     }
     items
+}
+
+/// The playlist rows: Move Up and Move Down on a known entry position, and
+/// Remove from Playlist on every playlist row. Split out so the item list
+/// stays readable as the surface grows.
+fn playlist_entry_items(
+    model: Stored<UiModel>,
+    playlist: PlaylistId,
+    subject: &TrackMenuSubject,
+    items: &mut Vec<MenuItem>,
+) {
+    items.push(MenuItem::separator());
+    if let Some(position) = subject.entry_position {
+        let len = model.with(|m| {
+            crate::model::reads::playlist_view(&mut m.rt.session_views, &playlist)
+                .map_or(0, |view| view.rows.len())
+        });
+        items.push(MenuItem::new("Move Up").disabled(position == 0).on_select({
+            let playlist = playlist.clone();
+            move || {
+                if position > 0 {
+                    crate::screens::playlists::reorder(
+                        model,
+                        playlist.clone(),
+                        position,
+                        position - 1,
+                    );
+                }
+            }
+        }));
+        items.push(
+            MenuItem::new("Move Down")
+                .disabled(position + 1 >= len)
+                .on_select({
+                    let playlist = playlist.clone();
+                    move || {
+                        if position + 1 < len {
+                            crate::screens::playlists::reorder(
+                                model,
+                                playlist.clone(),
+                                position,
+                                position + 1,
+                            );
+                        }
+                    }
+                }),
+        );
+    }
+    items.push(
+        MenuItem::new("Remove from Playlist")
+            .shortcut(REMOVE.menu_keystroke())
+            .on_select({
+                let id = subject.id.clone();
+                move || remove_from_playlist(model, playlist.clone(), id.clone())
+            }),
+    );
 }
 
 pub(crate) fn play(model: Stored<UiModel>, id: TrackId) {

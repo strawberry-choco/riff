@@ -26,11 +26,16 @@ use crate::theme::palette::BRAND_GRADIENT;
 use crate::theme::type_roles::TypeRole;
 use crate::theme::{Palette, tokens};
 
-use super::{ChromeSlot, ring, tab_ring};
+use super::{ChromeSlot, actions, ring, tab_ring};
 
 /// The bar: the now-playing zone, the center column and the right cluster,
 /// separated by the store's 20 px zone gap.
-pub fn bar(model: Stored<UiModel>, state: UiState, focus: super::Focus) -> impl IntoElement {
+pub fn bar(
+    model: Stored<UiModel>,
+    state: UiState,
+    focus: super::Focus,
+    search: ElementRef,
+) -> impl IntoElement {
     request_cover(model, state);
     let palette = state.palette;
     view()
@@ -48,9 +53,9 @@ pub fn bar(model: Stored<UiModel>, state: UiState, focus: super::Focus) -> impl 
                 .flex_row()
                 .items_center()
                 .gap(px(tokens::PLAYERBAR_CENTER_GAP))
-                .child(info(model, state, focus))
-                .child(center(model, state, focus))
-                .child(controls(model, state, focus)),
+                .child(info(model, state, focus, search))
+                .child(center(model, state, focus, search))
+                .child(controls(model, state, focus, search)),
         )
 }
 
@@ -80,17 +85,15 @@ fn request_cover(model: Stored<UiModel>, state: UiState) {
 /// closes the enlarged Now Playing view — the egui bar's zone button. The
 /// zone shrinks below its preferred width before the protected center
 /// column does, and the title elides in the space that is left.
-fn info(model: Stored<UiModel>, state: UiState, focus: super::Focus) -> impl IntoElement {
+fn info(
+    model: Stored<UiModel>,
+    state: UiState,
+    focus: super::Focus,
+    search: ElementRef,
+) -> impl IntoElement {
     let palette = state.palette;
-    let open = move || state.nav.get().view_mode == ViewMode::NowPlaying;
     let zone = view()
-        .on_press(move || {
-            if open() {
-                crate::screens::now_playing::close(model, state);
-            } else {
-                crate::screens::now_playing::open(model, state);
-            }
-        })
+        .on_press(move || actions::chrome(model, state, ChromeSlot::Info, search))
         .test_id("player-now-playing")
         .label(move || now_playing_label(state.playback.get().current))
         .w(px(tokens::PLAYERBAR_NOW_PLAYING_W))
@@ -205,7 +208,12 @@ fn now_playing_label(current: Option<Arc<Track>>) -> String {
 /// The center column: the seek row across the top 32 px, the transport row
 /// along the bottom 40 px, both laid over the column so the rail's center
 /// sits 16 px down and the transport's 44 px down, the egui bar's bands.
-fn center(model: Stored<UiModel>, state: UiState, focus: super::Focus) -> impl IntoElement {
+fn center(
+    model: Stored<UiModel>,
+    state: UiState,
+    focus: super::Focus,
+    search: ElementRef,
+) -> impl IntoElement {
     view()
         .flex_1()
         .flex_shrink_0()
@@ -213,7 +221,7 @@ fn center(model: Stored<UiModel>, state: UiState, focus: super::Focus) -> impl I
         .h_full()
         .relative()
         .child(seek_row(model, state))
-        .child(transport(model, state, focus))
+        .child(transport(model, state, focus, search))
 }
 
 /// The seek row: elapsed and total in the monospace readout font, with the
@@ -323,7 +331,12 @@ pub fn seek_parts(
 
 /// The transport cluster: previous, the state-driven primary, next, and the
 /// advanced-only stop, centered on the column's bottom band.
-fn transport(model: Stored<UiModel>, state: UiState, focus: super::Focus) -> impl IntoElement {
+fn transport(
+    model: Stored<UiModel>,
+    state: UiState,
+    focus: super::Focus,
+    search: ElementRef,
+) -> impl IntoElement {
     let palette = state.palette;
     view()
         .absolute()
@@ -343,9 +356,9 @@ fn transport(model: Stored<UiModel>, state: UiState, focus: super::Focus) -> imp
             "transport-previous",
             || "Previous track",
             || false,
-            move || model.with(|m| m.rt.ui_transport.previous()),
+            move || actions::chrome(model, state, ChromeSlot::Previous, search),
         ))
-        .child(primary(model, state, focus))
+        .child(primary(model, state, focus, search))
         .child(ghost(
             palette,
             focus,
@@ -354,7 +367,7 @@ fn transport(model: Stored<UiModel>, state: UiState, focus: super::Focus) -> imp
             "transport-next",
             || "Next track",
             || false,
-            move || model.with(|m| m.rt.ui_transport.next()),
+            move || actions::chrome(model, state, ChromeSlot::Next, search),
         ))
         .child(dynamic(move || {
             if state.settings.get().flags.advanced_mode {
@@ -366,7 +379,7 @@ fn transport(model: Stored<UiModel>, state: UiState, focus: super::Focus) -> imp
                     "transport-stop",
                     || "Stop",
                     || false,
-                    move || model.with(|m| m.rt.ui_transport.stop()),
+                    move || actions::chrome(model, state, ChromeSlot::Stop, search),
                 )
                 .into_element()
             } else {
@@ -379,19 +392,15 @@ fn transport(model: Stored<UiModel>, state: UiState, focus: super::Focus) -> imp
 /// stopped, with no selection to play until N5 brings one — a fresh random
 /// session, exactly the egui bar's stopped branch. Brand gradient fill, the
 /// on-brand glyph, and the hover ring the egui face painted.
-fn primary(model: Stored<UiModel>, state: UiState, focus: super::Focus) -> impl IntoElement {
+fn primary(
+    model: Stored<UiModel>,
+    state: UiState,
+    focus: super::Focus,
+    search: ElementRef,
+) -> impl IntoElement {
     let palette = state.palette;
     let playing = move || state.playback.get().state == PlaybackState::Playing;
-    let on_press = move || {
-        model.with(|m| {
-            let session = m.rt.playback.lock_or_recover();
-            match session.playback_state {
-                PlaybackState::Playing => m.rt.ui_transport.pause(),
-                PlaybackState::Paused => m.rt.ui_transport.resume(),
-                PlaybackState::Stopped => m.rt.ui_transport.play_random(),
-            }
-        });
-    };
+    let on_press = move || actions::chrome(model, state, ChromeSlot::Play, search);
     let [from, to] = BRAND_GRADIENT;
     let element = view()
         .on_press(on_press)
@@ -430,7 +439,12 @@ fn primary(model: Stored<UiModel>, state: UiState, focus: super::Focus) -> impl 
 /// toggle, mute, the volume slider and the expand toggle at the bar's
 /// right edge, in the egui bar's order. Each control reads the playback
 /// signal; the toggles carry the brand tint while their mode is engaged.
-fn controls(model: Stored<UiModel>, state: UiState, focus: super::Focus) -> impl IntoElement {
+fn controls(
+    model: Stored<UiModel>,
+    state: UiState,
+    focus: super::Focus,
+    search: ElementRef,
+) -> impl IntoElement {
     let palette = state.palette;
     view()
         .flex_shrink_0()
@@ -450,12 +464,7 @@ fn controls(model: Stored<UiModel>, state: UiState, focus: super::Focus) -> impl
                 "shuffle",
                 || "Toggle shuffle",
                 move || state.playback.get().shuffle,
-                move || {
-                    model.with(|m| {
-                        m.rt.ui_transport
-                            .toggle_shuffle(&mut m.rt.playback.lock_or_recover());
-                    });
-                },
+                move || actions::chrome(model, state, ChromeSlot::Shuffle, search),
             ),
             tokens::SPACE_SM,
         ))
@@ -474,17 +483,12 @@ fn controls(model: Stored<UiModel>, state: UiState, focus: super::Focus) -> impl
                 "repeat",
                 || "Cycle repeat mode",
                 move || state.playback.get().repeat != RepeatMode::None,
-                move || {
-                    model.with(|m| {
-                        m.rt.ui_transport
-                            .toggle_repeat(&mut m.rt.playback.lock_or_recover());
-                    });
-                },
+                move || actions::chrome(model, state, ChromeSlot::Repeat, search),
             ),
             tokens::SPACE_SM,
         ))
         .child(trailing(
-            queue_toggle(model, state, palette, focus),
+            queue_toggle(model, state, palette, focus, search),
             tokens::PLAYERBAR_CLUSTER_GAP,
         ))
         .child(trailing(
@@ -502,12 +506,7 @@ fn controls(model: Stored<UiModel>, state: UiState, focus: super::Focus) -> impl
                 "volume-mute",
                 || "Mute",
                 move || state.playback.get().muted,
-                move || {
-                    model.with(|m| {
-                        m.rt.ui_transport
-                            .toggle_mute(&mut m.rt.playback.lock_or_recover());
-                    });
-                },
+                move || actions::chrome(model, state, ChromeSlot::Mute, search),
             ),
             tokens::SPACE_MD,
         ))
@@ -515,7 +514,7 @@ fn controls(model: Stored<UiModel>, state: UiState, focus: super::Focus) -> impl
             volume(model, state),
             tokens::PLAYERBAR_CLUSTER_EDGE_GAP,
         ))
-        .child(expand_toggle(model, state, focus))
+        .child(expand_toggle(model, state, focus, search))
 }
 
 /// One cluster item carrying the gap that follows it, so the cluster reads
@@ -533,6 +532,7 @@ fn queue_toggle(
     state: UiState,
     palette: Signal<Palette>,
     focus: super::Focus,
+    search: ElementRef,
 ) -> impl IntoElement {
     when(
         move || state.nav.get().view_mode != ViewMode::NowPlaying,
@@ -545,17 +545,12 @@ fn queue_toggle(
                 "queue-toggle",
                 || "Open queue",
                 move || state.queue_open.get(),
-                move || toggle_queue(model),
+                move || actions::chrome(model, state, ChromeSlot::Queue, search),
             )
             .into_element()
         },
     )
     .otherwise(|| view().into_element())
-}
-
-fn toggle_queue(model: Stored<UiModel>) {
-    let state = model.with(|m| m.signals());
-    crate::bridge::runtime::toggle_queue_open(model, state);
 }
 
 /// `"1/12"` — the egui bar's queue readout, monospace and right-aligned in
@@ -634,7 +629,12 @@ pub fn volume_parts(
 /// The expand toggle at the bar's right corner: the corner-bracket glyph
 /// flips to the collapse variant while the enlarged view is up, and the
 /// tint engages with it.
-fn expand_toggle(model: Stored<UiModel>, state: UiState, focus: super::Focus) -> impl IntoElement {
+fn expand_toggle(
+    model: Stored<UiModel>,
+    state: UiState,
+    focus: super::Focus,
+    search: ElementRef,
+) -> impl IntoElement {
     let palette = state.palette;
     let open = move || state.nav.get().view_mode == ViewMode::NowPlaying;
     ghost(
@@ -653,13 +653,7 @@ fn expand_toggle(model: Stored<UiModel>, state: UiState, focus: super::Focus) ->
             }
         },
         open,
-        move || {
-            if open() {
-                crate::screens::now_playing::close(model, state);
-            } else {
-                crate::screens::now_playing::open(model, state);
-            }
-        },
+        move || actions::chrome(model, state, ChromeSlot::Expand, search),
     )
 }
 

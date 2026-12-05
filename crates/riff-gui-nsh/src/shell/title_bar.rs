@@ -28,7 +28,7 @@ use crate::theme::motion::MotionWash;
 use crate::theme::tokens;
 use crate::theme::type_roles::TypeRole;
 
-use super::{ChromeSlot, ring, tab_ring};
+use super::{ChromeSlot, actions, ring, tab_ring};
 
 /// The window's chrome: the platform's title bar hidden and reserved at the
 /// token height, so the strip below is the only bar and the system's
@@ -73,7 +73,7 @@ pub fn bar(
         .test_id("titlebar")
         .child(left_cluster(palette, state))
         .child(search_field(model, state, search, focus))
-        .child(right_flank(model, state, focus))
+        .child(right_flank(model, state, search, focus))
 }
 
 /// The left cluster: the brand, then the status line, on the flank that
@@ -98,7 +98,12 @@ fn left_cluster(palette: Signal<Palette>, state: UiState) -> impl IntoElement {
 /// strip's former right inset, and its minimum width is that same region:
 /// when the window narrows far enough, the field gives up its own width
 /// before the flank lets it slide under the platform's buttons.
-fn right_flank(model: Stored<UiModel>, state: UiState, focus: super::Focus) -> impl IntoElement {
+fn right_flank(
+    model: Stored<UiModel>,
+    state: UiState,
+    search: &ElementRef,
+    focus: super::Focus,
+) -> impl IntoElement {
     let palette = state.palette;
     view()
         .flex_1()
@@ -107,7 +112,7 @@ fn right_flank(model: Stored<UiModel>, state: UiState, focus: super::Focus) -> i
         .items_center()
         .justify_end()
         .pr(move || title_bar().right + px(tokens::SPACE_LG))
-        .child(settings_button(model, state, focus, palette))
+        .child(settings_button(model, state, *search, focus, palette))
 }
 
 /// The Settings control: the gear alone at the bar's right end, the
@@ -115,11 +120,12 @@ fn right_flank(model: Stored<UiModel>, state: UiState, focus: super::Focus) -> i
 fn settings_button(
     model: Stored<UiModel>,
     state: UiState,
+    search: ElementRef,
     focus: super::Focus,
     palette: Signal<Palette>,
 ) -> impl IntoElement {
     let button = view()
-        .on_press(move || crate::screens::settings::open(model, state))
+        .on_press(move || actions::chrome(model, state, ChromeSlot::Settings, search))
         .test_id("settings-open")
         .label("Settings")
         .p(px(tokens::SPACE_XS))

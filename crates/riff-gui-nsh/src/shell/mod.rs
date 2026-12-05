@@ -17,6 +17,7 @@ use nsh_core::prelude::*;
 use crate::theme::Palette;
 use crate::theme::tokens;
 
+pub(crate) mod actions;
 pub(crate) mod focus;
 
 pub(crate) use focus::{ChromeSlot, Dir, Shape, Slot, normalize, shape, step};

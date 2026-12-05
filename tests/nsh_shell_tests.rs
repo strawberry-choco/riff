@@ -69,6 +69,15 @@ fn desktop_restore() -> EngineConfig {
     config
 }
 
+/// The desktop-sized window the keyboard toast acceptance runs in, so the
+/// Settings page's content is on screen after Enter activates its chrome
+/// slot.
+fn toast_desktop() -> EngineConfig {
+    let mut config = desktop();
+    config.viewport = size(px(1280.0), px(800.0));
+    config
+}
+
 /// The readout the store probe renders once a press reads the settings row
 /// back through the port.
 fn geometry_text(geometry: WindowGeometry) -> String {
@@ -255,6 +264,19 @@ fn probe(preset: Option<WindowGeometry>, appearance: i64) -> impl IntoElement {
                     ));
                 })
                 .child(text("read session")),
+        )
+        .child(
+            button()
+                .test_id("toast-push")
+                .on_press(move || {
+                    riff_gui_nsh::bridge::toasts::push(
+                        state,
+                        riff_backend::app::events::NoticeSeverity::Error,
+                        "Playback error",
+                        "the stage says no".to_owned(),
+                    );
+                })
+                .child(text("toast")),
         )
         .child(text(move || row_line.get()).test_id("store-geometry"))
         .child(text(move || format!("commits {}", commits_line.get())).test_id("commit-count"))
@@ -493,6 +515,41 @@ fn arrows_reach_every_section_and_enter_activates() {
     app.press_key("up").unwrap();
     app.press_key("enter").unwrap();
     app.wait_for("text:/library_section: AllTracks/").unwrap();
+}
+
+/// A toast appends the thirteenth chrome slot: twelve Downs land on Toast,
+/// Enter dismisses the newest card, and the cursor clamps back to Settings.
+#[test]
+fn the_toast_slot_follows_the_stack_and_enter_dismisses() {
+    let mut app = Headless::start(toast_desktop()).unwrap();
+    app.wait_for("id:player-bar").unwrap();
+    app.press("id:toast-push").unwrap();
+    app.wait_for("id:toast-card").unwrap();
+
+    for _ in 0..12 {
+        app.press_key("down").unwrap();
+    }
+    app.press_key("enter").unwrap();
+    app.wait_for_gone("id:toast-card", Duration::from_secs(2))
+        .unwrap();
+    assert_eq!(app.screen().count("id:toast-card").unwrap(), 0);
+
+    app.press_key("enter").unwrap();
+    app.wait_for("id:settings-library")
+        .expect("the clamped cursor's next Enter opens Settings");
+}
+
+/// With no toast, the last chrome slot is Settings: eleven Downs and Enter
+/// still open Settings, never a phantom Toast slot.
+#[test]
+fn an_empty_stack_leaves_the_last_chrome_slot_at_settings() {
+    let mut app = Headless::start(toast_desktop()).unwrap();
+    app.wait_for("id:player-bar").unwrap();
+    for _ in 0..11 {
+        app.press_key("down").unwrap();
+    }
+    app.press_key("enter").unwrap();
+    app.wait_for("id:settings-library").unwrap();
 }
 
 /// The fold: the collapse chevron's press flips the persisted flag through

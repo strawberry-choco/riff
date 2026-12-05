@@ -28,19 +28,18 @@
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, SystemTime};
 
 use nsh_core::element::{Stored, set_interval};
 use riff_backend::app::MutexExt;
 use riff_backend::app::ScanOutcome;
-use riff_backend::app::events::{BackendEvent, NoticePayload, NoticeSeverity, NoticeSource};
-use riff_backend::app::state::{
-    LibraryStatus, PlaybackSession, PlaybackState, RepeatMode, TrackSort,
-};
+use riff_backend::app::events::{BackendEvent, NoticePayload};
+use riff_backend::app::state::{PlaybackSession, PlaybackState, RepeatMode, TrackSort};
 use riff_backend::composition::AppRuntime;
 
 use crate::bridge::covers::{CoverArrival, CoverCache};
 use crate::bridge::runtime::UiModel;
+use crate::bridge::toasts::ToastEvent;
 use crate::model::{
     CoverViews, EntityView, ListWindow, PlaybackView, PlaylistRow, SettingsSnapshot, SidebarView,
     StageKind, StageRows, album_rows, entity_rows, stage_plan_parts,
@@ -55,10 +54,6 @@ pub(crate) const UP_NEXT_LIMIT: usize = 50;
 
 /// The pump tick's period: the plan's 16 ms.
 const TICK: Duration = Duration::from_millis(16);
-
-/// How long a scan's line stays in the handler status slot after the last
-/// outcome. The tick clears its own line only (F1).
-const ACTION_STATUS_TTL: Duration = Duration::from_secs(8);
 
 /// What one tick decided to write. Built inside the `stored` borrow, applied
 /// outside it.
@@ -86,15 +81,15 @@ struct TickOutcome {
     smart_list_detail: Option<Option<crate::model::SmartListDetail>>,
     custom_list_total: Option<usize>,
     library_paths: Option<Arc<[crate::model::LibraryPathView]>>,
+    /// The rendered titlebar scan line when it moved.
+    scan_line: Option<String>,
+    /// The scan outcomes that settled this tick, each one toast.
+    settled: Vec<ToastEvent>,
     cache_status: Option<String>,
     pass_progress: Option<(usize, usize)>,
     pass_status: Option<String>,
     track_sort: Option<TrackSort>,
     entity_desc: Option<(bool, bool)>,
-    /// The scan line to write, and the line the timeout may clear when the
-    /// slot still holds exactly that text.
-    action_status: Option<String>,
-    action_status_clear: Option<String>,
 }
 
 /// The content identity a stage rebuild is keyed against: the column plan,
@@ -107,6 +102,14 @@ struct StageStamp {
     query: String,
     track_sort: TrackSort,
     entity_desc: (bool, bool),
+}
+
+/// The in-flight scan the tick is following: its root and the last batch's
+/// cumulative count (absent until the first `Progress`).
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+struct ScanTracker {
+    path: Option<PathBuf>,
+    files: Option<usize>,
 }
 
 /// The pump's per-tick comparison state: what the last tick saw, so a tick
@@ -143,10 +146,15 @@ pub(crate) struct PumpCache {
     pass_progress: (usize, usize),
     pass_status: Option<String>,
     cache_status: Option<String>,
-    /// The scan line the pump last wrote and when it goes stale. The
-    /// deadline clears the pump's own line, never a handler's newer one.
-    action_status_until: Option<Instant>,
-    action_status_text: Option<String>,
+    /// The scan the titlebar line follows, the last line it rendered, and
+    /// the last completed scan's stamp.
+    scan: ScanTracker,
+    scan_line: String,
+    last_scan: Option<SystemTime>,
+    /// The registered roots, cloned only when the known-root count moves:
+    /// a watcher scan lights the line through the same active set without a
+    /// `Progress` naming its path.
+    library_roots: Vec<PathBuf>,
 }
 
 impl PumpCache {
@@ -176,8 +184,10 @@ impl PumpCache {
             pass_progress: (0, 0),
             pass_status: None,
             cache_status: None,
-            action_status_until: None,
-            action_status_text: None,
+            scan: ScanTracker::default(),
+            scan_line: String::new(),
+            last_scan: None,
+            library_roots: Vec::new(),
         }
     }
 
@@ -330,6 +340,9 @@ pub fn install(model: Stored<UiModel>) {
         for notice in &outcome.new_notices {
             crate::bridge::toasts::notice(sigs, notice);
         }
+        for event in outcome.settled {
+            event.emit(sigs);
+        }
         if let Some(total) = outcome.list_total {
             sigs.list_total.set(total);
         }
@@ -369,6 +382,9 @@ pub fn install(model: Stored<UiModel>) {
         if let Some(paths) = outcome.library_paths {
             sigs.library_paths.set(paths);
         }
+        if let Some(line) = outcome.scan_line {
+            sigs.scan_line.set(line);
+        }
         if let Some(status) = outcome.cache_status {
             sigs.cache_status.set(Some(status));
         }
@@ -377,14 +393,6 @@ pub fn install(model: Stored<UiModel>) {
         }
         if let Some(status) = outcome.pass_status {
             sigs.pass_status.set(Some(status));
-        }
-        if let Some(status) = outcome.action_status {
-            sigs.action_status.set(Some(status));
-        }
-        if let Some(expected) = outcome.action_status_clear
-            && sigs.action_status.get_untracked().as_deref() == Some(expected.as_str())
-        {
-            sigs.action_status.set(None);
         }
         if outcome.covers_arrived {
             // `update` always notifies, which is right here: the count only
@@ -399,20 +407,6 @@ pub fn install(model: Stored<UiModel>) {
 /// A–Z controls write.
 fn entity_desc_of(stage: &StageKind, (root, drill): (bool, bool)) -> bool {
     if stage.is_root_listing() { root } else { drill }
-}
-
-/// `12340` as `"12,340"`: the scan status line's and its notice's count
-/// format.
-fn grouped_digits(value: usize) -> String {
-    let digits = value.to_string();
-    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
-    for (index, digit) in digits.chars().enumerate() {
-        if index > 0 && (digits.len() - index).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(digit);
-    }
-    out
 }
 
 /// One tick: read the backend, decide what moved, return the writes.
@@ -445,13 +439,13 @@ fn tick(
         smart_list_detail: None,
         custom_list_total: None,
         library_paths: None,
+        scan_line: None,
+        settled: Vec::new(),
         cache_status: None,
         pass_progress: None,
         pass_status: None,
         track_sort: None,
         entity_desc: None,
-        action_status: None,
-        action_status_clear: None,
     };
     let mut sidebar_dirty = cache.primed;
 
@@ -473,72 +467,6 @@ fn tick(
                 }
             }
         }
-    }
-
-    // 1b. The Library Scan's outcomes (F1): the worker publishes progress,
-    //     completion and failure through `Scans::poll`, and this is the one
-    //     drain. Readiness lands before the path views and the sidebar read
-    //     it, so a scan's row, last-scan time, status line and notice move
-    //     on the same tick.
-    let mut scan_status: Option<String> = None;
-    let mut scan_notices: Vec<NoticePayload> = Vec::new();
-    let scan_outcomes = rt.scans.poll();
-    if !scan_outcomes.is_empty() {
-        let mut library = rt.library.lock_or_recover();
-        for scan_outcome in scan_outcomes {
-            match scan_outcome {
-                ScanOutcome::Progress { path, files_found } => {
-                    library
-                        .library_paths
-                        .report_readiness(&path, LibraryStatus::Scanning { files_found });
-                    scan_status = Some(format!(
-                        "Scanning {} files\u{2026}",
-                        grouped_digits(files_found)
-                    ));
-                }
-                ScanOutcome::Complete { path, total_files } => {
-                    library
-                        .library_paths
-                        .report_readiness(&path, LibraryStatus::Scanned(total_files));
-                    let line = format!("Scanned {} files", grouped_digits(total_files));
-                    scan_notices.push(NoticePayload {
-                        severity: NoticeSeverity::Info,
-                        source: NoticeSource::Scan,
-                        message: format!("{line} in {}", path.display()),
-                    });
-                    scan_status = Some(line);
-                }
-                ScanOutcome::Failed { path, reason } => {
-                    // A failed scan must not leave the row claiming to still
-                    // scan; the failure line and notice carry the reason.
-                    library
-                        .library_paths
-                        .report_readiness(&path, LibraryStatus::Idle);
-                    scan_notices.push(NoticePayload {
-                        severity: NoticeSeverity::Error,
-                        source: NoticeSource::Scan,
-                        message: format!("Scan failed in {}: {reason}", path.display()),
-                    });
-                    scan_status = Some(format!("Scan failed: {reason}"));
-                }
-            }
-        }
-        sidebar_dirty = true;
-    }
-    for notice in scan_notices {
-        outcome.notices = Some(cache.push_notice(notice));
-    }
-    // The scan line replaces the handler line that preceded it (the stale
-    // "Added library path, scanning…"), and the deadline clears only the
-    // text the pump itself wrote.
-    let now = Instant::now();
-    if let Some(status) = scan_status {
-        cache.action_status_until = Some(now + ACTION_STATUS_TTL);
-        cache.action_status_text = Some(status.clone());
-        outcome.action_status = Some(status);
-    } else if cache.action_status_until.is_some_and(|at| now >= at) {
-        outcome.action_status_clear = cache.action_status_text.take();
-        cache.action_status_until = None;
     }
 
     // 2. Playback: one lock, a cheap comparison, and — every tick, because
@@ -574,6 +502,11 @@ fn tick(
     {
         let library = rt.library.lock_or_recover();
         folder_roots = library.library_paths.paths().len();
+        // Registration has no Library generation bump, so the known-root
+        // count is the immediate detector; the paths are cloned only then.
+        if cache.library_roots.len() != folder_roots {
+            cache.library_roots = library.library_paths.paths().to_vec();
+        }
         if sidebar_dirty {
             use riff_backend::app::state::WatchState;
             path_views = Some(
@@ -743,6 +676,10 @@ fn tick(
             playlists: rows,
             last_scan: rt.session_views.last_scan(),
         };
+        // The line's fallback reads the same stamp the sidebar paints; a
+        // completed scan records it through the store and bumps the Library
+        // generation, so this build is the refresh.
+        cache.last_scan = view.last_scan;
         outcome.sidebar = Some(view);
     }
 
@@ -939,7 +876,76 @@ fn tick(
         outcome.stage_plan = Some(Arc::from(plan));
     }
 
-    // 8b. The background services' settled reports: the ReplayGain pass's
+    // 8b. The scan line: poll the Scan Service's outcomes, follow the
+    //     in-flight root, and render the one string the titlebar shows. A
+    //     watcher scan shares the service's active set, so a registered
+    //     root can light the line without a `Progress` naming it.
+    for scan_outcome in rt.scans.poll() {
+        match scan_outcome {
+            ScanOutcome::Progress { path, files_found } => {
+                cache.scan.path = Some(path);
+                cache.scan.files = Some(files_found);
+            }
+            ScanOutcome::Complete { path, total_files } => {
+                cache.scan = ScanTracker::default();
+                outcome.settled.push(ToastEvent {
+                    severity: riff_backend::app::events::NoticeSeverity::Success,
+                    title: "Scan complete",
+                    body: format!("{total_files} tracks in {}", path.display()),
+                });
+            }
+            ScanOutcome::Failed { reason, .. } => {
+                cache.scan = ScanTracker::default();
+                outcome.settled.push(ToastEvent {
+                    severity: riff_backend::app::events::NoticeSeverity::Error,
+                    title: "Scan failed",
+                    body: reason,
+                });
+            }
+        }
+    }
+    // A cancelled scan publishes nothing: the service's active set going
+    // false is the clear, so a stale tracker never pins the line up.
+    if let Some(path) = cache.scan.path.as_ref()
+        && !rt.scans.is_scanning(path)
+    {
+        cache.scan = ScanTracker::default();
+    }
+    let active = cache
+        .scan
+        .path
+        .as_ref()
+        .filter(|path| rt.scans.is_scanning(path))
+        .map(|path| (path.clone(), cache.scan.files))
+        .or_else(|| {
+            cache
+                .library_roots
+                .iter()
+                .find(|path| rt.scans.is_scanning(path))
+                .map(|path| (path.clone(), None))
+        });
+    let line = if let Some((path, files)) = active {
+        match files {
+            Some(files) => format!("Scanning {}\u{2026} {files} files", path.display()),
+            None => format!("Scanning {}\u{2026}", path.display()),
+        }
+    } else if let Some(last_scan) = cache.last_scan {
+        format!(
+            "Last scanned {}",
+            crate::bridge::toasts::coarse_age(
+                nsh_core::time::unix_ms(),
+                crate::bridge::toasts::system_millis(last_scan),
+            )
+        )
+    } else {
+        String::new()
+    };
+    if cache.scan_line != line {
+        cache.scan_line.clone_from(&line);
+        outcome.scan_line = Some(line);
+    }
+
+    // 8c. The background services' settled reports: the ReplayGain pass's
     //     progress and outcome, and the thumbnail cache clear's verdict. The
     //     reads are non-blocking cell reads, cheap enough for every tick.
     let progress = rt.passes.poll_progress();

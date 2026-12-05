@@ -186,7 +186,7 @@ pub mod mocks {
     use riff_persistence::errors::StoreError;
     use riff_playback::app::errors::PlaybackError;
     use riff_playback::infra::ports::{AudioDecoder, AudioFormatInfo, AudioOutput};
-    use std::collections::VecDeque;
+    use std::collections::{HashSet, VecDeque};
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
@@ -2499,16 +2499,18 @@ pub mod mocks {
     /// paths the app asked for. `request`/`cancel` stay fire-and-forget;
     /// `poll` hands back the queue and empties it.
     ///
-    /// `Clone` shares the queue, so a test keeps a handle after boxing another
-    /// clone into the app. `is_scanning` is always false: the shell never
-    /// gates rendering on it, so modelling an in-flight scan would be
-    /// modelling something no test here can observe.
+    /// `Clone` shares the queue and the active set, so a test keeps a handle
+    /// after boxing another clone into the app. `is_scanning` reads the
+    /// shared set: `set_scanning` models an in-flight picker or watcher scan
+    /// without a real worker.
     #[derive(Clone, Default)]
     pub struct MockScans {
         /// Outcomes the next `poll` returns, oldest first.
         pub queued: Arc<Mutex<Vec<riff_library::app::scan_service::ScanOutcome>>>,
         /// Every path `request` was called with, in call order.
         pub requested: Arc<Mutex<Vec<PathBuf>>>,
+        /// The paths the service reports as in flight.
+        pub scanning: Arc<Mutex<HashSet<PathBuf>>>,
     }
 
     impl MockScans {
@@ -2520,6 +2522,17 @@ pub mod mocks {
         /// The paths `request` was called with so far.
         pub fn requested_paths(&self) -> Vec<PathBuf> {
             lock_cell(&self.requested).clone()
+        }
+
+        /// Mark a path in flight (or settled) for `is_scanning`.
+        pub fn set_scanning(&self, path: impl Into<PathBuf>, scanning: bool) {
+            let path = path.into();
+            let mut active = lock_cell(&self.scanning);
+            if scanning {
+                active.insert(path);
+            } else {
+                active.remove(&path);
+            }
         }
     }
 
@@ -2776,8 +2789,8 @@ impl riff_library::app::scan_service::Scans for crate::mocks::MockScans {
         std::mem::take(&mut *crate::mocks::lock_cell(&self.queued))
     }
 
-    fn is_scanning(&self, _path: &std::path::Path) -> bool {
-        false
+    fn is_scanning(&self, path: &std::path::Path) -> bool {
+        crate::mocks::lock_cell(&self.scanning).contains(path)
     }
 }
 

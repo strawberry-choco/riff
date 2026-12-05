@@ -115,6 +115,10 @@ pub struct UiState {
     pub playlist_revision: Signal<u64>,
     /// The sidebar's counts and last-scan freshness.
     pub sidebar: Signal<SidebarView>,
+    /// The titlebar's scan line: the in-flight scan's folder and batch count,
+    /// or the last completed scan's coarse age; empty before any scan. The
+    /// pump writes it only when the rendered string changes.
+    pub scan_line: Signal<String>,
     /// Where the app's navigation stands: the selection handlers' own
     /// record of what they wrote. The pump never touches it — a selection
     /// write mutates no store, so the pump's sidebar rebuild cannot see it.
@@ -368,6 +372,7 @@ impl UiState {
             library_revision: signal(0),
             playlist_revision: signal(0),
             sidebar: signal(SidebarView::default()),
+            scan_line: signal(String::new()),
             nav: signal(NavView::default()),
             focus_request: signal(None),
             shortcut_sheet: signal(false),

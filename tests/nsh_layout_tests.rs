@@ -5,8 +5,9 @@
 //! readout below it starts under the displayed cover, not under a fixed box
 //! the art would be cropped into.
 
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use crossbeam_channel::unbounded;
 use nsh_base::button;
@@ -27,6 +28,7 @@ use riff_backend::composition::AppRuntime;
 use riff_backend::domain::{PlaybackCommand, Track, TrackId};
 use riff_gui_nsh::bridge::state::UiState;
 use riff_gui_nsh::bridge::{UiModel, install};
+use riff_library::app::scan_service::{ScanOutcome, Scans};
 
 use crate::mocks::{
     MockLibraryMutationStore, MockLibraryQueryStore, MockPlaylistStore, MockScans,
@@ -252,6 +254,330 @@ fn layout_desktop() -> EngineConfig {
     config.environment.os = nsh_core::platform::Os::Windows;
     config.viewport = size(px(1280.0), px(800.0));
     config
+}
+
+// --- The scan-line probes -------------------------------------------------
+//
+// The titlebar status is the pump's scan line. The probe below seeds a
+// completed scan at a fixed wall clock, registers two roots, and offers
+// buttons that model the folder picker and the watcher: a picker request
+// marks a root in flight, a watcher scan marks one without a `request`, and
+// the outcome buttons publish `Progress`/`Complete`/`Failed`. A manual
+// clock anchored at `scan_now` makes the coarse label deterministic.
+
+/// The probe's fixed wall clock.
+fn scan_now() -> SystemTime {
+    SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000)
+}
+
+const SCAN_ROOT: &str = "/music/scan-probe";
+const WATCH_ROOT: &str = "/music/watch-probe";
+const SCAN_FILES: usize = 120;
+const WATCH_FILES: usize = 7;
+
+/// An existing directory the picker accepts, canonicalized the way
+/// `accept_paths` registers it.
+fn picker_probe_path() -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("riff-scan-picker-probe-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    std::fs::canonicalize(&dir).unwrap_or(dir)
+}
+
+#[component]
+pub(crate) fn ScanProbeApp() -> impl IntoElement {
+    scan_probe(Some(scan_now() - Duration::from_secs(12 * 60)))
+}
+
+#[component]
+pub(crate) fn LastScanJustNowProbeApp() -> impl IntoElement {
+    scan_probe(Some(scan_now() - Duration::from_secs(30)))
+}
+
+#[component]
+pub(crate) fn LastScanHoursProbeApp() -> impl IntoElement {
+    scan_probe(Some(scan_now() - Duration::from_secs(3 * 60 * 60)))
+}
+
+#[component]
+pub(crate) fn LastScanDaysProbeApp() -> impl IntoElement {
+    scan_probe(Some(scan_now() - Duration::from_secs(3 * 24 * 60 * 60)))
+}
+
+#[component]
+pub(crate) fn LastScanDateProbeApp() -> impl IntoElement {
+    scan_probe(Some(scan_now() - Duration::from_secs(30 * 24 * 60 * 60)))
+}
+
+/// The shell over a scan-capable mock runtime, with the controls the scan
+/// tests press. The last-scan stamp is the mock store's answer: the pump
+/// reads it through the sidebar build, as it does in production.
+fn scan_probe(last_scan: Option<SystemTime>) -> impl IntoElement {
+    let (one, two) = probe_tracks();
+    let library_ids = vec![one.id.clone(), two.id.clone()];
+    let playback = Arc::new(Mutex::new(PlaybackSession::default()));
+    let (cmd_tx, cmd_rx) = unbounded::<PlaybackCommand>();
+    spawn_command_applier(cmd_rx, Arc::clone(&playback), library_ids);
+
+    let backend_events = Arc::new(Mutex::new(BackendEvents::default()));
+    let (_change_tx, change_rx) = unbounded::<StoreChanged>();
+    backend_events
+        .lock_or_recover()
+        .subscribe_to_backend_changes(change_rx);
+    let (_notice_tx, notice_rx) = unbounded::<String>();
+    backend_events
+        .lock_or_recover()
+        .subscribe_playback_notices(notice_rx);
+
+    let mut library_session = LibrarySession::default();
+    let mut registration_settings = MockSettingsStore::default();
+    for root in [SCAN_ROOT, WATCH_ROOT] {
+        library_session
+            .library_paths
+            .register(PathBuf::from(root), &mut registration_settings);
+    }
+    let library = Arc::new(Mutex::new(library_session));
+    let settings_store = MockSettingsStore::default();
+    let preferences = Preferences::hydrate(
+        &playback,
+        &library,
+        &settings_store,
+        &ChannelTransport::new(unbounded().0),
+        &Arc::new(Mutex::new(None)),
+    );
+
+    let tracks = vec![one, two];
+    let library_map: std::collections::HashMap<TrackId, Track> = tracks
+        .iter()
+        .map(|track| (track.id.clone(), track.clone()))
+        .collect();
+    let views = SessionViews::new(
+        Box::new(MockLibraryQueryStore {
+            library: library_map,
+            flat: tracks,
+            library_counts: riff_persistence::store::LibraryCounts {
+                tracks: 2,
+                artists: 1,
+                albums: 1,
+                genres: 1,
+            },
+            last_full_scan: last_scan,
+            ..MockLibraryQueryStore::default()
+        }),
+        Box::new(MockPlaylistStore::default()),
+    );
+
+    let scans = MockScans::default();
+    let runtime = AppRuntime {
+        playback,
+        library,
+        backend_events,
+        ui_transport: Box::new(ChannelTransport::new(cmd_tx)),
+        tray_transport: ChannelTransport::new(unbounded().0),
+        preferences,
+        scans: Box::new(scans.clone()),
+        watcher_manager: Arc::new(Mutex::new(None)),
+        quit_flag: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        settings: Box::new(settings_store),
+        playlists: Box::new(MockPlaylistStore::default()),
+        library_mutations: Box::new(MockLibraryMutationStore::new()),
+        session_views: views,
+        tag_edits: Box::new(crate::mocks::FakeTagEdits::default()),
+        passes: Box::new(RecordingPasses::default()),
+        covers: Box::new(RecordingCovers::new()),
+        thumbnail_cache: Arc::new(StubThumbnailCache),
+    };
+
+    let model = stored(UiModel::new(runtime, None));
+    install(model);
+    let state = model.with(|m| m.signals());
+    view()
+        .flex_1()
+        .flex_col()
+        .child(riff_gui_nsh::shell::install(model))
+        .child(scan_controls(model, state, scans))
+}
+
+/// The buttons a scan test presses, plus exact readouts of the line and the
+/// toast queue. An absolute overlay, so the shell's geometry is untouched.
+fn scan_controls(model: Stored<UiModel>, state: UiState, scans: MockScans) -> impl IntoElement {
+    let root = PathBuf::from(SCAN_ROOT);
+    let watched = PathBuf::from(WATCH_ROOT);
+
+    let start = {
+        let scans = scans.clone();
+        let root = root.clone();
+        move || {
+            scans.set_scanning(root.clone(), true);
+            Scans::request(&scans, root.clone());
+        }
+    };
+    let progress = {
+        let scans = scans.clone();
+        let root = root.clone();
+        move || {
+            scans.queue(ScanOutcome::Progress {
+                path: root.clone(),
+                files_found: SCAN_FILES,
+            });
+        }
+    };
+    let complete = {
+        let scans = scans.clone();
+        let root = root.clone();
+        move || {
+            scans.set_scanning(root.clone(), false);
+            scans.queue(ScanOutcome::Complete {
+                path: root.clone(),
+                total_files: SCAN_FILES,
+            });
+        }
+    };
+    let failed = {
+        let scans = scans.clone();
+        let root = root.clone();
+        move || {
+            scans.set_scanning(root.clone(), false);
+            scans.queue(ScanOutcome::Failed {
+                path: root.clone(),
+                reason: "disk on fire".to_owned(),
+            });
+        }
+    };
+    let cancel = {
+        let scans = scans.clone();
+        let root = root.clone();
+        move || scans.set_scanning(root.clone(), false)
+    };
+    let watch_start = {
+        let scans = scans.clone();
+        let watched = watched.clone();
+        move || scans.set_scanning(watched.clone(), true)
+    };
+    let watch_complete = {
+        let scans = scans.clone();
+        let watched = watched.clone();
+        move || {
+            scans.set_scanning(watched.clone(), false);
+            scans.queue(ScanOutcome::Complete {
+                path: watched.clone(),
+                total_files: WATCH_FILES,
+            });
+        }
+    };
+
+    let picker = {
+        let scans = scans.clone();
+        move || {
+            let folder = picker_probe_path();
+            let _ = riff_gui_nsh::platform::library_paths::accept_paths(
+                model,
+                state,
+                std::slice::from_ref(&folder),
+            );
+            scans.set_scanning(folder, true);
+        }
+    };
+    let picker_progress = {
+        let scans = scans.clone();
+        move || {
+            scans.queue(ScanOutcome::Progress {
+                path: picker_probe_path(),
+                files_found: 42,
+            });
+        }
+    };
+    let picker_complete = {
+        let scans = scans.clone();
+        move || {
+            let folder = picker_probe_path();
+            scans.set_scanning(folder.clone(), false);
+            scans.queue(ScanOutcome::Complete {
+                path: folder,
+                total_files: 42,
+            });
+        }
+    };
+
+    view()
+        .absolute()
+        .left(px(0.0))
+        .top(px(0.0))
+        .flex_row()
+        .gap_2()
+        .child(scan_button("scan-start", "Start", start))
+        .child(scan_button("scan-progress", "P", progress))
+        .child(scan_button("scan-complete", "C", complete))
+        .child(scan_button("scan-fail", "F", failed))
+        .child(scan_button("scan-cancel", "X", cancel))
+        .child(scan_button("scan-watch-start", "W", watch_start))
+        .child(scan_button("scan-watch-complete", "WC", watch_complete))
+        .child(scan_button("scan-picker", "Pick", picker))
+        .child(scan_button("scan-picker-progress", "PP", picker_progress))
+        .child(scan_button("scan-picker-complete", "PC", picker_complete))
+        .child(
+            text(move || {
+                let toasts = state.toasts.get();
+                if toasts.is_empty() {
+                    "toasts none".to_owned()
+                } else {
+                    toasts
+                        .iter()
+                        .map(|toast| format!("{:?}:{}:{}", toast.severity, toast.title, toast.body))
+                        .collect::<Vec<_>>()
+                        .join(" | ")
+                }
+            })
+            .test_id("toast-readout"),
+        )
+}
+
+fn scan_button(
+    test_id: &'static str,
+    label: &'static str,
+    press: impl Fn() + 'static,
+) -> impl IntoElement {
+    button().test_id(test_id).on_press(press).child(text(label))
+}
+
+/// The scan probes' desktop: the same window, on the fixed manual clock.
+fn scan_desktop(root: Root) -> EngineConfig {
+    let mut config = EngineConfig::new(root);
+    config.environment.os = nsh_core::platform::Os::Windows;
+    config.viewport = size(px(1280.0), px(800.0));
+    config.clock = nsh_core::time::Clock::manual(scan_now());
+    config
+}
+
+fn start_scan_probe() -> Headless {
+    let mut app = Headless::start(scan_desktop(Root::of::<ScanProbeApp>())).unwrap();
+    app.wait_for("id:player-bar").unwrap();
+    app
+}
+
+/// The titlebar status text from the current screen.
+fn status_text(screen: &nsh_testing::Screen) -> String {
+    let Ok(id) = screen.id("id:status") else {
+        return String::new();
+    };
+    screen
+        .layout_nodes()
+        .into_iter()
+        .find(|node| node.id == id)
+        .and_then(|node| node.text)
+        .map_or_else(String::new, |text| text.text.text.clone())
+}
+
+fn wait_for_status(app: &mut Headless, expected: &str) {
+    app.wait_until(
+        &format!("the titlebar reads {expected:?}"),
+        Duration::from_secs(3),
+        |screen| status_text(screen) == expected,
+    )
+    .unwrap();
+}
+
+fn display_of(path: &str) -> String {
+    PathBuf::from(path).display().to_string()
 }
 
 fn by_test_id<'a>(nodes: &'a [LayoutNode], test_id: &str) -> &'a LayoutNode {
@@ -1085,4 +1411,174 @@ fn the_titlebar_paints_no_toast_text() {
     app.press("id:toast-error").unwrap();
     app.wait_for("id:toast-card").unwrap();
     assert_eq!(text_of(&app, "status"), "");
+}
+
+// --- Scan line ------------------------------------------------------------
+
+/// A picker scan: the accepted root lights the line before its first batch,
+/// the batch count replaces the bare ellipsis, and a completion leaves the
+/// last-scanned fallback plus one Success toast with the total.
+#[test]
+fn a_picker_scan_shows_batches_then_a_completion_toast() {
+    let picker = picker_probe_path();
+    let displayed = picker.display().to_string();
+    let mut app = start_scan_probe();
+    wait_for_status(&mut app, "Last scanned 12 min ago");
+
+    app.press("id:scan-picker").unwrap();
+    wait_for_status(&mut app, &format!("Scanning {displayed}\u{2026}"));
+
+    app.press("id:scan-picker-progress").unwrap();
+    wait_for_status(&mut app, &format!("Scanning {displayed}\u{2026} 42 files"));
+
+    app.press("id:scan-picker-complete").unwrap();
+    wait_for_status(&mut app, "Last scanned 12 min ago");
+    app.wait_until(
+        "the scan completion toast",
+        Duration::from_secs(3),
+        |screen| {
+            screen.texts().iter().any(|text| {
+                text.contains("Success:Scan complete:42 tracks in") && text.contains(&displayed)
+            })
+        },
+    )
+    .unwrap();
+
+    // The picker's own "Folder added" toast plus the scan's completion.
+    assert_eq!(count_test_id(&app, "toast-card"), 2);
+    let readout = text_of(&app, "toast-readout");
+    assert_eq!(
+        readout.matches("Success:Scan complete:").count(),
+        1,
+        "the completion is one card: {readout}"
+    );
+}
+
+/// The mock picker path: a request marks the root in flight, progress names
+/// the count, and completion clears the line and reports the total.
+#[test]
+fn a_scan_progresses_to_completion_with_a_success_toast() {
+    let root = display_of(SCAN_ROOT);
+    let mut app = start_scan_probe();
+    wait_for_status(&mut app, "Last scanned 12 min ago");
+
+    app.press("id:scan-start").unwrap();
+    wait_for_status(&mut app, &format!("Scanning {root}\u{2026}"));
+
+    app.press("id:scan-progress").unwrap();
+    wait_for_status(&mut app, &format!("Scanning {root}\u{2026} 120 files"));
+
+    app.press("id:scan-complete").unwrap();
+    wait_for_status(&mut app, "Last scanned 12 min ago");
+    app.wait_until(
+        "the scan completion toast",
+        Duration::from_secs(3),
+        |screen| {
+            screen.texts().iter().any(|text| {
+                text.contains("Success:Scan complete:120 tracks in") && text.contains(&root)
+            })
+        },
+    )
+    .unwrap();
+    assert_eq!(count_test_id(&app, "toast-card"), 1);
+    assert_eq!(
+        text_of(&app, "toast-readout"),
+        format!("Success:Scan complete:120 tracks in {root}")
+    );
+}
+
+/// A failed scan reports the service's reason as a persistent Error and
+/// clears the in-flight line.
+#[test]
+fn a_failed_scan_reports_an_error_toast_that_persists() {
+    let mut app = start_scan_probe();
+    app.press("id:scan-start").unwrap();
+    wait_for_status(&mut app, "Scanning /music/scan-probe\u{2026}");
+    app.press("id:scan-progress").unwrap();
+    wait_for_status(&mut app, "Scanning /music/scan-probe\u{2026} 120 files");
+
+    app.press("id:scan-fail").unwrap();
+    wait_for_status(&mut app, "Last scanned 12 min ago");
+    app.wait_for("text:/Error:Scan failed:disk on fire/")
+        .unwrap();
+    assert_eq!(count_test_id(&app, "toast-card"), 1);
+
+    app.run_for(Duration::from_secs(6)).unwrap();
+    assert!(
+        text_of(&app, "toast-readout").contains("Error:Scan failed:disk on fire"),
+        "an Error toast never expires"
+    );
+}
+
+/// A cancelled scan publishes no outcome: the active set going false clears
+/// the line back to the last-scanned fallback and no toast appears.
+#[test]
+fn a_cancelled_scan_falls_back_without_a_toast() {
+    let mut app = start_scan_probe();
+    app.press("id:scan-start").unwrap();
+    wait_for_status(&mut app, "Scanning /music/scan-probe\u{2026}");
+    app.press("id:scan-progress").unwrap();
+    wait_for_status(&mut app, "Scanning /music/scan-probe\u{2026} 120 files");
+
+    app.press("id:scan-cancel").unwrap();
+    wait_for_status(&mut app, "Last scanned 12 min ago");
+    assert_eq!(count_test_id(&app, "toast-card"), 0);
+    assert_eq!(text_of(&app, "toast-readout"), "toasts none");
+}
+
+/// A watcher scan requests nothing, so the line comes from the registered
+/// root whose active-set entry is true; its completion toasts the total too.
+#[test]
+fn a_watcher_scan_lights_the_line_and_completes() {
+    let root = display_of(WATCH_ROOT);
+    let mut app = start_scan_probe();
+    wait_for_status(&mut app, "Last scanned 12 min ago");
+
+    app.press("id:scan-watch-start").unwrap();
+    wait_for_status(&mut app, &format!("Scanning {root}\u{2026}"));
+
+    app.press("id:scan-watch-complete").unwrap();
+    wait_for_status(&mut app, "Last scanned 12 min ago");
+    app.wait_until(
+        "the watcher scan's completion toast",
+        Duration::from_secs(3),
+        |screen| {
+            screen
+                .texts()
+                .iter()
+                .any(|text| text.contains("Success:Scan complete:7 tracks in"))
+        },
+    )
+    .unwrap();
+    assert_eq!(count_test_id(&app, "toast-card"), 1);
+    assert_eq!(
+        text_of(&app, "toast-readout"),
+        format!("Success:Scan complete:7 tracks in {root}")
+    );
+}
+
+/// The last-scanned label's coarse thresholds, each seeded through the
+/// store's `last_full_scan` and read from the titlebar.
+#[test]
+fn the_last_scan_label_reads_just_now() {
+    let mut app = Headless::start(scan_desktop(Root::of::<LastScanJustNowProbeApp>())).unwrap();
+    wait_for_status(&mut app, "Last scanned just now");
+}
+
+#[test]
+fn the_last_scan_label_reads_hours() {
+    let mut app = Headless::start(scan_desktop(Root::of::<LastScanHoursProbeApp>())).unwrap();
+    wait_for_status(&mut app, "Last scanned 3 hr ago");
+}
+
+#[test]
+fn the_last_scan_label_reads_days() {
+    let mut app = Headless::start(scan_desktop(Root::of::<LastScanDaysProbeApp>())).unwrap();
+    wait_for_status(&mut app, "Last scanned 3 days ago");
+}
+
+#[test]
+fn the_last_scan_label_reads_a_date_after_a_week() {
+    let mut app = Headless::start(scan_desktop(Root::of::<LastScanDateProbeApp>())).unwrap();
+    wait_for_status(&mut app, "Last scanned 2023-10-15");
 }

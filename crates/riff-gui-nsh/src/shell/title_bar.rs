@@ -3,8 +3,10 @@
 //! of it — with the platform's own bar hidden and its height reserved. The
 //! brand sits at the left, the search field on the window's center line,
 //! the status slot fills the cluster between them, and the Settings
-//! control sits at the right end. The status slot is empty: settled events
-//! live in the toast stack (`shell::toasts`), not in a pinned chrome line.
+//! control sits at the right end. The status slot carries the scan line:
+//! the in-flight scan's folder and count, or the last scan's coarse age.
+//! Settled events live in the toast stack (`shell::toasts`), not in this
+//! pinned chrome line.
 //!
 //! Under `TitleBarStyle::Hidden` the platform draws the system caption
 //! buttons inside the `title_bar().right` region (P0 correction 23), and
@@ -236,12 +238,12 @@ fn wordmark(palette: Signal<Palette>) -> impl IntoElement {
         .test_id("wordmark")
 }
 
-/// The status slot: empty. It used to carry `action_status` and the newest
-/// notice; both moved to the toast stack, which keeps a settled outcome on
-/// screen without pinning a stale line into the chrome.
+/// The status slot: the pump's scan line. While a scan runs it names the
+/// root and the batch count; otherwise it carries the last scan's coarse
+/// age. The pump compares strings, so a settled line repaints nothing.
 fn status(state: UiState) -> impl IntoElement {
     let palette = state.palette;
-    text("")
+    text(move || state.scan_line.get())
         .flex_1()
         .min_w(px(0.0))
         .role_label()

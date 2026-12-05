@@ -37,8 +37,9 @@ pub(crate) enum ChromeSlot {
 }
 
 impl ChromeSlot {
-    /// Every chrome control, in paint order — the order the cursor walks
-    /// and the order the player bar paints.
+    /// Every chrome control, in paint order — the order the cursor walks.
+    /// The bars paint the slots up to `Settings`; the stack's `Toast` slot
+    /// is appended after them.
     pub(crate) const ALL: [Self; 13] = [
         Self::Search,
         Self::Info,
@@ -119,8 +120,6 @@ pub(crate) struct Shape {
     pub stage: Vec<usize>,
     /// The queue segment's row count; 0 = no queue segment.
     pub queue_rows: usize,
-    /// Whether the toast stack has a card, so `ChromeSlot::Toast` is live.
-    pub toast: bool,
 }
 
 /// The shape of what is on screen now: the chrome's availability, the
@@ -202,7 +201,6 @@ pub(crate) fn shape(state: &UiState) -> Shape {
         } else {
             0
         },
-        toast,
     }
 }
 
@@ -405,7 +403,6 @@ mod tests {
             sidebar_rows: 3,
             stage: vec![3],
             queue_rows: 3,
-            toast: false,
         }
     }
 
@@ -516,7 +513,6 @@ mod tests {
             sidebar_rows: 3,
             stage: vec![2, 0, 4],
             queue_rows: 0,
-            toast: false,
         };
         assert_eq!(
             step(Some(Slot::Sidebar(2)), Dir::Down, &shape),
@@ -568,7 +564,6 @@ mod tests {
             sidebar_rows: 3,
             stage: vec![2, 0, 4],
             queue_rows: 0,
-            toast: false,
         };
         assert_eq!(
             step(Some(Slot::Stage { column: 2, row: 3 }), Dir::Down, &shape),
@@ -673,7 +668,6 @@ mod tests {
             sidebar_rows: 3,
             stage: vec![0, 2, 0],
             queue_rows: 0,
-            toast: false,
         };
         assert_eq!(
             normalize(Some(Slot::Stage { column: 2, row: 4 }), &shape),

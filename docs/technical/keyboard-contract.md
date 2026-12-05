@@ -18,9 +18,9 @@ levers `mod+alt+*`).
 `crates/riff-gui-nsh/src/shell/focus.rs` owns the model. The shell has exactly
 one traversal position, a `Slot`:
 
-- `Chrome(ChromeSlot)` — a title-bar or player-bar control. Slots are typed,
-  not numeric indexes: `Search`, `Info`, `Previous`, `Play`, `Next`, `Stop`,
-  `Shuffle`, `Repeat`, `Queue`, `Mute`, `Expand`, `Settings`.
+- `Chrome(ChromeSlot)` — a title-bar, player-bar or toast control. Slots are
+  typed, not numeric indexes: `Search`, `Info`, `Previous`, `Play`, `Next`,
+  `Stop`, `Shuffle`, `Repeat`, `Queue`, `Mute`, `Expand`, `Settings`, `Toast`.
 - `Sidebar(row)` — a row of the sectioned nav, in display order.
 - `Stage { column, row }` — a row of the active stage. `column` is the stage
   plan's index (`model::stage_plan_parts`); a single-listing stage (All Tracks,
@@ -30,9 +30,9 @@ one traversal position, a `Slot`:
   promote/remove press passes.
 
 The chrome is an availability vector, not a fixed count: `Stop` exists only in
-advanced mode and `Queue` only while the queue toggle renders (every screen but
-Now Playing). A step enumerates the vector, so an unavailable control is never
-a dead landing.
+advanced mode, `Queue` only while the queue toggle renders (every screen but
+Now Playing), and `Toast` only while the toast stack has a card. A step
+enumerates the vector, so an unavailable control is never a dead landing.
 
 ### Movement
 

@@ -122,9 +122,9 @@ pub(crate) struct Shape {
 ///
 /// Ticket 01 publishes rows only for the two listing stages that already
 /// own a row count — the flat All Tracks list and an album's Tracks stage.
-/// Every other surface reports no stage rows, so the cursor can stand in a
-/// column this ticket cannot yet address: the later screens extend the one
-/// match below.
+/// The folders stage adds its flattened target cache: one single-listing
+/// column whose count the tree and the cursor share. Every other surface
+/// reports no stage rows.
 pub(crate) fn shape(state: &UiState) -> Shape {
     let nav = state.nav.get();
     let flags = state.settings.get().flags;
@@ -132,6 +132,7 @@ pub(crate) fn shape(state: &UiState) -> Shape {
     let custom = state.custom_lists.get();
     let stage_rows = match crate::model::stage_of(&nav) {
         Some(StageKind::Flat | StageKind::Tracks { .. }) => vec![state.list_total.get()],
+        Some(StageKind::Folders) => vec![state.folder_targets.get().len()],
         _ => Vec::new(),
     };
     Shape {

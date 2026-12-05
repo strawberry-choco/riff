@@ -15,6 +15,7 @@
 //! list, so there is no row address to restore — recorded in the trail as
 //! the deliberate gap.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -24,10 +25,11 @@ use riff_backend::domain::Track;
 
 use crate::bridge::UiModel;
 use crate::bridge::covers::{COVER_THUMB, cover_cache_key};
-use crate::bridge::state::UiState;
+use crate::bridge::state::{FolderTarget, UiState};
 use crate::components::empty_state;
 use crate::components::track_row::{RowMode, TrackRowView, row_of};
-use crate::model::reads;
+use crate::model::{StageKind, reads, stage_of};
+use crate::shell::{Dir, Focus, Slot};
 use crate::theme::icons::{Icon, icon};
 use crate::theme::motion::MotionWash;
 use crate::theme::tokens;
@@ -47,9 +49,19 @@ fn indented(depth: usize) -> f32 {
 /// The stage: the tree beside the inspector, or the no-roots empty state
 /// (the egui tree's own copy — the fixture store carries no folder roots,
 /// so this is its usual live shape until N14's picker).
-pub fn stage(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
+pub fn stage(
+    model: Stored<UiModel>,
+    state: UiState,
+    tree_ref: ElementRef,
+    focus: Focus,
+) -> impl IntoElement {
     let palette = state.palette;
     let roots = state.folder_roots;
+    // The one writer of the flattened target list: a move of the roots, the
+    // expansion set, the needle, the Library generation or the settings
+    // rebuilds the rows the tree paints and the cursor addresses. The render
+    // below only reads the cache, so the two cannot see different trees.
+    sync_targets(model, state);
     let listing = when(
         move || roots.get().is_empty(),
         move || {
@@ -62,27 +74,46 @@ pub fn stage(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
             .into_element()
         },
     )
-    .otherwise(move || tree(model, state).into_element());
+    .otherwise(move || tree(model, state, tree_ref, focus).into_element());
     crate::screens::library::browse::stage_shell(model, state, listing)
 }
 
-/// The tree: one scrolling region whose rows the dynamic rebuilds when the
-/// expansion set, the selection, the needle or the Library generation
-/// moves — the egui per-frame node walk, run on moves instead of frames.
-fn tree(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
+/// The tree: one scrolling region painting the cached target list in display
+/// order. The cached list is the tree — a search, an expansion or a refresh
+/// changes the list, and the same index is both the row painted and the row
+/// the cursor stands on.
+fn tree(
+    model: Stored<UiModel>,
+    state: UiState,
+    tree_ref: ElementRef,
+    focus: Focus,
+) -> impl IntoElement {
     let palette = state.palette;
     scroll()
         .flex_1()
         .flex_col()
         .test_id("folder-tree")
+        .element_ref(&tree_ref)
         .child(dynamic(move || {
-            let query = state.search.get();
-            let _ = state.library_revision.get();
+            // A cover arrival repaints the glyphs and the track tiles.
             let _ = state.covers.get();
-            let mut rows: Vec<AnyElement> = Vec::new();
-            for root in state.folder_roots.get().iter() {
-                node_rows(model, &state, root.as_path(), 0, &query, &mut rows);
-            }
+            let targets = state.folder_targets.get();
+            let rows: Vec<AnyElement> = targets
+                .iter()
+                .enumerate()
+                .map(|(index, target)| match target {
+                    FolderTarget::Folder {
+                        path,
+                        depth,
+                        expanded,
+                    } => folder_row(model, state, path, *depth, *expanded, index, focus)
+                        .into_element(),
+                    FolderTarget::Track { track, depth } => {
+                        folder_track_row(model, state, Arc::clone(track), *depth, index, focus)
+                            .into_element()
+                    }
+                })
+                .collect();
             view()
                 .flex_col()
                 .gap(px(tokens::SPACE_XS))
@@ -92,16 +123,45 @@ fn tree(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
         .bg(move || palette.get().surface_row)
 }
 
-/// One node's rows: the folder row itself, and — only when it is open — its
-/// children (read here, at expansion time: the lazy read is what keeps a
-/// deep tree cheap) and the tracks directly inside it.
-fn node_rows(
+/// The one writer of [`UiState::folder_targets`]. The walk is the egui
+/// node's: a folder shows when the store says it holds audio and the needle
+/// matches it; its children and direct tracks follow when it is open; a
+/// track survives the needle when its own search blob carries it. Reads stay
+/// outside render bindings, through the model.
+fn sync_targets(model: Stored<UiModel>, state: UiState) {
+    effect(move || {
+        let roots = state.folder_roots.get();
+        let open = state.folder_open.get();
+        let query = state.search.get();
+        let _ = state.library_revision.get();
+        let _ = state.settings.get();
+        let needle = query.to_lowercase();
+        let mut targets: Vec<FolderTarget> = Vec::new();
+        for root in roots.iter() {
+            collect_node(
+                model,
+                root.as_path(),
+                0,
+                &query,
+                &needle,
+                &open,
+                &mut targets,
+            );
+        }
+        state.folder_targets.set(targets);
+    });
+}
+
+/// One node's contribution, depth first: the folder row itself, then — when
+/// it is open — its child folders and the tracks directly inside it.
+fn collect_node(
     model: Stored<UiModel>,
-    state: &UiState,
     path: &Path,
     depth: usize,
     query: &str,
-    rows: &mut Vec<AnyElement>,
+    needle: &str,
+    open: &HashSet<PathBuf>,
+    targets: &mut Vec<FolderTarget>,
 ) {
     let (has_audio, matches) = model.with(|m| {
         (
@@ -112,31 +172,132 @@ fn node_rows(
     if !has_audio || !matches {
         return;
     }
-    // The row is about to render, so its own directory's cover is wanted: the
-    // decision half dedups repeats and a miss keeps the folder glyph. Asked
-    // here rather than in a render binding, which may only read.
-    model.with(|m| {
-        let _ = m
-            .covers
-            .want_folder(m.rt.covers.as_ref(), path, COVER_THUMB);
+    let expanded = open.contains(path);
+    targets.push(FolderTarget::Folder {
+        path: path.to_path_buf(),
+        depth,
+        expanded,
     });
-    let open = state.folder_open.get().contains(path);
-    rows.push(folder_row(model, *state, path, depth, open).into_element());
-    if !open {
+    if !expanded {
         return;
     }
     let children = model.with(|m| reads::folder_children(&mut m.rt.session_views, path));
     for child in children.iter() {
-        node_rows(model, state, child, depth + 1, query, rows);
+        collect_node(model, child, depth + 1, query, needle, open, targets);
     }
     let tracks = model.with(|m| reads::folder_direct_tracks(&mut m.rt.session_views, path));
-    let needle = query.to_lowercase();
     for track in tracks
         .iter()
-        .filter(|track| needle.is_empty() || track.search_text.contains(needle.as_str()))
+        .filter(|track| needle.is_empty() || track.search_text.contains(needle))
     {
-        rows.push(folder_track_row(model, *state, track, depth + 1).into_element());
+        targets.push(FolderTarget::Track {
+            track: Arc::new(track.clone()),
+            depth: depth + 1,
+        });
     }
+}
+
+/// The tree's own Left/Right grammar, run before the generic stage step. It
+/// consumes a key only while the Folders stage is active and the cursor
+/// stands on a tree row; `None` falls through to the generic step, which
+/// takes Left on a top-level folder out to the sidebar and Right on a direct
+/// track out of the column.
+///
+/// Right on a collapsed folder expands it (the row press's own toggle) and
+/// stays; Right on an expanded folder enters its first child. Left on an
+/// expanded folder collapses it and stays; Left on a collapsed folder or a
+/// direct track climbs to the parent folder row.
+pub(crate) fn tree_step(
+    model: Stored<UiModel>,
+    state: UiState,
+    focus: Signal<Option<Slot>>,
+    dir: Dir,
+) -> Option<Slot> {
+    if !matches!(dir, Dir::Left | Dir::Right) {
+        return None;
+    }
+    if stage_of(&state.nav.get_untracked()) != Some(StageKind::Folders) {
+        return None;
+    }
+    let Some(Slot::Stage { column: 0, row }) = focus.get_untracked() else {
+        return None;
+    };
+    let targets = state.folder_targets.get_untracked();
+    let target = targets.get(row)?;
+    let stay = Some(Slot::Stage { column: 0, row });
+    match (dir, target) {
+        (
+            Dir::Right,
+            FolderTarget::Folder {
+                path,
+                expanded: false,
+                ..
+            },
+        )
+        | (
+            Dir::Left,
+            FolderTarget::Folder {
+                path,
+                expanded: true,
+                ..
+            },
+        ) => {
+            toggle_folder(model, path.clone());
+            stay
+        }
+        (Dir::Right, FolderTarget::Folder { expanded: true, .. }) => targets
+            .get(row + 1)
+            .filter(|next| next.depth() > target.depth())
+            .map(|_| Slot::Stage {
+                column: 0,
+                row: row + 1,
+            })
+            .or(stay),
+        (Dir::Left, FolderTarget::Folder { depth, .. } | FolderTarget::Track { depth, .. }) => {
+            parent_row(&targets, row, *depth).map(|parent| Slot::Stage {
+                column: 0,
+                row: parent,
+            })
+        }
+        _ => None,
+    }
+}
+
+/// The nearest folder row above `row` that is shallower than `depth`: the
+/// display order makes it the row's parent.
+fn parent_row(targets: &[FolderTarget], row: usize, depth: usize) -> Option<usize> {
+    (0..row).rev().find(
+        |at| matches!(&targets[*at], FolderTarget::Folder { depth: parent, .. } if *parent < depth),
+    )
+}
+
+/// Reveal a focused tree row in the tree's scroll region. The tree is a plain
+/// scroll, not a virtual list, so it has no row addresses: the offset is
+/// accumulated from the cached rows' own heights — a folder row is the cover
+/// plus its vertical padding, a track row is [`tokens::ROW_H`], and the
+/// tree's gap sits between rows. Returns `false` when the active stage is not
+/// the tree, so the caller keeps its listing reveal.
+pub(crate) fn reveal_focused(tree: ElementRef, state: UiState, row: usize) -> bool {
+    if stage_of(&state.nav.get_untracked()) != Some(StageKind::Folders) {
+        return false;
+    }
+    let targets = state.folder_targets.get_untracked();
+    tree.scroll_to_offset(px(row_offset(&targets, row)), false);
+    true
+}
+
+/// The content offset of the `row`-th flattened target: the rows above it,
+/// each plus the tree's inter-row gap.
+fn row_offset(targets: &[FolderTarget], row: usize) -> f32 {
+    targets
+        .iter()
+        .take(row)
+        .map(|target| match target {
+            FolderTarget::Folder { .. } => tokens::ROW_COVER + 2.0 * tokens::SPACE_XS,
+            FolderTarget::Track { .. } => tokens::ROW_H,
+        })
+        .map(|height| height + tokens::SPACE_XS)
+        .sum()
 }
 
 /// One folder row: the glyph per state (closed/open), the folder's own
@@ -149,8 +310,18 @@ fn folder_row(
     path: &Path,
     depth: usize,
     open: bool,
+    index: usize,
+    focus: Focus,
 ) -> impl IntoElement {
     let palette = state.palette;
+    // The row is about to render, so its own directory's cover is wanted: the
+    // decision half dedups repeats and a miss keeps the folder glyph. Asked
+    // here rather than in a render binding, which may only read.
+    model.with(|m| {
+        let _ = m
+            .covers
+            .want_folder(m.rt.covers.as_ref(), path, COVER_THUMB);
+    });
     let label = path.file_name().map_or_else(
         || path.to_string_lossy().into_owned(),
         |name| name.to_string_lossy().into_owned(),
@@ -162,7 +333,13 @@ fn folder_row(
     let selected_target = path_buf.clone();
     let selected = move || selected_path.get().as_deref() == Some(selected_target.as_path());
     let selected_a11y = selected.clone();
-    view()
+    let focused = move || {
+        focus.is(Slot::Stage {
+            column: 0,
+            row: index,
+        })
+    };
+    let row = view()
         .flex_row()
         .items_center()
         .gap(px(tokens::SPACE_SM))
@@ -209,7 +386,8 @@ fn folder_row(
                 .truncate()
                 .text_color(move || palette.get().ink_2)
                 .test_id("folder-label"),
-        )
+        );
+    crate::shell::tab_ring(crate::shell::ring_when(row, focused, palette), palette)
 }
 
 /// One folder's leading glyph: the directory's own cover art when the View
@@ -261,16 +439,17 @@ fn folder_glyph(
 }
 
 /// One folder's direct track: the shared track row's anatomy at the node's
-/// indent, press-selecting like every track row does. The traversal's list
-/// segment is the track stages' own, so these rows take a never-set focus
-/// handle.
+/// indent, addressed by the same flattened index the cursor uses (column 0 —
+/// a folder is a single-listing stage), so its cursor ring and its modifiers
+/// resolve through the one `TrackRowView` every listing shares.
 fn folder_track_row(
     model: Stored<UiModel>,
     state: UiState,
-    track: &Track,
+    track: Arc<Track>,
     depth: usize,
+    index: usize,
+    focus: Focus,
 ) -> impl IntoElement {
-    let track = track.clone();
     // The row's own cover is wanted here for the folder row's reason: the
     // tree is not served by the list's prefetch window, so nothing else asks
     // for these rows. A track with no art of its own falls back to the
@@ -290,15 +469,15 @@ fn folder_track_row(
         // collection's columns.
         RowMode::Library,
         0,
-        move || TrackRowView::of(&track, 0),
-        crate::shell::Focus::OFF,
+        move || TrackRowView::of(track.as_ref(), index),
+        focus,
     ))
 }
 
 /// The folder row's press: toggle the expansion (the set signal is the
 /// tree's rebuild trigger) and write the selection — the session field
 /// through the guard, the signal mirror outside the borrow.
-fn toggle_folder(model: Stored<UiModel>, path: PathBuf) {
+pub(crate) fn toggle_folder(model: Stored<UiModel>, path: PathBuf) {
     let open = model.with(|m| m.state.folder_open);
     let selected = model.with(|m| m.state.folder_selected);
     model.with(|m| {

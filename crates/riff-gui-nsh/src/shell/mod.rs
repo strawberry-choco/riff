@@ -87,16 +87,16 @@ pub(crate) fn ring<E: nsh_core::element::Interactive + nsh_core::element::Styled
     ring_when(element, move || focus.is(Slot::Chrome(slot)), palette)
 }
 
-/// The native Tab ring's paint: the same palette token while the platform's
-/// keyboard focus is on the control (nsh's `focus-visible`, so a pointer
-/// press does not paint it). The border is reserved here too, so the ring
-/// costs no geometry.
+/// The native Tab ring: the same hairline and palette token as the cursor
+/// ring, driven by the core's own `focus-visible` state (so a pointer press
+/// does not paint it). The border is reserved at rest (transparent) and
+/// only its colour changes on focus, so focus never shifts geometry.
 pub(crate) fn tab_ring<E: nsh_core::element::Interactive + nsh_core::element::Styled>(
     element: E,
     palette: Signal<Palette>,
 ) -> E {
-    element.focus_visible(move |s| {
-        s.border(px(tokens::BORDER_HAIRLINE))
-            .border_color(move || palette.get().focus_ring)
-    })
+    element
+        .border(px(tokens::BORDER_HAIRLINE))
+        .border_color(transparent_black())
+        .focus_visible(move |s| s.border_color(move || palette.get().focus_ring))
 }

@@ -139,21 +139,12 @@ fn column(
     // the shell's (its window's scroll memory rides it); the entity columns
     // keep theirs in their own listing.
     if track_column {
-        let reveal = list;
-        let column = index;
-        effect(move || {
-            let _ = state.list_total.get();
-            if let Some(Slot::Stage { column: at, row }) = focus.slot()
-                && at == column.get()
-            {
-                reveal.scroll_to_index(
-                    u32::try_from(row).unwrap_or(u32::MAX),
-                    percentage(0.5),
-                    px(0.0),
-                    false,
-                );
-            }
-        });
+        crate::shell::reveal_focused_row(
+            focus,
+            list,
+            move || index.get(),
+            move || state.list_total.get(),
+        );
     }
     // Every column heads with its own order control: a track column with the
     // four-way track menu, an entity column with the A–Z toggle that flips
@@ -248,19 +239,12 @@ fn entity_listing(
     // The cursor's row scrolls this column into view — this column only:
     // every other column's effect sees the slot's column differ and stands
     // down.
-    effect(move || {
-        let _ = reveal_rows().len();
-        if let Some(Slot::Stage { column: at, row }) = focus.slot()
-            && at == column.get()
-        {
-            reveal.scroll_to_index(
-                u32::try_from(row).unwrap_or(u32::MAX),
-                percentage(0.5),
-                px(0.0),
-                false,
-            );
-        }
-    });
+    crate::shell::reveal_focused_row(
+        focus,
+        reveal,
+        move || column.get(),
+        move || reveal_rows().len(),
+    );
     let (plain, filtered) = entity_copy(&kind);
     let empty = if kind.is_root_listing() {
         search::empty_state_for_with_action(

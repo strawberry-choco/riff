@@ -202,6 +202,12 @@ pub const RADIO_DOT: f32 = 8.0;
 /// together.
 pub const BORDER_HAIRLINE: f32 = 1.0;
 
+/// The shell's neutral keyboard-focus anchor: one transparent point, just
+/// large enough that the layout counts it as shown, so an arrow step can
+/// leave the platform's focus there without moving anything. It stays a
+/// real Tab stop, reserving the ring like every other stop.
+pub const FOCUS_ANCHOR: f32 = 1.0;
+
 // --- Player bar (`geometry::playerbar` and `geometry::seek`) ------------------
 //
 // The 88 px strip's inner geometry, carried over from the egui store's

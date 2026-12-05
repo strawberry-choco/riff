@@ -254,24 +254,23 @@ fn header(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
 /// 14 px glyph.
 fn close_control(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
     let palette = state.palette;
-    view()
-        .on_press(move || close(model, state))
-        .test_id("inspector-close")
-        .label("Close the inspector")
-        .w(px(tokens::INSPECTOR_CLOSE))
-        .h(px(tokens::INSPECTOR_CLOSE))
-        .items_center()
-        .justify_center()
-        .rounded(px(tokens::RADIUS_SM))
-        .hover_wash()
-        .hover(|s| s.bg(move || palette.get().row_hover))
-        .focus_visible(move |s| {
-            s.border(px(tokens::BORDER_HAIRLINE))
-                .border_color(move || palette.get().focus_ring)
-        })
-        .child(icon(Icon::Close, tokens::ICON_INLINE, move || {
-            palette.get().ink_3
-        }))
+    crate::shell::tab_ring(
+        view()
+            .on_press(move || close(model, state))
+            .test_id("inspector-close")
+            .label("Close the inspector")
+            .w(px(tokens::INSPECTOR_CLOSE))
+            .h(px(tokens::INSPECTOR_CLOSE))
+            .items_center()
+            .justify_center()
+            .rounded(px(tokens::RADIUS_SM))
+            .hover_wash()
+            .hover(|s| s.bg(move || palette.get().row_hover))
+            .child(icon(Icon::Close, tokens::ICON_INLINE, move || {
+                palette.get().ink_3
+            })),
+        palette,
+    )
 }
 
 /// Close: a dismissal, not a mode. The selection stays where it is and the

@@ -240,6 +240,7 @@ fn up_next(
         .flex_col()
         .gap(px(tokens::SPACE_XS))
         .test_id("now-playing-up-next");
+    let pinned = snapshot.current.is_some();
     list = list.child(
         text(move || {
             let playing = state.playback.get().current.is_some();
@@ -271,11 +272,12 @@ fn up_next(
         ));
     }
     list = list.children(snapshot.up_next.iter().enumerate().map(|(pos, track)| {
+        let row = pos + usize::from(pinned);
         crate::screens::queue::up_next_row(
             model,
             state,
             focus,
-            row_refs[pos + 1],
+            row_refs[row],
             pos,
             track.metadata.display_title(&track.file_path),
             track.metadata.display_artist(),

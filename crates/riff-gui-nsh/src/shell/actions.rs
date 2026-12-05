@@ -82,7 +82,6 @@ fn toggle_now_playing(model: Stored<UiModel>, state: UiState) {
 /// What a focused row's key asks for. Later tickets add their own arms to
 /// [`row`] — playlists reorder and remove, queue rows promote and remove —
 /// so the vocabulary is one enum from the start.
-#[allow(dead_code)] // the later surfaces' arms land with their tickets
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum RowVerb {
     /// Enter or Space: the row's press.
@@ -224,11 +223,12 @@ pub(crate) fn row(
     track_verb(model, track.as_ref(), verb);
 }
 
-/// One focused queue row's verbs. Row 0 is the pinned current track: it is
-/// focusable but takes no promote or remove. Row `n > 0` addresses upcoming
-/// window position `n - 1`; a removal shortens the segment by one, so the
-/// cursor clamps at once (the row that was below the removed one keeps the
-/// same index, and the last row moves up to the new end).
+/// One focused queue row's verbs. The segment has no phantom pinned row: the
+/// current row exists only while something plays, so with no current track
+/// row `n` addresses upcoming window position `n`, and with one it addresses
+/// `n - 1` after the pinned row 0 (which is focusable but takes no promote or
+/// remove). A removal shortens the segment by at most one, so the cursor
+/// clamps at once.
 fn queue_verb(
     model: Stored<UiModel>,
     state: UiState,
@@ -236,15 +236,19 @@ fn queue_verb(
     row: usize,
     verb: RowVerb,
 ) {
-    if row == 0 {
+    let playback = state.playback.get_untracked();
+    let pinned = usize::from(playback.current.is_some());
+    if pinned > 0 && row == 0 {
         return;
     }
+    let position = row.saturating_sub(pinned);
     match verb {
-        RowVerb::Activate => track::promote_upcoming(model, row - 1),
+        RowVerb::Activate => track::promote_upcoming(model, position),
         RowVerb::Remove => {
-            track::remove_upcoming(model, row - 1);
+            track::remove_upcoming(model, position);
             let upcoming = state.playback.get_untracked().up_next.len();
-            focus.set((upcoming > 0).then(|| Slot::Queue(row.min(upcoming - 1))));
+            let rows = pinned + upcoming;
+            focus.set((rows > 0).then(|| Slot::Queue(row.min(rows - 1))));
         }
         RowVerb::Play
         | RowVerb::PlayNext
@@ -255,10 +259,9 @@ fn queue_verb(
     }
 }
 
-/// One focused track's verbs. The folder tree and the flat/album listings
-/// share this dispatch, so a key names the same action in every listing that
-/// shows a track row.
-fn track_verb(model: Stored<UiModel>, track: &Track, verb: RowVerb) {
+/// One focused track's verbs — the one dispatch every track row shares, the
+/// folder tree, the flat and album listings and the smart-list rows alike.
+pub(crate) fn track_verb(model: Stored<UiModel>, track: &Track, verb: RowVerb) {
     match verb {
         RowVerb::Activate => {
             crate::components::track_row::select_track(model, track.id.clone());

@@ -208,7 +208,7 @@ fn name_band(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                 .flex_row()
                 .items_center()
                 .gap(px(tokens::SPACE_MD))
-                .child(
+                .child(crate::shell::tab_ring(
                     input()
                         .value(state.smart_name)
                         .on_change(move |text: &str| {
@@ -229,12 +229,9 @@ fn name_band(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                         .p(px(tokens::SPACE_SM))
                         .rounded(px(tokens::RADIUS_SM))
                         .bg(move || palette.get().surface_2)
-                        .text_color(move || palette.get().ink)
-                        .focus_visible(move |s| {
-                            s.border(px(tokens::BORDER_HAIRLINE))
-                                .border_color(move || palette.get().focus_ring)
-                        }),
-                )
+                        .text_color(move || palette.get().ink),
+                    palette,
+                ))
                 .child(dynamic(move || count_line(model, state))),
         )
         .child(dynamic(move || {
@@ -1274,24 +1271,23 @@ fn button_like(
     text_label: &'static str,
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
-    view()
-        .on_press(on_press)
-        .test_id(id)
-        .label(label)
-        .px(px(tokens::SPACE_MD))
-        .py(px(tokens::SPACE_XS))
-        .rounded(px(tokens::RADIUS_SM))
-        .hover_wash()
-        .hover(|s| s.bg(move || palette.get().row_hover))
-        .focus_visible(move |s| {
-            s.border(px(tokens::BORDER_HAIRLINE))
-                .border_color(move || palette.get().focus_ring)
-        })
-        .child(
-            text(text_label)
-                .role_label()
-                .text_color(move || palette.get().ink_2),
-        )
+    crate::shell::tab_ring(
+        view()
+            .on_press(on_press)
+            .test_id(id)
+            .label(label)
+            .px(px(tokens::SPACE_MD))
+            .py(px(tokens::SPACE_XS))
+            .rounded(px(tokens::RADIUS_SM))
+            .hover_wash()
+            .hover(|s| s.bg(move || palette.get().row_hover))
+            .child(
+                text(text_label)
+                    .role_label()
+                    .text_color(move || palette.get().ink_2),
+            ),
+        palette,
+    )
 }
 
 /// The one action that commits the draft: a brand-filled button, not the
@@ -1303,25 +1299,24 @@ fn primary_button(
     text_label: &'static str,
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
-    view()
-        .on_press(on_press)
-        .test_id(id)
-        .label(label)
-        .px(px(tokens::SPACE_MD))
-        .py(px(tokens::SPACE_XS))
-        .rounded(px(tokens::RADIUS_SM))
-        .bg(move || palette.get().brand_primary)
-        .hover_wash()
-        .hover(|s| s.bg(BRAND_400))
-        .focus_visible(move |s| {
-            s.border(px(tokens::BORDER_HAIRLINE))
-                .border_color(move || palette.get().focus_ring)
-        })
-        .child(
-            text(text_label)
-                .role_label()
-                .text_color(move || palette.get().on_brand),
-        )
+    crate::shell::tab_ring(
+        view()
+            .on_press(on_press)
+            .test_id(id)
+            .label(label)
+            .px(px(tokens::SPACE_MD))
+            .py(px(tokens::SPACE_XS))
+            .rounded(px(tokens::RADIUS_SM))
+            .bg(move || palette.get().brand_primary)
+            .hover_wash()
+            .hover(|s| s.bg(BRAND_400))
+            .child(
+                text(text_label)
+                    .role_label()
+                    .text_color(move || palette.get().on_brand),
+            ),
+        palette,
+    )
 }
 
 fn icon_button(
@@ -1331,21 +1326,20 @@ fn icon_button(
     glyph: Icon,
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
-    view()
-        .on_press(on_press)
-        .test_id(id)
-        .label(label)
-        .p(px(tokens::SPACE_XS))
-        .rounded(px(tokens::RADIUS_SM))
-        .hover_wash()
-        .hover(|s| s.bg(move || palette.get().row_hover))
-        .focus_visible(move |s| {
-            s.border(px(tokens::BORDER_HAIRLINE))
-                .border_color(move || palette.get().focus_ring)
-        })
-        .child(icon(glyph, tokens::ICON_INLINE, move || {
-            palette.get().ink_3
-        }))
+    crate::shell::tab_ring(
+        view()
+            .on_press(on_press)
+            .test_id(id)
+            .label(label)
+            .p(px(tokens::SPACE_XS))
+            .rounded(px(tokens::RADIUS_SM))
+            .hover_wash()
+            .hover(|s| s.bg(move || palette.get().row_hover))
+            .child(icon(glyph, tokens::ICON_INLINE, move || {
+                palette.get().ink_3
+            })),
+        palette,
+    )
 }
 
 /// An icon control with the glyph turned by `degrees` — the vendored set has
@@ -1359,19 +1353,20 @@ fn icon_button_turned(
     degrees: f32,
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
-    view()
-        .on_press(on_press)
-        .test_id(id)
-        .label(label)
-        .p(px(tokens::SPACE_XS))
-        .rounded(px(tokens::RADIUS_SM))
-        .hover_wash()
-        .hover(|s| s.bg(move || palette.get().row_hover))
-        .focus_visible(move |s| {
-            s.border(px(tokens::BORDER_HAIRLINE))
-                .border_color(move || palette.get().focus_ring)
-        })
-        .child(icon(glyph, tokens::ICON_INLINE, move || palette.get().ink_3).rotate(deg(degrees)))
+    crate::shell::tab_ring(
+        view()
+            .on_press(on_press)
+            .test_id(id)
+            .label(label)
+            .p(px(tokens::SPACE_XS))
+            .rounded(px(tokens::RADIUS_SM))
+            .hover_wash()
+            .hover(|s| s.bg(move || palette.get().row_hover))
+            .child(
+                icon(glyph, tokens::ICON_INLINE, move || palette.get().ink_3).rotate(deg(degrees)),
+            ),
+        palette,
+    )
 }
 
 /// The Save/Cancel line at the bottom of the column — the editor's only Save.

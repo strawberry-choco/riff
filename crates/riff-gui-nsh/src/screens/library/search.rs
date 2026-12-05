@@ -41,6 +41,21 @@ pub fn query_input(model: Stored<UiModel>, text: &str) {
     }
 }
 
+/// Clear the search from a navigation that leaves the filtered listing: the
+/// session query through [`query_input`], and — only when the render mirror
+/// actually held a needle — the epoch bump that remounts the visible field
+/// empty. An empty mirror bumps nothing, so a plain row press does not
+/// remount the titlebar for no reason.
+pub(crate) fn clear(model: Stored<UiModel>, state: UiState) {
+    let was_searching = !state.search.get_untracked().is_empty();
+    query_input(model, "");
+    if was_searching {
+        state
+            .search_epoch
+            .update(|epoch| *epoch = epoch.wrapping_add(1));
+    }
+}
+
 /// The one search retarget, shared by Ctrl+K and the first non-empty
 /// keystroke: when the stage is not already the Library listing the query
 /// filters (another View, an opened list, the smart editor), the Library

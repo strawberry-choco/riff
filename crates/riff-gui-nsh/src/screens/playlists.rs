@@ -33,7 +33,17 @@ use crate::theme::type_roles::TypeRole;
 pub fn stage(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl IntoElement {
     let palette = state.palette;
     let list = element_ref();
-    reveal(state, focus, list);
+    crate::shell::reveal_focused_row(
+        focus,
+        list,
+        || 0,
+        move || {
+            state
+                .playlist_detail
+                .get()
+                .map_or(0, |detail| detail.rows.len())
+        },
+    );
     view()
         .flex_1()
         .flex_col()
@@ -43,23 +53,6 @@ pub fn stage(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl IntoE
         .child(dynamic(move || rename_band(model, state)))
         .child(dynamic(move || delete_band(model, state)))
         .child(dynamic(move || body(model, state, focus, list)))
-}
-
-/// Scroll the focused entry into the middle of the list. The effect watches
-/// the cursor and the detail's length: a step reveals, and a remove that
-/// shortens the list re-runs the clamp's landing.
-fn reveal(state: UiState, focus: Focus, list: ElementRef) {
-    effect(move || {
-        let _ = state.playlist_detail.get().map(|detail| detail.rows.len());
-        if let Some(Slot::Stage { column: 0, row }) = focus.slot() {
-            list.scroll_to_index(
-                u32::try_from(row).unwrap_or(u32::MAX),
-                percentage(0.5),
-                px(0.0),
-                false,
-            );
-        }
-    });
 }
 
 /// The header: name and count on the left, the actions on the right.

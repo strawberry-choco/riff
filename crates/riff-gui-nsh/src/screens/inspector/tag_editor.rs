@@ -182,11 +182,8 @@ pub fn form(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                 })
         } else {
             input
-        }
-        .focus_visible(move |s| {
-            s.border(px(tokens::BORDER_HAIRLINE))
-                .border_color(move || palette.get().focus_ring)
-        });
+        };
+        let input = crate::shell::tab_ring(input, palette);
         fields = fields.child(
             view()
                 .flex_col()
@@ -214,7 +211,7 @@ pub fn form(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                         .role_label()
                         .text_color(move || palette.get().ink_3),
                 )
-                .child(
+                .child(crate::shell::tab_ring(
                     view()
                         .on_press(move || cancel(model))
                         .test_id("tag-cancel")
@@ -223,17 +220,14 @@ pub fn form(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                         .rounded(px(tokens::RADIUS_FULL))
                         .hover_wash()
                         .hover(|s| s.bg(move || palette.get().row_hover))
-                        .focus_visible(move |s| {
-                            s.border(px(tokens::BORDER_HAIRLINE))
-                                .border_color(move || palette.get().focus_ring)
-                        })
                         .child(icon(Icon::Close, tokens::ICON_INLINE, move || {
                             palette.get().ink_2
                         })),
-                ),
+                    palette,
+                )),
         )
         .child(fields)
-        .child(
+        .child(crate::shell::tab_ring(
             view()
                 .on_press(move || save(model, state))
                 .test_id(save_id)
@@ -242,16 +236,13 @@ pub fn form(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                 .py(px(tokens::SPACE_XS))
                 .rounded(px(tokens::RADIUS_SM))
                 .bg(move || palette.get().brand_primary)
-                .focus_visible(move |s| {
-                    s.border(px(tokens::BORDER_HAIRLINE))
-                        .border_color(move || palette.get().focus_ring)
-                })
                 .child(
                     text(save_label)
                         .role_label()
                         .text_color(move || palette.get().on_brand),
                 ),
-        )
+            palette,
+        ))
         .child(dynamic(move || {
             let Some(status) = state.tag_status.get() else {
                 return view().into_element();

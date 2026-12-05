@@ -32,10 +32,11 @@ use crate::theme::type_roles::TypeRole;
 /// of the upcoming window, so it must be distinguishable from position 0.
 pub(crate) const ROW_KIND_CURRENT: usize = usize::MAX;
 
-/// One element ref per queue row index (0 = the pinned current track, `n` =
-/// upcoming window position `n - 1`). Both queue surfaces draw the same
-/// rows, so both own one set: a step onto a row asks the element's enclosing
-/// scroll to show it ([`reveal`]).
+/// One element ref per addressable queue segment row. Segment row 0 is the
+/// pinned current track while it is drawn; with no current track it is the
+/// first upcoming row. Both queue surfaces draw the same rows, so both own
+/// one set: a step onto a row asks the element's enclosing scroll to show it
+/// ([`reveal`]).
 pub(crate) type QueueRefs = Rc<Vec<ElementRef>>;
 
 /// A fresh set of row refs, one per addressable queue row. The window is the
@@ -187,6 +188,7 @@ fn rows(
         return empty_copy(palette).into_element();
     }
     let mut list = view().flex_col();
+    let pinned = view_snapshot.current.is_some();
     if let Some(current) = view_snapshot.current {
         list = list.child(up_next_row(
             model,
@@ -200,7 +202,8 @@ fn rows(
     }
     // The upcoming window renders whenever it has rows — a parked queue with
     // nothing playing is still a queue, and "Clear queue" must be able to
-    // show what it clears. Row `n` in the segment is upcoming position `n-1`.
+    // show what it clears. The pinned row, when drawn, takes segment row 0;
+    // otherwise position 0 is the segment's first row.
     list = list.children(
         view_snapshot
             .up_next
@@ -209,7 +212,8 @@ fn rows(
             .map(|(pos, track)| {
                 let title = track.metadata.display_title(&track.file_path);
                 let artist = track.metadata.display_artist();
-                up_next_row(model, state, focus, row_refs[pos + 1], pos, title, artist)
+                let row = pos + usize::from(pinned);
+                up_next_row(model, state, focus, row_refs[row], pos, title, artist)
             }),
     );
     let total = view_snapshot.up_next_total;
@@ -234,9 +238,10 @@ fn rows(
 /// surfaces (the floating panel and Now Playing) render through this one
 /// builder so their rows cannot drift apart (F8's artist-line gap).
 ///
-/// The row is a cursor stop (`0` is the pinned current, `n` the upcoming
-/// position `n - 1`) and a native Tab stop: it paints both rings, and its
-/// ref is the one the surface's reveal scrolls to.
+/// The row is a cursor stop (segment row 0 is the pinned current when it is
+/// drawn; otherwise row `n` is upcoming position `n`) and a native Tab stop:
+/// it paints both rings, and its ref is the one the surface's reveal scrolls
+/// to.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn up_next_row(
     model: Stored<UiModel>,
@@ -249,7 +254,8 @@ pub(crate) fn up_next_row(
 ) -> impl IntoElement {
     let palette = state.palette;
     let is_current = position == ROW_KIND_CURRENT;
-    let queue_row = if is_current { 0 } else { position + 1 };
+    let pinned = usize::from(state.playback.get().current.is_some());
+    let queue_row = if is_current { 0 } else { position + pinned };
     let readout = if is_current {
         "NOW".to_owned()
     } else {

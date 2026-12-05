@@ -3036,3 +3036,21 @@ fn shift_f10_opens_the_focused_flat_rows_context_menu() {
     app.wait_for("label:Probe 001")
         .expect("the queued row is the focused one");
 }
+
+#[test]
+fn space_on_a_focused_flat_row_selects_it_and_does_not_play() {
+    let mut app = Headless::start(list_desktop()).unwrap();
+    app.wait_for("id:track-row").unwrap();
+
+    focus_flat_row(&mut app, 1);
+    app.press_key("space").unwrap();
+    app.wait_for("id:inspector")
+        .expect("Space on a focused row selects it");
+    app.wait_for("id:inspector >> text:Probe 001")
+        .expect("the selected row is the focused one");
+    assert_eq!(
+        app.screen().count("text:1/1").unwrap(),
+        0,
+        "Space on a row must not fall through to playback"
+    );
+}

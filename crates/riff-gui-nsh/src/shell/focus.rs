@@ -11,9 +11,18 @@
 use riff_backend::app::state::ViewMode;
 
 use crate::bridge::state::UiState;
-use crate::model::StageKind;
+use crate::model::{OpenedList, StageKind};
 
 use super::sidebar;
+
+impl super::Focus {
+    /// The traversal position, read for the surfaces that reveal the row it
+    /// names. A tracked read: call it inside an effect that also watches the
+    /// listing's length.
+    pub(crate) fn slot(self) -> Option<Slot> {
+        self.0.and_then(|focus| focus.get())
+    }
+}
 
 /// The chrome controls the cursor can stand on, in paint order. Later
 /// screens add availability rules here rather than in the key map: a step
@@ -122,17 +131,42 @@ pub(crate) struct Shape {
 ///
 /// Ticket 01 publishes rows only for the two listing stages that already
 /// own a row count — the flat All Tracks list and an album's Tracks stage.
-/// Every other surface reports no stage rows, so the cursor can stand in a
-/// column this ticket cannot yet address: the later screens extend the one
-/// match below.
+/// This ticket adds the opened lists' single columns; later tickets extend
+/// the one match below.
 pub(crate) fn shape(state: &UiState) -> Shape {
     let nav = state.nav.get();
     let flags = state.settings.get().flags;
     let view = state.sidebar.get();
     let custom = state.custom_lists.get();
-    let stage_rows = match crate::model::stage_of(&nav) {
-        Some(StageKind::Flat | StageKind::Tracks { .. }) => vec![state.list_total.get()],
-        _ => Vec::new(),
+    // The lists are stages of the Library view only: Settings, Now Playing
+    // and the smart-list editor take the stage without one, so a list left
+    // open behind them must not publish rows the cursor can land on.
+    let stage_rows = if nav.view_mode != ViewMode::Library || state.smart_editing.get() {
+        Vec::new()
+    } else {
+        match nav.open.as_ref() {
+            Some(OpenedList::Playlist(_)) => {
+                vec![
+                    state
+                        .playlist_detail
+                        .get()
+                        .map_or(0, |detail| detail.rows.len()),
+                ]
+            }
+            Some(OpenedList::SmartList(_)) => vec![
+                state
+                    .smart_list_detail
+                    .get()
+                    .map_or(0, |detail| detail.tracks.len()),
+            ],
+            Some(OpenedList::CustomList(_)) => vec![state.custom_list_total.get()],
+            None => match crate::model::stage_of(&nav) {
+                Some(StageKind::Flat | StageKind::Tracks { .. }) => {
+                    vec![state.list_total.get()]
+                }
+                _ => Vec::new(),
+            },
+        }
     };
     Shape {
         chrome: chrome_slots(flags.advanced_mode, nav.view_mode == ViewMode::NowPlaying),

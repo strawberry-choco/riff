@@ -98,7 +98,8 @@ pub(crate) enum RowVerb {
 
 /// Activate the traversal-focused stage row. The flat and album listings
 /// resolve the row through the same read their Enter selection takes, so the
-/// verbs and the selection can never name different rows.
+/// verbs and the selection can never name different rows. The opened lists
+/// own their own lookups and verbs, one arm each.
 pub(crate) fn row(
     model: Stored<UiModel>,
     state: UiState,
@@ -108,6 +109,21 @@ pub(crate) fn row(
     let Some(Slot::Stage { column: 0, row }) = focus.get_untracked() else {
         return;
     };
+    match state.nav.get_untracked().open {
+        Some(crate::model::OpenedList::Playlist(id)) => {
+            crate::screens::playlists::entry_verb(model, state, focus, &id, row, verb);
+            return;
+        }
+        Some(crate::model::OpenedList::SmartList(_)) => {
+            crate::screens::smart_playlists::builtin_entry_verb(model, state, row, verb);
+            return;
+        }
+        Some(crate::model::OpenedList::CustomList(id)) => {
+            crate::screens::smart_playlists::custom_entry_verb(model, state, &id, row, verb);
+            return;
+        }
+        None => {}
+    }
     let kind = match crate::model::stage_of(&state.nav.get_untracked()) {
         Some(StageKind::Flat) => Listing::Flat,
         Some(StageKind::Tracks { .. }) => Listing::Album,
@@ -132,6 +148,7 @@ pub(crate) fn row(
                 favorite: track.favorite,
                 resolved: true,
                 playlist: None,
+                entry_position: None,
             };
             drop(popup_menu(track::track_menu_items(model, &subject)));
         }

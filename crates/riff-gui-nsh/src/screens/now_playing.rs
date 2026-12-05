@@ -53,7 +53,8 @@ pub fn screen(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                         .label("Close Now Playing")
                         .p(px(tokens::SPACE_SM))
                         .rounded(px(tokens::RADIUS_FULL))
-                        .hover_wash().hover(|s| s.bg(move || palette.get().row_hover))
+                        .hover_wash()
+                        .hover(|s| s.bg(move || palette.get().row_hover))
                         .child(icon(Icon::Close, tokens::ICON_INLINE, move || {
                             palette.get().ink_2
                         })),
@@ -179,14 +180,16 @@ fn seek_row(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
         .test_id("now-playing-seek")
         .child(
             text(move || crate::components::time::clock(state.playback.get().position_secs))
-                .role_label()
+                .role_readout()
                 .text_color(move || palette.get().ink_2),
         )
         .child(seek_slider(model, state, "now-playing-seek-slider").flex_1())
         .child(
-            text(move || total_text.map_or_else(|| "--:--".to_owned(), crate::components::time::clock))
-                .role_label()
-                .text_color(move || palette.get().ink_2),
+            text(move || {
+                total_text.map_or_else(|| "--:--".to_owned(), crate::components::time::clock)
+            })
+            .role_readout()
+            .text_color(move || palette.get().ink_2),
         )
 }
 

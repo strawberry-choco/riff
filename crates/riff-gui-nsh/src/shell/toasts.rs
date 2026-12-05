@@ -132,9 +132,9 @@ fn toast_card(state: UiState, focus: Focus, toast: ReadSignal<Toast>) -> AnyElem
                 .child(
                     text(move || toast.get().body.clone())
                         .role_body()
-                        .number_of_lines(4u32)
+                        .number_of_lines(tokens::TOAST_BODY_LINES)
                         .text_overflow(EllipsizeMode::Tail)
-                        .text_color(move || palette.get().ink_3)
+                        .text_color(move || palette.get().ink_2)
                         .test_id("toast-body"),
                 ),
         )

@@ -1,7 +1,7 @@
 //! The toast queue: the one writer of [`UiState::toasts`](crate::bridge::state::UiState).
 //!
 //! A toast is a transient or sticky event's settled outcome. The queue keeps
-//! at most [`tokens::TOAST_MAX`](crate::theme::tokens::TOAST_MAX) cards,
+//! at most [`tokens::TOAST_MAX`] cards,
 //! refreshes an identical severity/title/body instead of stacking it, and
 //! never evicts an Error for a lower severity. Lifetimes are the spec's:
 //! Success and Info 5 s, Warning 8 s, Error until dismissed. Hover or
@@ -258,14 +258,15 @@ pub fn set_paused(state: UiState, id: u64, paused: bool) {
 /// unchanged vector, so the signal only notifies when a card really left.
 pub fn sweep(state: UiState, at: Instant) {
     let current = state.toasts.get_untracked();
-    if current.is_empty() {
+    let expired = current
+        .iter()
+        .any(|toast| !toast.paused() && toast.expires.is_some_and(|expires| expires <= at));
+    if !expired {
         return;
     }
-    let mut next = current.clone();
+    let mut next = current;
     sweep_into(&mut next, at);
-    if next != current {
-        state.toasts.set(next);
-    }
+    state.toasts.set(next);
 }
 
 /// One settled outcome the pump turns into a toast through the queue's one
@@ -310,7 +311,12 @@ pub(crate) fn coarse_age(now_ms: f64, stamp_ms: f64) -> String {
         return format!("{} hr ago", (elapsed / 3_600_000.0) as u64);
     }
     if elapsed < 604_800_000.0 {
-        return format!("{} days ago", (elapsed / 86_400_000.0) as u64);
+        let days = (elapsed / 86_400_000.0) as u64;
+        return if days == 1 {
+            "1 day ago".to_owned()
+        } else {
+            format!("{days} days ago")
+        };
     }
     chrono::DateTime::<chrono::Utc>::from_timestamp_millis(stamp_ms as i64).map_or_else(
         || "just now".to_owned(),
@@ -582,7 +588,7 @@ mod tests {
         assert_eq!(coarse_age(now, now - hour), "1 hr ago");
         assert_eq!(coarse_age(now, now - 3.0 * hour), "3 hr ago");
         assert_eq!(coarse_age(now, now - 23.0 * hour), "23 hr ago");
-        assert_eq!(coarse_age(now, now - day), "1 days ago");
+        assert_eq!(coarse_age(now, now - day), "1 day ago");
         assert_eq!(coarse_age(now, now - 3.0 * day), "3 days ago");
         assert_eq!(coarse_age(now, now - 6.0 * day), "6 days ago");
         assert_eq!(coarse_age(8.0 * day, 0.0), "1970-01-01");

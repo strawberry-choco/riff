@@ -104,3 +104,17 @@ pub(crate) fn toast_entrance() -> Option<Motion> {
         ),
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Reduce Motion removes the arrival outright: no rise, no fade. The
+    /// guard returns before `motion()` asks the engine for a tween.
+    #[test]
+    fn reduce_motion_removes_the_toast_entrance() {
+        set_reduce_motion(true);
+        assert!(toast_entrance().is_none());
+        set_reduce_motion(false);
+    }
+}

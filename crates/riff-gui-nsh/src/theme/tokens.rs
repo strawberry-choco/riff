@@ -225,10 +225,12 @@ pub const QUEUE_PANEL_H: f32 = 280.0;
 pub const TOAST_W: f32 = 320.0;
 pub const TOAST_GAP: f32 = 8.0;
 pub const TOAST_MAX: usize = 3;
+/// The body's four-line clamp.
+pub const TOAST_BODY_LINES: u32 = 4;
 /// The dismiss control's square press target, and the lift that clears the
 /// open Up Next panel ([`QUEUE_PANEL_H`] plus [`SPACE_MD`]).
 pub const TOAST_DISMISS: f32 = 32.0;
-pub const TOAST_LIFT: f32 = 288.0;
+pub const TOAST_LIFT: f32 = QUEUE_PANEL_H + SPACE_MD;
 /// A queue row's position/current readout cell: wide enough for `"NOW"` or
 /// a two-digit index, held open so a double-digit position never narrows
 /// the title cell.

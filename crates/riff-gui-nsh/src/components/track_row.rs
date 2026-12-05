@@ -291,11 +291,16 @@ pub fn row_of_in(
                 favorite: row.favorite,
                 resolved: !row.missing,
                 playlist: menu_playlist.clone(),
+                entry_position: menu_playlist.as_ref().map(|_| row.index),
             };
             crate::menus::track::open_track_menu(model, subject, event.page_position);
         })
         .children(cells);
-    crate::shell::tab_ring(crate::shell::ring_when(row, focused, palette), palette)
+    // The cursor ring's reactive base must be applied last: the Tab helper's
+    // transparent rest colour would otherwise paint over it. The
+    // `focus_visible` state style still wins while a native Tab focus holds
+    // the row, so both rings share the one token.
+    crate::shell::ring_when(crate::shell::tab_ring(row, palette), focused, palette)
 }
 
 /// The row's art: the 32 px tile the library and playlist listings lead

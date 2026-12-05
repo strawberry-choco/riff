@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
-use crossbeam_channel::unbounded;
+use crossbeam_channel::{Sender, unbounded};
 use nsh_base::button;
 use nsh_core::ViewKind;
 use nsh_core::prelude::*;
@@ -18,7 +18,7 @@ use nsh_testing::{Headless, LayoutNode};
 use riff_backend::app::MutexExt;
 use riff_backend::app::StubThumbnailCache;
 use riff_backend::app::cover_service::ClearCacheOutcome;
-use riff_backend::app::events::{BackendEvents, NoticeSeverity};
+use riff_backend::app::events::{BackendEvents, NoticePayload, NoticeSeverity, NoticeSource};
 use riff_backend::app::preferences::Preferences;
 use riff_backend::app::replaygain_pass::PassReport;
 use riff_backend::app::state::{LibrarySession, PlaybackSession};
@@ -47,27 +47,51 @@ fn card_cover() -> DecodedCover {
     }
 }
 
-/// The shell over the mock runtime, with the Cover Service answering every
-/// request so the inspector's tile takes its real image branch.
-#[component]
-pub(crate) fn LayoutProbeApp() -> impl IntoElement {
-    let (one, two) = probe_tracks();
-    let library_ids = vec![one.id.clone(), two.id.clone()];
+struct ProbePorts {
+    library: LibrarySession,
+    store: MockLibraryQueryStore,
+    scans: MockScans,
+    covers: RecordingCovers,
+    passes: RecordingPasses,
+}
+
+struct ProbeRuntime {
+    model: Stored<UiModel>,
+    state: UiState,
+    scans: MockScans,
+    covers: RecordingCovers,
+    passes: RecordingPasses,
+    change_tx: Sender<StoreChanged>,
+    notice_tx: Sender<String>,
+}
+
+/// The one mock runtime behind the layout and scan probes: the bridge
+/// tests' composition. The probes differ only in their seeded ports and
+/// controls; the model is installed here and the caller mounts the shell.
+fn probe_runtime(ports: ProbePorts) -> ProbeRuntime {
+    let ProbePorts {
+        library,
+        store,
+        scans,
+        covers,
+        passes,
+    } = ports;
+    let library_ids: Vec<TrackId> = store.flat.iter().map(|track| track.id.clone()).collect();
     let playback = Arc::new(Mutex::new(PlaybackSession::default()));
     let (cmd_tx, cmd_rx) = unbounded::<PlaybackCommand>();
     spawn_command_applier(cmd_rx, Arc::clone(&playback), library_ids);
 
     let backend_events = Arc::new(Mutex::new(BackendEvents::default()));
-    let (_change_tx, change_rx) = unbounded::<StoreChanged>();
+    let (change_tx, change_rx) = unbounded::<StoreChanged>();
     backend_events
         .lock_or_recover()
         .subscribe_to_backend_changes(change_rx);
-    let (_notice_tx, notice_rx) = unbounded::<String>();
+    let (notice_tx, notice_rx) = unbounded::<String>();
     backend_events
         .lock_or_recover()
         .subscribe_playback_notices(notice_rx);
 
-    let library = Arc::new(Mutex::new(LibrarySession::default()));
+    let library = Arc::new(Mutex::new(library));
     let settings_store = MockSettingsStore::default();
     let preferences = Preferences::hydrate(
         &playback,
@@ -76,47 +100,7 @@ pub(crate) fn LayoutProbeApp() -> impl IntoElement {
         &ChannelTransport::new(unbounded().0),
         &Arc::new(Mutex::new(None)),
     );
-
-    let tracks = vec![one, two];
-    let library_map: std::collections::HashMap<TrackId, Track> = tracks
-        .iter()
-        .map(|track| (track.id.clone(), track.clone()))
-        .collect();
-    // One artist holding one album holding both tracks, so the browse
-    // columns reach their Tracks stage and its header.
-    let album_tracks = tracks.clone();
-    let views = SessionViews::new(
-        Box::new(MockLibraryQueryStore {
-            library: library_map,
-            flat: tracks,
-            artists: vec![riff_backend::domain::Artist {
-                name: "Probe Artist".to_owned(),
-                albums: vec!["Probe Album".to_owned()],
-            }],
-            albums: vec![riff_backend::domain::Album {
-                title: "Probe Album".to_owned(),
-                artist: "Probe Artist".to_owned(),
-                tracks: album_tracks.iter().map(|track| track.id.clone()).collect(),
-                year: None,
-                genre: None,
-            }],
-            album_tracks,
-            library_counts: riff_persistence::store::LibraryCounts {
-                tracks: 2,
-                artists: 1,
-                albums: 1,
-                genres: 1,
-            },
-            ..MockLibraryQueryStore::default()
-        }),
-        Box::new(MockPlaylistStore::default()),
-    );
-
-    let mut covers = RecordingCovers::new();
-    covers.answer_every_request(Some(card_cover()));
-    let covers_line = covers.clone();
-    let passes = RecordingPasses::default();
-    let passes_line = passes.clone();
+    let views = SessionViews::new(Box::new(store), Box::new(MockPlaylistStore::default()));
 
     let runtime = AppRuntime {
         playback,
@@ -125,7 +109,7 @@ pub(crate) fn LayoutProbeApp() -> impl IntoElement {
         ui_transport: Box::new(ChannelTransport::new(cmd_tx)),
         tray_transport: ChannelTransport::new(unbounded().0),
         preferences,
-        scans: Box::new(MockScans::default()),
+        scans: Box::new(scans.clone()),
         watcher_manager: Arc::new(Mutex::new(None)),
         quit_flag: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         settings: Box::new(settings_store),
@@ -133,19 +117,81 @@ pub(crate) fn LayoutProbeApp() -> impl IntoElement {
         library_mutations: Box::new(MockLibraryMutationStore::new()),
         session_views: views,
         tag_edits: Box::new(crate::mocks::FakeTagEdits::default()),
-        passes: Box::new(passes),
-        covers: Box::new(covers),
+        passes: Box::new(passes.clone()),
+        covers: Box::new(covers.clone()),
         thumbnail_cache: Arc::new(StubThumbnailCache),
     };
 
     let model = stored(UiModel::new(runtime, None));
     install(model);
     let state = model.with(|m| m.signals());
+    ProbeRuntime {
+        model,
+        state,
+        scans,
+        covers,
+        passes,
+        change_tx,
+        notice_tx,
+    }
+}
+
+/// The shell over the mock runtime, with the Cover Service answering every
+/// request so the inspector's tile takes its real image branch.
+#[component]
+pub(crate) fn LayoutProbeApp() -> impl IntoElement {
+    let (one, two) = probe_tracks();
+    let tracks = vec![one, two];
+    let library_map: std::collections::HashMap<TrackId, Track> = tracks
+        .iter()
+        .map(|track| (track.id.clone(), track.clone()))
+        .collect();
+    // One artist holding one album holding both tracks, so the browse
+    // columns reach their Tracks stage and its header.
+    let album_tracks = tracks.clone();
+    let store = MockLibraryQueryStore {
+        library: library_map,
+        flat: tracks,
+        artists: vec![riff_backend::domain::Artist {
+            name: "Probe Artist".to_owned(),
+            albums: vec!["Probe Album".to_owned()],
+        }],
+        albums: vec![riff_backend::domain::Album {
+            title: "Probe Album".to_owned(),
+            artist: "Probe Artist".to_owned(),
+            tracks: album_tracks.iter().map(|track| track.id.clone()).collect(),
+            year: None,
+            genre: None,
+        }],
+        album_tracks,
+        library_counts: riff_persistence::store::LibraryCounts {
+            tracks: 2,
+            artists: 1,
+            albums: 1,
+            genres: 1,
+        },
+        ..MockLibraryQueryStore::default()
+    };
+    let mut covers = RecordingCovers::new();
+    covers.answer_every_request(Some(card_cover()));
+    let probe = probe_runtime(ProbePorts {
+        library: LibrarySession::default(),
+        store,
+        scans: MockScans::default(),
+        covers,
+        passes: RecordingPasses::default(),
+    });
     view()
         .flex_1()
         .flex_col()
-        .child(riff_gui_nsh::shell::install(model))
-        .child(toast_controls(model, state, covers_line, passes_line))
+        .child(riff_gui_nsh::shell::install(probe.model))
+        .child(toast_controls(
+            probe.model,
+            probe.state,
+            probe.covers,
+            probe.passes,
+            probe.notice_tx,
+        ))
 }
 
 /// The toast probes: visible press targets that push through the production
@@ -157,6 +203,7 @@ fn toast_controls(
     state: UiState,
     covers: RecordingCovers,
     passes: RecordingPasses,
+    notice_tx: Sender<String>,
 ) -> impl IntoElement {
     let accepted = std::env::temp_dir();
     let refused = std::env::temp_dir().join("riff-toast-probe-missing-folder");
@@ -294,26 +341,95 @@ fn toast_controls(
                 .child(text("PS")),
         )
         .child(
-            text(move || {
-                let toasts = state.toasts.get();
-                if toasts.is_empty() {
-                    "toasts none".to_owned()
-                } else {
-                    toasts
-                        .iter()
-                        .map(|toast| format!("{:?}:{}:{}", toast.severity, toast.title, toast.body))
-                        .collect::<Vec<_>>()
-                        .join(" | ")
-                }
-            })
-            .test_id("toast-readout"),
+            button()
+                .test_id("picker-fail")
+                .on_press(move || {
+                    riff_gui_nsh::platform::library_paths::report_picker_failure(
+                        state,
+                        &"no display",
+                    );
+                })
+                .child(text("PF")),
         )
+        .child(
+            button()
+                .test_id("notice-playback-error")
+                .on_press(move || {
+                    let _ = notice_tx.send("the stage says no".to_owned());
+                })
+                .child(text("N")),
+        )
+        .children(
+            [
+                ("notice-playback", NoticeSource::Playback),
+                ("notice-scan", NoticeSource::Scan),
+                ("notice-tagedit", NoticeSource::TagEdit),
+                ("notice-library", NoticeSource::Library),
+                ("notice-settings", NoticeSource::Settings),
+                ("notice-system", NoticeSource::System),
+                ("notice-replaygain", NoticeSource::ReplayGain),
+            ]
+            .into_iter()
+            .map(|(test_id, source)| {
+                button()
+                    .test_id(test_id)
+                    .on_press(move || {
+                        riff_gui_nsh::bridge::toasts::notice(
+                            state,
+                            &NoticePayload {
+                                severity: NoticeSeverity::Warning,
+                                source,
+                                message: format!("probe {source:?}"),
+                            },
+                        );
+                    })
+                    .child(text("N"))
+            }),
+        )
+        .child(toast_readout(state))
+        .child(toast_expiry_readout(state))
+}
+
+/// The toast queue as text: severity, title and body per card.
+fn toast_readout(state: UiState) -> impl IntoElement {
+    text(move || {
+        let toasts = state.toasts.get();
+        if toasts.is_empty() {
+            "toasts none".to_owned()
+        } else {
+            toasts
+                .iter()
+                .map(|toast| format!("{:?}:{}:{}", toast.severity, toast.title, toast.body))
+                .collect::<Vec<_>>()
+                .join(" | ")
+        }
+    })
+    .test_id("toast-readout")
+}
+
+/// The newest card's lifetime as text: `true` while it has a deadline.
+fn toast_expiry_readout(state: UiState) -> impl IntoElement {
+    text(move || {
+        state.toasts.get().last().map_or_else(
+            || "expires none".to_owned(),
+            |toast| format!("expires {}", toast.expires.is_some()),
+        )
+    })
+    .test_id("toast-expiry")
 }
 
 fn layout_desktop() -> EngineConfig {
     let mut config = EngineConfig::new(Root::of::<LayoutProbeApp>());
     config.environment.os = nsh_core::platform::Os::Windows;
     config.viewport = size(px(1280.0), px(800.0));
+    config
+}
+
+/// The same desktop on a manual clock, so a toast lifetime can be skipped
+/// with `run_for` instead of slept.
+fn layout_desktop_manual() -> EngineConfig {
+    let mut config = layout_desktop();
+    config.clock = nsh_core::time::Clock::manual(SystemTime::now());
     config
 }
 
@@ -334,6 +450,7 @@ fn scan_now() -> SystemTime {
 const SCAN_ROOT: &str = "/music/scan-probe";
 const WATCH_ROOT: &str = "/music/watch-probe";
 const SCAN_FILES: usize = 120;
+const SCAN_FILES_MORE: usize = 240;
 const WATCH_FILES: usize = 7;
 
 /// An existing directory the picker accepts, canonicalized the way
@@ -351,7 +468,7 @@ pub(crate) fn ScanProbeApp() -> impl IntoElement {
 
 #[component]
 pub(crate) fn LastScanJustNowProbeApp() -> impl IntoElement {
-    scan_probe(Some(scan_now() - Duration::from_secs(30)))
+    scan_probe(Some(scan_now() - Duration::from_secs(59)))
 }
 
 #[component]
@@ -369,25 +486,46 @@ pub(crate) fn LastScanDateProbeApp() -> impl IntoElement {
     scan_probe(Some(scan_now() - Duration::from_secs(30 * 24 * 60 * 60)))
 }
 
+/// The post-scan refresh probe: the store's last-scan stamp lives in a
+/// shared cell, so the control can move it and bump the Library generation
+/// the way a completed scan records its summary.
+#[component]
+pub(crate) fn ScanRefreshProbeApp() -> impl IntoElement {
+    let initial = Some(scan_now() - Duration::from_secs(30));
+    scan_probe_with(initial, Some(Arc::new(Mutex::new(initial))))
+}
+
 /// The shell over a scan-capable mock runtime, with the controls the scan
 /// tests press. The last-scan stamp is the mock store's answer: the pump
 /// reads it through the sidebar build, as it does in production.
 fn scan_probe(last_scan: Option<SystemTime>) -> impl IntoElement {
-    let (one, two) = probe_tracks();
-    let library_ids = vec![one.id.clone(), two.id.clone()];
-    let playback = Arc::new(Mutex::new(PlaybackSession::default()));
-    let (cmd_tx, cmd_rx) = unbounded::<PlaybackCommand>();
-    spawn_command_applier(cmd_rx, Arc::clone(&playback), library_ids);
+    scan_probe_with(last_scan, None)
+}
 
-    let backend_events = Arc::new(Mutex::new(BackendEvents::default()));
-    let (_change_tx, change_rx) = unbounded::<StoreChanged>();
-    backend_events
-        .lock_or_recover()
-        .subscribe_to_backend_changes(change_rx);
-    let (_notice_tx, notice_rx) = unbounded::<String>();
-    backend_events
-        .lock_or_recover()
-        .subscribe_playback_notices(notice_rx);
+fn scan_probe_with(
+    last_scan: Option<SystemTime>,
+    last_scan_shared: Option<Arc<Mutex<Option<SystemTime>>>>,
+) -> impl IntoElement {
+    let (one, two) = probe_tracks();
+    let tracks = vec![one, two];
+    let library_map: std::collections::HashMap<TrackId, Track> = tracks
+        .iter()
+        .map(|track| (track.id.clone(), track.clone()))
+        .collect();
+    let store = MockLibraryQueryStore {
+        library: library_map,
+        flat: tracks,
+        library_counts: riff_persistence::store::LibraryCounts {
+            tracks: 2,
+            artists: 1,
+            albums: 1,
+            genres: 1,
+        },
+        last_full_scan: last_scan,
+        last_full_scan_shared: last_scan_shared.clone(),
+        ..MockLibraryQueryStore::default()
+    };
+    let generation = store.generation.clone();
 
     let mut library_session = LibrarySession::default();
     let mut registration_settings = MockSettingsStore::default();
@@ -396,71 +534,38 @@ fn scan_probe(last_scan: Option<SystemTime>) -> impl IntoElement {
             .library_paths
             .register(PathBuf::from(root), &mut registration_settings);
     }
-    let library = Arc::new(Mutex::new(library_session));
-    let settings_store = MockSettingsStore::default();
-    let preferences = Preferences::hydrate(
-        &playback,
-        &library,
-        &settings_store,
-        &ChannelTransport::new(unbounded().0),
-        &Arc::new(Mutex::new(None)),
-    );
 
-    let tracks = vec![one, two];
-    let library_map: std::collections::HashMap<TrackId, Track> = tracks
-        .iter()
-        .map(|track| (track.id.clone(), track.clone()))
-        .collect();
-    let views = SessionViews::new(
-        Box::new(MockLibraryQueryStore {
-            library: library_map,
-            flat: tracks,
-            library_counts: riff_persistence::store::LibraryCounts {
-                tracks: 2,
-                artists: 1,
-                albums: 1,
-                genres: 1,
-            },
-            last_full_scan: last_scan,
-            ..MockLibraryQueryStore::default()
-        }),
-        Box::new(MockPlaylistStore::default()),
-    );
-
-    let scans = MockScans::default();
-    let runtime = AppRuntime {
-        playback,
-        library,
-        backend_events,
-        ui_transport: Box::new(ChannelTransport::new(cmd_tx)),
-        tray_transport: ChannelTransport::new(unbounded().0),
-        preferences,
-        scans: Box::new(scans.clone()),
-        watcher_manager: Arc::new(Mutex::new(None)),
-        quit_flag: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-        settings: Box::new(settings_store),
-        playlists: Box::new(MockPlaylistStore::default()),
-        library_mutations: Box::new(MockLibraryMutationStore::new()),
-        session_views: views,
-        tag_edits: Box::new(crate::mocks::FakeTagEdits::default()),
-        passes: Box::new(RecordingPasses::default()),
-        covers: Box::new(RecordingCovers::new()),
-        thumbnail_cache: Arc::new(StubThumbnailCache),
-    };
-
-    let model = stored(UiModel::new(runtime, None));
-    install(model);
-    let state = model.with(|m| m.signals());
+    let probe = probe_runtime(ProbePorts {
+        library: library_session,
+        store,
+        scans: MockScans::default(),
+        covers: RecordingCovers::new(),
+        passes: RecordingPasses::default(),
+    });
     view()
         .flex_1()
         .flex_col()
-        .child(riff_gui_nsh::shell::install(model))
-        .child(scan_controls(model, state, scans))
+        .child(riff_gui_nsh::shell::install(probe.model))
+        .child(scan_controls(
+            probe.model,
+            probe.state,
+            probe.scans,
+            probe.change_tx,
+            last_scan_shared,
+            generation,
+        ))
 }
 
 /// The buttons a scan test presses, plus exact readouts of the line and the
 /// toast queue. An absolute overlay, so the shell's geometry is untouched.
-fn scan_controls(model: Stored<UiModel>, state: UiState, scans: MockScans) -> impl IntoElement {
+fn scan_controls(
+    model: Stored<UiModel>,
+    state: UiState,
+    scans: MockScans,
+    change_tx: Sender<StoreChanged>,
+    last_scan_shared: Option<Arc<Mutex<Option<SystemTime>>>>,
+    generation: riff_persistence::store::StoreGeneration,
+) -> impl IntoElement {
     let root = PathBuf::from(SCAN_ROOT);
     let watched = PathBuf::from(WATCH_ROOT);
 
@@ -479,6 +584,16 @@ fn scan_controls(model: Stored<UiModel>, state: UiState, scans: MockScans) -> im
             scans.queue(ScanOutcome::Progress {
                 path: root.clone(),
                 files_found: SCAN_FILES,
+            });
+        }
+    };
+    let progress_more = {
+        let scans = scans.clone();
+        let root = root.clone();
+        move || {
+            scans.queue(ScanOutcome::Progress {
+                path: root.clone(),
+                files_found: SCAN_FILES_MORE,
             });
         }
     };
@@ -559,7 +674,25 @@ fn scan_controls(model: Stored<UiModel>, state: UiState, scans: MockScans) -> im
         }
     };
 
-    view()
+    let refresh = last_scan_shared.map(|stamp| {
+        let scans = scans.clone();
+        let root = root.clone();
+        button()
+            .test_id("scan-refresh")
+            .on_press(move || {
+                *crate::mocks::lock_cell(&stamp) = Some(scan_now() - Duration::from_secs(12 * 60));
+                scans.set_scanning(root.clone(), false);
+                scans.queue(ScanOutcome::Complete {
+                    path: root.clone(),
+                    total_files: SCAN_FILES,
+                });
+                let next = generation.bump();
+                let _ = change_tx.send(StoreChanged::Library(next));
+            })
+            .child(text("R"))
+    });
+
+    let mut controls = view()
         .absolute()
         .left(px(0.0))
         .top(px(0.0))
@@ -567,6 +700,7 @@ fn scan_controls(model: Stored<UiModel>, state: UiState, scans: MockScans) -> im
         .gap_2()
         .child(scan_button("scan-start", "Start", start))
         .child(scan_button("scan-progress", "P", progress))
+        .child(scan_button("scan-progress-more", "P2", progress_more))
         .child(scan_button("scan-complete", "C", complete))
         .child(scan_button("scan-fail", "F", failed))
         .child(scan_button("scan-cancel", "X", cancel))
@@ -574,22 +708,11 @@ fn scan_controls(model: Stored<UiModel>, state: UiState, scans: MockScans) -> im
         .child(scan_button("scan-watch-complete", "WC", watch_complete))
         .child(scan_button("scan-picker", "Pick", picker))
         .child(scan_button("scan-picker-progress", "PP", picker_progress))
-        .child(scan_button("scan-picker-complete", "PC", picker_complete))
-        .child(
-            text(move || {
-                let toasts = state.toasts.get();
-                if toasts.is_empty() {
-                    "toasts none".to_owned()
-                } else {
-                    toasts
-                        .iter()
-                        .map(|toast| format!("{:?}:{}:{}", toast.severity, toast.title, toast.body))
-                        .collect::<Vec<_>>()
-                        .join(" | ")
-                }
-            })
-            .test_id("toast-readout"),
-        )
+        .child(scan_button("scan-picker-complete", "PC", picker_complete));
+    if let Some(refresh) = refresh {
+        controls = controls.child(refresh);
+    }
+    controls.child(toast_readout(state))
 }
 
 fn scan_button(
@@ -1292,6 +1415,12 @@ fn start_toast_probe() -> Headless {
     app
 }
 
+fn start_toast_probe_manual() -> Headless {
+    let mut app = Headless::start(layout_desktop_manual()).unwrap();
+    app.wait_for("id:player-bar").unwrap();
+    app
+}
+
 fn count_test_id(app: &Headless, test_id: &str) -> usize {
     app.screen()
         .layout_nodes()
@@ -1328,6 +1457,8 @@ fn a_toast_card_is_320_wide_and_inset_16() {
     app.press("id:toast-success").unwrap();
     app.wait_for("id:toast-card").unwrap();
     app.wait_for("text:/probe folder/").unwrap();
+    app.wait_for("label:Success, Folder added, probe folder \u{00b7} scanning")
+        .unwrap();
 
     let nodes = app.screen().layout_nodes();
     let card = by_test_id(&nodes, "toast-card");
@@ -1364,6 +1495,29 @@ fn the_dismiss_control_removes_its_card() {
     app.wait_for_gone("id:toast-card", Duration::from_secs(2))
         .unwrap();
     app.wait_for("text:/toasts none/").unwrap();
+}
+
+/// Hover freezes the countdown: six seconds pass while the pointer rests on
+/// the card and it stays; moving the pointer away resumes the remaining time
+/// and the same six seconds later it is gone.
+#[test]
+fn hovering_a_toast_pauses_its_expiry() {
+    let mut app = start_toast_probe_manual();
+    app.press("id:toast-success").unwrap();
+    app.wait_for("id:toast-card").unwrap();
+
+    app.hover("id:toast-card").unwrap();
+    app.run_for(Duration::from_secs(6)).unwrap();
+    assert_eq!(
+        count_test_id(&app, "toast-card"),
+        1,
+        "the hovered card outlives its five-second deadline"
+    );
+
+    app.hover("id:player-bar").unwrap();
+    app.run_for(Duration::from_secs(6)).unwrap();
+    app.wait_for_gone("id:toast-card", Duration::from_secs(2))
+        .expect("unhovering resumed the lifetime");
 }
 
 /// Opening Up Next lifts the stack above the panel: the same card moves up
@@ -1516,46 +1670,59 @@ fn three_severities_stack_as_three_cards_with_distinct_titles() {
     }
 }
 
-/// The picker's failure body names the typed-path fallback the user needs
-/// after the dialog could not open.
+/// The picker's failure is one Warning toast titled "Folder picker failed"
+/// whose body carries the platform error and the typed-path fallback.
 #[test]
-fn a_picker_failure_names_the_typed_path_fallback() {
+fn a_picker_failure_becomes_a_warning_toast_with_the_typed_path_fallback() {
     let body = riff_gui_nsh::platform::library_paths::picker_failure_body(&"no display");
     assert!(body.contains("no display"), "the platform error is carried");
     assert!(body.contains("Type the path in Settings \u{2192} Library"));
-}
 
-/// With a toast, the traversal's last slot is Toast: twelve Downs reach it,
-/// Enter dismisses the newest card, and the cursor clamps back to Settings.
-#[test]
-fn the_toast_slot_follows_the_stack_and_enter_dismisses() {
     let mut app = start_toast_probe();
-    app.press("id:toast-success").unwrap();
-    app.wait_for("id:toast-card").unwrap();
-
-    for _ in 0..12 {
-        app.press_key("down").unwrap();
-    }
-    app.press_key("enter").unwrap();
-    app.wait_for_gone("id:toast-card", Duration::from_secs(2))
+    app.press("id:picker-fail").unwrap();
+    app.wait_for("text:/Warning:Folder picker failed:The folder picker could not open \\(no display\\)\\. Type the path in Settings \u{2192} Library\\./")
         .unwrap();
-    app.wait_for("text:/toasts none/").unwrap();
-
-    // The cursor clamped to Settings when the toast slot disappeared.
-    app.press_key("enter").unwrap();
-    app.wait_for("id:settings-library").unwrap();
+    assert_eq!(text_of(&app, "toast-expiry"), "expires true");
 }
 
-/// With no toast, the last chrome slot is Settings: eleven Downs and Enter
-/// still open Settings, never a phantom Toast slot.
+/// A backend playback notice becomes an Error toast; the titlebar is the
+/// scan line only and never carries the notice text.
 #[test]
-fn an_empty_stack_leaves_the_last_chrome_slot_at_settings() {
+fn a_playback_notice_toasts_without_reaching_the_titlebar() {
     let mut app = start_toast_probe();
-    for _ in 0..11 {
-        app.press_key("down").unwrap();
+    app.press("id:notice-playback-error").unwrap();
+    app.wait_for("text:/Error:Playback error:the stage says no/")
+        .unwrap();
+    assert_eq!(
+        text_of(&app, "status"),
+        "",
+        "the titlebar stays the scan line"
+    );
+}
+
+/// Every backend notice source routes through the one registry: severity is
+/// carried, the title names the source, and the Warning lifetime is set.
+#[test]
+fn every_notice_source_routes_through_the_toast_registry() {
+    let mut app = start_toast_probe();
+    for (id, title) in [
+        ("notice-playback", "Playback error"),
+        ("notice-scan", "Library scan"),
+        ("notice-tagedit", "Tags"),
+        ("notice-library", "Library"),
+        ("notice-settings", "Settings"),
+        ("notice-system", "System"),
+        ("notice-replaygain", "ReplayGain"),
+    ] {
+        app.press(&format!("id:{id}")).unwrap();
+        app.wait_for(&format!("text:/Warning:{title}:probe /"))
+            .unwrap();
+        assert_eq!(
+            text_of(&app, "toast-expiry"),
+            "expires true",
+            "{title} is a Warning with an eight-second lifetime"
+        );
     }
-    app.press_key("enter").unwrap();
-    app.wait_for("id:settings-library").unwrap();
 }
 
 /// The title bar keeps its slot but paints no toast or notice text.
@@ -1621,6 +1788,19 @@ fn a_scan_progresses_to_completion_with_a_success_toast() {
 
     app.press("id:scan-progress").unwrap();
     wait_for_status(&mut app, &format!("Scanning {root}\u{2026} 120 files"));
+    assert_eq!(
+        count_test_id(&app, "toast-card"),
+        0,
+        "progress stays out of the stack"
+    );
+
+    app.press("id:scan-progress-more").unwrap();
+    wait_for_status(&mut app, &format!("Scanning {root}\u{2026} 240 files"));
+    assert_eq!(
+        count_test_id(&app, "toast-card"),
+        0,
+        "a second batch still adds no card"
+    );
 
     app.press("id:scan-complete").unwrap();
     wait_for_status(&mut app, "Last scanned 12 min ago");
@@ -1717,6 +1897,32 @@ fn a_watcher_scan_lights_the_line_and_completes() {
 fn the_last_scan_label_reads_just_now() {
     let mut app = Headless::start(scan_desktop(Root::of::<LastScanJustNowProbeApp>())).unwrap();
     wait_for_status(&mut app, "Last scanned just now");
+}
+
+/// The coarse label is recomputed each tick: the manual clock moves past the
+/// minute threshold and the titlebar rewrites itself once.
+#[test]
+fn the_last_scan_label_advances_past_a_minute() {
+    let mut app = Headless::start(scan_desktop(Root::of::<LastScanJustNowProbeApp>())).unwrap();
+    wait_for_status(&mut app, "Last scanned just now");
+    app.run_for(Duration::from_secs(2)).unwrap();
+    wait_for_status(&mut app, "Last scanned 1 min ago");
+}
+
+/// A completed scan records its summary through the store and bumps the
+/// Library generation; the pump's sidebar rebuild reads the new stamp even
+/// though the scan itself never wrote the signal.
+#[test]
+fn a_completed_scan_refreshes_the_last_scanned_label() {
+    let mut app = Headless::start(scan_desktop(Root::of::<ScanRefreshProbeApp>())).unwrap();
+    wait_for_status(&mut app, "Last scanned just now");
+
+    app.press("id:scan-start").unwrap();
+    wait_for_status(&mut app, "Scanning /music/scan-probe\u{2026}");
+    app.press("id:scan-refresh").unwrap();
+    wait_for_status(&mut app, "Last scanned 12 min ago");
+    app.wait_for("text:/Success:Scan complete:120 tracks in/")
+        .expect("the completion still toasts");
 }
 
 #[test]

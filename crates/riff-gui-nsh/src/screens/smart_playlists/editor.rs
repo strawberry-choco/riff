@@ -1596,6 +1596,13 @@ pub(crate) fn close(state: UiState) {
     clear_picker(state);
 }
 
+// ticket 09: Escape leaves the editor — a dirty draft asks in the discard
+// band first (the same check `back` makes), a clean one returns to the
+// list. Until then this layer never matches.
+pub(crate) fn dismiss_escape(_: Stored<UiModel>, _: UiState) -> bool {
+    false
+}
+
 /// Navigate to a saved list: the nav's open slot and the pump's mirror of it.
 pub fn open_list(model: Stored<UiModel>, state: UiState, id: riff_backend::domain::PlaylistId) {
     let nav = state.nav;

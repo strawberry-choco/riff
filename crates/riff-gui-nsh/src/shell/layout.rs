@@ -281,9 +281,10 @@ fn normalize_focus(state: UiState, position: Signal<Option<super::Slot>>) {
 /// stopped session stays stopped, the play button is the one that starts
 /// one) unless a traversal-focused row holds it, where Space and Enter
 /// activate the focused row like the egui frame's keyboard did on its
-/// focused widget; Ctrl+K focuses the search field; Escape surrenders it,
-/// clears every focus segment and restores the unfiltered listing (the
-/// search flow's write, `When::Always` so it reaches a focused field); the
+/// focused widget; Ctrl+K retargets the Library listing and focuses the
+/// search field; Escape is one `When::Always` delegation to
+/// [`super::escape::handle`], whose documented order owns the search query,
+/// the field's visible text, every open band and the traversal cursor; the
 /// arrows step the traversal — the chrome ring, the sidebar rows and the
 /// track list's rows as one sequence (the egui rows took no arrow
 /// traversal; the list segment is the nsh frame's own, recorded in the N6
@@ -386,16 +387,21 @@ fn keyboard(
             move |_| focus.set(None),
         );
     }
+    // Ctrl+K lands the Library listing the query filters, then puts the
+    // keyboard in the field: the retarget is the same one a first
+    // (non-empty) keystroke takes, so both paths agree. A dirty smart-list
+    // draft keeps the stage and asks in its discard band instead.
     on_key("mod+k", move |_| {
+        let landed = crate::screens::library::search::retarget(model, state);
         focus.set(None);
-        search.focus();
+        if landed {
+            search.focus();
+        }
     });
-    // Escape, wherever the focus is (`When::Always`): the field is a
-    // native input and the raw key path serves custom views only, so the
-    // egui field's `dismiss_on_escape` lands here — the needle clears (the
-    // `search` mirror `query_input` writes) and the full list restores
-    // through the same retarget a keystroke takes. The field's visible
-    // text is not touched here; the field's own handler owns its clear.
+    // Escape, wherever the focus is (`When::Always`): a native field owns
+    // its keys and the raw `on_key_down` path is dead on desktops, so the
+    // one shell-root dispatcher is the only Escape path — the same one a
+    // field-focused Escape takes. The order lives in `escape.rs`.
     let search_ref = search;
     on_key_with(
         "escape",
@@ -403,10 +409,7 @@ fn keyboard(
             when: When::Always,
             ..nsh_core::element::KeyOptions::default()
         },
-        move |_| {
-            crate::screens::library::search::escape(model, search_ref);
-            focus.set(None);
-        },
+        move |_| super::escape::handle(model, state, focus, search_ref),
     );
     on_key("left", move |_| step_traversal(super::Dir::Left));
     on_key("right", move |_| step_traversal(super::Dir::Right));

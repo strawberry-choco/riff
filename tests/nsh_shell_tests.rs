@@ -3398,6 +3398,33 @@ fn actions_desktop() -> EngineConfig {
     config
 }
 
+/// The actions probe with the mount-batch border observer attached.
+fn actions_ring_probe() -> (Headless, BorderMap) {
+    let mut app = Headless::start(actions_desktop()).unwrap();
+    app.wait_for("id:player-bar").unwrap();
+    let borders = BorderMap::default();
+    let sink = Arc::clone(&borders);
+    app.observe(move |_step, batch| {
+        let mut map = sink
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for item in &batch.items {
+            if let MountItem::ViewStyle { id, style } = item {
+                map.insert(*id, style.borders.colors.map(|color| color.0));
+            }
+        }
+    });
+    (app, borders)
+}
+
+/// Opens Now Playing from the keyboard: the chrome cursor's second slot is
+/// the player bar's now-playing zone.
+fn open_now_playing_from_the_keyboard(app: &mut Headless) {
+    step_to_chrome(app, 1);
+    app.press_key("enter").unwrap();
+    app.wait_for("id:now-playing").unwrap();
+}
+
 /// Steps the traversal from nothing onto the `index`-th available chrome slot
 /// (0 = Search): the first Down enters Search, each further one advances.
 fn step_to_chrome(app: &mut Headless, index: usize) {
@@ -4478,4 +4505,94 @@ fn playlist_entry_menu_moves_and_removes_from_the_keyboard() {
     read_store(&mut app);
     app.wait_for("text:/^store 002,001,003,/")
         .expect("the menu's Remove from Playlist drops the entry");
+}
+
+// --- Now Playing (ticket 07) ------------------------------------------------
+
+#[test]
+fn escape_closes_now_playing_and_returns_to_the_library() {
+    let mut app = Headless::start(actions_desktop()).unwrap();
+    app.wait_for("id:player-bar").unwrap();
+    open_now_playing_from_the_keyboard(&mut app);
+
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:now-playing", Duration::from_secs(2))
+        .expect("Escape leaves Now Playing");
+    app.wait_for("id:track-list")
+        .expect("the Library listing is back");
+}
+
+#[test]
+fn the_now_playing_close_control_rings_and_closes() {
+    let expected = ring_color(riff_gui_nsh::theme::Palette::dark());
+    let (mut app, borders) = actions_ring_probe();
+    open_now_playing_from_the_keyboard(&mut app);
+
+    tab_until_ring(&mut app, &borders, "id:now-playing-close", expected);
+    app.press_key("enter").unwrap();
+    app.wait_for_gone("id:now-playing", Duration::from_secs(2))
+        .expect("Enter on the close control leaves Now Playing");
+}
+
+#[test]
+fn opening_now_playing_from_the_keyboard_focuses_the_close_control() {
+    let mut app = Headless::start(actions_desktop()).unwrap();
+    app.wait_for("id:player-bar").unwrap();
+    step_to_chrome(&mut app, 1);
+    app.clear_commands();
+    app.press_key("enter").unwrap();
+    app.wait_for("id:now-playing").unwrap();
+
+    let close = app.screen().id("id:now-playing-close").unwrap();
+    app.wait_until(
+        "the close control takes the keyboard focus",
+        Duration::from_secs(3),
+        move |screen| {
+            screen
+                .commands()
+                .iter()
+                .any(|(id, command)| *id == close && *command == Command::Focus)
+        },
+    )
+    .expect("a keyboard open moves the platform focus into the view");
+
+    // A pointer open does not steal the keyboard focus.
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:now-playing", Duration::from_secs(2))
+        .unwrap();
+    app.clear_commands();
+    app.press("id:player-now-playing").unwrap();
+    app.wait_for("id:now-playing").unwrap();
+    let close = app.screen().id("id:now-playing-close").unwrap();
+    assert!(
+        !app.screen()
+            .commands()
+            .iter()
+            .any(|(id, command)| *id == close && *command == Command::Focus),
+        "a pointer open must not move the keyboard focus"
+    );
+}
+
+#[test]
+fn the_seek_and_volume_sliders_ring_and_the_seek_arrows_nudge() {
+    let expected = ring_color(riff_gui_nsh::theme::Palette::dark());
+    let (mut app, borders) = actions_ring_probe();
+    open_now_playing_from_the_keyboard(&mut app);
+
+    tab_until_ring(&mut app, &borders, "id:now-playing-seek-ring", expected);
+    app.press_key("right").unwrap();
+    app.wait_until(
+        "the seek thumb's arrow nudge reaches the session",
+        Duration::from_secs(3),
+        |screen| {
+            screen
+                .texts()
+                .iter()
+                .any(|text| text.contains("position=10.1"))
+        },
+    )
+    .expect("Right on the focused seek slider nudges the position");
+
+    tab_until_ring(&mut app, &borders, "id:seek-ring", expected);
+    tab_until_ring(&mut app, &borders, "id:volume-ring", expected);
 }

@@ -81,6 +81,20 @@ fn request_cover(model: Stored<UiModel>, state: UiState) {
     });
 }
 
+/// A pointer press on the now-playing/expand control: it opens (or closes)
+/// the view without moving the keyboard focus, so any pending keyboard-open
+/// request is cleared first — the close control must not steal focus on a
+/// pointer open.
+fn pointer_now_playing(
+    model: Stored<UiModel>,
+    state: UiState,
+    slot: ChromeSlot,
+    search: ElementRef,
+) {
+    state.now_playing_focus.set(0);
+    actions::chrome(model, state, slot, search);
+}
+
 /// The left zone: the cover, the two text lines, and the press that opens or
 /// closes the enlarged Now Playing view — the egui bar's zone button. The
 /// zone shrinks below its preferred width before the protected center
@@ -93,7 +107,7 @@ fn info(
 ) -> impl IntoElement {
     let palette = state.palette;
     let zone = view()
-        .on_press(move || actions::chrome(model, state, ChromeSlot::Info, search))
+        .on_press(move || pointer_now_playing(model, state, ChromeSlot::Info, search))
         .test_id("player-now-playing")
         .label(move || now_playing_label(state.playback.get().current))
         .w(px(tokens::PLAYERBAR_NOW_PLAYING_W))
@@ -244,7 +258,14 @@ fn seek_row(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                 .text_color(move || palette.get().ink_2)
                 .test_id("elapsed"),
         )
-        .child(seek_slider(model, state, "seek").flex_1())
+        .child(
+            slider_ring(
+                palette,
+                "seek-ring",
+                seek_slider(model, state, "seek").w_full(),
+            )
+            .flex_1(),
+        )
         .child(
             text(move || {
                 state
@@ -327,6 +348,25 @@ pub fn seek_parts(
                 .rounded(px(tokens::RADIUS_FULL))
                 .bg(move || palette.get().ink)
         })
+}
+
+/// A slider's native-focus ring. A `SliderElement` is a component whose
+/// thumb, not its root, takes the Tab focus, so the ring lives on a wrapper
+/// that styles itself with `focus_within`: the hairline is reserved at rest
+/// (transparent) and only its colour changes while the thumb is focused.
+/// The arrows nudge the value through nsh-base's own slider bindings.
+pub(crate) fn slider_ring(
+    palette: Signal<Palette>,
+    test_id: &'static str,
+    slider: impl IntoElement + 'static,
+) -> nsh_core::element::View {
+    view()
+        .test_id(test_id)
+        .border(px(tokens::BORDER_HAIRLINE))
+        .border_color(transparent_black())
+        .rounded(px(tokens::RADIUS_SM))
+        .focus_within(move |s| s.border_color(move || palette.get().focus_ring))
+        .child(slider)
 }
 
 /// The transport cluster: previous, the state-driven primary, next, and the
@@ -511,7 +551,7 @@ fn controls(
             tokens::SPACE_MD,
         ))
         .child(trailing(
-            volume(model, state),
+            slider_ring(palette, "volume-ring", volume(model, state)),
             tokens::PLAYERBAR_CLUSTER_EDGE_GAP,
         ))
         .child(expand_toggle(model, state, focus, search))
@@ -653,7 +693,7 @@ fn expand_toggle(
             }
         },
         open,
-        move || actions::chrome(model, state, ChromeSlot::Expand, search),
+        move || pointer_now_playing(model, state, ChromeSlot::Expand, search),
     )
 }
 

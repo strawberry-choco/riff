@@ -106,6 +106,150 @@ impl PlaybackQueue {
         }
     }
 
+    /// How many tracks are queued **after** the current one. The count the
+    /// Up Next surfaces show beside the rows, and the length a page window
+    /// pages through. With no current track, everything queued is upcoming
+    /// (the same `start = current_index.map_or(0, ..)` convention
+    /// [`Self::upcoming`] uses).
+    #[must_use]
+    pub fn upcoming_len(&self) -> usize {
+        if self.shuffle {
+            self.shuffled_indices.len()
+        } else {
+            self.current_index.map_or(self.tracks.len(), |ci| {
+                self.tracks.len().saturating_sub(ci + 1)
+            })
+        }
+    }
+
+    /// Drop every track after the current one; the current keeps playing.
+    /// The destructive half of the old wholesale [`Self::clear`], now scoped
+    /// by time: with no current track everything *is* upcoming, so the two
+    /// collapse into the full clear. Shuffle order and history die with the
+    /// tracks they permuted; shuffle mode itself stays (a one-track queue
+    /// loops the current track under Repeat All).
+    pub fn clear_upcoming(&mut self) {
+        let Some(ci) = self.current_index else {
+            self.clear();
+            return;
+        };
+        if self.shuffle {
+            // The shuffled order can revisit any non-current index — including
+            // ones before the current — so the only track guaranteed *not*
+            // upcoming is the current one. Played history dies too (Previous
+            // has nothing coherent to return to after a shuffle clear).
+            let current = self.tracks.get(ci).cloned();
+            self.tracks.clear();
+            if let Some(current) = current {
+                self.tracks.push(current);
+            }
+            self.current_index = if self.tracks.is_empty() {
+                None
+            } else {
+                Some(0)
+            };
+        } else {
+            // Order mode keeps the played prefix (the queue's history) and
+            // drops only what follows the current.
+            self.tracks.truncate(ci + 1);
+        }
+        self.shuffled_indices.clear();
+        self.shuffle_history.clear();
+        self.shuffle_dirty = false;
+    }
+
+    /// Remove the `position`-th upcoming track (0 = the next to play).
+    /// The current entry is not in the upcoming window — in order mode the
+    /// position maps past the current index, in shuffle mode the order
+    /// holds only non-current indices — so the fooyin rule ("the currently
+    /// playing entry cannot be removed as a pending entry") holds by
+    /// construction. The occurrence leaves `tracks`, the shuffle order
+    /// (and the played history) rebase to stay truthful, and nothing is
+    /// marked dirty — the surviving order is already a valid permutation,
+    /// so the next advance uses it as-is. Returns whether a track was
+    /// removed.
+    #[must_use]
+    pub fn remove_upcoming(&mut self, position: usize) -> bool {
+        if self.shuffle {
+            let Some(at) = self.shuffled_indices.remove(position) else {
+                return false;
+            };
+            if at >= self.tracks.len() {
+                return false;
+            }
+            self.tracks.remove(at);
+            // The removal shifted every stored index past `at`; rebase them
+            // so the order still addresses the surviving tracks.
+            for idx in &mut self.shuffled_indices {
+                if *idx > at {
+                    *idx -= 1;
+                }
+            }
+            if let Some(ci) = self.current_index
+                && ci > at
+            {
+                self.current_index = Some(ci - 1);
+            }
+            for idx in &mut self.shuffle_history {
+                if *idx > at {
+                    *idx -= 1;
+                }
+            }
+            // The rebased deque is already a valid permutation of the
+            // survivors; dirtying it would discard the exact removal on the
+            // next advance and regenerate a fresh order. History is rebased
+            // for the same reason — no regeneration, no stale indices.
+            true
+        } else {
+            let Some(ci) = self.current_index else {
+                return false;
+            };
+            let at = ci + 1 + position;
+            if at >= self.tracks.len() {
+                return false;
+            }
+            self.tracks.remove(at);
+            true
+        }
+    }
+
+    /// Move the `position`-th upcoming track (0 = the next to play) to play
+    /// next — **without duplicating it** (the old `PlayNext` inserted a
+    /// fresh entry by id, so the same file could queue twice). The track
+    /// moves, the queue stays the same length. Under shuffle the move
+    /// reorders the shuffle order in place without dirtying it — "play
+    /// next" stays true until the track actually plays, which consumes it.
+    /// Returns whether the queue changed.
+    #[must_use]
+    pub fn promote_upcoming(&mut self, position: usize) -> bool {
+        if position == 0 {
+            return false;
+        }
+        if self.shuffle {
+            let Some(idx) = self.shuffled_indices.remove(position) else {
+                return false;
+            };
+            self.shuffled_indices.push_front(idx);
+            // The deque is still a valid permutation of the survivors; a
+            // dirty flag would make the next advance regenerate a fresh
+            // order and silently discard the promotion.
+            true
+        } else {
+            let Some(ci) = self.current_index else {
+                return false;
+            };
+            let at = ci + 1 + position;
+            if at >= self.tracks.len() {
+                return false;
+            }
+            // `at > ci` always, so the remove's index adjustment never
+            // fires; the insert leaves the current index untouched.
+            let id = self.tracks.remove(at);
+            self.tracks.insert(ci + 1, id);
+            true
+        }
+    }
+
     /// Whether Repeat-One is actually looping: shuffling takes the shuffle
     /// order instead. The one spelling of that rule — asked by
     /// [`crate::domain::continuation`].

@@ -711,8 +711,11 @@ fn the_settings_toggle_writes_the_session() {
         .expect("the empty draft's refusal stands in the page's status line");
 }
 
+/// The queue panel edits rows by upcoming position and the Clear verb is
+/// scoped: while something plays it reads **Clear upcoming**, removes only
+/// the tracks after the current one, and never stops playback (F9, F10).
 #[test]
-fn the_queue_promotes_and_clears() {
+fn the_queue_removes_and_clears_upcoming_without_stopping() {
     let mut app = Headless::start(flow_desktop()).unwrap();
     app.wait_for("id:track-row").unwrap();
 
@@ -720,12 +723,27 @@ fn the_queue_promotes_and_clears() {
     app.press("id:track-row >> nth=0").unwrap();
     app.wait_for("text:flow queue 1").unwrap();
 
+    // Two upcoming tracks: the pinned current plus two rows.
     app.press("id:flow-seed-queue").unwrap();
-    app.wait_for("text:flow queue 2").unwrap();
+    app.press("id:flow-seed-queue").unwrap();
+    app.wait_for("text:flow queue 3").unwrap();
     app.press("id:queue-toggle").unwrap();
     app.wait_for("id:queue-panel").unwrap();
-    app.press("id:queue-row >> nth=0").unwrap();
+    app.wait_for("id:queue-current").unwrap();
+    app.wait_for("text:Clear upcoming").unwrap();
+
+    // Per-row remove drops one upcoming track; the current keeps playing.
+    app.press("id:queue-remove >> nth=0").unwrap();
+    app.wait_for("text:flow queue 2").unwrap();
+
+    // Clear removes the remaining upcoming; the current track survives and
+    // playback was never stopped.
     app.press("id:queue-clear").unwrap();
-    app.wait_for("text:Queue is empty").unwrap();
-    app.wait_for("text:flow queue 0").unwrap();
+    app.wait_for("text:flow queue 1").unwrap();
+    app.wait_for("id:queue-current").unwrap();
+    assert_eq!(
+        app.screen().count("text:Queue is empty").unwrap(),
+        0,
+        "a playing queue's clear keeps the current track, so it is not empty"
+    );
 }

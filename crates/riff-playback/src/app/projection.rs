@@ -115,8 +115,8 @@ impl PlaybackProjection {
         queue: &PlaybackQueue,
         limit: usize,
         loader: &mut dyn FnMut(&TrackId) -> Result<Option<Track>, StoreError>,
-    ) -> Result<(), StoreError> {
-        self.slots.level(
+    ) -> Result<bool, StoreError> {
+        let moved: bool = self.slots.level(
             &(),
             // Fresh-frame fast path: the bundle answers only for the queue
             // shape it was loaded for. The comparison stays by reference, so
@@ -125,7 +125,7 @@ impl PlaybackProjection {
             |slots| {
                 (slots.stamp.0 == queue.current_index
                     && upcoming_matches(&slots.stamp.1, queue, limit))
-                .then_some(())
+                .then_some(false)
             },
             || {
                 let stamp = (
@@ -149,14 +149,22 @@ impl PlaybackProjection {
                         fetched_up_next.push(track);
                     }
                 }
-                Ok::<_, StoreError>(PlaybackSlots {
-                    stamp,
-                    current: fetched_current,
-                    up_next: fetched_up_next,
-                })
+                Ok::<_, StoreError>((
+                    true,
+                    PlaybackSlots {
+                        stamp,
+                        current: fetched_current,
+                        up_next: fetched_up_next,
+                    },
+                ))
             },
-            |slots, fetched| *slots = fetched,
-        )
+            |slots, fetched| {
+                let (moved, fresh) = fetched;
+                *slots = fresh;
+                moved
+            },
+        )?;
+        Ok(moved)
     }
 
     /// The track-details panel's selected Track, cached until the selection

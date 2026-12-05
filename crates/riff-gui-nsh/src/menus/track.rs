@@ -121,6 +121,25 @@ pub(crate) fn add_to_queue(model: Stored<UiModel>, id: TrackId) {
     model.with(|m| m.rt.ui_transport.add_to_queue(id));
 }
 
+/// Drop every track after the current one; the current keeps playing. With
+/// no current track the whole queue clears (everything is upcoming), which
+/// is the one case the old destructive clear is still reachable — labeled
+/// "Clear queue" by the surface.
+pub(crate) fn clear_upcoming(model: Stored<UiModel>) {
+    model.with(|m| m.rt.ui_transport.clear_upcoming());
+}
+
+/// Remove the `position`-th upcoming track (0 = the next to play).
+pub(crate) fn remove_upcoming(model: Stored<UiModel>, position: usize) {
+    model.with(|m| m.rt.ui_transport.remove_upcoming(position));
+}
+
+/// Move the `position`-th upcoming track (0 = the next to play) to play
+/// next, without duplicating it.
+pub(crate) fn promote_upcoming(model: Stored<UiModel>, position: usize) {
+    model.with(|m| m.rt.ui_transport.promote_upcoming(position));
+}
+
 /// Commit one track's favorite flag: the egui `commit_track_favorite` — one
 /// immediate durable write through the mutations port, a failure logged and
 /// otherwise silent (the committed mutation bumps the generation, so the

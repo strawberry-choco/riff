@@ -128,6 +128,17 @@ pub(crate) fn spawn_command_applier(
                     session.queue.tracks.push(id);
                 }
                 PlaybackCommand::AddMany(ids) => session.queue.tracks.extend(ids),
+                // The three upcoming-scoped edits ride the domain methods,
+                // exactly like the production engine arms — the applier's
+                // duplicates of the simpler commands are the harness's
+                // shortcut, not a second implementation to drift.
+                PlaybackCommand::ClearUpcoming => session.queue.clear_upcoming(),
+                PlaybackCommand::RemoveUpcoming(position) => {
+                    let _ = session.queue.remove_upcoming(position);
+                }
+                PlaybackCommand::PromoteUpcoming(position) => {
+                    let _ = session.queue.promote_upcoming(position);
+                }
                 PlaybackCommand::PlayPause => match session.playback_state {
                     PlaybackState::Playing => session.playback_state = PlaybackState::Paused,
                     _ => session.playback_state = PlaybackState::Playing,

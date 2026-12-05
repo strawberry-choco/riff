@@ -62,6 +62,17 @@ pub enum PlaybackCommand {
     /// while `add_many` sends only this, because queueing a collection leaves
     /// the current Track playing.
     AddMany(Vec<riff_persistence::track::TrackId>),
+    /// Drop every track after the current one; the current keeps playing.
+    /// Pure session mutation — no idle auto-play, no stream change. With no
+    /// current track the whole queue clears (everything is upcoming).
+    ClearUpcoming,
+    /// Remove the `position`-th upcoming track (0 = the next to play). The
+    /// current entry is not in the upcoming window, so it can never be
+    /// removed as a pending entry.
+    RemoveUpcoming(usize),
+    /// Move the `position`-th upcoming track (0 = the next to play) to play
+    /// next, without duplicating it (unlike an id-addressed `PlayNext`).
+    PromoteUpcoming(usize),
     PlayPause,
 }
 

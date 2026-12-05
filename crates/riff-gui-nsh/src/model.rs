@@ -38,6 +38,11 @@ pub struct PlaybackView {
     pub repeat: RepeatMode,
     pub current: Option<Arc<Track>>,
     pub up_next: Arc<[Track]>,
+    /// How many tracks the window really represents — the live
+    /// `upcoming_len` (after the current track; everything queued when
+    /// nothing plays). The surfaces show it as the count and the "N more"
+    /// footer, so a queue longer than the window is a fact, not a mystery.
+    pub up_next_total: usize,
     /// The playing position in the queue; the session's `None` (nothing
     /// playing) reads as `0`.
     pub queue_index: usize,
@@ -59,6 +64,7 @@ impl PartialEq for PlaybackView {
                 _ => false,
             }
             && Arc::ptr_eq(&self.up_next, &other.up_next)
+            && self.up_next_total == other.up_next_total
             && self.queue_index == other.queue_index
             && self.queue_len == other.queue_len
     }
@@ -76,6 +82,7 @@ impl Default for PlaybackView {
             repeat: RepeatMode::None,
             current: None,
             up_next: Arc::from([]),
+            up_next_total: 0,
             queue_index: 0,
             queue_len: 0,
         }

@@ -71,6 +71,17 @@ pub trait Transport: Send {
     /// Add `track` to the end of the queue.
     fn add_to_queue(&self, track: TrackId);
 
+    /// Drop every track after the current one; the current keeps playing.
+    /// The surfaced scoped form of the old wholesale clear (F9).
+    fn clear_upcoming(&self);
+
+    /// Remove the `position`-th upcoming track (0 = the next to play).
+    fn remove_upcoming(&self, position: usize);
+
+    /// Move the `position`-th upcoming track (0 = the next to play) to play
+    /// next, without duplicating it (F10).
+    fn promote_upcoming(&self, position: usize);
+
     /// Append `tracks` to the end of the queue as one batch — what a whole
     /// collection's **Add to Queue** does. One `AddMany`, so the queue mutates
     /// once under one lock with one shuffle regeneration, instead of once per
@@ -184,6 +195,18 @@ impl Transport for ChannelTransport {
 
     fn add_to_queue(&self, track: TrackId) {
         self.send(PlaybackCommand::AddToQueue(track));
+    }
+
+    fn clear_upcoming(&self) {
+        self.send(PlaybackCommand::ClearUpcoming);
+    }
+
+    fn remove_upcoming(&self, position: usize) {
+        self.send(PlaybackCommand::RemoveUpcoming(position));
+    }
+
+    fn promote_upcoming(&self, position: usize) {
+        self.send(PlaybackCommand::PromoteUpcoming(position));
     }
 
     fn add_many(&self, tracks: Vec<TrackId>) {

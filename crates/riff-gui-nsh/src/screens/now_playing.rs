@@ -24,9 +24,6 @@ use crate::theme::motion::MotionWash;
 use crate::theme::tokens;
 use crate::theme::type_roles::TypeRole;
 
-/// How many Up Next rows the screen lists.
-const UP_NEXT_ROWS: usize = 50;
-
 /// The screen: close control, hero block, the queue under it.
 pub fn screen(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
     request_cover(model, state);
@@ -193,16 +190,17 @@ fn seek_row(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
         )
 }
 
-/// Up Next: the queue's window, each row promoting on click. The identity, the
-/// action and the empty copy are the queue panel's own rules
-/// ([`crate::screens::queue`]); this surface contributes only its row anatomy.
+/// Up Next: the pinned current track and the upcoming window, through the
+/// queue panel's one row builder ([`crate::screens::queue::up_next_row`]),
+/// with the same live count and "N more" footer. The queue surfaces share
+/// one anatomy so they cannot drift apart (F8's artist-line gap).
 ///
 /// The block is the stage's centered column, capped at [`tokens::UP_NEXT_MAX_W`] the
 /// way the egui stage capped it, so the queue reads under the hero rather
 /// than stretching across the stage.
 fn up_next(model: Stored<UiModel>, state: UiState) -> AnyElement {
     let palette = state.palette;
-    let queue = state.playback.get().up_next;
+    let snapshot = state.playback.get();
     let mut list = view()
         .w_full()
         .max_w(px(tokens::UP_NEXT_MAX_W))
@@ -210,55 +208,55 @@ fn up_next(model: Stored<UiModel>, state: UiState) -> AnyElement {
         .gap(px(tokens::SPACE_XS))
         .test_id("now-playing-up-next");
     list = list.child(
-        text("Up Next")
-            .w_full()
-            .text_center()
-            .role_label()
-            .text_color(move || palette.get().ink_3),
+        text(move || {
+            let playing = state.playback.get().current.is_some();
+            let total = state.playback.get().up_next_total;
+            match (playing, total) {
+                (true, 0) => "Up Next".to_owned(),
+                (true, _) => format!("Up Next — {total} upcoming"),
+                (false, _) => format!("Up Next — {total} queued"),
+            }
+        })
+        .w_full()
+        .text_center()
+        .role_label()
+        .text_color(move || palette.get().ink_3),
     );
-    if queue.is_empty() {
+    if snapshot.up_next.is_empty() && snapshot.current.is_none() {
         list = list.child(crate::screens::queue::empty_copy(palette));
-    } else {
-        let current = crate::screens::queue::current_id(state);
-        list = list.children(queue.iter().take(UP_NEXT_ROWS).map(|track| {
-            let id = track.id.clone();
-            let is_current = current.as_deref() == Some(id.0.as_str());
-            let title = track.metadata.display_title(&track.file_path);
-            let press_id = id.clone();
-            view()
-                .h(px(tokens::ROW_H))
-                .flex_row()
-                .items_center()
-                .gap(px(tokens::SPACE_SM))
-                .px(px(tokens::SPACE_SM))
-                .rounded(px(tokens::RADIUS_SM))
-                .test_id("now-playing-up-next-row")
-                .label(title.clone())
-                .bg(move || {
-                    if is_current {
-                        palette.get().surface_3
-                    } else {
-                        transparent_black()
-                    }
-                })
-                .hover_wash().hover(|s| s.bg(move || palette.get().row_hover))
-                .on_press(move || crate::menus::track::play_next(model, press_id.clone()))
-                .child(
-                    text(move || title.clone())
-                        .flex_1()
-                        .truncate()
-                        .role_body()
-                        .text_color(move || {
-                            if is_current {
-                                palette.get().brand_primary
-                            } else {
-                                palette.get().ink
-                            }
-                        }),
-                )
-                .into_element()
-        }));
+        return list.into_element();
     }
+    if let Some(current) = snapshot.current {
+        list = list.child(crate::screens::queue::up_next_row(
+            model,
+            state,
+            crate::screens::queue::ROW_KIND_CURRENT,
+            current.metadata.display_title(&current.file_path),
+            current.metadata.display_artist(),
+        ));
+    }
+    list = list.children(snapshot.up_next.iter().enumerate().map(|(pos, track)| {
+        crate::screens::queue::up_next_row(
+            model,
+            state,
+            pos,
+            track.metadata.display_title(&track.file_path),
+            track.metadata.display_artist(),
+        )
+    }));
+    let total = snapshot.up_next_total;
+    let window = snapshot.up_next.len();
+    if total > window {
+        list = list.child(
+            text(format!("{n} more", n = total - window))
+                .test_id("now-playing-up-next-more")
+                .role_label()
+                .text_center()
+                .text_color(move || palette.get().ink_3)
+                .py(px(tokens::SPACE_SM)),
+        );
+    }
+    // The outer container is what centers the block's column under the hero.
     view()
         .w_full()
         .flex_col()

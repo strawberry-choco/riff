@@ -44,9 +44,11 @@ use crate::model::{
 };
 
 /// How far ahead of the current track the projection's Up Next window is
-/// kept. The spike used the same window; N9's Now Playing screen may widen
-/// it.
-pub(crate) const UP_NEXT_LIMIT: usize = 8;
+/// kept. One source of truth: the queue panel and the Now Playing screen
+/// (the two surfaces that render the window) both read this — the old 8
+/// hid 42 of the 50 rows those surfaces asked for, with no count to say so
+/// (F8).
+pub(crate) const UP_NEXT_LIMIT: usize = 50;
 
 /// The pump tick's period: the plan's 16 ms.
 const TICK: Duration = Duration::from_millis(16);
@@ -179,6 +181,11 @@ struct CheapSnapshot {
     replaygain_mode: riff_backend::app::state::ReplayGainMode,
     queue_len: usize,
     queue_index: usize,
+    /// The live upcoming count (after the current track). Moves when a
+    /// clear-upcoming drops rows while `tracks.len()` — which `queue_len`
+    /// tracks — only changes when the *whole* queue changes, so shuffle
+    /// mode needs this separate scalar to repaint.
+    upcoming_len: usize,
     /// The current track's path, compared against the previous tick's to
     /// decide whether the view's identity moved. A one-`String` clone per
     /// tick is bounded and negligible; the contract is that no track, queue
@@ -220,6 +227,7 @@ impl CheapSnapshot {
             replaygain_mode: session.replaygain_mode,
             queue_len: session.queue.tracks.len(),
             queue_index: session.queue.current_index.unwrap_or(0),
+            upcoming_len: session.queue.upcoming_len(),
             current_id,
         }
     }
@@ -239,6 +247,7 @@ impl CheapSnapshot {
             || self.repeat != prev.repeat
             || self.queue_len != prev.queue_len
             || self.queue_index != prev.queue_index
+            || self.upcoming_len != prev.upcoming_len
             || self.current_id != prev.current_id
     }
 }
@@ -409,10 +418,14 @@ fn tick(
     //    `sync_playback` over the queue *by reference* (P0 correction 2; the
     //    no-clone contract is the whole idle-CPU fix).
     let cheap;
+    let reorder;
     {
         let session = rt.playback.lock_or_recover();
         cheap = CheapSnapshot::of_session(&session, cache.cheap.as_ref());
-        rt.session_views
+        // Its return tells whether the shape stamp (current + upcoming ids)
+        // moved — the cheap comparison cannot see a reorder of equal length.
+        reorder = rt
+            .session_views
             .sync_playback(&session.queue, UP_NEXT_LIMIT);
     }
 
@@ -505,13 +518,16 @@ fn tick(
     let playback_moved = cache
         .cheap
         .as_ref()
-        .is_none_or(|prev| cheap.moved_from(prev));
+        .is_none_or(|prev| cheap.moved_from(prev))
+        || reorder;
     if playback_moved {
         let library_moved = outcome.library_revision.is_some();
         let identity_moved = library_moved
+            || reorder
             || cache.cheap.as_ref().is_none_or(|prev| {
                 prev.queue_len != cheap.queue_len
                     || prev.queue_index != cheap.queue_index
+                    || prev.upcoming_len != cheap.upcoming_len
                     || prev.current_id != cheap.current_id
             });
         let (current, up_next) = if identity_moved {
@@ -537,6 +553,7 @@ fn tick(
             repeat: cheap.repeat,
             current,
             up_next,
+            up_next_total: cheap.upcoming_len,
             queue_index: cheap.queue_index,
             queue_len: cheap.queue_len,
         };

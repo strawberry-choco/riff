@@ -553,6 +553,191 @@ mod tests {
     }
 
     #[test]
+    fn test_upcoming_len_counts_tracks_after_current() {
+        let ids = ids(&["a", "b", "c", "d"]);
+
+        // `new` starts at the first track, so three follow.
+        let mut queue = PlaybackQueue::new(ids.clone());
+        assert_eq!(queue.upcoming_len(), 3);
+
+        queue.current_index = Some(1);
+        assert_eq!(queue.upcoming_len(), 2);
+
+        queue.current_index = Some(3);
+        assert_eq!(
+            queue.upcoming_len(),
+            0,
+            "the last track has nothing after it"
+        );
+
+        // With no current track everything queued is upcoming. (`append` on an
+        // empty queue makes its track current, so the no-current shape must
+        // be written directly.)
+        let mut empty = PlaybackQueue::default();
+        assert_eq!(empty.upcoming_len(), 0);
+        empty.append(ids[2].clone());
+        empty.current_index = None;
+        assert_eq!(empty.upcoming_len(), 1);
+
+        // Shuffle builds its order lazily on the next advance, so the count
+        // before that is 0 — the same stale-window rule `upcoming` reports
+        // (allocation plan 4.4).
+        let mut shuffled = PlaybackQueue::new(ids.clone());
+        shuffled.current_index = Some(2);
+        shuffled.set_shuffle(true);
+        assert_eq!(
+            shuffled.upcoming_len(),
+            0,
+            "the shuffle order is not built until the first advance"
+        );
+    }
+
+    #[test]
+    fn test_clear_upcoming_keeps_current_track_in_order_mode() {
+        let ids = ids(&["a", "b", "c", "d"]);
+        let mut queue = PlaybackQueue::new(ids.clone());
+        queue.current_index = Some(1);
+
+        queue.clear_upcoming();
+
+        assert_eq!(queue.tracks, ids[..2], "the current track survives");
+        assert_eq!(queue.current_index, Some(1));
+        assert_eq!(queue.current_track(), Some(&ids[1]));
+        assert_eq!(queue.upcoming_len(), 0);
+    }
+
+    #[test]
+    fn test_clear_upcoming_without_current_track_is_the_full_clear() {
+        let mut queue = PlaybackQueue::new(ids(&["a", "b", "c"]));
+        // `new` makes the first track current, so the no-current shape is
+        // written explicitly.
+        queue.current_index = None;
+
+        queue.clear_upcoming();
+
+        assert!(queue.tracks.is_empty());
+        assert_eq!(queue.current_index, None);
+    }
+
+    #[test]
+    fn test_clear_upcoming_in_shuffle_mode_keeps_only_the_current() {
+        let ids = ids(&["a", "b", "c", "d"]);
+        let mut queue = PlaybackQueue::new(ids.clone());
+        queue.current_index = Some(1);
+        queue.set_shuffle(true);
+        // A hand-seeded order over the non-current indices.
+        queue.shuffled_indices = std::collections::VecDeque::from(vec![0, 3, 2]);
+
+        queue.clear_upcoming();
+
+        assert_eq!(queue.tracks, vec![ids[1].clone()], "only the current stays");
+        assert_eq!(queue.current_index, Some(0));
+        assert!(queue.shuffled_indices.is_empty());
+        assert!(queue.shuffle_history.is_empty());
+        assert!(queue.shuffle, "the queue-wide mode survives the clear");
+    }
+
+    #[test]
+    fn test_remove_upcoming_addresses_by_position_and_never_current() {
+        let ids = ids(&["a", "b", "c", "d"]);
+        let mut queue = PlaybackQueue::new(ids[..3].to_vec());
+        queue.current_index = Some(0);
+
+        assert!(queue.remove_upcoming(0), "removing the next-to-play slot");
+        assert_eq!(queue.tracks, vec![ids[0].clone(), ids[2].clone()]);
+        assert_eq!(
+            queue.current_index,
+            Some(0),
+            "the current entry never moves"
+        );
+        assert_eq!(queue.current_track(), Some(&ids[0]));
+
+        assert!(
+            !queue.remove_upcoming(99),
+            "an out-of-range position reports nothing removed"
+        );
+        assert_eq!(
+            queue.tracks,
+            vec![ids[0].clone(), ids[2].clone()],
+            "an out-of-range remove changes nothing"
+        );
+    }
+
+    #[test]
+    fn test_remove_upcoming_in_shuffle_mode_removes_from_the_order() {
+        let ids = ids(&["a", "b", "c", "d"]);
+        let mut queue = PlaybackQueue::new(ids.clone());
+        queue.current_index = Some(0);
+        queue.set_shuffle(true);
+        queue.shuffled_indices = std::collections::VecDeque::from(vec![1, 2, 3]);
+
+        assert!(queue.remove_upcoming(1), "removing the middle of the order");
+        assert_eq!(
+            queue.shuffled_indices.iter().copied().collect::<Vec<_>>(),
+            vec![1, 2],
+            "the order rebases past the removed slot"
+        );
+        assert!(
+            !queue.tracks.contains(&ids[2]),
+            "the removed occurrence is gone from the tracks, not just the order"
+        );
+        assert_eq!(queue.tracks.len(), 3);
+        assert_eq!(
+            queue.current_index,
+            Some(0),
+            "the current entry never moves"
+        );
+    }
+
+    #[test]
+    fn test_promote_upcoming_moves_not_duplicates() {
+        let ids = ids(&["a", "b", "c", "d"]);
+        let mut queue = PlaybackQueue::new(ids.clone());
+        queue.current_index = Some(0);
+
+        assert!(queue.promote_upcoming(1), "promoting c to play next");
+        assert_eq!(
+            queue.tracks,
+            vec![
+                ids[0].clone(),
+                ids[2].clone(),
+                ids[1].clone(),
+                ids[3].clone()
+            ],
+            "c sits right after the current, and no track duplicated or vanished"
+        );
+        assert_eq!(queue.tracks.len(), 4);
+        assert_eq!(
+            queue.current_index,
+            Some(0),
+            "the current index never shifts"
+        );
+
+        assert!(!queue.promote_upcoming(0), "already next is a no-op");
+        assert!(
+            !queue.promote_upcoming(99),
+            "an out-of-range promote reports nothing moved"
+        );
+    }
+
+    #[test]
+    fn test_promote_upcoming_in_shuffle_mode_moves_the_order_head() {
+        let ids = ids(&["a", "b", "c", "d"]);
+        let mut queue = PlaybackQueue::new(ids.clone());
+        queue.current_index = Some(0);
+        queue.set_shuffle(true);
+        queue.shuffled_indices = std::collections::VecDeque::from(vec![1, 2, 3]);
+
+        assert!(queue.promote_upcoming(2));
+        assert_eq!(
+            queue.shuffled_indices.iter().copied().collect::<Vec<_>>(),
+            vec![3, 1, 2],
+            "the promoted index moves to the head of the order"
+        );
+        assert_eq!(queue.tracks.len(), 4, "no track is duplicated");
+    }
+
+    #[test]
     fn test_upcoming_returns_following_tracks() {
         let ids: Vec<TrackId> = ["a", "b", "c", "d"]
             .iter()

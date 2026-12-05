@@ -368,6 +368,31 @@ impl AudioEngine {
                         );
                     }
 
+                    // Pure session mutations: no entry into `PlaybackStart`
+                    // (none of them can start playback) and no decoder or
+                    // stream work — the engine's next continuation tick reads
+                    // the shared session, exactly like `toggle_shuffle`'s
+                    // session writes.
+                    PlaybackCommand::ClearUpcoming => {
+                        self.session.lock_or_recover().queue.clear_upcoming();
+                    }
+
+                    PlaybackCommand::RemoveUpcoming(position) => {
+                        let _ = self
+                            .session
+                            .lock_or_recover()
+                            .queue
+                            .remove_upcoming(position);
+                    }
+
+                    PlaybackCommand::PromoteUpcoming(position) => {
+                        let _ = self
+                            .session
+                            .lock_or_recover()
+                            .queue
+                            .promote_upcoming(position);
+                    }
+
                     PlaybackCommand::PlayPause => {
                         let state = self.session.lock_or_recover().playback_state;
                         match state {

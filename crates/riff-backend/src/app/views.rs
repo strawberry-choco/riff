@@ -1290,13 +1290,17 @@ impl SessionViews {
     /// with the store generation and `queue`'s shape. Cheap when nothing
     /// moved (a stamp comparison); otherwise refetches through the store.
     /// Failures keep the previous slots so stale-but-present beats blank.
-    pub fn sync_playback(&mut self, queue: &PlaybackQueue, up_next_limit: usize) {
+    ///
+    /// Returns whether the slots refetched — the pump's cheap comparison
+    /// cannot see a reorder (same queue length, same current), but the
+    /// projection's shape stamp can.
+    pub fn sync_playback(&mut self, queue: &PlaybackQueue, up_next_limit: usize) -> bool {
         degrade(
             self.playback
                 .refresh(queue, up_next_limit, &mut |id| self.queries.get_track(id)),
             || "Failed to refresh the playback projection from the store".to_string(),
-            || (),
-        );
+            || false,
+        )
     }
 
     /// The resolved current Track, when one is playing and it still resolves.

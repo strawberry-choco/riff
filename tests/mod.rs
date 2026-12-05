@@ -1216,6 +1216,12 @@ pub mod mocks {
         PlayMany(TrackId, Vec<TrackId>),
         PlayNext(TrackId),
         AddToQueue(TrackId),
+        /// Drop every track after the current one; the current keeps playing.
+        ClearUpcoming,
+        /// Remove the `position`-th upcoming track (0 = the next to play).
+        RemoveUpcoming(usize),
+        /// Move the `position`-th upcoming track to play next, no duplicate.
+        PromoteUpcoming(usize),
         /// A whole collection enqueued as one batch. Distinct from N
         /// `AddToQueue` sends on purpose: the port's promise is that the queue
         /// mutates once, and a fake that fanned it out could not tell a real
@@ -1290,6 +1296,18 @@ pub mod mocks {
 
         fn add_to_queue(&self, track: TrackId) {
             self.record(TransportIntent::AddToQueue(track));
+        }
+
+        fn clear_upcoming(&self) {
+            self.record(TransportIntent::ClearUpcoming);
+        }
+
+        fn remove_upcoming(&self, position: usize) {
+            self.record(TransportIntent::RemoveUpcoming(position));
+        }
+
+        fn promote_upcoming(&self, position: usize) {
+            self.record(TransportIntent::PromoteUpcoming(position));
         }
 
         fn add_many(&self, tracks: Vec<TrackId>) {

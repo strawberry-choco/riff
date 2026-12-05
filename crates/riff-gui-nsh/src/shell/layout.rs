@@ -389,7 +389,14 @@ fn keyboard(
     // presses also never bump the request, so a press does not steal focus.
     let activate_chrome = move |slot: super::ChromeSlot| {
         let queue_was_open = state.queue_open.get_untracked();
-        actions::chrome(model, state, slot, search);
+        // Settings has a keyboard-only open: the rail takes the focus. Every
+        // other slot runs the control's own action; the queue toggle then
+        // lands the cursor on its pinned row.
+        if slot == super::ChromeSlot::Settings {
+            crate::screens::settings::open_keyboard(model, state);
+        } else {
+            actions::chrome(model, state, slot, search);
+        }
         if slot == super::ChromeSlot::Queue && !queue_was_open {
             focus.set(Some(super::Slot::Queue(0)));
             anchor.focus();

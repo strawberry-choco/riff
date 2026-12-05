@@ -28,7 +28,7 @@
 //! opens, the pressed track or the selected album.
 
 use nsh_core::prelude::*;
-use riff_backend::app::state::BrowserSelection;
+use riff_backend::app::state::{BrowserSelection, ViewMode};
 use riff_backend::app::views::SessionViews;
 use riff_backend::domain::{Track, TrackId};
 use std::time::SystemTime;
@@ -37,6 +37,7 @@ use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
 use crate::components::cover;
 use crate::components::empty_state;
+use crate::model::OpenedList;
 use crate::model::{TagDraft, TagEditTarget, album_word, reads, track_word};
 use crate::theme::icons::{Icon, icon};
 use crate::theme::motion::MotionWash;
@@ -264,6 +265,10 @@ fn close_control(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
         .rounded(px(tokens::RADIUS_SM))
         .hover_wash()
         .hover(|s| s.bg(move || palette.get().row_hover))
+        .focus_visible(move |s| {
+            s.border(px(tokens::BORDER_HAIRLINE))
+                .border_color(move || palette.get().focus_ring)
+        })
         .child(icon(Icon::Close, tokens::ICON_INLINE, move || {
             palette.get().ink_3
         }))
@@ -277,6 +282,35 @@ fn close_control(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
 fn close(model: Stored<UiModel>, state: UiState) {
     tag_editor::cancel(model);
     state.inspector_open.set(false);
+}
+
+/// Layer 7's inspector arm: with the panel open and no tag editor over it,
+/// Escape closes the panel and the selection keeps the cursor (the row the
+/// panel reads out stays where it was). The tag editor itself cancels at
+/// the inline-edit layer first, so one Escape cancels the editor and a
+/// second closes the panel.
+pub(crate) fn dismiss_escape(model: Stored<UiModel>, state: UiState) -> bool {
+    if state.tag_edit.get_untracked().is_some() {
+        return false;
+    }
+    if !state.inspector_open.get_untracked() {
+        return false;
+    }
+    // The panel is drawn by the Library stages that build their shell
+    // through `browse::stage_shell` (All Tracks, the entity columns, Folders,
+    // the smart lists) and only while a selection exists. A user playlist's
+    // stage and the non-Library views have no panel, so Escape belongs to
+    // the layer below even though the flag still stands.
+    let nav = state.nav.get_untracked();
+    let mounted = nav.view_mode == ViewMode::Library
+        && !state.smart_editing.get_untracked()
+        && !matches!(nav.open, Some(OpenedList::Playlist(_)));
+    let selected = state.selection.get_untracked().is_some() || !nav.browser_path.is_empty();
+    if !mounted || !selected {
+        return false;
+    }
+    close(model, state);
+    true
 }
 
 /// The editor follows the selection: picking another row closes the open

@@ -208,6 +208,11 @@ pub struct UiState {
     pub library_add_draft: Signal<String>,
     pub settings_status: Signal<Option<String>>,
     pub clear_confirm: Signal<bool>,
+    /// A clock the keyboard's Settings opener bumps: the screen's focus
+    /// effect sees the new value and moves the focus to the rail's first
+    /// row. Pointer openings never write it, so a click keeps the focus
+    /// where the pointer put it.
+    pub settings_focus: Signal<u64>,
     /// The thumbnail cache clear's settled outcome, and the `ReplayGain`
     /// pass's progress and settled report.
     pub cache_status: Signal<Option<String>>,
@@ -286,6 +291,7 @@ impl UiState {
             library_add_draft: signal(String::new()),
             settings_status: signal(None),
             clear_confirm: signal(false),
+            settings_focus: signal(0),
             cache_status: signal(None),
             pass_progress: signal((0, 0)),
             pass_status: signal(None),

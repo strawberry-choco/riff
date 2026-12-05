@@ -145,12 +145,42 @@ pub fn form(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
         ),
         _ => ("Save track", "Save tags for this track", "tag-save-track"),
     };
+    // The first field takes the keyboard focus with the session, so a
+    // listener starts typing at the top of the form. The ref attaches with
+    // the commit that mounts the form, so the focus waits one answer, the
+    // popup lifecycle's own timing.
+    let first = element_ref();
+    let focus_first = first;
+    after_answer(move || focus_first.focus());
     let mut fields = view().flex_col().gap(px(tokens::SPACE_SM));
     for (index, label) in TAG_FIELDS.iter().enumerate() {
         let value = signal(draft.field(index).to_owned());
         let write = value;
         let draft_signal = state.tag_draft;
         let placeholder = draft.placeholder(index);
+        let input = input()
+            .value(value)
+            .on_change(move |text: &str| {
+                write.set(text.to_owned());
+                draft_signal.update(|draft| draft.set_field(index, text.to_owned()));
+            })
+            .placeholder(placeholder)
+            .test_id(&format!("tag-field-{index}"))
+            .label(*label)
+            .role_body()
+            .p(px(tokens::SPACE_SM))
+            .rounded(px(tokens::RADIUS_SM))
+            .bg(move || palette.get().surface_2)
+            .text_color(move || palette.get().ink);
+        let input = if index == 0 {
+            input.element_ref(&first)
+        } else {
+            input
+        }
+        .focus_visible(move |s| {
+            s.border(px(tokens::BORDER_HAIRLINE))
+                .border_color(move || palette.get().focus_ring)
+        });
         fields = fields.child(
             view()
                 .flex_col()
@@ -160,22 +190,7 @@ pub fn form(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                         .role_label()
                         .text_color(move || palette.get().ink_3),
                 )
-                .child(
-                    input()
-                        .value(value)
-                        .on_change(move |text: &str| {
-                            write.set(text.to_owned());
-                            draft_signal.update(|draft| draft.set_field(index, text.to_owned()));
-                        })
-                        .placeholder(placeholder)
-                        .test_id(&format!("tag-field-{index}"))
-                        .label(*label)
-                        .role_body()
-                        .p(px(tokens::SPACE_SM))
-                        .rounded(px(tokens::RADIUS_SM))
-                        .bg(move || palette.get().surface_2)
-                        .text_color(move || palette.get().ink),
-                ),
+                .child(input),
         );
     }
     view()
@@ -202,6 +217,10 @@ pub fn form(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                         .rounded(px(tokens::RADIUS_FULL))
                         .hover_wash()
                         .hover(|s| s.bg(move || palette.get().row_hover))
+                        .focus_visible(move |s| {
+                            s.border(px(tokens::BORDER_HAIRLINE))
+                                .border_color(move || palette.get().focus_ring)
+                        })
                         .child(icon(Icon::Close, tokens::ICON_INLINE, move || {
                             palette.get().ink_2
                         })),
@@ -217,6 +236,10 @@ pub fn form(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                 .py(px(tokens::SPACE_XS))
                 .rounded(px(tokens::RADIUS_SM))
                 .bg(move || palette.get().brand_primary)
+                .focus_visible(move |s| {
+                    s.border(px(tokens::BORDER_HAIRLINE))
+                        .border_color(move || palette.get().focus_ring)
+                })
                 .child(
                     text(save_label)
                         .role_label()

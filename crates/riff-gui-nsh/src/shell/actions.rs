@@ -50,7 +50,7 @@ pub(crate) fn chrome(model: Stored<UiModel>, state: UiState, slot: ChromeSlot, s
             m.rt.ui_transport
                 .toggle_mute(&mut m.rt.playback.lock_or_recover());
         }),
-        ChromeSlot::Settings => crate::screens::settings::open(model, state),
+        ChromeSlot::Settings => crate::screens::settings::open_keyboard(model, state),
     }
 }
 

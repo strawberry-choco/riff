@@ -8,6 +8,7 @@ use riff_backend::app::MutexExt;
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
 use crate::model::AppearanceMode;
+use crate::shell::tab_ring;
 use crate::theme::motion::MotionWash;
 use crate::theme::tokens;
 use crate::theme::type_roles::TypeRole;
@@ -58,60 +59,63 @@ pub fn page(model: Stored<UiModel>, state: UiState) -> AnyElement {
 fn theme_row(model: Stored<UiModel>, state: UiState, mode: AppearanceMode) -> AnyElement {
     let palette = state.palette;
     let selected = move || state.appearance.get() == mode;
-    view()
-        .on_press(move || choose(model, state, mode))
-        .test_id(&format!(
-            "settings-appearance-{}",
-            mode.label().to_lowercase().replace(' ', "-")
-        ))
-        .label(mode.label())
-        .accessibility_state(move || AccessibilityState {
-            selected: selected(),
-            ..AccessibilityState::default()
-        })
-        .flex_row()
-        .items_center()
-        .gap(px(tokens::SPACE_MD))
-        .py(px(tokens::SPACE_MD))
-        .rounded(px(tokens::RADIUS_XS))
-        .hover_wash()
-        .hover(|s| s.bg(move || palette.get().row_hover))
-        .child(
-            view()
-                .flex_shrink(0.0)
-                .items_center()
-                .justify_center()
-                .w(px(tokens::RADIO_D))
-                .h(px(tokens::RADIO_D))
-                .rounded(px(tokens::RADIUS_FULL))
-                .border(px(tokens::BORDER_HAIRLINE))
-                .border_color(move || {
-                    if selected() {
-                        palette.get().brand_primary
-                    } else {
-                        palette.get().border
-                    }
-                })
-                .child(
-                    view()
-                        .w(px(tokens::RADIO_DOT))
-                        .h(px(tokens::RADIO_DOT))
-                        .rounded(px(tokens::RADIUS_FULL))
-                        .bg(move || {
-                            if selected() {
-                                palette.get().brand_primary
-                            } else {
-                                transparent_black()
-                            }
-                        }),
-                ),
-        )
-        .child(
-            text(mode.label())
-                .role_body()
-                .text_color(move || palette.get().ink),
-        )
-        .into_element()
+    tab_ring(
+        view()
+            .on_press(move || choose(model, state, mode))
+            .test_id(&format!(
+                "settings-appearance-{}",
+                mode.label().to_lowercase().replace(' ', "-")
+            ))
+            .label(mode.label())
+            .accessibility_state(move || AccessibilityState {
+                selected: selected(),
+                ..AccessibilityState::default()
+            })
+            .flex_row()
+            .items_center()
+            .gap(px(tokens::SPACE_MD))
+            .py(px(tokens::SPACE_MD))
+            .rounded(px(tokens::RADIUS_XS))
+            .hover_wash()
+            .hover(|s| s.bg(move || palette.get().row_hover))
+            .child(
+                view()
+                    .flex_shrink(0.0)
+                    .items_center()
+                    .justify_center()
+                    .w(px(tokens::RADIO_D))
+                    .h(px(tokens::RADIO_D))
+                    .rounded(px(tokens::RADIUS_FULL))
+                    .border(px(tokens::BORDER_HAIRLINE))
+                    .border_color(move || {
+                        if selected() {
+                            palette.get().brand_primary
+                        } else {
+                            palette.get().border
+                        }
+                    })
+                    .child(
+                        view()
+                            .w(px(tokens::RADIO_DOT))
+                            .h(px(tokens::RADIO_DOT))
+                            .rounded(px(tokens::RADIUS_FULL))
+                            .bg(move || {
+                                if selected() {
+                                    palette.get().brand_primary
+                                } else {
+                                    transparent_black()
+                                }
+                            }),
+                    ),
+            )
+            .child(
+                text(mode.label())
+                    .role_body()
+                    .text_color(move || palette.get().ink),
+            ),
+        palette,
+    )
+    .into_element()
 }
 
 /// One appearance choice: the mode, the palette, and the persisted High

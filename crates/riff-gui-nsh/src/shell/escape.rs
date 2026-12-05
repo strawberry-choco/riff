@@ -119,13 +119,17 @@ fn dismiss_search(model: Stored<UiModel>, state: UiState, search: ElementRef) ->
     true
 }
 
-/// Layer 7, the stage overlays: Now Playing (07), Settings (09), the
-/// smart-list editor (09). Each ticket fills its own function.
+/// Layer 7, the stage overlays: Now Playing (07), Settings (09), a tag
+/// editor's parent inspector (09) and the smart-list editor (09). Each
+/// ticket fills its own function.
 fn dismiss_screen(model: Stored<UiModel>, state: UiState) -> bool {
-    if crate::screens::now_playing::dismiss_escape(state) {
+    if crate::screens::now_playing::dismiss_escape(model, state) {
         return true;
     }
-    if crate::screens::settings::dismiss_escape(state) {
+    if crate::screens::settings::dismiss_escape(model, state) {
+        return true;
+    }
+    if crate::screens::inspector::dismiss_escape(model, state) {
         return true;
     }
     crate::screens::smart_playlists::editor::dismiss_escape(model, state)

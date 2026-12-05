@@ -76,7 +76,7 @@ fn add_row(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
         .gap(px(tokens::SPACE_SM))
         .py(px(tokens::SPACE_SM))
         .test_id("library-add-row")
-        .child(
+        .child(crate::shell::tab_ring(
             input()
                 .value(draft)
                 .on_change(move |text: &str| write.set(text.to_owned()))
@@ -89,7 +89,8 @@ fn add_row(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                 .rounded(px(tokens::RADIUS_SM))
                 .bg(move || palette.get().surface_2)
                 .text_color(move || palette.get().ink),
-        )
+            palette,
+        ))
         .child(primary_row(state, "library-add", "Add folder", move || {
             add_path(model, state);
         }))

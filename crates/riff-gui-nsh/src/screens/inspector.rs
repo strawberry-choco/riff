@@ -264,6 +264,10 @@ fn close_control(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
         .rounded(px(tokens::RADIUS_SM))
         .hover_wash()
         .hover(|s| s.bg(move || palette.get().row_hover))
+        .focus_visible(move |s| {
+            s.border(px(tokens::BORDER_HAIRLINE))
+                .border_color(move || palette.get().focus_ring)
+        })
         .child(icon(Icon::Close, tokens::ICON_INLINE, move || {
             palette.get().ink_3
         }))
@@ -277,6 +281,22 @@ fn close_control(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
 fn close(model: Stored<UiModel>, state: UiState) {
     tag_editor::cancel(model);
     state.inspector_open.set(false);
+}
+
+/// Layer 7's inspector arm: with the panel open and no tag editor over it,
+/// Escape closes the panel and the selection keeps the cursor (the row the
+/// panel reads out stays where it was). The tag editor itself cancels at
+/// the inline-edit layer first, so one Escape cancels the editor and a
+/// second closes the panel.
+pub(crate) fn dismiss_escape(model: Stored<UiModel>, state: UiState) -> bool {
+    if state.tag_edit.get_untracked().is_some() {
+        return false;
+    }
+    if !state.inspector_open.get_untracked() {
+        return false;
+    }
+    close(model, state);
+    true
 }
 
 /// The editor follows the selection: picking another row closes the open

@@ -4596,3 +4596,200 @@ fn the_seek_and_volume_sliders_ring_and_the_seek_arrows_nudge() {
     tab_until_ring(&mut app, &borders, "id:seek-ring", expected);
     tab_until_ring(&mut app, &borders, "id:volume-ring", expected);
 }
+
+// --- Settings, tag editor and smart editor (ticket 09) ----------------------
+
+/// The dedicated Linux headless probe for the form Tab rings: the production
+/// shell over the shell probe's runtime, with the engine reporting Linux.
+fn linux_shell_desktop() -> EngineConfig {
+    let mut config = EngineConfig::new(Root::of::<ShellProbeApp>());
+    config.environment.os = nsh_core::platform::Os::Linux;
+    config.viewport = size(px(1280.0), px(800.0));
+    config
+}
+
+fn shell_ring_probe() -> (Headless, BorderMap) {
+    let mut app = Headless::start(linux_shell_desktop()).unwrap();
+    app.wait_for("id:player-bar").unwrap();
+    let borders = BorderMap::default();
+    let sink = Arc::clone(&borders);
+    app.observe(move |_step, batch| {
+        let mut map = sink
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for item in &batch.items {
+            if let MountItem::ViewStyle { id, style } = item {
+                map.insert(*id, style.borders.colors.map(|color| color.0));
+            }
+        }
+    });
+    (app, borders)
+}
+
+fn flow_probe_desktop() -> EngineConfig {
+    let mut config = EngineConfig::new(Root::of::<crate::nsh_flow_tests::FlowProbeApp>());
+    config.environment.os = nsh_core::platform::Os::Windows;
+    config.viewport = size(px(1280.0), px(800.0));
+    config
+}
+
+fn has_focus_command(app: &Headless, id: NodeId) -> bool {
+    app.screen()
+        .commands()
+        .iter()
+        .any(|(node, command)| *node == id && *command == Command::Focus)
+}
+
+#[test]
+fn opening_settings_from_the_keyboard_focuses_the_rail_and_a_pointer_open_does_not() {
+    let mut app = Headless::start(actions_desktop()).unwrap();
+    app.wait_for("id:player-bar").unwrap();
+    step_to_chrome(&mut app, 10);
+    app.clear_commands();
+    app.press_key("enter").unwrap();
+    app.wait_for("id:settings").unwrap();
+    let rail = app.screen().id("id:settings-page-library").unwrap();
+    app.wait_until(
+        "the rail takes the keyboard focus",
+        Duration::from_secs(3),
+        |screen| {
+            screen
+                .commands()
+                .iter()
+                .any(|(node, command)| *node == rail && *command == Command::Focus)
+        },
+    )
+    .expect("a keyboard open moves the platform focus to the rail");
+
+    // A pointer open must not steal the focus.
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:settings", Duration::from_secs(2))
+        .unwrap();
+    app.clear_commands();
+    app.press("id:settings-open").unwrap();
+    app.wait_for("id:settings").unwrap();
+    let rail = app.screen().id("id:settings-page-library").unwrap();
+    assert!(
+        !has_focus_command(&app, rail),
+        "a pointer open must not move the keyboard focus"
+    );
+}
+
+#[test]
+fn escape_closes_settings_and_enter_reopens_from_the_same_slot() {
+    let mut app = Headless::start(actions_desktop()).unwrap();
+    app.wait_for("id:player-bar").unwrap();
+    step_to_chrome(&mut app, 10);
+    app.press_key("enter").unwrap();
+    app.wait_for("id:settings").unwrap();
+
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:settings", Duration::from_secs(2))
+        .expect("Escape leaves Settings");
+    app.wait_for("id:track-list").unwrap();
+
+    app.press_key("enter").unwrap();
+    app.wait_for("id:settings")
+        .expect("the Settings chrome slot still holds the cursor");
+}
+
+#[test]
+fn settings_forms_paint_the_tab_ring() {
+    let expected = ring_color(riff_gui_nsh::theme::Palette::dark());
+    let (mut app, borders) = shell_ring_probe();
+    app.wait_for("id:player-bar").unwrap();
+    app.press("id:settings-open").unwrap();
+    app.wait_for("id:settings").unwrap();
+
+    tab_until_ring(&mut app, &borders, "id:settings-page-library", expected);
+
+    app.press("id:settings-page-appearance").unwrap();
+    app.wait_for("id:settings-appearance").unwrap();
+    tab_until_ring(&mut app, &borders, "id:settings-appearance-light", expected);
+    tab_until_ring(
+        &mut app,
+        &borders,
+        "id:settings-reduce-motion-toggle",
+        expected,
+    );
+
+    app.press("id:settings-appearance-dark-high-contrast")
+        .unwrap();
+    let high = ring_color(riff_gui_nsh::theme::Palette::dark().high_contrast());
+    tab_until_ring(&mut app, &borders, "id:settings-page-library", high);
+}
+
+#[test]
+fn escape_cancels_the_tag_editor_then_closes_the_inspector() {
+    let mut app = Headless::start(list_desktop()).unwrap();
+    app.wait_for("id:track-list").unwrap();
+    app.wait_for("text:Probe 000").unwrap();
+    let borders = BorderMap::default();
+    let sink = Arc::clone(&borders);
+    app.observe(move |_step, batch| {
+        let mut map = sink
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for item in &batch.items {
+            if let MountItem::ViewStyle { id, style } = item {
+                map.insert(*id, style.borders.colors.map(|color| color.0));
+            }
+        }
+    });
+    app.press("id:track-row >> nth=0").unwrap();
+    app.wait_for("id:inspector").unwrap();
+    app.press("id:tag-edit-open").unwrap();
+    app.wait_for("id:tag-editor").unwrap();
+
+    // The first field takes the focus on open, and paints the ring.
+    let expected = ring_color(riff_gui_nsh::theme::Palette::dark());
+    app.wait_until(
+        "the first tag field rings on open",
+        Duration::from_secs(3),
+        |screen| {
+            screen.id("id:tag-field-0").is_ok_and(|id| {
+                borders
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .get(&id)
+                    .is_some_and(|colors| colors[0] == expected)
+            })
+        },
+    )
+    .expect("the tag editor focuses its first field with the ring");
+
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:tag-editor", Duration::from_secs(2))
+        .expect("Escape cancels the tag editor first");
+    app.wait_for("id:inspector")
+        .expect("the inspector stays after the editor closes");
+
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:inspector", Duration::from_secs(2))
+        .expect("the next Escape closes the inspector");
+}
+
+#[test]
+fn a_dirty_smart_editor_asks_before_escape_discards() {
+    let mut app = Headless::start(flow_probe_desktop()).unwrap();
+    app.wait_for("id:player-bar").unwrap();
+    app.press("id:smart-list-create").unwrap();
+    app.wait_for("id:smart-editor").unwrap();
+    app.type_text("id:smart-name", "Keyboard draft").unwrap();
+
+    app.press_key("escape").unwrap();
+    app.wait_for("id:smart-discard-band")
+        .expect("a dirty draft asks before Escape discards it");
+
+    // Escape on the band closes the band, not the editor.
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:smart-discard-band", Duration::from_secs(2))
+        .unwrap();
+    app.wait_for("id:smart-editor").unwrap();
+
+    app.press_key("escape").unwrap();
+    app.wait_for("id:smart-discard-band").unwrap();
+    app.press("id:smart-discard").unwrap();
+    app.wait_for_gone("id:smart-editor", Duration::from_secs(2))
+        .expect("Discard returns to the list");
+}

@@ -578,7 +578,6 @@ pub(crate) fn choice_row(
         .rounded(px(tokens::RADIUS_SM))
         .bg(move || palette.get().surface_2);
     for (text_label, selected, on_press) in choices {
-        let selected = selected;
         segments = segments.child(
             view()
                 .on_press(on_press)

@@ -13,7 +13,7 @@
 use nsh_core::element::{Signal, signal};
 use riff_backend::app::events::NoticePayload;
 use riff_backend::app::state::TrackSort;
-use riff_backend::domain::{MatchableField, TrackId};
+use riff_backend::domain::{MatchableField, Track, TrackId};
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -30,6 +30,71 @@ use crate::theme::Palette;
 /// signal carries the recent history (the plan's `Signal<Vec<NoticePayload>>`);
 /// N5's toast surface reads the newest entries off it.
 pub(crate) const NOTICE_HISTORY: usize = 50;
+
+/// One visible row of the Folders tree in display order: a folder row, or a
+/// track directly inside its parent folder. The folders screen builds the
+/// list once (one effect); the tree paints this list and the traversal
+/// cursor addresses it, so the row on screen and the row under the cursor
+/// cannot drift apart.
+#[derive(Clone, Debug)]
+pub enum FolderTarget {
+    Folder {
+        path: PathBuf,
+        depth: usize,
+        expanded: bool,
+    },
+    Track {
+        track: Arc<Track>,
+        depth: usize,
+    },
+}
+
+impl FolderTarget {
+    /// The tree level of the row: roots are 0; a folder's children and its
+    /// direct tracks are one deeper.
+    pub(crate) fn depth(&self) -> usize {
+        match self {
+            Self::Folder { depth, .. } | Self::Track { depth, .. } => *depth,
+        }
+    }
+}
+
+impl PartialEq for FolderTarget {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (
+                Self::Folder {
+                    path: a_path,
+                    depth: a_depth,
+                    expanded: a_expanded,
+                },
+                Self::Folder {
+                    path: b_path,
+                    depth: b_depth,
+                    expanded: b_expanded,
+                },
+            ) => a_path == b_path && a_depth == b_depth && a_expanded == b_expanded,
+            (
+                Self::Track {
+                    track: a_track,
+                    depth: a_depth,
+                },
+                Self::Track {
+                    track: b_track,
+                    depth: b_depth,
+                },
+            ) => {
+                a_depth == b_depth
+                    && a_track.id == b_track.id
+                    && a_track.file_path == b_track.file_path
+                    && a_track.metadata == b_track.metadata
+                    && a_track.duration == b_track.duration
+                    && a_track.favorite == b_track.favorite
+            }
+            _ => false,
+        }
+    }
+}
 
 /// The signals the bridge owns. One bundle, copied out of the model once per
 /// consumer — never passed by reference across a `stored` borrow (P0
@@ -89,6 +154,12 @@ pub struct UiState {
     /// bindings subscribe to). The stage empty copies and the folder tree's
     /// pruning read it; the pump never touches it.
     pub search: Signal<String>,
+    /// The search remount epoch: Escape bumps it, and the titlebar field is
+    /// keyed on it so the native input is made again with the cleared
+    /// query — a controlled value alone cannot guarantee the field's
+    /// visible text after an edit the user made. The field's own diff never
+    /// touches it; only the Escape dispatcher does.
+    pub search_epoch: Signal<u32>,
     /// The active browse plan's entity stages' rows (the artists/albums/
     /// genres columns), read and shaped by the pump — one batched read per
     /// entity stage build. `Flat`/`Tracks` render track rows out of the row
@@ -111,6 +182,14 @@ pub struct UiState {
     /// the nav signal is for the view fields (a folder select mutates no
     /// store). The row bands read it.
     pub folder_selected: Signal<Option<PathBuf>>,
+    /// The Folders tree's visible rows in display order, cached once by the
+    /// folders screen's one effect: each visible folder followed by its
+    /// direct tracks when it is open, depth-first and pruned by the search
+    /// needle exactly as the tree paints. The tree renders this list and
+    /// [`crate::shell::shape`] sizes the cursor from it, so the row identity
+    /// and its traversal address cannot drift. A query, an expansion or a
+    /// Library refresh rewrites it.
+    pub folder_targets: Signal<Vec<FolderTarget>>,
     /// What the tag editor shows; `None` = read-only. Set by the track menu's
     /// Edit Tags and the inspector's edit control, cleared by Cancel and by a
     /// successful save. The draft itself lives in the editor's own stored
@@ -233,10 +312,12 @@ impl UiState {
             notices: signal(Vec::new()),
             covers: signal(0),
             search: signal(String::new()),
+            search_epoch: signal(0),
             columns: signal(Arc::from([])),
             folder_roots: signal(Arc::from([])),
             folder_open: signal(Arc::new(HashSet::new())),
             folder_selected: signal(None),
+            folder_targets: signal(Vec::new()),
             tag_edit: signal(None),
             queue_open: signal(false),
             inspector_open: signal(true),

@@ -186,14 +186,21 @@ fn status(state: UiState) -> impl IntoElement {
         .test_id("status")
 }
 
-/// The global search field — the placeholder Ctrl+K focuses, now wired to
-/// the search flow (N7): a keystroke writes the session's `search_query`
-/// through [`crate::screens::library::search::query_input`], and Escape
-/// clears and blurs through its `escape`. Escape is bound on the field
-/// itself: the framework's `When::Auto` keeps the window-level bindings out
-/// while the field is editing, so the restore rides the key-down the
-/// focused field reports instead. The value signal keeps it a controlled
-/// field so Escape's clear lands in the field's own text too.
+/// The global search field — the pill Ctrl+K focuses, now wired to the
+/// search flow (N7): a keystroke writes the session's `search_query`
+/// through [`crate::screens::library::search::query_input`] (which also
+/// retargets an invisible listing), and Escape clears and blurs through the
+/// shell's one dispatcher, bound `When::Always` at the root — a native
+/// input's own `on_key_down` is dead on every desktop, so the field binds
+/// no second Escape.
+///
+/// The field is keyed on [`UiState::search_epoch`](crate::bridge::state::UiState::search_epoch)
+/// inside a `dynamic` that reads it: Escape bumps the epoch, the input is
+/// made again with the empty value, and the visible text is genuinely gone
+/// — a controlled reset alone cannot promise that for a native field the
+/// user edited. The value reads the `search` mirror, so every clear path
+/// (Escape, a sidebar press) agrees with what the field shows. The muted
+/// `Ctrl K` hint names the shortcut that gets here.
 fn search_field(
     model: Stored<UiModel>,
     state: UiState,
@@ -201,38 +208,51 @@ fn search_field(
     focus: super::Focus,
 ) -> impl IntoElement {
     let palette = state.palette;
-    let query = signal(String::new());
-    let query_write = query;
-    let query_clear = query;
     let search_ref = *search;
-    tab_ring(
-        ring(
-            input()
-                .element_ref(search)
-                .value(query)
-                .on_change(move |text: &str| {
-                    query_write.set(text.to_owned());
-                    crate::screens::library::search::query_input(model, text);
-                })
-                .on_key_down(move |event: &nsh_core::keyboard::KeyEvent| {
-                    if event.key == "Escape" {
-                        query_clear.set(String::new());
-                        crate::screens::library::search::escape(model, search_ref);
-                    }
-                })
-                .placeholder("Search")
-                .test_id("search")
-                .label("Search")
-                .role_body()
-                .w(px(tokens::SIDEBAR_W))
-                .p(px(tokens::SPACE_MD))
-                .rounded(px(tokens::RADIUS_FULL))
-                .bg(move || palette.get().surface_2)
-                .text_color(move || palette.get().ink),
-            ChromeSlot::Search,
-            focus,
-            palette,
-        ),
-        palette,
-    )
+    let epoch = state.search_epoch;
+    view()
+        .relative()
+        .child(dynamic(move || {
+            let epoch_value = epoch.get();
+            tab_ring(
+                ring(
+                    input()
+                        .key(format!("search-{epoch_value}"))
+                        .element_ref(&search_ref)
+                        .value(move || state.search.get())
+                        .on_change(move |text: &str| {
+                            crate::screens::library::search::query_input(model, text);
+                        })
+                        .placeholder("Search or jump to…")
+                        .test_id("search")
+                        .label("Search")
+                        .role_body()
+                        .w(px(tokens::SIDEBAR_W))
+                        .p(px(tokens::SPACE_MD))
+                        .rounded(px(tokens::RADIUS_FULL))
+                        .bg(move || palette.get().surface_2)
+                        .text_color(move || palette.get().ink),
+                    ChromeSlot::Search,
+                    focus,
+                    palette,
+                ),
+                palette,
+            )
+        }))
+        .child(
+            view()
+                .absolute()
+                .right(px(tokens::SPACE_MD))
+                .top(px(0.0))
+                .bottom(px(0.0))
+                .flex_row()
+                .items_center()
+                .pointer_events(PointerEvents::BoxNone)
+                .child(
+                    text("Ctrl K")
+                        .role_label()
+                        .text_color(move || palette.get().ink_3)
+                        .test_id("search-hint"),
+                ),
+        )
 }

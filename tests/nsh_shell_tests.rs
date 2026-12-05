@@ -1520,6 +1520,22 @@ pub(crate) fn BrowseProbeApp() -> impl IntoElement {
         .chain(fillers.iter().cloned())
         .collect();
 
+    // The album folder's direct tracks run past the tree's viewport, so the
+    // reveal proof has somewhere to scroll. The flat listing does not see
+    // these rows: they exist only as files directly inside the folder.
+    let folder_album_rows = {
+        let mut rows = album_rows_for(ARTIST_A, ALBUM_A1);
+        rows.extend((0..60).map(|at| {
+            browse_track(
+                &format!("/music/reveal/{at:02}.wav"),
+                &format!("Reveal {at:02}"),
+                ARTIST_A,
+                ALBUM_A1,
+            )
+        }));
+        rows
+    };
+
     let views = SessionViews::new(
         Box::new(crate::mocks::MockLibraryQueryStore {
             library: flat_rows
@@ -1601,9 +1617,13 @@ pub(crate) fn BrowseProbeApp() -> impl IntoElement {
             ]
             .into_iter()
             .collect(),
-            tracks_by_dir: [(folder_album_a1.clone(), album_rows_for(ARTIST_A, ALBUM_A1))]
+            tracks_by_dir: [(folder_album_a1.clone(), folder_album_rows)]
                 .into_iter()
                 .collect(),
+            // The probe's folders match no needle: the folders stage's
+            // cursor-hygiene query prunes the tree. The listing suites never
+            // mount the tree, so their "neon" filtering is unaffected.
+            folder_search_match: false,
             library_counts: riff_persistence::store::LibraryCounts {
                 tracks: seed.tracks.len(),
                 artists: seed.artists.len(),
@@ -2108,7 +2128,9 @@ fn the_search_filters_the_genre_drills_to_the_hits() {
 /// trigger button (a headless engine has no typing surface), mod+k puts
 /// the keyboard focus in the field, and Escape - bound `When::Always`, the
 /// native input's own raw key path being custom-view-only - clears the
-/// needle and restores the full list.
+/// needle, restores the full list and empties the field itself. A second
+/// Escape on the now-empty query falls through to the cursor layer and
+/// changes nothing else.
 #[test]
 fn escape_with_the_field_focused_restores_the_full_list() {
     let mut app = start_browse();
@@ -2125,6 +2147,228 @@ fn escape_with_the_field_focused_restores_the_full_list() {
     app.wait_for("text:needle ").expect("the needle cleared");
     app.wait_for("text:Paper Heart")
         .expect("the full list restored");
+    assert_eq!(
+        app.screen().input_text("id:search").unwrap(),
+        Some(""),
+        "the focused field's Escape goes through the same clears-and-remount path"
+    );
+
+    app.press_key("escape").unwrap();
+    app.wait_for("id:track-list").expect("the view stays");
+    assert_eq!(
+        app.screen().input_text("id:search").unwrap(),
+        Some(""),
+        "the empty query's Escape is idempotent for the field"
+    );
+}
+
+/// The search's own Escape layer: the session query clears, the visible
+/// field text clears (the epoch remount, asserted through the input), the
+/// unfiltered listing returns and the selected track stays valid — its
+/// inspector readout does not fall away with the needle.
+#[test]
+fn escape_clears_the_query_and_the_visible_field_text() {
+    let mut app = start_browse();
+    app.wait_for("text:Paper Heart")
+        .expect("the full flat list");
+
+    // A selection the query must not invalidate.
+    app.press("id:track-row >> nth=0").unwrap();
+    app.wait_for("id:inspector >> text:Neon One")
+        .expect("the first row's selection readout");
+
+    // Typed through the real field: the visible text is what the remount
+    // has to empty.
+    app.type_text("id:search", "neon").unwrap();
+    app.wait_for("text:needle neon")
+        .expect("the field's keystroke reached the session mirror");
+    app.wait_for_gone("text:Paper Heart", Duration::from_secs(2))
+        .expect("the needle filtered the listing");
+    assert_eq!(
+        app.screen().input_text("id:search").unwrap(),
+        Some("neon"),
+        "the field holds what was typed"
+    );
+
+    app.press_key("escape").unwrap();
+    app.wait_for("text:needle ")
+        .expect("the session query cleared");
+    app.wait_for("text:Paper Heart")
+        .expect("the unfiltered listing restored");
+    assert_eq!(
+        app.screen().input_text("id:search").unwrap(),
+        Some(""),
+        "Escape empties the visible field"
+    );
+    app.wait_for("id:inspector >> text:Neon One")
+        .expect("the selection stays valid after the query clears");
+}
+
+/// The pill's discoverability: its documented placeholder and the muted
+/// Ctrl K hint, alongside the field's existing label.
+#[test]
+fn the_search_pill_shows_its_placeholder_and_the_ctrl_k_hint() {
+    let mut app = start_browse();
+    app.wait_for("id:search-hint")
+        .expect("the pill carries the shortcut hint");
+    assert!(
+        app.screen().texts().join("\n").contains("Ctrl K"),
+        "the hint names the shortcut"
+    );
+    app.wait_for("text:Search or jump to…")
+        .expect("the field's documented placeholder");
+    assert_eq!(app.screen().input_text("id:search").unwrap(), Some(""));
+}
+
+/// Ctrl+K and the first non-empty keystroke are one retarget: both land
+/// the Library listing with no opened list, from Settings, from Now
+/// Playing, over an opened smart list, and from a Settings keystroke — no
+/// screen keeps filtering a listing the listener cannot see.
+#[test]
+fn ctrl_k_and_typing_land_the_library_listing_from_another_view() {
+    let mut app = start_browse();
+
+    // Settings: the stage is the Settings page, the listing is not there.
+    app.press("id:settings-open").unwrap();
+    app.wait_for("id:settings").expect("Settings opened");
+    app.press_key("mod+k").unwrap();
+    app.wait_for("id:track-list")
+        .expect("Ctrl+K landed the Library listing");
+    app.wait_for("text:/open: None/")
+        .expect("no opened list stands over the listing");
+    app.wait_for(r"text:/library_section: AllTracks, browser_path: \[\]/")
+        .expect("the nav mirror landed on the All Tracks root");
+
+    // Now Playing: same landing.
+    app.press("id:player-now-playing").unwrap();
+    app.wait_for("id:now-playing").expect("Now Playing opened");
+    app.press_key("mod+k").unwrap();
+    app.wait_for("id:track-list")
+        .expect("Ctrl+K left Now Playing for the listing");
+    app.wait_for("text:/open: None/").unwrap();
+    app.wait_for(r"text:/library_section: AllTracks, browser_path: \[\]/")
+        .expect("the nav mirror landed on the All Tracks root");
+
+    // An opened list does not survive it either.
+    app.press("id:nav-favorites").unwrap();
+    app.wait_for("text:/open: Some.SmartList.Favorites../")
+        .expect("the smart list opened");
+    app.wait_for_gone("id:track-list", Duration::from_secs(2))
+        .expect("the opened list took the stage");
+    app.press_key("mod+k").unwrap();
+    app.wait_for("id:track-list")
+        .expect("Ctrl+K closed the opened list");
+    app.wait_for("text:/open: None/")
+        .expect("the nav mirror closed with the session");
+
+    // The first non-empty keystroke does the same: typing in Settings
+    // lands the listing the query filters.
+    app.press("id:settings-open").unwrap();
+    app.wait_for("id:settings").unwrap();
+    app.type_text("id:search", "neon").unwrap();
+    app.wait_for("id:track-list")
+        .expect("the first keystroke landed the Library listing");
+    app.wait_for(r"text:/library_section: AllTracks, browser_path: \[\]/")
+        .expect("the nav mirror landed on the All Tracks root");
+    app.wait_for("text:needle neon")
+        .expect("the retarget keeps the needle being typed");
+}
+
+/// The dispatcher's order across two layers: an armed band closes before a
+/// live search query, and the next Escape reaches the query. Settings
+/// staying open after the query clears is ticket 09's layer (still false
+/// here), so this test pins only the order it owns.
+#[test]
+fn escape_closes_the_armed_band_before_it_clears_the_query() {
+    let mut app = start_browse();
+    app.type_text("id:search", "neon").unwrap();
+    app.wait_for("text:needle neon").expect("the needle set");
+
+    app.press("id:settings-open").unwrap();
+    app.wait_for("id:settings").expect("Settings opened");
+    app.press("id:library-clear").unwrap();
+    app.wait_for("id:library-clear-band")
+        .expect("the clear band is armed");
+
+    // Layer 3 (armed confirmation) sits above layer 6 (search).
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:library-clear-band", Duration::from_secs(2))
+        .expect("Escape closed the band");
+    app.wait_for("id:settings")
+        .expect("the band's layer leaves the surface under it");
+    app.wait_for("text:needle neon")
+        .expect("the query survives the band's Escape");
+
+    // The next Escape reaches the search layer.
+    app.press_key("escape").unwrap();
+    app.wait_for("text:needle ").expect("the query cleared");
+    assert_eq!(
+        app.screen().input_text("id:search").unwrap(),
+        Some(""),
+        "the visible field is empty too"
+    );
+    app.wait_for("id:settings")
+        .expect("closing Settings is layer 7, ticket 09's");
+}
+
+/// The playlist's inline bands: layer 4's rename band cancels first, and
+/// layer 3's armed delete band closes while the playlist stays open.
+#[test]
+fn escape_closes_the_playlist_edit_bands_without_leaving_the_playlist() {
+    // The shell probe's default headless viewport is the phone; the
+    // playlist header's actions need the desktop stage beside the sidebar.
+    let mut wide = desktop();
+    wide.viewport = size(px(1280.0), px(800.0));
+    let mut app = Headless::start(wide).unwrap();
+    app.wait_for("id:sidebar-view").unwrap();
+    // The playlist row arrives with the pump's priming tick, not at mount.
+    app.wait_for("label:Mix (3)").unwrap();
+
+    app.press("id:nav-list-mix").unwrap();
+    app.wait_for("id:playlist-header")
+        .expect("the playlist opened");
+
+    app.press("id:playlist-rename").unwrap();
+    app.wait_for("id:playlist-rename-band")
+        .expect("the rename band opened");
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:playlist-rename-band", Duration::from_secs(2))
+        .expect("Escape cancelled the rename");
+    app.wait_for("id:playlist-header")
+        .expect("the playlist keeps the stage");
+
+    app.press("id:playlist-delete").unwrap();
+    app.wait_for("id:playlist-delete-band")
+        .expect("the delete band is armed");
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:playlist-delete-band", Duration::from_secs(2))
+        .expect("Escape disarmed the delete");
+    app.wait_for("id:playlist-header")
+        .expect("the band's Escape deletes nothing");
+}
+
+/// Escape's last layer: with no query and no band open, the traversal
+/// cursor clears — the chrome ring drops back to its reserved transparent
+/// hairline.
+#[test]
+fn escape_with_nothing_open_clears_the_traversal_cursor() {
+    let (mut app, borders) = ring_probe();
+    let search = app.screen().id("id:search").unwrap();
+    let ring = ring_color(riff_gui_nsh::theme::Palette::dark());
+
+    app.press_key("down").unwrap();
+    assert_eq!(
+        top_border(&borders, search),
+        ring,
+        "the first step rings the Search chrome slot"
+    );
+
+    app.press_key("escape").unwrap();
+    assert_ne!(
+        top_border(&borders, search),
+        ring,
+        "Escape with nothing open clears the cursor"
+    );
 }
 
 /// The Folders tree: roots from the session's registered paths, children
@@ -2197,6 +2441,310 @@ fn the_folder_tree_wants_each_rows_own_cover() {
         Duration::from_secs(2),
     )
     .expect("the direct tracks paint a cover instead of the music glyph");
+}
+
+/// The Folders stage over the browse probe: the tree mounted at the
+/// registered root and its flattened targets cached.
+fn start_folders() -> Headless {
+    let mut app = start_browse();
+    app.press("id:nav-folders").unwrap();
+    app.wait_for("id:folder-tree").unwrap();
+    app.wait_for("label:music-lib").expect("the root target");
+    app
+}
+
+/// Steps from nothing through the eleven chrome slots and the first sidebar
+/// row into the tree's root row.
+fn focus_folder_root(app: &mut Headless) {
+    for _ in 0..(11 + 1) {
+        app.press_key("down").unwrap();
+    }
+    app.press_key("right").unwrap();
+}
+
+/// The keyboard path to the probe's direct tracks: expand the root, enter
+/// Paper Lanterns, expand it, enter Neon Tide, expand it, and enter its first
+/// direct track. Leaves the cursor on `Neon One` (flattened row 3).
+fn focus_first_folder_track(app: &mut Headless) {
+    focus_folder_root(app);
+    app.press_key("right").unwrap();
+    app.wait_for("label:Paper Lanterns")
+        .expect("Right expanded the root");
+    app.press_key("right").unwrap();
+    app.press_key("right").unwrap();
+    app.wait_for("label:Neon Tide")
+        .expect("the artist folder expanded");
+    app.press_key("right").unwrap();
+    app.press_key("right").unwrap();
+    app.wait_for("text:Neon One")
+        .expect("the album folder expanded");
+    app.press_key("right").unwrap();
+}
+
+/// Right expands a collapsed folder and stays; a second Right enters its
+/// first child; Left collapses an expanded folder and stays, or climbs to
+/// the parent from a collapsed one; Enter and Space toggle and select.
+#[test]
+fn the_folder_cursor_expands_enters_collapses_and_toggles() {
+    let mut app = start_folders();
+    focus_folder_root(&mut app);
+
+    app.press_key("right").unwrap();
+    app.wait_for("label:Paper Lanterns")
+        .expect("Right expanded the root and stayed on it");
+
+    app.press_key("right").unwrap();
+    app.press_key("right").unwrap();
+    app.wait_for("label:Neon Tide")
+        .expect("Right entered the first child and expanded it");
+
+    app.press_key("left").unwrap();
+    app.wait_for_gone("label:Neon Tide", Duration::from_secs(2))
+        .expect("Left collapsed the expanded folder and stayed on it");
+
+    app.press_key("left").unwrap();
+    app.press_key("enter").unwrap();
+    app.wait_for_gone("label:Paper Lanterns", Duration::from_secs(2))
+        .expect("Left climbed to the root; Enter toggled it shut");
+    let root = app
+        .screen()
+        .view_style("id:folder-tree >> id:folder-row >> nth=0")
+        .unwrap()
+        .expect("the root row");
+    assert!(
+        root.background_color.is_some(),
+        "Enter toggling a folder also selects it"
+    );
+
+    app.press_key("enter").unwrap();
+    app.wait_for("label:Paper Lanterns")
+        .expect("Enter toggles the folder open again");
+    app.press_key("space").unwrap();
+    app.wait_for_gone("label:Paper Lanterns", Duration::from_secs(2))
+        .expect("Space toggles the folder shut");
+}
+
+/// Enter on a direct track selects it (the inspector follows) and Ctrl+Enter
+/// plays it — the shared track verbs, resolved through the cached targets.
+#[test]
+fn enter_on_a_folder_track_selects_it_and_ctrl_enter_plays_it() {
+    let mut app = start_folders();
+    focus_first_folder_track(&mut app);
+
+    app.press_key("enter").unwrap();
+    app.wait_for("id:inspector >> text:Neon One")
+        .expect("Enter selected the focused direct track");
+
+    app.press_key("ctrl+enter").unwrap();
+    app.wait_for("text:1/1")
+        .expect("Ctrl+Enter played the focused folder track");
+    app.press("id:queue-toggle").unwrap();
+    app.wait_for("id:queue-panel >> label:Neon One")
+        .expect("the queue holds the folder track, not a neighbour");
+}
+
+/// Shift+Enter and Ctrl+Shift+Enter on a folder track insert it to play next
+/// and append it to the queue, the same verbs the flat listing exposes.
+#[test]
+fn the_folder_track_uses_the_shared_queue_verbs() {
+    let mut app = start_folders();
+    focus_first_folder_track(&mut app);
+
+    app.press_key("ctrl+enter").unwrap();
+    app.wait_for("text:1/1")
+        .expect("the first folder track becomes the current track");
+
+    app.press_key("down").unwrap();
+    app.press_key("shift+enter").unwrap();
+    app.wait_for("text:1/2")
+        .expect("Shift+Enter queued the next folder track to play next");
+    app.press_key("ctrl+shift+enter").unwrap();
+    app.wait_for("text:1/3")
+        .expect("Ctrl+Shift+Enter appended the focused folder track");
+
+    app.press("id:queue-toggle").unwrap();
+    app.wait_for("id:queue-panel >> label:Neon Two")
+        .expect("both queued rows name the focused track");
+    let next = bounds_of(&app, app.screen().id("id:queue-row >> nth=0").unwrap());
+    let appended = bounds_of(&app, app.screen().id("id:queue-row >> nth=1").unwrap());
+    assert!(
+        next.1 < appended.1,
+        "Play Next lands above Add to Queue, as on every other listing"
+    );
+}
+
+/// Shift+F10 opens the focused folder track's context menu, and selecting an
+/// item acts on that track — not on whatever the pointer last selected.
+#[test]
+fn shift_f10_opens_the_folder_tracks_menu() {
+    let mut app = start_folders();
+    focus_first_folder_track(&mut app);
+
+    app.press_key("shift+f10").unwrap();
+    let menu = app.menu().expect("Shift+F10 opens the focused row's menu");
+    let labels: Vec<&str> = menu.iter().map(|entry| entry.label.as_str()).collect();
+    for expected in ["Play", "Play Next", "Add to Queue"] {
+        assert!(
+            labels.contains(&expected),
+            "the folder track's menu carries `{expected}`, got {labels:?}"
+        );
+    }
+    app.wait_for("id:inspector >> text:Neon One")
+        .expect("opening the menu selects the focused track first");
+
+    app.choose_menu_item("Play Next").unwrap();
+    app.wait_for("text:1/1")
+        .expect("the menu's Play Next acts on the focused folder track");
+    app.press("id:queue-toggle").unwrap();
+    app.wait_for("id:queue-panel >> label:Neon One")
+        .expect("the queued row is the focused one");
+}
+
+/// Left on a direct track climbs to its parent folder row; Enter there
+/// collapses that folder, so the track rows vanish.
+#[test]
+fn left_on_a_folder_track_lands_on_its_parent_folder() {
+    let mut app = start_folders();
+    focus_first_folder_track(&mut app);
+
+    app.press_key("down").unwrap();
+    app.press_key("left").unwrap();
+    app.press_key("enter").unwrap();
+    app.wait_for_gone("id:folder-tree >> text:Neon One", Duration::from_secs(2))
+        .expect("Left landed on Neon Tide and Enter collapsed it");
+}
+
+/// A query that prunes the tree reshapes the cached targets; a cursor deep in
+/// the tree is clamped onto a live row, and an emptied tree clears it — the
+/// next step enters the chrome, never a phantom row.
+#[test]
+fn a_query_prunes_the_folder_tree_and_clears_the_cursor() {
+    let (mut app, borders) = ring_probe();
+    app.press("id:nav-folders").unwrap();
+    app.wait_for("id:folder-tree").unwrap();
+    app.wait_for("label:music-lib").unwrap();
+    focus_first_folder_track(&mut app);
+    // Row 4: Neon Two, the second direct track.
+    app.press_key("down").unwrap();
+
+    // An expansion change shrinks the list under the cursor: the album's
+    // tracks go, and the cursor clamps onto the live row that took row 4 —
+    // Amber Signals, the tree's last visible folder row (row 3).
+    app.press("id:folder-row >> nth=2").unwrap();
+    app.wait_for_gone("id:folder-tree >> text:Neon One", Duration::from_secs(2))
+        .expect("the album folder collapsed");
+    let expected = ring_color(riff_gui_nsh::theme::Palette::dark());
+    let clamped = app
+        .screen()
+        .id("id:folder-tree >> id:folder-row >> nth=3")
+        .unwrap();
+    assert_eq!(
+        top_border(&borders, clamped),
+        expected,
+        "the shrunken list clamps the cursor onto a live folder row"
+    );
+
+    // The no-match query prunes every folder: the target list empties and the
+    // cursor clears.
+    app.press("id:set-nomatch-query").unwrap();
+    app.wait_for_gone("id:folder-tree >> id:folder-row", Duration::from_secs(2))
+        .expect("the query pruned every folder target");
+
+    app.press_key("down").unwrap();
+    let search = app.screen().id("id:search").unwrap();
+    assert_eq!(
+        top_border(&borders, search),
+        expected,
+        "the cleared cursor steps to the chrome instead of a phantom tree row"
+    );
+}
+
+/// Stepping past the viewport reveals the focused row: the tree scrolls its
+/// scroll region by the flattened row's offset.
+#[test]
+fn the_folder_cursor_reveals_the_focused_row_past_the_viewport() {
+    let (mut app, borders) = ring_probe();
+    app.press("id:nav-folders").unwrap();
+    app.wait_for("id:folder-tree").unwrap();
+    app.wait_for("label:music-lib").unwrap();
+    focus_first_folder_track(&mut app);
+
+    // 40 rows down from the first track: the track-row at nth=40, titled
+    // `Reveal 38`, sits far below an 800 px window.
+    for _ in 0..40 {
+        app.press_key("down").unwrap();
+    }
+    app.wait_for("text:Reveal 38")
+        .expect("the deep track target is rendered");
+    let row = app
+        .screen()
+        .id("id:folder-tree >> id:track-row >> nth=40")
+        .unwrap();
+    assert_eq!(
+        top_border(&borders, row),
+        ring_color(riff_gui_nsh::theme::Palette::dark()),
+        "the reveal's row is the cursor's row"
+    );
+
+    let tree = app.screen().id("id:folder-tree").unwrap();
+    let (_, tree_top, _, tree_bottom) = bounds_of(&app, tree);
+    let (_, row_top, _, row_bottom) = bounds_of(&app, row);
+    assert!(
+        row_top >= tree_top - 1.0 && row_bottom <= tree_bottom + 1.0,
+        "the focused row is inside the tree's viewport (row {row_top}..{row_bottom}, tree {tree_top}..{tree_bottom})"
+    );
+}
+
+/// The tree paints the cursor ring on a folder row and a direct track row
+/// (and the native Tab ring on the Tab stop the folder row remains).
+#[test]
+fn the_folder_cursor_rings_folder_and_track_rows() {
+    let (mut app, borders) = ring_probe();
+    app.press("id:nav-folders").unwrap();
+    app.wait_for("id:folder-tree").unwrap();
+    app.wait_for("label:music-lib").unwrap();
+    let expected = ring_color(riff_gui_nsh::theme::Palette::dark());
+
+    focus_folder_root(&mut app);
+    let root = app
+        .screen()
+        .id("id:folder-tree >> id:folder-row >> nth=0")
+        .unwrap();
+    assert_eq!(
+        top_border(&borders, root),
+        expected,
+        "the cursor rings the focused folder row"
+    );
+
+    // Six Rights from the root reach the album's first direct track.
+    for _ in 0..6 {
+        app.press_key("right").unwrap();
+    }
+    app.wait_for("text:Neon One").unwrap();
+    let track = app
+        .screen()
+        .id("id:folder-tree >> id:track-row >> nth=0")
+        .unwrap();
+    assert_eq!(
+        top_border(&borders, track),
+        expected,
+        "the cursor rings the focused direct track row"
+    );
+
+    // The folder row is still a native Tab stop: Tab surrenders the cursor
+    // and the core's focus-visible ring paints the same token.
+    app.press_key("tab").unwrap();
+    let focused = tab_until_ring(
+        &mut app,
+        &borders,
+        "id:folder-tree >> id:folder-row >> nth=1",
+        expected,
+    );
+    assert_eq!(
+        top_border(&borders, focused),
+        expected,
+        "a folder row keeps its native Tab ring"
+    );
 }
 
 /// The scroll memory: the flat stage's position survives a stage switch —

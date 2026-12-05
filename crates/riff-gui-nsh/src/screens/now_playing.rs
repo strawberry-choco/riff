@@ -278,3 +278,9 @@ pub fn close(model: Stored<UiModel>, state: UiState) {
 pub fn open(model: Stored<UiModel>, state: UiState) {
     crate::bridge::runtime::set_view_mode(model, state, ViewMode::NowPlaying);
 }
+
+// ticket 07: Escape closes Now Playing back to the Library view. Until the
+// screen owns that dismissal this layer never matches.
+pub(crate) fn dismiss_escape(_: UiState) -> bool {
+    false
+}

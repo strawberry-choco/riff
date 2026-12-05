@@ -24,7 +24,7 @@ use crate::theme::motion::MotionWash;
 use crate::theme::tokens;
 use crate::theme::type_roles::TypeRole;
 
-use super::{Focus, Slot, ring_when};
+use super::{Focus, Slot, ring_when, tab_ring};
 
 /// The rows' selection identity: what one nav row opens, exactly the egui
 /// sidebar's action set (`SidebarAction::Navigate`, `NavigateFolders`,
@@ -479,7 +479,10 @@ fn nav_row(
             custom_list_menu(model, state, list.clone(), event.page_position);
         });
     }
-    ring_when(element, move || focus.is(Slot::Sidebar(at)), palette)
+    tab_ring(
+        ring_when(element, move || focus.is(Slot::Sidebar(at)), palette),
+        palette,
+    )
 }
 
 /// A custom list row's menu, the egui row's four choices in their old order:

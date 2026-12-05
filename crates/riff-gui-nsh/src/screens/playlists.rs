@@ -381,6 +381,7 @@ fn resolved_row(
         // A playlist is its order: the row's place in the list leads it, and
         // the art and the artist say what the entry is.
         RowMode::Playlist,
+        0,
         view_facts,
         crate::shell::Focus::OFF,
         Some(playlist),

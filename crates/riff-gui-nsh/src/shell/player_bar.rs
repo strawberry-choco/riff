@@ -26,8 +26,7 @@ use crate::theme::palette::BRAND_GRADIENT;
 use crate::theme::type_roles::TypeRole;
 use crate::theme::{Palette, tokens};
 
-use super::focus;
-use super::ring;
+use super::{ChromeSlot, ring, tab_ring};
 
 /// The bar: the now-playing zone, the center column and the right cluster,
 /// separated by the store's 20 px zone gap.
@@ -49,7 +48,7 @@ pub fn bar(model: Stored<UiModel>, state: UiState, focus: super::Focus) -> impl 
                 .flex_row()
                 .items_center()
                 .gap(px(tokens::PLAYERBAR_CENTER_GAP))
-                .child(info(model, state))
+                .child(info(model, state, focus))
                 .child(center(model, state, focus))
                 .child(controls(model, state, focus)),
         )
@@ -81,10 +80,10 @@ fn request_cover(model: Stored<UiModel>, state: UiState) {
 /// closes the enlarged Now Playing view — the egui bar's zone button. The
 /// zone shrinks below its preferred width before the protected center
 /// column does, and the title elides in the space that is left.
-fn info(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
+fn info(model: Stored<UiModel>, state: UiState, focus: super::Focus) -> impl IntoElement {
     let palette = state.palette;
     let open = move || state.nav.get().view_mode == ViewMode::NowPlaying;
-    view()
+    let zone = view()
         .on_press(move || {
             if open() {
                 crate::screens::now_playing::close(model, state);
@@ -159,7 +158,8 @@ fn info(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                         })
                         .test_id("track-meta"),
                 ),
-        )
+        );
+    tab_ring(ring(zone, ChromeSlot::Info, focus, palette), palette)
 }
 
 /// The zone's title line: the playing track's display title, or the egui
@@ -339,7 +339,7 @@ fn transport(model: Stored<UiModel>, state: UiState, focus: super::Focus) -> imp
             palette,
             focus,
             || Icon::SkipBack,
-            Some(focus::PREVIOUS),
+            ChromeSlot::Previous,
             "transport-previous",
             || "Previous track",
             || false,
@@ -350,7 +350,7 @@ fn transport(model: Stored<UiModel>, state: UiState, focus: super::Focus) -> imp
             palette,
             focus,
             || Icon::SkipForward,
-            Some(focus::NEXT),
+            ChromeSlot::Next,
             "transport-next",
             || "Next track",
             || false,
@@ -362,7 +362,7 @@ fn transport(model: Stored<UiModel>, state: UiState, focus: super::Focus) -> imp
                     palette,
                     focus,
                     || Icon::Square,
-                    None,
+                    ChromeSlot::Stop,
                     "transport-stop",
                     || "Stop",
                     || false,
@@ -418,9 +418,12 @@ fn primary(model: Stored<UiModel>, state: UiState, focus: super::Focus) -> impl 
                 move || palette.get().on_brand,
             )
         }));
-    ring(element, focus::PLAY, focus, palette)
-        .rounded(px(tokens::RADIUS_FULL))
-        .border(px(tokens::PLAYERBAR_HOVER_RING))
+    tab_ring(
+        ring(element, ChromeSlot::Play, focus, palette)
+            .rounded(px(tokens::RADIUS_FULL))
+            .border(px(tokens::PLAYERBAR_HOVER_RING)),
+        palette,
+    )
 }
 
 /// The right cluster: the queue position, shuffle, repeat, the queue panel
@@ -443,7 +446,7 @@ fn controls(model: Stored<UiModel>, state: UiState, focus: super::Focus) -> impl
                 palette,
                 focus,
                 || Icon::Shuffle,
-                Some(focus::SHUFFLE),
+                ChromeSlot::Shuffle,
                 "shuffle",
                 || "Toggle shuffle",
                 move || state.playback.get().shuffle,
@@ -467,7 +470,7 @@ fn controls(model: Stored<UiModel>, state: UiState, focus: super::Focus) -> impl
                         Icon::Repeat
                     }
                 },
-                Some(focus::REPEAT),
+                ChromeSlot::Repeat,
                 "repeat",
                 || "Cycle repeat mode",
                 move || state.playback.get().repeat != RepeatMode::None,
@@ -495,7 +498,7 @@ fn controls(model: Stored<UiModel>, state: UiState, focus: super::Focus) -> impl
                         Icon::VolumeHigh
                     }
                 },
-                Some(focus::MUTE),
+                ChromeSlot::Mute,
                 "volume-mute",
                 || "Mute",
                 move || state.playback.get().muted,
@@ -538,7 +541,7 @@ fn queue_toggle(
                 palette,
                 focus,
                 || Icon::ListMusic,
-                None,
+                ChromeSlot::Queue,
                 "queue-toggle",
                 || "Open queue",
                 move || state.queue_open.get(),
@@ -640,7 +643,7 @@ fn expand_toggle(model: Stored<UiModel>, state: UiState, focus: super::Focus) ->
         move || {
             if open() { Icon::Collapse } else { Icon::Expand }
         },
-        None,
+        ChromeSlot::Expand,
         "now-playing-toggle",
         move || {
             if open() {
@@ -669,7 +672,7 @@ fn ghost(
     palette: Signal<Palette>,
     focus: super::Focus,
     glyph: impl Fn() -> Icon + Copy + 'static,
-    slot: Option<usize>,
+    slot: ChromeSlot,
     id: &'static str,
     label: impl Fn() -> &'static str + Clone + 'static,
     active: impl Fn() -> bool + Copy + 'static,
@@ -705,12 +708,10 @@ fn ghost(
         .child(dynamic(move || {
             icon(glyph(), tokens::ICON_INLINE, rest).group_hover(move |s| s.text_color(hot))
         }));
-    match slot {
-        Some(slot) => ring(element, slot, focus, palette)
-            .rounded(px(tokens::RADIUS_FULL))
-            .into_element(),
-        None => element.rounded(px(tokens::RADIUS_FULL)).into_element(),
-    }
+    tab_ring(
+        ring(element, slot, focus, palette).rounded(px(tokens::RADIUS_FULL)),
+        palette,
+    )
 }
 
 /// The bar's clocks live in [`crate::components::time`]: one grammar for

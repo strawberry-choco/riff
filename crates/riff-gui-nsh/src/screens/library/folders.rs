@@ -289,6 +289,7 @@ fn folder_track_row(
         // A folder is a way of seeing the collection: its rows keep the
         // collection's columns.
         RowMode::Library,
+        0,
         move || TrackRowView::of(&track, 0),
         crate::shell::Focus::OFF,
     ))

@@ -121,6 +121,7 @@ fn column(
             state,
             list,
             focus,
+            index.get(),
             list::TrackListingSpec {
                 kind: Listing::Album,
                 stage_id: kind.clone(),

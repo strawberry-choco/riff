@@ -380,9 +380,10 @@ fn arrows_reach_every_section_and_enter_activates() {
     let mut app = Headless::start(desktop()).unwrap();
     app.wait_for("id:sidebar-view").unwrap();
 
-    // From nothing: search, play, next, mute, shuffle, repeat, then the
+    // From nothing: the eleven chrome slots (Search, Info, Previous, Play,
+    // Next, Shuffle, Repeat, Queue, Mute, Expand, Settings), then the
     // sidebar's first row — All Tracks — then Artists.
-    for _ in 0..7 {
+    for _ in 0..11 {
         app.press_key("down").unwrap();
     }
     app.press_key("down").unwrap();
@@ -726,6 +727,7 @@ pub(crate) fn MissingRowProbeApp() -> impl IntoElement {
         model,
         state,
         RowMode::Library,
+        0,
         facts,
         Focus::OFF,
     ))
@@ -755,7 +757,7 @@ pub(crate) fn RowModesProbeApp() -> impl IntoElement {
     };
     let row = |mode: RowMode, index: usize| {
         let facts = facts(index);
-        row_of(model, state, mode, move || facts.clone(), Focus::OFF)
+        row_of(model, state, mode, 0, move || facts.clone(), Focus::OFF)
     };
     view()
         .flex_1()
@@ -1076,14 +1078,15 @@ fn the_traversal_reaches_the_list_and_enter_selects() {
         "the inspector is a selection's, not the window's"
     );
 
-    // Through the chrome ring (7) and the sidebar's ten rows, into the
-    // list; the step reveals the focused row and Enter selects it —
-    // asserted by the selection's own facts, not by row 0's text (which
-    // the mount already shows): the readout mounts, and the focused row's
-    // band paints.
-    for _ in 0..(7 + 10) {
+    // Through the chrome ring (11) and the sidebar's first row, then Right
+    // into the flat stage's first column; the step reveals the focused row
+    // and Enter selects it — asserted by the selection's own facts, not by
+    // row 0's text (which the mount already shows): the readout mounts, and
+    // the focused row's band paints.
+    for _ in 0..(11 + 1) {
         app.press_key("down").unwrap();
     }
+    app.press_key("right").unwrap();
     app.press_key("enter").unwrap();
     app.wait_for("id:inspector")
         .expect("Enter selected the focused row");
@@ -2090,9 +2093,10 @@ fn a_stage_switch_clears_the_list_focus() {
     let mut app = start_browse();
     app.wait_for("text:Neon One").expect("the flat list primed");
 
-    for _ in 0..(7 + 9 + 1) {
+    for _ in 0..(11 + 9) {
         app.press_key("down").unwrap();
     }
+    app.press_key("right").unwrap();
     app.press_key("enter").unwrap();
     app.wait_for("id:inspector")
         .expect("Enter selected a track row in the list");

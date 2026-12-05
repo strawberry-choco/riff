@@ -70,6 +70,7 @@ pub fn stage(
         state,
         list,
         focus,
+        0,
         TrackListingSpec {
             kind: Listing::Flat,
             stage_id: StageKind::Flat,
@@ -120,6 +121,7 @@ pub(crate) fn track_listing(
     state: UiState,
     list: ElementRef,
     focus: Focus,
+    column: usize,
     spec: TrackListingSpec,
 ) -> impl IntoElement {
     let palette = state.palette;
@@ -160,7 +162,7 @@ pub(crate) fn track_listing(
                 let _ = revision.get();
                 facts_of(model, at.index(), kind)
             };
-            row_of(model, state, mode, facts, focus)
+            row_of(model, state, mode, column, facts, focus)
         },
     )
     .estimated_item_size(px(tokens::ROW_H))

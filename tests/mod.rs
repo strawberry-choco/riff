@@ -1529,6 +1529,10 @@ pub mod mocks {
         pub folder_track_counts: std::collections::HashMap<PathBuf, usize>,
         /// Answer served by `last_full_scan`.
         pub last_full_scan: Option<std::time::SystemTime>,
+        /// A shared override for `last_full_scan`: a probe can move the
+        /// stamp after construction and bump the Library generation, the way
+        /// a completed scan records its summary.
+        pub last_full_scan_shared: Option<Arc<Mutex<Option<std::time::SystemTime>>>>,
         /// Rows served by `genre_counts`.
         pub genre_counts: Vec<GenreCount>,
         /// Artists served by `artists_in_genre` and `artists_in_genre_page`
@@ -1644,6 +1648,7 @@ pub mod mocks {
                 smart_list_counts: Vec::new(),
                 folder_track_counts: std::collections::HashMap::new(),
                 last_full_scan: None,
+                last_full_scan_shared: None,
                 genre_counts: Vec::new(),
                 genre_artists: Vec::new(),
                 genre_albums: Vec::new(),
@@ -2042,13 +2047,15 @@ pub mod mocks {
             &self,
         ) -> Result<Option<riff_backend::app::store::FullScanSummary>, StoreError> {
             self.record(LibraryQueryCall::LastFullScan);
-            Ok(self
-                .last_full_scan
-                .map(|at| riff_backend::app::store::FullScanSummary {
-                    at,
-                    files: 0,
-                    errors: 0,
-                }))
+            let stamp = self
+                .last_full_scan_shared
+                .as_ref()
+                .map_or(self.last_full_scan, |cell| *lock_cell(cell));
+            Ok(stamp.map(|at| riff_backend::app::store::FullScanSummary {
+                at,
+                files: 0,
+                errors: 0,
+            }))
         }
 
         fn subdirs_with_audio(&self, folder: &Path) -> Result<Vec<PathBuf>, StoreError> {
@@ -2564,7 +2571,7 @@ pub mod mocks {
         /// A fake that yields `outcomes` from `poll` in order.
         pub fn with_outcomes(outcomes: Vec<TagEditOutcome>) -> Self {
             let fake = Self::new();
-            *fake.outcomes.lock().unwrap() = outcomes.into();
+            *lock_cell(&fake.outcomes) = outcomes.into();
             fake
         }
 
@@ -2576,7 +2583,7 @@ pub mod mocks {
         }
 
         pub fn requests(&self) -> Vec<TagEditRequest> {
-            self.submitted.lock().unwrap().clone()
+            lock_cell(&self.submitted).clone()
         }
     }
 
@@ -2588,11 +2595,11 @@ pub mod mocks {
 
     impl TagEdits for FakeTagEdits {
         fn submit(&self, request: TagEditRequest) {
-            self.submitted.lock().unwrap().push(request);
+            lock_cell(&self.submitted).push(request);
         }
 
         fn poll(&self) -> Option<TagEditOutcome> {
-            self.outcomes.lock().unwrap().pop_front()
+            lock_cell(&self.outcomes).pop_front()
         }
     }
 
@@ -2610,7 +2617,7 @@ pub mod mocks {
     impl RecordingPasses {
         /// Serve one settled report from the next `poll`.
         pub fn serve_report(&self, report: riff_backend::app::replaygain_pass::PassReport) {
-            self.outcomes.lock().unwrap().push_back(report);
+            lock_cell(&self.outcomes).push_back(report);
         }
 
         /// A recorder that already has one settled report queued.
@@ -2622,23 +2629,23 @@ pub mod mocks {
 
         /// Set the `(done, total)` the next `poll_progress` answers.
         pub fn serve_progress(&self, done: usize, total: usize) {
-            *self.progress.lock().unwrap() = (done, total);
+            *lock_cell(&self.progress) = (done, total);
         }
     }
 
     impl riff_backend::app::pass_service::Passes for crate::mocks::RecordingPasses {
         fn submit(&self, command: riff_backend::app::replaygain_pass::PassCommand) {
-            self.submitted.lock().unwrap().push(command);
+            lock_cell(&self.submitted).push(command);
         }
         fn cancel(&self) {}
         fn is_running(&self) -> bool {
             false
         }
         fn poll(&self) -> Option<riff_backend::app::replaygain_pass::PassReport> {
-            self.outcomes.lock().unwrap().pop_front()
+            lock_cell(&self.outcomes).pop_front()
         }
         fn poll_progress(&self) -> (usize, usize) {
-            *self.progress.lock().unwrap()
+            *lock_cell(&self.progress)
         }
     }
 
@@ -2679,7 +2686,7 @@ pub mod mocks {
         }
 
         pub fn requested(&self) -> Vec<(TrackId, PathBuf, RequestedSize)> {
-            self.requested.lock().unwrap().clone()
+            lock_cell(&self.requested).clone()
         }
 
         pub fn clear_calls(&self) -> usize {
@@ -2688,7 +2695,7 @@ pub mod mocks {
 
         /// Queue one settled outcome for the next `poll_cache_clear`.
         pub fn serve_clear(&self, outcome: ClearCacheOutcome) {
-            self.clear_outcomes.lock().unwrap().push_back(outcome);
+            lock_cell(&self.clear_outcomes).push_back(outcome);
         }
 
         /// Queue one settled cover answer for the next `poll`: pixels for a
@@ -2699,10 +2706,7 @@ pub mod mocks {
             size: RequestedSize,
             cover: Option<DecodedCover>,
         ) {
-            self.answers
-                .lock()
-                .unwrap()
-                .push_back((track_id, size, cover));
+            lock_cell(&self.answers).push_back((track_id, size, cover));
         }
     }
 
@@ -2714,15 +2718,9 @@ pub mod mocks {
 
     impl Covers for RecordingCovers {
         fn request(&self, track_id: TrackId, path: PathBuf, size: RequestedSize) {
-            self.requested
-                .lock()
-                .unwrap()
-                .push((track_id.clone(), path, size));
+            lock_cell(&self.requested).push((track_id.clone(), path, size));
             if let Some(cover) = self.auto_answer.clone() {
-                self.answers
-                    .lock()
-                    .unwrap()
-                    .push_back((track_id, size, cover));
+                lock_cell(&self.answers).push_back((track_id, size, cover));
             }
         }
 
@@ -2732,11 +2730,11 @@ pub mod mocks {
         fn request_folder(&self, folder: &std::path::Path, size: RequestedSize) {
             let folder = folder.to_path_buf();
             let id = TrackId::from_path(&folder);
-            self.requested.lock().unwrap().push((id, folder, size));
+            lock_cell(&self.requested).push((id, folder, size));
         }
 
         fn poll(&self) -> Vec<(TrackId, RequestedSize, Option<DecodedCover>)> {
-            let mut answers = self.answers.lock().unwrap();
+            let mut answers = lock_cell(&self.answers);
             answers.drain(..).collect()
         }
 
@@ -2745,7 +2743,7 @@ pub mod mocks {
         }
 
         fn poll_cache_clear(&self) -> Option<ClearCacheOutcome> {
-            self.clear_outcomes.lock().unwrap().pop_front()
+            lock_cell(&self.clear_outcomes).pop_front()
         }
     }
 

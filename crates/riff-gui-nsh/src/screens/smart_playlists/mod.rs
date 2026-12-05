@@ -73,6 +73,7 @@ fn builtin_stage(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                             model,
                             state,
                             RowMode::Playlist,
+                            0,
                             facts,
                             crate::shell::Focus::OFF,
                         )
@@ -175,6 +176,7 @@ fn custom_list_stage(model: Stored<UiModel>, state: UiState) -> impl IntoElement
                         model,
                         state,
                         RowMode::Playlist,
+                        0,
                         facts,
                         crate::shell::Focus::OFF,
                     )

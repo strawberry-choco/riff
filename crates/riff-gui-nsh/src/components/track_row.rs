@@ -156,17 +156,28 @@ impl RowMode {
     }
 }
 
+/// The row's cursor slot: its listing's stage column (the
+/// [`crate::model::stage_plan_parts`] index the listing is drawn in) and the
+/// row's index in that listing. The flat and album-listing stages are the
+/// plan's single column, 0; a browse plan's Tracks column carries its own
+/// index.
+#[must_use]
+pub(crate) fn row_slot(column: usize, index: usize) -> Slot {
+    Slot::Stage { column, row: index }
+}
+
 /// One track row: band, favorite heart, the mode's identity cell (cover or
 /// number), the mode's text columns, duration, the missing and playing
-/// markers.
+/// markers. `column` is the stage column the listing is drawn in.
 pub fn row_of(
     model: Stored<UiModel>,
     state: UiState,
     mode: RowMode,
+    column: usize,
     facts: impl Fn() -> TrackRowView + Clone + 'static,
     focus: Focus,
 ) -> impl IntoElement {
-    row_of_in(model, state, mode, facts, focus, None)
+    row_of_in(model, state, mode, column, facts, focus, None)
 }
 
 /// The row inside a user playlist: the same anatomy plus the menu's Remove
@@ -175,6 +186,7 @@ pub fn row_of_in(
     model: Stored<UiModel>,
     state: UiState,
     mode: RowMode,
+    column: usize,
     facts: impl Fn() -> TrackRowView + Clone + 'static,
     focus: Focus,
     playlist: Option<PlaylistId>,
@@ -209,7 +221,7 @@ pub fn row_of_in(
     let missing_facts = facts.clone();
     let focused = {
         let facts = facts.clone();
-        move || focus.is(Slot::List(facts().index))
+        move || focus.is(row_slot(column, facts().index))
     };
     let title_facts = facts.clone();
     let artist_facts = facts.clone();
@@ -283,7 +295,7 @@ pub fn row_of_in(
             crate::menus::track::open_track_menu(model, subject, event.page_position);
         })
         .children(cells);
-    crate::shell::ring_when(row, focused, palette)
+    crate::shell::tab_ring(crate::shell::ring_when(row, focused, palette), palette)
 }
 
 /// The row's art: the 32 px tile the library and playlist listings lead
@@ -539,6 +551,20 @@ mod tests {
             favorite: false,
             missing: false,
         }
+    }
+
+    #[test]
+    fn a_rows_ring_names_the_stage_column_it_is_drawn_in() {
+        assert_eq!(
+            row_slot(2, 7),
+            Slot::Stage { column: 2, row: 7 },
+            "a browse plan's Tracks column keeps its plan index"
+        );
+        assert_eq!(
+            row_slot(0, 0),
+            Slot::Stage { column: 0, row: 0 },
+            "the flat and album listings are the single column"
+        );
     }
 
     #[test]

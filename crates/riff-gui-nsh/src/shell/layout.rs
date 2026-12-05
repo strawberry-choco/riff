@@ -45,8 +45,13 @@ pub fn install(model: Stored<UiModel>) -> impl IntoElement {
     // over it and never see the signal itself.
     let position = signal(None::<super::Slot>);
     let focus = super::Focus::on(position);
-    keyboard(model, state, position, search, list);
-    clear_list_focus_on_stage_switch(state, position);
+    // The neutral anchor the arrows leave the platform's keyboard focus on:
+    // a stale Tab focus would otherwise press the control or row it was on
+    // when Enter or Space arrives. It is one transparent, unlabelled point,
+    // painted by nothing; among the shell's own stops it comes last.
+    let anchor = element_ref();
+    keyboard(model, state, position, search, list, anchor);
+    normalize_focus(state, position);
     let nav = state.nav;
     let editing = state.smart_editing;
     let branch = computed(move || ShellBranch::of(&nav.get(), editing.get()));
@@ -73,6 +78,21 @@ pub fn install(model: Stored<UiModel>) -> impl IntoElement {
                 .child(queue_layer(model, state, now_playing)),
         )
         .child(player_bar::bar(model, state, focus))
+        // The neutral anchor, last in tree order: one transparent point out
+        // of the layout's flow. A zero-sized view is not `shown`, so the
+        // focus call would ignore it; a point is shown, paints nothing,
+        // takes no pointer, and adds no height.
+        .child(
+            view()
+                .element_ref(&anchor)
+                .focusable(true)
+                .absolute()
+                .left(px(0.0))
+                .top(px(0.0))
+                .w(px(1.0))
+                .h(px(1.0))
+                .pointer_events(PointerEvents::BoxNone),
+        )
         .on_file_drop(move |event: &FileDropEvent| {
             crate::platform::library_paths::accept_drop(model, state, &event.uris);
         })
@@ -200,22 +220,42 @@ fn middle(
             },
         }))
 }
-/// The phantom-segment cleanup (N6's carried-forward flag): a stage switch
-/// unmounts the rows the traversal focused, and the focus naming a row of a
-/// dead stage left the arrows walking an invisible segment. Every nav move
-/// clears the listing segment, not just Escape — the chrome and sidebar
-/// segments survive it, as they did when each had its own signal. The search
-/// retarget keeps the listing (its rows move under an unchanged focus, which
-/// the egui frame also kept) — the cleanup reads only the nav.
-fn clear_list_focus_on_stage_switch(state: UiState, position: Signal<Option<super::Slot>>) {
-    let nav = state.nav;
+/// The one cursor-hygiene effect: it observes every signal that can move a
+/// segment's shape and maps the current cursor onto the live shape — the
+/// chrome's availability, a shrunken listing, a column that emptied, a
+/// closed queue. A nav move is a stage switch: stage and queue rows unmount,
+/// so they clear while the chrome and sidebar slots survive (clamped if
+/// their own shape moved).
+///
+/// The read of `position` is untracked and the write is skipped when the
+/// normalized slot is unchanged, so the effect never retriggers itself.
+fn normalize_focus(state: UiState, position: Signal<Option<super::Slot>>) {
+    let last_nav = stored(None::<NavView>);
     effect(move || {
-        let _ = nav.get();
-        // Untracked: the effect answers the nav, and a tracked read here would
-        // make its own write re-run it and clear the segment the arrows just
-        // entered.
-        if matches!(position.get_untracked(), Some(super::Slot::List(_))) {
-            position.set(None);
+        let nav = state.nav.get();
+        // Every signal whose write can change the shape: the search needle
+        // shrinks the flat listing, a detail replaces a list's rows, the
+        // fold empties the sidebar, a folder expands or collapses, and the
+        // queue opens or closes under a queue row.
+        let _ = state.search.get();
+        let _ = state.queue_open.get();
+        let _ = state.playlist_detail.get();
+        let _ = state.smart_list_detail.get();
+        let _ = state.custom_list_total.get();
+        let _ = state.folder_open.get();
+        let switched = last_nav.replace(Some(nav.clone())) != Some(nav.clone());
+        let at = position.get_untracked();
+        let kept = if switched {
+            match at {
+                Some(super::Slot::Stage { .. } | super::Slot::Queue(_)) | None => None,
+                Some(surviving) => Some(surviving),
+            }
+        } else {
+            at
+        };
+        let next = super::normalize(kept, &super::shape(&state));
+        if next != at {
+            position.set(next);
         }
     });
 }
@@ -243,29 +283,21 @@ fn keyboard(
     focus: Signal<Option<super::Slot>>,
     search: ElementRef,
     list: ElementRef,
+    anchor: ElementRef,
 ) {
-    // The sidebar's rows, as the traversal counts them: the fold and the
-    // playlists move the count, so every step reads it fresh.
-    let row_count = move || {
-        let flags = state.settings.get().flags;
-        sidebar::nav_rows(
-            &state.sidebar.get(),
-            flags.smart_lists_collapsed,
-            flags.advanced_mode,
-            &state.custom_lists.get(),
-        )
-        .len()
-    };
-
-    // The list's rows: the listing's total, the same signal the virtual
-    // list sizes itself with.
-    let list_count = move || state.list_total.get();
-
+    // The step's shape is read fresh every time: the fold and the playlists
+    // move the sidebar count, the listing moves the stage's rows, the nav
+    // moves which chrome slots exist.
     let reveal = list;
-    let step_traversal = move |delta: i32| {
-        let next = super::step(focus.get(), delta, row_count(), list_count());
-        focus.set(Some(next));
-        if let super::Slot::List(row) = next {
+    let step_traversal = move |dir: super::Dir| {
+        let shape: super::Shape = super::shape(&state);
+        let next = super::step(focus.get(), dir, &shape);
+        focus.set(next);
+        // The arrows own the cursor; leaving the platform's keyboard focus
+        // on the anchor keeps a stale Tab stop from pressing itself when
+        // Enter or Space arrives.
+        anchor.focus();
+        if let Some(super::Slot::Stage { row, .. }) = next {
             reveal.scroll_to_index(
                 u32::try_from(row).unwrap_or(u32::MAX),
                 percentage(0.5),
@@ -277,8 +309,8 @@ fn keyboard(
 
     on_key("space", move |_| match focus.get() {
         Some(super::Slot::Sidebar(row)) => sidebar::activate(model, row),
-        Some(super::Slot::List(_)) => select_focused(model, state, focus),
-        Some(super::Slot::Chrome(_)) | None => model.with(|m| {
+        Some(super::Slot::Stage { .. }) => select_focused(model, state, focus),
+        Some(super::Slot::Chrome(_) | super::Slot::Queue(_)) | None => model.with(|m| {
             let session = m.rt.playback.lock_or_recover();
             if session.playback_state == riff_backend::app::state::PlaybackState::Playing {
                 m.rt.ui_transport.pause();
@@ -289,9 +321,23 @@ fn keyboard(
     });
     on_key("enter", move |_| match focus.get() {
         Some(super::Slot::Sidebar(row)) => sidebar::activate(model, row),
-        Some(super::Slot::List(_)) => select_focused(model, state, focus),
-        Some(super::Slot::Chrome(_)) | None => {}
+        Some(super::Slot::Stage { .. }) => select_focused(model, state, focus),
+        Some(super::Slot::Chrome(_) | super::Slot::Queue(_)) | None => {}
     });
+    // Tab and Shift+Tab own the platform's focus and nothing in the app:
+    // the cursor clears (only the native ring shows), and `pass_through`
+    // lets the key still move the focus.
+    for key in ["tab", "shift+tab"] {
+        on_key_with(
+            key,
+            nsh_core::element::KeyOptions {
+                when: When::Always,
+                pass_through: true,
+                ..nsh_core::element::KeyOptions::default()
+            },
+            move |_| focus.set(None),
+        );
+    }
     on_key("mod+k", move |_| {
         focus.set(None);
         search.focus();
@@ -314,10 +360,10 @@ fn keyboard(
             focus.set(None);
         },
     );
-    on_key("left", move |_| step_traversal(-1));
-    on_key("right", move |_| step_traversal(1));
-    on_key("up", move |_| step_traversal(-1));
-    on_key("down", move |_| step_traversal(1));
+    on_key("left", move |_| step_traversal(super::Dir::Left));
+    on_key("right", move |_| step_traversal(super::Dir::Right));
+    on_key("up", move |_| step_traversal(super::Dir::Up));
+    on_key("down", move |_| step_traversal(super::Dir::Down));
     #[cfg(debug_assertions)]
     debug_keys(model, state, list);
     #[cfg(not(debug_assertions))]
@@ -415,17 +461,17 @@ fn new_smart_list(_: Stored<UiModel>, state: UiState, _: ElementRef) {
     crate::screens::smart_playlists::editor::create_new(state);
 }
 
-/// Enter or Space on a traversal-focused list row: the row's press write
-/// (the egui click's same selection), read at the focused index. The read
+/// Enter or Space on a traversal-focused stage row: the row's press write
+/// (the egui click's same selection), read at the focused row. The read
 /// follows the stage the nav names — an album's tracks stage selects out
 /// of its display copy, the flat stage out of the seam.
 fn select_focused(model: Stored<UiModel>, state: UiState, focus: Signal<Option<super::Slot>>) {
-    if let Some(super::Slot::List(index)) = focus.get() {
+    if let Some(super::Slot::Stage { row, .. }) = focus.get() {
         let kind = match crate::model::stage_of(&state.nav.get()) {
             Some(StageKind::Tracks { .. }) => crate::screens::library::list::Listing::Album,
             _ => crate::screens::library::list::Listing::Flat,
         };
-        let track = model.with(|m| crate::screens::library::list::track_at(m, index, kind));
+        let track = model.with(|m| crate::screens::library::list::track_at(m, row, kind));
         if let Some(track) = track {
             crate::components::track_row::select_track(model, track.id.clone());
         }

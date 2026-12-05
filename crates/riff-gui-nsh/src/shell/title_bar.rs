@@ -28,8 +28,7 @@ use crate::theme::motion::MotionWash;
 use crate::theme::tokens;
 use crate::theme::type_roles::TypeRole;
 
-use super::focus;
-use super::ring;
+use super::{ChromeSlot, ring, tab_ring};
 
 /// The window's chrome: the platform's title bar hidden and reserved at the
 /// token height, so the strip below is the only bar and the system's
@@ -74,7 +73,7 @@ pub fn bar(
         .test_id("titlebar")
         .child(left_cluster(palette, state))
         .child(search_field(model, state, search, focus))
-        .child(right_flank(model, state))
+        .child(right_flank(model, state, focus))
 }
 
 /// The left cluster: the brand, then the status line, on the flank that
@@ -99,7 +98,7 @@ fn left_cluster(palette: Signal<Palette>, state: UiState) -> impl IntoElement {
 /// strip's former right inset, and its minimum width is that same region:
 /// when the window narrows far enough, the field gives up its own width
 /// before the flank lets it slide under the platform's buttons.
-fn right_flank(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
+fn right_flank(model: Stored<UiModel>, state: UiState, focus: super::Focus) -> impl IntoElement {
     let palette = state.palette;
     view()
         .flex_1()
@@ -108,7 +107,7 @@ fn right_flank(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
         .items_center()
         .justify_end()
         .pr(move || title_bar().right + px(tokens::SPACE_LG))
-        .child(settings_button(model, state, palette))
+        .child(settings_button(model, state, focus, palette))
 }
 
 /// The Settings control: the gear alone at the bar's right end, the
@@ -116,9 +115,10 @@ fn right_flank(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
 fn settings_button(
     model: Stored<UiModel>,
     state: UiState,
+    focus: super::Focus,
     palette: Signal<Palette>,
 ) -> impl IntoElement {
-    view()
+    let button = view()
         .on_press(move || crate::screens::settings::open(model, state))
         .test_id("settings-open")
         .label("Settings")
@@ -128,7 +128,8 @@ fn settings_button(
         .hover(|s| s.bg(move || palette.get().row_hover))
         .child(icon(Icon::Settings, tokens::ICON_CHROME, move || {
             palette.get().ink_2
-        }))
+        }));
+    tab_ring(ring(button, ChromeSlot::Settings, focus, palette), palette)
 }
 
 /// The brand cluster: the equalizer mark, then the "riff" wordmark — the
@@ -198,31 +199,34 @@ fn search_field(
     let query_write = query;
     let query_clear = query;
     let search_ref = *search;
-    ring(
-        input()
-            .element_ref(search)
-            .value(query)
-            .on_change(move |text: &str| {
-                query_write.set(text.to_owned());
-                crate::screens::library::search::query_input(model, text);
-            })
-            .on_key_down(move |event: &nsh_core::keyboard::KeyEvent| {
-                if event.key == "Escape" {
-                    query_clear.set(String::new());
-                    crate::screens::library::search::escape(model, search_ref);
-                }
-            })
-            .placeholder("Search")
-            .test_id("search")
-            .label("Search")
-            .role_body()
-            .w(px(tokens::SIDEBAR_W))
-            .p(px(tokens::SPACE_MD))
-            .rounded(px(tokens::RADIUS_FULL))
-            .bg(move || palette.get().surface_2)
-            .text_color(move || palette.get().ink),
-        focus::SEARCH,
-        focus,
+    tab_ring(
+        ring(
+            input()
+                .element_ref(search)
+                .value(query)
+                .on_change(move |text: &str| {
+                    query_write.set(text.to_owned());
+                    crate::screens::library::search::query_input(model, text);
+                })
+                .on_key_down(move |event: &nsh_core::keyboard::KeyEvent| {
+                    if event.key == "Escape" {
+                        query_clear.set(String::new());
+                        crate::screens::library::search::escape(model, search_ref);
+                    }
+                })
+                .placeholder("Search")
+                .test_id("search")
+                .label("Search")
+                .role_body()
+                .w(px(tokens::SIDEBAR_W))
+                .p(px(tokens::SPACE_MD))
+                .rounded(px(tokens::RADIUS_FULL))
+                .bg(move || palette.get().surface_2)
+                .text_color(move || palette.get().ink),
+            ChromeSlot::Search,
+            focus,
+            palette,
+        ),
         palette,
     )
 }

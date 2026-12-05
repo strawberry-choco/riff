@@ -1519,6 +1519,22 @@ pub(crate) fn BrowseProbeApp() -> impl IntoElement {
         .chain(fillers.iter().cloned())
         .collect();
 
+    // The artists root runs past the viewport (the reveal proof steps the
+    // cursor deep), with the seeded three first so every walk's row indices
+    // stay put. The fillers carry no albums: only the root lists them.
+    let artists: Vec<Artist> = seed
+        .artists
+        .iter()
+        .map(|(name, albums)| Artist {
+            name: name.clone(),
+            albums: albums.clone(),
+        })
+        .chain((0..40).map(|at| Artist {
+            name: format!("Reveal Artist {at:02}"),
+            albums: Vec::new(),
+        }))
+        .collect();
+
     let views = SessionViews::new(
         Box::new(crate::mocks::MockLibraryQueryStore {
             library: flat_rows
@@ -1530,14 +1546,7 @@ pub(crate) fn BrowseProbeApp() -> impl IntoElement {
             // Neon Tide rows.
             search: album_rows_for(ARTIST_A, ALBUM_A1),
             matching_searches: vec!["neon".to_owned()],
-            artists: seed
-                .artists
-                .iter()
-                .map(|(name, albums)| Artist {
-                    name: name.clone(),
-                    albums: albums.clone(),
-                })
-                .collect(),
+            artists,
             albums: albums_of(ARTIST_A),
             paged_albums: seed
                 .albums
@@ -1973,6 +1982,217 @@ fn the_genres_walk_reaches_the_tracks() {
         .expect("the genre-scoped tracks");
     app.wait_for("id:column-genres >> label:Ambient")
         .expect("the root column stays at the left edge");
+}
+
+/// Steps the traversal from nothing into the active stage's last non-empty
+/// column: the eleven chrome slots, the sidebar's first row, then Right.
+fn focus_browse_stage(app: &mut Headless) {
+    for _ in 0..(11 + 1) {
+        app.press_key("down").unwrap();
+    }
+    app.press_key("right").unwrap();
+}
+
+/// The browse columns from the keyboard: the artists column's rows paint the
+/// cursor ring, Enter on an artist mirrors the press and leaves the cursor on
+/// the album column it opened, Enter on the album reaches the Tracks column,
+/// Left/Right walk the plan, and the Tracks rows keep their select verb.
+#[test]
+fn browse_entity_rows_ring_and_enter_drills_into_the_next_column() {
+    let (mut app, borders) = ring_probe();
+    let ring = ring_color(riff_gui_nsh::theme::Palette::dark());
+    app.press("id:nav-artists").unwrap();
+    app.wait_for("id:column-artists >> label:Paper Lanterns")
+        .expect("the artists root");
+    focus_browse_stage(&mut app);
+
+    let artists_row = app
+        .screen()
+        .id("id:column-artists >> id:entity-row >> nth=0")
+        .unwrap();
+    assert_eq!(
+        top_border(&borders, artists_row),
+        ring,
+        "the traversal cursor rings the artists row"
+    );
+
+    app.press_key("enter").unwrap();
+    app.wait_for("id:column-artist-albums >> label:Neon Tide")
+        .expect("Enter drilled into the artist's albums");
+    let albums_row = app
+        .screen()
+        .id("id:column-artist-albums >> id:entity-row >> nth=0")
+        .unwrap();
+    assert_eq!(
+        top_border(&borders, albums_row),
+        ring,
+        "the cursor moved to the newly opened column's first row"
+    );
+    assert_ne!(
+        top_border(
+            &borders,
+            app.screen()
+                .id("id:column-artists >> id:entity-row >> nth=0")
+                .unwrap()
+        ),
+        ring,
+        "the parent column's row no longer holds the cursor"
+    );
+
+    app.press_key("enter").unwrap();
+    app.wait_for("id:column-tracks >> text:Neon One")
+        .expect("Enter on the album reached the Tracks column");
+    let track_row = app
+        .screen()
+        .id("id:column-tracks >> id:track-row >> nth=0")
+        .unwrap();
+    assert_eq!(
+        top_border(&borders, track_row),
+        ring,
+        "the Tracks column is reachable at the end of the drill"
+    );
+
+    app.press_key("left").unwrap();
+    let albums_again = app
+        .screen()
+        .id("id:column-artist-albums >> id:entity-row >> nth=0")
+        .unwrap();
+    assert_eq!(
+        top_border(&borders, albums_again),
+        ring,
+        "Left moves to the previous column"
+    );
+    assert_ne!(
+        top_border(
+            &borders,
+            app.screen()
+                .id("id:column-tracks >> id:track-row >> nth=0")
+                .unwrap()
+        ),
+        ring,
+        "the Tracks column lets the cursor go"
+    );
+    app.press_key("right").unwrap();
+    let track_again = app
+        .screen()
+        .id("id:column-tracks >> id:track-row >> nth=0")
+        .unwrap();
+    assert_eq!(
+        top_border(&borders, track_again),
+        ring,
+        "Right returns to the later column"
+    );
+
+    app.press_key("down").unwrap();
+    app.press_key("enter").unwrap();
+    app.wait_for("id:inspector >> text:Neon Two")
+        .expect("Enter on a focused track row selects it");
+
+    // Left walks back through the plan to the sidebar, and Right re-enters
+    // at the last non-empty column with the row clamped.
+    app.press_key("left").unwrap();
+    app.press_key("left").unwrap();
+    app.press_key("left").unwrap();
+    app.press_key("right").unwrap();
+    let clamped = app
+        .screen()
+        .id("id:column-tracks >> id:track-row >> nth=1")
+        .unwrap();
+    assert_eq!(
+        top_border(&borders, clamped),
+        ring,
+        "the sidebar enters the Tracks column with its row clamped"
+    );
+}
+
+/// The genres plan is four columns deep: genre, its artists, an artist's
+/// albums, and the genre-scoped Tracks column. Enter walks all four from the
+/// keyboard and the last Enter selects the focused track.
+#[test]
+fn the_genres_drill_reaches_the_tracks_column_from_the_keyboard() {
+    let (mut app, borders) = ring_probe();
+    let ring = ring_color(riff_gui_nsh::theme::Palette::dark());
+    app.press("id:nav-genres").unwrap();
+    app.wait_for("id:column-genres >> label:Ambient")
+        .expect("the genres root");
+    focus_browse_stage(&mut app);
+
+    app.press_key("enter").unwrap();
+    app.wait_for("id:column-genre-artists >> label:Paper Lanterns")
+        .expect("Enter drilled into the genre's artists");
+    app.press_key("enter").unwrap();
+    app.wait_for("id:column-genre-artist-albums >> label:Neon Tide")
+        .expect("Enter drilled into the artist's genre albums");
+    app.press_key("enter").unwrap();
+    app.wait_for("id:column-tracks >> text:Neon One")
+        .expect("Enter drilled into the genre-scoped tracks");
+
+    let tracks = app
+        .screen()
+        .id("id:column-tracks >> id:track-row >> nth=0")
+        .unwrap();
+    assert_eq!(
+        top_border(&borders, tracks),
+        ring,
+        "the fourth column holds the cursor"
+    );
+    app.press_key("enter").unwrap();
+    app.wait_for("id:inspector >> text:Neon One")
+        .expect("Enter on the focused track selects it");
+}
+
+/// A column reveals its own focused row: stepping past the artists root's
+/// viewport scrolls the row into view.
+#[test]
+fn browse_entity_columns_reveal_the_focused_row() {
+    let mut app = start_browse();
+    app.press("id:nav-artists").unwrap();
+    app.wait_for("id:column-artists >> label:Paper Lanterns")
+        .expect("the artists root");
+    assert_eq!(
+        app.screen().count("label:Reveal Artist 35").unwrap(),
+        0,
+        "row 38 starts outside the viewport and its overscan"
+    );
+
+    focus_browse_stage(&mut app);
+    for _ in 0..38 {
+        app.press_key("down").unwrap();
+    }
+    app.wait_for("label:Reveal Artist 35")
+        .expect("the focused row is scrolled into view");
+}
+
+/// The sort headers are native Tab stops with the palette ring, and Enter
+/// takes or reverses the column's order. The entity A–Z control follows the
+/// same rule and re-sorts its column.
+#[test]
+fn tab_reaches_the_sort_headers_and_enter_toggles_the_order() {
+    let (mut app, borders) = ring_probe();
+    let ring = ring_color(riff_gui_nsh::theme::Palette::dark());
+
+    app.wait_for("id:header-artist").unwrap();
+    tab_until_ring(&mut app, &borders, "id:header-artist", ring);
+    app.press_key("enter").unwrap();
+    app.wait_for("text:Artist \u{2191}")
+        .expect("Enter takes the artist column's ascending order");
+    app.press_key("enter").unwrap();
+    app.wait_for("text:Artist \u{2193}")
+        .expect("a second Enter reverses it");
+
+    app.press("id:nav-artists").unwrap();
+    app.wait_for("id:column-artists >> label:Paper Lanterns")
+        .expect("the artists root");
+    app.wait_for("id:entity-sort").unwrap();
+    // One arrow step moves the platform's keyboard focus to the shell's
+    // anchor, so Tab starts from a live stop after the stage switch.
+    app.press_key("down").unwrap();
+    tab_until_ring(&mut app, &borders, "id:entity-sort", ring);
+    app.press_key("enter").unwrap();
+    app.wait_for("id:entity-sort >> text:Z\u{2013}A")
+        .expect("Enter flips the entity column's direction");
+    app.wait_for("id:column-artists >> label:Reveal Artist 39")
+        .expect("the entity rows re-sort with the new direction");
 }
 
 /// The search: the titlebar field's write filters the flat listing in real

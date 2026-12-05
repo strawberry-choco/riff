@@ -296,10 +296,13 @@ pub fn row_of_in(
             crate::menus::track::open_track_menu(model, subject, event.page_position);
         })
         .children(cells);
-    // The cursor ring's reactive base must be applied last: the Tab helper's
-    // transparent rest colour would otherwise paint over it. The
-    // `focus_visible` state style still wins while a native Tab focus holds
-    // the row, so both rings share the one token.
+    // Both rings share one treatment through two independent mechanisms:
+    // `tab_ring` reserves the rest border and paints the native-focus state,
+    // `ring_when` binds the cursor colour. The order is not load-bearing —
+    // the Tab helper's rest colour is static while the cursor colour is a
+    // bound part, and statics resolve before bound parts, so the cursor
+    // colour wins either way; the `focus_visible` variant still wins while
+    // a native Tab focus holds the row.
     crate::shell::ring_when(crate::shell::tab_ring(row, palette), focused, palette)
 }
 

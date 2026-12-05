@@ -28,13 +28,13 @@ use riff_backend::app::StubThumbnailCache;
 use riff_backend::app::events::BackendEvents;
 use riff_backend::app::preferences::{Preferences, WindowGeometry};
 use riff_backend::app::state::PlaybackSession;
-use riff_backend::app::store::StoreChanged;
+use riff_backend::app::store::{CustomSmartPlaylist, StoreChanged};
 use riff_backend::app::transport::ChannelTransport;
 use riff_backend::app::views::SessionViews;
 use riff_backend::composition::AppRuntime;
 use riff_backend::domain::{
-    PlaybackCommand, PlaybackPosition, PlaybackQueue, PlaybackState, PlaylistId, SmartPlaylistKind,
-    TrackId,
+    PlaybackCommand, PlaybackPosition, PlaybackQueue, PlaybackState, Playlist, PlaylistId,
+    SmartPlaylistKind, TrackId,
 };
 use riff_gui_nsh::bridge::{UiModel, install};
 
@@ -45,6 +45,7 @@ use crate::mocks::{
     MockSettingsStore, RecordingCovers, RecordingPasses, SettingsCall,
 };
 use crate::nsh_bridge_tests::spawn_command_applier;
+use crate::nsh_flow_tests::FlowPlaylists;
 
 /// The frame the restore probe's store carries, small enough to fit the
 /// headless display's visible bounds untouched.
@@ -3053,4 +3054,661 @@ fn space_on_a_focused_flat_row_selects_it_and_does_not_play() {
         0,
         "Space on a row must not fall through to playback"
     );
+}
+
+// --- The keyboard-navigation list probe (ticket 04) -------------------------
+
+/// The playlist probe's rows: enough tracks to fill more than one viewport,
+/// so a reveal has somewhere to scroll, with one dangling entry in the
+/// middle to prove the reorder/removal verbs a missing row keeps.
+const LIST_ROWS: usize = 30;
+/// The playlist position of the entry the store cannot resolve.
+const MISSING_AT: usize = 6;
+
+fn probe_playlist_id() -> PlaylistId {
+    PlaylistId("probe-list".to_owned())
+}
+
+fn probe_custom_id() -> PlaylistId {
+    PlaylistId("probe-picks".to_owned())
+}
+
+fn list_track(index: usize) -> Track {
+    // The store's validity rule checks that the file exists, so the probe's
+    // tracks point at the test binary itself while keeping unique ids: the
+    // header's whole-list Play takes the valid verdicts.
+    let existing = std::env::current_exe().expect("the test binary exists");
+    let mut track = crate::test_utils::create_test_track_with_metadata(
+        &format!("/music/list/{index:03}.wav"),
+        existing.to_str().unwrap_or_default(),
+        "List Artist",
+        &format!("List {index:03}"),
+        "List Album",
+    );
+    track.metadata.track_number = u32::try_from(index + 1).ok();
+    track
+}
+
+fn list_tracks() -> Vec<Track> {
+    (0..LIST_ROWS).map(list_track).collect()
+}
+
+/// The playlist's entries: every known track in order, with one id the store
+/// cannot resolve inserted at [`MISSING_AT`].
+fn playlist_entries(tracks: &[Track]) -> Vec<TrackId> {
+    let mut ids: Vec<TrackId> = tracks.iter().map(|track| track.id.clone()).collect();
+    ids.insert(MISSING_AT, TrackId("/music/list/missing.wav".to_owned()));
+    ids
+}
+
+/// A track id's short name — the file stem the readouts compare.
+fn short_id(id: &str) -> String {
+    id.rsplit('/')
+        .next()
+        .unwrap_or(id)
+        .trim_end_matches(".wav")
+        .to_owned()
+}
+
+/// The playlist probe: the mock runtime with a mutating playlist store
+/// (`FlowPlaylists`) seeded with [`LIST_ROWS`] resolved tracks and one
+/// dangling entry, plus a built-in smart list and a saved custom list over
+/// the same rows. Readouts expose the store's order and the playback view.
+#[component]
+pub(crate) fn PlaylistProbeApp() -> impl IntoElement {
+    let tracks = list_tracks();
+    let library_ids: Vec<TrackId> = tracks.iter().map(|track| track.id.clone()).collect();
+    let playback = Arc::new(Mutex::new(PlaybackSession::default()));
+    let (cmd_tx, cmd_rx) = unbounded::<PlaybackCommand>();
+    spawn_command_applier(cmd_rx, Arc::clone(&playback), library_ids);
+
+    let backend_events = Arc::new(Mutex::new(BackendEvents::default()));
+    let (_change_tx, change_rx) = unbounded::<StoreChanged>();
+    backend_events
+        .lock_or_recover()
+        .subscribe_to_backend_changes(change_rx);
+    let (_notice_tx, notice_rx) = unbounded::<String>();
+    backend_events
+        .lock_or_recover()
+        .subscribe_playback_notices(notice_rx);
+
+    let settings_store = MockSettingsStore::default();
+    let library = Arc::new(Mutex::new(
+        riff_backend::app::state::LibrarySession::default(),
+    ));
+    let preferences = Preferences::hydrate(
+        &playback,
+        &library,
+        &settings_store,
+        &ChannelTransport::new(unbounded().0),
+        &Arc::new(Mutex::new(None)),
+    );
+
+    let library_map: HashMap<TrackId, Track> = tracks
+        .iter()
+        .map(|track| (track.id.clone(), track.clone()))
+        .collect();
+    let mut playlist = Playlist::new(probe_playlist_id(), "Probe Mix".to_owned());
+    playlist.tracks = playlist_entries(&tracks);
+    let playlists = FlowPlaylists::seeded(vec![playlist], tracks.clone());
+    let views = SessionViews::new(
+        Box::new(MockLibraryQueryStore {
+            library: library_map,
+            flat: tracks.clone(),
+            smart: tracks.clone(),
+            smart_list_counts: vec![(SmartPlaylistKind::Favorites, LIST_ROWS)],
+            custom_smart_playlists: vec![CustomSmartPlaylist::new(
+                probe_custom_id(),
+                "Probe Picks".to_owned(),
+                std::time::SystemTime::UNIX_EPOCH,
+            )],
+            smart_playlist_trees: [(probe_custom_id(), crate::nsh_flow_tests::probe_smart_tree())]
+                .into_iter()
+                .collect(),
+            custom_page: tracks.clone(),
+            library_counts: riff_persistence::store::LibraryCounts {
+                tracks: LIST_ROWS,
+                artists: 1,
+                albums: 1,
+                genres: 1,
+            },
+            ..MockLibraryQueryStore::default()
+        }),
+        Box::new(playlists.clone()),
+    );
+
+    let runtime = AppRuntime {
+        playback,
+        library,
+        backend_events,
+        ui_transport: Box::new(ChannelTransport::new(cmd_tx)),
+        tray_transport: ChannelTransport::new(unbounded().0),
+        preferences,
+        scans: Box::new(MockScans::default()),
+        watcher_manager: Arc::new(Mutex::new(None)),
+        quit_flag: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        settings: Box::new(settings_store),
+        playlists: Box::new(playlists.clone()),
+        library_mutations: Box::new(MockLibraryMutationStore::new()),
+        session_views: views,
+        tag_edits: Box::new(FakeTagEdits::new()),
+        passes: Box::new(RecordingPasses::default()),
+        covers: Box::new(RecordingCovers::new()),
+        thumbnail_cache: Arc::new(StubThumbnailCache),
+    };
+
+    let model = stored(UiModel::new(runtime, None));
+    install(model);
+    let state = model.with(|m| m.signals());
+    let store_line = signal(String::new());
+    let store_out = store_line;
+    let store_read = playlists;
+    let store_id = probe_playlist_id();
+    let playback_line = move || {
+        let view = state.playback.get();
+        let current = view
+            .current
+            .as_ref()
+            .map_or_else(|| "-".to_owned(), |track| short_id(&track.id.0));
+        format!("playback {current} {}", view.queue_len)
+    };
+
+    view()
+        .flex_1()
+        .flex_col()
+        .child(riff_gui_nsh::shell::install(model))
+        .child(text(playback_line).test_id("playback-view"))
+        .child(text(move || store_out.get()).test_id("store-view"))
+        .child(
+            button()
+                .test_id("read-store")
+                .on_press(move || {
+                    let line = store_read
+                        .tracks_of(&store_id)
+                        .iter()
+                        .map(|id| short_id(&id.0))
+                        .collect::<Vec<_>>()
+                        .join(",");
+                    store_line.set(format!("store {line}"));
+                })
+                .child(text("read store")),
+        )
+}
+
+fn playlist_desktop() -> EngineConfig {
+    let mut config = EngineConfig::new(Root::of::<PlaylistProbeApp>());
+    config.environment.os = nsh_core::platform::Os::Windows;
+    config.viewport = size(px(1280.0), px(800.0));
+    config
+}
+
+/// A fresh playlist probe with the mount-batch border observer attached.
+fn playlist_probe() -> (Headless, BorderMap) {
+    let mut app = Headless::start(playlist_desktop()).unwrap();
+    app.wait_for("id:sidebar").unwrap();
+    app.wait_for("label:Probe Mix (31)")
+        .expect("the playlist row primed the sidebar");
+    let borders = BorderMap::default();
+    let sink = Arc::clone(&borders);
+    app.observe(move |_step, batch| {
+        let mut map = sink
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for item in &batch.items {
+            if let MountItem::ViewStyle { id, style } = item {
+                map.insert(*id, style.borders.colors.map(|color| color.0));
+            }
+        }
+    });
+    (app, borders)
+}
+
+fn open_playlist(app: &mut Headless) {
+    app.press("id:nav-list-probe-list").unwrap();
+    app.wait_for("id:playlist-list")
+        .expect("the pressed playlist row opens its stage");
+}
+
+/// Steps from nothing to the playlist's single stage column and down to
+/// `row`: Escape surrenders any cursor without handing the keyboard to the
+/// search field (Tab's first stop), the eleven chrome slots and the
+/// sidebar's first row lead to Sidebar(0), Right enters column 0 at row 0,
+/// and Down walks to the wanted entry.
+fn focus_list_row(app: &mut Headless, row: usize) {
+    app.press_key("escape").unwrap();
+    for _ in 0..(11 + 1) {
+        app.press_key("down").unwrap();
+    }
+    app.press_key("right").unwrap();
+    for _ in 0..row {
+        app.press_key("down").unwrap();
+    }
+}
+
+fn read_store(app: &mut Headless) {
+    app.press("id:read-store").unwrap();
+}
+
+/// Waits for a row's selected band — the playlist stages carry no inspector,
+/// so the selection's visible fact is the row's own fill.
+fn wait_for_selection(app: &mut Headless, selector: &str) {
+    app.wait_until(
+        "the row paints its selected band",
+        Duration::from_secs(2),
+        |screen| {
+            screen
+                .view_style(selector)
+                .ok()
+                .flatten()
+                .is_some_and(|style| style.background_color.is_some())
+        },
+    )
+    .unwrap_or_else(|error| panic!("`{selector}` paints the selection: {error}"));
+}
+
+fn text_of(app: &Headless, selector: &str) -> String {
+    title_in(app.screen(), selector)
+}
+
+/// The text of the view a selector names, from the current layout — readable
+/// inside a `wait_until` loop.
+fn title_in(screen: &nsh_testing::Screen, selector: &str) -> String {
+    let Ok(id) = screen.id(selector) else {
+        return String::new();
+    };
+    screen
+        .layout_nodes()
+        .into_iter()
+        .find(|node| node.id == id)
+        .and_then(|node| node.text)
+        .map_or_else(String::new, |text| text.text.text.clone())
+}
+
+/// Whether the dangling entry's row has moved below the sixth track's row —
+/// the visible fact that the pump applied an Alt+Down that swapped the two.
+fn missing_below_six(screen: &nsh_testing::Screen) -> bool {
+    let nodes = screen.layout_nodes();
+    let missing = nodes
+        .iter()
+        .find(|node| node.test_id.as_deref() == Some("playlist-missing"));
+    let six = nodes.iter().find(|node| {
+        node.text
+            .as_ref()
+            .is_some_and(|text| text.text.text == "List 006")
+    });
+    match (missing, six) {
+        (Some(missing), Some(six)) => missing.bounds.origin.y.0 > six.bounds.origin.y.0,
+        _ => false,
+    }
+}
+
+/// Waits for the pump to repaint the playlist listing after a reorder or a
+/// removal, so the next verb resolves the fresh row rather than the one the
+/// store has already moved.
+fn wait_for_row_title(app: &mut Headless, row: usize, title: &str) {
+    let selector = format!("id:playlist-list >> id:row-title >> nth={row}");
+    app.wait_until(
+        "the playlist rows repaint",
+        Duration::from_secs(3),
+        |screen| title_in(screen, &selector) == title,
+    )
+    .unwrap_or_else(|error| panic!("row {row} became `{title}`: {error}"));
+}
+
+fn assert_text_inside_list(app: &Headless, list_selector: &str, needle: &str) {
+    let nodes = app.screen().layout_nodes();
+    let list_id = app.screen().id(list_selector).unwrap();
+    let list = nodes
+        .iter()
+        .find(|node| node.id == list_id)
+        .expect("the list lays out");
+    let text = nodes
+        .iter()
+        .find(|node| {
+            node.text
+                .as_ref()
+                .is_some_and(|text| text.text.text == needle)
+        })
+        .unwrap_or_else(|| panic!("`{needle}` is mounted"));
+    assert!(
+        list.bounds.intersects(&text.bounds),
+        "`{needle}` sits inside the list viewport"
+    );
+}
+
+#[test]
+fn playlist_rows_join_the_cursor_and_paint_the_ring() {
+    let (mut app, borders) = playlist_probe();
+    open_playlist(&mut app);
+    let expected = ring_color(riff_gui_nsh::theme::Palette::dark());
+
+    focus_list_row(&mut app, 0);
+    let first = app
+        .screen()
+        .id("id:playlist-list >> id:track-row >> nth=0")
+        .unwrap();
+    assert_eq!(
+        top_border(&borders, first),
+        expected,
+        "the cursor rings the focused playlist entry"
+    );
+
+    focus_list_row(&mut app, MISSING_AT);
+    let missing = app.screen().id("id:playlist-missing").unwrap();
+    assert_eq!(
+        top_border(&borders, missing),
+        expected,
+        "a dangling entry is cursor-addressable too"
+    );
+}
+
+#[test]
+fn playlist_rows_reveal_the_focused_entry() {
+    let (mut app, _) = playlist_probe();
+    open_playlist(&mut app);
+
+    focus_list_row(&mut app, 0);
+    for _ in 0..27 {
+        app.press_key("down").unwrap();
+    }
+    app.wait_for("text:List 026")
+        .expect("the reveal mounts the row the cursor stepped onto");
+    assert_text_inside_list(&app, "id:playlist-list", "List 026");
+}
+
+#[test]
+fn playlist_row_verbs_select_play_next_queue_and_open_the_menu() {
+    let (mut app, _) = playlist_probe();
+    open_playlist(&mut app);
+
+    focus_list_row(&mut app, 1);
+    app.press_key("ctrl+enter").unwrap();
+    app.wait_for("text:playback 001 1")
+        .expect("Ctrl+Enter plays the focused entry");
+
+    focus_list_row(&mut app, 2);
+    app.press_key("shift+enter").unwrap();
+    app.wait_for("text:playback 001 2")
+        .expect("Shift+Enter queues the focused entry next");
+
+    focus_list_row(&mut app, 3);
+    app.press_key("ctrl+shift+enter").unwrap();
+    app.wait_for("text:playback 001 3")
+        .expect("Ctrl+Shift+Enter appends the focused entry");
+
+    focus_list_row(&mut app, 4);
+    app.press_key("enter").unwrap();
+    wait_for_selection(&mut app, "id:playlist-list >> id:track-row >> nth=4");
+
+    focus_list_row(&mut app, 5);
+    app.press_key("space").unwrap();
+    wait_for_selection(&mut app, "id:playlist-list >> id:track-row >> nth=5");
+    assert_eq!(
+        app.screen().count("text:playback 001 3").unwrap(),
+        1,
+        "Space on a row must not fall through to playback"
+    );
+
+    focus_list_row(&mut app, 1);
+    app.press_key("shift+f10").unwrap();
+    let menu = app
+        .menu()
+        .expect("Shift+F10 opens the focused entry's menu");
+    let labels: Vec<&str> = menu.iter().map(|entry| entry.label.as_str()).collect();
+    for expected in [
+        "Play",
+        "Play Next",
+        "Add to Queue",
+        "Move Up",
+        "Move Down",
+        "Remove from Playlist",
+    ] {
+        assert!(
+            labels.contains(&expected),
+            "the entry menu carries `{expected}`, got {labels:?}"
+        );
+    }
+    app.choose_menu_item("Play Next").unwrap();
+    app.wait_for("text:playback 001 4")
+        .expect("the menu's Play Next acts on the focused entry");
+}
+
+#[test]
+fn alt_up_down_reorders_the_playlist_and_keeps_the_cursor_on_the_entry() {
+    let (mut app, _) = playlist_probe();
+    open_playlist(&mut app);
+
+    focus_list_row(&mut app, 3);
+    app.press_key("alt+down").unwrap();
+    read_store(&mut app);
+    app.wait_for("text:/^store 000,001,002,004,003,/")
+        .expect("Alt+Down moves the focused entry down the store order");
+    wait_for_row_title(&mut app, 3, "List 004");
+    app.press_key("enter").unwrap();
+    wait_for_selection(&mut app, "id:playlist-list >> id:track-row >> nth=4");
+
+    app.press_key("alt+up").unwrap();
+    read_store(&mut app);
+    app.wait_for("text:/^store 000,001,002,003,004,/")
+        .expect("Alt+Up moves it back");
+    wait_for_row_title(&mut app, 3, "List 003");
+    app.press_key("enter").unwrap();
+    wait_for_selection(&mut app, "id:playlist-list >> id:track-row >> nth=3");
+
+    // The ends are no-ops: the first entry has nowhere to go up.
+    focus_list_row(&mut app, 0);
+    app.press_key("alt+up").unwrap();
+    read_store(&mut app);
+    app.wait_for("text:/^store 000,001,002,003,/")
+        .expect("Alt+Up at the top leaves the order alone");
+}
+
+#[test]
+fn delete_and_backspace_remove_the_focused_entry_and_land_on_the_neighbour() {
+    let (mut app, _) = playlist_probe();
+    open_playlist(&mut app);
+
+    focus_list_row(&mut app, 2);
+    app.press_key("delete").unwrap();
+    read_store(&mut app);
+    app.wait_for("text:/^store 000,001,003,/")
+        .expect("Delete removes the focused entry from the store");
+    wait_for_row_title(&mut app, 2, "List 003");
+    app.press_key("enter").unwrap();
+    wait_for_selection(&mut app, "id:playlist-list >> id:track-row >> nth=2");
+
+    app.press_key("backspace").unwrap();
+    read_store(&mut app);
+    app.wait_for("text:/^store 000,001,004,/")
+        .expect("Backspace removes the focused entry from the store");
+    wait_for_row_title(&mut app, 2, "List 004");
+    app.press_key("enter").unwrap();
+    wait_for_selection(&mut app, "id:playlist-list >> id:track-row >> nth=2");
+}
+
+#[test]
+fn a_missing_playlist_entry_has_no_playback_verb_but_reorders_and_removes() {
+    let (mut app, borders) = playlist_probe();
+    open_playlist(&mut app);
+
+    focus_list_row(&mut app, MISSING_AT);
+    let missing = app.screen().id("id:playlist-missing").unwrap();
+    assert_eq!(
+        top_border(&borders, missing),
+        ring_color(riff_gui_nsh::theme::Palette::dark()),
+        "the dangling entry paints the cursor ring"
+    );
+    app.press_key("ctrl+enter").unwrap();
+    app.wait_for("text:playback - 0")
+        .expect("a dangling entry has no track to play");
+
+    app.press_key("alt+down").unwrap();
+    read_store(&mut app);
+    app.wait_for("text:/^store 000,001,002,003,004,005,006,missing,007,/")
+        .expect("Alt+Down reorders the dangling entry like any other");
+    app.wait_until(
+        "the dangling row moves below its neighbour",
+        Duration::from_secs(3),
+        missing_below_six,
+    )
+    .expect("the stage repaints the reordered entry");
+
+    app.press_key("shift+f10").unwrap();
+    let menu = app.menu().expect("the dangling entry's menu opens");
+    let labels: Vec<&str> = menu.iter().map(|entry| entry.label.as_str()).collect();
+    for expected in ["Move Up", "Move Down", "Remove from Playlist"] {
+        assert!(
+            labels.contains(&expected),
+            "the dangling entry's menu carries `{expected}`, got {labels:?}"
+        );
+    }
+    app.choose_menu_item("Remove from Playlist").unwrap();
+    read_store(&mut app);
+    app.wait_for("text:/^store 000,001,002,003,004,005,006,007,/")
+        .expect("Remove from Playlist drops the dangling entry");
+    app.wait_until(
+        "the dangling row leaves the stage",
+        Duration::from_secs(3),
+        |screen| screen.count("id:playlist-missing").unwrap_or(0) == 0,
+    )
+    .expect("the stage drops the removed entry");
+    app.press_key("enter").unwrap();
+    wait_for_selection(&mut app, "id:playlist-list >> id:track-row >> nth=7");
+}
+
+#[test]
+fn custom_smart_list_rows_join_the_cursor_and_do_not_reorder() {
+    let (mut app, borders) = playlist_probe();
+    app.press("id:nav-list-probe-picks").unwrap();
+    app.wait_for("id:custom-list-list")
+        .expect("the saved list's stage opens");
+
+    focus_list_row(&mut app, 0);
+    let first = app
+        .screen()
+        .id("id:custom-list-list >> id:track-row >> nth=0")
+        .unwrap();
+    assert_eq!(
+        top_border(&borders, first),
+        ring_color(riff_gui_nsh::theme::Palette::dark()),
+        "the cursor rings the focused custom-list entry"
+    );
+
+    app.press_key("enter").unwrap();
+    wait_for_selection(&mut app, "id:custom-list-list >> id:track-row >> nth=0");
+    app.press_key("ctrl+enter").unwrap();
+    app.wait_for("text:playback 000 1")
+        .expect("Ctrl+Enter plays the focused custom-list entry");
+
+    // A rule- or sort-derived order has no manual reorder: the key leaves
+    // both the store order and the cursor alone.
+    app.press_key("alt+down").unwrap();
+    read_store(&mut app);
+    assert_eq!(
+        text_of(&app, "id:custom-list-list >> id:row-title >> nth=0"),
+        "List 000",
+        "Alt+Down leaves a custom list's order alone"
+    );
+    app.press_key("enter").unwrap();
+    wait_for_selection(&mut app, "id:custom-list-list >> id:track-row >> nth=0");
+}
+
+#[test]
+fn builtin_smart_list_rows_join_the_cursor_and_play() {
+    let (mut app, borders) = playlist_probe();
+    app.press("id:nav-favorites").unwrap();
+    app.wait_for("id:smart-list-list")
+        .expect("the built-in list's stage opens");
+
+    focus_list_row(&mut app, 1);
+    let second = app
+        .screen()
+        .id("id:smart-list-list >> id:track-row >> nth=1")
+        .unwrap();
+    assert_eq!(
+        top_border(&borders, second),
+        ring_color(riff_gui_nsh::theme::Palette::dark()),
+        "the cursor rings the focused built-in-list entry"
+    );
+
+    app.press_key("enter").unwrap();
+    wait_for_selection(&mut app, "id:smart-list-list >> id:track-row >> nth=1");
+    app.press_key("ctrl+enter").unwrap();
+    app.wait_for("text:playback 001 1")
+        .expect("Ctrl+Enter plays the focused built-in-list entry");
+
+    app.press_key("alt+down").unwrap();
+    read_store(&mut app);
+    assert_eq!(
+        text_of(&app, "id:smart-list-list >> id:row-title >> nth=0"),
+        "List 000",
+        "Alt+Down leaves a built-in list's order alone"
+    );
+    app.press_key("enter").unwrap();
+    wait_for_selection(&mut app, "id:smart-list-list >> id:track-row >> nth=1");
+}
+
+#[test]
+fn playlist_header_actions_are_tab_stops_with_the_ring() {
+    let (mut app, borders) = playlist_probe();
+    open_playlist(&mut app);
+    let expected = ring_color(riff_gui_nsh::theme::Palette::dark());
+
+    for selector in [
+        "id:playlist-play",
+        "id:playlist-shuffle",
+        "id:playlist-rename",
+        "id:playlist-delete",
+    ] {
+        tab_until_ring(&mut app, &borders, selector, expected);
+    }
+
+    // Back to Play: the header action is a native stop, so Enter activates
+    // it through the platform's own press.
+    for _ in 0..3 {
+        app.press_key("shift+tab").unwrap();
+    }
+    app.press_key("enter").unwrap();
+    app.wait_for("text:playback 000 30")
+        .expect("Enter on the Tab-focused Play action plays the whole playlist");
+}
+
+#[test]
+fn smart_list_header_actions_are_tab_stops_with_the_ring() {
+    let expected = ring_color(riff_gui_nsh::theme::Palette::dark());
+
+    let (mut app, borders) = playlist_probe();
+    app.press("id:nav-list-probe-picks").unwrap();
+    app.wait_for("id:custom-list-list").unwrap();
+    tab_until_ring(&mut app, &borders, "id:custom-list-edit", expected);
+
+    let (mut app, borders) = playlist_probe();
+    app.press("id:nav-favorites").unwrap();
+    app.wait_for("id:smart-list-list").unwrap();
+    tab_until_ring(&mut app, &borders, "id:smart-list-play", expected);
+}
+
+#[test]
+fn playlist_entry_menu_moves_and_removes_from_the_keyboard() {
+    let (mut app, _) = playlist_probe();
+    open_playlist(&mut app);
+
+    focus_list_row(&mut app, 1);
+    app.press_key("shift+f10").unwrap();
+    app.choose_menu_item("Move Down").unwrap();
+    read_store(&mut app);
+    app.wait_for("text:/^store 000,002,001,003,/")
+        .expect("the menu's Move Down reorders the entry");
+
+    app.press_key("shift+f10").unwrap();
+    app.choose_menu_item("Move Up").unwrap();
+    read_store(&mut app);
+    app.wait_for("text:/^store 002,000,001,003,/")
+        .expect("the menu's Move Up reorders the entry");
+
+    app.press_key("shift+f10").unwrap();
+    app.choose_menu_item("Remove from Playlist").unwrap();
+    read_store(&mut app);
+    app.wait_for("text:/^store 002,001,003,/")
+        .expect("the menu's Remove from Playlist drops the entry");
 }

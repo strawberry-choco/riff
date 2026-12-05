@@ -18,15 +18,25 @@ use crate::bridge::covers::COVER_HERO;
 use crate::bridge::state::UiState;
 use crate::components::cover;
 use crate::components::empty_state;
+use crate::shell::Focus;
 use crate::shell::player_bar::seek_slider;
 use crate::theme::icons::{Icon, icon};
 use crate::theme::motion::MotionWash;
 use crate::theme::tokens;
 use crate::theme::type_roles::TypeRole;
 
-/// The screen: close control, hero block, the queue under it.
-pub fn screen(model: Stored<UiModel>, state: UiState, close_ref: ElementRef) -> impl IntoElement {
+/// The screen: close control, hero block, the queue under it. The inline Up
+/// Next is the stage's queue segment here, so the block's rows are cursor
+/// stops through the same mapping the floating panel uses.
+pub fn screen(
+    model: Stored<UiModel>,
+    state: UiState,
+    focus: Focus,
+    close_ref: ElementRef,
+) -> impl IntoElement {
     request_cover(model, state);
+    let queue_refs = crate::screens::queue::refs();
+    crate::screens::queue::reveal(focus, queue_refs.clone());
     let palette = state.palette;
     view()
         .flex_1()
@@ -75,7 +85,7 @@ pub fn screen(model: Stored<UiModel>, state: UiState, close_ref: ElementRef) -> 
                 .p(px(tokens::SPACE_LG))
                 .gap(px(tokens::SPACE_LG))
                 .child(dynamic(move || body(model, state)))
-                .child(dynamic(move || up_next(model, state))),
+                .child(dynamic(move || up_next(model, state, focus, &queue_refs))),
         )
 }
 
@@ -216,7 +226,12 @@ fn seek_row(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
 /// The block is the stage's centered column, capped at [`tokens::UP_NEXT_MAX_W`] the
 /// way the egui stage capped it, so the queue reads under the hero rather
 /// than stretching across the stage.
-fn up_next(model: Stored<UiModel>, state: UiState) -> AnyElement {
+fn up_next(
+    model: Stored<UiModel>,
+    state: UiState,
+    focus: Focus,
+    row_refs: &[ElementRef],
+) -> AnyElement {
     let palette = state.palette;
     let snapshot = state.playback.get();
     let mut list = view()
@@ -248,6 +263,8 @@ fn up_next(model: Stored<UiModel>, state: UiState) -> AnyElement {
         list = list.child(crate::screens::queue::up_next_row(
             model,
             state,
+            focus,
+            row_refs[0],
             crate::screens::queue::ROW_KIND_CURRENT,
             current.metadata.display_title(&current.file_path),
             current.metadata.display_artist(),
@@ -257,6 +274,8 @@ fn up_next(model: Stored<UiModel>, state: UiState) -> AnyElement {
         crate::screens::queue::up_next_row(
             model,
             state,
+            focus,
+            row_refs[pos + 1],
             pos,
             track.metadata.display_title(&track.file_path),
             track.metadata.display_artist(),

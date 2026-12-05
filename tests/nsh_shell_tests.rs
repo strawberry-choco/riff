@@ -23,7 +23,7 @@ use nsh_base::button;
 use nsh_core::prelude::*;
 use nsh_core::{Command, MountItem, NodeId};
 use nsh_engine::{EngineConfig, Root};
-use nsh_testing::Headless;
+use nsh_testing::{Headless, Screen};
 use riff_backend::app::StubThumbnailCache;
 use riff_backend::app::events::BackendEvents;
 use riff_backend::app::preferences::{Preferences, WindowGeometry};
@@ -33,8 +33,8 @@ use riff_backend::app::transport::ChannelTransport;
 use riff_backend::app::views::SessionViews;
 use riff_backend::composition::AppRuntime;
 use riff_backend::domain::{
-    PlaybackCommand, PlaybackPosition, PlaybackQueue, PlaybackState, Playlist, PlaylistId,
-    SmartPlaylistKind, TrackId,
+    Continuation, PlaybackCommand, PlaybackPosition, PlaybackQueue, PlaybackState, Playlist,
+    PlaylistId, SmartPlaylistKind, Track, TrackId, Trigger,
 };
 use riff_gui_nsh::bridge::{UiModel, install};
 
@@ -463,7 +463,6 @@ fn the_shell_restores_the_persisted_frame_at_launch() {
 // --- The N6 list and inspector probes ---------------------------------------
 
 use riff_backend::app::traits::{DecodedCover, RequestedSize};
-use riff_backend::domain::Track;
 use riff_gui_nsh::components::track_row::{RowMode, TrackRowView, row_of};
 use riff_gui_nsh::screens::library::list::{PREFETCH_LOOKAHEAD, PREFETCH_LOOKBACK};
 use riff_gui_nsh::shell::Focus;
@@ -3071,10 +3070,7 @@ fn tab_until_ring(
 }
 
 /// A fresh probe app with the mount-batch border observer attached.
-fn ring_probe() -> (Headless, BorderMap) {
-    let mut app = Headless::start(browse_desktop()).unwrap();
-    app.wait_for("id:track-list").unwrap();
-    app.wait_for("text:Neon One").unwrap();
+fn border_observer(app: &mut Headless) -> BorderMap {
     let borders = BorderMap::default();
     let sink = Arc::clone(&borders);
     app.observe(move |_step, batch| {
@@ -3087,6 +3083,14 @@ fn ring_probe() -> (Headless, BorderMap) {
             }
         }
     });
+    borders
+}
+
+fn ring_probe() -> (Headless, BorderMap) {
+    let mut app = Headless::start(browse_desktop()).unwrap();
+    app.wait_for("id:track-list").unwrap();
+    app.wait_for("text:Neon One").unwrap();
+    let borders = border_observer(&mut app);
     (app, borders)
 }
 
@@ -3402,18 +3406,7 @@ fn actions_desktop() -> EngineConfig {
 fn actions_ring_probe() -> (Headless, BorderMap) {
     let mut app = Headless::start(actions_desktop()).unwrap();
     app.wait_for("id:player-bar").unwrap();
-    let borders = BorderMap::default();
-    let sink = Arc::clone(&borders);
-    app.observe(move |_step, batch| {
-        let mut map = sink
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        for item in &batch.items {
-            if let MountItem::ViewStyle { id, style } = item {
-                map.insert(*id, style.borders.colors.map(|color| color.0));
-            }
-        }
-    });
+    let borders = border_observer(&mut app);
     (app, borders)
 }
 
@@ -3579,7 +3572,7 @@ fn enter_on_the_session_toggles_flips_their_flags() {
 }
 
 #[test]
-fn enter_on_the_queue_slot_toggles_the_panel() {
+fn enter_on_the_queue_slot_opens_up_next_and_escape_returns_to_it() {
     let mut app = Headless::start(actions_desktop()).unwrap();
     app.wait_for("id:player-bar").unwrap();
 
@@ -3587,9 +3580,19 @@ fn enter_on_the_queue_slot_toggles_the_panel() {
     app.press_key("enter").unwrap();
     app.wait_for("id:queue-panel")
         .expect("Enter on the queue toggle opens Up Next");
+
+    // The keyboard open lands the cursor on the pinned row, so a second
+    // Enter is the row's inert activation — not the toggle.
     app.press_key("enter").unwrap();
+    app.wait_for("id:queue-panel")
+        .expect("Enter on the pinned row leaves the panel open");
+
+    app.press_key("escape").unwrap();
     app.wait_for_gone("id:queue-panel", Duration::from_secs(2))
-        .expect("Enter again closes it");
+        .expect("Escape closes it and returns the cursor to the toggle");
+    app.press_key("enter").unwrap();
+    app.wait_for("id:queue-panel")
+        .expect("Enter on the toggle it returned to reopens Up Next");
 }
 
 #[test]
@@ -4792,4 +4795,596 @@ fn a_dirty_smart_editor_asks_before_escape_discards() {
     app.press("id:smart-discard").unwrap();
     app.wait_for_gone("id:smart-editor", Duration::from_secs(2))
         .expect("Discard returns to the list");
+}
+
+// --- Queue rows (ticket 08) -------------------------------------------------
+
+/// How many tracks the queue probe's live queue carries: a pinned current
+/// plus six or seven upcoming rows, enough for the cursor to walk, promote
+/// and remove, and to see a shuffled order rebase.
+const QUEUE_PROBE_TRACKS: usize = 8;
+
+#[derive(Clone, Copy)]
+enum QueueSeed {
+    /// A plain queue in library order, playing from the first track.
+    Order,
+    /// A regenerated shuffle order with its first pick already current —
+    /// the queue shape the engine leaves after one advance.
+    Shuffle,
+}
+
+/// The queue probe: a live queue over eight resolved library tracks, under
+/// the real shell. The readout carries the session facts the keyboard tests
+/// assert (playback state, shuffle, the current track).
+#[component]
+pub(crate) fn QueueProbeApp() -> impl IntoElement {
+    queue_probe(QueueSeed::Order)
+}
+
+#[component]
+pub(crate) fn ShuffleQueueProbeApp() -> impl IntoElement {
+    queue_probe(QueueSeed::Shuffle)
+}
+
+fn queue_probe(seed: QueueSeed) -> impl IntoElement {
+    let tracks: Vec<Track> = (0..QUEUE_PROBE_TRACKS).map(probe_row).collect();
+    let library_ids: Vec<TrackId> = tracks.iter().map(|track| track.id.clone()).collect();
+    let mut queue = PlaybackQueue::new(library_ids.clone());
+    if matches!(seed, QueueSeed::Shuffle) {
+        queue.set_shuffle(true);
+        // The lazy order regenerates on the first advance; consuming its
+        // front leaves the same current + shuffled-upcoming shape the
+        // engine holds mid-session.
+        let _ = Continuation::after(&mut queue, Trigger::ManualNext);
+    }
+    let playback = Arc::new(Mutex::new(PlaybackSession {
+        queue,
+        playback_state: PlaybackState::Playing,
+        current_position: PlaybackPosition {
+            current: Duration::from_secs(10),
+            total: Some(Duration::from_secs(180)),
+        },
+        current_volume: 0.5,
+        ..PlaybackSession::default()
+    }));
+    let (cmd_tx, cmd_rx) = unbounded::<PlaybackCommand>();
+    spawn_command_applier(cmd_rx, Arc::clone(&playback), library_ids);
+
+    let backend_events = Arc::new(Mutex::new(BackendEvents::default()));
+    let (_change_tx, change_rx) = unbounded::<StoreChanged>();
+    backend_events
+        .lock_or_recover()
+        .subscribe_to_backend_changes(change_rx);
+    let (_notice_tx, notice_rx) = unbounded::<String>();
+    backend_events
+        .lock_or_recover()
+        .subscribe_playback_notices(notice_rx);
+
+    let mut settings_store = MockSettingsStore::default();
+    if matches!(seed, QueueSeed::Shuffle) {
+        // `Preferences::hydrate` restores the persisted shuffle toggle onto
+        // the live session; the probe's seeded order only survives with the
+        // scalar in agreement.
+        settings_store.state.scalars.shuffle = true;
+    }
+    let preferences = Preferences::hydrate(
+        &playback,
+        &Arc::new(Mutex::new(
+            riff_backend::app::state::LibrarySession::default(),
+        )),
+        &settings_store,
+        &ChannelTransport::new(unbounded().0),
+        &Arc::new(Mutex::new(None)),
+    );
+
+    let library_map: std::collections::HashMap<TrackId, Track> = tracks
+        .iter()
+        .map(|track| (track.id.clone(), track.clone()))
+        .collect();
+    let views = SessionViews::new(
+        Box::new(MockLibraryQueryStore {
+            library: library_map,
+            flat: tracks,
+            library_counts: riff_persistence::store::LibraryCounts {
+                tracks: QUEUE_PROBE_TRACKS,
+                artists: 1,
+                albums: 1,
+                genres: 1,
+            },
+            ..MockLibraryQueryStore::default()
+        }),
+        Box::new(MockPlaylistStore::default()),
+    );
+
+    let runtime = AppRuntime {
+        playback,
+        library: Arc::new(Mutex::new(
+            riff_backend::app::state::LibrarySession::default(),
+        )),
+        backend_events,
+        ui_transport: Box::new(ChannelTransport::new(cmd_tx)),
+        tray_transport: ChannelTransport::new(unbounded().0),
+        preferences,
+        scans: Box::new(MockScans::default()),
+        watcher_manager: Arc::new(Mutex::new(None)),
+        quit_flag: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        settings: Box::new(settings_store),
+        playlists: Box::new(MockPlaylistStore::default()),
+        library_mutations: Box::new(MockLibraryMutationStore::new()),
+        session_views: views,
+        tag_edits: Box::new(FakeTagEdits::new()),
+        passes: Box::new(RecordingPasses::default()),
+        covers: Box::new(RecordingCovers::new()),
+        thumbnail_cache: Arc::new(StubThumbnailCache),
+    };
+    let model = stored(UiModel::new(runtime, None));
+    install(model);
+    let state = model.with(|m| m.signals());
+
+    view()
+        .flex_1()
+        .flex_col()
+        .child(riff_gui_nsh::shell::install(model))
+        .child(
+            text(move || {
+                let view = state.playback.get();
+                format!(
+                    "queue-keys state={:?} shuffle={} current={}",
+                    view.state,
+                    view.shuffle,
+                    view.current
+                        .as_ref()
+                        .map_or("-", |track| track.id.0.as_str()),
+                )
+            })
+            .test_id("queue-keys-view"),
+        )
+}
+
+fn queue_desktop() -> EngineConfig {
+    let mut config = EngineConfig::new(Root::of::<QueueProbeApp>());
+    config.environment.os = nsh_core::platform::Os::Windows;
+    config.viewport = size(px(1280.0), px(800.0));
+    config
+}
+
+fn shuffle_queue_desktop() -> EngineConfig {
+    let mut config = EngineConfig::new(Root::of::<ShuffleQueueProbeApp>());
+    config.environment.os = nsh_core::platform::Os::Windows;
+    config.viewport = size(px(1280.0), px(800.0));
+    config
+}
+
+/// The queue probe with the mount-batch border observer attached.
+fn queue_ring_probe() -> (Headless, BorderMap) {
+    let mut app = Headless::start(queue_desktop()).unwrap();
+    app.wait_for("id:track-list").unwrap();
+    let borders = border_observer(&mut app);
+    (app, borders)
+}
+
+/// Every probe title, in library order.
+fn queue_probe_titles() -> Vec<String> {
+    (0..QUEUE_PROBE_TRACKS)
+        .map(|index| format!("Probe {index:03}"))
+        .collect()
+}
+
+/// The queue rows drawn under `scope`, read in screen order by their
+/// accessibility labels. Scoping matters: the flat listing behind the panel
+/// carries the same tracks, so only the queue surface names the row order
+/// this test asserts.
+fn queue_order(screen: &Screen, scope: &str, titles: &[String]) -> Vec<String> {
+    let nodes = screen.layout_nodes();
+    let mut rows: Vec<(f32, String)> = titles
+        .iter()
+        .filter_map(|title| {
+            let id = screen.id(&format!("{scope} >> label:{title}")).ok()?;
+            let node = nodes.iter().find(|node| node.id == id)?;
+            Some((node.bounds.origin.y.0, title.clone()))
+        })
+        .collect();
+    rows.sort_by(|a, b| a.0.total_cmp(&b.0));
+    rows.into_iter().map(|(_, title)| title).collect()
+}
+
+#[test]
+fn ctrl_u_opens_up_next_and_focuses_the_pinned_row() {
+    let expected = ring_color(riff_gui_nsh::theme::Palette::dark());
+    let (mut app, borders) = queue_ring_probe();
+
+    app.press_key("ctrl+u").unwrap();
+    app.wait_for("id:queue-panel").unwrap();
+    app.wait_for("id:queue-current").unwrap();
+    app.wait_for("id:queue-row").unwrap();
+
+    let current = app.screen().id("id:queue-current").unwrap();
+    assert_eq!(
+        top_border(&borders, current),
+        expected,
+        "Ctrl+U lands the cursor on the pinned current row"
+    );
+
+    app.press_key("down").unwrap();
+    let first = app.screen().id("id:queue-row >> nth=0").unwrap();
+    assert_eq!(
+        top_border(&borders, first),
+        expected,
+        "Down steps onto the first upcoming row"
+    );
+    assert_ne!(
+        top_border(&borders, current),
+        expected,
+        "the pinned row no longer holds the cursor"
+    );
+}
+
+#[test]
+fn the_keyboard_opened_queue_slot_focuses_the_pinned_row_and_a_pointer_open_does_not() {
+    let expected = ring_color(riff_gui_nsh::theme::Palette::dark());
+    let (mut app, borders) = queue_ring_probe();
+
+    step_to_chrome(&mut app, 7);
+    app.press_key("enter").unwrap();
+    app.wait_for("id:queue-panel").unwrap();
+    app.wait_for("id:queue-current").unwrap();
+    let current = app.screen().id("id:queue-current").unwrap();
+    assert_eq!(
+        top_border(&borders, current),
+        expected,
+        "the keyboard-opened queue focuses its first row"
+    );
+
+    // Escape returns the cursor to the toggle; a pointer press reopens the
+    // panel without moving it.
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:queue-panel", Duration::from_secs(2))
+        .unwrap();
+    app.press("id:queue-toggle").unwrap();
+    app.wait_for("id:queue-panel").unwrap();
+    app.wait_for("id:queue-current").unwrap();
+    let current = app.screen().id("id:queue-current").unwrap();
+    assert_ne!(
+        top_border(&borders, current),
+        expected,
+        "a pointer open does not move the cursor onto a row"
+    );
+    let toggle = app.screen().id("id:queue-toggle").unwrap();
+    assert_eq!(
+        top_border(&borders, toggle),
+        expected,
+        "the cursor stays on the queue toggle"
+    );
+}
+
+#[test]
+fn enter_on_an_upcoming_row_promotes_it_to_play_next() {
+    let mut app = Headless::start(queue_desktop()).unwrap();
+    app.wait_for("id:track-list").unwrap();
+    app.press_key("ctrl+u").unwrap();
+    app.wait_for("id:queue-row >> nth=2").unwrap();
+
+    let titles = queue_probe_titles();
+    let before = queue_order(app.screen(), "id:queue-panel", &titles);
+    assert_eq!(before.len(), 8, "the pinned row plus seven upcoming rows");
+
+    // Queue(3) is the third upcoming row (overall index 3).
+    for _ in 0..3 {
+        app.press_key("down").unwrap();
+    }
+    let promoted = before[3].clone();
+    app.press_key("enter").unwrap();
+
+    let expected = vec![
+        before[0].clone(),
+        promoted,
+        before[1].clone(),
+        before[2].clone(),
+        before[4].clone(),
+        before[5].clone(),
+        before[6].clone(),
+        before[7].clone(),
+    ];
+    let wait_titles = titles.clone();
+    app.wait_until(
+        "the promoted row moves to play next",
+        Duration::from_secs(3),
+        move |screen| queue_order(screen, "id:queue-panel", &wait_titles) == expected,
+    )
+    .unwrap();
+}
+
+#[test]
+fn delete_removes_the_focused_row_and_the_row_below_takes_its_place() {
+    let expected_ring = ring_color(riff_gui_nsh::theme::Palette::dark());
+    let (mut app, borders) = queue_ring_probe();
+    app.press_key("ctrl+u").unwrap();
+    app.wait_for("id:queue-row >> nth=2").unwrap();
+
+    let titles = queue_probe_titles();
+    let before = queue_order(app.screen(), "id:queue-panel", &titles);
+    assert_eq!(before.len(), 8);
+
+    for _ in 0..3 {
+        app.press_key("down").unwrap();
+    }
+    let removed = before[3].clone();
+    let below = before[4].clone();
+    app.press_key("delete").unwrap();
+
+    let expected: Vec<String> = before
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| *index != 3)
+        .map(|(_, title)| title.clone())
+        .collect();
+    let wait_titles = titles.clone();
+    app.wait_until(
+        "the window drops only the focused row",
+        Duration::from_secs(3),
+        move |screen| queue_order(screen, "id:queue-panel", &wait_titles) == expected,
+    )
+    .unwrap();
+    app.wait_for_gone(
+        &format!("id:queue-panel >> label:{removed}"),
+        Duration::from_secs(2),
+    )
+    .unwrap();
+
+    let after = queue_order(app.screen(), "id:queue-panel", &titles);
+    assert_eq!(
+        after[3], below,
+        "the row directly below the removed one is the row at that index now"
+    );
+    let focused = app.screen().id("id:queue-row >> nth=2").unwrap();
+    assert_eq!(
+        top_border(&borders, focused),
+        expected_ring,
+        "the cursor stays on the removed row's index, now the row below it"
+    );
+}
+
+#[test]
+fn delete_on_the_last_upcoming_row_clamps_the_cursor_to_the_new_last() {
+    let expected_ring = ring_color(riff_gui_nsh::theme::Palette::dark());
+    let (mut app, borders) = queue_ring_probe();
+    app.press_key("ctrl+u").unwrap();
+    app.wait_for("id:queue-row >> nth=6")
+        .expect("seven upcoming rows primed");
+
+    // Queue(7) is the last upcoming row.
+    for _ in 0..7 {
+        app.press_key("down").unwrap();
+    }
+    let last = app.screen().id("id:queue-row >> nth=6").unwrap();
+    assert_eq!(top_border(&borders, last), expected_ring);
+
+    app.press_key("delete").unwrap();
+    app.wait_for_gone("id:queue-row >> nth=6", Duration::from_secs(2))
+        .expect("the last upcoming row is removed");
+    let sink = Arc::clone(&borders);
+    app.wait_until(
+        "the cursor clamps to the new last row",
+        Duration::from_secs(3),
+        move |screen| {
+            screen
+                .id("id:queue-row >> nth=5")
+                .is_ok_and(|id| top_border(&sink, id) == expected_ring)
+        },
+    )
+    .unwrap();
+}
+
+#[test]
+fn delete_under_shuffle_keeps_the_visible_rows_truthful_immediately() {
+    let mut app = Headless::start(shuffle_queue_desktop()).unwrap();
+    app.wait_for("id:track-list").unwrap();
+    app.wait_for("text:/queue-keys state=Playing shuffle=true/")
+        .expect("the shuffled session primed");
+    app.press_key("ctrl+u").unwrap();
+    app.wait_for("id:queue-row >> nth=3").unwrap();
+
+    let titles = queue_probe_titles();
+    let before = queue_order(app.screen(), "id:queue-panel", &titles);
+    assert_eq!(before.len(), 7, "current plus six shuffled upcoming rows");
+
+    for _ in 0..3 {
+        app.press_key("down").unwrap();
+    }
+    let removed = before[3].clone();
+    let below = before[4].clone();
+    app.press_key("delete").unwrap();
+
+    let expected: Vec<String> = before
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| *index != 3)
+        .map(|(_, title)| title.clone())
+        .collect();
+    let wait_titles = titles.clone();
+    app.wait_until(
+        "the shuffled window shows the order the queue holds after the removal",
+        Duration::from_secs(3),
+        move |screen| queue_order(screen, "id:queue-panel", &wait_titles) == expected,
+    )
+    .unwrap();
+
+    let after = queue_order(app.screen(), "id:queue-panel", &titles);
+    assert_eq!(
+        after[3], below,
+        "the row that was below the delete is the focused row immediately"
+    );
+    assert!(
+        !after.contains(&removed),
+        "the removed track is gone from the visible window"
+    );
+}
+
+#[test]
+fn the_pinned_current_row_refuses_promote_and_remove() {
+    let mut app = Headless::start(queue_desktop()).unwrap();
+    app.wait_for("id:track-list").unwrap();
+    app.press_key("ctrl+u").unwrap();
+    app.wait_for("id:queue-row >> nth=0").unwrap();
+
+    let titles = queue_probe_titles();
+    let before = queue_order(app.screen(), "id:queue-panel", &titles);
+    app.press_key("enter").unwrap();
+    app.press_key("space").unwrap();
+    app.press_key("delete").unwrap();
+    app.press_key("backspace").unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+
+    assert_eq!(
+        queue_order(app.screen(), "id:queue-panel", &titles),
+        before,
+        "the pinned row takes no promote or remove"
+    );
+    app.wait_for("text:/queue-keys state=Playing/")
+        .expect("Space on the pinned row never falls through to global play/pause");
+}
+
+#[test]
+fn the_queue_clear_control_rings_and_clears_only_upcoming() {
+    let expected = ring_color(riff_gui_nsh::theme::Palette::dark());
+    let (mut app, borders) = queue_ring_probe();
+
+    app.press_key("ctrl+u").unwrap();
+    app.wait_for("id:queue-clear").unwrap();
+    app.wait_for("id:queue-row >> nth=5").unwrap();
+    app.wait_for("text:Clear upcoming").unwrap();
+
+    tab_until_ring(&mut app, &borders, "id:queue-clear", expected);
+    app.press_key("enter").unwrap();
+
+    app.wait_for_gone("id:queue-row", Duration::from_secs(2))
+        .expect("Clear upcoming drops every upcoming row");
+    app.wait_for("id:queue-current")
+        .expect("the pinned current track survives the clear");
+    app.wait_for("text:/queue-keys state=Playing/")
+        .expect("clearing upcoming never stops playback");
+}
+
+#[test]
+fn escape_closes_up_next_and_lands_the_cursor_on_the_queue_toggle() {
+    let expected = ring_color(riff_gui_nsh::theme::Palette::dark());
+    let (mut app, borders) = queue_ring_probe();
+
+    app.press_key("ctrl+u").unwrap();
+    app.wait_for("id:queue-panel").unwrap();
+    app.wait_for("id:queue-current").unwrap();
+
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:queue-panel", Duration::from_secs(2))
+        .expect("Escape closes Up Next");
+    let toggle = app.screen().id("id:queue-toggle").unwrap();
+    assert_eq!(
+        top_border(&borders, toggle),
+        expected,
+        "Escape returns the cursor to the queue toggle"
+    );
+
+    app.press_key("enter").unwrap();
+    app.wait_for("id:queue-panel")
+        .expect("the next Enter on the toggle reopens Up Next");
+    app.wait_for("id:queue-current").unwrap();
+    let current = app.screen().id("id:queue-current").unwrap();
+    assert_eq!(
+        top_border(&borders, current),
+        expected,
+        "a keyboard open focuses the pinned row again"
+    );
+}
+
+#[test]
+fn now_playing_inline_queue_rows_focus_and_take_the_row_verbs() {
+    let expected = ring_color(riff_gui_nsh::theme::Palette::dark());
+    let (mut app, borders) = queue_ring_probe();
+
+    app.press("id:now-playing-toggle").unwrap();
+    app.wait_for("id:now-playing").unwrap();
+    app.wait_for("id:now-playing-up-next >> id:queue-row >> nth=0")
+        .expect("the inline block primed");
+
+    app.press_key("ctrl+u").unwrap();
+    app.wait_for("id:now-playing-up-next >> id:queue-current")
+        .unwrap();
+    let current = app
+        .screen()
+        .id("id:now-playing-up-next >> id:queue-current")
+        .unwrap();
+    assert_eq!(
+        top_border(&borders, current),
+        expected,
+        "Ctrl+U focuses the inline pinned row on Now Playing"
+    );
+    app.press_key("down").unwrap();
+    let first = app
+        .screen()
+        .id("id:now-playing-up-next >> id:queue-row >> nth=0")
+        .unwrap();
+    assert_eq!(
+        top_border(&borders, first),
+        expected,
+        "Down steps onto the inline first upcoming row"
+    );
+
+    let scope = "id:now-playing-up-next";
+    let titles = queue_probe_titles();
+    let before = queue_order(app.screen(), scope, &titles);
+    assert_eq!(before.len(), 8);
+
+    // Queue(2): the second upcoming row. Enter promotes it to play next.
+    app.press_key("down").unwrap();
+    let promoted = before[2].clone();
+    app.press_key("enter").unwrap();
+    let expected_order = vec![
+        before[0].clone(),
+        promoted,
+        before[1].clone(),
+        before[3].clone(),
+        before[4].clone(),
+        before[5].clone(),
+        before[6].clone(),
+        before[7].clone(),
+    ];
+    let wait_titles = titles.clone();
+    app.wait_until(
+        "the inline row promotes to play next",
+        Duration::from_secs(3),
+        move |screen| queue_order(screen, scope, &wait_titles) == expected_order,
+    )
+    .unwrap();
+
+    // The cursor stayed on Queue(2), now the track that was third. Delete
+    // removes it and the next row takes its place.
+    let after_promote = queue_order(app.screen(), scope, &titles);
+    let removed = after_promote[2].clone();
+    app.press_key("delete").unwrap();
+    let expected_after_delete: Vec<String> = after_promote
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| *index != 2)
+        .map(|(_, title)| title.clone())
+        .collect();
+    let wait_titles = titles.clone();
+    app.wait_until(
+        "the inline window drops the focused row",
+        Duration::from_secs(3),
+        move |screen| queue_order(screen, scope, &wait_titles) == expected_after_delete,
+    )
+    .unwrap();
+    app.wait_for_gone(
+        &format!("{scope} >> label:{removed}"),
+        Duration::from_secs(2),
+    )
+    .unwrap();
+
+    // Escape on Now Playing is still ticket 07's close layer: the queue
+    // layer declines there, so the enlarged view closes.
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:now-playing", Duration::from_secs(2))
+        .expect("Escape closes Now Playing");
+    app.wait_for("id:track-list")
+        .expect("the Library listing is back");
 }

@@ -20,9 +20,11 @@ use riff_backend::domain::{PlaylistId, SmartPlaylistKind};
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
-use crate::model::{NavView, OpenedList, SettingsPage, StageKind};
+use crate::model::{NavView, OpenedList, SettingsPage};
 use crate::theme::tokens;
 
+use super::actions;
+use super::actions::RowVerb;
 use super::player_bar;
 use super::sidebar;
 use super::title_bar;
@@ -77,7 +79,7 @@ pub fn install(model: Stored<UiModel>) -> impl IntoElement {
                 .child(middle(model, state, focus, list, branch))
                 .child(queue_layer(model, state, now_playing)),
         )
-        .child(player_bar::bar(model, state, focus))
+        .child(player_bar::bar(model, state, focus, search))
         // The neutral anchor, last in tree order: one transparent point out
         // of the layout's flow. A zero-sized view is not `shown`, so the
         // focus call would ignore it; a point is shown, paints nothing,
@@ -307,23 +309,47 @@ fn keyboard(
         }
     };
 
-    on_key("space", move |_| match focus.get() {
+    // Enter and Space activate the cursor's segment. A chrome slot runs its
+    // control's own action (never the global play/pause); a stage row runs
+    // Enter's selection. With no cursor, Space keeps the global play/pause
+    // and Enter does nothing.
+    on_key("space", move |_| match focus.get_untracked() {
+        Some(super::Slot::Chrome(slot)) => actions::chrome(model, state, slot, search),
         Some(super::Slot::Sidebar(row)) => sidebar::activate(model, row),
-        Some(super::Slot::Stage { .. }) => select_focused(model, state, focus),
-        Some(super::Slot::Chrome(_) | super::Slot::Queue(_)) | None => model.with(|m| {
-            let session = m.rt.playback.lock_or_recover();
-            if session.playback_state == riff_backend::app::state::PlaybackState::Playing {
-                m.rt.ui_transport.pause();
-            } else {
-                m.rt.ui_transport.resume();
-            }
-        }),
+        Some(super::Slot::Stage { .. }) => actions::row(model, state, focus, RowVerb::Activate),
+        Some(super::Slot::Queue(_)) | None => play_pause(model),
     });
-    on_key("enter", move |_| match focus.get() {
+    on_key("enter", move |_| match focus.get_untracked() {
+        Some(super::Slot::Chrome(slot)) => actions::chrome(model, state, slot, search),
         Some(super::Slot::Sidebar(row)) => sidebar::activate(model, row),
-        Some(super::Slot::Stage { .. }) => select_focused(model, state, focus),
-        Some(super::Slot::Chrome(_) | super::Slot::Queue(_)) | None => {}
+        Some(super::Slot::Stage { .. }) => actions::row(model, state, focus, RowVerb::Activate),
+        Some(super::Slot::Queue(_)) | None => {}
     });
+    // The focused row's verbs: play, play next, add to queue, and the
+    // context menu that names the same actions. The screens behind the row
+    // own their data read; the action seam owns the dispatch.
+    for (key, verb) in [
+        ("ctrl+enter", RowVerb::Play),
+        ("shift+enter", RowVerb::PlayNext),
+        ("ctrl+shift+enter", RowVerb::AddToQueue),
+        ("shift+f10", RowVerb::Menu),
+    ] {
+        on_key(key, move |_| actions::row(model, state, focus, verb));
+    }
+    // The global transport shortcuts. Each performs its button's own
+    // `ui_transport` call and takes the same session lock, so the keys and
+    // the bar cannot disagree about the fact they produce.
+    on_key("ctrl+right", move |_| {
+        model.with(|m| m.rt.ui_transport.next());
+    });
+    on_key("ctrl+left", move |_| {
+        model.with(|m| m.rt.ui_transport.previous());
+    });
+    on_key("shift+right", move |_| seek_by(model, state, 5.0));
+    on_key("shift+left", move |_| seek_by(model, state, -5.0));
+    on_key("ctrl+up", move |_| nudge_volume(model, 0.05));
+    on_key("ctrl+down", move |_| nudge_volume(model, -0.05));
+    on_key("m", move |_| toggle_mute(model));
     // Tab and Shift+Tab own the platform's focus and nothing in the app:
     // the cursor clears (only the native ring shows), and `pass_through`
     // lets the key still move the focus.
@@ -368,6 +394,53 @@ fn keyboard(
     debug_keys(model, state, list);
     #[cfg(not(debug_assertions))]
     let _ = list;
+}
+
+/// The global Space binding with no traversal cursor: pause while playing,
+/// resume otherwise. A stopped session stays stopped; the play button is the
+/// one that starts one, the egui frame's `apply_keyboard`.
+fn play_pause(model: Stored<UiModel>) {
+    model.with(|m| {
+        let session = m.rt.playback.lock_or_recover();
+        if session.playback_state == riff_backend::app::state::PlaybackState::Playing {
+            m.rt.ui_transport.pause();
+        } else {
+            m.rt.ui_transport.resume();
+        }
+    });
+}
+
+/// Seek by `delta` seconds from the view's position, clamped to the track.
+/// Without a known duration there is nothing to clamp against, so the
+/// shortcut is a no-op rather than the transport's fall-back to the start.
+fn seek_by(model: Stored<UiModel>, state: UiState, delta: f32) {
+    let view = state.playback.get_untracked();
+    let Some(duration) = view.duration_secs else {
+        return;
+    };
+    let target = (view.position_secs + delta).clamp(0.0, duration);
+    model.with(|m| {
+        let session = m.rt.playback.lock_or_recover();
+        m.rt.ui_transport.seek(&session, target);
+    });
+}
+
+/// Nudge the volume by `delta`, clamped to the session's 0..=1 range, through
+/// the same `set_volume` the slider calls.
+fn nudge_volume(model: Stored<UiModel>, delta: f32) {
+    model.with(|m| {
+        let mut session = m.rt.playback.lock_or_recover();
+        let target = (session.current_volume + delta).clamp(0.0, 1.0);
+        m.rt.ui_transport.set_volume(&mut session, target);
+    });
+}
+
+/// Toggle mute through the same session lock the Mute button takes.
+fn toggle_mute(model: Stored<UiModel>) {
+    model.with(|m| {
+        m.rt.ui_transport
+            .toggle_mute(&mut m.rt.playback.lock_or_recover());
+    });
 }
 
 /// Debug-only evidence levers: one row per action, every key that fires it.
@@ -459,23 +532,6 @@ fn new_playlist(_: Stored<UiModel>, state: UiState, _: ElementRef) {
 #[cfg(debug_assertions)]
 fn new_smart_list(_: Stored<UiModel>, state: UiState, _: ElementRef) {
     crate::screens::smart_playlists::editor::create_new(state);
-}
-
-/// Enter or Space on a traversal-focused stage row: the row's press write
-/// (the egui click's same selection), read at the focused row. The read
-/// follows the stage the nav names — an album's tracks stage selects out
-/// of its display copy, the flat stage out of the seam.
-fn select_focused(model: Stored<UiModel>, state: UiState, focus: Signal<Option<super::Slot>>) {
-    if let Some(super::Slot::Stage { row, .. }) = focus.get() {
-        let kind = match crate::model::stage_of(&state.nav.get()) {
-            Some(StageKind::Tracks { .. }) => crate::screens::library::list::Listing::Album,
-            _ => crate::screens::library::list::Listing::Flat,
-        };
-        let track = model.with(|m| crate::screens::library::list::track_at(m, row, kind));
-        if let Some(track) = track {
-            crate::components::track_row::select_track(model, track.id.clone());
-        }
-    }
 }
 
 /// Launch: give the window the frame the store carries. A full position

@@ -21,7 +21,7 @@ use std::time::Duration;
 use crossbeam_channel::unbounded;
 use nsh_base::button;
 use nsh_core::prelude::*;
-use nsh_core::{MountItem, NodeId};
+use nsh_core::{Command, MountItem, NodeId};
 use nsh_engine::{EngineConfig, Root};
 use nsh_testing::Headless;
 use riff_backend::app::StubThumbnailCache;
@@ -32,7 +32,10 @@ use riff_backend::app::store::StoreChanged;
 use riff_backend::app::transport::ChannelTransport;
 use riff_backend::app::views::SessionViews;
 use riff_backend::composition::AppRuntime;
-use riff_backend::domain::{PlaybackCommand, PlaylistId, SmartPlaylistKind, TrackId};
+use riff_backend::domain::{
+    PlaybackCommand, PlaybackPosition, PlaybackQueue, PlaybackState, PlaylistId, SmartPlaylistKind,
+    TrackId,
+};
 use riff_gui_nsh::bridge::{UiModel, install};
 
 use riff_backend::app::MutexExt;
@@ -656,6 +659,139 @@ pub(crate) fn ListProbeApp() -> impl IntoElement {
                 .child(text("read requests")),
         )
         .child(text(move || requested_out.get()).test_id("requests-count"))
+}
+
+/// The chrome/transport probe: the list probe's runtime with a three-track
+/// queue already loaded, the playing position mid-queue, and a readout of the
+/// playback view the player bar renders from. A key's transport fact is read
+/// as the session's own fact here rather than inferred from a glyph; the two
+/// setup buttons move the seeded session to a state a shortcut's clamp edge
+/// needs (the end of the track, no duration).
+#[component]
+pub(crate) fn ActionsProbeApp() -> impl IntoElement {
+    let tracks: Vec<Track> = (0..PROBE_ROWS).map(probe_row).collect();
+    let library_ids: Vec<TrackId> = tracks.iter().map(|t| t.id.clone()).collect();
+    let mut queue = PlaybackQueue::new(library_ids[..3].to_vec());
+    queue.current_index = Some(1);
+    let playback = Arc::new(Mutex::new(PlaybackSession {
+        queue,
+        playback_state: PlaybackState::Playing,
+        current_position: PlaybackPosition {
+            current: Duration::from_secs(10),
+            total: Some(Duration::from_secs(180)),
+        },
+        current_volume: 0.5,
+        ..PlaybackSession::default()
+    }));
+    let (cmd_tx, cmd_rx) = unbounded::<PlaybackCommand>();
+    spawn_command_applier(cmd_rx, Arc::clone(&playback), library_ids);
+
+    let backend_events = Arc::new(Mutex::new(BackendEvents::default()));
+    let (_change_tx, change_rx) = unbounded::<StoreChanged>();
+    backend_events
+        .lock_or_recover()
+        .subscribe_to_backend_changes(change_rx);
+    let (_notice_tx, notice_rx) = unbounded::<String>();
+    backend_events
+        .lock_or_recover()
+        .subscribe_playback_notices(notice_rx);
+
+    let settings_store = MockSettingsStore::default();
+    let preferences = Preferences::hydrate(
+        &playback,
+        &Arc::new(Mutex::new(
+            riff_backend::app::state::LibrarySession::default(),
+        )),
+        &settings_store,
+        &ChannelTransport::new(unbounded().0),
+        &Arc::new(Mutex::new(None)),
+    );
+
+    let library_map: HashMap<TrackId, Track> =
+        tracks.iter().map(|t| (t.id.clone(), t.clone())).collect();
+    let views = SessionViews::new(
+        Box::new(MockLibraryQueryStore {
+            library: library_map,
+            flat: tracks,
+            library_counts: riff_persistence::store::LibraryCounts {
+                tracks: PROBE_ROWS,
+                artists: 1,
+                albums: 1,
+                genres: 1,
+            },
+            ..MockLibraryQueryStore::default()
+        }),
+        Box::new(MockPlaylistStore::default()),
+    );
+
+    let runtime = AppRuntime {
+        playback: Arc::clone(&playback),
+        library: Arc::new(Mutex::new(
+            riff_backend::app::state::LibrarySession::default(),
+        )),
+        backend_events,
+        ui_transport: Box::new(ChannelTransport::new(cmd_tx)),
+        tray_transport: ChannelTransport::new(unbounded().0),
+        preferences,
+        scans: Box::new(MockScans::default()),
+        watcher_manager: Arc::new(Mutex::new(None)),
+        quit_flag: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        settings: Box::new(settings_store),
+        playlists: Box::new(MockPlaylistStore::default()),
+        library_mutations: Box::new(MockLibraryMutationStore::new()),
+        session_views: views,
+        tag_edits: Box::new(FakeTagEdits::new()),
+        passes: Box::new(RecordingPasses::default()),
+        covers: Box::new(RecordingCovers::new()),
+        thumbnail_cache: Arc::new(StubThumbnailCache),
+    };
+    let model = stored(UiModel::new(runtime, None));
+    install(model);
+    let state = model.with(|m| m.signals());
+    let at_end = Arc::clone(&playback);
+    let no_duration = Arc::clone(&playback);
+
+    view()
+        .flex_1()
+        .flex_col()
+        .child(riff_gui_nsh::shell::install(model))
+        .child(
+            text(move || {
+                let view = state.playback.get();
+                format!(
+                    "playback state={:?} shuffle={} repeat={:?} muted={} volume={:.2} position={:.1} queue {} of {} current={}",
+                    view.state,
+                    view.shuffle,
+                    view.repeat,
+                    view.muted,
+                    view.volume,
+                    view.position_secs,
+                    view.queue_index,
+                    view.queue_len,
+                    view.current
+                        .as_ref()
+                        .map_or("-", |track| track.id.0.as_str()),
+                )
+            })
+            .test_id("playback-view"),
+        )
+        .child(
+            button()
+                .test_id("set-position-end")
+                .on_press(move || {
+                    at_end.lock_or_recover().current_position.current =
+                        Duration::from_secs(178);
+                })
+                .child(text("end")),
+        )
+        .child(
+            button()
+                .test_id("clear-duration")
+                .on_press(move || {
+                    no_duration.lock_or_recover().current_position.total = None;
+                })
+                .child(text("no duration")),
+        )
 }
 
 /// The runtime the synthetic row probes mount: no seeded content — the rows
@@ -2483,4 +2619,438 @@ fn a_double_press_plays_the_row() {
     app.press("id:track-row >> nth=0").unwrap();
     app.wait_for("text:1/1")
         .expect("the second press starts the row's track");
+}
+
+// --- The keyboard actions (ticket 02) ---------------------------------------
+
+fn actions_desktop() -> EngineConfig {
+    let mut config = EngineConfig::new(Root::of::<ActionsProbeApp>());
+    config.environment.os = nsh_core::platform::Os::Windows;
+    config.viewport = size(px(1280.0), px(800.0));
+    config
+}
+
+/// Steps the traversal from nothing onto the `index`-th available chrome slot
+/// (0 = Search): the first Down enters Search, each further one advances.
+fn step_to_chrome(app: &mut Headless, index: usize) {
+    for _ in 0..=index {
+        app.press_key("down").unwrap();
+    }
+}
+
+/// Steps from nothing through the eleven chrome slots and the sidebar's first
+/// row into the flat stage, then down to `row`.
+fn focus_flat_row(app: &mut Headless, row: usize) {
+    for _ in 0..(11 + 1) {
+        app.press_key("down").unwrap();
+    }
+    app.press_key("right").unwrap();
+    for _ in 0..row {
+        app.press_key("down").unwrap();
+    }
+}
+
+fn queue_label(app: &Headless, title: &str) -> NodeId {
+    app.screen()
+        .id(&format!("label:{title}"))
+        .unwrap_or_else(|error| panic!("`{title}` has a queue row: {error}"))
+}
+
+#[test]
+fn enter_on_the_search_slot_focuses_the_field() {
+    let mut app = Headless::start(actions_desktop()).unwrap();
+    app.wait_for("id:player-bar").unwrap();
+
+    step_to_chrome(&mut app, 0);
+    app.press_key("enter").unwrap();
+
+    let search = app.screen().id("id:search").unwrap();
+    assert!(
+        app.screen()
+            .commands()
+            .iter()
+            .any(|(id, command)| *id == search && *command == Command::Focus),
+        "Enter on the Search slot asks the field for the platform focus"
+    );
+}
+
+#[test]
+fn enter_on_the_now_playing_zone_toggles_the_view() {
+    let mut app = Headless::start(actions_desktop()).unwrap();
+    app.wait_for("id:player-bar").unwrap();
+
+    step_to_chrome(&mut app, 1);
+    app.press_key("enter").unwrap();
+    app.wait_for("id:now-playing")
+        .expect("Enter on the now-playing zone opens it");
+    app.press_key("enter").unwrap();
+    app.wait_for("id:track-list")
+        .expect("Enter again closes it");
+}
+
+#[test]
+fn enter_on_the_expand_slot_toggles_the_view() {
+    let mut app = Headless::start(actions_desktop()).unwrap();
+    app.wait_for("id:player-bar").unwrap();
+
+    step_to_chrome(&mut app, 9);
+    app.press_key("enter").unwrap();
+    app.wait_for("id:now-playing")
+        .expect("Enter on Expand opens Now Playing");
+    app.press_key("enter").unwrap();
+    app.wait_for("id:track-list")
+        .expect("Enter again closes it");
+}
+
+#[test]
+fn enter_on_previous_steps_the_queue_back() {
+    let mut app = Headless::start(actions_desktop()).unwrap();
+    app.wait_for("text:/queue 1 of 3/").unwrap();
+
+    step_to_chrome(&mut app, 2);
+    app.press_key("enter").unwrap();
+    app.wait_for("text:/queue 0 of 3/")
+        .expect("Enter on Previous plays the queue's previous track");
+}
+
+#[test]
+fn enter_on_play_pauses_and_resumes_the_session() {
+    let mut app = Headless::start(actions_desktop()).unwrap();
+    app.wait_for("text:/state=Playing/").unwrap();
+
+    step_to_chrome(&mut app, 3);
+    app.press_key("enter").unwrap();
+    app.wait_for("text:/state=Paused/")
+        .expect("Enter on Play pauses a playing session");
+    app.press_key("enter").unwrap();
+    app.wait_for("text:/state=Playing/")
+        .expect("Enter again resumes it");
+}
+
+#[test]
+fn enter_on_next_steps_the_queue_forward() {
+    let mut app = Headless::start(actions_desktop()).unwrap();
+    app.wait_for("text:/queue 1 of 3/").unwrap();
+
+    step_to_chrome(&mut app, 4);
+    app.press_key("enter").unwrap();
+    app.wait_for("text:/queue 2 of 3/")
+        .expect("Enter on Next plays the queue's next track");
+}
+
+#[test]
+fn enter_on_stop_stops_in_advanced_mode() {
+    let mut app = Headless::start(actions_desktop()).unwrap();
+    app.wait_for("id:player-bar").unwrap();
+
+    app.press("id:settings-open").unwrap();
+    app.wait_for("id:settings-page-advanced").unwrap();
+    app.press("id:settings-page-advanced").unwrap();
+    app.wait_for("id:settings-advanced").unwrap();
+    app.press("id:settings-advanced-mode-toggle").unwrap();
+    app.press("id:settings-back").unwrap();
+    app.wait_for("id:track-list").unwrap();
+    app.wait_for("id:transport-stop")
+        .expect("Advanced mode draws the Stop control");
+
+    step_to_chrome(&mut app, 5);
+    app.press_key("enter").unwrap();
+    app.wait_for("text:/state=Stopped/")
+        .expect("Enter on Stop stops the session");
+}
+
+#[test]
+fn enter_on_the_session_toggles_flips_their_flags() {
+    let mut app = Headless::start(actions_desktop()).unwrap();
+    app.wait_for("text:/state=Playing/").unwrap();
+
+    step_to_chrome(&mut app, 5);
+    app.press_key("enter").unwrap();
+    app.wait_for("text:/shuffle=true/")
+        .expect("Enter on Shuffle toggles the queue's shuffle");
+
+    app.press_key("down").unwrap();
+    app.press_key("enter").unwrap();
+    app.wait_for("text:/repeat=All/")
+        .expect("Enter on Repeat cycles the mode");
+
+    app.press_key("down").unwrap();
+    app.press_key("down").unwrap();
+    app.press_key("enter").unwrap();
+    app.wait_for("text:/muted=true/")
+        .expect("Enter on Mute toggles the session's mute");
+    app.wait_for("text:/state=Playing/")
+        .expect("the toggles never fall through to playback");
+}
+
+#[test]
+fn enter_on_the_queue_slot_toggles_the_panel() {
+    let mut app = Headless::start(actions_desktop()).unwrap();
+    app.wait_for("id:player-bar").unwrap();
+
+    step_to_chrome(&mut app, 7);
+    app.press_key("enter").unwrap();
+    app.wait_for("id:queue-panel")
+        .expect("Enter on the queue toggle opens Up Next");
+    app.press_key("enter").unwrap();
+    app.wait_for_gone("id:queue-panel", Duration::from_secs(2))
+        .expect("Enter again closes it");
+}
+
+#[test]
+fn enter_on_the_settings_slot_opens_settings() {
+    let mut app = Headless::start(actions_desktop()).unwrap();
+    app.wait_for("id:player-bar").unwrap();
+
+    step_to_chrome(&mut app, 10);
+    app.press_key("enter").unwrap();
+    app.wait_for("id:settings")
+        .expect("Enter on the Settings gear opens Settings");
+}
+
+#[test]
+fn space_with_no_cursor_toggles_playback_and_a_chrome_slot_activates_instead() {
+    let mut app = Headless::start(actions_desktop()).unwrap();
+    app.wait_for("text:/state=Playing/").unwrap();
+
+    app.press_key("space").unwrap();
+    app.wait_for("text:/state=Paused/")
+        .expect("Space with no cursor keeps the global play/pause");
+    app.press_key("space").unwrap();
+    app.wait_for("text:/state=Playing/").unwrap();
+
+    step_to_chrome(&mut app, 8);
+    app.press_key("space").unwrap();
+    app.wait_for("text:/muted=true/")
+        .expect("Space on the Mute slot activates the control");
+    app.wait_for("text:/state=Playing/")
+        .expect("Space on a chrome slot never falls through to playback");
+}
+
+#[test]
+fn the_activation_skips_stop_outside_advanced_and_queue_on_now_playing() {
+    let mut app = Headless::start(actions_desktop()).unwrap();
+    app.wait_for("text:/state=Playing/").unwrap();
+    assert_eq!(app.screen().count("id:transport-stop").unwrap(), 0);
+
+    // The sixth step of the chrome with Stop absent is Shuffle, not Stop.
+    step_to_chrome(&mut app, 5);
+    app.press_key("enter").unwrap();
+    app.wait_for("text:/shuffle=true/")
+        .expect("the skipped Stop's step lands on Shuffle");
+    app.wait_for("text:/state=Playing/")
+        .expect("no Stop activation happened outside Advanced");
+
+    let mut app = Headless::start(actions_desktop()).unwrap();
+    app.wait_for("id:player-bar").unwrap();
+    app.press("id:now-playing-toggle").unwrap();
+    app.wait_for("id:now-playing").unwrap();
+    assert_eq!(app.screen().count("id:queue-toggle").unwrap(), 0);
+
+    // With the Queue slot absent, the eighth step is Mute, not the queue.
+    step_to_chrome(&mut app, 7);
+    app.press_key("enter").unwrap();
+    app.wait_for("text:/muted=true/")
+        .expect("the skipped Queue's step lands on Mute");
+    assert_eq!(app.screen().count("id:queue-panel").unwrap(), 0);
+}
+
+#[test]
+fn transport_shortcuts_skip_and_seek_from_a_focused_row() {
+    let mut app = Headless::start(actions_desktop()).unwrap();
+    app.wait_for("text:/state=Playing/").unwrap();
+    focus_flat_row(&mut app, 0);
+
+    app.press_key("ctrl+right").unwrap();
+    app.wait_for("text:/queue 2 of 3/")
+        .expect("Ctrl+Right skips to the next track");
+    app.press_key("ctrl+left").unwrap();
+    app.wait_for("text:/queue 1 of 3/")
+        .expect("Ctrl+Left returns to the previous track");
+
+    app.press_key("shift+right").unwrap();
+    app.wait_for("text:/position=15.0/")
+        .expect("Shift+Right seeks five seconds forward");
+    app.press_key("shift+left").unwrap();
+    app.wait_for("text:/position=10.0/")
+        .expect("Shift+Left seeks five seconds back");
+    app.wait_for("text:/state=Playing/")
+        .expect("seeking does not change the playback state");
+}
+
+#[test]
+fn seek_shortcuts_clamp_and_do_nothing_without_a_duration() {
+    let mut app = Headless::start(actions_desktop()).unwrap();
+    app.wait_for("text:/position=10.0/").unwrap();
+
+    app.press("id:set-position-end").unwrap();
+    app.wait_for("text:/position=178.0/").unwrap();
+    app.press_key("shift+right").unwrap();
+    app.wait_for("text:/position=180.0/")
+        .expect("the seek clamps to the track's end");
+
+    app.press("id:clear-duration").unwrap();
+    app.wait_for("text:--:--")
+        .expect("the pump applies the cleared duration");
+    app.press_key("shift+right").unwrap();
+    app.press_key("m").unwrap();
+    app.wait_for("text:/muted=true/")
+        .expect("M still mutates the session after the seek is ignored");
+    app.wait_for("text:/position=180.0/")
+        .expect("without a duration the seek shortcut sends nothing");
+}
+
+#[test]
+fn transport_shortcuts_nudge_volume_and_toggle_mute() {
+    let mut app = Headless::start(actions_desktop()).unwrap();
+    app.wait_for("text:/volume=0.50/").unwrap();
+
+    app.press_key("ctrl+up").unwrap();
+    app.wait_for("text:/volume=0.55/")
+        .expect("Ctrl+Up raises the volume by 0.05");
+    app.press_key("ctrl+down").unwrap();
+    app.wait_for("text:/volume=0.50/")
+        .expect("Ctrl+Down lowers it by 0.05");
+
+    for _ in 0..20 {
+        app.press_key("ctrl+up").unwrap();
+    }
+    app.wait_for("text:/volume=1.00/")
+        .expect("the volume clamps at 1");
+    for _ in 0..25 {
+        app.press_key("ctrl+down").unwrap();
+    }
+    app.wait_for("text:/volume=0.00/")
+        .expect("the volume clamps at 0");
+
+    app.press_key("m").unwrap();
+    app.wait_for("text:/muted=true/")
+        .expect("M mutes the session");
+    app.press_key("m").unwrap();
+    app.wait_for("text:/muted=false/")
+        .expect("M unmutes it again");
+}
+
+#[test]
+fn ctrl_enter_plays_the_focused_flat_row_without_selecting() {
+    let mut app = Headless::start(list_desktop()).unwrap();
+    app.wait_for("id:track-list").unwrap();
+    app.wait_for("text:Probe 000").unwrap();
+
+    focus_flat_row(&mut app, 1);
+    app.press_key("ctrl+enter").unwrap();
+    app.wait_for("text:1/1")
+        .expect("Ctrl+Enter starts the focused row's track");
+
+    app.press("id:queue-toggle").unwrap();
+    app.wait_for("label:Probe 001")
+        .expect("the queue holds the focused row, not its neighbour");
+    assert_eq!(
+        app.screen().count("id:inspector").unwrap(),
+        0,
+        "play leaves the selection alone"
+    );
+}
+
+#[test]
+fn shift_enter_plays_the_focused_flat_row_next() {
+    let mut app = Headless::start(list_desktop()).unwrap();
+    app.wait_for("id:track-row").unwrap();
+    app.press("id:track-row >> nth=0").unwrap();
+    app.press("id:track-row >> nth=0").unwrap();
+    app.wait_for("text:1/1").unwrap();
+
+    // An existing upcoming track: the keyboard insert must land before it.
+    app.right_click("id:track-row >> nth=2").unwrap();
+    app.choose_menu_item("Add to Queue").unwrap();
+    app.wait_for_gone("label:Add to Queue", Duration::from_secs(2))
+        .unwrap();
+
+    focus_flat_row(&mut app, 1);
+    app.press_key("shift+enter").unwrap();
+    app.wait_for("text:1/3")
+        .expect("Shift+Enter inserts the focused row into the queue");
+
+    app.press("id:queue-toggle").unwrap();
+    let inserted = bounds_of(&app, queue_label(&app, "Probe 001"));
+    let existing = bounds_of(&app, queue_label(&app, "Probe 002"));
+    assert!(
+        inserted.1 < existing.1,
+        "Shift+Enter queues the row to play next, above the track already queued"
+    );
+    app.wait_for("id:inspector >> text:Probe 002")
+        .expect("the keyboard verb leaves the pointer's selection alone");
+}
+
+#[test]
+fn ctrl_shift_enter_adds_the_focused_flat_row_to_the_queue() {
+    let mut app = Headless::start(list_desktop()).unwrap();
+    app.wait_for("id:track-row").unwrap();
+    app.press("id:track-row >> nth=0").unwrap();
+    app.press("id:track-row >> nth=0").unwrap();
+    app.wait_for("text:1/1").unwrap();
+
+    app.right_click("id:track-row >> nth=2").unwrap();
+    app.choose_menu_item("Add to Queue").unwrap();
+    app.wait_for_gone("label:Add to Queue", Duration::from_secs(2))
+        .unwrap();
+
+    focus_flat_row(&mut app, 1);
+    app.press_key("ctrl+shift+enter").unwrap();
+    app.wait_for("text:1/3")
+        .expect("Ctrl+Shift+Enter appends the focused row to the queue");
+
+    app.press("id:queue-toggle").unwrap();
+    let appended = bounds_of(&app, queue_label(&app, "Probe 001"));
+    let existing = bounds_of(&app, queue_label(&app, "Probe 002"));
+    assert!(
+        appended.1 > existing.1,
+        "Add to Queue appends after the track already queued"
+    );
+    app.wait_for("id:inspector >> text:Probe 002")
+        .expect("the keyboard verb leaves the pointer's selection alone");
+}
+
+#[test]
+fn shift_f10_opens_the_focused_flat_rows_context_menu() {
+    let mut app = Headless::start(list_desktop()).unwrap();
+    app.wait_for("id:track-row").unwrap();
+
+    focus_flat_row(&mut app, 1);
+    app.press_key("shift+f10").unwrap();
+    let menu = app.menu().expect("Shift+F10 opens the focused row's menu");
+    let labels: Vec<&str> = menu.iter().map(|entry| entry.label.as_str()).collect();
+    for expected in ["Play", "Play Next", "Add to Queue", "Edit Tags"] {
+        assert!(
+            labels.contains(&expected),
+            "the row menu carries `{expected}`, got {labels:?}"
+        );
+    }
+    app.wait_for("id:inspector >> text:Probe 001")
+        .expect("opening the row menu selects the focused row first");
+
+    app.choose_menu_item("Play Next").unwrap();
+    app.wait_for("text:1/1")
+        .expect("the menu's Play Next acts on the focused row");
+    app.press("id:queue-toggle").unwrap();
+    app.wait_for("label:Probe 001")
+        .expect("the queued row is the focused one");
+}
+
+#[test]
+fn space_on_a_focused_flat_row_selects_it_and_does_not_play() {
+    let mut app = Headless::start(list_desktop()).unwrap();
+    app.wait_for("id:track-row").unwrap();
+
+    focus_flat_row(&mut app, 1);
+    app.press_key("space").unwrap();
+    app.wait_for("id:inspector")
+        .expect("Space on a focused row selects it");
+    app.wait_for("id:inspector >> text:Probe 001")
+        .expect("the selected row is the focused one");
+    assert_eq!(
+        app.screen().count("text:1/1").unwrap(),
+        0,
+        "Space on a row must not fall through to playback"
+    );
 }

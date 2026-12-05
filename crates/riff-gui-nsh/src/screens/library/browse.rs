@@ -27,7 +27,7 @@ use crate::components::cover;
 use crate::model::{EntityView, StageKind, StageRows, stage_plan_parts};
 use crate::screens::library::list::{self, Listing, remember_position, restore_position};
 use crate::screens::library::search;
-use crate::shell::Focus;
+use crate::shell::{Focus, Slot};
 use crate::theme::motion::MotionWash;
 use crate::theme::tokens;
 use crate::theme::type_roles::TypeRole;
@@ -111,6 +111,7 @@ fn column(
 ) -> AnyElement {
     let palette = state.palette;
     let nav = state.nav;
+    let track_column = matches!(kind, StageKind::Tracks { .. });
     let is_last = move || {
         index.get() + 1
             == stage_plan_parts(BrowseMode::Library, section, &nav.get().browser_path).len()
@@ -132,8 +133,28 @@ fn column(
             },
         )
         .into_element(),
-        _ => entity_listing(model, state, kind.clone()).into_element(),
+        _ => entity_listing(model, state, kind.clone(), index, focus).into_element(),
     };
+    // Each column reveals its own focused row. The Tracks column's ref is
+    // the shell's (its window's scroll memory rides it); the entity columns
+    // keep theirs in their own listing.
+    if track_column {
+        let reveal = list;
+        let column = index;
+        effect(move || {
+            let _ = state.list_total.get();
+            if let Some(Slot::Stage { column: at, row }) = focus.slot()
+                && at == column.get()
+            {
+                reveal.scroll_to_index(
+                    u32::try_from(row).unwrap_or(u32::MAX),
+                    percentage(0.5),
+                    px(0.0),
+                    false,
+                );
+            }
+        });
+    }
     // Every column heads with its own order control: a track column with the
     // four-way track menu, an entity column with the A–Z toggle that flips
     // its group's direction (the section roots' or the drill columns').
@@ -194,8 +215,16 @@ fn column_test_id(kind: &StageKind) -> &'static str {
 }
 
 /// The entity listing: the virtual list over the column's batched rows, its
-/// query-aware empty state, and the handler above.
-fn entity_listing(model: Stored<UiModel>, state: UiState, kind: StageKind) -> impl IntoElement {
+/// query-aware empty state, the handler above, and the column's own reveal
+/// of the traversal cursor's row. `column` is the plan index the column is
+/// drawn at, so the ring and reveal name the same slot the shell steps.
+fn entity_listing(
+    model: Stored<UiModel>,
+    state: UiState,
+    kind: StageKind,
+    column: ReadSignal<usize>,
+    focus: Focus,
+) -> impl IntoElement {
     let palette = state.palette;
     let restore_armed = stored(true);
     // The last range the list reported as viewable. A direction flip re-reads
@@ -214,6 +243,24 @@ fn entity_listing(model: Stored<UiModel>, state: UiState, kind: StageKind) -> im
         move || stage_rows(rows_signal, &kind)
     };
     let count_rows = rows_for.clone();
+    let reveal_rows = rows_for.clone();
+    let reveal = list;
+    // The cursor's row scrolls this column into view — this column only:
+    // every other column's effect sees the slot's column differ and stands
+    // down.
+    effect(move || {
+        let _ = reveal_rows().len();
+        if let Some(Slot::Stage { column: at, row }) = focus.slot()
+            && at == column.get()
+        {
+            reveal.scroll_to_index(
+                u32::try_from(row).unwrap_or(u32::MAX),
+                percentage(0.5),
+                px(0.0),
+                false,
+            );
+        }
+    });
     let (plain, filtered) = entity_copy(&kind);
     let empty = if kind.is_root_listing() {
         search::empty_state_for_with_action(
@@ -238,7 +285,7 @@ fn entity_listing(model: Stored<UiModel>, state: UiState, kind: StageKind) -> im
             let rows = rows_for.clone();
             let kind = kind.clone();
             let facts = move || rows().get(at.index()).cloned();
-            entity_row(model, state, kind, facts)
+            entity_row(model, state, kind, column.get(), at.index(), facts, focus)
         },
     )
     .estimated_item_size(px(tokens::ROW_H))
@@ -261,7 +308,10 @@ fn entity_listing(model: Stored<UiModel>, state: UiState, kind: StageKind) -> im
 /// One stage's rows out of the pump's per-column batches. A stage whose
 /// read has not landed yet reads as empty, the same one-frame window the
 /// single-stage build had.
-fn stage_rows(columns: Signal<Arc<[StageRows]>>, stage: &StageKind) -> Arc<[EntityView]> {
+pub(crate) fn stage_rows(
+    columns: Signal<Arc<[StageRows]>>,
+    stage: &StageKind,
+) -> Arc<[EntityView]> {
     columns
         .get()
         .iter()
@@ -338,10 +388,14 @@ fn entity_row(
     model: Stored<UiModel>,
     state: UiState,
     kind: StageKind,
+    column: usize,
+    row: usize,
     facts: impl Fn() -> Option<EntityView> + Clone + 'static,
+    focus: Focus,
 ) -> impl IntoElement {
     let palette = state.palette;
     let nav = state.nav;
+    let focused = move || focus.is(Slot::Stage { column, row });
     let selected = {
         let facts = facts.clone();
         let kind = kind.clone();
@@ -362,7 +416,7 @@ fn entity_row(
     let cover_kind = kind.clone();
     let label_facts = facts.clone();
     let detail_facts = facts;
-    view()
+    let row = view()
         .h(px(tokens::ROW_H))
         .flex_row()
         .items_center()
@@ -439,7 +493,8 @@ fn entity_row(
                         .text_color(move || palette.get().ink_3)
                         .test_id("entity-detail"),
                 ),
-        )
+        );
+    crate::shell::tab_ring(crate::shell::ring_when(row, focused, palette), palette)
 }
 
 /// One selection: the egui frame's write set for an entity row, applied
@@ -471,7 +526,7 @@ pub fn select_entity(model: Stored<UiModel>, level: usize, selection: BrowserSel
 /// separator — the store's album identity joined — so the row a click
 /// selects and the selection the session stores are the same bytes.
 #[must_use]
-fn selection_at(stage: &StageKind, key: &str) -> Option<(usize, BrowserSelection)> {
+pub(crate) fn selection_at(stage: &StageKind, key: &str) -> Option<(usize, BrowserSelection)> {
     match stage {
         StageKind::ArtistsRoot => Some((0, BrowserSelection::Artist(key.to_owned()))),
         StageKind::AlbumsRoot => {

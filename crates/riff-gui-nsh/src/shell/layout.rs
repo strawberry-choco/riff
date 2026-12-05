@@ -20,7 +20,7 @@ use riff_backend::domain::{PlaylistId, SmartPlaylistKind};
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
-use crate::model::{NavView, OpenedList, SettingsPage};
+use crate::model::{NavView, OpenedList, SettingsPage, StageKind};
 use crate::theme::tokens;
 
 use super::actions;
@@ -247,6 +247,20 @@ fn normalize_focus(state: UiState, position: Signal<Option<super::Slot>>) {
         let _ = state.folder_open.get();
         let switched = last_nav.replace(Some(nav.clone())) != Some(nav.clone());
         let at = position.get_untracked();
+        let shape = super::shape(&state);
+        // A browse drill's nav write is a stage switch, so the ordinary rule
+        // would clear the cursor. The handler names the column it opened in
+        // the one-shot request instead: write it now, and the next normalize
+        // pass (once the pump publishes the column's rows) clamps it if that
+        // column turned out to be empty. The request is cleared either way,
+        // and every other nav change keeps the ordinary clear.
+        if let Some(requested) = state.focus_request.get_untracked() {
+            state.focus_request.set(None);
+            if Some(requested) != at {
+                position.set(Some(requested));
+            }
+            return;
+        }
         let kept = if switched {
             match at {
                 Some(super::Slot::Stage { .. } | super::Slot::Queue(_)) | None => None,
@@ -255,7 +269,7 @@ fn normalize_focus(state: UiState, position: Signal<Option<super::Slot>>) {
         } else {
             at
         };
-        let next = super::normalize(kept, &super::shape(&state));
+        let next = super::normalize(kept, &shape);
         if next != at {
             position.set(next);
         }
@@ -299,7 +313,15 @@ fn keyboard(
         // on the anchor keeps a stale Tab stop from pressing itself when
         // Enter or Space arrives.
         anchor.focus();
-        if let Some(super::Slot::Stage { row, .. }) = next {
+        // The shell's one ref is the flat listing's. A browse stage's
+        // columns each reveal their own row (the column's local effect), so
+        // a step there must not also scroll the Tracks column the ref may
+        // hold.
+        let flat = matches!(
+            crate::model::stage_of(&state.nav.get_untracked()),
+            Some(StageKind::Flat)
+        );
+        if flat && let Some(super::Slot::Stage { row, .. }) = next {
             reveal.scroll_to_index(
                 u32::try_from(row).unwrap_or(u32::MAX),
                 percentage(0.5),

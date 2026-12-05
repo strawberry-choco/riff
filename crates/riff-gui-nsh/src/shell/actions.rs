@@ -98,22 +98,76 @@ pub(crate) enum RowVerb {
 
 /// Activate the traversal-focused stage row. The flat and album listings
 /// resolve the row through the same read their Enter selection takes, so the
-/// verbs and the selection can never name different rows.
+/// verbs and the selection can never name different rows. A browse entity
+/// row mirrors its press — the selection write that drills the next column
+/// and asks the cursor to follow it — while the Tracks column keeps the
+/// track verbs.
 pub(crate) fn row(
     model: Stored<UiModel>,
     state: UiState,
     focus: Signal<Option<Slot>>,
     verb: RowVerb,
 ) {
-    let Some(Slot::Stage { column: 0, row }) = focus.get_untracked() else {
+    let Some(Slot::Stage { column, row }) = focus.get_untracked() else {
         return;
     };
-    let kind = match crate::model::stage_of(&state.nav.get_untracked()) {
-        Some(StageKind::Flat) => Listing::Flat,
-        Some(StageKind::Tracks { .. }) => Listing::Album,
+    let nav = state.nav.get_untracked();
+    if crate::model::stage_of(&nav).is_none() {
+        return;
+    }
+    let plan =
+        crate::model::stage_plan_parts(nav.browse_mode, nav.library_section, &nav.browser_path);
+    let Some(kind) = plan.get(column) else {
+        return;
+    };
+    if kind.is_entity_listing() {
+        if verb != RowVerb::Activate {
+            return;
+        }
+        let Some(entity) = crate::screens::library::browse::stage_rows(state.columns, kind)
+            .get(row)
+            .cloned()
+        else {
+            return;
+        };
+        let Some((level, selection)) =
+            crate::screens::library::browse::selection_at(kind, &entity.key)
+        else {
+            return;
+        };
+        crate::screens::library::browse::select_entity(model, level, selection);
+        // The drill's nav write is a stage switch: name the column it opened
+        // in the one-shot request so the cursor follows it instead of
+        // clearing. The next normalize pass clamps it if the column is empty.
+        let target = Slot::Stage {
+            column: column + 1,
+            row: 0,
+        };
+        let after = state.nav.get_untracked();
+        if column + 1
+            < crate::model::stage_plan_parts(
+                after.browse_mode,
+                after.library_section,
+                &after.browser_path,
+            )
+            .len()
+        {
+            if after == nav {
+                // The row was already the path's selection, so no nav write
+                // will run the normalize effect; move the cursor here.
+                focus.set(Some(target));
+            } else {
+                state.focus_request.set(Some(target));
+            }
+        }
+        return;
+    }
+    let listing = match kind {
+        StageKind::Flat => Listing::Flat,
+        StageKind::Tracks { .. } => Listing::Album,
         _ => return,
     };
-    let Some(track) = model.with(|m| list::track_at(m, row, kind)) else {
+    let Some(track) = model.with(|m| list::track_at(m, row, listing)) else {
         return;
     };
     match verb {

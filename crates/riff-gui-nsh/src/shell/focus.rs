@@ -11,7 +11,7 @@
 use riff_backend::app::state::{BrowseMode, ViewMode};
 
 use crate::bridge::state::UiState;
-use crate::model::{StageKind, stage_plan_parts};
+use crate::model::{OpenedList, StageKind, stage_plan_parts};
 
 use super::sidebar;
 
@@ -120,40 +120,60 @@ pub(crate) struct Shape {
 /// The shape of what is on screen now: the chrome's availability, the
 /// sidebar's row count, and the stage's row count per column.
 ///
-/// A Library browse stage publishes its plan's full vector, one entry per
-/// [`stage_plan_parts`] column in plan order: the entity columns' counts
-/// from the pump's `columns` batches and the Tracks column's from the
-/// listing total. A flat stage is the plan's single column. The folders
-/// stage publishes its flattened target cache: one single-listing column
-/// whose count the tree and the cursor share. Every other surface reports
-/// no stage rows.
+/// The Library stage's row counts. The opened lists publish their single
+/// column: a playlist's entry count, a smart list's track count, a custom
+/// list's total. A Library browse stage publishes its plan's full vector, one
+/// entry per [`stage_plan_parts`] column in plan order: the entity columns'
+/// counts from the pump's `columns` batches and the Tracks column's from the
+/// listing total. A flat stage is the plan's single column. The folders stage
+/// publishes its flattened target cache: one single-listing column whose
+/// count the tree and the cursor share. Every other surface reports no stage
+/// rows.
 pub(crate) fn shape(state: &UiState) -> Shape {
     let nav = state.nav.get();
     let flags = state.settings.get().flags;
     let view = state.sidebar.get();
     let custom = state.custom_lists.get();
-    let stage_rows = if nav.view_mode == ViewMode::Library
-        && nav.open.is_none()
-        && nav.browse_mode == BrowseMode::Folders
-    {
-        vec![state.folder_targets.get().len()]
-    } else if nav.view_mode == ViewMode::Library
-        && nav.open.is_none()
-        && nav.browse_mode == BrowseMode::Library
-    {
-        let plan = stage_plan_parts(nav.browse_mode, nav.library_section, &nav.browser_path);
-        let columns = state.columns.get();
-        plan.iter()
-            .map(|kind| match kind {
-                StageKind::Flat | StageKind::Tracks { .. } => state.list_total.get(),
-                _ => columns
-                    .iter()
-                    .find(|column| &column.stage == kind)
-                    .map_or(0, |column| column.rows.len()),
-            })
-            .collect()
-    } else {
+    // The lists are stages of the Library view only: Settings, Now Playing
+    // and the smart-list editor take the stage without one, so a list left
+    // open behind them must not publish rows the cursor can land on.
+    let stage_rows = if nav.view_mode != ViewMode::Library || state.smart_editing.get() {
         Vec::new()
+    } else {
+        match nav.open.as_ref() {
+            Some(OpenedList::Playlist(_)) => {
+                vec![
+                    state
+                        .playlist_detail
+                        .get()
+                        .map_or(0, |detail| detail.rows.len()),
+                ]
+            }
+            Some(OpenedList::SmartList(_)) => vec![
+                state
+                    .smart_list_detail
+                    .get()
+                    .map_or(0, |detail| detail.tracks.len()),
+            ],
+            Some(OpenedList::CustomList(_)) => vec![state.custom_list_total.get()],
+            None => match nav.browse_mode {
+                BrowseMode::Folders => vec![state.folder_targets.get().len()],
+                BrowseMode::Library => {
+                    let plan =
+                        stage_plan_parts(nav.browse_mode, nav.library_section, &nav.browser_path);
+                    let columns = state.columns.get();
+                    plan.iter()
+                        .map(|kind| match kind {
+                            StageKind::Flat | StageKind::Tracks { .. } => state.list_total.get(),
+                            _ => columns
+                                .iter()
+                                .find(|column| &column.stage == kind)
+                                .map_or(0, |column| column.rows.len()),
+                        })
+                        .collect()
+                }
+            },
+        }
     };
     Shape {
         chrome: chrome_slots(flags.advanced_mode, nav.view_mode == ViewMode::NowPlaying),

@@ -100,11 +100,12 @@ pub(crate) enum RowVerb {
 /// Activate the traversal-focused stage row. Every listing resolves the row
 /// through the same read its pointer press takes — the flat and album
 /// listings through the row window, the folder tree through the cached
-/// flattened targets, a browse entity row through its own press — so the
-/// verbs and the selection can never name different rows. A browse entity
-/// row mirrors its press — the selection write that drills the next column
-/// and asks the cursor to follow it — while the Tracks column keeps the
-/// track verbs.
+/// flattened targets, a browse entity row through its own press, the opened
+/// lists through their own lookups — so the verbs and the selection can
+/// never name different rows. A browse entity row mirrors its press — the
+/// selection write that drills the next column and asks the cursor to follow
+/// it — while the Tracks column keeps the track verbs. The opened lists own
+/// their own verbs, one arm each.
 pub(crate) fn row(
     model: Stored<UiModel>,
     state: UiState,
@@ -114,10 +115,30 @@ pub(crate) fn row(
     let Some(Slot::Stage { column, row }) = focus.get_untracked() else {
         return;
     };
+    let nav = state.nav.get_untracked();
+    // The opened lists are single-column stages: a focused entry resolves
+    // through the list's own read and takes its own verbs, one arm each.
+    if column == 0 {
+        match nav.open.as_ref() {
+            Some(crate::model::OpenedList::Playlist(id)) => {
+                crate::screens::playlists::entry_verb(model, state, focus, id, row, verb);
+                return;
+            }
+            Some(crate::model::OpenedList::SmartList(_)) => {
+                crate::screens::smart_playlists::builtin_entry_verb(model, state, row, verb);
+                return;
+            }
+            Some(crate::model::OpenedList::CustomList(id)) => {
+                crate::screens::smart_playlists::custom_entry_verb(model, state, id, row, verb);
+                return;
+            }
+            None => {}
+        }
+    }
     // The folder tree is its own single-column stage: a folder row's press
     // toggles the expansion and selects the folder, a track row keeps the
     // track verbs.
-    if crate::model::stage_of(&state.nav.get_untracked()) == Some(StageKind::Folders) {
+    if crate::model::stage_of(&nav) == Some(StageKind::Folders) {
         let targets = state.folder_targets.get_untracked();
         match targets.get(row) {
             // Enter and Space on a folder row are the row's press:
@@ -134,7 +155,6 @@ pub(crate) fn row(
         }
         return;
     }
-    let nav = state.nav.get_untracked();
     if crate::model::stage_of(&nav).is_none() {
         return;
     }
@@ -216,6 +236,7 @@ fn track_verb(model: Stored<UiModel>, track: &Track, verb: RowVerb) {
                 favorite: track.favorite,
                 resolved: true,
                 playlist: None,
+                entry_position: None,
             };
             drop(popup_menu(track::track_menu_items(model, &subject)));
         }

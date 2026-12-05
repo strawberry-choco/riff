@@ -210,10 +210,10 @@ fn middle(
             }
             ShellBranch::Settings => crate::screens::settings::screen(model, state).into_element(),
             ShellBranch::Playlist(_) => {
-                crate::screens::playlists::stage(model, state).into_element()
+                crate::screens::playlists::stage(model, state, focus).into_element()
             }
             ShellBranch::SmartList(_) | ShellBranch::CustomList(_) => {
-                crate::screens::smart_playlists::stage(model, state).into_element()
+                crate::screens::smart_playlists::stage(model, state, focus).into_element()
             }
             ShellBranch::Folders => folders::stage(model, state, tree, focus).into_element(),
             ShellBranch::Section(section) => match section {
@@ -299,7 +299,7 @@ fn normalize_focus(state: UiState, position: Signal<Option<super::Slot>>) {
 /// the sidebar's selection writes own theirs): the transport dispatch
 /// reads the session through the model, and the activations write the
 /// signals their handlers own.
-#[allow(clippy::type_complexity)]
+#[allow(clippy::type_complexity, clippy::too_many_lines)]
 fn keyboard(
     model: Stored<UiModel>,
     state: UiState,
@@ -382,6 +382,20 @@ fn keyboard(
         ("shift+f10", RowVerb::Menu),
     ] {
         on_key(key, move |_| actions::row(model, state, focus, verb));
+    }
+    // A playlist entry's own verbs: Alt+Up/Down moves it and keeps the
+    // cursor on the entry, Delete/Backspace removes it and lands the cursor
+    // on the neighbour. Every other surface's arm is a no-op.
+    for (key, verb) in [
+        ("alt+up", RowVerb::ReorderUp),
+        ("alt+down", RowVerb::ReorderDown),
+    ] {
+        on_key(key, move |_| actions::row(model, state, focus, verb));
+    }
+    for key in ["delete", "backspace"] {
+        on_key(key, move |_| {
+            actions::row(model, state, focus, RowVerb::Remove);
+        });
     }
     // The global transport shortcuts. Each performs its button's own
     // `ui_transport` call and takes the same session lock, so the keys and

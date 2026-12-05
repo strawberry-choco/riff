@@ -50,12 +50,28 @@ pub(crate) struct FlowPlaylists {
 
 impl FlowPlaylists {
     fn new(known: Vec<Track>) -> Self {
+        Self::seeded(Vec::new(), known)
+    }
+
+    /// A store already carrying `rows`, whose entries resolve through
+    /// `known` — the fixture the keyboard suites open a playlist from.
+    pub(crate) fn seeded(rows: Vec<Playlist>, known: Vec<Track>) -> Self {
         let map = known.into_iter().map(|t| (t.id.clone(), t)).collect();
         Self {
-            rows: Arc::new(Mutex::new(Vec::new())),
+            rows: Arc::new(Mutex::new(rows)),
             known: Arc::new(Mutex::new(map)),
             generation: StoreGeneration::new(),
         }
+    }
+
+    /// One playlist's entries in store order — the order a reorder and a
+    /// removal must leave behind.
+    pub(crate) fn tracks_of(&self, id: &PlaylistId) -> Vec<TrackId> {
+        self.rows
+            .lock_or_recover()
+            .iter()
+            .find(|row| &row.id == id)
+            .map_or_else(Vec::new, |row| row.tracks.clone())
     }
 }
 
@@ -176,7 +192,7 @@ fn probe_smart_list_id() -> PlaylistId {
 
 /// The stored tree the flow runtime answers for its seeded smart list — the
 /// one rule the editor writes, so the list's count read has a readable tree.
-fn probe_smart_tree() -> SmartPlaylistTree {
+pub(crate) fn probe_smart_tree() -> SmartPlaylistTree {
     SmartPlaylistTree::new(RootBox::new(RuleBox::new(Combine::All).with_children(
         vec![RuleChild::Rule(Rule::new(
             MatchableField::Artist,

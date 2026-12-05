@@ -25,6 +25,7 @@ use riff_backend::app::state::ViewMode;
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
 use crate::model::SettingsPage;
+use crate::shell::tab_ring;
 use crate::theme::Palette;
 use crate::theme::icons::{Icon, icon};
 use crate::theme::motion::MotionWash;
@@ -34,12 +35,13 @@ use crate::theme::type_roles::TypeRole;
 /// The screen: the page list beside the selected page.
 pub fn screen(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
     let palette = state.palette;
+    let rail_first = element_ref();
     view()
         .flex_1()
         .flex_row()
         .test_id("settings")
         .bg(move || palette.get().surface_row)
-        .child(nav(state))
+        .child(nav(state, rail_first))
         .child(
             scroll()
                 .flex_1()
@@ -85,7 +87,7 @@ fn header(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                         .text_color(move || palette.get().ink_3),
                 ),
         )
-        .child(
+        .child(tab_ring(
             view()
                 .on_press(move || close(model, state))
                 .test_id("settings-back")
@@ -106,7 +108,8 @@ fn header(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                         .role_body()
                         .text_color(move || palette.get().ink_2),
                 ),
-        )
+            palette,
+        ))
 }
 
 /// What the page is for, one line under its title.
@@ -121,7 +124,7 @@ fn blurb(page: SettingsPage) -> &'static str {
 }
 
 /// The page list: a rail that navigates, and nothing else.
-fn nav(state: UiState) -> impl IntoElement {
+fn nav(state: UiState, first: ElementRef) -> impl IntoElement {
     let palette = state.palette;
     view()
         .w(px(tokens::SETTINGS_RAIL_W))
@@ -139,14 +142,19 @@ fn nav(state: UiState) -> impl IntoElement {
                 .py(px(tokens::SPACE_SM))
                 .text_color(move || palette.get().ink_3),
         )
-        .children(SettingsPage::ALL.iter().map(|page| nav_row(state, *page)))
+        .children(
+            SettingsPage::ALL
+                .iter()
+                .enumerate()
+                .map(|(at, page)| nav_row(state, *page, (at == 0).then_some(first))),
+        )
 }
 
 /// One rail row: its glyph, its name, and the selected band.
-fn nav_row(state: UiState, page: SettingsPage) -> impl IntoElement {
+fn nav_row(state: UiState, page: SettingsPage, first_ref: Option<ElementRef>) -> impl IntoElement {
     let palette = state.palette;
     let active = move || state.settings_page.get() == page;
-    view()
+    let element = view()
         .on_press(move || state.settings_page.set(page))
         .test_id(&format!("settings-page-{}", page.label().to_lowercase()))
         .label(page.label())
@@ -182,7 +190,23 @@ fn nav_row(state: UiState, page: SettingsPage) -> impl IntoElement {
             } else {
                 palette.get().ink_2
             }
-        }))
+        }));
+    let element = if let Some(first_ref) = first_ref {
+        // The keyboard opener's arm: the first row consumes the request on
+        // its first layout, when its node exists, and moves the platform
+        // focus there. A pointer open never ticks the clock.
+        element
+            .element_ref(&first_ref)
+            .on_layout(move |_: &Bounds<Points>| {
+                if state.settings_focus.get_untracked() != 0 {
+                    state.settings_focus.set(0);
+                    first_ref.focus();
+                }
+            })
+    } else {
+        element
+    };
+    tab_ring(element, palette)
 }
 
 /// The glyph each page's rail row carries.
@@ -207,11 +231,23 @@ fn page(model: Stored<UiModel>, state: UiState) -> AnyElement {
     }
 }
 
-/// Open the Settings view, mirrored to the nav signal.
+/// Open the Settings view, mirrored to the nav signal. From the keyboard
+/// (`actions::chrome`'s Settings slot) the opener also arms the rail's
+/// focus; a pointer press opens with no arm, so the click's own focus is
+/// not overridden.
 pub fn open(model: Stored<UiModel>, state: UiState) {
     crate::bridge::runtime::set_view_mode(model, state, ViewMode::Settings);
     state.clear_confirm.set(false);
     state.settings_status.set(None);
+}
+
+/// The keyboard's Settings arm: open and move the focus to the rail's first
+/// row once the surface is on screen.
+pub fn open_keyboard(model: Stored<UiModel>, state: UiState) {
+    open(model, state);
+    state
+        .settings_focus
+        .update(|clock| *clock = clock.wrapping_add(1));
 }
 
 /// Open Settings on the Library page — the one place a folder is added. The
@@ -398,6 +434,7 @@ pub(crate) fn switch(
                 palette.get().border
             }
         })
+        .focus_visible(move |s| s.border_color(move || palette.get().focus_ring))
         .bg(move || {
             if checked() {
                 palette.get().brand_primary
@@ -497,7 +534,7 @@ fn button(
             ButtonKind::Danger => palette.get().error,
             ButtonKind::Secondary => palette.get().ink_2,
         }));
-    match kind {
+    let element = match kind {
         ButtonKind::Primary => base.bg(move || palette.get().brand_primary),
         ButtonKind::Secondary | ButtonKind::Danger => base
             .border(px(tokens::BORDER_HAIRLINE))
@@ -507,7 +544,8 @@ fn button(
             })
             .hover_wash()
             .hover(|s| s.bg(move || palette.get().row_hover)),
-    }
+    };
+    element.focus_visible(move |s| s.border_color(move || palette.get().focus_ring))
 }
 
 /// A choice row: the current value and its alternatives, each a segment of
@@ -529,6 +567,8 @@ pub(crate) fn choice_row(
         segments = segments.child(
             view()
                 .on_press(on_press)
+                .test_id(&format!("{id}-{}-segment", text_label.to_lowercase()))
+                .label(text_label)
                 .px(px(tokens::SPACE_MD))
                 .py(px(tokens::SPACE_XS))
                 .rounded(px(tokens::RADIUS_XS))
@@ -540,6 +580,7 @@ pub(crate) fn choice_row(
                         transparent_black()
                     }
                 })
+                .focus_visible(move |s| s.border_color(move || palette.get().focus_ring))
                 .bg(move || {
                     if selected {
                         palette.get().surface_3
@@ -588,9 +629,14 @@ pub(crate) fn status_line(
         .into_element()
 }
 
-// ticket 09: Escape closes Settings back to the Library view (after the
-// clear band's own layer has had its chance). Until then this layer never
-// matches.
-pub(crate) fn dismiss_escape(_: Stored<UiModel>, _: UiState) -> bool {
-    false
+/// Escape closes Settings back to the Library view (after the clear
+/// band's own layer has had its chance). The cursor's Settings chrome slot
+/// survives the mode change, so the next arrow or Tab starts from where
+/// the opener left it.
+pub(crate) fn dismiss_escape(model: Stored<UiModel>, state: UiState) -> bool {
+    if state.nav.get().view_mode != ViewMode::Settings {
+        return false;
+    }
+    close(model, state);
+    true
 }

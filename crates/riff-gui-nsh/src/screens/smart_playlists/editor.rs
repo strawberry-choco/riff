@@ -229,7 +229,11 @@ fn name_band(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                         .p(px(tokens::SPACE_SM))
                         .rounded(px(tokens::RADIUS_SM))
                         .bg(move || palette.get().surface_2)
-                        .text_color(move || palette.get().ink),
+                        .text_color(move || palette.get().ink)
+                        .focus_visible(move |s| {
+                            s.border(px(tokens::BORDER_HAIRLINE))
+                                .border_color(move || palette.get().focus_ring)
+                        }),
                 )
                 .child(dynamic(move || count_line(model, state))),
         )
@@ -705,6 +709,10 @@ fn bool_choice(
                 }
             })
         })
+        .focus_visible(move |s| {
+            s.border(px(tokens::BORDER_HAIRLINE))
+                .border_color(move || palette.get().focus_ring)
+        })
         .child(text(label).role_label().text_color(move || {
             if active {
                 palette.get().on_brand
@@ -884,6 +892,10 @@ fn value_input(
         .rounded(px(tokens::RADIUS_SM))
         .bg(move || palette.get().surface_2)
         .text_color(move || palette.get().ink)
+        .focus_visible(move |s| {
+            s.border(px(tokens::BORDER_HAIRLINE))
+                .border_color(move || palette.get().focus_ring)
+        })
 }
 
 /// One numeric well: nsh's number input, so only a number can be keyed and a
@@ -1239,6 +1251,7 @@ fn chip(palette: Signal<Palette>, label: String, id: &'static str) -> View {
         .rounded(px(tokens::RADIUS_SM))
         .border(px(tokens::BORDER_HAIRLINE))
         .border_color(move || palette.get().border)
+        .focus_visible(move |s| s.border_color(move || palette.get().focus_ring))
         .bg(move || palette.get().surface_2)
         .hover_wash()
         .hover(|s| s.bg(move || palette.get().surface_3))
@@ -1270,6 +1283,10 @@ fn button_like(
         .rounded(px(tokens::RADIUS_SM))
         .hover_wash()
         .hover(|s| s.bg(move || palette.get().row_hover))
+        .focus_visible(move |s| {
+            s.border(px(tokens::BORDER_HAIRLINE))
+                .border_color(move || palette.get().focus_ring)
+        })
         .child(
             text(text_label)
                 .role_label()
@@ -1296,6 +1313,10 @@ fn primary_button(
         .bg(move || palette.get().brand_primary)
         .hover_wash()
         .hover(|s| s.bg(BRAND_400))
+        .focus_visible(move |s| {
+            s.border(px(tokens::BORDER_HAIRLINE))
+                .border_color(move || palette.get().focus_ring)
+        })
         .child(
             text(text_label)
                 .role_label()
@@ -1318,6 +1339,10 @@ fn icon_button(
         .rounded(px(tokens::RADIUS_SM))
         .hover_wash()
         .hover(|s| s.bg(move || palette.get().row_hover))
+        .focus_visible(move |s| {
+            s.border(px(tokens::BORDER_HAIRLINE))
+                .border_color(move || palette.get().focus_ring)
+        })
         .child(icon(glyph, tokens::ICON_INLINE, move || {
             palette.get().ink_3
         }))
@@ -1342,6 +1367,10 @@ fn icon_button_turned(
         .rounded(px(tokens::RADIUS_SM))
         .hover_wash()
         .hover(|s| s.bg(move || palette.get().row_hover))
+        .focus_visible(move |s| {
+            s.border(px(tokens::BORDER_HAIRLINE))
+                .border_color(move || palette.get().focus_ring)
+        })
         .child(icon(glyph, tokens::ICON_INLINE, move || palette.get().ink_3).rotate(deg(degrees)))
 }
 
@@ -1596,11 +1625,30 @@ pub(crate) fn close(state: UiState) {
     clear_picker(state);
 }
 
-// ticket 09: Escape leaves the editor — a dirty draft asks in the discard
-// band first (the same check `back` makes), a clean one returns to the
-// list. Until then this layer never matches.
-pub(crate) fn dismiss_escape(_: Stored<UiModel>, _: UiState) -> bool {
-    false
+/// Escape leaves the editor — a dirty draft asks in the discard band first
+/// (the same check `back` makes), a clean one returns to the list. The
+/// band's own Escape closes the band alone (the armed-confirmation layer
+/// sits before this one), then a second Escape with a still-dirty draft
+/// asks again.
+pub(crate) fn dismiss_escape(_model: Stored<UiModel>, state: UiState) -> bool {
+    if !state.smart_editing.get_untracked() {
+        return false;
+    }
+    if state.smart_confirm_discard.get_untracked() {
+        state.smart_confirm_discard.set(false);
+        return true;
+    }
+    let dirty = state
+        .smart_draft
+        .get_untracked()
+        .zip(state.smart_saved.get_untracked())
+        .is_some_and(|(draft, saved)| draft.differs_from(&saved));
+    if dirty || state.smart_saved.get_untracked().is_none() {
+        state.smart_confirm_discard.set(true);
+        return true;
+    }
+    close(state);
+    true
 }
 
 /// Navigate to a saved list: the nav's open slot and the pump's mirror of it.

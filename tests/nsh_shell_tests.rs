@@ -14,12 +14,14 @@
 //! What is not assertable headless is recorded in the N4 evidence: the
 //! search field's real input focus (mod+k) has no headless text surface.
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crossbeam_channel::unbounded;
 use nsh_base::button;
 use nsh_core::prelude::*;
+use nsh_core::{MountItem, NodeId};
 use nsh_engine::{EngineConfig, Root};
 use nsh_testing::Headless;
 use riff_backend::app::StubThumbnailCache;
@@ -2110,6 +2112,213 @@ fn a_stage_switch_clears_the_list_focus() {
     app.press_key("space").unwrap();
     app.wait_for("label:Pause")
         .expect("Space toggled playback, not a phantom row");
+}
+
+/// The mount's border colours, by node: top, right, bottom, left as
+/// `0xRRGGBBAA`.
+type BorderMap = Arc<Mutex<HashMap<NodeId, [u32; 4]>>>;
+
+/// The palette's focus ring, packed exactly as the mount reports borders.
+fn ring_color(palette: riff_gui_nsh::theme::Palette) -> u32 {
+    nsh_core::Color::from(palette.focus_ring).0
+}
+
+fn top_border(borders: &BorderMap, id: NodeId) -> u32 {
+    borders
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(&id)
+        .map_or(0, |colors| colors[0])
+}
+
+fn bounds_of(app: &Headless, id: NodeId) -> (f32, f32, f32, f32) {
+    let node = app
+        .screen()
+        .layout_nodes()
+        .into_iter()
+        .find(|node| node.id == id)
+        .expect("the target lays out");
+    let origin = node.bounds.origin;
+    (
+        origin.x.0,
+        origin.y.0,
+        origin.x.0 + node.bounds.size.width.0,
+        origin.y.0 + node.bounds.size.height.0,
+    )
+}
+
+/// Tabs until `selector`'s top border is the expected ring colour, and
+/// returns the node. The forward cycle covers every stop in screen order, so
+/// a bounded loop is enough.
+fn tab_until_ring(
+    app: &mut Headless,
+    borders: &BorderMap,
+    selector: &str,
+    expected: u32,
+) -> NodeId {
+    for _ in 0..60 {
+        app.press_key("tab").unwrap();
+        let id = app.screen().id(selector).unwrap();
+        if top_border(borders, id) == expected {
+            return id;
+        }
+    }
+    panic!("Tab never painted the focus ring on {selector}");
+}
+
+/// A fresh probe app with the mount-batch border observer attached.
+fn ring_probe() -> (Headless, BorderMap) {
+    let mut app = Headless::start(browse_desktop()).unwrap();
+    app.wait_for("id:track-list").unwrap();
+    app.wait_for("text:Neon One").unwrap();
+    let borders = BorderMap::default();
+    let sink = Arc::clone(&borders);
+    app.observe(move |_step, batch| {
+        let mut map = sink
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for item in &batch.items {
+            if let MountItem::ViewStyle { id, style } = item {
+                map.insert(*id, style.borders.colors.map(|color| color.0));
+            }
+        }
+    });
+    (app, borders)
+}
+
+fn choose_palette(app: &mut Headless, mode: &str) {
+    app.press("id:settings-open").unwrap();
+    app.wait_for("id:settings-page-appearance").unwrap();
+    app.press("id:settings-page-appearance").unwrap();
+    app.wait_for("id:settings-appearance").unwrap();
+    app.press(mode).unwrap();
+    app.press("id:settings-back").unwrap();
+    app.wait_for("id:track-list").unwrap();
+    app.wait_for("text:Neon One").unwrap();
+}
+
+/// The native Tab ring: the palette token on a chrome control, a sidebar
+/// row and a track row, in dark, light and high contrast, with the border
+/// reserved at all times so focus moves nothing. The check reads the
+/// rendered border through the mount batch (`ViewStyle.borders.colors`),
+/// not a signal poke.
+#[test]
+fn tab_focus_paints_the_palette_ring_on_chrome_sidebar_and_rows() {
+    let dark = riff_gui_nsh::theme::Palette::dark();
+    let modes = [
+        ("id:settings-appearance-dark", dark, true),
+        (
+            "id:settings-appearance-light",
+            riff_gui_nsh::theme::Palette::light(),
+            false,
+        ),
+        (
+            "id:settings-appearance-dark-high-contrast",
+            dark.high_contrast(),
+            false,
+        ),
+    ];
+    for (mode, palette, cursor_proof) in modes {
+        let expected = ring_color(palette);
+
+        if cursor_proof {
+            // The cursor ring paints the same token; Tab surrenders it, so
+            // only the platform's own ring can be left on the control.
+            let (mut app, borders) = ring_probe();
+            app.press_key("up").unwrap();
+            app.press_key("up").unwrap();
+            let gear = app.screen().id("id:settings-open").unwrap();
+            assert_eq!(
+                top_border(&borders, gear),
+                expected,
+                "the arrow cursor rings the Settings control"
+            );
+            app.press_key("tab").unwrap();
+            assert_ne!(
+                top_border(&borders, gear),
+                expected,
+                "Tab clears the app cursor"
+            );
+        }
+
+        // A fresh app per palette: the Tab cycle starts at the search field
+        // from a resting focus, so the ring is reached without depending on
+        // where an earlier pass left the platform focus.
+        let (mut app, borders) = ring_probe();
+        choose_palette(&mut app, mode);
+
+        let search = app.screen().id("id:search").unwrap();
+        let search_bounds = bounds_of(&app, search);
+        assert_ne!(
+            top_border(&borders, search),
+            expected,
+            "the search field rests without the native ring in {mode}"
+        );
+        let focused = tab_until_ring(&mut app, &borders, "id:search", expected);
+        assert_eq!(
+            bounds_of(&app, focused),
+            search_bounds,
+            "the search field keeps its geometry when the ring appears in {mode}"
+        );
+
+        // The Settings gear, which carried no ring at all before this
+        // ticket, is the next Tab stop and paints the same token.
+        let gear = app.screen().id("id:settings-open").unwrap();
+        let gear_bounds = bounds_of(&app, gear);
+        app.press_key("tab").unwrap();
+        let focused = app.screen().id("id:settings-open").unwrap();
+        assert_eq!(
+            top_border(&borders, focused),
+            expected,
+            "the Settings gear's Tab ring paints in {mode}"
+        );
+        assert_eq!(
+            bounds_of(&app, focused),
+            gear_bounds,
+            "the Settings gear keeps its geometry when the ring appears in {mode}"
+        );
+
+        let nav = app.screen().id("id:nav-all-tracks").unwrap();
+        let nav_bounds = bounds_of(&app, nav);
+        let focused = tab_until_ring(&mut app, &borders, "id:nav-all-tracks", expected);
+        assert_eq!(
+            bounds_of(&app, focused),
+            nav_bounds,
+            "the sidebar row keeps its geometry when the ring appears in {mode}"
+        );
+
+        let row = app.screen().id("id:track-row >> nth=0").unwrap();
+        let row_bounds = bounds_of(&app, row);
+        let focused = tab_until_ring(&mut app, &borders, "id:track-row >> nth=0", expected);
+        assert_eq!(
+            bounds_of(&app, focused),
+            row_bounds,
+            "the track row keeps its geometry when the ring appears in {mode}"
+        );
+    }
+}
+
+/// An arrow step takes the platform's keyboard focus to the shell's
+/// neutral anchor, so a Tab-focused control cannot press itself when Enter
+/// arrives for the cursor's slot instead.
+#[test]
+fn an_arrow_step_leaves_native_focus_so_enter_owns_the_cursor() {
+    let (mut app, borders) = ring_probe();
+    tab_until_ring(
+        &mut app,
+        &borders,
+        "id:nav-all-tracks",
+        ring_color(riff_gui_nsh::theme::Palette::dark()),
+    );
+
+    // Eleven chrome slots, then the sidebar's first row: the arrow cursor
+    // lands on Artists while the stale native focus is still All Tracks.
+    for _ in 0..(11 + 2) {
+        app.press_key("down").unwrap();
+    }
+    app.press_key("enter").unwrap();
+    app.wait_for("label:Paper Lanterns")
+        .expect("Enter activated the cursor's row, not the Tab-focused one");
 }
 
 /// The N7 read-cost probe behind the stage numbers: pure browse-read

@@ -115,7 +115,7 @@ pub fn entity_sort_bar(
             .justify_end()
             .px(px(tokens::SPACE_SM))
             .test_id("entity-sort-header")
-            .child(
+            .child(crate::shell::tab_ring(
                 view()
                     .flex_row()
                     .items_center()
@@ -133,7 +133,8 @@ pub fn entity_sort_bar(
                             .text_color(move || palette.get().ink_3)
                             .test_id("entity-sort-label"),
                     ),
-            )
+                palette,
+            ))
             .into_element()
     })
 }
@@ -301,31 +302,34 @@ fn order_control(model: Stored<UiModel>, state: UiState, number_column: bool) ->
     let shows_file_order = move || {
         !number_column && matches!(sort.get(), TrackSort::NumberAsc | TrackSort::NumberDesc)
     };
-    view()
-        .w(px(tokens::FAVORITE_COL_W))
-        .h_full()
-        .items_center()
-        .justify_center()
-        .rounded(px(tokens::RADIUS_XS))
-        .test_id("track-sort")
-        .label(move || format!("Sort tracks, now {}", item_label(sort.get())))
-        .hover_wash()
-        .hover(|s| s.bg(move || palette.get().row_hover))
-        .on_press(move |event: &PressEvent| {
-            open_sort_menu(model, sort.get(), event.page_position);
-        })
-        .child(
-            when(shows_file_order, move || {
-                text(move || file_order_label(sort.get()))
-                    .role_label()
-                    .text_color(move || palette.get().ink_3)
-                    .test_id("track-sort-label")
-                    .into_element()
+    crate::shell::tab_ring(
+        view()
+            .w(px(tokens::FAVORITE_COL_W))
+            .h_full()
+            .items_center()
+            .justify_center()
+            .rounded(px(tokens::RADIUS_XS))
+            .test_id("track-sort")
+            .label(move || format!("Sort tracks, now {}", item_label(sort.get())))
+            .hover_wash()
+            .hover(|s| s.bg(move || palette.get().row_hover))
+            .on_press(move |event: &PressEvent| {
+                open_sort_menu(model, sort.get(), event.page_position);
             })
-            .otherwise(move || {
-                icon(Icon::Sort, tokens::ICON_MICRO, move || palette.get().ink_3).into_element()
-            }),
-        )
+            .child(
+                when(shows_file_order, move || {
+                    text(move || file_order_label(sort.get()))
+                        .role_label()
+                        .text_color(move || palette.get().ink_3)
+                        .test_id("track-sort-label")
+                        .into_element()
+                })
+                .otherwise(move || {
+                    icon(Icon::Sort, tokens::ICON_MICRO, move || palette.get().ink_3).into_element()
+                }),
+            ),
+        palette,
+    )
 }
 
 /// One named column, and its press target. The label brightens from `Smoke`
@@ -348,24 +352,27 @@ fn field_cell(model: Stored<UiModel>, state: UiState, field: SortField) -> impl 
             .truncate()
             .text_right(),
     };
-    cell.test_id(match field {
-        SortField::Number => "header-number",
-        SortField::Title => "header-title",
-        SortField::Artist => "header-artist",
-        SortField::Album => "header-album",
-        SortField::Duration => "header-time",
-    })
-    .label(move || format!("Sort by {}", field.name()))
-    .hover_wash()
-    .hover(|s| s.bg(move || palette.get().row_hover))
-    .on_press(move || set_sort(model, field.pressed(sort.get())))
-    .child(label.role_label().text_color(move || {
-        if field.holds(sort.get()) {
-            palette.get().ink_2
-        } else {
-            palette.get().ink_3
-        }
-    }))
+    crate::shell::tab_ring(
+        cell.test_id(match field {
+            SortField::Number => "header-number",
+            SortField::Title => "header-title",
+            SortField::Artist => "header-artist",
+            SortField::Album => "header-album",
+            SortField::Duration => "header-time",
+        })
+        .label(move || format!("Sort by {}", field.name()))
+        .hover_wash()
+        .hover(|s| s.bg(move || palette.get().row_hover))
+        .on_press(move || set_sort(model, field.pressed(sort.get())))
+        .child(label.role_label().text_color(move || {
+            if field.holds(sort.get()) {
+                palette.get().ink_2
+            } else {
+                palette.get().ink_3
+            }
+        })),
+        palette,
+    )
 }
 
 /// The column's name, the arrow beside it while the field holds the listing.

@@ -119,6 +119,12 @@ pub struct UiState {
     /// record of what they wrote. The pump never touches it — a selection
     /// write mutates no store, so the pump's sidebar rebuild cannot see it.
     pub nav: Signal<NavView>,
+    /// A one-shot cursor move asked for by a handler whose own write is a
+    /// stage switch — a browse drill opens a column, and the cursor must
+    /// follow into it. The normalize effect consumes it: the requested slot
+    /// is written instead of the ordinary stage-switch clear, then the
+    /// shape's next normalize pass clamps it if the column has no rows.
+    pub(crate) focus_request: Signal<Option<crate::shell::Slot>>,
     /// The selected track, the Library session's `selected_track` as the
     /// row-press handlers last wrote it — the same mirror the nav signal
     /// is for the view fields (a selection write mutates no store, the
@@ -304,6 +310,7 @@ impl UiState {
             playlist_revision: signal(0),
             sidebar: signal(SidebarView::default()),
             nav: signal(NavView::default()),
+            focus_request: signal(None),
             selection: signal(None),
             list_total: signal(0),
             list_revision: signal(0),

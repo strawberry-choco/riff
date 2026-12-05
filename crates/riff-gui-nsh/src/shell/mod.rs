@@ -110,3 +110,35 @@ pub(crate) fn tab_ring<E: nsh_core::element::Interactive + nsh_core::element::St
         .border_color(transparent_black())
         .focus_visible(move |s| s.border_color(move || palette.get().focus_ring))
 }
+
+/// Scroll one stage row into the middle of its listing. Every reveal uses
+/// this one call — the flat step's and each listing's effect — so the scroll
+/// target cannot drift between them.
+pub(crate) fn scroll_row_into_view(list: ElementRef, row: usize) {
+    list.scroll_to_index(
+        u32::try_from(row).unwrap_or(u32::MAX),
+        percentage(0.5),
+        px(0.0),
+        false,
+    );
+}
+
+/// The cursor reveal for a stage column: watch `len` so a shrunken listing
+/// re-runs the clamp's landing, and scroll `list` only when the cursor stands
+/// in `column`. The folder tree keeps its own offset-based reveal; its rows
+/// are not a virtual list.
+pub(crate) fn reveal_focused_row(
+    focus: Focus,
+    list: ElementRef,
+    column: impl Fn() -> usize + 'static,
+    len: impl Fn() -> usize + 'static,
+) {
+    effect(move || {
+        let _ = len();
+        if let Some(Slot::Stage { column: at, row }) = focus.slot()
+            && at == column()
+        {
+            scroll_row_into_view(list, row);
+        }
+    });
+}

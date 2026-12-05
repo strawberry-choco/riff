@@ -187,10 +187,12 @@ pub(crate) fn shape(state: &UiState) -> Shape {
         stage: stage_rows,
         // The queue segment is live while its rows are drawn: the floating
         // panel on every screen but Now Playing, and that screen's inline
-        // block always. Row 0 is the pinned current track; row `n` is
-        // upcoming window position `n - 1`.
+        // block always. The pinned current row exists only while something
+        // plays, so with no current track the segment starts at the first
+        // upcoming row.
         queue_rows: if nav.view_mode == ViewMode::NowPlaying || state.queue_open.get() {
-            1 + state.playback.get().up_next.len()
+            let playback = state.playback.get();
+            usize::from(playback.current.is_some()) + playback.up_next.len()
         } else {
             0
         },

@@ -2253,6 +2253,31 @@ fn the_search_filters_the_flat_list_and_escape_restores() {
     app.wait_for("text:needle ").expect("the needle cleared");
 }
 
+/// A sidebar row lands on the Library view with the search gone from both
+/// sides: the session query (the listing unfilters) and the render mirror
+/// (the visible field empties). A session-only clear leaves the mirror stale,
+/// so the field keeps its needle and Escape keeps consuming it.
+#[test]
+fn a_sidebar_row_clears_the_search_mirror_and_the_visible_field() {
+    let mut app = start_browse();
+    app.wait_for("text:Paper Heart")
+        .expect("the full flat list");
+    app.type_text("id:search", "neon").unwrap();
+    app.wait_for("text:needle neon")
+        .expect("the needle filters the listing");
+
+    app.press("id:nav-artists").unwrap();
+    app.wait_for("text:needle ")
+        .expect("the nav write clears the render mirror");
+    assert_eq!(
+        app.screen().input_text("id:search").unwrap(),
+        Some(""),
+        "the visible field remounts empty"
+    );
+    app.wait_for("label:Quiet Foxes")
+        .expect("the unfiltered artists root returns every artist");
+}
+
 /// The search over the entity stages: the artists root filters to the
 /// store's hit artists under the same needle.
 #[test]
@@ -3017,9 +3042,15 @@ fn a_stage_switch_clears_the_list_focus() {
         .expect("Space toggled playback, not a phantom row");
 }
 
-/// The mount's border colours, by node: top, right, bottom, left as
-/// `0xRRGGBBAA`.
-type BorderMap = Arc<Mutex<HashMap<NodeId, [u32; 4]>>>;
+/// The mount's borders, by node: the four colours as `0xRRGGBBAA` and the
+/// four widths in points.
+#[derive(Clone, Copy, Default)]
+struct ObservedBorders {
+    colors: [u32; 4],
+    widths: [f32; 4],
+}
+
+type BorderMap = Arc<Mutex<HashMap<NodeId, ObservedBorders>>>;
 
 /// The palette's focus ring, packed exactly as the mount reports borders.
 fn ring_color(palette: riff_gui_nsh::theme::Palette) -> u32 {
@@ -3031,7 +3062,15 @@ fn top_border(borders: &BorderMap, id: NodeId) -> u32 {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .get(&id)
-        .map_or(0, |colors| colors[0])
+        .map_or(0, |borders| borders.colors[0])
+}
+
+fn top_border_width(borders: &BorderMap, id: NodeId) -> f32 {
+    borders
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(&id)
+        .map_or(0.0, |borders| borders.widths[0])
 }
 
 fn bounds_of(app: &Headless, id: NodeId) -> (f32, f32, f32, f32) {
@@ -3050,23 +3089,49 @@ fn bounds_of(app: &Headless, id: NodeId) -> (f32, f32, f32, f32) {
     )
 }
 
-/// Tabs until `selector`'s top border is the expected ring colour, and
-/// returns the node. The forward cycle covers every stop in screen order, so
-/// a bounded loop is enough.
+/// The laid-out width and height alone: a control inside a scroll region can
+/// move when the focus scrolls it into view, but a border that joins the box
+/// changes the size itself.
+fn size_of(bounds: (f32, f32, f32, f32)) -> (f32, f32) {
+    (bounds.2 - bounds.0, bounds.3 - bounds.1)
+}
+
+/// Presses `key` until `selector`'s top border is the expected ring colour,
+/// and returns the node. The cycle covers every stop in screen order, so a
+/// bounded loop is enough.
+fn press_until_ring(
+    app: &mut Headless,
+    borders: &BorderMap,
+    key: &str,
+    selector: &str,
+    expected: u32,
+) -> NodeId {
+    for _ in 0..300 {
+        app.press_key(key).unwrap();
+        let id = app.screen().id(selector).unwrap();
+        if top_border(borders, id) == expected {
+            return id;
+        }
+    }
+    panic!("{key} never painted the focus ring on {selector}");
+}
+
 fn tab_until_ring(
     app: &mut Headless,
     borders: &BorderMap,
     selector: &str,
     expected: u32,
 ) -> NodeId {
-    for _ in 0..60 {
-        app.press_key("tab").unwrap();
-        let id = app.screen().id(selector).unwrap();
-        if top_border(borders, id) == expected {
-            return id;
-        }
-    }
-    panic!("Tab never painted the focus ring on {selector}");
+    press_until_ring(app, borders, "tab", selector, expected)
+}
+
+fn shift_tab_until_ring(
+    app: &mut Headless,
+    borders: &BorderMap,
+    selector: &str,
+    expected: u32,
+) -> NodeId {
+    press_until_ring(app, borders, "shift+tab", selector, expected)
 }
 
 /// A fresh probe app with the mount-batch border observer attached.
@@ -3079,7 +3144,13 @@ fn border_observer(app: &mut Headless) -> BorderMap {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         for item in &batch.items {
             if let MountItem::ViewStyle { id, style } = item {
-                map.insert(*id, style.borders.colors.map(|color| color.0));
+                map.insert(
+                    *id,
+                    ObservedBorders {
+                        colors: style.borders.colors.map(|color| color.0),
+                        widths: style.borders.widths.to_array().map(|width| width.0),
+                    },
+                );
             }
         }
     });
@@ -3094,7 +3165,10 @@ fn ring_probe() -> (Headless, BorderMap) {
     (app, borders)
 }
 
-fn choose_palette(app: &mut Headless, mode: &str) {
+/// Switch the running app to an appearance mode and return to the listing.
+/// The caller's surface must be under the shell; the return waits only for
+/// the listing both probes show.
+fn choose_palette_mode(app: &mut Headless, mode: &str) {
     app.press("id:settings-open").unwrap();
     app.wait_for("id:settings-page-appearance").unwrap();
     app.press("id:settings-page-appearance").unwrap();
@@ -3102,6 +3176,10 @@ fn choose_palette(app: &mut Headless, mode: &str) {
     app.press(mode).unwrap();
     app.press("id:settings-back").unwrap();
     app.wait_for("id:track-list").unwrap();
+}
+
+fn choose_palette(app: &mut Headless, mode: &str) {
+    choose_palette_mode(app, mode);
     app.wait_for("text:Neon One").unwrap();
 }
 
@@ -3227,6 +3305,35 @@ fn an_arrow_step_leaves_native_focus_so_enter_owns_the_cursor() {
     app.press_key("enter").unwrap();
     app.wait_for("label:Paper Lanterns")
         .expect("Enter activated the cursor's row, not the Tab-focused one");
+}
+
+/// The focus anchor is a real, labelled Tab stop, not an invisible point:
+/// forward Tab reaches it and paints the reserved ring, and a backward cycle
+/// reaches it too. The arrow hand-off above still owns its other job.
+#[test]
+fn the_focus_anchor_is_a_labelled_tab_stop_with_the_ring() {
+    let expected = ring_color(riff_gui_nsh::theme::Palette::dark());
+    // The shell probe's stage is empty, so its Tab cycle is short enough to
+    // walk forward to the shell's last stop.
+    let (mut app, borders) = shell_ring_probe();
+
+    tab_until_ring(&mut app, &borders, "id:focus-anchor", expected);
+    let anchor = app.screen().id("id:focus-anchor").unwrap();
+    assert_eq!(
+        top_border(&borders, anchor),
+        expected,
+        "Tab reaches the focus anchor and paints its ring"
+    );
+
+    // Leave the anchor forward, then walk the whole cycle backward: the
+    // anchor is the last stop and must be reachable from the other side.
+    app.press_key("tab").unwrap();
+    assert_ne!(
+        top_border(&borders, anchor),
+        expected,
+        "Tab moves on from the anchor"
+    );
+    shift_tab_until_ring(&mut app, &borders, "id:focus-anchor", expected);
 }
 
 /// The N7 read-cost probe behind the stage numbers: pure browse-read
@@ -4045,18 +4152,7 @@ fn playlist_probe() -> (Headless, BorderMap) {
     app.wait_for("id:sidebar").unwrap();
     app.wait_for("label:Probe Mix (31)")
         .expect("the playlist row primed the sidebar");
-    let borders = BorderMap::default();
-    let sink = Arc::clone(&borders);
-    app.observe(move |_step, batch| {
-        let mut map = sink
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        for item in &batch.items {
-            if let MountItem::ViewStyle { id, style } = item {
-                map.insert(*id, style.borders.colors.map(|color| color.0));
-            }
-        }
-    });
+    let borders = border_observer(&mut app);
     (app, borders)
 }
 
@@ -4485,6 +4581,25 @@ fn smart_list_header_actions_are_tab_stops_with_the_ring() {
     tab_until_ring(&mut app, &borders, "id:smart-list-play", expected);
 }
 
+/// The custom smart list's delete band is layer 3 too: once armed, Escape
+/// closes only the band and the list keeps the stage.
+#[test]
+fn escape_closes_the_custom_list_delete_band_and_keeps_the_list() {
+    let (mut app, _) = playlist_probe();
+    app.press("id:nav-list-probe-picks").unwrap();
+    app.wait_for("id:custom-list-list").unwrap();
+
+    app.press("id:custom-list-delete").unwrap();
+    app.wait_for("id:custom-list-delete-band")
+        .expect("the delete band is armed");
+
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:custom-list-delete-band", Duration::from_secs(2))
+        .expect("Escape disarms the delete");
+    app.wait_for("id:custom-list-list")
+        .expect("the band's Escape deletes nothing");
+}
+
 #[test]
 fn playlist_entry_menu_moves_and_removes_from_the_keyboard() {
     let (mut app, _) = playlist_probe();
@@ -4611,21 +4726,27 @@ fn linux_shell_desktop() -> EngineConfig {
     config
 }
 
+/// The same Linux engine over the track-list probe: the tag editor's form
+/// needs a selectable track, which the shell probe's empty library lacks.
+fn linux_list_desktop() -> EngineConfig {
+    let mut config = EngineConfig::new(Root::of::<ListProbeApp>());
+    config.environment.os = nsh_core::platform::Os::Linux;
+    config.viewport = size(px(1280.0), px(800.0));
+    config
+}
+
+/// The Linux engine over the flow probe: the smart editor's rule form.
+fn linux_flow_desktop() -> EngineConfig {
+    let mut config = EngineConfig::new(Root::of::<crate::nsh_flow_tests::FlowProbeApp>());
+    config.environment.os = nsh_core::platform::Os::Linux;
+    config.viewport = size(px(1280.0), px(800.0));
+    config
+}
+
 fn shell_ring_probe() -> (Headless, BorderMap) {
     let mut app = Headless::start(linux_shell_desktop()).unwrap();
     app.wait_for("id:player-bar").unwrap();
-    let borders = BorderMap::default();
-    let sink = Arc::clone(&borders);
-    app.observe(move |_step, batch| {
-        let mut map = sink
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        for item in &batch.items {
-            if let MountItem::ViewStyle { id, style } = item {
-                map.insert(*id, style.borders.colors.map(|color| color.0));
-            }
-        }
-    });
+    let borders = border_observer(&mut app);
     (app, borders)
 }
 
@@ -4706,6 +4827,21 @@ fn settings_forms_paint_the_tab_ring() {
 
     tab_until_ring(&mut app, &borders, "id:settings-page-library", expected);
 
+    // The page's primary action carries the same reserved ring; a colour
+    // without a border width would paint nothing here.
+    let add = app.screen().id("id:library-add").unwrap();
+    let add_bounds = bounds_of(&app, add);
+    let focused = tab_until_ring(&mut app, &borders, "id:library-add", expected);
+    assert_eq!(
+        bounds_of(&app, focused),
+        add_bounds,
+        "the primary settings button keeps its geometry when its Tab ring appears"
+    );
+    assert!(
+        top_border_width(&borders, focused) > 0.0,
+        "the primary settings button has a reserved border width to paint its ring"
+    );
+
     app.press("id:settings-page-appearance").unwrap();
     app.wait_for("id:settings-appearance").unwrap();
     tab_until_ring(&mut app, &borders, "id:settings-appearance-light", expected);
@@ -4720,6 +4856,112 @@ fn settings_forms_paint_the_tab_ring() {
         .unwrap();
     let high = ring_color(riff_gui_nsh::theme::Palette::dark().high_contrast());
     tab_until_ring(&mut app, &borders, "id:settings-page-library", high);
+
+    app.press("id:settings-appearance-light-high-contrast")
+        .unwrap();
+    let light_high = ring_color(riff_gui_nsh::theme::Palette::light().high_contrast());
+    tab_until_ring(&mut app, &borders, "id:settings-page-library", light_high);
+}
+
+/// The tag form's fields reserve the ring: on the Linux probe, Tab — not the
+/// editor's auto-focus — reaches a later field and paints the palette ring,
+/// in the dark family and in light high contrast.
+#[test]
+fn linux_tag_fields_paint_the_tab_ring() {
+    for (mode, palette) in [
+        (None, riff_gui_nsh::theme::Palette::dark()),
+        (
+            Some("id:settings-appearance-light-high-contrast"),
+            riff_gui_nsh::theme::Palette::light().high_contrast(),
+        ),
+    ] {
+        let mut app = Headless::start(linux_list_desktop()).unwrap();
+        app.wait_for("id:track-list").unwrap();
+        app.wait_for("text:Probe 000").unwrap();
+        if let Some(mode) = mode {
+            choose_palette_mode(&mut app, mode);
+        }
+        let borders = border_observer(&mut app);
+        let expected = ring_color(palette);
+
+        app.press("id:track-row >> nth=0").unwrap();
+        app.wait_for("id:inspector").unwrap();
+        let close = app.screen().id("id:inspector-close").unwrap();
+        let close_bounds = bounds_of(&app, close);
+        let focused = shift_tab_until_ring(&mut app, &borders, "id:inspector-close", expected);
+        assert_eq!(
+            bounds_of(&app, focused),
+            close_bounds,
+            "the inspector close keeps its geometry when its Tab ring appears"
+        );
+
+        app.press("id:tag-edit-open").unwrap();
+        app.wait_for("id:tag-editor").unwrap();
+
+        // The first field takes focus on open; Tab moves to the next field,
+        // which must paint the same reserved ring without moving.
+        let second = app.screen().id("id:tag-field-1").unwrap();
+        let field_bounds = bounds_of(&app, second);
+        let focused = tab_until_ring(&mut app, &borders, "id:tag-field-1", expected);
+        assert_eq!(
+            bounds_of(&app, focused),
+            field_bounds,
+            "the tag field keeps its geometry when its Tab ring appears"
+        );
+
+        let cancel = app.screen().id("id:tag-cancel").unwrap();
+        let cancel_bounds = bounds_of(&app, cancel);
+        let focused = shift_tab_until_ring(&mut app, &borders, "id:tag-cancel", expected);
+        assert_eq!(
+            bounds_of(&app, focused),
+            cancel_bounds,
+            "the tag cancel keeps its geometry when its Tab ring appears"
+        );
+
+        let save = app.screen().id("id:tag-save-track").unwrap();
+        let save_size = size_of(bounds_of(&app, save));
+        let focused = tab_until_ring(&mut app, &borders, "id:tag-save-track", expected);
+        assert_eq!(
+            size_of(bounds_of(&app, focused)),
+            save_size,
+            "the tag save keeps its box when its Tab ring appears"
+        );
+    }
+}
+
+/// The smart editor's rule row is a form surface too: on the Linux probe,
+/// Tab reaches its field control and paints the ring, in dark and light high
+/// contrast.
+#[test]
+fn linux_smart_editor_fields_paint_the_tab_ring() {
+    for (mode, palette) in [
+        (None, riff_gui_nsh::theme::Palette::dark()),
+        (
+            Some("id:settings-appearance-light-high-contrast"),
+            riff_gui_nsh::theme::Palette::light().high_contrast(),
+        ),
+    ] {
+        let mut app = Headless::start(linux_flow_desktop()).unwrap();
+        app.wait_for("id:player-bar").unwrap();
+        if let Some(mode) = mode {
+            choose_palette_mode(&mut app, mode);
+        }
+        let borders = border_observer(&mut app);
+        let expected = ring_color(palette);
+
+        app.press("id:smart-list-create").unwrap();
+        app.wait_for("id:smart-editor").unwrap();
+        tab_until_ring(&mut app, &borders, "id:smart-rule-field", expected);
+
+        let save = app.screen().id("id:smart-save").unwrap();
+        let save_size = size_of(bounds_of(&app, save));
+        let focused = tab_until_ring(&mut app, &borders, "id:smart-save", expected);
+        assert_eq!(
+            size_of(bounds_of(&app, focused)),
+            save_size,
+            "the smart editor's Save keeps its box when its Tab ring appears"
+        );
+    }
 }
 
 #[test]
@@ -4727,18 +4969,7 @@ fn escape_cancels_the_tag_editor_then_closes_the_inspector() {
     let mut app = Headless::start(list_desktop()).unwrap();
     app.wait_for("id:track-list").unwrap();
     app.wait_for("text:Probe 000").unwrap();
-    let borders = BorderMap::default();
-    let sink = Arc::clone(&borders);
-    app.observe(move |_step, batch| {
-        let mut map = sink
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        for item in &batch.items {
-            if let MountItem::ViewStyle { id, style } = item {
-                map.insert(*id, style.borders.colors.map(|color| color.0));
-            }
-        }
-    });
+    let borders = border_observer(&mut app);
     app.press("id:track-row >> nth=0").unwrap();
     app.wait_for("id:inspector").unwrap();
     app.press("id:tag-edit-open").unwrap();
@@ -4755,7 +4986,7 @@ fn escape_cancels_the_tag_editor_then_closes_the_inspector() {
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .get(&id)
-                    .is_some_and(|colors| colors[0] == expected)
+                    .is_some_and(|borders| borders.colors[0] == expected)
             })
         },
     )
@@ -4811,6 +5042,9 @@ enum QueueSeed {
     /// A regenerated shuffle order with its first pick already current —
     /// the queue shape the engine leaves after one advance.
     Shuffle,
+    /// A queue parked with nothing playing: every queued track is upcoming
+    /// and no pinned current row exists.
+    Parked,
 }
 
 /// The queue probe: a live queue over eight resolved library tracks, under
@@ -4826,6 +5060,11 @@ pub(crate) fn ShuffleQueueProbeApp() -> impl IntoElement {
     queue_probe(QueueSeed::Shuffle)
 }
 
+#[component]
+pub(crate) fn ParkedQueueProbeApp() -> impl IntoElement {
+    queue_probe(QueueSeed::Parked)
+}
+
 fn queue_probe(seed: QueueSeed) -> impl IntoElement {
     let tracks: Vec<Track> = (0..QUEUE_PROBE_TRACKS).map(probe_row).collect();
     let library_ids: Vec<TrackId> = tracks.iter().map(|track| track.id.clone()).collect();
@@ -4837,9 +5076,14 @@ fn queue_probe(seed: QueueSeed) -> impl IntoElement {
         // engine holds mid-session.
         let _ = Continuation::after(&mut queue, Trigger::ManualNext);
     }
+    let playing = matches!(seed, QueueSeed::Order | QueueSeed::Shuffle);
     let playback = Arc::new(Mutex::new(PlaybackSession {
         queue,
-        playback_state: PlaybackState::Playing,
+        playback_state: if playing {
+            PlaybackState::Playing
+        } else {
+            PlaybackState::Stopped
+        },
         current_position: PlaybackPosition {
             current: Duration::from_secs(10),
             total: Some(Duration::from_secs(180)),
@@ -4877,16 +5121,26 @@ fn queue_probe(seed: QueueSeed) -> impl IntoElement {
         &Arc::new(Mutex::new(None)),
     );
 
-    let library_map: std::collections::HashMap<TrackId, Track> = tracks
+    // A parked queue's first queued track does not resolve, so the view has
+    // no pinned current row while the upcoming window still holds the rest.
+    // The queue's `current_index` stays 0, so its position mapping still
+    // addresses that window.
+    let library_tracks: Vec<Track> = if matches!(seed, QueueSeed::Parked) {
+        tracks[1..].to_vec()
+    } else {
+        tracks
+    };
+    let library_map: std::collections::HashMap<TrackId, Track> = library_tracks
         .iter()
         .map(|track| (track.id.clone(), track.clone()))
         .collect();
+    let library_total = library_tracks.len();
     let views = SessionViews::new(
         Box::new(MockLibraryQueryStore {
             library: library_map,
-            flat: tracks,
+            flat: library_tracks,
             library_counts: riff_persistence::store::LibraryCounts {
-                tracks: QUEUE_PROBE_TRACKS,
+                tracks: library_total,
                 artists: 1,
                 albums: 1,
                 genres: 1,
@@ -4929,12 +5183,13 @@ fn queue_probe(seed: QueueSeed) -> impl IntoElement {
             text(move || {
                 let view = state.playback.get();
                 format!(
-                    "queue-keys state={:?} shuffle={} current={}",
+                    "queue-keys state={:?} shuffle={} current={} upnext={}",
                     view.state,
                     view.shuffle,
                     view.current
                         .as_ref()
                         .map_or("-", |track| track.id.0.as_str()),
+                    view.up_next.len(),
                 )
             })
             .test_id("queue-keys-view"),
@@ -4955,10 +5210,23 @@ fn shuffle_queue_desktop() -> EngineConfig {
     config
 }
 
-/// The queue probe with the mount-batch border observer attached.
+fn parked_queue_desktop() -> EngineConfig {
+    let mut config = EngineConfig::new(Root::of::<ParkedQueueProbeApp>());
+    config.environment.os = nsh_core::platform::Os::Windows;
+    config.viewport = size(px(1280.0), px(800.0));
+    config
+}
+
+/// The queue probe with the mount-batch border observer attached. The
+/// projection's first tick is what makes the pinned row real, so every
+/// caller starts once the live queue has its current and upcoming window.
 fn queue_ring_probe() -> (Headless, BorderMap) {
     let mut app = Headless::start(queue_desktop()).unwrap();
     app.wait_for("id:track-list").unwrap();
+    app.wait_for(
+        "text:/queue-keys state=Playing shuffle=false current=/music/probe/000.wav upnext=7/",
+    )
+    .expect("the queue projection primed its current and upcoming window");
     let borders = border_observer(&mut app);
     (app, borders)
 }
@@ -5019,6 +5287,73 @@ fn ctrl_u_opens_up_next_and_focuses_the_pinned_row() {
     );
 }
 
+/// A parked queue has no pinned row to focus: the segment's row 0 is the
+/// first upcoming track, so Ctrl+U rings it, Enter promotes it, and Delete
+/// removes exactly that row. The old shape counted a phantom pinned row and
+/// both verbs stopped one row above the truth.
+#[test]
+fn a_parked_queue_focuses_promotes_and_removes_its_first_upcoming_row() {
+    let expected = ring_color(riff_gui_nsh::theme::Palette::dark());
+    let mut app = Headless::start(parked_queue_desktop()).unwrap();
+    app.wait_for("id:track-list").unwrap();
+    app.wait_for("text:/queue-keys state=Stopped shuffle=false current=- upnext=7/")
+        .expect("the parked session primed its upcoming window");
+    let borders = border_observer(&mut app);
+
+    app.press_key("ctrl+u").unwrap();
+    app.wait_for("id:queue-panel").unwrap();
+    app.wait_for("id:queue-row >> nth=5").unwrap();
+    assert!(
+        app.screen().id("id:queue-current").is_err(),
+        "a parked queue draws no pinned current row"
+    );
+    let first = app.screen().id("id:queue-row >> nth=0").unwrap();
+    assert_eq!(
+        top_border(&borders, first),
+        expected,
+        "Ctrl+U focuses the first upcoming row"
+    );
+
+    let titles: Vec<String> = queue_probe_titles().into_iter().skip(1).collect();
+    let before = queue_order(app.screen(), "id:queue-panel", &titles);
+    assert_eq!(
+        before.len(),
+        QUEUE_PROBE_TRACKS - 1,
+        "every resolved queue track is upcoming"
+    );
+
+    // Position 0 is already the next to play, so promote holds the order;
+    // the point is that the verb reaches the row instead of a pinned guard.
+    app.press_key("enter").unwrap();
+    assert_eq!(
+        queue_order(app.screen(), "id:queue-panel", &titles),
+        before,
+        "Enter promotes the first upcoming row without removing it"
+    );
+
+    let removed = before[0].clone();
+    app.press_key("delete").unwrap();
+    let expected_after: Vec<String> = before.iter().skip(1).cloned().collect();
+    let wait_titles = titles.clone();
+    app.wait_until(
+        "the first upcoming row is removed",
+        Duration::from_secs(3),
+        move |screen| queue_order(screen, "id:queue-panel", &wait_titles) == expected_after,
+    )
+    .unwrap();
+    app.wait_for_gone(
+        &format!("id:queue-panel >> label:{removed}"),
+        Duration::from_secs(2),
+    )
+    .unwrap();
+    let focused = app.screen().id("id:queue-row >> nth=0").unwrap();
+    assert_eq!(
+        top_border(&borders, focused),
+        expected,
+        "the cursor clamps onto the new first upcoming row"
+    );
+}
+
 #[test]
 fn the_keyboard_opened_queue_slot_focuses_the_pinned_row_and_a_pointer_open_does_not() {
     let expected = ring_color(riff_gui_nsh::theme::Palette::dark());
@@ -5061,6 +5396,10 @@ fn the_keyboard_opened_queue_slot_focuses_the_pinned_row_and_a_pointer_open_does
 fn enter_on_an_upcoming_row_promotes_it_to_play_next() {
     let mut app = Headless::start(queue_desktop()).unwrap();
     app.wait_for("id:track-list").unwrap();
+    app.wait_for(
+        "text:/queue-keys state=Playing shuffle=false current=/music/probe/000.wav upnext=7/",
+    )
+    .expect("the queue projection primed its current and upcoming window");
     app.press_key("ctrl+u").unwrap();
     app.wait_for("id:queue-row >> nth=2").unwrap();
 
@@ -5179,7 +5518,7 @@ fn delete_on_the_last_upcoming_row_clamps_the_cursor_to_the_new_last() {
 fn delete_under_shuffle_keeps_the_visible_rows_truthful_immediately() {
     let mut app = Headless::start(shuffle_queue_desktop()).unwrap();
     app.wait_for("id:track-list").unwrap();
-    app.wait_for("text:/queue-keys state=Playing shuffle=true/")
+    app.wait_for("text:/queue-keys state=Playing shuffle=true .* upnext=6/")
         .expect("the shuffled session primed");
     app.press_key("ctrl+u").unwrap();
     app.wait_for("id:queue-row >> nth=3").unwrap();
@@ -5224,6 +5563,10 @@ fn delete_under_shuffle_keeps_the_visible_rows_truthful_immediately() {
 fn the_pinned_current_row_refuses_promote_and_remove() {
     let mut app = Headless::start(queue_desktop()).unwrap();
     app.wait_for("id:track-list").unwrap();
+    app.wait_for(
+        "text:/queue-keys state=Playing shuffle=false current=/music/probe/000.wav upnext=7/",
+    )
+    .expect("the queue projection primed its current and upcoming window");
     app.press_key("ctrl+u").unwrap();
     app.wait_for("id:queue-row >> nth=0").unwrap();
 

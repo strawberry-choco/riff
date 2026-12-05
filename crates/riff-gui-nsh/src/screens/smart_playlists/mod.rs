@@ -18,11 +18,10 @@ use std::sync::Arc;
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
-use crate::components::track_row::{RowMode, TrackRowView, row_of, select_track};
-use crate::menus::track::{self, TrackMenuSubject};
+use crate::components::track_row::{RowMode, TrackRowView, row_of};
 use crate::model::OpenedList;
 use crate::shell::actions::RowVerb;
-use crate::shell::{Focus, Slot, tab_ring};
+use crate::shell::{Focus, tab_ring};
 use crate::theme::icons::{Icon, icon};
 use crate::theme::motion::MotionWash;
 use crate::theme::type_roles::TypeRole;
@@ -43,32 +42,20 @@ pub fn stage(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl IntoE
     }
 }
 
-/// Scroll the focused row into the middle of the list. The effect watches the
-/// cursor and the listing's length: a step reveals, and a listing that
-/// shrinks re-runs the clamp's landing.
-fn reveal(focus: Focus, list: ElementRef, len: impl Fn() -> usize + Copy + 'static) {
-    effect(move || {
-        let _ = len();
-        if let Some(Slot::Stage { column: 0, row }) = focus.slot() {
-            list.scroll_to_index(
-                u32::try_from(row).unwrap_or(u32::MAX),
-                percentage(0.5),
-                px(0.0),
-                false,
-            );
-        }
-    });
-}
-
 /// The built-in list: header over the shared track listing.
 fn builtin_stage(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl IntoElement {
     let list = element_ref();
-    reveal(focus, list, move || {
-        state
-            .smart_list_detail
-            .get()
-            .map_or(0, |detail| detail.tracks.len())
-    });
+    crate::shell::reveal_focused_row(
+        focus,
+        list,
+        || 0,
+        move || {
+            state
+                .smart_list_detail
+                .get()
+                .map_or(0, |detail| detail.tracks.len())
+        },
+    );
     let listing = {
         view()
             .flex_1()
@@ -159,7 +146,7 @@ fn builtin_header(model: Stored<UiModel>, state: UiState) -> AnyElement {
 /// bands, the settled-action line, and its virtual listing.
 fn custom_list_stage(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl IntoElement {
     let list = element_ref();
-    reveal(focus, list, move || state.custom_list_total.get());
+    crate::shell::reveal_focused_row(focus, list, || 0, move || state.custom_list_total.get());
     let listing = view()
         .flex_1()
         .flex_col()
@@ -714,7 +701,7 @@ pub(crate) fn builtin_entry_verb(
     else {
         return;
     };
-    smart_track_verb(model, &track, verb);
+    crate::shell::actions::track_verb(model, &track, verb);
 }
 
 /// One custom smart-list row's keyboard verbs. The row is read through the
@@ -736,31 +723,5 @@ pub(crate) fn custom_entry_verb(
     }) else {
         return;
     };
-    smart_track_verb(model, &track, verb);
-}
-
-/// The verbs a smart-list track row shares with every other track row:
-/// activate, play, play next, add to queue and the context menu. Reorder and
-/// removal do not exist for a rule- or sort-derived list.
-fn smart_track_verb(model: Stored<UiModel>, track: &Track, verb: RowVerb) {
-    match verb {
-        RowVerb::Activate => select_track(model, track.id.clone()),
-        RowVerb::Play => track::play(model, track.id.clone()),
-        RowVerb::PlayNext => track::play_next(model, track.id.clone()),
-        RowVerb::AddToQueue => track::add_to_queue(model, track.id.clone()),
-        RowVerb::Menu => {
-            select_track(model, track.id.clone());
-            let subject = TrackMenuSubject {
-                id: track.id.clone(),
-                favorite: track.favorite,
-                resolved: true,
-                playlist: None,
-                entry_position: None,
-            };
-            drop(nsh_core::element::desktop::popup_menu(
-                track::track_menu_items(model, &subject),
-            ));
-        }
-        RowVerb::ReorderUp | RowVerb::ReorderDown | RowVerb::Remove => {}
-    }
+    crate::shell::actions::track_verb(model, &track, verb);
 }

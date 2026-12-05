@@ -53,8 +53,9 @@ pub fn install(model: Stored<UiModel>) -> impl IntoElement {
     let focus = super::Focus::on(position);
     // The neutral anchor the arrows leave the platform's keyboard focus on:
     // a stale Tab focus would otherwise press the control or row it was on
-    // when Enter or Space arrives. It is one transparent, unlabelled point,
-    // painted by nothing; among the shell's own stops it comes last.
+    // when Enter or Space arrives. It is one transparent, labelled point
+    // that paints only its reserved ring; among the shell's own stops it
+    // comes last.
     let anchor = element_ref();
     // The Now Playing close control's ref is made here, once, not inside the
     // branch's `dynamic`: a ref made in the dynamic's scope is gone with the
@@ -102,19 +103,25 @@ pub fn install(model: Stored<UiModel>) -> impl IntoElement {
         .child(super::sheet::sheet(state))
         // The neutral anchor, last in tree order: one transparent point out
         // of the layout's flow. A zero-sized view is not `shown`, so the
-        // focus call would ignore it; a point is shown, paints nothing,
-        // takes no pointer, and adds no height.
-        .child(
+        // focus call would ignore it; a point is shown, paints no fill and
+        // takes no pointer. It is a real Tab stop — labelled, with the same
+        // reserved ring as every other stop — so Tab and Shift+Tab can land
+        // on it, while the arrow steps use it only as the platform focus's
+        // resting place.
+        .child(super::tab_ring(
             view()
                 .element_ref(&anchor)
                 .focusable(true)
                 .absolute()
                 .left(px(0.0))
                 .top(px(0.0))
-                .w(px(1.0))
-                .h(px(1.0))
+                .w(px(tokens::FOCUS_ANCHOR))
+                .h(px(tokens::FOCUS_ANCHOR))
+                .test_id("focus-anchor")
+                .label("Keyboard focus")
                 .pointer_events(PointerEvents::BoxNone),
-        )
+            palette,
+        ))
         .on_file_drop(move |event: &FileDropEvent| {
             crate::platform::library_paths::accept_drop(model, state, &event.uris);
         })
@@ -387,21 +394,18 @@ fn keyboard(
                 Some(StageKind::Flat)
             )
         {
-            reveal.scroll_to_index(
-                u32::try_from(row).unwrap_or(u32::MAX),
-                percentage(0.5),
-                px(0.0),
-                false,
-            );
+            super::scroll_row_into_view(reveal, row);
         }
     };
 
     // A chrome activation from the keyboard: the slot's own action, then —
     // only when the key opened Now Playing — a request to move the platform
     // focus into the view. The queue toggle is the same: opened from the
-    // keyboard it lands the cursor on the pinned row; a pointer press calls
-    // `actions::chrome` directly, so it never moves the cursor. The pointer
-    // presses also never bump the request, so a press does not steal focus.
+    // keyboard it lands the cursor on the queue segment's first row — the
+    // pinned current track when one plays, the first upcoming row otherwise.
+    // A pointer press calls `actions::chrome` directly, so it never moves the
+    // cursor. The pointer presses also never bump the request, so a press
+    // does not steal focus.
     let activate_chrome = move |slot: super::ChromeSlot| {
         if sheet_covers(state) {
             return;
@@ -409,7 +413,7 @@ fn keyboard(
         let queue_was_open = state.queue_open.get_untracked();
         // Settings has a keyboard-only open: the rail takes the focus. Every
         // other slot runs the control's own action; the queue toggle then
-        // lands the cursor on its pinned row.
+        // lands the cursor on the segment's first row.
         if slot == super::ChromeSlot::Settings {
             crate::screens::settings::open_keyboard(model, state);
         } else {
@@ -460,9 +464,10 @@ fn keyboard(
         }
     });
     // Ctrl+U makes Up Next a keyboard surface: the panel is open (if it was
-    // not) and the cursor is on its pinned row, the first step of the queue
-    // segment. On Now Playing the same segment is that screen's inline
-    // block, so the cursor lands there with or without the floating panel.
+    // not) and the cursor is on its first row — the pinned current track
+    // when one plays, the first upcoming row otherwise. On Now Playing the
+    // same segment is that screen's inline block, so the cursor lands there
+    // with or without the floating panel.
     on_key("ctrl+u", move |_| {
         if sheet_covers(state) {
             return;

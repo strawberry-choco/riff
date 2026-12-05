@@ -537,15 +537,21 @@ fn button(
     let element = match kind {
         ButtonKind::Primary => base.bg(move || palette.get().brand_primary),
         ButtonKind::Secondary | ButtonKind::Danger => base
-            .border(px(tokens::BORDER_HAIRLINE))
-            .border_color(move || match kind {
-                ButtonKind::Danger => palette.get().line,
-                _ => palette.get().border,
-            })
             .hover_wash()
             .hover(|s| s.bg(move || palette.get().row_hover)),
     };
-    element.focus_visible(move |s| s.border_color(move || palette.get().focus_ring))
+    // One ring for every weight: the Tab helper reserves the hairline (a
+    // transparent border at rest, so focus never shifts geometry), and the
+    // outlined weights repaint that rest border in their own colour. The
+    // focus state's colour still wins while the core holds focus.
+    let element = crate::shell::tab_ring(element, palette);
+    match kind {
+        ButtonKind::Primary => element,
+        ButtonKind::Secondary | ButtonKind::Danger => element.border_color(move || match kind {
+            ButtonKind::Danger => palette.get().line,
+            _ => palette.get().border,
+        }),
+    }
 }
 
 /// A choice row: the current value and its alternatives, each a segment of

@@ -574,6 +574,11 @@ pub(crate) fn apply(model: Stored<UiModel>, target: SidebarTarget) {
     crate::screens::smart_playlists::editor::close(state);
     let nav_signal = state.nav;
     let mut nav = nav_signal.get();
+    // The four Library-landing rows clear the search in the session *and*
+    // in the render mirror: a stale mirror would keep the listing unfiltered
+    // while Escape still saw a needle to consume. A playlist row opens over
+    // the library without landing on it, so it keeps the query.
+    let lands_on_library = !matches!(&target, SidebarTarget::Playlist(_));
     nav = model.with(|m| {
         let mut library = m.rt.library.lock_or_recover();
         let open = match &target {
@@ -604,6 +609,9 @@ pub(crate) fn apply(model: Stored<UiModel>, target: SidebarTarget) {
         crate::model::mirror_view_fields(&library, &mut nav);
         nav
     });
+    if lands_on_library {
+        crate::screens::library::search::clear(model, state);
+    }
     nav_signal.set(nav);
 }
 

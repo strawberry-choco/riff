@@ -1,5 +1,6 @@
 //! The riff icon set on nsh, ported from the egui design system's
-//! `icons.rs`: the same 35 vendored Lucide glyphs (ISC license, see
+//! `icons.rs`: the same 35 vendored Lucide glyphs, plus the filled heart the
+//! favorite control's active state needs (ISC license, see
 //! `assets/icons/LICENSE-Lucide.txt`), drawn through nsh's `svg()` element
 //! from the vendored sources.
 //!
@@ -49,8 +50,12 @@ pub enum Icon {
     Folder,
     /// Lucide `folder-open`.
     FolderOpen,
-    /// Lucide `heart`, the favorite control.
+    /// Lucide `heart`, the favorite control's resting state.
     Heart,
+    /// Lucide `heart` filled: the favorite control's active state, the same
+    /// path painted `currentColor` inside as well as stroked, so the two
+    /// states share one silhouette.
+    HeartFilled,
     /// Lucide `library`.
     Library,
     /// Lucide `layout-grid`.
@@ -117,6 +122,7 @@ impl Icon {
         Icon::Folder,
         Icon::FolderOpen,
         Icon::Heart,
+        Icon::HeartFilled,
         Icon::Library,
         Icon::LayoutGrid,
         Icon::List,
@@ -159,6 +165,7 @@ impl Icon {
             Icon::Folder => "folder",
             Icon::FolderOpen => "folder-open",
             Icon::Heart => "heart",
+            Icon::HeartFilled => "heart-filled",
             Icon::Library => "library",
             Icon::LayoutGrid => "layout-grid",
             Icon::List => "list",
@@ -207,6 +214,7 @@ impl Icon {
             Icon::Folder => include_str!("../../assets/icons/folder.svg"),
             Icon::FolderOpen => include_str!("../../assets/icons/folder-open.svg"),
             Icon::Heart => include_str!("../../assets/icons/heart.svg"),
+            Icon::HeartFilled => include_str!("../../assets/icons/heart-filled.svg"),
             Icon::Library => include_str!("../../assets/icons/library.svg"),
             Icon::LayoutGrid => include_str!("../../assets/icons/layout-grid.svg"),
             Icon::List => include_str!("../../assets/icons/list.svg"),
@@ -235,6 +243,15 @@ impl Icon {
         }
     }
 
+    /// The glyph's [`ImageSrc`]: its markup as the inline data URI the
+    /// `svg()` element takes. One allocation per call; a caller that swaps
+    /// between glyphs (the favorite control's outline and filled hearts)
+    /// precomputes both and binds the choice through [`bound_icon`].
+    #[must_use]
+    pub fn source(self) -> ImageSrc {
+        ImageSrc::svg_markup(self.markup())
+    }
+
     /// The glyph as an element of `size` points, painted in `tint`: an nsh
     /// SVG drawing whose `currentColor` strokes take the element's text
     /// color, sharp at any size (see the module doc). The tint takes
@@ -243,11 +260,21 @@ impl Icon {
     /// API's whole surface — size and color, as the plan asks.
     #[must_use]
     pub fn element(self, size: f32, tint: impl IntoReactive<AdaptiveColor>) -> Svg {
-        svg(ImageSrc::svg_markup(self.markup()))
-            .w(px(size))
-            .h(px(size))
-            .text_color(tint)
+        bound_icon(size, self.source(), tint)
     }
+}
+
+/// A glyph element whose document is a binding as well as its tint: the
+/// favorite control's outline/filled heart is the standing case, so a state
+/// change swaps the drawing in place instead of remounting an SVG inside a
+/// recycled row cell.
+#[must_use]
+pub fn bound_icon(
+    size: f32,
+    source: impl IntoReactive<ImageSrc>,
+    tint: impl IntoReactive<AdaptiveColor>,
+) -> Svg {
+    svg(source).w(px(size)).h(px(size)).text_color(tint)
 }
 
 /// A convenience alias so call sites read like the egui store's

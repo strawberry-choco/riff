@@ -27,7 +27,7 @@ use riff_backend::domain::{PlaylistId, Track, TrackId};
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
 use crate::shell::{Focus, Slot};
-use crate::theme::icons::{Icon, icon};
+use crate::theme::icons::{Icon, bound_icon};
 use crate::theme::motion::MotionWash;
 use crate::theme::tokens;
 use crate::theme::type_roles::TypeRole;
@@ -472,17 +472,26 @@ fn tail(
 }
 
 /// The favorite cell: the heart the egui row carries in its leading cell —
-/// brand-tinted when the track IS a favorite, muted ink when not, and a
-/// press commits the flip (the egui heart's same durable write, whose
-/// committed mutation bumps the generation the pump answers).
+/// the filled glyph and brand tint when the track IS a favorite, the
+/// outline glyph and muted ink when not, and a press commits the flip (the
+/// egui heart's same durable write, whose committed mutation bumps the
+/// generation the pump answers).
+///
+/// One SVG element serves both states: its source and tint are bindings, so
+/// a toggle swaps the drawing in place. Branching the tree instead would
+/// remount an SVG inside a recycled row cell, the framework path that once
+/// painted its broken-image block.
 fn favorite_cell(
     model: Stored<UiModel>,
     state: UiState,
     facts: impl Fn() -> TrackRowView + Clone + 'static,
 ) -> impl IntoElement {
     let palette = state.palette;
-    let favorite = facts.clone();
+    let tint_facts = facts.clone();
+    let source_facts = facts.clone();
     let press_facts = facts;
+    let outline = Icon::Heart.source();
+    let filled = Icon::HeartFilled.source();
     view()
         .w(px(tokens::FAVORITE_COL_W))
         .items_center()
@@ -495,13 +504,23 @@ fn favorite_cell(
                 !press_facts().favorite,
             );
         })
-        .child(icon(Icon::Heart, tokens::ICON_INLINE, move || {
-            if favorite().favorite {
-                palette.get().brand_primary
-            } else {
-                palette.get().ink_3
-            }
-        }))
+        .child(bound_icon(
+            tokens::ICON_INLINE,
+            move || {
+                if source_facts().favorite {
+                    filled.clone()
+                } else {
+                    outline.clone()
+                }
+            },
+            move || {
+                if tint_facts().favorite {
+                    palette.get().brand_primary
+                } else {
+                    palette.get().ink_3
+                }
+            },
+        ))
 }
 
 /// The missing marker: the egui playlist-entry row's `(missing)` suffix, as

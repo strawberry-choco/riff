@@ -311,12 +311,16 @@ fn the_brand_gradient_runs_light_to_deep() {
     assert_eq!(palette::BRAND_GRADIENT[1], palette::BRAND_500);
 }
 
-/// The icon set: 36 vendored glyphs, every asset name unique, every source
-/// a 24-box Lucide document stroking `currentColor` (the tint path's one
+/// The icon set: 37 vendored glyphs, every asset name unique, every source
+/// a 24-box Lucide document painting `currentColor` (the tint path's one
 /// requirement), and `ALL` covering the enum exactly.
 #[test]
 fn the_icon_set_is_complete() {
-    assert_eq!(Icon::ALL.len(), 36, "the listing's sort glyph joins the 35");
+    assert_eq!(
+        Icon::ALL.len(),
+        37,
+        "the listing's sort glyph and the favorite's filled heart join the 35"
+    );
     let mut names: Vec<&str> = Icon::ALL.iter().map(|i| i.asset_name()).collect();
     names.sort_unstable();
     let unique = names.iter().collect::<std::collections::BTreeSet<_>>();
@@ -336,6 +340,17 @@ fn the_icon_set_is_complete() {
             icon.asset_name()
         );
     }
+    // The favorite control's two states: the resting glyph is outline-only,
+    // the active one paints its interior in the tint, so the heart reads as
+    // filled exactly when the track is a favorite.
+    assert!(
+        Icon::HeartFilled.markup().contains("fill=\"currentColor\""),
+        "the filled heart paints its interior in the tint"
+    );
+    assert!(
+        !Icon::Heart.markup().contains("fill=\"currentColor\""),
+        "the resting heart stays an outline"
+    );
     // Every name names a file the crate vendors (and `assets!()` ships).
     let manifest = env!("CARGO_MANIFEST_DIR");
     for name in &names {

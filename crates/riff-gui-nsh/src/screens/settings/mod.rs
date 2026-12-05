@@ -591,6 +591,6 @@ pub(crate) fn status_line(
 // ticket 09: Escape closes Settings back to the Library view (after the
 // clear band's own layer has had its chance). Until then this layer never
 // matches.
-pub(crate) fn dismiss_escape(_: UiState) -> bool {
+pub(crate) fn dismiss_escape(_: Stored<UiModel>, _: UiState) -> bool {
     false
 }

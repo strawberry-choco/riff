@@ -204,6 +204,11 @@ pub struct UiState {
     /// Whether the Up Next panel shows above the player bar, mirrored from
     /// the session's `queue_open` so the toggle's write repaints the shell.
     pub queue_open: Signal<bool>,
+    /// A one-shot request to move the platform's keyboard focus into the
+    /// Now Playing view, bumped only by the keyboard open paths. The close
+    /// control consumes it in its first layout, when its node exists; a
+    /// pointer press clears it so a pointer open does not steal focus.
+    pub now_playing_focus: Signal<u64>,
     /// Whether the inspector column shows, while the library holds a
     /// selection for it to read out. A row press opens it and its header's
     /// close dismisses it — view state, so no store row carries it: the
@@ -327,6 +332,7 @@ impl UiState {
             folder_targets: signal(Vec::new()),
             tag_edit: signal(None),
             queue_open: signal(false),
+            now_playing_focus: signal(0),
             inspector_open: signal(true),
             custom_lists: signal(Arc::from([])),
             playlist_detail: signal(None),

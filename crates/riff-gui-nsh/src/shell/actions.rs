@@ -17,9 +17,10 @@ use nsh_core::element::desktop::popup_menu;
 use nsh_core::prelude::*;
 use riff_backend::app::MutexExt;
 use riff_backend::app::state::{PlaybackState, ViewMode};
+use riff_backend::domain::Track;
 
 use crate::bridge::UiModel;
-use crate::bridge::state::UiState;
+use crate::bridge::state::{FolderTarget, UiState};
 use crate::menus::track::{self, TrackMenuSubject};
 use crate::model::StageKind;
 use crate::screens::library::list::{self, Listing};
@@ -96,9 +97,11 @@ pub(crate) enum RowVerb {
     Remove,
 }
 
-/// Activate the traversal-focused stage row. The flat and album listings
-/// resolve the row through the same read their Enter selection takes, so the
-/// verbs and the selection can never name different rows.
+/// Activate the traversal-focused stage row. Every listing resolves the row
+/// through the same read its pointer press takes — the flat and album
+/// listings through the row window, the folder tree through the cached
+/// flattened targets — so the verbs and the selection can never name
+/// different rows.
 pub(crate) fn row(
     model: Stored<UiModel>,
     state: UiState,
@@ -108,14 +111,41 @@ pub(crate) fn row(
     let Some(Slot::Stage { column: 0, row }) = focus.get_untracked() else {
         return;
     };
-    let kind = match crate::model::stage_of(&state.nav.get_untracked()) {
-        Some(StageKind::Flat) => Listing::Flat,
-        Some(StageKind::Tracks { .. }) => Listing::Album,
-        _ => return,
-    };
-    let Some(track) = model.with(|m| list::track_at(m, row, kind)) else {
-        return;
-    };
+    match crate::model::stage_of(&state.nav.get_untracked()) {
+        Some(StageKind::Flat) => {
+            if let Some(track) = model.with(|m| list::track_at(m, row, Listing::Flat)) {
+                track_verb(model, track.as_ref(), verb);
+            }
+        }
+        Some(StageKind::Tracks { .. }) => {
+            if let Some(track) = model.with(|m| list::track_at(m, row, Listing::Album)) {
+                track_verb(model, track.as_ref(), verb);
+            }
+        }
+        Some(StageKind::Folders) => {
+            let targets = state.folder_targets.get_untracked();
+            match targets.get(row) {
+                // Enter and Space on a folder row are the row's press:
+                // toggle the expansion and select the folder.
+                Some(FolderTarget::Folder { path, .. }) => {
+                    if verb == RowVerb::Activate {
+                        crate::screens::library::folders::toggle_folder(model, path.clone());
+                    }
+                }
+                Some(FolderTarget::Track { track, .. }) => {
+                    track_verb(model, track.as_ref(), verb);
+                }
+                None => {}
+            }
+        }
+        _ => {}
+    }
+}
+
+/// One focused track's verbs. The folder tree and the flat/album listings
+/// share this dispatch, so a key names the same action in every listing that
+/// shows a track row.
+fn track_verb(model: Stored<UiModel>, track: &Track, verb: RowVerb) {
     match verb {
         RowVerb::Activate => {
             crate::components::track_row::select_track(model, track.id.clone());

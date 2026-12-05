@@ -291,15 +291,7 @@ pub struct UiState {
     pub smart_list_detail: Signal<Option<SmartListDetail>>,
     /// The tag editor's draft and its save status.
     pub tag_draft: Signal<TagDraft>,
-    pub tag_saving: Signal<bool>,
     pub tag_status: Signal<Option<String>>,
-    /// The files still waiting for a tag-edit outcome, oldest first — the
-    /// poller pairs each outcome with the file it named.
-    pub tag_pending: Signal<Vec<PathBuf>>,
-    /// How many tag edits saved since the last save began, and the failures
-    /// with their file names.
-    pub tag_saved: Signal<usize>,
-    pub tag_failures: Signal<Vec<String>>,
     /// The custom smart playlist editor: whether it is open, its draft, the
     /// saved baseline the unsaved guard compares against, a revision the
     /// tree's structural rebuild subscribes to, and its status line.
@@ -414,11 +406,7 @@ impl UiState {
             playlist_error: signal(None),
             smart_list_detail: signal(None),
             tag_draft: signal(TagDraft::default()),
-            tag_saving: signal(false),
             tag_status: signal(None),
-            tag_pending: signal(Vec::new()),
-            tag_saved: signal(0),
-            tag_failures: signal(Vec::new()),
             smart_editing: signal(false),
             smart_draft: signal(None),
             smart_saved: signal(None),

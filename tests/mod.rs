@@ -2568,6 +2568,13 @@ pub mod mocks {
             fake
         }
 
+        /// Queue one outcome after construction: the pump settles a batch
+        /// only when the test serves the outcomes, so a probe button can
+        /// land them after the inspector has closed.
+        pub fn serve_outcome(&self, outcome: TagEditOutcome) {
+            lock_cell(&self.outcomes).push_back(outcome);
+        }
+
         pub fn requests(&self) -> Vec<TagEditRequest> {
             self.submitted.lock().unwrap().clone()
         }

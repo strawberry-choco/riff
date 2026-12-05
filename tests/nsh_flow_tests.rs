@@ -21,6 +21,7 @@ use riff_backend::app::store::{
     CustomSmartPlaylist, PlaylistEntry, PlaylistStore, SmartPlaylistTree, StoreChanged,
     StoreGeneration,
 };
+use riff_backend::app::tag_edit_service::TagEditOutcome;
 use riff_backend::app::transport::{ChannelTransport, Transport};
 use riff_backend::app::views::SessionViews;
 use riff_backend::composition::AppRuntime;
@@ -294,6 +295,8 @@ pub(crate) fn FlowProbeApp() -> impl IntoElement {
     let tag_edits = FakeTagEdits::new();
     let tags_handle = tag_edits.clone();
     let payload_handle = tag_edits.clone();
+    let saved_outcomes = tag_edits.clone();
+    let failed_outcomes = tag_edits.clone();
     let smart_lists = MockLibraryMutationStore::with_smart_playlist(probe_smart_list_id());
     let smart_saves = smart_lists.smart_saves();
 
@@ -396,6 +399,22 @@ pub(crate) fn FlowProbeApp() -> impl IntoElement {
                 )
                 .child(
                     button()
+                        .test_id("flow-serve-tag-saved")
+                        .on_press(move || saved_outcomes.serve_outcome(TagEditOutcome::Saved))
+                        .child(text("serve tag saved")),
+                )
+                .child(
+                    button()
+                        .test_id("flow-serve-tag-failed")
+                        .on_press(move || {
+                            failed_outcomes.serve_outcome(TagEditOutcome::Failed {
+                                reason: "the file is locked".to_owned(),
+                            });
+                        })
+                        .child(text("serve tag failed")),
+                )
+                .child(
+                    button()
                         .test_id("flow-read-smart-save")
                         .on_press(move || {
                             let saves = smart_saves.lock_or_recover();
@@ -434,6 +453,33 @@ pub(crate) fn FlowProbeApp() -> impl IntoElement {
         .child(text(move || session_out.get()).test_id("flow-session"))
         .child(text(move || tags_out.get()).test_id("flow-tags"))
         .child(text(move || payload_line.get()).test_id("flow-payload"))
+        .child(
+            text(move || {
+                let toasts = state.toasts.get();
+                toasts.last().map_or_else(
+                    || "flow no toast".to_owned(),
+                    |toast| {
+                        format!(
+                            "flow toast {:?} {} {} in {}",
+                            toast.severity,
+                            toast.title,
+                            toast.body,
+                            toasts.len()
+                        )
+                    },
+                )
+            })
+            .test_id("flow-toasts"),
+        )
+        .child(
+            text(move || {
+                state.tag_status.get().map_or_else(
+                    || "flow tag status none".to_owned(),
+                    |status| format!("flow tag status {status}"),
+                )
+            })
+            .test_id("flow-tag-status"),
+        )
         .child(text(move || smart_line.get()).test_id("flow-smart-save"))
         .child(text(move || smart_flag_line.get()).test_id("flow-smart-flag"))
 }
@@ -919,6 +965,117 @@ fn edit_tags_on_another_row_asks_before_it_replaces_the_draft() {
     .unwrap();
     app.wait_for("id:tag-editor")
         .expect("the pending target keeps the editor open");
+}
+
+/// One track's saved batch: the pump drains the single outcome, pushes one
+/// toast, writes the settled inline line and closes the editor.
+#[test]
+fn a_single_track_tag_save_settles_one_success_toast() {
+    let mut app = Headless::start(flow_desktop()).unwrap();
+    app.wait_for("id:track-row").unwrap();
+
+    app.press("id:track-row >> nth=0").unwrap();
+    app.wait_for("id:tag-edit-open").unwrap();
+    app.press("id:tag-edit-open").unwrap();
+    app.wait_for("id:tag-field-0").unwrap();
+    app.clear("id:tag-field-0").unwrap();
+    app.type_text("id:tag-field-0", "Renamed").unwrap();
+    app.press("id:tag-save-track").unwrap();
+    app.wait_for("text:flow tag status Saving 1...").unwrap();
+
+    app.press("id:flow-serve-tag-saved").unwrap();
+    app.wait_for("text:flow toast Success Tags saved 1 file in 1")
+        .expect("the settled single-track batch is one success toast");
+    app.wait_for("text:flow tag status Saved")
+        .expect("the inline line reads the settled save");
+    app.wait_for_gone("id:tag-editor", Duration::from_secs(2))
+        .expect("a clean save closes the editor");
+}
+
+/// An album's batch: every track saves, yet the user sees one toast naming
+/// the whole batch rather than one card per file.
+#[test]
+fn an_album_tag_save_settles_one_toast_for_the_whole_batch() {
+    let mut app = Headless::start(flow_desktop()).unwrap();
+    app.wait_for("id:player-bar").unwrap();
+
+    app.press("id:nav-albums").unwrap();
+    app.wait_for("id:column-albums >> label:Probe Album")
+        .unwrap();
+    app.press("id:column-albums >> id:entity-row").unwrap();
+    app.wait_for("id:inspector >> text:Probe Album").unwrap();
+    app.press("id:tag-edit-open").unwrap();
+    app.wait_for("id:tag-field-5").unwrap();
+    app.type_text("id:tag-field-5", "2001").unwrap();
+    app.press("id:tag-save-album").unwrap();
+    app.wait_for("text:flow tag status Saving 2...").unwrap();
+
+    app.press("id:flow-serve-tag-saved").unwrap();
+    app.press("id:flow-serve-tag-saved").unwrap();
+    app.wait_for("text:flow toast Success Tags saved 2 files in 1")
+        .expect("two saved files still make one toast");
+    app.wait_for("text:flow tag status Saved 2 tracks")
+        .expect("the inline line names the batch size");
+    app.wait_for_gone("id:tag-editor", Duration::from_secs(2))
+        .expect("a clean batch closes the editor");
+}
+
+/// A failed file reports the service's reason as a sticky Error toast and
+/// leaves the editor open so the user can retry or fix the field.
+#[test]
+fn a_failed_tag_save_reports_the_reason_and_keeps_the_editor_open() {
+    let mut app = Headless::start(flow_desktop()).unwrap();
+    app.wait_for("id:track-row").unwrap();
+
+    app.press("id:track-row >> nth=0").unwrap();
+    app.wait_for("id:tag-edit-open").unwrap();
+    app.press("id:tag-edit-open").unwrap();
+    app.wait_for("id:tag-field-0").unwrap();
+    app.clear("id:tag-field-0").unwrap();
+    app.type_text("id:tag-field-0", "Renamed").unwrap();
+    app.press("id:tag-save-track").unwrap();
+    app.wait_for("text:flow tag status Saving 1...").unwrap();
+
+    app.press("id:flow-serve-tag-failed").unwrap();
+    app.wait_for("text:/flow toast Error Tags not saved .*the file is locked in 1/")
+        .expect("the failure is one Error toast carrying the reason");
+    app.wait_for("id:tag-editor")
+        .expect("a failed save keeps the editor open");
+    app.wait_for("text:/flow tag status Saved 0, 1 failed: .*the file is locked/")
+        .expect("the inline line keeps the failure with its file");
+}
+
+/// The batch outlives the inspector: Save, close the editor and the panel,
+/// then serve the outcome. The pump is the drain now, so the toast still
+/// lands and the inline signal still settles.
+#[test]
+fn a_tag_batch_settles_after_the_inspector_closes() {
+    let mut app = Headless::start(flow_desktop()).unwrap();
+    app.wait_for("id:track-row").unwrap();
+
+    app.press("id:track-row >> nth=0").unwrap();
+    app.wait_for("id:tag-edit-open").unwrap();
+    app.press("id:tag-edit-open").unwrap();
+    app.wait_for("id:tag-field-0").unwrap();
+    app.clear("id:tag-field-0").unwrap();
+    app.type_text("id:tag-field-0", "Renamed").unwrap();
+    app.press("id:tag-save-track").unwrap();
+    app.wait_for("text:flow tag status Saving 1...").unwrap();
+
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:tag-editor", Duration::from_secs(2))
+        .expect("the first Escape cancels the editor");
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:inspector", Duration::from_secs(2))
+        .expect("the second Escape closes the inspector");
+
+    // The outcome arrives with no inspector mounted to poll it: the pump
+    // must still drain it.
+    app.press("id:flow-serve-tag-saved").unwrap();
+    app.wait_for("text:flow toast Success Tags saved 1 file in 1")
+        .expect("the closed inspector's batch still settles a toast");
+    app.wait_for("text:flow tag status Saved")
+        .expect("the settled signal updates with the panel gone");
 }
 
 #[test]

@@ -7,18 +7,20 @@
 //!
 //! The draft lives in the bridge signals; the form mounts once per edit
 //! session (a `when` on the editor slot), so typing never rebuilds the
-//! fields. Outcomes are polled on an interval and paired with the file each
-//! request named, so a failure reads as `<path>: <reason>`.
+//! fields. The pump drains the outcomes in submission order and pairs each
+//! with the file its request named, so a failure reads as
+//! `<path>: <reason>` even after the inspector closes.
 
 use std::path::PathBuf;
 
 use nsh_base::input;
 use nsh_core::prelude::*;
-use riff_backend::app::tag_edit_service::{TagEditOutcome, TagEditRequest};
+use riff_backend::app::tag_edit_service::TagEditRequest;
 use riff_backend::app::traits::{ReplayGainTags, TagEdit};
 use riff_backend::domain::{Track, TrackId};
 
 use crate::bridge::UiModel;
+use crate::bridge::pump::TagBatch;
 use crate::bridge::state::UiState;
 use crate::components::button::{self, Density, Weight};
 use crate::model::{TAG_FIELDS, TagDraft, TagEditTarget, display_path};
@@ -27,9 +29,6 @@ use crate::theme::icons::{Icon, icon};
 use crate::theme::motion::MotionWash;
 use crate::theme::tokens;
 use crate::theme::type_roles::TypeRole;
-
-/// How often the mounted editor asks the tag-edit service for outcomes.
-const POLL: std::time::Duration = std::time::Duration::from_millis(150);
 
 /// Open the editor on `target`: a track session selects the track, an album
 /// session leaves the selection where it is. The editor slot is raised last,
@@ -77,17 +76,12 @@ pub fn begin(model: Stored<UiModel>, target: TagEditTarget) {
     state.tag_baseline.set(draft.clone());
     state.tag_draft.set(draft);
     state.tag_status.set(None);
-    state.tag_pending.set(Vec::new());
-    state.tag_saved.set(0);
-    state.tag_failures.set(Vec::new());
-    state.tag_saving.set(false);
-    state.tag_measurements.set(false);
-    state.tag_confirm_discard.set(false);
-    state.tag_pending_target.set(None);
     state.tag_edit.set(Some(target));
 }
 
-/// Close the editor without saving.
+/// Close the editor without saving. The in-flight batch is not cleared: the
+/// pump owns it, and a save that settles after the panel closes must still
+/// report.
 pub fn cancel(model: Stored<UiModel>) {
     let state = model.with(|m| m.signals());
     state.tag_confirm_discard.set(false);
@@ -95,78 +89,11 @@ pub fn cancel(model: Stored<UiModel>) {
     state.tag_edit.set(None);
 }
 
-/// The mounted editor's poller: pairs each finished outcome with the file
-/// its request named and settles the status when none are left. A settled
-/// save leaves the form mounted with its status line, so the outcome the
-/// user just asked for stays on screen; Cancel or a selection move closes
-/// it. Installed once by the inspector's mount; idle ticks cost one signal
-/// read.
-pub fn install(model: Stored<UiModel>, state: UiState) {
-    set_interval(POLL, move || {
-        if !state.tag_saving.get() {
-            return;
-        }
-        let mut pending = state.tag_pending.get();
-        let mut saved = state.tag_saved.get();
-        let mut failures = state.tag_failures.get();
-        let mut moved = false;
-        while let Some(outcome) = model.with(|m| m.rt.tag_edits.poll()) {
-            let path = if pending.is_empty() {
-                None
-            } else {
-                Some(pending.remove(0))
-            };
-            match outcome {
-                TagEditOutcome::Saved => saved += 1,
-                TagEditOutcome::Failed { reason } => {
-                    failures.push(format!("{}: {reason}", path_label(path.as_ref())));
-                }
-            }
-            moved = true;
-        }
-        if !moved {
-            return;
-        }
-        state.tag_pending.set(pending.clone());
-        state.tag_saved.set(saved);
-        state.tag_failures.set(failures.clone());
-        if pending.is_empty() {
-            state.tag_saving.set(false);
-            state.tag_status.set(Some(status_line(saved, &failures)));
-            if failures.is_empty() {
-                // The draft's values now sit in the files, so they are the
-                // session's baseline: a later selection move has nothing to
-                // ask about, and an ask already on screen is moot.
-                state.tag_baseline.set(state.tag_draft.get_untracked());
-                state.tag_confirm_discard.set(false);
-                state.tag_pending_target.set(None);
-            }
-        }
-    });
-}
-
-fn path_label(path: Option<&PathBuf>) -> String {
-    path.map_or_else(|| "Unknown file".to_owned(), |path| display_path(path))
-}
-
-fn status_line(saved: usize, failures: &[String]) -> String {
-    if failures.is_empty() {
-        return match saved {
-            1 => "Saved".to_owned(),
-            n => format!("Saved {n} tracks"),
-        };
-    }
-    format!(
-        "Saved {saved}, {} failed: {}",
-        failures.len(),
-        failures.join("; ")
-    )
-}
-
-/// The scrolling half of the form: the heading and the fields a collector
-/// edits daily. The four `ReplayGain` fields sit behind their disclosure, so
-/// an edit session opens on the six tag values plus the track number.
-pub fn fields(_model: Stored<UiModel>, state: UiState) -> impl IntoElement {
+/// The form: the eleven fields, one Save scoped by the session's target,
+/// Cancel, and the status line. Mounted once per edit session, so the save
+/// button is labelled from the target it was opened with.
+#[allow(clippy::too_many_lines)]
+pub fn form(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
     let palette = state.palette;
     let draft = state.tag_draft.get();
     // The first field takes the keyboard focus with the session, so a
@@ -486,6 +413,13 @@ fn submit(
         .collect();
     let count = requests.len();
     model.with(|m| {
+        // Seed the batch in the same borrow that submits: the pump drains it
+        // on its next tick, whether or not the editor is still mounted.
+        m.pump.tag = TagBatch {
+            pending,
+            saved: 0,
+            failures: Vec::new(),
+        };
         for (id, path, edit, replaygain) in requests {
             m.rt.tag_edits.submit(TagEditRequest {
                 track_id: id,
@@ -495,9 +429,5 @@ fn submit(
             });
         }
     });
-    state.tag_pending.set(pending);
-    state.tag_saved.set(0);
-    state.tag_failures.set(Vec::new());
-    state.tag_saving.set(true);
     state.tag_status.set(Some(format!("Saving {count}...")));
 }

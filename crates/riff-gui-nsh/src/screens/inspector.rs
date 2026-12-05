@@ -167,7 +167,6 @@ struct TagRow {
 /// say.
 pub fn panel(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
     request_cover_on_selection(model, state);
-    tag_editor::install(model, state);
     close_editor_on_selection_move(model, state);
     dynamic(move || {
         if !state.inspector_open.get() || !has_selection(state) {

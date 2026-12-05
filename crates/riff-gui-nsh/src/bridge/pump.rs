@@ -88,6 +88,10 @@ struct TickOutcome {
     cache_status: Option<String>,
     pass_progress: Option<(usize, usize)>,
     pass_status: Option<String>,
+    /// The tag batch's settled inline line, when the last outcome arrived.
+    tag_status: Option<String>,
+    /// The batch saved cleanly: the editor closes on the same tick.
+    tag_close: bool,
     track_sort: Option<TrackSort>,
     entity_desc: Option<(bool, bool)>,
 }
@@ -110,6 +114,17 @@ struct StageStamp {
 struct ScanTracker {
     path: Option<PathBuf>,
     files: Option<usize>,
+}
+
+/// One in-flight tag batch: the files still awaiting an outcome, oldest
+/// first, the count saved so far, and the failures as `<path>: <reason>`.
+/// Seeded by the editor's Save; drained here so the batch settles even when
+/// the inspector unmounts before the outcomes arrive.
+#[derive(Default)]
+pub(crate) struct TagBatch {
+    pub(crate) pending: Vec<PathBuf>,
+    pub(crate) saved: usize,
+    pub(crate) failures: Vec<String>,
 }
 
 /// The pump's per-tick comparison state: what the last tick saw, so a tick
@@ -146,6 +161,8 @@ pub(crate) struct PumpCache {
     pass_progress: (usize, usize),
     pass_status: Option<String>,
     cache_status: Option<String>,
+    /// The tag edit batch the last tick drained.
+    pub(crate) tag: TagBatch,
     /// The scan the titlebar line follows, the last line it rendered, and
     /// the last completed scan's stamp.
     scan: ScanTracker,
@@ -184,6 +201,7 @@ impl PumpCache {
             pass_progress: (0, 0),
             pass_status: None,
             cache_status: None,
+            tag: TagBatch::default(),
             scan: ScanTracker::default(),
             scan_line: String::new(),
             last_scan: None,
@@ -394,6 +412,12 @@ pub fn install(model: Stored<UiModel>) {
         if let Some(status) = outcome.pass_status {
             sigs.pass_status.set(Some(status));
         }
+        if let Some(status) = outcome.tag_status {
+            sigs.tag_status.set(Some(status));
+        }
+        if outcome.tag_close {
+            sigs.tag_edit.set(None);
+        }
         if outcome.covers_arrived {
             // `update` always notifies, which is right here: the count only
             // moves when covers landed (P0 correction 9).
@@ -407,6 +431,31 @@ pub fn install(model: Stored<UiModel>) {
 /// A–Z controls write.
 fn entity_desc_of(stage: &StageKind, (root, drill): (bool, bool)) -> bool {
     if stage.is_root_listing() { root } else { drill }
+}
+
+/// A failed outcome's file label: the path the request named, or a neutral
+/// label when the service answered with more outcomes than requests.
+fn path_label(path: Option<&PathBuf>) -> String {
+    path.map_or_else(
+        || "Unknown file".to_owned(),
+        |path| path.display().to_string(),
+    )
+}
+
+/// The editor's settled status: a bare save count, or the failures with
+/// their file names.
+fn status_line(saved: usize, failures: &[String]) -> String {
+    if failures.is_empty() {
+        return match saved {
+            1 => "Saved".to_owned(),
+            n => format!("Saved {n} tracks"),
+        };
+    }
+    format!(
+        "Saved {saved}, {} failed: {}",
+        failures.len(),
+        failures.join("; ")
+    )
 }
 
 /// One tick: read the backend, decide what moved, return the writes.
@@ -444,6 +493,8 @@ fn tick(
         cache_status: None,
         pass_progress: None,
         pass_status: None,
+        tag_status: None,
+        tag_close: false,
         track_sort: None,
         entity_desc: None,
     };
@@ -999,6 +1050,52 @@ fn tick(
         if cache.cache_status.as_deref() != Some(line.as_str()) {
             cache.cache_status = Some(line.clone());
             outcome.cache_status = Some(line);
+        }
+    }
+    // 8d. The tag edit batch: the pump owns the drain, so closing the
+    //     inspector before the outcomes arrive no longer strands the batch.
+    //     Only a live batch polls; each outcome is paired with the file its
+    //     request named, in submission order.
+    if !cache.tag.pending.is_empty() {
+        while let Some(tag_outcome) = rt.tag_edits.poll() {
+            let path = if cache.tag.pending.is_empty() {
+                None
+            } else {
+                Some(cache.tag.pending.remove(0))
+            };
+            match tag_outcome {
+                riff_backend::app::tag_edit_service::TagEditOutcome::Saved => {
+                    cache.tag.saved += 1;
+                }
+                riff_backend::app::tag_edit_service::TagEditOutcome::Failed { reason } => {
+                    cache
+                        .tag
+                        .failures
+                        .push(format!("{}: {reason}", path_label(path.as_ref())));
+                }
+            }
+        }
+        if cache.tag.pending.is_empty() {
+            let batch = std::mem::take(&mut cache.tag);
+            outcome.tag_status = Some(status_line(batch.saved, &batch.failures));
+            if batch.failures.is_empty() {
+                outcome.tag_close = true;
+                outcome.settled.push(ToastEvent {
+                    severity: riff_backend::app::events::NoticeSeverity::Success,
+                    title: "Tags saved",
+                    body: format!(
+                        "{} {}",
+                        batch.saved,
+                        if batch.saved == 1 { "file" } else { "files" }
+                    ),
+                });
+            } else {
+                outcome.settled.push(ToastEvent {
+                    severity: riff_backend::app::events::NoticeSeverity::Error,
+                    title: "Tags not saved",
+                    body: batch.failures.join("; "),
+                });
+            }
         }
     }
 

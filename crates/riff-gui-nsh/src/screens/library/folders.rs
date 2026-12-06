@@ -28,7 +28,7 @@ use crate::bridge::covers::{COVER_THUMB, cover_cache_key};
 use crate::bridge::state::{FolderTarget, UiState};
 use crate::components::empty_state;
 use crate::components::track_row::{RowMode, TrackRowView, row_of};
-use crate::model::{StageKind, reads, stage_of};
+use crate::model::{StageKind, stage_of};
 use crate::shell::{Dir, Focus, Slot};
 use crate::theme::icons::{Icon, icon};
 use crate::theme::motion::MotionWash;
@@ -180,8 +180,8 @@ fn collect_node(
 ) {
     let (has_audio, matches) = model.with(|m| {
         (
-            reads::folder_has_audio(&mut m.rt.session_views, path),
-            query.is_empty() || reads::folder_search_match(&mut m.rt.session_views, path, query),
+            m.rt.session_views.folder_has_audio(path),
+            query.is_empty() || m.rt.session_views.folder_search_match(path, query),
         )
     });
     if !has_audio || !matches {
@@ -196,11 +196,11 @@ fn collect_node(
     if !expanded {
         return;
     }
-    let children = model.with(|m| reads::folder_children(&mut m.rt.session_views, path));
+    let children = model.with(|m| m.rt.session_views.folder_children(path));
     for child in children.iter() {
         collect_node(model, child, depth + 1, query, needle, open, targets);
     }
-    let tracks = model.with(|m| reads::folder_direct_tracks(&mut m.rt.session_views, path));
+    let tracks = model.with(|m| m.rt.session_views.folder_direct_tracks(path));
     for track in tracks
         .iter()
         .filter(|track| needle.is_empty() || track.search_text.contains(needle))

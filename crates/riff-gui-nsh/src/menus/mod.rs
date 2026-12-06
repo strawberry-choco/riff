@@ -20,7 +20,6 @@ use riff_backend::app::views::SessionViews;
 use riff_backend::domain::{PlaylistId, SmartPlaylistKind, TrackId};
 
 use crate::bridge::UiModel;
-use crate::model::reads;
 
 /// The set of tracks one collection menu acts on, resolved at dispatch time
 /// through the read seam (the egui `entity_track_ids` walk).
@@ -176,7 +175,10 @@ pub(crate) struct PlaylistChoice {
 /// Every user playlist, in creation order — read through the seam so a menu
 /// opened between pump ticks sees a fresh list.
 pub(crate) fn playlist_choices(model: &mut UiModel) -> Vec<PlaylistChoice> {
-    reads::playlists(&mut model.rt.session_views)
+    model
+        .rt
+        .session_views
+        .playlists()
         .iter()
         .map(|playlist| PlaylistChoice {
             id: playlist.id.clone(),

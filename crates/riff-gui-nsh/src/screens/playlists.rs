@@ -24,7 +24,7 @@ use crate::bridge::state::UiState;
 use crate::components::empty_state;
 use crate::components::track_row::{RowMode, TrackRowView, row_of_in, select_track, sequence_cell};
 use crate::menus::track::{self, TrackMenuSubject};
-use crate::model::{PlaylistDetail, PlaylistRowView, reads};
+use crate::model::{PlaylistDetail, PlaylistRowView};
 use crate::shell::actions::RowVerb;
 use crate::shell::sidebar::{self, SidebarTarget};
 use crate::shell::{Focus, Slot, tab_ring};
@@ -640,7 +640,7 @@ fn delete(model: Stored<UiModel>, state: UiState) {
 /// seam so a detail signal one tick behind never reorders stale ids.
 pub fn reorder(model: Stored<UiModel>, playlist: PlaylistId, from: usize, to: usize) {
     let ids = model.with(|m| {
-        reads::playlist_view(&mut m.rt.session_views, &playlist).map(|view| {
+        m.rt.session_views.playlist_view(&playlist).map(|view| {
             view.rows
                 .iter()
                 .map(|(id, _, _)| id.clone())

@@ -43,7 +43,7 @@ use crate::bridge::covers::{CoverArrival, CoverCache};
 use crate::bridge::runtime::UiModel;
 use crate::model::{
     CoverViews, EntityView, ListWindow, PlaybackView, PlaylistRow, SettingsSnapshot, SidebarView,
-    StageKind, StageRows, album_rows, entity_rows, reads, stage_plan_parts,
+    StageKind, StageRows, album_rows, entity_rows, stage_plan_parts,
 };
 
 /// How far ahead of the current track the projection's Up Next window is
@@ -686,7 +686,7 @@ fn tick(
     //    hands out a fresh `Arc`, and pointer identity is the change. A
     //    moved list is also a sidebar change: the PLAYLISTS rows are the
     //    list's rows (N5), so it feeds the sidebar's dirty flag.
-    let playlists = reads::playlists(&mut rt.session_views);
+    let playlists = rt.session_views.playlists();
     let playlists_moved = cache
         .last_playlists
         .as_ref()
@@ -732,7 +732,7 @@ fn tick(
             folder_roots,
             smart_lists: Arc::clone(&counts.smart_lists),
             playlists: rows,
-            last_scan: reads::last_scan(&mut rt.session_views),
+            last_scan: rt.session_views.last_scan(),
         };
         outcome.sidebar = Some(view);
     }
@@ -744,7 +744,7 @@ fn tick(
     //     serves. A failed read writes nothing; the sidebar's empty SMART
     //     LISTS section is the failure's one representation.
     if (sidebar_dirty || cache.custom_lists.is_none())
-        && let Ok(lists) = reads::try_custom_smart_playlists(&mut rt.session_views)
+        && let Ok(lists) = rt.session_views.try_custom_smart_playlists()
     {
         let rows: Vec<crate::model::CustomListRow> = lists
             .into_iter()
@@ -849,7 +849,7 @@ fn tick(
         .last()
         .expect("every stage plan names at least the section root");
     let total = match deepest {
-        StageKind::Flat => reads::track_count(&mut rt.session_views, query, track_sort),
+        StageKind::Flat => rt.session_views.track_count(query, track_sort),
         StageKind::Tracks { .. } => {
             // The album listing's rows are the stage's display copy; a
             // Library mutation must refresh them alongside the window, or

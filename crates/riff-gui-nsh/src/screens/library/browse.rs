@@ -386,9 +386,7 @@ fn want_entity_covers(
 /// a big library). Runs under the caller's stored borrow.
 fn row_cover_track(model: &mut UiModel, kind: &StageKind, row: &EntityView) -> Option<TrackId> {
     row.cover_track.clone().or_else(|| match kind {
-        StageKind::ArtistsRoot => {
-            crate::model::reads::artist_first_track(&mut model.rt.session_views, &row.key)
-        }
+        StageKind::ArtistsRoot => model.rt.session_views.artist_first_track(&row.key),
         _ => None,
     })
 }

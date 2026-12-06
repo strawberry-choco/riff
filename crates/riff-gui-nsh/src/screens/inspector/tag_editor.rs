@@ -20,7 +20,7 @@ use riff_backend::domain::{Track, TrackId};
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
-use crate::model::{TAG_FIELDS, TagDraft, TagEditTarget, display_path, reads};
+use crate::model::{TAG_FIELDS, TagDraft, TagEditTarget, display_path};
 use crate::theme::Palette;
 use crate::theme::icons::{Icon, icon};
 use crate::theme::motion::MotionWash;
@@ -64,13 +64,14 @@ pub fn begin(model: Stored<UiModel>, target: TagEditTarget) {
         TagEditTarget::Track(id) => {
             crate::components::track_row::select_track(model, id.clone());
             model.with(|m| {
-                reads::selected_track(&mut m.rt.session_views, id)
+                m.rt.session_views
+                    .selected_track(id)
                     .map_or_else(TagDraft::default, |track| TagDraft::of_track(&track))
             })
         }
-        TagEditTarget::Album { artist, title } => model.with(|m| {
-            TagDraft::of_album(&reads::album_tracks(&mut m.rt.session_views, artist, title))
-        }),
+        TagEditTarget::Album { artist, title } => {
+            model.with(|m| TagDraft::of_album(&m.rt.session_views.album_tracks(artist, title)))
+        }
     };
     state.tag_baseline.set(draft.clone());
     state.tag_draft.set(draft);
@@ -483,11 +484,10 @@ fn save(model: Stored<UiModel>, state: UiState) {
     };
     let draft = state.tag_draft.get();
     let tracks: Vec<Track> = model.with(|m| match &target {
-        TagEditTarget::Track(id) => reads::selected_track(&mut m.rt.session_views, id)
-            .into_iter()
-            .collect(),
+        TagEditTarget::Track(id) => m.rt.session_views.selected_track(id).into_iter().collect(),
         TagEditTarget::Album { artist, title } => {
-            reads::album_tracks(&mut m.rt.session_views, artist, title)
+            m.rt.session_views
+                .album_tracks(artist, title)
                 .iter()
                 .cloned()
                 .collect()

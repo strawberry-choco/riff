@@ -16,7 +16,7 @@ use riff_backend::app::state::{
 };
 use riff_backend::app::store::SortDirection;
 use riff_backend::app::traits::{ReplayGainTags, TagEdit};
-use riff_backend::app::views::{PlaylistView, SessionViews};
+use riff_backend::app::views::SessionViews;
 use riff_backend::domain::{Album, PlaylistId, SmartPlaylistKind, Track, TrackId};
 
 /// One playback snapshot, exactly the plan's lines 200-213.
@@ -613,11 +613,12 @@ pub(crate) fn custom_list_ids_sorted(
 /// Build one playlist's detail from the read seam, or `None` when the store
 /// no longer knows the list.
 pub(crate) fn playlist_detail(views: &mut SessionViews, id: &PlaylistId) -> Option<PlaylistDetail> {
-    let name = reads::playlists(views)
+    let name = views
+        .playlists()
         .iter()
         .find(|playlist| &playlist.id == id)
         .map(|playlist| playlist.name.clone())?;
-    let view = reads::playlist_view(views, id)?;
+    let view = views.playlist_view(id)?;
     let rows = view
         .rows
         .iter()
@@ -659,7 +660,7 @@ pub(crate) fn smart_list_detail(
     SmartListDetail {
         kind,
         name: kind.display_name().to_owned(),
-        tracks: reads::smart_list(views, kind),
+        tracks: views.smart_list(kind, crate::menus::smart_list_limit(kind)),
     }
 }
 
@@ -1261,263 +1262,6 @@ impl ScrollMemory {
     }
 }
 
-/// The projection readers the bridge serves the screens through, over one
-/// `&mut SessionViews` (the runtime's owned read seam; P0 correction 6 —
-/// no second projection instance, no sharing across threads).
-///
-/// The pump reads two of these every tick; the rest are the plan's named
-/// read seam, wired in by the screens as their units landed (N5 the library
-/// lists, N10 playlists, N12 smart playlists). Every delegation here has a
-/// caller, so a member that loses its last one fails the build rather than
-/// sitting under a module-wide allowance.
-pub(crate) mod reads {
-    use super::{PlaylistView, SessionViews};
-    use riff_backend::app::state::TrackSort;
-    use riff_backend::app::store::{CustomSmartPlaylist, SortDirection};
-    use riff_backend::domain::{
-        Album, Artist, GenreCount, Playlist, PlaylistId, SmartPlaylistKind, Track, TrackId,
-    };
-    use std::path::{Path, PathBuf};
-    use std::sync::Arc;
-    use std::time::SystemTime;
-
-    // Each is one delegation. They exist as the bridge's named read seam —
-    // the plan's "Exact reads" list — so a screen (N5+) never touches a port
-    // and the test crate can drive every read over mock ports.
-
-    pub(crate) fn track_count(views: &mut SessionViews, query: &str, sort: TrackSort) -> usize {
-        views.track_count(query, sort)
-    }
-
-    pub(crate) fn track_row(
-        views: &mut SessionViews,
-        query: &str,
-        sort: TrackSort,
-        index: usize,
-    ) -> Option<Arc<Track>> {
-        views.track_row(query, sort, index)
-    }
-
-    /// The session's selected track — the inspector's resolve (the egui
-    /// `resolve_inspector`'s first arm). A stale id reads as `None`, which
-    /// the caller shows as the empty state.
-    pub(crate) fn selected_track(views: &mut SessionViews, id: &TrackId) -> Option<Track> {
-        views.selected_track(id)
-    }
-
-    pub(crate) fn artist_albums(views: &mut SessionViews, artist: &str) -> Arc<[Album]> {
-        views.artist_albums(artist)
-    }
-
-    pub(crate) fn album_tracks(
-        views: &mut SessionViews,
-        album_artist: &str,
-        album_title: &str,
-    ) -> Arc<[Track]> {
-        views.album_tracks(album_artist, album_title)
-    }
-
-    pub(crate) fn artist_first_track(views: &mut SessionViews, artist: &str) -> Option<TrackId> {
-        views.artist_first_track(artist)
-    }
-
-    /// One genre's track count from the genre read model, the inspector's
-    /// genre readout. `None` answers for a genre the Library no longer
-    /// carries.
-    pub(crate) fn genre_track_count(views: &mut SessionViews, genre: &str) -> Option<usize> {
-        views
-            .genres()
-            .iter()
-            .find(|row| row.genre == genre)
-            .map(|row| row.tracks)
-    }
-
-    // The browse roots and the search-hit roots, paged (the egui root
-    // columns' reads): a count and one row by index, the projection's
-    // bounded-window reads. `direction` is part of the query signature —
-    // the store applies it in SQL, so a row index names the same row before
-    // and after a flip.
-
-    pub(crate) fn artist_row(
-        views: &mut SessionViews,
-        direction: SortDirection,
-        index: usize,
-    ) -> Option<Arc<Artist>> {
-        views.artist_row(direction, index)
-    }
-
-    pub(crate) fn artist_count(views: &mut SessionViews, direction: SortDirection) -> usize {
-        views.artist_count(direction)
-    }
-
-    pub(crate) fn album_row(
-        views: &mut SessionViews,
-        direction: SortDirection,
-        index: usize,
-    ) -> Option<Arc<Album>> {
-        views.album_row(direction, index)
-    }
-
-    pub(crate) fn album_count(views: &mut SessionViews, direction: SortDirection) -> usize {
-        views.album_count(direction)
-    }
-
-    pub(crate) fn hit_artist_row(
-        views: &mut SessionViews,
-        query: &str,
-        index: usize,
-    ) -> Option<Arc<Artist>> {
-        views.hit_artist_row(query, index)
-    }
-
-    pub(crate) fn hit_artist_count(views: &mut SessionViews, query: &str) -> usize {
-        views.hit_artist_count(query)
-    }
-
-    pub(crate) fn hit_album_row(
-        views: &mut SessionViews,
-        query: &str,
-        index: usize,
-    ) -> Option<Arc<Album>> {
-        views.hit_album_row(query, index)
-    }
-
-    pub(crate) fn hit_album_count(views: &mut SessionViews, query: &str) -> usize {
-        views.hit_album_count(query)
-    }
-
-    // The scoped reads a drill column under a query needs: whether an
-    // entity is itself a name hit, and which of its rows match. The store
-    // owns the matching rule (the search_text column's rules); the drill
-    // holds none of its own.
-
-    pub(crate) fn artist_is_name_hit(views: &mut SessionViews, artist: &str, query: &str) -> bool {
-        views.artist_is_name_hit(artist, query)
-    }
-
-    pub(crate) fn album_is_name_hit(
-        views: &mut SessionViews,
-        album_artist: &str,
-        album_title: &str,
-        query: &str,
-    ) -> bool {
-        views.album_is_name_hit(album_artist, album_title, query)
-    }
-
-    pub(crate) fn album_hit_tracks(
-        views: &mut SessionViews,
-        album_artist: &str,
-        album_title: &str,
-        query: &str,
-    ) -> Arc<[Track]> {
-        views.album_hit_tracks(album_artist, album_title, query)
-    }
-
-    pub(crate) fn album_hit_tracks_in_genre(
-        views: &mut SessionViews,
-        album_artist: &str,
-        album_title: &str,
-        genre: &str,
-        query: &str,
-    ) -> Arc<[Track]> {
-        views.album_hit_tracks_in_genre(album_artist, album_title, genre, query)
-    }
-
-    pub(crate) fn album_tracks_in_genre(
-        views: &mut SessionViews,
-        album_artist: &str,
-        album_title: &str,
-        genre: &str,
-    ) -> Arc<[Track]> {
-        views.album_tracks_in_genre(album_artist, album_title, genre)
-    }
-
-    pub(crate) fn artists_in_genre(views: &mut SessionViews, genre: &str) -> Arc<[Artist]> {
-        views.artists_in_genre(genre)
-    }
-
-    pub(crate) fn artist_albums_in_genre(
-        views: &mut SessionViews,
-        artist: &str,
-        genre: &str,
-    ) -> Arc<[Album]> {
-        views.artist_albums_in_genre(artist, genre)
-    }
-
-    // The genre-scoped hit reads: what the three Genres stages render under
-    // a query, each the hit-scoped sibling of the read above it.
-
-    pub(crate) fn hit_genres(views: &mut SessionViews, query: &str) -> Arc<[GenreCount]> {
-        views.hit_genres(query)
-    }
-
-    pub(crate) fn hit_genre_artists(
-        views: &mut SessionViews,
-        genre: &str,
-        query: &str,
-    ) -> Arc<[Artist]> {
-        views.hit_genre_artists(genre, query)
-    }
-
-    pub(crate) fn hit_genre_albums(
-        views: &mut SessionViews,
-        genre: &str,
-        query: &str,
-    ) -> Arc<[Album]> {
-        views.hit_genre_albums(genre, query)
-    }
-
-    // The folder tree's reads, one cached answer per generation: the
-    // children of an expanded folder, the tracks directly inside it, and
-    // the two probes the egui node renderer gates and prunes with.
-
-    pub(crate) fn folder_has_audio(views: &mut SessionViews, folder: &Path) -> bool {
-        views.folder_has_audio(folder)
-    }
-
-    pub(crate) fn folder_search_match(
-        views: &mut SessionViews,
-        folder: &Path,
-        query: &str,
-    ) -> bool {
-        views.folder_search_match(folder, query)
-    }
-
-    pub(crate) fn folder_children(views: &mut SessionViews, folder: &Path) -> Arc<[PathBuf]> {
-        views.folder_children(folder)
-    }
-
-    pub(crate) fn folder_direct_tracks(views: &mut SessionViews, folder: &Path) -> Arc<[Track]> {
-        views.folder_direct_tracks(folder)
-    }
-
-    pub(crate) fn playlists(views: &mut SessionViews) -> Arc<[Playlist]> {
-        views.playlists()
-    }
-
-    /// One built-in smart list's tracks under its own bound, the sidebar's
-    /// and the stage's shared limit choice.
-    pub(crate) fn smart_list(views: &mut SessionViews, kind: SmartPlaylistKind) -> Arc<[Track]> {
-        views.smart_list(kind, crate::menus::smart_list_limit(kind))
-    }
-
-    pub(crate) fn playlist_view(views: &mut SessionViews, id: &PlaylistId) -> Option<PlaylistView> {
-        views.playlist_view(id)
-    }
-
-    pub(crate) fn last_scan(views: &mut SessionViews) -> Option<SystemTime> {
-        views.last_scan()
-    }
-
-    /// The fallible custom-smart-playlist read, unchanged in shape: the
-    /// failure reason travels alone, never as a degraded empty list.
-    pub(crate) fn try_custom_smart_playlists(
-        views: &mut SessionViews,
-    ) -> Result<Vec<CustomSmartPlaylist>, String> {
-        views.try_custom_smart_playlists()
-    }
-}
-
 /// The active entity stage's rows, read through the seam and shaped into
 /// [`EntityView`]s. One batched read per stage build (the pump rebuilds on
 /// a stage, query, direction or generation move) — never per row: the
@@ -1542,16 +1286,16 @@ pub(crate) fn entity_rows(
     let mut rows: Vec<EntityView> = match stage {
         StageKind::ArtistsRoot => {
             let count = if query.is_empty() {
-                reads::artist_count(views, direction)
+                views.artist_count(direction)
             } else {
-                reads::hit_artist_count(views, query)
+                views.hit_artist_count(query)
             };
             (0..count)
                 .filter_map(|at| {
                     let artist = if query.is_empty() {
-                        reads::artist_row(views, direction, at)
+                        views.artist_row(direction, at)
                     } else {
-                        reads::hit_artist_row(views, query, at)
+                        views.hit_artist_row(query, at)
                     }?;
                     Some(EntityView {
                         // The artist row's cover is resolved lazily — the
@@ -1571,16 +1315,16 @@ pub(crate) fn entity_rows(
         }
         StageKind::AlbumsRoot => {
             let count = if query.is_empty() {
-                reads::album_count(views, direction)
+                views.album_count(direction)
             } else {
-                reads::hit_album_count(views, query)
+                views.hit_album_count(query)
             };
             (0..count)
                 .filter_map(|at| {
                     let album = if query.is_empty() {
-                        reads::album_row(views, direction, at)
+                        views.album_row(direction, at)
                     } else {
-                        reads::hit_album_row(views, query, at)
+                        views.hit_album_row(query, at)
                     }?;
                     Some(album_view(&album, None))
                 })
@@ -1590,7 +1334,7 @@ pub(crate) fn entity_rows(
             let genres = if query.is_empty() {
                 views.genres()
             } else {
-                reads::hit_genres(views, query)
+                views.hit_genres(query)
             };
             genres
                 .iter()
@@ -1603,21 +1347,21 @@ pub(crate) fn entity_rows(
                 .collect()
         }
         StageKind::ArtistAlbums { artist } => {
-            let all = reads::artist_albums(views, artist);
+            let all = views.artist_albums(artist);
             // A name-hit artist drills to *all* its albums (the downward
             // name-hit expansion); a track-hit artist's hit albums show —
             // the albums that are themselves name-hits or carry a matching
             // track. The name-hit decision is the store's, asked through
             // the read seam; the drill holds no hit rule of its own.
-            let albums: Vec<Album> = if query.is_empty()
-                || reads::artist_is_name_hit(views, artist, query)
+            let albums: Vec<Album> = if query.is_empty() || views.artist_is_name_hit(artist, query)
             {
                 all.iter().cloned().collect()
             } else {
                 all.iter()
                     .filter(|album| {
-                        reads::album_is_name_hit(views, &album.artist, &album.title, query)
-                            || !reads::album_hit_tracks(views, &album.artist, &album.title, query)
+                        views.album_is_name_hit(&album.artist, &album.title, query)
+                            || !views
+                                .album_hit_tracks(&album.artist, &album.title, query)
                                 .is_empty()
                     })
                     .cloned()
@@ -1627,14 +1371,14 @@ pub(crate) fn entity_rows(
         }
         StageKind::GenreArtists { genre } => {
             let artists = if query.is_empty() {
-                reads::artists_in_genre(views, genre)
+                views.artists_in_genre(genre)
             } else {
-                reads::hit_genre_artists(views, genre, query)
+                views.hit_genre_artists(genre, query)
             };
             artists
                 .iter()
                 .map(|artist| {
-                    let albums = reads::artist_albums_in_genre(views, &artist.name, genre);
+                    let albums = views.artist_albums_in_genre(&artist.name, genre);
                     EntityView {
                         cover_track: albums
                             .first()
@@ -1649,7 +1393,8 @@ pub(crate) fn entity_rows(
         }
         StageKind::GenreArtistAlbums { artist, genre } => {
             let albums: Vec<Album> = if query.is_empty() {
-                reads::artist_albums_in_genre(views, artist, genre)
+                views
+                    .artist_albums_in_genre(artist, genre)
                     .as_ref()
                     .to_vec()
             } else {
@@ -1657,7 +1402,8 @@ pub(crate) fn entity_rows(
                 // the same genre, so the genre's hit list is filtered down to
                 // this column's artist; a name-hit artist's albums all hit
                 // through their album artist, so the drill never dead-ends.
-                reads::hit_genre_albums(views, genre, query)
+                views
+                    .hit_genre_albums(genre, query)
                     .iter()
                     .filter(|album| &album.artist == artist)
                     .cloned()
@@ -1700,20 +1446,18 @@ pub(crate) fn album_rows(
     else {
         return Vec::new();
     };
-    let name_hit = !query.is_empty() && reads::album_is_name_hit(views, artist, title, query);
+    let name_hit = !query.is_empty() && views.album_is_name_hit(artist, title, query);
     let tracks = match genre {
         Some(genre) if !name_hit => {
             if query.is_empty() {
-                reads::album_tracks_in_genre(views, artist, title, genre)
+                views.album_tracks_in_genre(artist, title, genre)
             } else {
-                reads::album_hit_tracks_in_genre(views, artist, title, genre, query)
+                views.album_hit_tracks_in_genre(artist, title, genre, query)
             }
         }
-        Some(genre) => reads::album_tracks_in_genre(views, artist, title, genre),
-        None if !name_hit && !query.is_empty() => {
-            reads::album_hit_tracks(views, artist, title, query)
-        }
-        None => reads::album_tracks(views, artist, title),
+        Some(genre) => views.album_tracks_in_genre(artist, title, genre),
+        None if !name_hit && !query.is_empty() => views.album_hit_tracks(artist, title, query),
+        None => views.album_tracks(artist, title),
     };
     let mut rows: Vec<Arc<Track>> = tracks.iter().map(|track| Arc::new(track.clone())).collect();
     sort_tracks(&mut rows, sort);

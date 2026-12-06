@@ -28,7 +28,6 @@ use crate::bridge::state::UiState;
 use crate::components::loading;
 use crate::components::track_row::{RowMode, TrackRowView, row_of};
 use crate::model::StageKind;
-use crate::model::reads;
 use crate::screens::library::search;
 use crate::shell::Focus;
 use crate::theme::icons::Icon;
@@ -386,8 +385,7 @@ fn want_covers(model: &mut UiModel, start: usize, end: usize) {
 #[must_use]
 pub(crate) fn track_at(model: &mut UiModel, index: usize, kind: Listing) -> Option<Arc<Track>> {
     model.list_window.row(index).or_else(|| match kind {
-        Listing::Flat => reads::track_row(
-            &mut model.rt.session_views,
+        Listing::Flat => model.rt.session_views.track_row(
             model.list_window.query(),
             model.list_window.sort(),
             index,

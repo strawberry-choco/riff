@@ -38,7 +38,7 @@ use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
 use crate::components::cover;
 use crate::components::empty_state;
-use crate::model::{TagDraft, TagEditTarget, album_word, reads, track_word};
+use crate::model::{TagDraft, TagEditTarget, album_word, track_word};
 use crate::theme::icons::{Icon, icon};
 use crate::theme::motion::MotionWash;
 use crate::theme::tokens;
@@ -381,7 +381,7 @@ fn resolve(model: Stored<UiModel>, state: UiState) -> Option<Readout> {
     model.with(|m| {
         let views = &mut m.rt.session_views;
         if let Some(id) = selection
-            && let Some(track) = reads::selected_track(views, &id)
+            && let Some(track) = views.selected_track(&id)
         {
             return Some(track_readout(&track));
         }
@@ -620,11 +620,12 @@ fn track_readout(track: &Track) -> Readout {
 /// aggregated over every track, and the details the egui `album_inspector`
 /// resolved (artist, track count and total time, plays, last played, folder).
 fn album_readout(views: &mut SessionViews, artist: &str, title: &str) -> Option<Readout> {
-    let tracks = reads::album_tracks(views, artist, title);
+    let tracks = views.album_tracks(artist, title);
     if tracks.is_empty() {
         return None;
     }
-    let year = reads::artist_albums(views, artist)
+    let year = views
+        .artist_albums(artist)
         .iter()
         .find(|album| album.title == title)
         .and_then(|album| album.year);
@@ -683,7 +684,7 @@ fn album_readout(views: &mut SessionViews, artist: &str, title: &str) -> Option<
 /// its cover, and the two counts the egui `artist_inspector` carried. An
 /// artist carries no tags, which belong to tracks and albums.
 fn artist_readout(views: &mut SessionViews, name: &str) -> Option<Readout> {
-    let albums = reads::artist_albums(views, name);
+    let albums = views.artist_albums(name);
     if albums.is_empty() {
         return None;
     }
@@ -708,7 +709,11 @@ fn artist_readout(views: &mut SessionViews, name: &str) -> Option<Readout> {
 /// The genre readout: name and track count, the egui `genre_inspector`'s
 /// facts. A genre has no cover and no tags.
 fn genre_readout(views: &mut SessionViews, genre: &str) -> Option<Readout> {
-    let tracks = reads::genre_track_count(views, genre)?;
+    let tracks = views
+        .genres()
+        .iter()
+        .find(|row| row.genre == genre)
+        .map(|row| row.tracks)?;
     Some(Readout {
         kind: ReadoutKind::Genre,
         title: genre.to_owned(),

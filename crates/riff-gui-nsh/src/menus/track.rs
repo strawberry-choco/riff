@@ -130,7 +130,8 @@ fn playlist_entry_items(
     items.push(MenuItem::separator());
     if let Some(position) = subject.entry_position {
         let len = model.with(|m| {
-            crate::model::reads::playlist_view(&mut m.rt.session_views, &playlist)
+            m.rt.session_views
+                .playlist_view(&playlist)
                 .map_or(0, |view| view.rows.len())
         });
         items.push(MenuItem::new("Move Up").disabled(position == 0).on_select({
@@ -276,7 +277,7 @@ pub(crate) fn remove_from_playlist(model: Stored<UiModel>, playlist: PlaylistId,
 /// (the egui menu's command). The pass writes the measured pair itself.
 pub(crate) fn measure_replaygain(model: Stored<UiModel>, id: TrackId) {
     model.with(|m| {
-        if crate::model::reads::selected_track(&mut m.rt.session_views, &id).is_some() {
+        if m.rt.session_views.selected_track(&id).is_some() {
             m.rt.passes
                 .submit(riff_backend::app::replaygain_pass::PassCommand::Track(id));
         }

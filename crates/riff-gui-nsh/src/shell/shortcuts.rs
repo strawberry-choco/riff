@@ -206,6 +206,7 @@ pub(crate) const ALL: &[Shortcut] = &[
     PLAY,
     PLAY_NEXT,
     ADD_TO_QUEUE,
+    key(Group::Lists, "f", "F", "Favorite the focused track"),
     key(
         Group::Lists,
         "shift+f10",

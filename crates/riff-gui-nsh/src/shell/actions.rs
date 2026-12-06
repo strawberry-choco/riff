@@ -91,6 +91,8 @@ pub(crate) enum RowVerb {
     AddToQueue,
     /// Shift+F10: select the row, then open its context menu.
     Menu,
+    /// F: toggle the focused track's favorite flag.
+    Favorite,
     ReorderUp,
     ReorderDown,
     Remove,
@@ -226,9 +228,9 @@ pub(crate) fn row(
 /// One focused queue row's verbs. The segment has no phantom pinned row: the
 /// current row exists only while something plays, so with no current track
 /// row `n` addresses upcoming window position `n`, and with one it addresses
-/// `n - 1` after the pinned row 0 (which is focusable but takes no promote or
-/// remove). A removal shortens the segment by at most one, so the cursor
-/// clamps at once.
+/// `n - 1` after the pinned row 0 (which takes no promote or remove, but can
+/// be favorited). A removal shortens the segment by at most one, so the
+/// cursor clamps at once.
 fn queue_verb(
     model: Stored<UiModel>,
     state: UiState,
@@ -239,11 +241,23 @@ fn queue_verb(
     let playback = state.playback.get_untracked();
     let pinned = usize::from(playback.current.is_some());
     if pinned > 0 && row == 0 {
+        // The pinned current row takes no promote or remove; its track can
+        // still be favorited from here.
+        if verb == RowVerb::Favorite
+            && let Some(current) = playback.current.as_ref()
+        {
+            track::set_favorite(model, current.id.clone(), !current.favorite);
+        }
         return;
     }
     let position = row.saturating_sub(pinned);
     match verb {
         RowVerb::Activate => track::promote_upcoming(model, position),
+        RowVerb::Favorite => {
+            if let Some(track) = playback.up_next.get(position) {
+                track::set_favorite(model, track.id.clone(), !track.favorite);
+            }
+        }
         RowVerb::Remove => {
             track::remove_upcoming(model, position);
             let upcoming = state.playback.get_untracked().up_next.len();
@@ -269,6 +283,9 @@ pub(crate) fn track_verb(model: Stored<UiModel>, track: &Track, verb: RowVerb) {
         RowVerb::Play => track::play(model, track.id.clone()),
         RowVerb::PlayNext => track::play_next(model, track.id.clone()),
         RowVerb::AddToQueue => track::add_to_queue(model, track.id.clone()),
+        RowVerb::Favorite => {
+            track::set_favorite(model, track.id.clone(), !track.favorite);
+        }
         RowVerb::Menu => {
             // The menu's press selects first; the keyboard verb mirrors that
             // order so the menu's own items act on the row it names.

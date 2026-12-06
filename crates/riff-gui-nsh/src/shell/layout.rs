@@ -490,13 +490,14 @@ fn keyboard(
         focus.set(Some(super::Slot::Queue(0)));
         anchor.focus();
     });
-    // The focused row's verbs: play, play next, add to queue, and the
-    // context menu that names the same actions. The screens behind the row
-    // own their data read; the action seam owns the dispatch.
+    // The focused row's verbs: play, play next, add to queue, the favorite
+    // toggle, and the context menu that names the same actions. The screens
+    // behind the row own their data read; the action seam owns the dispatch.
     for (key, verb) in [
         ("ctrl+enter", RowVerb::Play),
         ("shift+enter", RowVerb::PlayNext),
         ("ctrl+shift+enter", RowVerb::AddToQueue),
+        ("f", RowVerb::Favorite),
         ("shift+f10", RowVerb::Menu),
     ] {
         on_key(key, move |_| {

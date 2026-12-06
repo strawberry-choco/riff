@@ -20,6 +20,7 @@
 
 use std::time::Duration;
 
+use nsh_core::Checked;
 use nsh_core::prelude::*;
 use riff_backend::app::MutexExt;
 use riff_backend::domain::{PlaylistId, Track, TrackId};
@@ -481,6 +482,10 @@ fn tail(
 /// a toggle swaps the drawing in place. Branching the tree instead would
 /// remount an SVG inside a recycled row cell, the framework path that once
 /// painted its broken-image block.
+///
+/// The heart is its own labeled, checkable Tab stop (F14): screen readers
+/// hear "Favorite" or "Favorited" beside its checked state, and the core's
+/// focus-visible ring paints the same token every other control uses.
 fn favorite_cell(
     model: Stored<UiModel>,
     state: UiState,
@@ -489,14 +494,31 @@ fn favorite_cell(
     let palette = state.palette;
     let tint_facts = facts.clone();
     let source_facts = facts.clone();
-    let press_facts = facts;
+    let press_facts = facts.clone();
+    let state_facts = facts.clone();
+    let label_facts = facts;
     let outline = Icon::Heart.source();
     let filled = Icon::HeartFilled.source();
-    view()
+    let heart = view()
         .w(px(tokens::FAVORITE_COL_W))
         .items_center()
         .justify_center()
         .test_id("row-favorite")
+        .label(move || {
+            if label_facts().favorite {
+                "Favorited"
+            } else {
+                "Favorite"
+            }
+        })
+        .accessibility_state(move || AccessibilityState {
+            checked: Some(if state_facts().favorite {
+                Checked::True
+            } else {
+                Checked::False
+            }),
+            ..AccessibilityState::default()
+        })
         .on_press(move || {
             crate::menus::track::set_favorite(
                 model,
@@ -520,7 +542,10 @@ fn favorite_cell(
                     palette.get().ink_3
                 }
             },
-        ))
+        ));
+    // The heart paints the same native Tab ring as every other control; it
+    // is its own labeled, checkable stop beside the row's cursor ring.
+    crate::shell::tab_ring(heart, palette)
 }
 
 /// The missing marker: the egui playlist-entry row's `(missing)` suffix, as

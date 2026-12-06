@@ -3,11 +3,12 @@
 //! session's registered paths (the pump's mirror — a render block cannot
 //! lock the session); a node renders when the store says its folder holds
 //! audio, pruned under a query by the same store probe the egui node asked;
-//! a click toggles the expansion AND selects the folder, exactly the egui
-//! row's gesture set; the children read only when a folder is open — lazy,
-//! one level per expansion — with the tracks directly inside listed under
-//! them, filtered by the needle the way the egui `folder_tracks_filtered`
-//! matched on the track's own search text.
+//! a click toggles the expansion AND selects the folder, the egui row's same
+//! gesture, and a double-click replaces the queue with the folder's subtree
+//! and plays it; the children read only when a folder is open — lazy, one
+//! level per expansion — with the tracks directly inside listed under them,
+//! filtered by the needle the way the egui `folder_tracks_filtered` matched
+//! on the track's own search text.
 //!
 //! Expansion state survives a stage switch (the signal outlives the tree,
 //! the egui `CollapsingState`'s persistence). The egui scroll memory kept no
@@ -301,9 +302,10 @@ fn row_offset(targets: &[FolderTarget], row: usize) -> f32 {
 }
 
 /// One folder row: the glyph per state (closed/open), the folder's own
-/// name, the selection band while it is the selected one. A press toggles
-/// the expansion and selects the folder — the egui row's same write set
-/// (`selected_folder` through the guard, the signal mirror outside it).
+/// name, the selection band while it is the selected one. A single press
+/// toggles the expansion and selects the folder — the egui row's same write
+/// set (`selected_folder` through the guard, the signal mirror outside it);
+/// a double-click replaces the queue with the folder's subtree and plays it.
 fn folder_row(
     model: Stored<UiModel>,
     state: UiState,
@@ -362,7 +364,17 @@ fn folder_row(
         })
         .hover_wash()
         .hover(|s| s.bg(move || palette.get().row_hover))
-        .on_press(move || toggle_folder(model, press_path.clone()))
+        .on_press(move |event: &PressEvent| {
+            if event.clicks == 2 {
+                let ids = model.with(|m| {
+                    crate::menus::CollectionTarget::Folder(press_path.clone())
+                        .track_ids(&mut m.rt.session_views)
+                });
+                crate::menus::play_batch(model, ids);
+            } else {
+                toggle_folder(model, press_path.clone());
+            }
+        })
         .on_context_menu(move |event: &ContextMenuEvent| {
             crate::menus::collection::open_collection_menu(
                 model,

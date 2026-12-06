@@ -151,6 +151,7 @@ falls through to global playback.
 | Ctrl+Enter | Play the focused track |
 | Shift+Enter | Play the focused track next |
 | Ctrl+Shift+Enter | Add the focused track to the queue |
+| F | Favorite the focused track |
 | Shift+F10 | Open the focused row's menu |
 | Alt+Up | Move the focused playlist entry up |
 | Alt+Down | Move the focused playlist entry down |
@@ -171,12 +172,13 @@ or sort-derived.
 | Space | Promote the focused upcoming row to play next |
 | Delete | Remove the focused upcoming row (the playing row stays) |
 | Backspace | Remove the focused upcoming row (the playing row stays) |
+| F | Favorite the focused track (the playing row included) |
 | Tab | Reach the contextual Clear upcoming control |
 
-The pinned current row is focusable but takes no promote or remove. Enter and
-Delete call the queue's position-based `promote_upcoming`/`remove_upcoming`;
-the Clear control stays a native Tab stop and clears only the upcoming portion
-while something plays.
+The pinned current row is focusable but takes no promote or remove. F still
+toggles its track's favorite flag. Enter and Delete call the queue's
+position-based `promote_upcoming`/`remove_upcoming`; the Clear control stays a
+native Tab stop and clears only the upcoming portion while something plays.
 
 ### Forms
 
@@ -347,11 +349,12 @@ violet in dark and light, gold in high contrast.
    row sits under Help with the note that F1/? opens the same reference.
 10. **Transport and rows.** Ctrl+Left/Right change track; Shift+Left/Right
     seek; Ctrl+Up/Down change volume; M mutes. Ctrl+Enter plays the focused
-    row, Shift+Enter plays next, Ctrl+Shift+Enter queues it, Shift+F10 opens
-    its menu.
+    row, Shift+Enter plays next, Ctrl+Shift+Enter queues it, F favorites it,
+    Shift+F10 opens its menu.
 11. **Queue.** Ctrl+U opens Up Next and focuses the pinned row; Down to an
-    upcoming row, Enter promotes it, Delete removes it, the pinned row refuses
-    both; Escape closes the panel and returns to the queue toggle.
+    upcoming row, Enter promotes it, Delete removes it, F favorites it, and
+    the pinned row refuses promote and remove; Escape closes the panel and
+    returns to the queue toggle.
 
 ### Platform notes
 

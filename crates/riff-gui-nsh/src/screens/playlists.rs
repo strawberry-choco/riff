@@ -600,6 +600,11 @@ pub(crate) fn entry_verb(
                 track::add_to_queue(model, id);
             }
         }
+        RowVerb::Favorite => {
+            if let Some(track) = entry.track.as_ref() {
+                track::set_favorite(model, track.id.clone(), !track.favorite);
+            }
+        }
         RowVerb::Menu => {
             // The row press selects first; a dangling entry cannot be
             // selected (there is no Track), but its menu still offers the

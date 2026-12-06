@@ -1,8 +1,8 @@
 //! The Up Next panel over the player bar: a pinned current row, the
-//! upcoming window with position readouts and per-row actions (promote,
-//! remove), an honest "N more" footer, and a scoped Clear — **Clear
-//! upcoming** while something plays (the current keeps playing), **Clear
-//! queue** when nothing does.
+//! upcoming window with position readouts, a row press that promotes and a
+//! small remove icon, an honest "N more" footer, and a scoped Clear —
+//! **Clear upcoming** while something plays (the current keeps playing),
+//! **Clear queue** when nothing does.
 //!
 //! The panel floats: the shell hangs it over the stage against the bar's top
 //! edge, so opening it never resizes the columns behind it — the row being
@@ -231,12 +231,12 @@ fn rows(
     list.into_element()
 }
 
-/// One Up Next row: `position`/current readout, title, artist, and the two
-/// always-visible queue actions — promote to play next (`↳`) and remove
-/// (`×`). The rows address the *upcoming window position*, so a track that
-/// appears twice in the queue stays two distinct rows (F10). Both queue
-/// surfaces (the floating panel and Now Playing) render through this one
-/// builder so their rows cannot drift apart (F8's artist-line gap).
+/// One Up Next row: `position`/current readout, title, artist, a press that
+/// promotes to play next, and the small remove icon (`×`). The rows address
+/// the *upcoming window position*, so a track that appears twice in the queue
+/// stays two distinct rows (F10). Both queue surfaces (the floating panel and
+/// Now Playing) render through this one builder so their rows cannot drift
+/// apart (F8's artist-line gap).
 ///
 /// The row is a cursor stop (segment row 0 is the pinned current when it is
 /// drawn; otherwise row `n` is upcoming position `n`) and a native Tab stop:
@@ -283,7 +283,16 @@ pub(crate) fn up_next_row(
             }
         })
         .hover_wash()
-        .hover(|s| s.bg(move || palette.get().row_hover))
+        .hover(|s| s.bg(move || palette.get().row_hover));
+    // The row itself is the promote target (F6): the pointer and the cursor
+    // keys run the same queue verb. The pinned current row has nothing to
+    // promote and stays inert.
+    let row = if is_current {
+        row
+    } else {
+        row.on_press(move || crate::menus::track::promote_upcoming(model, position))
+    };
+    let row = row
         .child(
             text(readout)
                 .w(px(tokens::QUEUE_POSITION_W))
@@ -325,10 +334,9 @@ pub(crate) fn up_next_row(
         } else {
             None
         })
-        .children((!is_current).then(|| row_actions(model, position, palette)))
-        // A queue row carries no press of its own (the verbs ride the
-        // traversal keys), but it is still a native Tab stop with the same
-        // ring, like every other listing row.
+        .children((!is_current).then(|| remove_action(model, position, palette)))
+        // The row is the promote target, so it is a pressable Tab stop with
+        // the same ring as every other listing row.
         .focusable(true);
     // The cursor ring's reactive base goes last so the Tab helper's
     // transparent rest colour cannot paint over it; the `focus_visible`
@@ -340,44 +348,26 @@ pub(crate) fn up_next_row(
     )
 }
 
-/// The two always-visible row actions: promote to play next (`↳`) and remove
-/// (`×`). Both address the same upcoming window position the row does. The
+/// The row's one icon action: remove from the queue (`×`), addressed by the
+/// same upcoming window position the row does. Promote belongs to the row's
+/// own press, so the icon was a second target for the same verb (F6); the
 /// pinned current row draws neither ([`up_next_row`] skips this).
-fn row_actions(
+fn remove_action(
     model: Stored<UiModel>,
     position: usize,
     palette: Signal<crate::theme::Palette>,
 ) -> impl IntoElement {
     view()
-        .flex_row()
-        .items_center()
-        .gap(px(tokens::SPACE_SM))
-        .child(
-            view()
-                .on_press(move || crate::menus::track::promote_upcoming(model, position))
-                .test_id("queue-promote")
-                .label("Play next")
-                .p(px(tokens::SPACE_XS))
-                .rounded(px(tokens::RADIUS_SM))
-                .hover_wash()
-                .hover(|s| s.bg(move || palette.get().row_hover))
-                .child(icon(Icon::SkipForward, tokens::ICON_INLINE, move || {
-                    palette.get().ink_2
-                })),
-        )
-        .child(
-            view()
-                .on_press(move || crate::menus::track::remove_upcoming(model, position))
-                .test_id("queue-remove")
-                .label("Remove from queue")
-                .p(px(tokens::SPACE_XS))
-                .rounded(px(tokens::RADIUS_SM))
-                .hover_wash()
-                .hover(|s| s.bg(move || palette.get().row_hover))
-                .child(icon(Icon::Close, tokens::ICON_INLINE, move || {
-                    palette.get().ink_2
-                })),
-        )
+        .on_press(move || crate::menus::track::remove_upcoming(model, position))
+        .test_id("queue-remove")
+        .label("Remove from queue")
+        .p(px(tokens::SPACE_XS))
+        .rounded(px(tokens::RADIUS_SM))
+        .hover_wash()
+        .hover(|s| s.bg(move || palette.get().row_hover))
+        .child(icon(Icon::Close, tokens::ICON_INLINE, move || {
+            palette.get().ink_2
+        }))
 }
 
 /// Escape closes the floating panel and reports so; the dispatcher then

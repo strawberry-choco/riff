@@ -21,7 +21,7 @@ use std::time::Duration;
 use crossbeam_channel::unbounded;
 use nsh_base::button;
 use nsh_core::prelude::*;
-use nsh_core::{Command, MountItem, NodeId};
+use nsh_core::{Checked, Command, MountItem, NodeId};
 use nsh_engine::{EngineConfig, Root};
 use nsh_testing::{Headless, Screen};
 use riff_backend::app::StubThumbnailCache;
@@ -633,6 +633,8 @@ pub(crate) fn ListProbeApp() -> impl IntoElement {
         Box::new(crate::mocks::MockPlaylistStore::default()),
     );
 
+    let mutations = crate::mocks::MockLibraryMutationStore::new();
+    let favorites_read = mutations.clone();
     let runtime = AppRuntime {
         playback,
         library: Arc::new(Mutex::new(
@@ -647,7 +649,7 @@ pub(crate) fn ListProbeApp() -> impl IntoElement {
         quit_flag: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         settings: Box::new(settings_store),
         playlists: Box::new(crate::mocks::MockPlaylistStore::default()),
-        library_mutations: Box::new(crate::mocks::MockLibraryMutationStore::new()),
+        library_mutations: Box::new(mutations),
         session_views: views,
         tag_edits: Box::new(crate::mocks::FakeTagEdits::new()),
         passes: Box::new(crate::mocks::RecordingPasses::default()),
@@ -665,6 +667,8 @@ pub(crate) fn ListProbeApp() -> impl IntoElement {
     let serve_handle = requests_handle.clone();
     let prefetch_model = model;
     let prefetch_state = state;
+    let favorite_line = signal(String::new());
+    let favorite_out = favorite_line;
 
     view()
         .flex_1()
@@ -729,6 +733,20 @@ pub(crate) fn ListProbeApp() -> impl IntoElement {
                 .child(text("read requests")),
         )
         .child(text(move || requested_out.get()).test_id("requests-count"))
+        .child(
+            button()
+                .test_id("read-favorites")
+                .on_press(move || {
+                    let rows: Vec<String> = favorites_read
+                        .favorites()
+                        .into_iter()
+                        .map(|(id, favorite)| format!("{} {favorite}", id.0))
+                        .collect();
+                    favorite_line.set(format!("favorites {}", rows.join(",")));
+                })
+                .child(text("read favorites")),
+        )
+        .child(text(move || favorite_out.get()).test_id("favorites"))
 }
 
 /// The chrome/transport probe: the list probe's runtime with a three-track
@@ -1684,6 +1702,7 @@ pub(crate) fn BrowseProbeApp() -> impl IntoElement {
                 albums: vec![ALBUM_A1.to_owned()],
             }],
             hit_albums_in_genre: vec![albums_of(ARTIST_A).remove(0)],
+            folder_tree_ids: seed.tracks.iter().map(|track| track.id.clone()).collect(),
             folder_children_by_dir: [
                 (
                     folder_root.clone(),
@@ -2754,6 +2773,104 @@ fn the_folder_tree_wants_each_rows_own_cover() {
         Duration::from_secs(2),
     )
     .expect("the direct tracks paint a cover instead of the music glyph");
+}
+
+/// The row itself is the promote target (F6): a pointer press runs the same
+/// queue verb Enter runs on the focused row.
+#[test]
+fn clicking_an_upcoming_row_promotes_it_to_play_next() {
+    let mut app = Headless::start(queue_desktop()).unwrap();
+    app.wait_for("id:track-list").unwrap();
+    app.wait_for(
+        "text:/queue-keys state=Playing shuffle=false current=/music/probe/000.wav upnext=7/",
+    )
+    .expect("the queue projection primed its current and upcoming window");
+    app.press("id:queue-toggle").unwrap();
+    app.wait_for("id:queue-row >> nth=3").unwrap();
+
+    let titles = queue_probe_titles();
+    let before = queue_order(app.screen(), "id:queue-panel", &titles);
+    assert_eq!(before.len(), 8, "the pinned row plus seven upcoming rows");
+
+    // Upcoming window position 2 is the third upcoming row.
+    app.press("id:queue-row >> nth=2").unwrap();
+    let promoted = before[3].clone();
+    let expected = vec![
+        before[0].clone(),
+        promoted,
+        before[1].clone(),
+        before[2].clone(),
+        before[4].clone(),
+        before[5].clone(),
+        before[6].clone(),
+        before[7].clone(),
+    ];
+    let wait_titles = titles.clone();
+    app.wait_until(
+        "the pressed row moves to play next",
+        Duration::from_secs(3),
+        move |screen| queue_order(screen, "id:queue-panel", &wait_titles) == expected,
+    )
+    .unwrap();
+}
+
+/// The heart is its own labeled, checkable Tab stop (F14): assistive
+/// technologies hear Favorite plus its checked state, and the native focus
+/// ring paints the one token every control uses.
+#[test]
+fn the_favorite_heart_is_a_labeled_checkable_tab_stop() {
+    let expected = ring_color(riff_gui_nsh::theme::Palette::dark());
+    let (mut app, borders) = ring_probe();
+    let heart = "id:track-row >> nth=0 >> id:row-favorite";
+    app.wait_for("id:track-row >> nth=0 >> label:Favorite")
+        .expect("the heart names itself for assistive technologies");
+    assert_eq!(
+        app.screen().accessibility_state(heart).unwrap().checked,
+        Some(Checked::False),
+        "the heart reports the track's favorite flag as a checked state"
+    );
+
+    let focused = tab_until_ring(&mut app, &borders, heart, expected);
+    assert_eq!(
+        top_border(&borders, focused),
+        expected,
+        "Tab reaches the heart and paints the focus ring"
+    );
+}
+
+/// F is the focused track's favorite key (F14): the same durable write the
+/// context menu and the heart make, without opening the menu.
+#[test]
+fn f_toggles_the_focused_tracks_favorite() {
+    let mut app = Headless::start(list_desktop()).unwrap();
+    app.wait_for("text:Probe 000").unwrap();
+    focus_flat_row(&mut app, 1);
+
+    app.press_key("f").unwrap();
+    app.press("id:read-favorites").unwrap();
+    app.wait_for("text:/favorites .*001\\.wav true/")
+        .expect("F wrote the focused row's favorite flag");
+}
+
+/// A double-click plays the folder's whole subtree (F7); the single press it
+/// starts with still toggles and selects the row.
+#[test]
+fn double_clicking_a_folder_plays_its_subtree() {
+    let mut app = start_folders();
+    app.press("id:folder-row >> nth=0").unwrap();
+    app.press("id:folder-row >> nth=0").unwrap();
+
+    app.wait_for("label:Pause")
+        .expect("the double-click started the folder's subtree");
+    app.wait_for("label:Paper Lanterns")
+        .expect("the first press of the pair expanded the root");
+    app.press("id:queue-toggle").unwrap();
+    app.wait_for("id:queue-panel >> id:queue-current")
+        .expect("the subtree replaced the queue");
+    assert!(
+        app.screen().count("id:queue-row").unwrap() >= 1,
+        "the queue holds the rest of the subtree"
+    );
 }
 
 /// The Folders stage over the browse probe: the tree mounted at the

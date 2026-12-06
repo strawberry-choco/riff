@@ -10,7 +10,9 @@
 //! call, the playlist items are one durable store call, and the Favourite
 //! item writes through the same port method the row's heart does. The row's
 //! own heart, double-press and the queue panel's rows call the same functions
-//! rather than respelling them, so one track's actions have one home.
+//! rather than respelling them, so one track's actions have one home. The
+//! queue row's own menu (Play now, Play next, Remove from queue) lives here
+//! too, over the same transport calls.
 
 use nsh_core::element::desktop::{MenuItem, popup_menu_at};
 use nsh_core::prelude::*;
@@ -19,7 +21,7 @@ use riff_backend::domain::{PlaylistId, TrackId};
 use crate::bridge::UiModel;
 use crate::components::track_row::select_track;
 use crate::model::TagEditTarget;
-use crate::shell::shortcuts::{ADD_TO_QUEUE, PLAY, PLAY_NEXT, REMOVE};
+use crate::shell::shortcuts::{ADD_TO_QUEUE, PLAY, PLAY_NEXT, QUEUE_PLAY, REMOVE};
 
 use super::{add_to_playlist_items, playlist_choices};
 
@@ -201,6 +203,48 @@ pub(crate) fn remove_upcoming(model: Stored<UiModel>, position: usize) {
 /// next, without duplicating it.
 pub(crate) fn promote_upcoming(model: Stored<UiModel>, position: usize) {
     model.with(|m| m.rt.ui_transport.promote_upcoming(position));
+}
+
+/// Open an Up Next row's menu at the context event's page position. The
+/// caller selects the row first; the items read the live window, so Play
+/// now names the track the row shows.
+pub(crate) fn open_queue_menu(model: Stored<UiModel>, position: usize, at: Point<Points>) {
+    let items = queue_menu_items(model, position);
+    drop(popup_menu_at(items, at));
+}
+
+/// An upcoming row's menu: play it now, move it to play next, or remove it.
+/// Play now takes the row's track id; the other two address the same
+/// upcoming window position the row does.
+#[must_use]
+pub(crate) fn queue_menu_items(model: Stored<UiModel>, position: usize) -> Vec<MenuItem> {
+    let mut items = Vec::new();
+    let id = model.with(|m| {
+        m.signals()
+            .playback
+            .get_untracked()
+            .up_next
+            .get(position)
+            .map(|track| track.id.clone())
+    });
+    if let Some(id) = id {
+        items.push(
+            MenuItem::new("Play now")
+                .shortcut(QUEUE_PLAY.menu_keystroke())
+                .on_select(move || play(model, id.clone())),
+        );
+    }
+    items.push(
+        MenuItem::new("Play next")
+            .shortcut(PLAY_NEXT.menu_keystroke())
+            .on_select(move || promote_upcoming(model, position)),
+    );
+    items.push(
+        MenuItem::new("Remove from queue")
+            .shortcut(REMOVE.menu_keystroke())
+            .on_select(move || remove_upcoming(model, position)),
+    );
+    items
 }
 
 /// Commit one track's favorite flag: the egui `commit_track_favorite` — one

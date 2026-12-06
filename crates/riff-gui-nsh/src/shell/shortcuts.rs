@@ -128,6 +128,22 @@ pub(crate) const REMOVE: Shortcut = key(
     "Remove the focused playlist entry or Up Next row",
 );
 
+/// Show or hide the inspector for the current selection (`Ctrl+I`).
+pub(crate) const INSPECTOR: Shortcut = key(
+    Group::Global,
+    "ctrl+i",
+    "Ctrl+I",
+    "Show or hide the inspector",
+);
+
+/// Play the focused upcoming queue row now (`Enter`).
+pub(crate) const QUEUE_PLAY: Shortcut = key(
+    Group::Queue,
+    "enter",
+    "Enter",
+    "Play the focused upcoming track now",
+);
+
 /// Every row the sheet teaches and the docs repeat, in table order.
 pub(crate) const ALL: &[Shortcut] = &[
     // Global.
@@ -146,6 +162,7 @@ pub(crate) const ALL: &[Shortcut] = &[
         "Ctrl+U",
         "Open Up Next and focus the queue",
     ),
+    INSPECTOR,
     key(
         Group::Global,
         "tab",
@@ -233,17 +250,12 @@ pub(crate) const ALL: &[Shortcut] = &[
         "Remove the focused playlist entry or Up Next row",
     ),
     // Queue.
-    key(
-        Group::Queue,
-        "enter",
-        "Enter",
-        "Promote the focused upcoming row to play next",
-    ),
+    QUEUE_PLAY,
     key(
         Group::Queue,
         "space",
         "Space",
-        "Promote the focused upcoming row to play next",
+        "Play the focused upcoming track now",
     ),
     key(
         Group::Queue,

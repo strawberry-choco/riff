@@ -89,6 +89,18 @@ pub fn install(model: Stored<UiModel>) -> impl IntoElement {
         .test_id("shell")
         .bg(move || palette.get().background)
         .text_color(move || palette.get().ink)
+        .on_layout(move |bounds: &Bounds<Points>| {
+            let narrow = bounds.size.width.0 < tokens::INSPECTOR_NARROW_BELOW;
+            if state.inspector_narrow.get_untracked() != narrow {
+                state.inspector_narrow.set(narrow);
+                if narrow {
+                    // The panel starts open in the state bundle. Crossing into
+                    // the narrow width closes it so a row press cannot mount
+                    // it; Details or Ctrl+I reopens it explicitly.
+                    state.inspector_open.set(false);
+                }
+            }
+        })
         .child(title_bar::bar(model, state, &search, focus))
         // The stage and the panel that floats over it share one box, so the
         // panel is placed against the stage's own edges and takes no height
@@ -446,7 +458,7 @@ fn keyboard(
 
     // Enter and Space activate the cursor's segment. A chrome slot runs its
     // control's own action (never the global play/pause); a stage row runs
-    // Enter's selection; a queue row promotes (the pinned row is inert).
+    // Enter's selection; a queue row plays now (the pinned row is inert).
     // With no cursor, Space keeps the global play/pause and Enter does
     // nothing.
     on_key("space", move |_| {
@@ -489,6 +501,14 @@ fn keyboard(
         }
         focus.set(Some(super::Slot::Queue(0)));
         anchor.focus();
+    });
+    // Ctrl+I is the inspector's explicit toggle at the narrowed window
+    // width, where a selection press no longer opens the panel.
+    on_key("ctrl+i", move |_| {
+        if sheet_covers(state) {
+            return;
+        }
+        actions::toggle_inspector(model, state);
     });
     // The focused row's verbs: play, play next, add to queue, the favorite
     // toggle, and the context menu that names the same actions. The screens

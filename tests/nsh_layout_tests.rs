@@ -476,10 +476,56 @@ fn the_queue_panel_floats_over_the_stage_without_resizing_it() {
     );
 }
 
-/// Now Playing draws the queue inline, so the floating panel stays down
-/// there and the bar drops its toggle: one Up Next, one empty sentence.
+/// The keyboard sheet's card takes its declared height, so the scroll body
+/// gets the remainder instead of collapsing under a content-sized column.
+/// The reference shows its groups and rows, not just its header.
 #[test]
-fn now_playing_shows_one_up_next_and_no_floating_panel() {
+fn the_shortcut_sheet_card_lays_out_its_height_and_shows_rows() {
+    let mut app = Headless::start(layout_desktop()).unwrap();
+    app.wait_for("id:player-bar").unwrap();
+    app.set_viewport(size(px(1200.0), px(830.0))).unwrap();
+    app.press_key("f1").unwrap();
+    app.wait_for("id:shortcut-sheet-card")
+        .expect("F1 opens the shortcut sheet card");
+
+    let nodes = app.screen().layout_nodes();
+    let card = box_of(by_test_id(&nodes, "shortcut-sheet-card"));
+    let body = box_of(by_test_id(&nodes, "shortcut-sheet-body"));
+
+    assert!(
+        card.3 - card.1 >= 500.0,
+        "the sheet card lays out {} px tall, short of the 540 px token",
+        card.3 - card.1
+    );
+    assert!(
+        body.3 - body.1 > 200.0,
+        "the scroll body is {} px tall, so the rows below it are clipped",
+        body.3 - body.1
+    );
+
+    let rows = nodes
+        .iter()
+        .filter(|node| node.test_id.as_deref() == Some("shortcut-row"))
+        .filter(|node| {
+            let (left, top, right, bottom) = box_of(node);
+            bottom - top > 0.0
+                && left >= card.0
+                && right <= card.2
+                && top >= card.1
+                && bottom <= card.3
+        })
+        .count();
+    assert!(
+        rows >= 4,
+        "only {rows} shortcut rows lay out inside the card, so most keys are invisible"
+    );
+}
+
+/// Now Playing with nothing playing draws no Up Next block, so the floating
+/// panel stays down there and the bar drops its toggle. One empty sentence,
+/// no queue copy.
+#[test]
+fn empty_now_playing_shows_nothing_playing_without_a_queue_block() {
     let mut app = Headless::start(layout_desktop()).unwrap();
     app.wait_for("id:player-bar").unwrap();
     app.press("id:queue-toggle").unwrap();
@@ -494,9 +540,21 @@ fn now_playing_shows_one_up_next_and_no_floating_panel() {
         "the floating panel is down on Now Playing"
     );
     assert_eq!(
-        app.screen().count("text:Queue is empty").unwrap(),
+        app.screen().count("id:now-playing-up-next").unwrap(),
+        0,
+        "the hidden Up Next block leaves no empty container"
+    );
+    assert_eq!(
+        app.screen()
+            .count("id:now-playing >> text:Nothing playing")
+            .unwrap(),
         1,
-        "the screen's own Up Next block is the only one"
+        "the empty screen keeps its one empty sentence"
+    );
+    assert_eq!(
+        app.screen().count("text:Queue is empty").unwrap(),
+        0,
+        "the hidden Up Next block contributes no queue copy"
     );
     assert_eq!(
         app.screen().count("id:queue-toggle").unwrap(),
@@ -575,5 +633,31 @@ fn the_title_bar_follows_the_palette() {
         light,
         Some(0xe9ea_ebff),
         "the light family's surface, not the dark strip the theme left behind"
+    );
+}
+
+/// The 540px card must still fit inside the 800x600 floor. Its outer padding
+/// leaves 552px of modal area, so the card may use the height but not exceed it.
+#[test]
+fn the_shortcut_sheet_fits_the_600px_floor() {
+    let mut app = Headless::start(layout_desktop()).unwrap();
+    app.wait_for("id:player-bar").unwrap();
+    app.set_viewport(size(px(800.0), px(600.0))).unwrap();
+    app.press_key("f1").unwrap();
+    app.wait_for("id:shortcut-sheet-card").unwrap();
+
+    let nodes = app.screen().layout_nodes();
+    let card = box_of(by_test_id(&nodes, "shortcut-sheet-card"));
+    let body = box_of(by_test_id(&nodes, "shortcut-sheet-body"));
+    assert!(
+        card.1 >= 0.0 && card.3 <= 600.0,
+        "the sheet card spans {}..{} in a 600 px window",
+        card.1,
+        card.3
+    );
+    assert!(
+        body.3 - body.1 > 100.0,
+        "the scroll body is {} px tall at the floor",
+        body.3 - body.1
     );
 }

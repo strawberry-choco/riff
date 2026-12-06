@@ -130,6 +130,9 @@ pub(crate) fn toggle_queue_open(model: Stored<UiModel>, state: UiState) {
         library.queue_open
     });
     open.set(next);
+    if !next {
+        state.queue_clear_confirm.set(false);
+    }
 }
 
 /// Spawn the runtime for the app's synthetic store. The store path is

@@ -507,11 +507,13 @@ fn entity_row(
 /// signal outside the borrow. `select_at` clears the track selection: the
 /// two selections are mutually exclusive, and the signal follows the
 /// session the same way the row presses' mirror does. The press opens the
-/// inspector, the way a track row's press does.
+/// inspector above the narrow threshold; below it the Details control or
+/// Ctrl+I opens the panel.
 pub fn select_entity(model: Stored<UiModel>, level: usize, selection: BrowserSelection) {
     let nav_signal = model.with(|m| m.state.nav);
     let selection_signal = model.with(|m| m.state.selection);
     let inspector_open = model.with(|m| m.state.inspector_open);
+    let inspector_narrow = model.with(|m| m.state.inspector_narrow);
     let mut nav = nav_signal.get();
     nav = model.with(|m| {
         let mut library = m.rt.library.lock_or_recover();
@@ -521,7 +523,9 @@ pub fn select_entity(model: Stored<UiModel>, level: usize, selection: BrowserSel
     });
     nav_signal.set(nav);
     selection_signal.set(None);
-    inspector_open.set(true);
+    if !inspector_narrow.get_untracked() {
+        inspector_open.set(true);
+    }
 }
 
 /// The selection a row's key denotes, at the depth its stage renders: the

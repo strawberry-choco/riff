@@ -445,6 +445,22 @@ fn flow_desktop() -> EngineConfig {
     config
 }
 
+/// Wait for the shell's laid-out box to take the viewport's new width, so the
+/// root's resize observer has run before a step that reads the narrow flag.
+fn wait_for_layout_width(app: &mut Headless, test_id: &str, width: f32) {
+    app.wait_until(
+        "the window's layout reaches the new width",
+        Duration::from_secs(2),
+        |screen| {
+            screen.layout_nodes().iter().any(|node| {
+                node.test_id.as_deref() == Some(test_id)
+                    && (node.bounds.size.width.0 - width).abs() < 0.5
+            })
+        },
+    )
+    .unwrap();
+}
+
 #[test]
 fn a_playlist_is_created_renamed_and_deleted() {
     let mut app = Headless::start(flow_desktop()).unwrap();
@@ -647,6 +663,112 @@ fn the_tag_editor_shows_each_selections_values() {
 }
 
 #[test]
+fn the_narrow_window_opens_the_inspector_only_from_details() {
+    let mut app = Headless::start(flow_desktop()).unwrap();
+    app.wait_for("id:track-row").unwrap();
+
+    app.set_viewport(size(px(800.0), px(600.0))).unwrap();
+    wait_for_layout_width(&mut app, "shell", 800.0);
+
+    app.press("id:track-row >> nth=0").unwrap();
+    app.wait_for("id:details-toggle")
+        .expect("the selection mounts the Details control");
+    assert_eq!(
+        app.screen().count("id:inspector").unwrap(),
+        0,
+        "a row press does not squeeze the listing into a 196 px strip"
+    );
+
+    app.press("id:details-toggle").unwrap();
+    app.wait_for("id:inspector")
+        .expect("Details opens the panel explicitly");
+
+    app.press("id:details-toggle").unwrap();
+    app.wait_for_gone("id:inspector", Duration::from_secs(2))
+        .expect("a second press hides the panel");
+}
+
+/// Gain and peak start behind the disclosure; opening it mounts fields 7-10
+/// and the fields accept input.
+#[test]
+fn the_measurement_fields_open_from_their_disclosure() {
+    let mut app = Headless::start(flow_desktop()).unwrap();
+    app.wait_for("id:track-row").unwrap();
+
+    app.press("id:track-row >> nth=0").unwrap();
+    app.wait_for("id:tag-edit-open").unwrap();
+    app.press("id:tag-edit-open").unwrap();
+    app.wait_for("id:tag-field-6").unwrap();
+    assert_eq!(
+        app.screen().count("id:tag-field-7").unwrap(),
+        0,
+        "the measurement fields start hidden"
+    );
+
+    app.press("id:tag-measurements-toggle").unwrap();
+    app.wait_for("id:tag-field-7").unwrap();
+    app.type_text("id:tag-field-7", "1.5").unwrap();
+    app.wait_until(
+        "the opened gain field accepts input",
+        Duration::from_secs(2),
+        |screen| screen.input_text("id:tag-field-7").ok().flatten() == Some("1.5"),
+    )
+    .unwrap();
+}
+
+/// The tag editor's Save lives in the pinned footer: at the 600 px floor it
+/// lays out inside the inspector and above the player bar without scrolling.
+#[test]
+fn the_tag_editor_footer_stays_inside_the_narrow_window() {
+    let mut app = Headless::start(flow_desktop()).unwrap();
+    app.wait_for("id:track-row").unwrap();
+
+    app.set_viewport(size(px(800.0), px(600.0))).unwrap();
+    wait_for_layout_width(&mut app, "shell", 800.0);
+
+    app.press("id:track-row >> nth=0").unwrap();
+    app.wait_for("id:details-toggle").unwrap();
+    app.press("id:details-toggle").unwrap();
+    app.wait_for("id:inspector").unwrap();
+    app.wait_for("id:tag-edit-open").unwrap();
+    app.press("id:tag-edit-open").unwrap();
+    app.wait_until(
+        "the pinned tag save lays out",
+        Duration::from_secs(2),
+        |screen| {
+            screen.layout_nodes().iter().any(|node| {
+                node.test_id.as_deref() == Some("tag-save-track") && node.bounds.size.height.0 > 0.0
+            })
+        },
+    )
+    .unwrap();
+
+    let nodes = app.screen().layout_nodes();
+    let bounds = |id: &str| {
+        nodes
+            .iter()
+            .find(|node| node.test_id.as_deref() == Some(id))
+            .map(|node| node.bounds)
+            .unwrap_or_else(|| panic!("{id} lays out"))
+    };
+    let inspector = bounds("inspector");
+    let save = bounds("tag-save-track");
+    let save_top = save.origin.y.0;
+    let save_bottom = save_top + save.size.height.0;
+    let inspector_top = inspector.origin.y.0;
+    let inspector_bottom = inspector_top + inspector.size.height.0;
+
+    assert!(
+        save_top >= inspector_top && save_bottom <= inspector_bottom + 0.5,
+        "Save spans {save_top}..{save_bottom} inside the inspector's {inspector_top}..{inspector_bottom}"
+    );
+    assert!(
+        save_top >= 0.0 && save_bottom <= 600.0,
+        "Save spans {save_top}..{save_bottom} inside the 600 px window"
+    );
+}
+
+#[test]
 fn edit_tags_on_the_open_track_keeps_its_draft_and_fields_together() {
     let mut app = Headless::start(flow_desktop()).unwrap();
     app.wait_for("id:track-row").unwrap();
@@ -731,7 +853,7 @@ fn the_settings_toggle_writes_the_session() {
 /// scoped: while something plays it reads **Clear upcoming**, removes only
 /// the tracks after the current one, and never stops playback (F9, F10).
 #[test]
-fn the_queue_removes_and_clears_upcoming_without_stopping() {
+fn the_queue_clear_keeps_the_current_track() {
     let mut app = Headless::start(flow_desktop()).unwrap();
     app.wait_for("id:track-row").unwrap();
 
@@ -752,9 +874,17 @@ fn the_queue_removes_and_clears_upcoming_without_stopping() {
     app.press("id:queue-remove >> nth=0").unwrap();
     app.wait_for("text:flow queue 2").unwrap();
 
-    // Clear removes the remaining upcoming; the current track survives and
-    // playback was never stopped.
+    // Clear arms its confirmation band first; the remaining upcoming rows
+    // stay until the band's own control is pressed, and the current track
+    // survives either way.
     app.press("id:queue-clear").unwrap();
+    app.wait_for("id:queue-clear-confirm").unwrap();
+    assert_eq!(
+        app.screen().count("text:flow queue 2").unwrap(),
+        1,
+        "the first Clear press only arms the confirmation"
+    );
+    app.press("id:queue-clear-confirm").unwrap();
     app.wait_for("text:flow queue 1").unwrap();
     app.wait_for("id:queue-current").unwrap();
     assert_eq!(

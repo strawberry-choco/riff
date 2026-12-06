@@ -60,6 +60,14 @@ impl Focus {
     pub(crate) fn slot(self) -> Option<Slot> {
         self.0.and_then(|focus| focus.get())
     }
+
+    /// Move the traversal cursor. A pointer press on a row writes the slot
+    /// it lands on, so the click and the arrow keys share one selection.
+    pub(crate) fn set(self, slot: Slot) {
+        if let Some(focus) = self.0 {
+            focus.set(Some(slot));
+        }
+    }
 }
 
 /// The ring's one treatment: a hairline border the palette's focus ring

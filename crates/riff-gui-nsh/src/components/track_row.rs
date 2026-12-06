@@ -605,16 +605,23 @@ fn now_playing_marker(palette: Signal<crate::theme::Palette>) -> impl IntoElemen
 ///
 /// One selection: the egui row's click write, through the library guard and
 /// `apply` shape — a selection write mutates no store, so the pump is not
-/// its carrier). The press is also what opens the inspector: a close
-/// dismisses the readout, and picking a row is how the user asks for it
-/// back.
+/// its carrier). A row press also asks for the inspector above the narrow
+/// threshold; below it the Details control or Ctrl+I is the explicit way in.
 pub(crate) fn select_track(model: Stored<UiModel>, id: TrackId) {
-    let (selection, inspector_open) = model.with(|m| (m.state.selection, m.state.inspector_open));
+    let (selection, inspector_open, inspector_narrow) = model.with(|m| {
+        (
+            m.state.selection,
+            m.state.inspector_open,
+            m.state.inspector_narrow,
+        )
+    });
     model.with(|m| {
         m.rt.library.lock_or_recover().selected_track = Some(id.clone());
     });
     selection.set(Some(id));
-    inspector_open.set(true);
+    if !inspector_narrow.get_untracked() {
+        inspector_open.set(true);
+    }
 }
 
 #[cfg(test)]

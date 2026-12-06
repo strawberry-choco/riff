@@ -83,8 +83,9 @@ pub(crate) fn sheet(state: UiState) -> impl IntoElement {
                         .child(
                             view()
                                 .w(px(tokens::SHORTCUT_SHEET_W))
-                                .max_h(px(tokens::SHORTCUT_SHEET_MAX_H))
+                                .h(px(tokens::SHORTCUT_SHEET_MAX_H))
                                 .flex_col()
+                                .test_id("shortcut-sheet-card")
                                 .rounded(px(tokens::RADIUS_MD))
                                 .border(px(tokens::BORDER_HAIRLINE))
                                 .border_color(move || palette.get().border)

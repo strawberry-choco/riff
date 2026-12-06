@@ -104,6 +104,7 @@ context menus render the platform's own label from the same keystroke.
 | ? | Open keyboard shortcuts |
 | Esc | Dismiss the topmost layer |
 | Ctrl+U | Open Up Next and focus the queue |
+| Ctrl+I | Show or hide the inspector for the current selection |
 | Tab | Move to the next control and clear the cursor |
 | Shift+Tab | Move to the previous control and clear the cursor |
 
@@ -168,17 +169,22 @@ or sort-derived.
 
 | Keys | Action |
 |---|---|
-| Enter | Promote the focused upcoming row to play next |
-| Space | Promote the focused upcoming row to play next |
+| Enter | Play the focused upcoming track now |
+| Space | Play the focused upcoming track now |
+| Shift+Enter | Move the focused upcoming track to play next |
 | Delete | Remove the focused upcoming row (the playing row stays) |
 | Backspace | Remove the focused upcoming row (the playing row stays) |
 | F | Favorite the focused track (the playing row included) |
+| Shift+F10 | Open the focused upcoming row's menu |
 | Tab | Reach the contextual Clear upcoming control |
 
-The pinned current row is focusable but takes no promote or remove. F still
-toggles its track's favorite flag. Enter and Delete call the queue's
-position-based `promote_upcoming`/`remove_upcoming`; the Clear control stays a
-native Tab stop and clears only the upcoming portion while something plays.
+A single pointer press selects an upcoming row; a double press plays it now.
+The pinned current row is focusable but takes no play or remove. F still
+toggles its track's favorite flag. Enter and Space play the focused row now,
+Shift+Enter promotes it, and Delete removes it. The Shift+F10 menu carries
+Play now, Play next and Remove, so a keyboard user reaches the same verbs.
+The Clear control stays a native Tab stop, asks for confirmation and clears
+only the upcoming portion while something plays.
 
 ### Forms
 
@@ -204,8 +210,8 @@ and reads untracked state:
    the app sees the key.
 2. **The shortcut sheet** — closes the sheet and nothing under it.
 3. **An armed destructive confirmation** — the playlist delete band, the
-   Settings clear-library band, the smart editor's discard band. Only the band
-   closes.
+   Settings clear-library band, the Up Next clear band, the smart editor's
+   discard band. Only the band closes.
 4. **Inline edit bands** — playlist and custom-list rename; the tag editor
    (the editor cancels, the inspector stays).
 5. **Up Next** — closes the panel and returns the cursor to the queue toggle.
@@ -352,9 +358,10 @@ violet in dark and light, gold in high contrast.
     row, Shift+Enter plays next, Ctrl+Shift+Enter queues it, F favorites it,
     Shift+F10 opens its menu.
 11. **Queue.** Ctrl+U opens Up Next and focuses the pinned row; Down to an
-    upcoming row, Enter promotes it, Delete removes it, F favorites it, and
-    the pinned row refuses promote and remove; Escape closes the panel and
-    returns to the queue toggle.
+    upcoming row, Enter plays it now, Shift+Enter promotes it, Delete
+    removes it, F favorites it, Shift+F10 opens its menu, and the pinned row
+    refuses play, promote and remove; Escape closes the panel and returns to
+    the queue toggle.
 
 ### Platform notes
 

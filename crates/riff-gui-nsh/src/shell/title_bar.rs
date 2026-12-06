@@ -156,8 +156,49 @@ fn right_flank(
         .flex_row()
         .items_center()
         .justify_end()
+        .gap(px(tokens::SPACE_SM))
         .pr(move || title_bar().right + px(tokens::SPACE_LG))
+        .child(details_toggle(model, state, palette))
         .child(settings_button(model, state, *search, focus, palette))
+}
+
+/// The Details control: the inspector's explicit open and close path while a
+/// selection exists. Below the narrow threshold a row press no longer opens
+/// the panel, so this control and Ctrl+I are the ways in and out.
+fn details_toggle(
+    model: Stored<UiModel>,
+    state: UiState,
+    palette: Signal<Palette>,
+) -> impl IntoElement {
+    when(
+        move || state.selection.get().is_some() || !state.nav.get().browser_path.is_empty(),
+        move || {
+            let button = view()
+                .on_press(move || actions::toggle_inspector(model, state))
+                .test_id("details-toggle")
+                .label(move || {
+                    if state.inspector_open.get() {
+                        "Hide details"
+                    } else {
+                        "Show details"
+                    }
+                })
+                .flex_row()
+                .items_center()
+                .justify_center()
+                .px(px(tokens::SPACE_MD))
+                .py(px(tokens::SPACE_SM))
+                .rounded(px(tokens::RADIUS_SM))
+                .hover_wash()
+                .hover(|s| s.bg(move || palette.get().row_hover))
+                .child(
+                    text("Details")
+                        .role_body()
+                        .text_color(move || palette.get().ink_2),
+                );
+            tab_ring(button, palette).into_element()
+        },
+    )
 }
 
 /// The Settings control: the gear alone at the bar's right end, the

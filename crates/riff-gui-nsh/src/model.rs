@@ -4,6 +4,7 @@
 //! wide as today's reads can fill them. N13 widens [`SettingsSnapshot`] to
 //! the settings pages; the deferred fields are listed on each type.
 
+use std::path::Path;
 use std::sync::Arc;
 use std::time::SystemTime;
 
@@ -1753,6 +1754,21 @@ pub(crate) fn track_word(count: usize) -> String {
     }
 }
 
+/// The path as a person reads it: Windows' verbatim prefixes (`\\?\` and
+/// `\\?\UNC\`) are peeled off, because they are a filesystem detail, not
+/// part of where the file lives.
+#[must_use]
+pub fn display_path(path: &Path) -> String {
+    let raw = path.to_string_lossy();
+    if let Some(rest) = raw.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = raw.strip_prefix(r"\\?\") {
+        rest.to_owned()
+    } else {
+        raw.into_owned()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2115,5 +2131,18 @@ mod tests {
             "the typed title travels"
         );
         assert_eq!(edit.artist, None, "the shared artist stays out");
+    }
+
+    #[test]
+    fn a_verbatim_path_displays_without_the_prefix() {
+        assert_eq!(
+            display_path(Path::new(r"\\?\C:\Music\Neon\a.flac")),
+            r"C:\Music\Neon\a.flac"
+        );
+        assert_eq!(
+            display_path(Path::new(r"\\?\UNC\server\share\a.flac")),
+            r"\\server\share\a.flac"
+        );
+        assert_eq!(display_path(Path::new("/music/a.flac")), "/music/a.flac");
     }
 }

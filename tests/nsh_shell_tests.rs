@@ -2800,10 +2800,11 @@ fn the_folder_tree_wants_each_rows_own_cover() {
     .expect("the direct tracks paint a cover instead of the music glyph");
 }
 
-/// The row itself is the promote target (F6): a pointer press runs the same
-/// queue verb Enter runs on the focused row.
+/// A single press selects an upcoming row; a second press plays it now
+/// (F6). Play Next is an explicit menu verb, reachable by pointer and by
+/// Shift+F10, and the row's description teaches both press verbs.
 #[test]
-fn clicking_an_upcoming_row_promotes_it_to_play_next() {
+fn pressing_an_upcoming_row_selects_and_a_second_press_plays_it_now() {
     let mut app = Headless::start(queue_desktop()).unwrap();
     app.wait_for("id:track-list").unwrap();
     app.wait_for(
@@ -2811,7 +2812,15 @@ fn clicking_an_upcoming_row_promotes_it_to_play_next() {
     )
     .expect("the queue projection primed its current and upcoming window");
     app.press("id:queue-toggle").unwrap();
-    app.wait_for("id:queue-row >> nth=3").unwrap();
+    app.wait_for("id:queue-row >> nth=2").unwrap();
+    assert_eq!(
+        app.screen()
+            .accessibility_description("id:queue-row >> nth=2")
+            .unwrap()
+            .as_deref(),
+        Some("Single press selects. Double press plays now. Shift+F10 opens Play next."),
+        "the row's description names both press verbs and the Play next menu key"
+    );
 
     let titles = queue_probe_titles();
     let before = queue_order(app.screen(), "id:queue-panel", &titles);
@@ -2819,6 +2828,57 @@ fn clicking_an_upcoming_row_promotes_it_to_play_next() {
 
     // Upcoming window position 2 is the third upcoming row.
     app.press("id:queue-row >> nth=2").unwrap();
+    assert_eq!(
+        queue_order(app.screen(), "id:queue-panel", &titles),
+        before,
+        "a single press only selects the row"
+    );
+
+    // The remove icon rests invisible; the row's own hover reveals it.
+    let remove = "id:queue-panel >> id:queue-row >> nth=2 >> id:queue-remove";
+    assert_eq!(
+        app.screen().view_style(remove).unwrap().unwrap().opacity,
+        0.0,
+        "the remove icon is invisible at rest"
+    );
+    app.hover("id:queue-panel >> id:queue-row >> nth=2")
+        .unwrap();
+    app.wait_until(
+        "hovering the row reveals its remove icon",
+        Duration::from_secs(2),
+        move |screen| {
+            screen
+                .view_style(remove)
+                .ok()
+                .flatten()
+                .is_some_and(|style| style.opacity > 0.9)
+        },
+    )
+    .unwrap();
+
+    // The pointer menu carries the row verbs; Play next promotes the row.
+    app.right_click("id:queue-row >> nth=2").unwrap();
+    let menu = app.menu().expect("right-click opens the row's menu");
+    let labels: Vec<&str> = menu.iter().map(|entry| entry.label.as_str()).collect();
+    for expected in ["Play now", "Play next", "Remove from queue"] {
+        assert!(
+            labels.contains(&expected),
+            "the queue row menu carries `{expected}`, got {labels:?}"
+        );
+    }
+    app.close_menu().unwrap();
+
+    app.press_key("shift+f10").unwrap();
+    let menu = app.menu().expect("Shift+F10 opens the focused row's menu");
+    let labels: Vec<&str> = menu.iter().map(|entry| entry.label.as_str()).collect();
+    for expected in ["Play now", "Play next", "Remove from queue"] {
+        assert!(
+            labels.contains(&expected),
+            "the keyboard menu carries `{expected}`, got {labels:?}"
+        );
+    }
+    app.choose_menu_item("Play next").unwrap();
+
     let promoted = before[3].clone();
     let expected = vec![
         before[0].clone(),
@@ -2832,11 +2892,22 @@ fn clicking_an_upcoming_row_promotes_it_to_play_next() {
     ];
     let wait_titles = titles.clone();
     app.wait_until(
-        "the pressed row moves to play next",
+        "Play next moves the row to the first upcoming position",
         Duration::from_secs(3),
         move |screen| queue_order(screen, "id:queue-panel", &wait_titles) == expected,
     )
     .unwrap();
+
+    // A double press on the row now at the first upcoming position plays it
+    // now rather than reordering the queue. The pause keeps the earlier
+    // single press outside the double-click interval.
+    std::thread::sleep(Duration::from_millis(600));
+    app.press("id:queue-row >> nth=0").unwrap();
+    app.press("id:queue-row >> nth=0").unwrap();
+    app.wait_for(
+        "text:/queue-keys state=Playing shuffle=false current=/music/probe/003.wav upnext=0/",
+    )
+    .expect("the second press plays the row's track now");
 }
 
 /// The heart is its own labeled, checkable Tab stop (F14): assistive
@@ -3720,6 +3791,20 @@ fn the_queue_toggle_opens_and_closes_the_up_next_panel() {
     app.press("id:queue-toggle").unwrap();
     app.wait_for("id:queue-panel").unwrap();
     app.wait_for("text:Queue is empty").unwrap();
+    app.press("id:queue-clear").unwrap();
+    app.wait_for("id:queue-clear-confirm").unwrap();
+    app.wait_for("text:Clear queue?")
+        .expect("with nothing playing the band scopes to the whole queue");
+    app.press("id:queue-toggle").unwrap();
+    app.wait_for_gone("id:queue-panel", Duration::from_secs(2))
+        .unwrap();
+    app.press("id:queue-toggle").unwrap();
+    app.wait_for("id:queue-panel").unwrap();
+    assert_eq!(
+        app.screen().count("id:queue-clear-confirm").unwrap(),
+        0,
+        "closing by the toggle disarms the band"
+    );
     app.press("id:queue-toggle").unwrap();
     app.wait_for_gone("id:queue-panel", Duration::from_secs(2))
         .unwrap();
@@ -5803,9 +5888,9 @@ fn ctrl_u_opens_up_next_and_focuses_the_pinned_row() {
 }
 
 /// A parked queue has no pinned row to focus: the segment's row 0 is the
-/// first upcoming track, so Ctrl+U rings it, Enter promotes it, and Delete
-/// removes exactly that row. The old shape counted a phantom pinned row and
-/// both verbs stopped one row above the truth.
+/// first upcoming track, so Ctrl+U rings it, Shift+Enter promotes it, and
+/// Delete removes exactly that row. The old shape counted a phantom pinned
+/// row and both verbs stopped one row above the truth.
 #[test]
 fn a_parked_queue_focuses_promotes_and_removes_its_first_upcoming_row() {
     let expected = ring_color(riff_gui_nsh::theme::Palette::dark());
@@ -5839,11 +5924,11 @@ fn a_parked_queue_focuses_promotes_and_removes_its_first_upcoming_row() {
 
     // Position 0 is already the next to play, so promote holds the order;
     // the point is that the verb reaches the row instead of a pinned guard.
-    app.press_key("enter").unwrap();
+    app.press_key("shift+enter").unwrap();
     assert_eq!(
         queue_order(app.screen(), "id:queue-panel", &titles),
         before,
-        "Enter promotes the first upcoming row without removing it"
+        "Shift+Enter promotes the first upcoming row without removing it"
     );
 
     let removed = before[0].clone();
@@ -5908,7 +5993,7 @@ fn the_keyboard_opened_queue_slot_focuses_the_pinned_row_and_a_pointer_open_does
 }
 
 #[test]
-fn enter_on_an_upcoming_row_promotes_it_to_play_next() {
+fn enter_on_an_upcoming_row_plays_it_now() {
     let mut app = Headless::start(queue_desktop()).unwrap();
     app.wait_for("id:track-list").unwrap();
     app.wait_for(
@@ -5926,26 +6011,17 @@ fn enter_on_an_upcoming_row_promotes_it_to_play_next() {
     for _ in 0..3 {
         app.press_key("down").unwrap();
     }
-    let promoted = before[3].clone();
+    let chosen = before[3].clone();
     app.press_key("enter").unwrap();
 
-    let expected = vec![
-        before[0].clone(),
-        promoted,
-        before[1].clone(),
-        before[2].clone(),
-        before[4].clone(),
-        before[5].clone(),
-        before[6].clone(),
-        before[7].clone(),
-    ];
-    let wait_titles = titles.clone();
-    app.wait_until(
-        "the promoted row moves to play next",
-        Duration::from_secs(3),
-        move |screen| queue_order(screen, "id:queue-panel", &wait_titles) == expected,
+    app.wait_for(
+        "text:/queue-keys state=Playing shuffle=false current=/music/probe/003.wav upnext=0/",
     )
-    .unwrap();
+    .expect("Enter plays the focused upcoming track now");
+    app.wait_for("id:queue-panel >> id:queue-current")
+        .expect("the played track becomes the pinned current row");
+    app.wait_for(&format!("id:queue-panel >> label:{chosen}"))
+        .expect("the pinned row names the track Enter played");
 }
 
 #[test]
@@ -6114,6 +6190,9 @@ fn the_queue_clear_control_rings_and_clears_only_upcoming() {
 
     tab_until_ring(&mut app, &borders, "id:queue-clear", expected);
     app.press_key("enter").unwrap();
+    app.wait_for("id:queue-clear-confirm")
+        .expect("Enter on the Clear control arms the confirmation band");
+    app.press("id:queue-clear-confirm").unwrap();
 
     app.wait_for_gone("id:queue-row", Duration::from_secs(2))
         .expect("Clear upcoming drops every upcoming row");
@@ -6121,6 +6200,70 @@ fn the_queue_clear_control_rings_and_clears_only_upcoming() {
         .expect("the pinned current track survives the clear");
     app.wait_for("text:/queue-keys state=Playing/")
         .expect("clearing upcoming never stops playback");
+}
+
+/// Clear asks with the scoped count, Cancel keeps every upcoming row, and
+/// Escape disarms the band without closing the panel (F8). Confirm clears
+/// only the upcoming portion; the current keeps playing.
+#[test]
+fn queue_clear_asks_for_confirmation_with_the_scoped_count() {
+    let mut app = Headless::start(queue_desktop()).unwrap();
+    app.wait_for("id:track-list").unwrap();
+    app.wait_for(
+        "text:/queue-keys state=Playing shuffle=false current=/music/probe/000.wav upnext=7/",
+    )
+    .expect("the queue projection primed its current and upcoming window");
+    app.press("id:queue-toggle").unwrap();
+    app.wait_for("id:queue-row >> nth=5").unwrap();
+
+    let titles = queue_probe_titles();
+    let before = queue_order(app.screen(), "id:queue-panel", &titles);
+    assert_eq!(before.len(), 8, "the pinned row plus seven upcoming rows");
+
+    app.press("id:queue-clear").unwrap();
+    app.wait_for("id:queue-clear-confirm")
+        .expect("the first Clear press only arms the band");
+    app.wait_for("text:Clear 7 upcoming?")
+        .expect("the band names the scoped count");
+    assert_eq!(
+        queue_order(app.screen(), "id:queue-panel", &titles),
+        before,
+        "arming clears nothing"
+    );
+
+    app.press("id:queue-clear-cancel").unwrap();
+    app.wait_for_gone("id:queue-clear-confirm", Duration::from_secs(2))
+        .expect("Cancel disarms the band");
+    assert_eq!(
+        queue_order(app.screen(), "id:queue-panel", &titles),
+        before,
+        "Cancel preserves every upcoming row"
+    );
+
+    app.press("id:queue-clear").unwrap();
+    app.wait_for("id:queue-clear-confirm").unwrap();
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:queue-clear-confirm", Duration::from_secs(2))
+        .expect("Escape disarms the band before the panel closes");
+    app.wait_for("id:queue-panel")
+        .expect("the panel stays open after the disarm");
+    assert_eq!(
+        queue_order(app.screen(), "id:queue-panel", &titles),
+        before,
+        "the disarmed band cleared nothing"
+    );
+
+    app.press("id:queue-clear").unwrap();
+    app.wait_for("id:queue-clear-confirm").unwrap();
+    app.press("id:queue-clear-confirm").unwrap();
+    app.wait_for_gone("id:queue-row", Duration::from_secs(2))
+        .expect("Confirm drops every upcoming row");
+    app.wait_for("id:queue-current")
+        .expect("the pinned current track survives the clear");
+    app.wait_for(
+        "text:/queue-keys state=Playing shuffle=false current=/music/probe/000.wav upnext=0/",
+    )
+    .expect("Confirm never stops playback");
 }
 
 #[test]
@@ -6192,10 +6335,11 @@ fn now_playing_inline_queue_rows_focus_and_take_the_row_verbs() {
     let before = queue_order(app.screen(), scope, &titles);
     assert_eq!(before.len(), 8);
 
-    // Queue(2): the second upcoming row. Enter promotes it to play next.
+    // Queue(2): the second upcoming row. Shift+Enter promotes it to play
+    // next.
     app.press_key("down").unwrap();
     let promoted = before[2].clone();
-    app.press_key("enter").unwrap();
+    app.press_key("shift+enter").unwrap();
     let expected_order = vec![
         before[0].clone(),
         promoted,

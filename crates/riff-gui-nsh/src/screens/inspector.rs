@@ -8,9 +8,10 @@
 //!
 //! The column is the selection's, not the window's: with nothing selected it
 //! does not mount at all, and the stage takes its width (the product's
-//! "fully hidden when nothing is selected"). A selection press mounts it; a
-//! 40 px header names the kind and carries the panel's one control, the
-//! close, which dismisses the readout until the next selection press. The
+//! "fully hidden when nothing is selected"). A selection press mounts it above
+//! the narrow threshold; below it the title bar's Details control or Ctrl+I
+//! does. A 40 px header names the kind and carries the panel's one control,
+//! the close, which dismisses the readout until the next explicit open. The
 //! empty state below is the leftover case the two rules cannot cover — a
 //! selection the store no longer carries — where the panel would otherwise
 //! paint facts that are gone.
@@ -209,7 +210,7 @@ fn column(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                 .child(
                     when(
                         move || state.tag_edit.get().is_some(),
-                        move || tag_editor::form(model, state).into_element(),
+                        move || tag_editor::fields(model, state).into_element(),
                     )
                     .otherwise(move || {
                         dynamic(move || match resolve(model, state) {
@@ -218,6 +219,13 @@ fn column(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                         })
                     }),
                 ),
+        )
+        .child(
+            when(
+                move || state.tag_edit.get().is_some(),
+                move || tag_editor::footer(model, state).into_element(),
+            )
+            .otherwise(|| view().into_element()),
         )
 }
 
@@ -273,10 +281,11 @@ fn close_control(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
 }
 
 /// Close: a dismissal, not a mode. The selection stays where it is and the
-/// stage takes the width back; the next press on a row — the act that asked
-/// for the panel in the first place — opens it again (`select_track` and
-/// `select_entity` both raise the flag). An open tag draft closes with the
-/// panel: hiding the form would leave a draft no surface can reach.
+/// stage takes the width back; above the narrow threshold the next press on a
+/// row, the act that asked for the panel in the first place, opens it again
+/// (`select_track` and `select_entity` both raise the flag), while below it
+/// the Details control or Ctrl+I is the way back. An open tag draft closes
+/// with the panel: hiding the form would leave a draft no surface can reach.
 fn close(model: Stored<UiModel>, state: UiState) {
     tag_editor::cancel(model);
     state.inspector_open.set(false);
@@ -385,7 +394,7 @@ fn readout_view(model: Stored<UiModel>, state: UiState, readout: Readout) -> imp
         .gap(px(tokens::SPACE_LG))
         .child(
             view()
-                .w_full()
+                .w(px(tokens::INSPECTOR_COVER))
                 .test_id("inspector-cover")
                 .child(cover::tile_natural(
                     model,
@@ -581,7 +590,7 @@ fn track_readout(track: &Track) -> Readout {
         details: vec![
             ("Plays", track.play_count.to_string()),
             ("Last played", last_played_line(track.last_played)),
-            ("Path", track.file_path.to_string_lossy().into_owned()),
+            ("Path", crate::model::display_path(&track.file_path)),
         ],
         edit: Some(TagEditTarget::Track(track.id.clone())),
     }
@@ -605,7 +614,7 @@ fn album_readout(views: &mut SessionViews, artist: &str, title: &str) -> Option<
         |total| {
             format!(
                 "{count} \u{b7} {}",
-                crate::components::time::clock(total.as_secs_f32())
+                crate::components::time::total(total.as_secs_f32())
             )
         },
     );
@@ -639,7 +648,7 @@ fn album_readout(views: &mut SessionViews, artist: &str, title: &str) -> Option<
                     track
                         .file_path
                         .parent()
-                        .map_or_else(String::new, |folder| folder.to_string_lossy().into_owned())
+                        .map_or_else(String::new, crate::model::display_path)
                 }),
             ),
         ],

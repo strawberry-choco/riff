@@ -20,7 +20,8 @@ use riff_backend::domain::{Track, TrackId};
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
-use crate::model::{TAG_FIELDS, TagDraft, TagEditTarget, reads};
+use crate::model::{TAG_FIELDS, TagDraft, TagEditTarget, display_path, reads};
+use crate::theme::Palette;
 use crate::theme::icons::{Icon, icon};
 use crate::theme::motion::MotionWash;
 use crate::theme::tokens;
@@ -35,6 +36,11 @@ const POLL: std::time::Duration = std::time::Duration::from_millis(150);
 /// seeds its fields from must already be the session's.
 pub fn begin(model: Stored<UiModel>, target: TagEditTarget) {
     let state = model.with(|m| m.signals());
+    // Editing tags is an explicit request for the editor's surface, so it
+    // reopens the inspector even at the narrow width where a row press stays
+    // closed. Without this a menu's Edit Tags would write a draft no visible
+    // panel could reach.
+    state.inspector_open.set(true);
     if state.tag_edit.get().as_ref() == Some(&target) {
         // The open session owns the draft and the mounted inputs. Raising the
         // slot again does not remount them, so resetting the draft here would
@@ -59,6 +65,7 @@ pub fn begin(model: Stored<UiModel>, target: TagEditTarget) {
     state.tag_saved.set(0);
     state.tag_failures.set(Vec::new());
     state.tag_saving.set(false);
+    state.tag_measurements.set(false);
     state.tag_edit.set(Some(target));
 }
 
@@ -110,10 +117,7 @@ pub fn install(model: Stored<UiModel>, state: UiState) {
 }
 
 fn path_label(path: Option<&PathBuf>) -> String {
-    path.map_or_else(
-        || "Unknown file".to_owned(),
-        |path| path.display().to_string(),
-    )
+    path.map_or_else(|| "Unknown file".to_owned(), |path| display_path(path))
 }
 
 fn status_line(saved: usize, failures: &[String]) -> String {
@@ -130,13 +134,65 @@ fn status_line(saved: usize, failures: &[String]) -> String {
     )
 }
 
-/// The form: the eleven fields, one Save scoped by the session's target,
-/// Cancel, and the status line. Mounted once per edit session, so the save
-/// button is labelled from the target it was opened with.
-#[allow(clippy::too_many_lines)]
-pub fn form(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
+/// The scrolling half of the form: the heading and the fields a collector
+/// edits daily. The four `ReplayGain` fields sit behind their disclosure, so
+/// an edit session opens on the six tag values plus the track number.
+pub fn fields(_model: Stored<UiModel>, state: UiState) -> impl IntoElement {
     let palette = state.palette;
     let draft = state.tag_draft.get();
+    // The first field takes the keyboard focus with the session, so a
+    // listener starts typing at the top of the form. The ref attaches with
+    // the commit that mounts the form, so the focus waits one answer, the
+    // popup lifecycle's own timing.
+    let first = element_ref();
+    let focused = stored(false);
+    let mut list = view().flex_col().gap(px(tokens::SPACE_SM));
+    for index in 0..=6 {
+        let focus = (index == 0).then_some((first, focused));
+        list = list.child(field(
+            state,
+            palette,
+            index,
+            draft.field(index).to_owned(),
+            draft.placeholder(index),
+            focus,
+        ));
+    }
+    list = list.child(measurements_toggle(state, palette)).child(when(
+        move || state.tag_measurements.get(),
+        move || {
+            let draft = state.tag_draft.get_untracked();
+            let mut measurements = view().flex_col().gap(px(tokens::SPACE_SM));
+            for index in 7..TAG_FIELDS.len() {
+                measurements = measurements.child(field(
+                    state,
+                    palette,
+                    index,
+                    draft.field(index).to_owned(),
+                    draft.placeholder(index),
+                    None,
+                ));
+            }
+            measurements.into_element()
+        },
+    ));
+    view()
+        .flex_col()
+        .gap(px(tokens::SPACE_LG))
+        .test_id("tag-editor")
+        .child(
+            text("EDIT TAGS")
+                .role_label()
+                .text_color(move || palette.get().ink_3),
+        )
+        .child(list)
+}
+
+/// The pinned half: Cancel, one Save scoped by the session's target, and the
+/// status line. Outside the scrolling body, so the action that commits an
+/// edit never depends on how far the fields scroll.
+pub fn footer(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
+    let palette = state.palette;
     let (save_label, save_a11y, save_id) = match state.tag_edit.get() {
         Some(TagEditTarget::Album { .. }) => (
             "Save album",
@@ -145,104 +201,56 @@ pub fn form(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
         ),
         _ => ("Save track", "Save tags for this track", "tag-save-track"),
     };
-    // The first field takes the keyboard focus with the session, so a
-    // listener starts typing at the top of the form. The ref attaches with
-    // the commit that mounts the form, so the focus waits one answer, the
-    // popup lifecycle's own timing.
-    let first = element_ref();
-    let focused = stored(false);
-    let focus_first = first;
-    let mut fields = view().flex_col().gap(px(tokens::SPACE_SM));
-    for (index, label) in TAG_FIELDS.iter().enumerate() {
-        let value = signal(draft.field(index).to_owned());
-        let write = value;
-        let draft_signal = state.tag_draft;
-        let placeholder = draft.placeholder(index);
-        let input = input()
-            .value(value)
-            .on_change(move |text: &str| {
-                write.set(text.to_owned());
-                draft_signal.update(|draft| draft.set_field(index, text.to_owned()));
-            })
-            .placeholder(placeholder)
-            .test_id(&format!("tag-field-{index}"))
-            .label(*label)
-            .role_body()
-            .p(px(tokens::SPACE_SM))
+    let cancel_button = crate::shell::tab_ring(
+        view()
+            .on_press(move || cancel(model))
+            .test_id("tag-cancel")
+            .label("Cancel tag edit")
+            .flex_row()
+            .items_center()
+            .justify_center()
+            .px(px(tokens::SPACE_MD))
+            .py(px(tokens::SPACE_XS))
             .rounded(px(tokens::RADIUS_SM))
-            .bg(move || palette.get().surface_2)
-            .text_color(move || palette.get().ink);
-        let input = if index == 0 {
-            input
-                .element_ref(&first)
-                .on_layout(move |_: &Bounds<Points>| {
-                    if !focused.replace(true) {
-                        focus_first.focus();
-                    }
-                })
-        } else {
-            input
-        };
-        let input = crate::shell::tab_ring(input, palette);
-        fields = fields.child(
-            view()
-                .flex_col()
-                .gap(px(tokens::SPACE_XS))
-                .child(
-                    text(*label)
-                        .role_label()
-                        .text_color(move || palette.get().ink_3),
-                )
-                .child(input),
-        );
-    }
+            .hover_wash()
+            .hover(|s| s.bg(move || palette.get().row_hover))
+            .child(
+                text("Cancel")
+                    .role_label()
+                    .text_color(move || palette.get().ink_2),
+            ),
+        palette,
+    );
+    let save_button = crate::shell::tab_ring(
+        view()
+            .on_press(move || save(model, state))
+            .test_id(save_id)
+            .label(save_a11y)
+            .px(px(tokens::SPACE_MD))
+            .py(px(tokens::SPACE_XS))
+            .rounded(px(tokens::RADIUS_SM))
+            .bg(move || palette.get().brand_primary)
+            .child(
+                text(save_label)
+                    .role_label()
+                    .text_color(move || palette.get().on_brand),
+            ),
+        palette,
+    );
     view()
         .flex_col()
-        .gap(px(tokens::SPACE_LG))
-        .test_id("tag-editor")
+        .gap(px(tokens::SPACE_SM))
+        .p(px(tokens::SPACE_LG))
+        .border_t(px(tokens::BORDER_HAIRLINE))
+        .border_color(move || palette.get().line)
         .child(
             view()
                 .flex_row()
                 .items_center()
                 .gap(px(tokens::SPACE_SM))
-                .child(
-                    text("EDIT TAGS")
-                        .flex_1()
-                        .role_label()
-                        .text_color(move || palette.get().ink_3),
-                )
-                .child(crate::shell::tab_ring(
-                    view()
-                        .on_press(move || cancel(model))
-                        .test_id("tag-cancel")
-                        .label("Cancel tag edit")
-                        .p(px(tokens::SPACE_SM))
-                        .rounded(px(tokens::RADIUS_FULL))
-                        .hover_wash()
-                        .hover(|s| s.bg(move || palette.get().row_hover))
-                        .child(icon(Icon::Close, tokens::ICON_INLINE, move || {
-                            palette.get().ink_2
-                        })),
-                    palette,
-                )),
+                .child(cancel_button)
+                .child(save_button),
         )
-        .child(fields)
-        .child(crate::shell::tab_ring(
-            view()
-                .on_press(move || save(model, state))
-                .test_id(save_id)
-                .label(save_a11y)
-                .px(px(tokens::SPACE_MD))
-                .py(px(tokens::SPACE_XS))
-                .rounded(px(tokens::RADIUS_SM))
-                .bg(move || palette.get().brand_primary)
-                .child(
-                    text(save_label)
-                        .role_label()
-                        .text_color(move || palette.get().on_brand),
-                ),
-            palette,
-        ))
         .child(dynamic(move || {
             let Some(status) = state.tag_status.get() else {
                 return view().into_element();
@@ -259,6 +267,94 @@ pub fn form(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                 .test_id("tag-status")
                 .into_element()
         }))
+}
+
+/// One labelled field. The signal holds the typed value, so a disclosure
+/// toggle rebuilds only the fields it owns.
+fn field(
+    state: UiState,
+    palette: Signal<Palette>,
+    index: usize,
+    value: String,
+    placeholder: &'static str,
+    focus: Option<(ElementRef, Stored<bool>)>,
+) -> impl IntoElement {
+    let value = signal(value);
+    let write = value;
+    let draft_signal = state.tag_draft;
+    let input = input()
+        .value(value)
+        .on_change(move |text: &str| {
+            write.set(text.to_owned());
+            draft_signal.update(|draft| draft.set_field(index, text.to_owned()));
+        })
+        .placeholder(placeholder)
+        .test_id(&format!("tag-field-{index}"))
+        .label(TAG_FIELDS[index])
+        .role_body()
+        .p(px(tokens::SPACE_SM))
+        .rounded(px(tokens::RADIUS_SM))
+        .bg(move || palette.get().surface_2)
+        .text_color(move || palette.get().ink);
+    let input = if let Some((element, focused)) = focus {
+        input
+            .element_ref(&element)
+            .on_layout(move |_: &Bounds<Points>| {
+                if !focused.replace(true) {
+                    element.focus();
+                }
+            })
+    } else {
+        input
+    };
+    let input = crate::shell::tab_ring(input, palette);
+    view()
+        .flex_col()
+        .gap(px(tokens::SPACE_XS))
+        .child(
+            text(TAG_FIELDS[index])
+                .role_label()
+                .text_color(move || palette.get().ink_3),
+        )
+        .child(input)
+}
+
+/// The measurement fields' disclosure: one row between the daily tags and the
+/// `ReplayGain` values, closed on every new session.
+fn measurements_toggle(state: UiState, palette: Signal<Palette>) -> impl IntoElement {
+    let expanded = move || state.tag_measurements.get();
+    let button = view()
+        .on_press(move || state.tag_measurements.update(|open| *open = !*open))
+        .test_id("tag-measurements-toggle")
+        .label(move || {
+            if expanded() {
+                "Hide measurements"
+            } else {
+                "Show measurements"
+            }
+        })
+        .flex_row()
+        .items_center()
+        .gap(px(tokens::SPACE_XS))
+        .px(px(tokens::SPACE_SM))
+        .py(px(tokens::SPACE_XS))
+        .rounded(px(tokens::RADIUS_SM))
+        .hover_wash()
+        .hover(|s| s.bg(move || palette.get().row_hover))
+        .child(dynamic(move || {
+            let glyph = if expanded() {
+                Icon::ChevronDown
+            } else {
+                Icon::ChevronRight
+            };
+            icon(glyph, tokens::ICON_INLINE, move || palette.get().ink_3).into_element()
+        }))
+        .child(
+            text("Measurements")
+                .role_label()
+                .text_color(move || palette.get().ink_3),
+        );
+    crate::shell::tab_ring(button, palette)
 }
 
 /// Save the session's target: the dirty fields against the aggregate

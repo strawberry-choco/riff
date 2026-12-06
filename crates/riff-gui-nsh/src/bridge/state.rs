@@ -227,10 +227,22 @@ pub struct UiState {
     /// pointer press clears it so a pointer open does not steal focus.
     pub now_playing_focus: Signal<u64>,
     /// Whether the inspector column shows, while the library holds a
-    /// selection for it to read out. A row press opens it and its header's
-    /// close dismisses it — view state, so no store row carries it: the
-    /// inspector is a readout of a selection, never a panel of its own.
+    /// selection for it to read out. A row press opens it above the narrow
+    /// threshold and its close dismisses it — view state, so no store row
+    /// carries it: the inspector is a readout of a selection, never a panel
+    /// of its own.
     pub inspector_open: Signal<bool>,
+    /// Whether the window is narrower than the inspector's explicit-open
+    /// threshold. The shell's layout observer writes it; the selection
+    /// writes read it so a row press opens the panel only when the listing
+    /// has room beside it.
+    pub(crate) inspector_narrow: Signal<bool>,
+    /// Whether the tag editor's four measurement fields are expanded. The
+    /// disclosure starts closed, so a tag edit opens on the six tag fields
+    /// a collector edits daily.
+    pub(crate) tag_measurements: Signal<bool>,
+    /// Whether the queue's Clear control is asking for confirmation.
+    pub(crate) queue_clear_confirm: Signal<bool>,
     /// The custom smart playlists the editor and the sidebar's SMART LISTS
     /// section read; written by the pump when the playlist generation or the
     /// library moves, and after a save.
@@ -360,6 +372,9 @@ impl UiState {
             queue_open: signal(false),
             now_playing_focus: signal(0),
             inspector_open: signal(true),
+            inspector_narrow: signal(false),
+            tag_measurements: signal(false),
+            queue_clear_confirm: signal(false),
             custom_lists: signal(Arc::from([])),
             playlist_detail: signal(None),
             playlist_creating: signal(false),

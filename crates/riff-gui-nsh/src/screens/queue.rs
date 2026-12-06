@@ -1,8 +1,9 @@
 //! The Up Next panel over the player bar: a pinned current row, the
-//! upcoming window with position readouts, a row press that promotes and a
-//! small remove icon, an honest "N more" footer, and a scoped Clear —
-//! **Clear upcoming** while something plays (the current keeps playing),
-//! **Clear queue** when nothing does.
+//! upcoming window with position readouts, a single press that selects and a
+//! double press that plays now, an explicit row menu (Play now, Play next,
+//! Remove from queue), an honest "N more" footer, and a scoped Clear that
+//! asks for confirmation: **Clear upcoming** while something plays (the
+//! current keeps playing) or **Clear queue** when nothing does.
 //!
 //! The panel floats: the shell hangs it over the stage against the bar's top
 //! edge, so opening it never resizes the columns behind it — the row being
@@ -97,57 +98,138 @@ pub fn panel(
 /// current track it reads **Clear upcoming**, dropping only what follows
 /// while playback continues; with nothing playing the whole queue is
 /// upcoming, so it reads **Clear queue** (the old wholesale destructor,
-/// now only reachable when no song can be stopped).
+/// now only reachable when no song can be stopped). The Clear control only
+/// arms the confirmation band below it (F8); nothing is removed until the
+/// band's own Clear is pressed.
 fn header(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
     let palette = state.palette;
     view()
-        .flex_row()
-        .items_center()
-        .gap(px(tokens::SPACE_SM))
-        .p(px(tokens::SPACE_MD))
+        .flex_col()
         .test_id("queue-header")
         .child(
-            text(move || {
-                let playing = state.playback.get().current.is_some();
-                let total = state.playback.get().up_next_total;
-                match (playing, total) {
-                    (true, 0) => "Up Next".to_owned(),
-                    (true, _) => format!("Up Next — {total} upcoming"),
-                    (false, _) => format!("Up Next — {total} queued"),
-                }
-            })
-            .flex_1()
-            .role_label()
-            .text_color(move || palette.get().ink_3),
-        )
-        .child(dynamic(move || {
-            let playing = state.playback.get().current.is_some();
-            // The label says what the verb does here; `clear_upcoming`
-            // collapses to the full clear when nothing plays (everything
-            // is upcoming), so one action serves both labels.
-            let label = if playing {
-                "Clear upcoming"
-            } else {
-                "Clear queue"
-            };
-            let clear = view()
-                .on_press(move || crate::menus::track::clear_upcoming(model))
-                .test_id("queue-clear")
-                .label(label)
-                .px(px(tokens::SPACE_SM))
-                .py(px(tokens::SPACE_XS))
-                .rounded(px(tokens::RADIUS_SM))
-                .hover_wash()
-                .hover(|s| s.bg(move || palette.get().row_hover))
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(tokens::SPACE_SM))
+                .p(px(tokens::SPACE_MD))
                 .child(
-                    text(label)
-                        .role_label()
-                        .text_color(move || palette.get().ink_2),
-                );
-            // Clear is a native Tab stop: the ring follows the core's focus
-            // state, the same token the cursor ring uses.
-            crate::shell::tab_ring(clear, palette).into_element()
-        }))
+                    text(move || {
+                        let playing = state.playback.get().current.is_some();
+                        let total = state.playback.get().up_next_total;
+                        match (playing, total) {
+                            (true, 0) => "Up Next".to_owned(),
+                            (true, _) => format!("Up Next — {total} upcoming"),
+                            (false, _) => format!("Up Next — {total} queued"),
+                        }
+                    })
+                    .flex_1()
+                    .role_label()
+                    .text_color(move || palette.get().ink_3),
+                )
+                .child(dynamic(move || {
+                    let playing = state.playback.get().current.is_some();
+                    // The label says what the verb does here; `clear_upcoming`
+                    // collapses to the full clear when nothing plays
+                    // (everything is upcoming), so one action serves both
+                    // labels.
+                    let label = if playing {
+                        "Clear upcoming"
+                    } else {
+                        "Clear queue"
+                    };
+                    let clear = view()
+                        .on_press(move || state.queue_clear_confirm.set(true))
+                        .test_id("queue-clear")
+                        .label(label)
+                        .px(px(tokens::SPACE_SM))
+                        .py(px(tokens::SPACE_XS))
+                        .rounded(px(tokens::RADIUS_SM))
+                        .hover_wash()
+                        .hover(|s| s.bg(move || palette.get().row_hover))
+                        .child(
+                            text(label)
+                                .role_label()
+                                .text_color(move || palette.get().ink_2),
+                        );
+                    // Clear is a native Tab stop: the ring follows the core's
+                    // focus state, the same token the cursor ring uses.
+                    crate::shell::tab_ring(clear, palette).into_element()
+                })),
+        )
+        .child(dynamic(move || clear_confirm_band(model, state)))
+}
+
+/// The armed Clear band: the scoped count it would drop, a Confirm and a
+/// Cancel. Only Confirm clears; Cancel and Escape disarm and leave the
+/// queue alone.
+fn clear_confirm_band(model: Stored<UiModel>, state: UiState) -> AnyElement {
+    let palette = state.palette;
+    if !state.queue_clear_confirm.get() {
+        return view().into_element();
+    }
+    let question = {
+        let playback = state.playback.get();
+        match playback.current {
+            Some(_) => format!("Clear {n} upcoming?", n = playback.up_next_total),
+            None => "Clear queue?".to_owned(),
+        }
+    };
+    view()
+        .flex_row()
+        .items_center()
+        .gap(px(tokens::SPACE_MD))
+        .px(px(tokens::SPACE_MD))
+        .pb(px(tokens::SPACE_MD))
+        .test_id("queue-clear-band")
+        .child(
+            text(question)
+                .flex_1()
+                .role_label()
+                .text_color(move || palette.get().ink_2),
+        )
+        .child(band_action(
+            palette,
+            "queue-clear-confirm",
+            "Clear",
+            move || {
+                crate::menus::track::clear_upcoming(model);
+                state.queue_clear_confirm.set(false);
+            },
+        ))
+        .child(band_action(
+            palette,
+            "queue-clear-cancel",
+            "Cancel",
+            move || state.queue_clear_confirm.set(false),
+        ))
+        .into_element()
+}
+
+/// One control in the Clear band, with the same native Tab ring and hover
+/// wash the panel's other controls carry.
+fn band_action(
+    palette: Signal<crate::theme::Palette>,
+    id: &'static str,
+    label: &'static str,
+    on_press: impl Fn() + 'static,
+) -> impl IntoElement {
+    crate::shell::tab_ring(
+        view()
+            .on_press(on_press)
+            .test_id(id)
+            .label(label)
+            .px(px(tokens::SPACE_SM))
+            .py(px(tokens::SPACE_XS))
+            .rounded(px(tokens::RADIUS_SM))
+            .hover_wash()
+            .hover(|s| s.bg(move || palette.get().row_hover))
+            .child(
+                text(label)
+                    .role_label()
+                    .text_color(move || palette.get().ink_2),
+            ),
+        palette,
+    )
 }
 
 /// The empty copy both up-next surfaces show.
@@ -231,12 +313,13 @@ fn rows(
     list.into_element()
 }
 
-/// One Up Next row: `position`/current readout, title, artist, a press that
-/// promotes to play next, and the small remove icon (`×`). The rows address
-/// the *upcoming window position*, so a track that appears twice in the queue
-/// stays two distinct rows (F10). Both queue surfaces (the floating panel and
-/// Now Playing) render through this one builder so their rows cannot drift
-/// apart (F8's artist-line gap).
+/// One Up Next row: `position`/current readout, title, artist, a single
+/// press that selects and a double press that plays now, the row menu, and
+/// the small remove icon (`×`). The rows address the *upcoming window
+/// position*, so a track that appears twice in the queue stays two distinct
+/// rows (F10). Both queue surfaces (the floating panel and Now Playing)
+/// render through this one builder so their rows cannot drift apart (F8's
+/// artist-line gap).
 ///
 /// The row is a cursor stop (segment row 0 is the pinned current when it is
 /// drawn; otherwise row `n` is upcoming position `n`) and a native Tab stop:
@@ -275,6 +358,7 @@ pub(crate) fn up_next_row(
             "queue-row"
         })
         .label(title.clone())
+        .group()
         .bg(move || {
             if is_current {
                 palette.get().surface_3
@@ -284,13 +368,13 @@ pub(crate) fn up_next_row(
         })
         .hover_wash()
         .hover(|s| s.bg(move || palette.get().row_hover));
-    // The row itself is the promote target (F6): the pointer and the cursor
-    // keys run the same queue verb. The pinned current row has nothing to
-    // promote and stays inert.
+    // A single press selects the row by moving the traversal cursor; the
+    // second press of a pair plays it now. The pinned current row has
+    // nothing to play and stays inert.
     let row = if is_current {
         row
     } else {
-        row.on_press(move || crate::menus::track::promote_upcoming(model, position))
+        row_actions(row, model, state, focus, queue_row, position)
     };
     let row = row
         .child(
@@ -335,8 +419,8 @@ pub(crate) fn up_next_row(
             None
         })
         .children((!is_current).then(|| remove_action(model, position, palette)))
-        // The row is the promote target, so it is a pressable Tab stop with
-        // the same ring as every other listing row.
+        // The row takes presses, so it is a pressable Tab stop with the same
+        // ring as every other listing row.
         .focusable(true);
     // The cursor ring's reactive base goes last so the Tab helper's
     // transparent rest colour cannot paint over it; the `focus_visible`
@@ -348,10 +432,44 @@ pub(crate) fn up_next_row(
     )
 }
 
+/// The upcoming row's gestures: one press selects, a double press plays it
+/// now, and the context menu carries the same verbs plus Remove. The
+/// accessibility description states the gestures the label cannot.
+fn row_actions<E: nsh_core::element::Accessible + nsh_core::element::Interactive>(
+    row: E,
+    model: Stored<UiModel>,
+    state: UiState,
+    focus: Focus,
+    queue_row: usize,
+    position: usize,
+) -> E {
+    row.accessibility_description(
+        "Single press selects. Double press plays now. Shift+F10 opens Play next.",
+    )
+    .on_press(move |event: &PressEvent| {
+        focus.set(Slot::Queue(queue_row));
+        if event.clicks == 2
+            && let Some(id) = state
+                .playback
+                .get_untracked()
+                .up_next
+                .get(position)
+                .map(|track| track.id.clone())
+        {
+            crate::menus::track::play(model, id);
+        }
+    })
+    .on_context_menu(move |event: &ContextMenuEvent| {
+        focus.set(Slot::Queue(queue_row));
+        crate::menus::track::open_queue_menu(model, position, event.page_position);
+    })
+}
+
 /// The row's one icon action: remove from the queue (`×`), addressed by the
-/// same upcoming window position the row does. Promote belongs to the row's
-/// own press, so the icon was a second target for the same verb (F6); the
-/// pinned current row draws neither ([`up_next_row`] skips this).
+/// same upcoming window position the row does. It rests invisible and
+/// appears while the row is hovered or holds keyboard focus, so the queue
+/// reads as text until the pointer or cursor reaches a row (F10). The
+/// pinned current row draws no icon ([`up_next_row`] skips this).
 fn remove_action(
     model: Stored<UiModel>,
     position: usize,
@@ -363,6 +481,10 @@ fn remove_action(
         .label("Remove from queue")
         .p(px(tokens::SPACE_XS))
         .rounded(px(tokens::RADIUS_SM))
+        .opacity(0.0)
+        .group_hover(|s| s.opacity(1.0))
+        .group_focus_visible(|s| s.opacity(1.0))
+        .focus_visible(|s| s.opacity(1.0))
         .hover_wash()
         .hover(|s| s.bg(move || palette.get().row_hover))
         .child(icon(Icon::Close, tokens::ICON_INLINE, move || {
@@ -371,9 +493,11 @@ fn remove_action(
 }
 
 /// Escape closes the floating panel and reports so; the dispatcher then
-/// lands the cursor on the queue toggle. Now Playing's inline Up Next is
-/// that screen's own surface, so this layer declines there and the stage
-/// overlay's close layer runs.
+/// lands the cursor on the queue toggle. The armed Clear band belongs to
+/// the dispatcher's confirmation layer, which disarms it before this
+/// function runs. Now Playing's inline Up Next is that screen's own
+/// surface, so this layer declines there and the stage overlay's close
+/// layer runs.
 pub(crate) fn dismiss_escape(model: Stored<UiModel>, state: UiState) -> bool {
     if state.nav.get_untracked().view_mode == ViewMode::NowPlaying {
         return false;

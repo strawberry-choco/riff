@@ -1,42 +1,60 @@
 //! The time-readout grammar: every clock, position or length the app shows
-//! in one module, so the row cell and the seek readouts can never disagree.
-//! Two formats, one rule:
+//! in one module, so one readout can never disagree with another.
+//! Three formats, two rules: a live position rounds, a length truncates.
 //!
-//! - [`clock`] is minutes + unpadded seconds (`3:21`, `0:09`): the live
-//!   seek readouts. Unpadded because every holder is a fixed-width box with
-//!   tabular digits (the seek boxes), so `0:09` → `0:10` cannot jitter; the
-//!   seconds are always two digits, so the width is one digit stable. It
-//!   `.round()`s the position: the nearest whole second is what the track
-//!   has reached.
-//! - [`duration`] is the same `m:ss` shape over an optional tag-derived
-//!   length, with the dash for an unknown track — the track row's `None`
-//!   contract. It truncates ([`std::time::Duration::as_secs`]) instead of
-//!   rounding, because a listed length is stable and must not tick to the
-//!   next second.
+//! - [`clock`] is the live position (`3:21`, `0:09`), rounded to the
+//!   nearest whole second, because that is what the track has reached.
+//!   Minutes are unpadded because every holder is a fixed-width box with
+//!   tabular digits (the seek boxes), so `0:09` → `0:10` cannot jitter.
+//! - [`total`] is a known playback length, truncated with
+//!   [`std::time::Duration::as_secs`] semantics: a listed length is stable
+//!   and must not tick to the next second.
+//! - [`duration`] applies [`total`]'s truncation to an optional tag-derived
+//!   length, with the dash for an unknown track (the row cells' `None`
+//!   contract).
 //!
-//! `clock` clamps negatives to zero before rounding, so a half-second seek
-//! glitch can never cast into a huge magnitude.
+//! A total and a listed length therefore read a fractional second the same
+//! way; only a live position rounds. `clock` and `total` clamp negatives to
+//! zero before the cast, so a half-second seek glitch can never become a
+//! huge magnitude.
 
-/// Whole seconds as `m:ss`, minutes unpadded and seconds two digits, or the
-/// dash when the length is unknown (the row cells' `None` contract).
+/// A whole number of seconds as `m:ss`, minutes unpadded and seconds two
+/// digits.
+fn readout(whole: u64) -> String {
+    format!("{}:{:02}", whole / 60, whole % 60)
+}
+
+/// The live position as `m:ss`, rounded to the nearest whole second.
+///
+/// `max(0.0)` clamps the sign before the cast, so a half-second seek glitch
+/// can never round a negative into a huge magnitude.
+#[must_use]
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+pub fn clock(secs: f32) -> String {
+    readout(secs.max(0.0).round() as u64)
+}
+
+/// A known playback length as `m:ss` ([`std::time::Duration::as_secs`]
+/// semantics): truncates, because a total is stable and must not round up
+/// to the next second.
+///
 /// `max(0.0)` clamps the sign before the cast, so a half-second seek glitch
 /// can never truncate a negative into a huge magnitude.
 #[must_use]
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-pub fn clock(secs: f32) -> String {
-    let whole = secs.max(0.0).round() as u64;
-    format!("{}:{:02}", whole / 60, whole % 60)
+pub fn total(secs: f32) -> String {
+    readout(secs.max(0.0) as u64)
 }
 
-/// An optional tag-derived length as `m:ss` (truncated: a listed length
-/// must not round up to the next second), or `"-"` when it is unknown.
+/// An optional tag-derived length as `m:ss` (truncated, like [`total`]: a
+/// listed length must not round up to the next second), or `"-"` when it is
+/// unknown.
 #[must_use]
 pub fn duration(length: Option<std::time::Duration>) -> String {
     let Some(length) = length else {
         return "-".to_owned();
     };
-    let secs = length.as_secs();
-    format!("{}:{:02}", secs / 60, secs % 60)
+    readout(length.as_secs())
 }
 
 #[cfg(test)]
@@ -54,5 +72,18 @@ mod tests {
     fn an_unknown_length_reads_as_a_dash() {
         assert_eq!(duration(None), "-");
         assert_eq!(duration(Some(std::time::Duration::from_secs(201))), "3:21");
+    }
+
+    #[test]
+    fn a_fractional_length_truncates_in_the_row_and_the_bar() {
+        let length = std::time::Duration::from_secs_f32(246.9);
+        assert_eq!(duration(Some(length)), "4:06");
+        assert_eq!(total(246.9), "4:06");
+        assert_eq!(clock(246.9), "4:07");
+    }
+
+    #[test]
+    fn a_total_clamps_negatives_to_zero() {
+        assert_eq!(total(-3.0), "0:00");
     }
 }

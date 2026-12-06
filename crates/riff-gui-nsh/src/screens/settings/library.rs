@@ -149,7 +149,7 @@ fn path_rows(model: Stored<UiModel>, state: UiState) -> AnyElement {
                         .flex_col()
                         .gap(px(tokens::SPACE_XS))
                         .child(
-                            text(move || path.display().to_string())
+                            text(move || crate::model::display_path(&path))
                                 .role_body()
                                 .truncate()
                                 .text_color(move || palette.get().ink),

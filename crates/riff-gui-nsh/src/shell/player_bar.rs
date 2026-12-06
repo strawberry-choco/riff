@@ -272,7 +272,7 @@ fn seek_row(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                     .playback
                     .get()
                     .duration_secs
-                    .map_or_else(|| "--:--".to_owned(), crate::components::time::clock)
+                    .map_or_else(|| "--:--".to_owned(), crate::components::time::total)
             })
             .w(px(tokens::SEEK_TIME_LABEL_W))
             .role_readout()

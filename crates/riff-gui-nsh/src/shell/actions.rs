@@ -55,6 +55,23 @@ pub(crate) fn chrome(model: Stored<UiModel>, state: UiState, slot: ChromeSlot, s
     }
 }
 
+/// Toggle the inspector for the live selection. The title bar's Details
+/// control and Ctrl+I call this, so the panel has one open and close path
+/// outside the selection writes.
+pub(crate) fn toggle_inspector(model: Stored<UiModel>, state: UiState) {
+    let selected = state.selection.get_untracked().is_some()
+        || !state.nav.get_untracked().browser_path.is_empty();
+    if !selected {
+        return;
+    }
+    if state.inspector_open.get_untracked() {
+        crate::screens::inspector::tag_editor::cancel(model);
+        state.inspector_open.set(false);
+    } else {
+        state.inspector_open.set(true);
+    }
+}
+
 /// The primary button's state machine: pause while playing, resume while
 /// paused, and while stopped play the parked queue's current track (or its
 /// first upcoming track when the current one no longer resolves). Only a
@@ -92,8 +109,8 @@ fn toggle_now_playing(model: Stored<UiModel>, state: UiState) {
 }
 
 /// What a focused row's key asks for. Later tickets add their own arms to
-/// [`row`] — playlists reorder and remove, queue rows promote and remove —
-/// so the vocabulary is one enum from the start.
+/// [`row`]: playlists reorder and remove, queue rows play, promote and
+/// remove. The vocabulary is one enum from the start.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum RowVerb {
     /// Enter or Space: the row's press.
@@ -240,9 +257,11 @@ pub(crate) fn row(
 /// One focused queue row's verbs. The segment has no phantom pinned row: the
 /// current row exists only while something plays, so with no current track
 /// row `n` addresses upcoming window position `n`, and with one it addresses
-/// `n - 1` after the pinned row 0 (which takes no promote or remove, but can
-/// be favorited). A removal shortens the segment by at most one, so the
-/// cursor clamps at once.
+/// `n - 1` after the pinned row 0 (which takes no play, promote, remove or
+/// menu, but can be favorited). Enter and Space play the focused upcoming
+/// track now; Shift+Enter promotes it; Delete removes it; Shift+F10 selects
+/// the row and opens the same menu its context press opens. A removal
+/// shortens the segment by at most one, so the cursor clamps at once.
 fn queue_verb(
     model: Stored<UiModel>,
     state: UiState,
@@ -253,8 +272,8 @@ fn queue_verb(
     let playback = state.playback.get_untracked();
     let pinned = usize::from(playback.current.is_some());
     if pinned > 0 && row == 0 {
-        // The pinned current row takes no promote or remove; its track can
-        // still be favorited from here.
+        // The pinned current row takes no play, promote, remove or menu;
+        // its track can still be favorited from here.
         if verb == RowVerb::Favorite
             && let Some(current) = playback.current.as_ref()
         {
@@ -264,7 +283,16 @@ fn queue_verb(
     }
     let position = row.saturating_sub(pinned);
     match verb {
-        RowVerb::Activate => track::promote_upcoming(model, position),
+        RowVerb::Activate | RowVerb::Play => {
+            if let Some(id) = playback.up_next.get(position).map(|track| track.id.clone()) {
+                track::play(model, id);
+            }
+        }
+        RowVerb::PlayNext => track::promote_upcoming(model, position),
+        RowVerb::Menu => {
+            focus.set(Some(Slot::Queue(row)));
+            drop(popup_menu(track::queue_menu_items(model, position)));
+        }
         RowVerb::Favorite => {
             if let Some(track) = playback.up_next.get(position) {
                 track::set_favorite(model, track.id.clone(), !track.favorite);
@@ -276,12 +304,7 @@ fn queue_verb(
             let rows = pinned + upcoming;
             focus.set((rows > 0).then(|| Slot::Queue(row.min(rows - 1))));
         }
-        RowVerb::Play
-        | RowVerb::PlayNext
-        | RowVerb::AddToQueue
-        | RowVerb::Menu
-        | RowVerb::ReorderUp
-        | RowVerb::ReorderDown => {}
+        RowVerb::AddToQueue | RowVerb::ReorderUp | RowVerb::ReorderDown => {}
     }
 }
 

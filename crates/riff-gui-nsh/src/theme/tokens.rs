@@ -140,6 +140,13 @@ pub const EDITOR_WELL_W: f32 = 200.0;
 pub const EDITOR_NAME_W: f32 = 480.0;
 /// Width of the collapsible inspector (the former selection panel).
 pub const INSPECTOR_WIDTH: f32 = 300.0;
+/// The window width below which the inspector stays closed until the
+/// Details control or Ctrl+I opens it: 1000 px, the narrowest width where
+/// the sidebar, a usable listing and the 300 px panel fit side by side.
+pub const INSPECTOR_NARROW_BELOW: f32 = 1000.0;
+/// The inspector cover's edge: 160 px, so the title and facts stay above
+/// the fold instead of starting under a 275 px picture.
+pub const INSPECTOR_COVER: f32 = 160.0;
 /// The inspector header's close target: 24 px square — the header's own
 /// control box, around an [`ICON_INLINE`] glyph.
 pub const INSPECTOR_CLOSE: f32 = 24.0;

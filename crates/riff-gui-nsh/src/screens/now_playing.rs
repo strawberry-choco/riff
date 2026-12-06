@@ -1,6 +1,7 @@
 //! The Now Playing view: the egui `ui/now_playing.rs` behavior — a hero
 //! cover, the full metadata set, a seek slider gated on a known duration,
-//! and the Up Next list with the same promote gesture the queue panel has.
+//! and the Up Next list with the same select, double-press play and menu
+//! verbs the queue panel has.
 //! Close returns to the Library view, the egui action's one exit.
 //!
 //! Reduce motion has nothing to settle here: the screen's only motion is the
@@ -242,7 +243,7 @@ fn meta_line(track: &Track) -> String {
         parts.push(format!("Track {number}"));
     }
     if let Some(duration) = track.duration {
-        parts.push(crate::components::time::clock(duration.as_secs_f32()));
+        parts.push(crate::components::time::total(duration.as_secs_f32()));
     }
     parts.join(" \u{b7} ")
 }
@@ -272,7 +273,7 @@ fn seek_row(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
         )
         .child(
             text(move || {
-                total_text.map_or_else(|| "--:--".to_owned(), crate::components::time::clock)
+                total_text.map_or_else(|| "--:--".to_owned(), crate::components::time::total)
             })
             .role_readout()
             .text_color(move || palette.get().ink_2),
@@ -286,7 +287,9 @@ fn seek_row(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
 ///
 /// The block is the stage's centered column, capped at [`tokens::UP_NEXT_MAX_W`] the
 /// way the egui stage capped it, so the queue reads under the hero rather
-/// than stretching across the stage.
+/// than stretching across the stage. With nothing playing and nothing
+/// queued it renders nothing, so the hero's `Nothing playing` is the only
+/// empty copy on the screen.
 fn up_next(
     model: Stored<UiModel>,
     state: UiState,
@@ -295,6 +298,9 @@ fn up_next(
 ) -> AnyElement {
     let palette = state.palette;
     let snapshot = state.playback.get();
+    if snapshot.current.is_none() && snapshot.up_next.is_empty() {
+        return view().into_element();
+    }
     let mut list = view()
         .w_full()
         .max_w(px(tokens::UP_NEXT_MAX_W))
@@ -317,10 +323,6 @@ fn up_next(
         .role_label()
         .text_color(move || palette.get().ink_3),
     );
-    if snapshot.up_next.is_empty() && snapshot.current.is_none() {
-        list = list.child(crate::screens::queue::empty_copy(palette));
-        return list.into_element();
-    }
     if let Some(current) = snapshot.current {
         list = list.child(crate::screens::queue::up_next_row(
             model,

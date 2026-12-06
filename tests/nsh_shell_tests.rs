@@ -6546,6 +6546,103 @@ fn f1_opens_over_now_playing_and_returns_to_it() {
         .expect("closing the sheet leaves Now Playing open");
 }
 
+fn browse_desktop_manual() -> EngineConfig {
+    let mut config = EngineConfig::new(Root::of::<BrowseProbeApp>());
+    config.environment.os = nsh_core::platform::Os::Windows;
+    config.viewport = size(px(1280.0), px(800.0));
+    config.clock = nsh_core::time::Clock::manual(std::time::SystemTime::UNIX_EPOCH);
+    config
+}
+
+#[test]
+fn switching_library_sections_shows_a_loading_spinner_until_the_rows_land() {
+    let mut app = Headless::start(browse_desktop_manual()).unwrap();
+    app.run_for(Duration::from_millis(20)).unwrap();
+    app.wait_for("id:track-list").unwrap();
+    app.wait_for("id:track-row").unwrap();
+
+    app.press("id:nav-artists").unwrap();
+    assert_eq!(
+        app.screen().count("text:No artists yet").unwrap(),
+        0,
+        "the empty state must not show before the read lands"
+    );
+    assert_eq!(
+        app.screen().count("id:loading-spinner").unwrap(),
+        1,
+        "the stage shows a loading spinner while its rows are read"
+    );
+    let spinner = app
+        .screen()
+        .layout_nodes()
+        .into_iter()
+        .find(|node| node.test_id.as_deref() == Some("loading-spinner"))
+        .expect("the spinner is laid out");
+    assert!(!spinner.hidden);
+    assert!(spinner.bounds.size.width.0 > 0.0);
+    assert!(spinner.bounds.size.height.0 > 0.0);
+
+    app.run_for(Duration::from_millis(20)).unwrap();
+    app.wait_for("id:column-artists >> label:Paper Lanterns")
+        .unwrap();
+    assert_eq!(
+        app.screen().count("id:loading-spinner").unwrap(),
+        0,
+        "the spinner goes when the rows arrive"
+    );
+
+    // A drill that adds a column only loads that column: the parent stays
+    // on screen with its rows while the new one waits.
+    app.press("id:column-artists >> id:entity-row >> nth=0")
+        .unwrap();
+    assert_eq!(
+        app.screen()
+            .count("id:column-artist-albums >> id:loading-spinner")
+            .unwrap(),
+        1,
+        "the new drill column shows the spinner"
+    );
+    assert_eq!(
+        app.screen().count("text:No albums yet").unwrap(),
+        0,
+        "the new drill column does not flash its empty state"
+    );
+    assert_eq!(
+        app.screen()
+            .count("id:column-artists >> id:loading-spinner")
+            .unwrap(),
+        0,
+        "the loaded parent column keeps its rows"
+    );
+    app.run_for(Duration::from_millis(20)).unwrap();
+    app.wait_for("id:column-artist-albums >> label:Neon Tide")
+        .unwrap();
+
+    // The flat stage has the same gap between mount and count read.
+    app.press("id:nav-all-tracks").unwrap();
+    assert_eq!(
+        app.screen().count("text:No tracks yet").unwrap(),
+        0,
+        "the flat stage does not flash its empty state"
+    );
+    assert_eq!(
+        app.screen()
+            .count("id:track-list >> id:loading-spinner")
+            .unwrap(),
+        1,
+        "the flat stage shows the spinner while its total is read"
+    );
+    app.run_for(Duration::from_millis(20)).unwrap();
+    app.wait_for("id:track-row").unwrap();
+    assert_eq!(
+        app.screen()
+            .count("id:track-list >> id:loading-spinner")
+            .unwrap(),
+        0,
+        "the flat spinner goes with its rows"
+    );
+}
+
 /// The About page's action opens the same reference, so the contract is
 /// discoverable without knowing F1 in advance.
 #[test]

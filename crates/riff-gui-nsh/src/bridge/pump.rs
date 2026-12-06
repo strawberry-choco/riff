@@ -73,6 +73,7 @@ struct TickOutcome {
     list_total: Option<usize>,
     list_revision: Option<u64>,
     columns: Option<Arc<[StageRows]>>,
+    stage_plan: Option<Arc<[StageKind]>>,
     folder_roots: Option<Arc<[PathBuf]>>,
     custom_lists: Option<Arc<[crate::model::CustomListRow]>>,
     #[allow(clippy::option_option)]
@@ -331,6 +332,9 @@ pub fn install(model: Stored<UiModel>) {
         if let Some(rows) = outcome.columns {
             sigs.columns.set(rows);
         }
+        if let Some(plan) = outcome.stage_plan {
+            sigs.stage_plan.set(plan);
+        }
         if let Some(roots) = outcome.folder_roots {
             sigs.folder_roots.set(roots);
         }
@@ -426,6 +430,7 @@ fn tick(
         list_total: None,
         list_revision: None,
         columns: None,
+        stage_plan: None,
         folder_roots: None,
         custom_lists: None,
         playlist_detail: None,
@@ -917,6 +922,12 @@ fn tick(
     if total != cache.list_total {
         cache.list_total = total;
         outcome.list_total = Some(total);
+    }
+    // The plan whose rows and total this build just read: the render side's
+    // readiness key. Every entity batch above and the total are now in the
+    // outcome, so a stage in this plan may leave its loading block.
+    if plan_moved {
+        outcome.stage_plan = Some(Arc::from(plan));
     }
 
     // 8b. The background services' settled reports: the ReplayGain pass's

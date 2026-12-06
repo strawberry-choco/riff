@@ -202,7 +202,7 @@ pub(crate) fn row(
         return;
     };
     if kind.is_entity_listing() {
-        if verb != RowVerb::Activate {
+        if verb != RowVerb::Activate || !state.stage_loaded(kind) {
             return;
         }
         let Some(entity) = crate::screens::library::browse::stage_rows(state.columns, kind)

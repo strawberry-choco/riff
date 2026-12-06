@@ -25,6 +25,7 @@ use std::sync::Arc;
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
+use crate::components::loading;
 use crate::components::track_row::{RowMode, TrackRowView, row_of};
 use crate::model::StageKind;
 use crate::model::reads;
@@ -129,34 +130,49 @@ pub(crate) fn track_listing(
     spec: TrackListingSpec,
 ) -> impl IntoElement {
     let palette = state.palette;
-    let total = state.list_total;
     let restore_armed = stored(true);
-    let empty = if spec.empty_action {
-        search::empty_state_for_with_action_glyph(
-            palette,
-            spec.glyph,
-            move || state.search.get(),
-            spec.plain,
-            spec.filtered,
-            move || crate::screens::library::empty_actions(model, state),
-        )
-        .into_element()
-    } else {
-        search::empty_state_for_with_glyph(
-            palette,
-            spec.glyph,
-            move || state.search.get(),
-            spec.plain,
-            spec.filtered,
-        )
-        .into_element()
-    };
-    let kind = spec.kind;
+    let TrackListingSpec {
+        kind,
+        stage_id,
+        plain,
+        filtered,
+        test_id,
+        empty_action,
+        glyph,
+    } = spec;
+    let empty_stage = stage_id.clone();
+    let empty = loading::or_empty(
+        palette,
+        move || !state.stage_loaded(&empty_stage),
+        move || {
+            if empty_action {
+                search::empty_state_for_with_action_glyph(
+                    palette,
+                    glyph,
+                    move || state.search.get(),
+                    plain,
+                    filtered,
+                    move || crate::screens::library::empty_actions(model, state),
+                )
+                .into_element()
+            } else {
+                search::empty_state_for_with_glyph(
+                    palette,
+                    glyph,
+                    move || state.search.get(),
+                    plain,
+                    filtered,
+                )
+                .into_element()
+            }
+        },
+    );
     let mode = kind.row_mode();
-    let memory_stage = spec.stage_id;
+    let count_stage = stage_id.clone();
+    let memory_stage = stage_id;
     let remembers_scroll = memory_stage.remembers_scroll();
     virtual_list(
-        move || total.get(),
+        move || state.stage_row_count(&count_stage),
         move |at| {
             // The index is read INSIDE the bindings (P0 correction 12):
             // copying it out here would freeze the row the cell shows. The
@@ -174,7 +190,7 @@ pub(crate) fn track_listing(
     .estimated_item_size(px(tokens::ROW_H))
     .flex_1()
     .element_ref(&list)
-    .test_id(spec.test_id)
+    .test_id(test_id)
     .on_viewable_items_change(move |items: &ViewableItems| {
         // The report's own pair drives the window; a None report (no
         // viewable row) skips the fill. The restore reads the slot the

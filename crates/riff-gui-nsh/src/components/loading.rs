@@ -1,0 +1,54 @@
+//! The loading state: the block a stage paints while its first read is in
+//! flight. One spinner and one word, never a guess at what the answer will
+//! be; the empty state waits for the read to land.
+
+use nsh_core::prelude::*;
+
+use crate::theme::icons::{Icon, icon};
+use crate::theme::tokens;
+use crate::theme::type_roles::TypeRole;
+
+/// The loading block: a spinning refresh glyph over the muted word the
+/// surface says while it waits. It fills the listing's empty slot, so a
+/// stage whose rows have not been read yet shows it instead of the empty
+/// state.
+pub fn state(palette: Signal<crate::theme::Palette>) -> impl IntoElement {
+    view()
+        .flex_1()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(px(tokens::SPACE_MD))
+        .accessible(true)
+        .label("Loading")
+        .test_id("loading-state")
+        .child(
+            icon(Icon::RefreshCw, tokens::ICON_CHROME, move || {
+                palette.get().ink_3
+            })
+            .animate_spin()
+            .test_id("loading-spinner"),
+        )
+        .child(
+            text("Loading\u{2026}")
+                .role_body()
+                .text_color(move || palette.get().ink_3),
+        )
+}
+
+/// The empty slot's one chooser: the loading block while `loading` holds,
+/// the caller's empty block once the read has landed. Kept here so every
+/// listing asks the same question and no empty state can precede its read.
+pub fn or_empty(
+    palette: Signal<crate::theme::Palette>,
+    loading: impl Fn() -> bool + 'static,
+    empty: impl Fn() -> AnyElement + 'static,
+) -> AnyElement {
+    dynamic(move || {
+        if loading() {
+            state(palette).into_element()
+        } else {
+            empty()
+        }
+    })
+}

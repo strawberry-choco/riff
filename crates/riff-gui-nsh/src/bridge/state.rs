@@ -20,7 +20,7 @@ use std::sync::Arc;
 
 use crate::model::{
     AppearanceMode, CustomListRow, LibraryPathView, NavView, PlaybackView, PlaylistDetail,
-    SettingsPage, SettingsSnapshot, SidebarView, SmartListDetail, StageRows, TagDraft,
+    SettingsPage, SettingsSnapshot, SidebarView, SmartListDetail, StageKind, StageRows, TagDraft,
     TagEditTarget,
 };
 use crate::screens::smart_playlists::rules::{RuleProblem, SmartDraft};
@@ -185,6 +185,11 @@ pub struct UiState {
     /// window instead and appear here only when the plan also holds entity
     /// columns.
     pub columns: Signal<Arc<[StageRows]>>,
+    /// The stage plan whose entity batches and listing total the pump last
+    /// read: the content the data signals currently hold. A stage drawn from
+    /// a newer nav plan is still loading; its listing paints the loading
+    /// block instead of an empty state or the previous stage's rows.
+    pub stage_plan: Signal<Arc<[StageKind]>>,
     /// The Library session's folder roots, as the pump last read them —
     /// the Folders tree's top level. A session read a render binding cannot
     /// take (standing order 6); the pump already reads the paths every
@@ -363,6 +368,7 @@ impl UiState {
             search_epoch: signal(0),
             search_focused: signal(false),
             columns: signal(Arc::from([])),
+            stage_plan: signal(Arc::from([])),
             folder_roots: signal(Arc::from([])),
             folder_open: signal(Arc::new(HashSet::new())),
             folder_selected: signal(None),
@@ -420,6 +426,35 @@ impl UiState {
             pass_status: signal(None),
             pass_force: signal(false),
             action_status: signal(None),
+        }
+    }
+
+    /// Whether the pump's last completed stage read served `stage`: true
+    /// once that stage's entity rows or track total are in the signals. A
+    /// stage from a newer nav plan is still loading.
+    #[must_use]
+    pub fn stage_loaded(&self, stage: &StageKind) -> bool {
+        self.stage_plan.get().iter().any(|served| served == stage)
+    }
+
+    /// The row count a stage currently shows: zero until its read lands, so
+    /// a virtual list's empty slot paints the loading block, never an empty
+    /// state or the previous stage's rows. Once loaded, the track stages
+    /// read the listing total and every entity stage its pump batch.
+    #[must_use]
+    pub fn stage_row_count(&self, stage: &StageKind) -> usize {
+        if !self.stage_loaded(stage) {
+            return 0;
+        }
+        match stage {
+            StageKind::Flat | StageKind::Tracks { .. } => self.list_total.get(),
+            StageKind::Folders => self.folder_targets.get().len(),
+            _ => self
+                .columns
+                .get()
+                .iter()
+                .find(|column| &column.stage == stage)
+                .map_or(0, |column| column.rows.len()),
         }
     }
 }

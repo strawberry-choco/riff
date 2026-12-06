@@ -24,6 +24,7 @@ use riff_backend::domain::TrackId;
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
 use crate::components::cover;
+use crate::components::loading;
 use crate::model::{EntityView, StageKind, StageRows, stage_plan_parts};
 use crate::screens::library::list::{self, Listing, remember_position, restore_position};
 use crate::screens::library::search;
@@ -151,11 +152,12 @@ fn column(
     // the shell's (its window's scroll memory rides it); the entity columns
     // keep theirs in their own listing.
     if track_column {
+        let reveal_kind = kind.clone();
         crate::shell::reveal_focused_row(
             focus,
             list,
             move || index.get(),
-            move || state.list_total.get(),
+            move || state.stage_row_count(&reveal_kind),
         );
     }
     // Every column heads with its own order control: a track column with the
@@ -168,8 +170,7 @@ fn column(
         ),
         entity if entity.is_entity_listing() => {
             let rows_kind = kind.clone();
-            let rows_signal = state.columns;
-            let total = move || stage_rows(rows_signal, &rows_kind).len();
+            let total = move || state.stage_row_count(&rows_kind);
             Some(
                 crate::components::sort_header::entity_sort_bar(model, state, kind.clone(), total)
                     .into_element(),
@@ -245,8 +246,9 @@ fn entity_listing(
         let kind = kind.clone();
         move || stage_rows(rows_signal, &kind)
     };
-    let count_rows = rows_for.clone();
-    let reveal_rows = rows_for.clone();
+    let count_kind = kind.clone();
+    let count_rows = move || state.stage_row_count(&count_kind);
+    let reveal_kind = kind.clone();
     let reveal = list;
     // The cursor's row scrolls this column into view — this column only:
     // every other column's effect sees the slot's column differ and stands
@@ -255,43 +257,49 @@ fn entity_listing(
         focus,
         reveal,
         move || column.get(),
-        move || reveal_rows().len(),
+        move || state.stage_row_count(&reveal_kind),
     );
     let (plain, filtered) = entity_copy(&kind);
-    let empty = if kind.is_root_listing() {
-        search::empty_state_for_with_action_glyph(
-            palette,
-            entity_glyph(&kind),
-            move || state.search.get(),
-            plain,
-            filtered,
-            move || crate::screens::library::empty_actions(model, state),
-        )
-        .into_element()
-    } else {
-        search::empty_state_for_with_glyph(
-            palette,
-            entity_glyph(&kind),
-            move || state.search.get(),
-            plain,
-            filtered,
-        )
-        .into_element()
-    };
+    let glyph = entity_glyph(&kind);
+    let root_listing = kind.is_root_listing();
+    let empty_kind = kind.clone();
+    let empty = loading::or_empty(
+        palette,
+        move || !state.stage_loaded(&empty_kind),
+        move || {
+            if root_listing {
+                search::empty_state_for_with_action_glyph(
+                    palette,
+                    glyph,
+                    move || state.search.get(),
+                    plain,
+                    filtered,
+                    move || crate::screens::library::empty_actions(model, state),
+                )
+                .into_element()
+            } else {
+                search::empty_state_for_with_glyph(
+                    palette,
+                    glyph,
+                    move || state.search.get(),
+                    plain,
+                    filtered,
+                )
+                .into_element()
+            }
+        },
+    );
     effect(move || {
         // Subscribes the column batches; a sort flip writes them.
         let _ = state.columns.get();
         want_entity_covers(model, &state, &effect_kind, shown.get());
     });
-    virtual_list(
-        move || count_rows().len(),
-        move |at| {
-            let rows = rows_for.clone();
-            let kind = kind.clone();
-            let facts = move || rows().get(at.index()).cloned();
-            entity_row(model, state, kind, column.get(), at.index(), facts, focus)
-        },
-    )
+    virtual_list(count_rows, move |at| {
+        let rows = rows_for.clone();
+        let kind = kind.clone();
+        let facts = move || rows().get(at.index()).cloned();
+        entity_row(model, state, kind, column.get(), at.index(), facts, focus)
+    })
     .estimated_item_size(px(tokens::ROW_H))
     .flex_1()
     .element_ref(&list)
@@ -310,8 +318,8 @@ fn entity_listing(
 }
 
 /// One stage's rows out of the pump's per-column batches. A stage whose
-/// read has not landed yet reads as empty, the same one-frame window the
-/// single-stage build had.
+/// read has not landed yet is absent here; callers gate the empty slot on
+/// [`UiState::stage_loaded`] so it paints the loading block instead.
 pub(crate) fn stage_rows(
     columns: Signal<Arc<[StageRows]>>,
     stage: &StageKind,

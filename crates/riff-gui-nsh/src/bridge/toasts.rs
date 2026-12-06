@@ -257,14 +257,15 @@ pub fn set_paused(state: UiState, id: u64, paused: bool) {
 /// The pump's 16 ms expiry pass. A no-op write on an empty stack and on an
 /// unchanged vector, so the signal only notifies when a card really left.
 pub fn sweep(state: UiState, at: Instant) {
-    let current = state.toasts.get_untracked();
-    let expired = current
-        .iter()
-        .any(|toast| !toast.paused() && toast.expires.is_some_and(|expires| expires <= at));
+    let expired = state.toasts.with_untracked(|toasts| {
+        toasts
+            .iter()
+            .any(|toast| !toast.paused() && toast.expires.is_some_and(|expires| expires <= at))
+    });
     if !expired {
         return;
     }
-    let mut next = current;
+    let mut next = state.toasts.get_untracked();
     sweep_into(&mut next, at);
     state.toasts.set(next);
 }

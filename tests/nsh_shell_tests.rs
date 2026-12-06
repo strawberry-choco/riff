@@ -5684,7 +5684,7 @@ fn linux_smart_editor_fields_paint_the_tab_ring() {
 }
 
 #[test]
-fn a_saved_tag_edit_keeps_the_form_and_its_saved_line() {
+fn a_saved_tag_edit_settles_and_closes_the_form() {
     let mut app = Headless::start(list_desktop()).unwrap();
     app.wait_for("id:track-list").unwrap();
     app.wait_for("text:Probe 000").expect("the rows prime");
@@ -5696,18 +5696,10 @@ fn a_saved_tag_edit_keeps_the_form_and_its_saved_line() {
     app.clear("id:tag-field-0").unwrap();
     app.type_text("id:tag-field-0", "Renamed").unwrap();
     app.press("id:tag-save-track").unwrap();
-    app.wait_until(
-        "the settled outcome stays on screen",
-        Duration::from_secs(3),
-        |screen| title_in(screen, "id:tag-status") == "Saved",
-    )
-    .expect("the settled outcome stays on screen");
-    app.wait_for("id:tag-editor")
-        .expect("a saved edit keeps its form mounted");
-
-    app.press("id:tag-cancel").unwrap();
-    app.wait_for_gone("id:tag-editor", Duration::from_secs(2))
-        .expect("Cancel closes the saved editor");
+    // The pump owns the batch: a clean settle writes the Saved line and
+    // closes the session, so the form leaves with the outcome on the toast.
+    app.wait_for_gone("id:tag-editor", Duration::from_secs(3))
+        .expect("a clean save closes the editor");
 }
 
 #[test]

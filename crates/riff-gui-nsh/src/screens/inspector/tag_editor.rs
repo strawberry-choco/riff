@@ -23,7 +23,7 @@ use crate::bridge::UiModel;
 use crate::bridge::pump::TagBatch;
 use crate::bridge::state::UiState;
 use crate::components::button::{self, Density, Weight};
-use crate::model::{TAG_FIELDS, TagDraft, TagEditTarget, display_path};
+use crate::model::{TAG_FIELDS, TagDraft, TagEditTarget};
 use crate::theme::Palette;
 use crate::theme::icons::{Icon, icon};
 use crate::theme::motion::MotionWash;
@@ -96,7 +96,7 @@ pub fn cancel(model: Stored<UiModel>) {
 /// Cancel, and the status line. Mounted once per edit session, so the save
 /// button is labelled from the target it was opened with.
 #[allow(clippy::too_many_lines)]
-pub fn form(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
+pub fn form(_model: Stored<UiModel>, state: UiState) -> impl IntoElement {
     let palette = state.palette;
     let draft = state.tag_draft.get();
     // The first field takes the keyboard focus with the session, so a
@@ -199,13 +199,7 @@ pub fn footer(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
             };
             text(move || status.clone())
                 .role_label()
-                .text_color(move || {
-                    if state.tag_failures.get().is_empty() {
-                        palette.get().ink_2
-                    } else {
-                        palette.get().error
-                    }
-                })
+                .text_color(move || palette.get().ink_2)
                 .test_id("tag-status")
                 .into_element()
         }))

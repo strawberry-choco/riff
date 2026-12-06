@@ -16,6 +16,7 @@ use std::path::Path;
 use nsh_core::element::desktop::popup_menu_at;
 use nsh_core::prelude::*;
 use riff_backend::app::MutexExt;
+use riff_backend::app::events::NoticeSeverity;
 use riff_backend::app::state::{LibrarySection, ViewMode};
 use riff_backend::domain::{PlaylistId, TrackId};
 
@@ -640,11 +641,16 @@ pub fn reorder(model: Stored<UiModel>, playlist: PlaylistId, from: usize, to: us
     }
     let moved = ids.remove(from);
     ids.insert(to, moved);
-    let status = model.with(|m| m.signals().action_status);
+    let state = model.with(|m| m.signals());
     let outcome = model.with(|m| m.rt.playlists.reorder_playlist_entries(&playlist, &ids));
     if let Err(e) = outcome {
         tracing::warn!("Failed to reorder the playlist: {e}");
-        status.set(Some(format!("Could not reorder the playlist: {e}")));
+        crate::bridge::toasts::push(
+            state,
+            NoticeSeverity::Error,
+            "Playlist not updated",
+            format!("Could not reorder the playlist: {e}"),
+        );
     }
 }
 

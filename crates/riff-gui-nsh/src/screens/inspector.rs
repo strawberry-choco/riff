@@ -209,7 +209,7 @@ fn column(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                 .child(
                     when(
                         move || state.tag_edit.get().is_some(),
-                        move || tag_editor::fields(model, state).into_element(),
+                        move || tag_editor::form(model, state).into_element(),
                     )
                     .otherwise(move || {
                         dynamic(move || match resolve(model, state) {

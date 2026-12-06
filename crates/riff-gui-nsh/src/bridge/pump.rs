@@ -34,11 +34,14 @@ use nsh_core::element::{Stored, set_interval};
 use riff_backend::app::MutexExt;
 use riff_backend::app::ScanOutcome;
 use riff_backend::app::events::{BackendEvent, NoticePayload};
-use riff_backend::app::state::{PlaybackSession, PlaybackState, RepeatMode, TrackSort};
+use riff_backend::app::state::{
+    LibraryStatus, PlaybackSession, PlaybackState, RepeatMode, TrackSort,
+};
 use riff_backend::composition::AppRuntime;
 
 use crate::bridge::covers::{CoverArrival, CoverCache};
 use crate::bridge::runtime::UiModel;
+use crate::bridge::state::UiState;
 use crate::bridge::toasts::ToastEvent;
 use crate::model::{
     CoverViews, EntityView, ListWindow, PlaybackView, PlaylistRow, SettingsSnapshot, SidebarView,
@@ -426,11 +429,8 @@ pub fn install(model: Stored<UiModel>) {
         if let Some(status) = outcome.tag_status {
             sigs.tag_status.set(Some(status));
         }
-        if let Some((session, target)) = outcome.tag_close
-            && sigs.tag_session.get_untracked() == session
-            && sigs.tag_edit.get_untracked().as_ref() == Some(&target)
-        {
-            sigs.tag_edit.set(None);
+        if let Some((session, target)) = outcome.tag_close {
+            close_tag_session(sigs, session, target);
         }
         if outcome.covers_arrived {
             // `update` always notifies, which is right here: the count only
@@ -438,6 +438,16 @@ pub fn install(model: Stored<UiModel>) {
             sigs.covers.update(|revision| *revision += 1);
         }
     });
+}
+
+/// Close the tag editor only when the settling batch belongs to the session
+/// still on screen: a reopened editor on the same target keeps its form.
+fn close_tag_session(sigs: UiState, session: u64, target: TagEditTarget) {
+    if sigs.tag_session.get_untracked() == session
+        && sigs.tag_edit.get_untracked().as_ref() == Some(&target)
+    {
+        sigs.tag_edit.set(None);
+    }
 }
 
 /// The direction one entity column sorts by: a section root reads the roots'
@@ -532,6 +542,58 @@ fn tick(
                 }
             }
         }
+    }
+
+    // 1b. The Library Scan's outcomes: readiness bookkeeping must land before
+    //     the path rows and the sidebar are built below, so the scan's row,
+    //     freshness and progress move on the same tick. The titlebar line and
+    //     the settled toasts are rendered later from the tracker.
+    let scan_outcomes = rt.scans.poll();
+    if !scan_outcomes.is_empty() {
+        let mut library = rt.library.lock_or_recover();
+        for scan_outcome in scan_outcomes {
+            match scan_outcome {
+                ScanOutcome::Progress { path, files_found } => {
+                    library
+                        .library_paths
+                        .report_readiness(&path, LibraryStatus::Scanning { files_found });
+                    cache.scan.path = Some(path);
+                    cache.scan.files = Some(files_found);
+                }
+                ScanOutcome::Complete { path, total_files } => {
+                    library
+                        .library_paths
+                        .report_readiness(&path, LibraryStatus::Scanned(total_files));
+                    cache.scan = ScanTracker::default();
+                    outcome.settled.push(ToastEvent {
+                        severity: riff_backend::app::events::NoticeSeverity::Success,
+                        title: "Scan complete",
+                        body: format!("{total_files} tracks in {}", path.display()),
+                    });
+                }
+                ScanOutcome::Failed { path, reason } => {
+                    // A failed scan must not leave the row claiming to still
+                    // scan; the toast carries the reason.
+                    library
+                        .library_paths
+                        .report_readiness(&path, LibraryStatus::Idle);
+                    cache.scan = ScanTracker::default();
+                    outcome.settled.push(ToastEvent {
+                        severity: riff_backend::app::events::NoticeSeverity::Error,
+                        title: "Scan failed",
+                        body: reason,
+                    });
+                }
+            }
+        }
+        sidebar_dirty = true;
+    }
+    // A cancelled scan publishes nothing: the service's active set going
+    // false is the clear, so a stale tracker never pins the line up.
+    if let Some(path) = cache.scan.path.as_ref()
+        && !rt.scans.is_scanning(path)
+    {
+        cache.scan = ScanTracker::default();
     }
 
     // 2. Playback: one lock, a cheap comparison, and — every tick, because
@@ -941,41 +1003,10 @@ fn tick(
         outcome.stage_plan = Some(Arc::from(plan));
     }
 
-    // 8b. The scan line: poll the Scan Service's outcomes, follow the
-    //     in-flight root, and render the one string the titlebar shows. A
-    //     watcher scan shares the service's active set, so a registered
-    //     root can light the line without a `Progress` naming it.
-    for scan_outcome in rt.scans.poll() {
-        match scan_outcome {
-            ScanOutcome::Progress { path, files_found } => {
-                cache.scan.path = Some(path);
-                cache.scan.files = Some(files_found);
-            }
-            ScanOutcome::Complete { path, total_files } => {
-                cache.scan = ScanTracker::default();
-                outcome.settled.push(ToastEvent {
-                    severity: riff_backend::app::events::NoticeSeverity::Success,
-                    title: "Scan complete",
-                    body: format!("{total_files} tracks in {}", path.display()),
-                });
-            }
-            ScanOutcome::Failed { reason, .. } => {
-                cache.scan = ScanTracker::default();
-                outcome.settled.push(ToastEvent {
-                    severity: riff_backend::app::events::NoticeSeverity::Error,
-                    title: "Scan failed",
-                    body: reason,
-                });
-            }
-        }
-    }
-    // A cancelled scan publishes nothing: the service's active set going
-    // false is the clear, so a stale tracker never pins the line up.
-    if let Some(path) = cache.scan.path.as_ref()
-        && !rt.scans.is_scanning(path)
-    {
-        cache.scan = ScanTracker::default();
-    }
+    // 8b. The scan line: render the one string the titlebar shows from the
+    //     tracker the early drain filled. A watcher scan shares the service's
+    //     active set, so a registered root can light the line without a
+    //     `Progress` naming it.
     let active = cache
         .scan
         .path

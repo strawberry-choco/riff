@@ -230,6 +230,10 @@ pub struct UiState {
     /// successful save. The draft itself lives in the editor's own stored
     /// state.
     pub tag_edit: Signal<Option<TagEditTarget>>,
+    /// The values the open tag session started from: the unsaved guard's
+    /// baseline. Written once by `tag_editor::begin` and refreshed when a
+    /// save settles clean, so a selection move can tell a typed correction
+    /// from an untouched field.
     pub(crate) tag_baseline: Signal<TagDraft>,
     /// Whether a selection move found a dirty tag draft and is asking before
     /// it closes the editor. Raised by the inspector's selection effect,

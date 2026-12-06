@@ -16,6 +16,7 @@
 
 use nsh_core::element::desktop::{MenuItem, popup_menu_at};
 use nsh_core::prelude::*;
+use riff_backend::app::events::NoticeSeverity;
 use riff_backend::domain::{PlaylistId, TrackId};
 
 use crate::bridge::UiModel;
@@ -251,25 +252,33 @@ pub(crate) fn queue_menu_items(model: Stored<UiModel>, position: usize) -> Vec<M
 /// Commit one track's favorite flag: the egui `commit_track_favorite` — one
 /// immediate durable write through the mutations port (the committed
 /// mutation bumps the generation, so the projections and the pump answer
-/// with no caller action). A refusal goes to the chrome's status line, the
-/// same surface every other handler failure reports on.
+/// with no caller action). A refusal is a sticky Error toast, the same
+/// surface every other handler failure reports on.
 pub(crate) fn set_favorite(model: Stored<UiModel>, id: TrackId, favorite: bool) {
-    let status = model.with(|m| m.signals().action_status);
+    let state = model.with(|m| m.signals());
     let outcome = model.with(|m| m.rt.library_mutations.set_track_favorite(&id, favorite));
     if let Err(e) = outcome {
         tracing::warn!("Failed to commit the favorite flag for {}: {e}", id.0);
-        status.set(Some(format!("Could not update the favorite: {e}")));
+        crate::bridge::toasts::push(
+            state,
+            NoticeSeverity::Error,
+            "Favourite not updated",
+            format!("Could not update the favorite: {e}"),
+        );
     }
 }
 
 pub(crate) fn remove_from_playlist(model: Stored<UiModel>, playlist: PlaylistId, id: TrackId) {
-    let status = model.with(|m| m.signals().action_status);
+    let state = model.with(|m| m.signals());
     let outcome = model.with(|m| m.rt.playlists.remove_playlist_entries(&playlist, &id));
     if let Err(e) = outcome {
         tracing::warn!("Failed to remove the track from the playlist: {e}");
-        status.set(Some(format!(
-            "Could not remove the track from the playlist: {e}"
-        )));
+        crate::bridge::toasts::push(
+            state,
+            NoticeSeverity::Error,
+            "Playlist not updated",
+            format!("Could not remove the track from the playlist: {e}"),
+        );
     }
 }
 

@@ -610,24 +610,21 @@ fn start_probe_manual() -> Headless {
 }
 
 #[test]
-fn scan_outcomes_reach_the_status_line_and_the_notice_log() {
+fn scan_outcomes_settle_toasts() {
     let mut app = start_probe();
 
     app.press("id:scan-progress").unwrap();
-    app.wait_for("text:status Scanning 1,234 files\u{2026}")
-        .expect("progress sets the scan line");
+    // Progress is a live line, not a settled event: it pushes no toast.
+    app.wait_for("text:/^no toasts$/")
+        .expect("progress settles nothing");
 
     app.press("id:scan-complete").unwrap();
-    app.wait_for("text:status Scanned 1,234 files")
-        .expect("completion replaces the progress line");
-    app.wait_for("text:notice Scanned 1,234 files in /music")
-        .expect("completion appends one scan notice");
+    app.wait_for("text:/toast Success Scan complete 1234 tracks in \\/music/")
+        .expect("completion is one success toast");
 
     app.press("id:scan-fail").unwrap();
-    app.wait_for("text:status Scan failed: disk unavailable")
-        .expect("failure replaces the line");
-    app.wait_for("text:notice Scan failed in /music: disk unavailable")
-        .expect("failure appends one error notice");
+    app.wait_for("text:/toast Error Scan failed disk unavailable/")
+        .expect("failure is one error toast");
 }
 
 #[test]

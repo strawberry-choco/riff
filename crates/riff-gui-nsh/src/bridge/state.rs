@@ -230,10 +230,6 @@ pub struct UiState {
     /// successful save. The draft itself lives in the editor's own stored
     /// state.
     pub tag_edit: Signal<Option<TagEditTarget>>,
-    /// The values the open tag session started from: the unsaved guard's
-    /// baseline. Written once by `tag_editor::begin` and refreshed when a
-    /// save settles clean, so a selection move can tell a typed correction
-    /// from an untouched field.
     pub(crate) tag_baseline: Signal<TagDraft>,
     /// Whether a selection move found a dirty tag draft and is asking before
     /// it closes the editor. Raised by the inspector's selection effect,
@@ -245,6 +241,10 @@ pub struct UiState {
     /// [`Self::tag_confirm_discard`]; Discard opens it, Keep editing drops it
     /// and the open session stays.
     pub(crate) tag_pending_target: Signal<Option<TagEditTarget>>,
+    /// The tag editor's session counter, bumped each time a new session
+    /// opens. A settling batch names the session that submitted it, so a
+    /// reopened editor on the same target is not closed by the old batch.
+    pub tag_session: Signal<u64>,
     /// Whether the Up Next panel shows above the player bar, mirrored from
     /// the session's `queue_open` so the toggle's write repaints the shell.
     pub queue_open: Signal<bool>,
@@ -391,6 +391,7 @@ impl UiState {
             tag_baseline: signal(TagDraft::default()),
             tag_confirm_discard: signal(false),
             tag_pending_target: signal(None),
+            tag_session: signal(0),
             queue_open: signal(false),
             now_playing_focus: signal(0),
             inspector_open: signal(true),

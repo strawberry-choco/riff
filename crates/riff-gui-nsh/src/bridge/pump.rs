@@ -92,8 +92,8 @@ struct TickOutcome {
     /// settled line when the last one arrives.
     tag_status: Option<String>,
     /// The batch saved cleanly: close this editor session on the same tick,
-    /// and only if it still owns the editor.
-    tag_close: Option<TagEditTarget>,
+    /// and only if the session counter and target still name it.
+    tag_close: Option<(u64, TagEditTarget)>,
     track_sort: Option<TrackSort>,
     entity_desc: Option<(bool, bool)>,
 }
@@ -129,7 +129,8 @@ pub(crate) struct TagBatch {
     pub(crate) pending: Vec<PathBuf>,
     pub(crate) saved: usize,
     pub(crate) failures: Vec<String>,
-    /// The editor session that submitted the batch.
+    /// The editor session that submitted the batch: its counter and target.
+    pub(crate) session: u64,
     pub(crate) target: Option<TagEditTarget>,
     /// The request count, for the `Saving {done} of {total}` progress line.
     pub(crate) total: usize,
@@ -425,7 +426,8 @@ pub fn install(model: Stored<UiModel>) {
         if let Some(status) = outcome.tag_status {
             sigs.tag_status.set(Some(status));
         }
-        if let Some(target) = outcome.tag_close
+        if let Some((session, target)) = outcome.tag_close
+            && sigs.tag_session.get_untracked() == session
             && sigs.tag_edit.get_untracked().as_ref() == Some(&target)
         {
             sigs.tag_edit.set(None);
@@ -1091,7 +1093,8 @@ fn tick(
             let batch = std::mem::take(&mut cache.tag);
             outcome.tag_status = Some(status_line(batch.saved, &batch.failures));
             if batch.failures.is_empty() {
-                outcome.tag_close = batch.target;
+                let session = batch.session;
+                outcome.tag_close = batch.target.map(|target| (session, target));
                 outcome.settled.push(ToastEvent {
                     severity: riff_backend::app::events::NoticeSeverity::Success,
                     title: "Tags saved",

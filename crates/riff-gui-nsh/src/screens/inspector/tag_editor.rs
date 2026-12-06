@@ -60,6 +60,9 @@ pub fn begin(model: Stored<UiModel>, target: TagEditTarget) {
             return;
         }
     }
+    state
+        .tag_session
+        .update(|session| *session = session.wrapping_add(1));
     let draft = match &target {
         TagEditTarget::Track(id) => {
             crate::components::track_row::select_track(model, id.clone());
@@ -420,6 +423,7 @@ fn submit(
             pending,
             saved: 0,
             failures: Vec::new(),
+            session: state.tag_session.get_untracked(),
             target: Some(target),
             total: count,
             reported: 0,

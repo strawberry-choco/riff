@@ -21,6 +21,7 @@ use std::rc::Rc;
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
+use crate::components::button::{self, Density, Weight};
 use crate::components::track_row::text_tooltip;
 use crate::shell::{Focus, Slot};
 use crate::theme::icons::{Icon, icon};
@@ -201,49 +202,28 @@ fn clear_confirm_band(model: Stored<UiModel>, state: UiState) -> AnyElement {
                 .role_label()
                 .text_color(move || palette.get().ink_2),
         )
-        .child(band_action(
+        .child(button::text(
             palette,
             "queue-clear-confirm",
             "Clear",
+            "Clear",
+            Weight::Secondary,
+            Density::Dense,
             move || {
                 crate::menus::track::clear_upcoming(model);
                 state.queue_clear_confirm.set(false);
             },
         ))
-        .child(band_action(
+        .child(button::text(
             palette,
             "queue-clear-cancel",
             "Cancel",
+            "Cancel",
+            Weight::Secondary,
+            Density::Dense,
             move || state.queue_clear_confirm.set(false),
         ))
         .into_element()
-}
-
-/// One control in the Clear band, with the same native Tab ring and hover
-/// wash the panel's other controls carry.
-fn band_action(
-    palette: Signal<crate::theme::Palette>,
-    id: &'static str,
-    label: &'static str,
-    on_press: impl Fn() + 'static,
-) -> impl IntoElement {
-    crate::shell::tab_ring(
-        view()
-            .on_press(on_press)
-            .test_id(id)
-            .label(label)
-            .px(px(tokens::SPACE_SM))
-            .py(px(tokens::SPACE_XS))
-            .rounded(px(tokens::RADIUS_SM))
-            .hover_wash()
-            .hover(|s| s.bg(move || palette.get().row_hover))
-            .child(
-                text(label)
-                    .role_label()
-                    .text_color(move || palette.get().ink_2),
-            ),
-        palette,
-    )
 }
 
 /// The empty copy both up-next surfaces show.

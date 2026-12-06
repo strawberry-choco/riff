@@ -21,6 +21,7 @@ use riff_backend::domain::{PlaylistId, TrackId};
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
+use crate::components::button::{self, Density, Weight};
 use crate::components::empty_state;
 use crate::components::track_row::{RowMode, TrackRowView, row_of_in, select_track, sequence_cell};
 use crate::menus::track::{self, TrackMenuSubject};
@@ -94,18 +95,22 @@ fn header(model: Stored<UiModel>, state: UiState) -> AnyElement {
                 .test_id("playlist-count"),
         )
         .child(view().flex_1())
-        .child(header_action(
+        .child(button::text(
             palette,
             "playlist-play",
             "Play playlist",
             "Play",
+            Weight::Secondary,
+            Density::Dense,
             move || crate::menus::play_batch(model, valid_ids(&play_detail)),
         ))
-        .child(header_action(
+        .child(button::text(
             palette,
             "playlist-shuffle",
             "Shuffle playlist",
             "Shuffle",
+            Weight::Secondary,
+            Density::Dense,
             move || crate::menus::shuffle_batch(model, valid_ids(&shuffle_detail)),
         ))
         .child(icon_action(
@@ -131,32 +136,6 @@ fn header(model: Stored<UiModel>, state: UiState) -> AnyElement {
             },
         ))
         .into_element()
-}
-
-fn header_action(
-    palette: Signal<crate::theme::Palette>,
-    id: &'static str,
-    label: &'static str,
-    text_label: &'static str,
-    on_press: impl Fn() + 'static,
-) -> impl IntoElement {
-    tab_ring(
-        view()
-            .on_press(on_press)
-            .test_id(id)
-            .label(label)
-            .px(px(tokens::SPACE_SM))
-            .py(px(tokens::SPACE_XS))
-            .rounded(px(tokens::RADIUS_SM))
-            .hover_wash()
-            .hover(|s| s.bg(move || palette.get().row_hover))
-            .child(
-                text(text_label)
-                    .role_label()
-                    .text_color(move || palette.get().ink_2),
-            ),
-        palette,
-    )
 }
 
 fn icon_action(
@@ -217,18 +196,22 @@ fn rename_band(model: Stored<UiModel>, state: UiState) -> AnyElement {
             view()
                 .flex_row()
                 .gap(px(tokens::SPACE_SM))
-                .child(header_action(
+                .child(button::text(
                     palette,
                     "playlist-rename-save",
                     "Save name",
                     "Save",
+                    Weight::Secondary,
+                    Density::Dense,
                     move || rename(model, state),
                 ))
-                .child(header_action(
+                .child(button::text(
                     palette,
                     "playlist-rename-cancel",
                     "Cancel",
                     "Cancel",
+                    Weight::Secondary,
+                    Density::Dense,
                     move || {
                         state.playlist_renaming.set(false);
                         state.playlist_draft.set(String::new());
@@ -259,18 +242,22 @@ fn delete_band(model: Stored<UiModel>, state: UiState) -> AnyElement {
                 .role_body()
                 .text_color(move || palette.get().ink_2),
         )
-        .child(header_action(
+        .child(button::text(
             palette,
             "playlist-delete-confirm",
             "Delete playlist",
             "Delete",
+            Weight::Secondary,
+            Density::Dense,
             move || delete(model, state),
         ))
-        .child(header_action(
+        .child(button::text(
             palette,
             "playlist-delete-cancel",
             "Keep playlist",
             "Cancel",
+            Weight::Secondary,
+            Density::Dense,
             move || state.playlist_delete_confirm.set(false),
         ))
         .into_element()

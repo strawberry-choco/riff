@@ -4160,6 +4160,8 @@ pub(crate) fn PlaylistProbeApp() -> impl IntoElement {
         Box::new(playlists.clone()),
     );
 
+    let tag_edits = FakeTagEdits::new();
+    let tag_requests = tag_edits.clone();
     let runtime = AppRuntime {
         playback,
         library,
@@ -4174,7 +4176,7 @@ pub(crate) fn PlaylistProbeApp() -> impl IntoElement {
         playlists: Box::new(playlists.clone()),
         library_mutations: Box::new(MockLibraryMutationStore::new()),
         session_views: views,
-        tag_edits: Box::new(FakeTagEdits::new()),
+        tag_edits: Box::new(tag_edits),
         passes: Box::new(RecordingPasses::default()),
         covers: Box::new(RecordingCovers::new()),
         thumbnail_cache: Arc::new(StubThumbnailCache),
@@ -4187,6 +4189,8 @@ pub(crate) fn PlaylistProbeApp() -> impl IntoElement {
     let store_out = store_line;
     let store_read = playlists;
     let store_id = probe_playlist_id();
+    let tag_line = signal(String::new());
+    let tag_out = tag_line;
     let playback_line = move || {
         let view = state.playback.get();
         let current = view
@@ -4203,18 +4207,31 @@ pub(crate) fn PlaylistProbeApp() -> impl IntoElement {
         .child(text(playback_line).test_id("playback-view"))
         .child(text(move || store_out.get()).test_id("store-view"))
         .child(
-            button()
-                .test_id("read-store")
-                .on_press(move || {
-                    let line = store_read
-                        .tracks_of(&store_id)
-                        .iter()
-                        .map(|id| short_id(&id.0))
-                        .collect::<Vec<_>>()
-                        .join(",");
-                    store_line.set(format!("store {line}"));
-                })
-                .child(text("read store")),
+            view()
+                .flex_row()
+                .child(
+                    button()
+                        .test_id("read-store")
+                        .on_press(move || {
+                            let line = store_read
+                                .tracks_of(&store_id)
+                                .iter()
+                                .map(|id| short_id(&id.0))
+                                .collect::<Vec<_>>()
+                                .join(",");
+                            store_line.set(format!("store {line}"));
+                        })
+                        .child(text("read store")),
+                )
+                .child(
+                    button()
+                        .test_id("read-tag-requests")
+                        .on_press(move || {
+                            tag_line.set(format!("tag requests {}", tag_requests.requests().len()));
+                        })
+                        .child(text("read tag requests")),
+                )
+                .child(text(move || tag_out.get()).test_id("tag-requests-view")),
         )
 }
 
@@ -4707,7 +4724,7 @@ fn playlist_entry_menu_moves_and_removes_from_the_keyboard() {
 }
 
 #[test]
-fn edit_tags_on_a_playlist_entry_mounts_the_editor() {
+fn edit_tags_on_a_playlist_entry_mounts_and_saves() {
     let (mut app, _) = playlist_probe();
     open_playlist(&mut app);
 
@@ -4723,6 +4740,13 @@ fn edit_tags_on_a_playlist_entry_mounts_the_editor() {
         |screen| screen.input_text("id:tag-field-0").ok().flatten() == Some("List 000"),
     )
     .unwrap();
+
+    app.clear("id:tag-field-0").unwrap();
+    app.type_text("id:tag-field-0", "Renamed").unwrap();
+    app.press("id:tag-save-track").unwrap();
+    app.press("id:read-tag-requests").unwrap();
+    app.wait_for("text:tag requests 1")
+        .expect("the save reaches the tag-edit service");
 
     app.press_key("escape").unwrap();
     app.wait_for_gone("id:tag-editor", Duration::from_secs(2))

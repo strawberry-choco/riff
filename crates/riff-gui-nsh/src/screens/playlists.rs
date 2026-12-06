@@ -6,7 +6,9 @@
 //!
 //! The detail arrives through [`UiState::playlist_detail`], rebuilt by the
 //! pump when the playlist or Library generation moves, so a rename, a
-//! removal or a reorder lands without a rescan.
+//! removal or a reorder lands without a rescan. The listing shares the stage
+//! frame with every other track-row stage, so the inspector's tag editor
+//! opens on a playlist entry like it does on a library row.
 
 use nsh_base::input;
 use nsh_core::prelude::*;
@@ -31,7 +33,6 @@ use crate::theme::type_roles::TypeRole;
 /// traversal: every entry, the dangling ones included, paints the cursor
 /// ring and reveals on a step.
 pub fn stage(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl IntoElement {
-    let palette = state.palette;
     let list = element_ref();
     crate::shell::reveal_focused_row(
         focus,
@@ -44,15 +45,18 @@ pub fn stage(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl IntoE
                 .map_or(0, |detail| detail.rows.len())
         },
     );
-    view()
-        .flex_1()
-        .flex_col()
-        .test_id("playlist-stage")
-        .bg(move || palette.get().surface_row)
-        .child(dynamic(move || header(model, state)))
-        .child(dynamic(move || rename_band(model, state)))
-        .child(dynamic(move || delete_band(model, state)))
-        .child(dynamic(move || body(model, state, focus, list)))
+    crate::screens::library::browse::stage_frame(
+        model,
+        state,
+        "playlist-stage",
+        view()
+            .flex_1()
+            .flex_col()
+            .child(dynamic(move || header(model, state)))
+            .child(dynamic(move || rename_band(model, state)))
+            .child(dynamic(move || delete_band(model, state)))
+            .child(dynamic(move || body(model, state, focus, list))),
+    )
 }
 
 /// The header: name and count on the left, the actions on the right.

@@ -28,7 +28,7 @@
 //! opens, the pressed track or the selected album.
 
 use nsh_core::prelude::*;
-use riff_backend::app::state::{BrowserSelection, ViewMode};
+use riff_backend::app::state::BrowserSelection;
 use riff_backend::app::views::SessionViews;
 use riff_backend::domain::{Track, TrackId};
 use std::time::SystemTime;
@@ -37,7 +37,6 @@ use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
 use crate::components::cover;
 use crate::components::empty_state;
-use crate::model::OpenedList;
 use crate::model::{TagDraft, TagEditTarget, album_word, reads, track_word};
 use crate::theme::icons::{Icon, icon};
 use crate::theme::motion::MotionWash;
@@ -295,17 +294,13 @@ pub(crate) fn dismiss_escape(model: Stored<UiModel>, state: UiState) -> bool {
     if !state.inspector_open.get_untracked() {
         return false;
     }
-    // The panel is drawn by the Library stages that build their shell
-    // through `browse::stage_shell` (All Tracks, the entity columns, Folders,
-    // the smart lists) and only while a selection exists. A user playlist's
-    // stage and the non-Library views have no panel, so Escape belongs to
-    // the layer below even though the flag still stands.
+    // The panel is drawn by every Library stage through `browse::stage_frame`
+    // and only while a selection exists. The non-Library surfaces return
+    // before this layer, so Escape here belongs to an inspector that is on
+    // screen.
     let nav = state.nav.get_untracked();
-    let mounted = nav.view_mode == ViewMode::Library
-        && !state.smart_editing.get_untracked()
-        && !matches!(nav.open, Some(OpenedList::Playlist(_)));
     let selected = state.selection.get_untracked().is_some() || !nav.browser_path.is_empty();
-    if !mounted || !selected {
+    if !selected {
         return false;
     }
     close(model, state);

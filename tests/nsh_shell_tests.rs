@@ -4242,11 +4242,13 @@ fn open_playlist(app: &mut Headless) {
 }
 
 /// Steps from nothing to the playlist's single stage column and down to
-/// `row`: Escape surrenders any cursor without handing the keyboard to the
-/// search field (Tab's first stop), the eleven chrome slots and the
-/// sidebar's first row lead to Sidebar(0), Right enters column 0 at row 0,
-/// and Down walks to the wanted entry.
+/// `row`: Escape closes an open inspector, the next Escape surrenders any
+/// cursor without handing the keyboard to the search field (Tab's first
+/// stop), the eleven chrome slots and the sidebar's first row lead to
+/// Sidebar(0), Right enters column 0 at row 0, and Down walks to the wanted
+/// entry.
 fn focus_list_row(app: &mut Headless, row: usize) {
+    app.press_key("escape").unwrap();
     app.press_key("escape").unwrap();
     for _ in 0..(11 + 1) {
         app.press_key("down").unwrap();
@@ -4261,8 +4263,8 @@ fn read_store(app: &mut Headless) {
     app.press("id:read-store").unwrap();
 }
 
-/// Waits for a row's selected band — the playlist stages carry no inspector,
-/// so the selection's visible fact is the row's own fill.
+/// Waits for a row's selected band: the row's own fill, whether or not the
+/// inspector is open beside it.
 fn wait_for_selection(app: &mut Headless, selector: &str) {
     app.wait_until(
         "the row paints its selected band",

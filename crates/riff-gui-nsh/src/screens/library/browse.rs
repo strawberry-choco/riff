@@ -52,18 +52,30 @@ pub(crate) fn stage_shell_with_header(
     header: Option<AnyElement>,
     listing: impl IntoElement,
 ) -> impl IntoElement {
-    let palette = state.palette;
     let column = view().flex_1().flex_col().p(px(tokens::SPACE_LG));
     let column = match header {
         Some(header) => column.child(header),
         None => column,
     };
+    stage_frame(model, state, "library-stage", column.child(listing))
+}
+
+/// The stage frame: a listing beside the inspector. Every Library stage that
+/// shows a track row mounts through this, so the editor its context menu
+/// opens has a parent on every one of them.
+pub(crate) fn stage_frame(
+    model: Stored<UiModel>,
+    state: UiState,
+    test_id: &'static str,
+    listing: impl IntoElement,
+) -> impl IntoElement {
+    let palette = state.palette;
     view()
         .flex_1()
         .flex_row()
-        .test_id("library-stage")
+        .test_id(test_id)
         .bg(move || palette.get().surface_row)
-        .child(column.child(listing))
+        .child(listing)
         .child(crate::screens::inspector::panel(model, state))
 }
 
@@ -80,21 +92,19 @@ pub fn stage(
     list: ElementRef,
     focus: Focus,
 ) -> impl IntoElement {
-    let palette = state.palette;
     let nav = state.nav;
-    view()
-        .flex_1()
-        .flex_row()
-        .test_id("library-stage")
-        .bg(move || palette.get().surface_row)
-        .child(each(
+    stage_frame(
+        model,
+        state,
+        "library-stage",
+        each(
             move || stage_plan_parts(BrowseMode::Library, section, &nav.get().browser_path),
             StageKind::clone,
             move |stage: ReadSignal<StageKind>, index: ReadSignal<usize>| {
                 column(model, state, section, stage.get(), index, list, focus)
             },
-        ))
-        .child(crate::screens::inspector::panel(model, state))
+        ),
+    )
 }
 
 /// One list column: every column starts from the preferred `COLUMN_WIDTH`

@@ -221,7 +221,7 @@ A fixed three-band frame around one elastic stage:
 - **Player bar** — 88px, pinned at the bottom, never scrolls. Inside it, 16px side insets and a 12px vertical inset leave a 64px band: a 32px seek row over a 40px transport row. The bar splits into three zones — a 250px-max now-playing cluster, a center column protected at a 152px minimum, and a right cluster — with 20px gaps between them.
 - **Up Next** — a 360×280 panel that floats above the player bar when the queue is open.
 
-The stage is a **row of elastic columns**: every list column prefers 280px, and the columns carve up the stage's width between them — shrinking proportionally when it is tight, with the last (absorbing) column taking the remainder when there is room to spare. There are no media breakpoints and no horizontal scrolling. The inspector, when open, is 300px at the right edge. Below 1000px it stays closed until the Details control or Ctrl+I opens it, so a row press never squeezes the listing into a 196px strip. The settings screen replaces the stage with a 200px page rail beside a scrolling page padded 24px, whose cards sit 24px apart.
+The stage is a **row of elastic columns**: every list column prefers 280px, and the columns carve up the stage's width between them — shrinking proportionally when it is tight, with the last (absorbing) column taking the remainder when there is room to spare. There are no media breakpoints and no horizontal scrolling. The inspector, when open, is 300px at the right edge and is a column of the stage, not an overlay: above 1000px a selection opens it in place, and the browse columns take the remaining width, compressing proportionally. That rebalance is deliberate — the inspector is part of browsing, and the listing is allowed to narrow before the panel refuses to open. Below 1000px it stays closed until the Details control or Ctrl+I opens it, so a row press never squeezes the listing into a 196px strip. The settings screen replaces the stage with a 200px page rail beside a scrolling page padded 24px, whose cards sit 24px apart.
 
 The window's floor is 800×600, enforced by the platform's minimum size. Below it the fixed 280px sidebar, the 440px seek row, the 320px hero, the 620px shortcut sheet and the settings path rows would clip or collapse, which is a broken frame rather than a compact one. A smaller window is a redesign, not a resize.
 
@@ -232,6 +232,8 @@ Rhythm comes from six spacing steps: 4 (a glyph beside its label inside one cont
 **The Three Bands Rule.** 56 / 280 / 88. The titlebar, the sidebar and the player bar are the frame, and the frame does not scroll with the content — the stage scrolls, the room stays put.
 
 **The Absorbing Column Rule.** Lists add columns to the right until the window runs out of room; the last column is the one that grows into the remainder, and when the stage is short of room every column shrinks proportionally instead of the stage scrolling sideways. A new column is never inserted in the middle.
+
+**The In-Flow Detail Rule.** Above 1000px the inspector is a stage column, not a floating layer: selecting a row opens it in place and the browse columns compress proportionally. Keep that rebalance; an overlay that preserves column widths would trade away the reading surface for room the design says should shrink. The 1000px gate is the only protection for a row press; below it Details or Ctrl+I opens the panel explicitly.
 
 ## Elevation & Depth
 

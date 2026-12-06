@@ -4,10 +4,10 @@
 //! ring are the same on every button.
 //!
 //! The three weights are the visual kinds: a brand-filled primary, a
-//! hairline secondary, and a danger outlined in the error ink. The three
-//! densities are the recipes the screens already paint: the settings pages'
-//! standard box, the editors' compact one, and the queue and playlist
-//! headers' dense one.
+//! hairline secondary, and a danger whose label takes the error ink on the
+//! same hairline. The three densities are the recipes the screens already
+//! paint: the settings pages' standard box, the editors' compact one, and
+//! the queue and playlist headers' dense one.
 
 use nsh_core::element::text as text_element;
 use nsh_core::prelude::*;
@@ -26,7 +26,7 @@ pub enum Weight {
     Primary,
     /// The hairline outline in secondary ink.
     Secondary,
-    /// The hairline outline in the error ink.
+    /// The hairline outline with the label in the error ink.
     Danger,
 }
 
@@ -129,31 +129,15 @@ fn compact(
     weight: Weight,
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
-    let base = view()
-        .on_press(on_press)
-        .test_id(id)
-        .label(label)
-        .flex_row()
-        .items_center()
-        .justify_center()
-        .px(px(tokens::SPACE_MD))
-        .py(px(tokens::SPACE_XS))
-        .rounded(px(tokens::RADIUS_SM))
-        .child(
-            text_element(text_label)
-                .role_label()
-                .text_color(ink(palette, weight)),
-        );
-    let element = match weight {
-        Weight::Primary => base
-            .bg(move || palette.get().brand_primary)
-            .hover_wash()
-            .hover(|s| s.bg(BRAND_400)),
-        Weight::Secondary | Weight::Danger => base
-            .hover_wash()
-            .hover(|s| s.bg(move || palette.get().row_hover)),
-    };
-    tab_ring(element, palette)
+    quiet(
+        palette,
+        id,
+        label,
+        text_label,
+        weight,
+        tokens::SPACE_MD,
+        on_press,
+    )
 }
 
 /// The queue and playlist headers' recipe: label ink in the dense box.
@@ -165,6 +149,28 @@ fn dense(
     weight: Weight,
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
+    quiet(
+        palette,
+        id,
+        label,
+        text_label,
+        weight,
+        tokens::SPACE_SM,
+        on_press,
+    )
+}
+
+/// The compact and dense recipe: label ink in a flat box with `horizontal`
+/// inset on each side.
+fn quiet(
+    palette: Signal<Palette>,
+    id: &'static str,
+    label: &'static str,
+    text_label: &'static str,
+    weight: Weight,
+    horizontal: f32,
+    on_press: impl Fn() + 'static,
+) -> impl IntoElement {
     let base = view()
         .on_press(on_press)
         .test_id(id)
@@ -172,7 +178,7 @@ fn dense(
         .flex_row()
         .items_center()
         .justify_center()
-        .px(px(tokens::SPACE_SM))
+        .px(px(horizontal))
         .py(px(tokens::SPACE_XS))
         .rounded(px(tokens::RADIUS_SM))
         .child(

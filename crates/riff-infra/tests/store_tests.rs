@@ -396,7 +396,7 @@ fn test_store_records_each_migrations_own_derived_checksum() {
         })
         .expect("reading schema_migrations must work");
 
-    let migrations = riff_infra::store::sqlite::embedded_migrations();
+    let migrations = riff_infra::store::migrations::embedded_migrations();
     assert_eq!(
         recorded.len(),
         migrations.len(),

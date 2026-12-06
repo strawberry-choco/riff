@@ -230,6 +230,7 @@ fn entity_listing(
     focus: Focus,
 ) -> impl IntoElement {
     let palette = state.palette;
+    let viewport_height = signal(0.0_f32);
     let restore_armed = stored(true);
     // The last range the list reported as viewable. A direction flip re-reads
     // the rows behind the same indices, so no new report arrives and the
@@ -265,6 +266,7 @@ fn entity_listing(
     let empty_kind = kind.clone();
     let empty = loading::or_empty(
         palette,
+        viewport_height,
         move || !state.stage_loaded(&empty_kind),
         move || {
             if root_listing {
@@ -304,6 +306,9 @@ fn entity_listing(
     .flex_1()
     .element_ref(&list)
     .test_id("entity-list")
+    .on_layout(move |bounds: &Bounds<Points>| {
+        viewport_height.set(bounds.size.height.0);
+    })
     .on_viewable_items_change(move |items: &ViewableItems| {
         if let Some(viewable) = items.viewable {
             shown.replace(viewable);

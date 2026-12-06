@@ -39,16 +39,25 @@ pub fn state(palette: Signal<crate::theme::Palette>) -> impl IntoElement {
 /// The empty slot's one chooser: the loading block while `loading` holds,
 /// the caller's empty block once the read has landed. Kept here so every
 /// listing asks the same question and no empty state can precede its read.
+/// The wrapper takes the list's viewport height, so the block centers in
+/// the listing's full body instead of at the top of a content-sized cell.
 pub fn or_empty(
     palette: Signal<crate::theme::Palette>,
+    viewport_height: Signal<f32>,
     loading: impl Fn() -> bool + 'static,
     empty: impl Fn() -> AnyElement + 'static,
 ) -> AnyElement {
-    dynamic(move || {
+    let body = dynamic(move || {
         if loading() {
             state(palette).into_element()
         } else {
             empty()
         }
-    })
+    });
+    view()
+        .w_full()
+        .h(move || px(viewport_height.get()))
+        .flex_col()
+        .child(body)
+        .into_element()
 }

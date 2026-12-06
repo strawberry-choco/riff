@@ -130,6 +130,7 @@ pub(crate) fn track_listing(
     spec: TrackListingSpec,
 ) -> impl IntoElement {
     let palette = state.palette;
+    let viewport_height = signal(0.0_f32);
     let restore_armed = stored(true);
     let TrackListingSpec {
         kind,
@@ -143,6 +144,7 @@ pub(crate) fn track_listing(
     let empty_stage = stage_id.clone();
     let empty = loading::or_empty(
         palette,
+        viewport_height,
         move || !state.stage_loaded(&empty_stage),
         move || {
             if empty_action {
@@ -191,6 +193,9 @@ pub(crate) fn track_listing(
     .flex_1()
     .element_ref(&list)
     .test_id(test_id)
+    .on_layout(move |bounds: &Bounds<Points>| {
+        viewport_height.set(bounds.size.height.0);
+    })
     .on_viewable_items_change(move |items: &ViewableItems| {
         // The report's own pair drives the window; a None report (no
         // viewable row) skips the fill. The restore reads the slot the

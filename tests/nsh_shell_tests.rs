@@ -406,6 +406,10 @@ fn the_sidebar_primes_on_a_settled_library() {
     // as the typed-path fallback.
     app.wait_for("id:empty-add-music-folder").unwrap();
     app.wait_for("id:empty-open-library-settings").unwrap();
+    let (list_x, list_y) = center_of(&app, "id:track-list");
+    let (empty_x, empty_y) = center_of(&app, "id:track-list >> id:empty-state");
+    assert!((empty_x - list_x).abs() < 1.0);
+    assert!((empty_y - list_y).abs() < 1.0);
 }
 
 /// The selection: the artists row's press lands the egui
@@ -6554,6 +6558,24 @@ fn browse_desktop_manual() -> EngineConfig {
     config
 }
 
+/// The center of one laid-out node, selected by test id.
+fn center_of(app: &Headless, selector: &str) -> (f32, f32) {
+    let id = app
+        .screen()
+        .id(selector)
+        .unwrap_or_else(|error| panic!("`{selector}` resolves: {error}"));
+    let node = app
+        .screen()
+        .layout_nodes()
+        .into_iter()
+        .find(|node| node.id == id)
+        .unwrap_or_else(|| panic!("`{selector}` is laid out"));
+    (
+        node.bounds.origin.x.0 + node.bounds.size.width.0 / 2.0,
+        node.bounds.origin.y.0 + node.bounds.size.height.0 / 2.0,
+    )
+}
+
 #[test]
 fn switching_library_sections_shows_a_loading_spinner_until_the_rows_land() {
     let mut app = Headless::start(browse_desktop_manual()).unwrap();
@@ -6581,6 +6603,10 @@ fn switching_library_sections_shows_a_loading_spinner_until_the_rows_land() {
     assert!(!spinner.hidden);
     assert!(spinner.bounds.size.width.0 > 0.0);
     assert!(spinner.bounds.size.height.0 > 0.0);
+    let (list_x, list_y) = center_of(&app, "id:entity-list");
+    let (spinner_x, spinner_y) = center_of(&app, "id:loading-state");
+    assert!((spinner_x - list_x).abs() < 1.0);
+    assert!((spinner_y - list_y).abs() < 1.0);
 
     app.run_for(Duration::from_millis(20)).unwrap();
     app.wait_for("id:column-artists >> label:Paper Lanterns")

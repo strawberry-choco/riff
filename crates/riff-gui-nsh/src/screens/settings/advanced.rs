@@ -57,7 +57,7 @@ fn interface_card(model: Stored<UiModel>, state: UiState) -> AnyElement {
                 state,
                 "settings-notifications",
                 "System notifications",
-                "Raise an OS notification when background work finishes.",
+                "Raise an OS notification when a scan finishes or playback fails.",
                 move || flags().system_notifications,
                 move |on| {
                     model.with(|m| {
@@ -214,7 +214,7 @@ fn pass_card(model: Stored<UiModel>, state: UiState) -> AnyElement {
                 .children(running().then(|| {
                     text("Running")
                         .role_label()
-                        .text_color(move || palette.get().brand_primary)
+                        .text_color(move || palette.get().brand_ink)
                 }))
                 .into_element(),
             dynamic(move || {

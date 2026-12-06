@@ -5,6 +5,7 @@ use nsh_base::input;
 use nsh_core::prelude::*;
 use riff_backend::app::MutexExt;
 use std::borrow::Cow;
+use std::time::SystemTime;
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
@@ -26,6 +27,7 @@ pub fn page(model: Stored<UiModel>, state: UiState) -> AnyElement {
             [
                 add_row(model, state).into_element(),
                 dynamic(move || path_rows(model, state)).into_element(),
+                last_scan_row(state).into_element(),
             ],
         ))
         .child(section(
@@ -186,6 +188,58 @@ fn path_rows(model: Stored<UiModel>, state: UiState) -> AnyElement {
         .into_element()
 }
 
+/// When the last full scan finished, as the sidebar view carries it: the
+/// freshness line under the folder rows (F1).
+fn last_scan_row(state: UiState) -> AnyElement {
+    let palette = state.palette;
+    view()
+        .flex_row()
+        .items_center()
+        .gap(px(tokens::SPACE_XL))
+        .py(px(tokens::SPACE_SM))
+        .test_id("library-last-scan-row")
+        .child(
+            text("Last scan")
+                .flex_1()
+                .role_body()
+                .text_color(move || palette.get().ink),
+        )
+        .child(dynamic(move || {
+            text(relative_time(
+                state.sidebar.get().last_scan,
+                SystemTime::now(),
+            ))
+            .role_body()
+            .text_color(move || palette.get().ink_2)
+            .test_id("library-last-scan")
+            .into_element()
+        }))
+        .into_element()
+}
+
+/// The age of a timestamp in the page's words: "just now", minutes, hours,
+/// then days. A `None` stamp is a library no scan has finished over.
+fn relative_time(then: Option<SystemTime>, now: SystemTime) -> String {
+    let Some(then) = then else {
+        return "Never".to_owned();
+    };
+    let age = now.duration_since(then).map_or(0, |age| age.as_secs());
+    match age {
+        0..60 => "just now".to_owned(),
+        60..3_600 => ago(age / 60, "minute"),
+        3_600..86_400 => ago(age / 3_600, "hour"),
+        _ => ago(age / 86_400, "day"),
+    }
+}
+
+fn ago(count: u64, unit: &str) -> String {
+    if count == 1 {
+        format!("1 {unit} ago")
+    } else {
+        format!("{count} {unit}s ago")
+    }
+}
+
 /// Clear Library's confirmation band.
 fn clear_band(model: Stored<UiModel>, state: UiState) -> AnyElement {
     let palette = state.palette;
@@ -301,4 +355,28 @@ fn clear_library(model: Stored<UiModel>, state: UiState) {
         Err(e) => state.settings_status.set(Some(e.to_string())),
     }
     state.clear_confirm.set(false);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn relative_time_reads_in_the_pages_unit_steps() {
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
+        let at = |secs| Some(now - Duration::from_secs(secs));
+        assert_eq!(relative_time(at(59), now), "just now");
+        assert_eq!(relative_time(at(60), now), "1 minute ago");
+        assert_eq!(relative_time(at(120), now), "2 minutes ago");
+        assert_eq!(relative_time(at(3_600), now), "1 hour ago");
+        assert_eq!(relative_time(at(90_000), now), "1 day ago");
+        assert_eq!(relative_time(at(200_000), now), "2 days ago");
+        assert_eq!(
+            relative_time(Some(now + Duration::from_secs(5)), now),
+            "just now",
+            "a clock-skewed future stamp never reads as negative"
+        );
+        assert_eq!(relative_time(None, now), "Never");
+    }
 }

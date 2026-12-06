@@ -40,7 +40,7 @@ fn license_row(state: UiState) -> impl IntoElement {
                 .label("Open the Apache-2.0 license")
                 .role_body()
                 .underline()
-                .text_color(move || palette.get().brand_primary)
+                .text_color(move || palette.get().brand_ink)
                 .hover_wash()
                 .hover(|s| s.text_color(move || palette.get().ink)),
             palette,

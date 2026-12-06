@@ -210,6 +210,13 @@ pub(crate) fn BridgeProbeApp() -> impl IntoElement {
 
     let views = SessionViews::new(Box::new(query), Box::new(playlist.clone()));
 
+    // The scan front end, kept as a handle so a trigger can queue the
+    // outcomes the pump will poll.
+    let scans = MockScans::default();
+    let scans_progress = scans.clone();
+    let scans_complete = scans.clone();
+    let scans_fail = scans.clone();
+
     let runtime = AppRuntime {
         playback,
         library: Arc::new(Mutex::new(LibrarySession::default())),
@@ -217,7 +224,7 @@ pub(crate) fn BridgeProbeApp() -> impl IntoElement {
         ui_transport: Box::new(ChannelTransport::new(cmd_tx.clone())),
         tray_transport: ChannelTransport::new(unbounded().0),
         preferences: Preferences::default(),
-        scans: Box::new(MockScans::default()),
+        scans: Box::new(scans),
         watcher_manager: Arc::new(Mutex::new(None)),
         quit_flag: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         settings: Box::new(MockSettingsStore::with_shared_calls(settings_log)),
@@ -328,6 +335,10 @@ pub(crate) fn BridgeProbeApp() -> impl IntoElement {
             .test_id("notice"),
         )
         .child(
+            text(move || format!("status {}", state.action_status.get().unwrap_or_default()))
+                .test_id("scan-status"),
+        )
+        .child(
             view()
                 .flex_row()
                 .flex_wrap()
@@ -405,6 +416,39 @@ pub(crate) fn BridgeProbeApp() -> impl IntoElement {
                         .test_id("query")
                         .on_press(move || search::query_input(model_for_query, "probe"))
                         .child(text("Query")),
+                )
+                .child(
+                    button()
+                        .test_id("scan-progress")
+                        .on_press(move || {
+                            scans_progress.queue(riff_backend::app::ScanOutcome::Progress {
+                                path: std::path::PathBuf::from("/music"),
+                                files_found: 1_234,
+                            });
+                        })
+                        .child(text("ScanProgress")),
+                )
+                .child(
+                    button()
+                        .test_id("scan-complete")
+                        .on_press(move || {
+                            scans_complete.queue(riff_backend::app::ScanOutcome::Complete {
+                                path: std::path::PathBuf::from("/music"),
+                                total_files: 1_234,
+                            });
+                        })
+                        .child(text("ScanComplete")),
+                )
+                .child(
+                    button()
+                        .test_id("scan-fail")
+                        .on_press(move || {
+                            scans_fail.queue(riff_backend::app::ScanOutcome::Failed {
+                                path: std::path::PathBuf::from("/music"),
+                                reason: "disk unavailable".to_owned(),
+                            });
+                        })
+                        .child(text("ScanFail")),
                 ),
         )
 }
@@ -425,6 +469,27 @@ fn start_probe() -> Headless {
         .expect("headless probe starts");
     app.wait_for("text:/^stopped/").expect("initial readout");
     app
+}
+
+#[test]
+fn scan_outcomes_reach_the_status_line_and_the_notice_log() {
+    let mut app = start_probe();
+
+    app.press("id:scan-progress").unwrap();
+    app.wait_for("text:status Scanning 1,234 files\u{2026}")
+        .expect("progress sets the scan line");
+
+    app.press("id:scan-complete").unwrap();
+    app.wait_for("text:status Scanned 1,234 files")
+        .expect("completion replaces the progress line");
+    app.wait_for("text:notice Scanned 1,234 files in /music")
+        .expect("completion appends one scan notice");
+
+    app.press("id:scan-fail").unwrap();
+    app.wait_for("text:status Scan failed: disk unavailable")
+        .expect("failure replaces the line");
+    app.wait_for("text:notice Scan failed in /music: disk unavailable")
+        .expect("failure appends one error notice");
 }
 
 #[test]

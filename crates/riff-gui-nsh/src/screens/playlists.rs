@@ -16,7 +16,7 @@ use std::path::Path;
 use nsh_core::element::desktop::popup_menu_at;
 use nsh_core::prelude::*;
 use riff_backend::app::MutexExt;
-use riff_backend::app::state::ViewMode;
+use riff_backend::app::state::{LibrarySection, ViewMode};
 use riff_backend::domain::{PlaylistId, TrackId};
 
 use crate::bridge::UiModel;
@@ -26,6 +26,7 @@ use crate::components::track_row::{RowMode, TrackRowView, row_of_in, select_trac
 use crate::menus::track::{self, TrackMenuSubject};
 use crate::model::{PlaylistDetail, PlaylistRowView, reads};
 use crate::shell::actions::RowVerb;
+use crate::shell::sidebar::{self, SidebarTarget};
 use crate::shell::{Focus, Slot, tab_ring};
 use crate::theme::icons::{Icon, icon};
 use crate::theme::motion::MotionWash;
@@ -291,10 +292,27 @@ fn body(model: Stored<UiModel>, state: UiState, focus: Focus, list: ElementRef) 
         return view()
             .flex_1()
             .p(px(tokens::SPACE_LG))
-            .child(empty_state::state(
+            .child(empty_state::state_with_action(
                 palette,
                 "This playlist is empty",
-                || "Right-click a track and choose Add to Playlist.".to_owned(),
+                || {
+                    "Right-click a track, or press Shift+F10, and choose Add to Playlist."
+                        .to_owned()
+                },
+                move || {
+                    crate::screens::settings::primary_row(
+                        state,
+                        "playlist-browse-all",
+                        "Browse All Tracks",
+                        move || {
+                            sidebar::apply(
+                                model,
+                                SidebarTarget::Section(LibrarySection::AllTracks),
+                            );
+                        },
+                    )
+                    .into_element()
+                },
             ))
             .into_element();
     }
@@ -635,11 +653,12 @@ pub fn reorder(model: Stored<UiModel>, playlist: PlaylistId, from: usize, to: us
     }
     let moved = ids.remove(from);
     ids.insert(to, moved);
-    model.with(|m| {
-        if let Err(e) = m.rt.playlists.reorder_playlist_entries(&playlist, &ids) {
-            tracing::warn!("Failed to reorder the playlist: {e}");
-        }
-    });
+    let status = model.with(|m| m.signals().action_status);
+    let outcome = model.with(|m| m.rt.playlists.reorder_playlist_entries(&playlist, &ids));
+    if let Err(e) = outcome {
+        tracing::warn!("Failed to reorder the playlist: {e}");
+        status.set(Some(format!("Could not reorder the playlist: {e}")));
+    }
 }
 
 /// One playlist entry's keyboard verbs. The row is resolved through the same

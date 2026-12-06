@@ -161,15 +161,31 @@ pub fn screen(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                 .p(px(tokens::SPACE_LG))
                 .gap(px(tokens::SPACE_MD))
                 .child(name_band(model, state))
-                .child(dynamic(move || tree(model, state)))
-                .child(dynamic(move || status_line(state)))
-                .child(save_cancel_row(model, state)),
+                .child(dynamic(move || tree(model, state))),
         )
+        .child(footer(model, state))
         .child(dynamic(move || discard_band(state)))
 }
 
-/// The editor header: the surface's name and Back. Save lives once, at the
-/// bottom of the column, beside Cancel.
+/// The fixed footer under the scroll: the store's refusal of the whole
+/// write, then the editor's only Save beside Cancel, so a long rule tree
+/// never buries the commit.
+fn footer(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
+    let palette = state.palette;
+    view()
+        .flex_col()
+        .gap(px(tokens::SPACE_SM))
+        .px(px(tokens::SPACE_LG))
+        .py(px(tokens::SPACE_MD))
+        .border_t(px(tokens::BORDER_HAIRLINE))
+        .border_color(move || palette.get().line)
+        .test_id("smart-editor-footer")
+        .child(dynamic(move || status_line(state)))
+        .child(save_cancel_row(model, state))
+}
+
+/// The editor header: the surface's name and Back. Save lives once, in the
+/// footer under the scroll, beside Cancel.
 fn header(state: UiState) -> impl IntoElement {
     let palette = state.palette;
     view()
@@ -225,7 +241,8 @@ fn name_band(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                         .test_id("smart-name")
                         .label("Playlist name")
                         .role_body()
-                        .w(px(tokens::EDITOR_WELL_W))
+                        .flex_1()
+                        .max_w(px(tokens::EDITOR_NAME_W))
                         .p(px(tokens::SPACE_SM))
                         .rounded(px(tokens::RADIUS_SM))
                         .bg(move || palette.get().surface_2)
@@ -1369,7 +1386,7 @@ fn icon_button_turned(
     )
 }
 
-/// The Save/Cancel line at the bottom of the column — the editor's only Save.
+/// The Save/Cancel line in the fixed footer: the editor's only Save.
 fn save_cancel_row(model: Stored<UiModel>, state: UiState) -> AnyElement {
     let palette = state.palette;
     view()

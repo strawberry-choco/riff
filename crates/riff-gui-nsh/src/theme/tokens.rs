@@ -135,6 +135,9 @@ pub const SETTINGS_RAIL_W: f32 = 200.0;
 /// 200 px; a numeric well is half of it and a duration well a third, so the
 /// form's three duration wells sit beside each other.
 pub const EDITOR_WELL_W: f32 = 200.0;
+/// The smart-list editor's name field: 480 px, wide enough for a real name
+/// without spanning the whole form.
+pub const EDITOR_NAME_W: f32 = 480.0;
 /// Width of the collapsible inspector (the former selection panel).
 pub const INSPECTOR_WIDTH: f32 = 300.0;
 /// The inspector header's close target: 24 px square — the header's own
@@ -144,6 +147,9 @@ pub const INSPECTOR_CLOSE: f32 = 24.0;
 /// gloss measured against the inspector's 300 px column rather than the
 /// window, so a bubble never outgrows the surface that raised it.
 pub const TOOLTIP_MAX_W: f32 = 220.0;
+/// The widest an empty state's title or hint wraps: 360 px, so a first-run
+/// sentence stays a signpost rather than a paragraph across the stage.
+pub const EMPTY_TEXT_MAX_W: f32 = 360.0;
 /// Height of a track-listing row, and the row estimate the virtual list
 /// lays unmeasured rows out with (the plan's N6 line).
 pub const ROW_H: f32 = 44.0;

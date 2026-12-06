@@ -4,7 +4,7 @@
 //! painting blank chrome. The rest pin the port against drift from the
 //! values the egui store ships.
 
-use nsh_core::color::rgba;
+use nsh_core::color::{Hsla, rgba};
 use riff_gui_nsh::theme::icons::Icon;
 use riff_gui_nsh::theme::palette;
 use riff_gui_nsh::theme::tokens;
@@ -13,7 +13,7 @@ use riff_gui_nsh::theme::{Palette, Variant};
 /// Every color slot with its name, read through one accessor table. The
 /// table's completeness is enforced by `every_slot_is_listed`'s exhaustive
 /// destructure, not by this doc comment.
-fn slots(p: &Palette) -> [(&'static str, nsh_core::color::Hsla); 18] {
+fn slots(p: &Palette) -> [(&'static str, nsh_core::color::Hsla); 19] {
     [
         ("background", p.background),
         ("surface_row", p.surface_row),
@@ -27,6 +27,7 @@ fn slots(p: &Palette) -> [(&'static str, nsh_core::color::Hsla); 18] {
         ("line", p.line),
         ("border", p.border),
         ("brand_primary", p.brand_primary),
+        ("brand_ink", p.brand_ink),
         ("on_brand", p.on_brand),
         ("success", p.success),
         ("warning", p.warning),
@@ -58,6 +59,7 @@ fn every_slot_is_listed() {
         line,
         border,
         brand_primary,
+        brand_ink,
         on_brand,
         success,
         warning,
@@ -67,7 +69,7 @@ fn every_slot_is_listed() {
     } = p;
     // The table and the struct agree; resolving them again through
     // `slots` keeps the two lists one and the same source of truth.
-    assert_eq!(slots(&p).len(), 18);
+    assert_eq!(slots(&p).len(), 19);
     let _ = (
         dark,
         high_contrast,
@@ -83,6 +85,7 @@ fn every_slot_is_listed() {
         line,
         border,
         brand_primary,
+        brand_ink,
         on_brand,
         success,
         warning,
@@ -174,6 +177,76 @@ fn light_mirrors_dark_and_brand_is_family_invariant() {
     // Brand amber is identical in both families (ADR 0004).
     assert_eq!(light.brand_primary, dark.brand_primary);
     assert_eq!(light.brand_primary, palette::BRAND_500);
+}
+
+/// The brand's fill stays one family; its ink does not. Light deepens the
+/// text, icon and rail tone so a playing title, wordmark or radio clears the
+/// AA floor the fill cannot reach on a light panel.
+#[test]
+fn the_brand_ink_deepens_in_light() {
+    assert_eq!(Palette::dark().brand_ink, palette::BRAND_500);
+    assert_eq!(
+        Palette::of(Variant::HighContrastDark).brand_ink,
+        palette::BRAND_500
+    );
+    assert_eq!(Palette::light().brand_ink, palette::BRAND_INK_LIGHT);
+    assert_eq!(
+        Palette::of(Variant::HighContrastLight).brand_ink,
+        palette::BRAND_INK_LIGHT
+    );
+    assert_eq!(
+        Palette::light().brand_primary,
+        Palette::dark().brand_primary,
+        "the light split moves ink, never the fill"
+    );
+}
+
+/// The fills brand ink paints on, in the six planes the palette exposes. The
+/// hover wash is translucent in light, so it is composited over the row plane
+/// it paints on: contrast reads the colour the screen shows, not the layer's
+/// own channels.
+fn brand_ink_fills(p: &Palette) -> [(&'static str, Hsla); 6] {
+    [
+        ("background", p.background),
+        ("surface", p.surface),
+        ("surface_2", p.surface_2),
+        ("surface_3", p.surface_3),
+        ("row_hover", p.surface_row.blend(p.row_hover)),
+        ("surface_row", p.surface_row),
+    ]
+}
+
+/// Brand ink carries text, icons and rails at 4.5:1 in all four variants.
+/// This is the guard the light family lacked: the fill value that used to
+/// paint a playing title read 1.89:1 to 2.37:1 there, and no test measured.
+#[test]
+fn brand_ink_clears_the_text_floor_on_every_fill() {
+    for variant in Variant::ALL {
+        let p = Palette::of(variant);
+        for (name, fill) in brand_ink_fills(&p) {
+            let ratio = p.brand_ink.contrast_ratio(fill);
+            assert!(
+                ratio >= 4.5,
+                "{variant:?}: brand_ink on {name} reads {ratio:.2}:1, under the 4.5:1 text floor"
+            );
+        }
+    }
+}
+
+/// The same tone also paints UI marks that carry no text, so it holds the
+/// stricter list's lower 3:1 mark floor as well.
+#[test]
+fn brand_ink_clears_the_ui_mark_floor_on_every_fill() {
+    for variant in Variant::ALL {
+        let p = Palette::of(variant);
+        for (name, fill) in brand_ink_fills(&p) {
+            let ratio = p.brand_ink.contrast_ratio(fill);
+            assert!(
+                ratio >= 3.0,
+                "{variant:?}: brand_ink on {name} reads {ratio:.2}:1, under the 3:1 UI floor"
+            );
+        }
+    }
 }
 
 /// The ported literals: representative slots pinned to the hexes the egui

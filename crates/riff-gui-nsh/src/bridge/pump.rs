@@ -28,12 +28,15 @@
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use nsh_core::element::{Stored, set_interval};
 use riff_backend::app::MutexExt;
-use riff_backend::app::events::{BackendEvent, NoticePayload};
-use riff_backend::app::state::{PlaybackSession, PlaybackState, RepeatMode, TrackSort};
+use riff_backend::app::ScanOutcome;
+use riff_backend::app::events::{BackendEvent, NoticePayload, NoticeSeverity, NoticeSource};
+use riff_backend::app::state::{
+    LibraryStatus, PlaybackSession, PlaybackState, RepeatMode, TrackSort,
+};
 use riff_backend::composition::AppRuntime;
 
 use crate::bridge::covers::{CoverArrival, CoverCache};
@@ -52,6 +55,10 @@ pub(crate) const UP_NEXT_LIMIT: usize = 50;
 
 /// The pump tick's period: the plan's 16 ms.
 const TICK: Duration = Duration::from_millis(16);
+
+/// How long a scan's line stays in the handler status slot after the last
+/// outcome. The tick clears its own line only (F1).
+const ACTION_STATUS_TTL: Duration = Duration::from_secs(8);
 
 /// What one tick decided to write. Built inside the `stored` borrow, applied
 /// outside it.
@@ -80,6 +87,10 @@ struct TickOutcome {
     pass_status: Option<String>,
     track_sort: Option<TrackSort>,
     entity_desc: Option<(bool, bool)>,
+    /// The scan line to write, and the line the timeout may clear when the
+    /// slot still holds exactly that text.
+    action_status: Option<String>,
+    action_status_clear: Option<String>,
 }
 
 /// The content identity a stage rebuild is keyed against: the column plan,
@@ -128,6 +139,10 @@ pub(crate) struct PumpCache {
     pass_progress: (usize, usize),
     pass_status: Option<String>,
     cache_status: Option<String>,
+    /// The scan line the pump last wrote and when it goes stale. The
+    /// deadline clears the pump's own line, never a handler's newer one.
+    action_status_until: Option<Instant>,
+    action_status_text: Option<String>,
 }
 
 impl PumpCache {
@@ -157,7 +172,20 @@ impl PumpCache {
             pass_progress: (0, 0),
             pass_status: None,
             cache_status: None,
+            action_status_until: None,
+            action_status_text: None,
         }
+    }
+
+    /// Append one typed notice to the history and hand back the whole log —
+    /// the shape the notices signal holds. The bound is the signal's own
+    /// (`NOTICE_HISTORY`), so the ring and the OS notifier agree.
+    fn push_notice(&mut self, notice: NoticePayload) -> Vec<NoticePayload> {
+        self.notice_log.push_back(notice);
+        while self.notice_log.len() > crate::bridge::state::NOTICE_HISTORY {
+            self.notice_log.pop_front();
+        }
+        self.notice_log.iter().cloned().collect()
     }
 }
 
@@ -339,6 +367,14 @@ pub fn install(model: Stored<UiModel>) {
         if let Some(status) = outcome.pass_status {
             sigs.pass_status.set(Some(status));
         }
+        if let Some(status) = outcome.action_status {
+            sigs.action_status.set(Some(status));
+        }
+        if let Some(expected) = outcome.action_status_clear
+            && sigs.action_status.get_untracked().as_deref() == Some(expected.as_str())
+        {
+            sigs.action_status.set(None);
+        }
         if outcome.covers_arrived {
             // `update` always notifies, which is right here: the count only
             // moves when covers landed (P0 correction 9).
@@ -352,6 +388,20 @@ pub fn install(model: Stored<UiModel>) {
 /// A–Z controls write.
 fn entity_desc_of(stage: &StageKind, (root, drill): (bool, bool)) -> bool {
     if stage.is_root_listing() { root } else { drill }
+}
+
+/// `12340` as `"12,340"`: the scan status line's and its notice's count
+/// format.
+fn grouped_digits(value: usize) -> String {
+    let digits = value.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    out
 }
 
 /// One tick: read the backend, decide what moved, return the writes.
@@ -387,6 +437,8 @@ fn tick(
         pass_status: None,
         track_sort: None,
         entity_desc: None,
+        action_status: None,
+        action_status_clear: None,
     };
     let mut sidebar_dirty = cache.primed;
 
@@ -395,11 +447,7 @@ fn tick(
     for event in rt.backend_events.lock_or_recover().events() {
         match event {
             BackendEvent::TypedNotice(notice) => {
-                cache.notice_log.push_back(notice);
-                while cache.notice_log.len() > crate::bridge::state::NOTICE_HISTORY {
-                    cache.notice_log.pop_front();
-                }
-                outcome.notices = Some(cache.notice_log.iter().cloned().collect());
+                outcome.notices = Some(cache.push_notice(notice));
             }
             BackendEvent::LibraryChanged { generation } => {
                 if generation > cache.library_generation {
@@ -411,6 +459,72 @@ fn tick(
                 }
             }
         }
+    }
+
+    // 1b. The Library Scan's outcomes (F1): the worker publishes progress,
+    //     completion and failure through `Scans::poll`, and this is the one
+    //     drain. Readiness lands before the path views and the sidebar read
+    //     it, so a scan's row, last-scan time, status line and notice move
+    //     on the same tick.
+    let mut scan_status: Option<String> = None;
+    let mut scan_notices: Vec<NoticePayload> = Vec::new();
+    let scan_outcomes = rt.scans.poll();
+    if !scan_outcomes.is_empty() {
+        let mut library = rt.library.lock_or_recover();
+        for scan_outcome in scan_outcomes {
+            match scan_outcome {
+                ScanOutcome::Progress { path, files_found } => {
+                    library
+                        .library_paths
+                        .report_readiness(&path, LibraryStatus::Scanning { files_found });
+                    scan_status = Some(format!(
+                        "Scanning {} files\u{2026}",
+                        grouped_digits(files_found)
+                    ));
+                }
+                ScanOutcome::Complete { path, total_files } => {
+                    library
+                        .library_paths
+                        .report_readiness(&path, LibraryStatus::Scanned(total_files));
+                    let line = format!("Scanned {} files", grouped_digits(total_files));
+                    scan_notices.push(NoticePayload {
+                        severity: NoticeSeverity::Info,
+                        source: NoticeSource::Scan,
+                        message: format!("{line} in {}", path.display()),
+                    });
+                    scan_status = Some(line);
+                }
+                ScanOutcome::Failed { path, reason } => {
+                    // A failed scan must not leave the row claiming to still
+                    // scan; the failure line and notice carry the reason.
+                    library
+                        .library_paths
+                        .report_readiness(&path, LibraryStatus::Idle);
+                    scan_notices.push(NoticePayload {
+                        severity: NoticeSeverity::Error,
+                        source: NoticeSource::Scan,
+                        message: format!("Scan failed in {}: {reason}", path.display()),
+                    });
+                    scan_status = Some(format!("Scan failed: {reason}"));
+                }
+            }
+        }
+        sidebar_dirty = true;
+    }
+    for notice in scan_notices {
+        outcome.notices = Some(cache.push_notice(notice));
+    }
+    // The scan line replaces the handler line that preceded it (the stale
+    // "Added library path, scanning…"), and the deadline clears only the
+    // text the pump itself wrote.
+    let now = Instant::now();
+    if let Some(status) = scan_status {
+        cache.action_status_until = Some(now + ACTION_STATUS_TTL);
+        cache.action_status_text = Some(status.clone());
+        outcome.action_status = Some(status);
+    } else if cache.action_status_until.is_some_and(|at| now >= at) {
+        outcome.action_status_clear = cache.action_status_text.take();
+        cache.action_status_until = None;
     }
 
     // 2. Playback: one lock, a cheap comparison, and — every tick, because

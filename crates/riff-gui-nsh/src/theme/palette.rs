@@ -12,8 +12,9 @@
 //!
 //! The two families and the High Contrast token-set variant keep the
 //! source's structure: light derives by rule (surfaces mirror channel-wise,
-//! ink flips its faintness order, brand amber is unchanged), and High
-//! Contrast is a variant over each base, never a third design.
+//! ink flips its faintness order, brand fill is unchanged and brand ink
+//! deepens), and High Contrast is a variant over each base, never a third
+//! design.
 
 use nsh_core::color::{Hsla, rgba};
 
@@ -50,16 +51,22 @@ pub const LINE: Hsla = rgba(0xffff_ff14).to_hsla();
 /// `--riff-border` — `rgba(255, 255, 255, 0.10)` on dark, widget borders.
 pub const BORDER: Hsla = rgba(0xffff_ff1a).to_hsla();
 
-/// `--riff-brand-500` — `#f0821e`, the primary brand color, identical in
+/// `--riff-brand-500` — `#f0821e`, the primary brand fill, identical in
 /// both families (ADR 0004).
 pub const BRAND_500: Hsla = rgba(0xf082_1eff).to_hsla();
+
+/// The light family's brand ink — `#9a3412`, the deep end of the amber
+/// family. Light surfaces need a text- and icon-weight brand at 4.5:1, which
+/// the fill's `#f0821e` cannot reach on any of them; the dark families keep
+/// [`BRAND_500`] because it already clears the floor there.
+pub const BRAND_INK_LIGHT: Hsla = rgba(0x9a34_12ff).to_hsla();
 
 /// `--riff-brand-400` — `#ffb833`, the brand gradient's light end.
 pub const BRAND_400: Hsla = rgba(0xffb8_33ff).to_hsla();
 
 /// The brand gradient's stops in paint order: the light rung first, the
 /// primary second. Both stops are plain consts, not [`Palette`] slots, on
-/// the source's argument: brand amber is family-invariant, so a
+/// the source's argument: the brand fill is family-invariant, so a
 /// per-family slot for it would be a lie.
 pub const BRAND_GRADIENT: [Hsla; 2] = [BRAND_400, BRAND_500];
 
@@ -157,7 +164,13 @@ pub struct Palette {
     /// Widget borders (`--riff-border`).
     pub border: Hsla,
     /// Primary brand fill (`--riff-primary`, brand-500 in both palettes).
+    /// Fills that carry `on_brand` text, and the switch's on track, read
+    /// this slot; text, icons and rails read [`Self::brand_ink`].
     pub brand_primary: Hsla,
+    /// Text, icon and rail brand (`--riff-brand-ink`): [`BRAND_500`] on the
+    /// dark families, [`BRAND_INK_LIGHT`] on the light ones, so a brand
+    /// wordmark, playing title, radio or rail clears WCAG AA in both.
+    pub brand_ink: Hsla,
     /// Text painted on brand fills (`--riff-primary-foreground`).
     pub on_brand: Hsla,
     /// Success status (`--riff-state-success`).
@@ -197,6 +210,7 @@ impl Palette {
             line: LINE,
             border: BORDER,
             brand_primary: BRAND_500,
+            brand_ink: BRAND_500,
             on_brand: SURFACE_BG,
             success: STATE_SUCCESS,
             warning: STATE_WARNING,
@@ -209,9 +223,9 @@ impl Palette {
     /// The light palette derived by rule per ADR 0004, with the source's
     /// chosen exceptions: surfaces mirror channel-wise (the warm cast flips
     /// to cool), ink flips its faintness order, lines flip white to black at
-    /// unchanged alphas, brand amber is untouched, and the muted ink rungs,
-    /// `warning` and `error` are chosen against the light surfaces directly
-    /// because each of them carries text there.
+    /// unchanged alphas, brand fill is untouched, brand ink deepens, and the
+    /// muted ink rungs, `warning` and `error` are chosen against the light
+    /// surfaces directly because each of them carries text there.
     #[must_use]
     pub const fn light() -> Self {
         Self {
@@ -239,6 +253,9 @@ impl Palette {
             line: rgba(0x0000_0014).to_hsla(),
             border: rgba(0x0000_001a).to_hsla(),
             brand_primary: BRAND_500,
+            // The fill stays family-invariant; the ink deepens because a
+            // wordmark or playing title in #f0821e reads under 3:1 here.
+            brand_ink: BRAND_INK_LIGHT,
             on_brand: SURFACE_BG,
             success: STATE_SUCCESS,
             // Warning carries text, and bright yellow on a light panel reads

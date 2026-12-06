@@ -174,7 +174,7 @@ fn section_title(palette: Signal<Palette>, title: &str) -> impl IntoElement {
 
 /// One palette slot's name and its accessor, the table the color section
 /// renders.
-type SlotTable = [(&'static str, fn(&Palette) -> Hsla); 18];
+type SlotTable = [(&'static str, fn(&Palette) -> Hsla); 19];
 
 /// Every color slot of the active palette: swatch, slot name, resolved hex.
 /// Each swatch reads the signal, so the section is the palette switch made
@@ -193,6 +193,7 @@ fn colors_section(palette: Signal<Palette>) -> impl IntoElement {
         ("line", |p| p.line),
         ("border", |p| p.border),
         ("brand_primary", |p| p.brand_primary),
+        ("brand_ink", |p| p.brand_ink),
         ("on_brand", |p| p.on_brand),
         ("success", |p| p.success),
         ("warning", |p| p.warning),

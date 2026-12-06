@@ -150,7 +150,17 @@ fn body(model: Stored<UiModel>, state: UiState) -> AnyElement {
                 move || track.metadata.display_title(&track.file_path)
             })
             .role_display()
-            .truncate()
+            .number_of_lines(2u32)
+            .tooltip(
+                dynamic({
+                    let track = Arc::clone(&track);
+                    move || {
+                        title_bubble(palette, track.metadata.display_title(&track.file_path))
+                            .into_element()
+                    }
+                })
+                .into_element(),
+            )
             .test_id("now-playing-title"),
         )
         .child(
@@ -177,6 +187,24 @@ fn body(model: Stored<UiModel>, state: UiState) -> AnyElement {
         )
         .child(seek_row(model, state))
         .into_element()
+}
+
+/// The unclamped title, shown while the pointer rests on the two-line hero
+/// title or the keyboard focus lands there.
+fn title_bubble(palette: Signal<crate::theme::Palette>, title: String) -> impl IntoElement {
+    view()
+        .max_w(px(tokens::TOOLTIP_MAX_W))
+        .p(px(tokens::SPACE_MD))
+        .rounded(px(tokens::RADIUS_MD))
+        .border(px(tokens::BORDER_HAIRLINE))
+        .border_color(move || palette.get().border)
+        .bg(move || palette.get().surface_2)
+        .test_id("now-playing-title-tooltip")
+        .child(
+            text(title)
+                .role_label()
+                .text_color(move || palette.get().ink_2),
+        )
 }
 
 /// The `album · album artist` line, only the parts the tags carry.

@@ -229,6 +229,8 @@ pub fn row_of_in(
     let album_facts = facts.clone();
     let duration_facts = facts.clone();
     let playing_tint = playing.clone();
+    let label_facts = facts.clone();
+    let label_playing = playing.clone();
 
     // The leading cells follow the listing's context: the number stands where
     // the art would in an album's own list — the album is pictured beside the
@@ -263,6 +265,7 @@ pub fn row_of_in(
         .px(px(tokens::SPACE_SM))
         .rounded(px(tokens::RADIUS_SM))
         .test_id("track-row")
+        .label(move || composed_label(&label_facts(), label_playing()))
         .accessibility_state(move || AccessibilityState {
             selected: selected_a11y(),
             ..AccessibilityState::default()
@@ -374,7 +377,7 @@ fn columns(
             .truncate()
             .text_color(move || {
                 if playing() {
-                    palette.get().brand_primary
+                    palette.get().brand_ink
                 } else {
                     palette.get().ink
                 }
@@ -409,6 +412,33 @@ fn columns(
         .flex_row()
         .gap(px(tokens::SPACE_SM))
         .children(cells)
+}
+
+/// The row's composed accessible name: the columns it paints, then the
+/// states it paints. The heart stays its own checkable stop, so a reader
+/// hears the row as one line and then the control that changes it.
+fn composed_label(row: &TrackRowView, playing: bool) -> String {
+    let mut parts: Vec<String> = Vec::with_capacity(7);
+    if !row.title.is_empty() {
+        parts.push(row.title.clone());
+    }
+    if !row.artist.is_empty() {
+        parts.push(row.artist.clone());
+    }
+    if !row.album.is_empty() {
+        parts.push(row.album.clone());
+    }
+    parts.push(crate::components::time::duration(row.duration));
+    if row.favorite {
+        parts.push("favorite".to_owned());
+    }
+    if playing {
+        parts.push("playing".to_owned());
+    }
+    if row.missing {
+        parts.push("missing".to_owned());
+    }
+    parts.join(", ")
 }
 
 /// The row's tail: the missing marker, the playing marker, the duration.
@@ -473,7 +503,7 @@ fn tail(
 }
 
 /// The favorite cell: the heart the egui row carries in its leading cell —
-/// the filled glyph and brand tint when the track IS a favorite, the
+/// the filled glyph and primary ink when the track IS a favorite, the
 /// outline glyph and muted ink when not, and a press commits the flip (the
 /// egui heart's same durable write, whose committed mutation bumps the
 /// generation the pump answers).
@@ -537,7 +567,7 @@ fn favorite_cell(
             },
             move || {
                 if tint_facts().favorite {
-                    palette.get().brand_primary
+                    palette.get().ink
                 } else {
                     palette.get().ink_3
                 }
@@ -565,7 +595,7 @@ fn missing_marker(palette: Signal<crate::theme::Palette>) -> impl IntoElement {
 fn now_playing_marker(palette: Signal<crate::theme::Palette>) -> impl IntoElement {
     text("\u{25b6}")
         .text_size(px(tokens::PLACEHOLDER_GLYPH))
-        .text_color(move || palette.get().brand_primary)
+        .text_color(move || palette.get().brand_ink)
         .test_id("row-playing")
 }
 
@@ -634,5 +664,21 @@ mod tests {
             "",
             "the library listing builds no sequence cell"
         );
+    }
+
+    #[test]
+    fn the_label_composes_every_fact_the_row_paints() {
+        let mut row = view_at(0, None);
+        row.favorite = true;
+        assert_eq!(
+            composed_label(&row, true),
+            "A Track, An Artist, An Album, 3:21, favorite, playing"
+        );
+        row.missing = true;
+        assert_eq!(
+            composed_label(&row, false),
+            "A Track, An Artist, An Album, 3:21, favorite, missing"
+        );
+        assert_eq!(composed_label(&TrackRowView::blank(0), false), "-");
     }
 }

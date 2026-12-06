@@ -68,8 +68,11 @@ pub fn cancel(model: Stored<UiModel>) {
 }
 
 /// The mounted editor's poller: pairs each finished outcome with the file
-/// its request named and settles the status when none are left. Installed
-/// once by the inspector's mount; idle ticks cost one signal read.
+/// its request named and settles the status when none are left. A settled
+/// save leaves the form mounted with its status line, so the outcome the
+/// user just asked for stays on screen; Cancel or a selection move closes
+/// it. Installed once by the inspector's mount; idle ticks cost one signal
+/// read.
 pub fn install(model: Stored<UiModel>, state: UiState) {
     set_interval(POLL, move || {
         if !state.tag_saving.get() {
@@ -102,9 +105,6 @@ pub fn install(model: Stored<UiModel>, state: UiState) {
         if pending.is_empty() {
             state.tag_saving.set(false);
             state.tag_status.set(Some(status_line(saved, &failures)));
-            if failures.is_empty() {
-                state.tag_edit.set(None);
-            }
         }
     });
 }
@@ -249,7 +249,13 @@ pub fn form(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
             };
             text(move || status.clone())
                 .role_label()
-                .text_color(move || palette.get().ink_2)
+                .text_color(move || {
+                    if state.tag_failures.get().is_empty() {
+                        palette.get().ink_2
+                    } else {
+                        palette.get().error
+                    }
+                })
                 .test_id("tag-status")
                 .into_element()
         }))

@@ -339,7 +339,7 @@ pub fn seek_parts(
         .range_class("h-full")
         .range_style(|s| {
             s.rounded(px(tokens::RADIUS_FULL))
-                .bg(move || palette.get().brand_primary)
+                .bg(move || palette.get().brand_ink)
         })
         .thumb_class("opacity-0 group-hover:opacity-100 group-active:opacity-100")
         .thumb_style(|s| {
@@ -643,7 +643,7 @@ pub fn volume_parts(
         .range_class("h-full")
         .range_style(|s| {
             s.rounded(px(tokens::RADIUS_FULL))
-                .bg(move || palette.get().brand_primary)
+                .bg(move || palette.get().brand_ink)
         })
         .thumb_style(|s| {
             s.w(px(tokens::PLAYERBAR_VOLUME_THUMB))
@@ -701,14 +701,14 @@ fn ghost(
 ) -> impl IntoElement {
     let rest = move || {
         if active() {
-            palette.get().brand_primary
+            palette.get().brand_ink
         } else {
             palette.get().ink_2
         }
     };
     let hot = move || {
         if active() {
-            palette.get().brand_primary
+            palette.get().brand_ink
         } else {
             palette.get().ink
         }

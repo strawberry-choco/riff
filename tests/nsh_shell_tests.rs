@@ -398,9 +398,14 @@ fn the_sidebar_primes_on_a_settled_library() {
     // the user playlist's entry count.
     app.wait_for("text:sidebar 2 1 1 1 0 smart 4 playlists Mix(3)")
         .unwrap();
-    app.wait_for("label:Mix (3)").unwrap();
+    app.wait_for("label:Mix").unwrap();
+    app.wait_for("id:nav-list-mix >> text:3").unwrap();
     app.wait_for("label:All Tracks").unwrap();
     app.wait_for("label:Favorites").unwrap();
+    // The first-run block adds a folder directly; Settings stays beside it
+    // as the typed-path fallback.
+    app.wait_for("id:empty-add-music-folder").unwrap();
+    app.wait_for("id:empty-open-library-settings").unwrap();
 }
 
 /// The selection: the artists row's press lands the egui
@@ -658,7 +663,9 @@ pub(crate) fn ListProbeApp() -> impl IntoElement {
         playlists: Box::new(crate::mocks::MockPlaylistStore::default()),
         library_mutations: Box::new(mutations),
         session_views: views,
-        tag_edits: Box::new(crate::mocks::FakeTagEdits::new()),
+        tag_edits: Box::new(crate::mocks::FakeTagEdits::with_outcomes(vec![
+            riff_backend::app::tag_edit_service::TagEditOutcome::Saved,
+        ])),
         passes: Box::new(crate::mocks::RecordingPasses::default()),
         covers: Box::new(SharedCovers(covers_mock.clone())),
         thumbnail_cache: Arc::new(StubThumbnailCache),
@@ -2671,7 +2678,8 @@ fn escape_closes_the_playlist_edit_bands_without_leaving_the_playlist() {
     let mut app = Headless::start(wide).unwrap();
     app.wait_for("id:sidebar-view").unwrap();
     // The playlist row arrives with the pump's priming tick, not at mount.
-    app.wait_for("label:Mix (3)").unwrap();
+    app.wait_for("label:Mix").unwrap();
+    app.wait_for("id:nav-list-mix >> text:3").unwrap();
 
     app.press("id:nav-list-mix").unwrap();
     app.wait_for("id:playlist-header")
@@ -4463,8 +4471,10 @@ fn playlist_desktop() -> EngineConfig {
 fn playlist_probe() -> (Headless, BorderMap) {
     let mut app = Headless::start(playlist_desktop()).unwrap();
     app.wait_for("id:sidebar").unwrap();
-    app.wait_for("label:Probe Mix (31)")
+    app.wait_for("label:Probe Mix")
         .expect("the playlist row primed the sidebar");
+    app.wait_for("id:nav-list-probe-list >> text:31")
+        .expect("the playlist row carries its entry count at the right");
     let borders = border_observer(&mut app);
     (app, borders)
 }
@@ -5440,6 +5450,33 @@ fn linux_smart_editor_fields_paint_the_tab_ring() {
             "the smart editor's Save keeps its box when its Tab ring appears"
         );
     }
+}
+
+#[test]
+fn a_saved_tag_edit_keeps_the_form_and_its_saved_line() {
+    let mut app = Headless::start(list_desktop()).unwrap();
+    app.wait_for("id:track-list").unwrap();
+    app.wait_for("text:Probe 000").expect("the rows prime");
+    app.press("id:track-row >> nth=0").unwrap();
+    app.wait_for("id:tag-edit-open").unwrap();
+    app.press("id:tag-edit-open").unwrap();
+    app.wait_for("id:tag-editor").unwrap();
+
+    app.clear("id:tag-field-0").unwrap();
+    app.type_text("id:tag-field-0", "Renamed").unwrap();
+    app.press("id:tag-save-track").unwrap();
+    app.wait_until(
+        "the settled outcome stays on screen",
+        Duration::from_secs(3),
+        |screen| title_in(screen, "id:tag-status") == "Saved",
+    )
+    .expect("the settled outcome stays on screen");
+    app.wait_for("id:tag-editor")
+        .expect("a saved edit keeps its form mounted");
+
+    app.press("id:tag-cancel").unwrap();
+    app.wait_for_gone("id:tag-editor", Duration::from_secs(2))
+        .expect("Cancel closes the saved editor");
 }
 
 #[test]

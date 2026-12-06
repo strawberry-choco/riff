@@ -89,7 +89,7 @@ fn theme_row(model: Stored<UiModel>, state: UiState, mode: AppearanceMode) -> An
                     .border(px(tokens::BORDER_HAIRLINE))
                     .border_color(move || {
                         if selected() {
-                            palette.get().brand_primary
+                            palette.get().brand_ink
                         } else {
                             palette.get().border
                         }
@@ -101,7 +101,7 @@ fn theme_row(model: Stored<UiModel>, state: UiState, mode: AppearanceMode) -> An
                             .rounded(px(tokens::RADIUS_FULL))
                             .bg(move || {
                                 if selected() {
-                                    palette.get().brand_primary
+                                    palette.get().brand_ink
                                 } else {
                                     transparent_black()
                                 }

@@ -30,6 +30,7 @@ use crate::model::StageKind;
 use crate::model::reads;
 use crate::screens::library::search;
 use crate::shell::Focus;
+use crate::theme::icons::Icon;
 use crate::theme::tokens;
 
 /// How far behind the viewport the warm window keeps rows, in rows (one
@@ -78,6 +79,7 @@ pub fn stage(
             filtered: ("No matching tracks", "Nothing in your library matches"),
             test_id: "track-list",
             empty_action: true,
+            glyph: Icon::ListMusic,
         },
     );
     crate::screens::library::browse::stage_shell_with_header(
@@ -106,10 +108,12 @@ pub(crate) struct TrackListingSpec {
     pub filtered: (&'static str, &'static str),
     /// The virtual list's test id.
     pub test_id: &'static str,
-    /// Whether the plain empty state offers the way to Settings → Library.
-    /// Only the flat stage does: an empty album or playlist is not the
-    /// first-run library.
+    /// Whether the plain empty state offers the first-run pair (add a
+    /// folder, open Settings). Only the flat stage does: an empty album or
+    /// playlist is not the first-run library.
     pub empty_action: bool,
+    /// The glyph the plain empty state wears, the surface's own identity.
+    pub glyph: Icon,
 }
 
 /// The one track listing every track stage renders: the virtual list over
@@ -128,17 +132,19 @@ pub(crate) fn track_listing(
     let total = state.list_total;
     let restore_armed = stored(true);
     let empty = if spec.empty_action {
-        search::empty_state_for_with_action(
+        search::empty_state_for_with_action_glyph(
             palette,
+            spec.glyph,
             move || state.search.get(),
             spec.plain,
             spec.filtered,
-            move || crate::screens::library::open_library_settings(model, state),
+            move || crate::screens::library::empty_actions(model, state),
         )
         .into_element()
     } else {
-        search::empty_state_for(
+        search::empty_state_for_with_glyph(
             palette,
+            spec.glyph,
             move || state.search.get(),
             spec.plain,
             spec.filtered,

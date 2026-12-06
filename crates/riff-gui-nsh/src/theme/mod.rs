@@ -5,7 +5,7 @@
 //! from that signal, `theme.json` only restyles `nsh_base` defaults, and
 //! the ADR's N2 amendment records the arrangement.
 //!
-//! - [`palette`] — the 18 color slots and the four variants (dark, light,
+//! - [`palette`] — the 19 color slots and the four variants (dark, light,
 //!   and the two High Contrast token sets over them).
 //! - [`tokens`] — the type scale, radii, spacing, motion durations, chrome
 //!   dimensions and the menu/window shadows.

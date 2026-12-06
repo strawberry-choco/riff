@@ -28,6 +28,7 @@ use crate::model::{EntityView, StageKind, StageRows, stage_plan_parts};
 use crate::screens::library::list::{self, Listing, remember_position, restore_position};
 use crate::screens::library::search;
 use crate::shell::{Focus, Slot};
+use crate::theme::icons::Icon;
 use crate::theme::motion::MotionWash;
 use crate::theme::tokens;
 use crate::theme::type_roles::TypeRole;
@@ -140,6 +141,7 @@ fn column(
                 filtered: ("No matching tracks", "Nothing in this view matches"),
                 test_id: "entity-track-list",
                 empty_action: false,
+                glyph: Icon::Disc,
             },
         )
         .into_element(),
@@ -257,16 +259,24 @@ fn entity_listing(
     );
     let (plain, filtered) = entity_copy(&kind);
     let empty = if kind.is_root_listing() {
-        search::empty_state_for_with_action(
+        search::empty_state_for_with_action_glyph(
             palette,
+            entity_glyph(&kind),
             move || state.search.get(),
             plain,
             filtered,
-            move || crate::screens::library::open_library_settings(model, state),
+            move || crate::screens::library::empty_actions(model, state),
         )
         .into_element()
     } else {
-        search::empty_state_for(palette, move || state.search.get(), plain, filtered).into_element()
+        search::empty_state_for_with_glyph(
+            palette,
+            entity_glyph(&kind),
+            move || state.search.get(),
+            plain,
+            filtered,
+        )
+        .into_element()
     };
     effect(move || {
         // Subscribes the column batches; a sort flip writes them.
@@ -576,6 +586,23 @@ fn collection_target(stage: &StageKind, key: &str) -> Option<crate::menus::Colle
     }
 }
 
+/// The surface's own glyph on its empty state: Albums a disc, Artists the
+/// music mark, and every other entity stage the music mark too, because a
+/// genre or a drill-down is still a slice of the collection.
+fn entity_glyph(stage: &StageKind) -> Icon {
+    match stage {
+        StageKind::AlbumsRoot => Icon::Disc,
+        StageKind::ArtistsRoot
+        | StageKind::GenresRoot
+        | StageKind::ArtistAlbums { .. }
+        | StageKind::GenreArtists { .. }
+        | StageKind::GenreArtistAlbums { .. }
+        | StageKind::Flat
+        | StageKind::Tracks { .. }
+        | StageKind::Folders => Icon::Music,
+    }
+}
+
 /// The stage's empty copy: the egui columns' wording, the plain pair for a
 /// library that holds none of the entity, the filtered pair for a needle
 /// that matched nothing. Every entity stage honors the needle, the Genres
@@ -594,8 +621,7 @@ fn entity_copy(stage: &StageKind) -> ((&'static str, &'static str), (&'static st
         StageKind::GenresRoot => (
             (
                 "No genres yet",
-                "Genres come from your tracks' tags \u{2014} \
-                 add a folder in Settings \u{2192} Library.",
+                "Genres come from your tracks' tags, and every track needs a folder.",
             ),
             ("No matching genres", "Nothing in your library matches"),
         ),

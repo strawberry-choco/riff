@@ -53,7 +53,8 @@ pub(crate) struct NavRow {
     pub(crate) label: String,
     pub(crate) glyph: Option<Icon>,
     /// The live count shown right-aligned in muted ink; `None` paints no
-    /// count (the playlist rows fold theirs into the label).
+    /// count (a custom list's rules decide its total, so its row keeps the
+    /// label alone).
     pub(crate) count: Option<usize>,
 }
 
@@ -82,6 +83,20 @@ fn smart_list_kinds(advanced: bool) -> Vec<SmartPlaylistKind> {
     kinds.push(SmartPlaylistKind::NeverPlayed);
     kinds.push(SmartPlaylistKind::LostGems);
     kinds
+}
+
+/// The smart list's glyph: one mark per kind, so the rows read apart at a
+/// glance. Only custom lists keep the sparkles; their rules are open-ended
+/// and no single kind names them.
+fn smart_glyph(kind: SmartPlaylistKind) -> Icon {
+    match kind {
+        SmartPlaylistKind::Favorites => Icon::Heart,
+        SmartPlaylistKind::RecentlyAdded => Icon::Plus,
+        SmartPlaylistKind::MostPlayed => Icon::ListMusic,
+        SmartPlaylistKind::RecentlyPlayed => Icon::RefreshCw,
+        SmartPlaylistKind::NeverPlayed => Icon::Music,
+        SmartPlaylistKind::LostGems => Icon::Sparkles,
+    }
 }
 
 /// The smart list's total as the sidebar carries it; a kind the counts read
@@ -121,7 +136,7 @@ pub(crate) fn nav_rows(
         rows.extend(smart_list_kinds(advanced).into_iter().map(|kind| NavRow {
             target: SidebarTarget::SmartList(kind),
             label: kind.display_name().to_owned(),
-            glyph: Some(Icon::Sparkles),
+            glyph: Some(smart_glyph(kind)),
             count: Some(smart_count(view, kind)),
         }));
         rows.extend(custom.iter().map(|list| NavRow {
@@ -133,9 +148,9 @@ pub(crate) fn nav_rows(
     }
     rows.extend(view.playlists.iter().map(|playlist| NavRow {
         target: SidebarTarget::Playlist(playlist.id.clone()),
-        label: format!("{} ({})", playlist.name, playlist.tracks),
+        label: playlist.name.clone(),
         glyph: None,
-        count: None,
+        count: Some(playlist.tracks),
     }));
     rows
 }
@@ -723,11 +738,25 @@ mod tests {
             NavRow {
                 target: SidebarTarget::SmartList(SmartPlaylistKind::RecentlyAdded),
                 label: "Recently Added".to_owned(),
-                glyph: Some(Icon::Sparkles),
+                glyph: Some(Icon::Plus),
                 count: Some(0),
             }
         );
-        assert_eq!(rows[11].label, "Night Drive (12)");
+        assert_eq!(rows[11].label, "Night Drive");
+        assert_eq!(rows[11].count, Some(12));
+    }
+
+    #[test]
+    fn smart_list_glyphs_name_their_kind() {
+        assert_eq!(smart_glyph(SmartPlaylistKind::Favorites), Icon::Heart);
+        assert_eq!(smart_glyph(SmartPlaylistKind::RecentlyAdded), Icon::Plus);
+        assert_eq!(smart_glyph(SmartPlaylistKind::MostPlayed), Icon::ListMusic);
+        assert_eq!(
+            smart_glyph(SmartPlaylistKind::RecentlyPlayed),
+            Icon::RefreshCw
+        );
+        assert_eq!(smart_glyph(SmartPlaylistKind::NeverPlayed), Icon::Music);
+        assert_eq!(smart_glyph(SmartPlaylistKind::LostGems), Icon::Sparkles);
     }
 
     #[test]

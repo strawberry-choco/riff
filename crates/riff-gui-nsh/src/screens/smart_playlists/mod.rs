@@ -12,15 +12,17 @@ use nsh_base::input;
 use nsh_base::{MenuButtonItem, SelectItem, SelectValue, menu_button, select};
 use nsh_core::prelude::*;
 use riff_backend::app::MutexExt;
-use riff_backend::app::state::TrackSort;
-use riff_backend::domain::{PlaylistId, Track, TrackId};
+use riff_backend::app::state::{LibrarySection, TrackSort};
+use riff_backend::domain::{PlaylistId, SmartPlaylistKind, Track, TrackId};
 use std::sync::Arc;
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
+use crate::components::empty_state;
 use crate::components::track_row::{RowMode, TrackRowView, row_of};
 use crate::model::OpenedList;
 use crate::shell::actions::RowVerb;
+use crate::shell::sidebar::{self, SidebarTarget};
 use crate::shell::{Focus, tab_ring};
 use crate::theme::motion::MotionWash;
 use crate::theme::type_roles::TypeRole;
@@ -88,10 +90,64 @@ fn builtin_stage(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl I
                 .estimated_item_size(px(tokens::ROW_H))
                 .flex_1()
                 .element_ref(&list)
-                .test_id("smart-list-list"),
+                .test_id("smart-list-list")
+                .empty(builtin_empty(model, state)),
             )
     };
     crate::screens::library::browse::stage_shell(model, state, listing)
+}
+
+/// The built-in listing's empty block: the kind's own words, and the one
+/// action that lands on the Library listing the rules draw from.
+fn builtin_empty(model: Stored<UiModel>, state: UiState) -> AnyElement {
+    let palette = state.palette;
+    let Some(kind) = state.nav.get().smart_list() else {
+        return view().into_element();
+    };
+    let (title, hint) = builtin_empty_copy(kind);
+    empty_state::state_with_action(
+        palette,
+        title,
+        move || hint.to_owned(),
+        move || {
+            action(
+                palette,
+                "smart-list-empty-browse",
+                "Browse All Tracks",
+                "Browse All Tracks",
+                false,
+                move || {
+                    sidebar::apply(model, SidebarTarget::Section(LibrarySection::AllTracks));
+                },
+            )
+            .into_element()
+        },
+    )
+    .into_element()
+}
+
+/// The empty copy each built-in list says instead of nothing.
+fn builtin_empty_copy(kind: SmartPlaylistKind) -> (&'static str, &'static str) {
+    match kind {
+        SmartPlaylistKind::Favorites => (
+            "No favorites yet",
+            "Press F or use a track's heart to add it here.",
+        ),
+        SmartPlaylistKind::RecentlyAdded => (
+            "Nothing added yet",
+            "Add a music folder in Settings, Library.",
+        ),
+        SmartPlaylistKind::MostPlayed | SmartPlaylistKind::RecentlyPlayed => {
+            ("No plays yet", "Play a track and it will show up here.")
+        }
+        SmartPlaylistKind::NeverPlayed => {
+            ("No unplayed tracks", "Every track has at least one play.")
+        }
+        SmartPlaylistKind::LostGems => (
+            "No lost gems yet",
+            "Play more of the collection and revisit the rare ones.",
+        ),
+    }
 }
 
 /// The built-in header: name, count, read-only note, Play and Shuffle.
@@ -118,6 +174,9 @@ fn builtin_header(model: Stored<UiModel>, state: UiState) -> AnyElement {
     };
     let play = Arc::clone(&detail.tracks);
     let shuffle = Arc::clone(&detail.tracks);
+    // A list with no tracks has nothing to play or shuffle: the header's two
+    // verbs dim and take no press instead of starting an empty batch.
+    let empty = play.is_empty();
     view()
         .flex_row()
         .items_center()
@@ -143,6 +202,7 @@ fn builtin_header(model: Stored<UiModel>, state: UiState) -> AnyElement {
             "smart-list-play",
             "Play smart list",
             "Play",
+            empty,
             move || crate::menus::play_batch(model, ids_of(&play)),
         ))
         .child(action(
@@ -150,6 +210,7 @@ fn builtin_header(model: Stored<UiModel>, state: UiState) -> AnyElement {
             "smart-list-shuffle",
             "Shuffle smart list",
             "Shuffle",
+            empty,
             move || crate::menus::shuffle_batch(model, ids_of(&shuffle)),
         ))
         .into_element()
@@ -206,9 +267,37 @@ fn custom_list_stage(model: Stored<UiModel>, state: UiState, focus: Focus) -> im
             .estimated_item_size(px(tokens::ROW_H))
             .flex_1()
             .element_ref(&list)
-            .test_id("custom-list-list"),
+            .test_id("custom-list-list")
+            .empty(custom_empty(model, state)),
         );
     crate::screens::library::browse::stage_shell(model, state, listing)
+}
+
+/// The custom listing's empty block: no rule matched, and the editor is the
+/// one place the rules are widened.
+fn custom_empty(model: Stored<UiModel>, state: UiState) -> AnyElement {
+    let palette = state.palette;
+    let Some(id) = state.nav.get().custom_list() else {
+        return view().into_element();
+    };
+    empty_state::state_with_action(
+        palette,
+        "This list has no matches",
+        || "Edit its rules to widen what it catches.".to_owned(),
+        move || {
+            let id = id.clone();
+            action(
+                palette,
+                "custom-list-empty-edit",
+                "Edit this list's rules",
+                "Edit",
+                false,
+                move || editor::edit_list(model, state, id.clone()),
+            )
+            .into_element()
+        },
+    )
+    .into_element()
 }
 
 fn custom_header(model: Stored<UiModel>, state: UiState) -> AnyElement {
@@ -225,6 +314,9 @@ fn custom_header(model: Stored<UiModel>, state: UiState) -> AnyElement {
     let count = state.custom_list_total.get();
     let sort = state.track_sort.get();
     let play_id = id.clone();
+    // An empty list has nothing to play: the header's verb dims and takes no
+    // press rather than starting a batch of no tracks.
+    let empty = count == 0;
     view()
         .flex_row()
         .items_center()
@@ -246,15 +338,22 @@ fn custom_header(model: Stored<UiModel>, state: UiState) -> AnyElement {
         )
         .child(view().flex_1())
         .child(sort_select(model, palette, state, sort))
-        .child(action(palette, "custom-list-play", "Play list", "Play", {
-            let id = play_id;
-            move || {
-                let ids = model.with(|m| {
-                    crate::model::custom_list_ids_sorted(&mut m.rt.session_views, &id, sort)
-                });
-                crate::menus::play_batch(model, ids);
-            }
-        }))
+        .child(action(
+            palette,
+            "custom-list-play",
+            "Play list",
+            "Play",
+            empty,
+            {
+                let id = play_id;
+                move || {
+                    let ids = model.with(|m| {
+                        crate::model::custom_list_ids_sorted(&mut m.rt.session_views, &id, sort)
+                    });
+                    crate::menus::play_batch(model, ids);
+                }
+            },
+        ))
         .child(more_action(model, state, palette, id))
         .into_element()
 }
@@ -421,7 +520,7 @@ fn rename_band(model: Stored<UiModel>, state: UiState) -> AnyElement {
                 .test_id("custom-list-rename-input")
                 .label("List name")
                 .role_body()
-                .w(px(tokens::EDITOR_WELL_W))
+                .w(px(tokens::EDITOR_NAME_W))
                 .p(px(tokens::SPACE_SM))
                 .rounded(px(tokens::RADIUS_SM))
                 .bg(move || palette.get().surface_2)
@@ -436,6 +535,7 @@ fn rename_band(model: Stored<UiModel>, state: UiState) -> AnyElement {
                     "custom-list-rename-save",
                     "Save name",
                     "Save",
+                    false,
                     move || commit_rename(model, state),
                 ))
                 .child(action(
@@ -443,6 +543,7 @@ fn rename_band(model: Stored<UiModel>, state: UiState) -> AnyElement {
                     "custom-list-rename-cancel",
                     "Cancel",
                     "Cancel",
+                    false,
                     move || cancel_rename(state),
                 )),
         )
@@ -600,6 +701,7 @@ fn delete_band(model: Stored<UiModel>, state: UiState) -> AnyElement {
             "custom-list-delete-confirm",
             "Delete list",
             "Delete",
+            false,
             move || editor::delete_open(model, state),
         ))
         .child(action(
@@ -607,6 +709,7 @@ fn delete_band(model: Stored<UiModel>, state: UiState) -> AnyElement {
             "custom-list-delete-cancel",
             "Keep list",
             "Cancel",
+            false,
             move || state.smart_delete_confirm.set(false),
         ))
         .into_element()
@@ -617,6 +720,7 @@ fn action(
     id: &'static str,
     label: &'static str,
     text_label: &'static str,
+    disabled: bool,
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
     tab_ring(
@@ -624,16 +728,19 @@ fn action(
             .on_press(on_press)
             .test_id(id)
             .label(label)
+            .disabled(disabled)
             .px(px(tokens::SPACE_SM))
             .py(px(tokens::SPACE_XS))
             .rounded(px(tokens::RADIUS_SM))
             .hover_wash()
             .hover(|s| s.bg(move || palette.get().row_hover))
-            .child(
-                text(text_label)
-                    .role_label()
-                    .text_color(move || palette.get().ink_2),
-            ),
+            .child(text(text_label).role_label().text_color(move || {
+                if disabled {
+                    palette.get().ink_3
+                } else {
+                    palette.get().ink_2
+                }
+            })),
         palette,
     )
 }

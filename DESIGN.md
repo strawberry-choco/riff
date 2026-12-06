@@ -14,6 +14,7 @@ colors:
   hairline: "rgba(255, 255, 255, 0.08)"
   edge: "rgba(255, 255, 255, 0.10)"
   lamp-amber: "#f0821e"
+  lamp-amber-ink: "#f0821e" # deepens to #9a3412 in the light family
   lamp-amber-bright: "#ffb833"
   focus-violet: "#a78bfa"
   confirm-green: "#22c55e"
@@ -145,7 +146,7 @@ The visual anti-reference is the streaming client: gradient cards, cover-art wal
 
 **Key Characteristics:**
 - One material: warm near-black surfaces in five tonal steps, #0e0d0c to #282521.
-- One lamp: amber `#f0821e` reserved for live state (playing, selected, on, primary action) and the brand mark.
+- One lamp: amber reserved for live state (playing, selected, on, primary action) and the brand mark. Fills stay `#f0821e` in both families; text and icons take the brand ink, which deepens to `#9a3412` on light.
 - Amber-tinted hover washes instead of grey ones — hovering a row warms it rather than lightening it.
 - Four type sizes (12 / 14 / 20 / 30), one family (Inter), one monospace role (clock readouts).
 - Flat at rest, hairline-separated; no riff-authored surface casts a shadow.
@@ -157,7 +158,8 @@ The visual anti-reference is the streaming client: gradient cards, cover-art wal
 A single warm neutral ladder carrying one amber accent, with a keyboard-focus violet that deliberately shares no hue with the brand.
 
 ### Primary
-- **Lamp Amber** (`#f0821e`): the room's only lamp. It appears on the brand mark and wordmark, the title of the row that is currently playing, a favorited heart, an engaged toggle (shuffle, repeat, mute, queue), the fill of the play/pause circle, the played portion of a seek rail, the fill of a switch in the on position, and the primary action button. It is never decoration and never a section tint.
+- **Lamp Amber** (`#f0821e`): the room's only lamp, as a fill. It appears on the brand mark, the fill of the play/pause circle, the fill of a switch in the on position, and the primary action button. It is never decoration and never a section tint.
+- **Lamp Amber Ink** (`#f0821e` dark, `#9a3412` light): the same lamp as text, icons and thin marks. It appears on the wordmark, the title and marker of the row that is currently playing, an engaged toggle (shuffle, repeat, mute, queue), the licence link, the queue's `NOW` readout, the selected appearance radio's ring and dot, and the played portion of the seek and volume rails. The fill value reads only 1.9 to 2.4:1 on a light panel, so light deepens the ink until every one of those marks clears its WCAG floor.
 - **Lamp Amber Bright** (`#ffb833`): used only as the light stop of the play circle's vertical gradient (bright at the top, `#f0821e` at the bottom). It does not appear as a flat fill anywhere.
 
 ### Secondary
@@ -176,11 +178,11 @@ A single warm neutral ladder carrying one amber accent, with a keyboard-focus vi
 - **Bone** (`#ededf0`), **Bone Dim** (`#a8a8b4`), **Smoke** (`#8e8e9a`): the three ink rungs. Bone is primary text and the wordmark's neighbours; Bone Dim is every secondary column, nav label and icon; Smoke is metadata, durations, counts, section headers and hints.
 - **Hairline** (`rgba(255,255,255,0.08)`), **Edge** (`rgba(255,255,255,0.10)`): the 1px separators between bands and the slightly stronger 1px outline on bordered controls.
 
-The light family is **derived, not designed separately**: surfaces mirror channel-wise (the warm cast flips cool — `#0e0d0c` becomes `#f1f2f3`, `#282521` becomes `#d7dade`), ink mirrors its ladder (`#ededf0` becomes `#12120f`), lines flip white to black at unchanged alphas, and the amber is untouched. Two exceptions are deliberate: the amber spill is re-derived from the amber itself at ~9% coverage rather than mirrored (mirroring it would turn it blue), and the two muted ink rungs, warning and error are chosen against the light surfaces directly at the same AA floor rather than inverted. High Contrast is a **token-set variant over each base**, never a third design: text pinned to the extreme, secondary ink strengthened, line alphas roughly doubled, and the ring swapped to gold.
+The light family is **derived, not designed separately**: surfaces mirror channel-wise (the warm cast flips cool — `#0e0d0c` becomes `#f1f2f3`, `#282521` becomes `#d7dade`), ink mirrors its ladder (`#ededf0` becomes `#12120f`), lines flip white to black at unchanged alphas, and the amber fill is untouched. Three exceptions are deliberate: the brand ink deepens from `#f0821e` to `#9a3412` because the fill value cannot carry text or a rail on a light panel; the amber spill is re-derived from the amber itself at ~9% coverage rather than mirrored (mirroring it would turn it blue); and the two muted ink rungs, warning and error are chosen against the light surfaces directly at the same AA floor rather than inverted. High Contrast is a **token-set variant over each base**, never a third design: text pinned to the extreme, secondary ink strengthened, line alphas roughly doubled, …
 
 ### Named Rules
 
-**The One Lamp Rule.** Amber marks what is *live* — playing, selected, on, primary. If a surface is not in one of those four states, it does not get amber. A screen with six amber marks has failed; a screen with one or two has found the lamp.
+**The One Lamp Rule.** Amber marks what is *live* — playing, selected, on, primary. The fill is family-invariant and carries `Unlit` text; text, icons and rails take the brand ink, which deepens on light. If a surface is not in one of those four states, it does not get amber. A screen with six amber marks has failed; a screen with one or two has found the lamp.
 
 **The Warm Black Rule.** There is no pure black and no neutral grey in this system. Dark surfaces lean warm brown (`#161514`, not `#161616`); light surfaces lean cool blue. If a colour looks like a default slate from a UI kit, it is wrong.
 
@@ -214,12 +216,14 @@ No line-height or letter-spacing tokens are declared: the framework's defaults c
 
 A fixed three-band frame around one elastic stage:
 
-- **Titlebar** — 56px, full width, drag region. Brand cluster at the left, one 280px pill search field on the window's center line, the settings gear at the right flank (whose right padding reserves the platform's caption-button region).
+- **Titlebar** — 56px, full width, drag region. Brand cluster at the left, one 280px pill search field on the window's center line, the settings gear at the right flank (whose right padding reserves the platform's caption-button region). The status slot beside the brand paints the newest notice at its severity with the source's glyph, a dismiss control, and a six-second timeout; a newer notice or action status brings it back.
 - **Middle** — fills all remaining height. A 280px sidebar with a 1px right hairline, then the stage.
 - **Player bar** — 88px, pinned at the bottom, never scrolls. Inside it, 16px side insets and a 12px vertical inset leave a 64px band: a 32px seek row over a 40px transport row. The bar splits into three zones — a 250px-max now-playing cluster, a center column protected at a 152px minimum, and a right cluster — with 20px gaps between them.
 - **Up Next** — a 360×280 panel that floats above the player bar when the queue is open.
 
 The stage is a **row of elastic columns**: every list column prefers 280px, and the columns carve up the stage's width between them — shrinking proportionally when it is tight, with the last (absorbing) column taking the remainder when there is room to spare. There are no breakpoints and no horizontal scrolling. The inspector, when open, is 300px at the right edge. The settings screen replaces the stage with a 200px page rail beside a scrolling page padded 24px, whose cards sit 24px apart.
+
+The window's floor is 800×600, enforced by the platform's minimum size. Below it the fixed 280px sidebar, the 440px seek row, the 320px hero, the 620px shortcut sheet and the settings path rows would clip or collapse, which is a broken frame rather than a compact one. A smaller window is a redesign, not a resize.
 
 Rhythm comes from six spacing steps: 4 (a glyph beside its label inside one control), 6 (a thumbnail beside its text, the row's own horizontal padding), 8 (siblings in a row), 12 (boundary between grouped regions, and the sidebar's own padding), 16 (a card's inner padding, the gap between a setting's label and its control), 24 (the settings page gutter and the gap between cards). Track rows are 44px tall; the cover tile inside them is 32px.
 
@@ -270,7 +274,7 @@ The brand mark is four rounded bars (`[0.55, 0.95, 0.70, 0.40]` of the box heigh
 
 ### Icon buttons
 - **Shape:** a 32px circle with a 16px glyph, transparent at rest. Hover fills `Lamp Wash`, press fills `Raised`, and the glyph warms from `Bone Dim` to `Bone`.
-- **Engaged state:** a toggle that is *on* (shuffle, repeat, mute, queue) paints its glyph amber in **every** state, including rest. Amber states outrank hover ink.
+- **Engaged state:** a toggle that is *on* (shuffle, repeat, mute, queue) paints its glyph in brand ink in **every** state, including rest. Brand ink states outrank hover ink.
 - **Primary play/pause:** a 40px circle carrying the amber vertical gradient, an 18px `Unlit` glyph, a transparent 1.5px ring that turns `Edge` on hover, and `Raised` fill while pressed (the gradient is removed on press).
 
 ### Search field
@@ -283,8 +287,8 @@ The central reading surface of the app — one anatomy, three column sets, chose
 - **Library row** (All Tracks, a folder's tracks, search results): the 32px cover tile, then title / artist / album / time. The art identifies a track whose album is named nowhere else on screen.
 - **Album row** (the Tracks column): the file's own track number in the cover's place, then title / time. The album is named and pictured beside the column, so the row spends its width on the one fact only it can carry — the curator's sequence. A file with no number shows `-`, the same "unknown" the duration column uses.
 - **Playlist row** (a playlist or a smart list): the row's place in the list, the cover, then title / artist / time. A list is an order of tracks from everywhere, so the position leads and the album column would be noise.
-- **Playing row:** the title — and only the title — turns amber. No background change, no left bar, no icon. The marker keeps its 16px column whether the row is playing or not, so the text columns never shift under the row the eye is on.
-- **Favorite:** a 16px heart in the leading cell — the outline glyph in `Smoke` when unset, the filled glyph in amber when set, one silhouette in both states. The whole cell is the press target.
+- **Playing row:** the title — and only the title — turns brand ink. No background change, no left bar, no icon. The marker keeps its 16px column whether the row is playing or not, so the text columns never shift under the row the eye is on.
+- **Favorite:** a 16px heart in the leading cell — the outline glyph in `Smoke` when unset, the filled glyph in `Bone` (`ink`) when set, one silhouette in both states. The whole cell is the press target. The heart is not a lamp mark: in a favorites-heavy collection a field of amber would compete with the one row that is playing.
 - **Missing:** a `(missing)` label in 12px `Smoke` plus a `▸` playing marker, both muted. A dangling playlist entry stays visible and struck through at the text level rather than removed.
 - **Listing header:** a 28px strip above the listing, laid out on the row's own grid rather than in its corner — the sort menu in the leading cell, then the columns' names in 12px `Smoke`: `Title`, `Artist`, `Album`, `Time`, and the album listing's `#` over the number cell. Every named column is a press target: a press takes that field's order, a second reverses it, and the field's label brightens to `Bone Dim` with `↑` or `↓` while it holds the listing. The file order has no column of its own, so the leading cell states it (`# ↑`, `# ↓`) there and is the sort glyph everywhere else, opening the ten-row menu — the strip always says the order once, never twice. Time sits in the duration's 44px box, so the column's name and its digits share a right edge. No rule, no fill: the header is the same plane as the listing it heads.
 
@@ -317,7 +321,7 @@ Icon, title, hint — 16px glyph in `Smoke`, 14px `Bone Dim` line, 12px `Smoke` 
 ## Do's and Don'ts
 
 ### Do:
-- **Do** paint amber only for live state: playing, selected, on, primary action, brand mark. Audit any screen for more than three amber marks and remove the weakest.
+- **Do** paint amber only for live state: playing, selected, on, primary action, brand mark. Text and icons take the brand ink, `#9a3412` on light. Audit any screen for more than three amber marks and remove the weakest.
 - **Do** use the amber spill (`#2a1c0e`) for hover and the `Raised` step (`#282521`) for selection, in that order, so hover and selection never collapse into the same tone.
 - **Do** separate regions with a tonal step **or** a 1px hairline — pick one per boundary, and use `Hairline` between bands and `Edge` on controls.
 - **Do** keep to 12 / 14 / 20 / 30 (plus the 18px wordmark), and to Inter at three weights.

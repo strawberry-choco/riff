@@ -460,7 +460,7 @@ fn a_playlist_is_created_renamed_and_deleted() {
     app.type_text("id:playlist-name", "Night Drive").unwrap();
     app.wait_for("id:playlist-create-commit").unwrap();
     app.press("id:playlist-create-commit").unwrap();
-    app.wait_for("text:Night Drive (0)").unwrap();
+    app.wait_for("id:sidebar >> label:Night Drive").unwrap();
     app.wait_for("id:playlist-stage").unwrap();
 
     app.press("id:playlist-rename").unwrap();
@@ -474,12 +474,12 @@ fn a_playlist_is_created_renamed_and_deleted() {
     app.type_text("id:playlist-rename-input", "Dawn Drive")
         .unwrap();
     app.press("id:playlist-rename-save").unwrap();
-    app.wait_for("text:Dawn Drive (0)").unwrap();
+    app.wait_for("id:sidebar >> label:Dawn Drive").unwrap();
 
     app.press("id:playlist-delete").unwrap();
     app.wait_for("id:playlist-delete-band").unwrap();
     app.press("id:playlist-delete-confirm").unwrap();
-    app.wait_for_gone("text:Dawn Drive (0)", Duration::from_secs(3))
+    app.wait_for_gone("id:sidebar >> label:Dawn Drive", Duration::from_secs(3))
         .expect("the deleted row leaves the sidebar");
 }
 

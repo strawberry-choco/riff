@@ -65,11 +65,12 @@ pub fn stage(
     let listing = when(
         move || roots.get().is_empty(),
         move || {
-            empty_state::state_with_action(
+            empty_state::state_with_action_glyph(
                 palette,
+                Icon::Folder,
                 "No folders yet",
                 || crate::screens::library::ADD_FOLDER_HINT.to_owned(),
-                move || crate::screens::library::open_library_settings(model, state),
+                move || crate::screens::library::empty_actions(model, state),
             )
             .into_element()
         },

@@ -299,7 +299,7 @@ pub(crate) fn up_next_row(
                 .role_readout()
                 .text_color(move || {
                     if is_current {
-                        palette.get().brand_primary
+                        palette.get().brand_ink
                     } else {
                         palette.get().ink_3
                     }
@@ -312,7 +312,7 @@ pub(crate) fn up_next_row(
                 .truncate()
                 .text_color(move || {
                     if is_current {
-                        palette.get().brand_primary
+                        palette.get().brand_ink
                     } else {
                         palette.get().ink
                     }
@@ -327,7 +327,7 @@ pub(crate) fn up_next_row(
         .children(if is_current {
             Some(
                 icon(Icon::Play, tokens::ICON_INLINE, move || {
-                    palette.get().brand_primary
+                    palette.get().brand_ink
                 })
                 .into_element(),
             )

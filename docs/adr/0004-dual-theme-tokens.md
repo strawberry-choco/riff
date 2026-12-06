@@ -150,3 +150,29 @@ sweeps in `crates/riff-gui-nsh/tests/token_sweeps.rs` remain the enforcement.
 `theme.json` still only restyles `nsh_base` defaults. The dual-theme decision
 itself is unchanged: dark and light are one design behind a store, and High
 Contrast is a variant over each.
+
+## Amendment 2026-12-06 (brand fill and brand ink)
+
+The decision above stands, and the color slot count grows by one. `brand_primary`
+keeps `#f0821e` in both families because it paints fills that carry `on_brand`
+text: the primary action button, the play circle's gradient, the save buttons and
+the switch's on track. Text, icons and thin marks could not read that value on
+light surfaces, where it measures 1.89:1 to 2.37:1, under both the 4.5:1 text
+floor and the 3:1 mark floor. The palette therefore gains `brand_ink`: `#f0821e`
+on the dark families and `#9a3412` on the light ones, measured at 5.21:1 or
+better on every fill it paints on. High Contrast inherits its base, as it does
+for the rest of the brand.
+
+- **The rule becomes "brand fill is family-invariant; brand ink deepens in
+  light".** The earlier amendments' "brand amber unchanged" still describes the
+  fill; it no longer describes every brand read.
+- **Contrast is checked for both tones.** `crates/riff-gui-nsh/tests/theme_tests.rs`
+  holds `brand_ink` at 4.5:1 and 3:1 on background, surface, surface_2,
+  surface_3, row_hover (composited over the row plane) and surface_row in all
+  four variants, and keeps the fill's family invariance pinned.
+- **The palette has 19 color slots.** `palette.rs` and the debug token fixture
+  list the new slot; the N2 amendment's "18 color slots" records the palette as
+  it stood then, not a current count.
+- **The favorited heart is not a brand mark.** It takes `ink` when set and
+  `ink_3` at rest, so a favorites-heavy listing does not turn the one lamp into
+  a field.

@@ -1,0 +1,182 @@
+//! The text button family: one builder per weight and density, so a screen
+//! names the button it wants instead of copying the chain. Every variant
+//! wraps [`crate::shell::tab_ring`], so the reserved hairline and the Tab
+//! ring are the same on every button.
+//!
+//! The three weights are the visual kinds: a brand-filled primary, a
+//! hairline secondary, and a danger outlined in the error ink. The three
+//! densities are the recipes the screens already paint: the settings pages'
+//! standard box, the editors' compact one, and the queue and playlist
+//! headers' dense one.
+
+use nsh_core::element::text as text_element;
+use nsh_core::prelude::*;
+
+use crate::shell::tab_ring;
+use crate::theme::Palette;
+use crate::theme::motion::MotionWash;
+use crate::theme::palette::BRAND_400;
+use crate::theme::tokens;
+use crate::theme::type_roles::TypeRole;
+
+/// A text button's visual weight.
+#[derive(Debug, Clone, Copy)]
+pub enum Weight {
+    /// The brand fill, ink reversed out of it.
+    Primary,
+    /// The hairline outline in secondary ink.
+    Secondary,
+    /// The hairline outline in the error ink.
+    Danger,
+}
+
+/// A text button's box: its padding, type role, and rest/hover recipe.
+#[derive(Debug, Clone, Copy)]
+pub enum Density {
+    /// The settings pages' box: body ink at 8 x 6 px, the outlined weights
+    /// carrying a visible hairline at rest.
+    Standard,
+    /// The editors' box: label ink at 8 x 4 px, no visible border.
+    Compact,
+    /// The queue and playlist headers' box: label ink at 6 x 4 px.
+    Dense,
+}
+
+/// A text button of `weight` and `density`, with the Tab ring reserved.
+pub fn text(
+    palette: Signal<Palette>,
+    id: &'static str,
+    label: &'static str,
+    weight: Weight,
+    density: Density,
+    on_press: impl Fn() + 'static,
+) -> impl IntoElement {
+    match density {
+        Density::Standard => standard(palette, id, label, weight, on_press).into_element(),
+        Density::Compact => compact(palette, id, label, weight, on_press).into_element(),
+        Density::Dense => dense(palette, id, label, weight, on_press).into_element(),
+    }
+}
+
+/// The ink each weight paints its label in.
+fn ink(palette: Signal<Palette>, weight: Weight) -> impl Fn() -> Hsla + 'static {
+    move || match weight {
+        Weight::Primary => palette.get().on_brand,
+        Weight::Secondary => palette.get().ink_2,
+        Weight::Danger => palette.get().error,
+    }
+}
+
+/// The settings recipe: body ink in the standard box.
+fn standard(
+    palette: Signal<Palette>,
+    id: &'static str,
+    label: &'static str,
+    weight: Weight,
+    on_press: impl Fn() + 'static,
+) -> impl IntoElement {
+    let base = view()
+        .on_press(on_press)
+        .test_id(id)
+        .label(label)
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .gap(px(tokens::SPACE_SM))
+        .px(px(tokens::SPACE_MD))
+        .py(px(tokens::SPACE_SM))
+        .rounded(px(tokens::RADIUS_SM))
+        .child(
+            text_element(label)
+                .role_body()
+                .text_color(ink(palette, weight)),
+        );
+    let element = match weight {
+        Weight::Primary => base.bg(move || palette.get().brand_primary),
+        Weight::Secondary | Weight::Danger => base
+            .hover_wash()
+            .hover(|s| s.bg(move || palette.get().row_hover)),
+    };
+    // One ring for every weight: the Tab helper reserves the hairline (a
+    // transparent border at rest, so focus never shifts geometry), and the
+    // outlined weights repaint that rest border in their own colour. The
+    // focus state's colour still wins while the core holds focus.
+    let element = tab_ring(element, palette);
+    match weight {
+        Weight::Primary => element,
+        Weight::Secondary | Weight::Danger => element.border_color(move || match weight {
+            Weight::Danger => palette.get().line,
+            _ => palette.get().border,
+        }),
+    }
+}
+
+/// The editors' recipe: label ink in the compact box.
+fn compact(
+    palette: Signal<Palette>,
+    id: &'static str,
+    label: &'static str,
+    weight: Weight,
+    on_press: impl Fn() + 'static,
+) -> impl IntoElement {
+    let base = view()
+        .on_press(on_press)
+        .test_id(id)
+        .label(label)
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .px(px(tokens::SPACE_MD))
+        .py(px(tokens::SPACE_XS))
+        .rounded(px(tokens::RADIUS_SM))
+        .child(
+            text_element(label)
+                .role_label()
+                .text_color(ink(palette, weight)),
+        );
+    let element = match weight {
+        Weight::Primary => base
+            .bg(move || palette.get().brand_primary)
+            .hover_wash()
+            .hover(|s| s.bg(BRAND_400)),
+        Weight::Secondary | Weight::Danger => base
+            .hover_wash()
+            .hover(|s| s.bg(move || palette.get().row_hover)),
+    };
+    tab_ring(element, palette)
+}
+
+/// The queue and playlist headers' recipe: label ink in the dense box.
+fn dense(
+    palette: Signal<Palette>,
+    id: &'static str,
+    label: &'static str,
+    weight: Weight,
+    on_press: impl Fn() + 'static,
+) -> impl IntoElement {
+    let base = view()
+        .on_press(on_press)
+        .test_id(id)
+        .label(label)
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .px(px(tokens::SPACE_SM))
+        .py(px(tokens::SPACE_XS))
+        .rounded(px(tokens::RADIUS_SM))
+        .child(
+            text_element(label)
+                .role_label()
+                .text_color(ink(palette, weight)),
+        );
+    let element = match weight {
+        Weight::Primary => base
+            .bg(move || palette.get().brand_primary)
+            .hover_wash()
+            .hover(|s| s.bg(BRAND_400)),
+        Weight::Secondary | Weight::Danger => base
+            .hover_wash()
+            .hover(|s| s.bg(move || palette.get().row_hover)),
+    };
+    tab_ring(element, palette)
+}

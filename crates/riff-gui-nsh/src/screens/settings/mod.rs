@@ -24,6 +24,7 @@ use riff_backend::app::state::ViewMode;
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
+use crate::components::button::{Density, Weight};
 use crate::model::SettingsPage;
 use crate::shell::tab_ring;
 use crate::theme::Palette;
@@ -496,7 +497,14 @@ pub(crate) fn action_row(
     label: &'static str,
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
-    button(state, id, label, ButtonKind::Secondary, on_press)
+    crate::components::button::text(
+        state.palette,
+        id,
+        label,
+        Weight::Secondary,
+        Density::Standard,
+        on_press,
+    )
 }
 
 /// The page's primary action: the brand fill, ink reversed out of it.
@@ -506,7 +514,14 @@ pub(crate) fn primary_row(
     label: &'static str,
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
-    button(state, id, label, ButtonKind::Primary, on_press)
+    crate::components::button::text(
+        state.palette,
+        id,
+        label,
+        Weight::Primary,
+        Density::Standard,
+        on_press,
+    )
 }
 
 /// A destructive action: the error ink on the same hairline box, so the
@@ -517,59 +532,14 @@ pub(crate) fn danger_row(
     label: &'static str,
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
-    button(state, id, label, ButtonKind::Danger, on_press)
-}
-
-/// The three button weights a settings control takes.
-#[derive(Debug, Clone, Copy)]
-enum ButtonKind {
-    Secondary,
-    Primary,
-    Danger,
-}
-
-fn button(
-    state: UiState,
-    id: &'static str,
-    label: &'static str,
-    kind: ButtonKind,
-    on_press: impl Fn() + 'static,
-) -> impl IntoElement {
-    let palette = state.palette;
-    let base = view()
-        .on_press(on_press)
-        .test_id(id)
-        .label(label)
-        .flex_row()
-        .items_center()
-        .justify_center()
-        .gap(px(tokens::SPACE_SM))
-        .px(px(tokens::SPACE_MD))
-        .py(px(tokens::SPACE_SM))
-        .rounded(px(tokens::RADIUS_SM))
-        .child(text(label).role_body().text_color(move || match kind {
-            ButtonKind::Primary => palette.get().on_brand,
-            ButtonKind::Danger => palette.get().error,
-            ButtonKind::Secondary => palette.get().ink_2,
-        }));
-    let element = match kind {
-        ButtonKind::Primary => base.bg(move || palette.get().brand_primary),
-        ButtonKind::Secondary | ButtonKind::Danger => base
-            .hover_wash()
-            .hover(|s| s.bg(move || palette.get().row_hover)),
-    };
-    // One ring for every weight: the Tab helper reserves the hairline (a
-    // transparent border at rest, so focus never shifts geometry), and the
-    // outlined weights repaint that rest border in their own colour. The
-    // focus state's colour still wins while the core holds focus.
-    let element = crate::shell::tab_ring(element, palette);
-    match kind {
-        ButtonKind::Primary => element,
-        ButtonKind::Secondary | ButtonKind::Danger => element.border_color(move || match kind {
-            ButtonKind::Danger => palette.get().line,
-            _ => palette.get().border,
-        }),
-    }
+    crate::components::button::text(
+        state.palette,
+        id,
+        label,
+        Weight::Danger,
+        Density::Standard,
+        on_press,
+    )
 }
 
 /// A choice row: the current value and its alternatives, each a segment of

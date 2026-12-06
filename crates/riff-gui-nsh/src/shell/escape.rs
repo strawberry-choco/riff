@@ -119,6 +119,7 @@ fn dismiss_search(model: Stored<UiModel>, state: UiState, search: ElementRef) ->
         return false;
     }
     crate::screens::library::search::escape(model, search);
+    state.search_focused.set(false);
     state
         .search_epoch
         .update(|epoch| *epoch = epoch.wrapping_add(1));

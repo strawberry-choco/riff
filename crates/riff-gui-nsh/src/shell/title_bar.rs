@@ -200,7 +200,7 @@ fn status(state: UiState) -> impl IntoElement {
 /// — a controlled reset alone cannot promise that for a native field the
 /// user edited. The value reads the `search` mirror, so every clear path
 /// (Escape, a sidebar press) agrees with what the field shows. The muted
-/// `Ctrl K` hint names the shortcut that gets here.
+/// `Ctrl+K` hint names the shortcut that gets here.
 fn search_field(
     model: Stored<UiModel>,
     state: UiState,
@@ -223,12 +223,15 @@ fn search_field(
                         .on_change(move |text: &str| {
                             crate::screens::library::search::query_input(model, text);
                         })
-                        .placeholder("Search or jump to…")
+                        .on_focus(move || state.search_focused.set(true))
+                        .on_blur(move || state.search_focused.set(false))
+                        .placeholder("Search your library…")
                         .test_id("search")
                         .label("Search")
                         .role_body()
                         .w(px(tokens::SIDEBAR_W))
                         .p(px(tokens::SPACE_MD))
+                        .pr(px(tokens::SEARCH_HINT_W))
                         .rounded(px(tokens::RADIUS_FULL))
                         .bg(move || palette.get().surface_2)
                         .text_color(move || palette.get().ink),
@@ -248,11 +251,16 @@ fn search_field(
                 .flex_row()
                 .items_center()
                 .pointer_events(PointerEvents::BoxNone)
-                .child(
-                    text("Ctrl K")
-                        .role_label()
-                        .text_color(move || palette.get().ink_3)
-                        .test_id("search-hint"),
-                ),
+                .child(dynamic(move || {
+                    let show = state.search.get().is_empty() && !state.search_focused.get();
+                    when(show, move || {
+                        text("Ctrl+K")
+                            .role_label()
+                            .text_color(move || palette.get().ink_3)
+                            .test_id("search-hint")
+                            .into_element()
+                    })
+                    .otherwise(move || view().into_element())
+                })),
         )
 }

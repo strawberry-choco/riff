@@ -11,10 +11,9 @@
 //! on the track's own search text.
 //!
 //! Expansion state survives a stage switch (the signal outlives the tree,
-//! the egui `CollapsingState`'s persistence). The egui scroll memory kept no
-//! Folders slot and neither does this stage: the tree is not a virtual
-//! list, so there is no row address to restore — recorded in the trail as
-//! the deliberate gap.
+//! the egui `CollapsingState`'s persistence). The tree keeps its scroll
+//! offset in a signal too: returning to Folders restores the content offset
+//! the user left, the same memory the track listings keep by row.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -90,11 +89,25 @@ fn tree(
     focus: Focus,
 ) -> impl IntoElement {
     let palette = state.palette;
+    let restore_armed = stored(true);
     scroll()
         .flex_1()
         .flex_col()
         .test_id("folder-tree")
         .element_ref(&tree_ref)
+        .on_layout(move |_: &Bounds<Points>| {
+            if !restore_armed.get() {
+                return;
+            }
+            restore_armed.replace(false);
+            let offset = state.folder_scroll.get_untracked();
+            if offset > 0.0 {
+                tree_ref.scroll_to_offset(px(offset), false);
+            }
+        })
+        .on_scroll(move |event: &ScrollEvent| {
+            state.folder_scroll.set(event.offset.y.0);
+        })
         .child(dynamic(move || {
             // A cover arrival repaints the glyphs and the track tiles.
             let _ = state.covers.get();

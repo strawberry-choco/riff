@@ -8,7 +8,6 @@ use nsh_core::element::desktop::{MenuItem, popup_menu_at};
 use nsh_core::prelude::*;
 
 use crate::bridge::UiModel;
-use crate::shell::shortcuts::{ADD_TO_QUEUE, PLAY, PLAY_NEXT};
 
 use super::{CollectionTarget, add_batch_to_queue, play_batch, play_next_batch, shuffle_batch};
 
@@ -18,7 +17,9 @@ pub fn open_collection_menu(model: Stored<UiModel>, target: CollectionTarget, at
     drop(popup_menu_at(items, at));
 }
 
-/// The four shared rows, in the components crate's order.
+/// The four shared rows, in the components crate's order. They carry no
+/// shortcut labels: the track shortcuts act on the traversal's focused row,
+/// while these items act on the collection the menu was opened over.
 #[must_use]
 pub fn collection_menu_items(model: Stored<UiModel>, target: &CollectionTarget) -> Vec<MenuItem> {
     let play = target.clone();
@@ -26,28 +27,22 @@ pub fn collection_menu_items(model: Stored<UiModel>, target: &CollectionTarget) 
     let queue = target.clone();
     let shuffle = target.clone();
     vec![
-        MenuItem::new("Play")
-            .shortcut(PLAY.menu_keystroke())
-            .on_select(move || {
-                play_batch(
-                    model,
-                    model.with(|m| play.track_ids(&mut m.rt.session_views)),
-                );
-            }),
-        MenuItem::new("Play Next")
-            .shortcut(PLAY_NEXT.menu_keystroke())
-            .on_select(move || {
-                let tracks = model.with(|m| next.track_ids(&mut m.rt.session_views));
-                play_next_batch(model, &tracks);
-            }),
-        MenuItem::new("Add to Queue")
-            .shortcut(ADD_TO_QUEUE.menu_keystroke())
-            .on_select(move || {
-                add_batch_to_queue(
-                    model,
-                    model.with(|m| queue.track_ids(&mut m.rt.session_views)),
-                );
-            }),
+        MenuItem::new("Play").on_select(move || {
+            play_batch(
+                model,
+                model.with(|m| play.track_ids(&mut m.rt.session_views)),
+            );
+        }),
+        MenuItem::new("Play Next").on_select(move || {
+            let tracks = model.with(|m| next.track_ids(&mut m.rt.session_views));
+            play_next_batch(model, &tracks);
+        }),
+        MenuItem::new("Add to Queue").on_select(move || {
+            add_batch_to_queue(
+                model,
+                model.with(|m| queue.track_ids(&mut m.rt.session_views)),
+            );
+        }),
         MenuItem::new("Shuffle").on_select(move || {
             shuffle_batch(
                 model,

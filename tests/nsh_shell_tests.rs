@@ -305,7 +305,7 @@ pub(crate) fn ShellSystemAppearanceProbeApp() -> impl IntoElement {
 fn space_toggles_playback_over_the_shell() {
     let mut app = Headless::start(desktop()).unwrap();
     app.wait_for("id:player-bar").unwrap();
-    app.wait_for("label:Play").unwrap();
+    app.wait_for("label:Shuffle play").unwrap();
 
     app.press_key("space").unwrap();
     app.wait_for("label:Pause").unwrap();
@@ -543,15 +543,22 @@ use riff_gui_nsh::shell::Focus;
 const PROBE_ROWS: usize = 200;
 
 /// One probe track: the id encodes its row index, so the covers mock's
-/// request log can be read as row numbers.
+/// request log can be read as row numbers. Its metadata carries every field
+/// the Now Playing readout promises, so the screen and the row share one
+/// fixture.
 fn probe_row(i: usize) -> Track {
-    crate::test_utils::create_test_track_with_metadata(
+    let mut track = crate::test_utils::create_test_track_with_metadata(
         &format!("/music/probe/{i:03}.wav"),
         &format!("/music/probe/{i:03}.wav"),
         "Probe Artist",
         &format!("Probe {i:03}"),
         "Probe Album",
-    )
+    );
+    track.metadata.album_artist = Some("Probe Album Artist".to_owned());
+    track.metadata.year = Some(2024);
+    track.metadata.genre = Some("Probe Genre".to_owned());
+    track.metadata.track_number = u32::try_from(i + 1).ok();
+    track
 }
 
 /// The covers mock with handles the test can reach after the runtime moved
@@ -1213,7 +1220,7 @@ fn the_playing_marker_paints_on_the_current_row() {
     let mut app = Headless::start(list_desktop()).unwrap();
     app.wait_for("id:track-list").unwrap();
     app.wait_for("text:Probe 000").expect("rows primed");
-    app.wait_for("label:Play").unwrap();
+    app.wait_for("label:Shuffle play").unwrap();
 
     // The applier's PlayRandom loads the store's first row: row 0 becomes
     // the current track and its row paints the marker.
@@ -2537,19 +2544,29 @@ fn escape_clears_the_query_and_the_visible_field_text() {
 }
 
 /// The pill's discoverability: its documented placeholder and the muted
-/// Ctrl K hint, alongside the field's existing label.
+/// Ctrl+K hint, which hides while the field is focused or carries a query.
 #[test]
 fn the_search_pill_shows_its_placeholder_and_the_ctrl_k_hint() {
     let mut app = start_browse();
     app.wait_for("id:search-hint")
         .expect("the pill carries the shortcut hint");
     assert!(
-        app.screen().texts().join("\n").contains("Ctrl K"),
+        app.screen().texts().join("\n").contains("Ctrl+K"),
         "the hint names the shortcut"
     );
-    app.wait_for("text:Search or jump to…")
+    app.wait_for("text:Search your library…")
         .expect("the field's documented placeholder");
     assert_eq!(app.screen().input_text("id:search").unwrap(), Some(""));
+
+    app.press_key("mod+k").unwrap();
+    app.wait_for_gone("id:search-hint", Duration::from_secs(2))
+        .expect("the hint hides while the field is focused");
+    app.type_text("id:search", "neon").unwrap();
+    app.wait_for_gone("id:search-hint", Duration::from_secs(2))
+        .expect("the hint stays hidden while the field carries a query");
+    app.press_key("escape").unwrap();
+    app.wait_for("id:search-hint")
+        .expect("the hint returns once the field is empty and blurred");
 }
 
 /// Ctrl+K and the first non-empty keystroke are one retarget: both land
@@ -3203,6 +3220,41 @@ fn a_stage_switch_restores_the_remembered_scroll() {
         .expect("the remembered row back in view");
 }
 
+/// The Folders tree keeps its content offset across a stage switch, the way
+/// the virtual listings keep their first row.
+#[test]
+fn the_folder_tree_restores_its_scroll_offset() {
+    let mut app = start_browse();
+    app.press("id:nav-folders").unwrap();
+    app.wait_for("id:folder-tree").unwrap();
+    app.wait_for("label:music-lib").unwrap();
+    app.press("id:folder-row >> nth=0").unwrap();
+    app.wait_for("label:Paper Lanterns").unwrap();
+    app.press("id:folder-row >> nth=1").unwrap();
+    app.wait_for("label:Neon Tide").unwrap();
+    app.press("id:folder-row >> nth=2").unwrap();
+    app.wait_for("text:Neon One").unwrap();
+
+    app.scroll("id:folder-tree", px(1600.0)).unwrap();
+    app.wait_until(
+        "the tree scrolled to the deep direct tracks",
+        Duration::from_secs(2),
+        |screen| text_is_inside_list(screen, "id:folder-tree", "Reveal 38"),
+    )
+    .expect("the scroll moved the deep rows into the viewport");
+
+    app.press("id:nav-artists").unwrap();
+    app.wait_for("label:Paper Lanterns").unwrap();
+    app.press("id:nav-folders").unwrap();
+    app.wait_for("id:folder-tree").unwrap();
+    app.wait_until(
+        "the remembered tree offset restores the deep rows",
+        Duration::from_secs(2),
+        |screen| text_is_inside_list(screen, "id:folder-tree", "Reveal 38"),
+    )
+    .expect("returning to Folders restores the offset");
+}
+
 /// The phantom-segment cleanup: the traversal's list focus dies with the
 /// stage it focused. Into the list, switch stages, step — the ring enters
 /// at the chrome (a cleared traversal) instead of walking the dead list.
@@ -3808,6 +3860,54 @@ fn enter_on_play_pauses_and_resumes_the_session() {
     app.press_key("enter").unwrap();
     app.wait_for("text:/state=Playing/")
         .expect("Enter again resumes it");
+}
+
+/// A stopped session with no queue can only start a fresh one, so the
+/// primary button names that fact instead of promising a plain play.
+#[test]
+fn the_empty_sessions_play_button_says_shuffle_play() {
+    let mut app = Headless::start(list_desktop()).unwrap();
+    app.wait_for("text:Probe 000").unwrap();
+    app.wait_for("label:Shuffle play")
+        .expect("the empty session's Play label names the random start");
+    app.press("id:transport-play").unwrap();
+    app.wait_for("label:Pause")
+        .expect("the random start turns the button into Pause");
+}
+
+/// Play on a stopped session restarts the queue's current track instead of
+/// throwing the parked queue away for a random pick. The mock applier
+/// replaces the queue on Play, so the observable fact here is the track the
+/// fresh play starts: the one the queue held, not the library's first row.
+#[test]
+fn play_on_a_stopped_queue_restarts_its_current_track() {
+    let mut app = Headless::start(queue_desktop()).unwrap();
+    app.wait_for("id:track-list").unwrap();
+    app.wait_for("text:/queue-keys state=Playing shuffle=false current=/music/probe/000.wav/")
+        .unwrap();
+
+    step_to_chrome(&mut app, 4);
+    app.press_key("enter").unwrap();
+    app.wait_for("text:/current=/music/probe/001.wav/").unwrap();
+    app.press_key("enter").unwrap();
+    app.wait_for("text:/current=/music/probe/002.wav/").unwrap();
+
+    app.press("id:settings-open").unwrap();
+    app.wait_for("id:settings-page-advanced").unwrap();
+    app.press("id:settings-page-advanced").unwrap();
+    app.wait_for("id:settings-advanced").unwrap();
+    app.press("id:settings-advanced-mode-toggle").unwrap();
+    app.press("id:settings-back").unwrap();
+    app.wait_for("id:track-list").unwrap();
+    app.wait_for("id:transport-stop")
+        .expect("Advanced mode draws the Stop control");
+    app.press("id:transport-stop").unwrap();
+    app.wait_for("text:/queue-keys state=Stopped/")
+        .expect("Stop parks the queue");
+
+    app.press("id:transport-play").unwrap();
+    app.wait_for("text:/queue-keys state=Playing shuffle=false current=/music/probe/002.wav/")
+        .expect("Play restarts the queue's current track, not a random one");
 }
 
 #[test]
@@ -4463,23 +4563,27 @@ fn wait_for_row_title(app: &mut Headless, row: usize, title: &str) {
     .unwrap_or_else(|error| panic!("row {row} became `{title}`: {error}"));
 }
 
+fn text_is_inside_list(screen: &nsh_testing::Screen, list_selector: &str, needle: &str) -> bool {
+    let Ok(list_id) = screen.id(list_selector) else {
+        return false;
+    };
+    let nodes = screen.layout_nodes();
+    let Some(list) = nodes.iter().find(|node| node.id == list_id) else {
+        return false;
+    };
+    let Some(text) = nodes.iter().find(|node| {
+        node.text
+            .as_ref()
+            .is_some_and(|text| text.text.text == needle)
+    }) else {
+        return false;
+    };
+    list.bounds.intersects(&text.bounds)
+}
+
 fn assert_text_inside_list(app: &Headless, list_selector: &str, needle: &str) {
-    let nodes = app.screen().layout_nodes();
-    let list_id = app.screen().id(list_selector).unwrap();
-    let list = nodes
-        .iter()
-        .find(|node| node.id == list_id)
-        .expect("the list lays out");
-    let text = nodes
-        .iter()
-        .find(|node| {
-            node.text
-                .as_ref()
-                .is_some_and(|text| text.text.text == needle)
-        })
-        .unwrap_or_else(|| panic!("`{needle}` is mounted"));
     assert!(
-        list.bounds.intersects(&text.bounds),
+        text_is_inside_list(app.screen(), list_selector, needle),
         "`{needle}` sits inside the list viewport"
     );
 }
@@ -4684,6 +4788,45 @@ fn a_missing_playlist_entry_has_no_playback_verb_but_reorders_and_removes() {
     wait_for_selection(&mut app, "id:playlist-list >> id:track-row >> nth=7");
 }
 
+/// A dangling entry names its file, not the whole path, and its menu is the
+/// same remove path the keyboard has. The full path stays in the tooltip.
+#[test]
+fn a_missing_playlist_entry_names_its_file_and_removes_from_its_menu() {
+    let (mut app, _) = playlist_probe();
+    open_playlist(&mut app);
+    app.wait_for("id:playlist-missing").unwrap();
+    assert_eq!(
+        text_of(&app, "id:playlist-missing-name"),
+        "missing.wav",
+        "the label is the file name, not the path"
+    );
+
+    app.right_click("id:playlist-missing").unwrap();
+    let menu = app.menu().expect("the dangling entry's context menu opens");
+    let labels: Vec<&str> = menu.iter().map(|entry| entry.label.as_str()).collect();
+    assert!(
+        labels.contains(&"Remove from Playlist"),
+        "the dangling entry's menu still removes it, got {labels:?}"
+    );
+    app.choose_menu_item("Remove from Playlist").unwrap();
+    read_store(&mut app);
+    app.wait_for("text:/^store 000,001,002,003,004,005,006,007,/")
+        .expect("the menu removes the dangling entry");
+}
+
+/// The dangling row's own remove control: the pointer path that needs no
+/// menu and no keyboard.
+#[test]
+fn the_missing_rows_remove_control_drops_the_entry() {
+    let (mut app, _) = playlist_probe();
+    open_playlist(&mut app);
+    app.wait_for("id:playlist-missing-remove").unwrap();
+    app.press("id:playlist-missing-remove").unwrap();
+    read_store(&mut app);
+    app.wait_for("text:/^store 000,001,002,003,004,005,006,007,/")
+        .expect("the row control removes the dangling entry");
+}
+
 #[test]
 fn custom_smart_list_rows_join_the_cursor_and_do_not_reorder() {
     let (mut app, borders) = playlist_probe();
@@ -4788,7 +4931,20 @@ fn smart_list_header_actions_are_tab_stops_with_the_ring() {
     let (mut app, borders) = playlist_probe();
     app.press("id:nav-list-probe-picks").unwrap();
     app.wait_for("id:custom-list-list").unwrap();
-    tab_until_ring(&mut app, &borders, "id:custom-list-edit", expected);
+    for gone in [
+        "id:custom-list-shuffle",
+        "id:custom-list-edit",
+        "id:custom-list-rename",
+        "id:custom-list-duplicate",
+        "id:custom-list-delete",
+    ] {
+        assert_eq!(
+            app.screen().count(gone).unwrap_or(0),
+            0,
+            "`{gone}` moved into the overflow"
+        );
+    }
+    tab_until_ring(&mut app, &borders, "id:custom-list-more", expected);
 
     let (mut app, borders) = playlist_probe();
     app.press("id:nav-favorites").unwrap();
@@ -4804,7 +4960,8 @@ fn escape_closes_the_custom_list_delete_band_and_keeps_the_list() {
     app.press("id:nav-list-probe-picks").unwrap();
     app.wait_for("id:custom-list-list").unwrap();
 
-    app.press("id:custom-list-delete").unwrap();
+    app.press("id:custom-list-more").unwrap();
+    app.choose_menu_item("Delete list").unwrap();
     app.wait_for("id:custom-list-delete-band")
         .expect("the delete band is armed");
 
@@ -4901,6 +5058,24 @@ fn the_now_playing_close_control_rings_and_closes() {
     app.press_key("enter").unwrap();
     app.wait_for_gone("id:now-playing", Duration::from_secs(2))
         .expect("Enter on the close control leaves Now Playing");
+}
+
+/// The documented full metadata set: title and artist hold their own lines,
+/// the album line carries the album and its album artist, and the detail
+/// line carries year, genre and the file's track number.
+#[test]
+fn now_playing_names_the_whole_metadata_set() {
+    let mut app = Headless::start(list_desktop()).unwrap();
+    app.wait_for("text:Probe 000").unwrap();
+    app.press("id:transport-play").unwrap();
+    app.wait_for("label:Pause").unwrap();
+    app.press("id:player-now-playing").unwrap();
+    app.wait_for("id:now-playing").unwrap();
+
+    app.wait_for("text:Probe Album · Probe Album Artist")
+        .expect("the album line carries the album and its album artist");
+    app.wait_for("text:2024 · Probe Genre · Track 1")
+        .expect("the detail line carries year, genre and track number");
 }
 
 #[test]
@@ -5112,6 +5287,58 @@ fn settings_forms_paint_the_tab_ring() {
         .unwrap();
     let light_high = ring_color(riff_gui_nsh::theme::Palette::light().high_contrast());
     tab_until_ring(&mut app, &borders, "id:settings-page-library", light_high);
+}
+
+/// The switch's drawn track is 32 x 18; its invisible hit slop grows the
+/// press target to 44 px, so a press just outside the pill still toggles it.
+#[test]
+fn the_switch_press_target_reaches_past_its_drawn_track() {
+    let mut app = Headless::start(actions_desktop()).unwrap();
+    app.wait_for("id:player-bar").unwrap();
+    app.press("id:settings-open").unwrap();
+    app.wait_for("id:settings").unwrap();
+    app.press("id:settings-page-appearance").unwrap();
+    app.wait_for("id:settings-appearance").unwrap();
+
+    let toggle = "id:settings-reduce-motion-toggle";
+    assert_eq!(
+        app.screen().accessibility_state(toggle).unwrap().checked,
+        Some(Checked::False),
+        "the switch opens off"
+    );
+    app.press_at(toggle, point(px(-4.0), px(-4.0))).unwrap();
+    app.wait_until(
+        "the press outside the pill reaches the switch",
+        Duration::from_secs(2),
+        |screen| screen.accessibility_state(toggle).unwrap().checked == Some(Checked::True),
+    )
+    .expect("the 4 px-out press toggles the switch");
+}
+
+/// About names the project's real license and opens its canonical text.
+#[test]
+fn the_about_page_shows_and_opens_the_apache_license() {
+    let mut app = Headless::start(actions_desktop()).unwrap();
+    app.wait_for("id:player-bar").unwrap();
+    app.press("id:settings-open").unwrap();
+    app.wait_for("id:settings").unwrap();
+    app.press("id:settings-page-about").unwrap();
+    app.wait_for("id:settings-about").unwrap();
+    app.wait_for("text:Apache-2.0")
+        .expect("About names Apache-2.0, not MIT");
+
+    app.press("id:about-license-link").unwrap();
+    app.wait_until(
+        "the license name opens the canonical text",
+        Duration::from_secs(2),
+        |screen| {
+            screen
+                .opened_urls()
+                .iter()
+                .any(|url| url.as_str() == "https://www.apache.org/licenses/LICENSE-2.0")
+        },
+    )
+    .expect("the license link opens");
 }
 
 /// The tag form's fields reserve the ring: on the Linux probe, Tab — not the

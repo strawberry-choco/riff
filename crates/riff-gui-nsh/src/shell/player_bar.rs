@@ -428,10 +428,10 @@ fn transport(
         }))
 }
 
-/// The primary button: pause while playing, resume while paused, and —
-/// stopped, with no selection to play until N5 brings one — a fresh random
-/// session, exactly the egui bar's stopped branch. Brand gradient fill, the
-/// on-brand glyph, and the hover ring the egui face painted.
+/// The primary button: pause while playing, play while paused or parked,
+/// and shuffle play only when the session holds no queue. The face is the
+/// same state machine the press runs, so the glyph and the accessible label
+/// cannot promise a plain play the stopped, empty session would not give.
 fn primary(
     model: Stored<UiModel>,
     state: UiState,
@@ -439,13 +439,23 @@ fn primary(
     search: ElementRef,
 ) -> impl IntoElement {
     let palette = state.palette;
-    let playing = move || state.playback.get().state == PlaybackState::Playing;
+    let face = move || {
+        let view = state.playback.get();
+        match view.state {
+            PlaybackState::Playing => (Icon::Pause, "Pause"),
+            PlaybackState::Paused => (Icon::Play, "Play"),
+            PlaybackState::Stopped if view.current.is_some() || !view.up_next.is_empty() => {
+                (Icon::Play, "Play")
+            }
+            PlaybackState::Stopped => (Icon::Shuffle, "Shuffle play"),
+        }
+    };
     let on_press = move || actions::chrome(model, state, ChromeSlot::Play, search);
     let [from, to] = BRAND_GRADIENT;
     let element = view()
         .on_press(on_press)
         .test_id("transport-play")
-        .label(move || if playing() { "Pause" } else { "Play" })
+        .label(move || face().1)
         .w(px(tokens::PLAYERBAR_PLAY_BTN))
         .h(px(tokens::PLAYERBAR_PLAY_BTN))
         .flex_shrink_0()
@@ -461,11 +471,9 @@ fn primary(
         .hover(|s| s.border_color(move || palette.get().border))
         .active(|s| s.bg_gradient_none().bg(move || palette.get().surface_3))
         .child(dynamic(move || {
-            icon(
-                if playing() { Icon::Pause } else { Icon::Play },
-                tokens::ICON_PRIMARY,
-                move || palette.get().on_brand,
-            )
+            icon(face().0, tokens::ICON_PRIMARY, move || {
+                palette.get().on_brand
+            })
         }));
     tab_ring(
         ring(element, ChromeSlot::Play, focus, palette)

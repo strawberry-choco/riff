@@ -398,7 +398,9 @@ pub(crate) fn toggle_row(
 
 /// The switch: a track with a knob that sits right when on, left when off.
 /// A press anywhere on the track writes the inverse, so the whole pill is
-/// the target rather than the knob alone.
+/// the target rather than the knob alone. The track is 32 x 18, so its hit
+/// slop grows the pointer target to [`tokens::POINTER_TARGET_MIN`] in both
+/// directions while the pill keeps its drawn size.
 pub(crate) fn switch(
     state: UiState,
     id: Cow<'static, str>,
@@ -407,8 +409,16 @@ pub(crate) fn switch(
     on_change: impl Fn(bool) + 'static,
 ) -> impl IntoElement {
     let palette = state.palette;
+    let side_slop = (tokens::POINTER_TARGET_MIN - tokens::SWITCH_W) / 2.0;
+    let vertical_slop = (tokens::POINTER_TARGET_MIN - tokens::SWITCH_H) / 2.0;
     view()
         .on_press(move || on_change(!checked()))
+        .hit_slop(EdgeInsets {
+            top: px(vertical_slop),
+            right: px(side_slop),
+            bottom: px(vertical_slop),
+            left: px(side_slop),
+        })
         .test_id(id.as_ref())
         .label(label)
         .accessibility_state(move || AccessibilityState {

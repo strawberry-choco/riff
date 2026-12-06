@@ -22,7 +22,6 @@ use crate::components::track_row::{RowMode, TrackRowView, row_of};
 use crate::model::OpenedList;
 use crate::shell::actions::RowVerb;
 use crate::shell::{Focus, tab_ring};
-use crate::theme::icons::{Icon, icon};
 use crate::theme::motion::MotionWash;
 use crate::theme::type_roles::TypeRole;
 use crate::theme::{Palette, tokens};
@@ -102,7 +101,21 @@ fn builtin_header(model: Stored<UiModel>, state: UiState) -> AnyElement {
         return view().into_element();
     };
     let name = detail.name.clone();
-    let count = detail.tracks.len();
+    let kind = detail.kind;
+    let shown = detail.tracks.len();
+    let total = state
+        .sidebar
+        .get()
+        .smart_lists
+        .iter()
+        .find(|(list, _)| *list == kind)
+        .map_or(shown, |(_, total)| *total)
+        .max(shown);
+    let count_line = if total > shown {
+        format!("Showing {shown} of {}", crate::model::track_word(total))
+    } else {
+        format!("{}, read-only", crate::model::track_word(total))
+    };
     let play = Arc::clone(&detail.tracks);
     let shuffle = Arc::clone(&detail.tracks);
     view()
@@ -119,7 +132,7 @@ fn builtin_header(model: Stored<UiModel>, state: UiState) -> AnyElement {
                 .test_id("smart-list-name"),
         )
         .child(
-            text(move || format!("{count} tracks, read-only"))
+            text(move || count_line.clone())
                 .role_label()
                 .text_color(move || palette.get().ink_3)
                 .test_id("smart-list-count"),
@@ -211,13 +224,7 @@ fn custom_header(model: Stored<UiModel>, state: UiState) -> AnyElement {
         .map_or_else(|| id.0.clone(), |row| row.name.clone());
     let count = state.custom_list_total.get();
     let sort = state.track_sort.get();
-    let edit_id = id.clone();
-    let rename_id = id.clone();
-    let duplicate_id = id.clone();
-    let delete_id = id.clone();
     let play_id = id.clone();
-    let shuffle_id = id.clone();
-    let more_id = id;
     view()
         .flex_row()
         .items_center()
@@ -232,7 +239,7 @@ fn custom_header(model: Stored<UiModel>, state: UiState) -> AnyElement {
                 .test_id("custom-list-name"),
         )
         .child(
-            text(move || format!("{count} tracks"))
+            text(move || crate::model::track_word(count))
                 .role_label()
                 .text_color(move || palette.get().ink_3)
                 .test_id("custom-list-count"),
@@ -248,50 +255,7 @@ fn custom_header(model: Stored<UiModel>, state: UiState) -> AnyElement {
                 crate::menus::play_batch(model, ids);
             }
         }))
-        .child(action(
-            palette,
-            "custom-list-shuffle",
-            "Shuffle list",
-            "Shuffle",
-            {
-                let id = shuffle_id;
-                move || {
-                    let ids = model.with(|m| {
-                        crate::model::custom_list_ids_sorted(&mut m.rt.session_views, &id, sort)
-                    });
-                    crate::menus::shuffle_batch(model, ids);
-                }
-            },
-        ))
-        .child(icon_action(
-            palette,
-            "custom-list-edit",
-            "Edit rules",
-            Icon::List,
-            move || editor::edit_list(model, state, edit_id.clone()),
-        ))
-        .child(icon_action(
-            palette,
-            "custom-list-rename",
-            "Rename list",
-            Icon::Pencil,
-            move || begin_rename(state, &rename_id),
-        ))
-        .child(icon_action(
-            palette,
-            "custom-list-duplicate",
-            "Duplicate list",
-            Icon::Plus,
-            move || duplicate(model, state, &duplicate_id),
-        ))
-        .child(more_action(model, palette, more_id))
-        .child(icon_action(
-            palette,
-            "custom-list-delete",
-            "Delete list",
-            Icon::Trash,
-            move || request_delete(model, state, &delete_id),
-        ))
+        .child(more_action(model, state, palette, id))
         .into_element()
 }
 
@@ -360,28 +324,32 @@ fn sort_chip(palette: Signal<Palette>, label: String) -> impl IntoElement {
         )
 }
 
-/// The whole-list menu's handle: the shared collection menu (Play, Play Next,
-/// Add to Queue, Shuffle) over every Track the list matches. A `MenuButton`
-/// opens the platform's menu from a press, which is the machinery a
-/// press-opened popup cannot use.
+/// The header's one overflow: the list's collection actions and its edit
+/// verbs, so the row keeps Play and the sort chip visible and nothing is
+/// duplicated. A `MenuButton` opens the platform's menu from a press, which
+/// is the machinery a press-opened popup cannot use.
 fn more_action(
     model: Stored<UiModel>,
+    state: UiState,
     palette: Signal<Palette>,
     id: PlaylistId,
 ) -> impl IntoElement {
-    let target = crate::menus::CollectionTarget::CustomList(id);
+    let target = crate::menus::CollectionTarget::CustomList(id.clone());
+    let edit_id = id.clone();
+    let rename_id = id.clone();
+    let duplicate_id = id.clone();
+    let delete_id = id;
     menu_button()
         .items(vec![
-            MenuButtonItem::new("play", "Play"),
             MenuButtonItem::new("play_next", "Play Next"),
             MenuButtonItem::new("add_to_queue", "Add to Queue"),
             MenuButtonItem::new("shuffle", "Shuffle"),
+            MenuButtonItem::new("edit", "Edit rules"),
+            MenuButtonItem::new("rename", "Rename list"),
+            MenuButtonItem::new("duplicate", "Duplicate list"),
+            MenuButtonItem::new("delete", "Delete list").destructive(true),
         ])
         .on_select(move |choice: &SharedString| match choice.as_ref() {
-            "play" => crate::menus::play_batch(
-                model,
-                model.with(|m| target.track_ids(&mut m.rt.session_views)),
-            ),
             "play_next" => {
                 let tracks = model.with(|m| target.track_ids(&mut m.rt.session_views));
                 crate::menus::play_next_batch(model, &tracks);
@@ -394,6 +362,10 @@ fn more_action(
                 model,
                 model.with(|m| target.track_ids(&mut m.rt.session_views)),
             ),
+            "edit" => editor::edit_list(model, state, edit_id.clone()),
+            "rename" => begin_rename(state, &rename_id),
+            "duplicate" => duplicate(model, state, &duplicate_id),
+            "delete" => request_delete(model, state, &delete_id),
             _ => {}
         })
         .test_id("custom-list-more")
@@ -403,6 +375,9 @@ fn more_action(
         .rounded(px(tokens::RADIUS_FULL))
         .hover_wash()
         .hover(|s| s.bg(move || palette.get().row_hover))
+        .border(px(tokens::BORDER_HAIRLINE))
+        .border_color(transparent_black())
+        .focus_visible(move |s| s.border_color(move || palette.get().focus_ring))
         .child(
             text("…")
                 .role_body()
@@ -659,29 +634,6 @@ fn action(
                     .role_label()
                     .text_color(move || palette.get().ink_2),
             ),
-        palette,
-    )
-}
-
-fn icon_action(
-    palette: Signal<crate::theme::Palette>,
-    id: &'static str,
-    label: &'static str,
-    glyph: Icon,
-    on_press: impl Fn() + 'static,
-) -> impl IntoElement {
-    tab_ring(
-        view()
-            .on_press(on_press)
-            .test_id(id)
-            .label(label)
-            .p(px(tokens::SPACE_SM))
-            .rounded(px(tokens::RADIUS_FULL))
-            .hover_wash()
-            .hover(|s| s.bg(move || palette.get().row_hover))
-            .child(icon(glyph, tokens::ICON_INLINE, move || {
-                palette.get().ink_2
-            })),
         palette,
     )
 }

@@ -432,6 +432,8 @@ fn nav_row(
     let label = row.label.clone();
     let active_target = row.target.clone();
     let active = move || is_active(state.nav.get(), &active_target);
+    let label_target = row.target.clone();
+    let label_active = move || is_active(state.nav.get(), &label_target);
     let selected_a11y = active.clone();
     let press_target = row.target.clone();
     let menu_target = row.target.clone();
@@ -467,7 +469,13 @@ fn nav_row(
                 .role_body()
                 .flex_1()
                 .truncate()
-                .text_color(move || palette.get().ink_2),
+                .text_color(move || {
+                    if label_active() {
+                        palette.get().ink
+                    } else {
+                        palette.get().ink_2
+                    }
+                }),
         )
         .children(row.count.map(|count| {
             text(move || count.to_string())

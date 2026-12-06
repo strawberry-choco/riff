@@ -121,6 +121,10 @@ pub const WORDMARK_MARK_H: f32 = 20.0;
 pub const WORDMARK_GAP: f32 = 16.0;
 /// `--riff-sidebar-w` — 280 px sidebar.
 pub const SIDEBAR_W: f32 = 280.0;
+/// The search pill's reserved shortcut-hint width: enough for `Ctrl+K` at
+/// the label role plus the pill's inner padding, so the hint never sits over
+/// a typed query.
+pub const SEARCH_HINT_W: f32 = 52.0;
 /// Preferred width of an entity list column in the elastic column stage:
 /// every non-last list column keeps this width while the window allows it.
 pub const COLUMN_WIDTH: f32 = 280.0;
@@ -188,6 +192,10 @@ pub const UP_NEXT_MAX_W: f32 = 480.0;
 /// both states at once, and tall enough to be a comfortable press target.
 pub const SWITCH_W: f32 = 32.0;
 pub const SWITCH_H: f32 = 18.0;
+/// The floor a pointer target's invisible hit area keeps: the switch's
+/// 32 x 18 track is smaller than this in both directions, so its hit slop
+/// widens the press target without moving the drawn pill.
+pub const POINTER_TARGET_MIN: f32 = 44.0;
 /// The switch's knob: the track's inner height once its inset is subtracted.
 pub const SWITCH_KNOB: f32 = 14.0;
 /// The gap between the switch's track edge and its knob.

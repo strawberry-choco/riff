@@ -175,6 +175,10 @@ pub struct UiState {
     /// visible text after an edit the user made. The field's own diff never
     /// touches it; only the Escape dispatcher does.
     pub search_epoch: Signal<u32>,
+    /// Whether the search field holds the platform's keyboard focus. The
+    /// titlebar's shortcut hint hides while the field is being typed in, so
+    /// the hint never sits over the caret.
+    pub search_focused: Signal<bool>,
     /// The active browse plan's entity stages' rows (the artists/albums/
     /// genres columns), read and shaped by the pump — one batched read per
     /// entity stage build. `Flat`/`Tracks` render track rows out of the row
@@ -205,6 +209,10 @@ pub struct UiState {
     /// and its traversal address cannot drift. A query, an expansion or a
     /// Library refresh rewrites it.
     pub folder_targets: Signal<Vec<FolderTarget>>,
+    /// The Folders tree's last content offset in pixels. The tree is a plain
+    /// scroll, not a virtual list, so its memory is the offset rather than a
+    /// row address; the stage restores it once on mount.
+    pub folder_scroll: Signal<f32>,
     /// What the tag editor shows; `None` = read-only. Set by the track menu's
     /// Edit Tags and the inspector's edit control, cleared by Cancel and by a
     /// successful save. The draft itself lives in the editor's own stored
@@ -341,11 +349,13 @@ impl UiState {
             covers: signal(0),
             search: signal(String::new()),
             search_epoch: signal(0),
+            search_focused: signal(false),
             columns: signal(Arc::from([])),
             folder_roots: signal(Arc::from([])),
             folder_open: signal(Arc::new(HashSet::new())),
             folder_selected: signal(None),
             folder_targets: signal(Vec::new()),
+            folder_scroll: signal(0.0),
             tag_edit: signal(None),
             queue_open: signal(false),
             now_playing_focus: signal(0),

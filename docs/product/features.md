@@ -88,7 +88,7 @@ The egui-based graphical interface: the main window, a dual-view library explore
 | Main Application Window | egui window with per-OS window chrome — custom caption controls on Windows/Linux, the native title bar and traffic lights on macOS; where a tray exists, closing hides to it unless "Quit on close" is on | implemented | — |
 | Library Explorer Panel | Dual library/folder views with toggle, folder playback, context menus, search | implemented | Library Search |
 | Column Browser Navigation | Section-driven elastic columns (Artists → Albums → Tracks; Genres → Artists → Albums → Tracks) with drill-down and a collapsible inspector that reads out the selection | implemented | Library Search, Library Persistence |
-| Titlebar Search | Global "Search or jump to…" field in the titlebar (shared chrome, present on every View): Ctrl+K to focus, Escape to dismiss, typing filters the Library listing in real time | implemented | Library Search |
+| Titlebar Search | Global "Search your library…" field in the titlebar (shared chrome, present on every View): Ctrl+K to focus, Escape to dismiss, typing filters the Library listing in real time | implemented | Library Search |
 | Player Control Bar | Transport controls, progress bar, volume with mute, stop behind advanced mode | implemented | Playback Control |
 | Cover Art Display | Display resolved cover art in the UI | implemented | Cover Art Resolution |
 | Now Playing View | Full track info, large cover art, clickable up-next queue | implemented | Playback Queue, Cover Art Display |

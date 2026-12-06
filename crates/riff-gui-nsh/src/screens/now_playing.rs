@@ -125,6 +125,7 @@ fn body(model: Stored<UiModel>, state: UiState) -> AnyElement {
             .into_element();
     };
     let cover_id = track.id.0.clone();
+    let album_line = album_line(&track);
     view()
         .flex_col()
         .items_center()
@@ -161,6 +162,13 @@ fn body(model: Stored<UiModel>, state: UiState) -> AnyElement {
             .text_color(move || palette.get().ink_2)
             .test_id("now-playing-artist"),
         )
+        .children((!album_line.is_empty()).then(|| {
+            text(album_line)
+                .role_body()
+                .truncate()
+                .text_color(move || palette.get().ink_3)
+                .test_id("now-playing-album")
+        }))
         .child(
             text(move || meta_line(&track))
                 .role_label()
@@ -171,7 +179,29 @@ fn body(model: Stored<UiModel>, state: UiState) -> AnyElement {
         .into_element()
 }
 
-/// The `year · genre · duration` line, only the parts the tags carry.
+/// The `album · album artist` line, only the parts the tags carry.
+fn album_line(track: &Track) -> String {
+    let mut parts = Vec::new();
+    if let Some(album) = track
+        .metadata
+        .album
+        .as_deref()
+        .filter(|album| !album.is_empty())
+    {
+        parts.push(album.to_owned());
+    }
+    if let Some(album_artist) = track
+        .metadata
+        .album_artist
+        .as_deref()
+        .filter(|artist| !artist.is_empty())
+    {
+        parts.push(album_artist.to_owned());
+    }
+    parts.join(" \u{b7} ")
+}
+
+/// The `year · genre · track · duration` line, only the parts the tags carry.
 fn meta_line(track: &Track) -> String {
     let mut parts = Vec::new();
     if let Some(year) = track.metadata.year {
@@ -179,6 +209,9 @@ fn meta_line(track: &Track) -> String {
     }
     if let Some(genre) = track.metadata.genre.clone() {
         parts.push(genre);
+    }
+    if let Some(number) = track.metadata.track_number {
+        parts.push(format!("Track {number}"));
     }
     if let Some(duration) = track.duration {
         parts.push(crate::components::time::clock(duration.as_secs_f32()));

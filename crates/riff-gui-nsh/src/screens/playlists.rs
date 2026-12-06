@@ -11,6 +11,9 @@
 //! opens on a playlist entry like it does on a library row.
 
 use nsh_base::input;
+use std::path::Path;
+
+use nsh_core::element::desktop::popup_menu_at;
 use nsh_core::prelude::*;
 use riff_backend::app::MutexExt;
 use riff_backend::app::state::ViewMode;
@@ -84,7 +87,7 @@ fn header(model: Stored<UiModel>, state: UiState) -> AnyElement {
                 .test_id("playlist-name"),
         )
         .child(
-            text(move || format!("{count} tracks"))
+            text(move || crate::model::track_word(count))
                 .role_label()
                 .text_color(move || palette.get().ink_3)
                 .test_id("playlist-count"),
@@ -351,6 +354,7 @@ fn row(
             .get()
             .map_or(0, |detail| detail.rows.len())
     };
+    let missing_playlist = playlist.clone();
     view()
         .on_pan_start(move |_: &PanEvent| start.set(Some(index)))
         .on_pan_end(move |event: &PanEvent| {
@@ -371,7 +375,15 @@ fn row(
         })
         .child(
             when(missing, move || {
-                missing_row(palette, missing_facts.clone(), index, focus).into_element()
+                missing_row(
+                    model,
+                    palette,
+                    missing_facts.clone(),
+                    missing_playlist.clone(),
+                    index,
+                    focus,
+                )
+                .into_element()
             })
             .otherwise(move || {
                 resolved_row(
@@ -421,16 +433,25 @@ fn resolved_row(
     )
 }
 
-/// A dangling entry: its place in the list, its file path struck through,
-/// and the `(missing)` marker. The number is the list's own — a broken entry
-/// still holds its place, and the column stays in sequence for the rows
-/// around it. No press action: there is nothing to play or select.
+/// A dangling entry: its place in the list, its file name struck through,
+/// and the `(missing)` marker. The full path stays in the row's tooltip. The
+/// number is the list's own — a broken entry still holds its place, and the
+/// column stays in sequence for the rows around it. No press action: there
+/// is nothing to play or select. The row still owns a remove control and the
+/// menu its place holds, so the mouse can drop it like the keyboard can.
 fn missing_row(
+    model: Stored<UiModel>,
     palette: Signal<crate::theme::Palette>,
     facts: impl Fn() -> Option<PlaylistRowView> + Clone + 'static,
+    playlist: PlaylistId,
     index: usize,
     focus: Focus,
 ) -> impl IntoElement {
+    let menu_facts = facts.clone();
+    let menu_playlist = playlist.clone();
+    let remove_facts = facts.clone();
+    let label_facts = facts.clone();
+    let tip_facts = facts;
     let row = view()
         .h(px(tokens::ROW_H))
         .flex_row()
@@ -439,6 +460,22 @@ fn missing_row(
         .px(px(tokens::SPACE_SM))
         .rounded(px(tokens::RADIUS_SM))
         .test_id("playlist-missing")
+        .on_context_menu(move |event: &ContextMenuEvent| {
+            let Some(entry) = menu_facts() else {
+                return;
+            };
+            let subject = TrackMenuSubject {
+                id: entry.id,
+                favorite: false,
+                resolved: false,
+                playlist: Some(menu_playlist.clone()),
+                entry_position: Some(index),
+            };
+            drop(popup_menu_at(
+                track::track_menu_items(model, &subject),
+                event.page_position,
+            ));
+        })
         // There is no heart to press here; its cell keeps the number under
         // the numbers above and below.
         .child(view().w(px(tokens::FAVORITE_COL_W)))
@@ -446,18 +483,44 @@ fn missing_row(
             index.saturating_add(1).to_string()
         }))
         .child(
-            text(move || facts().map(|row| row.id.0).unwrap_or_default())
+            text(move || label_facts().map_or_else(String::new, |row| entry_name(&row.id.0)))
                 .flex_1()
                 .role_body()
                 .truncate()
                 .line_through()
-                .text_color(move || palette.get().ink_3),
+                .text_color(move || palette.get().ink_3)
+                .test_id("playlist-missing-name")
+                .tooltip(
+                    dynamic(move || {
+                        let path = tip_facts().map_or_else(String::new, |row| row.id.0);
+                        path_bubble(palette, path).into_element()
+                    })
+                    .into_element(),
+                ),
         )
         .child(
             text("(missing)")
                 .role_label()
                 .text_color(move || palette.get().ink_3),
         )
+        .child(tab_ring(
+            view()
+                .on_press(move || {
+                    if let Some(entry) = remove_facts() {
+                        track::remove_from_playlist(model, playlist.clone(), entry.id);
+                    }
+                })
+                .test_id("playlist-missing-remove")
+                .label("Remove from playlist")
+                .p(px(tokens::SPACE_XS))
+                .rounded(px(tokens::RADIUS_FULL))
+                .hover_wash()
+                .hover(|s| s.bg(move || palette.get().row_hover))
+                .child(icon(Icon::Trash, tokens::ICON_INLINE, move || {
+                    palette.get().ink_3
+                })),
+            palette,
+        ))
         // A dangling entry has nothing to play or select, but it still holds
         // a place the keyboard can reorder and remove; the cursor and the
         // Tab ring both land on it like any other row. It carries no press,
@@ -470,6 +533,26 @@ fn missing_row(
         })
     };
     crate::shell::ring_when(tab_ring(row, palette), focused, palette)
+}
+
+/// A dangling entry's label: the file's own name, never the whole path.
+fn entry_name(id: &str) -> String {
+    Path::new(id)
+        .file_name()
+        .map_or_else(|| id.to_owned(), |name| name.to_string_lossy().into_owned())
+}
+
+/// The bubble a dangling row raises: the full path the label could not hold.
+fn path_bubble(palette: Signal<crate::theme::Palette>, path: String) -> impl IntoElement {
+    text(path)
+        .role_label()
+        .text_color(move || palette.get().ink_2)
+        .max_w(px(tokens::TOOLTIP_MAX_W))
+        .p(px(tokens::SPACE_SM))
+        .rounded(px(tokens::RADIUS_SM))
+        .bg(move || palette.get().surface_2)
+        .border(px(tokens::BORDER_HAIRLINE))
+        .border_color(move || palette.get().line)
 }
 
 pub(crate) fn error_line(state: UiState) -> AnyElement {

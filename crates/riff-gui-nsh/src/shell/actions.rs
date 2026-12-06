@@ -35,7 +35,7 @@ pub(crate) fn chrome(model: Stored<UiModel>, state: UiState, slot: ChromeSlot, s
         ChromeSlot::Search => search.focus(),
         ChromeSlot::Info | ChromeSlot::Expand => toggle_now_playing(model, state),
         ChromeSlot::Previous => model.with(|m| m.rt.ui_transport.previous()),
-        ChromeSlot::Play => primary(model),
+        ChromeSlot::Play => primary(model, state),
         ChromeSlot::Next => model.with(|m| m.rt.ui_transport.next()),
         ChromeSlot::Stop => model.with(|m| m.rt.ui_transport.stop()),
         ChromeSlot::Shuffle => model.with(|m| {
@@ -55,18 +55,30 @@ pub(crate) fn chrome(model: Stored<UiModel>, state: UiState, slot: ChromeSlot, s
     }
 }
 
-/// The primary button's three-state body: pause while playing, resume while
-/// paused, and a fresh random session while stopped. Read under the playback
-/// lock, exactly as the button's press did.
-fn primary(model: Stored<UiModel>) {
-    model.with(|m| {
-        let session = m.rt.playback.lock_or_recover();
-        match session.playback_state {
-            PlaybackState::Playing => m.rt.ui_transport.pause(),
-            PlaybackState::Paused => m.rt.ui_transport.resume(),
-            PlaybackState::Stopped => m.rt.ui_transport.play_random(),
+/// The primary button's state machine: pause while playing, resume while
+/// paused, and while stopped play the parked queue's current track (or its
+/// first upcoming track when the current one no longer resolves). Only a
+/// session with no queue starts a fresh random one.
+fn primary(model: Stored<UiModel>, state: UiState) {
+    let view = state.playback.get();
+    match view.state {
+        PlaybackState::Playing => model.with(|m| m.rt.ui_transport.pause()),
+        PlaybackState::Paused => model.with(|m| m.rt.ui_transport.resume()),
+        PlaybackState::Stopped => {
+            let next = view
+                .current
+                .as_ref()
+                .map(|track| track.id.clone())
+                .or_else(|| view.up_next.first().map(|track| track.id.clone()));
+            model.with(|m| {
+                if let Some(id) = next {
+                    m.rt.ui_transport.play(id);
+                } else {
+                    m.rt.ui_transport.play_random();
+                }
+            });
         }
-    });
+    }
 }
 
 /// The now-playing zone and the expand toggle share one switch: the enlarged

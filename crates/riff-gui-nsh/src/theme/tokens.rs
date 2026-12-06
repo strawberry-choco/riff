@@ -169,8 +169,27 @@ pub const HEADER_H: f32 = 28.0;
 /// `ROW_H - 8` square, carried over.
 pub const ROW_COVER: f32 = 32.0;
 /// Width of the favorite cell at a track row's leading edge, before the
-/// cover tile (the egui row's heart cell).
+/// cover tile (the egui row's heart cell). The cell keeps the heart's 24 px
+/// column; with the row's full height it is the favorite's press target
+/// (24 x 44, above the 24 x 24 pointer floor) with the 16 px heart glyph
+/// centred inside it.
 pub const FAVORITE_COL_W: f32 = 24.0;
+/// The weight each text column takes when the listing has room: title the
+/// scanning anchor at 2.2, artist 1.2, album 1.0 — deliberately not equal,
+/// so a 400-track listing reads down its titles. One array shared by the
+/// row and its header, in draw order, so the columns stay aligned by
+/// construction.
+pub const COLUMN_GROW: [f32; 3] = [2.2, 1.2, 1.0];
+/// The settings page's reading measure: the content column's cap, so a
+/// label and its control never sit 1300 px apart at a wide window.
+pub const SETTINGS_PAGE_MAX_W: f32 = 760.0;
+/// The gap a header needs between its two 24 px icon targets, so the plus
+/// and the fold chevron never touch edge to edge.
+pub const HEADER_TARGET_GAP: f32 = 6.0;
+/// The titlebar left cluster's right padding: half the search pill's width
+/// (the centered field's left reach) plus the strip's gutter, so the status
+/// line stops before the pill exactly where the in-flow layout left it.
+pub const TITLEBAR_STATUS_RESERVE: f32 = SIDEBAR_W / 2.0 + SPACE_LG;
 /// Width of a track row's sequence cell — the track number an album's own
 /// listing leads with, the position a playlist's does. Three 12 px tabular
 /// digits fit with the right edge held, so 9 and 10 line up.

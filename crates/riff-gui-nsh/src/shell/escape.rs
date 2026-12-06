@@ -71,8 +71,8 @@ fn dismiss_sheet(state: UiState) -> bool {
 
 /// Layer 3, an armed destructive confirmation: the playlist delete band,
 /// the settings clear-library band, the Up Next clear band, the smart
-/// editor's discard band, and the saved smart list's delete band. Only the
-/// band closes; the surface that asked stays.
+/// editor's discard band, the tag editor's discard band, and the saved smart
+/// list's delete band. Only the band closes; the surface that asked stays.
 fn dismiss_confirmation(state: UiState) -> bool {
     if state.playlist_delete_confirm.get_untracked() {
         state.playlist_delete_confirm.set(false);
@@ -88,6 +88,11 @@ fn dismiss_confirmation(state: UiState) -> bool {
     }
     if state.smart_confirm_discard.get_untracked() {
         state.smart_confirm_discard.set(false);
+        return true;
+    }
+    if state.tag_confirm_discard.get_untracked() {
+        state.tag_confirm_discard.set(false);
+        state.tag_pending_target.set(None);
         return true;
     }
     if state.smart_delete_confirm.get_untracked() {

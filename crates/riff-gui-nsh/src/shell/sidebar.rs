@@ -391,41 +391,51 @@ fn smart_lists_header(model: Stored<UiModel>, state: UiState) -> impl IntoElemen
                 .text_color(move || palette.get().ink_3),
         )
         .child(
+            // The two 24px icon targets sit apart: a header on a fixed width
+            // is no reason for adjacent press targets to share an edge.
             view()
-                .on_press(move || crate::screens::smart_playlists::editor::create_new(state))
-                .test_id("smart-list-create")
-                .label("New smart playlist")
-                .p(px(tokens::SPACE_XS))
-                .rounded(px(tokens::RADIUS_SM))
-                .hover_wash()
-                .hover(|s| s.bg(move || palette.get().row_hover))
-                .child(icon(Icon::Plus, tokens::ICON_INLINE, move || {
-                    palette.get().ink_2
-                })),
-        )
-        .child(
-            view()
-                .on_press(move || toggle_smart_lists(model))
-                .test_id("smart-lists-collapse")
-                .label(move || {
-                    if collapsed() {
-                        "Expand Smart Lists"
-                    } else {
-                        "Collapse Smart Lists"
-                    }
-                })
-                .p(px(tokens::SPACE_XS))
-                .rounded(px(tokens::RADIUS_SM))
-                .hover_wash()
-                .hover(|s| s.bg(move || palette.get().row_hover))
-                .child(dynamic(move || {
-                    let glyph = if collapsed() {
-                        Icon::ChevronRight
-                    } else {
-                        Icon::ChevronDown
-                    };
-                    icon(glyph, tokens::ICON_INLINE, move || palette.get().ink_2)
-                })),
+                .flex_row()
+                .items_center()
+                .gap(px(tokens::HEADER_TARGET_GAP))
+                .child(
+                    view()
+                        .on_press(move || {
+                            crate::screens::smart_playlists::editor::create_new(state);
+                        })
+                        .test_id("smart-list-create")
+                        .label("New smart playlist")
+                        .p(px(tokens::SPACE_XS))
+                        .rounded(px(tokens::RADIUS_SM))
+                        .hover_wash()
+                        .hover(|s| s.bg(move || palette.get().row_hover))
+                        .child(icon(Icon::Plus, tokens::ICON_INLINE, move || {
+                            palette.get().ink_2
+                        })),
+                )
+                .child(
+                    view()
+                        .on_press(move || toggle_smart_lists(model))
+                        .test_id("smart-lists-collapse")
+                        .label(move || {
+                            if collapsed() {
+                                "Expand Smart Lists"
+                            } else {
+                                "Collapse Smart Lists"
+                            }
+                        })
+                        .p(px(tokens::SPACE_XS))
+                        .rounded(px(tokens::RADIUS_SM))
+                        .hover_wash()
+                        .hover(|s| s.bg(move || palette.get().row_hover))
+                        .child(dynamic(move || {
+                            let glyph = if collapsed() {
+                                Icon::ChevronRight
+                            } else {
+                                Icon::ChevronDown
+                            };
+                            icon(glyph, tokens::ICON_INLINE, move || palette.get().ink_2)
+                        })),
+                ),
         )
 }
 
@@ -452,9 +462,15 @@ fn nav_row(
     let selected_a11y = active.clone();
     let press_target = row.target.clone();
     let menu_target = row.target.clone();
-    let leading = row
-        .glyph
-        .map(|glyph| icon(glyph, tokens::ICON_INLINE, move || palette.get().ink_2).into_element());
+    let leading = row.glyph.map_or_else(
+        || {
+            view()
+                .w(px(tokens::ICON_INLINE))
+                .h(px(tokens::ICON_INLINE))
+                .into_element()
+        },
+        |glyph| icon(glyph, tokens::ICON_INLINE, move || palette.get().ink_2).into_element(),
+    );
     let mut element = view()
         .on_press(move || apply(model, press_target.clone()))
         .test_id(&id)
@@ -478,7 +494,7 @@ fn nav_row(
         })
         .hover_wash()
         .hover(|s| s.bg(move || palette.get().row_hover))
-        .children(leading)
+        .child(leading)
         .child(
             text(move || row.label.clone())
                 .role_body()

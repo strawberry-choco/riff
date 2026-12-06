@@ -319,7 +319,9 @@ pub(crate) fn dismiss_escape(model: Stored<UiModel>, state: UiState) -> bool {
 /// The editor follows the selection: picking another row closes the open
 /// draft, the egui reconciliation's rule. The live readout answers for both
 /// kinds, so a nav path move closes an album session and a row press closes a
-/// track session.
+/// track session. A draft that holds typed corrections does not close: the
+/// move raises the discard ask and leaves the editor mounted, because losing
+/// the corrections silently is the one outcome the guard exists to prevent.
 fn close_editor_on_selection_move(model: Stored<UiModel>, state: UiState) {
     effect(move || {
         let Some(editing) = state.tag_edit.get() else {
@@ -330,7 +332,22 @@ fn close_editor_on_selection_move(model: Stored<UiModel>, state: UiState) {
             .as_ref()
             != Some(&editing)
         {
-            state.tag_edit.set(None);
+            // Untracked reads keep the effect on the selection alone: typing
+            // after Keep editing must not re-arm the ask on its own.
+            let draft = state.tag_draft.get_untracked();
+            let baseline = state.tag_baseline.get_untracked();
+            if tag_editor::draft_is_dirty(&draft, &baseline) {
+                if !state.tag_confirm_discard.get_untracked() {
+                    // One ask at a time: a band already showing (an Edit Tags
+                    // target swap) keeps its pending target across the move.
+                    state.tag_pending_target.set(None);
+                    state.tag_confirm_discard.set(true);
+                }
+            } else {
+                state.tag_confirm_discard.set(false);
+                state.tag_pending_target.set(None);
+                state.tag_edit.set(None);
+            }
         }
     });
 }
@@ -389,7 +406,8 @@ fn readout_view(model: Stored<UiModel>, state: UiState, readout: Readout) -> imp
         details,
         edit,
     } = readout;
-    view()
+    let show_tags = !tags.is_empty() || edit.is_some();
+    let mut body = view()
         .flex_col()
         .gap(px(tokens::SPACE_LG))
         .child(
@@ -413,9 +431,11 @@ fn readout_view(model: Stored<UiModel>, state: UiState, readout: Readout) -> imp
                 .role_body()
                 .text_color(move || palette.get().ink_2)
                 .test_id("inspector-subtitle"),
-        )
-        .child(tag_section(model, state, edit, tags))
-        .child(details_view(palette, details))
+        );
+    if show_tags {
+        body = body.child(tag_section(model, state, edit, tags));
+    }
+    body.child(details_view(palette, details))
 }
 
 /// The tag section: the metadata fields' values as the readout's tracks carry

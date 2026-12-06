@@ -63,6 +63,17 @@ pub trait MotionWash: Styled {
                 tokens::MOTION_DEFAULT_MS
             })
     }
+
+    /// A resting-faded control that reveals while its row is hovered or the
+    /// keyboard focus reaches it: the small remove target in a track row, an
+    /// icon that reads as part of the row until the pointer or the cursor
+    /// asks for it. The element sits in a group (the row's `.group()`).
+    #[must_use]
+    fn reveal_on_hover(self) -> Self {
+        self.opacity(0.0)
+            .group_hover(|s| s.opacity(1.0))
+            .group_focus_visible(|s| s.opacity(1.0))
+    }
 }
 
 impl<T: Styled> MotionWash for T {}

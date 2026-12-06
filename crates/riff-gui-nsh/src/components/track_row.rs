@@ -357,10 +357,43 @@ pub(crate) fn sequence_cell(
         .test_id("row-number")
 }
 
+/// The gloss a truncated column raises: the cell's own full value in a
+/// `surface_2` bubble, so a long title, artist or album stays readable
+/// without the inspector. The core lifts it while the pointer rests on the
+/// cell (and the keyboard's focus shows it the same way, per the hint
+/// contract). Shared with the queue's title cell, which truncates under the
+/// same rule.
+pub(crate) fn text_tooltip(
+    palette: Signal<crate::theme::Palette>,
+    test_id: &'static str,
+    value: String,
+) -> impl IntoElement {
+    view()
+        .max_w(px(tokens::TOOLTIP_MAX_W))
+        .p(px(tokens::SPACE_MD))
+        .rounded(px(tokens::RADIUS_MD))
+        .border(px(tokens::BORDER_HAIRLINE))
+        .border_color(move || palette.get().border)
+        .bg(move || palette.get().surface_2)
+        .test_id(test_id)
+        .child(
+            text(value)
+                .role_label()
+                .text_color(move || palette.get().ink_2),
+        )
+}
+
 /// The mode's text columns: the title (brand-tinted while the row is the
 /// player's current track) always; the artist everywhere but an album's own
 /// list; the album only in the library listing. Each truncates, each reads
-/// its facts inside its own binding.
+/// its facts inside its own binding, and each carries a tooltip over those
+/// same facts so a recycled cell glosses the value it currently draws.
+///
+/// The leftover width is shared by role, not equally: [`tokens::COLUMN_GROW`]
+/// gives the title the most room, then the artist, then the album, and each
+/// cell grows from a zero basis so only the factors divide the space. The
+/// listing header heads these cells with the same factors, which is what
+/// keeps every label over its own column.
 fn columns(
     palette: Signal<crate::theme::Palette>,
     playing: impl Fn() -> bool + Clone + 'static,
@@ -370,9 +403,12 @@ fn columns(
     album: impl Fn() -> TrackRowView + Clone + 'static,
 ) -> impl IntoElement {
     let mut cells: Vec<AnyElement> = Vec::with_capacity(3);
+    let title_tip = title.clone();
     cells.push(
         text(move || title().title)
-            .flex_1()
+            .flex_grow(tokens::COLUMN_GROW[0])
+            .flex_shrink(1.0)
+            .basis(px(0.0))
             .role_body()
             .truncate()
             .text_color(move || {
@@ -383,27 +419,52 @@ fn columns(
                 }
             })
             .test_id("row-title")
+            .tooltip(
+                dynamic(move || {
+                    text_tooltip(palette, "row-title-tooltip", title_tip().title).into_element()
+                })
+                .into_element(),
+            )
             .into_element(),
     );
     if mode != RowMode::Album {
+        let artist_tip = artist.clone();
         cells.push(
             text(move || artist().artist)
-                .flex_1()
+                .flex_grow(tokens::COLUMN_GROW[1])
+                .flex_shrink(1.0)
+                .basis(px(0.0))
                 .role_body()
                 .truncate()
                 .text_color(move || palette.get().ink_2)
                 .test_id("row-artist")
+                .tooltip(
+                    dynamic(move || {
+                        text_tooltip(palette, "row-artist-tooltip", artist_tip().artist)
+                            .into_element()
+                    })
+                    .into_element(),
+                )
                 .into_element(),
         );
     }
     if mode == RowMode::Library {
+        let album_tip = album.clone();
         cells.push(
             text(move || album().album)
-                .flex_1()
+                .flex_grow(tokens::COLUMN_GROW[2])
+                .flex_shrink(1.0)
+                .basis(px(0.0))
                 .role_body()
                 .truncate()
                 .text_color(move || palette.get().ink_2)
                 .test_id("row-album")
+                .tooltip(
+                    dynamic(move || {
+                        text_tooltip(palette, "row-album-tooltip", album_tip().album).into_element()
+                    })
+                    .into_element(),
+                )
                 .into_element(),
         );
     }
@@ -515,7 +576,10 @@ fn tail(
 ///
 /// The heart is its own labeled, checkable Tab stop (F14): screen readers
 /// hear "Favorite" or "Favorited" beside its checked state, and the core's
-/// focus-visible ring paints the same token every other control uses.
+/// focus-visible ring paints the same token every other control uses. The
+/// cell itself is the press target, so it takes the row's full height beside
+/// its 32 px width — the whole 32x44 box is pressable, not the 16 px glyph
+/// alone.
 fn favorite_cell(
     model: Stored<UiModel>,
     state: UiState,
@@ -531,6 +595,7 @@ fn favorite_cell(
     let filled = Icon::HeartFilled.source();
     let heart = view()
         .w(px(tokens::FAVORITE_COL_W))
+        .h_full()
         .items_center()
         .justify_center()
         .test_id("row-favorite")

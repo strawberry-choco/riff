@@ -167,55 +167,40 @@ fn inside(nodes: &[LayoutNode], node: &LayoutNode, ancestor: &LayoutNode) -> boo
     }
 }
 
-/// The width of the node carrying `test_id`, laid out.
-fn width_of(app: &Headless, test_id: &str) -> f32 {
-    let nodes = app.screen().layout_nodes();
-    by_test_id(&nodes, test_id).bounds.size.width.0
-}
-
 #[test]
-fn the_settings_page_takes_the_width_the_window_gives_it() {
+fn the_settings_page_caps_at_the_reading_measure() {
     let mut app = Headless::start(layout_desktop()).unwrap();
     app.wait_for("id:player-bar").unwrap();
     app.press("id:settings-open").unwrap();
     app.wait_for("id:settings-library").unwrap();
 
-    let padding = 2.0 * riff_gui_nsh::theme::tokens::SPACE_XXL;
-    let at = |app: &Headless| -> (f32, f32) {
-        (
-            width_of(app, "settings-page"),
-            width_of(app, "settings-library"),
-        )
+    let measure = riff_gui_nsh::theme::tokens::SETTINGS_PAGE_MAX_W;
+    let rail = riff_gui_nsh::theme::tokens::SETTINGS_RAIL_W;
+    let check = |app: &Headless, label: &str| {
+        let nodes = app.screen().layout_nodes();
+        let (root_left, _, root_right, _) = box_of(by_test_id(&nodes, "settings"));
+        let (page_left, _, page_right, _) = box_of(by_test_id(&nodes, "settings-page"));
+        let region_left = root_left + rail;
+        let region = root_right - region_left;
+        let expect = region.min(measure);
+        let width = page_right - page_left;
+        assert!(
+            (width - expect).abs() < 1.5,
+            "{label}: the page is {width} px wide in a {region} px region (expected {expect})"
+        );
+        let center = (page_left + page_right) / 2.0;
+        let region_center = (region_left + root_right) / 2.0;
+        assert!(
+            (center - region_center).abs() < 1.5,
+            "{label}: the page's center {center} sits on the region's {region_center}"
+        );
     };
 
-    let (page, content) = at(&app);
-    assert!(
-        (content - (page - padding)).abs() < 0.5,
-        "the content column is {content} px in a {page} px page"
-    );
-
+    check(&app, "at the default window");
     app.set_viewport(size(px(1600.0), px(800.0))).unwrap();
-    let (wide_page, wide_content) = at(&app);
-    assert!(
-        (wide_content - (wide_page - padding)).abs() < 0.5,
-        "the content column is {wide_content} px in a {wide_page} px page"
-    );
-    assert!(
-        wide_content - content >= 300.0,
-        "a 320 px wider window grew the content column by {} px",
-        wide_content - content
-    );
-
+    check(&app, "at a wide window");
     app.set_viewport(size(px(900.0), px(800.0))).unwrap();
-    let (narrow_page, narrow_content) = at(&app);
-    assert!(
-        (narrow_content - (narrow_page - padding)).abs() < 0.5,
-        "the content column is {narrow_content} px in a {narrow_page} px page"
-    );
-    assert!(
-        narrow_content < content - 300.0,
-        "a 380 px narrower window shrank the content column to {narrow_content} px"
-    );
+    check(&app, "at a narrow window");
 }
 
 #[test]
@@ -377,6 +362,40 @@ fn the_listing_header_names_every_column_of_the_row() {
         (label_right - duration_right).abs() < 1.5,
         "the Time label ends at {label_right}, the durations at {duration_right}"
     );
+}
+
+/// The text columns share the row's leftover width by role, not equally: the
+/// title takes the most room, the artist next, the album least — the same
+/// 2.2/1.2/1.0 factors the header grows by — so a long title truncates later
+/// than an equal split allowed while a short album stops holding a third.
+#[test]
+fn the_library_row_weights_its_text_columns_by_role() {
+    let mut app = Headless::start(layout_desktop()).unwrap();
+    app.wait_for("id:track-row").unwrap();
+
+    let nodes = app.screen().layout_nodes();
+    let widths = ["row-title", "row-artist", "row-album"].map(|test_id| {
+        let (left, _, right, _) = box_of(by_test_id(&nodes, test_id));
+        right - left
+    });
+    let [title, artist, album] = widths;
+
+    assert!(
+        title > artist && artist > album,
+        "the title takes the most room, then the artist, then the album: {widths:?}"
+    );
+    let unit = (title + artist + album) / (2.2 + 1.2 + 1.0);
+    for (name, width, factor) in [
+        ("title", title, 2.2),
+        ("artist", artist, 1.2),
+        ("album", album, 1.0),
+    ] {
+        assert!(
+            (width - factor * unit).abs() < 2.0,
+            "the {name} cell is {width} px, the {factor} factor gives {}",
+            factor * unit
+        );
+    }
 }
 
 /// An album's track column heads with the number, the title and the time —
@@ -659,5 +678,114 @@ fn the_shortcut_sheet_fits_the_600px_floor() {
         body.3 - body.1 > 100.0,
         "the scroll body is {} px tall at the floor",
         body.3 - body.1
+    );
+}
+
+/// F13: the field rides the strip's own center, not the middle of two
+/// unequal flanks — the caption reservation inflates the right flank, so a
+/// field laid out between them drifted left. At a wide window the pill's
+/// center sits on the strip's center, with the search glyph and the clear
+/// control both inside the pill's own box.
+#[test]
+fn the_search_field_centers_on_the_window() {
+    let mut app = Headless::start(layout_desktop()).unwrap();
+    app.set_viewport(size(px(1600.0), px(900.0))).unwrap();
+    app.wait_for("id:track-row").unwrap();
+
+    let nodes = app.screen().layout_nodes();
+    let bar = by_test_id(&nodes, "titlebar");
+    let field = by_test_id(&nodes, "search");
+    let glyph = by_test_id(&nodes, "search-glyph");
+    let (bar_left, _, bar_right, _) = box_of(bar);
+    let (pill_left, _, pill_right, _) = box_of(field);
+    let center = (pill_left + pill_right) / 2.0;
+    let bar_center = (bar_left + bar_right) / 2.0;
+    assert!(
+        (center - bar_center).abs() < 1.0,
+        "the field centers at {center}, the strip at {bar_center}"
+    );
+
+    let (glyph_left, _, glyph_right, _) = box_of(glyph);
+    assert!(
+        glyph_left >= pill_left && glyph_right <= pill_right,
+        "the search glyph spans {glyph_left}..{glyph_right}, outside the pill's {pill_left}..{pill_right}"
+    );
+
+    // The 800x600 floor: the pill stays centered and the flank controls
+    // (Details and Settings) never slide under it.
+    app.press("id:track-row >> nth=0").unwrap();
+    app.wait_for("id:details-toggle").unwrap();
+    app.set_viewport(size(px(800.0), px(600.0))).unwrap();
+    let nodes = app.screen().layout_nodes();
+    let bar = by_test_id(&nodes, "titlebar");
+    let field = by_test_id(&nodes, "search");
+    let details = by_test_id(&nodes, "details-toggle");
+    let settings = by_test_id(&nodes, "settings-open");
+    let (bar_left, _, bar_right, _) = box_of(bar);
+    let (floor_left, _, floor_right, _) = box_of(field);
+    let floor_center = (floor_left + floor_right) / 2.0;
+    let floor_bar_center = (bar_left + bar_right) / 2.0;
+    assert!(
+        (floor_center - floor_bar_center).abs() < 1.0,
+        "at the floor the field centers at {floor_center}, the strip at {floor_bar_center}"
+    );
+    let (details_left, ..) = box_of(details);
+    let (settings_left, ..) = box_of(settings);
+    assert!(
+        floor_right <= details_left && floor_right <= settings_left,
+        "the pill ends at {floor_right}, before Details at {details_left} and Settings at {settings_left}"
+    );
+
+    app.set_viewport(size(px(1600.0), px(900.0))).unwrap();
+    app.type_text("id:search", "probe").unwrap();
+    app.wait_for("id:search-clear")
+        .expect("a query shows the clear control");
+    let nodes = app.screen().layout_nodes();
+    let field = by_test_id(&nodes, "search");
+    let (pill_left, _, pill_right, _) = box_of(field);
+    let clear = by_test_id(&nodes, "search-clear");
+    let (clear_left, _, clear_right, _) = box_of(clear);
+    assert!(
+        clear_left >= pill_left && clear_right <= pill_right,
+        "the clear control spans {clear_left}..{clear_right}, outside the pill's {pill_left}..{pill_right}"
+    );
+}
+
+/// F5: typing exposes a clear control that takes the Escape path's write,
+/// remounts the native field empty, restores the full listing and hands the
+/// field back focused — the `Ctrl+K` hint stays hidden, since an empty
+/// focused field is exactly when it must not show.
+#[test]
+fn the_clear_control_clears_and_keeps_focus() {
+    let mut app = Headless::start(layout_desktop()).unwrap();
+    app.wait_for("id:track-row").unwrap();
+
+    app.type_text("id:search", "probe").unwrap();
+    app.wait_for("id:search-clear")
+        .expect("the field carries a query");
+    app.wait_for_gone("text:Probe One", Duration::from_secs(2))
+        .expect("the needle filters the listing");
+
+    app.press("id:search-clear").unwrap();
+    app.wait_for("text:Probe One")
+        .expect("the clear restores the full listing");
+    app.wait_for("text:Probe Two").expect("every row returns");
+    assert_eq!(
+        app.screen().input_text("id:search").unwrap(),
+        Some(""),
+        "the clear remounts the native field empty"
+    );
+    app.wait_for_gone("id:search-clear", Duration::from_secs(2))
+        .expect("an empty query hides the clear control");
+
+    // The remount dropped the native field's focus; the clear control asks
+    // for it back, so a plain keystroke lands in the field again.
+    app.press_key("x").unwrap();
+    app.wait_for("id:search-clear")
+        .expect("the refocused field takes the next keystroke");
+    assert_eq!(
+        app.screen().input_text("id:search").unwrap(),
+        Some("x"),
+        "the field holds the focus the remount dropped"
     );
 }

@@ -1311,6 +1311,50 @@ fn a_row_draws_the_columns_its_context_names() {
         .expect("the place in the list, not the tag");
 }
 
+/// The favorite column is a press target, not the 16 px glyph alone: the
+/// cell spans the heart's 24 px column and the row's whole content height,
+/// so a press anywhere in that box toggles the flag. The 44 px row reserves
+/// one hairline top and bottom for its focus ring, which leaves the cell
+/// 42 px tall — still well past the 24 px target floor.
+#[test]
+fn the_row_library_favorite_cell_is_a_full_press_target() {
+    use riff_gui_nsh::theme::tokens;
+
+    let mut app = Headless::start(row_modes_desktop()).unwrap();
+    app.wait_for("id:row-library >> id:row-favorite")
+        .expect("the library row's heart");
+
+    let id = app
+        .screen()
+        .id("id:row-library >> id:row-favorite")
+        .unwrap();
+    let (width, height) = size_of(bounds_of(&app, id));
+    assert!(
+        width >= tokens::FAVORITE_COL_W,
+        "the favorite cell is {width} px wide, short of its {} px column",
+        tokens::FAVORITE_COL_W
+    );
+    let content_height = tokens::ROW_H - 2.0 * tokens::BORDER_HAIRLINE;
+    assert!(
+        height >= content_height,
+        "the favorite cell is {height} px tall, short of the row's {content_height} px content"
+    );
+}
+
+/// A truncated row cell glosses its full value: the title cell raises its
+/// tooltip while the pointer rests on it, carrying the same text the cell
+/// draws, so a name the column cuts stays readable (F4).
+#[test]
+fn the_row_title_raises_its_full_value_tooltip() {
+    let mut app = Headless::start(list_desktop()).unwrap();
+    app.wait_for("id:track-row").unwrap();
+    app.wait_for("text:Probe 000").expect("rows primed");
+
+    app.hover("id:track-row >> nth=0 >> id:row-title").unwrap();
+    app.wait_for("id:row-title-tooltip >> text:Probe 000")
+        .expect("the title cell's tooltip carries its full value");
+}
+
 #[test]
 fn the_traversal_reaches_the_list_and_enter_selects() {
     let mut app = Headless::start(list_desktop()).unwrap();
@@ -3795,23 +3839,64 @@ fn the_queue_toggle_opens_and_closes_the_up_next_panel() {
     app.press("id:queue-toggle").unwrap();
     app.wait_for("id:queue-panel").unwrap();
     app.wait_for("text:Queue is empty").unwrap();
-    app.press("id:queue-clear").unwrap();
-    app.wait_for("id:queue-clear-confirm").unwrap();
-    app.wait_for("text:Clear queue?")
-        .expect("with nothing playing the band scopes to the whole queue");
+    // An empty queue has nothing to clear, so the header carries no Clear
+    // control; the empty copy is the whole story (F14).
+    assert_eq!(
+        app.screen().count("id:queue-clear").unwrap(),
+        0,
+        "an empty queue hides the Clear control"
+    );
     app.press("id:queue-toggle").unwrap();
     app.wait_for_gone("id:queue-panel", Duration::from_secs(2))
         .unwrap();
     app.press("id:queue-toggle").unwrap();
     app.wait_for("id:queue-panel").unwrap();
     assert_eq!(
+        app.screen().count("id:queue-clear").unwrap(),
+        0,
+        "reopening the empty queue still hides the Clear control"
+    );
+    assert_eq!(
         app.screen().count("id:queue-clear-confirm").unwrap(),
         0,
-        "closing by the toggle disarms the band"
+        "reopening starts with no confirmation band"
     );
     app.press("id:queue-toggle").unwrap();
     app.wait_for_gone("id:queue-panel", Duration::from_secs(2))
         .unwrap();
+}
+
+/// An empty queue shows no Clear control (nothing to act on; the empty copy
+/// already explains it), while a queue with a current track and upcoming
+/// rows keeps it (F14).
+#[test]
+fn the_empty_queue_hides_the_clear_control() {
+    let mut empty = Headless::start(list_desktop()).unwrap();
+    empty.wait_for("id:player-bar").unwrap();
+    empty.press("id:queue-toggle").unwrap();
+    empty.wait_for("id:queue-panel").unwrap();
+    empty.wait_for("text:Queue is empty").unwrap();
+    assert_eq!(
+        empty.screen().count("id:queue-clear").unwrap(),
+        0,
+        "an empty queue has nothing to clear"
+    );
+
+    let mut filled = Headless::start(queue_desktop()).unwrap();
+    filled.wait_for("id:track-list").unwrap();
+    filled
+        .wait_for(
+            "text:/queue-keys state=Playing shuffle=false current=/music/probe/000.wav upnext=7/",
+        )
+        .expect("the queue projection primed its current and upcoming window");
+    filled.press("id:queue-toggle").unwrap();
+    filled.wait_for("id:queue-panel").unwrap();
+    filled.wait_for("id:queue-current").unwrap();
+    assert_eq!(
+        filled.screen().count("id:queue-clear").unwrap(),
+        1,
+        "a queue with content keeps its Clear control"
+    );
 }
 
 #[test]

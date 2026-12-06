@@ -21,6 +21,7 @@ use std::rc::Rc;
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
+use crate::components::track_row::text_tooltip;
 use crate::shell::{Focus, Slot};
 use crate::theme::icons::{Icon, icon};
 use crate::theme::motion::MotionWash;
@@ -100,7 +101,9 @@ pub fn panel(
 /// upcoming, so it reads **Clear queue** (the old wholesale destructor,
 /// now only reachable when no song can be stopped). The Clear control only
 /// arms the confirmation band below it (F8); nothing is removed until the
-/// band's own Clear is pressed.
+/// band's own Clear is pressed. An empty queue renders no Clear at all:
+/// there is nothing to act on, and the empty copy already carries the
+/// message (F14).
 fn header(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
     let palette = state.palette;
     view()
@@ -117,7 +120,7 @@ fn header(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                         let playing = state.playback.get().current.is_some();
                         let total = state.playback.get().up_next_total;
                         match (playing, total) {
-                            (true, 0) => "Up Next".to_owned(),
+                            (_, 0) => "Up Next".to_owned(),
                             (true, _) => format!("Up Next — {total} upcoming"),
                             (false, _) => format!("Up Next — {total} queued"),
                         }
@@ -127,7 +130,15 @@ fn header(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                     .text_color(move || palette.get().ink_3),
                 )
                 .child(dynamic(move || {
-                    let playing = state.playback.get().current.is_some();
+                    let playback = state.playback.get();
+                    // An empty queue (no current track, nothing upcoming) has
+                    // nothing to clear and the empty copy below already
+                    // explains it, so the header keeps only its title rather
+                    // than a dead verb (F14).
+                    if playback.current.is_none() && playback.up_next_total == 0 {
+                        return view().into_element();
+                    }
+                    let playing = playback.current.is_some();
                     // The label says what the verb does here; `clear_upcoming`
                     // collapses to the full clear when nothing plays
                     // (everything is upcoming), so one action serves both
@@ -167,12 +178,15 @@ fn clear_confirm_band(model: Stored<UiModel>, state: UiState) -> AnyElement {
     if !state.queue_clear_confirm.get() {
         return view().into_element();
     }
-    let question = {
-        let playback = state.playback.get();
-        match playback.current {
-            Some(_) => format!("Clear {n} upcoming?", n = playback.up_next_total),
-            None => "Clear queue?".to_owned(),
-        }
+    let playback = state.playback.get();
+    // The queue emptied while the band was armed: there is nothing to confirm,
+    // so render nothing rather than a band that would clear nothing (F14).
+    if playback.current.is_none() && playback.up_next_total == 0 {
+        return view().into_element();
+    }
+    let question = match playback.current {
+        Some(_) => format!("Clear {n} upcoming?", n = playback.up_next_total),
+        None => "Clear queue?".to_owned(),
     };
     view()
         .flex_row()
@@ -344,6 +358,10 @@ pub(crate) fn up_next_row(
     } else {
         format!("{:2}", position + 1)
     };
+    // The title truncates in a width the panel's card fixes; the gloss
+    // carries the same value the cell draws, so the row read is never cut
+    // short by the panel's width.
+    let title_tip = title.clone();
     let row = view()
         .element_ref(&row_ref)
         .h(px(tokens::ROW_H))
@@ -400,7 +418,14 @@ pub(crate) fn up_next_row(
                     } else {
                         palette.get().ink
                     }
-                }),
+                })
+                .tooltip(
+                    dynamic(move || {
+                        text_tooltip(palette, "queue-title-tooltip", title_tip.clone())
+                            .into_element()
+                    })
+                    .into_element(),
+                ),
         )
         .child(
             text(move || artist.clone())
@@ -481,10 +506,7 @@ fn remove_action(
         .label("Remove from queue")
         .p(px(tokens::SPACE_XS))
         .rounded(px(tokens::RADIUS_SM))
-        .opacity(0.0)
-        .group_hover(|s| s.opacity(1.0))
-        .group_focus_visible(|s| s.opacity(1.0))
-        .focus_visible(|s| s.opacity(1.0))
+        .reveal_on_hover()
         .hover_wash()
         .hover(|s| s.bg(move || palette.get().row_hover))
         .child(icon(Icon::Close, tokens::ICON_INLINE, move || {

@@ -43,22 +43,30 @@ pub fn screen(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
         .bg(move || palette.get().surface_row)
         .child(nav(state, rail_first))
         .child(
-            scroll()
-                .flex_1()
-                .flex_col()
-                .gap(px(tokens::SPACE_XXL))
-                .p(px(tokens::SPACE_XXL))
-                .test_id("settings-page")
-                .child(header(model, state))
-                .child(dynamic(move || {
-                    // Rebuild on a session change so a toggle flips its own
-                    // row without a page-local signal; typing in a field
-                    // writes only that field's draft, so the rebuild never
-                    // interrupts it.
-                    let _ = state.settings.get();
-                    let _ = state.library_paths.get();
-                    page(model, state)
-                })),
+            scroll().flex_1().flex_col().child(
+                // The reading measure: the page keeps its padding but never
+                // grows past a line length that stays readable, and the
+                // remaining stage width splits evenly around it.
+                view().w_full().flex_row().justify_center().child(
+                    view()
+                        .w_full()
+                        .max_w(px(tokens::SETTINGS_PAGE_MAX_W))
+                        .flex_col()
+                        .gap(px(tokens::SPACE_XXL))
+                        .p(px(tokens::SPACE_XXL))
+                        .test_id("settings-page")
+                        .child(header(model, state))
+                        .child(dynamic(move || {
+                            // Rebuild on a session change so a toggle flips
+                            // its own row without a page-local signal; typing
+                            // in a field writes only that field's draft, so
+                            // the rebuild never interrupts it.
+                            let _ = state.settings.get();
+                            let _ = state.library_paths.get();
+                            page(model, state)
+                        })),
+                ),
+            ),
         )
 }
 

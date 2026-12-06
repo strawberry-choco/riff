@@ -827,6 +827,100 @@ fn an_album_tag_edit_saves_every_track() {
         .expect("both tracks got the typed year and neither the (different) title");
 }
 
+/// A selection move with a dirty tag draft asks before it closes the editor:
+/// Keep editing leaves the typed value in place, Escape closes only the ask,
+/// and Discard is the move that closes the editor behind its new selection.
+#[test]
+fn a_dirty_tag_draft_asks_before_the_selection_move_discards_it() {
+    let mut app = Headless::start(flow_desktop()).unwrap();
+    app.wait_for("id:player-bar").unwrap();
+
+    app.press("id:nav-albums").unwrap();
+    app.wait_for("id:column-albums >> label:Probe Album")
+        .unwrap();
+    app.press("id:column-albums >> id:entity-row").unwrap();
+    app.wait_for("id:column-tracks >> text:Probe One").unwrap();
+    app.wait_for("id:tag-edit-open").unwrap();
+    app.press("id:tag-edit-open").unwrap();
+    app.wait_for("id:tag-field-5").unwrap();
+    app.type_text("id:tag-field-5", "2001").unwrap();
+
+    // The move to a row that is not the session's target asks first and
+    // leaves the editor mounted with its fields.
+    app.press("id:column-tracks >> id:track-row >> nth=0")
+        .unwrap();
+    app.wait_for("id:tag-discard-band")
+        .expect("a dirty draft arms the ask");
+    app.wait_for("id:tag-editor")
+        .expect("the editor stays open while the ask shows");
+
+    app.press("id:tag-keep-editing").unwrap();
+    app.wait_for_gone("id:tag-discard-band", Duration::from_secs(2))
+        .expect("Keep editing closes the ask");
+    assert_eq!(
+        app.screen().input_text("id:tag-field-5").unwrap(),
+        Some("2001"),
+        "Keep editing leaves the typed year in the field"
+    );
+
+    // A second move asks again, and Escape dismisses the ask alone.
+    app.press("id:column-tracks >> id:track-row >> nth=1")
+        .unwrap();
+    app.wait_for("id:tag-discard-band").unwrap();
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:tag-discard-band", Duration::from_secs(2))
+        .expect("Escape closes the ask alone");
+    app.wait_for("id:tag-editor")
+        .expect("the editor survives the ask's Escape");
+
+    // Discard is the close: the editor goes and the new selection's readout
+    // answers.
+    app.press("id:column-tracks >> id:track-row >> nth=0")
+        .unwrap();
+    app.wait_for("id:tag-discard-band").unwrap();
+    app.press("id:tag-discard").unwrap();
+    app.wait_for_gone("id:tag-editor", Duration::from_secs(2))
+        .expect("Discard closes the editor");
+    app.wait_for("id:inspector >> text:Probe One")
+        .expect("the selection stays on the row the last move picked");
+}
+
+/// Edit Tags on another row while a dirty session is open asks before the
+/// new target replaces the draft: the open draft survives until Discard, and
+/// Discard opens the pending target's fresh session.
+#[test]
+fn edit_tags_on_another_row_asks_before_it_replaces_the_draft() {
+    let mut app = Headless::start(flow_desktop()).unwrap();
+    app.wait_for("id:track-row").unwrap();
+
+    app.press("id:track-row >> nth=0").unwrap();
+    app.wait_for("id:tag-edit-open").unwrap();
+    app.press("id:tag-edit-open").unwrap();
+    app.wait_for("id:tag-field-0").unwrap();
+    app.clear("id:tag-field-0").unwrap();
+    app.type_text("id:tag-field-0", "Renamed").unwrap();
+
+    app.right_click("id:track-row >> nth=1").unwrap();
+    app.choose_menu_item("Edit Tags").unwrap();
+    app.wait_for("id:tag-discard-band")
+        .expect("the target swap asks before it replaces the draft");
+    assert_eq!(
+        app.screen().input_text("id:tag-field-0").unwrap(),
+        Some("Renamed"),
+        "the open session keeps its typed title while the ask shows"
+    );
+
+    app.press("id:tag-discard").unwrap();
+    app.wait_until(
+        "the pending target's own draft opens",
+        Duration::from_secs(2),
+        |screen| screen.input_text("id:tag-field-0").ok().flatten() == Some("Probe Two"),
+    )
+    .unwrap();
+    app.wait_for("id:tag-editor")
+        .expect("the pending target keeps the editor open");
+}
+
 #[test]
 fn the_settings_toggle_writes_the_session() {
     let mut app = Headless::start(flow_desktop()).unwrap();

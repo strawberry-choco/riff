@@ -83,21 +83,21 @@ fn block(
         .flex_col()
         .items_center()
         .justify_center()
-        .gap(px(tokens::SPACE_MD))
+        .gap(px(tokens::SPACE_SM))
         .test_id("empty-state")
-        .child(icon(glyph, tokens::ICON_CHROME, move || {
+        .child(icon(glyph, tokens::ICON_INLINE, move || {
             palette.get().ink_3
         }))
         .child(
             text(title)
-                .role_headline()
+                .role_body()
                 .text_center()
                 .max_w(px(tokens::EMPTY_TEXT_MAX_W))
                 .text_color(move || palette.get().ink_2),
         )
         .child(
             text(hint)
-                .role_body()
+                .role_label()
                 .text_center()
                 .max_w(px(tokens::EMPTY_TEXT_MAX_W))
                 .text_color(move || palette.get().ink_3),

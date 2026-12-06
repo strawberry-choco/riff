@@ -233,7 +233,9 @@ impl SortField {
         match self {
             Self::Number => FieldSpan::Number,
             Self::Duration => FieldSpan::Duration,
-            Self::Title | Self::Artist | Self::Album => FieldSpan::Grow,
+            Self::Title => FieldSpan::Grow(0),
+            Self::Artist => FieldSpan::Grow(1),
+            Self::Album => FieldSpan::Grow(2),
         }
     }
 }
@@ -241,8 +243,10 @@ impl SortField {
 /// The width a header cell takes, mirroring the row cell it heads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum FieldSpan {
-    /// A text column: the row's leftover width.
-    Grow,
+    /// A text column: the row's leftover width, shared by the growth factor
+    /// at this index in [`tokens::COLUMN_GROW`] — the same factors the row's
+    /// cells grow by, so each label stays over its column.
+    Grow(usize),
     /// The sequence cell's 24 px, right-aligned.
     Number,
     /// The duration's 44 px, right-aligned on the digits' edge.
@@ -342,12 +346,15 @@ fn field_cell(model: Stored<UiModel>, state: UiState, field: SortField) -> impl 
         .justify_center()
         .rounded(px(tokens::RADIUS_XS));
     let cell = match field.span() {
-        FieldSpan::Grow => cell.flex_1(),
+        FieldSpan::Grow(index) => cell
+            .flex_grow(tokens::COLUMN_GROW[index])
+            .flex_shrink(1.0)
+            .basis(px(0.0)),
         FieldSpan::Number => cell.w(px(tokens::ROW_NUMBER_W)),
         FieldSpan::Duration => cell.w(px(tokens::ROW_DURATION_W)),
     };
     let label = match field.span() {
-        FieldSpan::Grow => text(move || label_line(field, sort.get())).truncate(),
+        FieldSpan::Grow(_) => text(move || label_line(field, sort.get())).truncate(),
         FieldSpan::Number | FieldSpan::Duration => text(move || label_line(field, sort.get()))
             .truncate()
             .text_right(),

@@ -51,16 +51,18 @@ pub fn install_chrome() {
 }
 
 /// The strip: drag region first (the whole bar), then the children that
-/// take pointer events over their slice of it. Its three slots are the
-/// brand-and-status cluster, the search field, and the settings flank
-/// mirroring the first: the two flanks split every leftover width equally,
-/// so the field between them sits on the window's center line. The
-/// platform's window controls are handled by the flanks rather than by the
-/// strip's padding — the left inset starts the brand past them, the right
-/// inset is the settings flank's own padding, which reserves the caption
-/// buttons' width (as the chrome spike proved the widths report) while
-/// leaving the strip's padding box symmetric, which is what keeps the
-/// center true.
+/// take pointer events over their slice of it. The brand-and-status cluster
+/// fills the left, the settings flank fills the right, and the search field
+/// rides above both on a full-width layer centered on the strip. Centering
+/// the field on the strip itself — not on the leftover space between two
+/// flanks of unequal minimums — is what keeps it on the window's center
+/// line: the caption reservation inflates the right flank, so a field laid
+/// out between them drifts left by half that reservation. The platform's
+/// window controls are handled by the flanks rather than by the strip's
+/// padding — the left inset starts the brand past them, the right inset is
+/// the settings flank's own padding, which reserves the caption buttons'
+/// width (as the chrome spike proved the widths report) while leaving the
+/// strip's padding box symmetric.
 pub fn bar(
     model: Stored<UiModel>,
     state: UiState,
@@ -75,6 +77,11 @@ pub fn bar(
     let status_revision = signal(0u64);
     let status_dismissed = signal(0u64);
     let status_seen = signal((0usize, None::<String>, None::<String>));
+    // The clear control's one-shot focus request: the epoch remount drops
+    // the field's focus, so the new input's first layout consumes this and
+    // focuses its node. Local to the strip because nothing outside the
+    // search pill asks the field for focus.
+    let search_refocus = signal(0u64);
     effect(move || {
         let notices = state.notices.get();
         let key = (
@@ -97,10 +104,10 @@ pub fn bar(
         }
     });
     view()
+        .relative()
         .h(px(tokens::TITLEBAR_H))
         .flex_row()
         .items_center()
-        .gap(px(tokens::SPACE_LG))
         .window_drag(true)
         .bg(move || palette.get().surface)
         .border_b(px(tokens::BORDER_HAIRLINE))
@@ -112,14 +119,32 @@ pub fn bar(
             status_revision,
             status_dismissed,
         ))
-        .child(search_field(model, state, search, focus))
+        // The field's own layer takes the whole strip's width, so the pill's
+        // center is the strip's center whatever the flanks' minimums are.
+        // The layer itself takes no pointer; the field inside it does.
+        .child(
+            view()
+                .absolute()
+                .left(px(0.0))
+                .right(px(0.0))
+                .top(px(0.0))
+                .bottom(px(0.0))
+                .flex_row()
+                .items_center()
+                .justify_center()
+                .pointer_events(PointerEvents::BoxNone)
+                .child(search_field(model, state, search, focus, search_refocus)),
+        )
         .child(right_flank(model, state, search, focus))
 }
 
-/// The left cluster: the brand, then the status line, on the flank that
-/// takes half the leftover width. The platform's left inset is this flank's
-/// padding, so the wordmark starts where the strip's own padding used to
-/// put it.
+/// The left cluster: the brand, then the status line, on the left half of
+/// the strip. Its right padding is the field's half-width plus the gutter
+/// the in-flow layout used to leave, so the status line stops before the
+/// centered pill exactly where it stopped between the two flanks — the
+/// field's move to its own layer must not let a long notice run under it.
+/// The platform's left inset is this flank's padding, so the wordmark starts
+/// where the strip's own padding used to put it.
 fn left_cluster(
     palette: Signal<Palette>,
     state: UiState,
@@ -133,16 +158,19 @@ fn left_cluster(
         .items_center()
         .gap(px(tokens::SPACE_LG))
         .pl(move || title_bar().left + px(tokens::SPACE_LG))
+        .pr(px(tokens::TITLEBAR_STATUS_RESERVE))
+        .pointer_events(PointerEvents::BoxNone)
         .child(brand(palette))
         .child(status(state, status_revision, status_dismissed))
 }
 
-/// The right flank: the Settings control at its end and the mirror that
-/// keeps the search field centered — it takes the other half of the
-/// leftover width. Its right padding is the caption buttons' region, the
-/// strip's former right inset, and its minimum width is that same region:
-/// when the window narrows far enough, the field gives up its own width
-/// before the flank lets it slide under the platform's buttons.
+/// The right flank: the Settings control at its end, under the centered
+/// search layer. Its right padding is the caption buttons' region, the
+/// strip's former right inset, and its minimum width is that same region.
+/// The field is centered on the strip, so at the 800x600 floor its 280 px
+/// pill spans 260..540; the caption region begins at the strip's right edge
+/// minus that reservation, far enough past 540 that the field never slides
+/// under the platform's buttons.
 fn right_flank(
     model: Stored<UiModel>,
     state: UiState,
@@ -158,6 +186,7 @@ fn right_flank(
         .justify_end()
         .gap(px(tokens::SPACE_SM))
         .pr(move || title_bar().right + px(tokens::SPACE_LG))
+        .pointer_events(PointerEvents::BoxNone)
         .child(details_toggle(model, state, palette))
         .child(settings_button(model, state, *search, focus, palette))
 }
@@ -397,13 +426,19 @@ fn dismiss(
 /// made again with the empty value, and the visible text is genuinely gone
 /// — a controlled reset alone cannot promise that for a native field the
 /// user edited. The value reads the `search` mirror, so every clear path
-/// (Escape, a sidebar press) agrees with what the field shows. The muted
-/// `Ctrl+K` hint names the shortcut that gets here.
+/// (Escape, a sidebar press) agrees with what the field shows.
+///
+/// A muted search glyph marks the pill's left edge; the input's left
+/// padding reserves the glyph, its gap and the field's own inset, so typed
+/// text never starts under it. The right edge carries the muted `Ctrl+K`
+/// hint while the field is empty and unfocused, and swaps in the clear
+/// control while a needle stands — the two never show together.
 fn search_field(
     model: Stored<UiModel>,
     state: UiState,
     search: &ElementRef,
     focus: super::Focus,
+    refocus: Signal<u64>,
 ) -> impl IntoElement {
     let palette = state.palette;
     let search_ref = *search;
@@ -417,6 +452,12 @@ fn search_field(
                     input()
                         .key(format!("search-{epoch_value}"))
                         .element_ref(&search_ref)
+                        .on_layout(move |_: &Bounds<Points>| {
+                            if refocus.get_untracked() != 0 {
+                                refocus.set(0);
+                                search_ref.focus();
+                            }
+                        })
                         .value(move || state.search.get())
                         .on_change(move |text: &str| {
                             crate::screens::library::search::query_input(model, text);
@@ -429,6 +470,9 @@ fn search_field(
                         .role_body()
                         .w(px(tokens::SIDEBAR_W))
                         .p(px(tokens::SPACE_MD))
+                        .pl(px(tokens::SPACE_MD
+                            + tokens::ICON_INLINE
+                            + tokens::SPACE_SM))
                         .pr(px(tokens::SEARCH_HINT_W))
                         .rounded(px(tokens::RADIUS_FULL))
                         .bg(move || palette.get().surface_2)
@@ -443,6 +487,20 @@ fn search_field(
         .child(
             view()
                 .absolute()
+                .left(px(tokens::SPACE_MD))
+                .top(px(0.0))
+                .bottom(px(0.0))
+                .flex_row()
+                .items_center()
+                .pointer_events(PointerEvents::BoxNone)
+                .test_id("search-glyph")
+                .child(icon(Icon::Search, tokens::ICON_INLINE, move || {
+                    palette.get().ink_3
+                })),
+        )
+        .child(
+            view()
+                .absolute()
                 .right(px(tokens::SPACE_MD))
                 .top(px(0.0))
                 .bottom(px(0.0))
@@ -450,15 +508,57 @@ fn search_field(
                 .items_center()
                 .pointer_events(PointerEvents::BoxNone)
                 .child(dynamic(move || {
-                    let show = state.search.get().is_empty() && !state.search_focused.get();
-                    when(show, move || {
-                        text("Ctrl+K")
-                            .role_label()
-                            .text_color(move || palette.get().ink_3)
-                            .test_id("search-hint")
-                            .into_element()
-                    })
-                    .otherwise(move || view().into_element())
+                    if state.search.get().is_empty() {
+                        let show = !state.search_focused.get();
+                        when(show, move || {
+                            text("Ctrl+K")
+                                .role_label()
+                                .text_color(move || palette.get().ink_3)
+                                .test_id("search-hint")
+                                .into_element()
+                        })
+                        .otherwise(move || view().into_element())
+                        .into_element()
+                    } else {
+                        clear_search(model, state, search_ref, palette, refocus).into_element()
+                    }
                 })),
         )
+}
+
+/// The clear control the pill shows while it carries a needle: a small
+/// close at the right edge. The write is the Escape path's own
+/// (`search::escape` clears the session query and the mirror, which
+/// restores the full listing), then the epoch bump remounts the native
+/// field empty and the refocus request gives the new input its keyboard
+/// focus back — the remount is what a controlled reset cannot promise, and
+/// the refocus is what keeps the field ready for the next needle. A native
+/// Tab stop with the same ring as every chrome control.
+fn clear_search(
+    model: Stored<UiModel>,
+    state: UiState,
+    search: ElementRef,
+    palette: Signal<Palette>,
+    refocus: Signal<u64>,
+) -> impl IntoElement {
+    let button = view()
+        .on_press(move || {
+            crate::screens::library::search::escape(model, search);
+            state.search_focused.set(false);
+            state
+                .search_epoch
+                .update(|epoch| *epoch = epoch.wrapping_add(1));
+            refocus.update(|request| *request = request.wrapping_add(1));
+        })
+        .test_id("search-clear")
+        .label("Clear search")
+        .flex_shrink_0()
+        .p(px(tokens::SPACE_XS))
+        .rounded(px(tokens::RADIUS_XS))
+        .hover_wash()
+        .hover(|s| s.bg(move || palette.get().row_hover))
+        .child(icon(Icon::Close, tokens::ICON_INLINE, move || {
+            palette.get().ink_3
+        }));
+    tab_ring(button, palette)
 }

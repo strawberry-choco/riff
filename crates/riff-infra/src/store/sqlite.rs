@@ -550,6 +550,67 @@ const MIGRATIONS: &[Migration] = &[
         ALTER TABLE app_settings
           ADD COLUMN window_maximized INTEGER NOT NULL DEFAULT 0 CHECK (window_maximized IN (0, 1));",
     },
+    Migration {
+        version: 23,
+        name: "023_appearance_mode",
+        // The appearance choice becomes one persisted mode instead of a
+        // lone High Contrast boolean that forgot its family: 0 = Dark
+        // (the default), 1 = Light, 2 = System, 3 = Dark High Contrast,
+        // 4 = Light High Contrast. SQLite refuses to DROP a column used by
+        // a CHECK constraint, so the settings row is rebuilt without
+        // `high_contrast` — the same precedent as migrations 010 and 012.
+        //
+        // A store that predated the column keeps its accessibility state:
+        // high_contrast = 1 carried no family, and the old launch always
+        // resolved it over Dark, so it maps to Dark High Contrast (3).
+        // Every other scalar, including `metadata_version` (which is read
+        // outside the Settings ports), carries over untouched.
+        sql: "CREATE TABLE app_settings_new (
+          id INTEGER PRIMARY KEY CHECK (id = 1),
+          volume REAL,
+          advanced_mode INTEGER NOT NULL DEFAULT 0 CHECK (advanced_mode IN (0, 1)),
+          appearance INTEGER NOT NULL DEFAULT 0 CHECK (appearance IN (0, 1, 2, 3, 4)),
+          replaygain_enabled INTEGER NOT NULL DEFAULT 0 CHECK (replaygain_enabled IN (0, 1)),
+          shuffle INTEGER NOT NULL DEFAULT 0 CHECK (shuffle IN (0, 1)),
+          repeat_mode INTEGER NOT NULL DEFAULT 0 CHECK (repeat_mode IN (0, 1, 2)),
+          skip_hidden_files INTEGER NOT NULL DEFAULT 1 CHECK (skip_hidden_files IN (0, 1)),
+          scan_formats TEXT NOT NULL DEFAULT 'mp3,m4a,aac,opus,ogg,flac,wav',
+          read_embedded_artwork INTEGER NOT NULL DEFAULT 1 CHECK (read_embedded_artwork IN (0, 1)),
+          smart_lists_collapsed INTEGER NOT NULL DEFAULT 0 CHECK (smart_lists_collapsed IN (0, 1)),
+          close_quits_app INTEGER NOT NULL DEFAULT 0 CHECK (close_quits_app IN (0, 1)),
+          metadata_version INTEGER NOT NULL DEFAULT 0,
+          replaygain_mode INTEGER NOT NULL DEFAULT 0 CHECK (replaygain_mode IN (0, 1)),
+          replaygain_pass_track INTEGER NOT NULL DEFAULT 0 CHECK (replaygain_pass_track IN (0, 1)),
+          replaygain_pass_album INTEGER NOT NULL DEFAULT 0 CHECK (replaygain_pass_album IN (0, 1)),
+          reduce_motion INTEGER NOT NULL DEFAULT 0 CHECK (reduce_motion IN (0, 1)),
+          system_notifications INTEGER NOT NULL DEFAULT 1 CHECK (system_notifications IN (0, 1)),
+          window_x REAL,
+          window_y REAL,
+          window_width REAL,
+          window_height REAL,
+          window_maximized INTEGER NOT NULL DEFAULT 0 CHECK (window_maximized IN (0, 1))
+        );
+        INSERT INTO app_settings_new (
+          id, volume, advanced_mode, appearance, replaygain_enabled, shuffle,
+          repeat_mode, skip_hidden_files, scan_formats, read_embedded_artwork,
+          smart_lists_collapsed, close_quits_app, metadata_version,
+          replaygain_mode, replaygain_pass_track, replaygain_pass_album,
+          reduce_motion, system_notifications, window_x, window_y,
+          window_width, window_height, window_maximized
+        )
+        SELECT
+          id, volume, advanced_mode,
+          CASE WHEN high_contrast = 1 THEN 3 ELSE 0 END,
+          replaygain_enabled, shuffle, repeat_mode, skip_hidden_files,
+          scan_formats, read_embedded_artwork, smart_lists_collapsed,
+          close_quits_app, metadata_version, replaygain_mode,
+          replaygain_pass_track, replaygain_pass_album, reduce_motion,
+          system_notifications, window_x, window_y, window_width,
+          window_height, window_maximized
+        FROM app_settings;
+        DROP TABLE app_settings;
+        ALTER TABLE app_settings_new RENAME TO app_settings;",
+    },
 ];
 
 /// Location of the Application Store database file: `riff.sqlite3` in the
@@ -4080,7 +4141,7 @@ impl SettingsStore for SqliteStore {
         let scalars = self
             .with_connection(|conn| {
                 conn.query_row(
-                    "SELECT volume, advanced_mode, high_contrast, replaygain_enabled,
+                    "SELECT volume, advanced_mode, appearance, replaygain_enabled,
                             shuffle, repeat_mode,
                             skip_hidden_files, scan_formats, read_embedded_artwork,
                             smart_lists_collapsed, close_quits_app,
@@ -4094,7 +4155,7 @@ impl SettingsStore for SqliteStore {
                         Ok(ScalarSettings {
                             volume: row.get(0)?,
                             advanced_mode: row.get::<_, i64>(1)? != 0,
-                            high_contrast: row.get::<_, i64>(2)? != 0,
+                            appearance: row.get(2)?,
                             replaygain_enabled: row.get::<_, i64>(3)? != 0,
                             shuffle: row.get::<_, i64>(4)? != 0,
                             repeat_mode: row.get(5)?,
@@ -4165,7 +4226,7 @@ impl SettingsStore for SqliteStore {
             |conn| {
                 conn.execute(
                     "UPDATE app_settings
-                     SET volume = ?1, advanced_mode = ?2, high_contrast = ?3,
+                     SET volume = ?1, advanced_mode = ?2, appearance = ?3,
                          replaygain_enabled = ?4,
                          shuffle = ?5, repeat_mode = ?6,
                          skip_hidden_files = ?7, scan_formats = ?8,
@@ -4180,7 +4241,7 @@ impl SettingsStore for SqliteStore {
                     rusqlite::params![
                         scalars.volume,
                         i64::from(scalars.advanced_mode),
-                        i64::from(scalars.high_contrast),
+                        scalars.appearance,
                         i64::from(scalars.replaygain_enabled),
                         i64::from(scalars.shuffle),
                         scalars.repeat_mode,

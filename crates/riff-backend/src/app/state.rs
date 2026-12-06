@@ -214,12 +214,32 @@ pub struct PassPrefs {
     pub album_values: bool,
 }
 
+/// The appearance choice Settings → Appearance offers: the palette family
+/// and its High Contrast variant as one preference. The frontend resolves
+/// each mode to its palette; `System` takes the family from the platform's
+/// current color scheme, so the choice stays live rather than freezing the
+/// scheme it launched under.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AppearanceMode {
+    /// The warm-black dark family (the default).
+    #[default]
+    Dark,
+    /// The derived light family.
+    Light,
+    /// Follow the OS color scheme.
+    System,
+    /// The High Contrast variant over the dark family.
+    DarkHighContrast,
+    /// The High Contrast variant over the light family.
+    LightHighContrast,
+}
+
 /// UI display flags grouped out of [`LibrarySession`] so the top-level state
 /// struct stays cohesive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[allow(
     clippy::struct_excessive_bools,
-    reason = "each persisted display preference is an independent toggle"
+    reason = "each persisted display preference is independent, including the appearance mode"
 )]
 pub struct UiFlags {
     /// Progressive disclosure flag (REQ-UI-006): when `false` the UI stays
@@ -227,10 +247,11 @@ pub struct UiFlags {
     /// smart lists, stop/repeat transport controls) behind an explicit,
     /// persisted toggle.
     pub advanced_mode: bool,
-    /// Accessibility flag (REQ-UI-007): when `true` the UI uses a persisted
-    /// high-contrast theme (extreme text, strong borders, bright focus
-    /// outlines) as a variant over the regular light/dark palette.
-    pub high_contrast: bool,
+    /// The persisted appearance choice (REQ-UI-007): which palette family
+    /// the UI paints, and whether the High Contrast variant (extreme text,
+    /// strong borders, bright focus outlines) is applied over it. `System`
+    /// follows the platform's color scheme.
+    pub appearance: AppearanceMode,
     /// `true` = the Smart Lists sidebar section is folded to its header
     /// (persisted display preference, restored on launch).
     pub smart_lists_collapsed: bool,
@@ -260,7 +281,7 @@ impl Default for UiFlags {
     fn default() -> Self {
         Self {
             advanced_mode: false,
-            high_contrast: false,
+            appearance: AppearanceMode::Dark,
             smart_lists_collapsed: false,
             close_quits_app: false,
             reduce_motion: false,

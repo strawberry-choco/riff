@@ -37,23 +37,10 @@ pub fn App() -> impl IntoElement {
     let state = model.with(|m| m.signals());
     let palette: Signal<Palette> = state.palette;
 
-    // The persisted High Contrast flag opens the app on its variant; the
-    // base family stays the session's Dark default (the store carries no
-    // light/dark column, exactly as the egui store did not). The mode is what
-    // resolves the palette, so the two cannot disagree.
-    let high_contrast = model.with(|m| {
-        use riff_backend::app::MutexExt;
-        m.rt.library.lock_or_recover().ui_flags.high_contrast
-    });
-    if high_contrast {
-        let mode = AppearanceMode::DarkHighContrast;
-        palette.set(mode.palette());
-        state.appearance.set(mode);
-    }
     // The persisted Reduce Motion flag mirrors into the motion helper, so a
     // session that starts with the preference set never paints a transient
-    // tween before the toggle is touched. Mirror after the high-contrast
-    // read; the flag is independent of the palette write above.
+    // tween before the toggle is touched. The appearance itself is restored
+    // by `UiModel::new` into the signals above.
     let reduce_motion = model.with(|m| {
         use riff_backend::app::MutexExt;
         m.rt.library.lock_or_recover().ui_flags.reduce_motion
@@ -72,8 +59,8 @@ pub fn App() -> impl IntoElement {
     effect(move || {
         let appearance = match mode.get() {
             AppearanceMode::System => Appearance::System,
-            _ if palette.get().dark => Appearance::Dark,
-            _ => Appearance::Light,
+            AppearanceMode::Dark | AppearanceMode::DarkHighContrast => Appearance::Dark,
+            AppearanceMode::Light | AppearanceMode::LightHighContrast => Appearance::Light,
         };
         set_color_scheme(appearance);
     });

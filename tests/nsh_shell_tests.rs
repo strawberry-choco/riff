@@ -83,7 +83,7 @@ fn geometry_text(geometry: WindowGeometry) -> String {
 /// pump's diff-commit made and renders the persisted row. The handle is
 /// hydrated first so the sessions and the snapshot agree — the one diff a
 /// resting probe can produce is the shell's own window-frame report.
-fn probe(preset: Option<WindowGeometry>) -> impl IntoElement {
+fn probe(preset: Option<WindowGeometry>, appearance: i64) -> impl IntoElement {
     let playback = Arc::new(Mutex::new(PlaybackSession::default()));
     let (cmd_tx, cmd_rx) = unbounded::<PlaybackCommand>();
     spawn_command_applier(cmd_rx, Arc::clone(&playback), Vec::new());
@@ -108,6 +108,7 @@ fn probe(preset: Option<WindowGeometry>) -> impl IntoElement {
         shared_state: Some(shared_row),
         ..MockSettingsStore::default()
     };
+    settings_store.state.scalars.appearance = appearance;
     if let Some(geometry) = preset {
         settings_store.state.scalars.window_x = geometry.x;
         settings_store.state.scalars.window_y = geometry.y;
@@ -257,20 +258,47 @@ fn probe(preset: Option<WindowGeometry>) -> impl IntoElement {
         )
         .child(text(move || row_line.get()).test_id("store-geometry"))
         .child(text(move || format!("commits {}", commits_line.get())).test_id("commit-count"))
+        .child(
+            text(move || {
+                let palette = state.palette.get();
+                format!(
+                    "appearance {:?} dark {} contrast {}",
+                    state.appearance.get(),
+                    palette.dark,
+                    palette.high_contrast
+                )
+            })
+            .test_id("appearance-view"),
+        )
 }
 
-/// The persist probe: a store with no saved frame, over a headless desktop
-/// window the shell reports.
+/// The persist probe: a store with no saved frame on the default Dark
+/// appearance, over a headless desktop window the shell reports.
 #[component]
 pub(crate) fn ShellProbeApp() -> impl IntoElement {
-    probe(None)
+    probe(None, 0)
 }
 
 /// The restore probe: a store carrying [`RESTORED_FRAME`], which the shell
 /// must put back onto the headless window at mount.
 #[component]
 pub(crate) fn ShellRestoreProbeApp() -> impl IntoElement {
-    probe(Some(RESTORED_FRAME))
+    probe(Some(RESTORED_FRAME), 0)
+}
+
+/// The appearance probe: a store carrying Light High Contrast while the OS
+/// scheme is dark. Restoring the persisted mode must win over both the
+/// frontend's Dark default and the environment.
+#[component]
+pub(crate) fn ShellAppearanceProbeApp() -> impl IntoElement {
+    probe(None, 4)
+}
+
+/// The System probe: a store carrying the System appearance, which must
+/// resolve from the platform scheme and follow it while it runs.
+#[component]
+pub(crate) fn ShellSystemAppearanceProbeApp() -> impl IntoElement {
+    probe(None, 2)
 }
 
 #[test]
@@ -313,6 +341,48 @@ fn the_frame_commit_is_the_shell_report_alone() {
     app.press("id:read-store").unwrap();
     app.press("id:read-store").unwrap();
     app.wait_for("text:commits 1").unwrap();
+}
+
+#[test]
+fn the_persisted_appearance_paints_before_the_settings_screen() {
+    // The store says Light High Contrast while the OS is dark: the restored
+    // mode must win over the frontend's Dark default and over the
+    // environment before the first settings screen is ever opened.
+    let mut config = EngineConfig::new(Root::of::<ShellAppearanceProbeApp>());
+    config.environment.os = nsh_core::platform::Os::Windows;
+    config.environment.color_scheme = nsh_core::platform::ColorScheme::Dark;
+    let mut app = Headless::start(config).unwrap();
+    app.wait_for("id:shell").unwrap();
+    app.wait_for("text:appearance LightHighContrast dark false contrast true")
+        .expect("the restored Light High Contrast palette, not Dark High Contrast");
+}
+
+#[test]
+fn system_appearance_follows_an_os_scheme_change() {
+    let mut config = EngineConfig::new(Root::of::<ShellSystemAppearanceProbeApp>());
+    config.environment.os = nsh_core::platform::Os::Windows;
+    config.environment.color_scheme = nsh_core::platform::ColorScheme::Light;
+    let mut app = Headless::start(config).unwrap();
+    app.wait_for("id:shell").unwrap();
+    app.wait_for("text:appearance System dark false contrast false")
+        .expect("System starts on the light platform scheme");
+
+    // The OS flips to dark while the app runs: the choice stays System, and
+    // the palette it resolves must follow in place.
+    app.set_environment("setColorScheme(dark)", |environment| {
+        environment.color_scheme = nsh_core::platform::ColorScheme::Dark;
+    })
+    .unwrap();
+    app.wait_for("text:appearance System dark true contrast false")
+        .expect("System repaints dark when the OS does");
+
+    // And back, so the subscription is live in both directions.
+    app.set_environment("setColorScheme(light)", |environment| {
+        environment.color_scheme = nsh_core::platform::ColorScheme::Light;
+    })
+    .unwrap();
+    app.wait_for("text:appearance System dark false contrast false")
+        .expect("System repaints light when the OS returns");
 }
 
 #[test]

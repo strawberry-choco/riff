@@ -202,7 +202,7 @@ pub struct LibrarySession {
 | `scan_status` | A human-readable status/error line for the most recent scan or playback error (playback errors arrive as typed notices through the event inbox). |
 | `browse_mode` | Whether the sidebar shows the metadata hierarchy (`Library`) or the folder tree (`Folders`). |
 | `selected_folder` | The selected folder in Folders browse mode. |
-| `ui_flags` | Exactly four flags, all of them read and persisted: `advanced_mode`, `high_contrast`, `smart_lists_collapsed`, `close_quits_app`. There is no `show_artists_view` field, and no display toggle is declared that is not read and persisted. |
+| `ui_flags` | The persisted display preferences: `advanced_mode`, `appearance` (Dark, Light, System, or a High Contrast variant over either family), `smart_lists_collapsed`, `close_quits_app`, `reduce_motion`, and `system_notifications`. There is no `show_artists_view` field, and no display toggle is declared that is not read and persisted. |
 
 ### Supporting enums
 
@@ -210,6 +210,7 @@ pub struct LibrarySession {
 pub enum LibraryStatus { Idle, Scanning { files_found: usize }, Scanned(usize), Unavailable }
 pub enum BrowseMode { Library, Folders }                 // default: Library
 pub enum ViewMode { Library, NowPlaying, Settings }
+pub enum AppearanceMode { Dark, Light, System, DarkHighContrast, LightHighContrast } // default: Dark
 pub enum WatchState { Disabled, Enabled, Warning(String) }  // default: Disabled
 ```
 

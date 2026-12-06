@@ -34,11 +34,12 @@ fn test_store_fresh_start_creates_file_and_applies_initial_migration_once() {
     //   ReplayGain Mode preference) + v18 (the pass's Settings gating)
     //   + v19 (the Reduce Motion accessibility preference) + v20 (the Custom
     //   Smart Playlist rule tables) + v21 (the system-notifications
-    //   preference) + v22 (the window geometry columns).
+    //   preference) + v22 (the window geometry columns) + v23 (the full
+    //   persisted appearance mode).
     assert_eq!(
         applied.iter().map(|(v, _)| *v).collect::<Vec<_>>(),
         vec![
-            1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22
+            1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23
         ]
     );
 }
@@ -91,11 +92,11 @@ fn test_store_double_apply_is_idempotent() {
             mapped.collect()
         })
         .expect("reading schema_migrations must work");
-    assert_eq!(rows.len(), 22, "no duplicate migration rows allowed");
+    assert_eq!(rows.len(), 23, "no duplicate migration rows allowed");
     assert_eq!(
         rows.iter().map(|(v, _)| *v).collect::<Vec<_>>(),
         vec![
-            1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22
+            1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23
         ]
     );
 
@@ -137,7 +138,11 @@ fn test_store_migration_010_drops_the_missing_artwork_strategy_column() {
     store
         .with_connection(|conn| {
             conn.execute_batch(
-                "DELETE FROM schema_migrations WHERE version IN (10, 13, 15, 17, 18, 19, 21, 22);
+                "DELETE FROM schema_migrations WHERE version IN (10, 13, 15, 17, 18, 19, 21, 22, 23);
+                 ALTER TABLE app_settings DROP COLUMN appearance;
+                 ALTER TABLE app_settings
+                   ADD COLUMN high_contrast INTEGER NOT NULL DEFAULT 0
+                     CHECK (high_contrast IN (0, 1));
                  ALTER TABLE app_settings
                    ADD COLUMN missing_artwork_strategy TEXT NOT NULL DEFAULT 'generated_colour'
                      CHECK (missing_artwork_strategy IN ('generated_colour'));
@@ -363,7 +368,7 @@ fn test_store_checksum_tamper_is_fatal() {
             )
             .expect("the tampered bookkeeping row must still be there");
     assert_eq!(
-        tampered, 22,
+        tampered, 23,
         "the store's own migration rows are untouched: nothing re-applied, nothing replaced"
     );
 }
@@ -708,7 +713,7 @@ fn test_store_scalar_settings_roundtrip_across_reopen() {
             .expect("loading settings from a fresh store must work");
         assert_eq!(settings.scalars.volume, None);
         assert!(!settings.scalars.advanced_mode);
-        assert!(!settings.scalars.high_contrast);
+        assert_eq!(settings.scalars.appearance, 0);
         assert!(!settings.scalars.replaygain_enabled);
         // The pass's gating defaults off, so a scan's behavior is unchanged
         // until the listener opts in. The ReplayGain Mode is deliberately
@@ -729,7 +734,7 @@ fn test_store_scalar_settings_roundtrip_across_reopen() {
             .save_scalars(&riff_persistence::store::ScalarSettings {
                 volume: Some(0.42),
                 advanced_mode: true,
-                high_contrast: true,
+                appearance: 4,
                 replaygain_enabled: true,
                 replaygain_pass_track: true,
                 replaygain_pass_album: true,
@@ -752,7 +757,10 @@ fn test_store_scalar_settings_roundtrip_across_reopen() {
         .expect("loading settings must work");
     assert_eq!(settings.scalars.volume, Some(0.42));
     assert!(settings.scalars.advanced_mode);
-    assert!(settings.scalars.high_contrast);
+    assert_eq!(
+        settings.scalars.appearance, 4,
+        "Light High Contrast survives the restart as its own mode"
+    );
     assert!(settings.scalars.replaygain_enabled);
     assert!(settings.scalars.shuffle);
     assert_eq!(settings.scalars.repeat_mode, 2);
@@ -1020,6 +1028,98 @@ fn test_store_migration_022_adds_the_window_geometry_columns() {
     }
 }
 
+/// Migration 023 replaces the lone `high_contrast` boolean with the full
+/// appearance mode: every scalar, including `metadata_version`, carries
+/// over; a pre-existing `high_contrast = 1` restores as Dark High Contrast
+/// (the old launch's only high-contrast resolution); and the full choice —
+/// Light High Contrast included — round-trips through the new column.
+#[test]
+fn test_store_migration_023_replaces_high_contrast_with_the_appearance_mode() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("riff.sqlite3");
+
+    // A fully migrated fresh store is the base; roll the settings table back
+    // to the pre-023 shape by dropping the new column and restoring the old
+    // one, engaged, so the migration's mapping is exercised.
+    {
+        let (changes_tx, _changes_rx) =
+            crossbeam_channel::unbounded::<riff_persistence::store::StoreChanged>();
+        let store = riff_infra::store::SqliteStore::open_and_migrate(&db_path, changes_tx).unwrap();
+        store
+            .with_connection(|conn| {
+                conn.execute_batch(
+                    "DELETE FROM schema_migrations WHERE version = 23;
+                     ALTER TABLE app_settings DROP COLUMN appearance;
+                     ALTER TABLE app_settings
+                       ADD COLUMN high_contrast INTEGER NOT NULL DEFAULT 0
+                         CHECK (high_contrast IN (0, 1));
+                     UPDATE app_settings SET high_contrast = 1;",
+                )
+            })
+            .expect("rolling back to the pre-023 schema must work");
+    }
+
+    // Reopening applies 023: High Contrast had no family, so it restores as
+    // Dark High Contrast, and the retired column is gone.
+    {
+        let (changes_tx, _changes_rx) =
+            crossbeam_channel::unbounded::<riff_persistence::store::StoreChanged>();
+        let upgraded = riff_infra::store::SqliteStore::open_and_migrate(&db_path, changes_tx)
+            .expect("reopening must succeed");
+        let scalars = upgraded
+            .load_settings()
+            .expect("loading settings from the upgraded store must work")
+            .scalars;
+        assert_eq!(
+            scalars.appearance, 3,
+            "high_contrast = 1 becomes Dark High Contrast"
+        );
+        let high_contrast_columns: i64 = upgraded
+            .with_connection(|conn| {
+                conn.query_row(
+                    "SELECT COUNT(*) FROM pragma_table_info('app_settings')
+                     WHERE name = 'high_contrast'",
+                    [],
+                    |row| row.get(0),
+                )
+            })
+            .expect("reading the settings table's columns must work");
+        assert_eq!(
+            high_contrast_columns, 0,
+            "migration 023 drops the retired boolean"
+        );
+    }
+
+    // The full choice round-trips, so Light High Contrast no longer returns
+    // as Dark High Contrast after a restart.
+    {
+        let (changes_tx, _changes_rx) =
+            crossbeam_channel::unbounded::<riff_persistence::store::StoreChanged>();
+        let mut store = riff_infra::store::SqliteStore::open_and_migrate(&db_path, changes_tx)
+            .expect("reopening for the save must succeed");
+        store
+            .save_scalars(&riff_persistence::store::ScalarSettings {
+                appearance: 4,
+                ..riff_persistence::store::ScalarSettings::default()
+            })
+            .expect("saving scalars must work");
+    }
+    {
+        let (changes_tx, _changes_rx) =
+            crossbeam_channel::unbounded::<riff_persistence::store::StoreChanged>();
+        let reopened = riff_infra::store::SqliteStore::open_and_migrate(&db_path, changes_tx)
+            .expect("reopening must succeed");
+        let scalars = reopened
+            .load_settings()
+            .expect("loading settings must work")
+            .scalars;
+        assert_eq!(
+            scalars.appearance, 4,
+            "Light High Contrast survives the round trip as itself"
+        );
+    }
+}
+
 /// Migration 012 retires the list/grid browser layout: the persisted scalar
 /// column is dropped with the concept. Simulate a store that predates the
 /// migration — un-apply 012 and re-add the column — then reopen through the
@@ -1043,7 +1143,11 @@ fn test_store_migration_012_drops_the_browser_layout_column() {
     store
         .with_connection(|conn| {
             conn.execute_batch(
-                "DELETE FROM schema_migrations WHERE version IN (12, 13, 15, 17, 18, 19, 21, 22);
+                "DELETE FROM schema_migrations WHERE version IN (12, 13, 15, 17, 18, 19, 21, 22, 23);
+                 ALTER TABLE app_settings DROP COLUMN appearance;
+                 ALTER TABLE app_settings
+                   ADD COLUMN high_contrast INTEGER NOT NULL DEFAULT 0
+                     CHECK (high_contrast IN (0, 1));
                  ALTER TABLE app_settings
                    ADD COLUMN browser_layout INTEGER NOT NULL DEFAULT 0
                      CHECK (browser_layout IN (0, 1));
@@ -6134,7 +6238,7 @@ fn seeded_clear_store(db_path: &std::path::Path) -> riff_infra::store::SqliteSto
         .save_scalars(&riff_persistence::store::ScalarSettings {
             volume: Some(0.75),
             advanced_mode: true,
-            high_contrast: false,
+            appearance: 1,
             replaygain_enabled: true,
             ..Default::default()
         })
@@ -6303,7 +6407,10 @@ fn test_clear_library_wipes_collection_and_preserves_curation() {
     let settings = store.load_settings().expect("settings load");
     assert_eq!(settings.scalars.volume, Some(0.75));
     assert!(settings.scalars.advanced_mode);
-    assert!(!settings.scalars.high_contrast);
+    assert_eq!(
+        settings.scalars.appearance, 1,
+        "the Light appearance survives a library wipe"
+    );
     assert!(settings.scalars.replaygain_enabled);
     assert_eq!(settings.library_paths, vec![PathBuf::from("f:\\cl")]);
     assert_eq!(

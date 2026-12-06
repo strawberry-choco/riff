@@ -30,6 +30,17 @@ use super::player_bar;
 use super::sidebar;
 use super::title_bar;
 
+/// Resolve the appearance choice into the palette signal. Reading the mode
+/// subscribes this effect to a choice; while `System` is selected,
+/// [`crate::model::appearance_palette`] also reads the platform's color
+/// scheme, so an OS light/dark switch repaints the whole shell in place
+/// instead of leaving it in the family it launched under.
+fn install_appearance(state: UiState) {
+    let mode = state.appearance;
+    let palette = state.palette;
+    effect(move || palette.set(crate::model::appearance_palette(mode.get())));
+}
+
 /// The shell: chrome, geometry, keyboard, and the one tree. Runs once at
 /// mount (and again on a return from the debug readout, whose toggles
 /// unmount this subtree); every piece is idempotent or owner-scoped.
@@ -37,6 +48,7 @@ pub fn install(model: Stored<UiModel>) -> impl IntoElement {
     let state = model.with(|m| m.signals());
     let palette = state.palette;
 
+    install_appearance(state);
     title_bar::install_chrome();
     restore_window_geometry(model);
     watch_window_geometry(model);

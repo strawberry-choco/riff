@@ -18,9 +18,10 @@
 //! with their own single mutation sites (`save_library_paths` /
 //! `save_watch_states`), not part of the scalar diff.
 //!
-//! The enum↔store-code maps (`RepeatMode` ↔ 0/1/2, the scan-pref fields)
-//! live here beside their [`ScalarSettings`] semantics, so this module is
-//! the only place that knows both the session shapes and the persisted row.
+//! The enum↔store-code maps (`RepeatMode` ↔ 0/1/2, the appearance mode ↔
+//! 0–4, the scan-pref fields) live here beside their [`ScalarSettings`]
+//! semantics, so this module is the only place that knows both the session
+//! shapes and the persisted row.
 
 use std::sync::{Arc, Mutex};
 
@@ -29,7 +30,7 @@ use riff_playback::app::state::{PlaybackSession, ReplayGainMode};
 use riff_playback::app::transport::Transport;
 
 use crate::app::MutexExt;
-use crate::app::state::{LibrarySession, PassPrefs, ScanPrefs};
+use crate::app::state::{AppearanceMode, LibrarySession, PassPrefs, ScanPrefs};
 use crate::app::store::{Settings, SettingsStore};
 use crate::app::watcher_manager::WatcherManager;
 use crate::domain::RepeatMode;
@@ -136,7 +137,8 @@ impl Preferences {
                 .hydrate(&settings, &mut watcher.lock_or_recover());
 
             session.ui_flags.advanced_mode = settings.scalars.advanced_mode;
-            session.ui_flags.high_contrast = settings.scalars.high_contrast;
+            session.ui_flags.appearance =
+                appearance_mode_from_store_code(settings.scalars.appearance);
             session.ui_flags.smart_lists_collapsed = settings.scalars.smart_lists_collapsed;
             session.ui_flags.close_quits_app = settings.scalars.close_quits_app;
             session.ui_flags.reduce_motion = settings.scalars.reduce_motion;
@@ -212,7 +214,7 @@ fn scalar_settings(
     ScalarSettings {
         volume: Some(playback.current_volume),
         advanced_mode: library.ui_flags.advanced_mode,
-        high_contrast: library.ui_flags.high_contrast,
+        appearance: appearance_mode_to_store_code(library.ui_flags.appearance),
         smart_lists_collapsed: library.ui_flags.smart_lists_collapsed,
         replaygain_enabled: playback.replaygain_enabled,
         replaygain_mode: replaygain_mode_to_store_code(playback.replaygain_mode),
@@ -237,6 +239,31 @@ fn scalar_settings(
         window_width: window.width,
         window_height: window.height,
         window_maximized: window.maximized,
+    }
+}
+
+/// `AppearanceMode` → persisted scalar code: 0 = Dark, 1 = Light,
+/// 2 = System, 3 = Dark High Contrast, 4 = Light High Contrast.
+fn appearance_mode_to_store_code(mode: AppearanceMode) -> i64 {
+    match mode {
+        AppearanceMode::Dark => 0,
+        AppearanceMode::Light => 1,
+        AppearanceMode::System => 2,
+        AppearanceMode::DarkHighContrast => 3,
+        AppearanceMode::LightHighContrast => 4,
+    }
+}
+
+/// Persisted scalar code → `AppearanceMode`; an unknown value falls back to
+/// the Dark default, so a hand-edited store can never put the UI in an
+/// appearance the frontend has no palette for.
+fn appearance_mode_from_store_code(code: i64) -> AppearanceMode {
+    match code {
+        1 => AppearanceMode::Light,
+        2 => AppearanceMode::System,
+        3 => AppearanceMode::DarkHighContrast,
+        4 => AppearanceMode::LightHighContrast,
+        _ => AppearanceMode::Dark,
     }
 }
 

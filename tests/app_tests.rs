@@ -8,6 +8,7 @@ mod tests {
     use crate::domain::{Continuation, Trigger};
     use crate::domain::{CoverSource, GenreCount};
     use riff_backend::app::playlist_manager;
+    use riff_backend::app::state::AppearanceMode;
     use riff_backend::app::traits::{MetadataWriter, TagEdit};
     use riff_library::app::errors::LibraryError;
     use riff_library::app::traits::{AudioFormatInfo, MetadataReader};
@@ -36,11 +37,11 @@ mod tests {
     }
 
     #[test]
-    fn test_app_state_high_contrast_defaults_to_false() {
-        // Accessibility (REQ-UI-007): the high-contrast theme is opt-in; the
-        // app starts with the regular light/dark palette.
+    fn test_app_state_appearance_defaults_to_dark() {
+        // Accessibility (REQ-UI-007): the high-contrast variant is opt-in;
+        // the app starts on the regular dark palette.
         let state = LibrarySession::default();
-        assert!(!state.ui_flags.high_contrast);
+        assert_eq!(state.ui_flags.appearance, AppearanceMode::Dark);
     }
 
     // --- Browser drill-down path (elastic column navigation) -------------------
@@ -7546,7 +7547,9 @@ mod preferences_tests {
 
     use riff_backend::app::MutexExt;
     use riff_backend::app::preferences::{Preferences, WindowGeometry};
-    use riff_backend::app::state::{LibrarySession, PlaybackSession, ReplayGainMode};
+    use riff_backend::app::state::{
+        AppearanceMode, LibrarySession, PlaybackSession, ReplayGainMode,
+    };
 
     use crate::mocks::{MockSettingsStore, MockTransport, SettingsCall};
 
@@ -7573,6 +7576,7 @@ mod preferences_tests {
         let mut store = MockSettingsStore::default();
         store.state.scalars.volume = Some(0.4);
         store.state.scalars.advanced_mode = true;
+        store.state.scalars.appearance = 4;
         store.state.scalars.close_quits_app = true;
         store.state.scalars.reduce_motion = true;
 
@@ -7582,8 +7586,29 @@ mod preferences_tests {
 
         assert_eq!(playback.lock_or_recover().current_volume, 0.4);
         assert!(library.lock_or_recover().ui_flags.advanced_mode);
+        assert_eq!(
+            library.lock_or_recover().ui_flags.appearance,
+            AppearanceMode::LightHighContrast
+        );
         assert!(library.lock_or_recover().ui_flags.close_quits_app);
         assert!(library.lock_or_recover().ui_flags.reduce_motion);
+    }
+
+    /// A hand-edited or future store code is read as Dark rather than
+    /// reaching the frontend as a mode it has no palette for.
+    #[test]
+    fn an_unknown_appearance_code_hydrates_as_dark() {
+        let mut store = MockSettingsStore::default();
+        store.state.scalars.appearance = 99;
+
+        let playback = Arc::new(Mutex::new(PlaybackSession::default()));
+        let library = Arc::new(Mutex::new(LibrarySession::default()));
+        let _prefs = hydrate_from(&store, &playback, &library);
+
+        assert_eq!(
+            library.lock_or_recover().ui_flags.appearance,
+            AppearanceMode::Dark
+        );
     }
 
     #[test]
@@ -7666,19 +7691,22 @@ mod preferences_tests {
         let library = Arc::new(Mutex::new(LibrarySession::default()));
         let mut prefs = hydrate_from(&store, &playback, &library);
 
-        // One "frame": the volume drags to 0.3 and high-contrast flips on
-        // before the frame-end commit runs.
+        // One "frame": the volume drags to 0.3 and the appearance moves to
+        // Light High Contrast before the frame-end commit runs.
         let mut snapshot = playback.lock_or_recover().clone();
         snapshot.current_volume = 0.3;
         let mut library = library.lock_or_recover();
-        library.ui_flags.high_contrast = true;
+        library.ui_flags.appearance = AppearanceMode::LightHighContrast;
 
         let mut store = MockSettingsStore::default();
         prefs.commit_if_changed(&snapshot, &library, &mut store);
 
         assert_eq!(store.calls, vec![SettingsCall::Scalars]);
         assert_eq!(store.state.scalars.volume, Some(0.3));
-        assert!(store.state.scalars.high_contrast);
+        assert_eq!(
+            store.state.scalars.appearance, 4,
+            "Light High Contrast commits as store code 4"
+        );
     }
 
     #[test]
@@ -7716,9 +7744,9 @@ mod preferences_tests {
     }
 
     /// Reduce Motion rides the same diff-commit as every other persisted
-    /// display flag (`close_quits_app`, `high_contrast`): hydrate starts it
-    /// off, the frame after the listener turns it on commits exactly once,
-    /// and the store holds the value — no per-handler persist call.
+    /// display flag (`close_quits_app`, the appearance mode): hydrate starts
+    /// it off, the frame after the listener turns it on commits exactly
+    /// once, and the store holds the value — no per-handler persist call.
     #[test]
     fn a_reduce_motion_change_commits_the_persisted_flag() {
         let playback = Arc::new(Mutex::new(PlaybackSession::default()));

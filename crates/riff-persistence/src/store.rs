@@ -90,7 +90,13 @@ pub struct FullScanSummary {
 pub struct ScalarSettings {
     pub volume: Option<f32>,
     pub advanced_mode: bool,
-    pub high_contrast: bool,
+    /// The full appearance choice, encoded as an integer so this crate stays
+    /// dependency-free exactly like `repeat_mode` above: `0` = Dark (the
+    /// default), `1` = Light, `2` = System, `3` = Dark High Contrast,
+    /// `4` = Light High Contrast. The one column is the family and the
+    /// High Contrast variant together, so a store can never restore half a
+    /// choice.
+    pub appearance: i64,
     /// `true` = the Smart Lists sidebar section is folded away (persisted
     /// display preference, restored on launch).
     pub smart_lists_collapsed: bool,
@@ -151,7 +157,7 @@ impl Default for ScalarSettings {
         Self {
             volume: None,
             advanced_mode: false,
-            high_contrast: false,
+            appearance: 0,
             smart_lists_collapsed: false,
             replaygain_enabled: false,
             replaygain_mode: 0,

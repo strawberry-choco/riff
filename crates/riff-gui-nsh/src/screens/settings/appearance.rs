@@ -7,7 +7,7 @@ use riff_backend::app::MutexExt;
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
-use crate::model::AppearanceMode;
+use crate::model::{APPEARANCE_MODES, AppearanceMode, appearance_label, appearance_palette};
 use crate::shell::tab_ring;
 use crate::theme::motion::MotionWash;
 use crate::theme::tokens;
@@ -29,7 +29,7 @@ pub fn page(model: Stored<UiModel>, state: UiState) -> AnyElement {
             state,
             "settings-appearance-theme",
             "Theme",
-            AppearanceMode::ALL
+            APPEARANCE_MODES
                 .iter()
                 .map(|mode| theme_row(model, state, *mode)),
         ))
@@ -64,9 +64,9 @@ fn theme_row(model: Stored<UiModel>, state: UiState, mode: AppearanceMode) -> An
             .on_press(move || choose(model, state, mode))
             .test_id(&format!(
                 "settings-appearance-{}",
-                mode.label().to_lowercase().replace(' ', "-")
+                appearance_label(mode).to_lowercase().replace(' ', "-")
             ))
-            .label(mode.label())
+            .label(appearance_label(mode))
             .accessibility_state(move || AccessibilityState {
                 selected: selected(),
                 ..AccessibilityState::default()
@@ -109,7 +109,7 @@ fn theme_row(model: Stored<UiModel>, state: UiState, mode: AppearanceMode) -> An
                     ),
             )
             .child(
-                text(mode.label())
+                text(appearance_label(mode))
                     .role_body()
                     .text_color(move || palette.get().ink),
             ),
@@ -118,16 +118,14 @@ fn theme_row(model: Stored<UiModel>, state: UiState, mode: AppearanceMode) -> An
     .into_element()
 }
 
-/// One appearance choice: the mode, the palette, and the persisted High
-/// Contrast flag move together.
+/// One appearance choice: the mode, the palette, and the persisted mode move
+/// together. The shell's appearance effect owns the palette write, so
+/// `System` can re-resolve when the OS scheme changes; this handler writes
+/// the immediate value too, so the press repaints in the same frame.
 pub fn choose(model: Stored<UiModel>, state: UiState, mode: AppearanceMode) {
-    let high_contrast = matches!(
-        mode,
-        AppearanceMode::DarkHighContrast | AppearanceMode::LightHighContrast
-    );
     model.with(|m| {
-        m.rt.library.lock_or_recover().ui_flags.high_contrast = high_contrast;
+        m.rt.library.lock_or_recover().ui_flags.appearance = mode;
     });
     state.appearance.set(mode);
-    state.palette.set(mode.palette());
+    state.palette.set(appearance_palette(mode));
 }

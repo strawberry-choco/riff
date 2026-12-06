@@ -65,13 +65,21 @@ pub struct UiModel {
 
 impl UiModel {
     /// A model over a spawned runtime. Runs on the engine thread: it creates
-    /// signals.
+    /// signals, and resolves the hydrated appearance into them before the
+    /// first view is built, so a Light or High Contrast session never paints
+    /// one Dark frame while the shell mounts.
     #[must_use]
     pub fn new(rt: AppRuntime, lifecycle: Option<RuntimeLifecycle>) -> Self {
+        let appearance = rt.library.lock_or_recover().ui_flags.appearance;
+        let state = UiState::new();
+        state.appearance.set(appearance);
+        state
+            .palette
+            .set(crate::model::appearance_palette(appearance));
         Self {
             rt,
             lifecycle,
-            state: UiState::new(),
+            state,
             covers: CoverCache::new(),
             cover_views: CoverViews::default(),
             list_window: ListWindow::default(),

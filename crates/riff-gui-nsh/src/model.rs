@@ -923,55 +923,51 @@ impl SettingsPage {
     }
 }
 
-/// The appearance choice. Dark and Light are explicit; System follows the
-/// OS. High contrast is a separate persisted flag over whichever base.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum AppearanceMode {
-    #[default]
-    Dark,
-    Light,
-    System,
-    DarkHighContrast,
-    LightHighContrast,
+/// The appearance choice the Settings page drives. The type belongs to the
+/// backend session (it is a persisted preference), so the stored choice and
+/// the signal the UI paints from cannot drift; this module is where the
+/// frontend resolves it to a palette and a label.
+pub use riff_backend::app::state::AppearanceMode;
+
+/// Every appearance choice, in the Settings page's order.
+pub const APPEARANCE_MODES: [AppearanceMode; 5] = [
+    AppearanceMode::Dark,
+    AppearanceMode::Light,
+    AppearanceMode::System,
+    AppearanceMode::DarkHighContrast,
+    AppearanceMode::LightHighContrast,
+];
+
+/// The choice's Settings label.
+#[must_use]
+pub fn appearance_label(mode: AppearanceMode) -> &'static str {
+    match mode {
+        AppearanceMode::Dark => "Dark",
+        AppearanceMode::Light => "Light",
+        AppearanceMode::System => "System",
+        AppearanceMode::DarkHighContrast => "Dark high contrast",
+        AppearanceMode::LightHighContrast => "Light high contrast",
+    }
 }
 
-impl AppearanceMode {
-    pub const ALL: [Self; 5] = [
-        Self::Dark,
-        Self::Light,
-        Self::System,
-        Self::DarkHighContrast,
-        Self::LightHighContrast,
-    ];
-
-    #[must_use]
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Dark => "Dark",
-            Self::Light => "Light",
-            Self::System => "System",
-            Self::DarkHighContrast => "Dark high contrast",
-            Self::LightHighContrast => "Light high contrast",
-        }
-    }
-
-    /// The palette this mode resolves to.
-    #[must_use]
-    pub fn palette(self) -> crate::theme::Palette {
-        use crate::theme::Palette;
-        match self {
-            Self::Dark => Palette::dark(),
-            Self::Light => Palette::light(),
-            Self::System => {
-                if nsh_core::element::dark() {
-                    Palette::dark()
-                } else {
-                    Palette::light()
-                }
+/// The palette a choice resolves to. `System` reads the platform's current
+/// scheme, so calling this inside an effect subscribes it to OS light/dark
+/// changes; every other mode is a fixed family and variant.
+#[must_use]
+pub fn appearance_palette(mode: AppearanceMode) -> crate::theme::Palette {
+    use crate::theme::Palette;
+    match mode {
+        AppearanceMode::Dark => Palette::dark(),
+        AppearanceMode::Light => Palette::light(),
+        AppearanceMode::System => {
+            if nsh_core::element::dark() {
+                Palette::dark()
+            } else {
+                Palette::light()
             }
-            Self::DarkHighContrast => Palette::dark().high_contrast(),
-            Self::LightHighContrast => Palette::light().high_contrast(),
         }
+        AppearanceMode::DarkHighContrast => Palette::dark().high_contrast(),
+        AppearanceMode::LightHighContrast => Palette::light().high_contrast(),
     }
 }
 

@@ -74,14 +74,14 @@ fn table_info(store: &SqliteStore, table: &str) -> Vec<(String, String, bool, i6
 }
 
 /// The fully-populated `schema_migrations` inventory this build must record:
-/// every shipped version, in order and with no gaps. Migrations 021 (the
-/// system-notifications preference) and 022 (the window geometry columns)
-/// shipped after this ticket's `020`; the inventory here is deliberately
-/// derived, not hand-listed, so a later migration does not have to touch
-/// this file's history fixture again — only the count-style assertions
-/// below move with the shipped set.
+/// every shipped version, in order and with no gaps. Migrations 021-023
+/// (system notifications, the window geometry columns, and the appearance
+/// mode) shipped after this ticket's `020`; the inventory here is
+/// deliberately derived, not hand-listed, so a later migration does not have
+/// to touch this file's history fixture again — only the count-style
+/// assertions below move with the shipped set.
 fn expected_versions() -> Vec<i64> {
-    (1..=22).collect()
+    (1..=23).collect()
 }
 
 #[test]
@@ -652,7 +652,7 @@ fn test_reopening_a_store_written_by_this_build_reapplies_nothing() {
     );
     assert_eq!(
         count_of(&reopened, "SELECT COUNT(*) FROM schema_migrations"),
-        22,
+        23,
         "no duplicate bookkeeping row"
     );
     assert_eq!(
@@ -686,7 +686,7 @@ fn roll_back_to_019(store: &mut SqliteStore) {
     );
     assert_eq!(
         versions.last(),
-        Some(&22),
+        Some(&23),
         "the rolled-back store forgets only migration 020's row; every other recorded migration stays"
     );
     assert_eq!(
@@ -739,7 +739,7 @@ fn existing_data_dump(store: &SqliteStore) -> Vec<String> {
         (
             "app_settings",
             "SELECT 'app_settings|' || id || '|' || IFNULL(volume, -1) || '|' \
-             || advanced_mode || '|' || high_contrast || '|' || replaygain_enabled || '|' \
+             || advanced_mode || '|' || appearance || '|' || replaygain_enabled || '|' \
              || shuffle || '|' || repeat_mode || '|' || smart_lists_collapsed || '|' || close_quits_app || '|' \
              || metadata_version || '|' || replaygain_mode || '|' \
              || replaygain_pass_track || '|' || replaygain_pass_album || '|' || reduce_motion \
@@ -806,7 +806,7 @@ fn seed_existing_data(store: &SqliteStore) {
                    VALUES ('m:/zeta', 'enabled', NULL),
                           ('m:/alpha', 'warning', 'volume vanished');
                  UPDATE app_settings
-                   SET volume = 0.42, advanced_mode = 1, high_contrast = 1,
+                   SET volume = 0.42, advanced_mode = 1, appearance = 2,
                        replaygain_enabled = 1, shuffle = 1, repeat_mode = 2,
                        smart_lists_collapsed = 1, close_quits_app = 1,
                        replaygain_mode = 1, replaygain_pass_track = 1,

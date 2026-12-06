@@ -29,6 +29,7 @@ use riff_backend::domain::{CivilDateTime, Combine, Comparison, MatchableField, R
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
+use crate::components::button::{self, Density, Weight};
 use crate::screens::smart_playlists::date_picker as dates;
 use crate::screens::smart_playlists::rules::{
     self, BoxDraft, ChildDraft, MAX_RULE_BOX_LEVELS, PICKER_LIMIT, RuleDraft, RuleProblem,
@@ -36,7 +37,6 @@ use crate::screens::smart_playlists::rules::{
 };
 use crate::theme::icons::{Icon, icon};
 use crate::theme::motion::MotionWash;
-use crate::theme::palette::BRAND_400;
 use crate::theme::type_roles::TypeRole;
 use crate::theme::{Palette, tokens};
 
@@ -201,11 +201,13 @@ fn header(state: UiState) -> impl IntoElement {
                 .text_color(move || palette.get().ink),
         )
         .child(view().flex_1())
-        .child(button_like(
+        .child(button::text(
             palette,
             "smart-back",
             "Back to the lists",
             "Back",
+            Weight::Secondary,
+            Density::Compact,
             move || back(state),
         ))
 }
@@ -1193,19 +1195,23 @@ fn add_controls(state: UiState, path: &[usize], depth: usize) -> AnyElement {
         .flex_row()
         .items_center()
         .gap(px(tokens::SPACE_XS))
-        .child(button_like(
+        .child(button::text(
             palette,
             "smart-add-rule",
             "Add rule",
             "+ Rule",
+            Weight::Secondary,
+            Density::Compact,
             move || add_rule(state, &rule_path),
         ))
         .children((depth + 1 < MAX_RULE_BOX_LEVELS).then(|| {
-            button_like(
+            button::text(
                 palette,
                 "smart-add-group",
                 "Add group",
                 "+ Group",
+                Weight::Secondary,
+                Density::Compact,
                 move || {
                     add_group(state, &group_path);
                 },
@@ -1281,61 +1287,6 @@ fn chip(palette: Signal<Palette>, label: String, id: &'static str) -> View {
         )
 }
 
-fn button_like(
-    palette: Signal<Palette>,
-    id: &'static str,
-    label: &'static str,
-    text_label: &'static str,
-    on_press: impl Fn() + 'static,
-) -> impl IntoElement {
-    crate::shell::tab_ring(
-        view()
-            .on_press(on_press)
-            .test_id(id)
-            .label(label)
-            .px(px(tokens::SPACE_MD))
-            .py(px(tokens::SPACE_XS))
-            .rounded(px(tokens::RADIUS_SM))
-            .hover_wash()
-            .hover(|s| s.bg(move || palette.get().row_hover))
-            .child(
-                text(text_label)
-                    .role_label()
-                    .text_color(move || palette.get().ink_2),
-            ),
-        palette,
-    )
-}
-
-/// The one action that commits the draft: a brand-filled button, not the
-/// quiet text control the secondary actions wear.
-fn primary_button(
-    palette: Signal<Palette>,
-    id: &'static str,
-    label: &'static str,
-    text_label: &'static str,
-    on_press: impl Fn() + 'static,
-) -> impl IntoElement {
-    crate::shell::tab_ring(
-        view()
-            .on_press(on_press)
-            .test_id(id)
-            .label(label)
-            .px(px(tokens::SPACE_MD))
-            .py(px(tokens::SPACE_XS))
-            .rounded(px(tokens::RADIUS_SM))
-            .bg(move || palette.get().brand_primary)
-            .hover_wash()
-            .hover(|s| s.bg(BRAND_400))
-            .child(
-                text(text_label)
-                    .role_label()
-                    .text_color(move || palette.get().on_brand),
-            ),
-        palette,
-    )
-}
-
 fn icon_button(
     palette: Signal<Palette>,
     id: &'static str,
@@ -1393,18 +1344,22 @@ fn save_cancel_row(model: Stored<UiModel>, state: UiState) -> AnyElement {
         .flex_row()
         .items_center()
         .gap(px(tokens::SPACE_SM))
-        .child(primary_button(
+        .child(button::text(
             palette,
             "smart-save",
             "Save list",
             "Save",
+            Weight::Primary,
+            Density::Compact,
             move || save(model, state),
         ))
-        .child(button_like(
+        .child(button::text(
             palette,
             "smart-cancel",
             "Cancel and close the editor",
             "Cancel",
+            Weight::Secondary,
+            Density::Compact,
             move || close(state),
         ))
         .into_element()
@@ -1442,18 +1397,22 @@ fn discard_band(state: UiState) -> AnyElement {
                 .role_body()
                 .text_color(move || palette.get().ink_2),
         )
-        .child(button_like(
+        .child(button::text(
             palette,
             "smart-discard",
             "Discard changes",
             "Discard",
+            Weight::Secondary,
+            Density::Compact,
             move || close(state),
         ))
-        .child(button_like(
+        .child(button::text(
             palette,
             "smart-keep-editing",
             "Keep editing",
             "Keep editing",
+            Weight::Secondary,
+            Density::Compact,
             move || state.smart_confirm_discard.set(false),
         ))
         .into_element()

@@ -20,6 +20,7 @@ use riff_backend::domain::{Track, TrackId};
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
+use crate::components::button::{self, Density, Weight};
 use crate::model::{TAG_FIELDS, TagDraft, TagEditTarget, display_path};
 use crate::theme::Palette;
 use crate::theme::icons::{Icon, icon};
@@ -229,41 +230,23 @@ pub fn footer(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
         ),
         _ => ("Save track", "Save tags for this track", "tag-save-track"),
     };
-    let cancel_button = crate::shell::tab_ring(
-        view()
-            .on_press(move || cancel(model))
-            .test_id("tag-cancel")
-            .label("Cancel tag edit")
-            .flex_row()
-            .items_center()
-            .justify_center()
-            .px(px(tokens::SPACE_MD))
-            .py(px(tokens::SPACE_XS))
-            .rounded(px(tokens::RADIUS_SM))
-            .hover_wash()
-            .hover(|s| s.bg(move || palette.get().row_hover))
-            .child(
-                text("Cancel")
-                    .role_label()
-                    .text_color(move || palette.get().ink_2),
-            ),
+    let cancel_button = button::text(
         palette,
+        "tag-cancel",
+        "Cancel tag edit",
+        "Cancel",
+        Weight::Secondary,
+        Density::Compact,
+        move || cancel(model),
     );
-    let save_button = crate::shell::tab_ring(
-        view()
-            .on_press(move || save(model, state))
-            .test_id(save_id)
-            .label(save_a11y)
-            .px(px(tokens::SPACE_MD))
-            .py(px(tokens::SPACE_XS))
-            .rounded(px(tokens::RADIUS_SM))
-            .bg(move || palette.get().brand_primary)
-            .child(
-                text(save_label)
-                    .role_label()
-                    .text_color(move || palette.get().on_brand),
-            ),
+    let save_button = button::text(
         palette,
+        save_id,
+        save_a11y,
+        save_label,
+        Weight::Primary,
+        Density::Compact,
+        move || save(model, state),
     );
     view()
         .flex_col()
@@ -330,11 +313,13 @@ fn discard_band(model: Stored<UiModel>, state: UiState) -> AnyElement {
                 .flex_row()
                 .items_center()
                 .gap(px(tokens::SPACE_SM))
-                .child(band_button(
+                .child(button::text(
                     palette,
                     "tag-discard",
                     "Discard unsaved tag changes",
                     "Discard changes",
+                    Weight::Secondary,
+                    Density::Compact,
                     move || {
                         let pending = state.tag_pending_target.get_untracked();
                         cancel(model);
@@ -343,11 +328,13 @@ fn discard_band(model: Stored<UiModel>, state: UiState) -> AnyElement {
                         }
                     },
                 ))
-                .child(band_button(
+                .child(button::text(
                     palette,
                     "tag-keep-editing",
                     "Keep editing",
                     "Keep editing",
+                    Weight::Secondary,
+                    Density::Compact,
                     move || {
                         state.tag_confirm_discard.set(false);
                         state.tag_pending_target.set(None);
@@ -355,37 +342,6 @@ fn discard_band(model: Stored<UiModel>, state: UiState) -> AnyElement {
                 )),
         )
         .into_element()
-}
-
-/// One of the ask's two controls, the footer's small button shape without a
-/// fill: no choice here is the primary action of the session.
-fn band_button(
-    palette: Signal<Palette>,
-    test_id: &'static str,
-    label: &'static str,
-    text_label: &'static str,
-    on_press: impl Fn() + 'static,
-) -> impl IntoElement {
-    crate::shell::tab_ring(
-        view()
-            .on_press(on_press)
-            .test_id(test_id)
-            .label(label)
-            .flex_row()
-            .items_center()
-            .justify_center()
-            .px(px(tokens::SPACE_MD))
-            .py(px(tokens::SPACE_XS))
-            .rounded(px(tokens::RADIUS_SM))
-            .hover_wash()
-            .hover(|s| s.bg(move || palette.get().row_hover))
-            .child(
-                text(text_label)
-                    .role_label()
-                    .text_color(move || palette.get().ink_2),
-            ),
-        palette,
-    )
 }
 
 /// One labelled field. The signal holds the typed value, so a disclosure

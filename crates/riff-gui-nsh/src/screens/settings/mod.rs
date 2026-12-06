@@ -501,6 +501,7 @@ pub(crate) fn action_row(
         state.palette,
         id,
         label,
+        label,
         Weight::Secondary,
         Density::Standard,
         on_press,
@@ -517,6 +518,7 @@ pub(crate) fn primary_row(
     crate::components::button::text(
         state.palette,
         id,
+        label,
         label,
         Weight::Primary,
         Density::Standard,
@@ -535,6 +537,7 @@ pub(crate) fn danger_row(
     crate::components::button::text(
         state.palette,
         id,
+        label,
         label,
         Weight::Danger,
         Density::Standard,

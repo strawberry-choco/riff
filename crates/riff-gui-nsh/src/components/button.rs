@@ -43,18 +43,26 @@ pub enum Density {
 }
 
 /// A text button of `weight` and `density`, with the Tab ring reserved.
+///
+/// `label` is the automation (accessibility) name; `text_label` is the text
+/// the button shows, so a short visible word can carry a fuller name.
 pub fn text(
     palette: Signal<Palette>,
     id: &'static str,
     label: &'static str,
+    text_label: &'static str,
     weight: Weight,
     density: Density,
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
     match density {
-        Density::Standard => standard(palette, id, label, weight, on_press).into_element(),
-        Density::Compact => compact(palette, id, label, weight, on_press).into_element(),
-        Density::Dense => dense(palette, id, label, weight, on_press).into_element(),
+        Density::Standard => {
+            standard(palette, id, label, text_label, weight, on_press).into_element()
+        }
+        Density::Compact => {
+            compact(palette, id, label, text_label, weight, on_press).into_element()
+        }
+        Density::Dense => dense(palette, id, label, text_label, weight, on_press).into_element(),
     }
 }
 
@@ -72,6 +80,7 @@ fn standard(
     palette: Signal<Palette>,
     id: &'static str,
     label: &'static str,
+    text_label: &'static str,
     weight: Weight,
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
@@ -87,7 +96,7 @@ fn standard(
         .py(px(tokens::SPACE_SM))
         .rounded(px(tokens::RADIUS_SM))
         .child(
-            text_element(label)
+            text_element(text_label)
                 .role_body()
                 .text_color(ink(palette, weight)),
         );
@@ -116,6 +125,7 @@ fn compact(
     palette: Signal<Palette>,
     id: &'static str,
     label: &'static str,
+    text_label: &'static str,
     weight: Weight,
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
@@ -130,7 +140,7 @@ fn compact(
         .py(px(tokens::SPACE_XS))
         .rounded(px(tokens::RADIUS_SM))
         .child(
-            text_element(label)
+            text_element(text_label)
                 .role_label()
                 .text_color(ink(palette, weight)),
         );
@@ -151,6 +161,7 @@ fn dense(
     palette: Signal<Palette>,
     id: &'static str,
     label: &'static str,
+    text_label: &'static str,
     weight: Weight,
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
@@ -165,7 +176,7 @@ fn dense(
         .py(px(tokens::SPACE_XS))
         .rounded(px(tokens::RADIUS_SM))
         .child(
-            text_element(label)
+            text_element(text_label)
                 .role_label()
                 .text_color(ink(palette, weight)),
         );

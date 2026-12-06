@@ -4704,6 +4704,35 @@ fn playlist_entry_menu_moves_and_removes_from_the_keyboard() {
         .expect("the menu's Remove from Playlist drops the entry");
 }
 
+#[test]
+fn edit_tags_on_a_playlist_entry_mounts_the_editor() {
+    let (mut app, _) = playlist_probe();
+    open_playlist(&mut app);
+
+    app.right_click("id:playlist-list >> id:track-row >> nth=0")
+        .unwrap();
+    app.choose_menu_item("Edit Tags").unwrap();
+
+    app.wait_for("id:tag-editor")
+        .expect("a playlist entry's Edit Tags mounts the editor");
+    app.wait_until(
+        "the editor holds the entry's title",
+        Duration::from_secs(2),
+        |screen| screen.input_text("id:tag-field-0").ok().flatten() == Some("List 000"),
+    )
+    .unwrap();
+
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:tag-editor", Duration::from_secs(2))
+        .expect("Escape cancels the editor");
+    app.wait_for("id:inspector")
+        .expect("the inspector stays after the editor closes");
+
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:inspector", Duration::from_secs(2))
+        .expect("the next Escape closes the playlist's inspector");
+}
+
 // --- Now Playing (ticket 07) ------------------------------------------------
 
 #[test]

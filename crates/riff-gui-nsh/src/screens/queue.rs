@@ -96,6 +96,18 @@ pub fn panel(
         )
 }
 
+/// The heading words both Up Next surfaces show, from the `(has current,
+/// total)` pair. A queue with nothing in it reads `Up Next`; otherwise the
+/// count says what it qualifies — `upcoming` while something plays, `queued`
+/// when the whole queue sits ahead of playback.
+pub(crate) fn heading(has_current: bool, total: usize) -> String {
+    match (has_current, total) {
+        (_, 0) => "Up Next".to_owned(),
+        (true, _) => format!("Up Next — {total} upcoming"),
+        (false, _) => format!("Up Next — {total} queued"),
+    }
+}
+
 /// `Up Next` and the scoped Clear; the verb follows the state (F9): with a
 /// current track it reads **Clear upcoming**, dropping only what follows
 /// while playback continues; with nothing playing the whole queue is
@@ -118,13 +130,8 @@ fn header(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                 .p(px(tokens::SPACE_MD))
                 .child(
                     text(move || {
-                        let playing = state.playback.get().current.is_some();
-                        let total = state.playback.get().up_next_total;
-                        match (playing, total) {
-                            (_, 0) => "Up Next".to_owned(),
-                            (true, _) => format!("Up Next — {total} upcoming"),
-                            (false, _) => format!("Up Next — {total} queued"),
-                        }
+                        let playback = state.playback.get();
+                        heading(playback.current.is_some(), playback.up_next_total)
                     })
                     .flex_1()
                     .role_label()
@@ -248,39 +255,64 @@ pub(crate) fn empty_copy(palette: Signal<crate::theme::Palette>) -> impl IntoEle
         )
 }
 
-/// The rows, or the empty copy. The current track is pinned above the
-/// window (it is never part of `up_next`), then the upcoming rows with
-/// position readouts and per-row actions, then an honest "N more" footer
-/// when the queue outlives the window (F8, F10).
+/// The panel's rows: its own empty policy ("Queue is empty"), then the
+/// shared list body.
 fn rows(
     model: Stored<UiModel>,
     state: UiState,
     focus: Focus,
     row_refs: &[ElementRef],
 ) -> AnyElement {
-    let palette = state.palette;
     let view_snapshot = state.playback.get();
     if view_snapshot.up_next.is_empty() && view_snapshot.current.is_none() {
-        return empty_copy(palette).into_element();
+        return empty_copy(state.palette).into_element();
     }
-    let mut list = view().flex_col();
+    view()
+        .flex_col()
+        .children(up_next_list(model, state, focus, row_refs, "queue-more"))
+        .into_element()
+}
+
+/// The Up Next list body both surfaces draw: the pinned current track when
+/// present (it is never part of `up_next`), then the upcoming window with
+/// its position readouts and per-row actions, then an honest "N more" footer
+/// when the queue outlives the window (F8, F10). The pinned row takes
+/// segment row 0, so each upcoming row and its ref are addressed as
+/// `position + pinned`; a parked queue starts that addressing at 0.
+///
+/// The caller has already applied its own empty policy — the panel shows
+/// "Queue is empty", Now Playing renders no block — and passes the footer
+/// test id its surface's automation looks for.
+pub(crate) fn up_next_list(
+    model: Stored<UiModel>,
+    state: UiState,
+    focus: Focus,
+    row_refs: &[ElementRef],
+    footer_test_id: &str,
+) -> Vec<AnyElement> {
+    let palette = state.palette;
+    let view_snapshot = state.playback.get();
     let pinned = view_snapshot.current.is_some();
+    let mut list = Vec::with_capacity(view_snapshot.up_next.len() + 2);
     if let Some(current) = view_snapshot.current {
-        list = list.child(up_next_row(
-            model,
-            state,
-            focus,
-            row_refs[0],
-            ROW_KIND_CURRENT,
-            current.metadata.display_title(&current.file_path),
-            current.metadata.display_artist(),
-        ));
+        list.push(
+            up_next_row(
+                model,
+                state,
+                focus,
+                row_refs[0],
+                ROW_KIND_CURRENT,
+                current.metadata.display_title(&current.file_path),
+                current.metadata.display_artist(),
+            )
+            .into_element(),
+        );
     }
     // The upcoming window renders whenever it has rows — a parked queue with
     // nothing playing is still a queue, and "Clear queue" must be able to
     // show what it clears. The pinned row, when drawn, takes segment row 0;
     // otherwise position 0 is the segment's first row.
-    list = list.children(
+    list.extend(
         view_snapshot
             .up_next
             .iter()
@@ -289,22 +321,23 @@ fn rows(
                 let title = track.metadata.display_title(&track.file_path);
                 let artist = track.metadata.display_artist();
                 let row = pos + usize::from(pinned);
-                up_next_row(model, state, focus, row_refs[row], pos, title, artist)
+                up_next_row(model, state, focus, row_refs[row], pos, title, artist).into_element()
             }),
     );
     let total = view_snapshot.up_next_total;
     let window = view_snapshot.up_next.len();
     if total > window {
-        list = list.child(
+        list.push(
             text(format!("{n} more", n = total - window))
-                .test_id("queue-more")
+                .test_id(footer_test_id)
                 .role_label()
                 .text_center()
                 .text_color(move || palette.get().ink_3)
-                .py(px(tokens::SPACE_SM)),
+                .py(px(tokens::SPACE_SM))
+                .into_element(),
         );
     }
-    list.into_element()
+    list
 }
 
 /// One Up Next row: `position`/current readout, title, artist, a single

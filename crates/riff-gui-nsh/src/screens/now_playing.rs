@@ -280,16 +280,12 @@ fn seek_row(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
         )
 }
 
-/// Up Next: the pinned current track and the upcoming window, through the
-/// queue panel's one row builder ([`crate::screens::queue::up_next_row`]),
-/// with the same live count and "N more" footer. The queue surfaces share
-/// one anatomy so they cannot drift apart (F8's artist-line gap).
-///
-/// The block is the stage's centered column, capped at [`tokens::UP_NEXT_MAX_W`] the
-/// way the egui stage capped it, so the queue reads under the hero rather
-/// than stretching across the stage. With nothing playing and nothing
-/// queued it renders nothing, so the hero's `Nothing playing` is the only
-/// empty copy on the screen.
+/// Up Next: the centered column with the shared heading words and the queue
+/// module's one list body ([`crate::screens::queue::up_next_list`]), capped
+/// at [`tokens::UP_NEXT_MAX_W`] the way the egui stage capped it, so the
+/// queue reads under the hero rather than stretching across the stage. With
+/// nothing playing and nothing queued the block renders nothing, so the
+/// hero's `Nothing playing` is the only empty copy on the screen.
 fn up_next(
     model: Stored<UiModel>,
     state: UiState,
@@ -301,63 +297,29 @@ fn up_next(
     if snapshot.current.is_none() && snapshot.up_next.is_empty() {
         return view().into_element();
     }
-    let mut list = view()
+    let list = view()
         .w_full()
         .max_w(px(tokens::UP_NEXT_MAX_W))
         .flex_col()
         .gap(px(tokens::SPACE_XS))
-        .test_id("now-playing-up-next");
-    let pinned = snapshot.current.is_some();
-    list = list.child(
-        text(move || {
-            let playing = state.playback.get().current.is_some();
-            let total = state.playback.get().up_next_total;
-            match (playing, total) {
-                (true, 0) => "Up Next".to_owned(),
-                (true, _) => format!("Up Next — {total} upcoming"),
-                (false, _) => format!("Up Next — {total} queued"),
-            }
-        })
-        .w_full()
-        .text_center()
-        .role_label()
-        .text_color(move || palette.get().ink_3),
-    );
-    if let Some(current) = snapshot.current {
-        list = list.child(crate::screens::queue::up_next_row(
-            model,
-            state,
-            focus,
-            row_refs[0],
-            crate::screens::queue::ROW_KIND_CURRENT,
-            current.metadata.display_title(&current.file_path),
-            current.metadata.display_artist(),
-        ));
-    }
-    list = list.children(snapshot.up_next.iter().enumerate().map(|(pos, track)| {
-        let row = pos + usize::from(pinned);
-        crate::screens::queue::up_next_row(
-            model,
-            state,
-            focus,
-            row_refs[row],
-            pos,
-            track.metadata.display_title(&track.file_path),
-            track.metadata.display_artist(),
+        .test_id("now-playing-up-next")
+        .child(
+            text(move || {
+                let playback = state.playback.get();
+                crate::screens::queue::heading(playback.current.is_some(), playback.up_next_total)
+            })
+            .w_full()
+            .text_center()
+            .role_label()
+            .text_color(move || palette.get().ink_3),
         )
-    }));
-    let total = snapshot.up_next_total;
-    let window = snapshot.up_next.len();
-    if total > window {
-        list = list.child(
-            text(format!("{n} more", n = total - window))
-                .test_id("now-playing-up-next-more")
-                .role_label()
-                .text_center()
-                .text_color(move || palette.get().ink_3)
-                .py(px(tokens::SPACE_SM)),
-        );
-    }
+        .children(crate::screens::queue::up_next_list(
+            model,
+            state,
+            focus,
+            row_refs,
+            "now-playing-up-next-more",
+        ));
     // The outer container is what centers the block's column under the hero.
     view()
         .w_full()

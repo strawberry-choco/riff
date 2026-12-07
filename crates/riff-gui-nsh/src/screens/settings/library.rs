@@ -302,11 +302,9 @@ fn add_path(model: Stored<UiModel>, state: UiState) {
 
 fn remove_path_row(model: Stored<UiModel>, path: std::path::PathBuf) {
     model.with(|m| {
-        let mut watcher = m.rt.watcher_manager.lock_or_recover();
         let mut library = m.rt.library.lock_or_recover();
         library.library_paths.retire(
             &path,
-            &mut watcher,
             m.rt.settings.as_mut(),
             m.rt.library_mutations.as_mut(),
         );
@@ -315,11 +313,10 @@ fn remove_path_row(model: Stored<UiModel>, path: std::path::PathBuf) {
 
 fn set_watch(model: Stored<UiModel>, path: std::path::PathBuf, watching: bool) {
     model.with(|m| {
-        let mut watcher = m.rt.watcher_manager.lock_or_recover();
         let mut library = m.rt.library.lock_or_recover();
         library
             .library_paths
-            .set_watch(&path, watching, &mut watcher, m.rt.settings.as_mut());
+            .set_watch(&path, watching, m.rt.settings.as_mut());
     });
 }
 

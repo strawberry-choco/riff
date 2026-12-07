@@ -49,7 +49,6 @@ use crate::app::preferences::Preferences;
 use crate::app::state::{LibrarySession, PlaybackSession};
 use crate::app::tag_edit_service::TagEditService;
 use crate::app::views::SessionViews;
-use crate::app::watcher_manager::WatcherManager;
 
 pub use riff_infra::store::default_store_path;
 
@@ -75,11 +74,9 @@ pub struct AppRuntime {
     /// handle at frame end; it never hydrates.
     pub preferences: Preferences,
     /// The Library Scan port (`Box<dyn Scans>`), injected boxed into the UI;
-    /// the watcher manager holds its own clone of the concrete front end,
-    /// already wired inside `spawn`.
+    /// the session's Library Path module holds its own clone of the concrete
+    /// front end, installed inside `spawn`.
     pub scans: Box<dyn Scans>,
-    /// The filesystem-watcher manager handle the UI reconfigures.
-    pub watcher_manager: Arc<Mutex<Option<WatcherManager>>>,
     /// Set by the UI/tray to request application shutdown.
     pub quit_flag: Arc<AtomicBool>,
     /// Settings section of the Application Store.
@@ -108,11 +105,13 @@ pub struct AppRuntime {
 /// The other half of [`AppRuntime::spawn`]: the worker threads the runtime
 /// started, plus every lever that ends them.
 ///
-/// It deliberately holds nothing the UI renders with, and it has no `Drop`
-/// impl: shutdown is an explicit call, so a runtime is never torn down as a
-/// side effect of a value going out of scope. That also keeps `shutdown`
-/// idempotent — each cell's join handle is `take()`n before it is joined, so
-/// a second call finds nothing left to do and returns immediately.
+/// It holds no UI-rendered value of its own; the shared library session is
+/// held solely so shutdown can clear the Library Path module's installed
+/// watch pair inside that session's one lock. It has no `Drop` impl: shutdown
+/// is an explicit call, so a runtime is never torn down as a side effect of a
+/// value going out of scope. That also keeps `shutdown` idempotent — each
+/// cell's join handle is `take()`n before it is joined, so a second call finds
+/// nothing left to do and returns immediately.
 ///
 /// There is exactly one method, [`Self::shutdown`].
 pub struct RuntimeLifecycle {
@@ -140,9 +139,11 @@ pub struct RuntimeLifecycle {
     /// The pass worker's cancel flag, held for the same reason: shutdown
     /// aborts a pass in flight so the join below cannot outwait it.
     pass_cancel: Arc<AtomicBool>,
-    /// The watcher-manager cell. Clearing it drops the filesystem watcher,
-    /// which drops the event sender the forwarder is parked on.
-    watcher_manager: Arc<Mutex<Option<WatcherManager>>>,
+    /// The shared library session, held solely for shutdown's clear of the
+    /// Library Path module's installed watch pair. Clearing it there drops
+    /// the filesystem watcher, which drops the event sender the forwarder is
+    /// parked on.
+    library: Arc<Mutex<LibrarySession>>,
 }
 
 /// One worker thread's lifecycle cell: the optional cooperative stop lever
@@ -212,8 +213,11 @@ impl RuntimeLifecycle {
     /// 2. Cancel the scan in flight. It aborts at its next batch boundary,
     ///    and the batches already committed stay — durability is per batch,
     ///    so an interrupted scan never rolls work back (spec user story 3).
-    /// 3. Clear the watcher, which drops the event sender the forwarder is
-    ///    blocked on, so that loop exits without needing a flag of its own.
+    /// 3. Clear the Library Path module's installed watch pair inside the one
+    ///    library-session lock. Releasing that lock drops the filesystem
+    ///    watcher and therefore the event sender the forwarder is blocked on,
+    ///    so that loop exits without needing a flag of its own. The clear's
+    ///    lock is released before any join.
     /// 4. Join, in dependency order: the audio engine first, because its exit
     ///    is what disconnects the coordinator's update channel.
     ///
@@ -231,7 +235,10 @@ impl RuntimeLifecycle {
         // scan's cancellation above.
         self.pass_cancel.store(true, Ordering::Relaxed);
 
-        *self.watcher_manager.lock_or_recover() = None;
+        {
+            let mut library = self.library.lock_or_recover();
+            library.library_paths.clear_watcher();
+        }
 
         self.audio.join("audio engine");
         self.coordinator.join("playback coordinator");
@@ -368,7 +375,9 @@ impl AppRuntime {
         );
         let scan = thread::spawn(move || scan_worker.run());
 
-        let (watcher_manager, fs_forwarder) = spawn_fs_watcher(scans.clone());
+        // Install the watch pair into the session before hydration below, so a
+        // restored `Enabled` root can be watched before `spawn` returns.
+        let fs_forwarder = spawn_fs_watcher(Arc::clone(&library), scans.clone());
 
         // Background services (ADR 0006): real adapters, dedicated worker
         // threads — spawned here exactly like the Audio Engine.
@@ -403,21 +412,18 @@ impl AppRuntime {
         // The volume half needs a Transport to dispatch its restored
         // `SetVolume` through, so the engine starts at the persisted level
         // while the runtime is still being assembled rather than after a
-        // window opens. The Library Path half needs the watcher manager, so a
-        // root the user enabled watching on is being followed by the time this
-        // function returns — watching is a property of the running
-        // application, not of whether a frame has been drawn. Splitting the two
-        // halves across here and the frontend would hand the seam back to the
-        // caller, which is the leak this placement exists to close.
-        let preferences = Preferences::hydrate(
-            &playback,
-            &library,
-            &settings_store,
-            ui_transport.as_ref(),
-            &watcher_manager,
-        );
+        // window opens. The Library Path half needs the watch pair the
+        // Composition Root just installed on the session, so a root the user
+        // enabled watching on is being followed by the time this function
+        // returns — watching is a property of the running application, not of
+        // whether a frame has been drawn. Splitting the two halves across here
+        // and the frontend would hand the seam back to the caller, which is the
+        // leak this placement exists to close.
+        let preferences =
+            Preferences::hydrate(&playback, &library, &settings_store, ui_transport.as_ref());
 
         let quit_flag = Arc::new(AtomicBool::new(false));
+        let lifecycle_library = Arc::clone(&library);
 
         let runtime = Self {
             playback,
@@ -427,7 +433,6 @@ impl AppRuntime {
             tray_transport,
             preferences,
             scans: Box::new(scans),
-            watcher_manager: Arc::clone(&watcher_manager),
             quit_flag,
             settings: Box::new(settings_store),
             playlists: Box::new(playlist_store),
@@ -449,7 +454,7 @@ impl AppRuntime {
             fs_forwarder: WorkerCell::new(None, fs_forwarder),
             scan_cancel,
             pass_cancel,
-            watcher_manager,
+            library: lifecycle_library,
         };
 
         Ok((runtime, lifecycle))
@@ -485,14 +490,22 @@ fn open_application_store(
     ))
 }
 
-/// Create the filesystem watcher and its manager, and spawn the thread that
-/// forwards watch events. Returns the shared manager handle plus the
-/// forwarder's join handle.
+/// Create the real filesystem watcher, install it with the shared scan front
+/// end into the session's Library Path module, and spawn the thread that
+/// forwards watch events. Returns the forwarder's join handle.
 ///
-/// The forwarder has no stop flag by design: clearing the manager cell in
-/// [`RuntimeLifecycle::shutdown`] drops the watcher, which drops
-/// `fs_event_tx`, which makes the `recv()` below error out and end the loop.
-fn spawn_fs_watcher(scans: ScanService) -> (Arc<Mutex<Option<WatcherManager>>>, JoinHandle<()>) {
+/// The pair is installed here, before `Preferences::hydrate`, so a restored
+/// `Enabled` root is watched before `spawn` returns. A construction failure
+/// installs no pair: the module then answers the same
+/// `Warning("Watcher not initialized")` a process with no watcher reports
+/// today.
+///
+/// The forwarder has no stop flag by design: [`RuntimeLifecycle::shutdown`]
+/// clears the installed pair under the one library-session lock, which drops
+/// the watcher, which drops `fs_event_tx`, which makes the `recv()` below
+/// error out and end the loop. Every delivered batch is processed under that
+/// same one library lock.
+fn spawn_fs_watcher(library: Arc<Mutex<LibrarySession>>, scans: ScanService) -> JoinHandle<()> {
     let (fs_event_tx, fs_event_rx) = unbounded::<Vec<std::path::PathBuf>>();
     let watcher: Option<Box<dyn crate::app::traits::FilesystemWatch>> =
         match FilesystemWatcher::new(fs_event_tx) {
@@ -503,18 +516,23 @@ fn spawn_fs_watcher(scans: ScanService) -> (Arc<Mutex<Option<WatcherManager>>>, 
             }
         };
 
-    let watcher_manager = Arc::new(Mutex::new(Some(WatcherManager::new(watcher, scans))));
+    if let Some(watcher) = watcher {
+        library
+            .lock_or_recover()
+            .library_paths
+            .install_watcher(Some(watcher), scans);
+    }
 
-    let thread_manager = watcher_manager.clone();
     let handle = thread::spawn(move || {
         while let Ok(changed_paths) = fs_event_rx.recv() {
-            if let Some(ref mut mgr) = *thread_manager.lock_or_recover() {
-                mgr.on_fs_events(&changed_paths);
-            }
+            library
+                .lock_or_recover()
+                .library_paths
+                .on_fs_events(&changed_paths);
         }
     });
 
-    (watcher_manager, handle)
+    handle
 }
 
 /// Composition-root wiring for the background services (ADR 0006): construct

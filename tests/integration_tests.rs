@@ -233,17 +233,17 @@ mod tests {
         (scans, release_tx)
     }
 
-    /// A [`WatcherManager`] over a real watcher with `root` registered as a
-    /// watched library root. Returns the manager, the scratch dir backing it
-    /// (must outlive the manager), and the canonicalized root.
-    fn watched_manager(
+    /// A [`LibraryPaths`] over a real watcher with `root` registered and
+    /// watched. Returns the module, the scratch dir backing it (must outlive
+    /// the module), and the canonicalized root.
+    fn watched_paths(
         scans: riff_backend::app::scan_service::ScanService,
     ) -> (
-        riff_backend::app::watcher_manager::WatcherManager,
+        riff_backend::app::library_paths::LibraryPaths,
         tempfile::TempDir,
         std::path::PathBuf,
     ) {
-        use riff_backend::app::watcher_manager::WatcherManager;
+        use riff_backend::app::library_paths::LibraryPaths;
         use riff_infra::filesystem::FilesystemWatcher;
 
         let dir = tempfile::tempdir().unwrap();
@@ -251,9 +251,12 @@ mod tests {
         // The event channel stays idle: tests feed synthetic batches that
         // stand in for debouncer flushes arriving over the boundary.
         let watcher = FilesystemWatcher::new(unbounded().0).expect("watcher must build");
-        let mut mgr = WatcherManager::new(Some(Box::new(watcher)), scans);
-        mgr.start_watching(dir.path()).expect("watchable root");
-        (mgr, dir, root)
+        let mut paths = LibraryPaths::default();
+        paths.install_watcher(Some(Box::new(watcher)), scans);
+        let mut settings = crate::mocks::MockSettingsStore::default();
+        paths.register(root.clone(), &mut settings);
+        paths.set_watch(&root, true, &mut settings);
+        (paths, dir, root)
     }
 
     /// How many `Complete` outcomes in `outcomes` finished for `root`.
@@ -269,13 +272,13 @@ mod tests {
     }
 
     #[test]
-    fn test_watcher_manager_requests_rescan_immediately_per_debounced_batch() {
+    fn test_library_paths_requests_rescan_immediately_per_debounced_batch() {
         let (scans, _watch_rx) = instant_scan_service();
-        let (mut mgr, _dir, root) = watched_manager(scans.clone());
+        let (mut paths, _dir, root) = watched_paths(scans.clone());
 
         // ONE debounced burst: several paths under the same root.
         let batch = vec![root.join("album").join("a.mp3"), root.join("b.mp3")];
-        mgr.on_fs_events(&batch);
+        paths.on_fs_events(&batch);
 
         // The batch was already debounced upstream, so the rescan decision
         // must happen NOW — no `poll()`, no second quiet-window wait.
@@ -291,15 +294,15 @@ mod tests {
     }
 
     #[test]
-    fn test_watcher_manager_burst_in_one_batch_triggers_exactly_one_rescan() {
+    fn test_library_paths_burst_in_one_batch_triggers_exactly_one_rescan() {
         let (scans, _watch_rx) = instant_scan_service();
-        let (mut mgr, _dir, root) = watched_manager(scans.clone());
+        let (mut paths, _dir, root) = watched_paths(scans.clone());
 
         // A whole-album drop lands as one debounced flush of many paths.
         let batch: Vec<std::path::PathBuf> = (0..5)
             .map(|i| root.join(format!("track_{i}.mp3")))
             .collect();
-        mgr.on_fs_events(&batch);
+        paths.on_fs_events(&batch);
 
         let mut outcomes = Vec::new();
         drain_until_completes(
@@ -317,14 +320,14 @@ mod tests {
     }
 
     #[test]
-    fn test_watcher_manager_separate_batches_trigger_separate_rescans() {
+    fn test_library_paths_separate_batches_trigger_separate_rescans() {
         let (scans, _watch_rx) = instant_scan_service();
-        let (mut mgr, _dir, root) = watched_manager(scans.clone());
+        let (mut paths, _dir, root) = watched_paths(scans.clone());
 
         // Two bursts separated outside the debounce window arrive as two
         // distinct batches; each drives its own rescan decision.
         let mut outcomes = Vec::new();
-        mgr.on_fs_events(&[root.join("first.mp3")]);
+        paths.on_fs_events(&[root.join("first.mp3")]);
         drain_until_completes(
             &scans,
             &root,
@@ -333,7 +336,7 @@ mod tests {
             &mut outcomes,
         );
 
-        mgr.on_fs_events(&[root.join("second.mp3")]);
+        paths.on_fs_events(&[root.join("second.mp3")]);
         drain_until_completes(
             &scans,
             &root,
@@ -349,15 +352,45 @@ mod tests {
     }
 
     #[test]
-    fn test_watcher_manager_changes_during_scan_defer_one_follow_up() {
+    fn test_library_paths_overlapping_roots_match_in_registration_order() {
+        use riff_backend::app::scan_service::Scans;
+        use std::time::Duration;
+
+        let (scans, _watch_rx) = instant_scan_service();
+        let (mut paths, _dir, outer) = watched_paths(scans.clone());
+        let inner = outer.join("inner");
+        std::fs::create_dir_all(&inner).unwrap();
+        let inner = inner.canonicalize().unwrap();
+        let mut settings = crate::mocks::MockSettingsStore::default();
+        paths.register(inner.clone(), &mut settings);
+        paths.set_watch(&inner, true, &mut settings);
+
+        // The changed path lies under both enabled roots. The first match in
+        // registration order wins, so only the outer root is rescanned.
+        paths.on_fs_events(&[inner.join("song.mp3")]);
+        let mut outcomes = Vec::new();
+        drain_until_completes(&scans, &outer, 1, Duration::from_secs(10), &mut outcomes);
+        std::thread::sleep(Duration::from_millis(300));
+        outcomes.extend(scans.poll());
+        assert_eq!(completes_for(&outcomes, &outer), 1);
+        assert_eq!(
+            completes_for(&outcomes, &inner),
+            0,
+            "an overlapping changed path makes one rescan decision, for the first \
+             registered enabled root"
+        );
+    }
+
+    #[test]
+    fn test_library_paths_changes_during_scan_defer_one_follow_up() {
         use riff_backend::app::scan_service::Scans;
         use std::time::{Duration, Instant};
 
         let (scans, release) = gated_scan_service();
-        let (mut mgr, _dir, root) = watched_manager(scans.clone());
+        let (mut paths, _dir, root) = watched_paths(scans.clone());
 
         // Start a scan and hold it open mid-walk.
-        mgr.on_fs_events(&[root.join("initial.mp3")]);
+        paths.on_fs_events(&[root.join("initial.mp3")]);
         let start = Instant::now();
         while !scans.is_scanning(&root) {
             assert!(
@@ -369,7 +402,7 @@ mod tests {
 
         // A multi-path burst lands while the scan runs: exactly one
         // follow-up rescan is remembered for when it ends.
-        mgr.on_fs_events(&[
+        paths.on_fs_events(&[
             root.join("mid_1.mp3"),
             root.join("mid_2.mp3"),
             root.join("mid_3.mp3"),
@@ -381,7 +414,7 @@ mod tests {
 
         // The UI's per-frame poll fires the single deferred follow-up; the
         // gated walk needs one more release to finish it.
-        mgr.poll();
+        paths.poll();
         release.send(()).expect("follow-up walk released");
         drain_until_completes(&scans, &root, 2, Duration::from_secs(10), &mut outcomes);
         assert_eq!(
@@ -392,14 +425,14 @@ mod tests {
     }
 
     #[test]
-    fn test_watcher_manager_stop_watching_drops_pending_follow_up() {
+    fn test_library_paths_stop_watching_drops_pending_follow_up() {
         use riff_backend::app::scan_service::Scans;
         use std::time::{Duration, Instant};
 
         let (scans, release) = gated_scan_service();
-        let (mut mgr, dir, root) = watched_manager(scans.clone());
+        let (mut paths, _dir, root) = watched_paths(scans.clone());
 
-        mgr.on_fs_events(&[root.join("initial.mp3")]);
+        paths.on_fs_events(&[root.join("initial.mp3")]);
         let start = Instant::now();
         while !scans.is_scanning(&root) {
             assert!(
@@ -408,7 +441,7 @@ mod tests {
             );
             std::thread::sleep(Duration::from_millis(2));
         }
-        mgr.on_fs_events(&[root.join("deferred.mp3")]);
+        paths.on_fs_events(&[root.join("deferred.mp3")]);
 
         release.send(()).expect("walk released");
         let mut outcomes = Vec::new();
@@ -416,8 +449,9 @@ mod tests {
 
         // Unwatching the root removes its pending state: no follow-up ever
         // fires, even though changes landed mid-scan.
-        mgr.stop_watching(dir.path());
-        mgr.poll();
+        let mut settings = crate::mocks::MockSettingsStore::default();
+        paths.set_watch(&root, false, &mut settings);
+        paths.poll();
         std::thread::sleep(Duration::from_millis(300));
         outcomes.extend(scans.poll());
         assert_eq!(
@@ -428,23 +462,26 @@ mod tests {
     }
 
     #[test]
-    fn test_watcher_manager_unwatchable_root_reports_warning_diagnostic() {
-        use std::path::Path;
+    fn test_library_paths_unwatchable_root_reports_warning_diagnostic() {
+        use riff_backend::app::state::WatchState;
 
         let (scans, _watch_rx) = instant_scan_service();
-        let (mut mgr, dir, _root) = watched_manager(scans);
+        let (mut paths, dir, _root) = watched_paths(scans);
 
-        // A nonexistent path cannot be watched; the error text becomes the
-        // UI's `WatchState::Warning` diagnostic.
+        // A nonexistent path cannot be watched; the failed start becomes the
+        // UI's `WatchState::Warning` diagnostic, the same fact read from the
+        // surviving public operation.
         let missing = dir.path().join("does-not-exist");
-        let err = mgr
-            .start_watching(Path::new(&missing))
-            .expect_err("unwatchable root must fail the start");
+        let mut settings = crate::mocks::MockSettingsStore::default();
+        paths.set_watch(&missing, true, &mut settings);
 
-        assert!(
-            err.contains("Watch failed") && err.len() > "Watch failed".len(),
-            "warning diagnostic must carry the reason: {err}"
-        );
+        match paths.watch_state(&missing) {
+            WatchState::Warning(reason) => assert!(
+                reason.contains("Watch failed") && reason.len() > "Watch failed".len(),
+                "warning diagnostic must carry the reason: {reason}"
+            ),
+            other => panic!("an unwatchable root must be a Warning, got {other:?}"),
+        }
     }
 
     #[test]

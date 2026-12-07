@@ -13,4 +13,3 @@ pub mod store;
 pub mod traits;
 // pub mod tag_edit_service;
 // pub mod views;
-// pub mod watcher_manager;

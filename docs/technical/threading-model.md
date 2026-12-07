@@ -15,7 +15,7 @@ Every worker thread is spawned and joined by the Composition Root — `AppRuntim
 | Playback Coordinator | Receives `PlaybackUpdate` messages and applies them to `Arc<Mutex<PlaybackSession>>`. Commits play history before advancing, replays on repeat-one, auto-advances on `TrackEnded`, stops when nothing follows, and emits typed notices on playback errors. | `composition.rs` (`PlaybackCoordinator::spawn` in `riff-playback`) |
 | cpal callback | OS real-time audio thread. Pops samples from the lock-free ring buffer and writes them to the audio device. Never blocks. | Owned by cpal / OS |
 | Library scan worker | Runs the `ScanService` worker loop: receives scan requests, walks the filesystem with `walkdir` (honoring the cancel flag), applies the freshness filter, and commits ~10-track durable batches. | `composition.rs` (worker from `ScanService::new` in `riff-library`) |
-| Filesystem-event forwarder | Receives raw change paths from the `notify` watcher and forwards them to the `WatcherManager`, which debounces and triggers rescans through the `ScanService`. | `composition.rs` (`spawn_fs_watcher`) |
+| Filesystem-event forwarder | Receives raw change paths from the `notify` watcher and delivers each already-debounced batch to the session's Library Path module under the one library-session lock; the module owns the installed live watcher and the deferred-rescan ledger, and requests rescans through the `ScanService`. | `composition.rs` (`spawn_fs_watcher`) |
 | Tag-edit worker | Processes `TagEdit` requests: writes file tags via lofty (source of truth) and commits the store facts as one durable change, reporting a single combined outcome. | `composition.rs` (`TagEditService::new` + worker run) |
 | Cover worker | Receives cover requests, resolves each one's cover Source, and answers pixels: a Thumbnail already stored on disk is read back and decoded from those bytes, otherwise the Source is read, decoded, and the rung written back for next time. Dedups in-flight work by `(identity, box)`, keeps an artless-verdict LRU, and returns results to the UI. Decoding is the only work it does that a cache cannot skip, and it never happens on the UI thread. | `composition.rs` (`CoverService::new` + worker run) |
 | ReplayGain Pass worker | Runs the `ReplayGainPass` use case: receives pass commands (a targeted Track or Album command, or a library-wide run), measures each target through the loudness analyzer (one decode per Track), writes the file tags first and commits the Store facts as one durable batched change, and reports progress and a settled outcome. A pass honours its cancel flag at measurement boundaries and keeps every batch already committed. | `composition.rs` (`PassService::new` + worker run) |
@@ -27,7 +27,7 @@ The audio engine thread is central to playback. It is a single long-lived loop t
 
 `AppRuntime::spawn` opens the Application Store first — open/migration failures are returned to the caller, never silently tolerated — and then wires everything: the playback and library sessions, the command and update channels, the event inbox, and the store port views.
 
-One shared `SqliteStore` connection serves every store port view; both session generations (library and playlist) bump inside the store's mutation impls, and the `StoreChanged` stream feeds the event inbox. The UI's `Box<dyn Transport>` and the tray's transport are both `ChannelTransport`s over the same command channel, so a dispatch is one send straight to the engine — dispatches are not events, and nothing reports them onto the event inbox. The scan service, watcher manager, tag-edit service, cover service, and ReplayGain Pass service are constructed over the real adapters here, and their worker threads are owned by the returned `RuntimeLifecycle`. The frontend then receives everything it renders with as one `AppRuntime` value. The store's Settings are hydrated here too, after the watcher and the transports exist: a restored Library Path has its watcher started and the audio engine starts at the restored volume before `spawn` returns.
+One shared `SqliteStore` connection serves every store port view; both session generations (library and playlist) bump inside the store's mutation impls, and the `StoreChanged` stream feeds the event inbox. The UI's `Box<dyn Transport>` and the tray's transport are both `ChannelTransport`s over the same command channel, so a dispatch is one send straight to the engine — dispatches are not events, and nothing reports them onto the event inbox. The scan service, filesystem watcher, tag-edit service, cover service, and ReplayGain Pass service are constructed over the real adapters here, and their worker threads are owned by the returned `RuntimeLifecycle`. The watcher is installed as one pair with the scan front end into the session's Library Path module before hydration. The frontend then receives everything it renders with as one `AppRuntime` value. The store's Settings are hydrated here too, after the watch pair is installed and the transports exist: a restored Library Path has its watcher started and the audio engine starts at the restored volume before `spawn` returns.
 
 ## Shutdown
 
@@ -37,7 +37,7 @@ One shared `SqliteStore` connection serves every store port view; both session g
 
 1. Raise the stop flag of every worker that has one: the audio engine, the scan worker, the tag-edit worker, the cover worker, and the ReplayGain Pass worker. The coordinator and the filesystem-event forwarder need none — they exit when their upstream channel disconnects.
 2. Set the scan cancel flag, so a scan in flight aborts at its next batch boundary, and the pass cancel flag, so a pass in flight aborts at its next measurement boundary. What both already committed stays: durability is per batch, and neither an interrupted scan nor an interrupted pass rolls work back.
-3. Clear the watcher-manager cell, which drops the filesystem watcher and therefore the event sender the forwarder is parked on.
+3. Clear the installed watch pair through the Library Path module inside the one library-session lock. Releasing the lock drops the filesystem watcher and therefore the event sender the forwarder is parked on; the lock is never held across a join.
 4. Join, in dependency order — audio engine first, because the engine's exit is what disconnects the coordinator's update channel, then the coordinator, scan, tag-edit, cover, pass, and forwarder.
 
 A stop is always honored *between* units of work, never inside one: the engine finishes the command it is holding (the gapless self-dispatch through `cmd_tx` is never truncated), the tag-edit worker reports the outcome of the edit it is holding, and a running scan ends through the ordinary cancel path.
@@ -67,7 +67,7 @@ All cross-thread messaging uses unbounded `crossbeam_channel` channels created i
 | Store mutations -> event inbox | `StoreChanged` | Committed-mutation notifications that drive the event surface |
 | UI / watcher -> scan service | Scan request | A path to scan, serviced by the serial scan worker (one request at a time, cancelable) |
 | Scan service -> UI | `ScanOutcome` stream | Progress cadence and a terminal outcome (completed total or failure) |
-| `notify` watcher -> fs-event forwarder | `Vec<PathBuf>` | The paths that changed, forwarded to `WatcherManager::on_fs_events` |
+| `notify` watcher -> fs-event forwarder | `Vec<PathBuf>` | The paths that changed, forwarded to `LibraryPaths::on_fs_events` under the library-session lock |
 | UI -> tag-edit service | `TagEditSubmission` | A tag edit; the service answers over an outcome poll |
 | UI -> cover service | Cover request | Resolve and decode the art for a track; results come back over the response poll |
 | UI / watcher -> pass service | `PassCommand` | A targeted Track or Album command, or a library-wide run; the worker is serial, progress and the settled outcome are polled |
@@ -79,11 +79,10 @@ Because the channels are unbounded, producers never block on a slow consumer. Ba
 A small set of values is shared between threads behind `Arc<Mutex<_>>`:
 
 - **`Arc<Mutex<PlaybackSession>>`** — the playback half of the session state: queue, playback state, current position, volume, mute. Read by the engine, mutated by the Playback Coordinator, read by the tray and UI.
-- **`Arc<Mutex<LibrarySession>>`** — the library half: selection, views, search, library paths and statuses, scan status, watch states. Owned by the frontend's rendering loop and the library services.
+- **`Arc<Mutex<LibrarySession>>`** — the library half: selection, views, search, library paths and statuses, scan status, watch states, and the Library Path module's installed watch pair with its deferred-rescan ledger. Owned by the frontend's rendering loop and the library services.
 - **`Arc<Mutex<BackendEvents>>`** — the event inbox; both transports record onto it and the UI drains it.
-- **`Arc<Mutex<Option<WatcherManager>>>`** — shared between the filesystem-event forwarder, the App Runtime, which starts the restored watch states at launch, and the UI, which reconfigures watch states through it.
 
-The two session mutexes are independent: code must never hold one while acquiring the other. The audio ring buffer between the decode loop and the cpal callback is a lock-free SPSC ring (`ringbuf`) inside `CpalAudioOutput` (`riff-infra`) and is not part of the application surface.
+The filesystem-event forwarder, both frontend watch handlers, and `Preferences` each take the one library lock for their watch work; no second cell guards watch state. The two session mutexes are independent: code must never hold one while acquiring the other. The audio ring buffer between the decode loop and the cpal callback is a lock-free SPSC ring (`ringbuf`) inside `CpalAudioOutput` (`riff-infra`) and is not part of the application surface.
 
 ## Constraints
 

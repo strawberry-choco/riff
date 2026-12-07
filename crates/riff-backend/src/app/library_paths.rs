@@ -19,26 +19,55 @@
 //! is the restore edge, which `Preferences` calls on the Settings round-trip
 //! the Composition Root performs once at launch.
 //!
-//! What this module does **not** own: the watcher's lifecycle. Turning it into
-//! a request-channel worker with a real shutdown is a recorded follow-up; here
-//! the module is merely the only caller of `start_watching` / `stop_watching`
-//! and the only reader of the optional manager for watch purposes.
+//! The live half lives here: the watch adapter and the scan front end it
+//! requests rescans through are installed as ONE value, and the
+//! deferred-rescan ledger sits beside the Watch States it qualifies. The
+//! actually-watched roots are not stored a second time — a root is watched
+//! exactly when its Watch State is `Enabled`, so the two cannot drift.
+//! [`LibraryPaths::install_watcher`] and [`LibraryPaths::clear_watcher`] are
+//! wiring operations for the Composition Root and for tests that install a
+//! recording adapter; the frontend never calls them. Constructing the real
+//! adapter and dropping it at shutdown stay with the Composition Root, which
+//! owns the watcher's lifecycle.
 
+use crate::app::scan_service::{ScanService, Scans};
 use crate::app::state::{LibraryStatus, WatchState};
 use crate::app::store::{Settings, SettingsStore};
-use crate::app::watcher_manager::WatcherManager;
+use crate::app::traits::FilesystemWatch;
 use riff_persistence::store::LibraryMutationStore;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-/// The registered roots and their three session-held facts.
-#[derive(Debug, Clone, Default)]
+/// The registered roots and their session-held facts.
+#[derive(Default)]
 pub struct LibraryPaths {
     paths: Vec<PathBuf>,
     /// Per-root Readiness as the scan worker last reported it. A slot this
     /// module exposes, not a value it computes.
     statuses: HashMap<PathBuf, LibraryStatus>,
     watch_states: HashMap<PathBuf, WatchState>,
+    /// The installed watch pair: `None` until the Composition Root installs
+    /// it, and `None` again after shutdown clears it.
+    watch: Option<LiveWatch>,
+    /// Roots whose changes arrived while a scan was running and want exactly
+    /// one follow-up rescan once it ends.
+    pending_rescan: HashSet<PathBuf>,
+}
+
+/// The installed watch pair. The adapter and the scan front end are installed
+/// and cleared together, so a watch operation can never see one without the
+/// other.
+struct LiveWatch {
+    /// The real watch adapter. `None` keeps the same
+    /// `Watcher not initialized` outcome as an uninstalled pair, so the
+    /// diagnostic has one spelling.
+    watcher: Option<Box<dyn FilesystemWatch>>,
+    /// Shared clone of the Library Scan Service front end: rescans are
+    /// initiated through [`ScanService::request`] and "is a scan running"
+    /// is answered by [`ScanService::is_scanning`] — the service's per-path
+    /// state is the single source of truth, so this module keeps no parallel
+    /// copy of it (and needs no Complete relay from the UI).
+    scans: ScanService,
 }
 
 impl LibraryPaths {
@@ -74,6 +103,33 @@ impl LibraryPaths {
             .any(|path| self.watch_state(path) == WatchState::Enabled)
     }
 
+    // --- Wiring: the Composition Root installs and drops the live watcher --
+
+    /// Install the live-watch pair — the watch adapter and the scan front end
+    /// it requests rescans through — as one value.
+    ///
+    /// **Wiring operation.** The Composition Root calls this once at launch,
+    /// before [`crate::app::preferences::Preferences::hydrate`], so a restored
+    /// `Enabled` root is watched before `spawn` returns; test setups call it
+    /// with a recording adapter. The frontend must never call it.
+    pub fn install_watcher(
+        &mut self,
+        watcher: Option<Box<dyn FilesystemWatch>>,
+        scans: ScanService,
+    ) {
+        self.watch = Some(LiveWatch { watcher, scans });
+    }
+
+    /// Clear the installed live-watch pair.
+    ///
+    /// **Wiring operation.** [`crate::composition::RuntimeLifecycle::shutdown`]
+    /// calls this while holding the library session; dropping the adapter
+    /// drops the watcher's event sender, which is what ends the
+    /// filesystem-event forwarder. The frontend must never call it.
+    pub fn clear_watcher(&mut self) {
+        self.watch = None;
+    }
+
     // --- Mutations: the only way in ----------------------------------------
 
     /// Register a root: it enters the list with an empty Readiness slot and
@@ -106,16 +162,13 @@ impl LibraryPaths {
     pub fn retire(
         &mut self,
         root: &Path,
-        watcher: &mut Option<WatcherManager>,
         settings: &mut dyn SettingsStore,
         mutations: &mut dyn LibraryMutationStore,
     ) {
         if let Err(e) = mutations.remove_library_path(root) {
             tracing::error!("Failed to remove {root:?} from store: {e}");
         }
-        if let Some(manager) = watcher {
-            manager.stop_watching(root);
-        }
+        self.stop_watching(root);
         self.paths.retain(|path| path != root);
         self.statuses.remove(root);
         self.watch_states.remove(root);
@@ -131,32 +184,19 @@ impl LibraryPaths {
     /// Start or stop following one root and persist the whole Watch State map
     /// as one write. A failed start degrades to a `Warning` carrying the
     /// diagnostic; either way the choice is durable.
-    pub fn set_watch(
-        &mut self,
-        root: &Path,
-        watching: bool,
-        watcher: &mut Option<WatcherManager>,
-        settings: &mut dyn SettingsStore,
-    ) {
-        self.watch_states.insert(
-            root.to_path_buf(),
-            Self::drive_watch(root, watching, watcher),
-        );
+    pub fn set_watch(&mut self, root: &Path, watching: bool, settings: &mut dyn SettingsStore) {
+        let state = self.drive_watch(root, watching);
+        self.watch_states.insert(root.to_path_buf(), state);
         self.save_watch_states(settings);
     }
 
     /// Watch (or stop watching) every registered root as ONE batch with ONE
     /// durable write — a toggle of many roots is one change of one fact-set,
     /// not a save per root.
-    pub fn set_watching_for_all(
-        &mut self,
-        watching: bool,
-        watcher: &mut Option<WatcherManager>,
-        settings: &mut dyn SettingsStore,
-    ) {
+    pub fn set_watching_for_all(&mut self, watching: bool, settings: &mut dyn SettingsStore) {
         for index in 0..self.paths.len() {
             let root = self.paths[index].clone();
-            let state = Self::drive_watch(&root, watching, watcher);
+            let state = self.drive_watch(&root, watching);
             self.watch_states.insert(root, state);
         }
         self.save_watch_states(settings);
@@ -196,7 +236,7 @@ impl LibraryPaths {
     /// Nothing is written back. The Application Store's row is the recorded
     /// choice; the fresh verdict is live session state, and re-recording a
     /// diagnostic on every launch would turn a Warning into a habit.
-    pub fn hydrate(&mut self, loaded: &Settings, watcher: &mut Option<WatcherManager>) {
+    pub fn hydrate(&mut self, loaded: &Settings) {
         if !loaded.library_paths.is_empty() {
             for path in &loaded.library_paths {
                 let status = if path.exists() {
@@ -208,37 +248,135 @@ impl LibraryPaths {
             }
             self.paths.clone_from(&loaded.library_paths);
         }
-        for root in &self.paths {
-            let recorded = loaded.watch_states.get(root);
+        for index in 0..self.paths.len() {
+            let root = self.paths[index].clone();
+            let recorded = loaded.watch_states.get(&root);
             let wants_watching =
                 matches!(recorded, Some(WatchState::Enabled | WatchState::Warning(_)));
             let state = if wants_watching {
-                Self::drive_watch(root, true, watcher)
+                self.drive_watch(&root, true)
             } else {
                 WatchState::Disabled
             };
-            self.watch_states.insert(root.clone(), state);
+            self.watch_states.insert(root, state);
         }
     }
 
-    /// Ask the watcher for one root and turn its answer into a Watch State.
-    fn drive_watch(
-        root: &Path,
-        watching: bool,
-        watcher: &mut Option<WatcherManager>,
-    ) -> WatchState {
-        if !watching {
-            if let Some(manager) = watcher {
-                manager.stop_watching(root);
+    // --- Live events: the already-debounced batch and its follow-up pump ---
+
+    /// Consume one already-debounced batch of changed audio-file paths (the
+    /// coalescing window lives upstream in the concrete watcher adapter, so no
+    /// timing state is kept here). Each distinct watched root gets exactly
+    /// one decision per batch:
+    ///
+    /// - changes landing during a running scan cannot be scanned right now:
+    ///   remember the root for exactly one follow-up rescan once the service
+    ///   reports the path idle again (checked in [`Self::poll`]);
+    /// - otherwise request the rescan immediately.
+    ///
+    /// The changed path is canonicalized once and matched against the
+    /// registered roots whose Watch State is `Enabled`, first match in
+    /// registration order. Registered roots are canonical by construction, so
+    /// their own second canonicalization is not repeated here.
+    pub fn on_fs_events(&mut self, changed_paths: &[PathBuf]) {
+        if self.watch.is_none() {
+            return;
+        }
+        let mut roots: Vec<PathBuf> = Vec::new();
+        for changed_path in changed_paths {
+            if let Some(lib_path) = self.find_library_path(changed_path)
+                && !roots.contains(&lib_path)
+            {
+                roots.push(lib_path);
             }
+        }
+
+        for lib_path in roots {
+            if self.is_scanning(&lib_path) {
+                self.pending_rescan.insert(lib_path);
+            } else {
+                self.request_scan(lib_path);
+            }
+        }
+    }
+
+    /// Fire deferred follow-ups: a root whose changes landed mid-scan gets
+    /// one rescan as soon as the running scan ends. The service's
+    /// `is_scanning` is queried directly — no Complete relay needed. Called
+    /// once per UI frame, exactly like before, and deliberately uncalled in
+    /// production; the integration suite drives it directly.
+    pub fn poll(&mut self) {
+        let Some(scans) = self.watch.as_ref().map(|watch| &watch.scans) else {
+            return;
+        };
+        let ready: Vec<PathBuf> = self
+            .pending_rescan
+            .iter()
+            .filter(|path| !scans.is_scanning(path))
+            .cloned()
+            .collect();
+        for path in ready {
+            self.pending_rescan.remove(&path);
+            scans.request(path);
+        }
+    }
+
+    /// Ask the installed watcher for one root and turn its answer into a
+    /// Watch State.
+    fn drive_watch(&mut self, root: &Path, watching: bool) -> WatchState {
+        if !watching {
+            self.stop_watching(root);
             return WatchState::Disabled;
         }
-        match watcher.as_mut().map_or_else(
-            || Err("Watcher not initialized".to_string()),
-            |manager| manager.start_watching(root),
-        ) {
+        match self.start_watching(root) {
             Ok(()) => WatchState::Enabled,
             Err(reason) => WatchState::Warning(reason),
+        }
+    }
+
+    fn start_watching(&mut self, root: &Path) -> Result<(), String> {
+        let Some(watch) = self.watch.as_mut() else {
+            return Err("Watcher not initialized".to_string());
+        };
+        let Some(watcher) = watch.watcher.as_mut() else {
+            return Err("Watcher not initialized".to_string());
+        };
+        watcher
+            .watch(root)
+            .map_err(|e| format!("Watch failed: {e}"))
+    }
+
+    fn stop_watching(&mut self, root: &Path) {
+        if let Some(watch) = self.watch.as_mut()
+            && let Some(watcher) = watch.watcher.as_mut()
+        {
+            let _ = watcher.unwatch(root);
+        }
+        self.pending_rescan.remove(root);
+    }
+
+    fn find_library_path(&self, changed_path: &Path) -> Option<PathBuf> {
+        let canonical =
+            std::fs::canonicalize(changed_path).unwrap_or_else(|_| changed_path.to_path_buf());
+        self.paths
+            .iter()
+            .find(|root| {
+                let root = root.as_path();
+                matches!(self.watch_states.get(root), Some(WatchState::Enabled))
+                    && canonical.starts_with(root)
+            })
+            .cloned()
+    }
+
+    fn is_scanning(&self, root: &Path) -> bool {
+        self.watch
+            .as_ref()
+            .is_some_and(|watch| watch.scans.is_scanning(root))
+    }
+
+    fn request_scan(&self, root: PathBuf) {
+        if let Some(watch) = self.watch.as_ref() {
+            watch.scans.request(root);
         }
     }
 

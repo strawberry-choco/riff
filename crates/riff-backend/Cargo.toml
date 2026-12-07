@@ -37,7 +37,7 @@ riff-playback = { path = "../riff-playback" }
 # Library capability (extracted to `riff-library` by backend-crate-split issue 06;
 # re-exported below at the historical `riff_backend::app::scan` / `app::scan_service`
 # / `app::playlist_manager` / `app::tag_edit_service` / `app::cover_service`
-# / `app::watcher_manager` / `app::projection` / `app::views` paths).
+# / `app::projection` / `app::views` paths).
 riff-library = { path = "../riff-library" }
 
 # Adapter crate (extracted to `riff-infra` by backend-crate-split issue 07;

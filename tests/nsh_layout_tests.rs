@@ -98,7 +98,6 @@ fn probe_runtime(ports: ProbePorts) -> ProbeRuntime {
         &library,
         &settings_store,
         &ChannelTransport::new(unbounded().0),
-        &Arc::new(Mutex::new(None)),
     );
     let views = SessionViews::new(Box::new(store), Box::new(MockPlaylistStore::default()));
 
@@ -110,7 +109,6 @@ fn probe_runtime(ports: ProbePorts) -> ProbeRuntime {
         tray_transport: ChannelTransport::new(unbounded().0),
         preferences,
         scans: Box::new(scans.clone()),
-        watcher_manager: Arc::new(Mutex::new(None)),
         quit_flag: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         settings: Box::new(settings_store),
         playlists: Box::new(MockPlaylistStore::default()),

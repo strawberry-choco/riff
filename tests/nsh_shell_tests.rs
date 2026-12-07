@@ -134,7 +134,6 @@ fn probe(preset: Option<WindowGeometry>, appearance: i64) -> impl IntoElement {
         &library,
         &settings_store,
         &ChannelTransport::new(unbounded().0),
-        &Arc::new(Mutex::new(None)),
     );
 
     // The sidebar's seed: every section kind carries a non-default answer —
@@ -178,7 +177,6 @@ fn probe(preset: Option<WindowGeometry>, appearance: i64) -> impl IntoElement {
         tray_transport: ChannelTransport::new(unbounded().0),
         preferences,
         scans: Box::new(MockScans::default()),
-        watcher_manager: Arc::new(Mutex::new(None)),
         quit_flag: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         settings: Box::new(settings_store),
         playlists: Box::new(playlist_store),
@@ -686,7 +684,6 @@ pub(crate) fn ListProbeApp() -> impl IntoElement {
         )),
         &settings_store,
         &ChannelTransport::new(unbounded().0),
-        &Arc::new(Mutex::new(None)),
     );
 
     let library_map: std::collections::HashMap<TrackId, Track> =
@@ -718,7 +715,6 @@ pub(crate) fn ListProbeApp() -> impl IntoElement {
         tray_transport: ChannelTransport::new(unbounded().0),
         preferences,
         scans: Box::new(crate::mocks::MockScans::default()),
-        watcher_manager: Arc::new(Mutex::new(None)),
         quit_flag: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         settings: Box::new(settings_store),
         playlists: Box::new(crate::mocks::MockPlaylistStore::default()),
@@ -867,7 +863,6 @@ pub(crate) fn ActionsProbeApp() -> impl IntoElement {
         )),
         &settings_store,
         &ChannelTransport::new(unbounded().0),
-        &Arc::new(Mutex::new(None)),
     );
 
     let library_map: HashMap<TrackId, Track> =
@@ -897,7 +892,6 @@ pub(crate) fn ActionsProbeApp() -> impl IntoElement {
         tray_transport: ChannelTransport::new(unbounded().0),
         preferences,
         scans: Box::new(MockScans::default()),
-        watcher_manager: Arc::new(Mutex::new(None)),
         quit_flag: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         settings: Box::new(settings_store),
         playlists: Box::new(MockPlaylistStore::default()),
@@ -990,7 +984,6 @@ fn row_probe_runtime() -> UiModel {
             tray_transport: ChannelTransport::new(unbounded().0),
             preferences: Preferences::default(),
             scans: Box::new(crate::mocks::MockScans::default()),
-            watcher_manager: Arc::new(Mutex::new(None)),
             quit_flag: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             settings: Box::new(crate::mocks::MockSettingsStore::default()),
             playlists: Box::new(crate::mocks::MockPlaylistStore::default()),
@@ -1855,7 +1848,6 @@ pub(crate) fn BrowseProbeApp() -> impl IntoElement {
         &library,
         &settings_store,
         &ChannelTransport::new(unbounded().0),
-        &Arc::new(Mutex::new(None)),
     );
 
     let covers_mock = std::sync::Arc::new(crate::mocks::RecordingCovers::new());
@@ -1867,7 +1859,6 @@ pub(crate) fn BrowseProbeApp() -> impl IntoElement {
         tray_transport: ChannelTransport::new(unbounded().0),
         preferences,
         scans: Box::new(crate::mocks::MockScans::default()),
-        watcher_manager: Arc::new(Mutex::new(None)),
         quit_flag: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         settings: Box::new(settings_store),
         playlists: Box::new(crate::mocks::MockPlaylistStore::default()),
@@ -4580,7 +4571,6 @@ pub(crate) fn PlaylistProbeApp() -> impl IntoElement {
         &library,
         &settings_store,
         &ChannelTransport::new(unbounded().0),
-        &Arc::new(Mutex::new(None)),
     );
 
     let library_map: HashMap<TrackId, Track> = tracks
@@ -4626,7 +4616,6 @@ pub(crate) fn PlaylistProbeApp() -> impl IntoElement {
         tray_transport: ChannelTransport::new(unbounded().0),
         preferences,
         scans: Box::new(MockScans::default()),
-        watcher_manager: Arc::new(Mutex::new(None)),
         quit_flag: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         settings: Box::new(settings_store),
         playlists: Box::new(playlists.clone()),
@@ -5856,7 +5845,6 @@ fn queue_probe(seed: QueueSeed) -> impl IntoElement {
         )),
         &settings_store,
         &ChannelTransport::new(unbounded().0),
-        &Arc::new(Mutex::new(None)),
     );
 
     // A parked queue's first queued track does not resolve, so the view has
@@ -5898,7 +5886,6 @@ fn queue_probe(seed: QueueSeed) -> impl IntoElement {
         tray_transport: ChannelTransport::new(unbounded().0),
         preferences,
         scans: Box::new(MockScans::default()),
-        watcher_manager: Arc::new(Mutex::new(None)),
         quit_flag: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         settings: Box::new(settings_store),
         playlists: Box::new(MockPlaylistStore::default()),

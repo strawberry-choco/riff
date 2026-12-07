@@ -6993,7 +6993,6 @@ mod library_path_tests {
     use riff_backend::app::scan_service::ScanService;
     use riff_backend::app::state::{LibraryStatus, WatchState};
     use riff_backend::app::store::{LibraryMutationStore, Settings, SettingsStore};
-    use riff_backend::app::watcher_manager::WatcherManager;
     use std::collections::HashMap;
     use std::path::Path;
 
@@ -7005,10 +7004,11 @@ mod library_path_tests {
         std::fs::canonicalize(path).unwrap()
     }
 
-    /// A [`WatcherManager`] over the recording watch adapter. Its scan
-    /// service is never started: watching a root does not scan it, which is
-    /// one of the properties pinned here.
-    fn watching_through(watch: MockFilesystemWatch) -> WatcherManager {
+    /// A [`LibraryPaths`] with the recording watch adapter and a scan front
+    /// end installed. Its scan service is never started: watching a root does
+    /// not scan it, which is one of the properties pinned here. A test that
+    /// needs the "no watcher" shape simply installs no pair.
+    fn watching_through(watch: MockFilesystemWatch) -> LibraryPaths {
         let (scans, _worker) = ScanService::new(
             Box::new(MockMetadataReader::default()),
             Box::new(MockLibraryQueryStore::default()),
@@ -7017,11 +7017,9 @@ mod library_path_tests {
             crate::inert_stop_flag(),
             move |_path| Vec::new(),
         );
-        WatcherManager::new(Some(Box::new(watch)), scans)
-    }
-
-    fn no_watcher() -> Option<WatcherManager> {
-        None
+        let mut paths = LibraryPaths::default();
+        paths.install_watcher(Some(Box::new(watch)), scans);
+        paths
     }
 
     #[test]
@@ -7075,16 +7073,10 @@ mod library_path_tests {
         let dir = tempfile::tempdir().unwrap();
         let first = root(dir.path(), "music");
         let watch = MockFilesystemWatch::default();
-        let mut watcher = Some(watching_through(watch.clone()));
-        let mut paths = LibraryPaths::default();
+        let mut paths = watching_through(watch.clone());
         let mut store = MockSettingsStore::default();
 
         paths.register(first.clone(), &mut store);
-        if let Some(mgr) = watcher.as_mut() {
-            // Indexing waits for the user's rescan, and a new root is not
-            // watched until the listener asks.
-            let _ = mgr;
-        }
 
         assert!(
             watch.watched().is_empty(),
@@ -7098,15 +7090,14 @@ mod library_path_tests {
         let kept = root(dir.path(), "soundtrack");
         let gone = root(dir.path(), "music");
         let watch = MockFilesystemWatch::default();
-        let mut watcher = Some(watching_through(watch.clone()));
-        let mut paths = LibraryPaths::default();
+        let mut paths = watching_through(watch.clone());
         let mut store = MockSettingsStore::default();
         let mut mutations = MockLibraryMutationStore::new();
         paths.register(kept.clone(), &mut store);
         paths.register(gone.clone(), &mut store);
-        paths.set_watch(&gone, true, &mut watcher, &mut store);
+        paths.set_watch(&gone, true, &mut store);
 
-        paths.retire(&gone, &mut watcher, &mut store, &mut mutations);
+        paths.retire(&gone, &mut store, &mut mutations);
 
         assert_eq!(
             paths.paths(),
@@ -7140,16 +7131,15 @@ mod library_path_tests {
         let dir = tempfile::tempdir().unwrap();
         let gone = root(dir.path(), "music");
         let watch = MockFilesystemWatch::default();
-        let mut watcher = Some(watching_through(watch.clone()));
-        let mut paths = LibraryPaths::default();
+        let mut paths = watching_through(watch.clone());
         let mut store = MockSettingsStore::default();
         let mut mutations = MockLibraryMutationStore::new();
         paths.register(gone.clone(), &mut store);
-        paths.set_watch(&gone, true, &mut watcher, &mut store);
+        paths.set_watch(&gone, true, &mut store);
         assert_eq!(paths.watch_state(&gone), WatchState::Enabled);
         store.calls.clear();
 
-        paths.retire(&gone, &mut watcher, &mut store, &mut mutations);
+        paths.retire(&gone, &mut store, &mut mutations);
 
         assert_eq!(
             store.calls,
@@ -7173,15 +7163,14 @@ mod library_path_tests {
         let mut paths = LibraryPaths::default();
         let mut store = MockSettingsStore::default();
         let mut mutations = MockLibraryMutationStore::new();
-        let mut watcher = no_watcher();
         paths.register(gone.clone(), &mut store);
-        paths.set_watch(&gone, true, &mut watcher, &mut store);
+        paths.set_watch(&gone, true, &mut store);
         assert!(
             store.state.watch_states.contains_key(&gone),
             "the state was persisted before the removal"
         );
 
-        paths.retire(&gone, &mut watcher, &mut store, &mut mutations);
+        paths.retire(&gone, &mut store, &mut mutations);
 
         assert!(
             !store.state.watch_states.contains_key(&gone),
@@ -7195,14 +7184,13 @@ mod library_path_tests {
         let first = root(dir.path(), "one");
         let second = root(dir.path(), "two");
         let watch = MockFilesystemWatch::default();
-        let mut watcher = Some(watching_through(watch.clone()));
-        let mut paths = LibraryPaths::default();
+        let mut paths = watching_through(watch.clone());
         let mut store = MockSettingsStore::default();
         paths.register(first.clone(), &mut store);
         paths.register(second.clone(), &mut store);
         store.calls.clear();
 
-        paths.set_watch(&first, true, &mut watcher, &mut store);
+        paths.set_watch(&first, true, &mut store);
 
         assert_eq!(paths.watch_state(&first), WatchState::Enabled);
         assert_eq!(
@@ -7223,10 +7211,9 @@ mod library_path_tests {
         let gone = root(dir.path(), "music");
         let mut paths = LibraryPaths::default();
         let mut store = MockSettingsStore::default();
-        let mut watcher = no_watcher();
         paths.register(gone.clone(), &mut store);
 
-        paths.set_watch(&gone, true, &mut watcher, &mut store);
+        paths.set_watch(&gone, true, &mut store);
 
         assert!(
             matches!(paths.watch_state(&gone), WatchState::Warning(_)),
@@ -7246,15 +7233,14 @@ mod library_path_tests {
             .map(|name| root(dir.path(), name))
             .collect();
         let watch = MockFilesystemWatch::default();
-        let mut watcher = Some(watching_through(watch.clone()));
-        let mut paths = LibraryPaths::default();
+        let mut paths = watching_through(watch.clone());
         let mut store = MockSettingsStore::default();
         for path in &roots {
             paths.register(path.clone(), &mut store);
         }
         store.calls.clear();
 
-        paths.set_watching_for_all(true, &mut watcher, &mut store);
+        paths.set_watching_for_all(true, &mut store);
 
         assert_eq!(watch.watched().len(), 3, "every root is followed");
         assert_eq!(
@@ -7269,7 +7255,7 @@ mod library_path_tests {
             "and every state moved"
         );
 
-        paths.set_watching_for_all(false, &mut watcher, &mut store);
+        paths.set_watching_for_all(false, &mut store);
         assert_eq!(
             store.calls.len(),
             2,
@@ -7313,12 +7299,11 @@ mod library_path_tests {
         let dir = tempfile::tempdir().unwrap();
         let first = root(dir.path(), "music");
         let watch = MockFilesystemWatch::default();
-        let mut watcher = Some(watching_through(watch.clone()));
-        let mut paths = LibraryPaths::default();
+        let mut paths = watching_through(watch.clone());
         let mut store = MockSettingsStore::default();
         paths.register(first.clone(), &mut store);
         paths.report_readiness(&first, LibraryStatus::Scanned(120));
-        paths.set_watch(&first, true, &mut watcher, &mut store);
+        paths.set_watch(&first, true, &mut store);
         store.calls.clear();
 
         paths.clear_collection_data();
@@ -7351,15 +7336,14 @@ mod library_path_tests {
         let dir = tempfile::tempdir().unwrap();
         let root = root(dir.path(), "music");
         let watch = MockFilesystemWatch::default();
-        let mut watcher = Some(watching_through(watch.clone()));
         let loaded = Settings {
             library_paths: vec![root.clone()],
             watch_states: HashMap::from([(root.clone(), WatchState::Enabled)]),
             ..Default::default()
         };
 
-        let mut paths = LibraryPaths::default();
-        paths.hydrate(&loaded, &mut watcher);
+        let mut paths = watching_through(watch.clone());
+        paths.hydrate(&loaded);
 
         assert_eq!(
             watch.watched(),
@@ -7381,15 +7365,14 @@ mod library_path_tests {
         // Disabled are the same instruction to this module.
         let unrecorded = root(dir.path(), "podcasts");
         let watch = MockFilesystemWatch::default();
-        let mut watcher = Some(watching_through(watch.clone()));
         let loaded = Settings {
             library_paths: vec![disabled.clone(), unrecorded.clone()],
             watch_states: HashMap::from([(disabled.clone(), WatchState::Disabled)]),
             ..Default::default()
         };
 
-        let mut paths = LibraryPaths::default();
-        paths.hydrate(&loaded, &mut watcher);
+        let mut paths = watching_through(watch.clone());
+        paths.hydrate(&loaded);
 
         assert!(
             watch.watched().is_empty(),
@@ -7412,15 +7395,14 @@ mod library_path_tests {
         let root = root(dir.path(), "music");
         let stale = "Watch failed: the volume was not mounted";
         let watch = MockFilesystemWatch::default();
-        let mut watcher = Some(watching_through(watch.clone()));
         let loaded = Settings {
             library_paths: vec![root.clone()],
             watch_states: HashMap::from([(root.clone(), WatchState::Warning(stale.to_string()))]),
             ..Default::default()
         };
 
-        let mut paths = LibraryPaths::default();
-        paths.hydrate(&loaded, &mut watcher);
+        let mut paths = watching_through(watch.clone());
+        paths.hydrate(&loaded);
 
         assert_eq!(
             watch.watched(),
@@ -7439,7 +7421,6 @@ mod library_path_tests {
         let dir = tempfile::tempdir().unwrap();
         let root = root(dir.path(), "music");
         let stale = "Watch failed: the volume was not mounted";
-        let mut watcher = no_watcher();
         let loaded = Settings {
             library_paths: vec![root.clone()],
             watch_states: HashMap::from([(root.clone(), WatchState::Warning(stale.to_string()))]),
@@ -7447,7 +7428,7 @@ mod library_path_tests {
         };
 
         let mut paths = LibraryPaths::default();
-        paths.hydrate(&loaded, &mut watcher);
+        paths.hydrate(&loaded);
 
         match paths.watch_state(&root) {
             WatchState::Warning(reason) => assert_ne!(
@@ -7471,10 +7452,9 @@ mod library_path_tests {
         // A watcher that can be started, so the restored `Enabled` is a live
         // verdict rather than a fact about the store.
         let watch = MockFilesystemWatch::default();
-        let mut watcher = Some(watching_through(watch.clone()));
 
-        let mut paths = LibraryPaths::default();
-        paths.hydrate(&loaded, &mut watcher);
+        let mut paths = watching_through(watch.clone());
+        paths.hydrate(&loaded);
 
         assert_eq!(paths.paths(), vec![present.clone(), missing.clone()]);
         assert_eq!(
@@ -7511,15 +7491,14 @@ mod library_path_tests {
         let store = SqliteStore::open_and_migrate(&db_path, changes_tx).unwrap();
         let mut settings: Box<dyn SettingsStore> = Box::new(store.clone());
         let mut mutations: Box<dyn LibraryMutationStore> = Box::new(store.clone());
-        let mut watcher = Some(watching_through(MockFilesystemWatch::default()));
 
-        let mut paths = LibraryPaths::default();
+        let mut paths = watching_through(MockFilesystemWatch::default());
         paths.register(music.clone(), settings.as_mut());
         paths.register(kept.clone(), settings.as_mut());
-        paths.set_watch(&music, true, &mut watcher, settings.as_mut());
-        paths.set_watch(&kept, true, &mut watcher, settings.as_mut());
+        paths.set_watch(&music, true, settings.as_mut());
+        paths.set_watch(&kept, true, settings.as_mut());
 
-        paths.retire(&music, &mut watcher, settings.as_mut(), mutations.as_mut());
+        paths.retire(&music, settings.as_mut(), mutations.as_mut());
         drop(settings);
         drop(mutations);
 
@@ -7554,21 +7533,15 @@ mod preferences_tests {
     use crate::mocks::{MockSettingsStore, MockTransport, SettingsCall};
 
     /// Hydrate from `store`, returning the hydrated playback snapshot, the
-    /// live library session, and the preferences handle. The watcher cell is
-    /// the empty one a process with no filesystem watcher would have, since
-    /// these tests are about the scalar round-trip.
+    /// live library session, and the preferences handle. The library session
+    /// has no watch pair installed, since these tests are about the scalar
+    /// round-trip.
     fn hydrate_from(
         store: &MockSettingsStore,
         playback: &Arc<Mutex<PlaybackSession>>,
         library: &Arc<Mutex<LibrarySession>>,
     ) -> Preferences {
-        Preferences::hydrate(
-            playback,
-            library,
-            store,
-            &MockTransport::new(),
-            &Arc::new(Mutex::new(None)),
-        )
+        Preferences::hydrate(playback, library, store, &MockTransport::new())
     }
 
     #[test]

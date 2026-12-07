@@ -32,7 +32,6 @@ use riff_playback::app::transport::Transport;
 use crate::app::MutexExt;
 use crate::app::state::{AppearanceMode, LibrarySession, PassPrefs, ScanPrefs};
 use crate::app::store::{Settings, SettingsStore};
-use crate::app::watcher_manager::WatcherManager;
 use crate::domain::RepeatMode;
 
 /// The window's frame as the frontend reports it, riding the scalar row's
@@ -83,20 +82,17 @@ impl Preferences {
     /// restored (effective) volume, so the engine starts at the persisted
     /// level even before the user touches anything.
     ///
-    /// The watcher cell is the shared `Option<WatcherManager>` handle, not a
-    /// `&mut` into it, and it is locked INSIDE the library guard rather than
-    /// by the caller. That is the only ordering that is safe: the frontend's
-    /// own watch handlers hold the library session and then take the watcher
-    /// cell, so a caller that held the cell across this call would invert
-    /// that order and invite a deadlock. The three locks are taken in
-    /// sequence — playback, then library, then watcher — never two sessions
-    /// at once.
+    /// The live watcher now sits behind the library session, so the Library
+    /// Path half takes exactly one lock: the same library guard that holds the
+    /// Watch States also drives the watch operations. The old
+    /// library-then-watcher ordering hazard is gone by construction. The two
+    /// session locks are taken in sequence — playback, then library — never
+    /// both at once.
     pub fn hydrate(
         playback: &Arc<Mutex<PlaybackSession>>,
         library: &Arc<Mutex<LibrarySession>>,
         store: &dyn SettingsStore,
         transport: &dyn Transport,
-        watcher: &Arc<Mutex<Option<WatcherManager>>>,
     ) -> Self {
         let settings = match store.load_settings() {
             Ok(settings) => settings,
@@ -108,9 +104,11 @@ impl Preferences {
 
         // Two session locks in sequence (contract: never both at once).
         // Playback first so the volume path lands with `replaygain_enabled`
-        // already set; library second for paths, statuses, watch states, and
-        // UI flags.
-        {
+        // already set; its snapshot is cloned while the guard is held so the
+        // builder below never re-locks playback. Library second holds the
+        // whole Library Path restore, the UI flags, and that snapshot build
+        // under ONE guard.
+        let playback_snapshot = {
             let mut session = playback.lock_or_recover();
             if let Some(vol) = settings.scalars.volume {
                 session.current_volume = vol;
@@ -126,15 +124,16 @@ impl Preferences {
             // effective (mute-aware) volume.
             let restored = settings.scalars.volume.unwrap_or(session.current_volume);
             transport.set_volume(&mut session, restored);
-        }
-        {
+            session.clone()
+        };
+        let window = WindowGeometry::from_scalars(&settings.scalars);
+        let last_committed = {
             let mut session = library.lock_or_recover();
             // The restore edge of the Library Path fact-set: the recorded
-            // Watch States are acted on, so the watchers a user enabled are
-            // running with the runtime rather than after the first frame.
-            session
-                .library_paths
-                .hydrate(&settings, &mut watcher.lock_or_recover());
+            // Watch States are acted on through the pair the Composition Root
+            // already installed, so the watchers a user enabled are running
+            // with the runtime rather than after the first frame.
+            session.library_paths.hydrate(&settings);
 
             session.ui_flags.advanced_mode = settings.scalars.advanced_mode;
             session.ui_flags.appearance =
@@ -148,16 +147,10 @@ impl Preferences {
                 track_values: settings.scalars.replaygain_pass_track,
                 album_values: settings.scalars.replaygain_pass_album,
             };
-        }
-
-        // Seed the snapshot from the freshly hydrated sessions so the first
-        // frame-end commit is a no-op. The locks are taken in sequence,
-        // never nested: the playback guard is gone (cloned) before the
-        // library guard is taken for the builder call.
-        let playback_snapshot = playback.lock_or_recover().clone();
-        let window = WindowGeometry::from_scalars(&settings.scalars);
-        let last_committed =
-            scalar_settings(&playback_snapshot, &library.lock_or_recover(), window);
+            // Seed the snapshot from the freshly hydrated sessions so the
+            // first frame-end commit is a no-op.
+            scalar_settings(&playback_snapshot, &session, window)
+        };
         Self {
             last_committed,
             window,

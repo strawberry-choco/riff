@@ -231,7 +231,6 @@ pub(crate) fn BridgeProbeApp() -> impl IntoElement {
         tray_transport: ChannelTransport::new(unbounded().0),
         preferences: Preferences::default(),
         scans: Box::new(scans),
-        watcher_manager: Arc::new(Mutex::new(None)),
         quit_flag: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         settings: Box::new(MockSettingsStore::with_shared_calls(settings_log)),
         playlists: Box::new(playlist),

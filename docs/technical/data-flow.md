@@ -89,7 +89,7 @@ User clicks "Scan" (or "Scan All") in the settings view (riff-gui/src/ui/setting
 
 A cancellation request sets the shared cancel flag, which the scanner checks between chunks; the service keeps every already-committed batch (an interrupted scan never rolls back committed work). If a commit fails, the outcome stream reports the failure and the path status is reset. Neither a cancellation nor a failure stamps the metadata version. The scan worker never touches the session structs: it reads the store through the query port and commits through the mutation port.
 
-Watched folders feed the same seam from the other side: the filesystem-event forwarder hands `notify` events to the `WatcherManager` (riff-backend), which debounces batches and requests rescans through the shared `ScanService` — a manual scan and a watch-triggered rescan are the same flow.
+Watched folders feed the same seam from the other side: the filesystem-event forwarder hands each already-debounced batch to the Library Path module (`library_paths.rs`, riff-backend), which owns the installed live watcher and the deferred-rescan ledger and requests rescans through the shared `ScanService` — a manual scan and a watch-triggered rescan are the same flow.
 
 Settings' **Clear Library** is the manual equivalent of a version-lag re-read: it drops the collection so the next scan indexes every file from scratch again. The version exists so a metadata-shape change does not require that — the user keeps their play history and favorites through the backfill.
 

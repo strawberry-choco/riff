@@ -244,7 +244,6 @@ pub(crate) fn FlowProbeApp() -> impl IntoElement {
         &library,
         &settings_store,
         &ChannelTransport::new(unbounded().0),
-        &Arc::new(Mutex::new(None)),
     );
 
     let tracks = vec![one.clone(), two.clone()];
@@ -308,7 +307,6 @@ pub(crate) fn FlowProbeApp() -> impl IntoElement {
         tray_transport: ChannelTransport::new(unbounded().0),
         preferences,
         scans: Box::new(MockScans::default()),
-        watcher_manager: Arc::new(Mutex::new(None)),
         quit_flag: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         settings: Box::new(settings_store),
         playlists: Box::new(playlists),

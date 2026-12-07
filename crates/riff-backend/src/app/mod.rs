@@ -9,7 +9,6 @@ pub mod store;
 pub mod tag_edit_service;
 pub mod traits;
 pub mod views;
-pub mod watcher_manager;
 
 /// Re-export library capability from riff-library.
 pub use riff_library::app::{

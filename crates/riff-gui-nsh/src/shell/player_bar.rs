@@ -442,8 +442,7 @@ fn primary(
     let palette = state.palette;
     let face = move || match actions::primary_intent(&state.playback.get()) {
         PrimaryIntent::Pause => (Icon::Pause, "Pause"),
-        PrimaryIntent::Resume => (Icon::Play, "Play"),
-        PrimaryIntent::Play(_) => (Icon::Play, "Play"),
+        PrimaryIntent::Resume | PrimaryIntent::Play(_) => (Icon::Play, "Play"),
         PrimaryIntent::PlayRandom => (Icon::Shuffle, "Shuffle play"),
     };
     let on_press = move || actions::chrome(model, state, ChromeSlot::Play, search);

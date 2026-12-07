@@ -17,12 +17,12 @@ use nsh_core::element::desktop::popup_menu;
 use nsh_core::prelude::*;
 use riff_backend::app::MutexExt;
 use riff_backend::app::state::{PlaybackState, ViewMode};
-use riff_backend::domain::Track;
+use riff_backend::domain::{Track, TrackId};
 
 use crate::bridge::UiModel;
 use crate::bridge::state::{FolderTarget, UiState};
 use crate::menus::track::{self, TrackMenuSubject};
-use crate::model::StageKind;
+use crate::model::{PlaybackView, StageKind};
 use crate::screens::library::list::{self, Listing};
 
 use super::{ChromeSlot, Slot};
@@ -73,29 +73,47 @@ pub(crate) fn toggle_inspector(model: Stored<UiModel>, state: UiState) {
     }
 }
 
-/// The primary button's state machine: pause while playing, resume while
-/// paused, and while stopped play the parked queue's current track (or its
-/// first upcoming track when the current one no longer resolves). Only a
-/// session with no queue starts a fresh random one.
-fn primary(model: Stored<UiModel>, state: UiState) {
-    let view = state.playback.get();
+/// What the primary control does. The one classification both consumers
+/// read: the press below dispatches it, and the player bar's face maps it to
+/// its glyph and label.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(crate) enum PrimaryIntent {
+    /// Pause while the session plays.
+    Pause,
+    /// Resume while the session is paused.
+    Resume,
+    /// Play the parked queue's current track, or its first upcoming track
+    /// when the current one no longer resolves.
+    Play(TrackId),
+    /// Start a fresh random session: only a stopped session with no queue.
+    PlayRandom,
+}
+
+/// Classify the primary control's action from the playback view. The
+/// stopped branch resolves the track id once, here, so the face's "queue
+/// is non-empty" test is a consequence of which intent it receives rather
+/// than a second predicate over the same view.
+pub(crate) fn primary_intent(view: &PlaybackView) -> PrimaryIntent {
     match view.state {
-        PlaybackState::Playing => model.with(|m| m.rt.ui_transport.pause()),
-        PlaybackState::Paused => model.with(|m| m.rt.ui_transport.resume()),
-        PlaybackState::Stopped => {
-            let next = view
-                .current
-                .as_ref()
-                .map(|track| track.id.clone())
-                .or_else(|| view.up_next.first().map(|track| track.id.clone()));
-            model.with(|m| {
-                if let Some(id) = next {
-                    m.rt.ui_transport.play(id);
-                } else {
-                    m.rt.ui_transport.play_random();
-                }
-            });
-        }
+        PlaybackState::Playing => PrimaryIntent::Pause,
+        PlaybackState::Paused => PrimaryIntent::Resume,
+        PlaybackState::Stopped => match view.current.as_deref().or_else(|| view.up_next.first()) {
+            Some(track) => PrimaryIntent::Play(track.id.clone()),
+            None => PrimaryIntent::PlayRandom,
+        },
+    }
+}
+
+/// The primary button's press: dispatch the intent. Pause while playing,
+/// resume while paused, and while stopped play the parked queue's current
+/// track (or its first upcoming track when the current one no longer
+/// resolves). Only a session with no queue starts a fresh random one.
+fn primary(model: Stored<UiModel>, state: UiState) {
+    match primary_intent(&state.playback.get()) {
+        PrimaryIntent::Pause => model.with(|m| m.rt.ui_transport.pause()),
+        PrimaryIntent::Resume => model.with(|m| m.rt.ui_transport.resume()),
+        PrimaryIntent::Play(id) => model.with(|m| m.rt.ui_transport.play(id)),
+        PrimaryIntent::PlayRandom => model.with(|m| m.rt.ui_transport.play_random()),
     }
 }
 

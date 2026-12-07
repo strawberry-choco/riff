@@ -13,7 +13,7 @@ use std::sync::Arc;
 use nsh_base::{SliderValue, slider};
 use nsh_core::prelude::*;
 use riff_backend::app::MutexExt;
-use riff_backend::app::state::{PlaybackState, RepeatMode, ViewMode};
+use riff_backend::app::state::{RepeatMode, ViewMode};
 use riff_backend::domain::Track;
 
 use crate::bridge::UiModel;
@@ -26,6 +26,7 @@ use crate::theme::palette::BRAND_GRADIENT;
 use crate::theme::type_roles::TypeRole;
 use crate::theme::{Palette, tokens};
 
+use super::actions::PrimaryIntent;
 use super::{ChromeSlot, actions, ring, tab_ring};
 
 /// The bar: the now-playing zone, the center column and the right cluster,
@@ -429,9 +430,9 @@ fn transport(
 }
 
 /// The primary button: pause while playing, play while paused or parked,
-/// and shuffle play only when the session holds no queue. The face is the
-/// same state machine the press runs, so the glyph and the accessible label
-/// cannot promise a plain play the stopped, empty session would not give.
+/// and shuffle play only when the session holds no queue. The glyph and the
+/// accessible label map the shared [`PrimaryIntent`] the press dispatches,
+/// so the face cannot promise a command its press would not send.
 fn primary(
     model: Stored<UiModel>,
     state: UiState,
@@ -439,16 +440,11 @@ fn primary(
     search: ElementRef,
 ) -> impl IntoElement {
     let palette = state.palette;
-    let face = move || {
-        let view = state.playback.get();
-        match view.state {
-            PlaybackState::Playing => (Icon::Pause, "Pause"),
-            PlaybackState::Paused => (Icon::Play, "Play"),
-            PlaybackState::Stopped if view.current.is_some() || !view.up_next.is_empty() => {
-                (Icon::Play, "Play")
-            }
-            PlaybackState::Stopped => (Icon::Shuffle, "Shuffle play"),
-        }
+    let face = move || match actions::primary_intent(&state.playback.get()) {
+        PrimaryIntent::Pause => (Icon::Pause, "Pause"),
+        PrimaryIntent::Resume => (Icon::Play, "Play"),
+        PrimaryIntent::Play(_) => (Icon::Play, "Play"),
+        PrimaryIntent::PlayRandom => (Icon::Shuffle, "Shuffle play"),
     };
     let on_press = move || actions::chrome(model, state, ChromeSlot::Play, search);
     let [from, to] = BRAND_GRADIENT;

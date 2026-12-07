@@ -378,10 +378,11 @@ impl CustomPlaylistProjection {
         }
     }
 
-    /// The Custom list's tree as the store read it — cached per list id per
-    /// playlist epoch, so a repaint costs no store read and a name or tree
-    /// write (which moves that epoch) refetches. `Ok(None)` is a cached
-    /// absence: the list is gone, and that answer stays cheap.
+    /// The Custom list's tree as the store read it — a declared
+    /// [`GenerationCache::level`] keyed by list id on the playlist epoch, so
+    /// a repaint costs no store read and a name or tree write (which moves
+    /// that epoch) refetches. `Ok(None)` is a cached absence: the list is
+    /// gone, and that answer stays a level hit.
     ///
     /// # Errors
     /// `Err` carries the last tree loaded for `id` (a cold failure answers
@@ -391,14 +392,17 @@ impl CustomPlaylistProjection {
         id: &PlaylistId,
         load_tree: &mut dyn FnMut(&PlaylistId) -> Result<Option<SmartPlaylistTree>, StoreError>,
     ) -> Result<Option<SmartPlaylistTree>, CustomListDegraded<Option<SmartPlaylistTree>>> {
-        let epoch = self.trees.observe();
-        if self.trees.holds(epoch, id) {
-            self.loaded_for = Some(id.clone());
-            return Ok(self.trees.peek().cloned().flatten());
-        }
-        match load_tree(id) {
+        let loaded = self.trees.level(
+            id,
+            |cached| Some(cached.clone()),
+            || load_tree(id),
+            |slot, fetched| {
+                slot.clone_from(&fetched);
+                fetched
+            },
+        );
+        match loaded {
             Ok(loaded) => {
-                self.trees.slot(epoch, id).clone_from(&loaded);
                 self.loaded_for = Some(id.clone());
                 Ok(loaded)
             }

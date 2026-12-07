@@ -523,16 +523,14 @@ fn spawn_fs_watcher(library: Arc<Mutex<LibrarySession>>, scans: ScanService) -> 
             .install_watcher(Some(watcher), scans);
     }
 
-    let handle = thread::spawn(move || {
+    thread::spawn(move || {
         while let Ok(changed_paths) = fs_event_rx.recv() {
             library
                 .lock_or_recover()
                 .library_paths
                 .on_fs_events(&changed_paths);
         }
-    });
-
-    handle
+    })
 }
 
 /// Composition-root wiring for the background services (ADR 0006): construct

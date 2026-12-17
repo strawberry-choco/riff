@@ -26,3 +26,12 @@ The Library Path fact-set — the path, its Readiness, its Watch State, its runn
 - **The hover overlay is verified manually.** It is paint with no decision half, so the frame suite has nothing to assert about it; a golden would need headless hover-input injection, which the pinned egui does not offer today. Its every design value is a token in `riff-gui-theme` (`geometry::drop_overlay`'s 4px inset among them), so the token sweeps hold it.
 - **Wayland delivery is compositor-dependent, and that is recorded rather than worked around.** Some compositors do not deliver drops; no Wayland-specific code exists to maintain or remove, and the typed-path flow stays the always-available fallback.
 - **Dropping an audio file is a rejection, not a silent nothing.** The standard "Not a directory: …" sentence answers it on the Library notice, and the rest of a mixed drop still registers. Playing or enqueueing a dropped file is deliberately deferred to its own follow-up issue in the tracker.
+
+## Amendment (2026-12-17) — the drop outcome is a toast, not a titlebar line
+
+The auto-scan divergence and acceptance decisions stand. The success and
+refusal outcomes no longer surface on a titlebar status slot — the nsh
+frontend retired that slot (ADR 0022). A registered root reports a "Folder
+added" Success toast naming the path and that it is scanning, a refusal a
+"Folder not added" Warning toast with the standard sentence, and the path's
+status and last-scan time remain in Settings → Library.

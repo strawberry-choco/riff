@@ -193,10 +193,6 @@ pub const SETTINGS_PAGE_MAX_W: f32 = 760.0;
 /// The gap a header needs between its two 24 px icon targets, so the plus
 /// and the fold chevron never touch edge to edge.
 pub const HEADER_TARGET_GAP: f32 = 6.0;
-/// The titlebar left cluster's right padding: half the search pill's width
-/// (the centered field's left reach) plus the strip's gutter, so the status
-/// line stops before the pill exactly where the in-flow layout left it.
-pub const TITLEBAR_STATUS_RESERVE: f32 = SIDEBAR_W / 2.0 + SPACE_LG;
 /// Width of a track row's sequence cell — the track number an album's own
 /// listing leads with, the position a playlist's does. Three 12 px tabular
 /// digits fit with the right edge held, so 9 and 10 line up.

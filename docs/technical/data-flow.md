@@ -84,7 +84,8 @@ User clicks "Scan" (or "Scan All") in the settings view (riff-gui/src/ui/setting
      this completed branch, so a cancelled or failed scan leaves the store
      behind and the next scan finishes the re-read — then the terminal
      ScanOutcome reports the total
-  -> UI sets the path status to Scanned(total) and renders the refreshed views
+  -> UI sets the path status to Scanned(total), settles a completion toast, and
+     renders the refreshed views
 ```
 
 A cancellation request sets the shared cancel flag, which the scanner checks between chunks; the service keeps every already-committed batch (an interrupted scan never rolls back committed work). If a commit fails, the outcome stream reports the failure and the path status is reset. Neither a cancellation nor a failure stamps the metadata version. The scan worker never touches the session structs: it reads the store through the query port and commits through the mutation port.

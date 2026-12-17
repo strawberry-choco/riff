@@ -101,7 +101,7 @@ pub fn install(model: Stored<UiModel>) -> impl IntoElement {
                 }
             }
         })
-        .child(title_bar::bar(model, state, &search, focus))
+        .child(title_bar::bar(model, &search, focus))
         // The stage and the panel that floats over it share one box, so the
         // panel is placed against the stage's own edges and takes no height
         // from it: opening Up Next must not move the columns it covers.

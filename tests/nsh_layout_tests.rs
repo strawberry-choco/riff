@@ -431,16 +431,16 @@ fn layout_desktop_manual() -> EngineConfig {
     config
 }
 
-// --- The scan-line probes -------------------------------------------------
+// --- The scan-outcome probes ----------------------------------------------
 //
-// The titlebar status is the pump's scan line. The probe below seeds a
-// completed scan at a fixed wall clock, registers two roots, and offers
-// buttons that model the folder picker and the watcher: a picker request
-// marks a root in flight, a watcher scan marks one without a `request`, and
-// the outcome buttons publish `Progress`/`Complete`/`Failed`. A manual
-// clock anchored at `scan_now` makes the coarse label deterministic.
+// The scan outcomes' toasts and the post-scan freshness refresh. The probe
+// registers two roots and offers buttons that model the folder picker and
+// the watcher: a picker request marks a root in flight, a watcher scan
+// marks one without a `request`, and the outcome buttons publish
+// `Progress`/`Complete`/`Failed`.
 
-/// The probe's fixed wall clock.
+/// The probe's fixed wall clock, anchored so the Settings freshness row's
+/// relative time is deterministic.
 fn scan_now() -> SystemTime {
     SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000)
 }
@@ -461,43 +461,23 @@ fn picker_probe_path() -> PathBuf {
 
 #[component]
 pub(crate) fn ScanProbeApp() -> impl IntoElement {
-    scan_probe(Some(scan_now() - Duration::from_secs(12 * 60)))
-}
-
-#[component]
-pub(crate) fn LastScanJustNowProbeApp() -> impl IntoElement {
-    scan_probe(Some(scan_now() - Duration::from_secs(59)))
-}
-
-#[component]
-pub(crate) fn LastScanHoursProbeApp() -> impl IntoElement {
-    scan_probe(Some(scan_now() - Duration::from_secs(3 * 60 * 60)))
-}
-
-#[component]
-pub(crate) fn LastScanDaysProbeApp() -> impl IntoElement {
-    scan_probe(Some(scan_now() - Duration::from_secs(3 * 24 * 60 * 60)))
-}
-
-#[component]
-pub(crate) fn LastScanDateProbeApp() -> impl IntoElement {
-    scan_probe(Some(scan_now() - Duration::from_secs(30 * 24 * 60 * 60)))
+    scan_probe()
 }
 
 /// The post-scan refresh probe: the store's last-scan stamp lives in a
 /// shared cell, so the control can move it and bump the Library generation
-/// the way a completed scan records its summary.
+/// the way a completed scan records its summary. The Settings freshness row
+/// reads the real system clock, so the stamps are real-time.
 #[component]
 pub(crate) fn ScanRefreshProbeApp() -> impl IntoElement {
-    let initial = Some(scan_now() - Duration::from_secs(30));
+    let initial = Some(SystemTime::now() - Duration::from_secs(30));
     scan_probe_with(initial, Some(Arc::new(Mutex::new(initial))))
 }
 
 /// The shell over a scan-capable mock runtime, with the controls the scan
-/// tests press. The last-scan stamp is the mock store's answer: the pump
-/// reads it through the sidebar build, as it does in production.
-fn scan_probe(last_scan: Option<SystemTime>) -> impl IntoElement {
-    scan_probe_with(last_scan, None)
+/// tests press.
+fn scan_probe() -> impl IntoElement {
+    scan_probe_with(None, None)
 }
 
 fn scan_probe_with(
@@ -554,8 +534,8 @@ fn scan_probe_with(
         ))
 }
 
-/// The buttons a scan test presses, plus exact readouts of the line and the
-/// toast queue. An absolute overlay, so the shell's geometry is untouched.
+/// The buttons a scan test presses, plus the toast queue readout. An
+/// absolute overlay, so the shell's geometry is untouched.
 fn scan_controls(
     model: Stored<UiModel>,
     state: UiState,
@@ -678,7 +658,8 @@ fn scan_controls(
         button()
             .test_id("scan-refresh")
             .on_press(move || {
-                *crate::mocks::lock_cell(&stamp) = Some(scan_now() - Duration::from_secs(12 * 60));
+                *crate::mocks::lock_cell(&stamp) =
+                    Some(SystemTime::now() - Duration::from_secs(12 * 60));
                 scans.set_scanning(root.clone(), false);
                 scans.queue(ScanOutcome::Complete {
                     path: root.clone(),
@@ -734,28 +715,6 @@ fn start_scan_probe() -> Headless {
     let mut app = Headless::start(scan_desktop(Root::of::<ScanProbeApp>())).unwrap();
     app.wait_for("id:player-bar").unwrap();
     app
-}
-
-/// The titlebar status text from the current screen.
-fn status_text(screen: &nsh_testing::Screen) -> String {
-    let Ok(id) = screen.id("id:status") else {
-        return String::new();
-    };
-    screen
-        .layout_nodes()
-        .into_iter()
-        .find(|node| node.id == id)
-        .and_then(|node| node.text)
-        .map_or_else(String::new, |text| text.text.text.clone())
-}
-
-fn wait_for_status(app: &mut Headless, expected: &str) {
-    app.wait_until(
-        &format!("the titlebar reads {expected:?}"),
-        Duration::from_secs(3),
-        |screen| status_text(screen) == expected,
-    )
-    .unwrap();
 }
 
 fn display_of(path: &str) -> String {
@@ -1683,19 +1642,15 @@ fn a_picker_failure_becomes_a_warning_toast_with_the_typed_path_fallback() {
     assert_eq!(text_of(&app, "toast-expiry"), "expires true");
 }
 
-/// A backend playback notice becomes an Error toast; the titlebar is the
-/// scan line only and never carries the notice text.
+/// A backend playback notice becomes an Error toast and never reaches the
+/// titlebar: the chrome strip has no event slot.
 #[test]
 fn a_playback_notice_toasts_without_reaching_the_titlebar() {
     let mut app = start_toast_probe();
     app.press("id:notice-playback-error").unwrap();
     app.wait_for("text:/Error:Playback error:the stage says no/")
         .unwrap();
-    assert_eq!(
-        text_of(&app, "status"),
-        "",
-        "the titlebar stays the scan line"
-    );
+    assert!(app.screen().id("id:status").is_err(), "no status slot");
 }
 
 /// Every backend notice source routes through the one registry: severity is
@@ -1723,35 +1678,30 @@ fn every_notice_source_routes_through_the_toast_registry() {
     }
 }
 
-/// The title bar keeps its slot but paints no toast or notice text.
+/// The title bar is the chrome strip only: no status slot that could carry
+/// toast or notice text.
 #[test]
 fn the_titlebar_paints_no_toast_text() {
     let mut app = start_toast_probe();
     app.press("id:toast-error").unwrap();
     app.wait_for("id:toast-card").unwrap();
-    assert_eq!(text_of(&app, "status"), "");
+    assert!(app.screen().id("id:status").is_err(), "no status slot");
 }
 
-// --- Scan line ------------------------------------------------------------
+// --- Scan outcomes --------------------------------------------------------
 
-/// A picker scan: the accepted root lights the line before its first batch,
-/// the batch count replaces the bare ellipsis, and a completion leaves the
-/// last-scanned fallback plus one Success toast with the total.
+/// A picker scan: the accepted root is registered, progress publishes
+/// nothing, and a completion settles one Success toast with the total on top
+/// of the picker's own "Folder added" card.
 #[test]
-fn a_picker_scan_shows_batches_then_a_completion_toast() {
+fn a_picker_scan_completes_with_a_toast() {
     let picker = picker_probe_path();
     let displayed = picker.display().to_string();
     let mut app = start_scan_probe();
-    wait_for_status(&mut app, "Last scanned 12 min ago");
 
     app.press("id:scan-picker").unwrap();
-    wait_for_status(&mut app, &format!("Scanning {displayed}\u{2026}"));
-
     app.press("id:scan-picker-progress").unwrap();
-    wait_for_status(&mut app, &format!("Scanning {displayed}\u{2026} 42 files"));
-
     app.press("id:scan-picker-complete").unwrap();
-    wait_for_status(&mut app, "Last scanned 12 min ago");
     app.wait_until(
         "the scan completion toast",
         Duration::from_secs(3),
@@ -1773,19 +1723,15 @@ fn a_picker_scan_shows_batches_then_a_completion_toast() {
     );
 }
 
-/// The mock picker path: a request marks the root in flight, progress names
-/// the count, and completion clears the line and reports the total.
+/// A scan's progress stays out of the UI entirely; only its completion
+/// settles one Success toast with the total.
 #[test]
 fn a_scan_progresses_to_completion_with_a_success_toast() {
     let root = display_of(SCAN_ROOT);
     let mut app = start_scan_probe();
-    wait_for_status(&mut app, "Last scanned 12 min ago");
 
     app.press("id:scan-start").unwrap();
-    wait_for_status(&mut app, &format!("Scanning {root}\u{2026}"));
-
     app.press("id:scan-progress").unwrap();
-    wait_for_status(&mut app, &format!("Scanning {root}\u{2026} 120 files"));
     assert_eq!(
         count_test_id(&app, "toast-card"),
         0,
@@ -1793,7 +1739,6 @@ fn a_scan_progresses_to_completion_with_a_success_toast() {
     );
 
     app.press("id:scan-progress-more").unwrap();
-    wait_for_status(&mut app, &format!("Scanning {root}\u{2026} 240 files"));
     assert_eq!(
         count_test_id(&app, "toast-card"),
         0,
@@ -1801,7 +1746,6 @@ fn a_scan_progresses_to_completion_with_a_success_toast() {
     );
 
     app.press("id:scan-complete").unwrap();
-    wait_for_status(&mut app, "Last scanned 12 min ago");
     app.wait_until(
         "the scan completion toast",
         Duration::from_secs(3),
@@ -1819,18 +1763,14 @@ fn a_scan_progresses_to_completion_with_a_success_toast() {
     );
 }
 
-/// A failed scan reports the service's reason as a persistent Error and
-/// clears the in-flight line.
+/// A failed scan reports the service's reason as a persistent Error.
 #[test]
 fn a_failed_scan_reports_an_error_toast_that_persists() {
     let mut app = start_scan_probe();
     app.press("id:scan-start").unwrap();
-    wait_for_status(&mut app, "Scanning /music/scan-probe\u{2026}");
     app.press("id:scan-progress").unwrap();
-    wait_for_status(&mut app, "Scanning /music/scan-probe\u{2026} 120 files");
 
     app.press("id:scan-fail").unwrap();
-    wait_for_status(&mut app, "Last scanned 12 min ago");
     app.wait_for("text:/Error:Scan failed:disk on fire/")
         .unwrap();
     assert_eq!(count_test_id(&app, "toast-card"), 1);
@@ -1842,35 +1782,26 @@ fn a_failed_scan_reports_an_error_toast_that_persists() {
     );
 }
 
-/// A cancelled scan publishes no outcome: the active set going false clears
-/// the line back to the last-scanned fallback and no toast appears.
+/// A cancelled scan publishes no outcome and no toast.
 #[test]
-fn a_cancelled_scan_falls_back_without_a_toast() {
+fn a_cancelled_scan_publishes_no_toast() {
     let mut app = start_scan_probe();
     app.press("id:scan-start").unwrap();
-    wait_for_status(&mut app, "Scanning /music/scan-probe\u{2026}");
     app.press("id:scan-progress").unwrap();
-    wait_for_status(&mut app, "Scanning /music/scan-probe\u{2026} 120 files");
 
     app.press("id:scan-cancel").unwrap();
-    wait_for_status(&mut app, "Last scanned 12 min ago");
     assert_eq!(count_test_id(&app, "toast-card"), 0);
     assert_eq!(text_of(&app, "toast-readout"), "toasts none");
 }
 
-/// A watcher scan requests nothing, so the line comes from the registered
-/// root whose active-set entry is true; its completion toasts the total too.
+/// A watcher scan requests nothing; its completion toasts the total.
 #[test]
-fn a_watcher_scan_lights_the_line_and_completes() {
+fn a_watcher_scan_completes_with_a_toast() {
     let root = display_of(WATCH_ROOT);
     let mut app = start_scan_probe();
-    wait_for_status(&mut app, "Last scanned 12 min ago");
 
     app.press("id:scan-watch-start").unwrap();
-    wait_for_status(&mut app, &format!("Scanning {root}\u{2026}"));
-
     app.press("id:scan-watch-complete").unwrap();
-    wait_for_status(&mut app, "Last scanned 12 min ago");
     app.wait_until(
         "the watcher scan's completion toast",
         Duration::from_secs(3),
@@ -1889,54 +1820,23 @@ fn a_watcher_scan_lights_the_line_and_completes() {
     );
 }
 
-/// The last-scanned label's coarse thresholds, each seeded through the
-/// store's `last_full_scan` and read from the titlebar.
-#[test]
-fn the_last_scan_label_reads_just_now() {
-    let mut app = Headless::start(scan_desktop(Root::of::<LastScanJustNowProbeApp>())).unwrap();
-    wait_for_status(&mut app, "Last scanned just now");
-}
-
-/// The coarse label is recomputed each tick: the manual clock moves past the
-/// minute threshold and the titlebar rewrites itself once.
-#[test]
-fn the_last_scan_label_advances_past_a_minute() {
-    let mut app = Headless::start(scan_desktop(Root::of::<LastScanJustNowProbeApp>())).unwrap();
-    wait_for_status(&mut app, "Last scanned just now");
-    app.run_for(Duration::from_secs(2)).unwrap();
-    wait_for_status(&mut app, "Last scanned 1 min ago");
-}
-
 /// A completed scan records its summary through the store and bumps the
-/// Library generation; the pump's sidebar rebuild reads the new stamp even
+/// Library generation; the sidebar's freshness row reads the new stamp even
 /// though the scan itself never wrote the signal.
 #[test]
-fn a_completed_scan_refreshes_the_last_scanned_label() {
+fn a_completed_scan_refreshes_the_last_scanned_readout() {
     let mut app = Headless::start(scan_desktop(Root::of::<ScanRefreshProbeApp>())).unwrap();
-    wait_for_status(&mut app, "Last scanned just now");
+    app.wait_for("id:player-bar").unwrap();
+    app.press("id:settings-open").unwrap();
+    app.wait_for("id:settings-library").unwrap();
+    app.wait_for("text:just now")
+        .expect("the seeded 30 s stamp reads fresh");
 
     app.press("id:scan-start").unwrap();
-    wait_for_status(&mut app, "Scanning /music/scan-probe\u{2026}");
     app.press("id:scan-refresh").unwrap();
-    wait_for_status(&mut app, "Last scanned 12 min ago");
     app.wait_for("text:/Success:Scan complete:120 tracks in/")
         .expect("the completion still toasts");
-}
-
-#[test]
-fn the_last_scan_label_reads_hours() {
-    let mut app = Headless::start(scan_desktop(Root::of::<LastScanHoursProbeApp>())).unwrap();
-    wait_for_status(&mut app, "Last scanned 3 hr ago");
-}
-
-#[test]
-fn the_last_scan_label_reads_days() {
-    let mut app = Headless::start(scan_desktop(Root::of::<LastScanDaysProbeApp>())).unwrap();
-    wait_for_status(&mut app, "Last scanned 3 days ago");
-}
-
-#[test]
-fn the_last_scan_label_reads_a_date_after_a_week() {
-    let mut app = Headless::start(scan_desktop(Root::of::<LastScanDateProbeApp>())).unwrap();
-    wait_for_status(&mut app, "Last scanned 2023-10-15");
+    app.wait_for("text:12 minutes ago")
+        .expect("the settings freshness row shows the recorded stamp");
+    assert_eq!(text_of(&app, "library-last-scan"), "12 minutes ago");
 }

@@ -12,7 +12,7 @@
 //! headless tests run the pump on a manual clock, and an expiry built on the
 //! system clock would never fire under `run_for`.
 
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use nsh_core::time::{Instant, now};
 use riff_backend::app::events::{NoticePayload, NoticeSeverity, NoticeSource};
@@ -285,46 +285,6 @@ impl ToastEvent {
     }
 }
 
-/// A wall-clock stamp as Unix milliseconds. A pre-epoch stamp reads as 0, so
-/// the coarse label clamps rather than panicking.
-pub(crate) fn system_millis(at: SystemTime) -> f64 {
-    at.duration_since(UNIX_EPOCH)
-        .map_or(0.0, |elapsed| elapsed.as_secs_f64() * 1000.0)
-}
-
-/// The titlebar's coarse relative age: "just now", minutes, hours, days,
-/// then a UTC `YYYY-MM-DD`. A stamp ahead of the clock (the clock moved
-/// back) clamps to "just now" instead of panicking on the negative elapsed
-/// time.
-// The elapsed time is checked non-negative and below each threshold before
-// the unit count is taken, so the truncating cast is the intended floor; a
-// fractional millisecond is meaningless in a wall-clock stamp.
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-pub(crate) fn coarse_age(now_ms: f64, stamp_ms: f64) -> String {
-    let elapsed = now_ms - stamp_ms;
-    if !elapsed.is_finite() || elapsed < 60_000.0 {
-        return "just now".to_owned();
-    }
-    if elapsed < 3_600_000.0 {
-        return format!("{} min ago", (elapsed / 60_000.0) as u64);
-    }
-    if elapsed < 86_400_000.0 {
-        return format!("{} hr ago", (elapsed / 3_600_000.0) as u64);
-    }
-    if elapsed < 604_800_000.0 {
-        let days = (elapsed / 86_400_000.0) as u64;
-        return if days == 1 {
-            "1 day ago".to_owned()
-        } else {
-            format!("{days} days ago")
-        };
-    }
-    chrono::DateTime::<chrono::Utc>::from_timestamp_millis(stamp_ms as i64).map_or_else(
-        || "just now".to_owned(),
-        |at| at.format("%Y-%m-%d").to_string(),
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -573,31 +533,5 @@ mod tests {
             titles(&toasts),
             vec![("Library scan", "paused"), ("Playback error", "sticky")]
         );
-    }
-
-    #[test]
-    fn a_coarse_age_reads_just_now_minutes_hours_days_then_a_date() {
-        let minute = 60_000.0;
-        let hour = 60.0 * minute;
-        let day = 24.0 * hour;
-        let now = 1_700_000_000_000.0;
-        assert_eq!(coarse_age(now, now), "just now");
-        assert_eq!(coarse_age(now, now - 59_000.0), "just now");
-        assert_eq!(coarse_age(now, now - minute), "1 min ago");
-        assert_eq!(coarse_age(now, now - 12.0 * minute), "12 min ago");
-        assert_eq!(coarse_age(now, now - 59.0 * minute), "59 min ago");
-        assert_eq!(coarse_age(now, now - hour), "1 hr ago");
-        assert_eq!(coarse_age(now, now - 3.0 * hour), "3 hr ago");
-        assert_eq!(coarse_age(now, now - 23.0 * hour), "23 hr ago");
-        assert_eq!(coarse_age(now, now - day), "1 day ago");
-        assert_eq!(coarse_age(now, now - 3.0 * day), "3 days ago");
-        assert_eq!(coarse_age(now, now - 6.0 * day), "6 days ago");
-        assert_eq!(coarse_age(8.0 * day, 0.0), "1970-01-01");
-    }
-
-    #[test]
-    fn a_future_stamp_clamps_to_just_now() {
-        assert_eq!(coarse_age(1_000.0, 5_000.0), "just now");
-        assert_eq!(coarse_age(f64::NAN, 0.0), "just now");
     }
 }

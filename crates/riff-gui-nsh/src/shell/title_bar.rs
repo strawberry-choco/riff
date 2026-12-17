@@ -2,11 +2,8 @@
 //! `show_titlebar`) — drag region first, then the controls that sit on top
 //! of it — with the platform's own bar hidden and its height reserved. The
 //! brand sits at the left, the search field on the window's center line,
-//! the status slot fills the cluster between them, and the Settings
-//! control sits at the right end. The status slot carries the scan line:
-//! the in-flight scan's folder and count, or the last scan's coarse age.
-//! Settled events live in the toast stack (`shell::toasts`), not in this
-//! pinned chrome line.
+//! and the Settings control sits at the right end. Settled events live in
+//! the toast stack (`shell::toasts`), never in this pinned chrome line.
 //!
 //! Under `TitleBarStyle::Hidden` the platform draws the system caption
 //! buttons inside the `title_bar().right` region (P0 correction 23), and
@@ -51,9 +48,9 @@ pub fn install_chrome() {
 }
 
 /// The strip: drag region first (the whole bar), then the children that
-/// take pointer events over their slice of it. The brand-and-status cluster
-/// fills the left, the settings flank fills the right, and the search field
-/// rides above both on a full-width layer centered on the strip. Centering
+/// take pointer events over their slice of it. The brand cluster fills the
+/// left, the settings flank fills the right, and the search field rides
+/// above both on a full-width layer centered on the strip. Centering
 /// the field on the strip itself — not on the leftover space between two
 /// flanks of unequal minimums — is what keeps it on the window's center
 /// line: the caption reservation inflates the right flank, so a field laid
@@ -63,12 +60,8 @@ pub fn install_chrome() {
 /// the settings flank's own padding, which reserves the caption buttons'
 /// width (as the chrome spike proved the widths report) while leaving the
 /// strip's padding box symmetric.
-pub fn bar(
-    model: Stored<UiModel>,
-    state: UiState,
-    search: &ElementRef,
-    focus: super::Focus,
-) -> impl IntoElement {
+pub fn bar(model: Stored<UiModel>, search: &ElementRef, focus: super::Focus) -> impl IntoElement {
+    let state = model.with(|m| m.signals());
     let palette = state.palette;
     // The clear control's one-shot focus request: the epoch remount drops
     // the field's focus, so the new input's first layout consumes this and
@@ -85,7 +78,7 @@ pub fn bar(
         .border_b(px(tokens::BORDER_HAIRLINE))
         .border_color(move || palette.get().line)
         .test_id("titlebar")
-        .child(left_cluster(palette, state))
+        .child(left_cluster(palette))
         // The field's own layer takes the whole strip's width, so the pill's
         // center is the strip's center whatever the flanks' minimums are.
         // The layer itself takes no pointer; the field inside it does.
@@ -105,14 +98,10 @@ pub fn bar(
         .child(right_flank(model, state, search, focus))
 }
 
-/// The left cluster: the brand, then the status line, on the left half of
-/// the strip. Its right padding is the field's half-width plus the gutter
-/// the in-flow layout used to leave, so the status line stops before the
-/// centered pill exactly where it stopped between the two flanks — the
-/// field's move to its own layer must not let a long notice run under it.
-/// The platform's left inset is this flank's padding, so the wordmark starts
+/// The left cluster: the brand, on the left half of the strip. The
+/// platform's left inset is this flank's padding, so the wordmark starts
 /// where the strip's own padding used to put it.
-fn left_cluster(palette: Signal<Palette>, state: UiState) -> impl IntoElement {
+fn left_cluster(palette: Signal<Palette>) -> impl IntoElement {
     view()
         .flex_1()
         .min_w(px(0.0))
@@ -120,10 +109,8 @@ fn left_cluster(palette: Signal<Palette>, state: UiState) -> impl IntoElement {
         .items_center()
         .gap(px(tokens::SPACE_LG))
         .pl(move || title_bar().left + px(tokens::SPACE_LG))
-        .pr(px(tokens::TITLEBAR_STATUS_RESERVE))
         .pointer_events(PointerEvents::BoxNone)
         .child(brand(palette))
-        .child(status(state))
 }
 
 /// The right flank: the Settings control at its end, under the centered
@@ -244,20 +231,6 @@ fn wordmark(palette: Signal<Palette>) -> impl IntoElement {
         .role_wordmark()
         .text_color(move || palette.get().brand_ink)
         .test_id("wordmark")
-}
-
-/// The status slot: the pump's scan line. While a scan runs it names the
-/// root and the batch count; otherwise it carries the last scan's coarse
-/// age. The pump compares strings, so a settled line repaints nothing.
-fn status(state: UiState) -> impl IntoElement {
-    let palette = state.palette;
-    text(move || state.scan_line.get())
-        .flex_1()
-        .min_w(px(0.0))
-        .role_label()
-        .truncate()
-        .text_color(move || palette.get().ink_3)
-        .test_id("status")
 }
 
 /// The global search field — the pill Ctrl+K focuses, now wired to the

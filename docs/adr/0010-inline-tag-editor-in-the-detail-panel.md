@@ -91,3 +91,10 @@ row says so in as many words. The tag editor's field placeholder keeps the terse
 `(different)`: it is a hint inside an empty input, where a sentence would read as
 a value the save might carry, and the readout above it has already said the
 sentence.
+
+## Amendment (2026-12-17) — tag outcomes no longer ride a titlebar status line
+
+The inline editor and its batch decisions stand. The titlebar status slot named
+above is retired in the nsh frontend (ADR 0022): a batch's outcome surfaces as
+the editor's inline status line and a settled Success or Error toast, and the
+per-request outcomes keep settling even when the selection leaves.

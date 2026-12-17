@@ -28,7 +28,7 @@
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use nsh_core::element::{Stored, set_interval};
 use riff_backend::app::MutexExt;
@@ -84,8 +84,6 @@ struct TickOutcome {
     smart_list_detail: Option<Option<crate::model::SmartListDetail>>,
     custom_list_total: Option<usize>,
     library_paths: Option<Arc<[crate::model::LibraryPathView]>>,
-    /// The rendered titlebar scan line when it moved.
-    scan_line: Option<String>,
     /// The settled outcomes this tick, each one toast.
     settled: Vec<ToastEvent>,
     cache_status: Option<String>,
@@ -111,14 +109,6 @@ struct StageStamp {
     query: String,
     track_sort: TrackSort,
     entity_desc: (bool, bool),
-}
-
-/// The in-flight scan the tick is following: its root and the last batch's
-/// cumulative count (absent until the first `Progress`).
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
-struct ScanTracker {
-    path: Option<PathBuf>,
-    files: Option<usize>,
 }
 
 /// One in-flight tag batch: the files still awaiting an outcome, oldest
@@ -177,15 +167,6 @@ pub(crate) struct PumpCache {
     cache_status: Option<String>,
     /// The tag edit batch the last tick drained.
     pub(crate) tag: TagBatch,
-    /// The scan the titlebar line follows, the last line it rendered, and
-    /// the last completed scan's stamp.
-    scan: ScanTracker,
-    scan_line: String,
-    last_scan: Option<SystemTime>,
-    /// The registered roots, cloned only when the known-root count moves:
-    /// a watcher scan lights the line through the same active set without a
-    /// `Progress` naming its path.
-    library_roots: Vec<PathBuf>,
 }
 
 impl PumpCache {
@@ -216,10 +197,6 @@ impl PumpCache {
             pass_status: None,
             cache_status: None,
             tag: TagBatch::default(),
-            scan: ScanTracker::default(),
-            scan_line: String::new(),
-            last_scan: None,
-            library_roots: Vec::new(),
         }
     }
 
@@ -414,9 +391,6 @@ pub fn install(model: Stored<UiModel>) {
         if let Some(paths) = outcome.library_paths {
             sigs.library_paths.set(paths);
         }
-        if let Some(line) = outcome.scan_line {
-            sigs.scan_line.set(line);
-        }
         if let Some(status) = outcome.cache_status {
             sigs.cache_status.set(Some(status));
         }
@@ -512,7 +486,6 @@ fn tick(
         smart_list_detail: None,
         custom_list_total: None,
         library_paths: None,
-        scan_line: None,
         settled: Vec::new(),
         cache_status: None,
         pass_progress: None,
@@ -557,14 +530,11 @@ fn tick(
                     library
                         .library_paths
                         .report_readiness(&path, LibraryStatus::Scanning { files_found });
-                    cache.scan.path = Some(path);
-                    cache.scan.files = Some(files_found);
                 }
                 ScanOutcome::Complete { path, total_files } => {
                     library
                         .library_paths
                         .report_readiness(&path, LibraryStatus::Scanned(total_files));
-                    cache.scan = ScanTracker::default();
                     outcome.settled.push(ToastEvent {
                         severity: riff_backend::app::events::NoticeSeverity::Success,
                         title: "Scan complete",
@@ -577,7 +547,6 @@ fn tick(
                     library
                         .library_paths
                         .report_readiness(&path, LibraryStatus::Idle);
-                    cache.scan = ScanTracker::default();
                     outcome.settled.push(ToastEvent {
                         severity: riff_backend::app::events::NoticeSeverity::Error,
                         title: "Scan failed",
@@ -588,14 +557,6 @@ fn tick(
         }
         sidebar_dirty = true;
     }
-    // A cancelled scan publishes nothing: the service's active set going
-    // false is the clear, so a stale tracker never pins the line up.
-    if let Some(path) = cache.scan.path.as_ref()
-        && !rt.scans.is_scanning(path)
-    {
-        cache.scan = ScanTracker::default();
-    }
-
     // 2. Playback: one lock, a cheap comparison, and — every tick, because
     //    it is a stamp comparison when nothing moved — the projection's
     //    `sync_playback` over the queue *by reference* (P0 correction 2; the
@@ -629,11 +590,6 @@ fn tick(
     {
         let library = rt.library.lock_or_recover();
         folder_roots = library.library_paths.paths().len();
-        // Registration has no Library generation bump, so the known-root
-        // count is the immediate detector; the paths are cloned only then.
-        if cache.library_roots.len() != folder_roots {
-            cache.library_roots = library.library_paths.paths().to_vec();
-        }
         if sidebar_dirty {
             use riff_backend::app::state::WatchState;
             path_views = Some(
@@ -803,10 +759,6 @@ fn tick(
             playlists: rows,
             last_scan: rt.session_views.last_scan(),
         };
-        // The line's fallback reads the same stamp the sidebar paints; a
-        // completed scan records it through the store and bumps the Library
-        // generation, so this build is the refresh.
-        cache.last_scan = view.last_scan;
         outcome.sidebar = Some(view);
     }
 
@@ -1001,44 +953,6 @@ fn tick(
     // outcome, so a stage in this plan may leave its loading block.
     if plan_moved {
         outcome.stage_plan = Some(Arc::from(plan));
-    }
-
-    // 8b. The scan line: render the one string the titlebar shows from the
-    //     tracker the early drain filled. A watcher scan shares the service's
-    //     active set, so a registered root can light the line without a
-    //     `Progress` naming it.
-    let active = cache
-        .scan
-        .path
-        .as_ref()
-        .filter(|path| rt.scans.is_scanning(path))
-        .map(|path| (path.clone(), cache.scan.files))
-        .or_else(|| {
-            cache
-                .library_roots
-                .iter()
-                .find(|path| rt.scans.is_scanning(path))
-                .map(|path| (path.clone(), None))
-        });
-    let line = if let Some((path, files)) = active {
-        match files {
-            Some(files) => format!("Scanning {}\u{2026} {files} files", path.display()),
-            None => format!("Scanning {}\u{2026}", path.display()),
-        }
-    } else if let Some(last_scan) = cache.last_scan {
-        format!(
-            "Last scanned {}",
-            crate::bridge::toasts::coarse_age(
-                nsh_core::time::unix_ms(),
-                crate::bridge::toasts::system_millis(last_scan),
-            )
-        )
-    } else {
-        String::new()
-    };
-    if cache.scan_line != line {
-        cache.scan_line.clone_from(&line);
-        outcome.scan_line = Some(line);
     }
 
     // 8c. The background services' settled reports: the ReplayGain pass's

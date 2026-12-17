@@ -257,7 +257,7 @@ fn playlists_header(state: UiState) -> impl IntoElement {
                 .role_label()
                 .text_color(move || palette.get().ink_3),
         )
-        .child(
+        .child(tab_ring(
             view()
                 .on_press(move || {
                     state.playlist_creating.update(|open| *open = !*open);
@@ -272,7 +272,8 @@ fn playlists_header(state: UiState) -> impl IntoElement {
                 .child(icon(Icon::Plus, tokens::ICON_INLINE, move || {
                     palette.get().ink_2
                 })),
-        )
+            palette,
+        ))
 }
 
 /// The inline create row: a name field and Create/Cancel, with the refusal
@@ -288,7 +289,7 @@ fn create_row(model: Stored<UiModel>, state: UiState) -> AnyElement {
         .flex_col()
         .gap(px(tokens::SPACE_XS))
         .test_id("playlist-create-row")
-        .child(
+        .child(tab_ring(
             input()
                 .value(draft)
                 .on_change(move |text: &str| write.set(text.to_owned()))
@@ -303,12 +304,13 @@ fn create_row(model: Stored<UiModel>, state: UiState) -> AnyElement {
                 .rounded(px(tokens::RADIUS_SM))
                 .bg(move || palette.get().surface_2)
                 .text_color(move || palette.get().ink),
-        )
+            palette,
+        ))
         .child(
             view()
                 .flex_row()
                 .gap(px(tokens::SPACE_SM))
-                .child(
+                .child(tab_ring(
                     view()
                         .on_press(move || create_playlist(model, state))
                         .test_id("playlist-create-commit")
@@ -322,8 +324,9 @@ fn create_row(model: Stored<UiModel>, state: UiState) -> AnyElement {
                                 .role_label()
                                 .text_color(move || palette.get().on_brand),
                         ),
-                )
-                .child(
+                    palette,
+                ))
+                .child(tab_ring(
                     view()
                         .on_press(move || {
                             state.playlist_creating.set(false);
@@ -342,7 +345,8 @@ fn create_row(model: Stored<UiModel>, state: UiState) -> AnyElement {
                                 .role_label()
                                 .text_color(move || palette.get().ink_2),
                         ),
-                ),
+                    palette,
+                )),
         )
         .child(dynamic(move || {
             crate::screens::playlists::error_line(state)
@@ -397,7 +401,7 @@ fn smart_lists_header(model: Stored<UiModel>, state: UiState) -> impl IntoElemen
                 .flex_row()
                 .items_center()
                 .gap(px(tokens::HEADER_TARGET_GAP))
-                .child(
+                .child(tab_ring(
                     view()
                         .on_press(move || {
                             crate::screens::smart_playlists::editor::create_new(state);
@@ -411,8 +415,9 @@ fn smart_lists_header(model: Stored<UiModel>, state: UiState) -> impl IntoElemen
                         .child(icon(Icon::Plus, tokens::ICON_INLINE, move || {
                             palette.get().ink_2
                         })),
-                )
-                .child(
+                    palette,
+                ))
+                .child(tab_ring(
                     view()
                         .on_press(move || toggle_smart_lists(model))
                         .test_id("smart-lists-collapse")
@@ -435,15 +440,16 @@ fn smart_lists_header(model: Stored<UiModel>, state: UiState) -> impl IntoElemen
                             };
                             icon(glyph, tokens::ICON_INLINE, move || palette.get().ink_2)
                         })),
-                ),
+                    palette,
+                )),
         )
 }
 
 /// A nav row: the egui `tree_row`'s anatomy — leading glyph, label, the
 /// live count right-aligned in muted ink — with the selection writes and
 /// the two highlights. The selection band paints the egui row's selected
-/// fill (`surface_3` at rest) while [`is_active`] names the row; the
-/// traversal ring paints while the key map's focus names it. The
+/// fill (`surface_3` at rest and under hover) while [`is_active`] names the
+/// row; the traversal ring paints while the key map's focus names it. The
 /// accessibility state carries the selection, the band's same fact.
 fn nav_row(
     model: Stored<UiModel>,
@@ -457,6 +463,7 @@ fn nav_row(
     let label = row.label.clone();
     let active_target = row.target.clone();
     let active = move || is_active(state.nav.get(), &active_target);
+    let hover_active = active.clone();
     let label_target = row.target.clone();
     let label_active = move || is_active(state.nav.get(), &label_target);
     let selected_a11y = active.clone();
@@ -493,7 +500,15 @@ fn nav_row(
             }
         })
         .hover_wash()
-        .hover(|s| s.bg(move || palette.get().row_hover))
+        .hover(|s| {
+            s.bg(move || {
+                if hover_active() {
+                    palette.get().surface_3
+                } else {
+                    palette.get().row_hover
+                }
+            })
+        })
         .child(leading)
         .child(
             text(move || row.label.clone())
@@ -555,8 +570,10 @@ fn custom_list_menu(model: Stored<UiModel>, state: UiState, id: PlaylistId, at: 
 
 /// Whether the row's selection is live, the egui sidebar's highlight
 /// contract: a LIBRARY row only while the Library view stands in Library
-/// browse mode with no list opened over it, the Folders row while the
-/// Folders mode does, a list row while that list is the one opened.
+/// browse mode with no list opened over it; the Folders row while Folders
+/// browse mode does and no list is opened over it; a list row while the
+/// Library view stands and that list is the one opened. No row is active
+/// while Settings stands, whatever list was left open behind it.
 fn is_active(nav: NavView, target: &SidebarTarget) -> bool {
     match target {
         SidebarTarget::Section(section) => {
@@ -566,16 +583,21 @@ fn is_active(nav: NavView, target: &SidebarTarget) -> bool {
                 && nav.library_section == *section
         }
         SidebarTarget::Folders => {
-            nav.view_mode == ViewMode::Library && nav.browse_mode == BrowseMode::Folders
+            nav.view_mode == ViewMode::Library
+                && nav.browse_mode == BrowseMode::Folders
+                && nav.open.is_none()
         }
         SidebarTarget::SmartList(kind) => {
-            matches!(&nav.open, Some(OpenedList::SmartList(open)) if open == kind)
+            nav.view_mode == ViewMode::Library
+                && matches!(&nav.open, Some(OpenedList::SmartList(open)) if open == kind)
         }
         SidebarTarget::CustomList(id) => {
-            matches!(&nav.open, Some(OpenedList::CustomList(open)) if open == id)
+            nav.view_mode == ViewMode::Library
+                && matches!(&nav.open, Some(OpenedList::CustomList(open)) if open == id)
         }
         SidebarTarget::Playlist(id) => {
-            matches!(&nav.open, Some(OpenedList::Playlist(open)) if open == id)
+            nav.view_mode == ViewMode::Library
+                && matches!(&nav.open, Some(OpenedList::Playlist(open)) if open == id)
         }
     }
 }
@@ -613,11 +635,8 @@ pub(crate) fn apply(model: Stored<UiModel>, target: SidebarTarget) {
     crate::screens::smart_playlists::editor::close(state);
     let nav_signal = state.nav;
     let mut nav = nav_signal.get();
-    // The four Library-landing rows clear the search in the session *and*
-    // in the render mirror: a stale mirror would keep the listing unfiltered
-    // while Escape still saw a needle to consume. A playlist row opens over
-    // the library without landing on it, so it keeps the query.
-    let lands_on_library = !matches!(&target, SidebarTarget::Playlist(_));
+    // Every row lands on the Library view; a playlist row keeps the needle
+    // it was typed as and opens its list over that filtered library.
     nav = model.with(|m| {
         let mut library = m.rt.library.lock_or_recover();
         let open = match &target {
@@ -639,16 +658,23 @@ pub(crate) fn apply(model: Stored<UiModel>, target: SidebarTarget) {
                 land_on_library(&mut library, false);
                 Some(OpenedList::CustomList(id.clone()))
             }
-            // The egui row's Open is slots only: no view field moves, the
-            // list draws over whatever the Library view stands in.
-            SidebarTarget::Playlist(id) => Some(OpenedList::Playlist(id.clone())),
+            // A playlist opens over the Library view: the row lands it first
+            // — leaving Settings or Folders like every other row — but keeps
+            // the typed needle, so the list draws over the filtered library.
+            SidebarTarget::Playlist(id) => {
+                land_on_library(&mut library, true);
+                Some(OpenedList::Playlist(id.clone()))
+            }
         };
         m.open = open.clone();
         nav.open = open;
         crate::model::mirror_view_fields(&library, &mut nav);
         nav
     });
-    if lands_on_library {
+    // The four section rows clear the search in the session *and* in the
+    // render mirror: a stale mirror would keep the listing unfiltered while
+    // Escape still saw a needle to consume. A playlist row keeps its query.
+    if !matches!(&target, SidebarTarget::Playlist(_)) {
         crate::screens::library::search::clear(model, state);
     }
     nav_signal.set(nav);

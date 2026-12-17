@@ -183,6 +183,7 @@ pub fn row_of(
 
 /// The row inside a user playlist: the same anatomy plus the menu's Remove
 /// from Playlist item, which acts on `playlist`.
+#[allow(clippy::too_many_lines)]
 pub fn row_of_in(
     model: Stored<UiModel>,
     state: UiState,
@@ -200,6 +201,7 @@ pub fn row_of_in(
         move || selection.get().as_ref() == Some(&facts().id)
     };
     let selected_a11y = selected.clone();
+    let hover_selected = selected.clone();
     // The egui row's now-playing fact: this row IS the player's current
     // track (the indicator paints whether or not playback is running, the
     // egui `is_current`).
@@ -278,7 +280,16 @@ pub fn row_of_in(
             }
         })
         .hover_wash()
-        .hover(|s| s.bg(move || palette.get().row_hover))
+        .hover(|s| {
+            let selected = hover_selected.clone();
+            s.bg(move || {
+                if selected() {
+                    palette.get().surface_3
+                } else {
+                    palette.get().row_hover
+                }
+            })
+        })
         .on_press(move |event: &PressEvent| {
             let row = press_facts();
             select_track(model, row.id.clone());

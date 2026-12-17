@@ -349,6 +349,7 @@ fn folder_row(
     let selected_target = path_buf.clone();
     let selected = move || selected_path.get().as_deref() == Some(selected_target.as_path());
     let selected_a11y = selected.clone();
+    let hover_selected = selected.clone();
     let focused = move || {
         focus.is(Slot::Stage {
             column: 0,
@@ -377,7 +378,16 @@ fn folder_row(
             }
         })
         .hover_wash()
-        .hover(|s| s.bg(move || palette.get().row_hover))
+        .hover(|s| {
+            let selected = hover_selected.clone();
+            s.bg(move || {
+                if selected() {
+                    palette.get().surface_3
+                } else {
+                    palette.get().row_hover
+                }
+            })
+        })
         .on_press(move |event: &PressEvent| {
             if event.clicks == 2 {
                 let ids = model.with(|m| {

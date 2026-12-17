@@ -272,19 +272,40 @@ fn the_dark_slots_match_the_egui_store() {
     assert_eq!(p.focus_ring, rgba(0xa78b_faff).to_hsla());
 }
 
-/// The light family's chosen exceptions: the muted ink rungs, `warning` and
-/// `error` are picked against the light surfaces directly, not mirrored —
+/// The light family's chosen exceptions: the muted ink rungs and the status
+/// colors are picked against the light surfaces directly, not mirrored —
 /// the ADR's documented carve-out.
 #[test]
 fn the_light_exceptions_match_the_egui_store() {
     let p = Palette::light();
     assert_eq!(p.ink_2, rgba(0x4747_40ff).to_hsla());
     assert_eq!(p.ink_3, rgba(0x5e5e_55ff).to_hsla());
+    assert_eq!(p.success, rgba(0x1580_3dff).to_hsla());
+    assert_eq!(p.info, rgba(0x1d4e_d8ff).to_hsla());
     assert_eq!(p.warning, rgba(0x854d_0eff).to_hsla());
     assert_eq!(p.error, rgba(0x991b_1bff).to_hsla());
     assert_eq!(p.focus_ring, rgba(0x6d28_d9ff).to_hsla());
     // The wash rides the brand hue in both families, at unchanged coverage.
     assert_eq!(p.row_hover, rgba(0xf082_1e18).to_hsla());
+}
+
+/// Success and info paint marks rather than text, so each clears the 3:1
+/// non-text floor on the plane it sits on — the variant's own `surface_2`.
+/// The light family's deep pair is the fix for the ported bright values,
+/// which read 1.75:1 and 2.83:1 on `#e0e2e4`; the High Contrast variants
+/// inherit their base's marks.
+#[test]
+fn status_marks_clear_the_ui_floor_on_their_surface() {
+    for variant in Variant::ALL {
+        let p = Palette::of(variant);
+        for (name, mark) in [("success", p.success), ("info", p.info)] {
+            let ratio = mark.contrast_ratio(p.surface_2);
+            assert!(
+                ratio >= 3.0,
+                "{variant:?}: {name} on surface_2 reads {ratio:.2}:1, under the 3:1 UI floor"
+            );
+        }
+    }
 }
 
 /// The family flags a themed surface branches on.

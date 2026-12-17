@@ -423,6 +423,7 @@ fn entity_row(
         }
     };
     let selected_a11y = selected.clone();
+    let hover_selected = selected.clone();
     let press_facts = facts.clone();
     let press_kind = kind.clone();
     let menu_facts = facts.clone();
@@ -455,7 +456,16 @@ fn entity_row(
             }
         })
         .hover_wash()
-        .hover(|s| s.bg(move || palette.get().row_hover))
+        .hover(|s| {
+            let selected = hover_selected.clone();
+            s.bg(move || {
+                if selected() {
+                    palette.get().surface_3
+                } else {
+                    palette.get().row_hover
+                }
+            })
+        })
         .on_press(move || {
             if let Some((level, selection)) =
                 press_facts().and_then(|row| selection_at(&press_kind, &row.key))

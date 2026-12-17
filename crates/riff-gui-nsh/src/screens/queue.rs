@@ -25,7 +25,7 @@ use crate::components::button::{self, Density, Weight};
 use crate::components::track_row::text_tooltip;
 use crate::shell::{Focus, Slot};
 use crate::theme::icons::{Icon, icon};
-use crate::theme::motion::MotionWash;
+use crate::theme::motion::{MotionWash, RevealOnHover};
 use crate::theme::tokens;
 use crate::theme::type_roles::TypeRole;
 
@@ -139,11 +139,10 @@ fn header(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                 )
                 .child(dynamic(move || {
                     let playback = state.playback.get();
-                    // An empty queue (no current track, nothing upcoming) has
-                    // nothing to clear and the empty copy below already
-                    // explains it, so the header keeps only its title rather
-                    // than a dead verb (F14).
-                    if playback.current.is_none() && playback.up_next_total == 0 {
+                    // With nothing upcoming there is nothing to clear, whether
+                    // or not a current track is playing (F24); the header
+                    // keeps only its title rather than a dead verb.
+                    if playback.up_next_total == 0 {
                         return view().into_element();
                     }
                     let playing = playback.current.is_some();
@@ -187,9 +186,10 @@ fn clear_confirm_band(model: Stored<UiModel>, state: UiState) -> AnyElement {
         return view().into_element();
     }
     let playback = state.playback.get();
-    // The queue emptied while the band was armed: there is nothing to confirm,
-    // so render nothing rather than a band that would clear nothing (F14).
-    if playback.current.is_none() && playback.up_next_total == 0 {
+    // Nothing upcoming remains to confirm (F24): a current track with zero
+    // upcoming would otherwise ask "Clear 0 upcoming?", so render nothing
+    // rather than a band that would clear nothing.
+    if playback.up_next_total == 0 {
         return view().into_element();
     }
     let question = match playback.current {
@@ -397,8 +397,14 @@ pub(crate) fn up_next_row(
                 transparent_black()
             }
         })
-        .hover_wash()
-        .hover(|s| s.bg(move || palette.get().row_hover));
+        .hover_wash();
+    // The pinned current row keeps its raised band while hovered; only
+    // upcoming rows wash on hover (F7).
+    let row = if is_current {
+        row
+    } else {
+        row.hover(|s| s.bg(move || palette.get().row_hover))
+    };
     // A single press selects the row by moving the traversal cursor; the
     // second press of a pair plays it now. The pinned current row has
     // nothing to play and stays inert.
@@ -513,7 +519,7 @@ fn remove_action(
     position: usize,
     palette: Signal<crate::theme::Palette>,
 ) -> impl IntoElement {
-    view()
+    let remove = view()
         .on_press(move || crate::menus::track::remove_upcoming(model, position))
         .test_id("queue-remove")
         .label("Remove from queue")
@@ -524,7 +530,10 @@ fn remove_action(
         .hover(|s| s.bg(move || palette.get().row_hover))
         .child(icon(Icon::Close, tokens::ICON_INLINE, move || {
             palette.get().ink_2
-        }))
+        }));
+    // The remove target is a native Tab stop with the shared reserved-border
+    // ring, revealed by the row's hover or keyboard focus (F3).
+    crate::shell::tab_ring(remove, palette)
 }
 
 /// Escape closes the floating panel and reports so; the dispatcher then

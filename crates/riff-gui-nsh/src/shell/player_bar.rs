@@ -20,6 +20,7 @@ use crate::bridge::UiModel;
 use crate::bridge::covers::COVER_THUMB;
 use crate::bridge::state::UiState;
 use crate::components::cover::{self, Placeholder};
+use crate::components::track_row::text_tooltip;
 use crate::theme::icons::{Icon, icon};
 use crate::theme::motion::MotionWash;
 use crate::theme::palette::BRAND_GRADIENT;
@@ -111,6 +112,17 @@ fn info(
         .on_press(move || pointer_now_playing(model, state, ChromeSlot::Info, search))
         .test_id("player-now-playing")
         .label(move || now_playing_label(state.playback.get().current))
+        .tooltip(
+            dynamic(move || {
+                text_tooltip(
+                    palette,
+                    "player-now-playing-tooltip",
+                    now_playing_label(state.playback.get().current),
+                )
+                .into_element()
+            })
+            .into_element(),
+        )
         .w(px(tokens::PLAYERBAR_NOW_PLAYING_W))
         .min_w(px(0.0))
         .flex_shrink(1.0)

@@ -473,28 +473,33 @@ fn tag_section(
         .children(rows.into_iter().map(move |row| tag_row(palette, row)))
 }
 
-/// The pencil the Inline Tag Editor opens from.
+/// The pencil the Inline Tag Editor opens from. A Tab stop: the shared
+/// reserved-border ring paints on focus-visible, so the stop is visible and
+/// focus never shifts the geometry.
 fn edit_control(
     model: Stored<UiModel>,
     state: UiState,
     edit: Option<TagEditTarget>,
 ) -> impl IntoElement {
     let palette = state.palette;
-    view()
-        .on_press(move || {
-            if let Some(target) = edit.clone() {
-                tag_editor::begin(model, target);
-            }
-        })
-        .test_id("tag-edit-open")
-        .label("Edit tags")
-        .p(px(tokens::SPACE_XS))
-        .rounded(px(tokens::RADIUS_SM))
-        .hover_wash()
-        .hover(|s| s.bg(move || palette.get().row_hover))
-        .child(icon(Icon::Pencil, tokens::ICON_INLINE, move || {
-            palette.get().ink_2
-        }))
+    crate::shell::tab_ring(
+        view()
+            .on_press(move || {
+                if let Some(target) = edit.clone() {
+                    tag_editor::begin(model, target);
+                }
+            })
+            .test_id("tag-edit-open")
+            .label("Edit tags")
+            .p(px(tokens::SPACE_XS))
+            .rounded(px(tokens::RADIUS_SM))
+            .hover_wash()
+            .hover(|s| s.bg(move || palette.get().row_hover))
+            .child(icon(Icon::Pencil, tokens::ICON_INLINE, move || {
+                palette.get().ink_2
+            })),
+        palette,
+    )
 }
 
 /// One tag row: the field's muted label over its line. A value the tracks
@@ -527,15 +532,20 @@ fn tag_row(palette: Signal<crate::theme::Palette>, row: TagRow) -> impl IntoElem
                 .test_id("inspector-tag"),
         )
         .when_some(detail, move |row, detail| {
-            row.tooltip(detail_bubble(palette, detail).into_element())
+            row.tooltip(bubble(palette, "inspector-tag-detail", detail).into_element())
         })
 }
 
-/// The bubble a mixed row raises: the values the album's tracks carry, which
-/// the row could not hold. A surface riff draws is flat — a `Lamp Wash`
-/// panel with a hairline edge and no shadow — and it wraps at
-/// [`tokens::TOOLTIP_MAX_W`] rather than stretching the inspector.
-fn detail_bubble(palette: Signal<crate::theme::Palette>, detail: String) -> impl IntoElement {
+/// The bubble a tooltip raises when a row cannot hold what it reads: the
+/// values an album's tracks disagree on, or a detail value longer than the
+/// row's line. A surface riff draws is flat — a `Lamp Wash` panel with a
+/// hairline edge and no shadow — and it wraps at [`tokens::TOOLTIP_MAX_W`]
+/// rather than stretching the inspector.
+fn bubble(
+    palette: Signal<crate::theme::Palette>,
+    test_id: &'static str,
+    value: String,
+) -> impl IntoElement {
     view()
         .max_w(px(tokens::TOOLTIP_MAX_W))
         .p(px(tokens::SPACE_MD))
@@ -543,9 +553,9 @@ fn detail_bubble(palette: Signal<crate::theme::Palette>, detail: String) -> impl
         .border(px(tokens::BORDER_HAIRLINE))
         .border_color(move || palette.get().border)
         .bg(move || palette.get().surface_2)
-        .test_id("inspector-tag-detail")
+        .test_id(test_id)
         .child(
-            text(move || detail.clone())
+            text(move || value.clone())
                 .role_label()
                 .text_color(move || palette.get().ink_2),
         )
@@ -568,12 +578,15 @@ fn details_view(
         .children(rows.into_iter().map(move |row| detail_row(palette, row)))
 }
 
-/// One detail row: the muted label over the value.
+/// One detail row: the muted label over the value. The value truncates, and
+/// the row's tooltip raises the full value, so nothing the readout carries
+/// is hidden behind the ellipsis (a long Path is the common case).
 fn detail_row(
     palette: Signal<crate::theme::Palette>,
     row: (&'static str, String),
 ) -> impl IntoElement {
     let (label, value) = row;
+    let tooltip_value = value.clone();
     view()
         .flex_col()
         .gap(px(tokens::SPACE_XS))
@@ -587,24 +600,38 @@ fn detail_row(
                 .role_body()
                 .truncate()
                 .text_color(move || palette.get().ink)
-                .test_id("inspector-detail"),
+                .test_id("inspector-detail")
+                .tooltip(bubble(palette, "inspector-detail-tooltip", tooltip_value).into_element()),
         )
 }
 
 /// The track readout: the track's own values, the compact shape the egui
-/// `track_inspector` served.
+/// `track_inspector` served. The tag block runs through [`TagDraft`], the
+/// same field order the editor spells, and carries the five fields the cover
+/// does not already headline (Title and Artist stay out: they are the cover's
+/// headline and subtitle, and repeating them here would read the same fact
+/// twice).
 fn track_readout(track: &Track) -> Readout {
+    let draft = TagDraft::of_track(track);
+    let field = |index: usize| {
+        let value = draft.field(index);
+        if value.is_empty() {
+            None
+        } else {
+            Some(value.to_owned())
+        }
+    };
     Readout {
         kind: ReadoutKind::Track,
         title: track.metadata.display_title(&track.file_path),
         subtitle: track.metadata.display_artist(),
         art: Some(track.id.clone()),
         tags: vec![
-            tag_field("Title", track.metadata.title.clone()),
-            tag_field("Artist", track.metadata.artist.clone()),
-            tag_field("Album", track.metadata.album.clone()),
-            tag_field("Genre", track.metadata.genre.clone()),
-            tag_field("Year", track.metadata.year.map(|year| year.to_string())),
+            tag_field("Album", field(2)),
+            tag_field("Album artist", field(3)),
+            tag_field("Genre", field(4)),
+            tag_field("Year", field(5)),
+            tag_field("Track number", field(6)),
         ],
         details: vec![
             ("Plays", track.play_count.to_string()),
@@ -726,9 +753,12 @@ fn genre_readout(views: &mut SessionViews, genre: &str) -> Option<Readout> {
 
 /// The album's tag rows: each field aggregated over every track of the album
 /// through the one aggregation the editor's draft also uses ([`TagDraft`]),
-/// then narrowed to the five rows the panel shows. A field the tracks
+/// then ordered as the editor spells them but narrowed to the seven the
+/// readout shows (the gains and peaks stay editor-only). A field the tracks
 /// disagree on keeps the per-track drafts too, because the aggregate blanks
-/// the value and the row's tooltip has to name what replaced it.
+/// the value and the row's tooltip has to name what replaced it. The first
+/// five keep the panel's original order — the first mixed-title row after
+/// Title is the row the tag_section-equivalent tooltip test drives from.
 fn album_tag_rows(tracks: &[Track]) -> Vec<TagRow> {
     let draft = TagDraft::of_album(tracks);
     let per_track: Vec<TagDraft> = tracks.iter().map(TagDraft::of_track).collect();
@@ -736,8 +766,10 @@ fn album_tag_rows(tracks: &[Track]) -> Vec<TagRow> {
         (0usize, "Title"),
         (1, "Artist"),
         (2, "Album"),
+        (3, "Album artist"),
         (4, "Genre"),
         (5, "Year"),
+        (6, "Track number"),
     ]
     .into_iter()
     .map(|(index, label)| TagRow {

@@ -12,7 +12,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use nsh_core::element::Styled;
+use nsh_core::element::{Interactive, Styled};
 use nsh_core::prelude::{
     Keyframe, KeyframeTiming, Motion, MotionChannel, MotionSpec, motion, reduce_motion,
 };
@@ -66,20 +66,31 @@ pub trait MotionWash: Styled {
                 tokens::MOTION_DEFAULT_MS
             })
     }
+}
 
-    /// A resting-faded control that reveals while its row is hovered or the
-    /// keyboard focus reaches it: the small remove target in a track row, an
-    /// icon that reads as part of the row until the pointer or the cursor
-    /// asks for it. The element sits in a group (the row's `.group()`).
+impl<T: Styled> MotionWash for T {}
+
+/// A resting-faded control that reveals while its row is hovered or the
+/// keyboard focus reaches it, and while the control itself holds
+/// focus-visible: the small remove target in a track row, an icon that reads
+/// as part of the row until the pointer or the cursor asks for it. The
+/// element sits in a group (the row's `.group()`).
+///
+/// Separate from [`MotionWash`] because only a control that takes interaction
+/// has a focus-visible state of its own to reveal it; the wash stays on any
+/// styled element.
+pub trait RevealOnHover: Styled + Interactive {
+    /// The rest-and-reveal opacity on this control.
     #[must_use]
     fn reveal_on_hover(self) -> Self {
         self.opacity(0.0)
             .group_hover(|s| s.opacity(1.0))
             .group_focus_visible(|s| s.opacity(1.0))
+            .focus_visible(|s| s.opacity(1.0))
     }
 }
 
-impl<T: Styled> MotionWash for T {}
+impl<T: Styled + Interactive> RevealOnHover for T {}
 
 /// The toast card's arrival: a 120 ms fade plus a 6 px rise, or nothing at
 /// all under Reduce Motion. Lives in the store because the token sweeps ban

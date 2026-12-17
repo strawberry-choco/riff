@@ -6303,6 +6303,43 @@ fn the_pinned_current_row_refuses_promote_and_remove() {
         .expect("Space on the pinned row never falls through to global play/pause");
 }
 
+/// The remove control rests invisible until its row is hovered or it holds
+/// focus itself. Direct Tab focus must reveal the control and its reserved
+/// ring; group focus alone does not cover it.
+#[test]
+fn tab_focus_reveals_the_queue_remove_control_and_its_ring() {
+    let expected = ring_color(riff_gui_nsh::theme::Palette::dark());
+    let (mut app, borders) = queue_ring_probe();
+
+    app.press_key("ctrl+u").unwrap();
+    app.wait_for("id:queue-row >> nth=2").unwrap();
+    let remove = "id:queue-panel >> id:queue-row >> nth=2 >> id:queue-remove";
+    assert_eq!(
+        app.screen().view_style(remove).unwrap().unwrap().opacity,
+        0.0,
+        "the remove control rests invisible"
+    );
+
+    let focused = tab_until_ring(&mut app, &borders, remove, expected);
+    assert_eq!(
+        top_border(&borders, focused),
+        expected,
+        "direct Tab focus paints the remove control's ring"
+    );
+    app.wait_until(
+        "direct focus reveals the remove control",
+        Duration::from_secs(2),
+        move |screen| {
+            screen
+                .view_style(remove)
+                .ok()
+                .flatten()
+                .is_some_and(|style| style.opacity > 0.9)
+        },
+    )
+    .unwrap();
+}
+
 #[test]
 fn the_queue_clear_control_rings_and_clears_only_upcoming() {
     let expected = ring_color(riff_gui_nsh::theme::Palette::dark());

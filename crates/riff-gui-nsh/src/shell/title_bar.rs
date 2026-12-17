@@ -19,6 +19,8 @@ use nsh_core::element::desktop::{current_window, title_bar};
 use nsh_core::element::{ImageSrc, svg};
 use nsh_core::prelude::*;
 
+use riff_backend::app::state::ViewMode;
+
 use crate::APP_NAME;
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
@@ -191,7 +193,9 @@ fn details_toggle(
 }
 
 /// The Settings control: the gear alone at the bar's right end, the
-/// affordance the sidebar footer used to carry.
+/// affordance the sidebar footer used to carry. Its glyph takes the brand
+/// ink while Settings stands, so the chrome names the open surface even
+/// though the bar itself stays pinned.
 fn settings_button(
     model: Stored<UiModel>,
     state: UiState,
@@ -208,7 +212,11 @@ fn settings_button(
         .hover_wash()
         .hover(|s| s.bg(move || palette.get().row_hover))
         .child(icon(Icon::Settings, tokens::ICON_CHROME, move || {
-            palette.get().ink_2
+            if state.nav.get().view_mode == ViewMode::Settings {
+                palette.get().brand_ink
+            } else {
+                palette.get().ink_2
+            }
         }));
     tab_ring(ring(button, ChromeSlot::Settings, focus, palette), palette)
 }

@@ -72,6 +72,8 @@ fn header(model: Stored<UiModel>, state: UiState) -> AnyElement {
         return view().into_element();
     };
     let count = detail.rows.len();
+    let playable = valid_ids(&detail);
+    let empty = playable.is_empty();
     let play_detail = detail.clone();
     let shuffle_detail = detail.clone();
     let rename_name = detail.name.clone();
@@ -96,22 +98,20 @@ fn header(model: Stored<UiModel>, state: UiState) -> AnyElement {
                 .test_id("playlist-count"),
         )
         .child(view().flex_1())
-        .child(button::text(
+        .child(header_action(
             palette,
             "playlist-play",
             "Play playlist",
             "Play",
-            Weight::Secondary,
-            Density::Dense,
+            empty,
             move || crate::menus::play_batch(model, valid_ids(&play_detail)),
         ))
-        .child(button::text(
+        .child(header_action(
             palette,
             "playlist-shuffle",
             "Shuffle playlist",
             "Shuffle",
-            Weight::Secondary,
-            Density::Dense,
+            empty,
             move || crate::menus::shuffle_batch(model, valid_ids(&shuffle_detail)),
         ))
         .child(icon_action(
@@ -137,6 +137,42 @@ fn header(model: Stored<UiModel>, state: UiState) -> AnyElement {
             },
         ))
         .into_element()
+}
+
+/// A header verb in the dense recipe, dimmed and inert when the playlist has
+/// nothing to play: the empty list's Play and Shuffle say so instead of
+/// starting a batch with no tracks.
+fn header_action(
+    palette: Signal<crate::theme::Palette>,
+    id: &'static str,
+    label: &'static str,
+    text_label: &'static str,
+    disabled: bool,
+    on_press: impl Fn() + 'static,
+) -> impl IntoElement {
+    tab_ring(
+        view()
+            .on_press(on_press)
+            .test_id(id)
+            .label(label)
+            .disabled(disabled)
+            .flex_row()
+            .items_center()
+            .justify_center()
+            .px(px(tokens::SPACE_SM))
+            .py(px(tokens::SPACE_XS))
+            .rounded(px(tokens::RADIUS_SM))
+            .hover_wash()
+            .hover(|s| s.bg(move || palette.get().row_hover))
+            .child(text(text_label).role_label().text_color(move || {
+                if disabled {
+                    palette.get().ink_3
+                } else {
+                    palette.get().ink_2
+                }
+            })),
+        palette,
+    )
 }
 
 fn icon_action(
@@ -177,7 +213,7 @@ fn rename_band(model: Stored<UiModel>, state: UiState) -> AnyElement {
         .px(px(tokens::SPACE_LG))
         .pb(px(tokens::SPACE_MD))
         .test_id("playlist-rename-band")
-        .child(
+        .child(tab_ring(
             input()
                 .value(draft)
                 .on_change(move |text: &str| write.set(text.to_owned()))
@@ -192,7 +228,8 @@ fn rename_band(model: Stored<UiModel>, state: UiState) -> AnyElement {
                 .rounded(px(tokens::RADIUS_SM))
                 .bg(move || palette.get().surface_2)
                 .text_color(move || palette.get().ink),
-        )
+            palette,
+        ))
         .child(
             view()
                 .flex_row()
@@ -488,6 +525,10 @@ fn missing_row(
         .child(sequence_cell(palette, move || {
             index.saturating_add(1).to_string()
         }))
+        // Resolved rows carry their art in a cover-sized cell between the
+        // number and the title; the dangling row reserves the same slot, so
+        // its file name starts where every other row's title does.
+        .child(view().w(px(tokens::ROW_COVER)))
         .child(
             text(move || label_facts().map_or_else(String::new, |row| entry_name(&row.id.0)))
                 .flex_1()

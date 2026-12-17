@@ -98,13 +98,27 @@ fn builtin_stage(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl I
 }
 
 /// The built-in listing's empty block: the kind's own words, and the one
-/// action that lands on the Library listing the rules draw from.
+/// action that lands on the place its next step lives. A list is empty either
+/// because the library has no tracks yet — then Settings' Library page is the
+/// next step — or because its rules exclude what the library holds, when
+/// browsing every track is.
 fn builtin_empty(model: Stored<UiModel>, state: UiState) -> AnyElement {
     let palette = state.palette;
     let Some(kind) = state.nav.get().smart_list() else {
         return view().into_element();
     };
-    let (title, hint) = builtin_empty_copy(kind);
+    let library_empty = state.sidebar.get().tracks == 0;
+    let (title, hint) = builtin_empty_copy(kind, library_empty);
+    let add_folder = library_empty
+        && matches!(
+            kind,
+            SmartPlaylistKind::RecentlyAdded | SmartPlaylistKind::NeverPlayed
+        );
+    let (action_label, action_text) = if add_folder {
+        ("Add a music folder", "Add a music folder")
+    } else {
+        ("Browse All Tracks", "Browse All Tracks")
+    };
     empty_state::state_with_action(
         palette,
         title,
@@ -113,11 +127,15 @@ fn builtin_empty(model: Stored<UiModel>, state: UiState) -> AnyElement {
             action(
                 palette,
                 "smart-list-empty-browse",
-                "Browse All Tracks",
-                "Browse All Tracks",
+                action_label,
+                action_text,
                 false,
                 move || {
-                    sidebar::apply(model, SidebarTarget::Section(LibrarySection::AllTracks));
+                    if add_folder {
+                        crate::screens::settings::open_library(model, state);
+                    } else {
+                        sidebar::apply(model, SidebarTarget::Section(LibrarySection::AllTracks));
+                    }
                 },
             )
             .into_element()
@@ -126,19 +144,31 @@ fn builtin_empty(model: Stored<UiModel>, state: UiState) -> AnyElement {
     .into_element()
 }
 
-/// The empty copy each built-in list says instead of nothing.
-fn builtin_empty_copy(kind: SmartPlaylistKind) -> (&'static str, &'static str) {
+/// The empty copy each built-in list says instead of nothing. `library_empty`
+/// keeps the words and the action in agreement: a track-less library is
+/// pointed at Settings, an empty window over a populated one at Browse All.
+fn builtin_empty_copy(
+    kind: SmartPlaylistKind,
+    library_empty: bool,
+) -> (&'static str, &'static str) {
     match kind {
         SmartPlaylistKind::Favorites => (
             "No favorites yet",
             "Press F or use a track's heart to add it here.",
         ),
-        SmartPlaylistKind::RecentlyAdded => (
+        SmartPlaylistKind::RecentlyAdded if library_empty => (
             "Nothing added yet",
             "Add a music folder in Settings, Library.",
         ),
+        SmartPlaylistKind::RecentlyAdded => (
+            "Nothing added recently",
+            "No recent additions; browse all tracks instead.",
+        ),
         SmartPlaylistKind::MostPlayed | SmartPlaylistKind::RecentlyPlayed => {
             ("No plays yet", "Play a track and it will show up here.")
+        }
+        SmartPlaylistKind::NeverPlayed if library_empty => {
+            ("No tracks yet", "Add a music folder in Settings, Library.")
         }
         SmartPlaylistKind::NeverPlayed => {
             ("No unplayed tracks", "Every track has at least one play.")
@@ -512,10 +542,13 @@ fn rename_band(model: Stored<UiModel>, state: UiState) -> AnyElement {
         .gap(px(tokens::SPACE_XS))
         .pb(px(tokens::SPACE_MD))
         .test_id("custom-list-rename-band")
-        .child(
+        .child(tab_ring(
             input()
                 .value(draft)
                 .on_change(move |text: &str| write.set(text.to_owned()))
+                // The pencil opens this band to be typed in: the field takes
+                // the focus as it appears, so the name can be edited at once.
+                .auto_focus(true)
                 .placeholder("List name")
                 .test_id("custom-list-rename-input")
                 .label("List name")
@@ -525,7 +558,8 @@ fn rename_band(model: Stored<UiModel>, state: UiState) -> AnyElement {
                 .rounded(px(tokens::RADIUS_SM))
                 .bg(move || palette.get().surface_2)
                 .text_color(move || palette.get().ink),
-        )
+            palette,
+        ))
         .child(
             view()
                 .flex_row()

@@ -70,8 +70,14 @@ pub const BRAND_400: Hsla = rgba(0xffb8_33ff).to_hsla();
 /// per-family slot for it would be a lie.
 pub const BRAND_GRADIENT: [Hsla; 2] = [BRAND_400, BRAND_500];
 
-/// `--riff-state-success` — `#22c55e`.
+/// `--riff-state-success` — `#22c55e`, the dark families' success.
 pub const STATE_SUCCESS: Hsla = rgba(0x22c5_5eff).to_hsla();
+
+/// The light family's `--riff-state-success` — `#15803d`, the deep end of
+/// the same green. The bright [`STATE_SUCCESS`] reads 1.75:1 on the light
+/// toast plane (`#e0e2e4`), under the 3:1 floor for non-text marks, so the
+/// light family darkens the hue instead of mirroring it.
+pub const STATE_SUCCESS_LIGHT: Hsla = rgba(0x1580_3dff).to_hsla();
 
 /// `--riff-state-warning` — `#eab308` on dark.
 pub const STATE_WARNING: Hsla = rgba(0xeab3_08ff).to_hsla();
@@ -79,8 +85,14 @@ pub const STATE_WARNING: Hsla = rgba(0xeab3_08ff).to_hsla();
 /// The dark family's `--riff-state-error` — `#ff5252`.
 pub const STATE_ERROR: Hsla = rgba(0xff52_52ff).to_hsla();
 
-/// `--riff-state-info` — `#3b82f6`.
+/// `--riff-state-info` — `#3b82f6`, the dark families' info.
 pub const STATE_INFO: Hsla = rgba(0x3b82_f6ff).to_hsla();
+
+/// The light family's `--riff-state-info` — `#1d4ed8`, the deep end of the
+/// same blue. The bright [`STATE_INFO`] reads 2.83:1 on the light toast
+/// plane (`#e0e2e4`), under the 3:1 floor for non-text marks, so the light
+/// family darkens the hue instead of mirroring it.
+pub const STATE_INFO_LIGHT: Hsla = rgba(0x1d4e_d8ff).to_hsla();
 
 /// The dark family's keyboard-focus ring — `#a78bfa`, a violet no other
 /// token wears.
@@ -173,7 +185,9 @@ pub struct Palette {
     pub brand_ink: Hsla,
     /// Text painted on brand fills (`--riff-primary-foreground`).
     pub on_brand: Hsla,
-    /// Success status (`--riff-state-success`).
+    /// Success status (`--riff-state-success`) — [`STATE_SUCCESS`] on dark,
+    /// [`STATE_SUCCESS_LIGHT`] on light, because this slot paints marks on
+    /// the light planes and the bright green misses their 3:1 mark floor.
     pub success: Hsla,
     /// Warning status — [`STATE_WARNING`] on dark, the deep amber end
     /// (`#854d0e`) on light, because this slot paints text.
@@ -181,7 +195,9 @@ pub struct Palette {
     /// Error/destructive status — [`STATE_ERROR`] on dark, its deep end
     /// (`#991b1b`) on light, because this slot paints text.
     pub error: Hsla,
-    /// Info status (`--riff-state-info`).
+    /// Info status (`--riff-state-info`) — [`STATE_INFO`] on dark,
+    /// [`STATE_INFO_LIGHT`] on light, for the same mark-floor reason as
+    /// [`Self::success`].
     pub info: Hsla,
     /// Keyboard-focus/selection ring: [`FOCUS_RING`] on dark, a deeper
     /// violet on light, and the High Contrast golds in both High Contrast
@@ -224,8 +240,8 @@ impl Palette {
     /// chosen exceptions: surfaces mirror channel-wise (the warm cast flips
     /// to cool), ink flips its faintness order, lines flip white to black at
     /// unchanged alphas, brand fill is untouched, brand ink deepens, and the
-    /// muted ink rungs, `warning` and `error` are chosen against the light
-    /// surfaces directly because each of them carries text there.
+    /// muted ink rungs and the status colors are chosen against the light
+    /// surfaces directly because each of them carries text or a mark there.
     #[must_use]
     pub const fn light() -> Self {
         Self {
@@ -257,14 +273,19 @@ impl Palette {
             // wordmark or playing title in #f0821e reads under 3:1 here.
             brand_ink: BRAND_INK_LIGHT,
             on_brand: SURFACE_BG,
-            success: STATE_SUCCESS,
+            // Status marks paint on the light planes at 3:1; the bright
+            // green reads 1.75:1 on the toast plane, so light wears the
+            // deep end of the same hue.
+            success: STATE_SUCCESS_LIGHT,
             // Warning carries text, and bright yellow on a light panel reads
             // at 1.25:1, so light wears the deep amber end of the same hue.
             warning: rgba(0x854d_0eff).to_hsla(),
             // Error carries text for the same reason, so light wears the
             // deep end of the same red.
             error: rgba(0x991b_1bff).to_hsla(),
-            info: STATE_INFO,
+            // The bright blue reads 2.83:1 on the same plane, under the
+            // same non-text floor, so the info mark deepens too.
+            info: STATE_INFO_LIGHT,
             // Violet again rather than the dark family's lavender: the ring
             // needs 3:1 against the surfaces it sits on.
             focus_ring: rgba(0x6d28_d9ff).to_hsla(),

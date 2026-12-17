@@ -4,7 +4,8 @@
 //! frame-end diff-commit lands it in the Application Store.
 //!
 //! The screen is a view mode of the shell: the titlebar's Settings control
-//! opens it, Back returns to the Library view. The rail is page navigation
+//! opens it, and Back returns to whichever surface opened Settings — the
+//! Library view or a list still open over it. The rail is page navigation
 //! only, the page header names the page and carries Back, and the page body
 //! is a column of headed cards across the page's width — a setting reads as
 //! a label, its explanation, and the control that owns it, never as a bare
@@ -97,10 +98,13 @@ fn header(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                 ),
         )
         .child(tab_ring(
+            // Back returns to whichever surface opened Settings — the
+            // Library view, or the list still open over it — so its
+            // accessible name is the visible word, not a promise of one.
             view()
                 .on_press(move || close(model, state))
                 .test_id("settings-back")
-                .label("Back to the library")
+                .label("Back")
                 .flex_row()
                 .items_center()
                 .gap(px(tokens::SPACE_SM))
@@ -159,7 +163,8 @@ fn nav(state: UiState, first: ElementRef) -> impl IntoElement {
         )
 }
 
-/// One rail row: its glyph, its name, and the selected band.
+/// One rail row: its glyph, its name, and the selected band, which hover
+/// keeps instead of replacing with the wash.
 fn nav_row(state: UiState, page: SettingsPage, first_ref: Option<ElementRef>) -> impl IntoElement {
     let palette = state.palette;
     let active = move || state.settings_page.get() == page;
@@ -185,7 +190,15 @@ fn nav_row(state: UiState, page: SettingsPage, first_ref: Option<ElementRef>) ->
             }
         })
         .hover_wash()
-        .hover(|s| s.bg(move || palette.get().row_hover))
+        .hover(|s| {
+            s.bg(move || {
+                if active() {
+                    palette.get().surface_3
+                } else {
+                    palette.get().row_hover
+                }
+            })
+        })
         .child(icon(page_icon(page), tokens::ICON_INLINE, move || {
             if active() {
                 palette.get().ink

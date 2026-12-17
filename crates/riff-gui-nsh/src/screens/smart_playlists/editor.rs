@@ -454,14 +454,20 @@ fn rule_row(
     } else {
         line = line.child(comparison_select(state, rule, path, at));
         if rule.field_chosen {
-            line = line
-                .child(
-                    text("Not")
-                        .role_label()
-                        .text_color(move || palette.get().ink_2),
-                )
-                .child(not_switch(state, rule, path, at))
-                .child(value_control(model, state, rule, path, at));
+            // Is missing already spells its negation in the comparison chip
+            // ("is missing" / "is not missing"), and the menu offers both, so
+            // the row shows no second Not control for it. Every other
+            // comparison keeps the one Not switch.
+            if rule.comparison != Comparison::IsMissing {
+                line = line
+                    .child(
+                        text("Not")
+                            .role_label()
+                            .text_color(move || palette.get().ink_2),
+                    )
+                    .child(not_switch(state, rule, path, at));
+            }
+            line = line.child(value_control(model, state, rule, path, at));
         }
     }
     let line = line
@@ -708,6 +714,10 @@ fn bool_choice(
         .px(px(tokens::SPACE_MD))
         .py(px(tokens::SPACE_XS))
         .rounded(px(tokens::RADIUS_XS))
+        // The focus border is reserved at rest, so a focused side recolors
+        // that hairline instead of growing by one pixel.
+        .border(px(tokens::BORDER_HAIRLINE))
+        .border_color(transparent_black())
         .bg(move || {
             if active {
                 palette.get().brand_primary
@@ -725,10 +735,7 @@ fn bool_choice(
                 }
             })
         })
-        .focus_visible(move |s| {
-            s.border(px(tokens::BORDER_HAIRLINE))
-                .border_color(move || palette.get().focus_ring)
-        })
+        .focus_visible(move |s| s.border_color(move || palette.get().focus_ring))
         .child(text(label).role_label().text_color(move || {
             if active {
                 palette.get().on_brand
@@ -906,12 +913,13 @@ fn value_input(
         .w(px(width))
         .p(px(tokens::SPACE_XS))
         .rounded(px(tokens::RADIUS_SM))
+        // The focus border is reserved at rest, so a focused well recolors
+        // that hairline instead of growing by one pixel.
+        .border(px(tokens::BORDER_HAIRLINE))
+        .border_color(transparent_black())
         .bg(move || palette.get().surface_2)
         .text_color(move || palette.get().ink)
-        .focus_visible(move |s| {
-            s.border(px(tokens::BORDER_HAIRLINE))
-                .border_color(move || palette.get().focus_ring)
-        })
+        .focus_visible(move |s| s.border_color(move || palette.get().focus_ring))
 }
 
 /// One numeric well: nsh's number input, so only a number can be keyed and a

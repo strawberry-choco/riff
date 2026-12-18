@@ -211,6 +211,7 @@ macro_rules! paged_listing {
         projection $proj:ident,
         key $key:expr,
         page $page:ident ($($parg:expr),* $(,)?),
+        window $window:ident,
         listing $listing:expr $(,)?
     ) => {
         $(#[$count_meta])*
@@ -230,7 +231,7 @@ macro_rules! paged_listing {
         $(#[$row_meta])*
         pub fn $row(&mut self, $($arg: $arg_ty,)* index: usize) -> Option<$ret> {
             let result = self.$proj.row($key, index, &mut |offset, limit| {
-                self.queries.$page($($parg,)* offset, limit)
+                self.queries.$window($($parg,)* offset, limit)
             });
             degrade(
                 result,
@@ -445,9 +446,9 @@ impl SessionViews {
         let (key, order) = Self::track_key(query, sort);
         let result = self.tracks.row(key, index, &mut |offset, limit| {
             if query.is_empty() {
-                self.queries.tracks_page(order, offset, limit)
+                self.queries.tracks_window(order, offset, limit)
             } else {
-                self.queries.search_page(query, order, offset, limit)
+                self.queries.search_window(query, order, offset, limit)
             }
         });
         degrade(
@@ -482,6 +483,7 @@ impl SessionViews {
         projection hit_albums,
         key query.to_string(),
         page hit_albums_page(query),
+        window hit_albums_window,
         listing format!("the hit-albums list (query {query:?})"),
     }
 
@@ -498,6 +500,7 @@ impl SessionViews {
         projection hit_artists,
         key query.to_string(),
         page hit_artists_page(query),
+        window hit_artists_window,
         listing format!("the hit-artists list (query {query:?})"),
     }
 
@@ -517,6 +520,7 @@ impl SessionViews {
         projection artists_pages,
         key BrowseProjectionKey { list: BrowseList::Artists, direction },
         page artists_page(direction),
+        window artists_window,
         listing format!("the artists list (direction {direction:?})"),
     }
 
@@ -535,6 +539,7 @@ impl SessionViews {
         projection albums_pages,
         key BrowseProjectionKey { list: BrowseList::Albums, direction },
         page albums_page(direction),
+        window albums_window,
         listing format!("the albums list (direction {direction:?})"),
     }
 
@@ -552,6 +557,7 @@ impl SessionViews {
         projection genres_pages,
         key BrowseProjectionKey { list: BrowseList::Genres, direction },
         page genres_page(direction),
+        window genres_window,
         listing format!("the genres list (direction {direction:?})"),
     }
 
@@ -576,6 +582,7 @@ impl SessionViews {
             direction,
         },
         page artists_in_genre_page(genre, direction),
+        window artists_in_genre_window,
         listing format!("the artists list in genre {genre:?} (direction {direction:?})"),
     }
 
@@ -601,6 +608,7 @@ impl SessionViews {
             direction,
         },
         page artist_albums_in_genre_page(artist, genre, direction),
+        window artist_albums_in_genre_window,
         listing format!("the albums list for {artist} in genre {genre:?} (direction {direction:?})"),
     }
 

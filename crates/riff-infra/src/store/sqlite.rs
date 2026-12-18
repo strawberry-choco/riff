@@ -356,6 +356,24 @@ impl SqliteStore {
         // folding for LIKE would silently widen every folder query.
         conn.pragma_update(None, "case_sensitive_like", "ON")
             .map_err(|e| op_error("failed to enable case-sensitive LIKE", e))?;
+        // Keep the read path off per-page file reads on large libraries:
+        // a bounded page cache plus a memory map the OS can reclaim.
+        conn.pragma_update(None, "cache_size", -65536_i64)
+            .map_err(|e| op_error("failed to size the page cache", e))?;
+        // Best-effort: a filesystem or VFS that cannot memory-map must not
+        // kill the store — the pragma is a read-path optimization, and a
+        // failure here previously funneled into the corruption-recovery path.
+        if let Err(e) = conn.pragma_update(None, "mmap_size", 536_870_912_i64) {
+            tracing::warn!("Failed to enable memory-mapped I/O for the Application Store: {e}");
+        }
+        // Checkpoint the WAL at 32 MB instead of the default 1000 pages
+        // (4 MB). A full-library rescan writes roughly a 30 MB WAL; the
+        // default cadence would flush and fsync the whole file mid-scan
+        // several times. Durability is unchanged — synchronous=NORMAL and
+        // the write-ahead log still rule — only when the checkpoint runs
+        // moves.
+        conn.pragma_update(None, "wal_autocheckpoint", 8000_i64)
+            .map_err(|e| op_error("failed to set the WAL checkpoint cadence", e))?;
         Ok(())
     }
 
@@ -817,6 +835,7 @@ impl LibraryMutationStore for SqliteStore {
                 )
                 .and_then(|count| {
                     Self::delete_orphaned_parents(conn)?;
+                    Self::reload_genre_counts(conn)?;
                     conn.execute("DELETE FROM library_paths WHERE path = ?1", [&root_text])?;
                     Ok(count)
                 })
@@ -836,6 +855,7 @@ impl LibraryMutationStore for SqliteStore {
             |conn| {
                 conn.execute("DELETE FROM tracks", []).and_then(|count| {
                     Self::delete_orphaned_parents(conn)?;
+                    conn.execute("DELETE FROM track_genre_counts", [])?;
                     Ok(count)
                 })
             },
@@ -1040,14 +1060,19 @@ fn count_usize(count: i64) -> usize {
 
 /// Count every independent genre entry across the stored genre strings a
 /// query yields, sorted by genre name ascending — the shared body of
-/// `genre_counts`, `hit_genre_counts`, and `genres_window_on`.
+/// `genre_counts`, `hit_genre_counts`, and `genres_window_on`. The query
+/// groups raw genre strings with their track multiplicities so the split and
+/// aggregation in Rust run once per distinct string, not once per track.
 fn sorted_genre_counts(
-    rows: impl Iterator<Item = rusqlite::Result<String>>,
+    rows: impl Iterator<Item = rusqlite::Result<(String, i64)>>,
 ) -> rusqlite::Result<Vec<GenreCount>> {
     let mut counts: HashMap<String, usize> = HashMap::new();
     for row in rows {
-        for segment in genre_segments(&row?) {
-            *counts.entry(segment.to_string()).or_insert(0) += 1;
+        let (genre, multiplicity) = row?;
+        let multiplicity = usize::try_from(multiplicity).unwrap_or(usize::MAX);
+        for segment in genre_segments(&genre) {
+            let entry = counts.entry(segment.to_string()).or_insert(0);
+            *entry = entry.saturating_add(multiplicity);
         }
     }
     let mut entries: Vec<GenreCount> = counts
@@ -1118,95 +1143,182 @@ fn push_artist_row(artists: &mut Vec<Artist>, name: String, hit_title: Option<St
 impl SqliteStore {
     /// Scan-batch body shared with the transaction wrapper above.
     fn apply_scan_batch_in_tx(conn: &Connection, tracks: &[Track]) -> rusqlite::Result<usize> {
+        if tracks.is_empty() {
+            return Ok(0);
+        }
+        // The genre aggregate is updated from the batch's genre changes, not
+        // from a per-row trigger: one small table write per distinct genre in
+        // the batch keeps scans fast without indexing every track row.
+        let old_genres = Self::batch_old_genres(conn, tracks)?;
+        let mut insert_artist =
+            conn.prepare_cached("INSERT OR IGNORE INTO artists(name, name_lower) VALUES (?1, ?2)")?;
+        let mut insert_album = conn.prepare_cached(
+            "INSERT OR IGNORE INTO albums(
+                album_artist, title, year, genre,
+                album_artist_lower, title_lower
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        )?;
+        let mut upsert_track = conn.prepare_cached(SCAN_TRACK_UPSERT_SQL)?;
+        // A scan batch is ordered by path, so consecutive tracks share their
+        // album and artist. Inserting each parent once per distinct key in
+        // the batch removes most redundant INSERT OR IGNORE statements while
+        // keeping the first-added track's year/genre derivation.
+        let mut batch_artists: Vec<String> = Vec::new();
+        let mut batch_albums: Vec<(String, String)> = Vec::new();
+        let mut batch_genres: HashMap<&str, &str> = HashMap::new();
+        let mut genre_deltas: HashMap<&str, i64> = HashMap::new();
         let mut written = 0;
         for track in tracks {
             // Resolved display fallbacks drive grouping and the FK chain;
             // raw optional metadata is stored alongside for exact
-            // round-trips (search parity uses the raw values). The display
-            // keys are owned copies — the scan path is cold (10-track
-            // batches), and owned `String`s bind straight into the queries.
-            let album_artist_key = track.metadata.display_album_artist().into_owned();
-            let album_title_key = track.metadata.display_album().into_owned();
-            conn.execute(
-                "INSERT OR IGNORE INTO artists(name, name_lower) VALUES (?1, ?2)",
-                rusqlite::params![&album_artist_key, album_artist_key.to_lowercase()],
-            )?;
-            // OR IGNORE keeps the first-added track's year/genre derivation.
-            conn.execute(
-                "INSERT OR IGNORE INTO albums(
-                    album_artist, title, year, genre,
-                    album_artist_lower, title_lower
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                rusqlite::params![
-                    album_artist_key,
-                    album_title_key,
+            // round-trips (search parity uses the raw values).
+            let album_artist_key = track.metadata.display_album_artist();
+            let album_title_key = track.metadata.display_album();
+            if !batch_artists
+                .iter()
+                .any(|artist| artist == album_artist_key.as_ref())
+            {
+                let artist_lower = album_artist_key.to_lowercase();
+                insert_artist
+                    .execute(rusqlite::params![album_artist_key.as_ref(), artist_lower])?;
+                batch_artists.push(album_artist_key.as_ref().to_string());
+            }
+            let album_is_new = !batch_albums.iter().any(|(artist, title)| {
+                artist == album_artist_key.as_ref() && title == album_title_key.as_ref()
+            });
+            if album_is_new {
+                insert_album.execute(rusqlite::params![
+                    album_artist_key.as_ref(),
+                    album_title_key.as_ref(),
                     track.metadata.year.map(i64::from),
                     track.metadata.genre,
                     album_artist_key.to_lowercase(),
                     album_title_key.to_lowercase(),
-                ],
-            )?;
+                ])?;
+                batch_albums.push((
+                    album_artist_key.as_ref().to_string(),
+                    album_title_key.as_ref().to_string(),
+                ));
+            }
 
+            let previous_genre = batch_genres
+                .get(track.id.0.as_str())
+                .copied()
+                .or_else(|| old_genres.get(track.id.0.as_str()).map(String::as_str))
+                .unwrap_or("");
+            let next_genre = track.metadata.genre.as_deref().unwrap_or("");
+            if previous_genre != next_genre {
+                if !previous_genre.is_empty() {
+                    *genre_deltas.entry(previous_genre).or_default() -= 1;
+                }
+                if !next_genre.is_empty() {
+                    *genre_deltas.entry(next_genre).or_default() += 1;
+                }
+                batch_genres.insert(track.id.0.as_str(), next_genre);
+            }
             let search_text = track.metadata.search_text();
             let duration_nanos = track.duration.map(duration_to_nanos);
-            conn.execute(
-                "INSERT INTO tracks(
-                    path, title, artist, album, album_artist,
-                    track_number, disc_number, genre, year, composer, comment,
-                    replaygain_track_gain, replaygain_track_peak,
-                    duration_nanos, sample_rate, channels,
-                    play_count, last_played_nanos, date_added_nanos,
-                    search_text, album_artist_key, album_title_key,
-                    replaygain_album_gain, replaygain_album_peak
-                 ) VALUES (
-                    ?1, ?2, ?3, ?4, ?5,
-                    ?6, ?7, ?8, ?9, ?10, ?11,
-                    ?12, ?13,
-                    ?14, ?15, ?16,
-                    0, NULL, ?17,
-                    ?18, ?19, ?20,
-                    ?21, ?22
-                 )
-                 ON CONFLICT(path) DO UPDATE SET
-                    title = ?2, artist = ?3, album = ?4, album_artist = ?5,
-                    track_number = ?6, disc_number = ?7, genre = ?8, year = ?9,
-                    composer = ?10, comment = ?11,
-                    replaygain_track_gain = ?12, replaygain_track_peak = ?13,
-                    duration_nanos = ?14, sample_rate = ?15, channels = ?16,
-                    search_text = ?18, album_artist_key = ?19, album_title_key = ?20,
-                    replaygain_album_gain = ?21, replaygain_album_peak = ?22",
-                rusqlite::params![
-                    track.id.0,
-                    track.metadata.title,
-                    track.metadata.artist,
-                    track.metadata.album,
-                    track.metadata.album_artist,
-                    track.metadata.track_number.map(i64::from),
-                    track.metadata.disc_number.map(i64::from),
-                    track.metadata.genre,
-                    track.metadata.year.map(i64::from),
-                    track.metadata.composer,
-                    track.metadata.comment,
-                    track.metadata.replaygain_track_gain.map(f64::from),
-                    track.metadata.replaygain_track_peak.map(f64::from),
-                    duration_nanos,
-                    track.sample_rate.map(i64::from),
-                    track.channels.map(i64::from),
-                    track.date_added.map(nanos_from_system_time),
-                    search_text,
-                    album_artist_key,
-                    album_title_key,
-                    // `?21` and away from its `?12`/`?13` siblings on purpose:
-                    // every position above is bound by number, so reordering
-                    // to group the three would silently mis-file the columns
-                    // it shifts — a wrong index compiles and passes clippy.
-                    track.metadata.replaygain_album_gain.map(f64::from),
-                    track.metadata.replaygain_album_peak.map(f64::from),
-                ],
-            )?;
+            upsert_track.execute(rusqlite::params![
+                track.id.0,
+                track.metadata.title,
+                track.metadata.artist,
+                track.metadata.album,
+                track.metadata.album_artist,
+                track.metadata.track_number.map(i64::from),
+                track.metadata.disc_number.map(i64::from),
+                track.metadata.genre,
+                track.metadata.year.map(i64::from),
+                track.metadata.composer,
+                track.metadata.comment,
+                track.metadata.replaygain_track_gain.map(f64::from),
+                track.metadata.replaygain_track_peak.map(f64::from),
+                duration_nanos,
+                track.sample_rate.map(i64::from),
+                track.channels.map(i64::from),
+                track.date_added.map(nanos_from_system_time),
+                search_text,
+                album_artist_key.as_ref(),
+                album_title_key.as_ref(),
+                // `?21` and away from its `?12`/`?13` siblings on purpose:
+                // every position above is bound by number, so reordering
+                // to group the three would silently mis-file the columns
+                // it shifts — a wrong index compiles and passes clippy.
+                track.metadata.replaygain_album_gain.map(f64::from),
+                track.metadata.replaygain_album_peak.map(f64::from),
+            ])?;
             written += 1;
         }
+        Self::apply_genre_deltas(conn, genre_deltas)?;
         Ok(written)
+    }
+
+    /// The genre each of the batch's paths currently has in the store, empty
+    /// string when the row is absent or carries none. Batched in chunks so
+    /// the IN-list stays small on rescan windows of thousands of paths.
+    fn batch_old_genres(
+        conn: &Connection,
+        tracks: &[Track],
+    ) -> rusqlite::Result<HashMap<String, String>> {
+        let mut old_genres: HashMap<String, String> = HashMap::new();
+        for chunk in tracks.chunks(500) {
+            let mut placeholders = String::new();
+            for index in 0..chunk.len() {
+                if index > 0 {
+                    placeholders.push(',');
+                }
+                placeholders.push('?');
+            }
+            let old_sql = format!("SELECT path, genre FROM tracks WHERE path IN ({placeholders})");
+            let mut stmt = conn.prepare_cached(&old_sql)?;
+            let rows = stmt.query_map(
+                rusqlite::params_from_iter(chunk.iter().map(|track| track.id.0.as_str())),
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
+            )?;
+            for row in rows {
+                let (path, genre) = row?;
+                old_genres.insert(path, genre.unwrap_or_default());
+            }
+        }
+        Ok(old_genres)
+    }
+
+    /// Apply one batch's raw-genre count changes to the aggregate table.
+    fn apply_genre_deltas(conn: &Connection, deltas: HashMap<&str, i64>) -> rusqlite::Result<()> {
+        let mut add = conn.prepare_cached(
+            "INSERT INTO track_genre_counts(genre, tracks) VALUES (?1, ?2)
+             ON CONFLICT(genre) DO UPDATE SET tracks = tracks + ?2",
+        )?;
+        let mut subtract = conn.prepare_cached(
+            "UPDATE track_genre_counts SET tracks = tracks + ?2 WHERE genre = ?1",
+        )?;
+        let mut remove =
+            conn.prepare_cached("DELETE FROM track_genre_counts WHERE genre = ?1 AND tracks <= 0")?;
+        for (genre, delta) in deltas {
+            if delta == 0 {
+                continue;
+            }
+            if delta > 0 {
+                add.execute(rusqlite::params![genre, delta])?;
+            } else {
+                subtract.execute(rusqlite::params![genre, delta])?;
+                remove.execute([genre])?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Rebuild the raw-genre aggregate from the tracks table. Used after a
+    /// bulk removal, where per-batch genre deltas are not available.
+    fn reload_genre_counts(conn: &Connection) -> rusqlite::Result<()> {
+        conn.execute("DELETE FROM track_genre_counts", [])?;
+        conn.execute(
+            "INSERT INTO track_genre_counts(genre, tracks)
+             SELECT genre, COUNT(*) FROM tracks
+             WHERE genre IS NOT NULL AND genre != ''
+             GROUP BY genre",
+            [],
+        )?;
+        Ok(())
     }
 
     /// Tag-refresh body shared with the transaction wrapper above: upsert the
@@ -1307,13 +1419,58 @@ fn narrow_u16(value: Option<i64>) -> Option<u16> {
     value.map(|v| u16::try_from(v).unwrap_or(u16::MAX))
 }
 
-/// The track columns every read selects, in [`track_from_row`] order.
-const TRACK_COLUMNS: &str = "path, title, artist, album, album_artist,
+/// Literal for the track columns every read selects, so static SQL can
+/// splice it with `concat!` without rebuilding a query string per call.
+macro_rules! track_columns_lit {
+    () => {
+        "path, title, artist, album, album_artist,
             track_number, disc_number, genre, year, composer, comment,
             replaygain_track_gain, replaygain_track_peak,
             duration_nanos, sample_rate, channels,
             play_count, last_played_nanos, date_added_nanos, search_text, favorite,
-            replaygain_album_gain, replaygain_album_peak";
+            replaygain_album_gain, replaygain_album_peak"
+    };
+}
+
+/// The track columns every read selects, in [`track_from_row`] order.
+const TRACK_COLUMNS: &str = track_columns_lit!();
+
+/// Single-track primary-key lookup, prepared once through the statement
+/// cache and reused for every playback resolve.
+const TRACK_BY_PATH_SQL: &str = concat!(
+    "SELECT ",
+    track_columns_lit!(),
+    " FROM tracks WHERE path = ?1"
+);
+
+/// Scan-batch track upsert. History columns (`play_count`, `last_played`,
+/// `date_added`, `favorite`) are excluded from the update branch so a rescan
+/// refreshes metadata without touching user history.
+const SCAN_TRACK_UPSERT_SQL: &str = "INSERT INTO tracks(
+    path, title, artist, album, album_artist,
+    track_number, disc_number, genre, year, composer, comment,
+    replaygain_track_gain, replaygain_track_peak,
+    duration_nanos, sample_rate, channels,
+    play_count, last_played_nanos, date_added_nanos,
+    search_text, album_artist_key, album_title_key,
+    replaygain_album_gain, replaygain_album_peak
+ ) VALUES (
+    ?1, ?2, ?3, ?4, ?5,
+    ?6, ?7, ?8, ?9, ?10, ?11,
+    ?12, ?13,
+    ?14, ?15, ?16,
+    0, NULL, ?17,
+    ?18, ?19, ?20,
+    ?21, ?22
+ )
+ ON CONFLICT(path) DO UPDATE SET
+    title = ?2, artist = ?3, album = ?4, album_artist = ?5,
+    track_number = ?6, disc_number = ?7, genre = ?8, year = ?9,
+    composer = ?10, comment = ?11,
+    replaygain_track_gain = ?12, replaygain_track_peak = ?13,
+    duration_nanos = ?14, sample_rate = ?15, channels = ?16,
+    search_text = ?18, album_artist_key = ?19, album_title_key = ?20,
+    replaygain_album_gain = ?21, replaygain_album_peak = ?22";
 
 /// How many columns [`TRACK_COLUMNS`] expands to; result rows that append
 /// extra columns after them (e.g. the playlist-entries LEFT JOIN) index
@@ -1399,10 +1556,18 @@ const ARTIST_HIT_SQL: &str = concat!(
     "))"
 );
 
-/// Bind `[FOLDER_PREFIX_SQL]`'s three parameters for `folder`.
-fn folder_prefix_params(folder_text: &str) -> [String; 3] {
-    // Path parsing ignores trailing separators ("dir\" ≡ "dir") for
-    // `starts_with`, so the query must too; a lone separator stays as-is.
+/// The path separators that cut a component boundary, matching how
+/// `Path::components` splits on each platform.
+#[cfg(windows)]
+const FOLDER_SEPARATORS: &[char] = &['\\', '/'];
+#[cfg(not(windows))]
+const FOLDER_SEPARATORS: &[char] = &['/'];
+
+/// The folder text with trailing separators removed, except that a lone
+/// separator stays as-is: `/` is root, not empty. Path parsing ignores
+/// trailing separators ("dir\" ≡ "dir") for `starts_with`, so every query
+/// and slice bound must use this trimmed form.
+fn trim_folder_text(folder_text: &str) -> &str {
     let mut trimmed = folder_text;
     while trimmed.len() > 1 {
         match trimmed.strip_suffix(['\\', '/']) {
@@ -1410,6 +1575,12 @@ fn folder_prefix_params(folder_text: &str) -> [String; 3] {
             None => break,
         }
     }
+    trimmed
+}
+
+/// Bind `[FOLDER_PREFIX_SQL]`'s three parameters for `folder`.
+fn folder_prefix_params(folder_text: &str) -> [String; 3] {
+    let trimmed = trim_folder_text(folder_text);
     let escaped = escape_like_pattern(trimmed);
     // A bare root ("/", "\\", "//") already ends in its separator, so the
     // continuation must not append another one: `/` + `/tmp/x` is
@@ -1487,13 +1658,40 @@ impl LibraryQueryStore for SqliteStore {
     fn get_track(&self, id: &TrackId) -> Result<Option<Track>, StoreError> {
         self.with_connection(|conn| {
             // Runs per finished play — cached (allocation plan 4.1).
-            let mut stmt = conn.prepare_cached(&format!(
-                "SELECT {TRACK_COLUMNS} FROM tracks WHERE path = ?1"
-            ))?;
+            let mut stmt = conn.prepare_cached(TRACK_BY_PATH_SQL)?;
             let mut rows = stmt.query_map([&id.0], track_from_row)?;
             rows.next().transpose()
         })
         .map_err(|e| op_error("failed to resolve track", e))
+    }
+
+    fn existing_track_ids(&self, ids: &[TrackId]) -> Result<HashSet<TrackId>, StoreError> {
+        if ids.is_empty() {
+            return Ok(HashSet::new());
+        }
+        self.with_connection(|conn| {
+            let mut found = HashSet::with_capacity(ids.len());
+            for chunk in ids.chunks(500) {
+                let mut sql = String::from("SELECT path FROM tracks WHERE path IN (");
+                for index in 0..chunk.len() {
+                    if index > 0 {
+                        sql.push(',');
+                    }
+                    sql.push('?');
+                }
+                sql.push(')');
+                let mut stmt = conn.prepare(&sql)?;
+                let rows = stmt.query_map(
+                    rusqlite::params_from_iter(chunk.iter().map(|id| id.0.as_str())),
+                    |row| row.get::<_, String>(0),
+                )?;
+                for row in rows {
+                    found.insert(TrackId(row?));
+                }
+            }
+            Ok(found)
+        })
+        .map_err(|e| op_error("failed to check existing tracks", e))
     }
 
     /// One scalar read of the single settings row. The scan's freshness filter
@@ -1524,11 +1722,20 @@ impl LibraryQueryStore for SqliteStore {
         })
     }
 
+    fn tracks_window(
+        &self,
+        order: TrackListOrder,
+        offset: usize,
+        limit: usize,
+    ) -> Result<Vec<Track>, StoreError> {
+        self.read_window(|conn| Self::tracks_window_on(conn, order, offset, limit))
+    }
+
     /// Every Track id, path-ascending — the canonical flat ordering
     /// (ADR 0003) Queue Fill loads into the Playback Queue.
     fn all_track_ids(&self) -> Result<Vec<TrackId>, StoreError> {
         self.with_connection(|conn| {
-            let mut stmt = conn.prepare("SELECT path FROM tracks ORDER BY path ASC")?;
+            let mut stmt = conn.prepare_cached("SELECT path FROM tracks ORDER BY path ASC")?;
             let rows = stmt.query_map([], |row| row.get::<_, String>(0).map(TrackId))?;
             rows.collect()
         })
@@ -1547,6 +1754,16 @@ impl LibraryQueryStore for SqliteStore {
             let rows = Self::search_window_on(conn, query, order, offset, limit)?;
             Ok((total, rows))
         })
+    }
+
+    fn search_window(
+        &self,
+        query: &str,
+        order: TrackListOrder,
+        offset: usize,
+        limit: usize,
+    ) -> Result<Vec<Track>, StoreError> {
+        self.read_window(|conn| Self::search_window_on(conn, query, order, offset, limit))
     }
 
     // --- Custom Smart Playlist reads (rule trees as SQL) ------------------
@@ -1698,9 +1915,9 @@ impl LibraryQueryStore for SqliteStore {
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )?;
             // Genre totals cannot be a scalar subselect: the distinct count
-            // is over the split entries, so the raw tags aggregate in Rust.
-            let mut stmt =
-                conn.prepare(&format!("SELECT genre FROM tracks WHERE {HAS_GENRE_SQL}"))?;
+            // is over the split entries, so the narrow aggregate table's raw
+            // strings split in Rust.
+            let mut stmt = conn.prepare_cached("SELECT genre FROM track_genre_counts")?;
             let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
             let mut genres = std::collections::HashSet::new();
             for row in rows {
@@ -1725,17 +1942,8 @@ impl LibraryQueryStore for SqliteStore {
     /// aggregate into nothing; entries sort byte-wise, matching the former
     /// `SQLite` BINARY-collation grouping.
     fn genre_counts(&self) -> Result<Vec<GenreCount>, StoreError> {
-        self.with_connection(|conn| {
-            // `GROUP BY` over the raw column would keep `"Rock; Jazz"` as one
-            // row; the entries split in Rust instead.
-            let mut stmt = conn.prepare(&format!(
-                "SELECT genre FROM tracks
-                 WHERE {HAS_GENRE_SQL}"
-            ))?;
-            let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
-            sorted_genre_counts(rows)
-        })
-        .map_err(|e| op_error("failed to aggregate genres", e))
+        self.with_connection(Self::genre_counts_on)
+            .map_err(|e| op_error("failed to aggregate genres", e))
     }
 
     /// Artists name-ascending having at least one track with `genre`, each
@@ -1914,6 +2122,15 @@ impl LibraryQueryStore for SqliteStore {
         })
     }
 
+    fn hit_albums_window(
+        &self,
+        query: &str,
+        offset: usize,
+        limit: usize,
+    ) -> Result<Vec<Album>, StoreError> {
+        self.read_window(|conn| Self::hit_albums_window_on(conn, query, offset, limit))
+    }
+
     fn hit_artists_page(
         &self,
         query: &str,
@@ -1925,6 +2142,15 @@ impl LibraryQueryStore for SqliteStore {
             let rows = Self::hit_artists_window_on(conn, query, offset, limit)?;
             Ok((total, rows))
         })
+    }
+
+    fn hit_artists_window(
+        &self,
+        query: &str,
+        offset: usize,
+        limit: usize,
+    ) -> Result<Vec<Artist>, StoreError> {
+        self.read_window(|conn| Self::hit_artists_window_on(conn, query, offset, limit))
     }
 
     fn album_hit_tracks(
@@ -2082,13 +2308,17 @@ impl LibraryQueryStore for SqliteStore {
         self.with_connection(|conn| {
             let needle = query.to_lowercase();
             // Exactly `genre_counts` semantics over the hit subset: the SQL
-            // keeps every hit genre-bearing track, the segments split in Rust.
-            let mut stmt = conn.prepare(&format!(
-                "SELECT genre FROM tracks
+            // keeps every hit genre-bearing track and groups raw strings, the
+            // segments split in Rust.
+            let mut stmt = conn.prepare_cached(&format!(
+                "SELECT genre, COUNT(*) FROM tracks
                  WHERE instr(search_text, ?1) > 0
-                   AND {HAS_GENRE_SQL}"
+                   AND {HAS_GENRE_SQL}
+                 GROUP BY genre"
             ))?;
-            let rows = stmt.query_map([needle], |row| row.get::<_, String>(0))?;
+            let rows = stmt.query_map([needle], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+            })?;
             sorted_genre_counts(rows)
         })
         .map_err(|e| op_error("failed to aggregate hit genres", e))
@@ -2113,6 +2343,15 @@ impl LibraryQueryStore for SqliteStore {
         })
     }
 
+    fn artists_window(
+        &self,
+        direction: SortDirection,
+        offset: usize,
+        limit: usize,
+    ) -> Result<Vec<Artist>, StoreError> {
+        self.read_window(|conn| Self::artists_window_on(conn, direction, offset, limit))
+    }
+
     fn albums_page(
         &self,
         direction: SortDirection,
@@ -2126,6 +2365,15 @@ impl LibraryQueryStore for SqliteStore {
         })
     }
 
+    fn albums_window(
+        &self,
+        direction: SortDirection,
+        offset: usize,
+        limit: usize,
+    ) -> Result<Vec<Album>, StoreError> {
+        self.read_window(|conn| Self::albums_window_on(conn, direction, offset, limit))
+    }
+
     fn genres_page(
         &self,
         direction: SortDirection,
@@ -2133,10 +2381,23 @@ impl LibraryQueryStore for SqliteStore {
         limit: usize,
     ) -> Result<Page<GenreCount>, StoreError> {
         self.read_page(|conn| {
-            let total = Self::genres_count_on(conn)?;
-            let rows = Self::genres_window_on(conn, direction, offset, limit)?;
+            let mut entries = Self::genre_counts_on(conn)?;
+            if matches!(direction, SortDirection::Descending) {
+                entries.reverse();
+            }
+            let total = entries.len();
+            let rows = entries.into_iter().skip(offset).take(limit).collect();
             Ok((total, rows))
         })
+    }
+
+    fn genres_window(
+        &self,
+        direction: SortDirection,
+        offset: usize,
+        limit: usize,
+    ) -> Result<Vec<GenreCount>, StoreError> {
+        self.read_window(|conn| Self::genres_window_on(conn, direction, offset, limit))
     }
 
     fn artists_in_genre_page(
@@ -2150,6 +2411,18 @@ impl LibraryQueryStore for SqliteStore {
             let total = Self::artists_in_genre_count_on(conn, genre)?;
             let rows = Self::artists_in_genre_window_on(conn, genre, direction, offset, limit)?;
             Ok((total, rows))
+        })
+    }
+
+    fn artists_in_genre_window(
+        &self,
+        genre: &str,
+        direction: SortDirection,
+        offset: usize,
+        limit: usize,
+    ) -> Result<Vec<Artist>, StoreError> {
+        self.read_window(|conn| {
+            Self::artists_in_genre_window_on(conn, genre, direction, offset, limit)
         })
     }
 
@@ -2167,6 +2440,19 @@ impl LibraryQueryStore for SqliteStore {
                 conn, artist, genre, direction, offset, limit,
             )?;
             Ok((total, rows))
+        })
+    }
+
+    fn artist_albums_in_genre_window(
+        &self,
+        artist: &str,
+        genre: &str,
+        direction: SortDirection,
+        offset: usize,
+        limit: usize,
+    ) -> Result<Vec<Album>, StoreError> {
+        self.read_window(|conn| {
+            Self::artist_albums_in_genre_window_on(conn, artist, genre, direction, offset, limit)
         })
     }
 
@@ -2315,29 +2601,40 @@ impl LibraryQueryStore for SqliteStore {
     /// `is_dir()` stat, which excluded files sitting directly in `folder`.
     fn subdirs_with_audio(&self, folder: &std::path::Path) -> Result<Vec<PathBuf>, StoreError> {
         let paths = self.folder_paths_under(folder)?;
-        let mut seen = std::collections::HashSet::new();
-        let mut dirs: Vec<PathBuf> = Vec::new();
+        // The SQL prefix match guarantees every returned row starts with the
+        // trimmed folder text, so the remainder is a byte slice — no per-row
+        // PathBuf and no `strip_prefix`. The slice origin is the same
+        // trimmed prefix the SQL binds (all trailing separators removed, a
+        // lone root separator kept): a probe like `/music//` must not cut
+        // into the first child component. The slice is still guard-checked
+        // so a non-UTF-8 folder probe (where the lossy conversion can change
+        // lengths) skips instead of panicking. Any remaining leading
+        // separator is trimmed from the remainder. The separator set matches
+        // how `Path::components` splits on each platform: on Windows both
+        // separators split, elsewhere only `/`, so a backslash in a Unix
+        // filename stays part of the component. The separator byte is
+        // ASCII, so the child slice is char-boundary safe.
+        let folder_text = folder.to_string_lossy();
+        let prefix_len = trim_folder_text(&folder_text).len();
+        let mut children: Vec<String> = Vec::new();
         for path in paths {
-            let track_path = PathBuf::from(&path);
-            let Ok(relative) = track_path.strip_prefix(folder) else {
+            let Some(rest) = path.get(prefix_len..) else {
                 continue;
             };
-            let mut components = relative.iter();
-            let Some(first_component) = components.next() else {
+            let rest = rest.trim_start_matches(FOLDER_SEPARATORS);
+            let Some(end) = rest.find(FOLDER_SEPARATORS) else {
+                // The row is the folder itself or a file directly in it:
+                // no second component, so it is not a child directory.
                 continue;
             };
-            if components.next().is_none() {
-                // Only the file itself remains below `folder`: its name is
-                // not a child directory.
-                continue;
-            }
-            let child_dir = folder.join(first_component);
-            if seen.insert(child_dir.clone()) {
-                dirs.push(child_dir);
-            }
+            children.push(rest[..end].to_owned());
         }
-        dirs.sort();
-        Ok(dirs)
+        children.sort();
+        children.dedup();
+        Ok(children
+            .into_iter()
+            .map(|child| folder.join(child))
+            .collect())
     }
 
     /// Most Played: the play-count filter and primary ordering run in SQL;
@@ -2459,42 +2756,53 @@ impl LibraryQueryStore for SqliteStore {
     /// compares against the current clock like the list itself.
     fn smart_list_counts(&self) -> Result<Vec<(SmartPlaylistKind, usize)>, StoreError> {
         self.with_connection(|conn| {
-            let scalar = |sql: &str| -> rusqlite::Result<usize> {
-                conn.query_row(sql, [], |row| {
-                    Ok(usize::try_from(row.get::<_, i64>(0)?)
-                        .expect("a smart list count fits in usize"))
-                })
-            };
-            let favorites = scalar("SELECT COUNT(*) FROM tracks WHERE favorite = 1")?;
-            let recently_added =
-                scalar("SELECT COUNT(*) FROM tracks WHERE date_added_nanos IS NOT NULL")?;
-            let most_played = scalar("SELECT COUNT(*) FROM tracks WHERE play_count > 0")?;
-            let recently_played =
-                scalar("SELECT COUNT(*) FROM tracks WHERE last_played_nanos IS NOT NULL")?;
-            let never_played = scalar("SELECT COUNT(*) FROM tracks WHERE play_count = 0")?;
-
             let now_nanos = nanos_from_system_time(SystemTime::now());
             let threshold_nanos = i64::try_from(LOST_GEMS_THRESHOLD.as_nanos()).unwrap_or(i64::MAX);
             let cutoff = now_nanos.saturating_sub(threshold_nanos);
-            let lost_gems = conn.query_row(
-                "SELECT COUNT(*) FROM tracks
-                 WHERE last_played_nanos IS NULL
-                    OR last_played_nanos < ?1
-                    OR last_played_nanos > ?2",
+            // One table pass answers all six counts; summing the predicates
+            // directly costs one scan instead of six, and COALESCE keeps an
+            // empty collection at zero rather than SQL NULL.
+            let (favorites, recently_added, most_played, recently_played, never_played, lost_gems): (
+                i64,
+                i64,
+                i64,
+                i64,
+                i64,
+                i64,
+            ) = conn.query_row(
+                "SELECT
+                    COALESCE(SUM(favorite = 1), 0),
+                    COALESCE(SUM(date_added_nanos IS NOT NULL), 0),
+                    COALESCE(SUM(play_count > 0), 0),
+                    COALESCE(SUM(last_played_nanos IS NOT NULL), 0),
+                    COALESCE(SUM(play_count = 0), 0),
+                    COALESCE(SUM(last_played_nanos IS NULL
+                                  OR last_played_nanos < ?1
+                                  OR last_played_nanos > ?2), 0)
+                 FROM tracks",
                 rusqlite::params![cutoff, now_nanos],
                 |row| {
-                    Ok(usize::try_from(row.get::<_, i64>(0)?)
-                        .expect("a smart list count fits in usize"))
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                        row.get(5)?,
+                    ))
                 },
             )?;
+            let count = |value: i64| {
+                usize::try_from(value).expect("a smart list count fits in usize")
+            };
 
             Ok(vec![
-                (SmartPlaylistKind::Favorites, favorites),
-                (SmartPlaylistKind::RecentlyAdded, recently_added),
-                (SmartPlaylistKind::MostPlayed, most_played),
-                (SmartPlaylistKind::RecentlyPlayed, recently_played),
-                (SmartPlaylistKind::NeverPlayed, never_played),
-                (SmartPlaylistKind::LostGems, lost_gems),
+                (SmartPlaylistKind::Favorites, count(favorites)),
+                (SmartPlaylistKind::RecentlyAdded, count(recently_added)),
+                (SmartPlaylistKind::MostPlayed, count(most_played)),
+                (SmartPlaylistKind::RecentlyPlayed, count(recently_played)),
+                (SmartPlaylistKind::NeverPlayed, count(never_played)),
+                (SmartPlaylistKind::LostGems, count(lost_gems)),
             ])
         })
         .map_err(|e| op_error("smart list counts failed", e))
@@ -2714,6 +3022,15 @@ impl SqliteStore {
         let (total, rows) =
             read(&conn).map_err(|e| op_error("failed to read a listing page", e))?;
         Ok(Page::new(total, rows))
+    }
+
+    /// A bounded window read that does not compute the listing's total.
+    fn read_window<T>(
+        &self,
+        read: impl FnOnce(&Connection) -> rusqlite::Result<Vec<T>>,
+    ) -> Result<Vec<T>, StoreError> {
+        let conn = self.conn.lock_or_recover();
+        read(&conn).map_err(|e| op_error("failed to read a listing window", e))
     }
 
     /// Match count for [`Self::search_window_on`] on an already-held connection.
@@ -3183,19 +3500,12 @@ impl SqliteStore {
     /// already-held connection. A Listing Page calls this instead of
     /// `LibraryQueryStore::genres_count`, which would take the
     /// non-reentrant connection lock a second time.
-    fn genres_count_on(conn: &Connection) -> rusqlite::Result<usize> {
-        let mut stmt = conn.prepare(&format!(
-            "SELECT genre FROM tracks
-             WHERE {HAS_GENRE_SQL}"
-        ))?;
-        let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
-        let mut genres = std::collections::HashSet::new();
-        for row in rows {
-            for segment in genre_segments(&row?) {
-                genres.insert(segment.to_string());
-            }
-        }
-        Ok(genres.len())
+    fn genre_counts_on(conn: &Connection) -> rusqlite::Result<Vec<GenreCount>> {
+        let mut stmt = conn.prepare_cached("SELECT genre, tracks FROM track_genre_counts")?;
+        let rows = stmt.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+        })?;
+        sorted_genre_counts(rows)
     }
 
     /// One bounded genre window on an already-held connection. A Listing
@@ -3209,12 +3519,7 @@ impl SqliteStore {
         // The entries split in Rust (exactly like `genre_counts`); the
         // window slices the sorted entries afterwards, so the direction
         // reversal is a Rust reorder of the pre-window entries.
-        let mut stmt = conn.prepare(&format!(
-            "SELECT genre FROM tracks
-             WHERE {HAS_GENRE_SQL}"
-        ))?;
-        let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
-        let mut entries = sorted_genre_counts(rows)?;
+        let mut entries = Self::genre_counts_on(conn)?;
         match direction {
             SortDirection::Ascending => {}
             SortDirection::Descending => entries.reverse(),

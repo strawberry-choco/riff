@@ -364,7 +364,7 @@ impl CustomPlaylistProjection {
         };
         self.queried_for = Some(id.clone());
         let row = self.windows.row(key.clone(), index, &mut |offset, limit| {
-            read_page(&key.tree, key.order, needle, offset, limit)
+            read_page(&key.tree, key.order, needle, offset, limit).map(Page::into_rows)
         });
         match row {
             Ok(row) => Ok(row),

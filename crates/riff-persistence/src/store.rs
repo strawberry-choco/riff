@@ -1174,6 +1174,18 @@ pub trait LibraryQueryStore {
         limit: usize,
     ) -> Result<Page<Track>, StoreError>;
 
+    /// One window of the flat library list without its total. A Session
+    /// Projection whose total is already cached asks for only the rows it
+    /// needs; adapters may override this to skip the count query.
+    fn tracks_window(
+        &self,
+        order: TrackListOrder,
+        offset: usize,
+        limit: usize,
+    ) -> Result<Vec<Track>, StoreError> {
+        self.tracks_page(order, offset, limit).map(Page::into_rows)
+    }
+
     /// The Library-count totals — tracks, artists, albums, genres — in ONE
     /// query (design-handoff issue 05), so the sidebar-counts read model
     /// costs one store round trip per generation instead of four queries.
@@ -1204,6 +1216,18 @@ pub trait LibraryQueryStore {
         offset: usize,
         limit: usize,
     ) -> Result<Page<Track>, StoreError>;
+
+    /// One window of the search listing without its total.
+    fn search_window(
+        &self,
+        query: &str,
+        order: TrackListOrder,
+        offset: usize,
+        limit: usize,
+    ) -> Result<Vec<Track>, StoreError> {
+        self.search_page(query, order, offset, limit)
+            .map(Page::into_rows)
+    }
 
     // --- Custom Smart Playlist reads (rule trees as SQL) ------------------
 
@@ -1382,6 +1406,17 @@ pub trait LibraryQueryStore {
         limit: usize,
     ) -> Result<Page<Album>, StoreError>;
 
+    /// One window of the hit-album listing without its total.
+    fn hit_albums_window(
+        &self,
+        query: &str,
+        offset: usize,
+        limit: usize,
+    ) -> Result<Vec<Album>, StoreError> {
+        self.hit_albums_page(query, offset, limit)
+            .map(Page::into_rows)
+    }
+
     /// The hit-artist Drill Column's Listing Page for `query` at `offset`:
     /// the hit total and one window of `limit` artists, name-ascending, read
     /// as one fact under a single connection acquisition.
@@ -1391,6 +1426,17 @@ pub trait LibraryQueryStore {
         offset: usize,
         limit: usize,
     ) -> Result<Page<Artist>, StoreError>;
+
+    /// One window of the hit-artist listing without its total.
+    fn hit_artists_window(
+        &self,
+        query: &str,
+        offset: usize,
+        limit: usize,
+    ) -> Result<Vec<Artist>, StoreError> {
+        self.hit_artists_page(query, offset, limit)
+            .map(Page::into_rows)
+    }
 
     /// One album's tracks that match `query`, in canonical album-track
     /// order (track number ascending with missing numbers first, path
@@ -1481,6 +1527,17 @@ pub trait LibraryQueryStore {
         limit: usize,
     ) -> Result<Page<Artist>, StoreError>;
 
+    /// One window of the Artists root without its total.
+    fn artists_window(
+        &self,
+        direction: SortDirection,
+        offset: usize,
+        limit: usize,
+    ) -> Result<Vec<Artist>, StoreError> {
+        self.artists_page(direction, offset, limit)
+            .map(Page::into_rows)
+    }
+
     /// The Albums root's Listing Page at `offset` for `direction`: the album
     /// total and one window of `limit` albums in the flat browsing order or
     /// its exact reversal, read as one fact under a single connection
@@ -1492,6 +1549,17 @@ pub trait LibraryQueryStore {
         limit: usize,
     ) -> Result<Page<Album>, StoreError>;
 
+    /// One window of the Albums root without its total.
+    fn albums_window(
+        &self,
+        direction: SortDirection,
+        offset: usize,
+        limit: usize,
+    ) -> Result<Vec<Album>, StoreError> {
+        self.albums_page(direction, offset, limit)
+            .map(Page::into_rows)
+    }
+
     /// The Genres root's Listing Page at `offset` for `direction`: the genre
     /// total and one window of `limit` entries, read as one fact under a
     /// single connection acquisition.
@@ -1501,6 +1569,17 @@ pub trait LibraryQueryStore {
         offset: usize,
         limit: usize,
     ) -> Result<Page<GenreCount>, StoreError>;
+
+    /// One window of the Genres root without its total.
+    fn genres_window(
+        &self,
+        direction: SortDirection,
+        offset: usize,
+        limit: usize,
+    ) -> Result<Vec<GenreCount>, StoreError> {
+        self.genres_page(direction, offset, limit)
+            .map(Page::into_rows)
+    }
 
     /// The genre drill-down's Listing Page of artists within `genre` at
     /// `offset`: the total and one window of `limit` artists, read as one
@@ -1513,6 +1592,18 @@ pub trait LibraryQueryStore {
         limit: usize,
     ) -> Result<Page<Artist>, StoreError>;
 
+    /// One window of a genre's artists without its total.
+    fn artists_in_genre_window(
+        &self,
+        genre: &str,
+        direction: SortDirection,
+        offset: usize,
+        limit: usize,
+    ) -> Result<Vec<Artist>, StoreError> {
+        self.artists_in_genre_page(genre, direction, offset, limit)
+            .map(Page::into_rows)
+    }
+
     /// The artist-and-genre drill-down's Listing Page at `offset`: the album
     /// total and one window of `limit` albums, read as one fact under a
     /// single connection acquisition.
@@ -1524,6 +1615,19 @@ pub trait LibraryQueryStore {
         offset: usize,
         limit: usize,
     ) -> Result<Page<Album>, StoreError>;
+
+    /// One window of an artist's albums within a genre without its total.
+    fn artist_albums_in_genre_window(
+        &self,
+        artist: &str,
+        genre: &str,
+        direction: SortDirection,
+        offset: usize,
+        limit: usize,
+    ) -> Result<Vec<Album>, StoreError> {
+        self.artist_albums_in_genre_page(artist, genre, direction, offset, limit)
+            .map(Page::into_rows)
+    }
 
     // --- Custom Smart Playlist value pickers ------------------------------
     //

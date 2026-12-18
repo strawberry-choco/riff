@@ -582,4 +582,28 @@ const MIGRATIONS: &[Migration] = &[
         DROP TABLE app_settings;
         ALTER TABLE app_settings_new RENAME TO app_settings;",
     },
+    Migration {
+        version: 24,
+        name: "024_read_path_indexes",
+        // Indexes for the reads that still scan the full tracks table
+        // without one: the artist listing's sort and the album membership
+        // join. The genre listing instead maintains a narrow aggregate
+        // table, because a genre index costs a B-tree write for every
+        // scanned track while the aggregate is updated once per committed
+        // batch. The flat and title sorts, the play/favorite counts, and
+        // substring search all measured about as fast on a full scan as on
+        // any practical index, so they add write cost without read gain.
+        sql: "CREATE INDEX idx_tracks_artist_order
+          ON tracks(artist COLLATE NOCASE ASC, path ASC);
+        CREATE INDEX idx_tracks_album_key
+          ON tracks(album_artist_key, album_title_key);
+        CREATE TABLE track_genre_counts (
+          genre TEXT PRIMARY KEY,
+          tracks INTEGER NOT NULL
+        );
+        INSERT INTO track_genre_counts(genre, tracks)
+          SELECT genre, COUNT(*) FROM tracks
+          WHERE genre IS NOT NULL AND genre != ''
+          GROUP BY genre;",
+    },
 ];

@@ -35,11 +35,11 @@ fn test_store_fresh_start_creates_file_and_applies_initial_migration_once() {
     //   + v19 (the Reduce Motion accessibility preference) + v20 (the Custom
     //   Smart Playlist rule tables) + v21 (the system-notifications
     //   preference) + v22 (the window geometry columns) + v23 (the full
-    //   persisted appearance mode).
+    //   persisted appearance mode) + v24 (the read-path indexes).
     assert_eq!(
         applied.iter().map(|(v, _)| *v).collect::<Vec<_>>(),
         vec![
-            1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23
+            1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24
         ]
     );
 }
@@ -92,11 +92,11 @@ fn test_store_double_apply_is_idempotent() {
             mapped.collect()
         })
         .expect("reading schema_migrations must work");
-    assert_eq!(rows.len(), 23, "no duplicate migration rows allowed");
+    assert_eq!(rows.len(), 24, "no duplicate migration rows allowed");
     assert_eq!(
         rows.iter().map(|(v, _)| *v).collect::<Vec<_>>(),
         vec![
-            1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23
+            1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24
         ]
     );
 
@@ -368,7 +368,7 @@ fn test_store_checksum_tamper_is_fatal() {
             )
             .expect("the tampered bookkeeping row must still be there");
     assert_eq!(
-        tampered, 23,
+        tampered, 24,
         "the store's own migration rows are untouched: nothing re-applied, nothing replaced"
     );
 }
@@ -5495,6 +5495,12 @@ fn test_folder_queries_match_independent_reference_logic() {
         rel_probes.iter().map(|rel| dir.path().join(rel)).collect();
     probes.push(dir.path().join("deep").join("only"));
     probes.push(dir.path().join("a").join("01 alpha.mp3"));
+    // A text-input path with repeated trailing separators must resolve to
+    // the same folder as its trimmed spelling.
+    let mut doubled = dir.path().as_os_str().to_os_string();
+    doubled.push(std::path::MAIN_SEPARATOR_STR);
+    doubled.push(std::path::MAIN_SEPARATOR_STR);
+    probes.push(std::path::PathBuf::from(doubled));
 
     for probe in probes {
         let label = probe.to_string_lossy();

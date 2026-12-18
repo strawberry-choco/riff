@@ -8353,14 +8353,10 @@ mod windowed_list_projection_tests {
     fn slice_reader<'a>(
         rows: &'a [usize],
         calls: &'a mut usize,
-    ) -> impl FnMut(usize, usize) -> Result<riff_persistence::store::Page<usize>, StoreError> + 'a
-    {
+    ) -> impl FnMut(usize, usize) -> Result<Vec<usize>, StoreError> + 'a {
         move |offset, limit| {
             *calls += 1;
-            Ok(riff_persistence::store::Page::new(
-                rows.len(),
-                rows.iter().skip(offset).take(limit).copied().collect(),
-            ))
+            Ok(rows.iter().skip(offset).take(limit).copied().collect())
         }
     }
 
@@ -8500,9 +8496,7 @@ mod windowed_list_projection_tests {
         // through the fallback a caller takes.
         generation.bump();
         let mut failing = |_: usize, _: usize| {
-            Err::<riff_persistence::store::Page<usize>, StoreError>(StoreError::InvalidOperation(
-                "boom".to_string(),
-            ))
+            Err::<Vec<usize>, StoreError>(StoreError::InvalidOperation("boom".to_string()))
         };
         assert!(
             projection

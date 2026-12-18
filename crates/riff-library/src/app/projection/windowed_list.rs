@@ -31,7 +31,7 @@
 //! deleted.
 
 use crate::app::store::{
-    GenerationCache, Page, SortDirection, StoreError, StoreGeneration, TrackListOrder,
+    GenerationCache, SortDirection, StoreError, StoreGeneration, TrackListOrder,
 };
 use crate::domain::Track;
 use std::collections::{HashMap, VecDeque};
@@ -200,13 +200,13 @@ where
     /// signature, align `index` down to a window, then declare that window
     /// as a level on [`GenerationCache::level`] so this projection spells
     /// out no freshness rule of its own. Unless the window is already held
-    /// at the current generation it reads one [`Page`] and caches its rows;
+    /// at the current generation it reads one window and caches its rows;
     /// a row inside a window already in hand costs no store read, which is
     /// what "refetch only when the row leaves the page in hand" means.
     ///
-    /// `read_page` is asked for [`WINDOW_SIZE`] rows: the visible window
-    /// length belongs to this seam, never to the store, which must not guess
-    /// at a surface's pagination.
+    /// `read_window` is asked for [`WINDOW_SIZE`] rows and not the listing's
+    /// total: the visible window length belongs to this seam, never to the
+    /// store, which must not guess at a surface's pagination.
     ///
     /// The row is handed out as a shared handle, so a caller may hold it
     /// while it makes other seam reads. `Ok(None)` means the listing has no
@@ -220,14 +220,14 @@ where
         &mut self,
         key: K,
         index: usize,
-        read_page: &mut dyn FnMut(usize, usize) -> Result<Page<T>, StoreError>,
+        read_window: &mut dyn FnMut(usize, usize) -> Result<Vec<T>, StoreError>,
     ) -> Result<Option<Arc<T>>, StoreError> {
         let start = Self::window_start(index);
         self.set_key(key);
         let window = self.cache.level(
             &self.key,
             |rows| rows.windows.get(&start).cloned(),
-            || read_page(start, WINDOW_SIZE).map(|page| Self::into_handles(page)),
+            || read_window(start, WINDOW_SIZE).map(Self::into_handles),
             |rows, window| Self::commit_window(rows, start, window),
         )?;
         Ok(window.get(index - start).cloned())
@@ -285,10 +285,10 @@ where
         self.cache.peek().and_then(|rows| rows.total)
     }
 
-    /// Wrap one page's rows in shared handles — once per window load, so a
+    /// Wrap one window's rows in shared handles — once per window load, so a
     /// caller holding a row pays a refcount bump rather than a deep copy.
-    fn into_handles(page: Page<T>) -> Vec<Arc<T>> {
-        page.into_rows().into_iter().map(Arc::new).collect()
+    fn into_handles(rows: Vec<T>) -> Vec<Arc<T>> {
+        rows.into_iter().map(Arc::new).collect()
     }
 
     /// Cache `window` under its start offset, evicting the oldest if the

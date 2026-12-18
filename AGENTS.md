@@ -60,6 +60,7 @@ cargo test --all-targets                   # run all unit and integration tests
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace --document-private-items  # build docs, rustdoc warnings are errors
 cargo run                                  # run in dev mode
 cargo build --release                      # release build (LTO, stripped)
+cargo run --release -p riff-backend --example perf -- run --profile smoke  # manual core benchmark harness check
 ```
 
 **Test suite**: Per-crate suites sit with the code they cover; cross-crate integration and the nsh bridge, shell and flow suites sit in the single workspace-root `riff-tests` crate. The frontend's scaffold tests sit in `crates/riff-gui-nsh/tests/` and the theme sweeps in `tests/token_sweeps.rs`. `docs/engineering/testing-strategy.md` is authoritative on placement.

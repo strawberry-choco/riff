@@ -3362,10 +3362,13 @@ name = "riff-backend"
 version = "0.2.0"
 dependencies = [
  "crossbeam-channel",
+ "lofty",
  "riff-infra",
  "riff-library",
  "riff-persistence",
  "riff-playback",
+ "serde",
+ "serde_json",
  "tempfile",
  "tracing",
 ]

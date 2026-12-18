@@ -82,6 +82,8 @@ How to work on riff correctly.
 - [Contributing](engineering/contributing.md) — how to orient yourself and the pull-request checklist.
 - [Commit conventions](engineering/commit-conventions.md) — the commit-message profile the validator enforces, the type-to-section-to-bump table from `cliff.toml`, and the three enforcement points.
 - [Testing strategy](engineering/testing-strategy.md) — the per-crate suites, the workspace-root integration suite, the nsh bridge and flow suites, and prioritized recommendations.
+- [Performance benchmarking](engineering/performance-benchmarking.md) — how to run the manual core-path benchmark suite, what its cases measure, and how to read a comparison.
+- [Performance practice](engineering/performance-practice.md) — how mature projects run continuous performance work, what riff adopts now, and when to promote the suite into CI.
 - [Access-violation flake](engineering/access-violation-flake.md) — the closed `STATUS_ACCESS_VIOLATION` crash of the `riff-tests` binary: the harness-concurrency cap that now covers every suite, and the evidence that closed it.
 - [Release and packaging](engineering/release-and-packaging.md) — the tag-triggered release pipeline in `.github/workflows/release.yml` (version guard, four-platform build matrix, artifact packaging, pre-release publish) and how to cut a release.
 

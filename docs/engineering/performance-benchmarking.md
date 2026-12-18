@@ -1,0 +1,121 @@
+# Core performance benchmarks
+
+The core benchmark harness measures the library paths that decide how long a listener waits: importing a library into the SQLite Application Store and reading the views the UI draws from it. It is a manual tool for finding and checking optimization work. It is not a unit test and it does not gate CI.
+
+The harness lives in `crates/riff-backend/examples/perf/` and runs the real adapters, the real `ScanService` wiring, and the real `SessionViews` seam over real SQLite. It deliberately does not call `AppRuntime::spawn`, because that starts every worker and opens the real user cover cache. The measured paths use the same service wiring as the Composition Root's scan setup.
+
+For the research and operating model behind this suite, see [performance-practice.md](performance-practice.md).
+
+## Run it
+
+Run the release build. The example refuses a debug build because the dev profile uses a different optimization level.
+
+```bash
+# Quick correctness and protocol check. Not evidence for a performance claim.
+cargo run --release -p riff-backend --example perf -- run --profile smoke
+
+# Default manual suite: 100k-file scan and 100k/500k-track queries, 3 samples.
+cargo run --release -p riff-backend --example perf -- run --profile core
+
+# 1M-track queries and the metadata/art scan probe, 5 samples.
+cargo run --release -p riff-backend --example perf -- run --profile full
+
+# One suite or one case family while optimizing.
+cargo run --release -p riff-backend --example perf -- run --suite scan --profile core
+cargo run --release -p riff-backend --example perf -- run --suite queries --profile core --filter views.first_read
+cargo run --release -p riff-backend --example perf -- run --suite metadata --profile smoke
+
+# Discover the stable case IDs and datasets.
+cargo run --release -p riff-backend --example perf -- list
+
+# Compare runs that were saved earlier.
+cargo run --release -p riff-backend --example perf -- compare
+cargo run --release -p riff-backend --example perf -- compare path/to/baseline.json path/to/current.json
+```
+
+Useful options on `run`:
+
+| Option | Effect |
+|---|---|
+| `--profile smoke\|core\|full` | Selects dataset sizes, sample count, and default suites. Default: `core`. |
+| `--suite scan\|queries\|metadata\|all` | Overrides the profile's default suites. |
+| `--runs N` | Overrides the profile's sample count for every case. Use 5 or more for a close before/after decision. |
+| `--filter SUBSTR` | Runs only cases whose stable ID contains `SUBSTR`. |
+| `--work-dir PATH` | Moves fixtures, temporary databases, and the default results directory. Default: `.scratch/perf` under the repository root. |
+| `--results-dir PATH` | Moves only the saved run JSON files. |
+| `--no-compare` | Skips the automatic comparison with the latest earlier run of the same profile. |
+| `--json` | Prints the saved `RunRecord` JSON to stdout instead of the human table. Diagnostics still go to stderr. |
+
+`compare` accepts no arguments (the latest two runs), one path (that baseline against the latest run), or two paths. `--min-change PCT` changes the default 5% decision threshold. `--results-dir` locates the latest runs.
+
+## What gets measured
+
+Each case has a stable `id` and a `dataset`. The pair is the identity used for comparisons. Changing the workload creates a new case ID. Never reuse an old ID for a changed workload, because historical records would silently measure two different things.
+
+| Suite | Case IDs | Dataset | What it does |
+|---|---|---|---|
+| `scan` | `scan.walk_only` | `files=N` | Walks the synthetic library with `AudioFileScanner`. |
+| `scan` | `scan.cold_end_to_end` | `files=N` | Runs the real scan pipeline into a fresh empty store per sample. One untimed scan warms the fixture in the OS cache before timed samples. |
+| `scan` | `scan.warm_end_to_end` | `files=N` | Rescans an unchanged populated store. The freshness filter skips reads. |
+| `scan` | `scan.breakdown.lookup` | `files=N` | Calls `get_track` for every walked path. |
+| `scan` | `scan.breakdown.metadata` | `files=N` | Reads metadata for every walked path with `LoftyMetadataReader`. |
+| `scan` | `scan.breakdown.commit` | `files=N` | Commits prebuilt tracks into a fresh store in `SCAN_BATCH_SIZE` batches. |
+| `queries` | `views.first_read.*` | `tracks=N` | Builds a fresh `SessionViews` for each sample and times the first count, row, search, browse, folder, or smart-list reads. |
+| `queries` | `views.warm.track_rows_300` | `tracks=N` | Reads 300 sequential track rows from warmed views. |
+| `queries` | `views.warm.sidebar_counts` | `tracks=N` | Calls warmed `sidebar_counts` 1000 times per sample. |
+| `queries` | `store.*` | `tracks=N` | Times the SQLite page, count, search, and browse reads directly for diagnosis. One untimed call warms each case. |
+| `metadata` | `metadata.reads.<variant>` | `files=N,tags=...` | Reads every file's metadata for untagged, tagged, and tagged-with-300 KB-cover fixtures. |
+| `metadata` | `scan.cold.<variant>` | `files=N,tags=...` | Runs one fresh scan per sample for each metadata variant. |
+
+The query fixtures contain `N/200` artists, 10 albums per artist, and 20 tracks per album, with deterministic metadata. The scan fixtures are tiny untagged WAV files in the same `artist/album/track` layout. The metadata suite can generate tagged WAVs and a 300 KB embedded cover payload. That payload tests metadata and scan cost only; it is not a real JPEG decode and does not exercise the cover service.
+
+Every case checks its own result before a sample counts as valid. A scan must report the expected file total and commit the expected track count. A view read must return the expected count or row. A metadata read must succeed and find the expected tags or cover bytes. Failed or incorrect samples are recorded as errors or `verified: false`, and the run exits nonzero. A fast wrong answer is not a result.
+
+## Fixtures, results, and definitions
+
+Fixtures are generated once and cached under `.scratch/perf/fixtures/` (or `--work-dir`). Each fixture directory carries a JSON marker with its generator version, kind, count, and variant. A matching marker reuses the fixture. A missing or mismatched marker rebuilds it in a temporary directory and replaces the old one.
+
+Run JSON files are written to `.scratch/perf/results/` (or `--results-dir`). The schema stores the profile, suite selection, filter, fixture schema version, release/debug state, OS, architecture, logical CPU count, `rustc --version`, Git commit and dirty state, and every measurement's raw nanosecond samples alongside median, min, max, mean, work units, error count, and verification flag. The raw samples are the evidence. No outlier is dropped silently.
+
+Definitions that matter when reading the numbers:
+
+- **Cold scan** means a fresh, empty Application Store per sample. It does not mean cold storage. One untimed scan warms the fixture in the OS file cache; the measured numbers are warm-NVMe and OS-cache numbers, not HDD, NAS, or first-boot numbers.
+- **First read** means a fresh `SessionViews` and therefore empty projection caches. The SQLite connection and OS page cache are not flushed between cases. The case measures projection build and query cost, not cold storage latency.
+- **Warm read** means the projection has already answered for the current generation. These calls are intentionally close to zero cost; the 300-row and 1000-call cases exist so the number is measurable.
+- **Release** means the workspace's `[profile.release]`: `opt-level = 3`, LTO, one codegen unit, stripped. A benchmark run refuses debug builds.
+
+The synthetic library is one shape, not every real library. It does not model FLAC, MP3, or Opus tag layouts, damaged files, very long paths, or network storage. The metadata suite's tagged WAVs use a small set of tags and a placeholder cover payload. These gaps are why the suite is a starting point for optimization, not a release gate on its own.
+
+## Read a comparison correctly
+
+`compare` pairs measurements by `(id, dataset)` and checks that the environment and fixture schema are compatible. It reports:
+
+- `invalid` when either side had errors or an unverified result.
+- `not comparable` when the fixture schema, profile, OS, architecture, logical CPU count, or Rust version differs.
+- `inconclusive` when either side has fewer than two samples, or when the ranges overlap despite a delta above the noise floor.
+- `no clear change` when the median change is within the larger of the threshold percentage and a 10 microsecond floor.
+- `faster` or `slower` when the ranges do not overlap and the change clears the floor. Lower latency is better.
+
+The default threshold is 5%. Use `--min-change` to change it. A single smoke run proves the harness works; it does not prove a speedup. For a close decision, run at least five samples per side, repeat the baseline and candidate back to back on the same machine, and keep the machine quiet. Compare absolute latency and range, not only percentage. A cached call that moves from 0.04 ms to 0.02 ms makes a large percentage from noise.
+
+Absolute numbers are machine-specific. Compare runs on the same machine and OS. The saved environment fields exist to warn you when that assumption breaks; they do not normalize for faster or slower CPUs. A saved baseline is a reference point for one machine, not a portable promise.
+
+## Add or change a case
+
+1. Pick a stable lowercase dot-separated ID and a dataset string. Do not encode an unbounded parameter in the ID; put the dataset in `dataset`.
+2. Add the case to the registry and its runner to the owning module. Use a real application entry point. Do not bypass the composition wiring with a shortcut that users never take.
+3. Verify the result inside the case. Count rows, check totals, and reject an error path. Views degrade to empty defaults on store errors, so a missing assertion can turn a failed query into a fast benchmark.
+4. Bump `FIXTURE_SCHEMA` when generated inputs change shape or content. Bump the run schema version when the JSON contract changes. A changed workload gets a new case ID rather than inherited history.
+5. Update `perf list` output through the registry and update the table in this document.
+
+Microbenchmarks for pure functions belong in a separate `cargo bench` suite when a real question needs them. The Rust Performance Book notes Criterion and Divan for that job, and CodSpeed or Gungraun for low-variance instruction or simulation metrics. Do not force a stateful scan or a SQLite read into Criterion's repeated-iteration model; setup placement and cache effects are the work there.
+
+## Known gaps
+
+- The suite does not yet measure playback decoding, cover resolution and decoding, tag editing, ReplayGain measurement, app startup, or UI frame and scroll time. Existing probes for the UI live in `tests/nsh_perf_fixture.rs` and the ignored `n6_scroll_drive` test; they use a mock store or a fixture selected by `RIFF_N3_STORE` and are not part of this harness.
+
+The suite also runs each sample in the same process. A fresh store and fresh `SessionViews` isolate the application state under test, but allocator state and compiler code layout remain. If case-to-case variance becomes a blocker, the next step is process isolation for each trial, as CodSpeed does for microbenchmarks, rather than adding more samples to a noisy setup.
+
+## Related reading
+
+The sources and the continuous-performance operating model are in [performance-practice.md](performance-practice.md). A prior throwaway scale baseline may sit under `.scratch/scale-bench/results/` on this machine; it is not part of the repository.

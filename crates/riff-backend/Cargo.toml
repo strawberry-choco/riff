@@ -51,8 +51,16 @@ tracing = "0.1"
 crossbeam-channel = "0.5"
 
 [dev-dependencies]
-# The scan_bench example builds a synthetic library fixture in a tempdir.
+# The perf example builds synthetic fixtures and writes durable run records.
 tempfile = "3.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+lofty = "0.25.4"
+
+[[example]]
+name = "perf"
+path = "examples/perf/main.rs"
+test = true
 
 [lints]
 workspace = true

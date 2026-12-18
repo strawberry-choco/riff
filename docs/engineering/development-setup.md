@@ -69,6 +69,7 @@ The full day-to-day command set is below. There is no project script runner, tas
 | `cargo fmt` | Format all source files | No `rustfmt.toml`; uses default style |
 | `cargo clippy --all-targets` | Lint the codebase | Pedantic lints enabled as warnings |
 | `cargo test --all-targets` | Run the test suites | `riff-infra/tests/` plus the root `tests/` crate; see [testing-strategy.md](./testing-strategy.md) |
+| `cargo run --release -p riff-backend --example perf -- run --profile smoke` | Check the manual core benchmark harness | Fast correctness check. See [performance-benchmarking.md](./performance-benchmarking.md) for the real profiles. |
 | `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace --document-private-items` | Build the documentation | Runs in CI on the Linux leg; every rustdoc warning is an error |
 | `cargo test -p riff-infra` | Run the adapter/store suite | Real SQLite and real adapters, without building the UI |
 | `cargo test -p riff-tests` | Run the workspace-root suite | Cross-crate integration plus the nsh bridge, shell and flow suites |

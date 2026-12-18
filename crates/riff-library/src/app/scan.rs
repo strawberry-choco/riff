@@ -9,38 +9,60 @@
 //! lives behind the mutation port.
 
 use crate::app::traits::MetadataReader;
-use riff_persistence::track::{Track, TrackId};
+use riff_persistence::track::{Track, TrackId, TrackMetadata};
 use std::path::PathBuf;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
+
+/// Metadata read for one scan path, before the serial first-add timestamp is
+/// stamped by the ordering thread.
+pub(crate) struct ReadTrack {
+    path: PathBuf,
+    metadata: TrackMetadata,
+    duration: Duration,
+    sample_rate: u32,
+    channels: u16,
+}
+
+impl ReadTrack {
+    pub(crate) fn into_track(self, added_at: SystemTime) -> Track {
+        Track::fresh_scan(
+            TrackId::from_path(&self.path),
+            self.path,
+            self.metadata,
+            Some(self.duration),
+            Some(self.sample_rate),
+            Some(self.channels),
+            Some(added_at),
+        )
+    }
+}
+
+/// Read one path's metadata, logging and skipping per-file errors so a scan
+/// never aborts on one bad file.
+pub(crate) fn read_track(path: PathBuf, reader: &dyn MetadataReader) -> Option<ReadTrack> {
+    match reader.read_for_scan(&path) {
+        Ok((metadata, duration, audio_format)) => Some(ReadTrack {
+            path,
+            metadata,
+            duration,
+            sample_rate: audio_format.sample_rate,
+            channels: audio_format.channels,
+        }),
+        Err(e) => {
+            tracing::error!("Failed to read metadata for {:?}: {}", path, e);
+            None
+        }
+    }
+}
 
 /// Read metadata for `paths` into Track values, skipping (and logging)
 /// per-file failures so a scan never aborts on one bad file. The caller
 /// commits the resulting batch as one durable transaction through the
 /// store's mutation port.
 pub fn build_tracks(paths: Vec<PathBuf>, reader: &dyn MetadataReader) -> Vec<Track> {
-    let mut tracks = Vec::new();
-    for path in paths {
-        match reader.read_all(&path) {
-            Ok((metadata, duration, _cover_source, audio_format)) => {
-                let id = TrackId::from_path(&path);
-                // Stamp first-add time once, at scan time. This (not the file
-                // mtime) drives "Recently Added"; a fresh scan never marks
-                // favorites and carries no search blob — `Track::fresh_scan`
-                // fixes those to a new Track's values.
-                tracks.push(Track::fresh_scan(
-                    id,
-                    path,
-                    metadata,
-                    Some(duration),
-                    Some(audio_format.sample_rate),
-                    Some(audio_format.channels),
-                    Some(SystemTime::now()),
-                ));
-            }
-            Err(e) => {
-                tracing::error!("Failed to read metadata for {:?}: {}", path, e);
-            }
-        }
-    }
-    tracks
+    paths
+        .into_iter()
+        .filter_map(|path| read_track(path, reader))
+        .map(|read| read.into_track(SystemTime::now()))
+        .collect()
 }

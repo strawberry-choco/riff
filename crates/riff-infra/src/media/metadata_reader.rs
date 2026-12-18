@@ -13,13 +13,16 @@
 //! Limitation: symphonia cannot read `ReplayGain`. A file lofty fails to read
 //! will not surface `ReplayGain` values, even if the file carries them. The
 //! four `ReplayGain` fields of the fallback's `TrackMetadata` are `None`.
-use lofty::file::TaggedFile;
+use lofty::config::ParseOptions;
+use lofty::file::{FileType, TaggedFile};
 use lofty::prelude::*;
-use lofty::read_from_path;
+use lofty::probe::Probe;
 use lofty::tag::{ItemKey, Tag};
 use riff_library::app::errors::LibraryError;
 use riff_persistence::track::{CoverSource, TrackMetadata};
 use riff_playback::domain::duration_from_frames;
+use std::fs::File;
+use std::io::BufReader;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -102,7 +105,26 @@ impl LoftyMetadataReader {
     }
 
     fn read_tagged_file(path: &Path) -> Result<TaggedFile, LibraryError> {
-        read_from_path(path)
+        Self::read_tagged_file_with_options(path, None)
+    }
+
+    fn read_tagged_file_with_options(
+        path: &Path,
+        options: Option<ParseOptions>,
+    ) -> Result<TaggedFile, LibraryError> {
+        let file = File::open(path)
+            .map_err(|e| LibraryError::MetadataRead(format!("Failed to read file: {e}")))?;
+        let reader = BufReader::with_capacity(512, file);
+        let probe = match FileType::from_path(path) {
+            Some(file_type) => Probe::with_file_type(reader, file_type),
+            None => Probe::new(reader),
+        };
+        let probe = match options {
+            Some(options) => probe.options(options),
+            None => probe,
+        };
+        probe
+            .read()
             .map_err(|e| LibraryError::MetadataRead(format!("Failed to read file: {e}")))
     }
 
@@ -205,17 +227,25 @@ impl LoftyMetadataReader {
         tagged_file.file_type() == lofty::file::FileType::Opus
     }
 
-    /// Locate embedded JPEG/PNG cover art in a tag, if any.
-    fn cover_from_tag(tag: &Tag) -> CoverSource {
-        for picture in tag.pictures() {
+    /// Move the first embedded JPEG/PNG cover's bytes out of a tag, if any.
+    fn take_cover_from_tag(tagged_file: &mut TaggedFile) -> CoverSource {
+        let tag = if let Some(tag) = tagged_file.primary_tag_mut() {
+            tag
+        } else {
+            let Some(tag) = tagged_file.first_tag_mut() else {
+                return CoverSource::None;
+            };
+            tag
+        };
+        let index = tag.pictures().iter().position(|picture| {
             let mime_type = picture.mime_type();
-            if mime_type == Some(&lofty::picture::MimeType::Jpeg)
+            mime_type == Some(&lofty::picture::MimeType::Jpeg)
                 || mime_type == Some(&lofty::picture::MimeType::Png)
-            {
-                return CoverSource::Embedded(Arc::from(picture.data()));
-            }
+        });
+        match index {
+            Some(index) => CoverSource::Embedded(Arc::new(tag.remove_picture(index).into_data())),
+            None => CoverSource::None,
         }
-        CoverSource::None
     }
 
     fn audio_format_from(tagged_file: &TaggedFile) -> AudioFormatInfo {
@@ -408,11 +438,8 @@ impl LoftyMetadataReader {
     }
 
     pub fn read_cover_source(&self, path: &Path) -> Result<CoverSource, LibraryError> {
-        let tagged_file = Self::read_tagged_file(path)?;
-        Ok(match Self::best_tag(&tagged_file) {
-            Some(tag) => Self::cover_from_tag(tag),
-            None => CoverSource::None,
-        })
+        let mut tagged_file = Self::read_tagged_file(path)?;
+        Ok(Self::take_cover_from_tag(&mut tagged_file))
     }
 
     /// One-pass read: metadata, duration, cover source, and audio format in
@@ -433,7 +460,30 @@ impl LoftyMetadataReader {
         ),
         LibraryError,
     > {
-        let tagged_file = match Self::read_tagged_file(path) {
+        self.read_all_with_cover(path, true)
+    }
+
+    fn read_all_with_cover(
+        &self,
+        path: &Path,
+        include_cover: bool,
+    ) -> Result<
+        (
+            TrackMetadata,
+            Option<Duration>,
+            CoverSource,
+            AudioFormatInfo,
+        ),
+        LibraryError,
+    > {
+        let parse_options = if include_cover {
+            None
+        } else {
+            let mut options = ParseOptions::new();
+            options = options.read_cover_art(false);
+            Some(options)
+        };
+        let mut tagged_file = match Self::read_tagged_file_with_options(path, parse_options) {
             Ok(t) => t,
             Err(e) => {
                 tracing::warn!(
@@ -448,8 +498,11 @@ impl LoftyMetadataReader {
         let metadata = Self::best_tag(&tagged_file).map_or_else(TrackMetadata::default, |tag| {
             Self::metadata_from_tag(tag, Self::is_opus(&tagged_file))
         });
-        let cover_source =
-            Self::best_tag(&tagged_file).map_or(CoverSource::None, Self::cover_from_tag);
+        let cover_source = if include_cover {
+            Self::take_cover_from_tag(&mut tagged_file)
+        } else {
+            CoverSource::None
+        };
         let audio_format = Self::audio_format_from(&tagged_file);
 
         Ok((metadata, audio_format.duration, cover_source, audio_format))
@@ -477,6 +530,29 @@ impl riff_library::app::traits::MetadataReader for LoftyMetadataReader {
             metadata,
             duration.unwrap_or_default(),
             cover_source,
+            riff_library::app::traits::AudioFormatInfo {
+                sample_rate: audio_format.sample_rate,
+                channels: audio_format.channels,
+            },
+        ))
+    }
+
+    fn read_for_scan(
+        &self,
+        path: &Path,
+    ) -> Result<
+        (
+            TrackMetadata,
+            Duration,
+            riff_library::app::traits::AudioFormatInfo,
+        ),
+        LibraryError,
+    > {
+        let (metadata, duration, _cover_source, audio_format) =
+            self.read_all_with_cover(path, false)?;
+        Ok((
+            metadata,
+            duration.unwrap_or_default(),
             riff_library::app::traits::AudioFormatInfo {
                 sample_rate: audio_format.sample_rate,
                 channels: audio_format.channels,

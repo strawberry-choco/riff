@@ -25,7 +25,7 @@
 //! [`new`](ScanService::new) — and runs [`ScanWorker::run`] on its own
 //! dedicated thread.
 
-use crate::app::scan::build_tracks;
+use crate::app::scan::{ReadTrack, read_track};
 use crate::app::store::{FullScanSummary, LibraryMutationStore, LibraryQueryStore};
 use crate::app::traits::MetadataReader;
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, unbounded};
@@ -47,6 +47,11 @@ pub const SCAN_BATCH_SIZE: usize = 10;
 /// expire: with a blocking `recv` the thread could never be asked to stop
 /// without dropping every [`ScanService`] front end first.
 const WORKER_POLL: Duration = Duration::from_millis(10);
+
+/// Files whose freshness and metadata are prepared together; a multiple of
+/// [`SCAN_BATCH_SIZE`] so progress and commit batches stay aligned with the
+/// 10-file cadence.
+const READ_WINDOW: usize = SCAN_BATCH_SIZE * 200;
 
 /// The filesystem walk, injected as a plain closure so the app layer stays
 /// free of infrastructure types: the composition root binds the real scanner
@@ -326,6 +331,7 @@ impl ScanWorker {
     /// session generation so Session Projections refetch. Returns the total
     /// discovered file count plus how many of those could not be indexed
     /// (design-handoff issue 12).
+    #[allow(clippy::too_many_lines)]
     fn scan_directory(&mut self, path: &Path) -> ScanEnd {
         let files = (self.walk)(path);
         let total = files.len();
@@ -349,65 +355,134 @@ impl ScanWorker {
             }
         };
 
-        for (i, chunk) in files.chunks(SCAN_BATCH_SIZE).enumerate() {
-            if self.cancel.load(Ordering::Relaxed) {
-                return ScanEnd::Cancelled;
+        let workers = std::thread::available_parallelism()
+            .map_or(1, std::num::NonZeroUsize::get)
+            .min(8)
+            .min(files.len().max(1));
+        let Self {
+            reader,
+            queries,
+            mutations,
+            outcome_tx,
+            cancel,
+            ..
+        } = self;
+
+        std::thread::scope(|scope| {
+            let (job_tx, job_rx) = unbounded::<(usize, PathBuf)>();
+            let (result_tx, result_rx) = unbounded::<(usize, Result<Option<ReadTrack>, ()>)>();
+            for _ in 0..workers {
+                let job_rx = job_rx.clone();
+                let result_tx = result_tx.clone();
+                let reader = reader.as_ref();
+                scope.spawn(move || {
+                    while let Ok((index, path)) = job_rx.recv() {
+                        let outcome =
+                            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                read_track(path, reader)
+                            }));
+                        if let Ok(track) = outcome {
+                            let _ = result_tx.send((index, Ok(track)));
+                        } else {
+                            let _ = result_tx.send((index, Err(())));
+                            break;
+                        }
+                    }
+                });
             }
+            drop(job_rx);
+            drop(result_tx);
 
-            let processed = i * SCAN_BATCH_SIZE + chunk.len();
+            let mut processed = 0usize;
+            for window in files.chunks(READ_WINDOW) {
+                if cancel.load(Ordering::Relaxed) {
+                    return ScanEnd::Cancelled;
+                }
 
-            // Skip paths the store already knows so rescans don't re-read
-            // unchanged metadata. One indexed primary-key lookup per path —
-            // cheap next to the tag I/O it saves, and the worker stays off
-            // the Library Session entirely. That saving is only safe while the
-            // store is current; see `metadata_is_current` above.
-            let fresh_paths: Vec<PathBuf> = if metadata_is_current {
-                chunk
-                    .iter()
-                    .filter(|p| match self.queries.get_track(&TrackId::from_path(p)) {
-                        Ok(known) => known.is_none(),
+                // Skip paths the store already knows so rescans don't re-read
+                // unchanged metadata. One batched primary-key lookup per
+                // window keeps the SQLite round trip off the per-file path.
+                // That saving is only safe while the store is current; see
+                // `metadata_is_current` above.
+                let fresh_indices: Vec<usize> = if metadata_is_current {
+                    let ids: Vec<TrackId> =
+                        window.iter().map(|path| TrackId::from_path(path)).collect();
+                    match queries.existing_track_ids(&ids) {
+                        Ok(known) => ids
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(index, id)| (!known.contains(id)).then_some(index))
+                            .collect(),
                         Err(e) => {
-                            // Fail open: when the check fails, scan the path
+                            // Fail open: when the check fails, scan the paths
                             // anyway — the store upsert is idempotent and
                             // preserves play history.
-                            tracing::warn!("Freshness check failed for {p:?}: {e}");
-                            true
+                            tracing::warn!("Freshness check failed for scan window: {e}");
+                            (0..window.len()).collect()
                         }
-                    })
-                    .cloned()
-                    .collect()
-            } else {
-                chunk.to_vec()
-            };
-
-            if !fresh_paths.is_empty() {
-                // Per-file read failures are skipped inside `build_tracks`,
-                // so a scan never aborts on one bad file; they are counted
-                // as the scan's error tally instead.
-                let fresh_count = fresh_paths.len();
-                let tracks = build_tracks(fresh_paths, self.reader.as_ref());
-                errors += fresh_count - tracks.len();
-                if !tracks.is_empty() {
-                    // A failed commit aborts the scan and surfaces as a
-                    // `Failed` outcome — never a silent success behind a
-                    // later Complete.
-                    if let Err(e) = self.mutations.apply_scan_batch(&tracks) {
-                        tracing::error!("Scan batch failed to commit: {e}");
-                        return ScanEnd::Failed(e.to_string());
                     }
+                } else {
+                    (0..window.len()).collect()
+                };
+                let mut fresh_iter = fresh_indices.into_iter().peekable();
+                let mut chunk_end = 0usize;
+
+                for chunk in window.chunks(SCAN_BATCH_SIZE) {
+                    if cancel.load(Ordering::Relaxed) {
+                        return ScanEnd::Cancelled;
+                    }
+                    chunk_end += chunk.len();
+                    let mut jobs = Vec::new();
+                    while let Some(&index) = fresh_iter.peek() {
+                        if index >= chunk_end {
+                            break;
+                        }
+                        fresh_iter.next();
+                        jobs.push((jobs.len(), window[index].clone()));
+                    }
+                    let job_count = jobs.len();
+                    let mut results: Vec<Option<ReadTrack>> =
+                        (0..job_count).map(|_| None).collect();
+                    for (index, file) in jobs {
+                        let _ = job_tx.send((index, file));
+                    }
+                    for _ in 0..job_count {
+                        let (index, result) =
+                            result_rx.recv().expect("metadata worker stays alive");
+                        match result {
+                            Ok(read) => results[index] = read,
+                            Err(()) => panic!("metadata worker panicked"),
+                        }
+                    }
+                    let mut tracks = Vec::with_capacity(job_count);
+                    for result in results {
+                        match result {
+                            Some(read) => tracks.push(read.into_track(SystemTime::now())),
+                            None => errors += 1,
+                        }
+                    }
+                    if !tracks.is_empty() {
+                        // A failed commit aborts the scan and surfaces as a
+                        // `Failed` outcome — never a silent success behind a
+                        // later Complete.
+                        if let Err(e) = mutations.apply_scan_batch(&tracks) {
+                            tracing::error!("Scan batch failed to commit: {e}");
+                            return ScanEnd::Failed(e.to_string());
+                        }
+                    }
+                    processed += chunk.len();
+                    let _ = outcome_tx.send(ScanOutcome::Progress {
+                        path: path.to_path_buf(),
+                        files_found: processed.min(total),
+                    });
                 }
             }
 
-            let _ = self.outcome_tx.send(ScanOutcome::Progress {
-                path: path.to_path_buf(),
-                files_found: processed.min(total),
-            });
-        }
-
-        ScanEnd::Completed {
-            files: total,
-            errors,
-        }
+            ScanEnd::Completed {
+                files: total,
+                errors,
+            }
+        })
     }
 }
 

@@ -9,7 +9,7 @@ use crate::errors::StoreError;
 use crate::playlist::{Playlist, PlaylistId};
 use crate::rule::{RootBox, RuleBox, RuleChild, RuleValue};
 use crate::track::{Album, Artist, GenreCount, SmartPlaylistKind, Track, TrackId};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -1142,6 +1142,20 @@ pub trait LibraryQueryStore {
     /// Resolve one `Track` by its `TrackId` (its full file path). Playback uses
     /// this instead of any in-memory copy. `None` when unknown.
     fn get_track(&self, id: &TrackId) -> Result<Option<Track>, StoreError>;
+
+    /// Which of `ids` already exist in the store. The scan freshness filter
+    /// asks this once per read window; adapters with a bulk lookup override
+    /// it, while mocks fall back to per-id `get_track` with identical
+    /// semantics.
+    fn existing_track_ids(&self, ids: &[TrackId]) -> Result<HashSet<TrackId>, StoreError> {
+        let mut found = HashSet::new();
+        for id in ids {
+            if self.get_track(id)?.is_some() {
+                found.insert(id.clone());
+            }
+        }
+        Ok(found)
+    }
 
     /// The [`METADATA_VERSION`](crate::track::METADATA_VERSION) this store's
     /// metadata was last written under. A value below the running binary's

@@ -259,7 +259,7 @@ pub struct GenreCount {
 /// loader) bumps a refcount instead of copying megapixel payloads.
 #[derive(Debug, Clone)]
 pub enum CoverSource {
-    Embedded(Arc<[u8]>),
+    Embedded(Arc<Vec<u8>>),
     Filesystem(PathBuf),
     None,
 }

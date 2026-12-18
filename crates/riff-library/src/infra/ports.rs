@@ -23,6 +23,17 @@ pub trait MetadataReader: Send + Sync {
         path: &std::path::Path,
     ) -> Result<(TrackMetadata, Duration, CoverSource, AudioFormatInfo), LibraryError>;
 
+    /// Read the metadata and audio facts a scan stores, without materializing
+    /// cover art (the scan discards the cover source; cover reads happen
+    /// separately). Defaults to `read_all` for adapters with no cheaper path.
+    fn read_for_scan(
+        &self,
+        path: &std::path::Path,
+    ) -> Result<(TrackMetadata, Duration, AudioFormatInfo), LibraryError> {
+        let (metadata, duration, _cover, format) = self.read_all(path)?;
+        Ok((metadata, duration, format))
+    }
+
     /// Read only the cover source from a file (lighter weight than full metadata read).
     fn read_cover_source(&self, path: &std::path::Path) -> Result<CoverSource, LibraryError>;
 }

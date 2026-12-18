@@ -748,7 +748,7 @@ fn test_load_cover_reports_a_container_it_cannot_decode_as_a_cover_load_error() 
     // only JPEG and PNG are enabled. Owning the decode means owning the
     // rejection too — it must surface as the existing cover-error path.
     let gif = b"GIF89a\x01\x00\x01\x00\x00\x00\x00";
-    let source = CoverSource::Embedded(gif.as_slice().into());
+    let source = CoverSource::Embedded(gif.to_vec().into());
 
     let error = ImageCoverLoader::new()
         .load_cover(&source, BIG_BOX)
@@ -766,7 +766,7 @@ fn test_load_cover_reports_truncated_artwork_as_a_cover_load_error() {
     // the failure is the decode's, and this is the case the adapter never
     // used to face while it only handed out raw bytes.
     let truncated = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
-    let source = CoverSource::Embedded(truncated.as_slice().into());
+    let source = CoverSource::Embedded(truncated.to_vec().into());
 
     let error = ImageCoverLoader::new()
         .load_cover(&source, BIG_BOX)

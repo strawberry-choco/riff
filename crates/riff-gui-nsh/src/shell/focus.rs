@@ -32,6 +32,7 @@ pub(crate) enum ChromeSlot {
     Queue,
     Mute,
     Expand,
+    Shortcuts,
     Settings,
     Toast,
 }
@@ -40,7 +41,7 @@ impl ChromeSlot {
     /// Every chrome control, in paint order — the order the cursor walks.
     /// The bars paint the slots up to `Settings`; the stack's `Toast` slot
     /// is appended after them.
-    pub(crate) const ALL: [Self; 13] = [
+    pub(crate) const ALL: [Self; 14] = [
         Self::Search,
         Self::Info,
         Self::Previous,
@@ -52,6 +53,7 @@ impl ChromeSlot {
         Self::Queue,
         Self::Mute,
         Self::Expand,
+        Self::Shortcuts,
         Self::Settings,
         Self::Toast,
     ];
@@ -421,19 +423,20 @@ mod tests {
                 ChromeSlot::Queue,
                 ChromeSlot::Mute,
                 ChromeSlot::Expand,
+                ChromeSlot::Shortcuts,
                 ChromeSlot::Settings,
             ]
         );
-        assert_eq!(chrome_slots(false, false, false).len(), 11);
-        assert_eq!(chrome_slots(true, false, false).len(), 12);
-        assert_eq!(chrome_slots(false, true, false).len(), 10);
+        assert_eq!(chrome_slots(false, false, false).len(), 12);
+        assert_eq!(chrome_slots(true, false, false).len(), 13);
+        assert_eq!(chrome_slots(false, true, false).len(), 11);
         assert_eq!(
             chrome_slots(false, false, true).last().copied(),
             Some(ChromeSlot::Toast),
             "the toast slot is appended after Settings"
         );
-        assert_eq!(chrome_slots(false, false, true).len(), 12);
-        assert_eq!(chrome_slots(true, true, true).len(), 12);
+        assert_eq!(chrome_slots(false, false, true).len(), 13);
+        assert_eq!(chrome_slots(true, true, true).len(), 13);
         assert_eq!(
             chrome_slots(true, false, false)[5],
             ChromeSlot::Stop,

@@ -485,10 +485,10 @@ fn arrows_reach_every_section_and_enter_activates() {
     let mut app = Headless::start(desktop()).unwrap();
     app.wait_for("id:sidebar-view").unwrap();
 
-    // From nothing: the eleven chrome slots (Search, Info, Previous, Play,
-    // Next, Shuffle, Repeat, Queue, Mute, Expand, Settings), then the
-    // sidebar's first row — All Tracks — then Artists.
-    for _ in 0..11 {
+    // From nothing: the twelve chrome slots (Search, Info, Previous, Play,
+    // Next, Shuffle, Repeat, Queue, Mute, Expand, Shortcuts, Settings), then
+    // the sidebar's first row — All Tracks — then Artists.
+    for _ in 0..12 {
         app.press_key("down").unwrap();
     }
     app.press_key("down").unwrap();
@@ -515,7 +515,7 @@ fn arrows_reach_every_section_and_enter_activates() {
     app.wait_for("text:/library_section: AllTracks/").unwrap();
 }
 
-/// A toast appends the thirteenth chrome slot: twelve Downs land on Toast,
+/// A toast appends the fourteenth chrome slot: thirteen Downs land on Toast,
 /// Enter dismisses the newest card, and the cursor clamps back to Settings.
 #[test]
 fn the_toast_slot_follows_the_stack_and_enter_dismisses() {
@@ -524,7 +524,7 @@ fn the_toast_slot_follows_the_stack_and_enter_dismisses() {
     app.press("id:toast-push").unwrap();
     app.wait_for("id:toast-card").unwrap();
 
-    for _ in 0..12 {
+    for _ in 0..13 {
         app.press_key("down").unwrap();
     }
     app.press_key("enter").unwrap();
@@ -537,13 +537,13 @@ fn the_toast_slot_follows_the_stack_and_enter_dismisses() {
         .expect("the clamped cursor's next Enter opens Settings");
 }
 
-/// With no toast, the last chrome slot is Settings: eleven Downs and Enter
+/// With no toast, the last chrome slot is Settings: twelve Downs and Enter
 /// still open Settings, never a phantom Toast slot.
 #[test]
 fn an_empty_stack_leaves_the_last_chrome_slot_at_settings() {
     let mut app = Headless::start(toast_desktop()).unwrap();
     app.wait_for("id:player-bar").unwrap();
-    for _ in 0..11 {
+    for _ in 0..12 {
         app.press_key("down").unwrap();
     }
     app.press_key("enter").unwrap();
@@ -1416,12 +1416,12 @@ fn the_traversal_reaches_the_list_and_enter_selects() {
         "the inspector is a selection's, not the window's"
     );
 
-    // Through the chrome ring (11) and the sidebar's first row, then Right
+    // Through the chrome ring (12) and the sidebar's first row, then Right
     // into the flat stage's first column; the step reveals the focused row
     // and Enter selects it — asserted by the selection's own facts, not by
     // row 0's text (which the mount already shows): the readout mounts, and
     // the focused row's band paints.
-    for _ in 0..(11 + 1) {
+    for _ in 0..(12 + 1) {
         app.press_key("down").unwrap();
     }
     app.press_key("right").unwrap();
@@ -2203,9 +2203,9 @@ fn the_genres_walk_reaches_the_tracks() {
 }
 
 /// Steps the traversal from nothing into the active stage's last non-empty
-/// column: the eleven chrome slots, the sidebar's first row, then Right.
+/// column: the twelve chrome slots, the sidebar's first row, then Right.
 fn focus_browse_stage(app: &mut Headless) {
-    for _ in 0..(11 + 1) {
+    for _ in 0..(12 + 1) {
         app.press_key("down").unwrap();
     }
     app.press_key("right").unwrap();
@@ -3075,10 +3075,10 @@ fn start_folders() -> Headless {
     app
 }
 
-/// Steps from nothing through the eleven chrome slots and the first sidebar
+/// Steps from nothing through the twelve chrome slots and the first sidebar
 /// row into the tree's root row.
 fn focus_folder_root(app: &mut Headless) {
-    for _ in 0..(11 + 1) {
+    for _ in 0..(12 + 1) {
         app.press_key("down").unwrap();
     }
     app.press_key("right").unwrap();
@@ -3438,7 +3438,7 @@ fn a_stage_switch_clears_the_list_focus() {
     let mut app = start_browse();
     app.wait_for("text:Neon One").expect("the flat list primed");
 
-    for _ in 0..(11 + 9) {
+    for _ in 0..(12 + 9) {
         app.press_key("down").unwrap();
     }
     app.press_key("right").unwrap();
@@ -3662,8 +3662,23 @@ fn tab_focus_paints_the_palette_ring_on_chrome_sidebar_and_rows() {
             "the search field keeps its geometry when the ring appears in {mode}"
         );
 
-        // The Settings gear, which carried no ring at all before this
-        // ticket, is the next Tab stop and paints the same token.
+        // The question-mark control and the Settings gear are the next Tab
+        // stops and paint the same token.
+        let help = app.screen().id("id:shortcuts-open").unwrap();
+        let help_bounds = bounds_of(&app, help);
+        app.press_key("tab").unwrap();
+        let focused = app.screen().id("id:shortcuts-open").unwrap();
+        assert_eq!(
+            top_border(&borders, focused),
+            expected,
+            "the shortcuts button's Tab ring paints in {mode}"
+        );
+        assert_eq!(
+            bounds_of(&app, focused),
+            help_bounds,
+            "the shortcuts button keeps its geometry when the ring appears in {mode}"
+        );
+
         let gear = app.screen().id("id:settings-open").unwrap();
         let gear_bounds = bounds_of(&app, gear);
         app.press_key("tab").unwrap();
@@ -3712,9 +3727,9 @@ fn an_arrow_step_leaves_native_focus_so_enter_owns_the_cursor() {
         ring_color(riff_gui_nsh::theme::Palette::dark()),
     );
 
-    // Eleven chrome slots, then the sidebar's first row: the arrow cursor
+    // Twelve chrome slots, then the sidebar's first row: the arrow cursor
     // lands on Artists while the stale native focus is still All Tracks.
-    for _ in 0..(11 + 2) {
+    for _ in 0..(12 + 2) {
         app.press_key("down").unwrap();
     }
     app.press_key("enter").unwrap();
@@ -4003,10 +4018,10 @@ fn step_to_chrome(app: &mut Headless, index: usize) {
     }
 }
 
-/// Steps from nothing through the eleven chrome slots and the sidebar's first
+/// Steps from nothing through the twelve chrome slots and the sidebar's first
 /// row into the flat stage, then down to `row`.
 fn focus_flat_row(app: &mut Headless, row: usize) {
-    for _ in 0..(11 + 1) {
+    for _ in 0..(12 + 1) {
         app.press_key("down").unwrap();
     }
     app.press_key("right").unwrap();
@@ -4225,7 +4240,7 @@ fn enter_on_the_settings_slot_opens_settings() {
     let mut app = Headless::start(actions_desktop()).unwrap();
     app.wait_for("id:player-bar").unwrap();
 
-    step_to_chrome(&mut app, 10);
+    step_to_chrome(&mut app, 11);
     app.press_key("enter").unwrap();
     app.wait_for("id:settings")
         .expect("Enter on the Settings gear opens Settings");
@@ -4708,13 +4723,13 @@ fn open_playlist(app: &mut Headless) {
 /// Steps from nothing to the playlist's single stage column and down to
 /// `row`: Escape closes an open inspector, the next Escape surrenders any
 /// cursor without handing the keyboard to the search field (Tab's first
-/// stop), the eleven chrome slots and the sidebar's first row lead to
+/// stop), the twelve chrome slots and the sidebar's first row lead to
 /// Sidebar(0), Right enters column 0 at row 0, and Down walks to the wanted
 /// entry.
 fn focus_list_row(app: &mut Headless, row: usize) {
     app.press_key("escape").unwrap();
     app.press_key("escape").unwrap();
-    for _ in 0..(11 + 1) {
+    for _ in 0..(12 + 1) {
         app.press_key("down").unwrap();
     }
     app.press_key("right").unwrap();
@@ -5424,7 +5439,7 @@ fn has_focus_command(app: &Headless, id: NodeId) -> bool {
 fn opening_settings_from_the_keyboard_focuses_the_rail_and_a_pointer_open_does_not() {
     let mut app = Headless::start(actions_desktop()).unwrap();
     app.wait_for("id:player-bar").unwrap();
-    step_to_chrome(&mut app, 10);
+    step_to_chrome(&mut app, 11);
     app.clear_commands();
     app.press_key("enter").unwrap();
     app.wait_for("id:settings").unwrap();
@@ -5459,7 +5474,7 @@ fn opening_settings_from_the_keyboard_focuses_the_rail_and_a_pointer_open_does_n
 fn escape_closes_settings_and_enter_reopens_from_the_same_slot() {
     let mut app = Headless::start(actions_desktop()).unwrap();
     app.wait_for("id:player-bar").unwrap();
-    step_to_chrome(&mut app, 10);
+    step_to_chrome(&mut app, 11);
     app.press_key("enter").unwrap();
     app.wait_for("id:settings").unwrap();
 
@@ -6554,6 +6569,32 @@ fn now_playing_inline_queue_rows_focus_and_take_the_row_verbs() {
 }
 
 // --- The shortcut sheet and the keyboard contract (ticket 10) ---------------
+
+/// The title bar's question-mark control opens the same sheet as F1, from
+/// its pointer press and from the chrome cursor alike.
+#[test]
+fn the_title_bar_shortcuts_button_opens_the_sheet() {
+    let mut app = Headless::start(actions_desktop()).unwrap();
+    app.wait_for("id:player-bar").unwrap();
+
+    app.press("id:shortcuts-open").unwrap();
+    app.wait_for("id:shortcut-sheet")
+        .expect("the title bar's question-mark control opens the shortcut sheet");
+    app.press("id:shortcut-sheet-close").unwrap();
+    app.wait_for_gone("id:shortcut-sheet", Duration::from_secs(2))
+        .unwrap();
+
+    step_to_chrome(&mut app, 10);
+    app.press_key("enter").unwrap();
+    app.wait_for("id:shortcut-sheet")
+        .expect("Enter on the Shortcuts chrome slot opens the sheet");
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:shortcut-sheet", Duration::from_secs(2))
+        .unwrap();
+    app.press_key("enter").unwrap();
+    app.wait_for("id:shortcut-sheet")
+        .expect("the cursor stays on the Shortcuts slot after dismissal");
+}
 
 /// F1 opens the reference from anywhere: the groups, a representative slice
 /// of the implemented keys, and the focus starting on Close. Escape closes

@@ -2,8 +2,9 @@
 //! `show_titlebar`) — drag region first, then the controls that sit on top
 //! of it — with the platform's own bar hidden and its height reserved. The
 //! brand sits at the left, the search field on the window's center line,
-//! and the Settings control sits at the right end. Settled events live in
-//! the toast stack (`shell::toasts`), never in this pinned chrome line.
+//! and the keyboard-shortcuts and Settings controls sit at the right end.
+//! Settled events live in the toast stack (`shell::toasts`), never in this
+//! pinned chrome line.
 //!
 //! Under `TitleBarStyle::Hidden` the platform draws the system caption
 //! buttons inside the `title_bar().right` region (P0 correction 23), and
@@ -113,9 +114,10 @@ fn left_cluster(palette: Signal<Palette>) -> impl IntoElement {
         .child(brand(palette))
 }
 
-/// The right flank: the Settings control at its end, under the centered
-/// search layer. Its right padding is the caption buttons' region, the
-/// strip's former right inset, and its minimum width is that same region.
+/// The right flank: the keyboard-shortcuts and Settings controls at its
+/// end, under the centered search layer. Its right padding is the caption
+/// buttons' region, the strip's former right inset, and its minimum width
+/// is that same region.
 /// The field is centered on the strip, so at the 800x600 floor its 280 px
 /// pill spans 260..540; the caption region begins at the strip's right edge
 /// minus that reservation, far enough past 540 that the field never slides
@@ -137,6 +139,7 @@ fn right_flank(
         .pr(move || title_bar().right + px(tokens::SPACE_LG))
         .pointer_events(PointerEvents::BoxNone)
         .child(details_toggle(model, state, palette))
+        .child(shortcuts_button(model, state, *search, focus, palette))
         .child(settings_button(model, state, *search, focus, palette))
 }
 
@@ -177,6 +180,31 @@ fn details_toggle(
             tab_ring(button, palette).into_element()
         },
     )
+}
+
+/// The keyboard-shortcuts control: the question-mark glyph immediately
+/// left of the Settings gear. It opens the same focus-contained sheet as
+/// F1 and `?`, through the chrome action seam so its pointer press and
+/// Enter/Space activation cannot drift apart.
+fn shortcuts_button(
+    model: Stored<UiModel>,
+    state: UiState,
+    search: ElementRef,
+    focus: super::Focus,
+    palette: Signal<Palette>,
+) -> impl IntoElement {
+    let button = view()
+        .on_press(move || actions::chrome(model, state, ChromeSlot::Shortcuts, search))
+        .test_id("shortcuts-open")
+        .label("Keyboard shortcuts")
+        .p(px(tokens::SPACE_XS))
+        .rounded(px(tokens::RADIUS_SM))
+        .hover_wash()
+        .hover(|s| s.bg(move || palette.get().row_hover))
+        .child(icon(Icon::Help, tokens::ICON_CHROME, move || {
+            palette.get().ink_2
+        }));
+    tab_ring(ring(button, ChromeSlot::Shortcuts, focus, palette), palette)
 }
 
 /// The Settings control: the gear alone at the bar's right end, the

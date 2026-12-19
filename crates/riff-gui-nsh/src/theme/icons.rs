@@ -58,6 +58,8 @@ pub enum Icon {
     /// path painted `currentColor` inside as well as stroked, so the two
     /// states share one silhouette.
     HeartFilled,
+    /// Lucide `circle-help`, the title bar's shortcut-sheet control.
+    Help,
     /// Lucide `info`, the Info toast glyph.
     Info,
     /// Lucide `library`.
@@ -132,6 +134,7 @@ impl Icon {
         Icon::FolderOpen,
         Icon::Heart,
         Icon::HeartFilled,
+        Icon::Help,
         Icon::Info,
         Icon::Library,
         Icon::LayoutGrid,
@@ -179,6 +182,7 @@ impl Icon {
             Icon::FolderOpen => "folder-open",
             Icon::Heart => "heart",
             Icon::HeartFilled => "heart-filled",
+            Icon::Help => "circle-help",
             Icon::Info => "info",
             Icon::Library => "library",
             Icon::LayoutGrid => "layout-grid",
@@ -232,6 +236,7 @@ impl Icon {
             Icon::FolderOpen => include_str!("../../assets/icons/folder-open.svg"),
             Icon::Heart => include_str!("../../assets/icons/heart.svg"),
             Icon::HeartFilled => include_str!("../../assets/icons/heart-filled.svg"),
+            Icon::Help => include_str!("../../assets/icons/circle-help.svg"),
             Icon::Info => include_str!("../../assets/icons/info.svg"),
             Icon::Library => include_str!("../../assets/icons/library.svg"),
             Icon::LayoutGrid => include_str!("../../assets/icons/layout-grid.svg"),

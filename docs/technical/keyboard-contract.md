@@ -4,7 +4,8 @@ riff's whole window is operable from the keyboard: a single traversal cursor
 covers the chrome, the sidebar, the active stage and Up Next; Enter and Space
 activate whatever the cursor names; every Tab stop and every cursor row paints
 the same focus ring; and one Escape order unwinds the surface stack. F1 or `?`
-opens this contract in the app as the shortcut sheet.
+— or the title bar's question-mark control — opens this contract in the app
+as the shortcut sheet.
 
 The sheet, the context menus and this document all read the one table in
 `crates/riff-gui-nsh/src/shell/shortcuts.rs`. If a key is not in that table it
@@ -20,7 +21,9 @@ one traversal position, a `Slot`:
 
 - `Chrome(ChromeSlot)` — a title-bar, player-bar or toast control. Slots are
   typed, not numeric indexes: `Search`, `Info`, `Previous`, `Play`, `Next`,
-  `Stop`, `Shuffle`, `Repeat`, `Queue`, `Mute`, `Expand`, `Settings`, `Toast`.
+  `Stop`, `Shuffle`, `Repeat`, `Queue`, `Mute`, `Expand`, `Shortcuts`,
+  `Settings`, `Toast`. The title bar's question-mark control is the
+  `Shortcuts` slot, immediately before the Settings gear in paint order.
 - `Sidebar(row)` — a row of the sectioned nav, in display order.
 - `Stage { column, row }` — a row of the active stage. `column` is the stage
   plan's index (`model::stage_plan_parts`); a single-listing stage (All Tracks,
@@ -326,7 +329,9 @@ violet in dark and light, gold in high contrast.
 1. **Open from anywhere.** From All Tracks, Settings, Now Playing, an open Up
    Next, a playlist and the smart-list editor: press `F1`; the sheet appears
    with Close focused and every group (Global, Transport, Navigation, Lists,
-   Queue, Forms) visible. Close it. Repeat from the same places with `?`.
+   Queue, Forms) visible. Close it. Repeat from the same places with `?`. The
+   title bar's question-mark control, left of the Settings gear, opens the
+   same sheet.
 2. **`?` stays typing.** Ctrl+K to the search field, type `?`: the field shows
    `?` and the sheet does not open.
 3. **Focus containment.** With the sheet open, Tab and Shift+Tab cycle only

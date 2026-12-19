@@ -89,7 +89,7 @@ nsh-engine = { version = "=0.6.1", default-features = false }
 # nsh-testing's `default` is `live`, its ureq HTTP stack for fetch-driving
 # tests. riff is offline-first and its headless tests fetch nothing, so the
 # stack stays out of the graph.
-nsh-testing = { version = "=0.6.1", default-features = false }
+nsh-testing = { version = "=0.8.1", default-features = false }
 nsh-platform-windows = { version = "=0.6.1", default-features = false, features = ["shader", "svg"] }
 nsh-platform-linux = { version = "=0.6.1", default-features = false, features = ["shader", "svg"] }
 nsh-platform-macos = { version = "=0.6.1", default-features = false, features = ["shader", "svg"] }

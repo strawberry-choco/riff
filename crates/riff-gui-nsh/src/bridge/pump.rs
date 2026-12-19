@@ -353,7 +353,7 @@ pub fn install(model: Stored<UiModel>) {
             crate::platform::notifications::notify(model, &notice.message);
         }
         for message in &outcome.desktop_notifications {
-            crate::platform::notifications::notify(model, message);
+            crate::platform::notifications::notify_scan(model, message);
         }
         for event in outcome.settled {
             event.emit(sigs);

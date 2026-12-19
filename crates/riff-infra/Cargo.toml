@@ -41,20 +41,20 @@ symphonia-adapter-libopus = "0.3"
 cpal = "0.18"
 
 # Lock-free SPSC ring buffer between the decoder thread and the cpal callback
-ringbuf = "0.5"
+ringbuf = "0.6"
 
 # Metadata reading/writing
-lofty = "0.25.4"
+lofty = "0.26.0"
 ebur128 = "0.1"
 
 # Image format detection for cover art
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 
 # File system scanning
-walkdir = "2"
+walkdir = "3"
 
 # SQLite Application Store
-rusqlite = { version = "0.40.2", features = ["bundled"] }
+rusqlite = { version = "0.44.0", features = ["bundled"] }
 
 # Content digest over each migration's own SQL, so a migration's expected
 # checksum is derived from its SQL rather than typed beside it.
@@ -70,8 +70,8 @@ directories = "6"
 crossbeam-channel = "0.5"
 
 # Filesystem watching
-notify = "8"
-notify-debouncer-full = "0.7"
+notify = "9"
+notify-debouncer-full = "0.8"
 
 [dev-dependencies]
 tempfile = "3.8"

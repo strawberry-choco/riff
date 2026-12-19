@@ -7,12 +7,6 @@
   <a href="https://github.com/strawberry-choco/riff/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/strawberry-choco/riff/ci.yml?branch=master&label=CI" alt="Build status"></a>
 </p>
 
-<p align="center">
-  <img src="docs/assets/readme/library.png" alt="riff's library: artists, albums and tracks in one row of columns, with cover art and a detail inspector" width="900">
-  <br>
-  <em>riff browsing a demo library. The artists and albums in these screenshots are invented for testing.</em>
-</p>
-
 riff plays the music on your disks. Point it at your folders (an internal drive, an external SSD, a share mounted from the NAS) and it builds one library out of all of them: cover art, tags, search, playlists, and standard transport controls. It runs fully offline, with no account, no upload, and no subscription.
 
 It is for people who treat their music as a collection: those who tag their own files, keep a playlist for every mood, and would rather not create an account to play a FLAC.
@@ -61,6 +55,8 @@ Plays MP3, FLAC, AAC (M4A), Opus, OGG Vorbis, and WAV.
   <img src="docs/assets/readme/playlist-queue.png" alt="A playlist called Night Drive open in riff, with the queue panel showing what is up next" width="440">
   &nbsp;&nbsp;
   <img src="docs/assets/readme/now-playing.png" alt="riff's Now Playing view: large cover art, full metadata, and the up-next list" width="440">
+  <br>
+  <em>The artists and albums in these screenshots are invented for testing.</em>
 </p>
 
 ## Who riff is not for

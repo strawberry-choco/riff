@@ -429,6 +429,7 @@ fn columns(
                     palette.get().ink
                 }
             })
+            .transition_default()
             .test_id("row-title")
             .tooltip(
                 dynamic(move || {

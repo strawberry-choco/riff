@@ -25,7 +25,7 @@ use crate::components::button::{self, Density, Weight};
 use crate::components::track_row::text_tooltip;
 use crate::shell::{Focus, Slot};
 use crate::theme::icons::{Icon, icon};
-use crate::theme::motion::{MotionWash, RevealOnHover};
+use crate::theme::motion::{MotionArrival, MotionWash, RevealOnHover, queue_entrance};
 use crate::theme::tokens;
 use crate::theme::type_roles::TypeRole;
 
@@ -86,6 +86,7 @@ pub fn panel(
         .border_color(move || palette.get().border)
         .bg(move || palette.get().surface)
         .test_id("queue-panel")
+        .arriving(queue_entrance())
         .child(header(model, state))
         .child(
             scroll()
@@ -526,7 +527,6 @@ fn remove_action(
         .p(px(tokens::SPACE_XS))
         .rounded(px(tokens::RADIUS_SM))
         .reveal_on_hover()
-        .hover_wash()
         .hover(|s| s.bg(move || palette.get().row_hover))
         .child(icon(Icon::Close, tokens::ICON_INLINE, move || {
             palette.get().ink_2

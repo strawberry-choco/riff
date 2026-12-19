@@ -22,18 +22,27 @@ pub fn state(palette: Signal<crate::theme::Palette>) -> impl IntoElement {
         .accessible(true)
         .label("Loading")
         .test_id("loading-state")
-        .child(
-            icon(Icon::RefreshCw, tokens::ICON_CHROME, move || {
-                palette.get().ink_3
-            })
-            .animate_spin()
-            .test_id("loading-spinner"),
-        )
+        .child(spinner(palette))
         .child(
             text("Loading\u{2026}")
                 .role_body()
                 .text_color(move || palette.get().ink_3),
         )
+}
+
+/// The spinner: a turning glyph while the read is in flight, held still
+/// under Reduce Motion — the word already says the state, so the motion is
+/// the one part of the block the preference can remove.
+fn spinner(palette: Signal<crate::theme::Palette>) -> impl IntoElement {
+    let glyph = icon(Icon::RefreshCw, tokens::ICON_CHROME, move || {
+        palette.get().ink_3
+    })
+    .test_id("loading-spinner");
+    if crate::theme::motion::wants_reduced_motion() {
+        glyph
+    } else {
+        glyph.animate_spin()
+    }
 }
 
 /// The empty slot's one chooser: the loading block while `loading` holds,

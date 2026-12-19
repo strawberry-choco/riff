@@ -68,7 +68,11 @@ pub(crate) fn sheet(state: UiState) -> impl IntoElement {
             nsh_base::dialog()
                 .test_id("shortcut-sheet")
                 .label("Keyboard shortcuts")
-                .animation(nsh_core::ModalAnimation::None)
+                .animation(if crate::theme::motion::wants_reduced_motion() {
+                    nsh_core::ModalAnimation::None
+                } else {
+                    nsh_core::ModalAnimation::Fade
+                })
                 .close_on_escape(true)
                 .on_cancel(move || {
                     let _ = dismiss(state);

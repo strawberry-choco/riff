@@ -1,27 +1,41 @@
-//! The motion tokens, applied: the durations nsh's `.duration(ms)` reads,
-//! collapsed to `0.0` under Reduce Motion.
+//! The motion store: the tempos nsh's `.duration(ms)` reads and the two
+//! arrivals riff authors, with every one of them collapsed to `0.0` (or
+//! omitted) under Reduce Motion.
 //!
-//! One trait covers the only riff-authored tween there is — a color
-//! transition around a hover wash — as a one-call append right where
-//! Tailwind would write `transition-colors duration-100`: the declaration
-//! sits on the base element, so the wash animates in **and** out. The
-//! framework's own animations read the OS ambient flag; riff's Reduce
+//! The character is **the lamp comes up, never travels**. Riff's motion is
+//! luminance first — a color settling onto the thing that just became live —
+//! and the only position changes are short and anchored: the switch knob
+//! crossing its track, and a floating surface — a toast or the queue panel —
+//! rising a few points off the edge it belongs to. Nothing bounces, staggers,
+//! or slides between screens.
+//!
+//! [`MotionWash`] writes the style-side tempos at the base element (never
+//! inside a hover closure, so the change animates in **and** out). One
+//! transition declaration per element: nsh's transition parts replace rather
+//! than union them, so a control that both washes and moves takes the one
+//! call that covers both. [`toast_entrance`] and [`queue_entrance`] are the
+//! two authored arrivals; the card binds the returned motion when it is
+//! `Some`.
+//!
+//! The framework's own animations read the OS ambient flag; riff's Reduce
 //! Motion toggle is a persisted app flag, carried here through a single
-//! atomic that the appearance page writes, so a hover is either 100 ms or
+//! atomic that the appearance page writes, so a tween is either its tempo or
 //! instant and nothing needs signal plumbing through the builders.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use nsh_core::element::{Interactive, Styled};
+use nsh_core::element::{Element, Interactive, Styled};
 use nsh_core::prelude::{
     Keyframe, KeyframeTiming, Motion, MotionChannel, MotionSpec, motion, reduce_motion,
 };
 
 use crate::theme::tokens;
 
-/// riff's own Reduce Motion preference, read by every wash. Written by the
-/// appearance toggle and at startup (`crate::app`); the OS ambient flag is
-/// OR-ed in when a host wires it (desktop hosts leave it false today).
+/// riff's own Reduce Motion preference, read by every riff-authored tween.
+/// Written by the appearance toggle and at startup (`crate::app`); the OS
+/// ambient flag that the nsh platform hosts read is OR-ed in by
+/// [`wants_reduced_motion`], so the app preference and the platform setting
+/// resolve as one predicate.
 static REDUCE_MOTION: AtomicBool = AtomicBool::new(false);
 
 /// Record the persisted Reduce Motion preference. Called from the
@@ -32,39 +46,55 @@ pub fn set_reduce_motion(on: bool) {
 }
 
 /// Whether a riff-authored tween should play: the app's preference or the
-/// platform's. Also gates the toast entrance, which has no style transition
-/// to collapse to zero.
+/// platform's. Also gates the authored entrances, which have no style
+/// transition to collapse to zero.
 pub(crate) fn wants_reduced_motion() -> bool {
     REDUCE_MOTION.load(Ordering::Relaxed) || reduce_motion()
 }
 
-/// The hover-wash transition: colors animate at [`tokens::MOTION_HOVER_MS`],
-/// or jump immediately when the user asked for less motion. Appended to the
-/// base element (`view()…hover(|s| s.bg(…)).hover_wash()`), never inside the
-/// hover closure — the transition must be present in both states or the
-/// wash snaps on the way out.
+/// `ms`, or the reduced sentinel the user asked for. The one place a
+/// riff-authored tempo resolves, so no call site repeats the flag test.
+fn tempo(ms: f32) -> f32 {
+    if wants_reduced_motion() {
+        tokens::MOTION_REDUCED_MS
+    } else {
+        ms
+    }
+}
+
+/// The store's one curve on a style transition.
+fn ease_rest<S: Styled>(style: S) -> S {
+    style.ease_bezier(
+        tokens::MOTION_EASE[0],
+        tokens::MOTION_EASE[1],
+        tokens::MOTION_EASE[2],
+        tokens::MOTION_EASE[3],
+    )
+}
+
+/// The riff-authored style tempos. Every method writes one transition
+/// declaration on the base element; nsh replaces rather than unions them,
+/// so an element takes exactly one of these calls.
 pub trait MotionWash: Styled {
-    /// The wash transition on this element.
+    /// The pointer tempo: a hover wash, and the opacity reveal of a control
+    /// that rests hidden until its row is hovered or focused, animate at
+    /// [`tokens::MOTION_HOVER_MS`], or jump immediately when the user asked
+    /// for less motion. Appended to the base element
+    /// (`view()…hover(|s| s.bg(…)).hover_wash()`), never inside the hover
+    /// closure — the transition must be present in both states or the wash
+    /// snaps on the way out. The declaration covers the transform too, so a
+    /// control that also moves while pressed (the play circle) takes this
+    /// same call rather than stacking a second transition.
     #[must_use]
     fn hover_wash(self) -> Self {
-        self.transition_colors()
-            .duration(if wants_reduced_motion() {
-                tokens::MOTION_REDUCED_MS
-            } else {
-                tokens::MOTION_HOVER_MS
-            })
+        ease_rest(self.transition().duration(tempo(tokens::MOTION_HOVER_MS)))
     }
 
-    /// A default-tempo color transition, for surfaces that animate on
-    /// something other than hover (a state change the engine transitions).
+    /// The routine state tempo: a color settling between states, and the
+    /// switch knob crossing its track, at [`tokens::MOTION_DEFAULT_MS`].
     #[must_use]
     fn transition_default(self) -> Self {
-        self.transition_colors()
-            .duration(if wants_reduced_motion() {
-                tokens::MOTION_REDUCED_MS
-            } else {
-                tokens::MOTION_DEFAULT_MS
-            })
+        ease_rest(self.transition().duration(tempo(tokens::MOTION_DEFAULT_MS)))
     }
 }
 
@@ -80,17 +110,36 @@ impl<T: Styled> MotionWash for T {}
 /// has a focus-visible state of its own to reveal it; the wash stays on any
 /// styled element.
 pub trait RevealOnHover: Styled + Interactive {
-    /// The rest-and-reveal opacity on this control.
+    /// The rest-and-reveal opacity on this control, at the pointer tempo so
+    /// the control fades in and out with its row's wash instead of popping.
     #[must_use]
     fn reveal_on_hover(self) -> Self {
         self.opacity(0.0)
             .group_hover(|s| s.opacity(1.0))
             .group_focus_visible(|s| s.opacity(1.0))
             .focus_visible(|s| s.opacity(1.0))
+            .hover_wash()
     }
 }
 
 impl<T: Styled + Interactive> RevealOnHover for T {}
+
+/// Binds an authored arrival to the surface it brings in, if the preference
+/// allows one. One call replaces the `match` at every arrival site and keeps
+/// the Reduce Motion guard in the store that returned the motion.
+pub trait MotionArrival: Styled + Element {
+    /// `self` with `arrival` bound, or `self` untouched when the preference
+    /// removed it.
+    #[must_use]
+    fn arriving(self, arrival: Option<Motion>) -> Self {
+        match arrival {
+            Some(motion) => self.bind_motion(&motion),
+            None => self,
+        }
+    }
+}
+
+impl<T: Styled + Element> MotionArrival for T {}
 
 /// The toast card's arrival: a 120 ms fade plus a 6 px rise, or nothing at
 /// all under Reduce Motion. Lives in the store because the token sweeps ban
@@ -103,15 +152,44 @@ pub(crate) fn toast_entrance() -> Option<Motion> {
     }
     Some(
         motion().entering(
-            MotionSpec::new(KeyframeTiming::new(tokens::MOTION_ENTRANCE_MS))
-                .track(
-                    MotionChannel::Opacity,
-                    [Keyframe::new(0.0), Keyframe::new(1.0)],
-                )
-                .track(
-                    MotionChannel::TranslateY,
-                    [Keyframe::new(tokens::TOAST_RISE), Keyframe::new(0.0)],
-                ),
+            MotionSpec::new(
+                KeyframeTiming::new(tokens::MOTION_ENTRANCE_MS).easing(tokens::MOTION_DECELERATE),
+            )
+            .track(
+                MotionChannel::Opacity,
+                [Keyframe::new(0.0), Keyframe::new(1.0)],
+            )
+            .track(
+                MotionChannel::TranslateY,
+                [Keyframe::new(tokens::MOTION_RISE), Keyframe::new(0.0)],
+            ),
+        ),
+    )
+}
+
+/// The queue panel's arrival: a 200 ms fade plus the layer's
+/// [`tokens::MOTION_RISE`] off the player bar, or nothing at all under Reduce
+/// Motion. The panel is anchored to the bar's top edge, so the rise reads as
+/// the card leaving the edge it belongs to rather than as a slide across the
+/// stage.
+#[must_use]
+pub(crate) fn queue_entrance() -> Option<Motion> {
+    if wants_reduced_motion() {
+        return None;
+    }
+    Some(
+        motion().entering(
+            MotionSpec::new(
+                KeyframeTiming::new(tokens::MOTION_LAYER_MS).easing(tokens::MOTION_DECELERATE),
+            )
+            .track(
+                MotionChannel::Opacity,
+                [Keyframe::new(0.0), Keyframe::new(1.0)],
+            )
+            .track(
+                MotionChannel::TranslateY,
+                [Keyframe::new(tokens::MOTION_RISE), Keyframe::new(0.0)],
+            ),
         ),
     )
 }
@@ -120,12 +198,15 @@ pub(crate) fn toast_entrance() -> Option<Motion> {
 mod tests {
     use super::*;
 
-    /// Reduce Motion removes the arrival outright: no rise, no fade. The
-    /// guard returns before `motion()` asks the engine for a tween.
+    /// Reduce Motion removes the arrivals outright: no rise, no fade. The
+    /// guards return before `motion()` asks the engine for a tween, so this
+    /// unit test can call them without a reactive runtime; the animated path
+    /// is exercised by the UI suite.
     #[test]
-    fn reduce_motion_removes_the_toast_entrance() {
+    fn reduce_motion_removes_the_authored_entrances() {
         set_reduce_motion(true);
         assert!(toast_entrance().is_none());
+        assert!(queue_entrance().is_none());
         set_reduce_motion(false);
     }
 }

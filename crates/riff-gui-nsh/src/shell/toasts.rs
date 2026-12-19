@@ -17,7 +17,7 @@ use crate::bridge::state::UiState;
 use crate::bridge::toasts::Toast;
 use crate::theme::Palette;
 use crate::theme::icons::{Icon, icon};
-use crate::theme::motion::{MotionWash, toast_entrance};
+use crate::theme::motion::{MotionArrival, MotionWash, toast_entrance};
 use crate::theme::tokens;
 use crate::theme::type_roles::TypeRole;
 
@@ -139,10 +139,7 @@ fn toast_card(state: UiState, focus: Focus, toast: ReadSignal<Toast>) -> AnyElem
                 ),
         )
         .child(tab_ring(dismiss, palette));
-    match toast_entrance() {
-        Some(entrance) => card.bind_motion(&entrance).into_element(),
-        None => card.into_element(),
-    }
+    card.arriving(toast_entrance()).into_element()
 }
 
 fn severity_word(severity: NoticeSeverity) -> &'static str {

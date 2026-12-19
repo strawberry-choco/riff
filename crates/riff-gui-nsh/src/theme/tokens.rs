@@ -100,13 +100,30 @@ pub const SPACE_XXL: f32 = 24.0;
 /// transition length — a little over half the default, because a hover wash
 /// is the one tween the user is looking at when it runs.
 pub const MOTION_HOVER_MS: f32 = 100.0;
-/// The default transition length, in milliseconds, for everything the
-/// framework animates on its own.
+/// The routine state change, in milliseconds: a color settling between
+/// states (the playing title handing the lamp over) and a switch's track
+/// and knob.
 pub const MOTION_DEFAULT_MS: f32 = 180.0;
-/// The toast card's arrival: 120 ms fade plus a 6 px rise.
+/// The toast card's arrival: 120 ms fade plus a rise.
 pub const MOTION_ENTRANCE_MS: f32 = 120.0;
-/// The toast card's rise on arrival, in points.
-pub const TOAST_RISE: f32 = 6.0;
+/// The floating layer's arrival, in milliseconds: the queue panel rising
+/// off the player bar it belongs to, the one layered surface riff moves.
+pub const MOTION_LAYER_MS: f32 = 200.0;
+/// A floating layer's rise on arrival, in points: small enough to read as
+/// the panel leaving the edge, not as a slide across the room.
+pub const MOTION_RISE: f32 = 6.0;
+/// The one motion curve, as a CSS cubic Bézier: decelerate into the resting
+/// place, never overshoot. The style transitions read the four numbers; the
+/// authored entrances read [`MOTION_DECELERATE`], the same curve as an
+/// animation [`Easing`](nsh_core::animation::Easing).
+pub const MOTION_EASE: [f32; 4] = [0.16, 1.0, 0.3, 1.0];
+/// [`MOTION_EASE`] as the animation engine's easing value.
+pub const MOTION_DECELERATE: nsh_core::animation::Easing = nsh_core::animation::Easing::Bezier(
+    MOTION_EASE[0],
+    MOTION_EASE[1],
+    MOTION_EASE[2],
+    MOTION_EASE[3],
+);
 /// The reduced-motion duration, in milliseconds: `0.0`, the value every
 /// motion token collapses to when the Reduce Motion preference is on.
 /// Reduce Motion is a flag, not a color — a separate axis, never a
@@ -245,6 +262,9 @@ pub const POINTER_TARGET_MIN: f32 = 44.0;
 pub const SWITCH_KNOB: f32 = 14.0;
 /// The gap between the switch's track edge and its knob.
 pub const SWITCH_INSET: f32 = 2.0;
+/// The switch knob's travel: the track's content width minus the knob, the
+/// distance the knob crosses between its off and on seats (12 px).
+pub const SWITCH_TRAVEL: f32 = SWITCH_W - 2.0 * (SWITCH_INSET + BORDER_HAIRLINE) - SWITCH_KNOB;
 /// The settings radio's box, and the dot it carries when selected.
 pub const RADIO_D: f32 = 16.0;
 pub const RADIO_DOT: f32 = 8.0;
@@ -283,6 +303,9 @@ pub const PLAYERBAR_LINE_GAP: f32 = 2.0;
 pub const PLAYERBAR_NOW_PLAYING_W: f32 = 250.0;
 /// The primary play/pause circle's diameter.
 pub const PLAYERBAR_PLAY_BTN: f32 = 40.0;
+/// The primary play circle's pressed scale: enough to read as a press,
+/// small enough that the 40 px control never looks like it shrank.
+pub const PLAY_PRESS_SCALE: f32 = 0.94;
 /// The circular ghost transport and toggle button diameter.
 pub const PLAYERBAR_GHOST_BTN: f32 = 32.0;
 /// The volume slider track's width.

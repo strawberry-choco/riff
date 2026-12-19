@@ -94,6 +94,7 @@ fn theme_row(model: Stored<UiModel>, state: UiState, mode: AppearanceMode) -> An
                             palette.get().border
                         }
                     })
+                    .transition_default()
                     .child(
                         view()
                             .w(px(tokens::RADIO_DOT))
@@ -105,7 +106,8 @@ fn theme_row(model: Stored<UiModel>, state: UiState, mode: AppearanceMode) -> An
                                 } else {
                                     transparent_black()
                                 }
-                            }),
+                            })
+                            .transition_default(),
                     ),
             )
             .child(

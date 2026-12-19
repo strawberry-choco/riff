@@ -474,20 +474,16 @@ pub(crate) fn switch(
                 palette.get().surface_3
             }
         })
-        .child(if checked() {
-            view().flex_1().into_element()
-        } else {
-            knob(palette, checked)
-        })
-        .child(if checked() {
-            knob(palette, checked)
-        } else {
-            view().flex_1().into_element()
-        })
+        .transition_default()
+        .child(knob(palette, checked))
+        .child(view().flex_1())
 }
 
 /// The switch's knob: dark on the brand fill, muted ink on the empty track.
-fn knob(palette: Signal<Palette>, checked: impl Fn() -> bool + 'static) -> AnyElement {
+/// It keeps its layout seat at the track's left edge and crosses the
+/// [`tokens::SWITCH_TRAVEL`] to the on seat by transform, so the travel is
+/// one animated property and never moves the track's own geometry.
+fn knob(palette: Signal<Palette>, checked: impl Fn() -> bool + Copy + 'static) -> AnyElement {
     view()
         .flex_shrink(0.0)
         .w(px(tokens::SWITCH_KNOB))
@@ -500,6 +496,12 @@ fn knob(palette: Signal<Palette>, checked: impl Fn() -> bool + 'static) -> AnyEl
                 palette.get().ink_2
             }
         })
+        .translate_x(px(if checked() {
+            tokens::SWITCH_TRAVEL
+        } else {
+            0.0
+        }))
+        .transition_default()
         .into_element()
 }
 

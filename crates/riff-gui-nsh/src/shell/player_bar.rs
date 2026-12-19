@@ -476,7 +476,11 @@ fn primary(
         .gradient_to(to)
         .hover_wash()
         .hover(|s| s.border_color(move || palette.get().border))
-        .active(|s| s.bg_gradient_none().bg(move || palette.get().surface_3))
+        .active(|s| {
+            s.bg_gradient_none()
+                .bg(move || palette.get().surface_3)
+                .scale(tokens::PLAY_PRESS_SCALE)
+        })
         .child(dynamic(move || {
             icon(face().0, tokens::ICON_PRIMARY, move || {
                 palette.get().on_brand

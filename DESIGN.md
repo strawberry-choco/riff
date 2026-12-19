@@ -265,6 +265,32 @@ The brand mark is four rounded bars (`[0.55, 0.95, 0.70, 0.40]` of the box heigh
 
 **The Radius Follows Size Rule.** Small object, small radius. A control is always 6px regardless of its height; a panel is always 10px; only the hero gets 18px. The radius ladder is read from the surface's role, never from how it looks in one screenshot.
 
+## Motion
+
+**Character: the lamp comes up, never travels.** Motion is luminance first. A state change settles a color onto the thing that just became live; the room does not slide, zoom, bounce or stagger. The only position changes are short and anchored: the switch knob crossing its track, and a floating surface — a toast or the queue panel — rising a few points off the edge it belongs to.
+
+**The ladder.** Five tempos, all decelerating into rest (`cubic-bezier(0.16, 1, 0.3, 1)`), all collapsed to zero under Reduce Motion:
+
+| Token | Tempo | What it governs |
+|---|---|---|
+| `MOTION_HOVER_MS` | 100 ms | Hover washes, the reveal of a hidden row control, the play circle's press scale |
+| `MOTION_ENTRANCE_MS` | 120 ms | A toast's arrival — fade plus a 6px rise |
+| `MOTION_DEFAULT_MS` | 180 ms | A state color settling: the playing title handing the amber over, a switch's track and knob |
+| `MOTION_LAYER_MS` | 200 ms | The queue panel's arrival — fade plus a 6px rise off the bar |
+| `MOTION_REDUCED_MS` | 0 ms | Every riff-authored tween when Reduce Motion is on |
+
+**The Lamp Handoff Rule.** When playback moves to another row, the amber on the title does not jump: it fades down on the old row and up on the new one over `MOTION_DEFAULT_MS`. Nothing else about the row changes — no background, no icon, no bar.
+
+**The Anchored Layer Rule.** A floating layer enters from the edge it belongs to. The queue panel fades and rises 6px off the player bar; it never slides in from the stage edge, the screen edge, or off-window. A layer with no anchoring edge does not animate in.
+
+**The No Travel Rule.** Navigation between screens is a cut. Rows, columns, the inspector and the stage never slide, cross-fade or reflow through a transition; the fixed three-band frame is what makes the room feel still, and moving content through it would spend that stillness for nothing.
+
+**The One Loop Rule.** The loading spinner is the only looping motion. Every other animation is a one-shot state change, ends where it started or at rest, and is interruptible because it is a style transition rather than a sequence.
+
+### Named Rules
+
+**The Reduce Motion Tempo-Zero Rule.** Reduce Motion resolves every riff-authored duration to `0 ms` and removes the authored entrances outright; the spinner holds still. It never desaturates the palette, removes the focus ring, or hides a state change — the color lands on the first frame, exactly where the moving version would have ended. Riff's toggle and the OS setting resolve as one predicate for riff-authored motion, and the choice takes effect on the same frame; nsh's native surfaces (popup menus, scrollbars, its own popup looks) read only the OS flag, because riff has no hook into the framework environment.
+
 ## Components
 
 ### Buttons
@@ -342,3 +368,5 @@ Icon, title, hint — 16px glyph in `Smoke`, 14px `Bone Dim` line, 12px `Smoke` 
 - **Don't** spend a status colour on library data: `warning` means the app could not do what you asked, never that the files disagree with each other. A readout states that fact in words and the muted ink rungs.
 - **Don't** box a track row in a card, or alternate row stripes. Rows live on the floor, separated by spacing, never by lines or zebra fills.
 - **Don't** add a texture: no wood, leather, brushed metal, noise overlay, or skeuomorphic knob.
+- **Don't** slide, cross-fade or reflow between screens, or stagger a listing's rows into place. Navigation is a cut and a listing appears whole; the room's stillness is the frame's to keep.
+- **Don't** animate a hovered element's own position. A hover warms; it never moves the row out from under the pointer.

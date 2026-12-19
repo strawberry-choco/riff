@@ -92,7 +92,7 @@ nsh-engine = { version = "=0.6.1", default-features = false }
 nsh-testing = { version = "=0.6.1", default-features = false }
 nsh-platform-windows = { version = "=0.6.1", default-features = false, features = ["shader", "svg"] }
 nsh-platform-linux = { version = "=0.6.1", default-features = false, features = ["shader", "svg"] }
-nsh-platform-macos = { version = "=0.6.1", default-features = false, features = ["shader", "svg"] }
+nsh-platform-macos = { version = "=0.8.1", default-features = false, features = ["shader", "svg"] }
 
 # Workspace-level profiles and lints apply to every member.
 [profile.release]

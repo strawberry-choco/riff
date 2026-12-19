@@ -25,6 +25,9 @@ cargo run --release -p riff-backend --example perf -- run --suite scan --profile
 cargo run --release -p riff-backend --example perf -- run --suite queries --profile core --filter views.first_read
 cargo run --release -p riff-backend --example perf -- run --suite metadata --profile smoke
 
+# Custom query sizes. Pass one size per process when measuring resources.
+cargo run --release -p riff-backend --example perf -- run --suite queries --profile full --query-tracks 1000000 --runs 1
+
 # Discover the stable case IDs and datasets.
 cargo run --release -p riff-backend --example perf -- list
 
@@ -40,6 +43,7 @@ Useful options on `run`:
 | `--profile smoke\|core\|full` | Selects dataset sizes, sample count, and default suites. Default: `core`. |
 | `--suite scan\|queries\|metadata\|all` | Overrides the profile's default suites. |
 | `--runs N` | Overrides the profile's sample count for every case. Use 5 or more for a close before/after decision. |
+| `--query-tracks N[,N...]` | Overrides the query dataset sizes for this run. Scan and metadata keep the profile sizes. |
 | `--filter SUBSTR` | Runs only cases whose stable ID contains `SUBSTR`. |
 | `--work-dir PATH` | Moves fixtures, temporary databases, and the default results directory. Default: `.scratch/perf` under the repository root. |
 | `--results-dir PATH` | Moves only the saved run JSON files. |
@@ -71,11 +75,17 @@ The query fixtures contain `N/200` artists, 10 albums per artist, and 20 tracks 
 
 Every case checks its own result before a sample counts as valid. A scan must report the expected file total and commit the expected track count. A view read must return the expected count or row. A metadata read must succeed and find the expected tags or cover bytes. Failed or incorrect samples are recorded as errors or `verified: false`, and the run exits nonzero. A fast wrong answer is not a result.
 
+## Resource measurements
+
+Each run record stores a `process` block with wall time, CPU time, peak working set, and peak commit charge. The operating system supplies the peaks. A field is absent when the platform cannot report it. The numbers cover the whole process, including fixture generation. Run one dataset per process with `--query-tracks` when you need per-size peaks.
+
+Scan and query measurements also store `result_bytes`. A scan case records the checkpointed store size in bytes. A query case records the fixture store size. Cases that only walk or read metadata leave it empty. The human table shows the value in the `result` column.
+
 ## Fixtures, results, and definitions
 
 Fixtures are generated once and cached under `.scratch/perf/fixtures/` (or `--work-dir`). Each fixture directory carries a JSON marker with its generator version, kind, count, and variant. A matching marker reuses the fixture. A missing or mismatched marker rebuilds it in a temporary directory and replaces the old one.
 
-Run JSON files are written to `.scratch/perf/results/` (or `--results-dir`). The schema stores the profile, suite selection, filter, fixture schema version, release/debug state, OS, architecture, logical CPU count, `rustc --version`, Git commit and dirty state, and every measurement's raw nanosecond samples alongside median, min, max, mean, work units, error count, and verification flag. The raw samples are the evidence. No outlier is dropped silently.
+Run JSON files are written to `.scratch/perf/results/` (or `--results-dir`). The schema stores the profile, suite selection, filter, fixture schema version, release/debug state, OS, architecture, logical CPU count, `rustc --version`, Git commit and dirty state, the process resource block, and every measurement's raw nanosecond samples alongside median, min, max, mean, work units, result bytes, error count, and verification flag. The raw samples are the evidence. No outlier is dropped silently.
 
 Definitions that matter when reading the numbers:
 

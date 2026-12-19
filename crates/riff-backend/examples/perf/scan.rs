@@ -2,7 +2,7 @@
 //! `ScanService`, wired without `AppRuntime::spawn` and its user-data-dir
 //! side effects.
 
-use crate::fixture::{Workspace, walk_fixture};
+use crate::fixture::{Workspace, database_bytes, walk_fixture};
 use crate::model::{Case, CaseKind, Measurement, Profile, ScanKind, measure_case};
 use riff_infra::filesystem::AudioFileScanner;
 use riff_infra::media::LoftyMetadataReader;
@@ -70,7 +70,14 @@ impl Drop for ScanHarness {
 struct SeededScan {
     store: SqliteStore,
     harness: ScanHarness,
+    db_bytes: u64,
     _dir: tempfile::TempDir,
+}
+
+fn checkpoint(store: &SqliteStore) -> Result<(), String> {
+    store
+        .with_connection(|conn| conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)"))
+        .map_err(|error| format!("cannot checkpoint the scan store: {error}"))
 }
 
 fn open_store(db_path: &Path) -> Result<SqliteStore, String> {
@@ -129,7 +136,7 @@ fn timed_scan_with_total(scans: &ScanService, root: &Path) -> Result<(u64, usize
     }
 }
 
-fn cold_trial(workspace: &Workspace, root: &Path, expected: usize) -> Result<u64, String> {
+fn cold_trial(workspace: &Workspace, root: &Path, expected: usize) -> Result<(u64, u64), String> {
     let dir = workspace.scratch_dir("perf-cold-")?;
     let db_path = dir.path().join("scan.sqlite3");
     let store = open_store(&db_path)?;
@@ -146,7 +153,10 @@ fn cold_trial(workspace: &Workspace, root: &Path, expected: usize) -> Result<u64
             "cold scan committed {stored} tracks, expected {expected}"
         ));
     }
-    Ok(elapsed_ns)
+    drop(harness);
+    checkpoint(&store)?;
+    drop(store);
+    Ok((elapsed_ns, database_bytes(&db_path)))
 }
 
 /// Measure a cold end-to-end scan: one untimed warmup scan, then fresh empty
@@ -159,19 +169,22 @@ pub fn cold_scan_measurement(
     runs: usize,
     notes: &str,
 ) -> Result<Measurement, String> {
-    cold_trial(workspace, root, expected)?;
+    let (_, mut result_bytes) = cold_trial(workspace, root, expected)?;
     let mut samples = Vec::with_capacity(runs);
     let mut errors = 0usize;
     for _ in 0..runs {
         match cold_trial(workspace, root, expected) {
-            Ok(ns) => samples.push(ns),
+            Ok((ns, bytes)) => {
+                samples.push(ns);
+                result_bytes = result_bytes.max(bytes);
+            }
             Err(error) => {
                 errors += 1;
                 eprintln!("# {} trial failed: {error}", case.id);
             }
         }
     }
-    Ok(Measurement::from_samples(
+    let mut measurement = Measurement::from_samples(
         case,
         samples,
         errors,
@@ -179,7 +192,11 @@ pub fn cold_scan_measurement(
         Some(u64::try_from(expected).unwrap_or(u64::MAX)),
         Some("files"),
         notes,
-    ))
+    );
+    if result_bytes > 0 {
+        measurement.result_bytes = Some(result_bytes);
+    }
+    Ok(measurement)
 }
 
 fn seed_scan(workspace: &Workspace, root: &Path, expected: usize) -> Result<SeededScan, String> {
@@ -194,9 +211,12 @@ fn seed_scan(workspace: &Workspace, root: &Path, expected: usize) -> Result<Seed
             "seeding scan reported {total_files} and stored {stored}, expected {expected}"
         ));
     }
+    checkpoint(&store)?;
+    let db_bytes = database_bytes(&db_path);
     Ok(SeededScan {
         store,
         harness,
+        db_bytes,
         _dir: dir,
     })
 }
@@ -250,13 +270,14 @@ fn measure_warm_scan(
         Some("files"),
         WARM_NOTES,
     )
+    .with_result_bytes(seeded.db_bytes)
 }
 
 fn commit_trial(
     workspace: &Workspace,
     tracks: &[riff_persistence::track::Track],
     expected: usize,
-) -> Result<u64, String> {
+) -> Result<(u64, u64), String> {
     let dir = workspace.scratch_dir("perf-commit-")?;
     let db_path = dir.path().join("commit.sqlite3");
     let mut store = open_store(&db_path)?;
@@ -274,7 +295,9 @@ fn commit_trial(
             "commit wrote {committed} reported / {stored} stored tracks, expected {expected}"
         ));
     }
-    Ok(elapsed_ns)
+    checkpoint(&store)?;
+    drop(store);
+    Ok((elapsed_ns, database_bytes(&db_path)))
 }
 
 fn measure_commit(
@@ -286,16 +309,20 @@ fn measure_commit(
 ) -> Measurement {
     let mut samples = Vec::with_capacity(runs);
     let mut errors = 0usize;
+    let mut result_bytes = 0u64;
     for _ in 0..runs {
         match commit_trial(workspace, tracks, expected) {
-            Ok(ns) => samples.push(ns),
+            Ok((ns, bytes)) => {
+                samples.push(ns);
+                result_bytes = result_bytes.max(bytes);
+            }
             Err(error) => {
                 errors += 1;
                 eprintln!("# {} trial failed: {error}", case.id);
             }
         }
     }
-    Measurement::from_samples(
+    let mut measurement = Measurement::from_samples(
         case,
         samples,
         errors,
@@ -303,7 +330,11 @@ fn measure_commit(
         Some(u64::try_from(expected).unwrap_or(u64::MAX)),
         Some("tracks"),
         COMMIT_NOTES,
-    )
+    );
+    if result_bytes > 0 {
+        measurement.result_bytes = Some(result_bytes);
+    }
+    measurement
 }
 
 #[allow(clippy::too_many_lines)]
@@ -362,7 +393,7 @@ pub fn run_scan_suite(
                 let seeded = seeded.as_ref().ok_or("seeded scan store missing")?;
                 let ids: Vec<TrackId> =
                     walked.iter().map(|path| TrackId::from_path(path)).collect();
-                measure_case(
+                let mut measurement = measure_case(
                     case,
                     runs,
                     Some(u64::try_from(expected).unwrap_or(u64::MAX)),
@@ -382,7 +413,9 @@ pub fn run_scan_suite(
                         }
                         Ok(())
                     },
-                )
+                );
+                measurement.result_bytes = Some(seeded.db_bytes);
+                measurement
             }
             CaseKind::Scan(ScanKind::MetadataReads) => {
                 let reader = LoftyMetadataReader::new();

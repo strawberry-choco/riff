@@ -235,6 +235,17 @@ fn read_marker(path: &Path) -> Option<Marker> {
     serde_json::from_slice(&bytes).ok()
 }
 
+/// Bytes on disk for a store database plus its WAL file. Missing files count
+/// as zero, so this is safe before the store has written anything.
+pub fn database_bytes(db_path: &Path) -> u64 {
+    let mut total = std::fs::metadata(db_path).map_or(0, |metadata| metadata.len());
+    let mut wal = db_path.as_os_str().to_os_string();
+    wal.push("-wal");
+    total = total
+        .saturating_add(std::fs::metadata(Path::new(&wal)).map_or(0, |metadata| metadata.len()));
+    total
+}
+
 pub fn artist_name(index: usize) -> String {
     format!("Artist {index:04}")
 }

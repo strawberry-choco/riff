@@ -4,8 +4,8 @@
 use serde::{Deserialize, Serialize};
 use std::time::Instant;
 
-pub const RUN_RECORD_SCHEMA_VERSION: u32 = 1;
-pub const HARNESS_VERSION: &str = "1";
+pub const RUN_RECORD_SCHEMA_VERSION: u32 = 2;
+pub const HARNESS_VERSION: &str = "2";
 pub const FIXTURE_SCHEMA_VERSION: u32 = 1;
 
 const SMOKE_QUERY_TRACKS: [usize; 1] = [2_000];
@@ -500,12 +500,17 @@ fn tier_for(spec: CaseSpec, profile: Profile) -> &'static str {
 
 /// The full registry for one profile, in stable run order.
 pub fn cases_for(profile: Profile) -> Vec<Case> {
+    cases_for_query_tracks(profile, profile.query_tracks())
+}
+
+/// The registry for one profile with explicit query dataset sizes.
+pub fn cases_for_query_tracks(profile: Profile, query_tracks: &[usize]) -> Vec<Case> {
     let scan_dataset = format!("files={}", profile.scan_files());
     let mut cases: Vec<Case> = SCAN_SPECS
         .iter()
         .map(|spec| Case::from_spec(*spec, scan_dataset.clone(), tier_for(*spec, profile)))
         .collect();
-    for &tracks in profile.query_tracks() {
+    for &tracks in query_tracks {
         let dataset = format!("tracks={tracks}");
         for spec in QUERY_SPECS {
             cases.push(Case::from_spec(
@@ -558,6 +563,16 @@ pub fn summarize(samples: &[u64]) -> Option<Summary> {
     })
 }
 
+/// Process-wide resource use for one run. The operating system maintains the
+/// peaks, so no sampler thread is needed.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+pub struct ProcessResources {
+    pub wall_ns: u64,
+    pub cpu_ns: u64,
+    pub peak_working_set_bytes: Option<u64>,
+    pub peak_commit_bytes: Option<u64>,
+}
+
 /// One case's measured answer, stored in a run record.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Measurement {
@@ -574,6 +589,10 @@ pub struct Measurement {
     pub work: Option<u64>,
     pub work_unit: Option<String>,
     pub notes: String,
+    /// On-disk size of the result store for scan cases, or of the store the
+    /// case reads for query cases. Absent when the case writes no store.
+    #[serde(default)]
+    pub result_bytes: Option<u64>,
 }
 
 impl Measurement {
@@ -606,7 +625,15 @@ impl Measurement {
             work,
             work_unit: work_unit.map(str::to_string),
             notes: notes.into(),
+            result_bytes: None,
         }
+    }
+
+    /// Attach the on-disk result size measured by this case.
+    #[must_use]
+    pub fn with_result_bytes(mut self, bytes: u64) -> Self {
+        self.result_bytes = Some(bytes);
+        self
     }
 
     /// A row is usable only when every trial passed its own verification.
@@ -667,6 +694,8 @@ pub struct RunRecord {
     pub environment: Environment,
     pub fixture_schema: u32,
     pub measurements: Vec<Measurement>,
+    #[serde(default)]
+    pub process: ProcessResources,
 }
 
 pub fn format_ms(nanoseconds: u64) -> String {
@@ -677,14 +706,43 @@ pub fn format_ms(nanoseconds: u64) -> String {
     )
 }
 
+pub fn format_bytes(bytes: u64) -> String {
+    const KIB: f64 = 1024.0;
+    const MIB: f64 = 1024.0 * 1024.0;
+    const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
+    #[allow(clippy::cast_precision_loss)]
+    let value = bytes as f64;
+    if value >= GIB {
+        format!("{:.2}G", value / GIB)
+    } else if value >= MIB {
+        format!("{:.1}M", value / MIB)
+    } else if value >= KIB {
+        format!("{:.1}K", value / KIB)
+    } else {
+        format!("{bytes}B")
+    }
+}
+
 pub fn print_measurement_table(measurements: &[Measurement]) {
     println!(
-        "{:<18} {:<38} {:<34} {:>3} {:>12} {:>12} {:>12} {:>6} {:<8}",
-        "group", "case", "dataset", "n", "median_ms", "min_ms", "max_ms", "errors", "verified"
+        "{:<18} {:<38} {:<34} {:>3} {:>12} {:>12} {:>12} {:>10} {:>6} {:<8}",
+        "group",
+        "case",
+        "dataset",
+        "n",
+        "median_ms",
+        "min_ms",
+        "max_ms",
+        "result",
+        "errors",
+        "verified"
     );
     for measurement in measurements {
+        let result = measurement
+            .result_bytes
+            .map_or_else(|| "-".to_string(), format_bytes);
         println!(
-            "{:<18} {:<38} {:<34} {:>3} {:>12} {:>12} {:>12} {:>6} {:<8}",
+            "{:<18} {:<38} {:<34} {:>3} {:>12} {:>12} {:>12} {:>10} {:>6} {:<8}",
             measurement.group,
             measurement.id,
             measurement.dataset,
@@ -692,6 +750,7 @@ pub fn print_measurement_table(measurements: &[Measurement]) {
             format_ms(measurement.median_ns),
             format_ms(measurement.min_ns),
             format_ms(measurement.max_ns),
+            result,
             measurement.errors,
             measurement.verified
         );
@@ -726,6 +785,13 @@ pub fn print_case_list(cases: &[Case], profile: Profile) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn formats_result_sizes() {
+        assert_eq!(format_bytes(512), "512B");
+        assert_eq!(format_bytes(1536), "1.5K");
+        assert_eq!(format_bytes(2 * 1024 * 1024), "2.0M");
+    }
 
     #[test]
     fn summary_uses_median_min_max_and_rounded_mean() {

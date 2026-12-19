@@ -10,13 +10,14 @@ mod fixture;
 mod metadata;
 mod model;
 mod queries;
+mod resources;
 mod scan;
 
 use fixture::{Workspace, workspace_root};
 use model::{Case, Profile, RunRecord, Suite};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 const TOP_HELP: &str = "\
 riff core performance harness
@@ -43,6 +44,7 @@ Options:
   --suite scan|queries|metadata|all
                               suite to run; default uses the profile's suites
   --runs N                    override the profile's samples per case
+  --query-tracks N[,N...]     override query dataset sizes (profile sets the rest)
   --filter SUBSTR             keep case ids containing SUBSTR (error if none)
   --work-dir PATH             work directory (default: <workspace>/.scratch/perf)
   --results-dir PATH          results directory (default: <work-dir>/results)
@@ -103,6 +105,7 @@ struct RunOptions {
     profile: Profile,
     suite: Option<SuiteChoice>,
     runs: Option<usize>,
+    query_tracks: Option<Vec<usize>>,
     filter: Option<String>,
     work_dir: Option<PathBuf>,
     results_dir: Option<PathBuf>,
@@ -116,6 +119,7 @@ impl Default for RunOptions {
             profile: Profile::Core,
             suite: None,
             runs: None,
+            query_tracks: None,
             filter: None,
             work_dir: None,
             results_dir: None,
@@ -277,8 +281,18 @@ fn execute_run(arguments: &[String]) -> Result<i32, String> {
         );
     }
     let options = parse_run_options(arguments)?;
+    let run_start = Instant::now();
     let workspace = Workspace::discover(options.work_dir.clone(), options.results_dir.clone())?;
-    let (cases, suites) = select_cases(options.profile, options.suite, options.filter.as_deref())?;
+    let query_tracks = options
+        .query_tracks
+        .as_deref()
+        .unwrap_or_else(|| options.profile.query_tracks());
+    let (cases, suites) = select_cases(
+        options.profile,
+        options.suite,
+        options.filter.as_deref(),
+        query_tracks,
+    )?;
     let runs = options.runs.unwrap_or_else(|| options.profile.runs());
     if runs == 0 {
         return Err("--runs must be at least 1".to_string());
@@ -310,7 +324,7 @@ fn execute_run(arguments: &[String]) -> Result<i32, String> {
         }
         let measured = match suite {
             Suite::Scan => scan::run_scan_suite(options.profile, &subset, runs, &workspace)?,
-            Suite::Queries => queries::run_query_suite(options.profile, &subset, runs, &workspace)?,
+            Suite::Queries => queries::run_query_suite(query_tracks, &subset, runs, &workspace)?,
             Suite::Metadata => {
                 metadata::run_metadata_suite(options.profile, &subset, runs, &workspace)?
             }
@@ -331,6 +345,7 @@ fn execute_run(arguments: &[String]) -> Result<i32, String> {
         environment,
         fixture_schema: model::FIXTURE_SCHEMA_VERSION,
         measurements,
+        process: resources::capture(run_start),
     };
     let saved_path = save_run_record(&workspace.results, &record)?;
     eprintln!("# saved {}", saved_path.display());
@@ -376,6 +391,10 @@ fn parse_run_options(arguments: &[String]) -> Result<RunOptions, String> {
             "--runs" => {
                 let value = option_value(arguments, &mut index, inline, "--runs")?;
                 options.runs = Some(parse_positive_usize(&value, "--runs")?);
+            }
+            "--query-tracks" => {
+                let value = option_value(arguments, &mut index, inline, "--query-tracks")?;
+                options.query_tracks = Some(parse_query_tracks(&value)?);
             }
             "--filter" => {
                 let value = option_value(arguments, &mut index, inline, "--filter")?;
@@ -448,6 +467,21 @@ fn parse_suite(value: &str) -> Result<SuiteChoice, String> {
         .ok_or_else(|| format!("unknown suite {value:?}; expected scan, queries, metadata, or all"))
 }
 
+fn parse_query_tracks(value: &str) -> Result<Vec<usize>, String> {
+    let mut tracks = Vec::new();
+    for part in value.split(',') {
+        let part = part.trim();
+        if part.is_empty() {
+            return Err("--query-tracks expects a comma-separated list of sizes".to_string());
+        }
+        let count = parse_positive_usize(part, "--query-tracks")?;
+        if !tracks.contains(&count) {
+            tracks.push(count);
+        }
+    }
+    Ok(tracks)
+}
+
 fn parse_positive_usize(value: &str, option: &str) -> Result<usize, String> {
     let parsed: usize = value
         .parse()
@@ -462,13 +496,14 @@ fn select_cases(
     profile: Profile,
     choice: Option<SuiteChoice>,
     filter: Option<&str>,
+    query_tracks: &[usize],
 ) -> Result<(Vec<Case>, Vec<Suite>), String> {
     let chosen: Vec<Suite> = match choice {
         Some(SuiteChoice::All) => vec![Suite::Scan, Suite::Queries, Suite::Metadata],
         Some(SuiteChoice::One(suite)) => vec![suite],
         None => profile.default_suites().to_vec(),
     };
-    let mut cases: Vec<Case> = model::cases_for(profile)
+    let mut cases: Vec<Case> = model::cases_for_query_tracks(profile, query_tracks)
         .into_iter()
         .filter(|case| chosen.contains(&case.suite))
         .collect();
@@ -500,6 +535,19 @@ fn print_run_summary(record: &RunRecord, runs: usize, options: &RunOptions) {
         println!("filter: {filter}");
     }
     let environment = &record.environment;
+    println!(
+        "process: wall {} ms | cpu {} ms | peak working set {} | peak commit {}",
+        model::format_ms(record.process.wall_ns),
+        model::format_ms(record.process.cpu_ns),
+        record
+            .process
+            .peak_working_set_bytes
+            .map_or_else(|| "unknown".to_string(), model::format_bytes),
+        record
+            .process
+            .peak_commit_bytes
+            .map_or_else(|| "unknown".to_string(), model::format_bytes)
+    );
     println!(
         "environment: {} {} | {} logical CPUs | rustc {} | git {} | dirty {:?}",
         environment.os,
@@ -611,6 +659,7 @@ mod tests {
             Profile::Smoke,
             Some(SuiteChoice::One(Suite::Queries)),
             Some("store."),
+            Profile::Smoke.query_tracks(),
         )
         .expect("selection");
         assert_eq!(suites, vec![Suite::Queries]);
@@ -620,17 +669,51 @@ mod tests {
             Some("store.tracks_page.path_first")
         );
         assert!(
-            select_cases(Profile::Smoke, None, Some("metadata.")).is_err(),
+            select_cases(
+                Profile::Smoke,
+                None,
+                Some("metadata."),
+                Profile::Smoke.query_tracks()
+            )
+            .is_err(),
             "a filter matching no case in the selected suites must error"
         );
     }
 
     #[test]
     fn explicit_suite_and_all_suite_selection() {
-        let (_, suites) =
-            select_cases(Profile::Smoke, Some(SuiteChoice::All), None).expect("all suites");
+        let (_, suites) = select_cases(
+            Profile::Smoke,
+            Some(SuiteChoice::All),
+            None,
+            Profile::Smoke.query_tracks(),
+        )
+        .expect("all suites");
         assert_eq!(suites, vec![Suite::Scan, Suite::Queries, Suite::Metadata]);
-        let (_, defaults) = select_cases(Profile::Core, None, None).expect("default suites");
+        let (_, defaults) = select_cases(Profile::Core, None, None, Profile::Core.query_tracks())
+            .expect("default suites");
         assert_eq!(defaults, vec![Suite::Scan, Suite::Queries]);
+    }
+
+    #[test]
+    fn query_track_override_parses_and_selects() {
+        let tracks = parse_query_tracks("100000, 500000,1000000,100000").expect("parse");
+        assert_eq!(tracks, vec![100000, 500000, 1000000]);
+        assert!(parse_query_tracks("").is_err());
+        assert!(parse_query_tracks("0").is_err());
+
+        let (cases, _) = select_cases(
+            Profile::Full,
+            Some(SuiteChoice::One(Suite::Queries)),
+            None,
+            &tracks,
+        )
+        .expect("selection");
+        let mut datasets: Vec<&str> = cases.iter().map(|case| case.dataset.as_str()).collect();
+        datasets.dedup();
+        assert_eq!(
+            datasets,
+            vec!["tracks=100000", "tracks=500000", "tracks=1000000"]
+        );
     }
 }

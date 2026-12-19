@@ -341,7 +341,7 @@ pub fn compare_paths(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Environment, Measurement};
+    use crate::model::{Environment, Measurement, ProcessResources};
 
     fn measurement(
         median_ns: u64,
@@ -365,13 +365,14 @@ mod tests {
             work: Some(1),
             work_unit: Some("files".to_string()),
             notes: String::new(),
+            result_bytes: None,
         }
     }
 
     fn record(profile: &str, os: &str) -> RunRecord {
         RunRecord {
-            schema_version: 1,
-            harness_version: "1".to_string(),
+            schema_version: 2,
+            harness_version: "2".to_string(),
             created_unix_secs: 1,
             profile: profile.to_string(),
             suites: vec!["scan".to_string()],
@@ -388,6 +389,7 @@ mod tests {
             },
             fixture_schema: 1,
             measurements: Vec::new(),
+            process: ProcessResources::default(),
         }
     }
 

@@ -3362,6 +3362,7 @@ name = "riff-backend"
 version = "0.2.0"
 dependencies = [
  "crossbeam-channel",
+ "libc",
  "lofty",
  "riff-infra",
  "riff-library",
@@ -3371,6 +3372,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tracing",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]

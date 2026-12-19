@@ -2,10 +2,10 @@
 //! Store, plus the store-level reads behind them.
 
 use crate::fixture::{
-    ALBUMS_PER_ARTIST, LIBRARY_ROOT, TRACKS_PER_ALBUM, Workspace, expected_albums,
+    ALBUMS_PER_ARTIST, LIBRARY_ROOT, TRACKS_PER_ALBUM, Workspace, database_bytes, expected_albums,
     expected_artists, expected_genres,
 };
-use crate::model::{Case, CaseKind, Measurement, Profile, QueryKind, measure_case};
+use crate::model::{Case, CaseKind, Measurement, QueryKind, measure_case};
 use riff_backend::app::state::TrackSort;
 use riff_backend::app::views::{SessionViews, SidebarCounts};
 use riff_infra::store::SqliteStore;
@@ -447,13 +447,13 @@ fn measure_warm_sidebar(
 }
 
 pub fn run_query_suite(
-    profile: Profile,
+    query_tracks: &[usize],
     cases: &[Case],
     runs: usize,
     workspace: &Workspace,
 ) -> Result<Vec<Measurement>, String> {
     let mut measurements = Vec::with_capacity(cases.len());
-    for &tracks in profile.query_tracks() {
+    for &tracks in query_tracks {
         let dataset = format!("tracks={tracks}");
         let subset: Vec<&Case> = cases
             .iter()
@@ -463,6 +463,7 @@ pub fn run_query_suite(
             continue;
         }
         let fixture = workspace.ensure_query_fixture(tracks)?;
+        let db_bytes = database_bytes(&fixture.db_path);
         let store = open_store(&fixture.db_path)?;
         let stored = store
             .tracks_page(TrackListOrder::PathAsc, 0, 0)
@@ -479,7 +480,7 @@ pub fn run_query_suite(
             let CaseKind::Query(kind) = case.kind else {
                 return Err(format!("{} does not belong to the query suite", case.id));
             };
-            let measurement = if kind.is_first_read() {
+            let mut measurement = if kind.is_first_read() {
                 let (work, work_unit) = first_read_work(&expectations);
                 measure_case(case, runs, work, work_unit, FIRST_READ_NOTES, || {
                     first_read_trial(kind, &store, &expectations)
@@ -510,6 +511,9 @@ pub fn run_query_suite(
                     }
                 }
             };
+            if db_bytes > 0 {
+                measurement.result_bytes = Some(db_bytes);
+            }
             measurements.push(measurement);
         }
     }

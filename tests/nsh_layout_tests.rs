@@ -1703,11 +1703,11 @@ fn the_titlebar_paints_no_toast_text() {
 
 // --- Scan outcomes --------------------------------------------------------
 
-/// A picker scan: the accepted root is registered, progress publishes
-/// nothing, and a completion settles one Success toast with the total on top
-/// of the picker's own "Folder added" card.
+/// A picker scan: the accepted root is registered and its completion goes to
+/// the OS notification, so the stack keeps only the picker's own "Folder
+/// added" card.
 #[test]
-fn a_picker_scan_completes_with_a_toast() {
+fn a_picker_scan_skips_its_completion_toast() {
     let picker = picker_probe_path();
     let displayed = picker.display().to_string();
     let mut app = start_scan_probe();
@@ -1715,24 +1715,23 @@ fn a_picker_scan_completes_with_a_toast() {
     app.press("id:scan-picker").unwrap();
     app.press("id:scan-picker-progress").unwrap();
     app.press("id:scan-picker-complete").unwrap();
-    app.wait_until(
-        "the scan completion toast",
-        Duration::from_secs(3),
-        |screen| {
-            screen.texts().iter().any(|text| {
-                text.contains("Success:Scan complete:42 tracks in") && text.contains(&displayed)
-            })
-        },
-    )
-    .unwrap();
+    app.run_for(Duration::from_millis(100)).unwrap();
 
-    // The picker's own "Folder added" toast plus the scan's completion.
-    assert_eq!(count_test_id(&app, "toast-card"), 2);
+    // The picker's own "Folder added" card only: the manual completion is
+    // routed to the OS notification.
+    assert_eq!(count_test_id(&app, "toast-card"), 1);
     let readout = text_of(&app, "toast-readout");
-    assert_eq!(
-        readout.matches("Success:Scan complete:").count(),
-        1,
-        "the completion is one card: {readout}"
+    assert!(
+        readout.contains("Folder added"),
+        "the picker's own card remains: {readout}"
+    );
+    assert!(
+        !readout.contains("Scan complete"),
+        "the manual completion adds no card: {readout}"
+    );
+    assert!(
+        readout.contains(&displayed),
+        "the picker card names the accepted root: {readout}"
     );
 }
 

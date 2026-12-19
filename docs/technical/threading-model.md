@@ -1,16 +1,16 @@
 # Threading Model
 
-riff is a multithreaded application. The egui event loop must stay responsive, audio decoding must not stall the UI, and the operating system's audio callback must never block. To satisfy these constraints the work is split across several threads that communicate through `crossbeam_channel` messages and a small set of shared session structs. This document describes every thread, the channels that connect them, the shared state they touch, and the hard constraints that keep the system correct.
+riff is a multithreaded application. The nsh event loop must stay responsive, audio decoding must not stall the UI, and the operating system's audio callback must never block. To satisfy these constraints the work is split across several threads that communicate through `crossbeam_channel` messages and a small set of shared session structs. This document describes every thread, the channels that connect them, the shared state they touch, and the hard constraints that keep the system correct.
 
 For the end-to-end sequences that these threads participate in, see [./data-flow.md](./data-flow.md). For the types that cross the channels, see [./data-model.md](./data-model.md).
 
 ## Threads
 
-Every worker thread is spawned and joined by the Composition Root — `AppRuntime::spawn` in `riff-backend/src/composition.rs`, which returns the frontend's handles alongside a `RuntimeLifecycle` whose `shutdown` stops each worker and waits for it — except the tray thread, which the frontend spawns. The cpal callback thread is owned by the operating system audio stack.
+Every worker thread is spawned and joined by the Composition Root. `AppRuntime::spawn` in `riff-backend/src/composition.rs` returns the frontend's handles alongside a `RuntimeLifecycle` whose `shutdown` stops each worker and waits for it. The cpal callback thread is owned by the operating system audio stack.
 
 | Thread | Responsibility | Spawned in |
 |--------|----------------|------------|
-| Main / egui event loop | Runs the eframe event loop, renders the UI, handles user input, reads the session structs each frame, polls incoming channels. Must never block. | `riff-gui/src/main.rs` (`eframe::run_native`) |
+| Main / nsh event loop | Runs the nsh event loop, renders the UI, handles user input, reads the session structs each frame, polls incoming channels. Must never block. | `crates/riff-gui-nsh/src/main.rs` (`platform::run_app`) |
 | Audio engine | Owns the decoder factory and the audio output. Drives the decode loop, writes samples into the output's ring buffer, handles every `PlaybackCommand`, and emits `PlaybackUpdate` messages. | `composition.rs` (`run_engine_thread`; engine loop is `AudioEngine::run` in `riff-playback/src/infra/audio_engine.rs`) |
 | Playback Coordinator | Receives `PlaybackUpdate` messages and applies them to `Arc<Mutex<PlaybackSession>>`. Commits play history before advancing, replays on repeat-one, auto-advances on `TrackEnded`, stops when nothing follows, and emits typed notices on playback errors. | `composition.rs` (`PlaybackCoordinator::spawn` in `riff-playback`) |
 | cpal callback | OS real-time audio thread. Pops samples from the lock-free ring buffer and writes them to the audio device. Never blocks. | Owned by cpal / OS |
@@ -19,7 +19,8 @@ Every worker thread is spawned and joined by the Composition Root — `AppRuntim
 | Tag-edit worker | Processes `TagEdit` requests: writes file tags via lofty (source of truth) and commits the store facts as one durable change, reporting a single combined outcome. | `composition.rs` (`TagEditService::new` + worker run) |
 | Cover worker | Receives cover requests, resolves each one's cover Source, and answers pixels: a Thumbnail already stored on disk is read back and decoded from those bytes, otherwise the Source is read, decoded, and the rung written back for next time. Dedups in-flight work by `(identity, box)`, keeps an artless-verdict LRU, and returns results to the UI. Decoding is the only work it does that a cache cannot skip, and it never happens on the UI thread. | `composition.rs` (`CoverService::new` + worker run) |
 | ReplayGain Pass worker | Runs the `ReplayGainPass` use case: receives pass commands (a targeted Track or Album command, or a library-wide run), measures each target through the loudness analyzer (one decode per Track), writes the file tags first and commits the Store facts as one durable batched change, and reports progress and a settled outcome. A pass honours its cancel flag at measurement boundaries and keeps every batch already committed. | `composition.rs` (`PassService::new` + worker run) |
-| Tray event thread (non-Linux) | Dispatches system tray menu events (play/pause, next, previous, show/hide, quit) through the tray's recording `ChannelTransport`. | `riff-gui/src/ui/tray.rs` |
+
+Tray events run on the main loop. nsh's platform backend delivers them there, and the handlers dispatch through the UI transport.
 
 The audio engine thread is central to playback. It is a single long-lived loop that polls `cmd_rx` for a `PlaybackCommand` — on the 10 ms `COMMAND_POLL` interval, whether or not a track is loaded, so that an idle engine can still observe a stop request. When it receives `Play(TrackId)` it resolves the Track through the store query port, opens a decoder through the injected `DecoderFactory` (which mints a fresh symphonia `CodecRegistry` per decoder, so the Opus adapter decodes correctly), starts the cpal stream, and enters an inner decode loop that runs until the track ends or a command interrupts it.
 
@@ -31,7 +32,7 @@ One shared `SqliteStore` connection serves every store port view; both session g
 
 ## Shutdown
 
-`AppRuntime::spawn` returns `(AppRuntime, RuntimeLifecycle)`; `main.rs` builds the app from the first half and calls `lifecycle.shutdown()` once `eframe::run_native` has returned. Tray Quit stops playback, enqueues the real viewport close (with a repaint, since that command only lands in the next frame's output), and raises `quit_flag` — which is the tray loop's own break signal, not the quit mechanism; the viewport closing is what ends the event loop.
+`AppRuntime::spawn` returns `(AppRuntime, RuntimeLifecycle)`. The nsh frontend stores the lifecycle in `UiModel` (`crates/riff-gui-nsh/src/bridge/runtime.rs`), but no quit path calls `shutdown()` yet, so the process lifetime bounds the worker threads. Tray Quit sets `quit_flag` and calls nsh's `quit()`, which ends the platform event loop and exits the process. Nothing reads `quit_flag` in the current tree.
 
 `shutdown` is idempotent (each handle is taken before it is joined, so a second call returns immediately) and runs in a fixed order:
 

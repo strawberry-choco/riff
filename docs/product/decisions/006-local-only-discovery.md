@@ -56,4 +56,3 @@ We will build for the **"owner" persona** — someone with a local collection wh
 
 - ADR-004: Library Cache as JSON (provides the persistence layer for play counts)
 - ADR-005: Track Identity is Path (ensures tag edits map to correct files)
-- ADR-002: No Tray on Linux (consistent with treating Linux as first-class but different)

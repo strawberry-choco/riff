@@ -116,7 +116,7 @@ pub struct ScalarSettings {
     pub read_embedded_artwork: bool,
     /// Whether the custom title-bar close button quits the app instead of
     /// minimizing it to the system tray. `false` (the default) preserves the
-    /// minimize-to-tray behavior; inert on Linux, which has no tray.
+    /// minimize-to-tray behavior.
     pub close_quits_app: bool,
     /// The `ReplayGain` Pass's Settings gating: which value kinds a
     /// library-wide pass writes, both on demand and automatically after
@@ -132,9 +132,8 @@ pub struct ScalarSettings {
     pub reduce_motion: bool,
     /// Whether finished background work (a Library Scan, a `ReplayGain` Pass,
     /// a playback failure) raises an OS notification in addition to the
-    /// in-app status line. `true` (the default) — the moments this covers are
-    /// exactly the ones the listener waits out with the window hidden, so the
-    /// feature ships on. Inert on Linux, which has no notifier integration.
+    /// in-app status line. `true` (the default) covers the moments the
+    /// listener waits out with the window hidden, so the feature ships on.
     pub system_notifications: bool,
     /// The window's normal-mode frame, in screen points: position and size.
     /// All four are `None` until the frontend has saved a placement, so a

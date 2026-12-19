@@ -1,6 +1,5 @@
-//! Window visibility and the close resolution: the egui
-//! `ui/window_visibility.rs` behavior. Close asks the app first
-//! (`close_on_press: false`); "Quit on close" closes for real, otherwise the
+//! Window visibility and the close resolution. Close asks the app first
+//! (`close_on_press: false`). "Quit on close" closes for real. Otherwise the
 //! window hides to the tray and playback keeps running.
 
 use nsh_core::desktop::WindowAttributes;

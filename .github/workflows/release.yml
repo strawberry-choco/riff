@@ -237,8 +237,8 @@ jobs:
               '' \
               '**Linux — a `tar.gz` of the nsh output directory,** with the `riff`' \
               'executable and its assets beside it. Unpack it and run `riff`.' \
-              'nsh requires GTK 4.14 or newer; Debian 13 and Ubuntu 24.04 ship it.' \
-              'A tray icon needs AppIndicator support on GNOME.' \
+              'riff needs GTK 4.14 or newer and ALSA. Debian 13 and Ubuntu 24.04' \
+              'ship both. A tray icon needs AppIndicator support on GNOME.' \
               '' \
               '## This is a pre-release' \
               '' \
@@ -307,9 +307,7 @@ jobs:
 
       # The one Linux apt list lives in the shared composite action ci.yml also
       # calls, so the two cannot drift. nsh's Linux backend is GTK 4, whose
-      # floor is 4.14; ubuntu-24.04 (noble) ships it, which is why this leg
-      # moved from jammy at N16. The glibc claim behind the move is still
-      # documented as a risk in the rewrite plan.
+      # floor is 4.14; ubuntu-24.04 (noble) ships it.
       - name: Install Linux system dependencies
         if: runner.os == 'Linux'
         uses: ./.github/actions/linux-deps

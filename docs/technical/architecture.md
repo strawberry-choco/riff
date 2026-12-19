@@ -1,6 +1,6 @@
 # Architecture
 
-riff is a lightweight, offline-first desktop music player written in Rust. The frontend renders through the nsh UI stack; the egui frontend and its two widgetry crates were deleted at N15 (ADR 0022). Sections below that describe the deleted crates are kept as the historical record and marked where they start. It is a Cargo **workspace** with no code-generation step and no plugin system; persistence runs through ordered, checksummed SQLite migrations. The architecture is a **vertical capability split**: the headless backend is divided into crates by capability with a strict, compiler-enforced dependency chain, infrastructure adapters that wrap external crates sit in one dedicated crate at the edge, and a single composition root wires everything together at startup.
+riff is a lightweight, offline-first desktop music player written in Rust. The frontend renders through the nsh UI stack. It is a Cargo **workspace** with no code-generation step and no plugin system; persistence runs through ordered, checksummed SQLite migrations. The architecture is a **vertical capability split**: the headless backend is divided into crates by capability with a strict, compiler-enforced dependency chain, infrastructure adapters that wrap external crates sit in one dedicated crate at the edge, and a single composition root wires everything together at startup.
 
 This document is the reference for how the workspace is organized, how the crates are allowed to depend on one another, and what belongs where. For the runtime view of the system see [./threading-model.md](./threading-model.md) and [./data-flow.md](./data-flow.md); for the concrete types that flow between layers see [./data-model.md](./data-model.md). The split decision and its rationale are recorded in [ADR 0009](../adr/0009-vertical-crate-split-of-the-backend.md). The nsh rewrite decision is recorded in [ADR 0022](../adr/0022-nsh-ui-stack-replaces-egui.md).
 
@@ -98,55 +98,11 @@ Concretely: the SQLite Application Store (`store/`: `SqliteStore`, migrations, c
 
 It owns the Backend Events inbox (`events.rs` — the `BackendEvent` enum, notices with source and severity, and the two inputs that feed it: recorded transport commands and the store's `StoreChanged` stream), the app-layer application services (the Session Views read seam `views.rs`, the Tag Edit service `tag_edit_service.rs`, and the Library Path module `library_paths.rs`, which owns each root's live filesystem watcher and its deferred-rescan ledger), the library half of the session state (`state.rs`: `LibrarySession`, `ViewMode`, `BrowseMode`, `LibraryStatus`, `UiFlags` — the playback half lives in `riff-playback`), the Composition Root (`composition.rs`: `AppRuntime::spawn` opens the Application Store, constructs every real adapter, wires them into the slice-defined ports, installs the filesystem watcher into the session's Library Path module for its lifetime, drops it at shutdown, and spawns the worker threads), and the re-export surface that keeps historical `riff_backend::…` import paths resolving for the frontend and the test suite. The crate carries no native dependencies of its own and no UI crate dependencies.
 
-### Historical: `riff-gui-theme` — the design system (deleted at N15)
-
-**Membership criterion**: a design value, or the asset it is compiled from.
-
-It owns the token and palette store (`theme.rs` — every color, corner radius, type size, spacing step and component dimension, per ADR 0004), the vendored Inter faces and the system CJK fallback wiring (`fonts.rs`), the vendored Lucide glyphs with their tinted-texture cache (`icons.rs`), the assets those two are compiled in from (`assets/fonts`, `assets/icons`, with the OFL and ISC licences), and the two helpers that are token-derived rather than widget-shaped (`styled_font`, `search_ring_stroke`). It has no `riff-*` dependency — `egui`, `resvg` and `tracing`, nothing else — so a crate that means anything about the Library, playback or the store cannot reach it. What it holds is the design's own arithmetic (a contrast ratio, a tween's endpoints, the derived light palette) and never a decision about the product.
-
-### Historical: `riff-gui-components` — the component library (deleted at N15)
-
-**Membership criterion**: a presentation primitive — props in, a response or a typed intent out.
-
-It owns the reusable presentation and interaction widgets that views compose from: the button family (with the Track menu's chrome, the prompts, and `ghost_icon_button`), the row band, the linear control, the text field, the toggle and checkbox, the empty state, the elastic stage, and the scroll-area wrapper. A primitive receives the `egui` context, the active `Palette`, an icon cache where needed, presentation values, and **caller-owned** buffers; it never names `RiffApp`, a session, `SessionViews`, a service front end, a store port, `Transport`, an application generation, or a native integration, and it never holds a shared handle to one. It has no `riff-*` dependency — `riff-gui-theme` and `egui`, nothing else — which is the point: the rule is a manifest edge the compiler checks on every line, where it used to be a substring sweep over a list of file names that no thirteenth module had to join. Its vocabulary is its own rather than the business side's (`menu` declares its own sort key and id keys, and `riff-gui` owns the transform), and a module whose seam is shared policy, a shared contract, or a business-shaped API rather than a name — `artwork`, with the cover service's eviction cap and the `RequestedSize` its loader also consumes, and `feedback`, whose every operation dispatches on the business provenance type and which is not scheduled to move — is a frontend module, not a primitive.
-
-### Historical: `riff-gui` — the egui frontend (deleted at N15)
-
-**Membership criterion**: rendering, input, and platform integration.
-
-It owns the feature composites (`app.rs`, `app/`, `browser`, `chrome`, `detail`, `playerbar`, `sidebar`, `settings`, `selection`, `now_playing`, `frame`, and the presentation owners that name application types: `artwork`, `cover_cache`, `column`, `scroll_memory`), the host adapters (`tray`, `window_visibility`, `traffic_lights`, and the `impl RiffApp` blocks), and the `riff` binary — a thin composition over `riff_backend::composition::AppRuntime::spawn` that opens the store at its default location and hands the returned `AppRuntime` handles to the UI and tray. It depends on `riff-backend`, `riff-gui-components` and `riff-gui-theme`. The cover-texture LRU lives here because it is at once an egui-specific concern (`egui::TextureHandle`) and a store-facing one.
-
 ### `riff-gui-nsh` — the frontend
 
 **Membership criterion**: rendering, input, and platform integration on the nsh UI stack.
 
 It owns the `riff` binary and the nsh UI set that binary mounts: `src/theme/` (the ported palette, tokens, fonts and icons), `src/bridge/` (the `AppRuntime` owner and the one signal writer, the pump), `src/model.rs` (the view vocabulary), `src/shell/` (titlebar, sidebar, player bar, layout and the keyboard map), `src/screens/` (library, inspector, tag editor, smart lists, playlists, queue, Now Playing, settings), `src/components/`, `src/menus/` and `src/platform/`. A `riff-gui-nsh` manifest that gains an egui token, a `riff-*` token other than `riff-backend`, or a `[profile.*]` table fails the scaffold test.
-
-### Inside the frontend: the widgetry crates, and the two tiers that remain
-
-The shared widgetry is **two crates below the frontend, not a layer inside it** (ADR 0018): `riff-gui-theme` holds the design authority and `riff-gui-components` the presentation primitives, and neither can name a `riff-*` crate. New egui UI work starts by asking which of three homes it belongs to:
-
-- **`riff-gui-theme`** — a design value, or the asset it is compiled from: a token, a palette, a font, a glyph, a geometry constant, a helper that derives one. Names may be riff-flavoured (`geometry::playerbar`, `geometry::seek`) because naming a surface is not knowing anything about it, and the store still makes no decision.
-- **`riff-gui-components`** — a presentation primitive on the props-in / intents-out contract, whose vocabulary is its own. If a widget has to know what a `TrackSort` or a `NoticeSeverity` *is*, it is not this crate's, and the mapping lives in the frontend.
-- **`riff-gui`** — a feature composite or a host adapter. **Feature composites** are the recognizably riff-specific views: they combine primitives with content, and they are where application state is legitimately held. **Host adapters** are the `impl RiffApp` blocks (including `app/library_picker.rs` and `app/tag_editor.rs`) plus `tray` and `window_visibility`: they resolve the props, map emitted intents onto `Transport` / store / session / native effects, and keep platform behavior (the folder picker, Linux's text-path flow, the no-tray policy) explicit rather than hidden inside a generic widget.
-
-*A module whose seam is shared policy or a shared contract rather than a name stays up.* `artwork` names the cover service's eviction cap and the `RequestedSize` the backend's own loader consumes, so it is a frontend module and not a primitive — importing either would put shared policy inside the crate whose rule is that it holds neither.
-
-`app/track_menu.rs` is the one place in that layer where the mapping is *shared* rather than per-site. A right-click on a Track is one gesture, and it used to be answered through an eight-field effects bundle that each Track-row surface assembled by hand — one attach point for the six flat/smart/folder/playlist listings, and a second, differently-populated copy in the Tracks Column that intercepted a report the detail-action applier could not answer. The **Track-menu host** now owns those handles and answers exactly two questions (*a right-click happened on this Track*, *this item was chosen*), and a surface supplies only a `TrackMenuSubject` — which Track, and the one fact about where its row sits. `RiffApp::track_menu` is the app's single declaration of the handle set, and the test suite calls that same constructor, so a handle added to or dropped from the host breaks the app and its tests together rather than leaving a mirror to drift.
-
-The host is **borrowed per gesture, not stored on the app**: storing it would mean moving four handles out of `RiffApp` and re-reaching them at every other site in a 4,000-line file to save a borrow that costs nothing. The scope that matters is where the handles are *named*, and that is one function. A **per-row host was rejected** for the reason that makes the per-app one worth having: a per-row host is that bundle again with a constructor, so every surface would still name what the host needs, and one that named it wrong would fail the same way and go unnoticed the same way.
-
-### Inside the browser stage: one Column identity, two drains
-
-The six entity-Columns — three Section roots and three deeper Columns — used to open their action drain with six copies of the same block, and to re-supply their Section, their depth and their Scroll Memory slot on every action. They are **not byte-identical**, and `app/browser_pane.rs`'s module doc says so rather than leaving it to be discovered: normalised they were **two shapes**, so the collapse target is **two bindings**, `drain_root_actions` and `drain_drill_actions`. What differs between the two is a *rule* — a root's A–Z flip does not force its list back to the top, a drill's does, because the control sits above the list and the list's egui state cannot see it — so the rule stays in the rule. What differs between two Columns of the same shape is a *value*: `ui::column::ColumnIdentity`, holding the Section, the depth and the Scroll Memory slot, stated once where the Column renders.
-
-That makes the selecting-action-resets-scroll guard **structural**. It used to be `if action.selects_a_row() { note_selection_in(<a slot this site spelled out>) }`, written six times; it is now `ColumnIdentity::note_scroll_for`, a method on the datum, so the Scroll Memory wiring and the guard read the *same* value and cannot name different lists. A seventh entity-Column states its identity and inherits the guard. The module is pure — it names no `RiffApp`, no port and no session — so its decisions are answerable directly at `crates/riff-gui/tests/column_dispatch_tests.rs`, the same way the Scroll Memory's are.
-
-The dispatch entry points follow: `apply_entity_selection`, `entity_track_ids` and `apply_collection_menu` take a `ColumnIdentity` rather than a Section and a level, so no per-action call re-supplies a Column's identity anywhere. Nothing here moves a handle: each Column still reaches the Transport, the Session Views seam and the store ports by `impl RiffApp` inheritance, exactly as before.
-
-The Tracks Column's Track-menu report is a **separate report type** (`menu::TrackMenuReport`, carried in `detail::DetailReport`'s second variant) rather than a `DetailAction`. That is what makes the detail-action applier's former no-op arm *unnecessary* rather than merely removed: the applier takes a type that cannot carry a menu report, so it needs no arm to discard one.
-
-The theme, fonts, and icons are one design authority in `riff-gui-theme`, and both crates above it read their values from there rather than keeping a second token store — the arrangement this section anticipated, moved together rather than split (ADR 0018). During the nsh coexistence window this authority serves the egui three. `riff-gui-nsh` reads nsh `Tokens` through `theme()` and, from N2, its own `Signal<Palette>`. `theme.json` restyles `nsh_base` controls only and is never the riff palette's store (ADR 0004's 2026-11-20 amendment).
 
 ## Dependency Rules
 
@@ -157,16 +113,13 @@ The core rule is that **dependencies follow the chain above and nothing bypasses
 - Each slice defines the port traits for every external dependency it has, and `riff-infra` implements them. A slice never names a concrete adapter type.
 - `riff-infra` implements slice-defined ports; it contains no business logic (no play-order or shuffle decisions, no scan policy).
 - `riff-backend` is the only place that names both a port and its concrete implementation (`composition.rs`). Concrete adapters are not re-exported to the frontend.
-- `riff-gui` depends on `riff-backend`, `riff-gui-components` and `riff-gui-theme` (plus UI/platform crates). It reads the backend's re-exported read-side surface — entities, Session Views, projections, Transport — and never touches an adapter.
-- `riff-gui-theme` and `riff-gui-components` never gain a dependency on a `riff-*` business crate — not `riff-backend`, not a slice, not `riff-infra`. Neither holds a decision, a port, a session or a shared handle, and a widget that has to know what an application type means is a frontend module instead.
-- `riff-gui-nsh` names no egui crate and no `riff-gui-*` crate; the theme is ported, not shared. Its only permitted `riff-*` edge is `riff-backend`, from N3. A scaffold test fails the build on any other `riff-*` token, any egui token, or a `[profile.*]` table in its manifest.
+- `riff-gui-nsh` names no egui crate and no `riff-gui-*` crate; the theme is ported, not shared. Its only permitted `riff-*` edge is `riff-backend`. A scaffold test fails the build on any other `riff-*` token, any egui token, or a `[profile.*]` table in its manifest.
 
 Inside each slice, the historical layering is preserved as module convention: `domain/` (pure types and logic), `app/` (use cases, session state, projections), `infra/` (port traits the adapter crate implements). What the split added is compiler enforcement of the boundaries *between* capabilities.
 
 ### Data crossing boundaries
 
 - **Persistence contract to slices**: owned stored entities and DTOs (`Track`, `TrackId`, `Settings`, `PlaylistEntry`).
-- **Theme to the widgetry crates**: tokens, palettes and presentation values flow down (`riff-gui-theme` → `riff-gui-components` → `riff-gui`), and a response or a typed intent flows back up. No session, port, service front end, or domain type crosses this boundary in either direction.
 - **Slices to infrastructure**: trait method calls passing owned data or immutable references (for example `MetadataReader::read_all(&self, path: &Path)`).
 - **Infrastructure to slices**: results returned through trait methods. Infrastructure never holds a reference to application state.
 - **Backend to frontend**: the `AppRuntime` handles — the two session mutexes, the event inbox, the transports, the service front ends, and the store port views — plus channel messages drained by the UI each frame.
@@ -212,7 +165,7 @@ Use this checklist when adding or reviewing a component:
 - [ ] **Purity**: `riff-persistence` builds with no dependencies; the slices stay pure Rust. If a change needs a C compiler or platform audio libraries, it belongs in `riff-infra`.
 - [ ] **Thread safety**: shared state between threads is synchronized with `Arc<Mutex<_>>` (one mutex per session — never nested), and cross-thread communication uses channels.
 - [ ] **Error handling**: errors are owned by the crate that raises them; `riff-infra` maps external errors into the owning port's error; the UI shows user-friendly messages.
-- [ ] **No UI in logic**: `egui` code lives only in `riff-gui`, `riff-gui-components` and `riff-gui-theme`, and there is no audio decoding in any of them. Neither widgetry crate names a `riff-*` business crate, and neither holds a decision, a port, a session or a shared handle. `riff-gui-nsh` names no egui crate at all.
+- [ ] **No UI in logic**: UI code lives only in `riff-gui-nsh`, and there is no audio decoding there. `riff-gui-nsh` names no egui crate at all.
 - [ ] **Composition root**: only `riff-backend/src/composition.rs` constructs and wires infrastructure; no other file calls `::new()` on a concrete adapter and injects it across a boundary.
 
 ## Anti-Patterns
@@ -221,7 +174,7 @@ Use this checklist when adding or reviewing a component:
 - **A slice imports the other slice**: `riff-library` code touches a `riff-playback` type (or vice versa). Move the shared type down into `riff-persistence`, or move the code into `riff-backend`.
 - **An egui dependency in the frontend**: `riff-gui-nsh` gains an `egui` or `egui_*` dependency, or a `riff-*` dependency other than `riff-backend`. The scaffold test fails the build.
 - **Second composition root**: a file other than `composition.rs` calls `SymphoniaDecoder::new()` (or any concrete adapter constructor) and injects it across a boundary. Route the wiring through the Composition Root.
-- **UI thread blocking**: a `riff-gui` handler performs scanning or image decoding synchronously. Move it to a worker thread and use a channel.
+- **UI thread blocking**: a `riff-gui-nsh` handler performs scanning or image decoding synchronously. Move it to a worker thread and use a channel.
 - **Callback spaghetti**: an audio callback calls UI methods directly. Use channels for all thread-to-thread communication; never call UI code from a non-UI thread.
 - **Stringly typed errors**: errors passed as bare `String` across a port. Use the owning crate's typed error enum so callers can match on variants.
 
@@ -241,7 +194,7 @@ These are decisions with more than one defensible answer. Surface them explicitl
 - **Infrastructure mapping**: each adapter in `riff-infra` converts its crate's error type into the appropriate owning port's error at the boundary, typically with `map_err`, so external error types never cross above the adapter crate.
 - **Typed notices for playback failures**: the Playback Coordinator sends pre-formatted failure messages over the notice channel; BackendEvents stamps them with playback source and error severity. No slice ever writes into another slice's session state.
 - **UI display**: the frontend matches on results and shows brief, user-facing messages. Technical detail goes to the log, not the screen.
-- **Logging**: the `tracing` crate provides structured logging, initialized in `riff-gui-nsh/src/main.rs` via `tracing_subscriber::fmt::init()` with env-filter support. The `riff-nsh` bootstrap initializes the same way, with one `tracing_subscriber::fmt::init()`; its default `tracing-log` feature bridges nsh's `log` records, so a second `LogTracer` install is neither needed nor safe. Use ERROR for failures, WARN for recoverable issues (for example, a failed store write or a failed cover decode), INFO for notable state changes, and DEBUG for detailed tracing.
+- **Logging**: the `tracing` crate provides structured logging, initialized in `riff-gui-nsh/src/main.rs` via `tracing_subscriber::fmt::init()`. That installs the `log` bridge through `tracing-subscriber`'s default `tracing-log` feature, so nsh's `log` records surface through the same subscriber. A second `LogTracer::init()` panics at startup. Use ERROR for failures, WARN for recoverable issues (for example, a failed store write or a failed cover decode), INFO for notable state changes, and DEBUG for detailed tracing.
 - **Lock poisoning**: `MutexExt::lock_or_recover` recovers from a poisoned mutex instead of panicking, so an isolated thread panic does not take down the whole application.
 
 ## See also

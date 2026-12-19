@@ -2,7 +2,7 @@
 
 This document describes how riff is built for distribution. For the development build workflow, see [development-setup.md](./development-setup.md); for the feature catalog the release ships, see [../product/features.md](../product/features.md).
 
-riff is a Cargo workspace that compiles to one frontend binary (`riff` in `riff-gui-nsh`). From N16 the artifact shape is nsh's: `nsh package --target <slug>` writes `.nsh/out/riff/` with the executable and its asset folder, plus a zip and (on Windows) an Inno Setup script. The release workflow archives that output under the stable asset name per platform: a zip for Windows and macOS, a tarball for Linux. There is no code signing, and that omission is deliberate: the release notes state it. macOS keeps its ad-hoc-signed `.app` bundle inside the zip.
+riff is a Cargo workspace that compiles to one frontend binary (`riff` in `riff-gui-nsh`). The artifact shape is nsh's: `nsh package --target <slug>` writes `.nsh/out/riff/` with the executable and its asset folder, plus a zip and (on Windows) an Inno Setup script. The release workflow archives that output under the stable asset name per platform: a zip for Windows and macOS, a tarball for Linux. There is no code signing, and that omission is deliberate. The release notes state it. macOS keeps its ad-hoc-signed `.app` bundle inside the zip.
 
 ## The release pipeline
 
@@ -28,14 +28,14 @@ This guard lives in `release.yml` and not in `ci.yml` on purpose. CI triggers on
 |---|---|---|---|
 | `macos-15` | `macos-arm64` | `dmg` | `riff.app` (brand icon) + `/Applications` symlink |
 | `macos-15-intel` | `macos-x86_64` | `dmg` | `riff.app` (brand icon) + `/Applications` symlink |
-| `ubuntu-22.04` | `linux-x86_64` | `tar.gz` | `riff` |
+| `ubuntu-24.04` | `linux-x86_64` | `tar.gz` | `riff` |
 | `windows-latest` | `windows-x86_64` | `exe` | `riff.exe`, bare (no zip) |
 
 The two macOS labels are pinned to currently-GA images, and keeping them current is a maintenance task rather than a preference. GitHub supports the latest two macOS releases and deprecates the rest, which means a deprecated image goes through announced brownouts and then disappears. Because `release` needs all four legs, one retired label does not degrade the release — it blocks it, with no partial publish. `macos-13` has already been removed from `actions/runner-images` and `macos-14` is badged deprecated, so an earlier version of this table named two runners that could not have run at all. When bumping, check the current table in `actions/runner-images`, and do not collapse both macOS legs to `macos-latest`: that label is arm64, so it would silently drop the Intel build while the artifact name still claimed `macos-x86_64`. Intel needs the explicit `-intel` label.
 
 The published names are `riff-<tag>-<slug>.<ext>` where the extension follows the platform — `.dmg` on macOS, `.exe` on Windows, `.tar.gz` on Linux — for example `riff-v0.1.0-linux-x86_64.tar.gz` or `riff-v0.1.0-windows-x86_64.exe`.
 
-The Linux leg's apt list comes from the shared `.github/actions/linux-deps` action, a superset of what `riff` alone needs until N16. Jammy ships GTK 4.6, below the GTK 4.14 floor nsh states for its Linux backend. The leg builds only `riff`, which needs no GTK 4. The runner move to `ubuntu-24.04` waits for N16, and the glibc 2.39 claim behind it is unconfirmed.
+The Linux leg runs on `ubuntu-24.04`, which ships GTK 4.14, the floor nsh's Linux backend requires. Its apt list comes from the shared `.github/actions/linux-deps` action. The glibc 2.39 claim for Ubuntu 24.04 remains unconfirmed.
 
 **The artifact is nsh's directory, not a bare executable.** The Inter faces are embedded, the Lucide icons are embedded, and the brand icon travels in the packaged directory. `nsh package` writes `.nsh/out/riff/`, `.nsh/out/riff.zip` and `.nsh/out/riff.iss` on Windows; Linux writes the directory plus `.nsh/out/riff.tar.gz`; macOS writes `.nsh/out/riff.app`. The workflow copies or archives that output under the release asset's name, because GitHub assets must be single files.
 
@@ -110,9 +110,9 @@ The resulting binary is written to `target/release/` (for example `target/releas
 
 ### Binary characteristics
 
-- **Single standalone binary.** riff links its dependencies statically into one executable; there is no separate runtime or library to install. The Linux build is the one exception, and it is dynamic against `libasound2` only, which the release notes name.
+- **Single executable.** riff ships one executable per platform. The Linux build links the system GTK4 and ALSA libraries, which the release notes name.
 - **One workspace, one shipped artifact.** One member produces a binary: `riff-gui-nsh`'s `riff` package target. The pipeline ships that one program, packaged per platform by nsh.
-- **No feature flags on the shipped binary.** Every `riff` build includes the same set of capabilities; the only conditional compilation is per-target-OS for system integration (tray icon and native file dialogs on non-Linux platforms). The nsh platform crates carry a trimmed feature list (`shader` and `svg`), single-sourced in the root manifest, and it never reaches the `riff` build.
+- **No feature flags on the shipped binary.** Every `riff` build includes the same set of capabilities. The only conditional compilation is per-target-OS for system integration (the platform backend and the native folder picker). The nsh platform crates carry a trimmed feature list (`shader` and `svg`), single-sourced in the root manifest, and it never reaches the `riff` build.
 - **No companion assets.** Fonts and icons are compiled into the executable. The one deliberate addition is the macOS app bundle's brand icon (`assets/brand/riff.icns`), which is packaging, not a runtime asset.
 - **Stripped.** Debug symbols are removed, reducing binary size.
 

@@ -1,9 +1,8 @@
 //! Library paths from the platform: the folder picker, the drop handler,
 //! and the one acceptance rule both share.
 //!
-//! The acceptance and the report wording are the egui crate's
-//! (`ui/app/library_picker.rs`): a candidate must exist and be a directory,
-//! the canonical form is what registers, a re-drop of a registered root never
+//! The acceptance rules: a candidate must exist and be a directory, the
+//! canonical form is what registers, a re-drop of a registered root never
 //! rescans, and a refusal reads as the standard sentence. Every accepted root
 //! indexes immediately, whether it came from the picker, the typed field, or a
 //! drop.
@@ -31,9 +30,9 @@ pub fn judge(path: &Path) -> Result<PathBuf, String> {
 }
 
 /// Register every accepted candidate, deduping against the session, and
-/// request each new root's scan. Refusals win the status line, exactly the
-/// egui report order. Answers how many roots the batch added — the typed-path
-/// field clears its draft on a registration and keeps the text on a refusal.
+/// request each new root's scan. Refusals win the status line. The return
+/// value is how many roots the batch added. The typed-path field clears its
+/// draft on a registration and keeps the text on a refusal.
 pub fn accept_paths(model: Stored<UiModel>, state: UiState, candidates: &[PathBuf]) -> usize {
     let mut registered = Vec::new();
     let mut rejections = Vec::new();

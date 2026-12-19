@@ -14,7 +14,7 @@ The redesign specifies custom minimize/close buttons in a 56px titlebar, which r
 ## Consequences
 
 - Phase 1 cannot start until the spike passes on all three platforms; a failure forces a fallback decision (native decorations) while only token work has landed.
-- riff already treats Linux specially (no tray icon, no native folder picker); frameless windows add a third surface where Linux behavior must be explicitly verified.
+- riff already treats Linux specially (no native folder picker). Frameless windows add a third surface where Linux behavior must be explicitly verified.
 - Drag regions, resize handles, and maximize snapping become our responsibility on every target.
 
 ## Amendment — 2026-09-28 (native macOS title bar, custom chrome on Windows and Linux)

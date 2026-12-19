@@ -231,7 +231,7 @@ Only the 19 core-parity gaps are backlog items. Priorities: **P0** = defining ·
 | 11 | Compilation flag | D2 | `pers` · `infra` · `gui` | Add `compilation: bool`; affects album grouping/sort. |
 | 12 | Sort fields (sort artist/album/name) | D2 | `pers` · `infra` | Add `sort_*` overrides; use as sort keys in store. |
 | 13 | Sound Check (volume normalization) | D3 | `infra` | **Mitigated** by ReplayGain (✅). Low priority; only a literal gap. Optionally write iTunes-compatible `iTunNORM` for cross-player parity. |
-| 14 | Mini-player | D3/D5 | `gui` | Resizable, always-on-top mini window (`tray-icon`/`muda` + `egui`); listed once (consolidated from D3 & D5). |
+| 14 | Mini-player | D3/D5 | `gui` | Resizable, always-on-top mini window. |
 | 15 | Playlist folders | D4 | `pers` · `lib` · `gui` | Add `PlaylistFolder` entity; hierarchical grouping in the store; sidebar tree. |
 | 16 | View options sheet | D5 | `gui` | "View Options" sheet for per-column visibility + sort (beyond the column-browser sort that exists today). |
 | 17 | Full-screen media mode | D5 | `gui` | OS-level full-screen toggle for the Now Playing view (today only enlarged + window maximize). |

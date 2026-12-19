@@ -377,5 +377,6 @@ violet in dark and light, gold in high contrast.
   the row menu from the keyboard. Check the custom caption buttons are not
   Tab stops.
 - **Linux.** `Shift+F10` and raw key events are available in the real app (and
-  in a Linux headless probe); verify the same row-menu step. No tray is
-  expected on Linux.
+  in a Linux headless probe); verify the same row-menu step. The tray is not
+  part of the headless probe. It needs a session bus and a StatusNotifier
+  host.

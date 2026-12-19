@@ -256,8 +256,8 @@ pub struct UiFlags {
     /// (persisted display preference, restored on launch).
     pub smart_lists_collapsed: bool,
     /// `true` = the custom title-bar close button quits the app instead of
-    /// minimizing it to the system tray (persisted; inert on Linux, which has
-    /// no tray). `false` (the default) keeps the minimize-to-tray behavior.
+    /// minimizing it to the system tray (persisted). `false` (the default)
+    /// keeps the minimize-to-tray behavior.
     pub close_quits_app: bool,
     /// Accessibility flag: when `true` the UI suppresses non-essential motion
     /// (view transitions, animated reveals) in favor of instant changes,
@@ -266,10 +266,9 @@ pub struct UiFlags {
     pub reduce_motion: bool,
     /// `true` = finished background work (a Library Scan, a `ReplayGain`
     /// Pass, a playback failure) raises an OS notification in addition to
-    /// the in-app status line (persisted; inert on Linux, which has no
-    /// notifier integration). `true` (the default) matches the store
-    /// column's default of 1, so a session that predates the first hydrate
-    /// and a fresh store agree before the first read ever happens.
+    /// the in-app status line (persisted). `true` (the default) matches the
+    /// store column's default of 1, so a session that predates the first
+    /// hydrate and a fresh store agree before the first read ever happens.
     pub system_notifications: bool,
 }
 

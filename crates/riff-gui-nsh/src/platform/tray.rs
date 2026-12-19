@@ -1,7 +1,6 @@
 //! The system tray: riff's icon, its playback controls and the two window
-//! commands. The plan's tray decision is proved at P0 (nsh ships `set_tray`),
-//! so close-to-hide has its affordance back: the window is hidden, and the
-//! tray's Show brings it back.
+//! commands. nsh's `set_tray` provides the tray, so close-to-hide has its
+//! affordance back. The window is hidden, and the tray's Show brings it back.
 //!
 //! The menu is installed once and its handlers hold the model; Play/Pause
 //! dispatches through the UI transport, so the tray is a second door to the

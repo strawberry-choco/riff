@@ -47,8 +47,8 @@ Cross-thread communication: `crossbeam_channel::unbounded()` for all message pas
 ## Platform-Specific Code
 
 - **macOS / Windows / Linux**: the tray, the native folder picker and OS notifications all go through nsh's desktop services (`set_tray`, `pick_paths`, `show_notification`) in `riff-gui-nsh/src/platform/`.
-- **Linux**: No tray icon (no-op). Folder picker is a text input field (no native file dialog). Conditional via `#[cfg(target_os = "linux")]` / `#[cfg(not(target_os = "linux"))]`.
-- **nsh frontend**: Platform integration comes from the `nsh-platform-*` crates, one per desktop OS. The N1 scaffold opens a window only. Tray, picker and the rest of the platform parity land at N14.
+- **Linux**: The tray is an nsh StatusNotifierItem. KDE Plasma hosts it natively. GNOME needs the AppIndicator extension. The folder picker is a text input field (no native file dialog).
+- **nsh frontend**: Platform integration comes from the `nsh-platform-*` crates, one per desktop OS.
 
 ## Commands (Dev Workflow)
 

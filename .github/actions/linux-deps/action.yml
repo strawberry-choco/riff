@@ -6,10 +6,10 @@
 # eframe 0.35 (wgpu + winit x11/wayland + clipboard) and cpal 0.18 (ALSA) need
 # these headers to COMPILE on Linux. The per-package verdict:
 #
-# - libgtk-3-dev is still intentionally NOT required. tray-icon/muda/rfd stay
-#   gated to non-Linux targets, and the Linux folder picker is a text input.
-# - libgtk-4-dev IS required from N1, for nsh-platform-linux: the nsh frontend's
-#   Linux platform builds against GTK 4.
+# - libgtk-3-dev is not required. The tray and native dialogs go through nsh,
+#   and the Linux folder picker is a text input.
+# - libgtk-4-dev is required. nsh-platform-linux builds the frontend against
+#   GTK 4.14.
 # - clang's consumer is unverified. nsh-platform-linux's build script is unread,
 #   and the first Linux CI run is the measurement, so it is kept until that run
 #   says otherwise.

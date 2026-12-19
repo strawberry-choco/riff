@@ -219,6 +219,7 @@ pub(crate) fn BridgeProbeApp() -> impl IntoElement {
     let scans_complete = scans.clone();
     let scans_manual = scans_complete.clone();
     let scans_fail = scans.clone();
+    let scans_fail_manual = scans_fail.clone();
     let covers = RecordingCovers::new();
     let covers_line = covers.clone();
     let passes = RecordingPasses::default();
@@ -534,6 +535,18 @@ pub(crate) fn BridgeProbeApp() -> impl IntoElement {
                 )
                 .child(
                     button()
+                        .test_id("scan-fail-manual")
+                        .on_press(move || {
+                            scans_fail_manual.queue(riff_backend::app::ScanOutcome::Failed {
+                                path: std::path::PathBuf::from("/music"),
+                                reason: "disk unavailable".to_owned(),
+                                trigger: riff_backend::app::ScanTrigger::Manual,
+                            });
+                        })
+                        .child(text("ScanFailManual")),
+                )
+                .child(
+                    button()
                         .test_id("clear-ok")
                         .on_press(move || covers_ok.serve_clear(ClearCacheOutcome::Cleared))
                         .child(text("ClearOk")),
@@ -684,6 +697,15 @@ fn a_manual_scan_keeps_its_in_app_toast_when_notifications_are_off() {
         .expect("manual scan outcome");
     app.wait_for("text:/toast Success Scan complete 111 tracks in \\/music/")
         .expect("the in-app card is the fallback");
+}
+
+#[test]
+fn a_manual_scan_failure_keeps_its_error_toast() {
+    let mut app = start_probe();
+    app.press("id:scan-fail-manual")
+        .expect("manual scan failure");
+    app.wait_for("text:/toast Error Scan failed disk unavailable/")
+        .expect("the reason stays readable in the app");
 }
 
 #[test]

@@ -534,9 +534,10 @@ fn tick(
         for scan_outcome in scan_outcomes {
             let manual_message =
                 crate::platform::notifications::scan_outcome_message(&scan_outcome);
-            // A manual scan with OS notifications on settles as the system
-            // notification only. With the setting off, the in-app card is
-            // the only feedback left, so it stays.
+            // A manual scan success with OS notifications on settles as the
+            // system notification only. With the setting off, the in-app card
+            // is the only feedback left. Failures always keep the in-app Error
+            // card so the reason stays readable when the OS cannot show one.
             let suppress_toast = manual_message.is_some() && library.ui_flags.system_notifications;
             if let Some(message) = manual_message {
                 outcome.desktop_notifications.push(message);
@@ -567,13 +568,11 @@ fn tick(
                     library
                         .library_paths
                         .report_readiness(&path, LibraryStatus::Idle);
-                    if !suppress_toast {
-                        outcome.settled.push(ToastEvent {
-                            severity: riff_backend::app::events::NoticeSeverity::Error,
-                            title: "Scan failed",
-                            body: reason,
-                        });
-                    }
+                    outcome.settled.push(ToastEvent {
+                        severity: riff_backend::app::events::NoticeSeverity::Error,
+                        title: "Scan failed",
+                        body: reason,
+                    });
                 }
             }
         }

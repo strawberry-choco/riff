@@ -2,11 +2,11 @@
 //!
 //! The pump calls [`notify`] for each newly drained typed notice and
 //! [`notify_scan`] for each manual scan outcome. The persisted "System
-//! notifications" flag gates every call and routes a manual scan to the OS
-//! instead of the in-app toast. A silent notification is used so a finished
-//! background job does not interrupt. Scan outcomes share one notification
-//! id, so a multi-folder action replaces its previous card instead of
-//! stacking one card per folder.
+//! notifications" flag gates every call and routes a manual scan success to
+//! the OS instead of the in-app toast; failures keep both. A silent
+//! notification is used so a finished background job does not interrupt.
+//! Scan outcomes share one notification id, so a multi-folder action replaces
+//! its previous card instead of stacking one card per folder.
 //!
 //! `show_notification` is a no-op where the platform cannot show one, so no
 //! OS check is needed.

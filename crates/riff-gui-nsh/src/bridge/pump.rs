@@ -532,9 +532,13 @@ fn tick(
     if !scan_outcomes.is_empty() {
         let mut library = rt.library.lock_or_recover();
         for scan_outcome in scan_outcomes {
-            if let Some(message) =
-                crate::platform::notifications::scan_outcome_message(&scan_outcome)
-            {
+            let manual_message =
+                crate::platform::notifications::scan_outcome_message(&scan_outcome);
+            // A manual scan with OS notifications on settles as the system
+            // notification only. With the setting off, the in-app card is
+            // the only feedback left, so it stays.
+            let suppress_toast = manual_message.is_some() && library.ui_flags.system_notifications;
+            if let Some(message) = manual_message {
                 outcome.desktop_notifications.push(message);
             }
             match scan_outcome {
@@ -549,11 +553,13 @@ fn tick(
                     library
                         .library_paths
                         .report_readiness(&path, LibraryStatus::Scanned(total_files));
-                    outcome.settled.push(ToastEvent {
-                        severity: riff_backend::app::events::NoticeSeverity::Success,
-                        title: "Scan complete",
-                        body: format!("{total_files} tracks in {}", path.display()),
-                    });
+                    if !suppress_toast {
+                        outcome.settled.push(ToastEvent {
+                            severity: riff_backend::app::events::NoticeSeverity::Success,
+                            title: "Scan complete",
+                            body: format!("{total_files} tracks in {}", path.display()),
+                        });
+                    }
                 }
                 ScanOutcome::Failed { path, reason, .. } => {
                     // A failed scan must not leave the row claiming to still
@@ -561,11 +567,13 @@ fn tick(
                     library
                         .library_paths
                         .report_readiness(&path, LibraryStatus::Idle);
-                    outcome.settled.push(ToastEvent {
-                        severity: riff_backend::app::events::NoticeSeverity::Error,
-                        title: "Scan failed",
-                        body: reason,
-                    });
+                    if !suppress_toast {
+                        outcome.settled.push(ToastEvent {
+                            severity: riff_backend::app::events::NoticeSeverity::Error,
+                            title: "Scan failed",
+                            body: reason,
+                        });
+                    }
                 }
             }
         }

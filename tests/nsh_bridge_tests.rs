@@ -217,15 +217,18 @@ pub(crate) fn BridgeProbeApp() -> impl IntoElement {
     let scans = MockScans::default();
     let scans_progress = scans.clone();
     let scans_complete = scans.clone();
+    let scans_manual = scans_complete.clone();
     let scans_fail = scans.clone();
     let covers = RecordingCovers::new();
     let covers_line = covers.clone();
     let passes = RecordingPasses::default();
     let passes_line = passes.clone();
+    let library = Arc::new(Mutex::new(LibrarySession::default()));
+    let library_for_flag = Arc::clone(&library);
 
     let runtime = AppRuntime {
         playback,
-        library: Arc::new(Mutex::new(LibrarySession::default())),
+        library,
         backend_events,
         ui_transport: Box::new(ChannelTransport::new(cmd_tx.clone())),
         tray_transport: ChannelTransport::new(unbounded().0),
@@ -496,6 +499,29 @@ pub(crate) fn BridgeProbeApp() -> impl IntoElement {
                 )
                 .child(
                     button()
+                        .test_id("scan-complete-manual")
+                        .on_press(move || {
+                            scans_manual.queue(riff_backend::app::ScanOutcome::Complete {
+                                path: std::path::PathBuf::from("/music"),
+                                total_files: 111,
+                                trigger: riff_backend::app::ScanTrigger::Manual,
+                            });
+                        })
+                        .child(text("ScanCompleteManual")),
+                )
+                .child(
+                    button()
+                        .test_id("notifications-off")
+                        .on_press(move || {
+                            library_for_flag
+                                .lock_or_recover()
+                                .ui_flags
+                                .system_notifications = false;
+                        })
+                        .child(text("NotificationsOff")),
+                )
+                .child(
+                    button()
                         .test_id("scan-fail")
                         .on_press(move || {
                             scans_fail.queue(riff_backend::app::ScanOutcome::Failed {
@@ -626,6 +652,38 @@ fn scan_outcomes_settle_toasts() {
     app.press("id:scan-fail").unwrap();
     app.wait_for("text:/toast Error Scan failed disk unavailable/")
         .expect("failure is one error toast");
+}
+
+#[test]
+fn a_manual_scan_notification_skips_the_in_app_toast() {
+    let mut app = start_probe_manual();
+    app.wait_for("text:/^no toasts$/")
+        .expect("empty toast slot");
+
+    app.press("id:scan-complete-manual")
+        .expect("manual scan outcome");
+    app.run_for(Duration::from_millis(100)).unwrap();
+    app.wait_for("text:/^no toasts$/")
+        .expect("the OS notification replaces the in-app card");
+
+    app.press("id:scan-complete")
+        .expect("automatic scan outcome");
+    app.wait_for("text:/toast Success Scan complete 1234 tracks in \\/music/")
+        .expect("automatic scan still settles a card");
+    app.run_for(Duration::from_millis(100)).unwrap();
+    app.wait_for("text:/toast Success Scan complete 1234 tracks in \\/music/")
+        .expect("the manual card never arrived late");
+}
+
+#[test]
+fn a_manual_scan_keeps_its_in_app_toast_when_notifications_are_off() {
+    let mut app = start_probe();
+    app.press("id:notifications-off")
+        .expect("turn system notifications off");
+    app.press("id:scan-complete-manual")
+        .expect("manual scan outcome");
+    app.wait_for("text:/toast Success Scan complete 111 tracks in \\/music/")
+        .expect("the in-app card is the fallback");
 }
 
 #[test]

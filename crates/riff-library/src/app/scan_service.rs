@@ -657,6 +657,14 @@ mod tests {
             std::thread::sleep(Duration::from_millis(2));
         }
 
+        stop.store(true, Ordering::Relaxed);
+        handle.join().expect("scan worker joins");
+
+        let completions = outcomes
+            .iter()
+            .filter(|outcome| matches!(outcome, ScanOutcome::Complete { .. }))
+            .count();
+        assert_eq!(completions, 2, "both scans completed: {outcomes:?}");
         let triggers: Vec<ScanTrigger> = outcomes
             .iter()
             .filter_map(|outcome| match outcome {
@@ -669,8 +677,5 @@ mod tests {
             vec![ScanTrigger::Manual, ScanTrigger::Automatic],
             "the worker carries each request's trigger into its outcome"
         );
-
-        stop.store(true, Ordering::Relaxed);
-        handle.join().expect("scan worker joins");
     }
 }

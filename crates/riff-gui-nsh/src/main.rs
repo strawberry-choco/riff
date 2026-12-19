@@ -1,7 +1,6 @@
 //! The `riff-nsh` binary: mounts the Rust UI set on the machine's native nsh
-//! backend. A thin composition over the bridge — at N3 the app component
-//! spawns the backend runtime over the synthetic N3 store resolved below;
-//! the live data-local store the egui binary uses is never touched.
+//! backend. A thin composition over the bridge — the app component spawns
+//! the backend runtime over the Application Store resolved below.
 
 // Stops a console window flashing on Windows release builds; debug builds
 // keep the console so logs stay visible. This must be an INNER (crate-level)
@@ -31,11 +30,17 @@ fn main() -> impl std::process::Termination {
     // at startup.
     tracing_subscriber::fmt::init();
 
-    // Resolve the synthetic store before anything opens it, and create its
+    // Resolve the Application Store before anything opens it, and create its
     // directory: the app component spawns the runtime over exactly this
     // path, and a directory it cannot create is a fatal startup failure
     // (logged, non-zero exit) rather than a mid-mount surprise.
-    let store = riff_gui_nsh::store_path();
+    let store = match riff_gui_nsh::store_path() {
+        Ok(path) => path,
+        Err(e) => {
+            tracing::error!("Fatal: cannot resolve the Application Store path: {e}");
+            std::process::exit(1);
+        }
+    };
     match store.parent().map(std::fs::create_dir_all) {
         Some(Ok(())) => {}
         Some(Err(e)) => {

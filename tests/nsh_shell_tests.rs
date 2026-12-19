@@ -1450,7 +1450,7 @@ fn the_traversal_reaches_the_list_and_enter_selects() {
 #[component]
 pub(crate) fn DriveApp() -> impl IntoElement {
     riff_gui_nsh::theme::fonts::register_inter_fonts();
-    let store_path = riff_gui_nsh::store_path();
+    let store_path = riff_gui_nsh::store_path().expect("store path resolves");
     let (rt, lifecycle) = riff_backend::composition::AppRuntime::spawn(&store_path)
         .expect("the fixture store spawns");
     let model = stored(UiModel::new(rt, Some(lifecycle)));
@@ -1498,7 +1498,7 @@ fn n6_read_cost_probe() {
     if std::env::var_os("RIFF_N3_STORE").is_none() {
         panic!("set RIFF_N3_STORE to the synthetic fixture store");
     }
-    let store_path = riff_gui_nsh::store_path();
+    let store_path = riff_gui_nsh::store_path().expect("store path resolves");
     let (mut rt, _lifecycle) =
         riff_backend::composition::AppRuntime::spawn(&store_path).expect("fixture store");
     let reads_at = |rt: &mut riff_backend::composition::AppRuntime,
@@ -3777,7 +3777,7 @@ fn n7_read_cost_probe() {
     if std::env::var_os("RIFF_N3_STORE").is_none() {
         panic!("set RIFF_N3_STORE to the synthetic fixture store");
     }
-    let store_path = riff_gui_nsh::store_path();
+    let store_path = riff_gui_nsh::store_path().expect("store path resolves");
     let (mut rt, _lifecycle) =
         riff_backend::composition::AppRuntime::spawn(&store_path).expect("fixture store");
     let views = &mut rt.session_views;

@@ -135,12 +135,18 @@ pub(crate) fn toggle_queue_open(model: Stored<UiModel>, state: UiState) {
     }
 }
 
-/// Spawn the runtime for the app's synthetic store. The store path is
-/// resolved once (`crate::store_path`); a store open/migration failure is
-/// fatal at startup — logged, and the process exits non-zero (the plan's
-/// "handle the error at startup").
+/// Spawn the runtime for the app's Application Store. The store path is
+/// resolved once (`crate::store_path`); a store path resolution or
+/// open/migration failure is fatal at startup — logged, and the process
+/// exits non-zero (the plan's "handle the error at startup").
 pub(crate) fn spawn_runtime() -> (AppRuntime, RuntimeLifecycle) {
-    let store_path = crate::store_path();
+    let store_path = match crate::store_path() {
+        Ok(path) => path,
+        Err(e) => {
+            tracing::error!("Fatal: cannot resolve the Application Store path: {e}");
+            std::process::exit(1);
+        }
+    };
     match AppRuntime::spawn(&store_path) {
         Ok(pair) => {
             tracing::info!("Backend runtime spawned over {}", store_path.display());

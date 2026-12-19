@@ -55,23 +55,26 @@ pub fn theme_tokens() -> Tokens {
     nsh_base::tokens_of(Some(THEME_JSON)).expect("theme.json is committed and scaffold-tested")
 }
 
-/// The Application Store this frontend opens: the **synthetic** N3 store
-/// under the workspace's `.scratch/nsh-n3/store/`, never the live data-local
-/// store the egui binary uses (the P0 spike's method, carried into N3).
-/// `RIFF_N3_STORE` overrides the location — every run and screenshot in the
-/// evidence trail goes through it or through the default below.
+/// The Application Store this frontend opens: `riff.sqlite3` in the
+/// platform's data-local directory, the same store the legacy JSON files
+/// lived beside. `RIFF_N3_STORE` overrides the location; the headless fixture
+/// tests and development screenshots point it at the workspace's
+/// `.scratch/nsh-n3/store/riff.sqlite3`.
 ///
 /// `main` resolves this before the window opens and creates the directory;
 /// the app component spawns the runtime over the same path.
-#[must_use]
-pub fn store_path() -> std::path::PathBuf {
+///
+/// # Errors
+///
+/// Returns the backend's store error when the platform provides no
+/// data-local directory. Never anchor this to `CARGO_MANIFEST_DIR`: that is
+/// the build machine's path and is absent (or unwritable) where a packaged
+/// app runs.
+pub fn store_path() -> Result<std::path::PathBuf, riff_backend::app::errors::StoreError> {
     if let Some(override_path) = std::env::var_os("RIFF_N3_STORE") {
-        return std::path::PathBuf::from(override_path);
+        return Ok(std::path::PathBuf::from(override_path));
     }
-    // Compile-time anchor: `crates/riff-gui-nsh` -> workspace root ->
-    // `.scratch/nsh-n3/store/riff.sqlite3`.
-    std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../.scratch/nsh-n3/store/riff.sqlite3")
+    riff_backend::composition::default_store_path()
 }
 
 /// The app's UI set (`nsh.json` `"rust"`): what a TSX entry imports from

@@ -92,3 +92,20 @@ fn the_root_carries_the_theme_file() {
         "the root must carry the theme file's tokens"
     );
 }
+
+#[test]
+fn the_store_path_is_not_anchored_to_the_build_tree() {
+    if std::env::var_os("RIFF_N3_STORE").is_some() {
+        return;
+    }
+    let path = riff_gui_nsh::store_path().expect("the platform exposes a data-local directory");
+    assert_eq!(
+        path.file_name().and_then(|name| name.to_str()),
+        Some("riff.sqlite3")
+    );
+    assert!(
+        !path.starts_with(env!("CARGO_MANIFEST_DIR")),
+        "a packaged binary must not resolve its store under the build tree: {}",
+        path.display()
+    );
+}

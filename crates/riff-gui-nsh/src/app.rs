@@ -25,7 +25,7 @@ pub fn App() -> impl IntoElement {
     // compiled in (see `theme::fonts` for why not the `asset:/` path).
     crate::theme::fonts::register_inter_fonts();
 
-    // The bridge: spawn the runtime over the synthetic store, move it into
+    // The bridge: spawn the runtime over the Application Store, move it into
     // the engine-thread model, and start the pump (the one signal writer).
     // A store failure is fatal: `spawn_runtime` logs and exits non-zero.
     let (rt, lifecycle) = spawn_runtime();

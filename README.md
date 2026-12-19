@@ -10,48 +10,47 @@
 <p align="center">
   <img src="docs/assets/readme/library.png" alt="riff's library: artists, albums and tracks in one row of columns, with cover art and a detail inspector" width="900">
   <br>
-  <em>riff browsing a demo library — the artists and albums in these screenshots are invented for testing.</em>
+  <em>riff browsing a demo library. The artists and albums in these screenshots are invented for testing.</em>
 </p>
 
-riff plays the music on your disks. Point it at your folders — an internal drive, an external SSD, a share mounted from the NAS — and it builds one library out of all of them: cover art, tags, search, playlists, and standard transport controls. No account, no upload, no subscription, and no network access at all.
+riff plays the music on your disks. Point it at your folders (an internal drive, an external SSD, a share mounted from the NAS) and it builds one library out of all of them: cover art, tags, search, playlists, and standard transport controls. It runs fully offline, with no account, no upload, and no subscription.
 
-It is built for people who treat their music as a collection: the ones who tag their own files, who keep a playlist for every mood, and who would rather not create an account to play a FLAC.
+It is for people who treat their music as a collection: those who tag their own files, keep a playlist for every mood, and would rather not create an account to play a FLAC.
 
----
 
 ## Get riff
 
-**There is nothing to download yet.** riff is pre-1.0 and no packaged build has been published, so the only way to run it is to [build it from source](#building-from-source) — a stable Rust toolchain and, on Linux, the development headers listed in [CONTRIBUTING.md](CONTRIBUTING.md). The everyday path works; the rough edges are named below.
+No packaged build has been published yet. riff is pre-1.0, so the only way to run it is to [build it from source](#building-from-source).
 
-**First run, in three moves:**
+On first run:
 
 1. Click **Add folder** at the foot of the sidebar and pick the directory your music lives in. Add as many as you have.
-2. Let the first scan finish — a few seconds for a folder, longer for a big archive, and the library is usable the whole time.
+2. Let the first scan finish. A folder takes a few seconds, a large archive takes longer, and the library is usable the whole time.
 3. Press play.
 
 ## What it's like
 
-**Your files stay your files.** riff indexes what is on disk. It never copies, converts, renames, or reorganizes anything, and removing a library folder deletes only the index entries — not a single byte of your collection.
+**Your files stay your files.** riff only indexes what is on disk. It never copies, converts, renames, or reorganizes files, and removing a library folder deletes its index entries without touching the files themselves.
 
-**Folder watching.** Turn it on and a new album you drop into a directory indexes itself a couple of seconds later. Delete a file and it leaves the index too, so search never points at something that isn't there.
+**Folder watching.** With folder watching on, a new album dropped into a directory appears a couple of seconds later. Deleted files leave the index too, so search never points at missing files.
 
-**It opens instantly.** riff indexes the library once and keeps it in a local store, so a launch lands on a browsable collection instead of re-walking every drive you own.
+**Fast launch.** The library is indexed once into a local store, so riff opens to a browsable collection without walking your drives again.
 
-**Browse by artist, genre, or folder.** Artists into albums into tracks. Genres into artists into albums into tracks. Or the Folders view, which mirrors your disk exactly. One search box — `Ctrl+K` — finds an artist, an album, or a track from anywhere in the app.
+**Browsing.** Artists drill into albums and tracks, Genres into artists, albums, and tracks, and Folders mirrors your disk. `Ctrl+K` focuses the search box from anywhere in the app, filtering the open view by artist, album, or track.
 
-**Playlists.** Name one, add tracks from any listing, reorder it, rename it. A track whose file has gone missing stays visible, struck through, and is skipped on playback rather than breaking the list.
+**Playlists.** Create named playlists, add tracks from any listing, reorder them, and rename them. A track whose file has gone missing stays visible and struck through, and is skipped during playback.
 
-**Discovery lists.** riff builds the sidebar's discovery lists on your machine from what you have listened to. [docs/product/features.md](docs/product/features.md) is the canonical feature catalog for them.
+**Discovery and smart lists.** riff builds discovery lists in the sidebar from your play history, and you can write your own smart playlists from rules over tags and play history. Membership is computed locally. [docs/product/features.md](docs/product/features.md) covers both in full.
 
-**Continuous playback.** Gapless playback across an album, and opt-in `ReplayGain` so a quiet track and a loud one play at the same level inside the same playlist.
+**Continuous playback.** Gapless playback across an album, plus optional ReplayGain so quiet and loud tracks play at the same level. A built-in ReplayGain pass can measure tracks and write the tags.
 
-**Fix a tag without leaving the app.** Right-click a track and correct its title, artist, album, genre, year, or track number. riff writes the tag back into the file and updates the library without a rescan; an album's readout edits its whole set of tracks at once.
+**Tag editing.** Right-click a track to edit its title, artist, album, genre, year, or track number. riff writes the tag into the file and updates the library without a rescan. Editing an album's readout applies to its whole set of tracks at once.
 
-**Compilations.** Albums group by *album artist*, so a various-artists collection reads as one album instead of scattering across the library.
+**Compilations.** Albums group by *album artist*, so a various-artists release stays one album instead of scattering across the library.
 
-**Runs in the background.** Playback carries on with the window hidden, and the tray menu holds play/pause, next, and previous. The whole app works from the keyboard, with a visible focus ring and a high-contrast theme.
+**Background playback.** On Windows and macOS, closing the window keeps playback running, and the tray menu holds play/pause, next, and previous. The app works from the keyboard, with a visible focus ring and a high-contrast theme.
 
-**Plays:** MP3 · FLAC · AAC (M4A) · Opus · OGG Vorbis · WAV
+Plays MP3, FLAC, AAC (M4A), Opus, OGG Vorbis, and WAV.
 
 <p align="center">
   <img src="docs/assets/readme/playlist-queue.png" alt="A playlist called Night Drive open in riff, with the queue panel showing what is up next" width="440">
@@ -61,30 +60,28 @@ It is built for people who treat their music as a collection: the ones who tag t
 
 ## Who riff is not for
 
-Saying this plainly saves everyone a conversation:
-
 - **No streaming.** No Spotify, no online catalog, no internet radio, no HTTP streams.
-- **No cloud and no sync.** Your library lives on one machine. A NAS share works only because your operating system shows it as a folder.
-- **No accounts, no telemetry, no phone-home.** There is nothing to turn off, because none of it exists.
+- **No cloud and no sync.** Your library lives on one machine. A NAS share works because your operating system shows it as a folder.
+- **No accounts, no telemetry, no phone-home.** There are no privacy settings to turn off because none of it exists.
 - **No artwork or metadata lookup.** Tags and covers come from your files, the way you wrote them.
-- **No DRM files, no CDs, no conversion.** riff decodes; it does not encode, rip, or burn.
+- **No DRM files, CDs, or conversion.** riff decodes audio but cannot rip CDs, convert files, or burn discs.
 
-And what a curator will miss on day one, because it is not built yet: the full catalog of what ships and what is deliberately deferred lives in [docs/product/features.md](docs/product/features.md), § Deferred / Future.
+Features that are deferred rather than built, such as an equalizer and lyrics display, are listed under [Deferred / Future](docs/product/features.md#deferred--future) in the feature catalog.
 
 ## Your listening stays yours
 
-Everything riff knows, it keeps in one file in your own application-data folder: the indexed library, your playlists, your play history, and your settings. Nothing leaves your machine, and nothing needs to. Delete that file and riff starts over from your folders — the collection on disk is the record, not the database.
+Your library, playlists, play history, and settings live in one file in your application-data folder. Nothing leaves your machine. Delete that file and riff rebuilds everything from your folders.
 
 ## Platform notes
 
 | Platform | What is different |
 |---|---|
-| **Windows, macOS** | System tray: closing the window keeps playback running, and the tray menu carries transport and Quit. Native folder picker. |
-| **Linux** | No tray, by design — closing the window quits. Adding a folder is a validated text field with autocomplete rather than a native dialog. |
+| Windows, macOS | System tray: closing the window keeps playback running, and the tray menu carries transport and Quit. Native folder picker. |
+| Linux | No tray, by design: closing the window quits. Adding a folder uses a text field with validation and autocomplete instead of a native dialog. |
 
 ## Building from source
 
-riff is a Rust workspace. With a recent stable toolchain:
+riff is a Rust workspace. You need Rust 1.97 or newer, a C toolchain, and on Linux the development headers listed in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ```bash
 git clone https://github.com/strawberry-choco/riff
@@ -94,14 +91,12 @@ cargo run
 
 ## Contributing
 
-**[CONTRIBUTING.md](CONTRIBUTING.md) is the starting point** — it has the prerequisites, the exact build and verify commands, and the pull request checklist.
+[CONTRIBUTING.md](CONTRIBUTING.md) has the prerequisites, the build and verify commands, and the pull request checklist. Bug reports and feature requests go to [the issue tracker](https://github.com/strawberry-choco/riff/issues). [docs/README.md](docs/README.md) indexes the product specs, the architecture reference, and the engineering conventions.
 
-Bug reports and feature requests go to [the issue tracker](https://github.com/strawberry-choco/riff/issues). [docs/README.md](docs/README.md) indexes the product specs, the architecture reference, and the engineering conventions the project follows.
-
-The design has a hard boundary: riff stays offline. Features that would need a server, an account, or a network call are out of scope, and [docs/product/decisions/001-offline-first.md](docs/product/decisions/001-offline-first.md) records why.
+riff stays offline, so features that would need a server, an account, or a network call are out of scope. [docs/product/decisions/001-offline-first.md](docs/product/decisions/001-offline-first.md) records why.
 
 ## License
 
-riff is licensed under the **Apache License 2.0** — see [LICENSE](LICENSE).
+riff is licensed under the Apache License 2.0; see [LICENSE](LICENSE).
 
-It ships with the [Inter](crates/riff-gui-nsh/assets/fonts/Inter-LICENSE-OFL.txt) typeface (SIL Open Font License) and [Lucide](crates/riff-gui-nsh/assets/icons/LICENSE-Lucide.txt) icons (ISC license). Both are embedded in the binary, so the fonts and icons travel with the executable.
+It ships with the [Inter](crates/riff-gui-nsh/assets/fonts/Inter-LICENSE-OFL.txt) typeface (SIL Open Font License) and [Lucide](crates/riff-gui-nsh/assets/icons/LICENSE-Lucide.txt) icons (ISC license). Both are embedded in the executable.

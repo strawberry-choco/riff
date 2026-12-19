@@ -14,7 +14,7 @@ env:
 # Workflow default is read-only, matching ci.yml. The one exception is the
 # `release` job, which is the ONLY job here granted `contents: write`, and only
 # because `gh release create` needs it. Keeping the broader scope off the
-# default means the four-way `build` matrix — which compiles a full Cargo
+# default means the three-way `build` matrix — which compiles a full Cargo
 # dependency graph and runs its build scripts — cannot write to this repository
 # even if a dependency is compromised.
 permissions:
@@ -30,7 +30,7 @@ jobs:
     name: verify tag
     # `needs: []` states that this job depends on nothing. It is the first thing
     # the run does, so a mistyped tag fails in under a minute instead of after
-    # four full release builds.
+    # three full release builds.
     needs: []
     runs-on: ubuntu-latest
     steps:
@@ -58,7 +58,7 @@ jobs:
           # would find nothing, pass vacuously, and let `v0.9.9` ship.
           # `--locked` because this is the first job that touches the dependency
           # graph: a Cargo.lock that no longer satisfies the manifests should fail
-          # here, at minute one, rather than after four platform builds resolved it
+          # here, at minute one, rather than after three platform builds resolved it
           # a different way. The build job repeats it.
           workspace_version="$(
             cargo metadata --locked --no-deps --format-version 1 \
@@ -98,7 +98,7 @@ jobs:
   # This is a separate job from publication on purpose: the build matrix
   # waits on it, so a notes failure stops the run before any platform build
   # starts — the notes can never be half-published, and a tagging mistake
-  # is caught at the cost of a minute rather than four builds.
+  # is caught at the cost of a minute rather than three builds.
   notes:
     name: generate release notes
     # `needs: []` states that this job depends on nothing, like `verify`
@@ -187,65 +187,24 @@ jobs:
             printf '%s\n' \
               'riff is pre-1.0, and it is offline-only by design: it plays the' \
               'audio files already on your own disks, opens no network' \
-              'connection, and has no account, no telemetry, and no upload. Each' \
-              'artifact below carries the compiled `riff` executable and nothing' \
-              'else — no installer, no code signature. Point it at a folder of' \
-              'music.' \
+              'connection, and has no account, no telemetry, and no upload.' \
+              '' \
+              'Download and installation instructions for macOS, Linux, and' \
+              'Windows are in the README:' \
+              '' \
+              'https://github.com/strawberry-choco/riff#download-and-install' \
               ''
-            # The generated section sits here: after the short introduction,
-            # before the download table. Everything from the next printf on is
-            # hand-written and retained verbatim — the download table, the
-            # per-platform caveats, and the pre-release statement. They answer
-            # a question the commit log cannot: what the artifact actually IS
-            # on each platform.
+            # The generated section sits here, between the short introduction
+            # and the pre-release statement. The README owns the per-platform
+            # download and installation instructions so they do not drift
+            # between release notes; the notes link to them instead.
             printf '%s\n' "${section}" \
               ''
             printf '%s\n' \
-              '## Downloads' \
-              '' \
-              '| Platform | File |' \
-              '|---|---|' \
-              '| macOS, Apple silicon | `riff-<tag>-macos-arm64.zip` |' \
-              '| macOS, Intel | `riff-<tag>-macos-x86_64.zip` |' \
-              '| Linux, x86-64 | `riff-<tag>-linux-x86_64.tar.gz` |' \
-              '| Windows, x86-64 | `riff-<tag>-windows-x86_64.zip` |' \
-              '' \
-              '`<tag>` stands for this release tag, so every file name starts with' \
-              '`riff-` followed by it. Take the four downloads from this page' \
-              'rather than assembling the names yourself.' \
-              '' \
-              '## What each platform actually gives you' \
-              '' \
-              '**Windows — a zip containing `riff.exe` and its `assets` folder.**' \
-              'Unzip it anywhere and run `riff.exe`. The executable is unsigned,' \
-              'so SmartScreen warns the first time: choose "More info", then' \
-              '"Run anyway". Only a code-signing certificate buys trust, and' \
-              'riff does not have one.' \
-              '' \
-              '**macOS — a zip containing `riff.app`,** with the riff brand icon.' \
-              'The bundle is ad-hoc signed but NOT identified with Apple, so' \
-              'Gatekeeper quarantines the download and blocks the first launch.' \
-              'Unzip it, drag riff into Applications, then clear the quarantine' \
-              'where it landed:' \
-              '' \
-              '    xattr -dr com.apple.quarantine /Applications/riff.app' \
-              '' \
-              'If you would rather not use Terminal: launch riff once and let it' \
-              'fail, then go to System Settings -> Privacy & Security, scroll to' \
-              'the blocked app, and choose "Open Anyway". That button only exists' \
-              'for about an hour after a blocked launch.' \
-              '' \
-              '**Linux — a `tar.gz` of the nsh output directory,** with the `riff`' \
-              'executable and its assets beside it. Unpack it and run `riff`.' \
-              'riff needs GTK 4.14 or newer and ALSA. Debian 13 and Ubuntu 24.04' \
-              'ship both. A tray icon needs AppIndicator support on GNOME.' \
-              '' \
               '## This is a pre-release' \
               '' \
               'It is published as a GitHub pre-release while riff is pre-1.0,' \
-              'and it is unsigned, so expect the caveats above rather than a' \
-              'polished, trust-signed install experience. Reports and feature' \
-              'requests:' \
+              'and the builds are unsigned. Reports and feature requests:' \
               '' \
               'https://github.com/strawberry-choco/riff/issues'
           } > "${notes}"
@@ -260,17 +219,17 @@ jobs:
 
   # Build and package, but publish nothing. The publish step is a separate job
   # because a matrix job that also creates the release has a race built into it:
-  # the first leg to finish creates the release and the other three fail with
+  # the first leg to finish creates the release and the other two fail with
   # "release already exists". Here every leg can only ever produce an artifact,
-  # so the four legs cannot interfere with each other.
+  # so the three legs cannot interfere with each other.
   build:
     name: build ${{ matrix.target }}
     # `notes` is required here so a notes failure — an empty change section
     # is a tagging mistake — stops the run before any platform build starts:
-    # a bad tag costs a minute, not four builds.
+    # a bad tag costs a minute, not three builds.
     needs: [verify, notes]
     strategy:
-      # Not fail-fast: one broken leg should not cancel the other three, because
+      # Not fail-fast: one broken leg should not cancel the other two, because
       # the failure report is much more useful when every platform reports.
       fail-fast: false
       matrix:
@@ -279,27 +238,26 @@ jobs:
           # deliberate constraint rather than a preference. GitHub supports the
           # latest two macOS releases and deprecates the rest: a deprecated
           # image goes through announced brownouts and then disappears, and a
-          # missing label fails the leg outright. `release` needs ALL four
+          # missing label fails the leg outright. `release` needs ALL three
           # legs, so one dead runner label blocks the entire release — there is
           # no partial publish. `macos-13` has already been removed from
           # actions/runner-images and `macos-14` is badged deprecated, so an
           # earlier draft of this matrix could not have run at all.
           #
-          # Do not "simplify" these back to `macos-latest` for both legs:
-          # `macos-latest` is arm64, so that would silently drop the Intel
-          # build while the artifact name still claimed `macos-x86_64`. Intel
-          # needs the explicit `macos-15-intel` label. Check the current table
-          # in actions/runner-images before bumping either.
+          # `macos-15` is arm64. The package step adds the x86_64 Apple target
+          # and runs `nsh package --arch universal`, so one `riff.app` carries
+          # both slices and there is no separate Intel leg to keep aligned.
+          # Check the current table in actions/runner-images before bumping the
+          # label.
           - os: macos-15
-            target: macos-arm64
-          - os: macos-15-intel
-            target: macos-x86_64
+            target: macos-universal
           - os: ubuntu-24.04
             target: linux-x86_64
           - os: windows-latest
             target: windows-x86_64
-    # Each leg builds natively on its own runner; `matrix.target` is a naming
-    # slug, not a cargo `--target` triple, so no cross-compilation is involved.
+    # Each leg packages on its own OS runner; `matrix.target` is a naming slug,
+    # not a cargo `--target` triple. The macOS leg also builds the x86_64
+    # slice for its universal app.
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout
@@ -320,6 +278,13 @@ jobs:
         uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1.17.0
         with:
           toolchain: 1.99.0
+
+      # nsh's universal macOS package needs both Apple targets. The runner is
+      # arm64, so its native target is already present; the Intel slice needs
+      # this one.
+      - name: Install the macOS Intel Rust target
+        if: runner.os == 'macOS'
+        run: rustup target add x86_64-apple-darwin
 
       # The nsh CLI is the packaging tool from N16 on. `NSH_VERSION` pins the
       # installer to the same 0.6.1 the crates pin. The installer writes its
@@ -351,6 +316,29 @@ jobs:
           "$env:NSH_INSTALL_DIR\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
           & "$env:NSH_INSTALL_DIR\bin\nsh.exe" --version
 
+      # Release-only Linux packaging tools: flatpak and flatpak-builder for the
+      # single-file Flatpak bundle, nfpm for the Debian and RPM packages. The
+      # build prerequisites stay in `.github/actions/linux-deps`; these are
+      # needed only on the release run, not by a contributor building riff.
+      - name: Install Linux packaging dependencies
+        if: runner.os == 'Linux'
+        uses: ./.github/actions/linux-package-deps
+
+      - name: Install nfpm (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          NFPM_VERSION: v2.49.2
+        run: |
+          set -euo pipefail
+          version="${NFPM_VERSION#v}"
+          # No package manager needed: nfpm is one static binary, pinned like
+          # git-cliff above so the packager cannot change under a release.
+          curl -fsSL "https://github.com/goreleaser/nfpm/releases/download/${NFPM_VERSION}/nfpm_${version}_Linux_x86_64.tar.gz" \
+            | tar -xzf - -C "$RUNNER_TEMP" nfpm
+          sudo install -m 0755 "$RUNNER_TEMP/nfpm" /usr/local/bin/nfpm
+          nfpm --version
+
       - name: Build
         run: cargo build --locked --release --workspace --bins
 
@@ -366,8 +354,8 @@ jobs:
           Push-Location crates/riff-gui-nsh
           nsh package --target windows
           Pop-Location
-          Copy-Item crates/riff-gui-nsh/.nsh/out/riff.zip "dist/riff-${{ github.ref_name }}-windows-x86_64.zip"
-          if (-not (Test-Path "dist/riff-${{ github.ref_name }}-windows-x86_64.zip")) { throw "asset not produced" }
+          Copy-Item crates/riff-gui-nsh/.nsh/out/riff-setup.exe "dist/riff-${{ github.ref_name }}-windows-x86_64-setup.exe"
+          if (-not (Test-Path "dist/riff-${{ github.ref_name }}-windows-x86_64-setup.exe")) { throw "installer not produced" }
 
       - name: Package (Linux)
         if: runner.os == 'Linux'
@@ -378,6 +366,12 @@ jobs:
           ( cd crates/riff-gui-nsh && nsh package --target linux )
           cp crates/riff-gui-nsh/.nsh/out/riff.tar.gz "dist/riff-${{ github.ref_name }}-linux-x86_64.tar.gz"
           test -f "dist/riff-${{ github.ref_name }}-linux-x86_64.tar.gz"
+          # The archive is the portable build; the same nsh output is wrapped
+          # as deb/rpm (nfpm) and a single-file Flatpak (flatpak-builder).
+          bash packaging/linux/package.sh "${{ github.ref_name }}" dist
+          for ext in deb rpm flatpak; do
+            test -f "dist/riff-${{ github.ref_name }}-linux-x86_64.${ext}"
+          done
 
       - name: Package (macOS)
         if: runner.os == 'macOS'
@@ -385,7 +379,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
-          ( cd crates/riff-gui-nsh && nsh package --target macos )
+          ( cd crates/riff-gui-nsh && nsh package --target macos --arch universal )
           ( cd crates/riff-gui-nsh/.nsh/out && zip -qry "$GITHUB_WORKSPACE/dist/riff-${{ github.ref_name }}-${{ matrix.target }}.zip" riff.app )
           test -f "dist/riff-${{ github.ref_name }}-${{ matrix.target }}.zip"
 
@@ -396,8 +390,8 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: riff-${{ github.ref_name }}-${{ matrix.target }}-${{ runner.os == 'Linux' && 'tar.gz' || 'zip' }}
-          path: ${{ runner.os == 'Linux' && 'dist/*.tar.gz' || 'dist/*.zip' }}
+          name: riff-${{ github.ref_name }}-${{ matrix.target }}
+          path: dist/*
           if-no-files-found: error
 
   release:
@@ -405,7 +399,7 @@ jobs:
     # `build` depends on `verify` and `notes`, so a version mismatch or a
     # notes failure already stopped the run before any of this is reached —
     # the notes transitively, since the build matrix cannot start until
-    # they exist. The only thing between four finished builds plus
+    # they exist. The only thing between three finished builds plus
     # generated notes and a published release is this one job.
     needs: [build]
     runs-on: ubuntu-latest
@@ -423,7 +417,7 @@ jobs:
       GH_REPO: ${{ github.repository }}
     steps:
       # The build artifacts merge into one flat staging directory — correct
-      # precisely because the four names differ, so flattening cannot collide.
+      # precisely because the six names differ, so flattening cannot collide.
       # The `pattern` keeps the release-notes artifact out of the merge: the
       # notes are downloaded separately below and assets and notes must never
       # share a directory, so nothing that lists or globs release-assets can
@@ -449,19 +443,18 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # The same four slugs the build matrix uses. This list is the
-          # contract: if a target is renamed in the matrix, it has to change
-          # here too, and the existence check below is what turns a stale list
-          # into a clear error instead of a release that is quietly missing a
-          # platform.
-          assets=()
-          for target in macos-arm64 macos-x86_64 linux-x86_64 windows-x86_64; do
-            case "${target}" in
-              linux-*) ext="tar.gz" ;;
-              *) ext="zip" ;;
-            esac
-            assets+=("release-assets/riff-${GITHUB_REF_NAME}-${target}.${ext}")
-          done
+          # Every asset the packaging steps produce. This list is the contract:
+          # if an output name changes in a packaging step, it has to change
+          # here too, and the existence check below turns a stale list into a
+          # clear error instead of a release quietly missing an asset.
+          assets=(
+            "release-assets/riff-${GITHUB_REF_NAME}-macos-universal.zip"
+            "release-assets/riff-${GITHUB_REF_NAME}-linux-x86_64.tar.gz"
+            "release-assets/riff-${GITHUB_REF_NAME}-linux-x86_64.deb"
+            "release-assets/riff-${GITHUB_REF_NAME}-linux-x86_64.rpm"
+            "release-assets/riff-${GITHUB_REF_NAME}-linux-x86_64.flatpak"
+            "release-assets/riff-${GITHUB_REF_NAME}-windows-x86_64-setup.exe"
+          )
           for asset in "${assets[@]}"; do
             if [ ! -f "${asset}" ]; then
               echo "::error::expected release asset is missing: ${asset}"

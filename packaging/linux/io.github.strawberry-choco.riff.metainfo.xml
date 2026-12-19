@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  AppStream metainfo for the Linux packages (deb, rpm, Flatpak). nsh 0.6.1
+  does not emit this file; the nsh package command for Linux writes the
+  desktop entry and icon only. When nsh is upgraded to a version that
+  generates metainfo from nsh.json's store section (0.10+), replace this file
+  with that generated output rather than maintaining two copies.
+-->
+<component type="desktop-application">
+  <id>io.github.strawberry-choco.riff</id>
+  <!-- The metadata itself is CC0; the application code is Apache-2.0. -->
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>Apache-2.0</project_license>
+  <name>riff</name>
+  <summary>Play your local music collection</summary>
+  <description>
+    <p>riff is a quiet, offline-first music player for the collection you already own. Point it at folders on your disks and it builds one library from them: album art, tags, search, playlists, and standard transport controls.</p>
+    <p>It plays MP3, FLAC, AAC (M4A), Opus, OGG Vorbis and WAV files. Nothing leaves your machine: there is no account, no telemetry, and no network access.</p>
+  </description>
+  <launchable type="desktop-id">io.github.strawberry-choco.riff.desktop</launchable>
+  <url type="homepage">https://github.com/strawberry-choco/riff</url>
+  <url type="bugtracker">https://github.com/strawberry-choco/riff/issues</url>
+  <developer id="io.github.strawberry-choco">
+    <name>strawberry-choco</name>
+  </developer>
+  <categories>
+    <category>AudioVideo</category>
+    <category>Audio</category>
+    <category>Player</category>
+  </categories>
+  <provides>
+    <binary>riff</binary>
+  </provides>
+  <content_rating type="oars-1.1"/>
+</component>

@@ -1,0 +1,76 @@
+# Debian and RPM package metadata for the Linux release artifacts, consumed by
+# `packaging/linux/package.sh` through nfpm. The layout matches what
+# `nsh package --target linux` writes under `.nsh/out/riff/`: the executable
+# stays in its own directory beside `nsh/`, linked from `/usr/bin`, with the
+# generated desktop entry, icon and AppStream metainfo under `/usr/share`.
+#
+# nfpm expands `${VERSION}` from the environment; package.sh sets it to the
+# release tag without its leading `v`. The release workflow's tag/version
+# guard already proved that this equals the workspace version.
+name: riff
+arch: amd64
+platform: linux
+version: ${VERSION}
+release: 1
+section: sound
+priority: optional
+maintainer: strawberry-choco <strawberry-choco@users.noreply.github.com>
+vendor: strawberry-choco
+homepage: https://github.com/strawberry-choco/riff
+license: Apache-2.0
+description: |
+  A quiet music player for the collection you already own
+  riff indexes the audio folders you add and plays local files from them,
+  with search, playlists, smart playlists and play history kept on this
+  machine. It plays MP3, FLAC, AAC (M4A), Opus, OGG Vorbis and WAV files,
+  opens no network connection, and has no account or telemetry.
+
+contents:
+  - src: crates/riff-gui-nsh/.nsh/out/riff/riff
+    dst: /usr/lib/io.github.strawberry-choco.riff/riff
+    file_info:
+      mode: 0755
+  - src: crates/riff-gui-nsh/.nsh/out/riff/nsh/
+    dst: /usr/lib/io.github.strawberry-choco.riff/nsh
+    type: tree
+  # Both packages put `riff` on PATH; the desktop entry nsh writes names it
+  # by bare executable name.
+  - src: /usr/lib/io.github.strawberry-choco.riff/riff
+    dst: /usr/bin/riff
+    type: symlink
+  - src: crates/riff-gui-nsh/.nsh/out/riff/io.github.strawberry-choco.riff.desktop
+    dst: /usr/share/applications/io.github.strawberry-choco.riff.desktop
+    file_info:
+      mode: 0644
+  # The desktop entry sets Icon=io.github.strawberry-choco.riff. This is the
+  # 256x256 form of the 1024 brand source: hicolor's standard sizes top out at
+  # 512 and Flatpak rejects icons larger than 512, so packaging/linux owns the
+  # resized copy rather than installing nsh's full-size `<id>.png` verbatim.
+  - src: packaging/linux/icon-256.png
+    dst: /usr/share/icons/hicolor/256x256/apps/io.github.strawberry-choco.riff.png
+    file_info:
+      mode: 0644
+  - src: packaging/linux/io.github.strawberry-choco.riff.metainfo.xml
+    dst: /usr/share/metainfo/io.github.strawberry-choco.riff.metainfo.xml
+    file_info:
+      mode: 0644
+
+# The binary links GTK 4 directly and ALSA through cpal (the sole Linux audio
+# backend in Cargo.lock). GTK 4.14 is nsh's floor and pulls the rest of the
+# GTK stack; libasound2t64 provides libasound2 on Ubuntu 24.04/Debian 13.
+# WebKitGTK is deliberately absent: the nsh `webview` feature is off.
+#
+# RPM uses the shared-object sonames, not distro package names: Fedora calls
+# the packages gtk4 and alsa-lib while openSUSE calls them libgtk-4-1 and
+# libasound2, but both provide these soname capabilities. The GTK 4.14 floor
+# is enforced by the Debian dependency; RPM soname requires cannot carry the
+# minor version (no distro we target pairs a new-enough glibc with GTK < 4.14).
+overrides:
+  deb:
+    depends:
+      - libgtk-4-1 (>= 4.14)
+      - libasound2
+  rpm:
+    depends:
+      - "libgtk-4.so.1()(64bit)"
+      - "libasound.so.2()(64bit)"

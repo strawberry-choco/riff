@@ -1,0 +1,16 @@
+# The release workflow's Linux packaging tools. Kept separate from
+# `.github/actions/linux-deps` on purpose: that action is the ONE list of apt
+# packages a contributor needs to build riff, while these are release-only
+# packaging tools (flatpak-builder and flatpak to build the single-file
+# Flatpak bundle). No dev build calls them, so adding them to the development
+# prerequisite list would be wrong.
+name: 'Linux packaging dependencies'
+description: 'Install flatpak and flatpak-builder for the release workflow Linux packages.'
+runs:
+  using: composite
+  steps:
+    - name: Install Flatpak packaging tools
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends flatpak flatpak-builder

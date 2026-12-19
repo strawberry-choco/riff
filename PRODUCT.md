@@ -28,7 +28,7 @@ Second half of the position: **nothing is imported.** riff never copies, convert
 
 ## Operating Context
 
-- Users run riff from source: pre-1.0, no packaged build published. A stable Rust toolchain is the install step; Linux needs the dev headers listed in CONTRIBUTING.md.
+- Users download pre-1.0 builds from GitHub Releases or build from source. The Windows, macOS and Linux builds are unsigned: SmartScreen or Gatekeeper warns on first launch, and the Linux `.deb`, `.rpm` and Flatpak packages are release downloads rather than a signed repository. Linux needs GTK 4.14 or newer and ALSA (the Flatpak runtime supplies both). The README carries the download and installation steps, and CONTRIBUTING.md lists the source-build prerequisites.
 - A session usually starts with music already playing or resumes into the library. Window hidden is a normal state, not an exit, on macOS/Windows.
 - Collections are large and heterogeneous: hundreds of gigabytes, several roots, partial albums, missing art, files deleted since the last scan. Broken data is the expected case, not the edge case.
 - Users tag their own files and care about the result. Tag corrections happen in-app and write back to the file; the library then updates without a rescan.

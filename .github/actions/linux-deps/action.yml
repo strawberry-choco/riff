@@ -1,7 +1,9 @@
-# the ONE Linux apt list. ci.yml and release.yml both call this action instead
-# of carrying a copy, so the two cannot drift apart. The two human-readable
-# copies (CONTRIBUTING.md and docs/engineering/development-setup.md) are held to
-# the same package set by tests/repo_invariant_tests.rs.
+# the ONE Linux build-dependency apt list. ci.yml and release.yml both call this
+# action instead of carrying a copy, so the two cannot drift apart. The two
+# human-readable copies (CONTRIBUTING.md and docs/engineering/development-setup.md)
+# are held to the same package set by tests/repo_invariant_tests.rs. Release-only
+# packaging tools (flatpak, flatpak-builder) live in `linux-package-deps`
+# instead, so a contributor build does not need them.
 #
 # eframe 0.35 (wgpu + winit x11/wayland + clipboard) and cpal 0.18 (ALSA) need
 # these headers to COMPILE on Linux. The per-package verdict:

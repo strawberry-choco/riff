@@ -17,11 +17,74 @@ https://github.com/user-attachments/assets/a5ce0d1d-9e03-430f-8e3e-e789ed3ce1bf
   <em>riff in 37 seconds: the library, search, Now Playing, and playlists, completely offline.</em>
 </p>
 
-## Get riff
+## Download and install
 
-No packaged build has been published yet. riff is pre-1.0, so the only way to run it is to [build it from source](#building-from-source).
+Download the file for your platform from [GitHub Releases](https://github.com/strawberry-choco/riff/releases). Every release is a pre-1.0 build with unsigned binaries. Newer releases publish these files:
 
-On first run:
+| Platform | File |
+|---|---|
+| macOS, Apple silicon and Intel | `riff-<tag>-macos-universal.zip` |
+| Linux, x86-64, portable | `riff-<tag>-linux-x86_64.tar.gz` |
+| Linux, Debian and Ubuntu | `riff-<tag>-linux-x86_64.deb` |
+| Linux, Fedora and openSUSE | `riff-<tag>-linux-x86_64.rpm` |
+| Linux, Flatpak | `riff-<tag>-linux-x86_64.flatpak` |
+| Windows, x86-64 | `riff-<tag>-windows-x86_64-setup.exe` |
+
+`<tag>` is the release tag, so every file name starts with `riff-` followed by that tag. The first release, v0.1.0, used earlier formats for macOS and Windows. To build from source instead, see [Building from source](#building-from-source).
+
+### Windows
+
+The `setup.exe` is a per-user installer. Run it to install riff with a Start menu shortcut and an Installed apps entry; it needs no administrator rights and upgrades in place.
+
+The Windows installer is unsigned, so SmartScreen warns the first time. Choose **More info**, then **Run anyway**. Only a code-signing certificate removes that warning, and riff does not have one.
+
+### macOS
+
+Newer releases ship a universal `riff.app` for Apple silicon and Intel in a zip; the first release shipped per-architecture disk images (`.dmg`). Open the download and drag riff into Applications, then clear the quarantine from the installed app:
+
+```bash
+xattr -dr com.apple.quarantine /Applications/riff.app
+```
+
+The app is ad-hoc signed but not identified with Apple, so Gatekeeper blocks the first launch. To clear the block without Terminal, launch riff once and let it fail, then open **System Settings** → **Privacy & Security**, scroll to the blocked app, and choose **Open Anyway**. That button only appears for about an hour after a blocked launch.
+
+### Linux
+
+riff needs GTK 4.14 or newer and ALSA. Debian 13 and Ubuntu 24.04 include both. On GNOME, the tray icon needs the AppIndicator extension.
+
+**Debian or Ubuntu.** Install the `.deb`:
+
+```bash
+sudo apt install ./riff-<tag>-linux-x86_64.deb
+```
+
+It installs `/usr/bin/riff`, the desktop entry, icon and AppStream metadata, and pulls in GTK 4 and ALSA as dependencies.
+
+**Fedora or openSUSE.** Install the `.rpm`:
+
+```bash
+sudo dnf install ./riff-<tag>-linux-x86_64.rpm
+```
+
+On openSUSE use `sudo zypper install ./riff-<tag>-linux-x86_64.rpm` instead.
+
+**Flatpak.** With [Flatpak and the Flathub remote](https://flathub.org/setup) configured:
+
+```bash
+flatpak install --user ./riff-<tag>-linux-x86_64.flatpak
+flatpak run io.github.strawberry_choco.riff
+```
+
+The Flatpak ID uses an underscore because Flatpak permits a hyphen only in the last component of an ID; the underscore is Flathub's spelling of a hyphenated GitHub owner. The bundle uses the GNOME 51 runtime, which Flatpak fetches from Flathub when it is missing. It grants riff access to host files so the typed folder picker can index and tag-edit any folder, including external drives and mounts; it also allows audio, desktop notifications and the tray. It has no network permission. riff's library store lives in the app's Flatpak data directory.
+
+**Portable archive.** Extract the `.tar.gz`, keep the `nsh` folder beside the `riff` executable, and run it:
+
+```bash
+tar -xzf riff-<tag>-linux-x86_64.tar.gz
+./riff/riff
+```
+
+### First run
 
 1. Click **Add folder** at the foot of the sidebar and pick the directory your music lives in. Add as many as you have.
 2. Let the first scan finish. A folder takes a few seconds, a large archive takes longer, and the library is usable the whole time.
@@ -47,7 +110,7 @@ On first run:
 
 **Compilations.** Albums group by *album artist*, so a various-artists release stays one album instead of scattering across the library.
 
-**Background playback.** On Windows and macOS, closing the window keeps playback running, and the tray menu holds play/pause, next, and previous. The app works from the keyboard, with a visible focus ring and a high-contrast theme.
+**Background playback.** On Windows, macOS, and Linux, closing the window keeps playback running, and the tray menu holds show, play/pause, next, and previous. On GNOME, the tray needs the AppIndicator extension. The app works from the keyboard, with a visible focus ring and a high-contrast theme.
 
 Plays MP3, FLAC, AAC (M4A), Opus, OGG Vorbis, and WAV.
 
@@ -78,7 +141,7 @@ Your library, playlists, play history, and settings live in one file in your app
 | Platform | What is different |
 |---|---|
 | Windows, macOS | System tray: closing the window keeps playback running, and the tray menu carries transport and Quit. Native folder picker. |
-| Linux | No tray, by design: closing the window quits. Adding a folder uses a text field with validation and autocomplete instead of a native dialog. |
+| Linux | System tray is a StatusNotifierItem: KDE Plasma hosts it natively, and GNOME needs the AppIndicator extension. Closing the window keeps playback running. Adding a folder uses a text field with validation and autocomplete instead of a native dialog. |
 
 ## Building from source
 

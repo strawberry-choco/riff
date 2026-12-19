@@ -1,0 +1,88 @@
+# Flatpak manifest for the Linux release artifact. `packaging/linux/package.sh`
+# builds it into `riff-<tag>-linux-x86_64.flatpak` after `nsh package --target
+# linux` has written `.nsh/out/riff/`.
+#
+# Like nsh's own Flatpak packaging (`nsh package --target linux --format
+# flatpak` in nsh 0.10+), this module installs the already-built nsh output on
+# the GNOME runtime rather than rebuilding Rust inside the sandbox: the runner
+# is linked against the host's GTK 4.14 floor and the runtime supplies GTK
+# 4.14+ from the same GNOME release. `nsh` 0.6.1, the version riff pins, has
+# no `--format flatpak`; this manifest is the equivalent for its output.
+#
+# A Flathub submission must build from source inside `org.gnome.Sdk` instead of
+# installing the prebuilt output: replace the local `type: dir` source with the
+# release archive's `url` and `sha256`. This manifest is for the GitHub Releases
+# bundle.
+#
+# Flatpak app IDs allow `-` only in the last component (flatpak_is_valid_name),
+# and riff's reverse-DNS application ID is io.github.strawberry-choco.riff
+# (nsh.json). The Flatpak ID therefore writes the GitHub owner with the
+# underscore Flathub's ID demangling maps back to the hyphen. nsh 0.6.1's
+# release runner takes the GTK application id, program name and notification
+# desktop-entry hint from nsh/app.json, so the build commands below rewrite
+# app.json, the desktop entry and the metainfo to this ID: window grouping,
+# notifications and the installed launcher must agree.
+id: io.github.strawberry_choco.riff
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+command: riff
+finish-args:
+  # A window on Wayland or X11, with the GPU path nsh's shader feature uses.
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  # No --share=network: riff is offline-only by design. The sandbox enforces
+  # that the shipped binary cannot open a socket.
+  #
+  # Audio: cpal on Linux is ALSA-only (Cargo.lock has `alsa`, no PulseAudio/
+  # PipeWire/Jack backend). The PulseAudio socket reaches PipeWire/PulseAudio
+  # through the runtime's ALSA pulse plugin, and Flatpak's pulseaudio setup
+  # deliberately dev-binds /dev/snd into the sandbox too (flatpak-run-
+  # pulseaudio.c reinterprets pulseaudio to include ALSA), so cpal can
+  # enumerate hardware devices without --device=all.
+  - --socket=pulseaudio
+  # riff's Linux folder picker is a typed path, not the portal file chooser:
+  # libraries can live anywhere, including external drives and NAS mounts, and
+  # tag editing writes back into the files. `host` is the permission that makes
+  # the product's workflows work; narrower portal access cannot cover arbitrary
+  # mounts or inotify on them.
+  - --filesystem=host
+  # nsh-platform-linux 0.6.1 sends scan notifications straight to
+  # org.freedesktop.Notifications (nsh-platform-linux/src/notifications.rs)
+  # instead of the notification portal, and registers its tray through
+  # org.kde.StatusNotifierWatcher on the session bus.
+  - --talk-name=org.freedesktop.Notifications
+  - --talk-name=org.kde.StatusNotifierWatcher
+  # nsh 0.6.1's tray acquires `org.kde.StatusNotifierItem-<pid>-<generation>`,
+  # which needs a wildcard because the PID is only known at run time. The
+  # Flatpak docs name org.kde.* as the permission that covers that name; it is
+  # broader than the tray needs and should be narrowed when nsh stops owning a
+  # StatusNotifierItem bus name.
+  - --own-name=org.kde.*
+modules:
+  - name: riff
+    buildsystem: simple
+    build-commands:
+      - mkdir -p /app/lib/io.github.strawberry-choco.riff /app/bin /app/share/applications /app/share/metainfo /app/share/icons/hicolor/256x256/apps
+      - cp -a riff nsh /app/lib/io.github.strawberry-choco.riff/
+      - ln -sf ../lib/io.github.strawberry-choco.riff/riff /app/bin/riff
+      - install -Dm644 icon-256.png /app/share/icons/hicolor/256x256/apps/io.github.strawberry_choco.riff.png
+      # nsh-linux-app reads the GTK application id, window class and
+      # notification desktop-entry hint from nsh/app.json. Rewrite that id
+      # (and the desktop entry's Icon=/StartupWMClass= and the metainfo id)
+      # so Wayland's app_id, X11's WM_CLASS, notifications and the installed
+      # io.github.strawberry_choco.riff.desktop all name the same app.
+      - sed -i 's|io\.github\.strawberry-choco\.riff|io.github.strawberry_choco.riff|g' /app/lib/io.github.strawberry-choco.riff/nsh/app.json
+      - sed -e 's|io\.github\.strawberry-choco\.riff|io.github.strawberry_choco.riff|g' io.github.strawberry-choco.riff.desktop > /app/share/applications/io.github.strawberry_choco.riff.desktop
+      - sed -e 's|io\.github\.strawberry-choco\.riff|io.github.strawberry_choco.riff|g' io.github.strawberry-choco.riff.metainfo.xml > /app/share/metainfo/io.github.strawberry_choco.riff.metainfo.xml
+    sources:
+      # `nsh package --target linux`'s output directory, relative to this
+      # manifest. Build the package before running flatpak-builder.
+      - type: dir
+        path: ../../crates/riff-gui-nsh/.nsh/out/riff
+      - type: file
+        path: io.github.strawberry-choco.riff.metainfo.xml
+      - type: file
+        path: icon-256.png

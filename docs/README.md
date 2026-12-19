@@ -84,7 +84,7 @@ How to work on riff correctly.
 - [Performance benchmarking](engineering/performance-benchmarking.md) — how to run the manual core-path benchmark suite, what its cases measure, and how to read a comparison.
 - [Performance practice](engineering/performance-practice.md) — how mature projects run continuous performance work, what riff adopts now, and when to promote the suite into CI.
 - [Access-violation flake](engineering/access-violation-flake.md) — the closed `STATUS_ACCESS_VIOLATION` crash of the `riff-tests` binary: the harness-concurrency cap that now covers every suite, and the evidence that closed it.
-- [Release and packaging](engineering/release-and-packaging.md) — the tag-triggered release pipeline in `.github/workflows/release.yml` (version guard, four-platform build matrix, artifact packaging, pre-release publish) and how to cut a release.
+- [Release and packaging](engineering/release-and-packaging.md) — the tag-triggered release pipeline in `.github/workflows/release.yml` (version guard, three-platform build matrix, Linux deb/rpm/Flatpak packages, pre-release publish) and how to cut a release.
 
 ### Execution plans
 

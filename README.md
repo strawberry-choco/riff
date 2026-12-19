@@ -17,6 +17,11 @@ riff plays the music on your disks. Point it at your folders (an internal drive,
 
 It is for people who treat their music as a collection: those who tag their own files, keep a playlist for every mood, and would rather not create an account to play a FLAC.
 
+https://github.com/user-attachments/assets/a5ce0d1d-9e03-430f-8e3e-e789ed3ce1bf
+
+<p align="center">
+  <em>riff in 37 seconds: the library, search, Now Playing, and playlists, completely offline.</em>
+</p>
 
 ## Get riff
 

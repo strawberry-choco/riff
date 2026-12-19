@@ -66,7 +66,7 @@ mod tests {
         // SQLite Application Store in a scratch dir, worker on its own
         // thread, exactly like the composition root wires it.
         use crate::mocks::MockMetadataReader;
-        use riff_backend::app::scan_service::{ScanOutcome, ScanService, Scans};
+        use riff_backend::app::scan_service::{ScanOutcome, ScanService, ScanTrigger, Scans};
         use riff_backend::app::store::LibraryQueryStore;
         use riff_infra::filesystem::AudioFileScanner;
         use riff_infra::store::SqliteStore;
@@ -127,7 +127,8 @@ mod tests {
             complete,
             ScanOutcome::Complete {
                 path: root.clone(),
-                total_files: 3
+                total_files: 3,
+                trigger: ScanTrigger::Automatic,
             }
         );
         assert!(!scans.is_scanning(&root), "the scan ended");
@@ -716,9 +717,9 @@ mod composition_root_tests {
                 .poll()
                 .into_iter()
                 .find_map(|outcome| match outcome {
-                    ScanOutcome::Complete { path, total_files } if path == music => {
-                        Some(total_files)
-                    }
+                    ScanOutcome::Complete {
+                        path, total_files, ..
+                    } if path == music => Some(total_files),
                     _ => None,
                 })
         });

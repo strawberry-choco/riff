@@ -52,7 +52,7 @@ pub fn install(model: Stored<UiModel>) -> impl IntoElement {
     title_bar::install_chrome();
     restore_window_geometry(model);
     watch_window_geometry(model);
-    crate::platform::install(model, state);
+    crate::platform::install(model);
 
     let search = element_ref();
     let list = element_ref();

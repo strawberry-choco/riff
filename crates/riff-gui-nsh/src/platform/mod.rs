@@ -1,7 +1,7 @@
-//! The platform integration the plan's N14 asks for: the folder picker and
-//! drop acceptance, the window's close resolution, the tray, and OS
-//! notifications. Every piece is installed by the shell's mount, on the
-//! engine thread, and none writes a bridge signal the pump owns.
+//! Platform integration: the folder picker and drop acceptance, the window's
+//! close resolution, and the tray. Every piece is installed by the shell's
+//! mount, on the engine thread, and none writes a bridge signal the pump owns.
+//! OS notifications are settled by the pump through [`notifications::notify`].
 
 pub mod library_paths;
 pub mod notifications;
@@ -13,7 +13,6 @@ use nsh_core::prelude::*;
 use std::path::PathBuf;
 
 use crate::bridge::UiModel;
-use crate::bridge::state::UiState;
 
 /// The window icon while the app runs from its source tree: the packaged
 /// app carries its own (`nsh package` writes the executable's `.ico` on
@@ -34,10 +33,8 @@ pub fn window_icon() -> Option<PathBuf> {
 }
 
 /// Install every platform behavior. Idempotent by construction: the window
-/// attributes are the same set each mount, the tray's last set wins, and the
-/// effects own their own state.
-pub fn install(model: Stored<UiModel>, state: UiState) {
+/// attributes are the same set each mount and the tray's last set wins.
+pub fn install(model: Stored<UiModel>) {
     window_state::install(model);
     tray::install(model);
-    notifications::install(model, state);
 }

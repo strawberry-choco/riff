@@ -96,7 +96,9 @@ fn timed_scan_with_total(scans: &ScanService, root: &Path) -> Result<(u64, usize
     loop {
         for outcome in scans.poll() {
             match outcome {
-                ScanOutcome::Complete { path, total_files } if path == root => {
+                ScanOutcome::Complete {
+                    path, total_files, ..
+                } if path == root => {
                     let elapsed_ns = u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX);
                     let cleanup_start = Instant::now();
                     while scans.is_scanning(root) {
@@ -110,7 +112,7 @@ fn timed_scan_with_total(scans: &ScanService, root: &Path) -> Result<(u64, usize
                     }
                     return Ok((elapsed_ns, total_files));
                 }
-                ScanOutcome::Failed { path, reason } if path == root => {
+                ScanOutcome::Failed { path, reason, .. } if path == root => {
                     return Err(format!("scan of {} failed: {reason}", root.display()));
                 }
                 _ => {}

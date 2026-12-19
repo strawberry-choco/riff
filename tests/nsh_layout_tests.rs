@@ -30,7 +30,7 @@ use riff_backend::composition::AppRuntime;
 use riff_backend::domain::{PlaybackCommand, Track, TrackId};
 use riff_gui_nsh::bridge::state::UiState;
 use riff_gui_nsh::bridge::{UiModel, install};
-use riff_library::app::scan_service::{ScanOutcome, Scans};
+use riff_library::app::scan_service::{ScanOutcome, ScanTrigger, Scans};
 
 use crate::mocks::{
     MockLibraryMutationStore, MockLibraryQueryStore, MockPlaylistStore, MockScans,
@@ -583,6 +583,7 @@ fn scan_controls(
             scans.queue(ScanOutcome::Complete {
                 path: root.clone(),
                 total_files: SCAN_FILES,
+                trigger: ScanTrigger::Automatic,
             });
         }
     };
@@ -594,6 +595,7 @@ fn scan_controls(
             scans.queue(ScanOutcome::Failed {
                 path: root.clone(),
                 reason: "disk on fire".to_owned(),
+                trigger: ScanTrigger::Automatic,
             });
         }
     };
@@ -615,6 +617,7 @@ fn scan_controls(
             scans.queue(ScanOutcome::Complete {
                 path: watched.clone(),
                 total_files: WATCH_FILES,
+                trigger: ScanTrigger::Automatic,
             });
         }
     };
@@ -648,6 +651,7 @@ fn scan_controls(
             scans.queue(ScanOutcome::Complete {
                 path: folder,
                 total_files: 42,
+                trigger: ScanTrigger::Manual,
             });
         }
     };
@@ -664,6 +668,7 @@ fn scan_controls(
                 scans.queue(ScanOutcome::Complete {
                     path: root.clone(),
                     total_files: SCAN_FILES,
+                    trigger: ScanTrigger::Automatic,
                 });
                 let next = generation.bump();
                 let _ = change_tx.send(StoreChanged::Library(next));

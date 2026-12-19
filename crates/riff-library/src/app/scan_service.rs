@@ -60,6 +60,15 @@ const READ_WINDOW: usize = SCAN_BATCH_SIZE * 200;
 /// so an unavailable root simply yields nothing to commit.
 type Walk = Box<dyn Fn(&Path) -> Vec<PathBuf> + Send>;
 
+/// Why a scan was requested. A manual scan is one the listener asked for;
+/// an automatic scan is the watcher's own follow-up. Only a manual scan's
+/// settled outcome raises an OS notification.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScanTrigger {
+    Manual,
+    Automatic,
+}
+
 /// One progress report from a running Library Scan: cumulative count of
 /// files processed for the scanned root so far.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -77,6 +86,8 @@ pub enum ScanOutcome {
         path: PathBuf,
         /// Total files discovered under the root.
         total_files: usize,
+        /// Whether the listener asked for this scan or the watcher did.
+        trigger: ScanTrigger,
     },
     /// The scan did NOT land: a store-commit failed mid-scan. Surfaced as an
     /// outcome instead of dying in a log line, so the UI can tell the user
@@ -87,6 +98,8 @@ pub enum ScanOutcome {
         path: PathBuf,
         /// Human-readable reason, fit for the status line.
         reason: String,
+        /// Whether the listener asked for this scan or the watcher did.
+        trigger: ScanTrigger,
     },
 }
 
@@ -95,10 +108,16 @@ pub enum ScanOutcome {
 /// Implemented by the real front-end over channels and by mocks in tests;
 /// injected boxed into the UI and shared by clone with the watcher.
 pub trait Scans: Send {
-    /// Ask for a scan of one directory root. Never blocks. Ignored when that
-    /// exact path already has a scan in flight — the serial worker would
-    /// otherwise redo identical work.
+    /// Ask for an automatic scan of one directory root. Never blocks. Ignored
+    /// when that exact path already has a scan in flight — the serial worker
+    /// would otherwise redo identical work.
     fn request(&self, path: PathBuf);
+
+    /// Ask for a scan the listener started. Behaves exactly like
+    /// [`Self::request`] except that the settled outcome carries
+    /// [`ScanTrigger::Manual`], which the frontend turns into an OS
+    /// notification.
+    fn request_manual(&self, path: PathBuf);
 
     /// Cancel whichever scan is currently running (the worker is serial, so
     /// one global flag is unambiguous). Committed batches stay; no
@@ -115,13 +134,19 @@ pub trait Scans: Send {
     fn is_scanning(&self, path: &Path) -> bool;
 }
 
+/// One queued scan request: the path and why it was started.
+struct ScanRequest {
+    path: PathBuf,
+    trigger: ScanTrigger,
+}
+
 /// Front-end of the Library Scan Service: what the UI holds (boxed as
 /// `Box<dyn Scans>`) and what the watcher thread shares by clone. Pairs
 /// with a [`ScanWorker`] over channels plus two small shared cells (the
 /// per-path active set and the global cancel flag).
 #[derive(Clone)]
 pub struct ScanService {
-    request_tx: Sender<PathBuf>,
+    request_tx: Sender<ScanRequest>,
     outcome_rx: Receiver<ScanOutcome>,
     /// Paths with a scan in flight — the single source of truth for
     /// [`Scans::is_scanning`], written by the front-end at request time and
@@ -179,19 +204,29 @@ impl ScanService {
     }
 }
 
-impl Scans for ScanService {
-    fn request(&self, path: PathBuf) {
-        // Reserve the per-path slot atomically: a repeat request for a path
-        // already scanning is dropped here instead of queueing identical
-        // work behind the running scan. Reserving at request time (not at
-        // dequeue time) makes `is_scanning` truthful immediately, which is
-        // what the watcher's deferral logic keys off.
+impl ScanService {
+    /// Reserve the per-path slot and queue one request. A repeat request for
+    /// a path already scanning is dropped here instead of queueing identical
+    /// work behind the running scan. Reserving at request time (not at
+    /// dequeue time) makes `is_scanning` truthful immediately, which is what
+    /// the watcher's deferral logic keys off.
+    fn queue(&self, path: PathBuf, trigger: ScanTrigger) {
         if !self.active.lock_or_recover().insert(path.clone()) {
             return;
         }
         // A send fails only when the worker half is gone (shutting down);
         // dropping the request mirrors every other fire-and-forget sender.
-        let _ = self.request_tx.send(path);
+        let _ = self.request_tx.send(ScanRequest { path, trigger });
+    }
+}
+
+impl Scans for ScanService {
+    fn request(&self, path: PathBuf) {
+        self.queue(path, ScanTrigger::Automatic);
+    }
+
+    fn request_manual(&self, path: PathBuf) {
+        self.queue(path, ScanTrigger::Manual);
     }
 
     fn cancel(&self) {
@@ -217,7 +252,7 @@ impl Scans for ScanService {
 /// Spawns nothing; the composition root runs it on the dedicated scan
 /// thread.
 pub struct ScanWorker {
-    request_rx: Receiver<PathBuf>,
+    request_rx: Receiver<ScanRequest>,
     outcome_tx: Sender<ScanOutcome>,
     active: Arc<Mutex<HashSet<PathBuf>>>,
     cancel: Arc<AtomicBool>,
@@ -254,14 +289,14 @@ impl ScanWorker {
     pub fn run(mut self) {
         while !self.stop.load(Ordering::Relaxed) {
             match self.request_rx.recv_timeout(WORKER_POLL) {
-                Ok(path) => {
+                Ok(request) => {
                     // A request dequeued in the same instant as the stop must
                     // not reset the cancel flag and start a fresh full scan
                     // that shutdown would then have to wait out.
                     if self.stop.load(Ordering::Relaxed) {
                         break;
                     }
-                    self.scan_one(path);
+                    self.scan_one(request);
                 }
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => break,
@@ -271,7 +306,8 @@ impl ScanWorker {
 
     /// The entire Library Scan flow for one request, collapsed into the
     /// outcomes it publishes (zero or one).
-    fn scan_one(&mut self, path: PathBuf) {
+    fn scan_one(&mut self, request: ScanRequest) {
+        let ScanRequest { path, trigger } = request;
         // The global flag belongs to the scan about to run: reset it here so
         // a leftover cancellation from a previous scan cannot kill an
         // unrelated later one (the worker is serial, so one flag suffices).
@@ -303,6 +339,7 @@ impl ScanWorker {
                 let _ = self.outcome_tx.send(ScanOutcome::Complete {
                     path: path.clone(),
                     total_files: files,
+                    trigger,
                 });
             }
             ScanEnd::Cancelled => {
@@ -314,6 +351,7 @@ impl ScanWorker {
                 let _ = self.outcome_tx.send(ScanOutcome::Failed {
                     path: path.clone(),
                     reason,
+                    trigger,
                 });
             }
         }
@@ -585,5 +623,54 @@ mod tests {
         service.request(path.clone());
         service.cancel();
         assert!(cancel.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn scan_outcomes_keep_the_request_trigger() {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_worker = Arc::clone(&stop);
+        let (service, worker) = ScanService::new(
+            Box::new(MockReader),
+            Box::new(stub_queries(Arc::new(Mutex::new(HashSet::new())))),
+            Box::new(StubLibraryMutationStore::default()),
+            cancel,
+            stop_worker,
+            make_walk(),
+        );
+        let handle = std::thread::spawn(move || worker.run());
+        service.request_manual(PathBuf::from("manual"));
+        service.request(PathBuf::from("automatic"));
+
+        let start = std::time::Instant::now();
+        let mut outcomes = Vec::new();
+        while start.elapsed() < Duration::from_secs(5) {
+            outcomes.extend(service.poll());
+            if outcomes
+                .iter()
+                .filter(|outcome| matches!(outcome, ScanOutcome::Complete { .. }))
+                .count()
+                == 2
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+
+        let triggers: Vec<ScanTrigger> = outcomes
+            .iter()
+            .filter_map(|outcome| match outcome {
+                ScanOutcome::Complete { trigger, .. } => Some(*trigger),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            triggers,
+            vec![ScanTrigger::Manual, ScanTrigger::Automatic],
+            "the worker carries each request's trigger into its outcome"
+        );
+
+        stop.store(true, Ordering::Relaxed);
+        handle.join().expect("scan worker joins");
     }
 }

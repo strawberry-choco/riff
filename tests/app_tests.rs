@@ -3028,7 +3028,7 @@ mod tests {
 // fails an assertion instead of hanging CI.
 mod scan_service_tests {
     use super::*;
-    use riff_backend::app::scan_service::{ScanOutcome, ScanService, Scans};
+    use riff_backend::app::scan_service::{ScanOutcome, ScanService, ScanTrigger, Scans};
     use riff_backend::app::store::{LibraryMutationStore, LibraryQueryStore};
     use riff_backend::domain::CoverSource;
     use riff_infra::store::SqliteStore;
@@ -3389,7 +3389,8 @@ mod scan_service_tests {
             outcomes.last(),
             Some(&ScanOutcome::Complete {
                 path: root.clone(),
-                total_files: 23
+                total_files: 23,
+                trigger: ScanTrigger::Automatic,
             }),
             "Complete carries the exact discovered total"
         );
@@ -3422,7 +3423,7 @@ mod scan_service_tests {
         });
 
         match outcomes.first() {
-            Some(ScanOutcome::Failed { path, reason }) => {
+            Some(ScanOutcome::Failed { path, reason, .. }) => {
                 assert_eq!(path, &root, "the failure names the scanned root");
                 assert!(
                     reason.contains("scan batch commit boom"),

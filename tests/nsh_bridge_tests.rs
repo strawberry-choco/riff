@@ -489,6 +489,7 @@ pub(crate) fn BridgeProbeApp() -> impl IntoElement {
                             scans_complete.queue(riff_backend::app::ScanOutcome::Complete {
                                 path: std::path::PathBuf::from("/music"),
                                 total_files: 1_234,
+                                trigger: riff_backend::app::ScanTrigger::Automatic,
                             });
                         })
                         .child(text("ScanComplete")),
@@ -500,6 +501,7 @@ pub(crate) fn BridgeProbeApp() -> impl IntoElement {
                             scans_fail.queue(riff_backend::app::ScanOutcome::Failed {
                                 path: std::path::PathBuf::from("/music"),
                                 reason: "disk unavailable".to_owned(),
+                                trigger: riff_backend::app::ScanTrigger::Automatic,
                             });
                         })
                         .child(text("ScanFail")),

@@ -57,7 +57,7 @@ pub fn accept_paths(model: Stored<UiModel>, state: UiState, candidates: &[PathBu
                         .library_paths
                         .register(canonical.clone(), m.rt.settings.as_mut());
                 });
-                model.with(|m| m.rt.scans.request(canonical.clone()));
+                model.with(|m| m.rt.scans.request_manual(canonical.clone()));
                 registered.push(canonical);
             }
         }

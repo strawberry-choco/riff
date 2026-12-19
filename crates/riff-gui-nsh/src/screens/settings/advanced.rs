@@ -57,7 +57,7 @@ fn interface_card(model: Stored<UiModel>, state: UiState) -> AnyElement {
                 state,
                 "settings-notifications",
                 "System notifications",
-                "Raise an OS notification when a scan finishes or playback fails.",
+                "Raise an OS notification when a scan you start finishes or playback fails.",
                 move || flags().system_notifications,
                 move |on| {
                     model.with(|m| {

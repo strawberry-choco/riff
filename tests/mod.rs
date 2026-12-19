@@ -2514,7 +2514,8 @@ pub mod mocks {
     pub struct MockScans {
         /// Outcomes the next `poll` returns, oldest first.
         pub queued: Arc<Mutex<Vec<riff_library::app::scan_service::ScanOutcome>>>,
-        /// Every path `request` was called with, in call order.
+        /// Every path `request` or `request_manual` was called with, in call
+        /// order.
         pub requested: Arc<Mutex<Vec<PathBuf>>>,
         /// The paths the service reports as in flight.
         pub scanning: Arc<Mutex<HashSet<PathBuf>>>,
@@ -2812,6 +2813,10 @@ pub mod mocks {
 
 impl riff_library::app::scan_service::Scans for crate::mocks::MockScans {
     fn request(&self, path: std::path::PathBuf) {
+        crate::mocks::lock_cell(&self.requested).push(path);
+    }
+
+    fn request_manual(&self, path: std::path::PathBuf) {
         crate::mocks::lock_cell(&self.requested).push(path);
     }
 

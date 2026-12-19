@@ -22,7 +22,7 @@ pub use riff_library::app::{
     },
     replaygain_pass::{PassCommand, PassReport, ReplayGainPass},
     scan::build_tracks,
-    scan_service::{SCAN_BATCH_SIZE, ScanOutcome, ScanService, ScanWorker, Scans},
+    scan_service::{SCAN_BATCH_SIZE, ScanOutcome, ScanService, ScanTrigger, ScanWorker, Scans},
 };
 
 /// Module-qualified re-exports of the library and playback surfaces, so the

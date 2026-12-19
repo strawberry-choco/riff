@@ -178,7 +178,7 @@ fn path_rows(model: Stored<UiModel>, state: UiState) -> AnyElement {
                     move |on| set_watch(model, watch_path.clone(), on),
                 ))
                 .child(action_row(state, "library-rescan", "Rescan", move || {
-                    model.with(|m| m.rt.scans.request(rescan_path.clone()));
+                    model.with(|m| m.rt.scans.request_manual(rescan_path.clone()));
                 }))
                 .child(action_row(state, "library-remove", "Remove", move || {
                     remove_path_row(model, remove_path.clone());
@@ -329,7 +329,7 @@ fn rescan_all(model: Stored<UiModel>) {
                 .paths()
                 .to_vec();
         for path in paths {
-            m.rt.scans.request(path);
+            m.rt.scans.request_manual(path);
         }
     });
 }

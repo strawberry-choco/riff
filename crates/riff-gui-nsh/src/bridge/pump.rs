@@ -86,6 +86,8 @@ struct TickOutcome {
     library_paths: Option<Arc<[crate::model::LibraryPathView]>>,
     /// The settled outcomes this tick, each one toast.
     settled: Vec<ToastEvent>,
+    /// The manual scan outcomes this tick, each one OS notification.
+    desktop_notifications: Vec<String>,
     cache_status: Option<String>,
     pass_progress: Option<(usize, usize)>,
     pass_status: Option<String>,
@@ -348,6 +350,10 @@ pub fn install(model: Stored<UiModel>) {
         }
         for notice in &outcome.new_notices {
             crate::bridge::toasts::notice(sigs, notice);
+            crate::platform::notifications::notify(model, &notice.message);
+        }
+        for message in &outcome.desktop_notifications {
+            crate::platform::notifications::notify(model, message);
         }
         for event in outcome.settled {
             event.emit(sigs);
@@ -487,6 +493,7 @@ fn tick(
         custom_list_total: None,
         library_paths: None,
         settled: Vec::new(),
+        desktop_notifications: Vec::new(),
         cache_status: None,
         pass_progress: None,
         pass_status: None,
@@ -525,13 +532,20 @@ fn tick(
     if !scan_outcomes.is_empty() {
         let mut library = rt.library.lock_or_recover();
         for scan_outcome in scan_outcomes {
+            if let Some(message) =
+                crate::platform::notifications::scan_outcome_message(&scan_outcome)
+            {
+                outcome.desktop_notifications.push(message);
+            }
             match scan_outcome {
                 ScanOutcome::Progress { path, files_found } => {
                     library
                         .library_paths
                         .report_readiness(&path, LibraryStatus::Scanning { files_found });
                 }
-                ScanOutcome::Complete { path, total_files } => {
+                ScanOutcome::Complete {
+                    path, total_files, ..
+                } => {
                     library
                         .library_paths
                         .report_readiness(&path, LibraryStatus::Scanned(total_files));
@@ -541,7 +555,7 @@ fn tick(
                         body: format!("{total_files} tracks in {}", path.display()),
                     });
                 }
-                ScanOutcome::Failed { path, reason } => {
+                ScanOutcome::Failed { path, reason, .. } => {
                     // A failed scan must not leave the row claiming to still
                     // scan; the toast carries the reason.
                     library

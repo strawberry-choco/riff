@@ -316,10 +316,11 @@ jobs:
           "$env:NSH_INSTALL_DIR\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
           & "$env:NSH_INSTALL_DIR\bin\nsh.exe" --version
 
-      # Release-only Linux packaging tools: flatpak and flatpak-builder for the
-      # single-file Flatpak bundle, nfpm for the Debian and RPM packages. The
-      # build prerequisites stay in `.github/actions/linux-deps`; these are
-      # needed only on the release run, not by a contributor building riff.
+      # Release-only Linux packaging tools: flatpak, flatpak-builder and
+      # elfutils (its `eu-strip`) for the single-file Flatpak bundle, nfpm for
+      # the Debian and RPM packages. The build prerequisites stay in
+      # `.github/actions/linux-deps`; these are needed only on the release run,
+      # not by a contributor building riff.
       - name: Install Linux packaging dependencies
         if: runner.os == 'Linux'
         uses: ./.github/actions/linux-package-deps

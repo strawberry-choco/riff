@@ -814,7 +814,10 @@ mod tests {
             report.first_failure
         );
         assert_eq!(report.matched, count);
-        assert_eq!(report.verified_pairs, 1, "the pair across the page boundary");
+        assert_eq!(
+            report.verified_pairs, 1,
+            "the pair across the page boundary"
+        );
         assert_eq!(store.duplicate_edges().expect("edges").len(), 1);
     }
 

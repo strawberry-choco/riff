@@ -65,8 +65,9 @@ An explicit suite always runs. The metadata tagged_art_300k fixture writes a
 only when the metadata suite is requested. The fingerprint and duplicates suites are explicit:
 the fingerprint extract fixture builds real FLAC/MP3/AAC Tracks from the
 committed Gate 0 corpus, its storage fixture seeds the production fingerprint
-table, and the duplicates suite seeds stored fingerprints with duplicate groups
-and measures production matching within the Gate 0 budgets.
+table, and the duplicates suite seeds stored fingerprints with duplicate groups,
+measures production matching within the Gate 0 budgets, and measures the
+Duplicate Tracks projection's first read without reading fingerprint BLOBs.
 
 Exit status is nonzero when any measured case has errors or fails verification.
 ";
@@ -774,9 +775,25 @@ mod tests {
         .expect("duplicates selection");
         assert_eq!(suites, vec![Suite::Duplicates]);
         let ids: Vec<&str> = cases.iter().map(|case| case.id).collect();
-        assert_eq!(ids, vec!["duplicates.match", "duplicates.match"]);
+        assert_eq!(
+            ids,
+            vec![
+                "duplicates.match",
+                "duplicates.match",
+                "duplicates.views.first_read",
+                "duplicates.views.first_read"
+            ]
+        );
         let datasets: Vec<&str> = cases.iter().map(|case| case.dataset.as_str()).collect();
-        assert_eq!(datasets, vec!["tracks=10000", "tracks=50000"]);
+        assert_eq!(
+            datasets,
+            vec![
+                "tracks=10000",
+                "tracks=50000",
+                "tracks=10000",
+                "tracks=50000"
+            ]
+        );
         assert!(cases.iter().all(|case| case.tier == "explicit"));
     }
 

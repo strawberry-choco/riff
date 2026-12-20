@@ -18,6 +18,9 @@ use crate::model::{Case, CaseKind, DuplicatesKind, Measurement};
 use crate::resources::peak_working_set_bytes;
 use riff_backend::app::duplicate_detection::{MATCH_PAGE_SIZE, match_pending_observed};
 use riff_backend::app::traits::AudioFingerprinter;
+use riff_backend::app::views::{
+    DuplicateCoverage, DuplicateGroupView, DuplicateScope, SessionViews,
+};
 use riff_infra::audio::ChromaprintFingerprinter;
 use riff_infra::audio::fingerprinter::CURRENT_ALGORITHM_VERSION;
 use riff_infra::store::SqliteStore;
@@ -26,7 +29,9 @@ use riff_persistence::fingerprint::{
     DuplicateEdge, FingerprintMutationStore, FingerprintQueryStore, FingerprintRecord,
     FingerprintStatus, FingerprintWrite, StoredFingerprint,
 };
-use riff_persistence::store::{LibraryMutationStore, StoreChanged, StoreGeneration};
+use riff_persistence::store::{
+    LibraryMutationStore, LibraryQueryStore, PlaylistStore, StoreChanged, StoreGeneration,
+};
 use riff_persistence::track::{Track, TrackId, TrackMetadata};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -49,8 +54,23 @@ const RSS_BUDGET_10K_BYTES: u64 = 768 * 1024 * 1024;
 const RSS_BUDGET_50K_BYTES: u64 = 1_536 * 1024 * 1024;
 const CANDIDATE_BUDGET_10K: u64 = 50_000;
 const CANDIDATE_BUDGET_50K: u64 = 1_250_000;
+/// Copies in every seeded Duplicate Group of the views fixture.
+const VIEWS_GROUP_COPIES: usize = 3;
+/// Distinct compressed 3-minute-shaped BLOB payloads cycled across the views
+/// fixture rows; the projection never reads them, but each row carries a real
+/// compressed payload so a BLOB scan would be expensive and observable.
+const VIEWS_BLOB_POOL: usize = 8;
+/// Matched paths marked per `apply_match_batch` call while building the views
+/// fixture store.
+const VIEWS_MATCH_BATCH: usize = 500;
+/// Warm duplicate projection reads per sample (both `duplicate_groups` and
+/// `duplicate_coverage` are called per iteration).
+const VIEWS_WARM_CALLS: usize = 1_000;
+const VIEWS_EDGE_CONFIDENCE: f64 = 0.92;
+const VIEWS_EDGE_OVERLAP: f64 = 0.95;
 
 const MATCH_NOTES: &str = "production SqliteStore fixture with one distinct 3-minute-shaped compressed fingerprint per Track (1450 raw hashes) except every 100th Track, which copies its predecessor; each sample copies the fixture store and times production matching (blocking, decompression, full verification, apply_match_batch commits) through counting store ports; budgets fixed by Gate 0";
+const VIEWS_NOTES: &str = "production SqliteStore fixture with 3-copy Duplicate Groups, distinct ready/matched Tracks, pending-match, pending-fingerprint, too-short, and unreadable rows plus non-null compressed fingerprint BLOBs; each sample opens a fresh store connection and times SessionViews construction plus the first duplicate_groups and duplicate_coverage reads, verifies exact groups, sizes, members, evidence, and coverage, and proves via a SQLite authorizer (with a fingerprint_record positive control) that the first read reads no fingerprint BLOB column; warm read time is 1000 cached duplicate_groups + duplicate_coverage pairs per sample";
 
 /// Deterministic distinct fingerprint sequence for one Track seed.
 fn sequence(seed: u64) -> Vec<u32> {
@@ -470,13 +490,585 @@ pub fn run_duplicates_suite(
 ) -> Result<Vec<Measurement>, String> {
     let mut measurements = Vec::with_capacity(cases.len());
     for case in cases {
-        let CaseKind::Duplicates(DuplicatesKind::Match { tracks }) = case.kind else {
-            return Err(format!(
-                "{} does not belong to the duplicates suite",
-                case.id
-            ));
+        let measurement = match case.kind {
+            CaseKind::Duplicates(DuplicatesKind::Match { tracks }) => {
+                measure_match(workspace, case, tracks, runs)?
+            }
+            CaseKind::Duplicates(DuplicatesKind::Views { tracks }) => {
+                measure_views(workspace, case, tracks, runs)?
+            }
+            _ => {
+                return Err(format!(
+                    "{} does not belong to the duplicates suite",
+                    case.id
+                ));
+            }
         };
-        measurements.push(measure_match(workspace, case, tracks, runs)?);
+        measurements.push(measurement);
     }
     Ok(measurements)
+}
+
+/// One row's seeded fingerprint state in the views fixture. Every 100-Track
+/// block holds one 3-copy Duplicate Group (indices 0..3), 93 distinct
+/// ready/matched Tracks, one ready row awaiting matching, one Track with no
+/// fingerprint row, one too-short row, and one unreadable row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SeedRowKind {
+    ReadyMatched,
+    ReadyUnmatched,
+    Missing,
+    TooShort,
+    Unreadable,
+}
+
+fn seed_row_kind(index: usize) -> SeedRowKind {
+    match index % SEEDED_GROUP_STRIDE {
+        0..=95 => SeedRowKind::ReadyMatched,
+        96 => SeedRowKind::ReadyUnmatched,
+        97 => SeedRowKind::Missing,
+        98 => SeedRowKind::TooShort,
+        _ => SeedRowKind::Unreadable,
+    }
+}
+
+/// A deterministic ~3-minute-shaped compressed fingerprint. `seed` varies the
+/// sequence so the views fixture carries a small pool of realistic-size BLOBs
+/// without re-running audio decoding; every BLOB is non-empty and much larger
+/// than an empty placeholder, so a BLOB scan would be observable.
+fn views_blob_pool(fingerprinter: ChromaprintFingerprinter) -> Result<Vec<Vec<u8>>, String> {
+    let mut blobs = Vec::with_capacity(VIEWS_BLOB_POOL);
+    for seed in 0..VIEWS_BLOB_POOL {
+        let raw = sequence(seed as u64);
+        blobs.push(
+            fingerprinter
+                .compress_fingerprint(&raw)
+                .map_err(|error| format!("cannot compress views fixture fingerprint: {error}"))?,
+        );
+    }
+    Ok(blobs)
+}
+
+/// The seeded ground truth for one views dataset, kept independent of the
+/// projection so verification compares against the fixture's own contract.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ExpectedCoverage {
+    total: usize,
+    analyzed: usize,
+    matched: usize,
+    pending_fingerprint: usize,
+    pending_match: usize,
+    too_short: usize,
+    failed: usize,
+}
+
+fn expected_group_starts(count: usize) -> Vec<usize> {
+    (0..count)
+        .step_by(SEEDED_GROUP_STRIDE)
+        .filter(|&start| start + VIEWS_GROUP_COPIES <= count)
+        .collect()
+}
+
+fn expected_group_paths(root: &Path, start: usize) -> Vec<TrackId> {
+    (start..start + VIEWS_GROUP_COPIES)
+        .map(|index| TrackId::from_path(&fingerprint_track_path(root, index)))
+        .collect()
+}
+
+fn seeded_group_edges(root: &Path, start: usize) -> Vec<DuplicateEdge> {
+    let ids = expected_group_paths(root, start);
+    let mut edges = Vec::new();
+    for left in 0..ids.len() {
+        for right in left + 1..ids.len() {
+            let (track_a, track_b) = if ids[left].0 <= ids[right].0 {
+                (ids[left].clone(), ids[right].clone())
+            } else {
+                (ids[right].clone(), ids[left].clone())
+            };
+            edges.push(DuplicateEdge {
+                track_a,
+                track_b,
+                confidence: VIEWS_EDGE_CONFIDENCE,
+                overlap_ratio: VIEWS_EDGE_OVERLAP,
+            });
+        }
+    }
+    edges
+}
+
+fn seeded_views_edges(count: usize, root: &Path) -> Vec<DuplicateEdge> {
+    expected_group_starts(count)
+        .into_iter()
+        .flat_map(|start| seeded_group_edges(root, start))
+        .collect()
+}
+
+fn expected_views_coverage(count: usize) -> ExpectedCoverage {
+    let mut coverage = ExpectedCoverage {
+        total: count,
+        analyzed: 0,
+        matched: 0,
+        pending_fingerprint: 0,
+        pending_match: 0,
+        too_short: 0,
+        failed: 0,
+    };
+    for index in 0..count {
+        match seed_row_kind(index) {
+            SeedRowKind::ReadyMatched => {
+                coverage.analyzed += 1;
+                coverage.matched += 1;
+            }
+            SeedRowKind::ReadyUnmatched => {
+                coverage.analyzed += 1;
+                coverage.pending_match += 1;
+            }
+            SeedRowKind::Missing => coverage.pending_fingerprint += 1,
+            SeedRowKind::TooShort => coverage.too_short += 1,
+            SeedRowKind::Unreadable => coverage.failed += 1,
+        }
+    }
+    coverage
+}
+
+fn build_views_fixture_db(db_path: &Path, count: usize) -> Result<(), String> {
+    let mut store = open_store(db_path)?;
+    let blobs = views_blob_pool(ChromaprintFingerprinter::new())?;
+    let root = PathBuf::from(crate::fixture::LIBRARY_ROOT);
+    for chunk_start in (0..count).step_by(SEED_BATCH_SIZE) {
+        let chunk_end = (chunk_start + SEED_BATCH_SIZE).min(count);
+        let tracks: Vec<Track> = (chunk_start..chunk_end)
+            .map(|index| fixture_track(&root, index))
+            .collect();
+        store
+            .apply_scan_batch(&tracks)
+            .map_err(|error| format!("cannot seed views fixture Tracks: {error}"))?;
+        let mut writes = Vec::with_capacity(chunk_end - chunk_start);
+        for index in chunk_start..chunk_end {
+            let kind = seed_row_kind(index);
+            if kind == SeedRowKind::Missing {
+                continue;
+            }
+            let (status, fingerprint, error, duration_nanos) = match kind {
+                SeedRowKind::ReadyMatched | SeedRowKind::ReadyUnmatched => (
+                    FingerprintStatus::Ready,
+                    Some(blobs[index % VIEWS_BLOB_POOL].clone()),
+                    None,
+                    Some(180_000_000_000),
+                ),
+                SeedRowKind::TooShort => (
+                    FingerprintStatus::TooShort,
+                    None,
+                    None,
+                    Some(15_000_000_000),
+                ),
+                SeedRowKind::Unreadable => (
+                    FingerprintStatus::Unreadable,
+                    None,
+                    Some("fixture file could not be decoded".to_string()),
+                    None,
+                ),
+                SeedRowKind::Missing => unreachable!("missing rows are skipped above"),
+            };
+            writes.push(FingerprintWrite {
+                path: TrackId::from_path(&fingerprint_track_path(&root, index)),
+                algorithm_version: CURRENT_ALGORITHM_VERSION,
+                duration_nanos,
+                source_len: 1_000_000,
+                source_mtime_nanos: Some(1_700_000_000_000_000_000),
+                status,
+                fingerprint,
+                error,
+            });
+        }
+        if !writes.is_empty() {
+            store
+                .apply_fingerprint_batch(&writes)
+                .map_err(|error| format!("cannot seed views fixture fingerprints: {error}"))?;
+        }
+    }
+    let edges = seeded_views_edges(count, &root);
+    if !edges.is_empty() {
+        store
+            .apply_match_batch(&edges, &[])
+            .map_err(|error| format!("cannot seed views fixture edges: {error}"))?;
+    }
+    let matched_paths: Vec<TrackId> = (0..count)
+        .filter(|&index| seed_row_kind(index) == SeedRowKind::ReadyMatched)
+        .map(|index| TrackId::from_path(&fingerprint_track_path(&root, index)))
+        .collect();
+    for chunk in matched_paths.chunks(VIEWS_MATCH_BATCH) {
+        store
+            .apply_match_batch(&[], chunk)
+            .map_err(|error| format!("cannot mark views fixture Tracks matched: {error}"))?;
+    }
+    store
+        .with_connection(|conn| conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)"))
+        .map_err(|error| format!("cannot checkpoint the views fixture store: {error}"))?;
+    Ok(())
+}
+
+fn ensure_views_fixture(workspace: &Workspace, count: usize) -> Result<PathBuf, String> {
+    let marker = Marker::new("duplicates-views", count, Some("3min-xorshift-pool8-v1"));
+    let dir =
+        workspace.ensure_fixture_cached(&format!("duplicates-views-{count}"), &marker, |tmp| {
+            build_views_fixture_db(&tmp.join("riff.sqlite3"), count)
+        })?;
+    Ok(dir.join("riff.sqlite3"))
+}
+
+fn verify_views_result(
+    groups: &[DuplicateGroupView],
+    coverage: DuplicateCoverage,
+    count: usize,
+    root: &Path,
+) -> Result<(), String> {
+    let starts = expected_group_starts(count);
+    if groups.len() != starts.len() {
+        return Err(format!(
+            "duplicate projection returned {} groups, expected {}",
+            groups.len(),
+            starts.len()
+        ));
+    }
+    for (position, (group, &start)) in groups.iter().zip(starts.iter()).enumerate() {
+        let expected_paths = expected_group_paths(root, start);
+        let actual_paths: Vec<&str> = group
+            .tracks
+            .iter()
+            .map(|track| track.id.0.as_str())
+            .collect();
+        let expected_ids: Vec<&str> = expected_paths.iter().map(|id| id.0.as_str()).collect();
+        if actual_paths != expected_ids {
+            return Err(format!(
+                "group {position} holds Tracks {actual_paths:?}, expected {expected_ids:?}"
+            ));
+        }
+        let expected_title = format!("Song {start:06}");
+        let expected_artist =
+            crate::fixture::artist_name(start / crate::fixture::TRACKS_PER_ARTIST);
+        if group.title != expected_title || group.artist != expected_artist {
+            return Err(format!(
+                "group {position} displays {:?} by {:?}, expected {expected_title:?} by {expected_artist:?}",
+                group.title, group.artist
+            ));
+        }
+        if (group.confidence - VIEWS_EDGE_CONFIDENCE).abs() > 1e-9
+            || (group.overlap_ratio - VIEWS_EDGE_OVERLAP).abs() > 1e-9
+        {
+            return Err(format!(
+                "group {position} evidence is confidence {} overlap {}, expected {VIEWS_EDGE_CONFIDENCE} / {VIEWS_EDGE_OVERLAP}",
+                group.confidence, group.overlap_ratio
+            ));
+        }
+    }
+    let expected = expected_views_coverage(count);
+    let actual = ExpectedCoverage {
+        total: coverage.total,
+        analyzed: coverage.analyzed,
+        matched: coverage.matched,
+        pending_fingerprint: coverage.pending_fingerprint,
+        pending_match: coverage.pending_match,
+        too_short: coverage.too_short,
+        failed: coverage.failed,
+    };
+    if actual != expected {
+        return Err(format!(
+            "duplicate coverage is {actual:?}, expected {expected:?}"
+        ));
+    }
+    if coverage.pending() != expected.pending_fingerprint + expected.pending_match {
+        return Err(format!(
+            "duplicate coverage pending() is {}, expected {}",
+            coverage.pending(),
+            expected.pending_fingerprint + expected.pending_match
+        ));
+    }
+    if coverage.is_complete() {
+        return Err("views fixture coverage unexpectedly reports complete".to_string());
+    }
+    Ok(())
+}
+
+struct ViewsOutcome {
+    first_read_ns: u64,
+    warm_ns_per_call: u64,
+    groups: usize,
+    group_tracks: usize,
+    coverage: DuplicateCoverage,
+    blob_reads: u64,
+    metadata_reads: u64,
+}
+
+#[allow(clippy::too_many_lines)]
+fn views_trial(fixture_db: &Path, count: usize) -> Result<ViewsOutcome, String> {
+    let store = open_store(fixture_db)?;
+    let root = PathBuf::from(crate::fixture::LIBRARY_ROOT);
+    let blob_reads = Arc::new(AtomicU64::new(0));
+    let metadata_reads = Arc::new(AtomicU64::new(0));
+    {
+        let blob_counter = Arc::clone(&blob_reads);
+        let metadata_counter = Arc::clone(&metadata_reads);
+        store
+            .with_connection(|conn| {
+                conn.authorizer(Some(move |ctx: rusqlite::hooks::AuthContext<'_>| {
+                    if let rusqlite::hooks::AuthAction::Read {
+                        table_name,
+                        column_name,
+                    } = ctx.action
+                        && table_name == "track_fingerprints"
+                    {
+                        metadata_counter.fetch_add(1, Ordering::Relaxed);
+                        if column_name == "fingerprint" {
+                            blob_counter.fetch_add(1, Ordering::Relaxed);
+                        }
+                    }
+                    rusqlite::hooks::Authorization::Allow
+                }))?;
+                Ok(())
+            })
+            .map_err(|error| format!("cannot register the SQLite authorizer: {error}"))?;
+    }
+
+    // Positive control: a full record read must trip the BLOB counter, proving
+    // the authorizer is watching this connection's prepared statements.
+    let first_path = TrackId::from_path(&fingerprint_track_path(&root, 0));
+    let record = store
+        .fingerprint_record(&first_path)
+        .map_err(|error| format!("positive-control record read failed: {error}"))?
+        .ok_or_else(|| "positive-control fingerprint row is missing".to_string())?;
+    if record.fingerprint.as_deref().is_none_or(<[u8]>::is_empty) {
+        return Err("positive-control fingerprint record returned no BLOB".to_string());
+    }
+    if blob_reads.load(Ordering::Relaxed) == 0 {
+        return Err(
+            "the SQLite authorizer did not observe the positive-control fingerprint BLOB read"
+                .to_string(),
+        );
+    }
+    store
+        .with_connection(|conn| {
+            conn.flush_prepared_statement_cache();
+            Ok(())
+        })
+        .map_err(|error| format!("cannot flush the statement cache before timing: {error}"))?;
+    blob_reads.store(0, Ordering::Relaxed);
+    metadata_reads.store(0, Ordering::Relaxed);
+
+    let start = Instant::now();
+    let mut views = SessionViews::new(
+        Box::new(store.clone()) as Box<dyn LibraryQueryStore>,
+        Box::new(store.clone()) as Box<dyn PlaylistStore>,
+        Box::new(store.clone()) as Box<dyn FingerprintQueryStore>,
+    );
+    views.set_fingerprint_algorithm_version(CURRENT_ALGORITHM_VERSION);
+    let groups = views.duplicate_groups(&DuplicateScope::All);
+    let coverage = views.duplicate_coverage(&DuplicateScope::All);
+    let first_read_ns = u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX);
+    let observed_blob_reads = blob_reads.load(Ordering::Relaxed);
+    let observed_metadata_reads = metadata_reads.load(Ordering::Relaxed);
+    if observed_blob_reads != 0 {
+        return Err(format!(
+            "first projection read read the fingerprint BLOB column {observed_blob_reads} times"
+        ));
+    }
+    if observed_metadata_reads == 0 {
+        return Err(
+            "the SQLite authorizer observed no track_fingerprints metadata reads on the first projection read"
+                .to_string(),
+        );
+    }
+    verify_views_result(&groups, coverage, count, &root)?;
+
+    blob_reads.store(0, Ordering::Relaxed);
+    metadata_reads.store(0, Ordering::Relaxed);
+    let warm_start = Instant::now();
+    let mut warm_groups = Arc::clone(&groups);
+    let mut warm_coverage = coverage;
+    for _ in 0..VIEWS_WARM_CALLS {
+        warm_groups = std::hint::black_box(views.duplicate_groups(&DuplicateScope::All));
+        warm_coverage = std::hint::black_box(views.duplicate_coverage(&DuplicateScope::All));
+    }
+    let warm_ns_per_call = u64::try_from(warm_start.elapsed().as_nanos()).unwrap_or(u64::MAX)
+        / u64::try_from(VIEWS_WARM_CALLS).unwrap_or(1);
+    verify_views_result(&warm_groups, warm_coverage, count, &root)?;
+    if blob_reads.load(Ordering::Relaxed) != 0 {
+        return Err("warm projection read read the fingerprint BLOB column".to_string());
+    }
+    if metadata_reads.load(Ordering::Relaxed) != 0 {
+        return Err(format!(
+            "warm projection read issued {} track_fingerprints metadata reads",
+            metadata_reads.load(Ordering::Relaxed)
+        ));
+    }
+
+    Ok(ViewsOutcome {
+        first_read_ns,
+        warm_ns_per_call,
+        groups: groups.len(),
+        group_tracks: groups.iter().map(DuplicateGroupView::copy_count).sum(),
+        coverage,
+        blob_reads: observed_blob_reads,
+        metadata_reads: observed_metadata_reads,
+    })
+}
+
+fn measure_views(
+    workspace: &Workspace,
+    case: &Case,
+    count: usize,
+    runs: usize,
+) -> Result<Measurement, String> {
+    let fixture_db = ensure_views_fixture(workspace, count)?;
+    let mut samples = Vec::with_capacity(runs);
+    let mut warm_samples = Vec::with_capacity(runs);
+    let mut errors = 0usize;
+    let mut last: Option<ViewsOutcome> = None;
+    for _ in 0..runs {
+        match views_trial(&fixture_db, count) {
+            Ok(outcome) => {
+                samples.push(outcome.first_read_ns);
+                warm_samples.push(outcome.warm_ns_per_call);
+                last = Some(outcome);
+            }
+            Err(error) => {
+                errors += 1;
+                eprintln!("# {} trial failed: {error}", case.id);
+            }
+        }
+    }
+    let work = Some(u64::try_from(count).unwrap_or(u64::MAX));
+    let mut measurement = Measurement::from_samples(
+        case,
+        samples,
+        errors,
+        runs,
+        work,
+        Some("tracks"),
+        VIEWS_NOTES,
+    );
+    if let Some(outcome) = last {
+        let warm_median =
+            crate::model::summarize(&warm_samples).map_or(0, |summary| summary.median);
+        let coverage = outcome.coverage;
+        measurement.notes = format!(
+            "{VIEWS_NOTES}; tracks={count}; groups={}; group_tracks={}; group_size={VIEWS_GROUP_COPIES}; coverage_total={}; coverage_analyzed={}; coverage_matched={}; coverage_pending_fingerprint={}; coverage_pending_match={}; coverage_too_short={}; coverage_failed={}; blob_reads={}; metadata_reads={}; warm_reads_per_sample={VIEWS_WARM_CALLS}; warm_read_ns_per_call={warm_median}",
+            outcome.groups,
+            outcome.group_tracks,
+            coverage.total,
+            coverage.analyzed,
+            coverage.matched,
+            coverage.pending_fingerprint,
+            coverage.pending_match,
+            coverage.too_short,
+            coverage.failed,
+            outcome.blob_reads,
+            outcome.metadata_reads,
+        );
+    }
+    Ok(measurement)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn views_seed_groups_and_coverage_match_pinned_ground_truth() {
+        let starts = expected_group_starts(10_000);
+        assert_eq!(starts.len(), 100);
+        assert_eq!(&starts[..3], &[0, 100, 200]);
+        assert_eq!(*starts.last().expect("last group"), 9_900);
+
+        let coverage = expected_views_coverage(10_000);
+        assert_eq!(
+            coverage,
+            ExpectedCoverage {
+                total: 10_000,
+                analyzed: 9_700,
+                matched: 9_600,
+                pending_fingerprint: 100,
+                pending_match: 100,
+                too_short: 100,
+                failed: 100,
+            }
+        );
+
+        let starts_50k = expected_group_starts(50_000);
+        assert_eq!(starts_50k.len(), 500);
+        assert_eq!(*starts_50k.last().expect("last group"), 49_900);
+        let coverage_50k = expected_views_coverage(50_000);
+        assert_eq!(
+            coverage_50k,
+            ExpectedCoverage {
+                total: 50_000,
+                analyzed: 48_500,
+                matched: 48_000,
+                pending_fingerprint: 500,
+                pending_match: 500,
+                too_short: 500,
+                failed: 500,
+            }
+        );
+    }
+
+    #[test]
+    fn views_seed_layout_keeps_group_members_ready_and_matched() {
+        for start in expected_group_starts(10_000) {
+            for index in start..start + VIEWS_GROUP_COPIES {
+                assert_eq!(seed_row_kind(index), SeedRowKind::ReadyMatched);
+            }
+        }
+        assert_eq!(seed_row_kind(996), SeedRowKind::ReadyUnmatched);
+        assert_eq!(seed_row_kind(997), SeedRowKind::Missing);
+        assert_eq!(seed_row_kind(998), SeedRowKind::TooShort);
+        assert_eq!(seed_row_kind(999), SeedRowKind::Unreadable);
+        assert_eq!(seed_row_kind(1_000), SeedRowKind::ReadyMatched);
+    }
+
+    #[test]
+    fn views_seed_groups_exclude_partial_trailing_groups() {
+        assert_eq!(expected_group_starts(2), Vec::<usize>::new());
+        assert_eq!(expected_group_starts(3), vec![0]);
+        assert_eq!(expected_group_starts(250), vec![0, 100, 200]);
+    }
+
+    #[test]
+    fn views_expected_group_paths_and_edges_are_ordered() {
+        let root = Path::new(crate::fixture::LIBRARY_ROOT);
+        let ids = expected_group_paths(root, 100);
+        assert_eq!(ids.len(), 3);
+        assert!(ids[0].0 < ids[1].0 && ids[1].0 < ids[2].0);
+        assert_eq!(
+            ids[0],
+            TrackId::from_path(&fingerprint_track_path(root, 100))
+        );
+
+        let edges = seeded_group_edges(root, 100);
+        assert_eq!(edges.len(), 3);
+        assert!(edges.iter().all(|edge| edge.track_a.0 < edge.track_b.0));
+        assert!(
+            edges
+                .iter()
+                .all(|edge| (edge.confidence - VIEWS_EDGE_CONFIDENCE).abs() < 1e-9)
+        );
+        assert!(
+            edges
+                .iter()
+                .all(|edge| (edge.overlap_ratio - VIEWS_EDGE_OVERLAP).abs() < 1e-9)
+        );
+    }
+
+    #[test]
+    fn views_blob_pool_is_non_empty_and_sized_for_a_three_minute_track() {
+        let blobs = views_blob_pool(ChromaprintFingerprinter::new()).expect("blob pool");
+        assert_eq!(blobs.len(), VIEWS_BLOB_POOL);
+        for blob in &blobs {
+            assert!(
+                blob.len() > 100,
+                "a 1450-hash compressed fingerprint should be well over 100 bytes, got {}",
+                blob.len()
+            );
+        }
+    }
 }

@@ -91,6 +91,8 @@ struct TickOutcome {
     cache_status: Option<String>,
     pass_progress: Option<(usize, usize)>,
     pass_status: Option<String>,
+    fingerprint_progress: Option<(usize, usize)>,
+    fingerprint_status: Option<String>,
     /// The tag batch's inline line: progress after a drained outcome, or the
     /// settled line when the last one arrives.
     tag_status: Option<String>,
@@ -166,6 +168,8 @@ pub(crate) struct PumpCache {
     /// thumbnail-cache clear's last reported outcome.
     pass_progress: (usize, usize),
     pass_status: Option<String>,
+    fingerprint_progress: (usize, usize),
+    fingerprint_status: Option<String>,
     cache_status: Option<String>,
     /// The tag edit batch the last tick drained.
     pub(crate) tag: TagBatch,
@@ -197,6 +201,8 @@ impl PumpCache {
             entity_desc: (false, false),
             pass_progress: (0, 0),
             pass_status: None,
+            fingerprint_progress: (0, 0),
+            fingerprint_status: None,
             cache_status: None,
             tag: TagBatch::default(),
         }
@@ -308,6 +314,7 @@ impl CheapSnapshot {
 /// Install the pump on the engine thread: copy the signal handles out once
 /// and poll every tick. Called once, by the app's root component (and by the
 /// headless bridge tests over a mock runtime).
+#[allow(clippy::too_many_lines)]
 pub fn install(model: Stored<UiModel>) {
     // The handles, copied once (they are `Copy`): the interval closure never
     // re-borrows the store to reach them, so a write can never happen inside
@@ -406,6 +413,12 @@ pub fn install(model: Stored<UiModel>) {
         if let Some(status) = outcome.pass_status {
             sigs.pass_status.set(Some(status));
         }
+        if let Some(progress) = outcome.fingerprint_progress {
+            sigs.fingerprint_progress.set(progress);
+        }
+        if let Some(status) = outcome.fingerprint_status {
+            sigs.fingerprint_status.set(Some(status));
+        }
         if let Some(status) = outcome.tag_status {
             sigs.tag_status.set(Some(status));
         }
@@ -497,6 +510,8 @@ fn tick(
         cache_status: None,
         pass_progress: None,
         pass_status: None,
+        fingerprint_progress: None,
+        fingerprint_status: None,
         tag_status: None,
         tag_close: None,
         track_sort: None,
@@ -1009,6 +1024,50 @@ fn tick(
         if cache.pass_status.as_deref() != Some(line.as_str()) {
             cache.pass_status = Some(line.clone());
             outcome.pass_status = Some(line);
+        }
+    }
+    let fingerprint_progress = rt.fingerprints.poll_progress();
+    if fingerprint_progress != cache.fingerprint_progress {
+        cache.fingerprint_progress = fingerprint_progress;
+        outcome.fingerprint_progress = Some(fingerprint_progress);
+    }
+    if let Some(report) = rt.fingerprints.poll() {
+        let severity = if report.failed > 0 || report.cancelled {
+            riff_backend::app::events::NoticeSeverity::Warning
+        } else {
+            riff_backend::app::events::NoticeSeverity::Success
+        };
+        outcome.settled.push(ToastEvent {
+            severity,
+            title: "Fingerprint pass complete",
+            body: format!(
+                "{} analyzed ({} ready, {} too short, {} unreadable), {} skipped",
+                report.fingerprinted,
+                report.ready,
+                report.too_short,
+                report.unreadable,
+                report.skipped
+            ),
+        });
+        let pending = if report.match_pending > 0 {
+            format!(", pending match {}", report.match_pending)
+        } else {
+            String::new()
+        };
+        let mut line = format!(
+            "Fingerprint pass: analyzed {}, skipped {}, failed {}{pending}",
+            report.fingerprinted, report.skipped, report.failed
+        );
+        if report.cancelled {
+            line.push_str(" (cancelled)");
+        }
+        if let Some(reason) = report.first_failure {
+            line.push_str(": ");
+            line.push_str(&reason);
+        }
+        if cache.fingerprint_status.as_deref() != Some(line.as_str()) {
+            cache.fingerprint_status = Some(line.clone());
+            outcome.fingerprint_status = Some(line);
         }
     }
     if let Some(clear) = rt.covers.poll_cache_clear() {

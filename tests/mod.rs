@@ -2650,6 +2650,47 @@ pub mod mocks {
         }
     }
 
+    /// A [`Fingerprints`](riff_backend::app::fingerprint_service::Fingerprints)
+    /// that records every submission and serves scripted outcomes, so a probe
+    /// can drive the Fingerprint Pass seam without a worker thread.
+    #[derive(Default, Clone)]
+    pub struct RecordingFingerprints {
+        pub submitted: Arc<Mutex<Vec<riff_backend::app::fingerprint_service::FingerprintCommand>>>,
+        outcomes: Arc<Mutex<VecDeque<riff_backend::app::fingerprint_pass::FingerprintPassReport>>>,
+        progress: Arc<Mutex<(usize, usize)>>,
+    }
+
+    impl RecordingFingerprints {
+        /// Serve one settled report from the next `poll`.
+        pub fn serve_report(
+            &self,
+            report: riff_backend::app::fingerprint_pass::FingerprintPassReport,
+        ) {
+            lock_cell(&self.outcomes).push_back(report);
+        }
+
+        /// Set the `(done, total)` the next `poll_progress` answers.
+        pub fn serve_progress(&self, done: usize, total: usize) {
+            *lock_cell(&self.progress) = (done, total);
+        }
+    }
+
+    impl riff_backend::app::fingerprint_service::Fingerprints for crate::mocks::RecordingFingerprints {
+        fn submit(&self, command: riff_backend::app::fingerprint_service::FingerprintCommand) {
+            lock_cell(&self.submitted).push(command);
+        }
+        fn cancel(&self) {}
+        fn is_running(&self) -> bool {
+            false
+        }
+        fn poll(&self) -> Option<riff_backend::app::fingerprint_pass::FingerprintPassReport> {
+            lock_cell(&self.outcomes).pop_front()
+        }
+        fn poll_progress(&self) -> (usize, usize) {
+            *lock_cell(&self.progress)
+        }
+    }
+
     /// One queued cover answer: the request identity and its settled pixels.
     type CoverAnswer = (TrackId, RequestedSize, Option<DecodedCover>);
 

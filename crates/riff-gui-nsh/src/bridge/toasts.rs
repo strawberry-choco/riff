@@ -60,6 +60,7 @@ pub fn source_title(source: NoticeSource) -> &'static str {
         NoticeSource::Settings => "Settings",
         NoticeSource::System => "System",
         NoticeSource::ReplayGain => "ReplayGain",
+        NoticeSource::Fingerprint => "Fingerprint",
     }
 }
 
@@ -321,6 +322,7 @@ mod tests {
             (NoticeSource::Settings, "Settings"),
             (NoticeSource::System, "System"),
             (NoticeSource::ReplayGain, "ReplayGain"),
+            (NoticeSource::Fingerprint, "Fingerprint"),
         ] {
             assert_eq!(source_title(source), title);
         }

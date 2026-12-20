@@ -9,6 +9,7 @@
 //! this worker's to interleave.
 
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, unbounded};
+use riff_library::app::decode_lane::DecodeLane;
 use riff_library::app::replaygain_pass::{PassCommand, PassReport, ReplayGainPass};
 use riff_library::app::traits::{LoudnessAnalyzer, ReplayGainWriter};
 use riff_persistence::store::{LibraryMutationStore, LibraryQueryStore};
@@ -80,14 +81,17 @@ impl PassService {
     /// worker thread; `cancel` aborts the pass in flight; `progress` is the
     /// shared `(done, total)` cell the worker's pass writes and the front
     /// end's `poll_progress` reads — caller-supplied so whoever wires the
-    /// runtime can hold the same cell the pass fills. The worker runs
-    /// `pass` — the app-layer use case with its real adapters already
-    /// injected.
+    /// runtime can hold the same cell the pass fills. `decode_lane` is the
+    /// lane shared with the Fingerprint Pass so only one library-wide decode
+    /// runs at a time. The worker runs `pass` — the app-layer use case with
+    /// its real adapters already injected.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         analyzer: Box<dyn LoudnessAnalyzer + Send>,
         writer: Box<dyn ReplayGainWriter + Send>,
         queries: Box<dyn LibraryQueryStore + Send>,
         mutations: Box<dyn LibraryMutationStore + Send>,
+        decode_lane: DecodeLane,
         cancel: Arc<AtomicBool>,
         stop: Arc<AtomicBool>,
         progress: Arc<Mutex<(usize, usize)>>,
@@ -110,7 +114,7 @@ impl PassService {
                 running,
                 progress,
                 stop,
-                pass: ReplayGainPass::new(analyzer, writer, queries, mutations),
+                pass: ReplayGainPass::new(analyzer, writer, queries, mutations, decode_lane),
             },
         )
     }
@@ -134,6 +138,12 @@ impl PassWorker {
         while !self.stop.load(Ordering::Relaxed) {
             match self.request_rx.recv_timeout(WORKER_POLL) {
                 Ok(command) => {
+                    // A stop raised while this command waited in the channel
+                    // wins: do not start a pass the shutdown is already
+                    // ending.
+                    if self.stop.load(Ordering::Relaxed) {
+                        break;
+                    }
                     self.running.store(true, Ordering::Relaxed);
                     *self.progress.lock_or_recover() = (0, 0);
                     // A fresh pass starts uncancelled — a cancel that landed
@@ -253,6 +263,7 @@ mod tests {
             Box::new(FakeWriter),
             Box::new(library_of(tracks)),
             Box::new(StubLibraryMutationStore::default()),
+            DecodeLane::new(),
             Arc::clone(&cancel),
             Arc::clone(&stop),
             Arc::clone(&progress),

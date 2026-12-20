@@ -6,6 +6,7 @@
 //! the user's data directory or starts workers it does not measure.
 
 mod compare;
+mod fingerprint;
 mod fixture;
 mod metadata;
 mod model;
@@ -41,7 +42,7 @@ Usage: perf run [options]
 
 Options:
   --profile smoke|core|full   workload size and default sample count (default: core)
-  --suite scan|queries|metadata|all
+  --suite scan|queries|metadata|fingerprint|all
                               suite to run; default uses the profile's suites
   --runs N                    override the profile's samples per case
   --query-tracks N[,N...]     override query dataset sizes (profile sets the rest)
@@ -53,14 +54,16 @@ Options:
   -h, --help                  show this help
 
 Profiles:
-  smoke  runs=1  scan=1000 files   query=2000 tracks          metadata=50 files
-  core   runs=3  scan=100000 files query=100000,500000 tracks metadata=5000 files
-  full   runs=5  scan=100000 files query=100000,500000,1000000 tracks metadata=5000 files
+  smoke  runs=1  scan=1000 files   query=2000 tracks          metadata=50 files  fingerprint=2000 tracks
+  core   runs=3  scan=100000 files query=100000,500000 tracks metadata=5000 files fingerprint=10000,50000 tracks
+  full   runs=5  scan=100000 files query=100000,500000,1000000 tracks metadata=5000 files fingerprint=10000,50000 tracks
 
 Suite defaults: smoke/core run scan+queries; full runs scan+queries+metadata.
 An explicit suite always runs. The metadata tagged_art_300k fixture writes a
 300 KB cover into every file (about 1.5 GB at 5,000 files), so it is generated
-only when the metadata suite is requested.
+only when the metadata suite is requested. The fingerprint suite is explicit:
+its extract fixture builds real FLAC/MP3/AAC Tracks from the committed Gate 0
+corpus, and its storage fixture seeds the production fingerprint table.
 
 Exit status is nonzero when any measured case has errors or fails verification.
 ";
@@ -268,6 +271,7 @@ fn execute_compare(arguments: &[String]) -> Result<i32, String> {
     Ok(0)
 }
 
+#[allow(clippy::too_many_lines)]
 fn execute_run(arguments: &[String]) -> Result<i32, String> {
     if wants_help(arguments) {
         print!("{RUN_HELP}");
@@ -310,7 +314,12 @@ fn execute_run(arguments: &[String]) -> Result<i32, String> {
         options.profile.as_str()
     );
     let mut measurements = Vec::with_capacity(cases.len());
-    for suite in [Suite::Scan, Suite::Queries, Suite::Metadata] {
+    for suite in [
+        Suite::Scan,
+        Suite::Queries,
+        Suite::Metadata,
+        Suite::Fingerprint,
+    ] {
         if !suites.contains(&suite) {
             continue;
         }
@@ -327,6 +336,9 @@ fn execute_run(arguments: &[String]) -> Result<i32, String> {
             Suite::Queries => queries::run_query_suite(query_tracks, &subset, runs, &workspace)?,
             Suite::Metadata => {
                 metadata::run_metadata_suite(options.profile, &subset, runs, &workspace)?
+            }
+            Suite::Fingerprint => {
+                fingerprint::run_fingerprint_suite(options.profile, &subset, runs, &workspace)?
             }
         };
         measurements.extend(measured);
@@ -462,9 +474,9 @@ fn parse_suite(value: &str) -> Result<SuiteChoice, String> {
     if value == "all" {
         return Ok(SuiteChoice::All);
     }
-    Suite::parse(value)
-        .map(SuiteChoice::One)
-        .ok_or_else(|| format!("unknown suite {value:?}; expected scan, queries, metadata, or all"))
+    Suite::parse(value).map(SuiteChoice::One).ok_or_else(|| {
+        format!("unknown suite {value:?}; expected scan, queries, metadata, fingerprint, or all")
+    })
 }
 
 fn parse_query_tracks(value: &str) -> Result<Vec<usize>, String> {
@@ -499,7 +511,12 @@ fn select_cases(
     query_tracks: &[usize],
 ) -> Result<(Vec<Case>, Vec<Suite>), String> {
     let chosen: Vec<Suite> = match choice {
-        Some(SuiteChoice::All) => vec![Suite::Scan, Suite::Queries, Suite::Metadata],
+        Some(SuiteChoice::All) => vec![
+            Suite::Scan,
+            Suite::Queries,
+            Suite::Metadata,
+            Suite::Fingerprint,
+        ],
         Some(SuiteChoice::One(suite)) => vec![suite],
         None => profile.default_suites().to_vec(),
     };
@@ -515,10 +532,15 @@ fn select_cases(
             ));
         }
     }
-    let ordered_suites = [Suite::Scan, Suite::Queries, Suite::Metadata]
-        .into_iter()
-        .filter(|suite| cases.iter().any(|case| case.suite == *suite))
-        .collect();
+    let ordered_suites = [
+        Suite::Scan,
+        Suite::Queries,
+        Suite::Metadata,
+        Suite::Fingerprint,
+    ]
+    .into_iter()
+    .filter(|suite| cases.iter().any(|case| case.suite == *suite))
+    .collect();
     Ok((cases, ordered_suites))
 }
 
@@ -689,10 +711,44 @@ mod tests {
             Profile::Smoke.query_tracks(),
         )
         .expect("all suites");
-        assert_eq!(suites, vec![Suite::Scan, Suite::Queries, Suite::Metadata]);
+        assert_eq!(
+            suites,
+            vec![
+                Suite::Scan,
+                Suite::Queries,
+                Suite::Metadata,
+                Suite::Fingerprint
+            ]
+        );
         let (_, defaults) = select_cases(Profile::Core, None, None, Profile::Core.query_tracks())
             .expect("default suites");
         assert_eq!(defaults, vec![Suite::Scan, Suite::Queries]);
+    }
+
+    #[test]
+    fn fingerprint_suite_selection_keeps_stable_ids_and_datasets() {
+        let (cases, suites) = select_cases(
+            Profile::Core,
+            Some(SuiteChoice::One(Suite::Fingerprint)),
+            None,
+            Profile::Core.query_tracks(),
+        )
+        .expect("fingerprint selection");
+        assert_eq!(suites, vec![Suite::Fingerprint]);
+        let ids: Vec<&str> = cases.iter().map(|case| case.id).collect();
+        assert_eq!(
+            ids,
+            vec![
+                "fingerprint.extract",
+                "fingerprint.storage",
+                "fingerprint.storage"
+            ]
+        );
+        let datasets: Vec<&str> = cases.iter().map(|case| case.dataset.as_str()).collect();
+        assert!(datasets[0].starts_with("tracks=3,formats=flac,mp3,aac"));
+        assert_eq!(datasets[1], "tracks=10000");
+        assert_eq!(datasets[2], "tracks=50000");
+        assert!(cases.iter().all(|case| case.tier == "explicit"));
     }
 
     #[test]

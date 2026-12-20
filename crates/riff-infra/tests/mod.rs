@@ -14,6 +14,7 @@
 
 pub mod adapter_tests;
 pub mod duplicate_detection_fixtures_tests;
+pub mod fingerprint_adapter_tests;
 pub mod fingerprint_gate0_tests;
 pub mod loudness_tests;
 pub mod playlist_name_uniqueness_tests;

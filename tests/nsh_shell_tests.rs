@@ -42,7 +42,7 @@ use riff_backend::app::MutexExt;
 
 use crate::mocks::{
     FakeTagEdits, MockLibraryMutationStore, MockLibraryQueryStore, MockPlaylistStore, MockScans,
-    MockSettingsStore, RecordingCovers, RecordingPasses, SettingsCall,
+    MockSettingsStore, RecordingCovers, RecordingFingerprints, RecordingPasses, SettingsCall,
 };
 use crate::nsh_bridge_tests::spawn_command_applier;
 use crate::nsh_flow_tests::FlowPlaylists;
@@ -184,6 +184,7 @@ fn probe(preset: Option<WindowGeometry>, appearance: i64) -> impl IntoElement {
         session_views: views,
         tag_edits: Box::new(FakeTagEdits::new()),
         passes: Box::new(RecordingPasses::default()),
+        fingerprints: Box::new(RecordingFingerprints::default()),
         covers: Box::new(RecordingCovers::new()),
         thumbnail_cache: Arc::new(StubThumbnailCache),
     };
@@ -724,6 +725,7 @@ pub(crate) fn ListProbeApp() -> impl IntoElement {
             riff_backend::app::tag_edit_service::TagEditOutcome::Saved,
         ])),
         passes: Box::new(crate::mocks::RecordingPasses::default()),
+        fingerprints: Box::new(RecordingFingerprints::default()),
         covers: Box::new(SharedCovers(covers_mock.clone())),
         thumbnail_cache: Arc::new(StubThumbnailCache),
     };
@@ -899,6 +901,7 @@ pub(crate) fn ActionsProbeApp() -> impl IntoElement {
         session_views: views,
         tag_edits: Box::new(FakeTagEdits::new()),
         passes: Box::new(RecordingPasses::default()),
+        fingerprints: Box::new(RecordingFingerprints::default()),
         covers: Box::new(RecordingCovers::new()),
         thumbnail_cache: Arc::new(StubThumbnailCache),
     };
@@ -991,6 +994,7 @@ fn row_probe_runtime() -> UiModel {
             session_views: views,
             tag_edits: Box::new(crate::mocks::FakeTagEdits::new()),
             passes: Box::new(crate::mocks::RecordingPasses::default()),
+            fingerprints: Box::new(RecordingFingerprints::default()),
             covers: Box::new(crate::mocks::RecordingCovers::new()),
             thumbnail_cache: Arc::new(StubThumbnailCache),
         },
@@ -1866,6 +1870,7 @@ pub(crate) fn BrowseProbeApp() -> impl IntoElement {
         session_views: views,
         tag_edits: Box::new(crate::mocks::FakeTagEdits::new()),
         passes: Box::new(crate::mocks::RecordingPasses::default()),
+        fingerprints: Box::new(RecordingFingerprints::default()),
         covers: Box::new(SharedCovers(Arc::clone(&covers_mock))),
         thumbnail_cache: Arc::new(StubThumbnailCache),
     };
@@ -4638,6 +4643,7 @@ pub(crate) fn PlaylistProbeApp() -> impl IntoElement {
         session_views: views,
         tag_edits: Box::new(tag_edits),
         passes: Box::new(RecordingPasses::default()),
+        fingerprints: Box::new(RecordingFingerprints::default()),
         covers: Box::new(RecordingCovers::new()),
         thumbnail_cache: Arc::new(StubThumbnailCache),
     };
@@ -5908,6 +5914,7 @@ fn queue_probe(seed: QueueSeed) -> impl IntoElement {
         session_views: views,
         tag_edits: Box::new(FakeTagEdits::new()),
         passes: Box::new(RecordingPasses::default()),
+        fingerprints: Box::new(RecordingFingerprints::default()),
         covers: Box::new(RecordingCovers::new()),
         thumbnail_cache: Arc::new(StubThumbnailCache),
     };

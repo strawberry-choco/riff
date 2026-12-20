@@ -350,6 +350,9 @@ pub struct UiState {
     pub cache_status: Signal<Option<String>>,
     pub pass_progress: Signal<(usize, usize)>,
     pub pass_status: Signal<Option<String>>,
+    /// The Fingerprint Pass's decode progress and settled status line.
+    pub fingerprint_progress: Signal<(usize, usize)>,
+    pub fingerprint_status: Signal<Option<String>>,
     /// The `ReplayGain` pass's force switch (session state, like the egui
     /// Settings surface's).
     pub pass_force: Signal<bool>,
@@ -436,6 +439,8 @@ impl UiState {
             cache_status: signal(None),
             pass_progress: signal((0, 0)),
             pass_status: signal(None),
+            fingerprint_progress: signal((0, 0)),
+            fingerprint_status: signal(None),
             pass_force: signal(false),
         }
     }

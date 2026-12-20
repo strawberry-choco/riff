@@ -14,6 +14,8 @@ const FULL_QUERY_TRACKS: [usize; 3] = [100_000, 500_000, 1_000_000];
 
 const SCAN_AND_QUERIES: [Suite; 2] = [Suite::Scan, Suite::Queries];
 const ALL_SUITES: [Suite; 3] = [Suite::Scan, Suite::Queries, Suite::Metadata];
+const SMOKE_FINGERPRINT_TRACKS: [usize; 1] = [2_000];
+const CORE_FINGERPRINT_TRACKS: [usize; 2] = [10_000, 50_000];
 
 /// One named dataset size profile. Profiles fix the workload sizes and the
 /// number of timed samples; cases keep their identity across profiles
@@ -73,6 +75,16 @@ impl Profile {
         }
     }
 
+    /// The fingerprint storage dataset sizes. Smoke keeps the storage case
+    /// tiny so a smoke run only checks the harness; core/full record the
+    /// spec's 10,000 and 50,000 Track sizes.
+    pub fn fingerprint_tracks(self) -> &'static [usize] {
+        match self {
+            Self::Smoke => &SMOKE_FINGERPRINT_TRACKS,
+            Self::Core | Self::Full => &CORE_FINGERPRINT_TRACKS,
+        }
+    }
+
     pub fn default_suites(self) -> &'static [Suite] {
         match self {
             Self::Smoke | Self::Core => &SCAN_AND_QUERIES,
@@ -85,13 +97,14 @@ impl Profile {
     }
 }
 
-/// The three benchmark suites. Each owns fixtures with different shapes, so
+/// The benchmark suites. Each owns fixtures with different shapes, so
 /// selecting a suite selects only the fixtures it needs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Suite {
     Scan,
     Queries,
     Metadata,
+    Fingerprint,
 }
 
 impl Suite {
@@ -100,6 +113,7 @@ impl Suite {
             "scan" => Some(Self::Scan),
             "queries" => Some(Self::Queries),
             "metadata" => Some(Self::Metadata),
+            "fingerprint" => Some(Self::Fingerprint),
             _ => None,
         }
     }
@@ -109,6 +123,7 @@ impl Suite {
             Self::Scan => "scan",
             Self::Queries => "queries",
             Self::Metadata => "metadata",
+            Self::Fingerprint => "fingerprint",
         }
     }
 }
@@ -218,6 +233,12 @@ pub enum MetadataKind {
 }
 
 #[derive(Debug, Clone, Copy)]
+pub enum FingerprintKind {
+    Extract,
+    Storage { tracks: usize },
+}
+
+#[derive(Debug, Clone, Copy)]
 pub enum CaseKind {
     Scan(ScanKind),
     Query(QueryKind),
@@ -225,6 +246,7 @@ pub enum CaseKind {
         kind: MetadataKind,
         variant: MetadataVariant,
     },
+    Fingerprint(FingerprintKind),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -409,6 +431,21 @@ const QUERY_SPECS: [CaseSpec; 22] = [
     },
 ];
 
+const FINGERPRINT_SPECS: [CaseSpec; 2] = [
+    CaseSpec {
+        id: "fingerprint.extract",
+        group: "fingerprint",
+        suite: Suite::Fingerprint,
+        kind: CaseKind::Fingerprint(FingerprintKind::Extract),
+    },
+    CaseSpec {
+        id: "fingerprint.storage",
+        group: "fingerprint",
+        suite: Suite::Fingerprint,
+        kind: CaseKind::Fingerprint(FingerprintKind::Storage { tracks: 0 }),
+    },
+];
+
 const METADATA_SPECS: [CaseSpec; 6] = [
     CaseSpec {
         id: "metadata.reads.untagged",
@@ -527,6 +564,33 @@ pub fn cases_for_query_tracks(profile: Profile, query_tracks: &[usize]) -> Vec<C
         };
         let dataset = format!("{metadata_dataset_prefix}{}", variant.as_str());
         cases.push(Case::from_spec(spec, dataset, tier_for(spec, profile)));
+    }
+    for spec in FINGERPRINT_SPECS {
+        let CaseKind::Fingerprint(kind) = spec.kind else {
+            unreachable!("fingerprint registry holds only fingerprint kinds");
+        };
+        match kind {
+            FingerprintKind::Extract => {
+                let dataset = format!(
+                    "tracks={},formats=flac,mp3,aac,rounds={}",
+                    crate::fingerprint::EXTRACT_SOURCES.len(),
+                    crate::fingerprint::EXTRACT_ROUNDS
+                );
+                cases.push(Case::from_spec(spec, dataset, tier_for(spec, profile)));
+            }
+            FingerprintKind::Storage { .. } => {
+                for &tracks in profile.fingerprint_tracks() {
+                    cases.push(Case::from_spec(
+                        CaseSpec {
+                            kind: CaseKind::Fingerprint(FingerprintKind::Storage { tracks }),
+                            ..spec
+                        },
+                        format!("tracks={tracks}"),
+                        tier_for(spec, profile),
+                    ));
+                }
+            }
+        }
     }
     cases
 }

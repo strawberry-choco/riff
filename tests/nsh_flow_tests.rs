@@ -35,7 +35,7 @@ use riff_persistence::errors::StoreError;
 
 use crate::mocks::{
     FakeTagEdits, MockLibraryMutationStore, MockLibraryQueryStore, MockScans, MockSettingsStore,
-    RecordingCovers, RecordingPasses,
+    RecordingCovers, RecordingFingerprints, RecordingPasses,
 };
 use crate::nsh_bridge_tests::{probe_tracks, spawn_command_applier};
 
@@ -314,6 +314,7 @@ pub(crate) fn FlowProbeApp() -> impl IntoElement {
         session_views: views,
         tag_edits: Box::new(tag_edits),
         passes: Box::new(RecordingPasses::default()),
+        fingerprints: Box::new(RecordingFingerprints::default()),
         covers: Box::new(RecordingCovers::new()),
         thumbnail_cache: Arc::new(StubThumbnailCache),
     };

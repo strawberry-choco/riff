@@ -24,6 +24,7 @@ cargo run --release -p riff-backend --example perf -- run --profile full
 cargo run --release -p riff-backend --example perf -- run --suite scan --profile core
 cargo run --release -p riff-backend --example perf -- run --suite queries --profile core --filter views.first_read
 cargo run --release -p riff-backend --example perf -- run --suite metadata --profile smoke
+cargo run --release -p riff-backend --example perf -- run --suite fingerprint --profile smoke
 
 # Custom query sizes. Pass one size per process when measuring resources.
 cargo run --release -p riff-backend --example perf -- run --suite queries --profile full --query-tracks 1000000 --runs 1
@@ -41,9 +42,9 @@ Useful options on `run`:
 | Option | Effect |
 |---|---|
 | `--profile smoke\|core\|full` | Selects dataset sizes, sample count, and default suites. Default: `core`. |
-| `--suite scan\|queries\|metadata\|all` | Overrides the profile's default suites. |
+| `--suite scan\|queries\|metadata\|fingerprint\|all` | Overrides the profile's default suites. |
 | `--runs N` | Overrides the profile's sample count for every case. Use 5 or more for a close before/after decision. |
-| `--query-tracks N[,N...]` | Overrides the query dataset sizes for this run. Scan and metadata keep the profile sizes. |
+| `--query-tracks N[,N...]` | Overrides the query dataset sizes for this run. Scan, metadata, and fingerprint keep the profile sizes. |
 | `--filter SUBSTR` | Runs only cases whose stable ID contains `SUBSTR`. |
 | `--work-dir PATH` | Moves fixtures, temporary databases, and the default results directory. Default: `.scratch/perf` under the repository root. |
 | `--results-dir PATH` | Moves only the saved run JSON files. |
@@ -70,6 +71,8 @@ Each case has a stable `id` and a `dataset`. The pair is the identity used for c
 | `queries` | `store.*` | `tracks=N` | Times the SQLite page, count, search, and browse reads directly for diagnosis. One untimed call warms each case. |
 | `metadata` | `metadata.reads.<variant>` | `files=N,tags=...` | Reads every file's metadata for untagged, tagged, and tagged-with-300 KB-cover fixtures. |
 | `metadata` | `scan.cold.<variant>` | `files=N,tags=...` | Runs one fresh scan per sample for each metadata variant. |
+| `fingerprint` | `fingerprint.extract` | `tracks=3,formats=flac,mp3,aac,rounds=8` | Fingerprints real FLAC, MP3, and AAC Tracks copied from the committed Gate 0 corpus through `ChromaprintFingerprinter`, 8 rounds per sample (24 Tracks, 360 s of audio). Records seconds/Track, real-time factor, raw/compressed shape, and failures in the notes. |
+| `fingerprint` | `fingerprint.storage` | `tracks=N` | Populates the production `track_fingerprints` table through `apply_fingerprint_batch` at 10,000 and 50,000 Tracks in a fresh store per sample. Records compressed bytes per Track, checkpointed `riff.sqlite3` growth, and total DB size in `result_bytes` and the notes. |
 
 The query fixtures contain `N/200` artists, 10 albums per artist, and 20 tracks per album, with deterministic metadata. The scan fixtures are tiny untagged WAV files in the same `artist/album/track` layout. The metadata suite can generate tagged WAVs and a 300 KB embedded cover payload. That payload tests metadata and scan cost only; it is not a real JPEG decode and does not exercise the cover service.
 
@@ -79,7 +82,7 @@ Every case checks its own result before a sample counts as valid. A scan must re
 
 Each run record stores a `process` block with wall time, CPU time, peak working set, and peak commit charge. The operating system supplies the peaks. A field is absent when the platform cannot report it. The numbers cover the whole process, including fixture generation. Run one dataset per process with `--query-tracks` when you need per-size peaks.
 
-Scan and query measurements also store `result_bytes`. A scan case records the checkpointed store size in bytes. A query case records the fixture store size. Cases that only walk or read metadata leave it empty. The human table shows the value in the `result` column.
+Scan and query measurements also store `result_bytes`. A scan case records the checkpointed store size in bytes. A query case records the fixture store size. Cases that only walk or read metadata leave it empty. The human table shows the value in the `result` column. `fingerprint.storage` records the checkpointed database size after populating the fingerprint rows; its compressed bytes per Track and growth over the tracks-only baseline live in `notes` because the run-record schema has one `result_bytes` slot.
 
 ## Fixtures, results, and definitions
 
@@ -122,6 +125,8 @@ Microbenchmarks for pure functions belong in a separate `cargo bench` suite when
 
 ## Known gaps
 
+- The fingerprint suite is explicit (`--suite fingerprint`); it is not in any profile's default suites because `fingerprint.storage` writes a 50,000-row store at core/full. `fingerprint.extract` copies the three ~2 MB FLAC/MP3/AAC corpus fixtures once under the perf fixtures directory and repeats them across 8 rounds per sample.
+- `fingerprint.storage` seeds synthetic Track rows whose fingerprint BLOBs are real compressed fingerprints of the Gate 0 corpus fixtures cycled across the Track paths; it measures storage growth and per-Track bytes, not decode.
 - The suite does not yet measure playback decoding, cover resolution and decoding, tag editing, ReplayGain measurement, app startup, or UI frame and scroll time. Existing probes for the UI live in `tests/nsh_perf_fixture.rs` and the ignored `n6_scroll_drive` test; they use a mock store or a fixture selected by `RIFF_N3_STORE` and are not part of this harness.
 
 The suite also runs each sample in the same process. A fresh store and fresh `SessionViews` isolate the application state under test, but allocator state and compiler code layout remain. If case-to-case variance becomes a blocker, the next step is process isolation for each trial, as CodSpeed does for microbenchmarks, rather than adding more samples to a noisy setup.

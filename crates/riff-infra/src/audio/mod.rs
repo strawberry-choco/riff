@@ -9,5 +9,5 @@ pub mod loudness_analyzer;
 
 pub use audio_output::CpalAudioOutput;
 pub use decoder::SymphoniaDecoder;
-pub use fingerprinter::ChromaprintFingerprinter;
+pub use fingerprinter::{CURRENT_ALGORITHM_VERSION, ChromaprintFingerprinter};
 pub use loudness_analyzer::Ebur128LoudnessAnalyzer;

@@ -58,16 +58,16 @@ pub const LIBRARY_ROOT: &str = "/music";
 static BUILD_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-struct Marker {
-    schema_version: u32,
-    kind: String,
-    count: usize,
-    variant: Option<String>,
-    generator_version: u32,
+pub struct Marker {
+    pub schema_version: u32,
+    pub kind: String,
+    pub count: usize,
+    pub variant: Option<String>,
+    pub generator_version: u32,
 }
 
 impl Marker {
-    fn new(kind: &str, count: usize, variant: Option<&str>) -> Self {
+    pub fn new(kind: &str, count: usize, variant: Option<&str>) -> Self {
         Self {
             schema_version: FIXTURE_SCHEMA_VERSION,
             kind: kind.to_string(),
@@ -155,6 +155,15 @@ impl Workspace {
             db_path: dir.join("library.sqlite3"),
             count,
         })
+    }
+
+    pub fn ensure_fixture_cached(
+        &self,
+        name: &str,
+        marker: &Marker,
+        build: impl FnOnce(&Path) -> Result<(), String>,
+    ) -> Result<PathBuf, String> {
+        self.ensure_fixture(name, marker, build)
     }
 
     fn ensure_fixture(
@@ -261,6 +270,13 @@ pub fn album_dir(root: &Path, index: usize) -> PathBuf {
 
 pub fn track_path(root: &Path, index: usize) -> PathBuf {
     album_dir(root, index).join(format!("Song {index:06}.wav"))
+}
+
+/// The fingerprint storage fixture's Track path: the same layout as
+/// [`track_path`] with an audio extension, so the rows read as a real
+/// library's paths.
+pub fn fingerprint_track_path(root: &Path, index: usize) -> PathBuf {
+    album_dir(root, index).join(format!("Song {index:06}.flac"))
 }
 
 pub fn expected_artists(tracks: usize) -> usize {

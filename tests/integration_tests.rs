@@ -884,6 +884,113 @@ mod composition_root_tests {
         );
     }
 
+    /// The Fingerprint Pass runs over the real composition: scanned Tracks
+    /// are decoded by the real `chromaprint-next` adapter, stored as typed
+    /// rows, and reported through the `Fingerprints` seam. A short clip lands
+    /// as `too_short`; a current pass skips both; replacing a file's bytes
+    /// makes its changed stamp select it again and land as `unreadable`.
+    #[test]
+    fn test_composition_root_runs_the_fingerprint_pass_and_stores_typed_rows() {
+        use riff_backend::app::fingerprint_service::FingerprintCommand;
+        use riff_persistence::fingerprint::{FingerprintQueryStore, FingerprintStatus};
+        use riff_persistence::store::LibraryQueryStore;
+
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("riff.sqlite3");
+        let music = dir.path().join("music");
+        std::fs::create_dir_all(&music).unwrap();
+        // Real encoded fixtures from the committed Gate 0 corpus: a 15 s FLAC
+        // and a 0.8 s clip below the fingerprint minimum. The scan indexes
+        // both (their metadata reads cleanly), so one pass produces `ready`
+        // and `too_short`.
+        let corpus =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/duplicate-detection/audio");
+        let main_path = music.join("main.flac");
+        std::fs::copy(corpus.join("main.flac"), &main_path).expect("copy the FLAC fixture");
+        std::fs::copy(corpus.join("too_short.flac"), music.join("too_short.flac"))
+            .expect("copy the short fixture");
+
+        let (rt, lifecycle) =
+            AppRuntime::spawn(&db_path).expect("runtime must spawn over a fresh store");
+        let _lifecycle = LifecycleGuard(lifecycle);
+
+        rt.scans.request(music.clone());
+        poll_until(Duration::from_secs(10), "scan Complete", || {
+            rt.scans
+                .poll()
+                .into_iter()
+                .any(|outcome| matches!(outcome, ScanOutcome::Complete { ref path, .. } if path.as_path() == music))
+                .then_some(())
+        });
+
+        rt.fingerprints.submit(FingerprintCommand::RunPass);
+        let report = poll_until(Duration::from_secs(30), "fingerprint pass outcome", || {
+            rt.fingerprints.poll()
+        });
+        assert_eq!(report.fingerprinted, 2, "both Tracks analyzed");
+        assert_eq!(report.ready, 1, "the FLAC fixture produced a fingerprint");
+        assert_eq!(report.too_short, 1, "the short clip is too_short");
+        assert_eq!(report.unreadable, 0);
+        assert_eq!(report.failed, 0);
+        assert!(!report.cancelled);
+
+        // The rows are in the store with the typed statuses, readable through
+        // a fresh handle over the same DB.
+        let (changes_tx, changes_rx) = crossbeam_channel::unbounded();
+        let store = riff_infra::store::SqliteStore::open_and_migrate(&db_path, changes_tx)
+            .expect("the store reopens");
+        drop(changes_rx);
+        let ids = store.all_track_ids().expect("track ids");
+        assert_eq!(ids.len(), 2);
+        let flac_id = TrackId::from_path(&main_path);
+        let record = store
+            .fingerprint_record(&flac_id)
+            .expect("record read")
+            .expect("ready row exists");
+        assert_eq!(record.status, FingerprintStatus::Ready);
+        assert!(record.fingerprint.is_some_and(|blob| !blob.is_empty()));
+        assert!(!record.matched, "a fresh row is pending matching");
+        let short_id = TrackId::from_path(&music.join("too_short.flac"));
+        let short = store
+            .fingerprint_record(&short_id)
+            .expect("record read")
+            .expect("too_short row exists");
+        assert_eq!(short.status, FingerprintStatus::TooShort);
+        assert!(short.fingerprint.is_none());
+
+        // A second pass decodes nothing: the current `ready` row is selected
+        // for matching only (`matched = 0`) and the current `too_short` row
+        // is skipped.
+        rt.fingerprints.submit(FingerprintCommand::RunPass);
+        let second = poll_until(Duration::from_secs(10), "second pass outcome", || {
+            rt.fingerprints.poll()
+        });
+        assert_eq!(second.fingerprinted, 0);
+        assert_eq!(second.match_pending, 1);
+        assert_eq!(second.skipped, 1);
+
+        // Replacing the file behind the same path changes its source stamp:
+        // only that Track is selected again, and the corrupt bytes land as
+        // `unreadable` replacing the old ready row.
+        std::fs::copy(corpus.join("corrupt.mp3"), &main_path)
+            .expect("replace the FLAC fixture with corrupt bytes");
+        rt.fingerprints.submit(FingerprintCommand::RunPass);
+        let third = poll_until(Duration::from_secs(10), "third pass outcome", || {
+            rt.fingerprints.poll()
+        });
+        assert_eq!(third.fingerprinted, 1, "only the changed Track is analyzed");
+        assert_eq!(third.unreadable, 1);
+        assert_eq!(third.skipped, 1);
+        let replaced = store
+            .fingerprint_record(&flac_id)
+            .expect("record read")
+            .expect("unreadable row replaced the ready row");
+        assert_eq!(replaced.status, FingerprintStatus::Unreadable);
+        assert!(replaced.error.is_some());
+        assert!(replaced.fingerprint.is_none());
+        assert!(!replaced.matched);
+    }
+
     /// The UI keeps its front-end handles after shutdown, and a frame can
     /// still run before the process exits. Each seam must answer — never
     /// block, never panic. The workers are only ever poked through those
@@ -901,6 +1008,7 @@ mod composition_root_tests {
         let scans = rt.scans;
         let tag_edits = rt.tag_edits;
         let covers = rt.covers;
+        let fingerprints = rt.fingerprints;
 
         // Run on a helper thread so a wedged front end fails this test rather
         // than hanging the suite.
@@ -930,14 +1038,21 @@ mod composition_root_tests {
             );
             let _ = covers.poll();
 
+            fingerprints
+                .submit(riff_backend::app::fingerprint_service::FingerprintCommand::RunPass);
+            fingerprints.cancel();
+            let _ = fingerprints.is_running();
+            let _ = fingerprints.poll_progress();
+            let _ = fingerprints.poll();
+
             let _ = done_tx.send(());
         });
 
         assert!(
             done_rx.recv_timeout(SHUTDOWN_BUDGET).is_ok(),
-            "the scan, tag-edit and cover front ends must all return after shutdown; one of \
-             them is still blocked, which means it is waiting on a worker that has already \
-             exited"
+            "the scan, tag-edit, cover and fingerprint front ends must all return after \
+             shutdown; one of them is still blocked, which means it is waiting on a worker \
+             that has already exited"
         );
     }
 }

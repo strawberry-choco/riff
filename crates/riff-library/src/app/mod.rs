@@ -2,8 +2,10 @@
 
 pub mod cover_resolver;
 pub mod cover_service;
+pub mod decode_lane;
 pub mod duplicate_detection;
 pub mod errors;
+pub mod fingerprint_pass;
 pub mod playlist_manager;
 pub mod projection;
 pub mod replaygain;

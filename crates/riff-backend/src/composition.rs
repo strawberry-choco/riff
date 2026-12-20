@@ -24,7 +24,9 @@ use std::thread::{self, JoinHandle};
 use crossbeam_channel::unbounded;
 
 use riff_infra::audio::loudness_analyzer::Ebur128LoudnessAnalyzer;
-use riff_infra::audio::{CpalAudioOutput, SymphoniaDecoder};
+use riff_infra::audio::{
+    CURRENT_ALGORITHM_VERSION, ChromaprintFingerprinter, CpalAudioOutput, SymphoniaDecoder,
+};
 use riff_infra::filesystem::{AudioFileScanner, FilesystemWatcher};
 use riff_infra::media::{
     FileThumbnailCache, ImageCoverLoader, LoftyMetadataReader, LoftyMetadataWriter,
@@ -35,6 +37,7 @@ use riff_persistence::store::{LibraryMutationStore, PlaylistStore, ScanOptions, 
 use riff_persistence::thumbnail::ThumbnailCache;
 
 use riff_library::app::cover_service::{CoverPolicy, CoverService};
+use riff_library::app::decode_lane::DecodeLane;
 use riff_library::app::scan_service::{ScanService, Scans};
 
 use riff_playback::app::playback_coordinator::PlaybackCoordinator;
@@ -44,6 +47,7 @@ use riff_playback::infra::ports::DecoderFactory;
 
 use crate::app::MutexExt;
 use crate::app::events::BackendEvents;
+use crate::app::fingerprint_service::{FingerprintService, Fingerprints};
 use crate::app::pass_service::PassService;
 use crate::app::preferences::Preferences;
 use crate::app::state::{LibrarySession, PlaybackSession};
@@ -91,6 +95,8 @@ pub struct AppRuntime {
     pub tag_edits: Box<dyn crate::app::tag_edit_service::TagEdits>,
     /// The `ReplayGain` Pass service front-end handle.
     pub passes: Box<dyn crate::app::pass_service::Passes>,
+    /// The Fingerprint Pass service front-end handle.
+    pub fingerprints: Box<dyn Fingerprints>,
     /// The Cover service front-end handle.
     pub covers: Box<dyn riff_library::app::cover_service::Covers>,
     /// The persistent Thumbnail cache, shared with the Cover worker.
@@ -129,6 +135,8 @@ pub struct RuntimeLifecycle {
     cover: WorkerCell,
     /// The `ReplayGain` Pass worker thread cell.
     pass: WorkerCell,
+    /// The Fingerprint Pass worker thread cell.
+    fingerprint: WorkerCell,
     /// The filesystem-event forwarder thread cell. No stop lever: it exits
     /// when clearing the watcher drops the event sender it is parked on.
     fs_forwarder: WorkerCell,
@@ -139,6 +147,9 @@ pub struct RuntimeLifecycle {
     /// The pass worker's cancel flag, held for the same reason: shutdown
     /// aborts a pass in flight so the join below cannot outwait it.
     pass_cancel: Arc<AtomicBool>,
+    /// The Fingerprint Pass worker's cancel flag, held for the same reason:
+    /// shutdown aborts a pass in flight so the join below cannot outwait it.
+    fingerprint_cancel: Arc<AtomicBool>,
     /// The shared library session, held solely for shutdown's clear of the
     /// Library Path module's installed watch pair. Clearing it there drops
     /// the filesystem watcher, which drops the event sender the forwarder is
@@ -228,12 +239,14 @@ impl RuntimeLifecycle {
         self.tag_edit.raise_stop();
         self.cover.raise_stop();
         self.pass.raise_stop();
+        self.fingerprint.raise_stop();
 
         self.scan_cancel.store(true, Ordering::Relaxed);
         // A pass in flight aborts at its next measurement boundary, keeping
         // every batch it already committed — the same durability rule as the
         // scan's cancellation above.
         self.pass_cancel.store(true, Ordering::Relaxed);
+        self.fingerprint_cancel.store(true, Ordering::Relaxed);
 
         {
             let mut library = self.library.lock_or_recover();
@@ -246,6 +259,7 @@ impl RuntimeLifecycle {
         self.tag_edit.join("tag-edit worker");
         self.cover.join("cover worker");
         self.pass.join("ReplayGain pass worker");
+        self.fingerprint.join("Fingerprint pass worker");
         self.fs_forwarder.join("filesystem-event forwarder");
     }
 }
@@ -386,17 +400,28 @@ impl AppRuntime {
         let pass_stop = Arc::new(AtomicBool::new(false));
         let pass_cancel = Arc::new(AtomicBool::new(false));
         let pass_progress = Arc::new(Mutex::new((0, 0)));
+        let fingerprint_stop = Arc::new(AtomicBool::new(false));
+        let fingerprint_cancel = Arc::new(AtomicBool::new(false));
+        let fingerprint_progress = Arc::new(Mutex::new((0, 0)));
+        // One decode lane shared by the ReplayGain Pass and the Fingerprint
+        // Pass so only one library-wide decode runs at a time.
+        let decode_lane = DecodeLane::new();
         let thumbnail_cache: Arc<dyn ThumbnailCache> = Arc::new(FileThumbnailCache::new()?);
-        let (tag_edits, covers, passes, tag_edit, cover, pass) = spawn_background_services(
-            library_query_store.clone(),
-            library_mutation_store.clone(),
-            Arc::clone(&thumbnail_cache),
-            Arc::clone(&tag_edit_stop),
-            Arc::clone(&cover_stop),
-            Arc::clone(&pass_stop),
-            Arc::clone(&pass_cancel),
-            pass_progress,
-        );
+        let (tag_edits, covers, passes, fingerprints, tag_edit, cover, pass, fingerprint) =
+            spawn_background_services(
+                library_query_store.clone(),
+                library_mutation_store.clone(),
+                Arc::clone(&thumbnail_cache),
+                Arc::clone(&tag_edit_stop),
+                Arc::clone(&cover_stop),
+                Arc::clone(&pass_stop),
+                Arc::clone(&pass_cancel),
+                pass_progress,
+                Arc::clone(&fingerprint_stop),
+                Arc::clone(&fingerprint_cancel),
+                fingerprint_progress,
+                decode_lane,
+            );
 
         // The UI's `Box<dyn Transport>` and the tray's transport are plain
         // `ChannelTransport`s over the same command channel: every UI and tray
@@ -440,6 +465,7 @@ impl AppRuntime {
             session_views,
             tag_edits: Box::new(tag_edits),
             passes: Box::new(passes),
+            fingerprints: Box::new(fingerprints),
             covers: Box::new(covers),
             thumbnail_cache,
         };
@@ -451,9 +477,11 @@ impl AppRuntime {
             tag_edit: WorkerCell::new(Some(tag_edit_stop), tag_edit),
             cover: WorkerCell::new(Some(cover_stop), cover),
             pass: WorkerCell::new(Some(pass_stop), pass),
+            fingerprint: WorkerCell::new(Some(fingerprint_stop), fingerprint),
             fs_forwarder: WorkerCell::new(None, fs_forwarder),
             scan_cancel,
             pass_cancel,
+            fingerprint_cancel,
             library: lifecycle_library,
         };
 
@@ -549,10 +577,16 @@ fn spawn_background_services(
     pass_stop: Arc<AtomicBool>,
     pass_cancel: Arc<AtomicBool>,
     pass_progress: Arc<Mutex<(usize, usize)>>,
+    fingerprint_stop: Arc<AtomicBool>,
+    fingerprint_cancel: Arc<AtomicBool>,
+    fingerprint_progress: Arc<Mutex<(usize, usize)>>,
+    decode_lane: DecodeLane,
 ) -> (
     TagEditService,
     CoverService,
     PassService,
+    FingerprintService,
+    JoinHandle<()>,
     JoinHandle<()>,
     JoinHandle<()>,
     JoinHandle<()>,
@@ -594,15 +628,42 @@ fn spawn_background_services(
     let (passes, pass_worker) = PassService::new(
         Box::new(Ebur128LoudnessAnalyzer::new()),
         Box::new(LoftyMetadataWriter::new()),
-        Box::new(library_queries),
-        Box::new(library_mutations),
+        Box::new(library_queries.clone()),
+        Box::new(library_mutations.clone()),
+        decode_lane.clone(),
         pass_cancel,
         pass_stop,
         pass_progress,
     );
     let pass = thread::spawn(move || pass_worker.run());
 
-    (tag_edits, covers, passes, tag_edit, cover, pass)
+    // The Fingerprint Pass worker: the use case over the real fingerprinter
+    // (`chromaprint-next` behind `AudioFingerprinter`), the store's Library
+    // and fingerprint ports, on its own thread with its own stop lever and
+    // cancel flag, sharing the decode lane with the ReplayGain Pass.
+    let (fingerprints, fingerprint_worker) = FingerprintService::new(
+        Box::new(ChromaprintFingerprinter::new()),
+        Box::new(library_queries.clone()),
+        Box::new(library_queries),
+        Box::new(library_mutations),
+        CURRENT_ALGORITHM_VERSION,
+        decode_lane,
+        fingerprint_cancel,
+        fingerprint_stop,
+        fingerprint_progress,
+    );
+    let fingerprint = thread::spawn(move || fingerprint_worker.run());
+
+    (
+        tag_edits,
+        covers,
+        passes,
+        fingerprints,
+        tag_edit,
+        cover,
+        pass,
+        fingerprint,
+    )
 }
 
 /// Composition-root wiring for the audio engine thread: construct the real

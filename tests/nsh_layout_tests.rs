@@ -34,7 +34,7 @@ use riff_library::app::scan_service::{ScanOutcome, ScanTrigger, Scans};
 
 use crate::mocks::{
     MockLibraryMutationStore, MockLibraryQueryStore, MockPlaylistStore, MockScans,
-    MockSettingsStore, RecordingCovers, RecordingPasses,
+    MockSettingsStore, RecordingCovers, RecordingFingerprints, RecordingPasses,
 };
 use crate::nsh_bridge_tests::{probe_tracks, spawn_command_applier};
 
@@ -116,6 +116,7 @@ fn probe_runtime(ports: ProbePorts) -> ProbeRuntime {
         session_views: views,
         tag_edits: Box::new(crate::mocks::FakeTagEdits::default()),
         passes: Box::new(passes.clone()),
+        fingerprints: Box::new(RecordingFingerprints::default()),
         covers: Box::new(covers.clone()),
         thumbnail_cache: Arc::new(StubThumbnailCache),
     };
@@ -366,6 +367,7 @@ fn toast_controls(
                 ("notice-settings", NoticeSource::Settings),
                 ("notice-system", NoticeSource::System),
                 ("notice-replaygain", NoticeSource::ReplayGain),
+                ("notice-fingerprint", NoticeSource::Fingerprint),
             ]
             .into_iter()
             .map(|(test_id, source)| {

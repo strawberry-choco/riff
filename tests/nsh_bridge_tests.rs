@@ -48,7 +48,7 @@ use riff_gui_nsh::screens::library::search;
 use crate::MutexExt;
 use crate::mocks::{
     FakeTagEdits, MockLibraryMutationStore, MockLibraryQueryStore, MockPlaylistStore, MockScans,
-    MockSettingsStore, RecordingCovers, RecordingPasses, SettingsCall,
+    MockSettingsStore, RecordingCovers, RecordingFingerprints, RecordingPasses, SettingsCall,
 };
 use crate::test_utils::create_test_track_with_metadata;
 
@@ -224,6 +224,8 @@ pub(crate) fn BridgeProbeApp() -> impl IntoElement {
     let covers_line = covers.clone();
     let passes = RecordingPasses::default();
     let passes_line = passes.clone();
+    let fingerprints = RecordingFingerprints::default();
+    let fingerprints_line = fingerprints.clone();
     let library = Arc::new(Mutex::new(LibrarySession::default()));
     let library_for_flag = Arc::clone(&library);
 
@@ -242,6 +244,7 @@ pub(crate) fn BridgeProbeApp() -> impl IntoElement {
         session_views: views,
         tag_edits: Box::new(FakeTagEdits::new()),
         passes: Box::new(passes),
+        fingerprints: Box::new(fingerprints),
         covers: Box::new(covers),
         thumbnail_cache: Arc::new(StubThumbnailCache),
     };
@@ -260,6 +263,8 @@ pub(crate) fn BridgeProbeApp() -> impl IntoElement {
     let cache_status_sig = state.cache_status;
     let pass_status_sig = state.pass_status;
     let pass_progress_sig = state.pass_progress;
+    let fingerprint_status_sig = state.fingerprint_status;
+    let fingerprint_progress_sig = state.fingerprint_progress;
     let model_for_query = model;
     let covers_ok = covers_line.clone();
     let covers_fail = covers_line;
@@ -268,6 +273,9 @@ pub(crate) fn BridgeProbeApp() -> impl IntoElement {
     let passes_cancelled = passes_line.clone();
     let passes_failed = passes_line.clone();
     let passes_progress = passes_line;
+    let fingerprints_clean = fingerprints_line.clone();
+    let fingerprints_failed = fingerprints_line.clone();
+    let fingerprints_progress = fingerprints_line;
 
     let transport = ChannelTransport::new(cmd_tx.clone());
     let transport_playpause = transport.clone();
@@ -395,6 +403,22 @@ pub(crate) fn BridgeProbeApp() -> impl IntoElement {
                 format!("progress {done}/{total}")
             })
             .test_id("pass-progress"),
+        )
+        .child(
+            text(move || {
+                fingerprint_status_sig.get().map_or_else(
+                    || "fingerprint none".to_owned(),
+                    |status| format!("fingerprint {status}"),
+                )
+            })
+            .test_id("fingerprint-status"),
+        )
+        .child(
+            text(move || {
+                let (done, total) = fingerprint_progress_sig.get();
+                format!("fingerprint-progress {done}/{total}")
+            })
+            .test_id("fingerprint-progress"),
         )
         .child(
             view()
@@ -617,6 +641,45 @@ pub(crate) fn BridgeProbeApp() -> impl IntoElement {
                         .test_id("pass-progress")
                         .on_press(move || passes_progress.serve_progress(3, 10))
                         .child(text("PassProgress")),
+                )
+                .child(
+                    button()
+                        .test_id("fingerprint-clean")
+                        .on_press(move || {
+                            fingerprints_clean.serve_report(
+                                riff_backend::app::fingerprint_pass::FingerprintPassReport {
+                                    fingerprinted: 3,
+                                    ready: 2,
+                                    too_short: 1,
+                                    ..Default::default()
+                                },
+                            );
+                        })
+                        .child(text("FingerprintClean")),
+                )
+                .child(
+                    button()
+                        .test_id("fingerprint-failed")
+                        .on_press(move || {
+                            fingerprints_failed.serve_report(
+                                riff_backend::app::fingerprint_pass::FingerprintPassReport {
+                                    fingerprinted: 1,
+                                    ready: 1,
+                                    failed: 1,
+                                    match_pending: 2,
+                                    cancelled: true,
+                                    first_failure: Some("unreadable".to_owned()),
+                                    ..Default::default()
+                                },
+                            );
+                        })
+                        .child(text("FingerprintFailed")),
+                )
+                .child(
+                    button()
+                        .test_id("fingerprint-progress")
+                        .on_press(move || fingerprints_progress.serve_progress(4, 10))
+                        .child(text("FingerprintProgress")),
                 ),
         )
 }
@@ -867,6 +930,42 @@ fn a_failed_cache_clear_keeps_the_reason_inline_and_in_a_sticky_error_toast() {
     app.run_for(Duration::from_secs(6)).unwrap();
     app.wait_for("text:/toast Error Thumbnail cache cleared/")
         .expect("an Error toast has no expiry");
+}
+
+/// The Fingerprint Pass reports progress and settles its status line and
+/// toast through the pump, mirroring the ReplayGain pass.
+#[test]
+fn fingerprint_pass_progress_and_outcomes_reach_the_signals() {
+    let mut app = start_probe();
+    app.wait_for("text:/^fingerprint none$/")
+        .expect("empty fingerprint status");
+    app.wait_for("text:/^fingerprint-progress 0\\/0$/")
+        .expect("idle fingerprint progress");
+
+    app.press("id:fingerprint-progress")
+        .expect("fingerprint progress moves");
+    app.wait_for("text:/^fingerprint-progress 4\\/10$/")
+        .expect("fingerprint progress landed");
+
+    app.press("id:fingerprint-clean")
+        .expect("clean fingerprint report");
+    app.wait_for("text:/^fingerprint Fingerprint pass: analyzed 3, skipped 0, failed 0$/")
+        .expect("fingerprint status landed");
+    app.wait_for(
+        "text:/toast Success Fingerprint pass complete 3 analyzed \\(2 ready, 1 too short, 0 unreadable\\), 0 skipped in 1/",
+    )
+    .expect("fingerprint success toast landed");
+
+    app.press("id:fingerprint-failed")
+        .expect("failed fingerprint report");
+    app.wait_for(
+        "text:/^fingerprint Fingerprint pass: analyzed 1, skipped 0, failed 1, pending match 2 \\(cancelled\\): unreadable$/",
+    )
+    .expect("fingerprint failure status landed");
+    app.wait_for(
+        "text:/toast Warning Fingerprint pass complete 1 analyzed \\(1 ready, 0 too short, 0 unreadable\\), 0 skipped in 1/",
+    )
+    .expect("fingerprint warning toast landed");
 }
 
 /// A pass with nothing skipped settles Success with both counts, while the

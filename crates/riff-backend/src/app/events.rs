@@ -47,6 +47,7 @@ pub enum NoticeSource {
     Settings,
     System,
     ReplayGain,
+    Fingerprint,
 }
 
 #[derive(Debug, Clone, PartialEq)]

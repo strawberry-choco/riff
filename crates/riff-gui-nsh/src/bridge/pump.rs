@@ -1,6 +1,6 @@
 //! The pump: one 16 ms poller on the engine thread. At runtime the
 //! sidebar's selection handlers join it as writers of the
-//! [`UiState`](crate::bridge::state::UiState) signals (N5's nav signal, N6's
+//! [`UiState`] signals (N5's nav signal, N6's
 //! selection), and the list row-press handler joins for the selection; in
 //! debug builds the fixture's variant switcher and the readout's toggles
 //! also write, from the same thread. The invariant the plan states is

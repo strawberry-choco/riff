@@ -81,7 +81,10 @@ fn snapshot() -> ProcessResources {
         let system: u64 = fields.get(12)?.parse().ok()?;
         // SAFETY: sysconf is a thread-safe query with no pointer arguments.
         let hertz = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
-        let hertz = if hertz > 0 { hertz as u64 } else { 100 };
+        let hertz = u64::try_from(hertz)
+            .ok()
+            .filter(|&hz| hz > 0)
+            .unwrap_or(100);
         Some(user.saturating_add(system).saturating_mul(1_000_000_000) / hertz)
     }
 

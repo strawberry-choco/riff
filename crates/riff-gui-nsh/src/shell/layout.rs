@@ -20,7 +20,9 @@ use riff_backend::domain::{PlaylistId, SmartPlaylistKind};
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
-use crate::model::{NavView, OpenedList, SettingsPage, StageKind};
+#[cfg(debug_assertions)]
+use crate::model::SettingsPage;
+use crate::model::{NavView, OpenedList, StageKind};
 use crate::screens::library::folders;
 use crate::theme::tokens;
 

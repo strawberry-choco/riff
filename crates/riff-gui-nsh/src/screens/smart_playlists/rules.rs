@@ -871,7 +871,7 @@ mod tests {
     fn choosing_a_field_makes_the_row_answerable() {
         let mut row = RuleDraft::blank();
         assert!(!row.field_chosen);
-        assert!(row.value_widgets().is_empty());
+        assert_eq!(row.value_widgets(), []);
         assert_eq!(row.value(), Ok(None));
 
         row.choose_field(MatchableField::Artist);
@@ -1587,7 +1587,7 @@ mod tests {
         );
         row.negated = true;
 
-        assert!(row.value_widgets().is_empty());
+        assert_eq!(row.value_widgets(), []);
         assert_eq!(
             row.value(),
             Ok(None),

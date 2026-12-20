@@ -698,7 +698,7 @@ mod tests {
     #[test]
     fn query_track_override_parses_and_selects() {
         let tracks = parse_query_tracks("100000, 500000,1000000,100000").expect("parse");
-        assert_eq!(tracks, vec![100000, 500000, 1000000]);
+        assert_eq!(tracks, vec![100_000, 500_000, 1_000_000]);
         assert!(parse_query_tracks("").is_err());
         assert!(parse_query_tracks("0").is_err());
 

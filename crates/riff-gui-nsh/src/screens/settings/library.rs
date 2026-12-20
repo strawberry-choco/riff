@@ -1,5 +1,7 @@
 //! The Library page: the registered paths with their readiness and watch
-//! states, the add path field, rescan, remove, and Clear Library.
+//! states, the add path field, rescan, remove, Clear Library, and the
+//! Duplicate detection card (library-wide coverage and the manual
+//! Fingerprint Pass control).
 
 use nsh_base::input;
 use nsh_core::prelude::*;
@@ -57,6 +59,7 @@ pub fn page(model: Stored<UiModel>, state: UiState) -> AnyElement {
                 .into_element(),
             ],
         ))
+        .child(duplicates_card(model, state))
         .child(dynamic(move || clear_band(model, state)))
         .child(status_line(
             state.palette,
@@ -64,6 +67,54 @@ pub fn page(model: Stored<UiModel>, state: UiState) -> AnyElement {
             "settings-status",
         ))
         .into_element()
+}
+
+/// The Duplicate detection card: the library-wide coverage line and the
+/// manual Fingerprint Pass control with live progress and settled status.
+/// Starting a pass is always the listener's explicit press — opening the
+/// page never starts one. The projection is read by the pump while this page
+/// shows, always for the library-wide scope.
+fn duplicates_card(model: Stored<UiModel>, state: UiState) -> AnyElement {
+    let palette = state.palette;
+    section(
+        state,
+        "settings-library-duplicates",
+        "Duplicate detection",
+        [
+            dynamic(move || {
+                let coverage = state.duplicates.get().coverage;
+                text(crate::screens::duplicate_tracks::coverage_line(&coverage))
+                    .role_label()
+                    .text_color(move || palette.get().ink_2)
+                    .test_id("settings-duplicate-coverage")
+                    .into_element()
+            })
+            .into_element(),
+            dynamic(move || {
+                let coverage = state.duplicates.get().coverage;
+                crate::screens::duplicate_tracks::pass_control(
+                    model,
+                    state,
+                    &coverage,
+                    "settings-duplicate-pass",
+                    "settings-duplicate-cancel",
+                    "settings-duplicate-progress",
+                    crate::components::button::Density::Standard,
+                )
+                .into_element()
+            })
+            .into_element(),
+            dynamic(move || {
+                status_line(
+                    palette,
+                    state.fingerprint_status.get(),
+                    "settings-duplicate-status",
+                )
+            })
+            .into_element(),
+        ],
+    )
+    .into_element()
 }
 
 /// The typed add field and its Add control (the N14 picker writes the same

@@ -61,6 +61,9 @@ pub struct UiModel {
     /// its detail without reading the nav signal. One slot, because one list
     /// stands open (see [`crate::model::OpenedList`]).
     pub(crate) open: Option<crate::model::OpenedList>,
+    /// The title bar's Tools control: the chrome action measures it so the
+    /// floating menu opens anchored under the control.
+    pub(crate) tools: nsh_core::element::ElementRef,
 }
 
 impl UiModel {
@@ -87,6 +90,7 @@ impl UiModel {
             scroll_memory: ScrollMemory::default(),
             pump: PumpCache::new(),
             open: None,
+            tools: nsh_core::element::element_ref(),
         }
     }
 
@@ -107,8 +111,10 @@ impl UiModel {
 /// while the session held another.
 pub(crate) fn set_view_mode(model: Stored<UiModel>, state: UiState, mode: ViewMode) {
     // A view-mode move names the stage's occupant, so it closes the Smart
-    // Playlist editor the same way a sidebar row does.
+    // Playlist editor and the Duplicate Tracks occupant the same way a
+    // sidebar row does.
     crate::screens::smart_playlists::editor::close(state);
+    state.duplicate_open.set(false);
     let nav = state.nav;
     let mut view = nav.get();
     model.with(|m| {

@@ -19,9 +19,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::model::{
-    AppearanceMode, CustomListRow, LibraryPathView, NavView, PlaybackView, PlaylistDetail,
-    SettingsPage, SettingsSnapshot, SidebarView, SmartListDetail, StageKind, StageRows, TagDraft,
-    TagEditTarget,
+    AppearanceMode, CustomListRow, DuplicateView, LibraryPathView, NavView, PlaybackView,
+    PlaylistDetail, SettingsPage, SettingsSnapshot, SidebarView, SmartListDetail, StageKind,
+    StageRows, TagDraft, TagEditTarget,
 };
 use crate::screens::smart_playlists::rules::{RuleProblem, SmartDraft};
 use crate::theme::Palette;
@@ -353,6 +353,23 @@ pub struct UiState {
     /// The Fingerprint Pass's decode progress and settled status line.
     pub fingerprint_progress: Signal<(usize, usize)>,
     pub fingerprint_status: Signal<Option<String>>,
+    /// Whether the Fingerprint Pass worker is currently running.
+    pub fingerprint_running: Signal<bool>,
+    /// Whether the Duplicate Tracks stage occupant is showing. The stage
+    /// branch reads this ahead of the nav's View, so Back returns to the
+    /// previous occupant; the Tools control's active tint and the sidebar's
+    /// inactive rows read it too.
+    pub duplicate_open: Signal<bool>,
+    /// The Duplicate Tracks scope: `None` = All folders, `Some(root)` = one
+    /// registered Library Path. The pump and the stage's immediate refresh
+    /// read it to choose the projection scope.
+    pub duplicate_scope: Signal<Option<PathBuf>>,
+    /// The selected Duplicate Group's index in the projection's group list,
+    /// clamped by the pump when the list shrinks.
+    pub duplicate_selected: Signal<usize>,
+    /// The Duplicate Tracks projection (groups + coverage) for the active
+    /// scope, as the pump or an immediate refresh last read it.
+    pub duplicates: Signal<DuplicateView>,
     /// The `ReplayGain` pass's force switch (session state, like the egui
     /// Settings surface's).
     pub pass_force: Signal<bool>,
@@ -441,6 +458,11 @@ impl UiState {
             pass_status: signal(None),
             fingerprint_progress: signal((0, 0)),
             fingerprint_status: signal(None),
+            fingerprint_running: signal(false),
+            duplicate_open: signal(false),
+            duplicate_scope: signal(None),
+            duplicate_selected: signal(0),
+            duplicates: signal(DuplicateView::default()),
             pass_force: signal(false),
         }
     }

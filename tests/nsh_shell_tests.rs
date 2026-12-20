@@ -487,10 +487,10 @@ fn arrows_reach_every_section_and_enter_activates() {
     let mut app = Headless::start(desktop()).unwrap();
     app.wait_for("id:sidebar-view").unwrap();
 
-    // From nothing: the twelve chrome slots (Search, Info, Previous, Play,
-    // Next, Shuffle, Repeat, Queue, Mute, Expand, Shortcuts, Settings), then
-    // the sidebar's first row — All Tracks — then Artists.
-    for _ in 0..12 {
+    // From nothing: the thirteen chrome slots (Search, Info, Previous, Play,
+    // Next, Shuffle, Repeat, Queue, Mute, Expand, Shortcuts, Tools, Settings),
+    // then the sidebar's first row — All Tracks — then Artists.
+    for _ in 0..13 {
         app.press_key("down").unwrap();
     }
     app.press_key("down").unwrap();
@@ -517,7 +517,7 @@ fn arrows_reach_every_section_and_enter_activates() {
     app.wait_for("text:/library_section: AllTracks/").unwrap();
 }
 
-/// A toast appends the fourteenth chrome slot: thirteen Downs land on Toast,
+/// A toast appends the fifteenth chrome slot: fourteen Downs land on Toast,
 /// Enter dismisses the newest card, and the cursor clamps back to Settings.
 #[test]
 fn the_toast_slot_follows_the_stack_and_enter_dismisses() {
@@ -526,7 +526,7 @@ fn the_toast_slot_follows_the_stack_and_enter_dismisses() {
     app.press("id:toast-push").unwrap();
     app.wait_for("id:toast-card").unwrap();
 
-    for _ in 0..13 {
+    for _ in 0..14 {
         app.press_key("down").unwrap();
     }
     app.press_key("enter").unwrap();
@@ -539,13 +539,13 @@ fn the_toast_slot_follows_the_stack_and_enter_dismisses() {
         .expect("the clamped cursor's next Enter opens Settings");
 }
 
-/// With no toast, the last chrome slot is Settings: twelve Downs and Enter
+/// With no toast, the last chrome slot is Settings: thirteen Downs and Enter
 /// still open Settings, never a phantom Toast slot.
 #[test]
 fn an_empty_stack_leaves_the_last_chrome_slot_at_settings() {
     let mut app = Headless::start(toast_desktop()).unwrap();
     app.wait_for("id:player-bar").unwrap();
-    for _ in 0..12 {
+    for _ in 0..13 {
         app.press_key("down").unwrap();
     }
     app.press_key("enter").unwrap();
@@ -1023,6 +1023,8 @@ pub(crate) fn MissingRowProbeApp() -> impl IntoElement {
         track_number: None,
         duration: Some(Duration::from_secs(61)),
         favorite: true,
+        file_path: "/music/gone.wav".to_owned(),
+        format: "WAV".to_owned(),
         missing: true,
     };
     view().flex_1().flex_col().p(px(8.0)).child(row_of(
@@ -1055,6 +1057,8 @@ pub(crate) fn RowModesProbeApp() -> impl IntoElement {
         track_number: Some(3),
         duration: Some(Duration::from_secs(61)),
         favorite: false,
+        file_path: format!("/music/row-{index}.wav"),
+        format: "WAV".to_owned(),
         missing: false,
     };
     let row = |mode: RowMode, index: usize| {
@@ -1075,6 +1079,11 @@ pub(crate) fn RowModesProbeApp() -> impl IntoElement {
             view()
                 .test_id("row-playlist")
                 .child(row(RowMode::Playlist, 4)),
+        )
+        .child(
+            view()
+                .test_id("row-duplicate")
+                .child(row(RowMode::Duplicate, 0)),
         )
 }
 
@@ -1367,6 +1376,19 @@ fn a_row_draws_the_columns_its_context_names() {
     );
     app.wait_for("id:row-playlist >> text:5")
         .expect("the place in the list, not the tag");
+
+    // A Duplicate Tracks row tells copies apart by file path and format,
+    // not by the artist and album the group already names.
+    assert_eq!(count(&app, "id:row-duplicate >> id:row-cover"), 0);
+    assert_eq!(count(&app, "id:row-duplicate >> id:row-number"), 0);
+    assert_eq!(count(&app, "id:row-duplicate >> id:row-artist"), 0);
+    assert_eq!(count(&app, "id:row-duplicate >> id:row-album"), 0);
+    assert_eq!(count(&app, "id:row-duplicate >> id:row-path"), 1);
+    assert_eq!(count(&app, "id:row-duplicate >> id:row-format"), 1);
+    app.wait_for("id:row-duplicate >> text:/row-0\\.wav/")
+        .expect("the copy's file path");
+    app.wait_for("id:row-duplicate >> text:WAV")
+        .expect("the copy's format");
 }
 
 /// The favorite column is a press target, not the 16 px glyph alone: the
@@ -1424,12 +1446,12 @@ fn the_traversal_reaches_the_list_and_enter_selects() {
         "the inspector is a selection's, not the window's"
     );
 
-    // Through the chrome ring (12) and the sidebar's first row, then Right
+    // Through the chrome ring (13) and the sidebar's first row, then Right
     // into the flat stage's first column; the step reveals the focused row
     // and Enter selects it — asserted by the selection's own facts, not by
     // row 0's text (which the mount already shows): the readout mounts, and
     // the focused row's band paints.
-    for _ in 0..(12 + 1) {
+    for _ in 0..(13 + 1) {
         app.press_key("down").unwrap();
     }
     app.press_key("right").unwrap();
@@ -2213,9 +2235,9 @@ fn the_genres_walk_reaches_the_tracks() {
 }
 
 /// Steps the traversal from nothing into the active stage's last non-empty
-/// column: the twelve chrome slots, the sidebar's first row, then Right.
+/// column: the thirteen chrome slots, the sidebar's first row, then Right.
 fn focus_browse_stage(app: &mut Headless) {
-    for _ in 0..(12 + 1) {
+    for _ in 0..(13 + 1) {
         app.press_key("down").unwrap();
     }
     app.press_key("right").unwrap();
@@ -3085,10 +3107,10 @@ fn start_folders() -> Headless {
     app
 }
 
-/// Steps from nothing through the twelve chrome slots and the first sidebar
+/// Steps from nothing through the thirteen chrome slots and the first sidebar
 /// row into the tree's root row.
 fn focus_folder_root(app: &mut Headless) {
-    for _ in 0..(12 + 1) {
+    for _ in 0..(13 + 1) {
         app.press_key("down").unwrap();
     }
     app.press_key("right").unwrap();
@@ -3448,7 +3470,7 @@ fn a_stage_switch_clears_the_list_focus() {
     let mut app = start_browse();
     app.wait_for("text:Neon One").expect("the flat list primed");
 
-    for _ in 0..(12 + 9) {
+    for _ in 0..(13 + 9) {
         app.press_key("down").unwrap();
     }
     app.press_key("right").unwrap();
@@ -3672,8 +3694,8 @@ fn tab_focus_paints_the_palette_ring_on_chrome_sidebar_and_rows() {
             "the search field keeps its geometry when the ring appears in {mode}"
         );
 
-        // The question-mark control and the Settings gear are the next Tab
-        // stops and paint the same token.
+        // The question-mark control, the Tools wrench and the Settings gear
+        // are the next Tab stops and paint the same token.
         let help = app.screen().id("id:shortcuts-open").unwrap();
         let help_bounds = bounds_of(&app, help);
         app.press_key("tab").unwrap();
@@ -3687,6 +3709,21 @@ fn tab_focus_paints_the_palette_ring_on_chrome_sidebar_and_rows() {
             bounds_of(&app, focused),
             help_bounds,
             "the shortcuts button keeps its geometry when the ring appears in {mode}"
+        );
+
+        let tools = app.screen().id("id:tools-open").unwrap();
+        let tools_bounds = bounds_of(&app, tools);
+        app.press_key("tab").unwrap();
+        let focused = app.screen().id("id:tools-open").unwrap();
+        assert_eq!(
+            top_border(&borders, focused),
+            expected,
+            "the Tools wrench's Tab ring paints in {mode}"
+        );
+        assert_eq!(
+            bounds_of(&app, focused),
+            tools_bounds,
+            "the Tools wrench keeps its geometry when the ring appears in {mode}"
         );
 
         let gear = app.screen().id("id:settings-open").unwrap();
@@ -3737,9 +3774,9 @@ fn an_arrow_step_leaves_native_focus_so_enter_owns_the_cursor() {
         ring_color(riff_gui_nsh::theme::Palette::dark()),
     );
 
-    // Twelve chrome slots, then the sidebar's first row: the arrow cursor
+    // Thirteen chrome slots, then the sidebar's first row: the arrow cursor
     // lands on Artists while the stale native focus is still All Tracks.
-    for _ in 0..(12 + 2) {
+    for _ in 0..(13 + 2) {
         app.press_key("down").unwrap();
     }
     app.press_key("enter").unwrap();
@@ -4028,10 +4065,10 @@ fn step_to_chrome(app: &mut Headless, index: usize) {
     }
 }
 
-/// Steps from nothing through the twelve chrome slots and the sidebar's first
-/// row into the flat stage, then down to `row`.
+/// Steps from nothing through the thirteen chrome slots and the sidebar's
+/// first row into the flat stage, then down to `row`.
 fn focus_flat_row(app: &mut Headless, row: usize) {
-    for _ in 0..(12 + 1) {
+    for _ in 0..(13 + 1) {
         app.press_key("down").unwrap();
     }
     app.press_key("right").unwrap();
@@ -4250,7 +4287,7 @@ fn enter_on_the_settings_slot_opens_settings() {
     let mut app = Headless::start(actions_desktop()).unwrap();
     app.wait_for("id:player-bar").unwrap();
 
-    step_to_chrome(&mut app, 11);
+    step_to_chrome(&mut app, 12);
     app.press_key("enter").unwrap();
     app.wait_for("id:settings")
         .expect("Enter on the Settings gear opens Settings");
@@ -4741,7 +4778,7 @@ fn open_playlist(app: &mut Headless) {
 fn focus_list_row(app: &mut Headless, row: usize) {
     app.press_key("escape").unwrap();
     app.press_key("escape").unwrap();
-    for _ in 0..(12 + 1) {
+    for _ in 0..(13 + 1) {
         app.press_key("down").unwrap();
     }
     app.press_key("right").unwrap();
@@ -5451,7 +5488,7 @@ fn has_focus_command(app: &Headless, id: NodeId) -> bool {
 fn opening_settings_from_the_keyboard_focuses_the_rail_and_a_pointer_open_does_not() {
     let mut app = Headless::start(actions_desktop()).unwrap();
     app.wait_for("id:player-bar").unwrap();
-    step_to_chrome(&mut app, 11);
+    step_to_chrome(&mut app, 12);
     app.clear_commands();
     app.press_key("enter").unwrap();
     app.wait_for("id:settings").unwrap();
@@ -5486,7 +5523,7 @@ fn opening_settings_from_the_keyboard_focuses_the_rail_and_a_pointer_open_does_n
 fn escape_closes_settings_and_enter_reopens_from_the_same_slot() {
     let mut app = Headless::start(actions_desktop()).unwrap();
     app.wait_for("id:player-bar").unwrap();
-    step_to_chrome(&mut app, 11);
+    step_to_chrome(&mut app, 12);
     app.press_key("enter").unwrap();
     app.wait_for("id:settings").unwrap();
 

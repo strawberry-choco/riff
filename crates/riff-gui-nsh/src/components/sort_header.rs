@@ -260,7 +260,7 @@ enum FieldSpan {
 /// the one column no listing sorts — and Time holds the duration's own box at
 /// the tail so the label and the digits share a right edge.
 pub fn track_header(model: Stored<UiModel>, state: UiState, mode: RowMode) -> impl IntoElement {
-    let number_column = mode != RowMode::Library;
+    let number_column = matches!(mode, RowMode::Album | RowMode::Playlist);
     let mut cells: Vec<AnyElement> = Vec::with_capacity(7);
     cells.push(order_control(model, state, number_column).into_element());
     match mode {
@@ -279,6 +279,12 @@ pub fn track_header(model: Stored<UiModel>, state: UiState, mode: RowMode) -> im
             cells.push(view().w(px(tokens::ROW_COVER)).into_element());
             cells.push(field_cell(model, state, SortField::Title).into_element());
             cells.push(field_cell(model, state, SortField::Artist).into_element());
+        }
+        // The Duplicate Tracks stage draws its own detail column with the
+        // evidence line and no sort bar; the arm keeps the header's match
+        // exhaustive without inventing a control the stage never mounts.
+        RowMode::Duplicate => {
+            cells.push(field_cell(model, state, SortField::Title).into_element());
         }
     }
     // The tail mirrors the row's: the playing marker's held-open column,

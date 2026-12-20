@@ -35,8 +35,9 @@ use riff_backend::app::MutexExt;
 use riff_backend::app::ScanOutcome;
 use riff_backend::app::events::{BackendEvent, NoticePayload};
 use riff_backend::app::state::{
-    LibraryStatus, PlaybackSession, PlaybackState, RepeatMode, TrackSort,
+    LibraryStatus, PlaybackSession, PlaybackState, RepeatMode, TrackSort, ViewMode,
 };
+use riff_backend::app::views::{DuplicateCoverage, DuplicateGroupView, DuplicateScope};
 use riff_backend::composition::AppRuntime;
 
 use crate::bridge::covers::{CoverArrival, CoverCache};
@@ -44,8 +45,8 @@ use crate::bridge::runtime::UiModel;
 use crate::bridge::state::UiState;
 use crate::bridge::toasts::ToastEvent;
 use crate::model::{
-    CoverViews, EntityView, ListWindow, PlaybackView, PlaylistRow, SettingsSnapshot, SidebarView,
-    StageKind, StageRows, TagEditTarget, album_rows, entity_rows, stage_plan_parts,
+    CoverViews, DuplicateView, EntityView, ListWindow, PlaybackView, PlaylistRow, SettingsSnapshot,
+    SidebarView, StageKind, StageRows, TagEditTarget, album_rows, entity_rows, stage_plan_parts,
 };
 
 /// How far ahead of the current track the projection's Up Next window is
@@ -93,6 +94,10 @@ struct TickOutcome {
     pass_status: Option<String>,
     fingerprint_progress: Option<(usize, usize)>,
     fingerprint_status: Option<String>,
+    fingerprint_running: Option<bool>,
+    /// The Duplicate Tracks projection for the active scope, written only
+    /// when the group list's identity or the coverage moved.
+    duplicates: Option<DuplicateView>,
     /// The tag batch's inline line: progress after a drained outcome, or the
     /// settled line when the last one arrives.
     tag_status: Option<String>,
@@ -170,7 +175,13 @@ pub(crate) struct PumpCache {
     pass_status: Option<String>,
     fingerprint_progress: (usize, usize),
     fingerprint_status: Option<String>,
+    fingerprint_running: bool,
     cache_status: Option<String>,
+    /// The Duplicate Tracks projection the last tick read: the scope it was
+    /// read for, the group list's identity and the coverage.
+    duplicate_groups: Option<Arc<[DuplicateGroupView]>>,
+    duplicate_coverage: DuplicateCoverage,
+    duplicate_scope: Option<DuplicateScope>,
     /// The tag edit batch the last tick drained.
     pub(crate) tag: TagBatch,
 }
@@ -203,7 +214,11 @@ impl PumpCache {
             pass_status: None,
             fingerprint_progress: (0, 0),
             fingerprint_status: None,
+            fingerprint_running: false,
             cache_status: None,
+            duplicate_groups: None,
+            duplicate_coverage: DuplicateCoverage::default(),
+            duplicate_scope: None,
             tag: TagBatch::default(),
         }
     }
@@ -322,6 +337,10 @@ pub fn install(model: Stored<UiModel>) {
     let sigs = model.with(|m| m.state);
     set_interval(TICK, move || {
         crate::bridge::toasts::sweep(sigs, nsh_core::time::now());
+        let duplicate_open = sigs.duplicate_open.get_untracked();
+        let duplicate_scope = sigs.duplicate_scope.get_untracked();
+        let settings_library = sigs.nav.get_untracked().view_mode == ViewMode::Settings
+            && sigs.settings_page.get_untracked() == crate::model::SettingsPage::Library;
         let outcome = model.with(|m| {
             let open = m.open.clone();
             tick(
@@ -332,6 +351,11 @@ pub fn install(model: Stored<UiModel>) {
                 &mut m.list_window,
                 &mut m.album_rows,
                 open.as_ref(),
+                DuplicateRead {
+                    open: duplicate_open,
+                    scope: duplicate_scope,
+                    read: duplicate_open || settings_library,
+                },
             )
         });
         // Every write below is outside the borrow: `set` notifies bindings
@@ -419,6 +443,19 @@ pub fn install(model: Stored<UiModel>) {
         if let Some(status) = outcome.fingerprint_status {
             sigs.fingerprint_status.set(Some(status));
         }
+        if let Some(running) = outcome.fingerprint_running {
+            sigs.fingerprint_running.set(running);
+        }
+        if let Some(view) = outcome.duplicates {
+            let groups = view.groups.clone();
+            sigs.duplicates.set(view);
+            let len = groups.len();
+            let selected = sigs.duplicate_selected.get_untracked();
+            let clamped = if len == 0 { 0 } else { selected.min(len - 1) };
+            if clamped != selected {
+                sigs.duplicate_selected.set(clamped);
+            }
+        }
         if let Some(status) = outcome.tag_status {
             sigs.tag_status.set(Some(status));
         }
@@ -475,6 +512,17 @@ fn status_line(saved: usize, failures: &[String]) -> String {
     )
 }
 
+/// What the tick should do about the Duplicate Tracks projection: whether the
+/// stage occupant is open (its scope applies), the stage's scope, and whether
+/// any surface that shows the projection is visible. When not reading, the
+/// cache stays as it was so unrelated screens pay no store query.
+#[derive(Clone)]
+struct DuplicateRead {
+    open: bool,
+    scope: Option<PathBuf>,
+    read: bool,
+}
+
 /// One tick: read the backend, decide what moved, return the writes.
 #[allow(clippy::too_many_lines)]
 fn tick(
@@ -485,6 +533,7 @@ fn tick(
     list_window: &mut ListWindow,
     album_rows_out: &mut Vec<Arc<riff_backend::domain::Track>>,
     open: Option<&crate::model::OpenedList>,
+    duplicate: DuplicateRead,
 ) -> TickOutcome {
     let mut outcome = TickOutcome {
         playback: None,
@@ -512,6 +561,8 @@ fn tick(
         pass_status: None,
         fingerprint_progress: None,
         fingerprint_status: None,
+        fingerprint_running: None,
+        duplicates: None,
         tag_status: None,
         tag_close: None,
         track_sort: None,
@@ -1030,6 +1081,38 @@ fn tick(
     if fingerprint_progress != cache.fingerprint_progress {
         cache.fingerprint_progress = fingerprint_progress;
         outcome.fingerprint_progress = Some(fingerprint_progress);
+    }
+    let fingerprint_running = rt.fingerprints.is_running();
+    if fingerprint_running != cache.fingerprint_running {
+        cache.fingerprint_running = fingerprint_running;
+        outcome.fingerprint_running = Some(fingerprint_running);
+    }
+    // The Duplicate Tracks projection: only a surface that shows it pays for
+    // the read. The stage occupant uses its selected scope; the Settings card
+    // is always library-wide. The projection's second read (coverage) is the
+    // same cached scoped view, so the pair costs one build.
+    if duplicate.read {
+        let scope = if duplicate.open {
+            duplicate
+                .scope
+                .map_or(DuplicateScope::All, DuplicateScope::Root)
+        } else {
+            DuplicateScope::All
+        };
+        let groups = rt.session_views.duplicate_groups(&scope);
+        let coverage = rt.session_views.duplicate_coverage(&scope);
+        let moved = cache
+            .duplicate_groups
+            .as_ref()
+            .is_none_or(|held| !Arc::ptr_eq(held, &groups))
+            || cache.duplicate_coverage != coverage
+            || cache.duplicate_scope.as_ref() != Some(&scope);
+        if moved {
+            cache.duplicate_groups = Some(Arc::clone(&groups));
+            cache.duplicate_coverage = coverage;
+            cache.duplicate_scope = Some(scope);
+            outcome.duplicates = Some(DuplicateView { groups, coverage });
+        }
     }
     if let Some(report) = rt.fingerprints.poll() {
         let severity = if report.failed > 0 || report.cancelled {

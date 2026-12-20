@@ -67,6 +67,7 @@ fn part_width() -> f32 {
 
 /// Start a fresh draft and open the editor.
 pub fn create_new(state: UiState) {
+    crate::screens::duplicate_tracks::close(state);
     let draft = SmartDraft::new();
     state.smart_draft.set(Some(draft.clone()));
     state.smart_saved.set(Some(draft));
@@ -82,6 +83,7 @@ pub fn create_new(state: UiState) {
 
 /// Load a saved list into the draft and open the editor.
 pub fn edit_list(model: Stored<UiModel>, state: UiState, id: riff_backend::domain::PlaylistId) {
+    crate::screens::duplicate_tracks::close(state);
     let name = state
         .custom_lists
         .get()

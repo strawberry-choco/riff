@@ -142,6 +142,9 @@ fn dismiss_screen(model: Stored<UiModel>, state: UiState) -> bool {
     if crate::screens::now_playing::dismiss_escape(model, state) {
         return true;
     }
+    if crate::screens::duplicate_tracks::dismiss_escape(model, state) {
+        return true;
+    }
     if crate::screens::settings::dismiss_escape(model, state) {
         return true;
     }

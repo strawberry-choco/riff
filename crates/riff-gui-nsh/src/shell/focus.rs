@@ -33,6 +33,7 @@ pub(crate) enum ChromeSlot {
     Mute,
     Expand,
     Shortcuts,
+    Tools,
     Settings,
     Toast,
 }
@@ -41,7 +42,7 @@ impl ChromeSlot {
     /// Every chrome control, in paint order — the order the cursor walks.
     /// The bars paint the slots up to `Settings`; the stack's `Toast` slot
     /// is appended after them.
-    pub(crate) const ALL: [Self; 14] = [
+    pub(crate) const ALL: [Self; 15] = [
         Self::Search,
         Self::Info,
         Self::Previous,
@@ -54,6 +55,7 @@ impl ChromeSlot {
         Self::Mute,
         Self::Expand,
         Self::Shortcuts,
+        Self::Tools,
         Self::Settings,
         Self::Toast,
     ];
@@ -146,7 +148,21 @@ pub(crate) fn shape(state: &UiState) -> Shape {
     // The lists are stages of the Library view only: Settings, Now Playing
     // and the smart-list editor take the stage without one, so a list left
     // open behind them must not publish rows the cursor can land on.
-    let stage_rows = if nav.view_mode != ViewMode::Library || state.smart_editing.get() {
+    let stage_rows = if state.duplicate_open.get() {
+        let view = state.duplicates.get();
+        let len = view.groups.len();
+        if len == 0 {
+            Vec::new()
+        } else {
+            let selected = state.duplicate_selected.get().min(len - 1);
+            vec![
+                len,
+                view.groups
+                    .get(selected)
+                    .map_or(0, |group| group.tracks.len()),
+            ]
+        }
+    } else if nav.view_mode != ViewMode::Library || state.smart_editing.get() {
         Vec::new()
     } else {
         match nav.open.as_ref() {
@@ -424,19 +440,20 @@ mod tests {
                 ChromeSlot::Mute,
                 ChromeSlot::Expand,
                 ChromeSlot::Shortcuts,
+                ChromeSlot::Tools,
                 ChromeSlot::Settings,
             ]
         );
-        assert_eq!(chrome_slots(false, false, false).len(), 12);
-        assert_eq!(chrome_slots(true, false, false).len(), 13);
-        assert_eq!(chrome_slots(false, true, false).len(), 11);
+        assert_eq!(chrome_slots(false, false, false).len(), 13);
+        assert_eq!(chrome_slots(true, false, false).len(), 14);
+        assert_eq!(chrome_slots(false, true, false).len(), 12);
         assert_eq!(
             chrome_slots(false, false, true).last().copied(),
             Some(ChromeSlot::Toast),
             "the toast slot is appended after Settings"
         );
-        assert_eq!(chrome_slots(false, false, true).len(), 13);
-        assert_eq!(chrome_slots(true, true, true).len(), 13);
+        assert_eq!(chrome_slots(false, false, true).len(), 14);
+        assert_eq!(chrome_slots(true, true, true).len(), 14);
         assert_eq!(
             chrome_slots(true, false, false)[5],
             ChromeSlot::Stop,

@@ -16,7 +16,7 @@ use riff_backend::app::state::{
 };
 use riff_backend::app::store::SortDirection;
 use riff_backend::app::traits::{ReplayGainTags, TagEdit};
-use riff_backend::app::views::SessionViews;
+use riff_backend::app::views::{DuplicateCoverage, DuplicateGroupView, SessionViews};
 use riff_backend::domain::{Album, PlaylistId, SmartPlaylistKind, Track, TrackId};
 
 /// One playback snapshot, exactly the plan's lines 200-213.
@@ -649,6 +649,31 @@ impl PartialEq for SmartListDetail {
         self.kind == other.kind
             && self.name == other.name
             && Arc::ptr_eq(&self.tracks, &other.tracks)
+    }
+}
+
+/// The Duplicate Tracks projection as the pump last read it: the verified
+/// groups in the selected scope and that scope's coverage. Equality is the
+/// `Arc`'s pointer identity (a refetched group list means fresh `Track`
+/// rows) plus the coverage counters, mirroring [`PlaybackView`].
+#[derive(Debug, Clone)]
+pub struct DuplicateView {
+    pub groups: Arc<[DuplicateGroupView]>,
+    pub coverage: DuplicateCoverage,
+}
+
+impl PartialEq for DuplicateView {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.groups, &other.groups) && self.coverage == other.coverage
+    }
+}
+
+impl Default for DuplicateView {
+    fn default() -> Self {
+        Self {
+            groups: Arc::from([]),
+            coverage: DuplicateCoverage::default(),
+        }
     }
 }
 

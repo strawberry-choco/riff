@@ -7,6 +7,7 @@ pub mod bridge_readout;
 #[cfg(debug_assertions)]
 pub mod dev_tokens;
 
+pub mod duplicate_tracks;
 pub mod inspector;
 pub mod library;
 pub mod now_playing;

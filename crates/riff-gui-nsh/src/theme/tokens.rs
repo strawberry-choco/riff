@@ -218,6 +218,9 @@ pub const ROW_NUMBER_W: f32 = 24.0;
 /// one box for both, so the digits and the column's name share a right
 /// edge. Five 12 px tabular glyphs fit, the widest a `m:ss` length reaches.
 pub const ROW_DURATION_W: f32 = 44.0;
+/// Width of a duplicate row's format cell: three upper-case glyphs fit
+/// comfortably at the row's 12 px label role.
+pub const ROW_FORMAT_W: f32 = 44.0;
 /// Width of the playing marker's column in a track row: held open in every
 /// row so a playing track never narrows its own text cells (and the header
 /// can name Time over the durations' fixed edge).

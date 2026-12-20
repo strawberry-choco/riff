@@ -116,6 +116,8 @@ pub enum Icon {
     VolumeHigh,
     /// Lucide `volume-x`.
     VolumeMuted,
+    /// Lucide `wrench`, the title bar's Tools control.
+    Wrench,
 }
 
 impl Icon {
@@ -163,6 +165,7 @@ impl Icon {
         Icon::TriangleAlert,
         Icon::VolumeHigh,
         Icon::VolumeMuted,
+        Icon::Wrench,
     ];
 
     /// The vendored asset stem (the `assets/icons/` name).
@@ -211,6 +214,7 @@ impl Icon {
             Icon::TriangleAlert => "triangle-alert",
             Icon::VolumeHigh => "volume-2",
             Icon::VolumeMuted => "volume-x",
+            Icon::Wrench => "wrench",
         }
     }
 
@@ -265,6 +269,7 @@ impl Icon {
             Icon::TriangleAlert => include_str!("../../assets/icons/triangle-alert.svg"),
             Icon::VolumeHigh => include_str!("../../assets/icons/volume-2.svg"),
             Icon::VolumeMuted => include_str!("../../assets/icons/volume-x.svg"),
+            Icon::Wrench => include_str!("../../assets/icons/wrench.svg"),
         }
     }
 

@@ -462,10 +462,11 @@ fn nav_row(
     let id = row_id(&row);
     let label = row.label.clone();
     let active_target = row.target.clone();
-    let active = move || is_active(state.nav.get(), &active_target);
+    let active = move || is_active(state.nav.get(), state.duplicate_open.get(), &active_target);
     let hover_active = active.clone();
     let label_target = row.target.clone();
-    let label_active = move || is_active(state.nav.get(), &label_target);
+    let label_active =
+        move || is_active(state.nav.get(), state.duplicate_open.get(), &label_target);
     let selected_a11y = active.clone();
     let press_target = row.target.clone();
     let menu_target = row.target.clone();
@@ -574,7 +575,10 @@ fn custom_list_menu(model: Stored<UiModel>, state: UiState, id: PlaylistId, at: 
 /// browse mode does and no list is opened over it; a list row while the
 /// Library view stands and that list is the one opened. No row is active
 /// while Settings stands, whatever list was left open behind it.
-fn is_active(nav: NavView, target: &SidebarTarget) -> bool {
+fn is_active(nav: NavView, duplicate_open: bool, target: &SidebarTarget) -> bool {
+    if duplicate_open {
+        return false;
+    }
     match target {
         SidebarTarget::Section(section) => {
             nav.view_mode == ViewMode::Library
@@ -630,9 +634,11 @@ pub(crate) fn activate(model: Stored<UiModel>, at: usize) {
 /// same line — there is no second slot to forget.
 pub(crate) fn apply(model: Stored<UiModel>, target: SidebarTarget) {
     let state = model.with(|m| m.signals());
-    // Every row press closes the rule editor: it occupies the stage, and the
-    // row names the surface that takes it back.
+    // Every row press closes the rule editor and the Duplicate Tracks
+    // occupant: they occupy the stage, and the row names the surface that
+    // takes it back.
     crate::screens::smart_playlists::editor::close(state);
+    crate::screens::duplicate_tracks::close(state);
     let nav_signal = state.nav;
     let mut nav = nav_signal.get();
     // Every row lands on the Library view; a playlist row keeps the needle

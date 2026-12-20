@@ -79,7 +79,8 @@ pub fn install(model: Stored<UiModel>) -> impl IntoElement {
     normalize_focus(state, position);
     let nav = state.nav;
     let editing = state.smart_editing;
-    let branch = computed(move || ShellBranch::of(&nav.get(), editing.get()));
+    let duplicate_open = state.duplicate_open;
+    let branch = computed(move || ShellBranch::of(&nav.get(), editing.get(), duplicate_open.get()));
     // Now Playing's own answer to "is the queue panel wanted here": a memo on
     // the one field that decides it, so a selection or a stage switch with
     // the panel open never rebuilds — and resets — the panel's own list.
@@ -208,6 +209,9 @@ fn queue_layer(
 /// place instead of remounting every column.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum ShellBranch {
+    /// The Duplicate Tracks occupant on the stage. It wins over whichever
+    /// View the nav names, so Back returns to the previous occupant.
+    DuplicateTracks,
     /// The Smart Playlist editor on the stage: the `+` route's new draft or a
     /// saved list's Edit. It is a stage occupant of its own, so it wins over
     /// whichever View the nav names.
@@ -222,7 +226,10 @@ enum ShellBranch {
 }
 
 impl ShellBranch {
-    fn of(nav: &NavView, smart_editing: bool) -> Self {
+    fn of(nav: &NavView, smart_editing: bool, duplicate_open: bool) -> Self {
+        if duplicate_open {
+            return Self::DuplicateTracks;
+        }
         if smart_editing {
             return Self::SmartEditor;
         }
@@ -264,6 +271,9 @@ fn middle(
         .flex_row()
         .child(sidebar::panel(model, state, focus))
         .child(dynamic(move || match branch.get() {
+            ShellBranch::DuplicateTracks => {
+                crate::screens::duplicate_tracks::screen(model, state, focus).into_element()
+            }
             ShellBranch::SmartEditor => {
                 crate::screens::smart_playlists::editor::screen(model, state).into_element()
             }
@@ -317,6 +327,11 @@ fn normalize_focus(state: UiState, position: Signal<Option<super::Slot>>) {
         // The folder tree's flattened targets are the shape its cursor is
         // clamped against: a query, an expansion or a refresh rewrites them.
         let _ = state.folder_targets.get();
+        // The Duplicate Tracks occupant changes the stage shape on open/close
+        // and whenever its group list or selection moves.
+        let _ = state.duplicate_open.get();
+        let _ = state.duplicates.get();
+        let _ = state.duplicate_selected.get();
         let switched = last_nav.replace(Some(nav.clone())) != Some(nav.clone());
         let at = position.get_untracked();
         let shape = super::shape(&state);
@@ -414,6 +429,7 @@ fn keyboard(
         // Enter or Space arrives.
         anchor.focus();
         if let Some(super::Slot::Stage { row, .. }) = next
+            && !state.duplicate_open.get_untracked()
             && !folders::reveal_focused(tree, state, row)
             // The shell's one ref is the flat listing's. A browse stage's
             // columns each reveal their own row (the column's local effect),

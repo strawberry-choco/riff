@@ -57,6 +57,12 @@ pub struct TrackRowView {
     /// `None` paints the dash (unknown duration).
     pub duration: Option<Duration>,
     pub favorite: bool,
+    /// The file's location on disk as a person reads it; empty for a row
+    /// whose listing does not show it.
+    pub file_path: String,
+    /// The file's format (its upper-case extension); empty when unknown or
+    /// when the listing does not show it.
+    pub format: String,
     /// A track the store lists whose file is gone. The flat All Tracks
     /// listing carries only scanned-and-present rows, so the list fills
     /// this `false`; the marker's proof is a synthetic row (recorded in the
@@ -79,6 +85,8 @@ impl TrackRowView {
             track_number: track.metadata.track_number,
             duration: track.duration,
             favorite: track.favorite,
+            file_path: crate::model::display_path(&track.file_path),
+            format: format_label(&track.file_path),
             // A row that resolved to a store row is present by definition;
             // the marker is a dangling entry's, and its caller sets it.
             missing: false,
@@ -111,6 +119,8 @@ impl TrackRowView {
             track_number: None,
             duration: None,
             favorite: false,
+            file_path: String::new(),
+            format: String::new(),
             missing,
         }
     }
@@ -139,6 +149,9 @@ pub enum RowMode {
     /// position carries the list's order, the art and the artist name each
     /// entry, and the album column would be noise.
     Playlist,
+    /// A Duplicate Group's copies: the title, then the facts that tell one
+    /// copy from another — file path, format and duration.
+    Duplicate,
 }
 
 impl RowMode {
@@ -153,6 +166,7 @@ impl RowMode {
                 .track_number
                 .map_or_else(|| "-".to_owned(), |number| number.to_string()),
             Self::Playlist => row.index.saturating_add(1).to_string(),
+            Self::Duplicate => String::new(),
         }
     }
 }
@@ -221,6 +235,8 @@ pub fn row_of_in(
     let menu_playlist = playlist;
     let cover_facts = facts.clone();
     let number_facts = facts.clone();
+    let path_facts = facts.clone();
+    let format_facts = facts.clone();
     let missing_facts = facts.clone();
     let focused = {
         let facts = facts.clone();
@@ -240,10 +256,10 @@ pub fn row_of_in(
     // from everywhere.
     let mut cells: Vec<AnyElement> = Vec::with_capacity(5);
     cells.push(favorite_cell(model, state, heart_facts).into_element());
-    if mode != RowMode::Library {
+    if matches!(mode, RowMode::Album | RowMode::Playlist) {
         cells.push(number_cell(palette, mode, number_facts).into_element());
     }
-    if mode != RowMode::Album {
+    if mode != RowMode::Album && mode != RowMode::Duplicate {
         cells.push(cover_cell(model, state, cover_facts).into_element());
     }
     cells.push(
@@ -254,6 +270,8 @@ pub fn row_of_in(
             title_facts,
             artist_facts,
             album_facts,
+            path_facts,
+            format_facts,
         )
         .into_element(),
     );
@@ -267,7 +285,7 @@ pub fn row_of_in(
         .px(px(tokens::SPACE_SM))
         .rounded(px(tokens::RADIUS_SM))
         .test_id("track-row")
-        .label(move || composed_label(&label_facts(), label_playing()))
+        .label(move || composed_label(&label_facts(), mode, label_playing()))
         .accessibility_state(move || AccessibilityState {
             selected: selected_a11y(),
             ..AccessibilityState::default()
@@ -319,6 +337,15 @@ pub fn row_of_in(
     // colour wins either way; the `focus_visible` variant still wins while
     // a native Tab focus holds the row.
     crate::shell::ring_when(crate::shell::tab_ring(row, palette), focused, palette)
+}
+
+/// The file's format: its upper-case extension, or empty when the path
+/// carries none.
+fn format_label(path: &std::path::Path) -> String {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .map(str::to_uppercase)
+        .unwrap_or_default()
 }
 
 /// The row's art: the 32 px tile the library and playlist listings lead
@@ -405,6 +432,7 @@ pub(crate) fn text_tooltip(
 /// cell grows from a zero basis so only the factors divide the space. The
 /// listing header heads these cells with the same factors, which is what
 /// keeps every label over its own column.
+#[allow(clippy::too_many_arguments)]
 fn columns(
     palette: Signal<crate::theme::Palette>,
     playing: impl Fn() -> bool + Clone + 'static,
@@ -412,6 +440,8 @@ fn columns(
     title: impl Fn() -> TrackRowView + Clone + 'static,
     artist: impl Fn() -> TrackRowView + Clone + 'static,
     album: impl Fn() -> TrackRowView + Clone + 'static,
+    path: impl Fn() -> TrackRowView + Clone + 'static,
+    format: impl Fn() -> TrackRowView + Clone + 'static,
 ) -> impl IntoElement {
     let mut cells: Vec<AnyElement> = Vec::with_capacity(3);
     let title_tip = title.clone();
@@ -439,7 +469,37 @@ fn columns(
             )
             .into_element(),
     );
-    if mode != RowMode::Album {
+    if mode == RowMode::Duplicate {
+        let path_tip = path.clone();
+        cells.push(
+            text(move || path().file_path)
+                .flex_grow(tokens::COLUMN_GROW[1])
+                .flex_shrink(1.0)
+                .basis(px(0.0))
+                .role_label()
+                .truncate()
+                .text_color(move || palette.get().ink_2)
+                .test_id("row-path")
+                .tooltip(
+                    dynamic(move || {
+                        text_tooltip(palette, "row-path-tooltip", path_tip().file_path)
+                            .into_element()
+                    })
+                    .into_element(),
+                )
+                .into_element(),
+        );
+        cells.push(
+            text(move || format().format)
+                .w(px(tokens::ROW_FORMAT_W))
+                .role_label()
+                .truncate()
+                .text_color(move || palette.get().ink_3)
+                .test_id("row-format")
+                .into_element(),
+        );
+    }
+    if mode != RowMode::Album && mode != RowMode::Duplicate {
         let artist_tip = artist.clone();
         cells.push(
             text(move || artist().artist)
@@ -490,16 +550,25 @@ fn columns(
 /// The row's composed accessible name: the columns it paints, then the
 /// states it paints. The heart stays its own checkable stop, so a reader
 /// hears the row as one line and then the control that changes it.
-fn composed_label(row: &TrackRowView, playing: bool) -> String {
-    let mut parts: Vec<String> = Vec::with_capacity(7);
+fn composed_label(row: &TrackRowView, mode: RowMode, playing: bool) -> String {
+    let mut parts: Vec<String> = Vec::with_capacity(8);
     if !row.title.is_empty() {
         parts.push(row.title.clone());
     }
-    if !row.artist.is_empty() {
-        parts.push(row.artist.clone());
-    }
-    if !row.album.is_empty() {
-        parts.push(row.album.clone());
+    if mode == RowMode::Duplicate {
+        if !row.file_path.is_empty() {
+            parts.push(row.file_path.clone());
+        }
+        if !row.format.is_empty() {
+            parts.push(row.format.clone());
+        }
+    } else {
+        if !row.artist.is_empty() {
+            parts.push(row.artist.clone());
+        }
+        if !row.album.is_empty() {
+            parts.push(row.album.clone());
+        }
     }
     parts.push(crate::components::time::duration(row.duration));
     if row.favorite {
@@ -715,6 +784,8 @@ mod tests {
             track_number,
             duration: Some(Duration::from_secs(201)),
             favorite: false,
+            file_path: format!("/music/{index}.wav"),
+            format: "WAV".to_owned(),
             missing: false,
         }
     }
@@ -755,14 +826,28 @@ mod tests {
         let mut row = view_at(0, None);
         row.favorite = true;
         assert_eq!(
-            composed_label(&row, true),
+            composed_label(&row, RowMode::Library, true),
             "A Track, An Artist, An Album, 3:21, favorite, playing"
         );
         row.missing = true;
         assert_eq!(
-            composed_label(&row, false),
+            composed_label(&row, RowMode::Library, false),
             "A Track, An Artist, An Album, 3:21, favorite, missing"
         );
-        assert_eq!(composed_label(&TrackRowView::blank(0), false), "-");
+        assert_eq!(
+            composed_label(&TrackRowView::blank(0), RowMode::Library, false),
+            "-"
+        );
+    }
+
+    #[test]
+    fn a_duplicate_row_names_the_path_and_format_instead_of_the_artist_and_album() {
+        let row = view_at(0, None);
+        assert_eq!(row.format, "WAV");
+        assert_eq!(
+            composed_label(&row, RowMode::Duplicate, false),
+            "A Track, /music/0.wav, WAV, 3:21"
+        );
+        assert_eq!(RowMode::Duplicate.number(&row), "");
     }
 }

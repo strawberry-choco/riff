@@ -814,10 +814,83 @@ mod tests {
             report.first_failure
         );
         assert_eq!(report.matched, count);
-        assert_eq!(
-            report.verified_pairs, 1,
-            "the pair across the page boundary"
-        );
+        assert_eq!(report.verified_pairs, 1, "the pair across the page boundary");
         assert_eq!(store.duplicate_edges().expect("edges").len(), 1);
+    }
+
+    #[test]
+    fn refingerprinting_one_side_restores_the_edge_on_the_next_pass() {
+        let (_dir, mut store) = fresh_store();
+        let fingerprinter = ChromaprintFingerprinter::new();
+        let corpus = corpus_dir().join("audio");
+        let a = PathBuf::from("C:/music/a.flac");
+        let b = PathBuf::from("C:/music/b.flac");
+        seed_track(&mut store, &a, "A");
+        seed_track(&mut store, &b, "B");
+        seed_fingerprint(&mut store, &fingerprinter, &corpus.join("main.flac"), &a);
+        seed_fingerprint(&mut store, &fingerprinter, &corpus.join("main.flac"), &b);
+
+        let first = {
+            let mut mutations = store.clone();
+            match_pending_observed(
+                &fingerprinter,
+                &store.clone(),
+                &mut mutations,
+                CURRENT_ALGORITHM_VERSION,
+                &AtomicBool::new(false),
+                &mut |_, _| {},
+                &mut |_, _| {},
+            )
+        };
+        assert_eq!(first.verified_pairs, 1);
+        assert_eq!(store.duplicate_edges().expect("edges").len(), 1);
+
+        // Re-fingerprint B: delete+insert cascades the edge and leaves B
+        // unmatched, while A stays matched and is not re-selected.
+        seed_fingerprint(&mut store, &fingerprinter, &corpus.join("main.flac"), &b);
+        assert!(
+            store.duplicate_edges().expect("edges").is_empty(),
+            "the re-fingerprint cascades the incident edge"
+        );
+        assert!(
+            store
+                .fingerprint_metadata(&TrackId::from_path(&a))
+                .expect("metadata")
+                .expect("row")
+                .matched
+        );
+        assert!(
+            !store
+                .fingerprint_metadata(&TrackId::from_path(&b))
+                .expect("metadata")
+                .expect("row")
+                .matched
+        );
+
+        // The next pass indexes A (already matched) against pending B and
+        // restores the edge.
+        let second = {
+            let mut mutations = store.clone();
+            match_pending_observed(
+                &fingerprinter,
+                &store.clone(),
+                &mut mutations,
+                CURRENT_ALGORITHM_VERSION,
+                &AtomicBool::new(false),
+                &mut |_, _| {},
+                &mut |_, _| {},
+            )
+        };
+        assert_eq!(second.failed, 0, "{:?}", second.first_failure);
+        assert_eq!(second.matched, 1);
+        assert_eq!(second.verified_pairs, 1);
+        let edges = store.duplicate_edges().expect("edges");
+        assert_eq!(edges.len(), 1);
+        assert_eq!(edges[0].track_a, TrackId::from_path(&a));
+        assert_eq!(edges[0].track_b, TrackId::from_path(&b));
+        let mut views = views_over(&store);
+        let groups = views.duplicate_groups(&DuplicateScope::All);
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].copy_count(), 2);
     }
 }

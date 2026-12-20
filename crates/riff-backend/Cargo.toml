@@ -56,6 +56,9 @@ tempfile = "3.8"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 lofty = "0.25.4"
+# The perf example's `duplicates.views.first_read` case registers a SQLite
+# authorizer to prove the projection never reads the fingerprint BLOB column.
+rusqlite = { version = "0.40.2", features = ["hooks"] }
 
 [target.'cfg(windows)'.dev-dependencies]
 windows-sys = { version = "0.59", features = [

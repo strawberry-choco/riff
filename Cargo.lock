@@ -3388,6 +3388,7 @@ dependencies = [
  "riff-library",
  "riff-persistence",
  "riff-playback",
+ "rusqlite",
  "serde",
  "serde_json",
  "tempfile",

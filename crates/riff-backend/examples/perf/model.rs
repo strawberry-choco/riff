@@ -87,7 +87,7 @@ impl Profile {
         }
     }
 
-    /// The duplicates matching dataset sizes.
+    /// The duplicates matching and projection dataset sizes.
     pub fn duplicates_tracks(self) -> &'static [usize] {
         match self {
             Self::Smoke => &SMOKE_DUPLICATES_TRACKS,
@@ -254,6 +254,7 @@ pub enum FingerprintKind {
 #[derive(Debug, Clone, Copy)]
 pub enum DuplicatesKind {
     Match { tracks: usize },
+    Views { tracks: usize },
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -465,12 +466,20 @@ const FINGERPRINT_SPECS: [CaseSpec; 2] = [
     },
 ];
 
-const DUPLICATES_SPECS: [CaseSpec; 1] = [CaseSpec {
-    id: "duplicates.match",
-    group: "duplicates",
-    suite: Suite::Duplicates,
-    kind: CaseKind::Duplicates(DuplicatesKind::Match { tracks: 0 }),
-}];
+const DUPLICATES_SPECS: [CaseSpec; 2] = [
+    CaseSpec {
+        id: "duplicates.match",
+        group: "duplicates",
+        suite: Suite::Duplicates,
+        kind: CaseKind::Duplicates(DuplicatesKind::Match { tracks: 0 }),
+    },
+    CaseSpec {
+        id: "duplicates.views.first_read",
+        group: "duplicates",
+        suite: Suite::Duplicates,
+        kind: CaseKind::Duplicates(DuplicatesKind::Views { tracks: 0 }),
+    },
+];
 
 const METADATA_SPECS: [CaseSpec; 6] = [
     CaseSpec {
@@ -619,13 +628,17 @@ pub fn cases_for_query_tracks(profile: Profile, query_tracks: &[usize]) -> Vec<C
         }
     }
     for spec in DUPLICATES_SPECS {
-        let CaseKind::Duplicates(DuplicatesKind::Match { .. }) = spec.kind else {
+        let CaseKind::Duplicates(kind) = spec.kind else {
             unreachable!("duplicates registry holds only duplicate kinds");
         };
         for &tracks in profile.duplicates_tracks() {
+            let kind = match kind {
+                DuplicatesKind::Match { .. } => DuplicatesKind::Match { tracks },
+                DuplicatesKind::Views { .. } => DuplicatesKind::Views { tracks },
+            };
             cases.push(Case::from_spec(
                 CaseSpec {
-                    kind: CaseKind::Duplicates(DuplicatesKind::Match { tracks }),
+                    kind: CaseKind::Duplicates(kind),
                     ..spec
                 },
                 format!("tracks={tracks}"),

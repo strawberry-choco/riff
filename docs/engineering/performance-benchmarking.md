@@ -25,6 +25,7 @@ cargo run --release -p riff-backend --example perf -- run --suite scan --profile
 cargo run --release -p riff-backend --example perf -- run --suite queries --profile core --filter views.first_read
 cargo run --release -p riff-backend --example perf -- run --suite metadata --profile smoke
 cargo run --release -p riff-backend --example perf -- run --suite fingerprint --profile smoke
+cargo run --release -p riff-backend --example perf -- run --suite duplicates --filter views.first_read --profile core
 
 # Custom query sizes. Pass one size per process when measuring resources.
 cargo run --release -p riff-backend --example perf -- run --suite queries --profile full --query-tracks 1000000 --runs 1
@@ -42,7 +43,7 @@ Useful options on `run`:
 | Option | Effect |
 |---|---|
 | `--profile smoke\|core\|full` | Selects dataset sizes, sample count, and default suites. Default: `core`. |
-| `--suite scan\|queries\|metadata\|fingerprint\|all` | Overrides the profile's default suites. |
+| `--suite scan\|queries\|metadata\|fingerprint\|duplicates\|all` | Overrides the profile's default suites. |
 | `--runs N` | Overrides the profile's sample count for every case. Use 5 or more for a close before/after decision. |
 | `--query-tracks N[,N...]` | Overrides the query dataset sizes for this run. Scan, metadata, and fingerprint keep the profile sizes. |
 | `--filter SUBSTR` | Runs only cases whose stable ID contains `SUBSTR`. |
@@ -74,6 +75,7 @@ Each case has a stable `id` and a `dataset`. The pair is the identity used for c
 | `fingerprint` | `fingerprint.extract` | `tracks=3,formats=flac,mp3,aac,rounds=8` | Fingerprints real FLAC, MP3, and AAC Tracks copied from the committed Gate 0 corpus through `ChromaprintFingerprinter`, 8 rounds per sample (24 Tracks, 360 s of audio). Records seconds/Track, real-time factor, raw/compressed shape, and failures in the notes. |
 | `fingerprint` | `fingerprint.storage` | `tracks=N` | Populates the production `track_fingerprints` table through `apply_fingerprint_batch` at 10,000 and 50,000 Tracks in a fresh store per sample, with the compressed fingerprint of one real ~3-minute WAV built from the Gate 0 corpus recordings. Records compressed bytes per Track, checkpointed `riff.sqlite3` growth, and total DB size in `result_bytes` and the notes. |
 | `duplicates` | `duplicates.match` | `tracks=N` | Copies a cached store seeded with distinct 3-minute-shaped compressed fingerprints per Track (every 100th Track copies its predecessor), then times production blocking, decompression, full verification, and `apply_match_batch` commits. Records candidate pairs, verified pairs, SQLite reads, wall time, and peak RSS; verifies every seeded pair was a candidate and verified and the candidate count stays below the Gate 0 bound. |
+| `duplicates` | `duplicates.views.first_read` | `tracks=N` | Opens a fresh store connection over a cached store seeded with 3-copy Duplicate Groups, distinct ready/matched Tracks, pending-match, pending-fingerprint, too-short, and unreadable rows, then times `SessionViews` construction plus the first `duplicate_groups` and `duplicate_coverage` reads. Verifies exact group count, size, members, order, title, artist, and evidence plus coverage totals. Registers a SQLite authorizer (with a `fingerprint_record` positive control) proving the first read reads no `track_fingerprints.fingerprint` BLOB column. Warm read time for 1,000 cached `duplicate_groups` + `duplicate_coverage` pairs and the result counts live in `notes`. |
 
 The query fixtures contain `N/200` artists, 10 albums per artist, and 20 tracks per album, with deterministic metadata. The scan fixtures are tiny untagged WAV files in the same `artist/album/track` layout. The metadata suite can generate tagged WAVs and a 300 KB embedded cover payload. That payload tests metadata and scan cost only; it is not a real JPEG decode and does not exercise the cover service.
 
@@ -83,7 +85,7 @@ Every case checks its own result before a sample counts as valid. A scan must re
 
 Each run record stores a `process` block with wall time, CPU time, peak working set, and peak commit charge. The operating system supplies the peaks. A field is absent when the platform cannot report it. The numbers cover the whole process, including fixture generation. Run one dataset per process with `--query-tracks` when you need per-size peaks.
 
-Scan and query measurements also store `result_bytes`. A scan case records the checkpointed store size in bytes. A query case records the fixture store size. Cases that only walk or read metadata leave it empty. The human table shows the value in the `result` column. `fingerprint.storage` records the checkpointed database size after populating the fingerprint rows; its compressed bytes per Track and growth over the tracks-only baseline live in `notes` because the run-record schema has one `result_bytes` slot. `duplicates.match` additionally fills the optional `candidate_pairs`, `verified_pairs`, `sqlite_reads`, and `peak_rss_bytes` fields (run-record schema 3).
+Scan and query measurements also store `result_bytes`. A scan case records the checkpointed store size in bytes. A query case records the fixture store size. Cases that only walk or read metadata leave it empty. The human table shows the value in the `result` column. `fingerprint.storage` records the checkpointed database size after populating the fingerprint rows; its compressed bytes per Track and growth over the tracks-only baseline live in `notes` because the run-record schema has one `result_bytes` slot. `duplicates.match` additionally fills the optional `candidate_pairs`, `verified_pairs`, `sqlite_reads`, and `peak_rss_bytes` fields (run-record schema 3). `duplicates.views.first_read` records its warm read time, group and coverage counts, BLOB-read proof counts, and metadata-read count in `notes`; its timed samples are the first projection read.
 
 ## Fixtures, results, and definitions
 
@@ -129,6 +131,7 @@ Microbenchmarks for pure functions belong in a separate `cargo bench` suite when
 - The fingerprint and duplicates suites are explicit (`--suite fingerprint`, `--suite duplicates`); they are not in any profile's default suites because the 50,000-row cases write or copy large stores at core/full. `fingerprint.extract` copies the three ~2 MB FLAC/MP3/AAC corpus fixtures once under the perf fixtures directory and repeats them across 8 rounds per sample.
 - `fingerprint.storage` stores one compressed fingerprint of a real ~3-minute WAV assembled from the Gate 0 corpus recordings in every Track row; it measures storage growth and per-Track bytes for a realistic 3-minute fingerprint, not decode.
 - `duplicates.match` seeds synthetic Tracks with deterministic distinct 3-minute-shaped fingerprints (compressed through the production adapter) plus seeded exact-copy groups, and times production matching within the fixed Gate 0 time, RSS, and candidate-count budgets.
+- `duplicates.views.first_read` seeds one 3-copy Duplicate Group per 100 Tracks (clique edges with fixed confidence and overlap), 93 distinct ready/matched Tracks, one ready row awaiting matching, one Track with no fingerprint row, one too-short row, and one unreadable row per 100 Tracks. Every ready row carries a non-null compressed BLOB drawn from an eight-sequence pool so a BLOB scan would be observable; the case measures the `SessionViews` projection seam, not UI frame time. The first-read sample includes opening the store connection's projections (`SessionViews::new`), while the fresh connection's SQLite page cache is warm from the fixture's earlier checkpointed write.
 - The suite does not yet measure playback decoding, cover resolution and decoding, tag editing, ReplayGain measurement, app startup, or UI frame and scroll time. Existing probes for the UI live in `tests/nsh_perf_fixture.rs` and the ignored `n6_scroll_drive` test; they use a mock store or a fixture selected by `RIFF_N3_STORE` and are not part of this harness.
 
 The suite also runs each sample in the same process. A fresh store and fresh `SessionViews` isolate the application state under test, but allocator state and compiler code layout remain. If case-to-case variance becomes a blocker, the next step is process isolation for each trial, as CodSpeed does for microbenchmarks, rather than adding more samples to a noisy setup.

@@ -10,6 +10,7 @@
 //! re-export surface.
 
 pub use riff_library::app::traits::{
-    AudioFormatInfo, CoverLoader, DecodedCover, FilesystemWatch, MetadataReader, MetadataWriter,
-    ReplayGainTags, ReplayGainWriter, RequestedSize, TagEdit,
+    AudioFingerprinter, AudioFormatInfo, CoverLoader, DecodedCover, FilesystemWatch,
+    FingerprintOutcome, MetadataReader, MetadataWriter, ReplayGainTags, ReplayGainWriter,
+    RequestedSize, TagEdit, TrackFingerprint,
 };

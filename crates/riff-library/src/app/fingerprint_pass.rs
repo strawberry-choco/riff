@@ -22,6 +22,7 @@
 //! keeps every batch it already committed; resumption is running it again.
 
 use crate::app::decode_lane::DecodeLane;
+use crate::app::duplicate_detection::matching::{MatchReport, match_pending};
 use crate::app::errors::LibraryError;
 use crate::app::store::{
     FingerprintMetadata, FingerprintMutationStore, FingerprintQueryStore, FingerprintStatus,
@@ -152,9 +153,15 @@ pub struct FingerprintPassReport {
     pub unreadable: usize,
     /// Tracks whose current row needed no work.
     pub skipped: usize,
-    /// Tracks whose current `ready` row is awaiting matching (`matched = 0`);
-    /// left for the matching phase, never decoded again.
+    /// Tracks whose current `ready` row is still awaiting matching
+    /// (`matched = 0`) after this pass, including rows committed ready in
+    /// this pass. Zero when matching completed; non-zero when the pass was
+    /// cancelled or a commit failed, so the next pass resumes them.
     pub match_pending: usize,
+    /// Pending Tracks whose matching batch committed in this pass.
+    pub matched: usize,
+    /// Verified duplicate edges committed in this pass.
+    pub edges_committed: usize,
     /// Tracks whose decode, stamp read, or batch commit failed.
     pub failed: usize,
     /// The first failure's reason, for the outcome report.
@@ -322,9 +329,11 @@ impl FingerprintPass {
     }
 
     /// Run one library-wide pass to completion (or cancellation), reporting
-    /// progress as `(done, total)` decode completions. Everything the pass
+    /// progress as `(done, total)` decode completions followed by matching
+    /// progress over the Tracks still awaiting matching. Everything the pass
     /// already committed stays committed when it comes back cancelled or
-    /// partial.
+    /// partial; a cancelled decode phase leaves its ready rows pending
+    /// matching for the next run.
     pub fn run(
         &mut self,
         cancel: &AtomicBool,
@@ -382,7 +391,56 @@ impl FingerprintPass {
             }
         }
         self.flush(&mut batch, &mut report);
+        if report.cancelled {
+            // Rows committed ready in this pass are still pending matching;
+            // leave them for the next run instead of matching a partial
+            // selection.
+            report.match_pending += report.ready;
+            return report;
+        }
+        let decode_done = done;
+        let decode_total = total;
+        let match_report = match_pending(
+            self.fingerprinter.as_ref(),
+            self.fingerprint_queries.as_ref(),
+            self.fingerprint_mutations.as_mut(),
+            self.algorithm_version,
+            cancel,
+            &mut |match_done, match_total| {
+                progress(decode_done + match_done, decode_total + match_total);
+            },
+        );
+        report.match_pending = match_report.pending_remaining;
+        report.matched = match_report.matched;
+        report.edges_committed = match_report.edges_committed;
+        report.failed += match_report.failed;
+        if report.first_failure.is_none() {
+            report.first_failure = match_report.first_failure;
+        }
+        if match_report.cancelled {
+            report.cancelled = true;
+        }
         report
+    }
+
+    /// Match every current-version `ready` Track still awaiting matching,
+    /// without decoding anything, while holding the shared decode lane.
+    /// The benchmark drives this seam to measure production matching.
+    pub fn match_pending(
+        &mut self,
+        cancel: &AtomicBool,
+        mut progress: impl FnMut(usize, usize),
+    ) -> MatchReport {
+        let decode_lane = self.decode_lane.clone();
+        let _decode_guard = decode_lane.acquire();
+        match_pending(
+            self.fingerprinter.as_ref(),
+            self.fingerprint_queries.as_ref(),
+            self.fingerprint_mutations.as_mut(),
+            self.algorithm_version,
+            cancel,
+            &mut progress,
+        )
     }
 
     /// Current coverage counts over the Library: one Track-id read and one
@@ -632,20 +690,23 @@ mod tests {
         }
 
         fn compress_fingerprint(&self, raw: &[u32]) -> Result<Vec<u8>, LibraryError> {
-            Ok(raw
-                .iter()
-                .map(|value| u8::try_from(*value).unwrap_or(0))
-                .collect())
+            Ok(raw.iter().flat_map(|value| value.to_le_bytes()).collect())
         }
 
         fn decompress_fingerprint(&self, compressed: &[u8]) -> Result<Vec<u32>, LibraryError> {
-            Ok(compressed.iter().map(|value| u32::from(*value)).collect())
+            Ok(compressed
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|chunk| u32::from_le_bytes(*chunk))
+                .collect())
         }
     }
 
     #[derive(Default)]
     struct FakeMutations {
         batches: Vec<Vec<FingerprintWrite>>,
+        match_batches: Vec<(Vec<DuplicateEdge>, Vec<TrackId>)>,
         generation: StoreGeneration,
         fail: bool,
     }
@@ -679,6 +740,10 @@ mod tests {
             self.0.lock().unwrap().batches.clone()
         }
 
+        fn match_batches(&self) -> Vec<(Vec<DuplicateEdge>, Vec<TrackId>)> {
+            self.0.lock().unwrap().match_batches.clone()
+        }
+
         fn generation(&self) -> StoreGeneration {
             self.0.lock().unwrap().generation.clone()
         }
@@ -702,10 +767,20 @@ mod tests {
 
         fn apply_match_batch(
             &mut self,
-            _edges: &[DuplicateEdge],
-            _matched_paths: &[TrackId],
+            edges: &[DuplicateEdge],
+            matched_paths: &[TrackId],
         ) -> Result<usize, StoreError> {
-            Ok(0)
+            let mut state = self.0.lock().unwrap();
+            if state.fail {
+                return Err(StoreError::InvalidOperation("store is dead".to_string()));
+            }
+            if !edges.is_empty() || !matched_paths.is_empty() {
+                state.generation.bump();
+                state
+                    .match_batches
+                    .push((edges.to_vec(), matched_paths.to_vec()));
+            }
+            Ok(edges.len())
         }
 
         fn clear_under(&mut self, _root: &Path) -> Result<usize, StoreError> {
@@ -1205,6 +1280,89 @@ mod tests {
             .expect("the pass runs once the lane is released");
         handle.join().expect("worker ends");
         assert_eq!(report.fingerprinted, 1);
+    }
+
+    fn sequence(len: usize, seed: u64) -> Vec<u32> {
+        let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+        (0..len)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                (state >> 32) as u32
+            })
+            .collect()
+    }
+
+    fn ready_row(path: &str, matched: bool) -> FingerprintMetadata {
+        row(
+            path,
+            FingerprintStatus::Ready,
+            matched,
+            TEST_VERSION,
+            default_stamp(),
+        )
+    }
+
+    #[test]
+    fn match_pending_matches_ready_rows_without_decoding() {
+        let raw = sequence(120, 1);
+        let blob = FakeFingerprinter::new()
+            .compress_fingerprint(&raw)
+            .expect("compress");
+        let ids = ["music/a.flac", "music/b.flac"];
+        let fingerprinter = FakeFingerprinter::new();
+        let mutations = SharedMutations::new();
+        let mut pass = FingerprintPass::new(
+            Box::new(fingerprinter.clone()),
+            Box::new(library_of(&ids)),
+            Box::new(
+                StubFingerprintQueryStore::empty()
+                    .with_metadata(vec![
+                        ready_row("music/a.flac", false),
+                        ready_row("music/b.flac", false),
+                    ])
+                    .with_blob(TrackId("music/a.flac".to_string()), blob.clone())
+                    .with_blob(TrackId("music/b.flac".to_string()), blob),
+            ),
+            Box::new(mutations.clone()),
+            TEST_VERSION,
+            uniform_stamps(&ids),
+            DecodeLane::new(),
+        );
+
+        let report = pass.match_pending(&AtomicBool::new(false), |_, _| {});
+
+        assert!(fingerprinter.calls().is_empty(), "nothing is decoded");
+        assert_eq!(report.verified_pairs, 1);
+        assert_eq!(report.matched, 2);
+        assert_eq!(report.pending_remaining, 0);
+        let batches = mutations.match_batches();
+        assert_eq!(batches.len(), 1);
+        assert_eq!(batches[0].0.len(), 1);
+        assert_eq!(batches[0].1.len(), 2);
+    }
+
+    #[test]
+    fn a_cancelled_decode_phase_leaves_ready_rows_pending_matching() {
+        let ids = ["music/a.flac", "music/b.flac"];
+        let cancel = Arc::new(AtomicBool::new(false));
+        let fingerprinter = FakeFingerprinter::new();
+        let flag = Arc::clone(&cancel);
+        fingerprinter.set_hook(Box::new(move |call| {
+            if call == 1 {
+                flag.store(true, Ordering::Relaxed);
+            }
+        }));
+        let mut wired = wire(&ids, Vec::new(), uniform_stamps(&ids), fingerprinter);
+
+        let report = wired.pass.run(&cancel, no_progress());
+
+        assert!(report.cancelled);
+        assert_eq!(report.fingerprinted, 1);
+        assert_eq!(report.match_pending, 1, "the ready row awaits the next run");
+        assert_eq!(report.matched, 0);
+        assert!(wired.mutations.match_batches().is_empty());
     }
 
     #[test]

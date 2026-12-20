@@ -15,6 +15,7 @@ pub mod views;
 pub use riff_library::app::{
     cover_resolver::CoverResolver,
     cover_service::{COVER_CACHE_CAP, CoverService, CoverWorker, Covers, lru_insert},
+    duplicate_detection::matching::{MATCH_BATCH_SIZE, MATCH_PAGE_SIZE, MatchReport},
     errors::LibraryError,
     fingerprint_pass::{
         FINGERPRINT_BATCH_SIZE, FingerprintCoverage, FingerprintPass, FingerprintPassReport,
@@ -22,8 +23,9 @@ pub use riff_library::app::{
     },
     projection::{
         BrowsingProjection, CustomListDegraded, CustomListKey, CustomPlaylistProjection,
-        FolderProjection, GenreProjection, HitListProjection, HitProjection, PlaylistProjection,
-        SmartPlaylistsProjection, TrackListProjection, WindowedListProjection,
+        DuplicateCoverage, DuplicateGroupView, DuplicateProjection, DuplicateScope,
+        DuplicateSnapshot, FolderProjection, GenreProjection, HitListProjection, HitProjection,
+        PlaylistProjection, SmartPlaylistsProjection, TrackListProjection, WindowedListProjection,
     },
     replaygain_pass::{PassCommand, PassReport, ReplayGainPass},
     scan::build_tracks,
@@ -34,8 +36,8 @@ pub use riff_library::app::{
 /// frontend and integration tests keep their historical
 /// `riff_backend::app::<module>::` import paths across the crate split.
 pub use riff_library::app::{
-    cover_service, decode_lane, fingerprint_pass, playlist_manager, projection, replaygain,
-    replaygain_pass, scan, scan_service,
+    cover_service, decode_lane, duplicate_detection, fingerprint_pass, playlist_manager,
+    projection, replaygain, replaygain_pass, scan, scan_service,
 };
 pub use riff_playback::app::{gapless, playback_coordinator, transport};
 pub use riff_playback::infra::audio_engine;

@@ -1,0 +1,899 @@
+//! The Duplicate Tracks Session Projection (ADR 0002): verified Duplicate
+//! Groups and coverage over stored fingerprints, observing both the
+//! fingerprint generation and the Library generation.
+//!
+//! ## Two generations
+//!
+//! Fingerprint rows and edges move the **fingerprint** generation; Tracks and
+//! folders move the **library** generation. Coverage needs both because new
+//! Tracks change the total while new fingerprints change the numerator, and a
+//! group's resolved `Track` rows embed Library metadata. The projection uses
+//! two [`GenerationCache`]s:
+//!
+//! * the **core snapshot** (BLOB-free metadata plus maximal-clique groups) is
+//!   keyed on the fingerprint generation with the algorithm version in the
+//!   key; and
+//! * the **scoped view** (the scope's groups and coverage) is keyed on the
+//!   library generation with the fingerprint epoch, scope, and algorithm
+//!   version baked into the key.
+//!
+//! Either counter moving therefore drops the affected answer while the other
+//! stands still, and a fresh scoped read issues no store query at all.
+//!
+//! ## Groups are maximal cliques
+//!
+//! A Duplicate Group is a pairwise clique of matching Tracks, not a connected
+//! component: an A-B-C chain where A and C do not match yields the two
+//! two-copy groups `{A, B}` and `{B, C}`, never one three-Track group. Groups
+//! are maximal cliques of size at least two over verified edges whose both
+//! endpoints are `ready`, `matched = 1`, and at the current algorithm version.
+//! Pending, too-short, unreadable, and stale-version rows never enter a group.
+//!
+//! The projection never reads fingerprint BLOBs: it consumes only the
+//! metadata and edge reads, so a first read costs no payload scan.
+
+use crate::app::store::{
+    DuplicateEdge, FingerprintMetadata, FingerprintStatus, GenerationCache, StoreError,
+    StoreGeneration,
+};
+use crate::domain::{Track, TrackId};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+/// The scope a Duplicate Tracks view is filtered to.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum DuplicateScope {
+    /// Every Track in the Library.
+    All,
+    /// Only Tracks under this registered Library Path (folder-prefix
+    /// membership, never a byte prefix: `music` does not contain `music2`).
+    Root(PathBuf),
+}
+
+/// Coverage counts for one Duplicate Tracks scope.
+///
+/// `analyzed` is the number of current-version `ready` rows (matched or
+/// awaiting matching). `pending()` combines Tracks awaiting a fingerprint
+/// (no row or a stale-version row) with current-version rows awaiting
+/// matching. `too_short` and `failed` (`unreadable`) are reported separately
+/// and never appear in groups.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DuplicateCoverage {
+    /// Every Track in the scope.
+    pub total: usize,
+    /// Current-version `ready` rows in the scope (matched plus pending match).
+    pub analyzed: usize,
+    /// Current-version `ready` rows whose matching completed (`matched = 1`).
+    pub matched: usize,
+    /// Tracks in the scope with no row or a stale-version row.
+    pub pending_fingerprint: usize,
+    /// Current-version `ready` rows still awaiting matching (`matched = 0`).
+    pub pending_match: usize,
+    /// Current-version `too_short` rows in the scope.
+    pub too_short: usize,
+    /// Current-version `unreadable` rows in the scope.
+    pub failed: usize,
+}
+
+impl DuplicateCoverage {
+    /// Tracks not yet analyzed: pending fingerprinting plus pending matching.
+    #[must_use]
+    pub const fn pending(&self) -> usize {
+        self.pending_fingerprint + self.pending_match
+    }
+
+    /// Whether every Track in the scope has finished analysis (no pending
+    /// work). Failed and too-short rows count as finished analysis.
+    #[must_use]
+    pub const fn is_complete(&self) -> bool {
+        self.pending() == 0
+    }
+}
+
+/// One verified Duplicate Group, ready to render.
+#[derive(Debug, Clone)]
+pub struct DuplicateGroupView {
+    /// Display title of the group's first Track by path.
+    pub title: String,
+    /// Display artist of the group's first Track by path.
+    pub artist: String,
+    /// The group's Tracks, ordered by path ascending.
+    pub tracks: Arc<[Track]>,
+    /// Lowest pairwise matcher confidence across the clique's edges.
+    pub confidence: f64,
+    /// Lowest pairwise overlap ratio across the clique's edges.
+    pub overlap_ratio: f64,
+}
+
+impl DuplicateGroupView {
+    /// How many copies the group holds (`tracks.len()`).
+    #[must_use]
+    pub fn copy_count(&self) -> usize {
+        self.tracks.len()
+    }
+}
+
+/// Raw fingerprint read handed to the projection: BLOB-free metadata plus the
+/// verified edges. Kept separate from the port so the projection names no
+/// store trait and tests can drive it directly.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct DuplicateSnapshot {
+    /// Every stored fingerprint metadata row (no BLOBs).
+    pub metadata: Vec<FingerprintMetadata>,
+    /// Every verified duplicate edge whose endpoints are ready and matched.
+    pub edges: Vec<DuplicateEdge>,
+}
+
+/// One maximal clique of matching Tracks.
+#[derive(Debug, Clone, PartialEq)]
+struct Clique {
+    tracks: Vec<TrackId>,
+    confidence: f64,
+    overlap_ratio: f64,
+}
+
+/// The fingerprint-generation snapshot: metadata by path and the maximal
+/// cliques built from verified edges.
+#[derive(Debug, Clone)]
+struct CoreSnapshot {
+    metadata: HashMap<TrackId, FingerprintMetadata>,
+    cliques: Vec<Clique>,
+}
+
+/// The key of one scoped view: the fingerprint epoch it was built under, the
+/// scope, and the algorithm version. The cache itself is stamped on the
+/// library generation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ScopedKey {
+    fingerprint_epoch: u64,
+    scope: DuplicateScope,
+    algorithm_version: u32,
+}
+
+/// Cached bundle slot for one scoped view.
+#[derive(Default, Clone)]
+struct ScopedBundle {
+    view: Option<Arc<ScopedView>>,
+}
+
+/// The groups and coverage of one scope at one pair of generations.
+#[derive(Debug, Clone, Default)]
+struct ScopedView {
+    groups: Arc<[DuplicateGroupView]>,
+    coverage: DuplicateCoverage,
+}
+
+/// Session Projection for the Duplicate Tracks view (ADR 0002).
+pub struct DuplicateProjection {
+    core: GenerationCache<u32, CoreBundle>,
+    scoped: GenerationCache<ScopedKey, ScopedBundle>,
+    algorithm_version: u32,
+}
+
+/// Cached bundle slot for the core snapshot keyed on algorithm version.
+#[derive(Default, Clone)]
+struct CoreBundle {
+    snapshot: Option<Arc<CoreSnapshot>>,
+}
+
+/// The default fingerprint algorithm version when the composition root does
+/// not inject one. Matches `CURRENT_ALGORITHM_VERSION` today; composition
+/// injects the adapter's constant so the two cannot drift.
+pub const DEFAULT_ALGORITHM_VERSION: u32 = 1;
+
+impl DuplicateProjection {
+    /// Wire the projection to the fingerprint and Library generation handles
+    /// and the current fingerprint algorithm version.
+    #[must_use]
+    pub fn new(
+        fingerprint_generation: StoreGeneration,
+        library_generation: StoreGeneration,
+        algorithm_version: u32,
+    ) -> Self {
+        Self {
+            core: GenerationCache::new(fingerprint_generation),
+            scoped: GenerationCache::new(library_generation),
+            algorithm_version,
+        }
+    }
+
+    /// The algorithm version whose rows and edges are projected.
+    #[must_use]
+    pub fn algorithm_version(&self) -> u32 {
+        self.algorithm_version
+    }
+
+    /// Change the algorithm version whose rows and edges are projected. The
+    /// version is part of both cache keys, so the next read reloads.
+    pub fn set_algorithm_version(&mut self, algorithm_version: u32) {
+        self.algorithm_version = algorithm_version;
+    }
+
+    /// Load (or reuse) the core snapshot at the observed fingerprint epoch.
+    fn core_snapshot(
+        &mut self,
+        fingerprint_epoch: u64,
+        load_fingerprints: &mut dyn FnMut() -> Result<DuplicateSnapshot, StoreError>,
+    ) -> Result<Arc<CoreSnapshot>, StoreError> {
+        let version = self.algorithm_version;
+        if self.core.holds(fingerprint_epoch, &version)
+            && let Some(snapshot) = self
+                .core
+                .peek()
+                .and_then(|bundle| bundle.snapshot.as_ref())
+                .cloned()
+        {
+            return Ok(snapshot);
+        }
+        let raw = load_fingerprints()?;
+        let snapshot = Arc::new(build_core_snapshot(raw, version));
+        self.core.store(
+            fingerprint_epoch,
+            version,
+            CoreBundle {
+                snapshot: Some(Arc::clone(&snapshot)),
+            },
+        );
+        Ok(snapshot)
+    }
+
+    /// The groups and coverage for `scope` at the observed generations.
+    ///
+    /// A fresh scoped read calls no loader. A load runs the metadata/edge
+    /// read only when the fingerprint epoch moved and the scope's Track-id
+    /// read only when the scoped cache missed; failures propagate without
+    /// stamping either cache.
+    ///
+    /// # Errors
+    /// Propagates loader failures without touching the cache.
+    fn view(
+        &mut self,
+        scope: &DuplicateScope,
+        load_fingerprints: &mut dyn FnMut() -> Result<DuplicateSnapshot, StoreError>,
+        load_scope_ids: &mut dyn FnMut(&DuplicateScope) -> Result<Vec<TrackId>, StoreError>,
+        resolve_track: &mut dyn FnMut(&TrackId) -> Result<Option<Track>, StoreError>,
+    ) -> Result<Arc<ScopedView>, StoreError> {
+        let fingerprint_epoch = self.core.observe();
+        let library_epoch = self.scoped.observe();
+        let key = ScopedKey {
+            fingerprint_epoch,
+            scope: scope.clone(),
+            algorithm_version: self.algorithm_version,
+        };
+        if self.scoped.holds(library_epoch, &key)
+            && let Some(view) = self
+                .scoped
+                .peek()
+                .and_then(|bundle| bundle.view.as_ref())
+                .cloned()
+        {
+            return Ok(view);
+        }
+
+        // Load before committing either cache: a failing read leaves the
+        // previous entries intact so the next frame retries.
+        let core = self.core_snapshot(fingerprint_epoch, load_fingerprints)?;
+        let scope_ids = load_scope_ids(scope)?;
+        let scope_set: HashSet<&str> = scope_ids.iter().map(|id| id.0.as_str()).collect();
+        let coverage = coverage_for(&scope_ids, &core.metadata, self.algorithm_version);
+        let mut groups: Vec<DuplicateGroupView> = Vec::new();
+        for clique in &core.cliques {
+            if !clique
+                .tracks
+                .iter()
+                .all(|id| scope_set.contains(id.0.as_str()))
+            {
+                continue;
+            }
+            let mut tracks: Vec<Track> = Vec::with_capacity(clique.tracks.len());
+            let mut complete = true;
+            for id in &clique.tracks {
+                if let Some(track) = resolve_track(id)? {
+                    tracks.push(track);
+                } else {
+                    complete = false;
+                    break;
+                }
+            }
+            if !complete || tracks.len() < 2 {
+                continue;
+            }
+            let first = &tracks[0];
+            groups.push(DuplicateGroupView {
+                title: first.metadata.display_title(&first.file_path),
+                artist: first.metadata.display_artist(),
+                tracks: tracks.into(),
+                confidence: clique.confidence,
+                overlap_ratio: clique.overlap_ratio,
+            });
+        }
+        let view = Arc::new(ScopedView {
+            groups: groups.into(),
+            coverage,
+        });
+        self.scoped.store(
+            library_epoch,
+            key,
+            ScopedBundle {
+                view: Some(Arc::clone(&view)),
+            },
+        );
+        Ok(view)
+    }
+
+    /// The groups for `scope`, cached per fingerprint generation (with the
+    /// algorithm version in the key) and per Library generation (with the
+    /// fingerprint epoch and scope in the key).
+    ///
+    /// # Errors
+    /// Propagates loader failures without touching the cache.
+    pub fn groups(
+        &mut self,
+        scope: &DuplicateScope,
+        load_fingerprints: &mut dyn FnMut() -> Result<DuplicateSnapshot, StoreError>,
+        load_scope_ids: &mut dyn FnMut(&DuplicateScope) -> Result<Vec<TrackId>, StoreError>,
+        resolve_track: &mut dyn FnMut(&TrackId) -> Result<Option<Track>, StoreError>,
+    ) -> Result<Arc<[DuplicateGroupView]>, StoreError> {
+        self.view(scope, load_fingerprints, load_scope_ids, resolve_track)
+            .map(|view| Arc::clone(&view.groups))
+    }
+
+    /// The coverage for `scope`, cached with the same two-generation
+    /// contract as [`Self::groups`].
+    ///
+    /// # Errors
+    /// Propagates loader failures without touching the cache.
+    pub fn coverage(
+        &mut self,
+        scope: &DuplicateScope,
+        load_fingerprints: &mut dyn FnMut() -> Result<DuplicateSnapshot, StoreError>,
+        load_scope_ids: &mut dyn FnMut(&DuplicateScope) -> Result<Vec<TrackId>, StoreError>,
+        resolve_track: &mut dyn FnMut(&TrackId) -> Result<Option<Track>, StoreError>,
+    ) -> Result<DuplicateCoverage, StoreError> {
+        self.view(scope, load_fingerprints, load_scope_ids, resolve_track)
+            .map(|view| view.coverage)
+    }
+
+    /// The stale-but-present groups for `scope`, if any — the error fallback
+    /// keeps the last good list instead of blanking the stage.
+    #[must_use]
+    pub fn cached_groups(&self) -> Option<Arc<[DuplicateGroupView]>> {
+        self.scoped
+            .peek()
+            .and_then(|bundle| bundle.view.as_ref())
+            .map(|view| Arc::clone(&view.groups))
+    }
+
+    /// The stale-but-present coverage, if any.
+    #[must_use]
+    pub fn cached_coverage(&self) -> Option<DuplicateCoverage> {
+        self.scoped
+            .peek()
+            .and_then(|bundle| bundle.view.as_ref())
+            .map(|view| view.coverage)
+    }
+}
+
+impl Default for DuplicateProjection {
+    fn default() -> Self {
+        Self::new(
+            StoreGeneration::new(),
+            StoreGeneration::new(),
+            DEFAULT_ALGORITHM_VERSION,
+        )
+    }
+}
+
+/// Build the core snapshot: usable rows by path, then maximal cliques over
+/// verified edges whose both endpoints are usable at `algorithm_version`.
+fn build_core_snapshot(raw: DuplicateSnapshot, algorithm_version: u32) -> CoreSnapshot {
+    let metadata: HashMap<TrackId, FingerprintMetadata> = raw
+        .metadata
+        .into_iter()
+        .map(|row| (row.path.clone(), row))
+        .collect();
+    let usable: HashSet<&str> = metadata
+        .values()
+        .filter(|row| {
+            row.status == FingerprintStatus::Ready
+                && row.matched
+                && row.algorithm_version == algorithm_version
+        })
+        .map(|row| row.path.0.as_str())
+        .collect();
+
+    let mut vertices: BTreeSet<&str> = BTreeSet::new();
+    let mut filtered: Vec<(&str, &str, f64, f64)> = Vec::new();
+    for edge in &raw.edges {
+        let (a, b) = (edge.track_a.0.as_str(), edge.track_b.0.as_str());
+        if !usable.contains(a) || !usable.contains(b) || a == b {
+            continue;
+        }
+        vertices.insert(a);
+        vertices.insert(b);
+        let (a, b) = if a <= b { (a, b) } else { (b, a) };
+        filtered.push((a, b, edge.confidence, edge.overlap_ratio));
+    }
+    let paths: Vec<&str> = vertices.into_iter().collect();
+    let index: HashMap<&str, usize> = paths
+        .iter()
+        .enumerate()
+        .map(|(i, path)| (*path, i))
+        .collect();
+    let mut adjacency: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); paths.len()];
+    let mut weights: HashMap<(usize, usize), (f64, f64)> = HashMap::new();
+    for (a, b, confidence, overlap_ratio) in filtered {
+        let (Some(&i), Some(&j)) = (index.get(a), index.get(b)) else {
+            continue;
+        };
+        adjacency[i].insert(j);
+        adjacency[j].insert(i);
+        weights.insert((i, j), (confidence, overlap_ratio));
+    }
+
+    let mut raw_cliques: Vec<Vec<usize>> = Vec::new();
+    let mut p: BTreeSet<usize> = (0..paths.len()).collect();
+    let mut x: BTreeSet<usize> = BTreeSet::new();
+    let mut r: Vec<usize> = Vec::new();
+    bron_kerbosch(&mut r, &mut p, &mut x, &adjacency, &mut raw_cliques);
+
+    let mut cliques: Vec<Clique> = Vec::with_capacity(raw_cliques.len());
+    for mut members in raw_cliques {
+        if members.len() < 2 {
+            continue;
+        }
+        members.sort_unstable();
+        let tracks: Vec<TrackId> = members
+            .iter()
+            .map(|&i| TrackId(paths[i].to_string()))
+            .collect();
+        let mut confidence = f64::INFINITY;
+        let mut overlap_ratio = f64::INFINITY;
+        for (offset, &i) in members.iter().enumerate() {
+            for &j in &members[offset + 1..] {
+                if let Some(&(c, o)) = weights.get(&(i, j)) {
+                    confidence = confidence.min(c);
+                    overlap_ratio = overlap_ratio.min(o);
+                }
+            }
+        }
+        if !confidence.is_finite() {
+            confidence = 0.0;
+        }
+        if !overlap_ratio.is_finite() {
+            overlap_ratio = 0.0;
+        }
+        cliques.push(Clique {
+            tracks,
+            confidence,
+            overlap_ratio,
+        });
+    }
+    cliques.sort_by(|a, b| {
+        a.tracks
+            .iter()
+            .map(|t| t.0.as_str())
+            .cmp(b.tracks.iter().map(|t| t.0.as_str()))
+    });
+    CoreSnapshot { metadata, cliques }
+}
+
+/// Enumerate every maximal clique (including singletons; callers filter to
+/// size at least two) with the Bron–Kerbosch pivot rule.
+fn bron_kerbosch(
+    r: &mut Vec<usize>,
+    p: &mut BTreeSet<usize>,
+    x: &mut BTreeSet<usize>,
+    adjacency: &[BTreeSet<usize>],
+    out: &mut Vec<Vec<usize>>,
+) {
+    if p.is_empty() && x.is_empty() {
+        if !r.is_empty() {
+            out.push(r.clone());
+        }
+        return;
+    }
+    let pivot = p
+        .iter()
+        .chain(x.iter())
+        .copied()
+        .max_by_key(|&u| adjacency[u].intersection(p).count());
+    let Some(pivot) = pivot else {
+        return;
+    };
+    let candidates: Vec<usize> = p.difference(&adjacency[pivot]).copied().collect();
+    for v in candidates {
+        r.push(v);
+        let mut p_next: BTreeSet<usize> = p.intersection(&adjacency[v]).copied().collect();
+        let mut x_next: BTreeSet<usize> = x.intersection(&adjacency[v]).copied().collect();
+        bron_kerbosch(r, &mut p_next, &mut x_next, adjacency, out);
+        r.pop();
+        p.remove(&v);
+        x.insert(v);
+    }
+}
+
+/// Build coverage for `track_ids` from the core metadata map. Rows for paths
+/// outside `track_ids` are ignored, matching `coverage_from_metadata`.
+fn coverage_for(
+    track_ids: &[TrackId],
+    metadata: &HashMap<TrackId, FingerprintMetadata>,
+    algorithm_version: u32,
+) -> DuplicateCoverage {
+    let mut coverage = DuplicateCoverage {
+        total: track_ids.len(),
+        ..DuplicateCoverage::default()
+    };
+    for id in track_ids {
+        match metadata.get(id) {
+            Some(row) if row.algorithm_version == algorithm_version => {
+                match (row.status, row.matched) {
+                    (FingerprintStatus::Ready, true) => {
+                        coverage.analyzed += 1;
+                        coverage.matched += 1;
+                    }
+                    (FingerprintStatus::Ready, false) => {
+                        coverage.analyzed += 1;
+                        coverage.pending_match += 1;
+                    }
+                    (FingerprintStatus::TooShort, _) => coverage.too_short += 1,
+                    (FingerprintStatus::Unreadable, _) => coverage.failed += 1,
+                }
+            }
+            _ => coverage.pending_fingerprint += 1,
+        }
+    }
+    coverage
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use riff_persistence::track::TrackMetadata;
+    use std::path::Path;
+    use std::time::Duration;
+
+    const VERSION: u32 = 1;
+
+    fn row(path: &str, matched: bool) -> FingerprintMetadata {
+        FingerprintMetadata {
+            path: TrackId(path.to_string()),
+            algorithm_version: VERSION,
+            duration_nanos: Some(15_000_000_000),
+            source_len: 1,
+            source_mtime_nanos: Some(1),
+            status: FingerprintStatus::Ready,
+            error: None,
+            matched,
+            computed_at_nanos: 1,
+        }
+    }
+
+    fn edge(a: &str, b: &str, confidence: f64, overlap_ratio: f64) -> DuplicateEdge {
+        let (a, b) = if a <= b { (a, b) } else { (b, a) };
+        DuplicateEdge {
+            track_a: TrackId(a.to_string()),
+            track_b: TrackId(b.to_string()),
+            confidence,
+            overlap_ratio,
+        }
+    }
+
+    fn track(path: &str, title: &str, artist: &str) -> Track {
+        let metadata = TrackMetadata {
+            title: Some(title.to_string()),
+            artist: Some(artist.to_string()),
+            ..TrackMetadata::default()
+        };
+        Track::fresh_scan(
+            TrackId(path.to_string()),
+            PathBuf::from(path),
+            metadata,
+            Some(Duration::from_secs(15)),
+            None,
+            None,
+            None,
+        )
+    }
+
+    struct Fixture {
+        projection: DuplicateProjection,
+        fingerprint_generation: StoreGeneration,
+        library_generation: StoreGeneration,
+        snapshot: DuplicateSnapshot,
+        scope_ids: Vec<TrackId>,
+        tracks: HashMap<TrackId, Track>,
+        fingerprint_loads: usize,
+        scope_loads: usize,
+    }
+
+    impl Fixture {
+        fn new(paths: &[&str], edges: Vec<DuplicateEdge>) -> Self {
+            let metadata = paths.iter().map(|p| row(p, true)).collect();
+            let tracks: HashMap<TrackId, Track> = paths
+                .iter()
+                .map(|p| {
+                    let title = Path::new(p)
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("track");
+                    (TrackId((*p).to_string()), track(p, title, "Artist"))
+                })
+                .collect();
+            let scope_ids: Vec<TrackId> = paths.iter().map(|p| TrackId((*p).to_string())).collect();
+            let fingerprint_generation = StoreGeneration::new();
+            let library_generation = StoreGeneration::new();
+            Self {
+                projection: DuplicateProjection::new(
+                    fingerprint_generation.clone(),
+                    library_generation.clone(),
+                    VERSION,
+                ),
+                fingerprint_generation,
+                library_generation,
+                snapshot: DuplicateSnapshot { metadata, edges },
+                scope_ids,
+                tracks,
+                fingerprint_loads: 0,
+                scope_loads: 0,
+            }
+        }
+
+        fn groups(&mut self, scope: &DuplicateScope) -> Arc<[DuplicateGroupView]> {
+            let snapshot = self.snapshot.clone();
+            let ids = self.scope_ids.clone();
+            let tracks = self.tracks.clone();
+            let mut fingerprint_loads = 0usize;
+            let mut scope_loads = 0usize;
+            let result = {
+                let mut load_fingerprints = || {
+                    fingerprint_loads += 1;
+                    Ok(snapshot.clone())
+                };
+                let mut load_scope = |_scope: &DuplicateScope| {
+                    scope_loads += 1;
+                    Ok(ids.clone())
+                };
+                let mut resolve = |id: &TrackId| Ok(tracks.get(id).cloned());
+                self.projection
+                    .groups(scope, &mut load_fingerprints, &mut load_scope, &mut resolve)
+            };
+            self.fingerprint_loads += fingerprint_loads;
+            self.scope_loads += scope_loads;
+            result.expect("groups load")
+        }
+
+        fn coverage(&mut self, scope: &DuplicateScope) -> DuplicateCoverage {
+            let snapshot = self.snapshot.clone();
+            let ids = self.scope_ids.clone();
+            let tracks = self.tracks.clone();
+            let mut fingerprint_loads = 0usize;
+            let mut scope_loads = 0usize;
+            let result = {
+                let mut load_fingerprints = || {
+                    fingerprint_loads += 1;
+                    Ok(snapshot.clone())
+                };
+                let mut load_scope = |_scope: &DuplicateScope| {
+                    scope_loads += 1;
+                    Ok::<Vec<TrackId>, StoreError>(ids.clone())
+                };
+                let mut resolve = |id: &TrackId| Ok(tracks.get(id).cloned());
+                self.projection.coverage(
+                    scope,
+                    &mut load_fingerprints,
+                    &mut load_scope,
+                    &mut resolve,
+                )
+            };
+            self.fingerprint_loads += fingerprint_loads;
+            self.scope_loads += scope_loads;
+            result.expect("coverage load")
+        }
+    }
+
+    #[test]
+    fn a_chain_without_the_closing_edge_does_not_merge() {
+        let mut fixture = Fixture::new(
+            &["music/a.flac", "music/b.flac", "music/c.flac"],
+            vec![
+                edge("music/a.flac", "music/b.flac", 0.9, 1.0),
+                edge("music/b.flac", "music/c.flac", 0.8, 0.9),
+            ],
+        );
+        let groups = fixture.groups(&DuplicateScope::All);
+        assert_eq!(groups.len(), 2, "chain yields two two-copy groups");
+        let mut sizes: Vec<usize> = groups.iter().map(DuplicateGroupView::copy_count).collect();
+        sizes.sort_unstable();
+        assert_eq!(sizes, vec![2, 2]);
+        assert!(
+            groups.iter().all(|group| group.tracks.len() == 2),
+            "never a three-Track connected component"
+        );
+    }
+
+    #[test]
+    fn a_triangle_is_one_group_with_minimum_evidence() {
+        let mut fixture = Fixture::new(
+            &["music/a.flac", "music/b.flac", "music/c.flac"],
+            vec![
+                edge("music/a.flac", "music/b.flac", 0.9, 1.0),
+                edge("music/a.flac", "music/c.flac", 0.7, 0.8),
+                edge("music/b.flac", "music/c.flac", 0.95, 0.9),
+            ],
+        );
+        let groups = fixture.groups(&DuplicateScope::All);
+        assert_eq!(groups.len(), 1);
+        let group = &groups[0];
+        assert_eq!(group.copy_count(), 3);
+        assert!((group.confidence - 0.7).abs() < 1e-12);
+        assert!((group.overlap_ratio - 0.8).abs() < 1e-12);
+        let paths: Vec<&str> = group.tracks.iter().map(|t| t.id.0.as_str()).collect();
+        assert_eq!(paths, vec!["music/a.flac", "music/b.flac", "music/c.flac"]);
+        assert_eq!(group.title, "a");
+        assert_eq!(group.artist, "Artist");
+    }
+
+    #[test]
+    fn disjoint_pairs_form_separate_groups_in_path_order() {
+        let mut fixture = Fixture::new(
+            &[
+                "music/a.flac",
+                "music/b.flac",
+                "music/c.flac",
+                "music/d.flac",
+            ],
+            vec![
+                edge("music/c.flac", "music/d.flac", 0.9, 1.0),
+                edge("music/a.flac", "music/b.flac", 0.8, 0.9),
+            ],
+        );
+        let groups = fixture.groups(&DuplicateScope::All);
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].tracks[0].id.0, "music/a.flac");
+        assert_eq!(groups[1].tracks[0].id.0, "music/c.flac");
+    }
+
+    #[test]
+    fn groups_spanning_roots_appear_only_under_all() {
+        let mut fixture = Fixture::new(
+            &["music/a.flac", "music2/b.flac", "music/c.flac"],
+            vec![
+                edge("music/a.flac", "music/c.flac", 0.9, 1.0),
+                edge("music/a.flac", "music2/b.flac", 0.8, 0.9),
+            ],
+        );
+        let all = fixture.groups(&DuplicateScope::All);
+        assert_eq!(all.len(), 2);
+        // The scope membership is supplied by the caller's folder-prefix
+        // query; the projection only sees the ids in scope.
+        fixture.scope_ids = vec![
+            TrackId("music/a.flac".to_string()),
+            TrackId("music/c.flac".to_string()),
+        ];
+        let scoped = fixture.groups(&DuplicateScope::Root(PathBuf::from("music")));
+        assert_eq!(scoped.len(), 1);
+        assert_eq!(scoped[0].tracks[0].id.0, "music/a.flac");
+        assert_eq!(scoped[0].tracks[1].id.0, "music/c.flac");
+    }
+
+    #[test]
+    fn coverage_counts_analyzed_pending_and_failed_and_excludes_stale_versions() {
+        let mut metadata = vec![
+            row("music/matched.flac", true),
+            row("music/pending_match.flac", false),
+            row("music/short.flac", false),
+            row("music/bad.flac", false),
+        ];
+        metadata[2].status = FingerprintStatus::TooShort;
+        metadata[3].status = FingerprintStatus::Unreadable;
+        let mut stale = row("music/stale.flac", true);
+        stale.algorithm_version = VERSION - 1;
+        metadata.push(stale);
+        let mut fixture = Fixture::new(
+            &[
+                "music/matched.flac",
+                "music/pending_match.flac",
+                "music/short.flac",
+                "music/bad.flac",
+                "music/stale.flac",
+                "music/missing.flac",
+            ],
+            vec![],
+        );
+        fixture.snapshot.metadata = metadata;
+        let coverage = fixture.coverage(&DuplicateScope::All);
+        assert_eq!(
+            coverage,
+            DuplicateCoverage {
+                total: 6,
+                analyzed: 2,
+                matched: 1,
+                pending_fingerprint: 2,
+                pending_match: 1,
+                too_short: 1,
+                failed: 1,
+            }
+        );
+        assert_eq!(coverage.pending(), 3);
+        assert!(!coverage.is_complete());
+    }
+
+    #[test]
+    fn pending_and_stale_rows_never_enter_groups() {
+        let mut fixture = Fixture::new(
+            &["music/a.flac", "music/b.flac", "music/c.flac"],
+            vec![
+                edge("music/a.flac", "music/b.flac", 0.9, 1.0),
+                edge("music/b.flac", "music/c.flac", 0.9, 1.0),
+            ],
+        );
+        // b is pending matching: its incident edges cannot form a group.
+        fixture.snapshot.metadata[1].matched = false;
+        let groups = fixture.groups(&DuplicateScope::All);
+        assert!(groups.is_empty());
+
+        // A stale algorithm version excludes the edge too.
+        fixture.snapshot.metadata[1].matched = true;
+        fixture.snapshot.metadata[1].algorithm_version = VERSION - 1;
+        let groups = fixture.groups(&DuplicateScope::All);
+        assert!(groups.is_empty());
+    }
+
+    #[test]
+    fn both_generations_invalidate_and_fresh_reads_issue_no_loads() {
+        let mut fixture = Fixture::new(
+            &["music/a.flac", "music/b.flac"],
+            vec![edge("music/a.flac", "music/b.flac", 0.9, 1.0)],
+        );
+        let _ = fixture.groups(&DuplicateScope::All);
+        assert_eq!(fixture.fingerprint_loads, 1);
+        assert_eq!(fixture.scope_loads, 1);
+
+        // Fresh at both generations: zero loads.
+        let _ = fixture.groups(&DuplicateScope::All);
+        assert_eq!(fixture.fingerprint_loads, 1);
+        assert_eq!(fixture.scope_loads, 1);
+
+        // Library generation moves: scope reloads, fingerprint snapshot stays.
+        fixture.library_generation.bump();
+        fixture.scope_ids.push(TrackId("music/c.flac".to_string()));
+        let _ = fixture.coverage(&DuplicateScope::All);
+        assert_eq!(fixture.fingerprint_loads, 1);
+        assert_eq!(fixture.scope_loads, 2);
+
+        // Fingerprint generation moves: both reload.
+        fixture.fingerprint_generation.bump();
+        let _ = fixture.groups(&DuplicateScope::All);
+        assert_eq!(fixture.fingerprint_loads, 2);
+        assert_eq!(fixture.scope_loads, 3);
+    }
+
+    #[test]
+    fn a_failed_load_keeps_the_previous_answer() {
+        let mut fixture = Fixture::new(
+            &["music/a.flac", "music/b.flac"],
+            vec![edge("music/a.flac", "music/b.flac", 0.9, 1.0)],
+        );
+        let first = fixture.groups(&DuplicateScope::All);
+        assert_eq!(first.len(), 1);
+        fixture.fingerprint_generation.bump();
+        let snapshot = fixture.snapshot.clone();
+        let tracks = fixture.tracks.clone();
+        let mut load_fingerprints = || Ok(snapshot.clone());
+        let mut resolve = |id: &TrackId| Ok(tracks.get(id).cloned());
+        let result = fixture.projection.view(
+            &DuplicateScope::All,
+            &mut load_fingerprints,
+            &mut |_| Err(StoreError::InvalidOperation("boom".to_string())),
+            &mut resolve,
+        );
+        assert!(result.is_err());
+        let cached = fixture
+            .projection
+            .cached_groups()
+            .expect("previous groups stay readable");
+        assert_eq!(cached.len(), 1);
+    }
+}

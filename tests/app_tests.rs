@@ -850,6 +850,7 @@ mod tests {
         let views = SessionViews::new(
             Box::new(Arc::clone(&mock)),
             Box::new(crate::mocks::MockPlaylistStore::default()),
+            Box::new(riff_persistence::test_support::StubFingerprintQueryStore::empty()),
         );
         let generation = mock.library_generation();
         (views, mock, generation)
@@ -1980,6 +1981,7 @@ mod tests {
         let views = SessionViews::new(
             Box::new(Arc::clone(&mock)),
             Box::new(Arc::clone(&playlists)),
+            Box::new(riff_persistence::test_support::StubFingerprintQueryStore::empty()),
         );
         let generation = mock.library_generation();
         let playlist_generation = playlists.playlist_generation();
@@ -2962,6 +2964,7 @@ mod tests {
         let mut views = SessionViews::new(
             Box::new(Arc::new(Mutex::new(MockLibraryQueryStore::default()))),
             playlist_queries,
+            Box::new(riff_persistence::test_support::StubFingerprintQueryStore::empty()),
         );
 
         // Fresh then cached: one listing per playlist generation.
@@ -2994,6 +2997,7 @@ mod tests {
         let mut views = SessionViews::new(
             Box::new(Arc::new(Mutex::new(MockLibraryQueryStore::default()))),
             playlist_queries,
+            Box::new(riff_persistence::test_support::StubFingerprintQueryStore::empty()),
         );
         assert_eq!(views.playlists().len(), 1);
 
@@ -6433,6 +6437,7 @@ mod playlist_projection_tests {
             let views = riff_backend::app::views::SessionViews::new(
                 Box::new(store.clone()),
                 Box::new(playlist_queries),
+                Box::new(store.clone()),
             );
             Self {
                 dir,
@@ -7864,6 +7869,7 @@ mod browse_row_seam_tests {
         let views = SessionViews::new(
             Box::new(Arc::clone(&mock)),
             Box::new(crate::mocks::MockPlaylistStore::default()),
+            Box::new(riff_persistence::test_support::StubFingerprintQueryStore::empty()),
         );
         let generation = mock.library_generation();
         (views, mock, generation)
@@ -8555,7 +8561,11 @@ mod paged_listing_real_store_tests {
             let store = SqliteStore::open_and_migrate(&db_path, changes_tx)
                 .expect("scratch store opens and migrates");
             let mutations = store.clone();
-            let views = SessionViews::new(Box::new(store.clone()), Box::new(store.clone()));
+            let views = SessionViews::new(
+                Box::new(store.clone()),
+                Box::new(store.clone()),
+                Box::new(store.clone()),
+            );
             Self {
                 _dir: dir,
                 mutations,
@@ -9570,7 +9580,11 @@ mod custom_list_projection_tests {
         let mock = Arc::new(Mutex::new(mock));
         let playlist_queries = Box::new(MockPlaylistStore::default());
         let playlist_generation = playlist_queries.playlist_generation();
-        let views = SessionViews::new(Box::new(Arc::clone(&mock)), playlist_queries);
+        let views = SessionViews::new(
+            Box::new(Arc::clone(&mock)),
+            playlist_queries,
+            Box::new(riff_persistence::test_support::StubFingerprintQueryStore::empty()),
+        );
         let library_generation = mock.library_generation();
         (views, mock, library_generation, playlist_generation)
     }

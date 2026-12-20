@@ -42,7 +42,7 @@ pub const EXTRACT_SOURCES: [(&str, &str); 3] = [
 const STORAGE_BATCH_SIZE: usize = 1000;
 
 const EXTRACT_NOTES: &str = "real FLAC/MP3/AAC Tracks from the committed Gate 0 corpus, 8 rounds per sample (24 Tracks, 360 s of audio); one untimed round warmed the OS file cache; each sample fingerprints every Track and verifies shape and compressed round-trip";
-const STORAGE_NOTES: &str = "production SqliteStore with migration 25; rows inserted through apply_fingerprint_batch in batches of 1000 with BLOBs computed from the Gate 0 corpus; each sample uses a fresh DB, then PRAGMA wal_checkpoint(TRUNCATE) before the on-disk size read";
+const STORAGE_NOTES: &str = "production SqliteStore with migration 25; rows inserted through apply_fingerprint_batch in batches of 1000 with the compressed fingerprint of one 3-minute WAV built from the Gate 0 corpus recordings; each sample uses a fresh DB, then PRAGMA wal_checkpoint(TRUNCATE) before the on-disk size read";
 
 fn corpus_audio_dir() -> Result<PathBuf, String> {
     let root = crate::fixture::workspace_root()?;
@@ -215,42 +215,136 @@ fn checkpoint(store: &SqliteStore) -> Result<(), String> {
         .map_err(|error| format!("cannot checkpoint the storage store: {error}"))
 }
 
-/// Compute the fixture fingerprints once per process: the compressed BLOBs
-/// from every ready Gate 0 corpus fixture (FLAC, MP3, AAC), cycled across the
-/// synthetic Tracks.
+/// The compressed fixture fingerprint and its measured duration in nanos.
 type FixtureBlob = (Vec<u8>, Option<i64>);
 
-fn compute_fixture_blobs() -> Result<Vec<FixtureBlob>, String> {
+/// Build one ~3-minute WAV from the committed corpus recordings and
+/// fingerprint it with the production adapter, so `fingerprint.storage`
+/// measures real compressed bytes for a 3-minute Track rather than a 15-second
+/// clip. The corpus audio is decoded through the production decoder,
+/// concatenated into a temporary 16-bit PCM WAV (never committed), and
+/// fingerprinted once.
+fn compute_fixture_blob() -> Result<FixtureBlob, String> {
+    use riff_infra::audio::SymphoniaDecoder;
+
     let corpus = corpus_audio_dir()?;
-    let fingerprinter = ChromaprintFingerprinter::new();
-    let mut blobs = Vec::new();
-    for name in [
+    // Ready corpus recordings in a deterministic order; 15 s FLACs and the
+    // 10 s unrelated clips add up to enough material to repeat to 180 s.
+    let sources = [
         "main.flac",
         "main_master.flac",
         "live.flac",
         "unrelated_a.flac",
         "unrelated_b.flac",
-        "main_mp3_320.mp3",
-        "main_mp3_128.mp3",
-        "main_aac.m4a",
-    ] {
+    ];
+    let mut interleaved: Vec<i16> = Vec::new();
+    let mut sample_rate = 0u32;
+    let mut channels = 0u16;
+    for name in sources {
         let path = corpus.join(name);
-        match fingerprinter
-            .fingerprint_track(&path)
-            .map_err(|error| format!("cannot fingerprint corpus file {name}: {error}"))?
-        {
-            FingerprintOutcome::Ready(fp) => {
-                blobs.push((
-                    fp.compressed,
-                    Some(fp.duration.as_nanos().try_into().unwrap_or(i64::MAX)),
-                ));
+        let mut decoder = SymphoniaDecoder::new();
+        let format = decoder
+            .open(&path)
+            .map_err(|error| format!("cannot decode corpus file {name}: {error}"))?;
+        if sample_rate == 0 {
+            sample_rate = format.sample_rate;
+            channels = format.channels.max(1);
+        } else if format.sample_rate != sample_rate || format.channels.max(1) != channels {
+            return Err(format!(
+                "corpus file {name} has a different sample shape; cannot concatenate"
+            ));
+        }
+        let mut chunk = vec![0.0_f32; 8192 * usize::from(channels)];
+        loop {
+            let written = decoder
+                .next_frames(&mut chunk)
+                .map_err(|error| format!("cannot decode corpus file {name}: {error}"))?;
+            if written == 0 {
+                break;
             }
-            FingerprintOutcome::TooShort { .. } | FingerprintOutcome::Unreadable { .. } => {
-                return Err(format!("corpus file {name} is not ready"));
+            for &sample in &chunk[..written] {
+                #[allow(clippy::cast_possible_truncation)]
+                let pcm = (sample.clamp(-1.0, 1.0) * 32_767.0).round() as i16;
+                interleaved.push(pcm);
             }
         }
     }
-    Ok(blobs)
+    let frames_per_source = interleaved.len() / usize::from(channels);
+    let target_frames = usize::try_from(sample_rate).unwrap_or(44_100) * 180;
+    if frames_per_source == 0 {
+        return Err("the corpus recordings decoded to no audio".to_string());
+    }
+    let mut wav_frames: Vec<i16> = Vec::with_capacity(target_frames * usize::from(channels));
+    while wav_frames.len() / usize::from(channels) < target_frames {
+        wav_frames.extend_from_slice(&interleaved);
+    }
+    let keep = target_frames * usize::from(channels);
+    wav_frames.truncate(keep);
+
+    let dir = tempfile::tempdir()
+        .map_err(|error| format!("cannot create a temp dir for the 3-minute WAV: {error}"))?;
+    let wav_path = dir.path().join("three_minute.wav");
+    write_pcm16_wav(&wav_path, sample_rate, channels, &wav_frames)?;
+    let fingerprinter = ChromaprintFingerprinter::new();
+    let outcome = fingerprinter
+        .fingerprint_track(&wav_path)
+        .map_err(|error| format!("cannot fingerprint the 3-minute WAV: {error}"))?;
+    drop(dir);
+    match outcome {
+        FingerprintOutcome::Ready(fp) => {
+            let seconds = fp.duration.as_secs_f64();
+            if seconds < 170.0 {
+                return Err(format!(
+                    "the 3-minute WAV measured {seconds:.1}s, expected about 180s"
+                ));
+            }
+            Ok((
+                fp.compressed,
+                Some(fp.duration.as_nanos().try_into().unwrap_or(i64::MAX)),
+            ))
+        }
+        FingerprintOutcome::TooShort { .. } | FingerprintOutcome::Unreadable { .. } => {
+            Err("the 3-minute WAV did not fingerprint as ready".to_string())
+        }
+    }
+}
+
+/// Write interleaved 16-bit PCM samples as a canonical RIFF/WAVE file.
+fn write_pcm16_wav(
+    path: &Path,
+    sample_rate: u32,
+    channels: u16,
+    samples: &[i16],
+) -> Result<(), String> {
+    use std::io::Write;
+    let data_bytes = u32::try_from(samples.len() * 2)
+        .map_err(|_| "the 3-minute WAV exceeds the RIFF size limit".to_string())?;
+    let mut file = std::fs::File::create(path)
+        .map_err(|error| format!("cannot create {}: {error}", path.display()))?;
+    let write_all = |file: &mut std::fs::File, bytes: &[u8]| -> Result<(), String> {
+        file.write_all(bytes)
+            .map_err(|error| format!("cannot write the WAV: {error}"))
+    };
+    write_all(&mut file, b"RIFF")?;
+    write_all(&mut file, &(36u32 + data_bytes).to_le_bytes())?;
+    write_all(&mut file, b"WAVE")?;
+    write_all(&mut file, b"fmt ")?;
+    write_all(&mut file, &16u32.to_le_bytes())?;
+    write_all(&mut file, &1u16.to_le_bytes())?;
+    write_all(&mut file, &channels.to_le_bytes())?;
+    write_all(&mut file, &sample_rate.to_le_bytes())?;
+    let byte_rate = sample_rate * u32::from(channels) * 2;
+    write_all(&mut file, &byte_rate.to_le_bytes())?;
+    let block_align = channels * 2;
+    write_all(&mut file, &block_align.to_le_bytes())?;
+    write_all(&mut file, &16u16.to_le_bytes())?;
+    write_all(&mut file, b"data")?;
+    write_all(&mut file, &data_bytes.to_le_bytes())?;
+    let mut buffer: Vec<u8> = Vec::with_capacity(samples.len() * 2);
+    for &sample in samples {
+        buffer.extend_from_slice(&sample.to_le_bytes());
+    }
+    write_all(&mut file, &buffer)
 }
 
 /// One storage sample: a fresh store, `count` Tracks seeded untimed, their
@@ -270,7 +364,7 @@ struct StorageSample {
 fn storage_trial(
     workspace: &Workspace,
     count: usize,
-    blobs: &[FixtureBlob],
+    blob: &FixtureBlob,
 ) -> Result<StorageSample, String> {
     let dir = workspace.scratch_dir("perf-fingerprint-storage-")?;
     let db_path = dir.path().join("riff.sqlite3");
@@ -297,7 +391,7 @@ fn storage_trial(
         let batch_end = (batch_start + crate::fingerprint::STORAGE_BATCH_SIZE).min(count);
         let writes: Vec<FingerprintWrite> = (batch_start..batch_end)
             .map(|index| {
-                let (blob, duration_nanos) = &blobs[index % blobs.len()];
+                let (blob, duration_nanos) = blob;
                 FingerprintWrite {
                     path: TrackId::from_path(&crate::fixture::fingerprint_track_path(&root, index)),
                     algorithm_version: CURRENT_ALGORITHM_VERSION,
@@ -354,9 +448,7 @@ fn storage_trial(
             "track_fingerprints holds {rows} rows, expected {count}"
         ));
     }
-    let expected_blob_bytes: u64 = (0..count)
-        .map(|index| blobs[index % blobs.len()].0.len() as u64)
-        .sum();
+    let expected_blob_bytes: u64 = (blob.0.len() as u64).saturating_mul(count as u64);
     let total_blob_bytes = u64::try_from(total_blob_bytes).unwrap_or(0);
     if total_blob_bytes != expected_blob_bytes {
         return Err(format!(
@@ -386,12 +478,12 @@ fn measure_storage(
     count: usize,
     runs: usize,
 ) -> Result<Measurement, String> {
-    let blobs = compute_fixture_blobs()?;
+    let blob = compute_fixture_blob()?;
     let mut samples = Vec::with_capacity(runs);
     let mut errors = 0usize;
     let mut last: Option<StorageSample> = None;
     for _ in 0..runs {
-        match storage_trial(workspace, count, &blobs) {
+        match storage_trial(workspace, count, &blob) {
             Ok(sample) => {
                 samples.push(sample.elapsed_ns);
                 last = Some(sample);
@@ -425,10 +517,10 @@ fn measure_storage(
         };
         measurement.result_bytes = Some(sample.bytes);
         measurement.notes = format!(
-            "{STORAGE_NOTES}; tracks={count}; compressed_bytes_per_track={compressed_per_track}; db_growth_bytes={}; db_growth_bytes_per_track={growth_per_track}; total_db_bytes={}; fixture_blobs={}",
+            "{STORAGE_NOTES}; tracks={count}; compressed_bytes_per_track={compressed_per_track}; db_growth_bytes={}; db_growth_bytes_per_track={growth_per_track}; total_db_bytes={}; fixture_blob_bytes={}; fixture_blob_seconds=180",
             sample.growth,
             sample.bytes,
-            blobs.len()
+            blob.0.len()
         );
     }
     Ok(measurement)

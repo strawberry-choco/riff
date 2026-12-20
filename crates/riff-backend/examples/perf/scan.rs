@@ -449,7 +449,10 @@ pub fn run_scan_suite(
                 }
                 measure_commit(workspace, case, &tracks, expected, runs)
             }
-            CaseKind::Query(_) | CaseKind::Metadata { .. } | CaseKind::Fingerprint(_) => {
+            CaseKind::Query(_)
+            | CaseKind::Metadata { .. }
+            | CaseKind::Fingerprint(_)
+            | CaseKind::Duplicates(_) => {
                 return Err(format!("{} does not belong to the scan suite", case.id));
             }
         };

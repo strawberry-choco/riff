@@ -99,7 +99,11 @@ fn probe_runtime(ports: ProbePorts) -> ProbeRuntime {
         &settings_store,
         &ChannelTransport::new(unbounded().0),
     );
-    let views = SessionViews::new(Box::new(store), Box::new(MockPlaylistStore::default()));
+    let views = SessionViews::new(
+        Box::new(store),
+        Box::new(MockPlaylistStore::default()),
+        Box::new(riff_persistence::test_support::StubFingerprintQueryStore::empty()),
+    );
 
     let runtime = AppRuntime {
         playback,

@@ -210,7 +210,11 @@ pub(crate) fn BridgeProbeApp() -> impl IntoElement {
     let settings_log: Arc<Mutex<Vec<SettingsCall>>> = Arc::new(Mutex::new(Vec::new()));
     let settings_log_line = Arc::clone(&settings_log);
 
-    let views = SessionViews::new(Box::new(query), Box::new(playlist.clone()));
+    let views = SessionViews::new(
+        Box::new(query),
+        Box::new(playlist.clone()),
+        Box::new(riff_persistence::test_support::StubFingerprintQueryStore::empty()),
+    );
 
     // The scan front end, kept as a handle so a trigger can queue the
     // outcomes the pump will poll.

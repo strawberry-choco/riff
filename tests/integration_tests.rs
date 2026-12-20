@@ -932,6 +932,8 @@ mod composition_root_tests {
         assert_eq!(report.too_short, 1, "the short clip is too_short");
         assert_eq!(report.unreadable, 0);
         assert_eq!(report.failed, 0);
+        assert_eq!(report.matched, 1, "the pass also matched the ready row");
+        assert_eq!(report.match_pending, 0);
         assert!(!report.cancelled);
 
         // The rows are in the store with the typed statuses, readable through
@@ -949,7 +951,7 @@ mod composition_root_tests {
             .expect("ready row exists");
         assert_eq!(record.status, FingerprintStatus::Ready);
         assert!(record.fingerprint.is_some_and(|blob| !blob.is_empty()));
-        assert!(!record.matched, "a fresh row is pending matching");
+        assert!(record.matched, "the pass completed matching for the row");
         let short_id = TrackId::from_path(&music.join("too_short.flac"));
         let short = store
             .fingerprint_record(&short_id)
@@ -958,16 +960,15 @@ mod composition_root_tests {
         assert_eq!(short.status, FingerprintStatus::TooShort);
         assert!(short.fingerprint.is_none());
 
-        // A second pass decodes nothing: the current `ready` row is selected
-        // for matching only (`matched = 0`) and the current `too_short` row
-        // is skipped.
+        // A second pass decodes nothing: the current `ready` row is already
+        // matched and the current `too_short` row is skipped.
         rt.fingerprints.submit(FingerprintCommand::RunPass);
         let second = poll_until(Duration::from_secs(10), "second pass outcome", || {
             rt.fingerprints.poll()
         });
         assert_eq!(second.fingerprinted, 0);
-        assert_eq!(second.match_pending, 1);
-        assert_eq!(second.skipped, 1);
+        assert_eq!(second.match_pending, 0);
+        assert_eq!(second.skipped, 2);
 
         // Replacing the file behind the same path changes its source stamp:
         // only that Track is selected again, and the corrupt bytes land as
@@ -980,7 +981,7 @@ mod composition_root_tests {
         });
         assert_eq!(third.fingerprinted, 1, "only the changed Track is analyzed");
         assert_eq!(third.unreadable, 1);
-        assert_eq!(third.skipped, 1);
+        assert_eq!(third.skipped, 1, "the unchanged too_short row is skipped");
         let replaced = store
             .fingerprint_record(&flac_id)
             .expect("record read")

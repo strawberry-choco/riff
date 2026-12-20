@@ -6,6 +6,13 @@
 use crate::model::ProcessResources;
 use std::time::Instant;
 
+/// Current peak working set of this process, in bytes, when the platform
+/// reports it. Used by cases that record per-sample peak RSS in their notes
+/// and measurement fields.
+pub fn peak_working_set_bytes() -> Option<u64> {
+    snapshot().peak_working_set_bytes
+}
+
 pub fn capture(start: Instant) -> ProcessResources {
     let wall_ns = u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX);
     let snapshot = snapshot();

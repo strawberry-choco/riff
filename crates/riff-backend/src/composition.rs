@@ -286,6 +286,7 @@ impl AppRuntime {
             playlist_store,
             library_mutation_store,
             library_query_store,
+            fingerprint_query_store,
             changes_rx,
         ) = open_application_store(store_path)?;
 
@@ -305,10 +306,12 @@ impl AppRuntime {
 
         // The UI's single read seam over the Application Store (ADR 0002).
         // It derives its two session generations itself, from these ports.
-        let session_views = SessionViews::new(
+        let mut session_views = SessionViews::new(
             Box::new(library_query_store.clone()),
             Box::new(playlist_store.clone()),
+            Box::new(fingerprint_query_store.clone()),
         );
+        session_views.set_fingerprint_algorithm_version(CURRENT_ALGORITHM_VERSION);
 
         let playback = Arc::new(Mutex::new(PlaybackSession::default()));
         let library = Arc::new(Mutex::new(LibrarySession::default()));
@@ -502,6 +505,7 @@ fn open_application_store(
         SqliteStore,
         SqliteStore,
         SqliteStore,
+        SqliteStore,
         crossbeam_channel::Receiver<crate::app::store::StoreChanged>,
     ),
     StoreError,
@@ -510,6 +514,7 @@ fn open_application_store(
         crossbeam_channel::unbounded::<crate::app::store::StoreChanged>();
     let store = SqliteStore::open_and_migrate(store_path, changes_tx)?;
     Ok((
+        store.clone(),
         store.clone(),
         store.clone(),
         store.clone(),

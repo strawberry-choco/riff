@@ -2,8 +2,8 @@
 //! Store (ADR 0002).
 //!
 //! [`SessionViews`] owns the bounded Session Projections, the Library query
-//! port, and the Playlists query port, from whose handles it derives the two
-//! session-local generation counters
+//! port, the Playlists query port, and the Fingerprint query port, from whose
+//! handles it derives the three session-local generation counters
 //! ([`crate::app::store::StoreGeneration`]) at construction. Every view
 //! shape the UI renders has one method here; callers pass only intent (a
 //! folder path, a search query, a queue) and receive ready-to-render data.
@@ -46,17 +46,20 @@
 
 use crate::app::projection::{BrowseList, BrowseProjectionKey};
 use crate::app::projection::{
-    BrowsingProjection, CustomListDegraded, CustomPlaylistProjection, FolderProjection,
-    GenreProjection, HitProjection, PlaylistProjection, ProjectionKey, SmartPlaylistsProjection,
-    TrackListProjection, WindowedListProjection,
+    BrowsingProjection, CustomListDegraded, CustomPlaylistProjection, DuplicateProjection,
+    FolderProjection, GenreProjection, HitProjection, PlaylistProjection, ProjectionKey,
+    SmartPlaylistsProjection, TrackListProjection, WindowedListProjection,
 };
-// The playlist view shapes are part of the seam's public surface: the
-// projection module itself is private, so UI code imports these from here.
-pub use crate::app::projection::{PlaylistEntryRow, PlaylistView};
+// The playlist and duplicate view shapes are part of the seam's public
+// surface: the projection module itself is private, so UI code imports these
+// from here.
+pub use crate::app::projection::{
+    DuplicateCoverage, DuplicateGroupView, DuplicateScope, PlaylistEntryRow, PlaylistView,
+};
 use crate::app::state::TrackSort;
 use crate::app::store::{
-    CustomSmartPlaylist, LibraryCounts, LibraryQueryStore, PlaylistStore, SmartPlaylistTree,
-    SortDirection, TrackListOrder,
+    CustomSmartPlaylist, FingerprintQueryStore, LibraryCounts, LibraryQueryStore, PlaylistStore,
+    SmartPlaylistTree, SortDirection, TrackListOrder,
 };
 use crate::domain::{
     Album, Artist, GenreCount, MatchableField, Playlist, PlaylistId, SmartPlaylistKind, Track,
@@ -121,6 +124,10 @@ pub struct SessionViews {
     /// reads through it; mutations commit through the store directly at the
     /// UI's call sites and invalidate via the playlist generation.
     playlist_queries: Box<dyn PlaylistStore>,
+    /// Query-use-only handle over the fingerprint tables: the duplicate
+    /// projection reads BLOB-free metadata and verified edges through it, and
+    /// derives its fingerprint generation from it at construction.
+    fingerprint_queries: Box<dyn FingerprintQueryStore>,
     tracks: TrackListProjection,
     /// The two query-keyed hit-list projections (Albums and Artists roots
     /// under a query): bounded windows keyed by the query text, so a
@@ -161,6 +168,7 @@ pub struct SessionViews {
     counts: CountsProjection,
     playback: PlaybackProjection,
     playlists: PlaylistProjection,
+    duplicates: DuplicateProjection,
 }
 
 /// The Session Views seam's one store-error policy: on a store error, log a
@@ -259,13 +267,15 @@ impl SessionViews {
     pub fn new(
         queries: Box<dyn LibraryQueryStore>,
         playlist_queries: Box<dyn PlaylistStore>,
+        fingerprint_queries: Box<dyn FingerprintQueryStore>,
     ) -> Self {
-        // The wiring read, one per port, both at this instant: the counters
+        // The wiring read, one per port, all at this instant: the counters
         // the projections are about to observe come from the ports this
         // constructor keeps, and from here on the projections observe the
         // session counters internally — no per-call epoch crosses the seam.
         let generation = queries.library_generation();
         let playlist_generation = playlist_queries.playlist_generation();
+        let fingerprint_generation = fingerprint_queries.fingerprint_generation();
         let tracks = TrackListProjection::new(
             generation.clone(),
             ProjectionKey::Flat(TrackListOrder::default()),
@@ -320,9 +330,15 @@ impl SessionViews {
         let counts = CountsProjection::new(generation.clone());
         let playback = PlaybackProjection::new(generation.clone());
         let playlists = PlaylistProjection::new(playlist_generation.clone(), generation.clone());
+        let duplicates = DuplicateProjection::new(
+            fingerprint_generation,
+            generation.clone(),
+            riff_library::app::projection::DEFAULT_ALGORITHM_VERSION,
+        );
         Self {
             queries,
             playlist_queries,
+            fingerprint_queries,
             tracks,
             hit_albums,
             hit_artists,
@@ -342,7 +358,16 @@ impl SessionViews {
             counts,
             playback,
             playlists,
+            duplicates,
         }
+    }
+
+    /// Set the fingerprint algorithm version whose rows and edges the
+    /// duplicate projection reads. The composition root injects the adapter's
+    /// `CURRENT_ALGORITHM_VERSION` here; a session that never calls this uses
+    /// the projection's default (version 1).
+    pub fn set_fingerprint_algorithm_version(&mut self, algorithm_version: u32) {
+        self.duplicates.set_algorithm_version(algorithm_version);
     }
 
     // --- Paged listings: the count read and the row read --------------------
@@ -1290,6 +1315,60 @@ impl SessionViews {
             || format!("Failed to load playlist entries for {id:?} from the store"),
             || self.playlists.cached_view(id).unwrap_or_default(),
         ))
+    }
+
+    // --- Duplicate Tracks --------------------------------------------------------
+
+    /// The verified Duplicate Groups in `scope`, ordered by their Tracks'
+    /// paths, with each group's resolved `Track` rows and minimum pairwise
+    /// evidence. Cached per fingerprint generation and Library generation;
+    /// on a store error the last good list is kept (a cold miss renders
+    /// empty) and the next call retries. Never loads a fingerprint BLOB.
+    pub fn duplicate_groups(&mut self, scope: &DuplicateScope) -> Arc<[DuplicateGroupView]> {
+        let result = self.duplicates.groups(
+            scope,
+            &mut || {
+                Ok(riff_library::app::projection::DuplicateSnapshot {
+                    metadata: self.fingerprint_queries.all_fingerprint_metadata()?,
+                    edges: self.fingerprint_queries.duplicate_edges()?,
+                })
+            },
+            &mut |scope| match scope {
+                DuplicateScope::All => self.queries.all_track_ids(),
+                DuplicateScope::Root(root) => self.queries.track_ids_in_folder_tree(root),
+            },
+            &mut |id| self.queries.get_track(id),
+        );
+        degrade(
+            result,
+            || format!("Failed to load duplicate groups for {scope:?} from the store"),
+            || self.duplicates.cached_groups().unwrap_or_default(),
+        )
+    }
+
+    /// Coverage for `scope`: analyzed of total, pending fingerprinting,
+    /// pending matching, too-short, and failed counts. Cached with the same
+    /// two-generation contract as [`Self::duplicate_groups`].
+    pub fn duplicate_coverage(&mut self, scope: &DuplicateScope) -> DuplicateCoverage {
+        let result = self.duplicates.coverage(
+            scope,
+            &mut || {
+                Ok(riff_library::app::projection::DuplicateSnapshot {
+                    metadata: self.fingerprint_queries.all_fingerprint_metadata()?,
+                    edges: self.fingerprint_queries.duplicate_edges()?,
+                })
+            },
+            &mut |scope| match scope {
+                DuplicateScope::All => self.queries.all_track_ids(),
+                DuplicateScope::Root(root) => self.queries.track_ids_in_folder_tree(root),
+            },
+            &mut |id| self.queries.get_track(id),
+        );
+        degrade(
+            result,
+            || format!("Failed to load duplicate coverage for {scope:?} from the store"),
+            || self.duplicates.cached_coverage().unwrap_or_default(),
+        )
     }
 
     // --- Playback-side reads ------------------------------------------------------

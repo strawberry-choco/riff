@@ -4,8 +4,8 @@
 use serde::{Deserialize, Serialize};
 use std::time::Instant;
 
-pub const RUN_RECORD_SCHEMA_VERSION: u32 = 2;
-pub const HARNESS_VERSION: &str = "2";
+pub const RUN_RECORD_SCHEMA_VERSION: u32 = 3;
+pub const HARNESS_VERSION: &str = "3";
 pub const FIXTURE_SCHEMA_VERSION: u32 = 1;
 
 const SMOKE_QUERY_TRACKS: [usize; 1] = [2_000];
@@ -16,6 +16,8 @@ const SCAN_AND_QUERIES: [Suite; 2] = [Suite::Scan, Suite::Queries];
 const ALL_SUITES: [Suite; 3] = [Suite::Scan, Suite::Queries, Suite::Metadata];
 const SMOKE_FINGERPRINT_TRACKS: [usize; 1] = [2_000];
 const CORE_FINGERPRINT_TRACKS: [usize; 2] = [10_000, 50_000];
+const SMOKE_DUPLICATES_TRACKS: [usize; 1] = [2_000];
+const CORE_DUPLICATES_TRACKS: [usize; 2] = [10_000, 50_000];
 
 /// One named dataset size profile. Profiles fix the workload sizes and the
 /// number of timed samples; cases keep their identity across profiles
@@ -85,6 +87,14 @@ impl Profile {
         }
     }
 
+    /// The duplicates matching dataset sizes.
+    pub fn duplicates_tracks(self) -> &'static [usize] {
+        match self {
+            Self::Smoke => &SMOKE_DUPLICATES_TRACKS,
+            Self::Core | Self::Full => &CORE_DUPLICATES_TRACKS,
+        }
+    }
+
     pub fn default_suites(self) -> &'static [Suite] {
         match self {
             Self::Smoke | Self::Core => &SCAN_AND_QUERIES,
@@ -105,6 +115,7 @@ pub enum Suite {
     Queries,
     Metadata,
     Fingerprint,
+    Duplicates,
 }
 
 impl Suite {
@@ -114,6 +125,7 @@ impl Suite {
             "queries" => Some(Self::Queries),
             "metadata" => Some(Self::Metadata),
             "fingerprint" => Some(Self::Fingerprint),
+            "duplicates" => Some(Self::Duplicates),
             _ => None,
         }
     }
@@ -124,6 +136,7 @@ impl Suite {
             Self::Queries => "queries",
             Self::Metadata => "metadata",
             Self::Fingerprint => "fingerprint",
+            Self::Duplicates => "duplicates",
         }
     }
 }
@@ -239,6 +252,11 @@ pub enum FingerprintKind {
 }
 
 #[derive(Debug, Clone, Copy)]
+pub enum DuplicatesKind {
+    Match { tracks: usize },
+}
+
+#[derive(Debug, Clone, Copy)]
 pub enum CaseKind {
     Scan(ScanKind),
     Query(QueryKind),
@@ -247,6 +265,7 @@ pub enum CaseKind {
         variant: MetadataVariant,
     },
     Fingerprint(FingerprintKind),
+    Duplicates(DuplicatesKind),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -446,6 +465,13 @@ const FINGERPRINT_SPECS: [CaseSpec; 2] = [
     },
 ];
 
+const DUPLICATES_SPECS: [CaseSpec; 1] = [CaseSpec {
+    id: "duplicates.match",
+    group: "duplicates",
+    suite: Suite::Duplicates,
+    kind: CaseKind::Duplicates(DuplicatesKind::Match { tracks: 0 }),
+}];
+
 const METADATA_SPECS: [CaseSpec; 6] = [
     CaseSpec {
         id: "metadata.reads.untagged",
@@ -592,6 +618,21 @@ pub fn cases_for_query_tracks(profile: Profile, query_tracks: &[usize]) -> Vec<C
             }
         }
     }
+    for spec in DUPLICATES_SPECS {
+        let CaseKind::Duplicates(DuplicatesKind::Match { .. }) = spec.kind else {
+            unreachable!("duplicates registry holds only duplicate kinds");
+        };
+        for &tracks in profile.duplicates_tracks() {
+            cases.push(Case::from_spec(
+                CaseSpec {
+                    kind: CaseKind::Duplicates(DuplicatesKind::Match { tracks }),
+                    ..spec
+                },
+                format!("tracks={tracks}"),
+                tier_for(spec, profile),
+            ));
+        }
+    }
     cases
 }
 
@@ -657,6 +698,23 @@ pub struct Measurement {
     /// case reads for query cases. Absent when the case writes no store.
     #[serde(default)]
     pub result_bytes: Option<u64>,
+    /// Blocking candidate pairs proposed by `duplicates.match`; absent for
+    /// every other case.
+    #[serde(default)]
+    pub candidate_pairs: Option<u64>,
+    /// Candidate pairs verified and committed by `duplicates.match`; absent
+    /// for every other case.
+    #[serde(default)]
+    pub verified_pairs: Option<u64>,
+    /// Store read calls issued by `duplicates.match` (BLOB-free metadata and
+    /// edge reads, `ready_fingerprints` pages, and point record reads); absent
+    /// for every other case.
+    #[serde(default)]
+    pub sqlite_reads: Option<u64>,
+    /// Peak process working set observed during the `duplicates.match` trial;
+    /// absent for every other case.
+    #[serde(default)]
+    pub peak_rss_bytes: Option<u64>,
 }
 
 impl Measurement {
@@ -690,6 +748,10 @@ impl Measurement {
             work_unit: work_unit.map(str::to_string),
             notes: notes.into(),
             result_bytes: None,
+            candidate_pairs: None,
+            verified_pairs: None,
+            sqlite_reads: None,
+            peak_rss_bytes: None,
         }
     }
 
@@ -697,6 +759,23 @@ impl Measurement {
     #[must_use]
     pub fn with_result_bytes(mut self, bytes: u64) -> Self {
         self.result_bytes = Some(bytes);
+        self
+    }
+
+    /// Attach the `duplicates.match` counters and peak RSS measured by this
+    /// case.
+    #[must_use]
+    pub fn with_duplicate_metrics(
+        mut self,
+        candidate_pairs: u64,
+        verified_pairs: u64,
+        sqlite_reads: u64,
+        peak_rss_bytes: Option<u64>,
+    ) -> Self {
+        self.candidate_pairs = Some(candidate_pairs);
+        self.verified_pairs = Some(verified_pairs);
+        self.sqlite_reads = Some(sqlite_reads);
+        self.peak_rss_bytes = peak_rss_bytes;
         self
     }
 

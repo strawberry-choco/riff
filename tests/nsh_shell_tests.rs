@@ -167,6 +167,7 @@ fn probe(preset: Option<WindowGeometry>, appearance: i64) -> impl IntoElement {
             ..MockLibraryQueryStore::default()
         }),
         Box::new(playlist_store.clone()),
+        Box::new(riff_persistence::test_support::StubFingerprintQueryStore::empty()),
     );
 
     let runtime = AppRuntime {
@@ -702,6 +703,7 @@ pub(crate) fn ListProbeApp() -> impl IntoElement {
             ..crate::mocks::MockLibraryQueryStore::default()
         }),
         Box::new(crate::mocks::MockPlaylistStore::default()),
+        Box::new(riff_persistence::test_support::StubFingerprintQueryStore::empty()),
     );
 
     let mutations = crate::mocks::MockLibraryMutationStore::new();
@@ -882,6 +884,7 @@ pub(crate) fn ActionsProbeApp() -> impl IntoElement {
             ..MockLibraryQueryStore::default()
         }),
         Box::new(MockPlaylistStore::default()),
+        Box::new(riff_persistence::test_support::StubFingerprintQueryStore::empty()),
     );
 
     let runtime = AppRuntime {
@@ -975,6 +978,7 @@ fn row_probe_runtime() -> UiModel {
     let views = SessionViews::new(
         Box::new(crate::mocks::MockLibraryQueryStore::default()),
         Box::new(crate::mocks::MockPlaylistStore::default()),
+        Box::new(riff_persistence::test_support::StubFingerprintQueryStore::empty()),
     );
     UiModel::new(
         AppRuntime {
@@ -1845,6 +1849,7 @@ pub(crate) fn BrowseProbeApp() -> impl IntoElement {
             ..crate::mocks::MockLibraryQueryStore::default()
         }),
         Box::new(crate::mocks::MockPlaylistStore::default()),
+        Box::new(riff_persistence::test_support::StubFingerprintQueryStore::empty()),
     );
 
     let preferences = Preferences::hydrate(
@@ -4624,6 +4629,7 @@ pub(crate) fn PlaylistProbeApp() -> impl IntoElement {
             ..MockLibraryQueryStore::default()
         }),
         Box::new(playlists.clone()),
+        Box::new(riff_persistence::test_support::StubFingerprintQueryStore::empty()),
     );
 
     let tag_edits = FakeTagEdits::new();
@@ -5895,6 +5901,7 @@ fn queue_probe(seed: QueueSeed) -> impl IntoElement {
             ..MockLibraryQueryStore::default()
         }),
         Box::new(MockPlaylistStore::default()),
+        Box::new(riff_persistence::test_support::StubFingerprintQueryStore::empty()),
     );
 
     let runtime = AppRuntime {

@@ -23,7 +23,7 @@
 //! The index is transient: it holds postings only, never raw fingerprints,
 //! and drops when the blocking pass ends. V1 persists no band-index table.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::time::Duration;
 
 /// Same-recording duration tolerance: encoders and masters of one recording
@@ -104,13 +104,34 @@ pub struct BlockingTrack<'a> {
 }
 
 /// Transient banded index over content-defined sampled sub-fingerprints.
+///
+/// Internally a direct band table (`1 << BAND_BITS` heads plus per-band
+/// posting counts) over one contiguous node arena, so a 50k-Track library
+/// holds postings in a few hundred MiB instead of millions of small `Vec`
+/// allocations. The band, sampling, ban, vote, and candidate rules are
+/// identical to the Gate 0 algorithm.
 #[derive(Debug, Default)]
 pub struct BlockingIndex {
-    postings: HashMap<u32, Vec<BandPosting>>,
-    banned: HashSet<u32>,
+    /// Head node index per band (`0` = empty); allocated on first insert.
+    heads: Vec<u32>,
+    /// Posting count per band (`BANNED` once the bucket reached the cap).
+    counts: Vec<u8>,
+    /// Posting arena; index `0` is the null node.
+    nodes: Vec<PostingNode>,
     durations: HashMap<usize, Duration>,
     duration_window: Duration,
 }
+
+/// One arena node: a posting in a band's linked list.
+#[derive(Debug, Clone, Copy)]
+struct PostingNode {
+    track: u32,
+    position: u32,
+    next: u32,
+}
+
+/// Per-band count sentinel marking a common band that was banned.
+const BANNED: u8 = u8::MAX;
 
 impl BlockingIndex {
     /// A fresh index with the fixed duration window.
@@ -128,28 +149,55 @@ impl BlockingIndex {
         self.duration_window
     }
 
+    /// Allocate the direct band table and the null arena node on first use.
+    fn ensure_bands(&mut self) {
+        if self.heads.is_empty() {
+            self.heads = vec![0; 1 << BAND_BITS];
+            self.counts = vec![0; 1 << BAND_BITS];
+            self.nodes.push(PostingNode {
+                track: 0,
+                position: 0,
+                next: 0,
+            });
+        }
+    }
+
     /// Index one Track's sampled bands. A bucket that reaches
     /// [`MAX_BAND_POSTING`] is banned and its postings dropped, so a common
     /// band never fans out.
     pub fn insert(&mut self, track: usize, duration: Duration, raw: &[u32]) {
         self.durations.insert(track, duration);
+        let Ok(track_id) = u32::try_from(track) else {
+            return;
+        };
+        self.ensure_bands();
         for (position, &hash) in raw.iter().enumerate() {
             let Some(band) = band_of(hash) else {
                 continue;
             };
-            if self.banned.contains(&band) {
+            let band = band as usize;
+            if self.counts[band] == BANNED {
                 continue;
             }
-            let bucket = self.postings.entry(band).or_default();
-            if bucket.len() >= MAX_BAND_POSTING {
-                self.banned.insert(band);
-                self.postings.remove(&band);
+            if usize::from(self.counts[band]) >= MAX_BAND_POSTING {
+                self.counts[band] = BANNED;
+                self.heads[band] = 0;
                 continue;
             }
             let Ok(position) = u32::try_from(position) else {
                 break;
             };
-            bucket.push(BandPosting { track, position });
+            let Ok(node_index) = u32::try_from(self.nodes.len()) else {
+                break;
+            };
+            let next = self.heads[band];
+            self.nodes.push(PostingNode {
+                track: track_id,
+                position,
+                next,
+            });
+            self.heads[band] = node_index;
+            self.counts[band] += 1;
         }
     }
 
@@ -159,23 +207,30 @@ impl BlockingIndex {
     /// an offset are not candidates.
     #[must_use]
     pub fn propose(&self, track: usize, duration: Duration, raw: &[u32]) -> Vec<CandidatePair> {
+        if self.heads.is_empty() {
+            return Vec::new();
+        }
         // Votes keyed by (other track, offset).
         let mut votes: HashMap<(usize, i64), u32> = HashMap::new();
         for (position, &hash) in raw.iter().enumerate() {
             let Some(band) = band_of(hash) else {
                 continue;
             };
-            let Some(bucket) = self.postings.get(&band) else {
+            let mut node = self.heads[band as usize];
+            if node == 0 {
                 continue;
-            };
+            }
             let Ok(current) = i64::try_from(position) else {
                 break;
             };
-            for posting in bucket {
-                if posting.track == track {
+            while node != 0 {
+                let posting = self.nodes[node as usize];
+                node = posting.next;
+                let other = posting.track as usize;
+                if other == track {
                     continue;
                 }
-                let Some(&other_duration) = self.durations.get(&posting.track) else {
+                let Some(&other_duration) = self.durations.get(&other) else {
                     continue;
                 };
                 if duration.abs_diff(other_duration) > self.duration_window {
@@ -184,7 +239,7 @@ impl BlockingIndex {
                 // Equal bands at positions p_other (a) and p_current (b)
                 // align when a[i] matches b[i + d] with d = p_current - p_other.
                 let offset = current - i64::from(posting.position);
-                *votes.entry((posting.track, offset)).or_insert(0) += 1;
+                *votes.entry((other, offset)).or_insert(0) += 1;
             }
         }
 

@@ -7,6 +7,7 @@
 
 pub mod blocking;
 pub mod matcher;
+pub mod matching;
 
 pub use blocking::{
     BAND_BITS, BandPosting, BlockingIndex, BlockingTrack, CandidatePair, DURATION_SAFETY_MARGIN,
@@ -16,4 +17,7 @@ pub use blocking::{
 pub use matcher::{
     AlignmentScore, MAX_BITS_PER_HASH, MIN_MATCH_SCORE, MIN_OVERLAP_HASHES, MIN_OVERLAP_RATIO,
     match_at_offsets, score_offset,
+};
+pub use matching::{
+    MATCH_BATCH_SIZE, MATCH_PAGE_SIZE, MatchReport, match_pending, match_pending_observed,
 };

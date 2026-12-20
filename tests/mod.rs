@@ -22,6 +22,7 @@
 
 pub mod app_tests;
 pub mod domain_tests;
+pub mod duplicates_tests;
 pub mod integration_tests;
 pub mod nsh_bridge_tests;
 pub mod nsh_flow_tests;

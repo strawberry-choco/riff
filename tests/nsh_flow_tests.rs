@@ -289,6 +289,7 @@ pub(crate) fn FlowProbeApp() -> impl IntoElement {
             ..MockLibraryQueryStore::default()
         }),
         Box::new(playlists.clone()),
+        Box::new(riff_persistence::test_support::StubFingerprintQueryStore::empty()),
     );
 
     let tag_edits = FakeTagEdits::new();

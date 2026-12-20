@@ -274,3 +274,27 @@ proceed after this gate.
 - `full_matches` in the table is the count of proposed offsets whose full
   alignment verifies, not the number of matching sub-fingerprints (that is
   `matching`, shown by the test's per-pair diagnostic output).
+
+## Production matching benchmark results (ticket 05)
+
+Measured in release builds on the reference machine above with the
+`duplicates.match` case (run-record schema 3):
+
+```bash
+perf run --suite duplicates --profile core --runs 1 --no-compare --work-dir <temp>
+```
+
+| Dataset | Wall time | Budget | Peak RSS | Budget | Candidate pairs | Budget | Verified pairs | SQLite reads |
+|---|---|---|---|---|---|---|---|---|
+| 10,000 stored fingerprints | 2.01–2.35 s | ≤ 15 s | 301–316 MiB | ≤ 768 MiB | 139 (0.0003% of pairs) | < 50,000 | 100/100 seeded | 177 |
+| 50,000 stored fingerprints | 23.1–25.1 s | ≤ 90 s | 671–704 MiB | ≤ 1.5 GiB | 1,377 (0.0001% of pairs) | < 1,250,000 | 500/500 seeded | 1,566 |
+
+All seeded pairs were blocking candidates and verified; the stored edges equal
+the seeded pairs. The run used the production `SqliteStore` fixture with one
+distinct 3-minute-shaped compressed fingerprint per Track (1,450 raw hashes)
+except every 100th Track, which copies its predecessor.
+
+The corrected `fingerprint.storage` case (one real ~3-minute WAV assembled
+from the corpus recordings, compressed to 4,189 bytes per Track) measures
+4,677 bytes of checkpointed database growth per Track: 48.4 MB total at 10,000
+Tracks and 241.4 MB at 50,000.

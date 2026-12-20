@@ -6,6 +6,7 @@
 //! the user's data directory or starts workers it does not measure.
 
 mod compare;
+mod duplicates;
 mod fingerprint;
 mod fixture;
 mod metadata;
@@ -42,7 +43,7 @@ Usage: perf run [options]
 
 Options:
   --profile smoke|core|full   workload size and default sample count (default: core)
-  --suite scan|queries|metadata|fingerprint|all
+  --suite scan|queries|metadata|fingerprint|duplicates|all
                               suite to run; default uses the profile's suites
   --runs N                    override the profile's samples per case
   --query-tracks N[,N...]     override query dataset sizes (profile sets the rest)
@@ -54,16 +55,18 @@ Options:
   -h, --help                  show this help
 
 Profiles:
-  smoke  runs=1  scan=1000 files   query=2000 tracks          metadata=50 files  fingerprint=2000 tracks
-  core   runs=3  scan=100000 files query=100000,500000 tracks metadata=5000 files fingerprint=10000,50000 tracks
-  full   runs=5  scan=100000 files query=100000,500000,1000000 tracks metadata=5000 files fingerprint=10000,50000 tracks
+  smoke  runs=1  scan=1000 files   query=2000 tracks          metadata=50 files  fingerprint=2000 tracks  duplicates=2000 tracks
+  core   runs=3  scan=100000 files query=100000,500000 tracks metadata=5000 files fingerprint=10000,50000 tracks  duplicates=10000,50000 tracks
+  full   runs=5  scan=100000 files query=100000,500000,1000000 tracks metadata=5000 files fingerprint=10000,50000 tracks  duplicates=10000,50000 tracks
 
 Suite defaults: smoke/core run scan+queries; full runs scan+queries+metadata.
 An explicit suite always runs. The metadata tagged_art_300k fixture writes a
 300 KB cover into every file (about 1.5 GB at 5,000 files), so it is generated
-only when the metadata suite is requested. The fingerprint suite is explicit:
-its extract fixture builds real FLAC/MP3/AAC Tracks from the committed Gate 0
-corpus, and its storage fixture seeds the production fingerprint table.
+only when the metadata suite is requested. The fingerprint and duplicates suites are explicit:
+the fingerprint extract fixture builds real FLAC/MP3/AAC Tracks from the
+committed Gate 0 corpus, its storage fixture seeds the production fingerprint
+table, and the duplicates suite seeds stored fingerprints with duplicate groups
+and measures production matching within the Gate 0 budgets.
 
 Exit status is nonzero when any measured case has errors or fails verification.
 ";
@@ -319,6 +322,7 @@ fn execute_run(arguments: &[String]) -> Result<i32, String> {
         Suite::Queries,
         Suite::Metadata,
         Suite::Fingerprint,
+        Suite::Duplicates,
     ] {
         if !suites.contains(&suite) {
             continue;
@@ -339,6 +343,9 @@ fn execute_run(arguments: &[String]) -> Result<i32, String> {
             }
             Suite::Fingerprint => {
                 fingerprint::run_fingerprint_suite(options.profile, &subset, runs, &workspace)?
+            }
+            Suite::Duplicates => {
+                duplicates::run_duplicates_suite(options.profile, &subset, runs, &workspace)?
             }
         };
         measurements.extend(measured);
@@ -475,7 +482,9 @@ fn parse_suite(value: &str) -> Result<SuiteChoice, String> {
         return Ok(SuiteChoice::All);
     }
     Suite::parse(value).map(SuiteChoice::One).ok_or_else(|| {
-        format!("unknown suite {value:?}; expected scan, queries, metadata, fingerprint, or all")
+        format!(
+            "unknown suite {value:?}; expected scan, queries, metadata, fingerprint, duplicates, or all"
+        )
     })
 }
 
@@ -516,6 +525,7 @@ fn select_cases(
             Suite::Queries,
             Suite::Metadata,
             Suite::Fingerprint,
+            Suite::Duplicates,
         ],
         Some(SuiteChoice::One(suite)) => vec![suite],
         None => profile.default_suites().to_vec(),
@@ -537,6 +547,7 @@ fn select_cases(
         Suite::Queries,
         Suite::Metadata,
         Suite::Fingerprint,
+        Suite::Duplicates,
     ]
     .into_iter()
     .filter(|suite| cases.iter().any(|case| case.suite == *suite))
@@ -717,7 +728,8 @@ mod tests {
                 Suite::Scan,
                 Suite::Queries,
                 Suite::Metadata,
-                Suite::Fingerprint
+                Suite::Fingerprint,
+                Suite::Duplicates
             ]
         );
         let (_, defaults) = select_cases(Profile::Core, None, None, Profile::Core.query_tracks())
@@ -748,6 +760,23 @@ mod tests {
         assert!(datasets[0].starts_with("tracks=3,formats=flac,mp3,aac"));
         assert_eq!(datasets[1], "tracks=10000");
         assert_eq!(datasets[2], "tracks=50000");
+        assert!(cases.iter().all(|case| case.tier == "explicit"));
+    }
+
+    #[test]
+    fn duplicates_suite_selection_keeps_stable_ids_and_datasets() {
+        let (cases, suites) = select_cases(
+            Profile::Core,
+            Some(SuiteChoice::One(Suite::Duplicates)),
+            None,
+            Profile::Core.query_tracks(),
+        )
+        .expect("duplicates selection");
+        assert_eq!(suites, vec![Suite::Duplicates]);
+        let ids: Vec<&str> = cases.iter().map(|case| case.id).collect();
+        assert_eq!(ids, vec!["duplicates.match", "duplicates.match"]);
+        let datasets: Vec<&str> = cases.iter().map(|case| case.dataset.as_str()).collect();
+        assert_eq!(datasets, vec!["tracks=10000", "tracks=50000"]);
         assert!(cases.iter().all(|case| case.tier == "explicit"));
     }
 

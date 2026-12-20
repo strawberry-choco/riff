@@ -66,4 +66,5 @@ nsh-testing.workspace = true
 # Test helpers used at test-runtime by app suites.
 tempfile = "3.8"
 crossbeam-channel = "0.5"
+serde_json = "1"
 

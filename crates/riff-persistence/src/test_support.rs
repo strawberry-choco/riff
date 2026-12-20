@@ -52,6 +52,10 @@ type AlbumResolver = Box<dyn Fn(&str, &str) -> Vec<Track> + Send + Sync>;
 /// [`StubLibraryQueryStore::with_all_track_ids`]; the default answers empty.
 type AllIdsResolver = Box<dyn Fn() -> Vec<TrackId> + Send + Sync>;
 
+/// The `track_ids_in_folder_tree` resolver a suite sets via
+/// [`StubLibraryQueryStore::with_folder_tree_ids`]; the default answers empty.
+type FolderTreeResolver = Box<dyn Fn(&Path) -> Vec<TrackId> + Send + Sync>;
+
 /// A [`LibraryQueryStore`] that answers every read with the empty result —
 /// the double for suites exercising logic indifferent to the library's
 /// contents. `get_track` is the one read a suite varies, via [`Self::new`]'s
@@ -69,6 +73,7 @@ pub struct StubLibraryQueryStore {
     get_track: TrackResolver,
     album_tracks: AlbumResolver,
     all_track_ids: AllIdsResolver,
+    folder_tree_ids: FolderTreeResolver,
     /// The session Library generation the port answers: a fresh counter this
     /// double keeps, which nothing bumps unless the owning suite does.
     generation: StoreGeneration,
@@ -83,6 +88,7 @@ impl StubLibraryQueryStore {
             get_track: Box::new(resolve),
             album_tracks: Box::new(|_, _| Vec::new()),
             all_track_ids: Box::new(Vec::new),
+            folder_tree_ids: Box::new(|_| Vec::new()),
             generation: StoreGeneration::new(),
         }
     }
@@ -130,6 +136,17 @@ impl StubLibraryQueryStore {
         resolve: impl Fn() -> Vec<TrackId> + Send + Sync + 'static,
     ) -> Self {
         self.all_track_ids = Box::new(resolve);
+        self
+    }
+
+    /// Also answer `track_ids_in_folder_tree` with `resolve` (the stub does
+    /// not apply folder membership itself).
+    #[must_use]
+    pub fn with_folder_tree_ids(
+        mut self,
+        resolve: impl Fn(&Path) -> Vec<TrackId> + Send + Sync + 'static,
+    ) -> Self {
+        self.folder_tree_ids = Box::new(resolve);
         self
     }
 
@@ -230,8 +247,8 @@ impl LibraryQueryStore for StubLibraryQueryStore {
         self.answer(|| Ok(false))
     }
 
-    fn track_ids_in_folder_tree(&self, _folder: &std::path::Path) -> Answer<Vec<TrackId>> {
-        self.answer(|| Ok(Vec::new()))
+    fn track_ids_in_folder_tree(&self, folder: &std::path::Path) -> Answer<Vec<TrackId>> {
+        self.answer(|| Ok((self.folder_tree_ids)(folder)))
     }
 
     fn tracks_in_folder(&self, _folder: &std::path::Path) -> Answer<Vec<Track>> {
@@ -554,6 +571,10 @@ pub struct StubFingerprintQueryStore {
     blobs: HashMap<TrackId, Vec<u8>>,
     edges: Vec<DuplicateEdge>,
     generation: StoreGeneration,
+    /// Number of `fingerprint_record` (BLOB-bearing point) reads served.
+    blob_reads: Arc<std::sync::atomic::AtomicUsize>,
+    /// Number of `ready_fingerprints` (BLOB-bearing page) reads served.
+    page_reads: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl StubFingerprintQueryStore {
@@ -584,6 +605,14 @@ impl StubFingerprintQueryStore {
         self.edges = edges;
         self
     }
+
+    /// A counter of BLOB-bearing reads (`fingerprint_record` plus
+    /// `ready_fingerprints` pages) served by this store and every clone of
+    /// its counter — proving a read path never loads a fingerprint payload.
+    #[must_use]
+    pub fn blob_reads(&self) -> Arc<std::sync::atomic::AtomicUsize> {
+        Arc::clone(&self.blob_reads)
+    }
 }
 
 impl FingerprintQueryStore for StubFingerprintQueryStore {
@@ -592,6 +621,8 @@ impl FingerprintQueryStore for StubFingerprintQueryStore {
     }
 
     fn fingerprint_record(&self, path: &TrackId) -> Answer<Option<FingerprintRecord>> {
+        self.blob_reads
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let Some(metadata) = self.metadata.iter().find(|row| &row.path == path) else {
             return Ok(None);
         };
@@ -639,6 +670,8 @@ impl FingerprintQueryStore for StubFingerprintQueryStore {
         if limit == 0 {
             return Ok(Vec::new());
         }
+        self.page_reads
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let mut rows = self.metadata.clone();
         rows.sort_by(|a, b| a.path.0.cmp(&b.path.0));
         Ok(rows

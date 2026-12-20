@@ -366,13 +366,17 @@ mod tests {
             work_unit: Some("files".to_string()),
             notes: String::new(),
             result_bytes: None,
+            candidate_pairs: None,
+            verified_pairs: None,
+            sqlite_reads: None,
+            peak_rss_bytes: None,
         }
     }
 
     fn record(profile: &str, os: &str) -> RunRecord {
         RunRecord {
-            schema_version: 2,
-            harness_version: "2".to_string(),
+            schema_version: 3,
+            harness_version: "3".to_string(),
             created_unix_secs: 1,
             profile: profile.to_string(),
             suites: vec!["scan".to_string()],

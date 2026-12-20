@@ -1,6 +1,8 @@
 # riff × iTunes — Feature Comparison Report
 
 > Source: `docs/product/itunes-comparison/phase-3-scored-matrix.md` (75 rows, 8 domains) joined to `phase-4-gap-narrative.md`. Generated 2026-09-15 as the Phase 5 deliverable. Companion artifacts: `itunes-comparison.xlsx` (filterable sheet) and `itunes-comparison.csv` (diff-able export).
+>
+> **Post-audit update (2026-12-20):** Duplicate detection has shipped since the audit as acoustic duplicate detection — the Duplicate Tracks stage, manual Fingerprint Pass, and per-path Clear analysis data (ADR 0023). Its matrix row, the headline counts, the gap analysis, and the backlog below reflect that change; the other rows remain the 2026-09-15 audit snapshot.
 
 ## 1. Method & scope
 
@@ -32,15 +34,15 @@ This report compares **riff** — an offline-first, local-library music player (
 
 The matrix spans **75 rows across 8 domains**.
 
-**By riff status:** ✅ Implemented 19 · 🟡 Partial 3 · ❌ Absent 21 · 🚫 Won't-do 32
+**By riff status:** ✅ Implemented 20 · 🟡 Partial 3 · ❌ Absent 20 · 🚫 Won't-do 32
 
-**By gap bucket:** parity-met 19 · core-parity gap 20 · deliberate omission 28 · legacy/deprecated 8
+**By gap bucket:** parity-met 20 · core-parity gap 19 · deliberate omission 28 · legacy/deprecated 8
 
-**By priority (core-parity distinct features):** P0 ×1 · P1 ×4 · P2 ×14 = 19
+**By priority (core-parity distinct features):** P0 ×1 · P1 ×4 · P2 ×13 = 18
 
-> **Data-quality note (for Phase 6).** These figures are tallied directly from the 75 matrix rows. They differ from the Phase 3 summary rollup (which listed status 19/5/17/34 and buckets 24/19/30/8). That rollup is internally inconsistent — its bucket totals sum to 81, not 75, and it scores Sound Check as *partial* while the matrix scores it *Absent* (functionally mitigated by ReplayGain). Two normalization choices were applied: the 3 Genius rows carry a hybrid "Deliberate omission / Legacy" label and are counted as Legacy (per Phase 4 Bucket 2); and Mini-player is double-listed in D3 and D5, so the 20 core-parity *rows* collapse to 19 distinct *features*, matching the backlog. The per-row matrix values above are the source of truth.
+> **Data-quality note (for Phase 6).** These figures are tallied directly from the 75 matrix rows. They differ from the Phase 3 summary rollup (which listed status 19/5/17/34 and buckets 24/19/30/8). That rollup is internally inconsistent — its bucket totals sum to 81, not 75, and it scores Sound Check as *partial* while the matrix scores it *Absent* (functionally mitigated by ReplayGain). Two normalization choices were applied: the 3 Genius rows carry a hybrid "Deliberate omission / Legacy" label and are counted as Legacy (per Phase 4 Bucket 2); and Mini-player is double-listed in D3 and D5, so the 19 core-parity *rows* collapse to 18 distinct *features*, matching the backlog. The per-row matrix values above are the source of truth.
 
-The story is not "riff is missing iTunes" — **riff has already closed the parts of iTunes that matter for an offline, local, music-only library, and has consciously declined the parts that don't.** The 19 remaining gaps are real but bounded, and almost all are *library depth* features (metadata richness, organizational power, interop) rather than *playback* features (riff's playback core is essentially at parity).
+The story is not "riff is missing iTunes" — **riff has already closed the parts of iTunes that matter for an offline, local, music-only library, and has consciously declined the parts that don't.** The 18 remaining gaps are real but bounded, and almost all are *library depth* features (metadata richness, organizational power, interop) rather than *playback* features (riff's playback core is essentially at parity).
 
 ## 3. The matrix (by domain)
 
@@ -52,11 +54,11 @@ For each of the 8 domains, the full scored matrix (status is evidence-backed per
 |---|---|---|---|---|---|---|---|---|
 | 1 | Add folder to library (watch) | "Copy files to iTunes Media folder when adding" + "Keep iTunes Media folder organized" auto-imports watched folders | Retained (Preferences ▸ Files) | ✅ Implemented | `riff-infra/src/filesystem/scanner.rs:21-64`; `watcher.rs:12,45-63`; `riff-backend/src/app/watcher_manager.rs:32-87`; `settings.rs:1952,805` | — |  | Watches + incremental rescan via notify (2s debounce), per-path toggle. **No** copy-on-add / "iTunes Media folder" import behavior (deliberate — see auto-organize row). |
 | 1 | Manual add (drag-drop) | Drag file/folder onto library; copies per prefs | Retained | ❌ Absent | `sidebar.rs:640-703` (DnD is sidebar-row reorder only, not file import) | Core-parity gap | P2 | No drag-drop file import; add via folder picker / folder context. Sidebar DnD reorders rows only. |
-| 1 | Auto-organize file structure | "Keep iTunes Media folder organized" rewrites `Artist/Album/Track` paths on import | Retained | 🚫 Won't-do (by design) | `scanner.rs` (scans in place only); `features.md:48` | Deliberate omission |  | riff never moves user files; removing a path drops index entries, never files on disk. Rationale: track identity *is* its path — [`decisions/003-track-identity-is-path.md`](../decisions/003-track-identity-is-path.md) + offline-first scope [`decisions/001-offline-first.md`](../decisions/001-offline-first.md). |
-| 1 | Duplicate detection | "Show Duplicate Items" + smart-playlist rules | Retained (File ▸ Library ▸ Show Duplicate Items) | ❌ Absent | grep `duplicate` → only playlist/cache dedup, no track-duplicate clustering | Core-parity gap | P2 |  |
-| 1 | CD import / rip | Insert CD → Gracenote lookup → Import CD; format choices AAC/MP3/ALAC/AIFF/WAV | Retained (CD import) | 🚫 Won't-do (by design) | grep `rip\|cd_import` → none; `features.md:19` | Deliberate omission |  | No CD hardware access; offline scope [`decisions/001-offline-first.md`](../decisions/001-offline-first.md). |
-| 1 | CD burn | "Burn Playlist to Disc" (audio/MP3/data) | ⚠️ Uncertain — burn UI largely absent in Music.app | 🚫 Won't-do (by design) | grep `burn` → none | Deliberate omission |  | Out of scope [`decisions/001-offline-first.md`](../decisions/001-offline-first.md). |
-| 1 | Import rules / format conversion | "Create AAC/MP3/ALAC/WAV version"; auto-downconvert for legacy iPods | Retained (Create [format] Version) | 🚫 Won't-do (by design) | grep `transcode\|encode\|format_version` → none; `features.md:19` | Deliberate omission |  | Encoding/transcoding out of scope [`decisions/001-offline-first.md`](../decisions/001-offline-first.md). |
+| 1 | Auto-organize file structure | "Keep iTunes Media folder organized" rewrites `Artist/Album/Track` paths on import | Retained | 🚫 Won't-do (by design) | `scanner.rs` (scans in place only); `features.md:48` | Deliberate omission |  | riff never moves user files; removing a path drops index entries, never files on disk. Rationale: track identity *is* its path — [`decisions/003-track-identity-is-path.md`](decisions/003-track-identity-is-path.md) + offline-first scope [`decisions/001-offline-first.md`](decisions/001-offline-first.md). |
+| 1 | Duplicate detection | "Show Duplicate Items" + smart-playlist rules | Retained (File ▸ Library ▸ Show Duplicate Items) | ✅ Implemented | `crates/riff-library/src/app/duplicate_detection/` (blocking, matcher, matching); `crates/riff-library/src/app/fingerprint_pass.rs`; `crates/riff-gui-nsh/src/screens/duplicate_tracks.rs`; `docs/engineering/fingerprint-gate0.md`; ADR 0023 | — |  | Acoustic fingerprinting via `chromaprint-next` 0.1.0 behind `AudioFingerprinter`, fixed Gate 0 threshold, verified pairwise-clique Duplicate Groups in the Duplicate Tracks stage (Tools menu), manual Fingerprint Pass with scope and coverage, Settings → Library card and per-path Clear analysis data. V1 limits: manual only (no auto-after-scan), acoustic matching only (no tag-only duplicate list), no ignore list, no reveal/delete/move action, no global clear. |
+| 1 | CD import / rip | Insert CD → Gracenote lookup → Import CD; format choices AAC/MP3/ALAC/AIFF/WAV | Retained (CD import) | 🚫 Won't-do (by design) | grep `rip\|cd_import` → none; `features.md:19` | Deliberate omission |  | No CD hardware access; offline scope [`decisions/001-offline-first.md`](decisions/001-offline-first.md). |
+| 1 | CD burn | "Burn Playlist to Disc" (audio/MP3/data) | ⚠️ Uncertain — burn UI largely absent in Music.app | 🚫 Won't-do (by design) | grep `burn` → none | Deliberate omission |  | Out of scope [`decisions/001-offline-first.md`](decisions/001-offline-first.md). |
+| 1 | Import rules / format conversion | "Create AAC/MP3/ALAC/WAV version"; auto-downconvert for legacy iPods | Retained (Create [format] Version) | 🚫 Won't-do (by design) | grep `transcode\|encode\|format_version` → none; `features.md:19` | Deliberate omission |  | Encoding/transcoding out of scope [`decisions/001-offline-first.md`](decisions/001-offline-first.md). |
 
 ### Domain 2 — Metadata & tags
 
@@ -91,11 +93,11 @@ For each of the 8 domains, the full scored matrix (status is evidence-backed per
 | 3 | ReplayGain (tag-based track gain/peak) | *no native iTunes analog (iTunes uses Sound Check)* | *n/a (riff mechanism)* | ✅ Implemented | `metadata_reader.rs:130-135`; `audio_output.rs:142-151`; `state.rs:9-23` (peak-capped); `settings.rs:223` | — |  | Opt-in, takes effect on next track, untagged untouched. This is riff's loudness-normalization analog of Sound Check. |
 | 3 | Graphic equalizer (presets) | Since iTunes 2 (2001) | Retained (Window ▸ Equalizer) | ❌ Absent | grep `equaliz\|graphic_eq\|biquad` → only animated bars (`sidebar.rs:53-91`); `roadmap.md:11` (deferred) | Core-parity gap | P1 | Deferred nice-to-have; notable iTunes parity gap. |
 | 3 | Per-track volume | Volume Adjustment | Retained | ❌ Absent | only global volume + auto ReplayGain | Deliberate omission |  | See Domain 2 per-track volume. ⚠️ No dedicated `decisions/` doc — flagged (open flag #1). |
-| 3 | AirPlay / Remote | AirPlay menu; AirPlay 2 multi-room since 12.8 (2018) | Retained (AirPlay menu) | 🚫 Won't-do (by design) | grep `airplay\|remote` → none; `features.md:128` (offline) | Deliberate omission |  | Offline-first scope [`decisions/001-offline-first.md`](../decisions/001-offline-first.md); [`decisions/006-local-only-discovery.md`](../decisions/006-local-only-discovery.md). |
+| 3 | AirPlay / Remote | AirPlay menu; AirPlay 2 multi-room since 12.8 (2018) | Retained (AirPlay menu) | 🚫 Won't-do (by design) | grep `airplay\|remote` → none; `features.md:128` (offline) | Deliberate omission |  | Offline-first scope [`decisions/001-offline-first.md`](decisions/001-offline-first.md); [`decisions/006-local-only-discovery.md`](decisions/006-local-only-discovery.md). |
 | 3 | Visualizer (full-screen) | Built-in plug-in visualizer (default since 8.0, 2008) | ⚠️ Not carried over — classic visualizers dropped | ❌ Absent | grep `visualiz` → none (sidebar "equalizer bars" are non-FFT animation) | Legacy / deprecated |  | Music.app also dropped classic visualizers; iTunes legacy feature. Not a riff decision. |
 | 3 | Lyrics view | Lyrics pane | Retained (enhanced) | ❌ Absent | see Domain 2 Lyrics | Core-parity gap | P2 | Deferred (see Domain 2). |
 | 3 | Mini-player | MiniPlayer (since 12, resizable, keep-on-top) | Retained | ❌ Absent | grep `mini.?player` → none | Core-parity gap | P2 |  |
-| 3 | Scrobbling (Last.fm) | **No native** — third-party via AppleScript/plugins only | N/A (same — no native) | 🚫 Won't-do (by design) | grep `scrobbl\|lastfm` → none; `roadmap.md:21` | Deliberate omission |  | Offline-only by design [`decisions/001-offline-first.md`](../decisions/001-offline-first.md); iTunes also lacked native scrobbling. |
+| 3 | Scrobbling (Last.fm) | **No native** — third-party via AppleScript/plugins only | N/A (same — no native) | 🚫 Won't-do (by design) | grep `scrobbl\|lastfm` → none; `roadmap.md:21` | Deliberate omission |  | Offline-only by design [`decisions/001-offline-first.md`](decisions/001-offline-first.md); iTunes also lacked native scrobbling. |
 
 ### Domain 4 — Organization
 
@@ -104,7 +106,7 @@ For each of the 8 domains, the full scored matrix (status is evidence-backed per
 | 4 | Standard playlists | Yes | Retained | ✅ Implemented | `playlist_manager.rs:100-130`; dedup `store.rs:257`; missing-track handling `playlist_manager.rs:19-35` | — |  | Create/rename/reorder/delete, persist, dedup, struck-through "(missing)" excluded from playback. |
 | 4 | Smart playlists | Since iTunes 3 (2002); rule-based, auto-updating | Retained | 🟡 Partial | `track.rs:54-86` (6 fixed kinds); `sqlite.rs:2082-2231` | Core-parity gap | P0 | **6 fixed** discovery lists (Favorites, Recently Added, Most Played, Recently Played, Never Played, Lost Gems) computed as store queries — **not** a user rule engine. The single most defining iTunes organizational feature; a user-facing rule engine is the key parity gap. |
 | 4 | Playlist folders | Hierarchical folder grouping | Retained | ❌ Absent | grep `PlaylistFolder\|playlist_folder` → none | Core-parity gap | P2 |  |
-| 4 | Genius mixes | Genius (8.0, 2008) → Genius Mixes (9.0, 2009) | Retained initially; ⚠️ deprecated in later macOS | 🚫 Won't-do (by design) | grep `genius` → none | Deliberate omission / Legacy |  | Requires cloud analysis [`decisions/001-offline-first.md`](../decisions/001-offline-first.md); also deprecated in Music.app. |
+| 4 | Genius mixes | Genius (8.0, 2008) → Genius Mixes (9.0, 2009) | Retained initially; ⚠️ deprecated in later macOS | 🚫 Won't-do (by design) | grep `genius` → none | Deliberate omission / Legacy |  | Requires cloud analysis [`decisions/001-offline-first.md`](decisions/001-offline-first.md); also deprecated in Music.app. |
 | 4 | Genius (single-track) | Right-click → Start Genius | Retained initially; same deprecation caveat | 🚫 Won't-do (by design) | grep `genius` → none | Deliberate omission / Legacy |  | Same as Genius mixes. |
 
 ### Domain 5 — UI / navigation
@@ -126,7 +128,7 @@ For each of the 8 domains, the full scored matrix (status is evidence-backed per
 
 | Domain | Feature | iTunes 12.x | Music.app | riff Status | Evidence (file/line) | Gap Bucket | Priority | Notes |
 |---|---|---|---|---|---|---|---|---|
-| 6 | iTunes Store (buy/rent music) | Integrated storefront | Retained inside Music.app | 🚫 Won't-do (by design) | grep → none | Deliberate omission |  | [`decisions/001-offline-first.md`](../decisions/001-offline-first.md) + [`decisions/006-local-only-discovery.md`](../decisions/006-local-only-discovery.md). |
+| 6 | iTunes Store (buy/rent music) | Integrated storefront | Retained inside Music.app | 🚫 Won't-do (by design) | grep → none | Deliberate omission |  | [`decisions/001-offline-first.md`](decisions/001-offline-first.md) + [`decisions/006-local-only-discovery.md`](decisions/006-local-only-discovery.md). |
 | 6 | Apple Music streaming | Added 12.2 (June 2015) | Retained | 🚫 Won't-do (by design) | grep → none | Deliberate omission |  | Same as Store. |
 | 6 | iTunes Match | Added 10.5 (Oct 2011) | Retained | 🚫 Won't-do (by design) | grep → none | Deliberate omission |  | Cloud sync — out of scope. |
 | 6 | iCloud Music Library / Sync Library | Cloud library sync | Retained (Sync Library) | 🚫 Won't-do (by design) | grep → none | Deliberate omission |  | Cloud sync — out of scope. |
@@ -149,8 +151,8 @@ For each of the 8 domains, the full scored matrix (status is evidence-backed per
 | Domain | Feature | iTunes 12.x | Music.app | riff Status | Evidence (file/line) | Gap Bucket | Priority | Notes |
 |---|---|---|---|---|---|---|---|---|
 | 7 | Home Sharing | Shared library over LAN | Retained | 🚫 Won't-do (by design) | see Domain 6 | Deliberate omission |  | See Domain 6 Home Sharing. |
-| 7 | Shared library over LAN | Yes | Retained (shared library) | 🚫 Won't-do (by design) | grep → none | Deliberate omission |  | Offline-local scope [`decisions/001-offline-first.md`](../decisions/001-offline-first.md). |
-| 7 | Genius recommendations | Library-based suggestions | Retained initially (deprecation caveat) | 🚫 Won't-do (by design) | grep `genius` → none | Deliberate omission / Legacy |  | Cloud analysis [`decisions/001-offline-first.md`](../decisions/001-offline-first.md). |
+| 7 | Shared library over LAN | Yes | Retained (shared library) | 🚫 Won't-do (by design) | grep → none | Deliberate omission |  | Offline-local scope [`decisions/001-offline-first.md`](decisions/001-offline-first.md). |
+| 7 | Genius recommendations | Library-based suggestions | Retained initially (deprecation caveat) | 🚫 Won't-do (by design) | grep `genius` → none | Deliberate omission / Legacy |  | Cloud analysis [`decisions/001-offline-first.md`](decisions/001-offline-first.md). |
 | 7 | Ping (social) | Added 10.0 (2010); removed in 11 (2012), replaced by Twitter/FB | Dropped (legacy/defunct) | 🚫 Won't-do (by design) | grep → none | Legacy / deprecated |  | Removed in iTunes 11; defunct social network. |
 
 ### Domain 8 — Interop / export
@@ -159,15 +161,15 @@ For each of the 8 domains, the full scored matrix (status is evidence-backed per
 |---|---|---|---|---|---|---|---|---|
 | 8 | Export playlist (M3U) | Export selection / playlist | Retained (export playlist file) | ❌ Absent | grep `m3u` → none | Core-parity gap | P1 | No playlist export of any format. High-value interop for a local-library tool (portability to other players / DJ apps). |
 | 8 | iTunes Library XML | Live `iTunes Music Library.xml` (DJ-app bridge) | **Not carried over** — Music.app stopped maintaining the live XML (breaking change for DJ apps, Catalina) | ❌ Absent | grep `itunes\|library_xml\|\.xml\|export` → none (only asset/migration files) | Core-parity gap | P2 | No XML / DJ-app bridge. Niche but valuable interop. |
-| 8 | iPod sync protocol | Native device sync | Moved → Finder (no public protocol) | 🚫 Won't-do (by design) | see Domain 6 device sync | Deliberate omission |  | Device sync out of scope [`decisions/001-offline-first.md`](../decisions/001-offline-first.md). |
+| 8 | iPod sync protocol | Native device sync | Moved → Finder (no public protocol) | 🚫 Won't-do (by design) | see Domain 6 device sync | Deliberate omission |  | Device sync out of scope [`decisions/001-offline-first.md`](decisions/001-offline-first.md). |
 
 ## 4. Gap analysis
 
-### 4.1 Core-parity gaps (19) — what riff should close
+### 4.1 Core-parity gaps (18) — what riff should close
 
 These are the features a credible local-library alternative is expected to have, that riff lacks or only partially covers. They split cleanly into four themes:
 
-- **Organizational power (the biggest deficit).** Smart playlists in riff are *6 fixed discovery lists*, not a user-facing rule engine — this is the single most defining iTunes organizational feature and the only **P0**. Playlist folders (hierarchy) and duplicate detection are the next tier of library-management depth.
+- **Organizational power (the biggest deficit).** Smart playlists in riff are *6 fixed discovery lists*, not a user-facing rule engine — this is the single most defining iTunes organizational feature and the only **P0**. Playlist folders (hierarchy) is the next tier of library-management depth; duplicate detection has since shipped as acoustic duplicate detection (see the post-audit note).
 - **Metadata richness.** riff reads/writes the core tags and artwork, but is missing the "classical + DJ + power-user" tag set: 1–5 star rating (riff has only a boolean Favorite), Grouping, BPM, Compilation flag, and per-field sort overrides. Batch ("Get Info" multi-select) tag editing is absent — only single-track edit exists today.
 - **DSP / listening UX.** A graphic equalizer (presets) is the notable playback parity gap. Sound Check is functionally *mitigated* by riff's ReplayGain implementation, so it is a gap only in the literal iTunes sense. Crossfade is a deliberate omission, not a gap.
 - **Interop / portability.** No playlist export (M3U) and no iTunes-Library-XML / DJ-app bridge — both high-value for a tool whose whole point is *your* local files. Mini-player and full-screen media mode are smaller UI-parity items.
@@ -202,7 +204,7 @@ These are the features riff declines *by design*, and they are the clearest stat
 
 ## 5. Prioritized backlog
 
-Only the 19 core-parity gaps are backlog items. Priorities: **P0** = defining · **P1** = meaningful/power-user · **P2** = nice-to-have. Each item names the target crate(s) and a rough implementation shape, mapped to the vertical crate split in `AGENTS.md`. Crate key: `pers` = riff-persistence · `lib` = riff-library · `play` = riff-playback · `infra` = riff-infra · `be` = riff-backend · `gui` = riff-gui.
+Only the 18 core-parity gaps are backlog items. Priorities: **P0** = defining · **P1** = meaningful/power-user · **P2** = nice-to-have. Each item names the target crate(s) and a rough implementation shape, mapped to the vertical crate split in `AGENTS.md`. Crate key: `pers` = riff-persistence · `lib` = riff-library · `play` = riff-playback · `infra` = riff-infra · `be` = riff-backend · `gui` = riff-gui.
 
 ### P0 — defining parity gap (1)
 
@@ -219,12 +221,11 @@ Only the 19 core-parity gaps are backlog items. Priorities: **P0** = defining ·
 | 4 | **Graphic equalizer (presets)** | D3 | `infra` · `play` · `gui` | Add an N-band IIR (biquad) filter chain to the `cpal` output adapter in `infra`; preset table + opt-in setting surfaced through `play` state and a dedicated Equalizer window in `gui`. Currently deferred (`roadmap.md:11`) — notable iTunes parity gap. |
 | 5 | **Export playlist (M3U)** | D8 | `lib` · `gui` | Serialize a playlist's tracks to extended `.m3u` (absolute or library-relative paths); export action in `gui`. High interop value (portability to other players / DJ apps). M3U import is a natural follow-up but out of scope for v1. |
 
-### P2 — nice-to-have (14)
+### P2 — nice-to-have (13)
 
 | # | Feature | Domain | Target crate(s) | Rough shape |
 |---|---|---|---|---|
 | 6 | Manual drag-drop add | D1 | `gui` · `lib` | Handle OS file drag into the window; enqueue dropped path(s) to the scan service as a quick-add (per-path), separate from the folder picker. |
-| 7 | Duplicate detection | D1 | `lib` · `gui` | Store query / projection clustering candidates (same artist+album+title+≈length, or acoustic hash); a "Show Duplicates" smart view. |
 | 8 | Grouping tag | D2 | `pers` · `infra` · `gui` | Add `grouping` to `TrackMetadata`; read/write in `infra`; show in detail/edit UI. |
 | 9 | BPM | D2 | `pers` · `infra` · `gui` | Add `bpm` field; read/write via lofty; optional sort/filter. |
 | 10 | Lyrics pane | D2 | `infra` · `gui` | Embedded tag read/write for lyrics; a view pane. Deferred on `roadmap.md:19`. |
@@ -238,7 +239,9 @@ Only the 19 core-parity gaps are backlog items. Priorities: **P0** = defining ·
 | 18 | Library XML (iTunes Library XML) | D8 | `lib` · `gui` | Serialize library to `iTunes Music Library.xml` for DJ-app bridges. Niche but valuable interop. |
 | 19 | *(tracked)* Mini-player duplicate | — | — | Already covered by #14; no separate work item. |
 
-> **Backlog totals:** P0 ×1, P1 ×4, P2 ×14 = 19 core-parity gaps. Playback-domain gaps are only EQ (P1), Sound Check (P2, mitigated), and mini-player (P2) — confirming riff's playback core is at parity; the backlog is overwhelmingly *library depth + interop*.
+Original backlog numbering is kept for the open items; **#7 Duplicate detection** shipped as acoustic duplicate detection (see the post-audit note and ADR 0023) and is no longer a gap.
+
+> **Backlog totals:** P0 ×1, P1 ×4, P2 ×13 = 18 core-parity gaps. Playback-domain gaps are only EQ (P1), Sound Check (P2, mitigated), and mini-player (P2) — confirming riff's playback core is at parity; the backlog is overwhelmingly *library depth + interop*.
 
 ## 6. Sources & open flags
 

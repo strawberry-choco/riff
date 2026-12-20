@@ -37,7 +37,7 @@ What riff is, what it does, and how to use it.
 
 **Architecture decisions (ADRs)**
 
-- [ADR 0001: SQLite is the authoritative Application Store](adr/0001-sqlite-is-the-authoritative-application-store.md) — supersedes decision 004.
+- [ADR 0001: SQLite is the authoritative Application Store](adr/0001-sqlite-is-the-authoritative-application-store.md) — supersedes decision 004; amended 2026-12-20: incremental auto-vacuum, one-time conversion, and bounded vacuum/checkpoint reclaim after a per-path clear.
 - [ADR 0002: The UI reads the store through Session Projections](adr/0002-ui-reads-the-store-through-session-projections.md).
 - [ADR 0003: Store query model](adr/0003-store-query-model.md).
 - [ADR 0004: Dual-theme tokens despite a dark-only design source](adr/0004-dual-theme-tokens.md) — two palettes with High Contrast as a variant over each, and `riff-gui-nsh`'s `Signal<Palette>` as the single store and read source for every design value (amended 2026-11-21: the egui design crate was deleted with its frontend).
@@ -58,6 +58,7 @@ What riff is, what it does, and how to use it.
 - [ADR 0020: Rule matching lowercases at query time](adr/0020-rule-matching-lowercases-at-query-time.md) — Custom Smart Playlist Rules fold case in the predicate (`lower(column)` against a Rust-lowercased needle) rather than in stored lowercase twins; SQLite's ASCII-only folding is accepted, so non-Latin tags do not fold, and reversing the choice means superseding the ADR rather than editing it.
 - [ADR 0021: Smart playlist rules are collection data](adr/0021-smart-playlist-rules-are-collection-data.md) — a Custom Smart Playlist's Rules are authored on a Settings page but stored as collection data in their own typed tables; the same change widens name uniqueness across both list tables and rewrites the ordinary playlist port's duplicate-name contract.
 - [ADR 0022: The nsh UI stack replaces egui, behind a second binary until parity](adr/0022-nsh-ui-stack-replaces-egui.md) — the presentation rewrite landed as the `riff` binary; seven exact pins at 0.6.1, a trimmed platform feature list, MSRV 1.97, and the coexistence amendments to ADR 0004. N15 deleted the three egui crates.
+- [ADR 0023: Acoustic duplicate detection via chromaprint-next and a first-party matcher](adr/0023-acoustic-duplicate-detection.md) — `chromaprint-next` 0.1.0 behind `AudioFingerprinter` with its LGPL compliance plan, the Gate 0 threshold and transient blocking, migration 25's derived fingerprint tables and generation, per-path clear with incremental auto-vacuum, and the rejected alternatives.
 
 The numbering skips 0008: no ADR 0008 was ever written, so a missing `0008` is expected rather than a lost file.
 
@@ -69,7 +70,7 @@ How riff is built and how it works at runtime.
 - [Keyboard contract](technical/keyboard-contract.md) — the one focus model, the full binding table, the Escape order, the focus-ring rule, the headless test seam and the manual Windows/macOS/Linux verification checklist.
 - [Design tokens](engineering/coding-standards.md#design-tokens) — where a design value lives (`riff-gui-nsh`'s `theme/` module), what view code may read and derive, and the per-crate source sweeps that enforce it.
 - [Threading model](technical/threading-model.md) — the threads (all workers spawned by the Composition Root), the crossbeam channels between them, shared state, and real-time constraints.
-- [Data flow](technical/data-flow.md) — step-by-step sequences for the three primary flows: play a track, scan a library, resolve cover art.
+- [Data flow](technical/data-flow.md) — step-by-step sequences for the primary flows: play a track, scan a library, resolve cover art, read paged listings, run a Fingerprint Pass and review Duplicate Tracks, and clear analysis data for a Library Path.
 - [Data model](technical/data-model.md) — the domain entities, `AppState`, the Application Store ports, and the port traits.
 
 ### Engineering
@@ -81,7 +82,8 @@ How to work on riff correctly.
 - [Contributing](engineering/contributing.md) — how to orient yourself and the pull-request checklist.
 - [Commit conventions](engineering/commit-conventions.md) — the commit-message profile the validator enforces, the type-to-section-to-bump table from `cliff.toml`, and the three enforcement points.
 - [Testing strategy](engineering/testing-strategy.md) — the per-crate suites, the workspace-root integration suite, the nsh bridge and flow suites, and prioritized recommendations.
-- [Performance benchmarking](engineering/performance-benchmarking.md) — how to run the manual core-path benchmark suite, what its cases measure, and how to read a comparison.
+- [Performance benchmarking](engineering/performance-benchmarking.md) — how to run the manual core-path benchmark suite, what its cases measure, the fingerprint and duplicates budgets and recorded results, and how to read a comparison.
+- [Duplicate detection Gate 0 report](engineering/fingerprint-gate0.md) — the selected engine, the fixed matcher threshold and blocking rules, per-pair corpus results, and the fixed 10k/50k matching budgets and recorded results.
 - [Performance practice](engineering/performance-practice.md) — how mature projects run continuous performance work, what riff adopts now, and when to promote the suite into CI.
 - [Access-violation flake](engineering/access-violation-flake.md) — the closed `STATUS_ACCESS_VIOLATION` crash of the `riff-tests` binary: the harness-concurrency cap that now covers every suite, and the evidence that closed it.
 - [Release and packaging](engineering/release-and-packaging.md) — the tag-triggered release pipeline in `.github/workflows/release.yml` (version guard, three-platform build matrix, Linux deb/rpm/Flatpak packages, pre-release publish) and how to cut a release.

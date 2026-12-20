@@ -89,6 +89,38 @@ Each run record stores a `process` block with wall time, CPU time, peak working 
 
 Scan and query measurements also store `result_bytes`. A scan case records the checkpointed store size in bytes. A query case records the fixture store size. Cases that only walk or read metadata leave it empty. The human table shows the value in the `result` column. `fingerprint.storage` records the checkpointed database size after populating the fingerprint rows; its compressed bytes per Track and growth over the tracks-only baseline live in `notes` because the run-record schema has one `result_bytes` slot. `duplicates.match` additionally fills the optional `candidate_pairs`, `verified_pairs`, `sqlite_reads`, and `peak_rss_bytes` fields (run-record schema 3). `duplicates.views.first_read` records its warm read time, group and coverage counts, BLOB-read proof counts, and metadata-read count in `notes`; its timed samples are the first projection read. `duplicates.clear` records bytes reclaimed in `result_bytes`; its clear transaction time, longest store lock, vacuum batch count and page bound, checkpointed file sizes and shrink, surviving/removed row counts, projection-read latency, and coverage totals live in `notes`.
 
+## Fingerprint and duplicates keys and budgets
+
+The `fingerprint` and `duplicates` suites were added for acoustic duplicate detection (ADR 0023). Their fixed matching budgets were recorded in [fingerprint-gate0.md](fingerprint-gate0.md) before the first 50k matching run and are enforced inside the cases:
+
+| Case | Dataset | Fixed check / budget |
+|---|---|---|
+| `duplicates.match` | 10,000 stored fingerprints | ≤ 15 s wall, ≤ 768 MiB peak RSS, < 50,000 candidate pairs (< 0.1% of all pairs) |
+| `duplicates.match` | 50,000 stored fingerprints | ≤ 90 s wall, ≤ 1.5 GiB (1,536 MiB) peak RSS, < 1,250,000 candidate pairs (< 0.1% of all pairs) |
+| `duplicates.match` | both | every seeded duplicate pair is a blocking candidate and verifies; stored edges equal the seeded pairs |
+| `duplicates.clear` | 10,000 Tracks (5,000 cleared, 5,000 sibling) | clear removes only the cleared root; sibling rows, edges, and groups survive; every inter-batch `SessionViews` projection read answers within 500 ms; on-disk `riff.sqlite3` shrinks after checkpoint |
+| `duplicates.views.first_read` | 10,000 and 50,000 Tracks | exact group count, size, members, order, title, artist, evidence, and coverage; a SQLite authorizer (with a `fingerprint_record` positive control) proves zero reads of the `track_fingerprints.fingerprint` BLOB column |
+
+### Fixture identity
+
+Each cached fixture directory carries a `marker.json` (`schema_version`, `generator_version`, `kind`, `count`, `variant`); a mismatched marker rebuilds the fixture in a temporary directory and replaces the old one. The duplicate-detection fixtures and markers are:
+
+- `fingerprint-extract-3-r8` — kind `fingerprint-extract`; copies of the three Gate 0 corpus Tracks (FLAC, MP3 320, AAC/M4A), run for 8 rounds per sample (24 Tracks, 360 s of audio).
+- `fingerprint.storage` — no cached fixture: each sample builds a fresh temporary store, seeds Tracks, and inserts fingerprint rows in batches of 1,000 carrying the compressed fingerprint of one real ~3-minute WAV assembled from the Gate 0 corpus recordings. It measures checkpointed database growth and per-Track bytes, not decode.
+- `duplicates-match-<N>` — kind `duplicates-match`, variant `3min-xorshift-v1`; one distinct 3-minute-shaped compressed fingerprint per Track (1,450 raw hashes) except every 100th Track, which copies its predecessor.
+- `duplicates-views-<N>` — kind `duplicates-views`, variant `3min-xorshift-pool8-v1`; one 3-copy Duplicate Group per 100 Tracks, 93 distinct ready/matched Tracks, one ready row awaiting matching, one Track with no fingerprint row, one too-short row, and one unreadable row per 100 Tracks, with non-null compressed BLOBs drawn from an eight-sequence pool.
+- `duplicates-clear-<N>` — kind `duplicates-clear`, variant `two-roots-3min-xorshift-v1`; a two-root store with 5,000 Tracks under each root at 10,000 Tracks (the smoke profile uses 2,000), a seeded 3-copy Duplicate Group every 100 Tracks per root, and a distinct 3-minute-shaped compressed BLOB per Track except the seeded copies.
+
+### Recorded results (solo release runs)
+
+These numbers are reference points recorded in the feature's ticket evidence and `docs/engineering/fingerprint-gate0.md`. They were measured with the workspace release profile (`core` profile unless noted) on the reference machine, in solo runs with no concurrent build or other load. The harness runs samples in one process and does not control OS cache or background load, so these are not portable promises; re-measure on the same machine with at least five samples before a close decision.
+
+- **`fingerprint.extract`** — 0 errors over 8 rounds × 3 corpus formats (24 Tracks, 360 s of audio), 359× real time, 0.042 s/Track (ticket 04).
+- **`fingerprint.storage`** — a real ~3-minute fingerprint compresses to 4,189 bytes/Track; checkpointed database growth is 4,677 bytes/Track (48.4 MB at 10,000 Tracks, 241.4 MB at 50,000) (ticket 05, recorded in `fingerprint-gate0.md`).
+- **`duplicates.match`** — 10,000 stored fingerprints: 2.01–2.35 s wall, 301–316 MiB peak RSS, 139 candidate pairs (0.0003% of all pairs), 100/100 seeded pairs verified, 177 SQLite reads; 50,000 stored fingerprints: 23.1–25.1 s, 671–704 MiB, 1,377 candidates (0.0001%), 500/500 seeded pairs verified, 1,566 SQLite reads (ticket 05, recorded in `fingerprint-gate0.md`).
+- **`duplicates.views.first_read`** — solo re-run on `fbd90c5` (release, core profile, n=3): 10,000 Tracks: median 49.12 ms (min 48.54, max 60.26), 100 groups / 300 Tracks, coverage 10,000 total / 9,700 analyzed; 50,000 Tracks: median 237.77 ms (min 235.62, max 258.35), 500 groups / 1,500 Tracks, coverage 50,000 total / 48,500 analyzed; 0 BLOB reads (ticket 06).
+- **`duplicates.clear`** — 10,000-Track two-root store, one 5,000-Track root cleared, 3 samples (release, core profile): median wall 1,253 ms (1,180–1,357 ms); clear transaction 147 ms (the longest store lock); longest vacuum batch 130 ms; checkpoint 74 ms; 47 × 256-page batches reclaimed 49,332,224 B (47.0 MiB); `riff.sqlite3` shrank from 102,666,240 to 53,334,016 B; 47 inter-batch projection reads (max 27 ms, every one returned 50 groups); 5,000 fingerprint rows removed and 5,000 survived (ticket 07).
+
 ## Fixtures, results, and definitions
 
 Fixtures are generated once and cached under `.scratch/perf/fixtures/` (or `--work-dir`). Each fixture directory carries a JSON marker with its generator version, kind, count, and variant. A matching marker reuses the fixture. A missing or mismatched marker rebuilds it in a temporary directory and replaces the old one.

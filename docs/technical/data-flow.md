@@ -1,6 +1,6 @@
 # Data Flow
 
-This document walks through the three primary runtime flows in riff — playing a track, scanning a library, and resolving cover art — as step-by-step sequences. Each flow crosses several threads and crates; the filenames referenced are the real ones in the workspace. For the threads involved and the constraints that govern them, see [./threading-model.md](./threading-model.md).
+This document walks through the primary runtime flows in riff — playing a track, scanning a library, resolving cover art, reading a paged listing, answering a column action, running a Fingerprint Pass and reviewing Duplicate Tracks, and clearing analysis data for a Library Path — as step-by-step sequences. Each flow crosses several threads and crates; the filenames referenced are the real ones in the workspace. For the threads involved and the constraints that govern them, see [./threading-model.md](./threading-model.md).
 
 ## Flow 1: Play a Track
 
@@ -220,6 +220,120 @@ The Tracks column is deliberately not one of these six: its rows select Tracks, 
 entities, so it asks no guard, and its menu report is answered by the per-app **Track-menu
 host** rather than by this dispatch — see Flow 1's sibling note in
 [../technical/architecture.md](../technical/architecture.md).
+
+## Flow 6: Run a Fingerprint Pass and Review Duplicate Tracks
+
+The Fingerprint Pass runs on its own worker thread and is started only by an explicit press. The Duplicate Tracks view reads stored results through the Duplicate Projection; pairwise matching never runs on the UI thread.
+
+```
+The listener opens Tools in the title bar -> Duplicate detection (shell/actions.rs)
+  -> screens/duplicate_tracks.rs::open reads the active scope's projection
+     immediately via SessionViews::duplicate_groups + duplicate_coverage, sets
+     duplicate_open, and never starts a pass
+  -> The stage occupant renders the scope selector (All folders + one entry per
+     registered Library Path, folder-prefix membership), the pass control
+     ("Find duplicates" / "Analyze remaining" / "Cancel" + live progress), the
+     coverage line, and the two-column master/detail body: Duplicate Groups on
+     the left, the selected group's standard playable Track rows (with path,
+     format, duration, and the group's match-evidence line) on the right
+  -> Pressing the pass control submits FingerprintCommand::RunPass through the
+     Fingerprints front end (the Settings -> Library Duplicate detection card
+     submits the same command)
+  -> The Fingerprint worker thread takes the serial command
+     -> Acquires the shared DecodeLane (a clone of the one mutex the ReplayGain
+        Pass also acquires) for the duration of the run, released when the run
+        returns however it ended
+     -> Selection (FingerprintPass::select_library_wide): read all Track ids and
+        all BLOB-free fingerprint metadata, then classify each Track against its
+        current source stamp (size and mtime):
+          - no row, algorithm_version != CURRENT_ALGORITHM_VERSION, or changed
+            source stamp -> decode and fingerprint
+          - ready + matched = 0 at the current version and stamp -> match only;
+            do not decode again
+          - ready + matched = 1, or a current too_short / unreadable row -> skip
+     -> Decode phase: each selected Track goes through AudioFingerprinter
+        (ChromaprintFingerprinter in riff-infra decodes through Symphonia,
+        clamps f32 samples to 16-bit PCM, streams them to the chromaprint-next
+        engine at the decoder's native rate and channels, and returns the
+        compressed raw BLOB, measured duration, and algorithm version) as a
+        typed Ready / TooShort / Unreadable outcome
+        -> Every 10 Tracks (FINGERPRINT_BATCH_SIZE) commits one
+           apply_fingerprint_batch transaction: DELETE any existing row for the
+           path, then INSERT the new row with matched = 0; incident
+           duplicate_edges cascade away. The commit bumps the fingerprint
+           generation (never Library or Playlist, and no StoreChanged notice)
+        -> Cancel/stop is checked at each Track boundary; every committed
+           batch stays committed
+     -> Match phase (match_pending): stream current-version ready rows in
+        keyset pages of 256 (ready_fingerprints), decompress one BLOB at a
+        time, and for each Track:
+          - block against the transient banded index: 3 s duration window (2 s
+            tolerance + 1 s safety); content-defined sampled 24-bit bands;
+            posting lists over MAX_BAND_POSTING = 128 dropped; a pair becomes a
+            candidate only with >= MIN_BAND_VOTES = 2 offset votes (jitter 1)
+          - full-verify each proposed candidate at those offsets with the Gate 0
+            threshold: Hamming distance <= 3/32, score >= 0.5, aligned >= 30
+            sub-fingerprints, overlap ratio >= 0.5
+          - every 10 pending Tracks commits one apply_match_batch transaction:
+            verified edges and matched = 1 land together; an interrupted or
+            cancelled match leaves matched = 0 for the next Pass
+     -> The worker sends FingerprintPassReport through the outcome poll and
+        publishes (done, total) progress; the pump turns the settled report
+        into a status line and toast
+  -> While the Duplicate Tracks occupant or Settings card is visible, the pump
+     reads the projection through SessionViews (third port =
+     FingerprintQueryStore, with the adapter's CURRENT_ALGORITHM_VERSION):
+        DuplicateProjection builds a core snapshot (BLOB-free metadata plus
+        maximal cliques over verified ready+matched edges, enumerated with
+        Bron-Kerbosch) cached on the fingerprint generation and algorithm
+        version, and a scoped view (groups whose every Track is under the scope
+        root, scope coverage, and resolved Track rows) cached on the Library
+        generation with the fingerprint epoch, scope, and algorithm version in
+        its key
+        -> Either generation bump invalidates the affected cache; a first read
+           never reads the fingerprint BLOB column; the selected scope filters
+           groups and coverage, while the Pass itself remains library-wide
+  -> The UI repaints the groups, coverage line, evidence, and empty states;
+     pending fingerprint, pending-match, too-short, failed, and stale-version
+     Tracks never appear in a verified group
+```
+
+## Flow 7: Clear Analysis Data for a Library Path
+
+Generated analysis data is cleared per Library Path from Settings → Library without removing the path, its Tracks, or any user data.
+
+```
+The listener presses "Clear analysis data" on one Library Path row in Settings
+  -> Library (screens/settings/library.rs) -> Fingerprints::submit(
+     FingerprintCommand::ClearAnalysis { root })
+  -> The command travels the Fingerprint worker's serial channel; submitting a
+     clear also raises the shared cancel flag, so a pass in flight returns at
+     its next Track or candidate-batch boundary and keeps its committed batches
+  -> The worker drains queued commands and serves a waiting clear first
+     (moving a queued RunPass behind it), then runs the clear after any active
+     pass has returned; a clear queued before a pass starts cannot be lost
+  -> FingerprintPass::clear_under(root): one transaction deletes
+     track_fingerprints rows under root using FOLDER_PREFIX_SQL (the root or
+     any descendant, never a byte-prefix sibling such as music2); duplicate_edges
+     cascade through their foreign keys; the removed row count is returned and
+     the fingerprint generation bumps only when rows were removed
+  -> If nothing was removed, maintenance is skipped and ClearReport carries
+     removed_tracks: 0
+  -> Otherwise the worker loops bounded PRAGMA incremental_vacuum(256) calls
+     (CLEAR_VACUUM_BATCH_PAGES, at most 4096 batches) until pages_reclaimed == 0
+     or remaining_free_pages == 0, stopping early if the worker's stop lever is
+     raised. Each call holds the store connection lock briefly, so the pump's
+     duplicate projection reads between batches stay responsive
+     -> Then PRAGMA wal_checkpoint(TRUNCATE) flushes and truncates the WAL so
+        the truncated pages shrink riff.sqlite3 on disk
+  -> ClearReport { root, removed_tracks, bytes_reclaimed, vacuum_batches, error }
+     is drained by the pump: the Settings status line and settled toast report
+     the removed Track count and reclaimed bytes, or that there is nothing to
+     clear for the folder, or the failure reason
+  -> The fingerprint generation bump drops the cleared root's groups from the
+     DuplicateProjection and returns its Tracks to pending fingerprinting;
+     sibling roots' fingerprint rows, edges, and groups survive untouched
+```
 
 ## Key Design Decisions
 

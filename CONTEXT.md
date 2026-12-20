@@ -240,6 +240,26 @@ _Avoid_: ReplayGain scan, analysis run
 A Track or Album for which a ReplayGain value has never been measured. It is displayed as unmeasured — never as zero — and analysis treats it as work to do, not as a value to respect.
 _Avoid_: not analyzed, no gain, empty
 
+**Fingerprint**:
+A Track's audio reduced to a compact sequence of acoustic sub-fingerprints by the Fingerprint Pass, together with the facts that make it usable work: algorithm version, measured duration, the source stamp (file size and modification time), typed status — ready, too short, or unreadable — and whether matching has completed. It is stored in the Application Store beside the Track, never on the Track, and is generated analysis data rather than user data: a Fingerprint is never written into file tags, and a later Pass or Clear analysis data can replace or remove it.
+_Avoid_: acoustic hash, audio signature, sound fingerprint, tag fingerprint
+
+**Fingerprint Pass**:
+One library-wide run that turns Tracks into Fingerprints in durable batches and then matches pending Tracks into verified Duplicate Groups. It is started manually from Duplicate Tracks or Settings → Library — opening either never starts it — and resumes by selecting missing rows, algorithm-version mismatches, changed source stamps, and rows awaiting matching; an interrupted or cancelled pass keeps every batch it already committed. A shared decode lane (`DecodeLane`) serializes it with the ReplayGain Pass so only one library-wide decode runs at a time.
+_Avoid_: duplicate scan, fingerprint scan, duplicate analysis, scanning for duplicates
+
+**Duplicate Group**:
+Two or more Tracks with different paths whose recorded audio is the same recording, verified pairwise: every pair in the group is a verified match, so a chain of matches does not join Tracks that do not match each other. A Track pending fingerprinting or matching, or one whose fingerprint was too short or unreadable, never belongs to a Duplicate Group.
+_Avoid_: duplicate set, duplicate cluster, duplicate album, duplicate chain
+
+**Duplicate Tracks**:
+The stage occupant that lists verified Duplicate Groups beside the selected group's Tracks, opened from the title bar's Tools menu and scoped to All folders or one Library Path. Its header carries the manual pass control and the coverage line; it shows verified groups only and offers no delete, move, ignore, or reveal action in v1. Not the **Duplicate** action, which copies a Custom Smart Playlist.
+_Avoid_: Duplicates view, Show Duplicates, duplicate page, duplicate checker
+
+**Clear analysis data**:
+The per-Library-Path action in Settings → Library that deletes that root's generated analysis data — its Fingerprints and the duplicate edges between them — and reclaims the freed store space, leaving the Library Path, its Tracks, albums, playlists, watch state, and thumbnails intact. Generated analysis data can be rebuilt by a later Fingerprint Pass; there is no global clear in v1, and clearing one root never touches a sibling root.
+_Avoid_: clear fingerprints, reset analysis, clear duplicates, clear cache
+
 **Frame**:
 One pass of the read-decide-draw cycle: the backend's events are drained, the services are polled, what the user did is applied, and the View is handed what to draw. Its order is part of what it is — a fact filled in after the compose is a frame late — so the Frame is one module with one interface, not a sequence of steps threaded through the render path.
 _Avoid_: tick, update loop, render pass, frame callback

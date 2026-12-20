@@ -1,8 +1,16 @@
 # Roadmap
 
-> Status: draft ranking, 2026-09-15. Prior art: [`features.md`](./features.md) (what ships today) and the iTunes comparison's [prioritized backlog](./itunes-comparison/phase-4-gap-narrative.md) (the 19 core-parity gaps this ranking draws from).
+> Status: draft ranking, 2026-09-15. Prior art: [`features.md`](./features.md) (what ships today) and the iTunes comparison's [prioritized backlog](./itunes-comparison/phase-4-gap-narrative.md) (the core-parity gaps this ranking draws from).
 >
 > Scope note: every P0 and P1 feature in `features.md` is implemented as of v0.2. What follows is therefore ranked *next* work: the parity gaps, in the order they should be built.
+
+## Shipped since this draft
+
+This ranking is a 2026-09-15 draft; `features.md` is authoritative for what ships. Three ranked items have since been implemented and are closed here rather than left in the backlog. The tables below keep their original numbers for the items that remain open.
+
+- **#1 Smart playlist rule engine** — shipped as **Custom Smart Playlists**: user-authored Rules in all-of/any-of Rule Boxes, stored as collection data (ADR 0021).
+- **#5 Duplicate detection** — shipped as **Duplicate Tracks** using the acoustic heuristic instead of the metadata-only candidate view the draft hinted at: `chromaprint-next` 0.1.0 behind the `AudioFingerprinter` port, first-party blocking and verification at the fixed Gate 0 threshold (Hamming distance ≤ 3 of 32 bits, score ≥ 0.5, at least 30 aligned sub-fingerprints, overlap ratio ≥ 0.5; 2 s duration tolerance plus 1 s safety; sampled 24-bit banded index with a posting cap and at least 2 offset votes), verified pairwise-clique Duplicate Groups in the Duplicate Tracks stage, a manual library-wide Fingerprint Pass with per-path scope and coverage, and Settings → Library's per-path Clear analysis data. The decision and evidence are ADR 0023 and `docs/engineering/fingerprint-gate0.md`. V1 runs manually, has no ignore list, reveal, or delete action, and clears per Library Path only.
+- **#11 ReplayGain analysis pass + album gain** — shipped as the **ReplayGain Pass** (ReplayGain 2.0 / BS.1770; ADR 0013).
 
 ## Ranking criteria
 
@@ -19,7 +27,6 @@ Each candidate is scored on four axes, and the order below is the result:
 
 | # | Feature | Rationale | Target |
 |---|---|---|---|
-| 1 | **Smart playlist rule engine** | The single defining parity gap and the one that most serves riff's navigability thesis: today's six fixed discovery lists are hard-coded, not user-authored. `RuleSet` (field / operator / value, match all/any, sort + limit) persisted in the store, evaluated as a live query through a `LibrarySession` projection, with the six existing lists pre-seeded as rules. Largest item here — scope it as its own spec. | `pers` · `lib` · `be` · `gui` |
 | 2 | **Batch tag edit (multi-select Get Info)** | Generalize `TagEditRequest` to N track ids plus a field mask; the `TagEditWorker` already has the durable-commit machinery. Medium effort, outsized power-user value. | `be` · `gui` |
 | 3 | **Export playlist (M3U)** | Smallest real win in the backlog: serialize to extended `.m3u`, high interop value, perfectly consistent with "your files, your library". Import is a later follow-up. | `lib` · `gui` |
 
@@ -28,7 +35,6 @@ Each candidate is scored on four axes, and the order below is the result:
 | # | Feature | Rationale | Target |
 |---|---|---|---|
 | 4 | **Drag-and-drop add** | Cheap; enqueue dropped paths to the scan service. Removes the "must open Settings to add music" friction. | `gui` · `lib` |
-| 5 | **Duplicate detection** | Clustering query + a "Show Duplicates" view. Real value for collectors with multiple drives, but the matching heuristic deserves its own decision. | `lib` · `gui` |
 | 6 | **Metadata wave — BPM, grouping, compilation, sort overrides** | Four P2 fields from the comparison. Build them as one migration + one `infra` read/write pass, never four separate features; each alone is not worth a release. | `pers` · `infra` · `gui` |
 
 ### Tier 3 — Only if a real user asks
@@ -39,7 +45,6 @@ Each candidate is scored on four axes, and the order below is the result:
 | 8 | **Mini-player / full-screen media mode** | UI parity items; nice, not defining. |
 | 9 | **Playlist folders** | Hierarchy in the sidebar; only matters once #1 makes playlist count grow. |
 | 10 | **Lyrics pane** | Deferred twice already. Keep deferred. |
-| 11 | **ReplayGain analysis pass + album gain** | Tag-based track gain ships; analysis for untagged libraries is a whole new background workload. |
 
 ## Deliberately not ranked
 

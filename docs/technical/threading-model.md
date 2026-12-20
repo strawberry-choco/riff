@@ -19,6 +19,7 @@ Every worker thread is spawned and joined by the Composition Root. `AppRuntime::
 | Tag-edit worker | Processes `TagEdit` requests: writes file tags via lofty (source of truth) and commits the store facts as one durable change, reporting a single combined outcome. | `composition.rs` (`TagEditService::new` + worker run) |
 | Cover worker | Receives cover requests, resolves each one's cover Source, and answers pixels: a Thumbnail already stored on disk is read back and decoded from those bytes, otherwise the Source is read, decoded, and the rung written back for next time. Dedups in-flight work by `(identity, box)`, keeps an artless-verdict LRU, and returns results to the UI. Decoding is the only work it does that a cache cannot skip, and it never happens on the UI thread. | `composition.rs` (`CoverService::new` + worker run) |
 | ReplayGain Pass worker | Runs the `ReplayGainPass` use case: receives pass commands (a targeted Track or Album command, or a library-wide run), measures each target through the loudness analyzer (one decode per Track), writes the file tags first and commits the Store facts as one durable batched change, and reports progress and a settled outcome. A pass honours its cancel flag at measurement boundaries and keeps every batch already committed. | `composition.rs` (`PassService::new` + worker run) |
+| Fingerprint Pass worker | Runs the `FingerprintPass` use case and matching: receives serial commands (`RunPass`, `ClearAnalysis { root }`), fingerprints selected Tracks in ~10-Track batches, streams pending ready rows through the transient blocking index and full matcher, commits verified edges with `matched = 1` atomically, and honours its cancel flag at Track and candidate-batch boundaries while keeping committed batches. A clear cancels an active pass at the next safe boundary, deletes that root's derived rows, runs bounded `incremental_vacuum(256)` batches, and checkpoints. Holds a clone of the shared `DecodeLane` so only one library-wide decode runs beside the ReplayGain Pass; progress, pass outcome, and clear outcome are polled through the service front end. | `composition.rs` (`FingerprintService::new` + worker run) |
 
 Tray events run on the main loop. nsh's platform backend delivers them there, and the handlers dispatch through the UI transport.
 
@@ -28,7 +29,7 @@ The audio engine thread is central to playback. It is a single long-lived loop t
 
 `AppRuntime::spawn` opens the Application Store first — open/migration failures are returned to the caller, never silently tolerated — and then wires everything: the playback and library sessions, the command and update channels, the event inbox, and the store port views.
 
-One shared `SqliteStore` connection serves every store port view; both session generations (library and playlist) bump inside the store's mutation impls, and the `StoreChanged` stream feeds the event inbox. The UI's `Box<dyn Transport>` and the tray's transport are both `ChannelTransport`s over the same command channel, so a dispatch is one send straight to the engine — dispatches are not events, and nothing reports them onto the event inbox. The scan service, filesystem watcher, tag-edit service, cover service, and ReplayGain Pass service are constructed over the real adapters here, and their worker threads are owned by the returned `RuntimeLifecycle`. The watcher is installed as one pair with the scan front end into the session's Library Path module before hydration. The frontend then receives everything it renders with as one `AppRuntime` value. The store's Settings are hydrated here too, after the watch pair is installed and the transports exist: a restored Library Path has its watcher started and the audio engine starts at the restored volume before `spawn` returns.
+One shared `SqliteStore` connection serves every store port view; all three session generations (library, playlist, and fingerprint) bump inside the store's mutation impls, and the `StoreChanged` stream feeds the event inbox. The UI's `Box<dyn Transport>` and the tray's transport are both `ChannelTransport`s over the same command channel, so a dispatch is one send straight to the engine — dispatches are not events, and nothing reports them onto the event inbox. The scan service, filesystem watcher, tag-edit service, cover service, ReplayGain Pass service, and Fingerprint Pass service are constructed over the real adapters here, and their worker threads are owned by the returned `RuntimeLifecycle`. One `DecodeLane` is minted here and a clone is handed to both the ReplayGain Pass and Fingerprint Pass services. `SessionViews` receives the `FingerprintQueryStore` as its third port and the adapter's `CURRENT_ALGORITHM_VERSION` so the duplicate projection reads the rows that adapter writes. The fingerprint service is wired over `ChromaprintFingerprinter`, the Library and fingerprint store ports, and `StoreMaintenance`, with its own stop, cancel, and progress cells. The watcher is installed as one pair with the scan front end into the session's Library Path module before hydration. The frontend then receives everything it renders with as one `AppRuntime` value. The store's Settings are hydrated here too, after the watch pair is installed and the transports exist: a restored Library Path has its watcher started and the audio engine starts at the restored volume before `spawn` returns.
 
 ## Shutdown
 
@@ -36,10 +37,10 @@ One shared `SqliteStore` connection serves every store port view; both session g
 
 `shutdown` is idempotent (each handle is taken before it is joined, so a second call returns immediately) and runs in a fixed order:
 
-1. Raise the stop flag of every worker that has one: the audio engine, the scan worker, the tag-edit worker, the cover worker, and the ReplayGain Pass worker. The coordinator and the filesystem-event forwarder need none — they exit when their upstream channel disconnects.
-2. Set the scan cancel flag, so a scan in flight aborts at its next batch boundary, and the pass cancel flag, so a pass in flight aborts at its next measurement boundary. What both already committed stays: durability is per batch, and neither an interrupted scan nor an interrupted pass rolls work back.
+1. Raise the stop flag of every worker that has one: the audio engine, the scan worker, the tag-edit worker, the cover worker, the ReplayGain Pass worker, and the Fingerprint Pass worker. The coordinator and the filesystem-event forwarder need none — they exit when their upstream channel disconnects.
+2. Set the scan cancel flag, so a scan in flight aborts at its next batch boundary, the pass cancel flag, so a ReplayGain pass in flight aborts at its next measurement boundary, and the fingerprint cancel flag, so a Fingerprint pass in flight aborts at its next Track or candidate-batch boundary. What each already committed stays: durability is per batch, and neither an interrupted scan nor an interrupted pass rolls work back. A clear whose vacuum loop is running stops between bounded batches when it observes the stop flag.
 3. Clear the installed watch pair through the Library Path module inside the one library-session lock. Releasing the lock drops the filesystem watcher and therefore the event sender the forwarder is parked on; the lock is never held across a join.
-4. Join, in dependency order — audio engine first, because the engine's exit is what disconnects the coordinator's update channel, then the coordinator, scan, tag-edit, cover, pass, and forwarder.
+4. Join, in dependency order — audio engine first, because the engine's exit is what disconnects the coordinator's update channel, then the coordinator, scan, tag-edit, cover, ReplayGain pass, Fingerprint pass, and forwarder.
 
 A stop is always honored *between* units of work, never inside one: the engine finishes the command it is holding (the gapless self-dispatch through `cmd_tx` is never truncated), the tag-edit worker reports the outcome of the edit it is holding, and a running scan ends through the ordinary cancel path.
 
@@ -54,6 +55,14 @@ The coordinator is a thin loop: `while let Ok(update) = update_rx.recv()`, then 
 Play history is committed through the `LibraryMutationStore` port before the advance, so a crash between the two steps records the track that played. Playback errors surface as typed notices: the coordinator sends a pre-formatted message over the notice channel, and BackendEvents stamps it with playback source and error severity — no cross-slice state write ever happens.
 
 This drop-then-reacquire pattern is the canonical example of the "no nested locking / no long-held lock" rule: the lock is never held while sending on a channel, and each critical section is as short as possible.
+
+## The Fingerprint Pass Worker in Detail
+
+The worker loop (`FingerprintWorker::run`, `riff-backend/src/app/fingerprint_service.rs`) wakes on a 10 ms poll timeout, drains its serial `FingerprintCommand` channel, and serves one command to completion. A queued `ClearAnalysis` is promoted ahead of a `RunPass` that has not started; a clear that arrives during a pass has already raised the shared cancel flag (set in `Fingerprints::submit` after the command is sent), so the pass returns at its next Track or candidate-batch boundary, keeps every committed batch, and the clear runs serially afterwards — no fingerprint for the cleared root can commit after it. `RunPass` resets the cancel lever only after a final channel drain, so a previously queued clear cannot be lost and a later one is seen.
+
+The worker publishes progress by writing `(done, total)` under a small mutex cell and `is_running` through an `AtomicBool`; the UI polls these plus the outcome channels (`poll` for `FingerprintPassReport`, `poll_clear` for `ClearReport`) each frame, never blocking. Stop and cancel are `Arc<AtomicBool>` levers owned by the Composition Root's lifecycle: stop ends the worker, cancel aborts a pass at a safe boundary, and the clear's vacuum loop checks stop between batches.
+
+A clear's maintenance runs one `incremental_vacuum_pages(256)` call per store-lock acquisition and stops when `pages_reclaimed == 0` or `remaining_free_pages == 0` (bounded at 4096 batches), then calls `checkpoint_truncate`; projection reads interleave between these short store-lock acquisitions.
 
 ## Communication
 
@@ -72,6 +81,8 @@ All cross-thread messaging uses unbounded `crossbeam_channel` channels created i
 | UI -> tag-edit service | `TagEditSubmission` | A tag edit; the service answers over an outcome poll |
 | UI -> cover service | Cover request | Resolve and decode the art for a track; results come back over the response poll |
 | UI / watcher -> pass service | `PassCommand` | A targeted Track or Album command, or a library-wide run; the worker is serial, progress and the settled outcome are polled |
+| UI -> fingerprint service | `FingerprintCommand` | `RunPass` or `ClearAnalysis { root }` on the serial command channel; submitting a clear also raises the shared cancel flag |
+| Fingerprint worker -> UI | `FingerprintPassReport`, `ClearReport`, progress cell | Polled settled pass outcome, polled settled clear outcome (`root`, `removed_tracks`, `bytes_reclaimed`, `vacuum_batches`, `error`), shared `(done, total)` progress, and the `is_running` flag |
 
 Because the channels are unbounded, producers never block on a slow consumer. Backpressure for audio is enforced inside the output adapter (see below), not by the channel.
 
@@ -82,6 +93,7 @@ A small set of values is shared between threads behind `Arc<Mutex<_>>`:
 - **`Arc<Mutex<PlaybackSession>>`** — the playback half of the session state: queue, playback state, current position, volume, mute. Read by the engine, mutated by the Playback Coordinator, read by the tray and UI.
 - **`Arc<Mutex<LibrarySession>>`** — the library half: selection, views, search, library paths and statuses, scan status, watch states, and the Library Path module's installed watch pair with its deferred-rescan ledger. Owned by the frontend's rendering loop and the library services.
 - **`Arc<Mutex<BackendEvents>>`** — the event inbox; both transports record onto it and the UI drains it.
+- **`DecodeLane`** — one poison-recovering `Arc<Mutex<()>>`-backed handle (`riff-library/src/app/decode_lane.rs`) cloned into the ReplayGain Pass and Fingerprint Pass services. A worker holds the guard for the duration of one pass run and releases it when the run returns (completed, failed, or cancelled), so only one library-wide decode runs at a time. It is not a session mutex and does not guard application state.
 
 The filesystem-event forwarder, both frontend watch handlers, and `Preferences` each take the one library lock for their watch work; no second cell guards watch state. The two session mutexes are independent: code must never hold one while acquiring the other. The audio ring buffer between the decode loop and the cpal callback is a lock-free SPSC ring (`ringbuf`) inside `CpalAudioOutput` (`riff-infra`) and is not part of the application surface.
 
@@ -105,6 +117,12 @@ The main thread must return from each frame quickly. All heavy work — scanning
 
 The session structs each have exactly one mutex. Code must never hold a session lock while acquiring another lock, and must never hold it across a long-running operation. Where a command needs both a state read and a follow-up action (for example, the coordinator advancing the queue on `TrackEnded`), the lock is dropped before the next acquisition. The `MutexExt::lock_or_recover` helper is used everywhere so that a poisoned lock is recovered rather than causing a panic.
 
+### Pass decode serialization and store lock boundaries
+
+The ReplayGain Pass and Fingerprint Pass workers are independent threads with their own stop and cancel flags; they share only the `DecodeLane`. A worker acquires the lane for one pass run and releases it on return, so the two library-wide passes never decode concurrently and a panicking pass cannot wedge the other (the lock is poison-recovering). The lane is not a session mutex, and no session lock is acquired while it is held; the pass still takes the store connection briefly per batch as described below.
+
+The Application Store's single connection mutex is taken only for one bounded call at a time. For a Fingerprint Pass that is a selection metadata read, a 10-Track fingerprint batch commit, a 256-row keyset page of ready fingerprints, a 10-Track match commit, the clear transaction, one `incremental_vacuum(256)` batch, or the final `wal_checkpoint(TRUNCATE)`. The clear worker releases the store lock between vacuum batches so the pump's Duplicate Tracks projection reads (and the user's UI) stay responsive; the total vacuum loop is also bounded at 4096 batches and yields when the worker's stop lever is raised.
+
 ## End-of-File Drain Behavior
 
 When the decoder reaches the end of a track, the engine does not stop the stream immediately, because the output buffer still holds samples that have not yet reached the device. Instead it:
@@ -122,5 +140,5 @@ For gapless-eligible transitions (compatible formats, no shuffle, a successor to
 
 ## See also
 
-- [./data-flow.md](./data-flow.md) — the playback, scanning, and cover-resolution sequences these threads execute.
+- [./data-flow.md](./data-flow.md) — the playback, scanning, cover-resolution, paged-listing, Fingerprint Pass, and analysis-clear sequences these threads execute.
 - [./architecture.md](./architecture.md) — the crate boundaries and where each thread's code lives.

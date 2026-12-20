@@ -100,6 +100,44 @@ pub enum CoverSource {
 
 Where a track's cover art comes from: bytes embedded in the file's tags, an image file on disk, or nowhere. This type is not serialized; it is a transient value passed to the cover loader.
 
+### Fingerprint records (`riff-persistence/src/fingerprint.rs`)
+
+Acoustic duplicate detection keeps its persistence contract beside the library ports. Fingerprints stay **off** `Track`: every Track read would otherwise carry a multi-kilobyte payload it does not need.
+
+```rust
+pub enum FingerprintStatus { Ready, TooShort, Unreadable } // stored as ready | too_short | unreadable
+
+pub struct FingerprintMetadata {
+    pub path: TrackId,
+    pub algorithm_version: u32,
+    pub duration_nanos: Option<i64>,
+    pub source_len: i64,
+    pub source_mtime_nanos: Option<i64>,
+    pub status: FingerprintStatus,
+    pub error: Option<String>,
+    pub matched: bool,
+    pub computed_at_nanos: i64,
+}
+
+pub struct FingerprintRecord { /* FingerprintMetadata fields + fingerprint: Option<Vec<u8>> */ }
+
+pub struct FingerprintWrite { /* path, algorithm_version, duration_nanos,
+    source_len, source_mtime_nanos, status, fingerprint, error */ }
+
+pub struct StoredFingerprint { pub path: TrackId, pub duration_nanos: Option<i64>, pub fingerprint: Vec<u8> }
+
+pub struct DuplicateEdge {
+    pub track_a: TrackId,
+    pub track_b: TrackId,
+    pub confidence: f64,
+    pub overlap_ratio: f64,
+}
+
+pub struct VacuumBytes { pub pages_reclaimed: u32, pub bytes_reclaimed: u64, pub remaining_free_pages: u32 }
+```
+
+`FingerprintMetadata` is every column except the compressed BLOB — the shape selection and coverage read and the only fingerprint shape the Duplicate Tracks projection consumes. `FingerprintRecord` adds the BLOB for single-Track inspection, and `StoredFingerprint` is the narrower payload the matcher streams. `FingerprintWrite` deliberately carries no `matched` or `computed_at_nanos`: the store stamps its own clock and always inserts `matched = 0`. `DuplicateEdge` requires `track_a < track_b` (Rust byte order, matching SQLite's default `BINARY` collation); confidence and overlap are the pair's matcher score and overlap ratio.
+
 ### PlaybackState, RepeatMode, PlaybackPosition (`riff-playback`)
 
 ```rust
@@ -222,10 +260,48 @@ The Application Store is riff's single authoritative persistent state — Librar
 
 - `SettingsStore` — load/save preferences: scalar settings, library paths, watch states.
 - `PlaylistStore` — playlist CRUD plus `load_playlist_entries`, which returns each entry as a `PlaylistEntry { id, track, valid }` with its Library validity computed by a SQL LEFT JOIN against tracks (dangling references stay listed with `valid == false`).
-- `LibraryMutationStore` — scan batches, play-history recording, targeted tag refresh, removal by root, and Clear Library. Every committed mutation bumps the session generations (library and playlist) inside the store, so Session Projections refetch.
+- `LibraryMutationStore` — scan batches, play-history recording, targeted tag refresh, removal by root, and Clear Library. Every committed mutation bumps the Library generation inside the store, so Session Projections refetch.
 - `LibraryQueryStore` — all library reads: single-track lookup, bounded flat/search windows, canonical `all_track_ids()` ordering (path ascending) for Queue Fill, artist/album browsing, folder queries, smart playlists (parameterized by the relocated `LOST_GEMS_THRESHOLD`), and search counts.
+- `FingerprintQueryStore` — fingerprint reads: the third session generation handle, one Track's `FingerprintRecord` or BLOB-free `FingerprintMetadata`, all or folder-scoped `FingerprintMetadata`, the matcher's keyset-paged `ready_fingerprints(algorithm_version, after, limit)` stream, and `duplicate_edges` filtered to edges whose both endpoints are `ready` and `matched = 1`.
+- `FingerprintMutationStore` — `apply_fingerprint_batch` (DELETE + INSERT of each row with `matched = 0` in one transaction), `apply_match_batch` (verified edges and `matched = 1` together in one transaction), and `clear_under(root)` (folder-prefix delete returning the removed row count).
+- `StoreMaintenance` — `incremental_vacuum_pages(pages)` returning `VacuumBytes` and `checkpoint_truncate()`; the clear workflow's bounded reclaim primitives.
 
-Views never query SQLite directly: per-frame reads go through the Session Projections — the library-side projections in `riff-library/src/app/projection.rs` (bounded windows for the flat list and search, browsing/folder/smart-playlist caches) and the playback-side projection in `riff-playback/src/app/projection.rs` (current Track, Up Next window, details-panel selection). All projections invalidate on generation bumps; the frontend reaches them through the Session Views seam in `riff-backend`.
+Views never query SQLite directly: per-frame reads go through the Session Projections — the library-side projections in `riff-library/src/app/projection/` (bounded windows for the flat list and search, browsing/folder/smart-playlist/duplicate caches) and the playback-side projection in `riff-playback/src/app/projection.rs` (current Track, Up Next window, details-panel selection). All projections invalidate on generation bumps; the frontend reaches them through the Session Views seam in `riff-backend`, which takes the `FingerprintQueryStore` as its third port and exposes `duplicate_groups(scope)` and `duplicate_coverage(scope)`.
+
+### Fingerprint tables and derived-state lifecycle (migration 25)
+
+Migration 25 (`025_fingerprint_schema`) adds the two derived tables:
+
+```sql
+CREATE TABLE track_fingerprints (
+  path TEXT PRIMARY KEY REFERENCES tracks(path) ON DELETE CASCADE,
+  algorithm_version INTEGER NOT NULL,
+  duration_nanos INTEGER,
+  source_len INTEGER NOT NULL,
+  source_mtime_nanos INTEGER,
+  status TEXT NOT NULL CHECK (status IN ('ready', 'too_short', 'unreadable')),
+  fingerprint BLOB,
+  error TEXT,
+  matched INTEGER NOT NULL DEFAULT 0 CHECK (matched IN (0, 1)),
+  computed_at_nanos INTEGER NOT NULL
+);
+CREATE TABLE duplicate_edges (
+  track_a TEXT NOT NULL REFERENCES track_fingerprints(path) ON DELETE CASCADE,
+  track_b TEXT NOT NULL REFERENCES track_fingerprints(path) ON DELETE CASCADE,
+  confidence REAL NOT NULL,
+  overlap_ratio REAL NOT NULL,
+  PRIMARY KEY (track_a, track_b),
+  CHECK (track_a < track_b)
+);
+```
+
+- **Derived, rebuildable data — not user data.** `track_fingerprints` holds the compressed raw binary BLOB (from the engine's `compress_raw`, never base64 or JSON) beside the algorithm version, measured duration, source stamp (`source_len`, `source_mtime_nanos`), typed status, `matched` flag, error, and computation time. Both edge endpoints reference `track_fingerprints`, so deleting or re-fingerprinting a fingerprint row cascades its edges, and deleting a Track cascades its fingerprint and, through it, its edges.
+- **Selection is explicit.** A Track is selected for fingerprinting when it has no row, its `algorithm_version` differs from the adapter's `CURRENT_ALGORITHM_VERSION`, or its stored source stamp disagrees with the file's current metadata. A current-version `ready` row with `matched = 0` is selected for matching only; a current-version `too_short` or `unreadable` row is skipped until the file changes or its data is cleared.
+- **Re-fingerprinting is DELETE then INSERT, never UPDATE/UPSERT/`INSERT OR REPLACE`/`ON CONFLICT DO UPDATE`.** The batch commit removes any existing row for the path before inserting the new `matched = 0` row in the same transaction, so the edges scored against the old fingerprint cascade away and the Track starts pending matching. An in-place update would leave stale edges because the cascade never fires.
+- **Matching commits atomically.** `apply_match_batch` upserts verified edges and sets `matched = 1` on the matched paths in one transaction, refusing the batch if a named path has no ready fingerprint. An interrupted or cancelled match leaves its Tracks at `matched = 0`; the next Fingerprint Pass resumes them without decoding again. The projection reads only edges whose endpoints are ready and matched, so pending rows never leak into a group.
+- **The third generation is isolated.** Every committed fingerprint mutation bumps `fingerprint_generation` exactly once and never the Library or Playlist generations, and emits no `StoreChanged` notice — a running pass's ~10-Track batches must not make Library listings and detail reads refetch. The duplicate projection observes the fingerprint generation (core metadata/edge snapshot) and the Library generation (scoped groups/coverage and embedded Track rows); `SessionViews` derives all three generations from its three query ports.
+- **Clear analysis data removes only one root's derived rows.** `clear_under(root)` deletes with the same `FOLDER_PREFIX_SQL` membership as folder reads and `remove_library_path` (the root itself or any descendant, never a byte-prefix sibling such as `music2`), returns the removed fingerprint-row count, cascades incident edges through the foreign keys, and bumps the fingerprint generation only when rows were removed. The Library Path, Tracks, albums, playlists, watch state, and thumbnails are untouched; Library-side deletions (Track delete, Clear Library, removing a Library Path) cascade fingerprints and edges through the `tracks` foreign key as Library mutations and bump the Library generation, not the fingerprint generation.
+- **Incremental auto-vacuum and bounded reclaim.** A fresh store sets `PRAGMA auto_vacuum = INCREMENTAL` before the first page is written (including before `journal_mode = WAL`). An existing store converts once during the first open after migration 25 with `PRAGMA auto_vacuum = INCREMENTAL; VACUUM;` in the store-open maintenance step — `VACUUM` cannot run in the migration runner's transaction — before Session Projections are wired; a conversion failure is a fatal maintenance error that leaves the intact file in place, while later opens see mode 2 and skip. After a clear commit that removed rows, the Fingerprint worker drives bounded `PRAGMA incremental_vacuum(256)` batches (at most 4096) until `pages_reclaimed == 0` or `remaining_free_pages == 0`, each call taking the store connection lock briefly, then `PRAGMA wal_checkpoint(TRUNCATE)` so the truncated pages shrink `riff.sqlite3` on disk; `VacuumBytes` reports pages, logical bytes, and remaining free pages.
 
 ## Port Traits (`riff-playback`, `riff-library`, `riff-persistence`)
 
@@ -279,11 +355,17 @@ pub trait FilesystemWatch: Send {
     fn unwatch(&mut self, path: &Path) -> Result<(), LibraryError>;
     // ...
 }
+
+pub trait AudioFingerprinter: Send + Sync {
+    fn fingerprint_track(&self, path: &Path) -> Result<FingerprintOutcome, LibraryError>;
+    fn compress_fingerprint(&self, raw: &[u32]) -> Result<Vec<u8>, LibraryError>;
+    fn decompress_fingerprint(&self, compressed: &[u8]) -> Result<Vec<u32>, LibraryError>;
+}
 ```
 
-Two supporting data types cross these traits — `AudioFormatInfo` (`sample_rate`, `channels`) and `DecodedCover` (`rgba`, `width`, `height`), alongside the `RequestedSize` (`width`, `height`) box a cover is decoded to fit.
+Two supporting data types cross these traits — `AudioFormatInfo` (`sample_rate`, `channels`) and `DecodedCover` (`rgba`, `width`, `height`), alongside the `RequestedSize` (`width`, `height`) box a cover is decoded to fit. The fingerprint port carries `FingerprintOutcome::{Ready(TrackFingerprint), TooShort { duration }, Unreadable { reason }}`, where `TrackFingerprint` holds the raw `u32` sub-fingerprints, the compressed BLOB bytes, the measured duration, and the algorithm version. The port never exposes an engine type: the engine stays in `riff-infra`'s adapter, and matching/blocking score the raw sequence in `riff-library`.
 
-The concrete implementations — `SymphoniaDecoder`, `CpalAudioOutput`, `LoftyMetadataReader`, `LoftyMetadataWriter`, `ImageCoverLoader`, `AudioFileScanner`, `FilesystemWatcher`, and `SqliteStore` — all live in `riff-infra`. `CpalAudioOutput` additionally exposes the richer surface the engine port maps onto (`initialize`/`start`, which owns the device-default-rate fallback, `clear_buffer`, `set_replaygain`, `effective_sample_rate`).
+The concrete implementations — `SymphoniaDecoder`, `CpalAudioOutput`, `LoftyMetadataReader`, `LoftyMetadataWriter`, `ImageCoverLoader`, `AudioFileScanner`, `FilesystemWatcher`, `ChromaprintFingerprinter`, and `SqliteStore` — all live in `riff-infra`. `CpalAudioOutput` additionally exposes the richer surface the engine port maps onto (`initialize`/`start`, which owns the device-default-rate fallback, `clear_buffer`, `set_replaygain`, `effective_sample_rate`). The shared `DecodeLane` (`riff-library/src/app/decode_lane.rs`) is not a port: the Composition Root mints one `Arc<Mutex<()>>`-backed handle and passes a clone to the ReplayGain Pass and Fingerprint Pass services so only one library-wide decode runs at a time.
 
 ## See also
 

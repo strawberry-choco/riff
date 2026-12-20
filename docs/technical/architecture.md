@@ -10,13 +10,13 @@ The workspace members:
 
 | Crate | Role | Responsibility |
 |-------|------|----------------|
-| `riff-persistence` | Persistence contract | The stored entities and the Application Store contract (store ports and DTOs). Pure `std` — no dependencies at all. |
-| `riff-library` | Collection capability | Scanning, Session Projections, playlist management, cover resolution and service, the ports it consumes, its error type. |
+| `riff-persistence` | Persistence contract | The stored entities and the Application Store contract (store ports and DTOs, including the fingerprint and duplicate-edge DTOs and ports). Pure `std` — no dependencies at all. |
+| `riff-library` | Collection capability | Scanning, Session Projections (including duplicate groups and coverage), playlist management, cover resolution and service, acoustic duplicate detection (Fingerprint Pass, blocking, matcher, grouping), the ports it consumes, its error type. |
 | `riff-playback` | Playback capability | The Playback Queue, the audio engine, gapless logic, the playback coordinator, the Transport trait, the playback ports, the playback session, and the Up Next read model. |
-| `riff-infra` | Adapter crate | Every port implementation and every native/external dependency, so toolchain requirements exist in exactly one place. |
-| `riff-backend` | Application API | The Backend Events inbox (typed events and notices), the app-layer application services, the library session state, and the Composition Root that owns the worker threads. |
+| `riff-infra` | Adapter crate | Every port implementation and every native/external dependency, so toolchain requirements exist in exactly one place. Includes the SQLite fingerprint store, migration 25, auto-vacuum maintenance, and the `chromaprint-next` fingerprint adapter. |
+| `riff-backend` | Application API | The Backend Events inbox (typed events and notices), the app-layer application services (including the Fingerprint Pass service), the library session state, and the Composition Root that owns the worker threads. |
 | `riff-gui-nsh` | Frontend | The nsh UI set, the ported design system (`src/theme/`), the platform layer, and the `riff` binary entry point — a thin composition over `riff-backend`. Its only `riff-*` edge is `riff-backend`. |
-| `riff-tests` (directory `tests/`) | Integration tests | The single workspace-root integration-test crate (cross-crate integration and the nsh bridge, shell and flow suites). |
+| `riff-tests` (directory `tests/`) | Integration tests | The single workspace-root integration-test crate (cross-crate integration and the nsh bridge, shell, flow, and duplicate-detection UI suites). |
 
 ### Dependency chain
 
@@ -51,7 +51,7 @@ Read precisely, the edges are:
 
 - `riff-persistence` depends on **nothing** (`std` only).
 - `riff-library` and `riff-playback` each depend on `riff-persistence` (plus pure-Rust utilities such as `crossbeam-channel`, `thiserror`, `tracing`, `fastrand`). They are **true siblings with no edge between them** — neither can import a type from the other, and the compiler enforces it.
-- `riff-infra` depends on all three (`riff-persistence`, `riff-library`, `riff-playback`) and implements their ports. This is where `rusqlite` (bundled SQLite, a C compiler), `cpal` (platform audio libraries), `symphonia`, `lofty`, `image`, `walkdir`, and `notify` live.
+- `riff-infra` depends on all three (`riff-persistence`, `riff-library`, `riff-playback`) and implements their ports. This is where `rusqlite` (bundled SQLite, a C compiler), `cpal` (platform audio libraries), `symphonia`, `lofty`, `image`, `walkdir`, `notify`, and `chromaprint-next` live.
 - `riff-backend` depends on all four. It is the only crate that names both the slice-defined ports and the concrete `riff-infra` adapters.
 - `riff-gui-nsh` depends on `nsh-core`, `nsh-base` and `nsh-engine`, plus one `nsh-platform-*` crate per desktop OS, and on `riff-backend` for the bridge. It names no egui crate and no `riff-gui-*` crate.
 - `riff-tests` (directory `tests/`) depends on the backend crates and `riff-gui-nsh` by name so each suite reaches the type it needs directly.
@@ -66,7 +66,9 @@ Each crate owns the types and ports it consumes; there is no shared catch-all cr
 
 **Membership criterion**: a type belongs here iff it crosses the persistence boundary.
 
-It owns the stored entities (`Track`, `TrackId`, `TrackMetadata`, `Album`, `Artist`, `Playlist`, `PlaylistId`, `SmartPlaylistKind`, `CoverSource`) and `METADATA_VERSION`, the Application Store ports (migrations, settings, playlists, library query, library mutation), and the store DTOs (`Settings`, `ScalarSettings`, `WatchState`, `PlaylistEntry`, `StoreGeneration`, `StoreChanged`, the Lost Gems threshold) plus the `StoreError` type. It is `std`-only and implements nothing — the SQLite adapter lives in `riff-infra`. The settings port and DTOs live here — not in a capability slice — because ports must sit below the adapter crate and the Application Store is one table family with one generation scheme; this is a contract placement, not a capability claim.
+It owns the stored entities (`Track`, `TrackId`, `TrackMetadata`, `Album`, `Artist`, `Playlist`, `PlaylistId`, `SmartPlaylistKind`, `CoverSource`) and `METADATA_VERSION`, the Application Store ports (migrations, settings, playlists, library query, library mutation, fingerprint query, fingerprint mutation, store maintenance), and the store DTOs (`Settings`, `ScalarSettings`, `WatchState`, `PlaylistEntry`, `StoreGeneration`, `StoreChanged`, the Lost Gems threshold, and the fingerprint records `FingerprintStatus`, `FingerprintRecord`, `FingerprintMetadata`, `FingerprintWrite`, `StoredFingerprint`, `DuplicateEdge`, `VacuumBytes`) plus the `StoreError` type. It is `std`-only and implements nothing — the SQLite adapter lives in `riff-infra`. The settings port and DTOs live here — not in a capability slice — because ports must sit below the adapter crate and the Application Store is one table family with one generation scheme; this is a contract placement, not a capability claim.
+
+The acoustic duplicate-detection contract lives in `crates/riff-persistence/src/fingerprint.rs` beside the library ports. Fingerprints stay **off** `Track`: `FingerprintMetadata` is the BLOB-free shape selection and coverage read (`FingerprintRecord` carries the compressed BLOB for single-Track inspection; `StoredFingerprint` is the matcher's streaming payload), and `FingerprintQueryStore::fingerprint_generation` is the third session generation beside the Library and Playlist counters. `FingerprintMutationStore` owns the batch writes, the atomic match commit, and `clear_under`; `StoreMaintenance` owns bounded incremental vacuum and the WAL checkpoint.
 
 **A paged listing is read as two reads, not one.** The read seam answers **"give me row *i*"** and, separately, **"how many rows does this listing have"**. Both land on the same `WindowedListProjection` in `riff-library`, which owns the whole paged-listing protocol: the window a row is fetched in, the refetch that happens only when the row leaves the window already in hand, the reuse of rows it already holds, and the total beside them, all at one generation. Nothing else derives a position inside a window — a render site names a row index and receives that row, and it never opens a page to learn a total. The arithmetic this removed was written once per paged read in the seam and re-derived in every render site, where an off-by-one was a rendering bug only a golden image could catch; it is now a seam test failure (`docs/engineering/testing-strategy.md`).
 
@@ -78,7 +80,7 @@ The store's own read shape is unchanged and is a separate fact: each paged listi
 
 **Membership criterion**: collection use cases and the ports they consume.
 
-It owns the scan-side Track construction and the Library Scan Service (`scan.rs`, `scan_service.rs`), playlist entry validity (`playlist_manager.rs`), cover resolution and the cover service (`cover_resolver.rs`, `cover_service.rs`), the Library Session Projections (`projection/` — one module per projection: browsing, counts, folders, genres, hits, playlists, smart, and the generic `windowed_list` every paged read is built on, whose `row` and `count` are the seam's two reads and which owns the window alignment, the refetch decision, and the window-start arithmetic behind them), the ports it consumes (`traits.rs`: `MetadataReader`, `MetadataWriter` with the `TagEdit` DTO, `CoverLoader` with the decoded-image DTO, `FilesystemWatch`), its own `LibraryError` type, and re-exports of the store contract from `riff-persistence`. It has no edge to `riff-playback` and no native dependencies.
+It owns the scan-side Track construction and the Library Scan Service (`scan.rs`, `scan_service.rs`), playlist entry validity (`playlist_manager.rs`), cover resolution and the cover service (`cover_resolver.rs`, `cover_service.rs`), acoustic duplicate detection (`duplicate_detection/{blocking,matcher,matching}.rs` — raw-`u32` blocking and matching, no engine code — plus `fingerprint_pass.rs` for selection, typed outcomes, batched commits, coverage, and pass orchestration, and `decode_lane.rs` for the pass-wide decode mutex), the Library Session Projections (`projection/` — one module per projection: browsing, counts, duplicates, folders, genres, hits, playlists, smart, and the generic `windowed_list` every paged read is built on, whose `row` and `count` are the seam's two reads and which owns the window alignment, the refetch decision, and the window-start arithmetic behind them; `duplicates.rs` builds verified Duplicate Groups as maximal cliques over BLOB-free fingerprint metadata and verified edges, cached by the fingerprint and Library generations), the ports it consumes (`traits.rs`: `MetadataReader`, `MetadataWriter` with the `TagEdit` DTO, `CoverLoader` with the decoded-image DTO, `FilesystemWatch`, `AudioFingerprinter` with `TrackFingerprint` and `FingerprintOutcome`), its own `LibraryError` type, and re-exports of the store contract from `riff-persistence`. It has no edge to `riff-playback`, no native dependencies, and never names `chromaprint-next` (or its library name `chromaprint`): the matcher scores the raw `u32` sequence the `AudioFingerprinter` port hands back.
 
 ### `riff-playback` — the playback capability
 
@@ -90,28 +92,28 @@ It owns the Playback Queue and repeat mode (`domain/queue.rs`), the playback com
 
 **Membership rule**: an item belongs here iff it implements a port defined in another crate or wraps a native/external dependency — nothing else.
 
-Concretely: the SQLite Application Store (`store/`: `SqliteStore`, migrations, corruption recovery, plus `StorePlaybackLibrary` — the store's read side narrowed to the Audio Engine's two queries, a named adapter rather than a blanket impl so the port stays fakeable, ADR 0012), the symphonia decoder and cpal output (`audio/`), the lofty metadata reader/writer and image cover loader (`media/`), and the walkdir scanner and notify watcher (`filesystem/`). The reason is isolation: bundled SQLite needs a C compiler and cpal needs platform audio libraries (ALSA on Linux), so keeping adapters out of the slices is what makes the slices pure Rust and testable anywhere. The crate preserves clean internal module seams (store / audio / media / filesystem) so it can be split further later without redesign if compile times ever demand it.
+Concretely: the SQLite Application Store (`store/`: `SqliteStore`, migrations including migration 25's `track_fingerprints` and `duplicate_edges`, corruption recovery, `fingerprints.rs` for the fingerprint store ports and `clear_under`, incremental auto-vacuum conversion and bounded `StoreMaintenance` maintenance, plus `StorePlaybackLibrary` — the store's read side narrowed to the Audio Engine's two queries, a named adapter rather than a blanket impl so the port stays fakeable, ADR 0012), the symphonia decoder and cpal output (`audio/`), the `chromaprint-next` fingerprint adapter (`audio/fingerprinter.rs`: `ChromaprintFingerprinter` behind `AudioFingerprinter`, with `CURRENT_ALGORITHM_VERSION` derived from `Algorithm::Test2` and compressed raw BLOBs), the lofty metadata reader/writer and image cover loader (`media/`), and the walkdir scanner and notify watcher (`filesystem/`). This crate is the **only** one that names `chromaprint-next` / `chromaprint`. The reason is isolation: bundled SQLite needs a C compiler and cpal needs platform audio libraries (ALSA on Linux), so keeping adapters out of the slices is what makes the slices pure Rust and testable anywhere. The crate preserves clean internal module seams (store / audio / media / filesystem) so it can be split further later without redesign if compile times ever demand it.
 
 ### `riff-backend` — the application API
 
 **Membership criterion**: the frontend-facing event surface, the app-layer application services, and the one place that knows both ports and adapters.
 
-It owns the Backend Events inbox (`events.rs` — the `BackendEvent` enum, notices with source and severity, and the two inputs that feed it: recorded transport commands and the store's `StoreChanged` stream), the app-layer application services (the Session Views read seam `views.rs`, the Tag Edit service `tag_edit_service.rs`, and the Library Path module `library_paths.rs`, which owns each root's live filesystem watcher and its deferred-rescan ledger), the library half of the session state (`state.rs`: `LibrarySession`, `ViewMode`, `BrowseMode`, `LibraryStatus`, `UiFlags` — the playback half lives in `riff-playback`), the Composition Root (`composition.rs`: `AppRuntime::spawn` opens the Application Store, constructs every real adapter, wires them into the slice-defined ports, installs the filesystem watcher into the session's Library Path module for its lifetime, drops it at shutdown, and spawns the worker threads), and the re-export surface that keeps historical `riff_backend::…` import paths resolving for the frontend and the test suite. The crate carries no native dependencies of its own and no UI crate dependencies.
+It owns the Backend Events inbox (`events.rs` — the `BackendEvent` enum, notices with source and severity, and the two inputs that feed it: recorded transport commands and the store's `StoreChanged` stream), the app-layer application services (the Session Views read seam `views.rs`, which takes the Library query, Playlist, and Fingerprint query ports and exposes `duplicate_groups`/`duplicate_coverage`; the Tag Edit service `tag_edit_service.rs`; the Fingerprint Pass service `fingerprint_service.rs` with the `Fingerprints` front end, `FingerprintCommand::{RunPass, ClearAnalysis { root }}`, `ClearReport`, and the serial worker; and the Library Path module `library_paths.rs`, which owns each root's live filesystem watcher and its deferred-rescan ledger), the library half of the session state (`state.rs`: `LibrarySession`, `ViewMode`, `BrowseMode`, `LibraryStatus`, `UiFlags` — the playback half lives in `riff-playback`), the Composition Root (`composition.rs`: `AppRuntime::spawn` opens the Application Store, constructs every real adapter — including the one shared `DecodeLane` handed to the ReplayGain and Fingerprint pass services — wires them into the slice-defined ports, installs the filesystem watcher into the session's Library Path module for its lifetime, drops it at shutdown, and spawns the worker threads), and the re-export surface that keeps historical `riff_backend::…` import paths resolving for the frontend and the test suite. The crate carries no native dependencies of its own and no UI crate dependencies.
 
 ### `riff-gui-nsh` — the frontend
 
 **Membership criterion**: rendering, input, and platform integration on the nsh UI stack.
 
-It owns the `riff` binary and the nsh UI set that binary mounts: `src/theme/` (the ported palette, tokens, fonts and icons), `src/bridge/` (the `AppRuntime` owner and the one signal writer, the pump), `src/model.rs` (the view vocabulary), `src/shell/` (titlebar, sidebar, player bar, layout and the keyboard map), `src/screens/` (library, inspector, tag editor, smart lists, playlists, queue, Now Playing, settings), `src/components/`, `src/menus/` and `src/platform/`. A `riff-gui-nsh` manifest that gains an egui token, a `riff-*` token other than `riff-backend`, or a `[profile.*]` table fails the scaffold test.
+It owns the `riff` binary and the nsh UI set that binary mounts: `src/theme/` (the ported palette, tokens, fonts and icons), `src/bridge/` (the `AppRuntime` owner and the one signal writer, the pump, which polls the Fingerprint Pass/clear outcomes and reads the duplicate projection only while a surface shows it), `src/model.rs` (the view vocabulary, including `DuplicateView`), `src/shell/` (titlebar with the Tools launcher, sidebar, player bar, layout and the keyboard map), `src/screens/` (library, inspector, tag editor, smart lists, playlists, queue, Now Playing, settings, and the `duplicate_tracks.rs` stage occupant; the Settings → Library page carries the Duplicate detection card and per-path Clear analysis data), `src/components/`, `src/menus/` and `src/platform/`. A `riff-gui-nsh` manifest that gains an egui token, a `riff-*` token other than `riff-backend`, or a `[profile.*]` table fails the scaffold test.
 
 ## Dependency Rules
 
 The core rule is that **dependencies follow the chain above and nothing bypasses it**. Specific rules:
 
 - `riff-persistence` has zero dependencies — not even `serde`. It performs no I/O.
-- `riff-library` and `riff-playback` depend only on `riff-persistence` and pure-Rust utilities. They never name a concrete adapter, never import from each other, and never import `egui`, `rusqlite`, `symphonia`, `cpal`, `lofty`, or `image`.
-- Each slice defines the port traits for every external dependency it has, and `riff-infra` implements them. A slice never names a concrete adapter type.
-- `riff-infra` implements slice-defined ports; it contains no business logic (no play-order or shuffle decisions, no scan policy).
+- `riff-library` and `riff-playback` depend only on `riff-persistence` and pure-Rust utilities. They never name a concrete adapter, never import from each other, and never import `egui`, `rusqlite`, `symphonia`, `cpal`, `lofty`, `image`, or the fingerprint engine (`chromaprint-next`, whose Rust library name is `chromaprint`).
+- Each slice defines the port traits for every external dependency it has, and `riff-infra` implements them. A slice never names a concrete adapter type. The fingerprint engine stays behind `AudioFingerprinter` in `riff-infra`; `riff-library` owns the blocking, matcher, and grouping over raw `u32` sequences and the compressed BLOBs, never the engine crate.
+- `riff-infra` implements slice-defined ports; it contains no business logic (no play-order or shuffle decisions, no scan policy, no matcher thresholds).
 - `riff-backend` is the only place that names both a port and its concrete implementation (`composition.rs`). Concrete adapters are not re-exported to the frontend.
 - `riff-gui-nsh` names no egui crate and no `riff-gui-*` crate; the theme is ported, not shared. Its only permitted `riff-*` edge is `riff-backend`. A scaffold test fails the build on any other `riff-*` token, any egui token, or a `[profile.*]` table in its manifest.
 
@@ -119,8 +121,8 @@ Inside each slice, the historical layering is preserved as module convention: `d
 
 ### Data crossing boundaries
 
-- **Persistence contract to slices**: owned stored entities and DTOs (`Track`, `TrackId`, `Settings`, `PlaylistEntry`).
-- **Slices to infrastructure**: trait method calls passing owned data or immutable references (for example `MetadataReader::read_all(&self, path: &Path)`).
+- **Persistence contract to slices**: owned stored entities and DTOs (`Track`, `TrackId`, `Settings`, `PlaylistEntry`, `FingerprintMetadata`, `DuplicateEdge`).
+- **Slices to infrastructure**: trait method calls passing owned data or immutable references (for example `MetadataReader::read_all(&self, path: &Path)`, or `AudioFingerprinter::fingerprint_track(&self, path: &Path)` returning raw sub-fingerprints and compressed bytes, never an engine type).
 - **Infrastructure to slices**: results returned through trait methods. Infrastructure never holds a reference to application state.
 - **Backend to frontend**: the `AppRuntime` handles — the two session mutexes, the event inbox, the transports, the service front ends, and the store port views — plus channel messages drained by the UI each frame.
 
@@ -131,8 +133,8 @@ Inside each slice, the historical layering is preserved as module convention: `d
 Three communication mechanisms are used, each for a different kind of interaction:
 
 - **Synchronous calls** for fast, deterministic operations: queue manipulation, library queries, state reads.
-- **Channels** (`crossbeam_channel::unbounded`) for all cross-thread communication: UI/tray to audio engine, engine to playback coordinator, scan service to worker, watcher events to the Library Path module, tag-edit and cover request/response pairs, store change notifications to the event inbox.
-- **Shared state** for read-heavy concurrent access: `Arc<Mutex<PlaybackSession>>` and `Arc<Mutex<LibrarySession>>` (the split of the former single `AppState`, each behind its own mutex), plus `Arc<Mutex<BackendEvents>>`. The audio ring buffer between the decode loop and the cpal callback lives inside `riff-infra`'s output adapter and is not part of the application surface.
+- **Channels** (`crossbeam_channel::unbounded`) for all cross-thread communication: UI/tray to audio engine, engine to playback coordinator, scan service to worker, watcher events to the Library Path module, tag-edit and cover request/response pairs, Fingerprint Pass commands and polled outcomes, store change notifications to the event inbox.
+- **Shared state** for read-heavy concurrent access: `Arc<Mutex<PlaybackSession>>` and `Arc<Mutex<LibrarySession>>` (the split of the former single `AppState`, each behind its own mutex), plus `Arc<Mutex<BackendEvents>>`. The audio ring buffer between the decode loop and the cpal callback lives inside `riff-infra`'s output adapter and is not part of the application surface. The two library-wide passes additionally share one `DecodeLane` (`Arc<Mutex<()>>` with poison recovery in `riff-library`), which orders their decode runs without being a session mutex.
 
 ### Manual dependency injection
 
@@ -142,7 +144,7 @@ There is no DI container. `composition.rs` performs manual constructor injection
 
 - The `riff` binary's UI and backend workers share one process; nsh runs the reactive graph and every signal on the engine thread, and the backend's worker threads never touch a signal.
 - Audio decoding runs on a dedicated audio engine thread; the Playback Coordinator runs on its own thread.
-- Library scanning, filesystem-watch event processing, tag editing, and cover decoding each run on dedicated worker threads — all spawned by the Composition Root in `riff-backend`, not by the frontend.
+- Library scanning, filesystem-watch event processing, tag editing, cover decoding, ReplayGain measurement, and the Fingerprint Pass (extraction, blocking, and matching) each run on dedicated worker threads — all spawned by the Composition Root in `riff-backend`, not by the frontend.
 - The cpal callback runs on an OS-owned real-time audio thread.
 
 All thread-to-thread communication uses `crossbeam_channel`. See [./threading-model.md](./threading-model.md) for the full thread inventory and constraints.
@@ -160,7 +162,7 @@ All thread-to-thread communication uses `crossbeam_channel`. See [./threading-mo
 Use this checklist when adding or reviewing a component:
 
 - [ ] **Crate placement**: each module is in the crate whose membership criterion it satisfies (see above), and in the conventional `domain/`/`app/`/`infra/` layer for its responsibility.
-- [ ] **Dependency direction**: the crate's `Cargo.toml` gains no edge that violates the chain. The slices never gain a dependency on `riff-infra`, on each other, or on any native crate.
+- [ ] **Dependency direction**: the crate's `Cargo.toml` gains no edge that violates the chain. The slices never gain a dependency on `riff-infra`, on each other, or on any native crate (including `chromaprint-next`, which only `riff-infra` may name).
 - [ ] **Trait abstraction**: every external dependency of a slice crosses a port trait defined in that slice and is implemented in `riff-infra`.
 - [ ] **Purity**: `riff-persistence` builds with no dependencies; the slices stay pure Rust. If a change needs a C compiler or platform audio libraries, it belongs in `riff-infra`.
 - [ ] **Thread safety**: shared state between threads is synchronized with `Arc<Mutex<_>>` (one mutex per session — never nested), and cross-thread communication uses channels.
@@ -170,7 +172,8 @@ Use this checklist when adding or reviewing a component:
 
 ## Anti-Patterns
 
-- **Native crates in a slice**: a `Cargo.toml` of `riff-library` or `riff-playback` gains `rusqlite`, `cpal`, `symphonia`, `lofty`, or `image`. Move the code to `riff-infra` behind a port.
+- **Native crates in a slice**: a `Cargo.toml` of `riff-library` or `riff-playback` gains `rusqlite`, `cpal`, `symphonia`, `lofty`, `image`, or `chromaprint-next`. Move the code to `riff-infra` behind a port.
+- **Fingerprint engine in a slice**: `riff-library` names the `chromaprint` library type or engine configuration instead of scoring the raw `u32` sequence behind `AudioFingerprinter`. The engine stays in `riff-infra`'s adapter; the matcher thresholds and blocking live in `riff-library`.
 - **A slice imports the other slice**: `riff-library` code touches a `riff-playback` type (or vice versa). Move the shared type down into `riff-persistence`, or move the code into `riff-backend`.
 - **An egui dependency in the frontend**: `riff-gui-nsh` gains an `egui` or `egui_*` dependency, or a `riff-*` dependency other than `riff-backend`. The scaffold test fails the build.
 - **Second composition root**: a file other than `composition.rs` calls `SymphoniaDecoder::new()` (or any concrete adapter constructor) and injects it across a boundary. Route the wiring through the Composition Root.
@@ -204,3 +207,4 @@ These are decisions with more than one defensible answer. Surface them explicitl
 - [./data-model.md](./data-model.md) — the entities, the two session structs, the store ports, and the port traits.
 - [ADR 0009](../adr/0009-vertical-crate-split-of-the-backend.md) — the crate-split decision and its consequences.
 - [ADR 0022](../adr/0022-nsh-ui-stack-replaces-egui.md) — the nsh rewrite decision, the parallel-binary window, and the N15 flip that deleted the egui crates.
+- [ADR 0023](../adr/0023-acoustic-duplicate-detection.md) — the acoustic duplicate-detection decision: the `chromaprint-next` engine and its LGPL compliance plan, Gate 0 thresholds and transient blocking, migration 25's derived fingerprint tables, auto-vacuum reclaim, and the rejected alternatives.

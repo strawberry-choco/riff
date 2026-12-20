@@ -199,6 +199,54 @@ pub trait LoudnessAnalyzer: Send + Sync {
     fn measure_track(&self, path: &std::path::Path) -> Result<TrackLoudness, LibraryError>;
 }
 
+/// One Track's acoustic fingerprint: the raw sub-fingerprint sequence the
+/// matcher scores, the compressed bytes the store persists, the measured
+/// audio duration, and the algorithm version that produced both.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrackFingerprint {
+    /// Raw 32-bit sub-fingerprints, in time order.
+    pub raw: Vec<u32>,
+    /// Compressed fingerprint BLOB, produced from `raw` for storage.
+    pub compressed: Vec<u8>,
+    /// Measured duration of the decoded audio.
+    pub duration: Duration,
+    /// Version of the fingerprint algorithm that produced this fingerprint.
+    pub algorithm_version: u32,
+}
+
+/// The typed result of analyzing one file's audio for a fingerprint.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FingerprintOutcome {
+    /// The file decoded and yielded a fingerprint usable for matching.
+    Ready(TrackFingerprint),
+    /// The file decoded, but holds less audio than the fingerprint minimum.
+    TooShort { duration: Duration },
+    /// The file could not be opened or decoded (corrupt or unsupported).
+    Unreadable { reason: String },
+}
+
+/// Trait for acoustic fingerprinters (implemented by infrastructure over the
+/// selected fingerprint engine). The engine never leaks through this port:
+/// matching and blocking score the raw `u32` sequence, and storage persists
+/// the compressed bytes the adapter hands back.
+pub trait AudioFingerprinter: Send + Sync {
+    /// Decode the audio at `path` and fingerprint it, regardless of tags.
+    ///
+    /// A short but decodable file answers `TooShort`; a file that cannot be
+    /// opened or decoded answers `Unreadable`. Adapter-level failures (for
+    /// example the engine rejecting the stream shape) surface as
+    /// `LibraryError::Fingerprint`.
+    fn fingerprint_track(&self, path: &std::path::Path)
+    -> Result<FingerprintOutcome, LibraryError>;
+
+    /// Compress a raw fingerprint into the bytes the store persists.
+    fn compress_fingerprint(&self, raw: &[u32]) -> Result<Vec<u8>, LibraryError>;
+
+    /// Decompress persisted fingerprint bytes back into the raw sequence the
+    /// matcher scores.
+    fn decompress_fingerprint(&self, compressed: &[u8]) -> Result<Vec<u32>, LibraryError>;
+}
+
 /// Trait for cover art loaders (implemented by infrastructure).
 pub trait CoverLoader: Send + Sync {
     /// Decode `source` into RGBA8 pixels scaled to fit within `size`, or

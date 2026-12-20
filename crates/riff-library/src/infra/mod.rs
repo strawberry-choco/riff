@@ -9,6 +9,7 @@
 pub mod ports;
 
 pub use ports::{
-    AudioFormatInfo, CoverLoader, DecodedCover, FilesystemWatch, LoudnessAnalyzer, MetadataReader,
-    MetadataWriter, ReplayGainTags, ReplayGainWriter, RequestedSize, TagEdit, TrackLoudness,
+    AudioFingerprinter, AudioFormatInfo, CoverLoader, DecodedCover, FilesystemWatch,
+    FingerprintOutcome, LoudnessAnalyzer, MetadataReader, MetadataWriter, ReplayGainTags,
+    ReplayGainWriter, RequestedSize, TagEdit, TrackFingerprint, TrackLoudness,
 };

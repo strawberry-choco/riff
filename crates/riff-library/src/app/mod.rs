@@ -2,6 +2,7 @@
 
 pub mod cover_resolver;
 pub mod cover_service;
+pub mod duplicate_detection;
 pub mod errors;
 pub mod playlist_manager;
 pub mod projection;

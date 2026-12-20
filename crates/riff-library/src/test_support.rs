@@ -16,7 +16,8 @@ use std::sync::{Arc, Mutex};
 
 use crate::app::errors::LibraryError;
 use crate::infra::ports::{
-    LoudnessAnalyzer, MetadataWriter, ReplayGainTags, ReplayGainWriter, TagEdit, TrackLoudness,
+    AudioFingerprinter, FingerprintOutcome, LoudnessAnalyzer, MetadataWriter, ReplayGainTags,
+    ReplayGainWriter, TagEdit, TrackLoudness,
 };
 
 // The distinction from the narrow-port ADR (ADR 0012,
@@ -58,5 +59,22 @@ impl<T: ReplayGainWriter + ?Sized> ReplayGainWriter for Arc<Mutex<T>> {
 impl<T: LoudnessAnalyzer + ?Sized> LoudnessAnalyzer for Arc<Mutex<T>> {
     fn measure_track(&self, path: &Path) -> Result<TrackLoudness, LibraryError> {
         self.lock().unwrap().measure_track(path)
+    }
+}
+
+/// [`AudioFingerprinter`] for any fingerprinter behind a shared lock cell —
+/// the same shared-ownership forwarding implementation as the loudness
+/// analyzer's, for the same reason and under the same ADR 0012 distinction.
+impl<T: AudioFingerprinter + ?Sized> AudioFingerprinter for Arc<Mutex<T>> {
+    fn fingerprint_track(&self, path: &Path) -> Result<FingerprintOutcome, LibraryError> {
+        self.lock().unwrap().fingerprint_track(path)
+    }
+
+    fn compress_fingerprint(&self, raw: &[u32]) -> Result<Vec<u8>, LibraryError> {
+        self.lock().unwrap().compress_fingerprint(raw)
+    }
+
+    fn decompress_fingerprint(&self, compressed: &[u8]) -> Result<Vec<u32>, LibraryError> {
+        self.lock().unwrap().decompress_fingerprint(compressed)
     }
 }

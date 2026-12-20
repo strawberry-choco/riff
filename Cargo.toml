@@ -56,6 +56,12 @@ homepage = "https://github.com/strawberry-choco/riff"
 documentation = "https://github.com/strawberry-choco/riff/tree/master/docs"
 
 [workspace.dependencies]
+# Acoustic fingerprinting for duplicate detection (Gate 0 selected engine).
+# The package is `chromaprint-next`; its Rust library name is `chromaprint`.
+# Only `riff-infra` depends on it: `riff-library` owns matching/blocking over
+# raw `u32` sequences and never names the crate.
+chromaprint-next = "0.1.0"
+
 # The nsh UI stack, pinned exactly and aligned as one set. All seven publish
 # 0.6.1 and it is the newest non-yanked version of each (P0 memo, Version
 # alignment). The plan's block pinned nsh-core at "=0.6.0" against six at

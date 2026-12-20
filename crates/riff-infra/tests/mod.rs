@@ -14,6 +14,7 @@
 
 pub mod adapter_tests;
 pub mod duplicate_detection_fixtures_tests;
+pub mod fingerprint_gate0_tests;
 pub mod loudness_tests;
 pub mod playlist_name_uniqueness_tests;
 pub mod replaygain_tags_tests;
@@ -29,7 +30,8 @@ pub mod thumbnail_store_tests;
 // Bring the persisted entities and store ports into the test crate root so
 // qualified paths such as `crate::Track` resolve from inside the test
 // modules (via `use super::*`), mirroring the workspace-root suite's prelude.
-pub use riff_infra::audio::SymphoniaDecoder;
+pub use riff_infra::audio::fingerprinter::CURRENT_ALGORITHM_VERSION;
+pub use riff_infra::audio::{ChromaprintFingerprinter, SymphoniaDecoder};
 pub use riff_infra::filesystem::{AudioFileScanner, FilesystemWatcher};
 pub use riff_infra::media::{
     ImageCoverLoader, LoftyMetadataReader, LoftyMetadataWriter, parse_replaygain_gain,

@@ -47,6 +47,9 @@ ringbuf = "0.5"
 lofty = "0.25.4"
 ebur128 = "0.1"
 
+# Acoustic fingerprinting (package `chromaprint-next`, library `chromaprint`)
+chromaprint-next = { workspace = true }
+
 # Image format detection for cover art
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 

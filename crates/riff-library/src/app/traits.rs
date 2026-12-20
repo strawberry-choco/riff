@@ -7,7 +7,8 @@
 //! watcher) live in `riff-infra` and implement these traits.
 
 pub use crate::infra::ports::{
-    AudioFormatInfo, CoverLoader, DecodedCover, FilesystemWatch, LoudnessAnalyzer, MetadataReader,
-    MetadataWriter, ReplayGainTags, ReplayGainWriter, RequestedSize, TagEdit, TrackLoudness,
+    AudioFingerprinter, AudioFormatInfo, CoverLoader, DecodedCover, FilesystemWatch,
+    FingerprintOutcome, LoudnessAnalyzer, MetadataReader, MetadataWriter, ReplayGainTags,
+    ReplayGainWriter, RequestedSize, TagEdit, TrackFingerprint, TrackLoudness,
 };
 pub use riff_persistence::track::CoverSource;

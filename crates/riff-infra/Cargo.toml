@@ -80,6 +80,9 @@ notify-debouncer-full = "0.7"
 tempfile = "3.8"
 crossbeam-channel = "0.5"
 serde_json = "1"
+# Test-only SQLite authorizer (`Connection::authorizer`) lets the store tests
+# pin that metadata/coverage queries never read the fingerprint BLOB column.
+rusqlite = { version = "0.40.2", features = ["hooks"] }
 
 [lints]
 workspace = true

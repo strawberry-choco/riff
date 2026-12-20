@@ -1,23 +1,33 @@
-//! Shared [`LibraryQueryStore`], [`LibraryMutationStore`], and
-//! [`ThumbnailCache`] test doubles for the cross-crate suites:
-//! [`StubLibraryQueryStore`] and [`StubLibraryMutationStore`] (whose failure
-//! modes are a configuration, not a second type), and [`StubThumbnailCache`].
+//! Shared [`LibraryQueryStore`], [`LibraryMutationStore`],
+//! [`FingerprintQueryStore`], [`FingerprintMutationStore`],
+//! [`StoreMaintenance`], and [`ThumbnailCache`] test doubles for the
+//! cross-crate suites: [`StubLibraryQueryStore`] and
+//! [`StubLibraryMutationStore`] (whose failure modes are a configuration, not
+//! a second type), [`StubFingerprintQueryStore`],
+//! [`StubFingerprintMutationStore`], [`StubStoreMaintenance`], and
+//! [`StubThumbnailCache`].
 //!
 //! Every double implements the whole port so a suite that needs "a seam that
 //! answers", "a seam that fails", or "a seam that writes nothing" never
 //! re-implements thirty no-op methods per mock. They are test-only by
 //! convention — nothing in production constructs one. Beside the doubles sit
-//! the three shared-ownership forwarding implementations for the ports a
-//! deleted shared-handle adapter served (the Library read port, the
-//! Playlists section port, and the mutation port), so a suite that hands a
-//! double to the seam under test keeps a handle by cloning the shared cell
-//! instead of re-spelling the port.
+//! the shared-ownership forwarding implementations for the ports a deleted
+//! shared-handle adapter served (the Library read and mutation ports, the
+//! Playlists section port, and the fingerprint ports and maintenance), so a
+//! suite that hands a double to the seam under test keeps a handle by cloning
+//! the shared cell instead of re-spelling the port.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
 use crate::errors::StoreError;
+use crate::fingerprint::{
+    DuplicateEdge, FingerprintMetadata, FingerprintMutationStore, FingerprintQueryStore,
+    FingerprintRecord, FingerprintStatus, FingerprintWrite, StoreMaintenance, StoredFingerprint,
+    VacuumBytes,
+};
 use crate::playlist::{Playlist, PlaylistId};
 use crate::store::{
     CustomSmartPlaylist, FullScanSummary, LibraryCounts, LibraryMutationStore, LibraryQueryStore,
@@ -532,6 +542,191 @@ impl ThumbnailCache for StubThumbnailCache {
     }
 }
 
+/// A [`FingerprintQueryStore`] that answers from an in-memory snapshot: the
+/// metadata rows a suite supplies, the compressed BLOBs keyed by path, and the
+/// verified edges. An empty stub answers nothing.
+///
+/// Its generation is a fresh shared counter; a suite that needs to move it
+/// bumps the handle [`FingerprintQueryStore::fingerprint_generation`] returned.
+#[derive(Default)]
+pub struct StubFingerprintQueryStore {
+    metadata: Vec<FingerprintMetadata>,
+    blobs: HashMap<TrackId, Vec<u8>>,
+    edges: Vec<DuplicateEdge>,
+    generation: StoreGeneration,
+}
+
+impl StubFingerprintQueryStore {
+    /// The empty snapshot: no metadata, no BLOBs, no edges.
+    pub fn empty() -> Self {
+        Self::default()
+    }
+
+    /// Answer metadata reads from `metadata`.
+    #[must_use]
+    pub fn with_metadata(mut self, metadata: Vec<FingerprintMetadata>) -> Self {
+        self.metadata = metadata;
+        self
+    }
+
+    /// Give `path`'s ready row this compressed BLOB for record and streaming
+    /// reads.
+    #[must_use]
+    pub fn with_blob(mut self, path: TrackId, blob: Vec<u8>) -> Self {
+        self.blobs.insert(path, blob);
+        self
+    }
+
+    /// Answer [`FingerprintQueryStore::duplicate_edges`] from `edges`,
+    /// filtered exactly like the adapter (both endpoints ready and matched).
+    #[must_use]
+    pub fn with_edges(mut self, edges: Vec<DuplicateEdge>) -> Self {
+        self.edges = edges;
+        self
+    }
+}
+
+impl FingerprintQueryStore for StubFingerprintQueryStore {
+    fn fingerprint_generation(&self) -> StoreGeneration {
+        self.generation.clone()
+    }
+
+    fn fingerprint_record(&self, path: &TrackId) -> Answer<Option<FingerprintRecord>> {
+        let Some(metadata) = self.metadata.iter().find(|row| &row.path == path) else {
+            return Ok(None);
+        };
+        Ok(Some(FingerprintRecord {
+            path: metadata.path.clone(),
+            algorithm_version: metadata.algorithm_version,
+            duration_nanos: metadata.duration_nanos,
+            source_len: metadata.source_len,
+            source_mtime_nanos: metadata.source_mtime_nanos,
+            status: metadata.status,
+            fingerprint: self.blobs.get(path).cloned(),
+            error: metadata.error.clone(),
+            matched: metadata.matched,
+            computed_at_nanos: metadata.computed_at_nanos,
+        }))
+    }
+
+    fn fingerprint_metadata(&self, path: &TrackId) -> Answer<Option<FingerprintMetadata>> {
+        Ok(self.metadata.iter().find(|row| &row.path == path).cloned())
+    }
+
+    fn all_fingerprint_metadata(&self) -> Answer<Vec<FingerprintMetadata>> {
+        let mut rows = self.metadata.clone();
+        rows.sort_by(|a, b| a.path.0.cmp(&b.path.0));
+        Ok(rows)
+    }
+
+    fn fingerprint_metadata_under(&self, root: &Path) -> Answer<Vec<FingerprintMetadata>> {
+        let mut rows: Vec<FingerprintMetadata> = self
+            .metadata
+            .iter()
+            .filter(|row| Path::new(&row.path.0).starts_with(root))
+            .cloned()
+            .collect();
+        rows.sort_by(|a, b| a.path.0.cmp(&b.path.0));
+        Ok(rows)
+    }
+
+    fn ready_fingerprints(
+        &self,
+        algorithm_version: u32,
+        after: Option<&TrackId>,
+        limit: usize,
+    ) -> Answer<Vec<StoredFingerprint>> {
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        let mut rows = self.metadata.clone();
+        rows.sort_by(|a, b| a.path.0.cmp(&b.path.0));
+        Ok(rows
+            .into_iter()
+            .filter(|row| {
+                row.status == FingerprintStatus::Ready && row.algorithm_version == algorithm_version
+            })
+            .filter(|row| after.is_none_or(|cursor| row.path.0.as_str() > cursor.0.as_str()))
+            .filter_map(|row| {
+                self.blobs.get(&row.path).map(|blob| StoredFingerprint {
+                    duration_nanos: row.duration_nanos,
+                    path: row.path,
+                    fingerprint: blob.clone(),
+                })
+            })
+            .take(limit)
+            .collect())
+    }
+
+    fn duplicate_edges(&self) -> Answer<Vec<DuplicateEdge>> {
+        let verified = |path: &TrackId| {
+            self.metadata.iter().any(|row| {
+                &row.path == path && row.matched && row.status == FingerprintStatus::Ready
+            })
+        };
+        let mut edges: Vec<DuplicateEdge> = self
+            .edges
+            .iter()
+            .filter(|edge| verified(&edge.track_a) && verified(&edge.track_b))
+            .cloned()
+            .collect();
+        edges.sort_by(|a, b| {
+            (a.track_a.0.as_str(), a.track_b.0.as_str())
+                .cmp(&(b.track_a.0.as_str(), b.track_b.0.as_str()))
+        });
+        Ok(edges)
+    }
+}
+
+/// A [`FingerprintMutationStore`] that records nothing: every batch succeeds
+/// and bumps its fresh fingerprint generation exactly as the adapter's commit
+/// rule does. An empty call is a no-op and does not bump.
+#[derive(Default)]
+pub struct StubFingerprintMutationStore {
+    generation: StoreGeneration,
+}
+
+impl StubFingerprintMutationStore {
+    /// A fresh no-op mutation stub.
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+impl FingerprintMutationStore for StubFingerprintMutationStore {
+    fn apply_fingerprint_batch(&mut self, writes: &[FingerprintWrite]) -> Answer<usize> {
+        if !writes.is_empty() {
+            self.generation.bump();
+        }
+        Ok(writes.len())
+    }
+
+    fn apply_match_batch(
+        &mut self,
+        edges: &[DuplicateEdge],
+        matched_paths: &[TrackId],
+    ) -> Answer<usize> {
+        if !edges.is_empty() || !matched_paths.is_empty() {
+            self.generation.bump();
+        }
+        Ok(edges.len())
+    }
+
+    fn clear_under(&mut self, _root: &Path) -> Answer<usize> {
+        Ok(0)
+    }
+}
+
+/// A [`StoreMaintenance`] stub whose bounded vacuum reclaims nothing.
+#[derive(Default)]
+pub struct StubStoreMaintenance;
+
+impl StoreMaintenance for StubStoreMaintenance {
+    fn incremental_vacuum_pages(&mut self, _pages: u32) -> Answer<VacuumBytes> {
+        Ok(VacuumBytes::default())
+    }
+}
+
 // --- Shared-ownership forwarding implementations ------------------------------
 //
 // One forwarding implementation per port a deleted shared-handle adapter
@@ -539,8 +734,8 @@ impl ThumbnailCache for StubThumbnailCache {
 // of it, so the seam takes the shared lock cell (boxed) and the test keeps
 // the other `Arc` handle: assertions read the recordings and post-wire
 // configuration mutates the canned data through the same cell the seam
-// answers from. All three impls are generic over any implementor of their
-// port behind a `std::sync::Mutex` cell shared by an `Arc`, and forward every
+// answers from. Every impl is generic over any implementor of its port
+// behind a `std::sync::Mutex` cell shared by an `Arc`, and forwards every
 // method at the port's own full width by locking and delegating.
 //
 // The distinction from the narrow-port ADR (ADR 0012,
@@ -941,5 +1136,75 @@ impl<T: LibraryMutationStore + ?Sized> LibraryMutationStore for Arc<Mutex<T>> {
         id: &PlaylistId,
     ) -> Result<Option<PlaylistId>, StoreError> {
         self.lock().unwrap().duplicate_smart_playlist(id)
+    }
+}
+
+/// [`FingerprintQueryStore`] for any fingerprint query store behind a shared
+/// lock cell — the same shared-ownership forwarding implementation and ADR
+/// 0012 distinction as the Library read port's.
+impl<T: FingerprintQueryStore + ?Sized> FingerprintQueryStore for Arc<Mutex<T>> {
+    fn fingerprint_generation(&self) -> StoreGeneration {
+        self.lock().unwrap().fingerprint_generation()
+    }
+
+    fn fingerprint_record(&self, path: &TrackId) -> Answer<Option<FingerprintRecord>> {
+        self.lock().unwrap().fingerprint_record(path)
+    }
+
+    fn fingerprint_metadata(&self, path: &TrackId) -> Answer<Option<FingerprintMetadata>> {
+        self.lock().unwrap().fingerprint_metadata(path)
+    }
+
+    fn all_fingerprint_metadata(&self) -> Answer<Vec<FingerprintMetadata>> {
+        self.lock().unwrap().all_fingerprint_metadata()
+    }
+
+    fn fingerprint_metadata_under(&self, root: &Path) -> Answer<Vec<FingerprintMetadata>> {
+        self.lock().unwrap().fingerprint_metadata_under(root)
+    }
+
+    fn ready_fingerprints(
+        &self,
+        algorithm_version: u32,
+        after: Option<&TrackId>,
+        limit: usize,
+    ) -> Answer<Vec<StoredFingerprint>> {
+        self.lock()
+            .unwrap()
+            .ready_fingerprints(algorithm_version, after, limit)
+    }
+
+    fn duplicate_edges(&self) -> Answer<Vec<DuplicateEdge>> {
+        self.lock().unwrap().duplicate_edges()
+    }
+}
+
+/// [`FingerprintMutationStore`] for any fingerprint mutation store behind a
+/// shared lock cell — the same shared-ownership forwarding implementation and
+/// ADR 0012 distinction as the Library mutation port's.
+impl<T: FingerprintMutationStore + ?Sized> FingerprintMutationStore for Arc<Mutex<T>> {
+    fn apply_fingerprint_batch(&mut self, writes: &[FingerprintWrite]) -> Answer<usize> {
+        self.lock().unwrap().apply_fingerprint_batch(writes)
+    }
+
+    fn apply_match_batch(
+        &mut self,
+        edges: &[DuplicateEdge],
+        matched_paths: &[TrackId],
+    ) -> Answer<usize> {
+        self.lock().unwrap().apply_match_batch(edges, matched_paths)
+    }
+
+    fn clear_under(&mut self, root: &Path) -> Answer<usize> {
+        self.lock().unwrap().clear_under(root)
+    }
+}
+
+/// [`StoreMaintenance`] for any maintenance implementation behind a shared
+/// lock cell — the same shared-ownership forwarding implementation and ADR
+/// 0012 distinction as the other ports'.
+impl<T: StoreMaintenance + ?Sized> StoreMaintenance for Arc<Mutex<T>> {
+    fn incremental_vacuum_pages(&mut self, pages: u32) -> Answer<VacuumBytes> {
+        self.lock().unwrap().incremental_vacuum_pages(pages)
     }
 }

@@ -14,6 +14,7 @@
 use crossbeam_channel::Sender;
 use riff_persistence::errors::StoreError;
 use riff_persistence::field_catalog::ValueType;
+use riff_persistence::fingerprint::{StoreMaintenance, VacuumBytes};
 use riff_persistence::playlist::{Playlist, PlaylistId};
 use riff_persistence::store::{
     CustomSmartPlaylist, FullScanSummary, LOST_GEMS_THRESHOLD, LibraryCounts, LibraryMutationStore,
@@ -90,14 +91,20 @@ enum OpenFailure {
     /// The bytes at the store path no longer form a database riff can read.
     /// Answered by the rename-aside-and-rebuild recovery path.
     Corruption(StoreError),
+    /// The store opened and migrated, but the store-open maintenance step
+    /// (the one-time incremental auto-vacuum conversion) failed. The file is
+    /// intact — a disk-full or transient failure is not corruption — so it is
+    /// refused for this launch and left exactly as it was; the next launch
+    /// retries rather than renaming an intact store aside.
+    Maintenance(StoreError),
 }
 
 impl OpenFailure {
-    /// The store error this failure surfaces as. Both are fatal to a user, and
+    /// The store error this failure surfaces as. All are fatal to a user, and
     /// the recovery decision has already been made by then.
     fn into_store_error(self) -> StoreError {
         match self {
-            Self::Integrity(err) | Self::Corruption(err) => err,
+            Self::Integrity(err) | Self::Corruption(err) | Self::Maintenance(err) => err,
         }
     }
 }
@@ -105,13 +112,14 @@ impl OpenFailure {
 /// The shared `SQLite` connection backing the `Application Store`.
 ///
 /// A cheaply clonable handle: every clone shares the one mutex-guarded
-/// connection and both session generations, so any clone can serve any of
-/// the store ports.
+/// connection and all three session generations, so any clone can serve any
+/// of the store ports.
 #[derive(Clone)]
 pub struct SqliteStore {
     conn: std::sync::Arc<std::sync::Mutex<Connection>>,
     library_generation: StoreGeneration,
     playlist_generation: StoreGeneration,
+    fingerprint_generation: StoreGeneration,
     /// Sender for `BackendEvents`-side change notifications. Writes are
     /// best-effort (`send()` — dropped receivers are fine) and happen
     /// exactly beside the corresponding generation bump.
@@ -122,6 +130,11 @@ impl SqliteStore {
     /// Open (creating it when missing) the store at `path`, configure the
     /// connection for durability, and apply every pending migration.
     ///
+    /// A fresh store is created with `auto_vacuum = INCREMENTAL`; a store
+    /// created before that mode existed is converted once, after its
+    /// migrations and before this returns, so the conversion completes before
+    /// Session Projections are wired. Later opens skip it.
+    ///
     /// `changes_tx` is the sender over which this store emits
     /// [`StoreChanged`] notifications beside each generation bump
     /// (emit-beside-bump, issue 04). Clones share the sender; a dropped
@@ -131,17 +144,21 @@ impl SqliteStore {
     /// An actually-corrupt store is recovered by renaming it aside and
     /// opening a fresh one; only a failure of that recovery is returned. An
     /// **integrity signal** — a store whose recorded migration state is not
-    /// the one this build derives from the embedded SQL — is returned as a
-    /// fatal error with the file left exactly as it was: no rename-aside, no
-    /// fresh store, nothing thrown away over a bookkeeping disagreement.
+    /// the one this build derives from the embedded SQL — and a failed
+    /// store-open maintenance step are both returned as fatal errors with the
+    /// file left exactly as it was: no rename-aside, no fresh store, nothing
+    /// thrown away over a bookkeeping disagreement or a transient maintenance
+    /// failure.
     pub fn open_and_migrate(
         path: &std::path::Path,
         changes_tx: Sender<StoreChanged>,
     ) -> Result<Self, StoreError> {
         match Self::try_open_and_migrate(path, changes_tx.clone()) {
             Ok(store) => Ok(store),
-            // The file is readable; only this build's expectations reject it.
-            Err(failure @ OpenFailure::Integrity(_)) => {
+            // The file is readable (or opened and migrated) but this build
+            // refused or could not finish opening it: leave the file exactly
+            // as it was rather than treating either as corruption.
+            Err(failure @ (OpenFailure::Integrity(_) | OpenFailure::Maintenance(_))) => {
                 tracing::error!(
                     "Application Store at {} was not opened; the file was left untouched",
                     path.display()
@@ -314,6 +331,25 @@ impl SqliteStore {
         }
     }
 
+    /// The session fingerprint generation handle this store's fingerprints
+    /// queries answer and its mutations bump. Shared across clones like the
+    /// Library and Playlist counters; no `StoreChanged` notice rides beside
+    /// it — the duplicate projection observes the counter directly.
+    pub(crate) fn fingerprint_generation_handle(&self) -> StoreGeneration {
+        self.fingerprint_generation.clone()
+    }
+
+    /// Record whether a fingerprint mutation committed by bumping the session
+    /// fingerprint generation exactly on commit. No Library change notice is
+    /// sent: a running Pass's batches must not make Library listings and
+    /// detail reads refetch; the duplicate projection observes this counter
+    /// directly beside the Library generation.
+    fn bump_fingerprint_generation_on_commit(&self, committed: bool) {
+        if committed {
+            self.fingerprint_generation.bump();
+        }
+    }
+
     /// Record whether a Library mutation committed by bumping the session
     /// Library generation exactly on commit (ADR 0002), then push a
     /// [`StoreChanged::Library`] beside the bump. The emit happens inside
@@ -330,14 +366,88 @@ impl SqliteStore {
         mut conn: Connection,
         changes: Sender<StoreChanged>,
     ) -> Result<Self, OpenFailure> {
+        // A fresh database must take incremental auto-vacuum BEFORE its first
+        // page/table is written — including before `journal_mode = WAL`,
+        // which starts writing the header and would make a later
+        // `PRAGMA auto_vacuum` need a VACUUM. Existing stores skip this and
+        // are converted after their migrations below.
+        if Self::is_fresh_database(&conn).map_err(OpenFailure::Corruption)? {
+            conn.pragma_update(None, "auto_vacuum", "INCREMENTAL")
+                .map_err(|e| {
+                    OpenFailure::Corruption(op_error(
+                        "failed to enable incremental auto-vacuum on a fresh store",
+                        e,
+                    ))
+                })?;
+        }
         Self::configure_connection(&mut conn).map_err(OpenFailure::Corruption)?;
         Self::run_migrations(&conn)?;
+        // One-time conversion for stores created before incremental
+        // auto-vacuum: after migration 25 and before the store is returned
+        // (and so before Session Projections are wired). `VACUUM` cannot run
+        // inside the migration runner's transaction, which is why this lives
+        // in the store-open step. A fresh store (set above) and every store
+        // converted on an earlier launch already report mode 2 and skip it.
+        Self::ensure_incremental_auto_vacuum(&conn)?;
         Ok(Self {
             conn: std::sync::Arc::new(std::sync::Mutex::new(conn)),
             library_generation: StoreGeneration::new(),
             playlist_generation: StoreGeneration::new(),
+            fingerprint_generation: StoreGeneration::new(),
             changes,
         })
+    }
+
+    /// Whether the database file has no pages yet — SQLite's definition of an
+    /// empty database, before any table or WAL header has been written.
+    fn is_fresh_database(conn: &Connection) -> Result<bool, StoreError> {
+        let pages: i64 = conn
+            .pragma_query_value(None, "page_count", |row| row.get(0))
+            .map_err(|e| op_error("failed to read the Application Store page count", e))?;
+        Ok(pages == 0)
+    }
+
+    /// The connection's current `auto_vacuum` mode: 0 = NONE, 1 = FULL,
+    /// 2 = INCREMENTAL.
+    fn auto_vacuum_mode(conn: &Connection) -> Result<i64, StoreError> {
+        conn.pragma_query_value(None, "auto_vacuum", |row| row.get(0))
+            .map_err(|e| op_error("failed to read the Application Store auto-vacuum mode", e))
+    }
+
+    /// Convert a store created before this feature to
+    /// `auto_vacuum = INCREMENTAL`, once.
+    ///
+    /// SQLite can only change a non-empty database's auto-vacuum mode through
+    /// a full `VACUUM`; the migration runner runs each migration inside one
+    /// transaction and `VACUUM` cannot run there, so this follows the
+    /// migrations in the store-open step. Every subsequent open sees mode 2
+    /// and returns without touching the file. A failure is
+    /// [`OpenFailure::Maintenance`], never corruption: the file is intact and
+    /// stays in place for the next launch to retry.
+    fn ensure_incremental_auto_vacuum(conn: &Connection) -> Result<(), OpenFailure> {
+        if Self::auto_vacuum_mode(conn).map_err(OpenFailure::Maintenance)? == 2 {
+            return Ok(());
+        }
+        conn.pragma_update(None, "auto_vacuum", "INCREMENTAL")
+            .map_err(|e| {
+                OpenFailure::Maintenance(op_error("failed to enable incremental auto-vacuum", e))
+            })?;
+        conn.execute_batch("VACUUM;").map_err(|e| {
+            OpenFailure::Maintenance(op_error(
+                "failed to convert the Application Store to incremental auto-vacuum",
+                e,
+            ))
+        })?;
+        let converted = Self::auto_vacuum_mode(conn).map_err(OpenFailure::Maintenance)?;
+        if converted != 2 {
+            return Err(OpenFailure::Maintenance(StoreError::InvalidOperation(
+                format!(
+                    "failed to convert the Application Store to incremental auto-vacuum: \
+                     auto_vacuum reports mode {converted}"
+                ),
+            )));
+        }
+        Ok(())
     }
 
     /// Durability setup required by the spec: WAL journal mode,
@@ -468,6 +578,38 @@ impl SqliteStore {
 impl StoreMigrations for SqliteStore {
     fn open_and_migrate(&self, path: &std::path::Path) -> Result<(), StoreError> {
         Self::open_and_migrate(path, self.changes.clone()).map(|_| ())
+    }
+}
+
+impl StoreMaintenance for SqliteStore {
+    /// Issue `PRAGMA incremental_vacuum(N)` with `pages` as the per-call
+    /// bound under one short connection-lock acquisition, reporting the pages
+    /// (and logical bytes) truncated by this call and the freelist left over.
+    ///
+    /// In WAL mode the database file's on-disk size shrinks to match after a
+    /// checkpoint. A store not in incremental auto-vacuum mode reclaims
+    /// nothing (`pages_reclaimed == 0`).
+    fn incremental_vacuum_pages(&mut self, pages: u32) -> Result<VacuumBytes, StoreError> {
+        if pages == 0 {
+            return Ok(VacuumBytes::default());
+        }
+        self.with_connection(|conn| {
+            let page_size: i64 = conn.pragma_query_value(None, "page_size", |row| row.get(0))?;
+            let pages_before: i64 =
+                conn.pragma_query_value(None, "page_count", |row| row.get(0))?;
+            conn.execute_batch(&format!("PRAGMA incremental_vacuum({pages});"))?;
+            let pages_after: i64 = conn.pragma_query_value(None, "page_count", |row| row.get(0))?;
+            let free_after: i64 =
+                conn.pragma_query_value(None, "freelist_count", |row| row.get(0))?;
+            let reclaimed = pages_before.saturating_sub(pages_after).max(0);
+            let page_size = u64::try_from(page_size.max(0)).unwrap_or_default();
+            let pages_reclaimed = u32::try_from(reclaimed).unwrap_or(u32::MAX);
+            Ok(VacuumBytes {
+                pages_reclaimed,
+                bytes_reclaimed: u64::from(pages_reclaimed).saturating_mul(page_size),
+                remaining_free_pages: u32::try_from(free_after.max(0)).unwrap_or(u32::MAX),
+            })
+        })
     }
 }
 
@@ -991,9 +1133,10 @@ fn op_error(context: &str, e: impl std::fmt::Display) -> StoreError {
 /// Which session generation a committed store mutation moves, and which
 /// [`StoreChanged`] notice rides out beside that bump (ADR 0002).
 ///
-/// The store's two counters are independent on purpose — a playlist entry
-/// edit must never invalidate a Library projection — so the target is named
-/// by each mutation instead of being derived from it.
+/// The store's three counters are independent on purpose — a playlist entry
+/// edit must never invalidate a Library projection, and a fingerprint batch
+/// must never invalidate Library listings — so the target is named by each
+/// mutation instead of being derived from it.
 /// [`None`](Self::None) is the durable write no Session Projection keys on.
 #[derive(Clone, Copy)]
 pub(crate) enum SessionGeneration {
@@ -1005,8 +1148,13 @@ pub(crate) enum SessionGeneration {
     /// ([`PlaylistStore::playlist_generation`]) — the counter the session
     /// projections read directly; no change notice carries it.
     Playlists,
-    /// Neither counter: the write commits durably and nothing refetches for
-    /// it — the Settings block and the metadata version stamp.
+    /// The session fingerprint generation
+    /// (`FingerprintQueryStore::fingerprint_generation`) — the duplicate
+    /// projection reads this counter directly beside the Library generation;
+    /// no change notice carries it.
+    Fingerprints,
+    /// None of the three counters: the write commits durably and nothing
+    /// refetches for it — the Settings block and the metadata version stamp.
     None,
 }
 
@@ -1045,6 +1193,9 @@ impl SqliteStore {
             }
             SessionGeneration::Playlists => {
                 self.bump_playlist_generation_on_commit(committed(&written));
+            }
+            SessionGeneration::Fingerprints => {
+                self.bump_fingerprint_generation_on_commit(committed(&written));
             }
             SessionGeneration::None => {}
         }
@@ -1501,7 +1652,8 @@ fn escape_like_pattern(text: &str) -> String {
 /// `case_sensitive_like` this reproduces the former `Path::starts_with`
 /// checks exactly — including the sibling-prefix trap (`a` never matches
 /// `ab\...`).
-const FOLDER_PREFIX_SQL: &str = "(path = ?1 OR path LIKE ?2 ESCAPE '#' OR path LIKE ?3 ESCAPE '#')";
+pub(crate) const FOLDER_PREFIX_SQL: &str =
+    "(path = ?1 OR path LIKE ?2 ESCAPE '#' OR path LIKE ?3 ESCAPE '#')";
 
 /// A track carries a genre: the column is not `NULL` and not the empty
 /// string. Every genre read filters on this one predicate — a missing genre
@@ -1579,7 +1731,7 @@ fn trim_folder_text(folder_text: &str) -> &str {
 }
 
 /// Bind `[FOLDER_PREFIX_SQL]`'s three parameters for `folder`.
-fn folder_prefix_params(folder_text: &str) -> [String; 3] {
+pub(crate) fn folder_prefix_params(folder_text: &str) -> [String; 3] {
     let trimmed = trim_folder_text(folder_text);
     let escaped = escape_like_pattern(trimmed);
     // A bare root ("/", "\\", "//") already ends in its separator, so the

@@ -41,6 +41,11 @@ pub use riff_library::app::errors::LibraryError;
 pub use riff_library::app::traits::TagEdit;
 pub use riff_persistence::errors::StoreError;
 pub use riff_persistence::field_catalog::{LOSSLESS_EXTENSIONS, LOSSY_EXTENSIONS};
+pub use riff_persistence::fingerprint::{
+    DuplicateEdge, FingerprintMetadata, FingerprintMutationStore, FingerprintQueryStore,
+    FingerprintRecord, FingerprintStatus, FingerprintWrite, StoreMaintenance, StoredFingerprint,
+    VacuumBytes,
+};
 pub use riff_persistence::playlist::{Playlist, PlaylistId};
 pub use riff_persistence::rule::{CivilDateTime, RuleValue};
 pub use riff_persistence::store::{

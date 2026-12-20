@@ -606,4 +606,38 @@ const MIGRATIONS: &[Migration] = &[
           WHERE genre IS NOT NULL AND genre != ''
           GROUP BY genre;",
     },
+    Migration {
+        version: 25,
+        name: "025_fingerprint_schema",
+        // Acoustic duplicate detection's two derived tables. Fingerprints
+        // stay off `tracks` so every Track read keeps its narrow shape; the
+        // compressed BLOB lives beside the source stamp and typed status that
+        // drive Pass selection. Both edges reference `track_fingerprints`, so
+        // deleting or re-fingerprinting a row cascades every edge scored
+        // against the old fingerprint; deleting a Track cascades its
+        // fingerprint and, through it, its edges. The incremental
+        // auto-vacuum conversion is deliberately NOT here: `VACUUM` cannot
+        // run inside the migration runner's transaction, so it is a
+        // store-open maintenance step in `sqlite.rs`.
+        sql: "CREATE TABLE track_fingerprints (
+          path TEXT PRIMARY KEY REFERENCES tracks(path) ON DELETE CASCADE,
+          algorithm_version INTEGER NOT NULL,
+          duration_nanos INTEGER,
+          source_len INTEGER NOT NULL,
+          source_mtime_nanos INTEGER,
+          status TEXT NOT NULL CHECK (status IN ('ready', 'too_short', 'unreadable')),
+          fingerprint BLOB,
+          error TEXT,
+          matched INTEGER NOT NULL DEFAULT 0 CHECK (matched IN (0, 1)),
+          computed_at_nanos INTEGER NOT NULL
+        );
+        CREATE TABLE duplicate_edges (
+          track_a TEXT NOT NULL REFERENCES track_fingerprints(path) ON DELETE CASCADE,
+          track_b TEXT NOT NULL REFERENCES track_fingerprints(path) ON DELETE CASCADE,
+          confidence REAL NOT NULL,
+          overlap_ratio REAL NOT NULL,
+          PRIMARY KEY (track_a, track_b),
+          CHECK (track_a < track_b)
+        );",
+    },
 ];

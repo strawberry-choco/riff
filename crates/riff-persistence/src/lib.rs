@@ -14,6 +14,7 @@
 
 pub mod errors;
 pub mod field_catalog;
+pub mod fingerprint;
 pub mod levels;
 pub mod playlist;
 pub mod rule;

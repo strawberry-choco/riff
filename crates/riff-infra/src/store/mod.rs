@@ -4,6 +4,9 @@
 //! riff-playback's
 //! [`PlaybackLibrary`](riff_playback::infra::ports::PlaybackLibrary) port).
 //!
+//! `fingerprints` implements duplicate detection's fingerprint and
+//! duplicate-edge store ports over migration 25's two tables.
+//!
 //! `rule_sql` is the Custom Smart Playlist query compiler: the one place a
 //! Matchable Field id names a `tracks` column, and the one place a Rule tree
 //! becomes one SQL predicate over `tracks`.
@@ -14,6 +17,7 @@
 mod rule_sql;
 
 pub mod field_columns;
+pub mod fingerprints;
 pub mod migrations;
 pub mod playback_library;
 pub mod smart_playlist_tree;

@@ -35,11 +35,13 @@ fn test_store_fresh_start_creates_file_and_applies_initial_migration_once() {
     //   + v19 (the Reduce Motion accessibility preference) + v20 (the Custom
     //   Smart Playlist rule tables) + v21 (the system-notifications
     //   preference) + v22 (the window geometry columns) + v23 (the full
-    //   persisted appearance mode) + v24 (the read-path indexes).
+    //   persisted appearance mode) + v24 (the read-path indexes)
+    //   + v25 (the fingerprint and duplicate-edge tables).
     assert_eq!(
         applied.iter().map(|(v, _)| *v).collect::<Vec<_>>(),
         vec![
-            1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24
+            1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
+            25
         ]
     );
 }
@@ -92,11 +94,12 @@ fn test_store_double_apply_is_idempotent() {
             mapped.collect()
         })
         .expect("reading schema_migrations must work");
-    assert_eq!(rows.len(), 24, "no duplicate migration rows allowed");
+    assert_eq!(rows.len(), 25, "no duplicate migration rows allowed");
     assert_eq!(
         rows.iter().map(|(v, _)| *v).collect::<Vec<_>>(),
         vec![
-            1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24
+            1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
+            25
         ]
     );
 
@@ -368,7 +371,7 @@ fn test_store_checksum_tamper_is_fatal() {
             )
             .expect("the tampered bookkeeping row must still be there");
     assert_eq!(
-        tampered, 24,
+        tampered, 25,
         "the store's own migration rows are untouched: nothing re-applied, nothing replaced"
     );
 }
@@ -10309,4 +10312,1909 @@ mod smart_picker_reads {
             [] as [i64; 0]
         );
     }
+}
+
+// --- Fingerprint schema (migration 25) ------------------------------------
+
+/// `PRAGMA table_info` for one table: each column's name, declared type, the
+/// `NOT NULL` flag, and primary-key position, in declaration order.
+fn table_columns(store: &SqliteStore, table: &str) -> Vec<(String, String, bool, i64)> {
+    store
+        .with_connection(|conn| {
+            let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+            let rows = stmt.query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, i64>(3)? != 0,
+                    row.get::<_, i64>(5)?,
+                ))
+            })?;
+            rows.collect()
+        })
+        .expect("reading a table's column inventory must work")
+}
+
+/// One column's declared default from `PRAGMA table_info`, when it has one.
+fn table_column_default(store: &SqliteStore, table: &str, column: &str) -> Option<String> {
+    store
+        .with_connection(|conn| {
+            let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+            let rows = stmt.query_map([], |row| {
+                Ok((row.get::<_, String>(1)?, row.get::<_, Option<String>>(4)?))
+            })?;
+            let mut default = None;
+            for row in rows {
+                let (name, value) = row?;
+                if name == column {
+                    default = value;
+                }
+            }
+            Ok(default)
+        })
+        .expect("reading a column default must work")
+}
+
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one test walks the whole schema constraint matrix end to end"
+)]
+fn migration_25_creates_the_fingerprint_and_duplicate_edge_tables_with_spec_constraints() {
+    let (_dir, _path, mut store, _changes_rx) = open_store_with_path();
+
+    let name: String = store
+        .with_connection(|conn| {
+            conn.query_row(
+                "SELECT name FROM schema_migrations WHERE version = 25",
+                [],
+                |row| row.get(0),
+            )
+        })
+        .expect("migration 25 must be recorded");
+    assert_eq!(name, "025_fingerprint_schema");
+
+    assert_eq!(
+        table_columns(&store, "track_fingerprints"),
+        vec![
+            ("path".to_string(), "TEXT".to_string(), false, 1),
+            (
+                "algorithm_version".to_string(),
+                "INTEGER".to_string(),
+                true,
+                0
+            ),
+            (
+                "duration_nanos".to_string(),
+                "INTEGER".to_string(),
+                false,
+                0
+            ),
+            ("source_len".to_string(), "INTEGER".to_string(), true, 0),
+            (
+                "source_mtime_nanos".to_string(),
+                "INTEGER".to_string(),
+                false,
+                0
+            ),
+            ("status".to_string(), "TEXT".to_string(), true, 0),
+            ("fingerprint".to_string(), "BLOB".to_string(), false, 0),
+            ("error".to_string(), "TEXT".to_string(), false, 0),
+            ("matched".to_string(), "INTEGER".to_string(), true, 0),
+            (
+                "computed_at_nanos".to_string(),
+                "INTEGER".to_string(),
+                true,
+                0
+            ),
+        ],
+        "track_fingerprints carries exactly the spec's columns"
+    );
+    assert_eq!(
+        table_column_default(&store, "track_fingerprints", "matched").as_deref(),
+        Some("0"),
+        "matched defaults to 0"
+    );
+    assert_eq!(
+        table_columns(&store, "duplicate_edges"),
+        vec![
+            ("track_a".to_string(), "TEXT".to_string(), true, 1),
+            ("track_b".to_string(), "TEXT".to_string(), true, 2),
+            ("confidence".to_string(), "REAL".to_string(), true, 0),
+            ("overlap_ratio".to_string(), "REAL".to_string(), true, 0),
+        ],
+        "duplicate_edges carries exactly the spec's columns"
+    );
+
+    let path_a = "m:\\fingerprints\\a.flac";
+    let path_b = "m:\\fingerprints\\b.flac";
+    store
+        .apply_scan_batch(&[
+            library_track(path_a, "A", None, "Album", None),
+            library_track(path_b, "B", None, "Album", None),
+        ])
+        .unwrap();
+
+    // One valid fingerprint row, then every CHECK/FK refusal on its own.
+    store
+        .with_connection(|conn| {
+            conn.execute(
+                "INSERT INTO track_fingerprints(
+                    path, algorithm_version, duration_nanos, source_len, source_mtime_nanos,
+                    status, fingerprint, error, matched, computed_at_nanos)
+                 VALUES (?1, 1, 1000, 2048, 99, 'ready', X'0102', NULL, 0, 123)",
+                [path_a],
+            )
+        })
+        .expect("a spec-shaped ready row must insert");
+
+    for (label, sql, first, second) in [
+        (
+            "status outside the enum",
+            "INSERT INTO track_fingerprints(path, algorithm_version, source_len, status, computed_at_nanos)
+             VALUES (?1, 1, 0, ?2, 0)",
+            path_b,
+            "broken",
+        ),
+        (
+            "matched outside (0, 1)",
+            "INSERT INTO track_fingerprints(path, algorithm_version, source_len, status, matched, computed_at_nanos)
+             VALUES (?1, 1, 0, 'ready', 2, 0)",
+            path_b,
+            "unused",
+        ),
+    ] {
+        let params: Vec<&dyn rusqlite::ToSql> = if label == "status outside the enum" {
+            vec![&first, &second]
+        } else {
+            vec![&first]
+        };
+        let result = store.with_connection(|conn| conn.execute(sql, params.as_slice()));
+        assert!(result.is_err(), "{label} must be refused by the schema");
+    }
+
+    // A path must reference a real Track: foreign_keys=ON is enforced.
+    let orphan = store.with_connection(|conn| {
+        conn.execute(
+            "INSERT INTO track_fingerprints(path, algorithm_version, source_len, status, computed_at_nanos)
+             VALUES ('m:\\fingerprints\\missing.flac', 1, 0, 'ready', 0)",
+            [],
+        )
+    });
+    assert!(
+        orphan.is_err(),
+        "a fingerprint for an unknown Track must be refused"
+    );
+
+    store
+        .with_connection(|conn| {
+            conn.execute(
+                "INSERT INTO track_fingerprints(path, algorithm_version, source_len, status, computed_at_nanos)
+                 VALUES (?1, 1, 0, 'too_short', 0)",
+                [path_b],
+            )
+        })
+        .expect("the second short row inserts");
+
+    // duplicate_edges: a valid ordered pair inserts; reversed, equal,
+    // duplicate, and dangling-endpoint pairs are all refused.
+    store
+        .with_connection(|conn| {
+            conn.execute(
+                "INSERT INTO duplicate_edges(track_a, track_b, confidence, overlap_ratio)
+                 VALUES (?1, ?2, 0.9, 0.8)",
+                [path_a, path_b],
+            )
+        })
+        .expect("an ordered edge between two stored fingerprints must insert");
+    for (label, sql) in [
+        (
+            "reversed endpoints",
+            "INSERT INTO duplicate_edges(track_a, track_b, confidence, overlap_ratio)
+             VALUES ('m:\\fingerprints\\b.flac', 'm:\\fingerprints\\a.flac', 0.5, 0.5)",
+        ),
+        (
+            "equal endpoints",
+            "INSERT INTO duplicate_edges(track_a, track_b, confidence, overlap_ratio)
+             VALUES ('m:\\fingerprints\\a.flac', 'm:\\fingerprints\\a.flac', 0.5, 0.5)",
+        ),
+        (
+            "duplicate pair",
+            "INSERT INTO duplicate_edges(track_a, track_b, confidence, overlap_ratio)
+             VALUES ('m:\\fingerprints\\a.flac', 'm:\\fingerprints\\b.flac', 0.5, 0.5)",
+        ),
+        (
+            "dangling endpoint",
+            "INSERT INTO duplicate_edges(track_a, track_b, confidence, overlap_ratio)
+             VALUES ('m:\\fingerprints\\missing.flac', 'm:\\fingerprints\\b.flac', 0.5, 0.5)",
+        ),
+    ] {
+        let result = store.with_connection(|conn| conn.execute(sql, []));
+        assert!(result.is_err(), "{label} must be refused by the schema");
+    }
+
+    // Deleting a Track cascades its fingerprint and every incident edge.
+    store
+        .with_connection(|conn| conn.execute("DELETE FROM tracks WHERE path = ?1", [path_a]))
+        .expect("deleting the Track must work");
+    let (fingerprints, edges): (i64, i64) = store
+        .with_connection(|conn| {
+            let fingerprints =
+                conn.query_row("SELECT COUNT(*) FROM track_fingerprints", [], |row| {
+                    row.get(0)
+                })?;
+            let edges =
+                conn.query_row("SELECT COUNT(*) FROM duplicate_edges", [], |row| row.get(0))?;
+            Ok((fingerprints, edges))
+        })
+        .expect("counting after the cascade must work");
+    assert_eq!(
+        fingerprints, 1,
+        "the deleted Track's fingerprint row cascades away"
+    );
+    assert_eq!(edges, 0, "the deleted Track's incident edge cascades away");
+
+    // Deleting a fingerprint row cascades its edges too.
+    store
+        .apply_scan_batch(&[library_track(path_a, "A", None, "Album", None)])
+        .unwrap();
+    store
+        .with_connection(|conn| {
+            conn.execute(
+                "INSERT INTO track_fingerprints(path, algorithm_version, source_len, status, computed_at_nanos)
+                 VALUES (?1, 1, 0, 'ready', 0)",
+                [path_a],
+            )?;
+            conn.execute(
+                "INSERT INTO duplicate_edges(track_a, track_b, confidence, overlap_ratio)
+                 VALUES (?1, ?2, 0.9, 0.8)",
+                [path_a, path_b],
+            )?;
+            Ok(())
+        })
+        .expect("re-inserting the pair must work");
+    store
+        .with_connection(|conn| {
+            conn.execute("DELETE FROM track_fingerprints WHERE path = ?1", [path_a])
+        })
+        .expect("deleting the fingerprint must work");
+    let edges_after: i64 = store
+        .with_connection(|conn| {
+            conn.query_row("SELECT COUNT(*) FROM duplicate_edges", [], |row| row.get(0))
+        })
+        .expect("counting edges must work");
+    assert_eq!(
+        edges_after, 0,
+        "deleting a fingerprint row cascades its edges"
+    );
+}
+
+// --- Fingerprint store ports -----------------------------------------------
+
+/// A ready fingerprint write for `path` with the given stamp and compressed
+/// BLOB.
+fn ready_fingerprint(
+    path: &str,
+    algorithm_version: u32,
+    source_len: i64,
+    source_mtime_nanos: Option<i64>,
+    blob: &[u8],
+) -> FingerprintWrite {
+    FingerprintWrite {
+        path: TrackId(path.to_string()),
+        algorithm_version,
+        duration_nanos: Some(180_000_000_000),
+        source_len,
+        source_mtime_nanos,
+        status: FingerprintStatus::Ready,
+        fingerprint: Some(blob.to_vec()),
+        error: None,
+    }
+}
+
+/// A `too_short` fingerprint write for `path`.
+fn short_fingerprint(
+    path: &str,
+    algorithm_version: u32,
+    source_len: i64,
+    source_mtime_nanos: Option<i64>,
+) -> FingerprintWrite {
+    FingerprintWrite {
+        path: TrackId(path.to_string()),
+        algorithm_version,
+        duration_nanos: Some(500_000_000),
+        source_len,
+        source_mtime_nanos,
+        status: FingerprintStatus::TooShort,
+        fingerprint: None,
+        error: None,
+    }
+}
+
+/// An `unreadable` fingerprint write for `path` carrying the failure reason.
+fn unreadable_fingerprint(
+    path: &str,
+    algorithm_version: u32,
+    source_len: i64,
+    source_mtime_nanos: Option<i64>,
+    reason: &str,
+) -> FingerprintWrite {
+    FingerprintWrite {
+        path: TrackId(path.to_string()),
+        algorithm_version,
+        duration_nanos: None,
+        source_len,
+        source_mtime_nanos,
+        status: FingerprintStatus::Unreadable,
+        fingerprint: None,
+        error: Some(reason.to_string()),
+    }
+}
+
+fn seed_tracks(store: &mut SqliteStore, paths: &[&str]) {
+    let tracks: Vec<Track> = paths
+        .iter()
+        .enumerate()
+        .map(|(index, path)| {
+            library_track(
+                path,
+                &format!("Track {index}"),
+                None,
+                "Fingerprint Album",
+                None,
+            )
+        })
+        .collect();
+    store
+        .apply_scan_batch(&tracks)
+        .expect("seeding tracks works");
+}
+
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one test pins commit, rollback, generation isolation, and reopen persistence"
+)]
+fn fingerprint_batch_writes_commit_rows_unmatched_and_bump_only_the_fingerprint_generation() {
+    let (_dir, db_path, mut store, changes_rx) = open_store_with_path();
+    let path_a = "m:\\fingerprints\\a.flac";
+    let path_b = "m:\\fingerprints\\b.flac";
+    let path_c = "m:\\fingerprints\\c.flac";
+    seed_tracks(&mut store, &[path_a, path_b, path_c]);
+    let library_gen = store.library_generation();
+    let playlist_gen = store.playlist_generation();
+    let fingerprint_gen = store.fingerprint_generation();
+    assert_eq!(fingerprint_gen.current(), 0);
+    assert_eq!(
+        drain_changes(&changes_rx),
+        vec![StoreChanged::Library(1)],
+        "the seeding scan is the only pre-fingerprint commit notice"
+    );
+    let library_after_seed = library_gen.current();
+
+    let written = store
+        .apply_fingerprint_batch(&[
+            ready_fingerprint(path_a, 1, 1024, Some(77), b"blob-a"),
+            short_fingerprint(path_b, 1, 512, Some(88)),
+        ])
+        .expect("the batch commits");
+    assert_eq!(written, 2, "both rows are written in one transaction");
+    assert_eq!(
+        fingerprint_gen.current(),
+        1,
+        "one committed batch bumps the fingerprint generation exactly once"
+    );
+    assert_eq!(
+        library_gen.current(),
+        library_after_seed,
+        "a fingerprint write must not bump the Library generation"
+    );
+    assert_eq!(
+        playlist_gen.current(),
+        0,
+        "a fingerprint write must not bump the Playlist generation"
+    );
+    assert!(
+        drain_changes(&changes_rx).is_empty(),
+        "fingerprint writes emit no Library change notice"
+    );
+
+    let ready = store
+        .fingerprint_metadata(&TrackId(path_a.to_string()))
+        .expect("metadata read")
+        .expect("row A exists");
+    assert_eq!(ready.algorithm_version, 1);
+    assert_eq!(ready.duration_nanos, Some(180_000_000_000));
+    assert_eq!(ready.source_len, 1024);
+    assert_eq!(ready.source_mtime_nanos, Some(77));
+    assert_eq!(ready.status, FingerprintStatus::Ready);
+    assert!(ready.error.is_none());
+    assert!(!ready.matched, "a freshly written row is pending matching");
+    assert!(ready.computed_at_nanos > 0, "the store stamps computed_at");
+
+    let record_a = store
+        .fingerprint_record(&TrackId(path_a.to_string()))
+        .expect("record read")
+        .expect("row A exists");
+    assert_eq!(record_a.fingerprint.as_deref(), Some(&b"blob-a"[..]));
+    assert_eq!(record_a.computed_at_nanos, ready.computed_at_nanos);
+    assert!(!record_a.matched);
+
+    let short = store
+        .fingerprint_record(&TrackId(path_b.to_string()))
+        .expect("record read")
+        .expect("row B exists");
+    assert_eq!(short.status, FingerprintStatus::TooShort);
+    assert!(short.fingerprint.is_none());
+    assert!(short.error.is_none());
+    assert!(!short.matched);
+
+    assert_eq!(
+        store
+            .fingerprint_metadata(&TrackId(path_c.to_string()))
+            .expect("metadata read"),
+        None,
+        "a Track with no row answers None so Pass selection sees it as missing"
+    );
+    assert_eq!(
+        store
+            .fingerprint_record(&TrackId(path_c.to_string()))
+            .expect("record read"),
+        None
+    );
+
+    assert_eq!(
+        store
+            .all_fingerprint_metadata()
+            .expect("metadata list")
+            .iter()
+            .map(|metadata| metadata.path.0.clone())
+            .collect::<Vec<_>>(),
+        vec![path_a.to_string(), path_b.to_string()],
+        "metadata lists only stored rows, ordered by path"
+    );
+
+    // An empty batch is not a mutation: no transaction, no bump.
+    assert_eq!(store.apply_fingerprint_batch(&[]).expect("empty batch"), 0);
+    assert_eq!(fingerprint_gen.current(), 1, "an empty batch does not bump");
+
+    // A failed batch rolls back whole and does not bump; the prior row for A
+    // survives untouched rather than being deleted without its replacement.
+    let failed = store.apply_fingerprint_batch(&[
+        ready_fingerprint(path_a, 9, 9999, Some(999), b"replacement"),
+        ready_fingerprint("m:\\fingerprints\\missing.flac", 9, 1, Some(1), b"x"),
+    ]);
+    assert!(
+        failed.is_err(),
+        "an unknown Track's FK failure rolls the batch back"
+    );
+    assert_eq!(fingerprint_gen.current(), 1, "a failed batch does not bump");
+    let surviving = store
+        .fingerprint_record(&TrackId(path_a.to_string()))
+        .expect("record read")
+        .expect("row A still exists");
+    assert_eq!(
+        surviving.fingerprint.as_deref(),
+        Some(&b"blob-a"[..]),
+        "the rolled-back batch leaves the old row in place"
+    );
+    assert_eq!(surviving.algorithm_version, 1);
+
+    // Library and Playlist mutations leave the fingerprint generation alone.
+    assert!(
+        store
+            .set_track_favorite(&TrackId(path_c.to_string()), true)
+            .expect("favorite toggle")
+    );
+    assert_eq!(library_gen.current(), library_after_seed + 1);
+    assert_eq!(
+        fingerprint_gen.current(),
+        1,
+        "a Library mutation must not bump the fingerprint generation"
+    );
+    let _playlist = store
+        .create_playlist("Fingerprint session", &[])
+        .expect("playlist create");
+    assert_eq!(playlist_gen.current(), 1);
+    assert_eq!(
+        fingerprint_gen.current(),
+        1,
+        "a Playlist mutation must not bump the fingerprint generation"
+    );
+
+    // Persisted state survives a reopen; the generation is session-local and
+    // resets, exactly like the Library and Playlist counters.
+    drop(store);
+    let (reopen_tx, _reopen_rx) = crossbeam_channel::unbounded::<StoreChanged>();
+    let reopened = SqliteStore::open_and_migrate(&db_path, reopen_tx).unwrap();
+    assert_eq!(reopened.fingerprint_generation().current(), 0);
+    let reopened_record = reopened
+        .fingerprint_record(&TrackId(path_a.to_string()))
+        .expect("record read")
+        .expect("row A persists");
+    assert_eq!(
+        reopened_record, record_a,
+        "the committed row survives reopen"
+    );
+    let reopened_short = reopened
+        .fingerprint_record(&TrackId(path_b.to_string()))
+        .expect("record read")
+        .expect("row B persists");
+    assert_eq!(reopened_short.status, FingerprintStatus::TooShort);
+}
+
+#[test]
+fn fingerprint_metadata_carries_every_selection_input_without_the_blob() {
+    const CURRENT: u32 = 2;
+    let (_dir, _path, mut store, _changes_rx) = open_store_with_path();
+    let missing = "m:\\selection\\missing.flac";
+    let current = "m:\\selection\\current.flac";
+    let stale_version = "m:\\selection\\stale-version.flac";
+    let stale_len = "m:\\selection\\stale-len.flac";
+    let stale_mtime = "m:\\selection\\stale-mtime.flac";
+    let too_short = "m:\\selection\\too-short.flac";
+    let unreadable = "m:\\selection\\unreadable.flac";
+    seed_tracks(
+        &mut store,
+        &[
+            missing,
+            current,
+            stale_version,
+            stale_len,
+            stale_mtime,
+            too_short,
+            unreadable,
+        ],
+    );
+
+    store
+        .apply_fingerprint_batch(&[
+            ready_fingerprint(current, CURRENT, 100, Some(10), b"current"),
+            ready_fingerprint(stale_version, CURRENT - 1, 100, Some(10), b"old-version"),
+            ready_fingerprint(stale_len, CURRENT, 999, Some(10), b"old-len"),
+            ready_fingerprint(stale_mtime, CURRENT, 100, Some(999), b"old-mtime"),
+            short_fingerprint(too_short, CURRENT, 100, Some(10)),
+            unreadable_fingerprint(unreadable, CURRENT, 100, Some(10), "decode failed"),
+        ])
+        .expect("seed rows commit");
+
+    // Mark the current Track's matching complete; its metadata flips matched.
+    assert_eq!(
+        store
+            .apply_match_batch(&[], &[TrackId(current.to_string())])
+            .expect("match completion commits"),
+        0
+    );
+
+    assert_eq!(
+        store
+            .fingerprint_metadata(&TrackId(missing.to_string()))
+            .expect("metadata read"),
+        None,
+        "no row means the Track is missing from the fingerprint set"
+    );
+
+    let by_path: HashMap<String, FingerprintMetadata> = store
+        .all_fingerprint_metadata()
+        .expect("metadata list")
+        .into_iter()
+        .map(|metadata| (metadata.path.0.clone(), metadata))
+        .collect();
+    let current_metadata = &by_path[current];
+    assert_eq!(current_metadata.algorithm_version, CURRENT);
+    assert_eq!(current_metadata.source_len, 100);
+    assert_eq!(current_metadata.source_mtime_nanos, Some(10));
+    assert_eq!(current_metadata.status, FingerprintStatus::Ready);
+    assert!(
+        current_metadata.matched,
+        "match completion flipped matched to 1"
+    );
+    assert_eq!(
+        by_path[stale_version].algorithm_version,
+        CURRENT - 1,
+        "an algorithm_version mismatch is visible to selection"
+    );
+    assert_eq!(
+        by_path[stale_len].source_len, 999,
+        "a source length mismatch is visible to selection"
+    );
+    assert_eq!(
+        by_path[stale_mtime].source_mtime_nanos,
+        Some(999),
+        "a source mtime mismatch is visible to selection"
+    );
+    let short_metadata = &by_path[too_short];
+    assert_eq!(short_metadata.status, FingerprintStatus::TooShort);
+    assert!(!short_metadata.matched);
+    let unreadable_metadata = &by_path[unreadable];
+    assert_eq!(unreadable_metadata.status, FingerprintStatus::Unreadable);
+    assert_eq!(
+        unreadable_metadata.error.as_deref(),
+        Some("decode failed"),
+        "the unreadable reason travels with metadata"
+    );
+    assert!(!unreadable_metadata.matched);
+
+    // Metadata under a root follows folder-prefix membership and carries the
+    // same no-BLOB shape.
+    let scoped = store
+        .fingerprint_metadata_under(std::path::Path::new("m:\\selection"))
+        .expect("scoped metadata read");
+    assert_eq!(
+        scoped.len(),
+        6,
+        "every stored row under the root is returned"
+    );
+    assert_eq!(
+        store
+            .fingerprint_metadata_under(std::path::Path::new("m:\\selection2"))
+            .expect("sibling metadata read"),
+        Vec::new(),
+        "a byte-prefix sibling root matches nothing"
+    );
+}
+
+#[test]
+#[allow(
+    clippy::many_single_char_names,
+    reason = "short fixture Track names keep the expected page paths readable"
+)]
+fn ready_fingerprints_streams_only_current_ready_rows_with_keyset_paging() {
+    let (_dir, _path, mut store, _changes_rx) = open_store_with_path();
+    let a = "m:\\stream\\a.flac";
+    let b = "m:\\stream\\b.flac";
+    let c = "m:\\stream\\c.flac";
+    let d = "m:\\stream\\d.flac";
+    let e = "m:\\stream\\e.flac";
+    seed_tracks(&mut store, &[a, b, c, d, e]);
+    store
+        .apply_fingerprint_batch(&[
+            ready_fingerprint(a, 1, 1, Some(1), b"aa"),
+            ready_fingerprint(b, 1, 1, Some(1), b"bb"),
+            ready_fingerprint(c, 2, 1, Some(1), b"stale-version"),
+            short_fingerprint(d, 1, 1, Some(1)),
+            unreadable_fingerprint(e, 1, 1, Some(1), "bad"),
+        ])
+        .expect("seed rows commit");
+    // Match b so a matched ready row still streams (it must be in the index
+    // candidates may match against).
+    store
+        .apply_match_batch(&[], &[TrackId(b.to_string())])
+        .expect("marking b matched works");
+
+    let first = store.ready_fingerprints(1, None, 1).expect("first page");
+    assert_eq!(first.len(), 1, "the limit bounds one page");
+    assert_eq!(first[0].path, TrackId(a.to_string()));
+    assert_eq!(first[0].fingerprint, b"aa");
+    assert_eq!(first[0].duration_nanos, Some(180_000_000_000));
+
+    let second = store
+        .ready_fingerprints(1, Some(&TrackId(a.to_string())), 10)
+        .expect("second page");
+    assert_eq!(
+        second
+            .iter()
+            .map(|row| row.path.0.clone())
+            .collect::<Vec<_>>(),
+        vec![b.to_string()],
+        "only ready rows of the requested version stream; stale/short/unreadable rows are excluded and matched rows stay included"
+    );
+    assert_eq!(second[0].fingerprint, b"bb");
+
+    assert!(
+        store
+            .ready_fingerprints(1, Some(&TrackId(b.to_string())), 10)
+            .expect("past the end")
+            .is_empty()
+    );
+    assert!(
+        store
+            .ready_fingerprints(1, None, 0)
+            .expect("zero limit")
+            .is_empty()
+    );
+    assert_eq!(
+        store
+            .ready_fingerprints(2, None, 10)
+            .expect("other version")
+            .iter()
+            .map(|row| row.path.0.clone())
+            .collect::<Vec<_>>(),
+        vec![c.to_string()],
+        "each version streams its own rows"
+    );
+}
+
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one test pins the re-fingerprint delete+insert cascade end to end"
+)]
+fn refingerprinting_deletes_the_old_row_and_its_edges_and_starts_unmatched() {
+    let (_dir, _path, mut store, _changes_rx) = open_store_with_path();
+    let a = "m:\\refp\\a.flac";
+    let b = "m:\\refp\\b.flac";
+    seed_tracks(&mut store, &[a, b]);
+    let fingerprint_gen = store.fingerprint_generation();
+    store
+        .apply_fingerprint_batch(&[
+            ready_fingerprint(a, 1, 100, Some(10), b"old-a"),
+            ready_fingerprint(b, 1, 100, Some(10), b"old-b"),
+        ])
+        .expect("initial rows commit");
+    store
+        .apply_match_batch(
+            &[DuplicateEdge {
+                track_a: TrackId(a.to_string()),
+                track_b: TrackId(b.to_string()),
+                confidence: 0.9,
+                overlap_ratio: 0.8,
+            }],
+            &[TrackId(a.to_string()), TrackId(b.to_string())],
+        )
+        .expect("matching commits");
+    assert_eq!(store.duplicate_edges().expect("edges").len(), 1);
+    assert!(
+        store
+            .fingerprint_metadata(&TrackId(a.to_string()))
+            .expect("metadata")
+            .expect("row")
+            .matched
+    );
+    let generation_before = fingerprint_gen.current();
+
+    // Re-fingerprint A: the old row and its edge must go, and the new row must
+    // start unmatched so a later match must run again.
+    assert_eq!(
+        store
+            .apply_fingerprint_batch(&[ready_fingerprint(a, 2, 200, Some(20), b"new-a")])
+            .expect("re-fingerprint commits"),
+        1
+    );
+    assert_eq!(
+        fingerprint_gen.current(),
+        generation_before + 1,
+        "the re-fingerprint commit bumps the fingerprint generation once"
+    );
+    let new_record = store
+        .fingerprint_record(&TrackId(a.to_string()))
+        .expect("record")
+        .expect("row");
+    assert_eq!(new_record.algorithm_version, 2);
+    assert_eq!(new_record.source_len, 200);
+    assert_eq!(new_record.source_mtime_nanos, Some(20));
+    assert_eq!(new_record.fingerprint.as_deref(), Some(&b"new-a"[..]));
+    assert!(
+        !new_record.matched,
+        "the re-fingerprinted row starts with matched = 0"
+    );
+    assert!(
+        store.duplicate_edges().expect("edges").is_empty(),
+        "incident edges cascade away with the deleted old row"
+    );
+    assert!(
+        store
+            .fingerprint_metadata(&TrackId(b.to_string()))
+            .expect("metadata")
+            .expect("row")
+            .matched,
+        "the untouched endpoint keeps its matched state"
+    );
+
+    // A subsequent match commit reconnects the pair with fresh evidence.
+    store
+        .apply_match_batch(
+            &[DuplicateEdge {
+                track_a: TrackId(a.to_string()),
+                track_b: TrackId(b.to_string()),
+                confidence: 0.95,
+                overlap_ratio: 0.85,
+            }],
+            &[TrackId(a.to_string())],
+        )
+        .expect("re-match commits");
+    let edges = store.duplicate_edges().expect("edges");
+    assert_eq!(edges.len(), 1);
+    assert_close(edges[0].confidence, 0.95, "re-matched confidence");
+    assert_close(edges[0].overlap_ratio, 0.85, "re-matched overlap");
+    assert!(
+        store
+            .fingerprint_metadata(&TrackId(a.to_string()))
+            .expect("metadata")
+            .expect("row")
+            .matched,
+        "matching marks the re-fingerprinted Track matched"
+    );
+}
+
+/// Assert two stored `REAL` values match within a tolerance far tighter than
+/// the precision the matcher's scores carry.
+fn assert_close(actual: f64, expected: f64, context: &str) {
+    assert!(
+        (actual - expected).abs() < 1e-12,
+        "{context}: expected {expected}, got {actual}"
+    );
+}
+
+/// A [`DuplicateEdge`] with its endpoints in the schema's required order
+/// (`track_a < track_b`).
+fn duplicate_edge(a: &str, b: &str, confidence: f64) -> DuplicateEdge {
+    let (track_a, track_b) = if a < b { (a, b) } else { (b, a) };
+    DuplicateEdge {
+        track_a: TrackId(track_a.to_string()),
+        track_b: TrackId(track_b.to_string()),
+        confidence,
+        overlap_ratio: 0.75,
+    }
+}
+
+#[test]
+#[allow(
+    clippy::many_single_char_names,
+    clippy::too_many_lines,
+    reason = "one test pins match commit, refusal rollback, and edge filtering end to end"
+)]
+fn matching_commits_edges_and_matched_flags_atomically_and_hides_unverified_edges() {
+    let (_dir, _path, mut store, changes_rx) = open_store_with_path();
+    let a = "m:\\match\\a.flac";
+    let b = "m:\\match\\b.flac";
+    let c = "m:\\match\\c.flac";
+    let d = "m:\\match\\d.flac";
+    let e = "m:\\match\\e.flac";
+    seed_tracks(&mut store, &[a, b, c, d, e]);
+    store
+        .apply_fingerprint_batch(&[
+            ready_fingerprint(a, 1, 1, Some(1), b"a"),
+            ready_fingerprint(b, 1, 1, Some(1), b"b"),
+            ready_fingerprint(d, 1, 1, Some(1), b"d"),
+            short_fingerprint(c, 1, 1, Some(1)),
+            ready_fingerprint(e, 1, 1, Some(1), b"e"),
+        ])
+        .expect("seed rows commit");
+    let library_gen = store.library_generation();
+    let playlist_gen = store.playlist_generation();
+    let fingerprint_gen = store.fingerprint_generation();
+    let library_before = library_gen.current();
+    let fingerprint_before = fingerprint_gen.current();
+    let _ = drain_changes(&changes_rx);
+
+    // One commit: an edge plus both endpoints' matched flags.
+    assert_eq!(
+        store
+            .apply_match_batch(
+                &[duplicate_edge(a, b, 0.9)],
+                &[TrackId(a.to_string()), TrackId(b.to_string())],
+            )
+            .expect("matching commits"),
+        1
+    );
+    assert_eq!(
+        fingerprint_gen.current(),
+        fingerprint_before + 1,
+        "the match commit bumps the fingerprint generation once"
+    );
+    assert_eq!(
+        library_gen.current(),
+        library_before,
+        "matching does not bump the Library generation"
+    );
+    assert_eq!(
+        playlist_gen.current(),
+        0,
+        "matching does not bump Playlists"
+    );
+    assert!(
+        drain_changes(&changes_rx).is_empty(),
+        "matching sends no Library change notice"
+    );
+    let edges = store.duplicate_edges().expect("edges");
+    assert_eq!(edges.len(), 1);
+    assert_eq!(edges[0], duplicate_edge(a, b, 0.9));
+    for path in [a, b] {
+        assert!(
+            store
+                .fingerprint_metadata(&TrackId(path.to_string()))
+                .expect("metadata")
+                .expect("row")
+                .matched,
+            "{path} is marked matched"
+        );
+    }
+    assert!(
+        !store
+            .fingerprint_metadata(&TrackId(d.to_string()))
+            .expect("metadata")
+            .expect("row")
+            .matched,
+        "an untouched pending Track stays unmatched"
+    );
+
+    // Re-matching the same pair upserts the evidence instead of duplicating
+    // the row; an empty edge list only marks a Track matched.
+    let generation_before_second = fingerprint_gen.current();
+    assert_eq!(
+        store
+            .apply_match_batch(&[duplicate_edge(a, b, 0.97)], &[TrackId(a.to_string())])
+            .expect("re-match commits"),
+        1
+    );
+    assert_eq!(
+        fingerprint_gen.current(),
+        generation_before_second + 1,
+        "a match-only commit bumps once"
+    );
+    let refreshed = store.duplicate_edges().expect("edges");
+    assert_eq!(refreshed.len(), 1, "the pair stays one row");
+    assert_close(refreshed[0].confidence, 0.97, "refreshed edge evidence");
+    assert_eq!(
+        store
+            .apply_match_batch(&[], &[TrackId(d.to_string())])
+            .expect("match completion with no edges commits"),
+        0
+    );
+    assert!(
+        store
+            .fingerprint_metadata(&TrackId(d.to_string()))
+            .expect("metadata")
+            .expect("row")
+            .matched,
+        "a Track with no duplicates still completes matching"
+    );
+    assert!(
+        store.duplicate_edges().expect("edges").iter().all(|edge| {
+            edge.track_a != TrackId(d.to_string()) && edge.track_b != TrackId(d.to_string())
+        }),
+        "marking matched writes no invented edge"
+    );
+
+    // A batch naming a Track with no ready fingerprint refuses whole and
+    // rolls back the edge upsert beside it.
+    let fingerprint_before_failure = fingerprint_gen.current();
+    let refused = store.apply_match_batch(
+        &[duplicate_edge(a, b, 0.2)],
+        &[TrackId("m:\\match\\no-row.flac".to_string())],
+    );
+    assert!(
+        refused.is_err(),
+        "matching a Track with no ready fingerprint must be refused"
+    );
+    assert_eq!(
+        fingerprint_gen.current(),
+        fingerprint_before_failure,
+        "a refused match batch does not bump"
+    );
+    assert_close(
+        store.duplicate_edges().expect("edges")[0].confidence,
+        0.97,
+        "the refused batch rolled its edge update back",
+    );
+    let refused_short =
+        store.apply_match_batch(&[duplicate_edge(a, b, 0.3)], &[TrackId(c.to_string())]);
+    assert!(
+        refused_short.is_err(),
+        "a non-ready fingerprint cannot be marked matched"
+    );
+    assert_close(
+        store.duplicate_edges().expect("edges")[0].confidence,
+        0.97,
+        "the refused batch rolled back again",
+    );
+
+    // The schema CHECK still guards edge endpoint order and refuses the whole
+    // batch (including a valid matched flag) when violated.
+    let reversed = DuplicateEdge {
+        track_a: TrackId(b.to_string()),
+        track_b: TrackId(a.to_string()),
+        confidence: 0.5,
+        overlap_ratio: 0.5,
+    };
+    let generation_before_reversed = fingerprint_gen.current();
+    assert!(
+        store
+            .apply_match_batch(&[reversed], &[TrackId(e.to_string())])
+            .is_err(),
+        "track_a must sort before track_b"
+    );
+    assert_eq!(
+        fingerprint_gen.current(),
+        generation_before_reversed,
+        "the violated CHECK rolls the batch back without a bump"
+    );
+    assert!(
+        !store
+            .fingerprint_metadata(&TrackId(e.to_string()))
+            .expect("metadata")
+            .expect("row")
+            .matched,
+        "the matched flag in the rolled-back batch did not land"
+    );
+
+    // The edge read never exposes an edge whose endpoint is unmatched or not
+    // ready, even if raw SQL planted one (foreign keys alone allow it).
+    store
+        .with_connection(|conn| {
+            // a-e: e is ready but still unmatched.
+            conn.execute(
+                "INSERT INTO duplicate_edges(track_a, track_b, confidence, overlap_ratio)
+                 VALUES (?1, ?2, 0.4, 0.4)",
+                [a, e],
+            )?;
+            // c-d: c is too_short; force its matched flag to 1 in raw SQL so
+            // the status filter is what excludes this edge.
+            conn.execute(
+                "UPDATE track_fingerprints SET matched = 1 WHERE path = ?1",
+                [c],
+            )?;
+            conn.execute(
+                "INSERT INTO duplicate_edges(track_a, track_b, confidence, overlap_ratio)
+                 VALUES (?1, ?2, 0.6, 0.6)",
+                [c, d],
+            )?;
+            Ok(())
+        })
+        .expect("planting unverified edges must work");
+    assert_eq!(
+        store
+            .duplicate_edges()
+            .expect("edges")
+            .into_iter()
+            .map(|edge| (edge.track_a.0, edge.track_b.0, edge.confidence))
+            .collect::<Vec<_>>(),
+        vec![(
+            duplicate_edge(a, b, 0.97).track_a.0,
+            duplicate_edge(a, b, 0.97).track_b.0,
+            0.97
+        )],
+        "only edges between ready, matched endpoints are verified"
+    );
+}
+
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one test pins sibling, trailing-separator, and nested-root membership end to end"
+)]
+fn clear_under_removes_only_the_root_fingerprints_and_cascades_their_edges() {
+    let (_dir, _path, mut store, changes_rx) = open_store_with_path();
+    let music_a = "m:\\music\\a.flac";
+    let music_b = "m:\\music\\sub\\b.flac";
+    let music_sibling = "m:\\music2\\c.flac";
+    let music_sibling_deep = "m:\\music2\\deep\\d.flac";
+    let nested_outer = "m:\\outer\\a.flac";
+    let nested_child = "m:\\outer\\inner\\b.flac";
+    let nested_grandchild = "m:\\outer\\inner\\deep\\c.flac";
+    seed_tracks(
+        &mut store,
+        &[
+            music_a,
+            music_b,
+            music_sibling,
+            music_sibling_deep,
+            nested_outer,
+            nested_child,
+            nested_grandchild,
+        ],
+    );
+    store
+        .apply_fingerprint_batch(&[
+            ready_fingerprint(music_a, 1, 10, Some(1), b"music-a"),
+            ready_fingerprint(music_b, 1, 10, Some(1), b"music-b"),
+            ready_fingerprint(music_sibling, 1, 10, Some(1), b"music2-c"),
+            ready_fingerprint(music_sibling_deep, 1, 10, Some(1), b"music2-d"),
+            ready_fingerprint(nested_outer, 1, 10, Some(1), b"outer-a"),
+            ready_fingerprint(nested_child, 1, 10, Some(1), b"inner-b"),
+            ready_fingerprint(nested_grandchild, 1, 10, Some(1), b"inner-c"),
+        ])
+        .expect("fingerprints seed");
+    let edges = [
+        duplicate_edge(music_a, music_b, 0.8),
+        duplicate_edge(music_a, music_sibling, 0.7),
+        duplicate_edge(music_b, music_sibling, 0.6),
+        duplicate_edge(music_sibling, nested_outer, 0.5),
+        duplicate_edge(nested_child, nested_grandchild, 0.4),
+    ];
+    store
+        .apply_match_batch(
+            &edges,
+            &[
+                TrackId(music_a.to_string()),
+                TrackId(music_b.to_string()),
+                TrackId(music_sibling.to_string()),
+                TrackId(music_sibling_deep.to_string()),
+                TrackId(nested_outer.to_string()),
+                TrackId(nested_child.to_string()),
+                TrackId(nested_grandchild.to_string()),
+            ],
+        )
+        .expect("matching seeds edges");
+    assert_eq!(store.duplicate_edges().expect("edges").len(), edges.len());
+
+    let library_gen = store.library_generation();
+    let playlist_gen = store.playlist_generation();
+    let fingerprint_gen = store.fingerprint_generation();
+    let library_before = library_gen.current();
+    let playlist_before = playlist_gen.current();
+    let fingerprint_before = fingerprint_gen.current();
+    let _ = drain_changes(&changes_rx);
+
+    // Trailing separator on the root: the same subtree as the bare spelling,
+    // the byte-prefix sibling `music2` survives.
+    let removed = store
+        .clear_under(std::path::Path::new("m:\\music\\"))
+        .expect("clear under the root");
+    assert_eq!(removed, 2, "the root's two fingerprint rows are removed");
+    assert_eq!(
+        fingerprint_gen.current(),
+        fingerprint_before + 1,
+        "the clear commit bumps the fingerprint generation once"
+    );
+    assert_eq!(
+        library_gen.current(),
+        library_before,
+        "clearing generated data leaves the Library generation untouched"
+    );
+    assert_eq!(
+        playlist_gen.current(),
+        playlist_before,
+        "clearing generated data leaves the Playlist generation untouched"
+    );
+    assert!(
+        drain_changes(&changes_rx).is_empty(),
+        "the clear emits no Library change notice"
+    );
+    let remaining: Vec<String> = store
+        .all_fingerprint_metadata()
+        .expect("remaining metadata")
+        .into_iter()
+        .map(|metadata| metadata.path.0)
+        .collect();
+    assert_eq!(
+        remaining,
+        vec![
+            music_sibling.to_string(),
+            music_sibling_deep.to_string(),
+            nested_outer.to_string(),
+            nested_child.to_string(),
+            nested_grandchild.to_string(),
+        ]
+        .into_iter()
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>(),
+        "the sibling root's rows and unrelated roots survive"
+    );
+    assert_eq!(
+        store.all_track_ids().expect("tracks").len(),
+        7,
+        "clearing fingerprints never removes Tracks"
+    );
+    let remaining_edges: Vec<(String, String)> = store
+        .duplicate_edges()
+        .expect("edges")
+        .into_iter()
+        .map(|edge| (edge.track_a.0, edge.track_b.0))
+        .collect();
+    let mut expected_edges: Vec<(String, String)> = [
+        duplicate_edge(music_sibling, nested_outer, 0.5),
+        duplicate_edge(nested_child, nested_grandchild, 0.4),
+    ]
+    .into_iter()
+    .map(|edge| (edge.track_a.0, edge.track_b.0))
+    .collect();
+    expected_edges.sort();
+    assert_eq!(
+        remaining_edges, expected_edges,
+        "every incident edge cascaded; both edges whose endpoints survived remain"
+    );
+
+    // Clearing an already-empty root is a no-op: nothing removed, no bump.
+    let generation_after_clear = fingerprint_gen.current();
+    assert_eq!(
+        store
+            .clear_under(std::path::Path::new("m:\\music"))
+            .expect("second clear"),
+        0
+    );
+    assert_eq!(
+        fingerprint_gen.current(),
+        generation_after_clear,
+        "a clear that removes nothing does not bump"
+    );
+
+    // A nested child root removes only its own subtree; the parent's own row
+    // outside the child survives.
+    assert_eq!(
+        store
+            .clear_under(std::path::Path::new("m:\\outer\\inner"))
+            .expect("clear child root"),
+        2,
+        "the child root's nested rows go at every depth"
+    );
+    let paths_after_child: Vec<String> = store
+        .all_fingerprint_metadata()
+        .expect("metadata")
+        .into_iter()
+        .map(|metadata| metadata.path.0)
+        .collect();
+    assert_eq!(
+        paths_after_child,
+        vec![
+            nested_outer.to_string(),
+            music_sibling.to_string(),
+            music_sibling_deep.to_string(),
+        ]
+        .into_iter()
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>(),
+        "the parent root row outside the cleared child survives"
+    );
+
+    // Clearing the parent removes the rest of its subtree.
+    assert_eq!(
+        store
+            .clear_under(std::path::Path::new("m:\\outer"))
+            .expect("clear parent root"),
+        1
+    );
+    assert!(
+        store
+            .fingerprint_metadata_under(std::path::Path::new("m:\\outer"))
+            .expect("scoped metadata")
+            .is_empty()
+    );
+    assert!(
+        store.duplicate_edges().expect("edges").is_empty(),
+        "clearing the parent root removes the last edge connecting it to the sibling root"
+    );
+}
+
+#[test]
+fn clear_under_matches_like_metacharacters_and_bare_roots_literally() {
+    let (_dir, _path, mut store, _changes_rx) = open_store_with_path();
+    let literal = "m:\\chart\\50%_off\\a.flac";
+    let wildcard_decoy = "m:\\chart\\50%_offer\\b.flac";
+    let underscore_decoy = "m:\\chart\\50%_offx\\c.flac";
+    let hash_name = "m:\\chart\\a#b\\d.flac";
+    let hash_decoy = "m:\\chart\\a#\\e.flac";
+    let other_chart = "m:\\chart2\\f.flac";
+    seed_tracks(
+        &mut store,
+        &[
+            literal,
+            wildcard_decoy,
+            underscore_decoy,
+            hash_name,
+            hash_decoy,
+            other_chart,
+        ],
+    );
+    store
+        .apply_fingerprint_batch(&[
+            ready_fingerprint(literal, 1, 1, Some(1), b"literal"),
+            ready_fingerprint(wildcard_decoy, 1, 1, Some(1), b"decoy-wildcard"),
+            ready_fingerprint(underscore_decoy, 1, 1, Some(1), b"decoy-underscore"),
+            ready_fingerprint(hash_name, 1, 1, Some(1), b"hash"),
+            ready_fingerprint(hash_decoy, 1, 1, Some(1), b"hash-decoy"),
+            ready_fingerprint(other_chart, 1, 1, Some(1), b"other"),
+        ])
+        .expect("fingerprints seed");
+
+    assert_eq!(
+        store
+            .clear_under(std::path::Path::new("m:\\chart\\50%_off"))
+            .expect("literal metacharacter root clear"),
+        1
+    );
+    let remaining: Vec<String> = store
+        .all_fingerprint_metadata()
+        .expect("metadata")
+        .into_iter()
+        .map(|metadata| metadata.path.0)
+        .collect();
+    assert!(
+        !remaining.contains(&literal.to_string()),
+        "the literal match is cleared"
+    );
+    for survivor in [
+        wildcard_decoy,
+        underscore_decoy,
+        hash_name,
+        hash_decoy,
+        other_chart,
+    ] {
+        assert!(
+            remaining.contains(&survivor.to_string()),
+            "wildcard-expanded or byte-prefix spelling {survivor} must survive"
+        );
+    }
+
+    // The escape character itself is matched literally.
+    assert_eq!(
+        store
+            .clear_under(std::path::Path::new("m:\\chart\\a#b"))
+            .expect("hash root clear"),
+        1
+    );
+    assert!(
+        store
+            .fingerprint_metadata(&TrackId(hash_decoy.to_string()))
+            .expect("metadata")
+            .is_some(),
+        "the unescaped hash sibling survives"
+    );
+
+    // A bare drive root covers every path on that drive, at every depth.
+    let drive_root = std::path::Path::new("m:\\");
+    let remaining_before = store.all_fingerprint_metadata().expect("metadata").len();
+    assert_eq!(
+        store.clear_under(drive_root).expect("bare root clear"),
+        remaining_before,
+        "the bare root clears every remaining fingerprint on the drive"
+    );
+    assert!(
+        store
+            .all_fingerprint_metadata()
+            .expect("metadata")
+            .is_empty()
+    );
+}
+
+#[test]
+fn library_lifecycle_sweeps_cascade_fingerprints_and_edges_without_a_fingerprint_bump() {
+    let (_dir, _path, mut store, _changes_rx) = open_store_with_path();
+    let keep = "m:\\keep\\a.flac";
+    let gone = "m:\\gone\\b.flac";
+    seed_tracks(&mut store, &[keep, gone]);
+    store
+        .apply_fingerprint_batch(&[
+            ready_fingerprint(keep, 1, 1, Some(1), b"keep"),
+            ready_fingerprint(gone, 1, 1, Some(1), b"gone"),
+        ])
+        .expect("fingerprints seed");
+    store
+        .apply_match_batch(
+            &[duplicate_edge(keep, gone, 0.9)],
+            &[TrackId(keep.to_string()), TrackId(gone.to_string())],
+        )
+        .expect("edge seeds");
+    let fingerprint_gen = store.fingerprint_generation();
+    let fingerprint_before = fingerprint_gen.current();
+
+    assert_eq!(
+        store
+            .remove_library_path(std::path::Path::new("m:\\gone"))
+            .expect("remove library path"),
+        1
+    );
+    assert_eq!(
+        fingerprint_gen.current(),
+        fingerprint_before,
+        "track removal cascades fingerprints through the FK, not a fingerprint mutation"
+    );
+    assert!(
+        store
+            .fingerprint_metadata(&TrackId(gone.to_string()))
+            .expect("metadata")
+            .is_none(),
+        "the removed Track's fingerprint cascades away"
+    );
+    assert!(
+        store.duplicate_edges().expect("edges").is_empty(),
+        "the removed Track's incident edge cascades away"
+    );
+    assert!(
+        store
+            .fingerprint_metadata(&TrackId(keep.to_string()))
+            .expect("metadata")
+            .is_some()
+    );
+
+    store.clear_library().expect("clear library");
+    assert!(
+        store
+            .all_fingerprint_metadata()
+            .expect("metadata")
+            .is_empty(),
+        "clear_library cascades every fingerprint"
+    );
+    assert!(store.duplicate_edges().expect("edges").is_empty());
+    assert_eq!(
+        fingerprint_gen.current(),
+        fingerprint_before,
+        "clear_library bumps the Library generation, not the fingerprint one"
+    );
+}
+
+#[test]
+fn metadata_and_coverage_reads_never_touch_the_fingerprint_blob_column() {
+    use rusqlite::hooks::{AuthAction, Authorization};
+
+    let (_dir, _path, mut store, _changes_rx) = open_store_with_path();
+    let listed = "m:\\blob\\a.flac";
+    let missing = "m:\\blob\\b.flac";
+    seed_tracks(&mut store, &[listed, missing]);
+    store
+        .apply_fingerprint_batch(&[ready_fingerprint(listed, 1, 1, Some(1), b"payload")])
+        .expect("fingerprint seed");
+    store
+        .apply_match_batch(&[], &[TrackId(listed.to_string())])
+        .expect("mark matched");
+
+    // Watch every SQLite column read on this connection's prepared statements.
+    let reads = Arc::new(std::sync::Mutex::new(Vec::<(String, String)>::new()));
+    let recorded = Arc::clone(&reads);
+    store
+        .with_connection(|conn| {
+            conn.authorizer(Some(move |ctx: rusqlite::hooks::AuthContext<'_>| {
+                if let AuthAction::Read {
+                    table_name,
+                    column_name,
+                } = ctx.action
+                {
+                    recorded
+                        .lock()
+                        .expect("recording reads")
+                        .push((table_name.to_string(), column_name.to_string()));
+                }
+                Authorization::Allow
+            }))?;
+            Ok(())
+        })
+        .expect("registering the SQLite authorizer works");
+
+    // Selection, coverage and edge reads: none may touch the BLOB column.
+    let _ = store
+        .fingerprint_metadata(&TrackId(listed.to_string()))
+        .expect("point metadata read");
+    let _ = store.all_fingerprint_metadata().expect("all metadata read");
+    let _ = store
+        .fingerprint_metadata_under(std::path::Path::new("m:\\blob"))
+        .expect("scoped metadata read");
+    let _ = store.duplicate_edges().expect("edge read");
+
+    let metadata_reads = reads.lock().expect("reads lock").clone();
+    assert!(
+        metadata_reads
+            .iter()
+            .any(|(table, column)| { table == "track_fingerprints" && column == "path" }),
+        "the authorizer must have observed track_fingerprints column reads"
+    );
+    assert!(
+        !metadata_reads
+            .iter()
+            .any(|(table, column)| table == "track_fingerprints" && column == "fingerprint"),
+        "selection, coverage, and edge reads must never load the fingerprint BLOB: {metadata_reads:?}"
+    );
+
+    // The full record read is the one point read that does bring the BLOB in;
+    // observing it proves the authorizer is actually watching column access.
+    reads.lock().expect("reads lock").clear();
+    let record = store
+        .fingerprint_record(&TrackId(listed.to_string()))
+        .expect("record read")
+        .expect("row exists");
+    assert_eq!(record.fingerprint.as_deref(), Some(&b"payload"[..]));
+    let record_reads = reads.lock().expect("reads lock").clone();
+    assert!(
+        record_reads
+            .iter()
+            .any(|(table, column)| table == "track_fingerprints" && column == "fingerprint"),
+        "the full record read must request the fingerprint column: {record_reads:?}"
+    );
+}
+
+// --- Fingerprint store: incremental auto-vacuum and disk reclaim -----------
+
+fn auto_vacuum_mode(store: &SqliteStore) -> i64 {
+    store
+        .with_connection(|conn| conn.query_row("PRAGMA auto_vacuum", [], |row| row.get(0)))
+        .expect("reading auto_vacuum")
+}
+
+fn freelist_count(store: &SqliteStore) -> i64 {
+    store
+        .with_connection(|conn| conn.query_row("PRAGMA freelist_count", [], |row| row.get(0)))
+        .expect("reading freelist_count")
+}
+
+fn page_count(store: &SqliteStore) -> i64 {
+    store
+        .with_connection(|conn| conn.query_row("PRAGMA page_count", [], |row| row.get(0)))
+        .expect("reading page_count")
+}
+
+fn page_size(store: &SqliteStore) -> u64 {
+    let size: i64 = store
+        .with_connection(|conn| conn.query_row("PRAGMA page_size", [], |row| row.get(0)))
+        .expect("reading page_size");
+    u64::try_from(size).expect("page_size is non-negative")
+}
+
+fn checkpoint_truncate(store: &SqliteStore) {
+    store
+        .with_connection(|conn| conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(())))
+        .expect("wal_checkpoint(TRUNCATE) works");
+}
+
+/// Build a database exactly as a pre-feature build left it: migrations 1..=24
+/// recorded with their own derived checksums, schema created, `auto_vacuum`
+/// still SQLite's default NONE (0). Used to prove the one-time conversion.
+fn write_pre_25_store(db_path: &std::path::Path) {
+    let conn = rusqlite::Connection::open(db_path).expect("open raw pre-25 store");
+    conn.execute_batch(
+        "PRAGMA foreign_keys = ON;
+         CREATE TABLE schema_migrations (
+            version INTEGER PRIMARY KEY,
+            checksum TEXT NOT NULL,
+            name TEXT NOT NULL UNIQUE,
+            applied_at INTEGER NOT NULL
+         );",
+    )
+    .expect("creating schema_migrations");
+    for migration in riff_infra::store::migrations::embedded_migrations()
+        .iter()
+        .filter(|migration| migration.version <= 24)
+    {
+        let checksum = migration.checksum();
+        conn.execute_batch("BEGIN;").expect("begin migration tx");
+        conn.execute(
+            "INSERT INTO schema_migrations(version, checksum, name, applied_at)
+             VALUES (?1, ?2, ?3, 0)",
+            rusqlite::params![migration.version, checksum, migration.name],
+        )
+        .expect("record migration row");
+        conn.execute_batch(migration.sql)
+            .expect("apply historical migration");
+        conn.execute_batch("COMMIT;").expect("commit migration tx");
+    }
+    conn.execute(
+        "INSERT INTO library_paths(path) VALUES (?1)",
+        ["m:\\old\\library"],
+    )
+    .expect("seed pre-existing data");
+    let mode: i64 = conn
+        .query_row("PRAGMA auto_vacuum", [], |row| row.get(0))
+        .expect("reading pre-25 auto_vacuum");
+    assert_eq!(
+        mode, 0,
+        "the fixture must carry the pre-feature auto_vacuum mode"
+    );
+}
+
+#[test]
+fn fresh_stores_are_created_in_incremental_auto_vacuum_mode() {
+    let (_dir, db_path, store, _changes_rx) = open_store_with_path();
+    assert_eq!(
+        auto_vacuum_mode(&store),
+        2,
+        "a fresh store must be created with auto_vacuum = INCREMENTAL (2)"
+    );
+    drop(store);
+
+    let (reopen_tx, _reopen_rx) = crossbeam_channel::unbounded::<StoreChanged>();
+    let reopened = SqliteStore::open_and_migrate(&db_path, reopen_tx).unwrap();
+    assert_eq!(
+        auto_vacuum_mode(&reopened),
+        2,
+        "reopening a fresh store keeps incremental auto-vacuum"
+    );
+}
+
+#[test]
+fn opening_a_pre_25_store_converts_to_incremental_auto_vacuum_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("riff.sqlite3");
+    write_pre_25_store(&db_path);
+
+    let (changes_tx, _changes_rx) = crossbeam_channel::unbounded::<StoreChanged>();
+    let mut store = SqliteStore::open_and_migrate(&db_path, changes_tx)
+        .expect("a pre-25 store opens and converts");
+    assert_eq!(
+        auto_vacuum_mode(&store),
+        2,
+        "the first open converts the existing store to incremental auto-vacuum"
+    );
+    let versions: Vec<i64> = store
+        .with_connection(|conn| {
+            let mut stmt =
+                conn.prepare("SELECT version FROM schema_migrations ORDER BY version")?;
+            let rows = stmt.query_map([], |row| row.get::<_, i64>(0))?;
+            rows.collect()
+        })
+        .expect("reading schema_migrations");
+    assert_eq!(
+        versions.last(),
+        Some(&25),
+        "migration 25 applies before the conversion in the same open"
+    );
+    let library_paths: Vec<String> = store
+        .with_connection(|conn| {
+            let mut stmt = conn.prepare("SELECT path FROM library_paths ORDER BY path")?;
+            let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+            rows.collect()
+        })
+        .expect("reading library_paths");
+    assert_eq!(
+        library_paths,
+        vec!["m:\\old\\library".to_string()],
+        "VACUUM preserves the existing store's data"
+    );
+
+    // Create freelist pages after the conversion, then reopen: the second open
+    // must see auto_vacuum already at 2 and skip the VACUUM, leaving the
+    // freelist untouched (a per-launch VACUUM would compact it away).
+    let root = "m:\\old\\library";
+    let track_path = "m:\\old\\library\\big.flac";
+    store
+        .apply_scan_batch(&[library_track(track_path, "Big", None, "Old", None)])
+        .expect("seed track");
+    store
+        .apply_fingerprint_batch(&[ready_fingerprint(
+            track_path,
+            1,
+            10,
+            Some(1),
+            &vec![7_u8; 64 * 1024],
+        )])
+        .expect("seed large fingerprint");
+    assert_eq!(
+        store
+            .clear_under(std::path::Path::new(root))
+            .expect("clear"),
+        1
+    );
+    let freelist_before_reopen = freelist_count(&store);
+    assert!(
+        freelist_before_reopen > 0,
+        "removing the large fingerprint leaves freelist pages for incremental vacuum"
+    );
+    drop(store);
+
+    let (reopen_tx, _reopen_rx) = crossbeam_channel::unbounded::<StoreChanged>();
+    let reopened = SqliteStore::open_and_migrate(&db_path, reopen_tx)
+        .expect("reopening the converted store works");
+    assert_eq!(auto_vacuum_mode(&reopened), 2);
+    assert_eq!(
+        freelist_count(&reopened),
+        freelist_before_reopen,
+        "a store already at auto_vacuum = 2 must not be VACUUMed on every open"
+    );
+}
+
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one test walks clear, checkpoint, bounded vacuum, file size, and reopen end to end"
+)]
+fn clear_under_and_bounded_incremental_vacuum_reclaim_disk_after_checkpoint() {
+    const BATCH_PAGES: u32 = 4;
+    let (_dir, db_path, mut store, _changes_rx) = open_store_with_path();
+    let cleared_root = "m:\\reclaim\\music";
+    let kept_root = "m:\\reclaim\\music2";
+    let cleared_paths: Vec<String> = (0..10)
+        .map(|index| format!("m:\\reclaim\\music\\{index:02}.flac"))
+        .collect();
+    let kept_paths: Vec<String> = (0..10)
+        .map(|index| format!("m:\\reclaim\\music2\\{index:02}.flac"))
+        .collect();
+    let tracks: Vec<Track> = cleared_paths
+        .iter()
+        .chain(kept_paths.iter())
+        .enumerate()
+        .map(|(index, path)| library_track(path, &format!("Track {index}"), None, "Reclaim", None))
+        .collect();
+    store.apply_scan_batch(&tracks).expect("seed tracks");
+
+    // ~24 KB per BLOB: enough pages that a bounded batch cannot reclaim them
+    // all in one call, while keeping the test fast.
+    let mut writes: Vec<FingerprintWrite> = Vec::new();
+    for (index, path) in cleared_paths.iter().chain(kept_paths.iter()).enumerate() {
+        let blob = vec![u8::try_from(index).expect("small index"); 24 * 1024 + index];
+        writes.push(ready_fingerprint(path, 1, 100, Some(1), &blob));
+    }
+    store
+        .apply_fingerprint_batch(&writes)
+        .expect("fingerprints seed");
+    let matched: Vec<TrackId> = cleared_paths
+        .iter()
+        .chain(kept_paths.iter())
+        .map(|path| TrackId(path.clone()))
+        .collect();
+    store
+        .apply_match_batch(
+            &[
+                duplicate_edge(&cleared_paths[0], &kept_paths[0], 0.9),
+                duplicate_edge(&cleared_paths[1], &cleared_paths[2], 0.8),
+                duplicate_edge(&kept_paths[1], &kept_paths[2], 0.7),
+            ],
+            &matched,
+        )
+        .expect("edges seed");
+
+    checkpoint_truncate(&store);
+    let size_before_clear = std::fs::metadata(&db_path)
+        .expect("store file metadata")
+        .len();
+    assert_eq!(
+        u64::try_from(page_count(&store)).expect("page count") * page_size(&store),
+        size_before_clear,
+        "the checkpointed file is exactly its page inventory"
+    );
+
+    assert_eq!(
+        store
+            .clear_under(std::path::Path::new(cleared_root))
+            .expect("clear under the root"),
+        10,
+        "only the cleared root's fingerprint rows are removed"
+    );
+    assert_eq!(
+        store
+            .fingerprint_metadata_under(std::path::Path::new(cleared_root))
+            .expect("scoped metadata"),
+        Vec::new()
+    );
+    assert_eq!(
+        store
+            .fingerprint_metadata_under(std::path::Path::new(kept_root))
+            .expect("sibling metadata")
+            .len(),
+        10,
+        "the sibling root keeps every fingerprint row"
+    );
+    let remaining_edges: Vec<(String, String)> = store
+        .duplicate_edges()
+        .expect("edges")
+        .into_iter()
+        .map(|edge| (edge.track_a.0, edge.track_b.0))
+        .collect();
+    assert_eq!(
+        remaining_edges,
+        vec![(
+            duplicate_edge(&kept_paths[1], &kept_paths[2], 0.7)
+                .track_a
+                .0,
+            duplicate_edge(&kept_paths[1], &kept_paths[2], 0.7)
+                .track_b
+                .0
+        )],
+        "edges touching the cleared root cascade; the sibling's edge survives"
+    );
+
+    let free_after_clear = freelist_count(&store);
+    assert!(
+        free_after_clear > 0,
+        "deleting rows leaves pages on the freelist before vacuum"
+    );
+    checkpoint_truncate(&store);
+    let size_after_clear_checkpoint = std::fs::metadata(&db_path)
+        .expect("store file metadata")
+        .len();
+    assert_eq!(
+        size_after_clear_checkpoint, size_before_clear,
+        "deleting rows alone returns pages to the freelist, not to the OS"
+    );
+
+    assert_eq!(
+        store.incremental_vacuum_pages(0).expect("zero-page vacuum"),
+        VacuumBytes::default(),
+        "a zero-page bound is a no-op"
+    );
+
+    let page_bytes = page_size(&store);
+    let mut total_pages: u64 = 0;
+    let mut total_bytes: u64 = 0;
+    let mut calls = 0_u32;
+    loop {
+        calls += 1;
+        assert!(calls < 10_000, "the bounded vacuum loop must terminate");
+        let reclaimed = store
+            .incremental_vacuum_pages(BATCH_PAGES)
+            .expect("bounded incremental vacuum call");
+        assert!(
+            reclaimed.pages_reclaimed <= BATCH_PAGES,
+            "one call reclaims at most its page bound, got {reclaimed:?}"
+        );
+        assert_eq!(
+            reclaimed.bytes_reclaimed,
+            u64::from(reclaimed.pages_reclaimed) * page_bytes,
+            "reported bytes match the pages reclaimed at the store's page size"
+        );
+        total_pages += u64::from(reclaimed.pages_reclaimed);
+        total_bytes += reclaimed.bytes_reclaimed;
+        if reclaimed.pages_reclaimed == 0 || reclaimed.remaining_free_pages == 0 {
+            break;
+        }
+    }
+    assert!(
+        calls > 1,
+        "a bounded batch reclaims the freed pages across more than one call"
+    );
+    assert!(total_pages > 0, "vacuum reclaimed pages");
+    assert_eq!(
+        total_bytes,
+        total_pages * page_bytes,
+        "the summed reported bytes match the summed page count"
+    );
+    assert_eq!(
+        freelist_count(&store),
+        0,
+        "the bounded loop drains the freelist"
+    );
+
+    checkpoint_truncate(&store);
+    let size_after_vacuum = std::fs::metadata(&db_path)
+        .expect("store file metadata")
+        .len();
+    assert!(
+        size_after_vacuum < size_before_clear,
+        "incremental vacuum plus checkpoint shrinks riff.sqlite3 on disk (before {size_before_clear}, after {size_after_vacuum})"
+    );
+    assert_eq!(
+        size_before_clear - size_after_vacuum,
+        total_bytes,
+        "the file shrank by exactly the reported reclaimed bytes"
+    );
+
+    // The sibling root's rows and payloads survive the clear and the vacuum.
+    let surviving: Vec<FingerprintMetadata> = store
+        .fingerprint_metadata_under(std::path::Path::new(kept_root))
+        .expect("surviving metadata");
+    let mut surviving_paths: Vec<String> = surviving.iter().map(|m| m.path.0.clone()).collect();
+    surviving_paths.sort();
+    let mut expected_paths = kept_paths.clone();
+    expected_paths.sort();
+    assert_eq!(surviving_paths, expected_paths);
+    for metadata in surviving {
+        let kept_index = kept_paths
+            .iter()
+            .position(|path| path == &metadata.path.0)
+            .expect("a surviving path belongs to the kept root");
+        let write_index = kept_paths.len() + kept_index;
+        let record = store
+            .fingerprint_record(&metadata.path)
+            .expect("record read")
+            .expect("surviving row");
+        let blob = record.fingerprint.expect("sibling rows keep their BLOBs");
+        assert_eq!(
+            blob.len(),
+            24 * 1024 + write_index,
+            "the sibling row's BLOB length survives clear and vacuum"
+        );
+        let expected_byte = u8::try_from(write_index).expect("small index");
+        assert!(
+            blob.iter().all(|&byte| byte == expected_byte),
+            "the sibling row's BLOB bytes survive clear and vacuum"
+        );
+    }
+
+    drop(store);
+    let (reopen_tx, _reopen_rx) = crossbeam_channel::unbounded::<StoreChanged>();
+    let reopened =
+        SqliteStore::open_and_migrate(&db_path, reopen_tx).expect("reopening after reclaim works");
+    assert_eq!(auto_vacuum_mode(&reopened), 2);
+    let reopened_kept = reopened
+        .fingerprint_metadata_under(std::path::Path::new(kept_root))
+        .expect("reopened metadata");
+    assert_eq!(
+        reopened_kept.len(),
+        10,
+        "the sibling root persists across reopen after vacuum"
+    );
+    assert!(
+        reopened_kept.iter().all(|metadata| metadata.matched),
+        "the sibling rows' matched flags persist across reopen"
+    );
+    assert_eq!(
+        reopened.duplicate_edges().expect("reopened edges").len(),
+        1,
+        "the sibling edge persists across reopen after vacuum"
+    );
+    assert!(
+        reopened
+            .fingerprint_metadata_under(std::path::Path::new(cleared_root))
+            .expect("reopened cleared metadata")
+            .is_empty()
+    );
 }

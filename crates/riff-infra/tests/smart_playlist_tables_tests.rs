@@ -81,7 +81,7 @@ fn table_info(store: &SqliteStore, table: &str) -> Vec<(String, String, bool, i6
 /// to touch this file's history fixture again — only the count-style
 /// assertions below move with the shipped set.
 fn expected_versions() -> Vec<i64> {
-    (1..=24).collect()
+    (1..=25).collect()
 }
 
 #[test]
@@ -652,7 +652,7 @@ fn test_reopening_a_store_written_by_this_build_reapplies_nothing() {
     );
     assert_eq!(
         count_of(&reopened, "SELECT COUNT(*) FROM schema_migrations"),
-        24,
+        25,
         "no duplicate bookkeeping row"
     );
     assert_eq!(
@@ -686,7 +686,7 @@ fn roll_back_to_019(store: &mut SqliteStore) {
     );
     assert_eq!(
         versions.last(),
-        Some(&24),
+        Some(&25),
         "the rolled-back store forgets only migration 020's row; every other recorded migration stays"
     );
     assert_eq!(

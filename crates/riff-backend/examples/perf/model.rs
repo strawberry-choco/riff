@@ -255,6 +255,7 @@ pub enum FingerprintKind {
 pub enum DuplicatesKind {
     Match { tracks: usize },
     Views { tracks: usize },
+    Clear { tracks: usize },
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -466,7 +467,7 @@ const FINGERPRINT_SPECS: [CaseSpec; 2] = [
     },
 ];
 
-const DUPLICATES_SPECS: [CaseSpec; 2] = [
+const DUPLICATES_SPECS: [CaseSpec; 3] = [
     CaseSpec {
         id: "duplicates.match",
         group: "duplicates",
@@ -478,6 +479,12 @@ const DUPLICATES_SPECS: [CaseSpec; 2] = [
         group: "duplicates",
         suite: Suite::Duplicates,
         kind: CaseKind::Duplicates(DuplicatesKind::Views { tracks: 0 }),
+    },
+    CaseSpec {
+        id: "duplicates.clear",
+        group: "duplicates",
+        suite: Suite::Duplicates,
+        kind: CaseKind::Duplicates(DuplicatesKind::Clear { tracks: 0 }),
     },
 ];
 
@@ -631,19 +638,38 @@ pub fn cases_for_query_tracks(profile: Profile, query_tracks: &[usize]) -> Vec<C
         let CaseKind::Duplicates(kind) = spec.kind else {
             unreachable!("duplicates registry holds only duplicate kinds");
         };
-        for &tracks in profile.duplicates_tracks() {
-            let kind = match kind {
-                DuplicatesKind::Match { .. } => DuplicatesKind::Match { tracks },
-                DuplicatesKind::Views { .. } => DuplicatesKind::Views { tracks },
-            };
-            cases.push(Case::from_spec(
-                CaseSpec {
-                    kind: CaseKind::Duplicates(kind),
-                    ..spec
-                },
-                format!("tracks={tracks}"),
-                tier_for(spec, profile),
-            ));
+        match kind {
+            DuplicatesKind::Clear { .. } => {
+                let tracks = match profile {
+                    Profile::Smoke => 2_000,
+                    Profile::Core | Profile::Full => 10_000,
+                };
+                cases.push(Case::from_spec(
+                    CaseSpec {
+                        kind: CaseKind::Duplicates(DuplicatesKind::Clear { tracks }),
+                        ..spec
+                    },
+                    format!("tracks={tracks}"),
+                    tier_for(spec, profile),
+                ));
+            }
+            DuplicatesKind::Match { .. } | DuplicatesKind::Views { .. } => {
+                for &tracks in profile.duplicates_tracks() {
+                    let kind = match kind {
+                        DuplicatesKind::Match { .. } => DuplicatesKind::Match { tracks },
+                        DuplicatesKind::Views { .. } => DuplicatesKind::Views { tracks },
+                        DuplicatesKind::Clear { .. } => unreachable!("handled above"),
+                    };
+                    cases.push(Case::from_spec(
+                        CaseSpec {
+                            kind: CaseKind::Duplicates(kind),
+                            ..spec
+                        },
+                        format!("tracks={tracks}"),
+                        tier_for(spec, profile),
+                    ));
+                }
+            }
         }
     }
     cases

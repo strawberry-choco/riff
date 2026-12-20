@@ -6,6 +6,7 @@
 use nsh_base::input;
 use nsh_core::prelude::*;
 use riff_backend::app::MutexExt;
+use riff_backend::app::fingerprint_service::FingerprintCommand;
 use std::borrow::Cow;
 use std::time::SystemTime;
 
@@ -181,6 +182,7 @@ fn path_rows(model: Stored<UiModel>, state: UiState) -> AnyElement {
             let watching = row.watching;
             let watch_path = path.clone();
             let rescan_path = path.clone();
+            let clear_path = path.clone();
             let remove_path = path.clone();
             let mut element = view()
                 .flex_row()
@@ -231,6 +233,18 @@ fn path_rows(model: Stored<UiModel>, state: UiState) -> AnyElement {
                 .child(action_row(state, "library-rescan", "Rescan", move || {
                     model.with(|m| m.rt.scans.request_manual(rescan_path.clone()));
                 }))
+                .child(action_row(
+                    state,
+                    "library-clear-analysis",
+                    "Clear analysis data",
+                    move || {
+                        model.with(|m| {
+                            m.rt.fingerprints.submit(FingerprintCommand::ClearAnalysis {
+                                root: clear_path.clone(),
+                            });
+                        });
+                    },
+                ))
                 .child(action_row(state, "library-remove", "Remove", move || {
                     remove_path_row(model, remove_path.clone());
                 }))

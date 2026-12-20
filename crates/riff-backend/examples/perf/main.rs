@@ -66,8 +66,9 @@ only when the metadata suite is requested. The fingerprint and duplicates suites
 the fingerprint extract fixture builds real FLAC/MP3/AAC Tracks from the
 committed Gate 0 corpus, its storage fixture seeds the production fingerprint
 table, and the duplicates suite seeds stored fingerprints with duplicate groups,
-measures production matching within the Gate 0 budgets, and measures the
-Duplicate Tracks projection's first read without reading fingerprint BLOBs.
+measures production matching within the Gate 0 budgets, measures the Duplicate
+Tracks projection's first read without reading fingerprint BLOBs, and measures
+per-path analysis-data clear with bounded disk reclaim on a two-root store.
 
 Exit status is nonzero when any measured case has errors or fails verification.
 ";
@@ -781,7 +782,8 @@ mod tests {
                 "duplicates.match",
                 "duplicates.match",
                 "duplicates.views.first_read",
-                "duplicates.views.first_read"
+                "duplicates.views.first_read",
+                "duplicates.clear"
             ]
         );
         let datasets: Vec<&str> = cases.iter().map(|case| case.dataset.as_str()).collect();
@@ -791,7 +793,8 @@ mod tests {
                 "tracks=10000",
                 "tracks=50000",
                 "tracks=10000",
-                "tracks=50000"
+                "tracks=50000",
+                "tracks=10000"
             ]
         );
         assert!(cases.iter().all(|case| case.tier == "explicit"));

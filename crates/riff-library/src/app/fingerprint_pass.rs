@@ -451,6 +451,17 @@ impl FingerprintPass {
         Ok(coverage_from_metadata(&ids, &rows, self.algorithm_version))
     }
 
+    /// Delete every stored fingerprint row under `root` (folder-prefix
+    /// membership in the store), cascading incident duplicate edges through
+    /// the schema foreign keys, and return the number of rows removed.
+    ///
+    /// The worker's serial clear command calls this after any in-flight pass
+    /// has returned, so no fingerprint for the root can commit after the
+    /// clear.
+    pub fn clear_under(&mut self, root: &Path) -> Result<usize, StoreError> {
+        self.fingerprint_mutations.clear_under(root)
+    }
+
     /// Map one typed fingerprint outcome and the file's stamp to the row
     /// write the store persists.
     fn write_for(

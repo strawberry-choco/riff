@@ -512,6 +512,52 @@ fn status_line(saved: usize, failures: &[String]) -> String {
     )
 }
 
+/// A reclaimed byte count in the status line's compact units: whole bytes
+/// below a kibibyte, one decimal of KB or MB otherwise.
+fn format_reclaimed_bytes(bytes: u64) -> String {
+    const KIB: u64 = 1024;
+    const MIB: u64 = 1024 * 1024;
+    if bytes >= MIB {
+        format!("{}.{} MB", bytes / MIB, (bytes % MIB) * 10 / MIB)
+    } else if bytes >= KIB {
+        format!("{}.{} KB", bytes / KIB, (bytes % KIB) * 10 / KIB)
+    } else {
+        format!("{bytes} bytes")
+    }
+}
+
+/// What one per-path clear outcome says on the Settings status line and in
+/// its settled toast: the failure reason, "nothing to clear", or the removed
+/// Track count and reclaimed bytes.
+fn clear_report_line(
+    report: &riff_backend::app::fingerprint_service::ClearReport,
+) -> (String, riff_backend::app::events::NoticeSeverity) {
+    if let Some(error) = &report.error {
+        return (
+            format!("Could not clear analysis data: {error}"),
+            riff_backend::app::events::NoticeSeverity::Error,
+        );
+    }
+    if report.removed_tracks == 0 {
+        return (
+            "Nothing to clear for this folder".to_owned(),
+            riff_backend::app::events::NoticeSeverity::Info,
+        );
+    }
+    let tracks = if report.removed_tracks == 1 {
+        "1 track".to_owned()
+    } else {
+        format!("{} tracks", report.removed_tracks)
+    };
+    (
+        format!(
+            "Cleared analysis data for {tracks} (reclaimed {})",
+            format_reclaimed_bytes(report.bytes_reclaimed)
+        ),
+        riff_backend::app::events::NoticeSeverity::Success,
+    )
+}
+
 /// What the tick should do about the Duplicate Tracks projection: whether the
 /// stage occupant is open (its scope applies), the stage's scope, and whether
 /// any surface that shows the projection is visible. When not reading, the
@@ -1148,6 +1194,18 @@ fn tick(
             line.push_str(": ");
             line.push_str(&reason);
         }
+        if cache.fingerprint_status.as_deref() != Some(line.as_str()) {
+            cache.fingerprint_status = Some(line.clone());
+            outcome.fingerprint_status = Some(line);
+        }
+    }
+    if let Some(report) = rt.fingerprints.poll_clear() {
+        let (line, severity) = clear_report_line(&report);
+        outcome.settled.push(ToastEvent {
+            severity,
+            title: "Analysis data cleared",
+            body: line.clone(),
+        });
         if cache.fingerprint_status.as_deref() != Some(line.as_str()) {
             cache.fingerprint_status = Some(line.clone());
             outcome.fingerprint_status = Some(line);

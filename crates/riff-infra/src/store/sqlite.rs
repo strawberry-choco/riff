@@ -597,7 +597,15 @@ impl StoreMaintenance for SqliteStore {
             let page_size: i64 = conn.pragma_query_value(None, "page_size", |row| row.get(0))?;
             let pages_before: i64 =
                 conn.pragma_query_value(None, "page_count", |row| row.get(0))?;
-            conn.execute_batch(&format!("PRAGMA incremental_vacuum({pages});"))?;
+            // `PRAGMA incremental_vacuum(N)` produces one result row per page
+            // it reclaims. Stepping only the first row (as a bare `execute`
+            // would) truncates one page per call regardless of N, so the
+            // statement must be stepped to completion for a bounded batch.
+            {
+                let mut statement = conn.prepare(&format!("PRAGMA incremental_vacuum({pages})"))?;
+                let mut rows = statement.query([])?;
+                while rows.next()?.is_some() {}
+            }
             let pages_after: i64 = conn.pragma_query_value(None, "page_count", |row| row.get(0))?;
             let free_after: i64 =
                 conn.pragma_query_value(None, "freelist_count", |row| row.get(0))?;
@@ -609,6 +617,23 @@ impl StoreMaintenance for SqliteStore {
                 bytes_reclaimed: u64::from(pages_reclaimed).saturating_mul(page_size),
                 remaining_free_pages: u32::try_from(free_after.max(0)).unwrap_or(u32::MAX),
             })
+        })
+    }
+
+    /// Checkpoint the write-ahead log into the database and truncate it, so
+    /// pages truncated by the bounded incremental vacuum shrink the on-disk
+    /// `riff.sqlite3` file. A busy WAL returns an error naming the blocking
+    /// checkpoint count instead of claiming the file shrank.
+    fn checkpoint_truncate(&mut self) -> Result<(), StoreError> {
+        self.with_connection(|conn| {
+            let busy: i64 =
+                conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))?;
+            if busy != 0 {
+                return Err(store_refusal(format!(
+                    "WAL checkpoint(TRUNCATE) did not complete: {busy} checkpoint(s) blocked it"
+                )));
+            }
+            Ok(())
         })
     }
 }

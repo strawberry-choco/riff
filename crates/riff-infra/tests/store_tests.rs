@@ -11831,10 +11831,10 @@ fn page_size(store: &SqliteStore) -> u64 {
     u64::try_from(size).expect("page_size is non-negative")
 }
 
-fn checkpoint_truncate(store: &SqliteStore) {
+fn checkpoint_truncate(store: &mut SqliteStore) {
     store
-        .with_connection(|conn| conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(())))
-        .expect("wal_checkpoint(TRUNCATE) works");
+        .checkpoint_truncate()
+        .expect("StoreMaintenance::checkpoint_truncate works");
 }
 
 /// Build a database exactly as a pre-feature build left it: migrations 1..=24
@@ -12032,7 +12032,7 @@ fn clear_under_and_bounded_incremental_vacuum_reclaim_disk_after_checkpoint() {
         )
         .expect("edges seed");
 
-    checkpoint_truncate(&store);
+    checkpoint_truncate(&mut store);
     let size_before_clear = std::fs::metadata(&db_path)
         .expect("store file metadata")
         .len();
@@ -12042,12 +12042,19 @@ fn clear_under_and_bounded_incremental_vacuum_reclaim_disk_after_checkpoint() {
         "the checkpointed file is exactly its page inventory"
     );
 
+    let fingerprint_generation = store.fingerprint_generation();
+    let generation_before_clear = fingerprint_generation.current();
     assert_eq!(
         store
             .clear_under(std::path::Path::new(cleared_root))
             .expect("clear under the root"),
         10,
         "only the cleared root's fingerprint rows are removed"
+    );
+    assert_eq!(
+        fingerprint_generation.current(),
+        generation_before_clear + 1,
+        "the clear commit bumps the fingerprint generation once"
     );
     assert_eq!(
         store
@@ -12087,7 +12094,7 @@ fn clear_under_and_bounded_incremental_vacuum_reclaim_disk_after_checkpoint() {
         free_after_clear > 0,
         "deleting rows leaves pages on the freelist before vacuum"
     );
-    checkpoint_truncate(&store);
+    checkpoint_truncate(&mut store);
     let size_after_clear_checkpoint = std::fs::metadata(&db_path)
         .expect("store file metadata")
         .len();
@@ -12123,6 +12130,16 @@ fn clear_under_and_bounded_incremental_vacuum_reclaim_disk_after_checkpoint() {
         );
         total_pages += u64::from(reclaimed.pages_reclaimed);
         total_bytes += reclaimed.bytes_reclaimed;
+        // Projection-shaped reads stay answerable between bounded batches:
+        // each vacuum call releases the store lock before the next one.
+        assert_eq!(
+            store
+                .fingerprint_metadata_under(std::path::Path::new(kept_root))
+                .expect("sibling metadata between vacuum batches")
+                .len(),
+            10,
+            "the sibling root's rows remain readable between bounded vacuum batches"
+        );
         if reclaimed.pages_reclaimed == 0 || reclaimed.remaining_free_pages == 0 {
             break;
         }
@@ -12132,6 +12149,11 @@ fn clear_under_and_bounded_incremental_vacuum_reclaim_disk_after_checkpoint() {
         "a bounded batch reclaims the freed pages across more than one call"
     );
     assert!(total_pages > 0, "vacuum reclaimed pages");
+    let minimum_calls = total_pages.div_ceil(u64::from(BATCH_PAGES));
+    assert!(
+        u64::from(calls) <= minimum_calls,
+        "each bounded call drains up to its {BATCH_PAGES}-page bound: {total_pages} pages took {calls} calls, expected at most {minimum_calls}"
+    );
     assert_eq!(
         total_bytes,
         total_pages * page_bytes,
@@ -12143,7 +12165,7 @@ fn clear_under_and_bounded_incremental_vacuum_reclaim_disk_after_checkpoint() {
         "the bounded loop drains the freelist"
     );
 
-    checkpoint_truncate(&store);
+    checkpoint_truncate(&mut store);
     let size_after_vacuum = std::fs::metadata(&db_path)
         .expect("store file metadata")
         .len();

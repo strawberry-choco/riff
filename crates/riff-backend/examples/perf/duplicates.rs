@@ -17,6 +17,9 @@ use crate::fixture::{Marker, Workspace, fingerprint_track_path};
 use crate::model::{Case, CaseKind, DuplicatesKind, Measurement};
 use crate::resources::peak_working_set_bytes;
 use riff_backend::app::duplicate_detection::{MATCH_PAGE_SIZE, match_pending_observed};
+use riff_backend::app::fingerprint_service::{
+    CLEAR_VACUUM_BATCH_PAGES, ClearReport, FingerprintCommand, FingerprintService, Fingerprints,
+};
 use riff_backend::app::traits::AudioFingerprinter;
 use riff_backend::app::views::{
     DuplicateCoverage, DuplicateGroupView, DuplicateScope, SessionViews,
@@ -24,10 +27,11 @@ use riff_backend::app::views::{
 use riff_infra::audio::ChromaprintFingerprinter;
 use riff_infra::audio::fingerprinter::CURRENT_ALGORITHM_VERSION;
 use riff_infra::store::SqliteStore;
+use riff_library::app::decode_lane::DecodeLane;
 use riff_persistence::errors::StoreError;
 use riff_persistence::fingerprint::{
     DuplicateEdge, FingerprintMutationStore, FingerprintQueryStore, FingerprintRecord,
-    FingerprintStatus, FingerprintWrite, StoredFingerprint,
+    FingerprintStatus, FingerprintWrite, StoreMaintenance, StoredFingerprint, VacuumBytes,
 };
 use riff_persistence::store::{
     LibraryMutationStore, LibraryQueryStore, PlaylistStore, StoreChanged, StoreGeneration,
@@ -35,8 +39,9 @@ use riff_persistence::store::{
 use riff_persistence::track::{Track, TrackId, TrackMetadata};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
 use std::time::{Duration, Instant};
 
 /// Raw sub-fingerprint count of one synthetic 3-minute Track (about 8.08
@@ -496,6 +501,9 @@ pub fn run_duplicates_suite(
             }
             CaseKind::Duplicates(DuplicatesKind::Views { tracks }) => {
                 measure_views(workspace, case, tracks, runs)?
+            }
+            CaseKind::Duplicates(DuplicatesKind::Clear { tracks }) => {
+                measure_clear(workspace, case, tracks, runs)?
             }
             _ => {
                 return Err(format!(
@@ -969,6 +977,672 @@ fn measure_views(
     Ok(measurement)
 }
 
+// --- duplicates.clear: per-path clear and bounded disk reclaim ------------
+
+/// Copies in every seeded duplicate group of the clear fixture.
+const CLEAR_GROUP_COPIES: usize = 3;
+/// Every duplicate group in the clear fixture starts at a multiple of this
+/// stride within its root.
+const CLEAR_GROUP_STRIDE: usize = 100;
+/// A fresh duplicate-projection read between bounded vacuum batches must
+/// finish under this responsiveness bound.
+const CLEAR_PROJECTION_READ_BUDGET_NS: u64 = 500_000_000;
+
+const CLEAR_NOTES: &str = "production FingerprintService worker clears one 5,000-Track root of a cached 10,000-Track two-root fixture store through clear_under, bounded PRAGMA incremental_vacuum(256) batches, and PRAGMA wal_checkpoint(TRUNCATE); every 100 Tracks in each root holds a seeded 3-copy Duplicate Group (clique edges) and every row carries a distinct ~3-minute-shaped compressed fingerprint BLOB except the seeded copies; each sample copies the fixture store, lets the production worker cancel/clear serially, answers a fresh SessionViews duplicate_groups + duplicate_coverage read between bounded vacuum batches, and verifies exact sibling row/edge/group counts, cleared-root removal, projection coverage, Track survival, and on-disk riff.sqlite3 shrink";
+
+fn clear_roots() -> (PathBuf, PathBuf) {
+    let base = PathBuf::from(crate::fixture::LIBRARY_ROOT);
+    (base.join("cleared"), base.join("keep"))
+}
+
+fn clear_half(tracks: usize) -> usize {
+    tracks / 2
+}
+
+fn clear_group_starts(half: usize) -> Vec<usize> {
+    (0..half)
+        .step_by(CLEAR_GROUP_STRIDE)
+        .filter(|start| start + CLEAR_GROUP_COPIES <= half)
+        .collect()
+}
+
+fn clear_track_place<'a>(
+    index: usize,
+    half: usize,
+    root_a: &'a Path,
+    root_b: &'a Path,
+) -> (&'a Path, usize) {
+    if index < half {
+        (root_a, index)
+    } else {
+        (root_b, index - half)
+    }
+}
+
+fn clear_seeded_edges(half: usize, root_a: &Path, root_b: &Path) -> Vec<DuplicateEdge> {
+    let mut edges = Vec::new();
+    for root in [root_a, root_b] {
+        for start in clear_group_starts(half) {
+            let ids: Vec<TrackId> = (start..start + CLEAR_GROUP_COPIES)
+                .map(|index| TrackId::from_path(&fingerprint_track_path(root, index)))
+                .collect();
+            for left in 0..ids.len() {
+                for right in left + 1..ids.len() {
+                    edges.push(DuplicateEdge {
+                        track_a: ids[left].clone(),
+                        track_b: ids[right].clone(),
+                        confidence: VIEWS_EDGE_CONFIDENCE,
+                        overlap_ratio: VIEWS_EDGE_OVERLAP,
+                    });
+                }
+            }
+        }
+    }
+    edges
+}
+
+fn clear_expected_groups(tracks: usize) -> usize {
+    clear_group_starts(clear_half(tracks)).len()
+}
+
+fn clear_expected_edges(tracks: usize) -> usize {
+    clear_expected_groups(tracks) * (CLEAR_GROUP_COPIES * (CLEAR_GROUP_COPIES - 1) / 2)
+}
+
+#[allow(clippy::too_many_lines)]
+fn build_clear_fixture_db(db_path: &Path, tracks: usize) -> Result<(), String> {
+    let mut store = open_store(db_path)?;
+    let fingerprinter = ChromaprintFingerprinter::new();
+    let (root_a, root_b) = clear_roots();
+    let half = clear_half(tracks);
+    let mut blobs: Vec<Vec<u8>> = Vec::with_capacity(tracks);
+    for index in 0..tracks {
+        let local = if index < half { index } else { index - half };
+        let in_group = local % CLEAR_GROUP_STRIDE;
+        if in_group != 0 && in_group < CLEAR_GROUP_COPIES && index > 0 {
+            blobs.push(blobs[index - 1].clone());
+        } else {
+            let raw = sequence(index as u64);
+            blobs.push(
+                fingerprinter.compress_fingerprint(&raw).map_err(|error| {
+                    format!("cannot compress clear fixture fingerprint: {error}")
+                })?,
+            );
+        }
+    }
+
+    for chunk_start in (0..tracks).step_by(SEED_BATCH_SIZE) {
+        let chunk_end = (chunk_start + SEED_BATCH_SIZE).min(tracks);
+        let mut scan_tracks = Vec::with_capacity(chunk_end - chunk_start);
+        let mut writes = Vec::with_capacity(chunk_end - chunk_start);
+        for (index, blob) in blobs.iter().enumerate().take(chunk_end).skip(chunk_start) {
+            let (root, local) = clear_track_place(index, half, &root_a, &root_b);
+            let path = fingerprint_track_path(root, local);
+            scan_tracks.push(fixture_track(root, local));
+            writes.push(FingerprintWrite {
+                path: TrackId::from_path(&path),
+                algorithm_version: CURRENT_ALGORITHM_VERSION,
+                duration_nanos: Some(180_000_000_000),
+                source_len: 1_000_000,
+                source_mtime_nanos: Some(1_700_000_000_000_000_000),
+                status: FingerprintStatus::Ready,
+                fingerprint: Some(blob.clone()),
+                error: None,
+            });
+        }
+        store
+            .apply_scan_batch(&scan_tracks)
+            .map_err(|error| format!("cannot seed clear fixture Tracks: {error}"))?;
+        store
+            .apply_fingerprint_batch(&writes)
+            .map_err(|error| format!("cannot seed clear fixture fingerprints: {error}"))?;
+    }
+    let edges = clear_seeded_edges(half, &root_a, &root_b);
+    if !edges.is_empty() {
+        store
+            .apply_match_batch(&edges, &[])
+            .map_err(|error| format!("cannot seed clear fixture edges: {error}"))?;
+    }
+    let matched_paths: Vec<TrackId> = (0..tracks)
+        .map(|index| {
+            let (root, local) = clear_track_place(index, half, &root_a, &root_b);
+            TrackId::from_path(&fingerprint_track_path(root, local))
+        })
+        .collect();
+    for chunk in matched_paths.chunks(VIEWS_MATCH_BATCH) {
+        store
+            .apply_match_batch(&[], chunk)
+            .map_err(|error| format!("cannot mark clear fixture Tracks matched: {error}"))?;
+    }
+    store
+        .with_connection(|conn| conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)"))
+        .map_err(|error| format!("cannot checkpoint the clear fixture store: {error}"))?;
+    Ok(())
+}
+
+fn ensure_clear_fixture(workspace: &Workspace, tracks: usize) -> Result<PathBuf, String> {
+    let marker = Marker::new(
+        "duplicates-clear",
+        tracks,
+        Some("two-roots-3min-xorshift-v1"),
+    );
+    let dir =
+        workspace.ensure_fixture_cached(&format!("duplicates-clear-{tracks}"), &marker, |tmp| {
+            build_clear_fixture_db(&tmp.join("riff.sqlite3"), tracks)
+        })?;
+    Ok(dir.join("riff.sqlite3"))
+}
+
+fn elapsed_ns(start: Instant) -> u64 {
+    u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX)
+}
+
+fn session_views_over(store: &SqliteStore) -> SessionViews {
+    let mut views = SessionViews::new(
+        Box::new(store.clone()) as Box<dyn LibraryQueryStore>,
+        Box::new(store.clone()) as Box<dyn PlaylistStore>,
+        Box::new(store.clone()) as Box<dyn FingerprintQueryStore>,
+    );
+    views.set_fingerprint_algorithm_version(CURRENT_ALGORITHM_VERSION);
+    views
+}
+
+#[derive(Debug, Clone, Copy)]
+struct VacuumCall {
+    requested_pages: u32,
+    call_ns: u64,
+    bytes_reclaimed: u64,
+    remaining_free_pages: u32,
+}
+
+#[derive(Debug, Clone, Default)]
+struct ClearMetrics {
+    clear_tx_ns: u64,
+    clear_removed: usize,
+    vacuum_calls: Vec<VacuumCall>,
+    total_vacuum_bytes: u64,
+    checkpoint_ns: u64,
+    projection_reads: usize,
+    max_projection_read_ns: u64,
+    projection_group_counts: Vec<usize>,
+    projection_coverages: Vec<DuplicateCoverage>,
+}
+
+struct TimedMutations {
+    store: SqliteStore,
+    metrics: Arc<Mutex<ClearMetrics>>,
+}
+
+impl FingerprintMutationStore for TimedMutations {
+    fn apply_fingerprint_batch(
+        &mut self,
+        writes: &[FingerprintWrite],
+    ) -> Result<usize, StoreError> {
+        self.store.apply_fingerprint_batch(writes)
+    }
+
+    fn apply_match_batch(
+        &mut self,
+        edges: &[DuplicateEdge],
+        matched_paths: &[TrackId],
+    ) -> Result<usize, StoreError> {
+        self.store.apply_match_batch(edges, matched_paths)
+    }
+
+    fn clear_under(&mut self, root: &Path) -> Result<usize, StoreError> {
+        let start = Instant::now();
+        let result = self.store.clear_under(root);
+        let elapsed = elapsed_ns(start);
+        let mut metrics = self
+            .metrics
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        metrics.clear_tx_ns = elapsed;
+        if let Ok(removed) = &result {
+            metrics.clear_removed = *removed;
+        }
+        result
+    }
+}
+
+struct TimedMaintenance {
+    store: SqliteStore,
+    metrics: Arc<Mutex<ClearMetrics>>,
+}
+
+impl StoreMaintenance for TimedMaintenance {
+    fn incremental_vacuum_pages(&mut self, pages: u32) -> Result<VacuumBytes, StoreError> {
+        let start = Instant::now();
+        let result = self.store.incremental_vacuum_pages(pages);
+        let call_ns = elapsed_ns(start);
+        {
+            let mut metrics = self
+                .metrics
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            match &result {
+                Ok(reclaimed) => {
+                    metrics.total_vacuum_bytes = metrics
+                        .total_vacuum_bytes
+                        .saturating_add(reclaimed.bytes_reclaimed);
+                    metrics.vacuum_calls.push(VacuumCall {
+                        requested_pages: pages,
+                        call_ns,
+                        bytes_reclaimed: reclaimed.bytes_reclaimed,
+                        remaining_free_pages: reclaimed.remaining_free_pages,
+                    });
+                }
+                Err(_) => metrics.vacuum_calls.push(VacuumCall {
+                    requested_pages: pages,
+                    call_ns,
+                    bytes_reclaimed: 0,
+                    remaining_free_pages: 0,
+                }),
+            }
+        }
+        // The bounded vacuum call has released the store lock: a fresh
+        // duplicate projection read proves projections stay answerable
+        // between reclaim batches.
+        let read_start = Instant::now();
+        let mut views = session_views_over(&self.store);
+        let groups = views.duplicate_groups(&DuplicateScope::All);
+        let coverage = views.duplicate_coverage(&DuplicateScope::All);
+        let read_ns = elapsed_ns(read_start);
+        {
+            let mut metrics = self
+                .metrics
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            metrics.projection_reads += 1;
+            metrics.max_projection_read_ns = metrics.max_projection_read_ns.max(read_ns);
+            metrics.projection_group_counts.push(groups.len());
+            metrics.projection_coverages.push(coverage);
+        }
+        result
+    }
+
+    fn checkpoint_truncate(&mut self) -> Result<(), StoreError> {
+        let start = Instant::now();
+        let result = self.store.checkpoint_truncate();
+        let elapsed = elapsed_ns(start);
+        self.metrics
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .checkpoint_ns = elapsed;
+        result
+    }
+}
+
+struct ClearOutcome {
+    total_ns: u64,
+    clear_tx_ns: u64,
+    longest_vacuum_batch_ns: u64,
+    checkpoint_ns: u64,
+    longest_lock_ns: u64,
+    vacuum_batches: usize,
+    vacuum_batch_pages: u32,
+    bytes_reclaimed: u64,
+    file_shrink_bytes: u64,
+    size_before: u64,
+    size_after: u64,
+    removed_fingerprint_rows: usize,
+    surviving_fingerprint_rows: usize,
+    surviving_edges: usize,
+    surviving_groups: usize,
+    tracks_total: usize,
+    projection_reads: usize,
+    max_projection_read_ns: u64,
+    coverage: DuplicateCoverage,
+}
+
+#[allow(clippy::too_many_lines)]
+fn clear_trial(
+    workspace: &Workspace,
+    fixture_db: &Path,
+    tracks: usize,
+) -> Result<ClearOutcome, String> {
+    let dir = workspace.scratch_dir("perf-duplicates-clear-")?;
+    let db_path = dir.path().join("riff.sqlite3");
+    std::fs::copy(fixture_db, &db_path)
+        .map_err(|error| format!("cannot copy clear fixture store: {error}"))?;
+    let store = open_store(&db_path)?;
+    let (root_cleared, root_sibling) = clear_roots();
+    let half = clear_half(tracks);
+    let expected_groups = clear_expected_groups(tracks);
+    let expected_edges = clear_expected_edges(tracks);
+    let expected_coverage = DuplicateCoverage {
+        total: tracks,
+        analyzed: half,
+        matched: half,
+        pending_fingerprint: half,
+        pending_match: 0,
+        too_short: 0,
+        failed: 0,
+    };
+    let size_before = std::fs::metadata(&db_path)
+        .map_err(|error| format!("cannot read the clear fixture store size: {error}"))?
+        .len();
+
+    let metrics = Arc::new(Mutex::new(ClearMetrics::default()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let cancel = Arc::new(AtomicBool::new(false));
+    let progress = Arc::new(Mutex::new((0, 0)));
+    let (service, worker) = FingerprintService::new(
+        Box::new(ChromaprintFingerprinter::new()),
+        Box::new(store.clone()) as Box<dyn LibraryQueryStore + Send>,
+        Box::new(store.clone()) as Box<dyn FingerprintQueryStore + Send>,
+        Box::new(TimedMutations {
+            store: store.clone(),
+            metrics: Arc::clone(&metrics),
+        }) as Box<dyn FingerprintMutationStore + Send>,
+        Box::new(TimedMaintenance {
+            store: store.clone(),
+            metrics: Arc::clone(&metrics),
+        }) as Box<dyn StoreMaintenance + Send>,
+        CURRENT_ALGORITHM_VERSION,
+        DecodeLane::new(),
+        Arc::clone(&cancel),
+        Arc::clone(&stop),
+        progress,
+    );
+    let worker_handle = thread::spawn(move || worker.run());
+    let start = Instant::now();
+    service.submit(FingerprintCommand::ClearAnalysis {
+        root: root_cleared.clone(),
+    });
+    let report: ClearReport = loop {
+        if let Some(report) = service.poll_clear() {
+            break report;
+        }
+        if start.elapsed() > Duration::from_secs(120) {
+            stop.store(true, Ordering::Relaxed);
+            let _ = worker_handle.join();
+            return Err("the per-path clear did not settle within 120 s".to_string());
+        }
+        thread::sleep(Duration::from_millis(1));
+    };
+    let total_ns = elapsed_ns(start);
+    stop.store(true, Ordering::Relaxed);
+    worker_handle
+        .join()
+        .map_err(|_| "the fingerprint worker panicked during the clear".to_string())?;
+    let metrics = metrics
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    let size_after = std::fs::metadata(&db_path)
+        .map_err(|error| format!("cannot read the post-clear store size: {error}"))?
+        .len();
+    let file_shrink_bytes = size_before.saturating_sub(size_after);
+
+    if let Some(error) = &report.error {
+        return Err(format!("clear reported a failure: {error}"));
+    }
+    if report.root != root_cleared {
+        return Err(format!(
+            "clear report names {}, expected {}",
+            report.root.display(),
+            root_cleared.display()
+        ));
+    }
+    if report.removed_tracks != half || metrics.clear_removed != half {
+        return Err(format!(
+            "clear removed {} (transaction {}) rows, expected {half}",
+            report.removed_tracks, metrics.clear_removed
+        ));
+    }
+    if size_after >= size_before || file_shrink_bytes == 0 {
+        return Err(format!(
+            "riff.sqlite3 did not shrink after clear and checkpoint (before {size_before}, after {size_after})"
+        ));
+    }
+    if metrics.vacuum_calls.is_empty() || report.vacuum_batches != metrics.vacuum_calls.len() {
+        return Err(format!(
+            "vacuum calls {:?} disagree with report batches {}",
+            metrics.vacuum_calls.len(),
+            report.vacuum_batches
+        ));
+    }
+    if metrics
+        .vacuum_calls
+        .iter()
+        .any(|call| call.requested_pages != CLEAR_VACUUM_BATCH_PAGES)
+    {
+        return Err(format!(
+            "a bounded vacuum call requested a page count other than {CLEAR_VACUUM_BATCH_PAGES}"
+        ));
+    }
+    let summed_call_bytes = metrics
+        .vacuum_calls
+        .iter()
+        .fold(0u64, |sum, call| sum.saturating_add(call.bytes_reclaimed));
+    if metrics.total_vacuum_bytes != report.bytes_reclaimed
+        || summed_call_bytes != report.bytes_reclaimed
+        || report.bytes_reclaimed == 0
+    {
+        return Err(format!(
+            "reported {} reclaimed bytes disagree with the summed bounded batches {} ({summed_call_bytes})",
+            report.bytes_reclaimed, metrics.total_vacuum_bytes
+        ));
+    }
+    if metrics
+        .vacuum_calls
+        .last()
+        .is_some_and(|call| call.remaining_free_pages != 0)
+    {
+        return Err(format!(
+            "the bounded vacuum stopped with {} free pages remaining",
+            metrics
+                .vacuum_calls
+                .last()
+                .map_or(0, |call| call.remaining_free_pages)
+        ));
+    }
+    if metrics.checkpoint_ns == 0 {
+        return Err("the clear did not checkpoint the store".to_string());
+    }
+    if metrics.projection_reads != metrics.vacuum_calls.len() || metrics.projection_reads == 0 {
+        return Err(format!(
+            "only {} projection reads ran between {} vacuum batches",
+            metrics.projection_reads,
+            metrics.vacuum_calls.len()
+        ));
+    }
+    if metrics.max_projection_read_ns > CLEAR_PROJECTION_READ_BUDGET_NS {
+        return Err(format!(
+            "a projection read between vacuum batches took {} ms, over the {} ms bound",
+            metrics.max_projection_read_ns / 1_000_000,
+            CLEAR_PROJECTION_READ_BUDGET_NS / 1_000_000
+        ));
+    }
+    if metrics
+        .projection_group_counts
+        .iter()
+        .any(|&count| count != expected_groups)
+    {
+        return Err(format!(
+            "a projection read between vacuum batches returned {:?} groups, expected {expected_groups}",
+            metrics.projection_group_counts
+        ));
+    }
+    if metrics
+        .projection_coverages
+        .iter()
+        .any(|&coverage| coverage != expected_coverage)
+    {
+        return Err(format!(
+            "a projection read between vacuum batches returned coverage {:?}, expected {expected_coverage:?}",
+            metrics.projection_coverages
+        ));
+    }
+
+    let cleared_rows = store
+        .fingerprint_metadata_under(&root_cleared)
+        .map_err(|error| format!("cannot read cleared-root rows: {error}"))?;
+    if !cleared_rows.is_empty() {
+        return Err(format!(
+            "{} fingerprint rows remain under the cleared root",
+            cleared_rows.len()
+        ));
+    }
+    let surviving_rows = store
+        .fingerprint_metadata_under(&root_sibling)
+        .map_err(|error| format!("cannot read sibling-root rows: {error}"))?;
+    if surviving_rows.len() != half {
+        return Err(format!(
+            "sibling root holds {} fingerprint rows, expected {half}",
+            surviving_rows.len()
+        ));
+    }
+    let total_rows = store
+        .all_fingerprint_metadata()
+        .map_err(|error| format!("cannot read all fingerprint rows: {error}"))?;
+    if total_rows.len() != half {
+        return Err(format!(
+            "store holds {} fingerprint rows after clear, expected {half}",
+            total_rows.len()
+        ));
+    }
+    let surviving_edges = store
+        .duplicate_edges()
+        .map_err(|error| format!("cannot read surviving duplicate edges: {error}"))?;
+    if surviving_edges.len() != expected_edges {
+        return Err(format!(
+            "sibling root holds {} duplicate edges, expected {expected_edges}",
+            surviving_edges.len()
+        ));
+    }
+    let tracks_after = store
+        .all_track_ids()
+        .map_err(|error| format!("cannot read surviving tracks: {error}"))?;
+    if tracks_after.len() != tracks {
+        return Err(format!(
+            "{} Tracks survived the clear, expected {tracks}",
+            tracks_after.len()
+        ));
+    }
+    let mut final_views = session_views_over(&store);
+    let final_groups = final_views.duplicate_groups(&DuplicateScope::All);
+    let final_coverage = final_views.duplicate_coverage(&DuplicateScope::All);
+    if final_groups.len() != expected_groups
+        || final_groups
+            .iter()
+            .any(|group| group.copy_count() != CLEAR_GROUP_COPIES)
+    {
+        return Err(format!(
+            "final duplicate projection returned {} groups, expected {expected_groups} of {CLEAR_GROUP_COPIES} copies",
+            final_groups.len()
+        ));
+    }
+    if final_coverage != expected_coverage {
+        return Err(format!(
+            "final duplicate coverage is {final_coverage:?}, expected {expected_coverage:?}"
+        ));
+    }
+
+    let longest_vacuum_batch_ns = metrics
+        .vacuum_calls
+        .iter()
+        .map(|call| call.call_ns)
+        .max()
+        .unwrap_or(0);
+    let mut longest_lock_ns = metrics.clear_tx_ns.max(metrics.checkpoint_ns);
+    for call in &metrics.vacuum_calls {
+        longest_lock_ns = longest_lock_ns.max(call.call_ns);
+    }
+    if longest_lock_ns == 0 {
+        return Err("the clear measured no store lock time".to_string());
+    }
+    Ok(ClearOutcome {
+        total_ns,
+        clear_tx_ns: metrics.clear_tx_ns,
+        longest_vacuum_batch_ns,
+        checkpoint_ns: metrics.checkpoint_ns,
+        longest_lock_ns,
+        vacuum_batches: report.vacuum_batches,
+        vacuum_batch_pages: metrics
+            .vacuum_calls
+            .first()
+            .map_or(0, |call| call.requested_pages),
+        bytes_reclaimed: report.bytes_reclaimed,
+        file_shrink_bytes,
+        size_before,
+        size_after,
+        removed_fingerprint_rows: report.removed_tracks,
+        surviving_fingerprint_rows: surviving_rows.len(),
+        surviving_edges: surviving_edges.len(),
+        surviving_groups: final_groups.len(),
+        tracks_total: tracks_after.len(),
+        projection_reads: metrics.projection_reads,
+        max_projection_read_ns: metrics.max_projection_read_ns,
+        coverage: final_coverage,
+    })
+}
+
+fn measure_clear(
+    workspace: &Workspace,
+    case: &Case,
+    tracks: usize,
+    runs: usize,
+) -> Result<Measurement, String> {
+    let fixture_db = ensure_clear_fixture(workspace, tracks)?;
+    let mut samples = Vec::with_capacity(runs);
+    let mut errors = 0usize;
+    let mut last: Option<ClearOutcome> = None;
+    for _ in 0..runs {
+        match clear_trial(workspace, &fixture_db, tracks) {
+            Ok(outcome) => {
+                samples.push(outcome.total_ns);
+                last = Some(outcome);
+            }
+            Err(error) => {
+                errors += 1;
+                eprintln!("# {} trial failed: {error}", case.id);
+            }
+        }
+    }
+    let work = Some(u64::try_from(tracks).unwrap_or(u64::MAX));
+    let mut measurement = Measurement::from_samples(
+        case,
+        samples,
+        errors,
+        runs,
+        work,
+        Some("tracks"),
+        CLEAR_NOTES,
+    );
+    if let Some(outcome) = last {
+        measurement.result_bytes = Some(outcome.bytes_reclaimed);
+        measurement.notes = format!(
+            "{CLEAR_NOTES}; tracks={tracks}; removed_fingerprint_rows={}; surviving_fingerprint_rows={}; surviving_edges={}; surviving_groups={}; surviving_tracks={}; clear_transaction_ms={}; longest_vacuum_batch_ms={}; checkpoint_ms={}; longest_store_lock_ms={}; vacuum_batches={}; vacuum_batch_pages={}; vacuum_batch_pages_constant={CLEAR_VACUUM_BATCH_PAGES}; bytes_reclaimed={}; file_size_before={}; file_size_after={}; file_shrink_bytes={}; checkpoint_after_clear=true; projection_reads_between_batches={}; max_projection_read_ms={}; coverage_total={}; coverage_analyzed={}; coverage_matched={}; coverage_pending_fingerprint={}; coverage_pending_match={}; coverage_failed={}",
+            outcome.removed_fingerprint_rows,
+            outcome.surviving_fingerprint_rows,
+            outcome.surviving_edges,
+            outcome.surviving_groups,
+            outcome.tracks_total,
+            outcome.clear_tx_ns / 1_000_000,
+            outcome.longest_vacuum_batch_ns / 1_000_000,
+            outcome.checkpoint_ns / 1_000_000,
+            outcome.longest_lock_ns / 1_000_000,
+            outcome.vacuum_batches,
+            outcome.vacuum_batch_pages,
+            outcome.bytes_reclaimed,
+            outcome.size_before,
+            outcome.size_after,
+            outcome.file_shrink_bytes,
+            outcome.projection_reads,
+            outcome.max_projection_read_ns / 1_000_000,
+            outcome.coverage.total,
+            outcome.coverage.analyzed,
+            outcome.coverage.matched,
+            outcome.coverage.pending_fingerprint,
+            outcome.coverage.pending_match,
+            outcome.coverage.failed,
+        );
+    }
+    Ok(measurement)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1070,5 +1744,30 @@ mod tests {
                 blob.len()
             );
         }
+    }
+
+    #[test]
+    fn clear_seed_groups_and_edges_split_evenly_across_two_roots() {
+        let (root_a, root_b) = clear_roots();
+        assert_eq!(clear_half(10_000), 5_000);
+        assert_eq!(clear_expected_groups(10_000), 50);
+        assert_eq!(clear_expected_edges(10_000), 150);
+        let edges = clear_seeded_edges(5_000, &root_a, &root_b);
+        assert_eq!(edges.len(), 300);
+        assert!(edges.iter().all(|edge| edge.track_a.0 < edge.track_b.0));
+        let root_a = root_a.to_string_lossy();
+        let root_b = root_b.to_string_lossy();
+        assert!(
+            edges[..150]
+                .iter()
+                .all(|edge| edge.track_a.0.contains(root_a.as_ref())),
+            "the first half of the seeded edges belongs to the cleared root"
+        );
+        assert!(
+            edges[150..]
+                .iter()
+                .all(|edge| edge.track_a.0.contains(root_b.as_ref())),
+            "the second half of the seeded edges belongs to the sibling root"
+        );
     }
 }

@@ -12,7 +12,7 @@ mod tests {
     use riff_backend::app::projection::DEFAULT_ALGORITHM_VERSION;
     use riff_backend::app::store::{
         DuplicateEdge, FingerprintMutationStore, FingerprintQueryStore, LibraryMutationStore,
-        StoreChanged,
+        LibraryQueryStore, StoreChanged, StoreMaintenance,
     };
     use riff_backend::app::traits::AudioFingerprinter;
     use riff_backend::app::views::{
@@ -819,6 +819,160 @@ mod tests {
             "the pair across the page boundary"
         );
         assert_eq!(store.duplicate_edges().expect("edges").len(), 1);
+    }
+
+    #[test]
+    fn clear_under_one_root_bumps_generation_updates_projection_and_survives_bounded_vacuum() {
+        let (dir, mut store) = fresh_store();
+        let root_a = PathBuf::from("C:/music/a");
+        let root_b = PathBuf::from("C:/music/b");
+        let a_paths: Vec<PathBuf> = (0..3)
+            .map(|index| root_a.join(format!("a{index}.flac")))
+            .collect();
+        let b_paths: Vec<PathBuf> = (0..2)
+            .map(|index| root_b.join(format!("b{index}.flac")))
+            .collect();
+        for (index, path) in a_paths.iter().enumerate() {
+            seed_track(&mut store, path, &format!("A{index}"));
+        }
+        for (index, path) in b_paths.iter().enumerate() {
+            seed_track(&mut store, path, &format!("B{index}"));
+        }
+        for path in &a_paths {
+            seed_raw_blob(&mut store, path, vec![0x11; 32 * 1024]);
+        }
+        for path in &b_paths {
+            seed_raw_blob(&mut store, path, vec![0x22; 32 * 1024]);
+        }
+        let mut edges = Vec::new();
+        for left in 0..a_paths.len() {
+            for right in left + 1..a_paths.len() {
+                let first = TrackId::from_path(&a_paths[left]);
+                let second = TrackId::from_path(&a_paths[right]);
+                let (track_a, track_b) = if first.0 <= second.0 {
+                    (first, second)
+                } else {
+                    (second, first)
+                };
+                edges.push(DuplicateEdge {
+                    track_a,
+                    track_b,
+                    confidence: 0.9,
+                    overlap_ratio: 0.8,
+                });
+            }
+        }
+        edges.push(DuplicateEdge {
+            track_a: TrackId::from_path(&b_paths[0]),
+            track_b: TrackId::from_path(&b_paths[1]),
+            confidence: 0.9,
+            overlap_ratio: 0.8,
+        });
+        let matched: Vec<TrackId> = a_paths
+            .iter()
+            .chain(b_paths.iter())
+            .map(|path| TrackId::from_path(path))
+            .collect();
+        store
+            .apply_match_batch(&edges, &matched)
+            .expect("seed duplicate edges");
+        store
+            .checkpoint_truncate()
+            .expect("checkpoint before measuring");
+
+        let db_path = dir.path().join("riff.sqlite3");
+        let size_before = std::fs::metadata(&db_path).expect("db metadata").len();
+        let mut views = views_over(&store);
+        assert_eq!(views.duplicate_groups(&DuplicateScope::All).len(), 2);
+        let before_coverage = views.duplicate_coverage(&DuplicateScope::All);
+        assert_eq!(before_coverage.total, 5);
+        assert_eq!(before_coverage.analyzed, 5);
+
+        let generation = store.fingerprint_generation();
+        let before = generation.current();
+        assert_eq!(store.clear_under(&root_a).expect("clear root a"), 3);
+        assert_eq!(
+            generation.current(),
+            before + 1,
+            "the clear commit bumps the fingerprint generation once"
+        );
+        let after_clear = views.duplicate_groups(&DuplicateScope::All);
+        assert_eq!(
+            after_clear.len(),
+            1,
+            "the cleared root's groups drop while the sibling root's group remains"
+        );
+        assert_eq!(after_clear[0].copy_count(), 2);
+        let after_coverage = views.duplicate_coverage(&DuplicateScope::All);
+        assert_eq!(
+            after_coverage,
+            DuplicateCoverage {
+                total: 5,
+                analyzed: 2,
+                matched: 2,
+                pending_fingerprint: 3,
+                pending_match: 0,
+                too_short: 0,
+                failed: 0,
+            }
+        );
+
+        let mut reclaimed_bytes = 0u64;
+        let mut batches = 0usize;
+        loop {
+            batches += 1;
+            assert!(batches < 256, "bounded vacuum must terminate");
+            let reclaimed = store
+                .incremental_vacuum_pages(16)
+                .expect("bounded incremental vacuum");
+            reclaimed_bytes += reclaimed.bytes_reclaimed;
+            let groups = views.duplicate_groups(&DuplicateScope::All);
+            assert_eq!(
+                groups.len(),
+                1,
+                "the projection stays answerable between vacuum batches"
+            );
+            assert_eq!(
+                views.duplicate_coverage(&DuplicateScope::All),
+                after_coverage
+            );
+            if reclaimed.pages_reclaimed == 0 || reclaimed.remaining_free_pages == 0 {
+                break;
+            }
+        }
+        assert!(reclaimed_bytes > 0, "the clear freed pages for vacuum");
+        store
+            .checkpoint_truncate()
+            .expect("checkpoint after vacuum");
+        let size_after = std::fs::metadata(&db_path).expect("db metadata").len();
+        assert!(
+            size_after < size_before,
+            "riff.sqlite3 shrank on disk after clear, vacuum, and checkpoint (before {size_before}, after {size_after})"
+        );
+        assert!(
+            store
+                .fingerprint_metadata_under(&root_a)
+                .expect("cleared metadata")
+                .is_empty()
+        );
+        assert_eq!(
+            store
+                .fingerprint_metadata_under(&root_b)
+                .expect("sibling metadata")
+                .len(),
+            2,
+            "the sibling root's fingerprint rows survive"
+        );
+        assert_eq!(
+            store.duplicate_edges().expect("edges").len(),
+            1,
+            "only the sibling root's edge survives"
+        );
+        assert_eq!(
+            store.all_track_ids().expect("tracks").len(),
+            5,
+            "clearing generated data never removes Tracks"
+        );
     }
 
     #[test]

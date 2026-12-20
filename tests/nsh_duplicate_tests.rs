@@ -8,7 +8,7 @@
 //! `SessionViews` so the projection is the real one.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -20,13 +20,15 @@ use nsh_engine::{EngineConfig, Root};
 use nsh_testing::Headless;
 use riff_backend::app::MutexExt;
 use riff_backend::app::StubThumbnailCache;
+use riff_backend::app::errors::StoreError;
 use riff_backend::app::events::BackendEvents;
 use riff_backend::app::fingerprint_pass::FingerprintPassReport;
-use riff_backend::app::fingerprint_service::{FingerprintCommand, Fingerprints};
+use riff_backend::app::fingerprint_service::{ClearReport, FingerprintCommand, Fingerprints};
 use riff_backend::app::preferences::Preferences;
 use riff_backend::app::state::{LibrarySession, PlaybackSession};
 use riff_backend::app::store::{
-    DuplicateEdge, FingerprintMetadata, FingerprintStatus, LibraryCounts, StoreChanged,
+    DuplicateEdge, FingerprintMetadata, FingerprintQueryStore, FingerprintRecord,
+    FingerprintStatus, LibraryCounts, StoreChanged, StoreGeneration, StoredFingerprint,
 };
 use riff_backend::app::transport::ChannelTransport;
 use riff_backend::app::views::SessionViews;
@@ -53,6 +55,13 @@ struct DupFingerprints {
     running: Arc<AtomicBool>,
     progress: Arc<Mutex<(usize, usize)>>,
     reports: Arc<Mutex<Vec<FingerprintPassReport>>>,
+    clears: Arc<Mutex<Vec<ClearReport>>>,
+}
+
+impl DupFingerprints {
+    fn serve_clear(&self, report: ClearReport) {
+        self.clears.lock_or_recover().push(report);
+    }
 }
 
 impl Fingerprints for DupFingerprints {
@@ -73,8 +82,158 @@ impl Fingerprints for DupFingerprints {
             Some(reports.remove(0))
         }
     }
+    fn poll_clear(&self) -> Option<ClearReport> {
+        let mut clears = self.clears.lock_or_recover();
+        if clears.is_empty() {
+            None
+        } else {
+            Some(clears.remove(0))
+        }
+    }
     fn poll_progress(&self) -> (usize, usize) {
         *self.progress.lock_or_recover()
+    }
+}
+
+/// A mutable fingerprint query double shared by `SessionViews` and the probe:
+/// serving a clear report also removes that root's rows and edges and bumps
+/// the fingerprint generation, so the pump's projection refresh is observable.
+#[derive(Clone)]
+struct SharedFingerprints {
+    state: Arc<Mutex<SharedFingerprintState>>,
+}
+
+struct SharedFingerprintState {
+    metadata: Vec<FingerprintMetadata>,
+    edges: Vec<DuplicateEdge>,
+    generation: StoreGeneration,
+}
+
+impl SharedFingerprints {
+    fn new(metadata: Vec<FingerprintMetadata>, edges: Vec<DuplicateEdge>) -> Self {
+        Self {
+            state: Arc::new(Mutex::new(SharedFingerprintState {
+                metadata,
+                edges,
+                generation: StoreGeneration::new(),
+            })),
+        }
+    }
+
+    fn clear_under(&self, root: &Path) -> usize {
+        let root_text = root.to_string_lossy();
+        let trimmed = root_text.trim_end_matches(['/', '\\']);
+        let slash = format!("{trimmed}/");
+        let backslash = format!("{trimmed}\\");
+        let under = |path: &str| {
+            path == trimmed || path.starts_with(&slash) || path.starts_with(&backslash)
+        };
+        let mut state = self.state.lock_or_recover();
+        let before = state.metadata.len();
+        state.metadata.retain(|row| !under(&row.path.0));
+        let remaining: std::collections::HashSet<String> = state
+            .metadata
+            .iter()
+            .map(|row| row.path.0.clone())
+            .collect();
+        state.edges.retain(|edge| {
+            remaining.contains(&edge.track_a.0) && remaining.contains(&edge.track_b.0)
+        });
+        let removed = before - state.metadata.len();
+        if removed > 0 {
+            state.generation.bump();
+        }
+        removed
+    }
+}
+
+impl FingerprintQueryStore for SharedFingerprints {
+    fn fingerprint_generation(&self) -> StoreGeneration {
+        self.state.lock_or_recover().generation.clone()
+    }
+
+    fn fingerprint_record(&self, path: &TrackId) -> Result<Option<FingerprintRecord>, StoreError> {
+        let state = self.state.lock_or_recover();
+        Ok(state
+            .metadata
+            .iter()
+            .find(|row| &row.path == path)
+            .map(|row| FingerprintRecord {
+                path: row.path.clone(),
+                algorithm_version: row.algorithm_version,
+                duration_nanos: row.duration_nanos,
+                source_len: row.source_len,
+                source_mtime_nanos: row.source_mtime_nanos,
+                status: row.status,
+                fingerprint: None,
+                error: row.error.clone(),
+                matched: row.matched,
+                computed_at_nanos: row.computed_at_nanos,
+            }))
+    }
+
+    fn fingerprint_metadata(
+        &self,
+        path: &TrackId,
+    ) -> Result<Option<FingerprintMetadata>, StoreError> {
+        Ok(self
+            .state
+            .lock_or_recover()
+            .metadata
+            .iter()
+            .find(|row| &row.path == path)
+            .cloned())
+    }
+
+    fn all_fingerprint_metadata(&self) -> Result<Vec<FingerprintMetadata>, StoreError> {
+        let mut rows = self.state.lock_or_recover().metadata.clone();
+        rows.sort_by(|a, b| a.path.0.cmp(&b.path.0));
+        Ok(rows)
+    }
+
+    fn fingerprint_metadata_under(
+        &self,
+        root: &Path,
+    ) -> Result<Vec<FingerprintMetadata>, StoreError> {
+        let mut rows: Vec<FingerprintMetadata> = self
+            .state
+            .lock_or_recover()
+            .metadata
+            .iter()
+            .filter(|row| Path::new(&row.path.0).starts_with(root))
+            .cloned()
+            .collect();
+        rows.sort_by(|a, b| a.path.0.cmp(&b.path.0));
+        Ok(rows)
+    }
+
+    fn ready_fingerprints(
+        &self,
+        _algorithm_version: u32,
+        _after: Option<&TrackId>,
+        _limit: usize,
+    ) -> Result<Vec<StoredFingerprint>, StoreError> {
+        Ok(Vec::new())
+    }
+
+    fn duplicate_edges(&self) -> Result<Vec<DuplicateEdge>, StoreError> {
+        let state = self.state.lock_or_recover();
+        let verified = |path: &TrackId| {
+            state.metadata.iter().any(|row| {
+                &row.path == path && row.matched && row.status == FingerprintStatus::Ready
+            })
+        };
+        let mut edges: Vec<DuplicateEdge> = state
+            .edges
+            .iter()
+            .filter(|edge| verified(&edge.track_a) && verified(&edge.track_b))
+            .cloned()
+            .collect();
+        edges.sort_by(|a, b| {
+            (a.track_a.0.as_str(), a.track_b.0.as_str())
+                .cmp(&(b.track_a.0.as_str(), b.track_b.0.as_str()))
+        });
+        Ok(edges)
     }
 }
 
@@ -281,13 +440,12 @@ pub(crate) fn DuplicateProbeApp() -> impl IntoElement {
         folder_tree_ids_by_root: scenario.root_ids.clone(),
         ..MockLibraryQueryStore::default()
     };
-    let fingerprint_queries = riff_persistence::test_support::StubFingerprintQueryStore::empty()
-        .with_metadata(scenario.metadata.clone())
-        .with_edges(scenario.edges.clone());
+    let shared_fingerprints =
+        SharedFingerprints::new(scenario.metadata.clone(), scenario.edges.clone());
     let views = SessionViews::new(
         Box::new(queries),
         Box::new(MockPlaylistStore::default()),
-        Box::new(fingerprint_queries),
+        Box::new(shared_fingerprints.clone()),
     );
 
     let fingerprints = scenario.fingerprints.clone();
@@ -325,6 +483,8 @@ pub(crate) fn DuplicateProbeApp() -> impl IntoElement {
     let progress_out = progress_line;
     let open_line = signal(String::new());
     let open_out = open_line;
+    let last_submit_line = signal(String::new());
+    let last_submit_out = last_submit_line;
 
     let fp_submit = scenario.fingerprints.clone();
     let fp_cancel = scenario.fingerprints.clone();
@@ -333,6 +493,10 @@ pub(crate) fn DuplicateProbeApp() -> impl IntoElement {
     let fp_read = scenario.fingerprints.clone();
     let fp_clear = scenario.fingerprints.clone();
     let fp_report = scenario.fingerprints.clone();
+    let fp_serve_clear = scenario.fingerprints.clone();
+    let fp_serve_clear_empty = scenario.fingerprints.clone();
+    let fp_last_submit = scenario.fingerprints.clone();
+    let clear_store = shared_fingerprints;
     let mutation_fav = scenario.mutations.clone();
 
     view()
@@ -383,6 +547,52 @@ pub(crate) fn DuplicateProbeApp() -> impl IntoElement {
                                 });
                         })
                         .child(text("serve report")),
+                )
+                .child(
+                    button()
+                        .test_id("dup-serve-clear")
+                        .on_press(move || {
+                            let root = PathBuf::from(ROOT_A);
+                            let removed = clear_store.clear_under(&root);
+                            fp_serve_clear.serve_clear(ClearReport {
+                                root,
+                                removed_tracks: removed,
+                                bytes_reclaimed: 393_216,
+                                vacuum_batches: 1,
+                                error: None,
+                            });
+                        })
+                        .child(text("serve clear")),
+                )
+                .child(
+                    button()
+                        .test_id("dup-serve-clear-empty")
+                        .on_press(move || {
+                            fp_serve_clear_empty.serve_clear(ClearReport {
+                                root: PathBuf::from(ROOT_B),
+                                removed_tracks: 0,
+                                bytes_reclaimed: 0,
+                                vacuum_batches: 0,
+                                error: None,
+                            });
+                        })
+                        .child(text("serve clear empty")),
+                )
+                .child(
+                    button()
+                        .test_id("dup-read-last-submit")
+                        .on_press(move || {
+                            let submitted = fp_last_submit.submitted.lock_or_recover();
+                            let line = match submitted.last() {
+                                Some(FingerprintCommand::RunPass) => "last command pass".to_owned(),
+                                Some(FingerprintCommand::ClearAnalysis { root }) => {
+                                    format!("last command clear {}", root.display())
+                                }
+                                None => "last command none".to_owned(),
+                            };
+                            last_submit_out.set(line);
+                        })
+                        .child(text("read last submit")),
                 )
                 .child(
                     button()
@@ -466,6 +676,11 @@ pub(crate) fn DuplicateProbeApp() -> impl IntoElement {
         .child(
             text(move || open_line.get())
                 .test_id("dup-open")
+                .into_element(),
+        )
+        .child(
+            text(move || last_submit_line.get())
+                .test_id("dup-last-submit")
                 .into_element(),
         )
 }
@@ -897,6 +1112,49 @@ fn the_settings_card_reports_coverage_and_runs_the_pass_manually() {
     app.press("id:dup-serve-report").unwrap();
     app.wait_for("id:settings-duplicate-status").unwrap();
     app.wait_for("text:/Fingerprint pass: analyzed 2, skipped 5, failed 0/")
+        .unwrap();
+}
+
+#[test]
+fn the_settings_library_clears_analysis_data_per_path_and_reports_the_outcome() {
+    let mut app = Headless::start(desktop()).unwrap();
+    app.wait_for("id:player-bar").unwrap();
+    app.press("id:settings-open").unwrap();
+    app.wait_for("id:settings-library").unwrap();
+    app.wait_for("id:settings-library-duplicates").unwrap();
+    app.wait_for("text:/Analyzed 6 of 8 . 1 pending . 1 failed/")
+        .unwrap();
+
+    // One Clear analysis data action per registered Library Path, and pressing
+    // each row's action submits a clear for that row's path.
+    assert_eq!(app.screen().count("id:library-clear-analysis").unwrap(), 2);
+    assert!(
+        app.screen()
+            .texts()
+            .iter()
+            .any(|text| text.contains("Clear analysis data")),
+        "the per-path action is labelled Clear analysis data"
+    );
+    app.press("id:library-clear-analysis >> nth=0").unwrap();
+    app.press("id:dup-read-last-submit").unwrap();
+    app.wait_for("text:last command clear /music-a").unwrap();
+    app.press("id:library-clear-analysis >> nth=1").unwrap();
+    app.press("id:dup-read-last-submit").unwrap();
+    app.wait_for("text:last command clear /music-b").unwrap();
+
+    // Serving the clear report removes that root's rows and edges (bumping
+    // the fingerprint generation the projection observes), lands the status
+    // line and settles a toast.
+    app.press("id:dup-serve-clear").unwrap();
+    app.wait_for("text:/Analyzed 2 of 8 . 5 pending . 1 failed/")
+        .unwrap();
+    app.wait_for("text:/Cleared analysis data for 4 tracks \\(reclaimed 384\\.0 KB\\)/")
+        .unwrap();
+    app.wait_for("text:/Analysis data cleared/").unwrap();
+
+    // A clear that removed nothing says so instead of reporting zero tracks.
+    app.press("id:dup-serve-clear-empty").unwrap();
+    app.wait_for("text:/Nothing to clear for this folder/")
         .unwrap();
 }
 

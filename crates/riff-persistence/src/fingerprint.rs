@@ -331,4 +331,12 @@ pub trait StoreMaintenance {
     /// when either `pages_reclaimed` or `remaining_free_pages` is zero. In WAL
     /// mode the database file's on-disk size shrinks after a checkpoint.
     fn incremental_vacuum_pages(&mut self, pages: u32) -> Result<VacuumBytes, StoreError>;
+
+    /// Flush the write-ahead log into the database and truncate it to zero
+    /// bytes — `PRAGMA wal_checkpoint(TRUNCATE)` — so the pages reclaimed by
+    /// the bounded vacuum batches shrink `riff.sqlite3` on disk.
+    ///
+    /// Fails when the checkpoint cannot complete (for example a busy WAL); on
+    /// a store without a write-ahead log it is effectively a no-op.
+    fn checkpoint_truncate(&mut self) -> Result<(), StoreError>;
 }

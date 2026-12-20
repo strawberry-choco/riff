@@ -1045,6 +1045,7 @@ mod composition_root_tests {
             let _ = fingerprints.is_running();
             let _ = fingerprints.poll_progress();
             let _ = fingerprints.poll();
+            let _ = fingerprints.poll_clear();
 
             let _ = done_tx.send(());
         });

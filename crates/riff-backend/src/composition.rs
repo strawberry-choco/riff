@@ -645,12 +645,16 @@ fn spawn_background_services(
     // The Fingerprint Pass worker: the use case over the real fingerprinter
     // (`chromaprint-next` behind `AudioFingerprinter`), the store's Library
     // and fingerprint ports, on its own thread with its own stop lever and
-    // cancel flag, sharing the decode lane with the ReplayGain Pass.
+    // cancel flag, sharing the decode lane with the ReplayGain Pass. A clone
+    // of the same store handle supplies the bounded vacuum and checkpoint
+    // maintenance the per-path clear command drives.
+    let store_maintenance = library_mutations.clone();
     let (fingerprints, fingerprint_worker) = FingerprintService::new(
         Box::new(ChromaprintFingerprinter::new()),
         Box::new(library_queries.clone()),
         Box::new(library_queries),
         Box::new(library_mutations),
+        Box::new(store_maintenance),
         CURRENT_ALGORITHM_VERSION,
         decode_lane,
         fingerprint_cancel,

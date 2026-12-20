@@ -758,6 +758,10 @@ impl StoreMaintenance for StubStoreMaintenance {
     fn incremental_vacuum_pages(&mut self, _pages: u32) -> Answer<VacuumBytes> {
         Ok(VacuumBytes::default())
     }
+
+    fn checkpoint_truncate(&mut self) -> Answer<()> {
+        Ok(())
+    }
 }
 
 // --- Shared-ownership forwarding implementations ------------------------------
@@ -1239,5 +1243,9 @@ impl<T: FingerprintMutationStore + ?Sized> FingerprintMutationStore for Arc<Mute
 impl<T: StoreMaintenance + ?Sized> StoreMaintenance for Arc<Mutex<T>> {
     fn incremental_vacuum_pages(&mut self, pages: u32) -> Answer<VacuumBytes> {
         self.lock().unwrap().incremental_vacuum_pages(pages)
+    }
+
+    fn checkpoint_truncate(&mut self) -> Answer<()> {
+        self.lock().unwrap().checkpoint_truncate()
     }
 }

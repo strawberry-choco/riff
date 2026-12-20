@@ -34,6 +34,7 @@ use nsh_testing::Headless;
 use riff_backend::app::StubThumbnailCache;
 use riff_backend::app::cover_service::ClearCacheOutcome;
 use riff_backend::app::events::BackendEvents;
+use riff_backend::app::fingerprint_service::ClearReport;
 use riff_backend::app::preferences::Preferences;
 use riff_backend::app::replaygain_pass::PassReport;
 use riff_backend::app::state::{LibrarySession, PlaybackQueue, PlaybackSession, PlaybackState};
@@ -279,6 +280,8 @@ pub(crate) fn BridgeProbeApp() -> impl IntoElement {
     let passes_progress = passes_line;
     let fingerprints_clean = fingerprints_line.clone();
     let fingerprints_failed = fingerprints_line.clone();
+    let fingerprints_clear = fingerprints_line.clone();
+    let fingerprints_clear_empty = fingerprints_line.clone();
     let fingerprints_progress = fingerprints_line;
 
     let transport = ChannelTransport::new(cmd_tx.clone());
@@ -684,6 +687,34 @@ pub(crate) fn BridgeProbeApp() -> impl IntoElement {
                         .test_id("fingerprint-progress")
                         .on_press(move || fingerprints_progress.serve_progress(4, 10))
                         .child(text("FingerprintProgress")),
+                )
+                .child(
+                    button()
+                        .test_id("fingerprint-clear")
+                        .on_press(move || {
+                            fingerprints_clear.serve_clear(ClearReport {
+                                root: std::path::PathBuf::from("/music-a"),
+                                removed_tracks: 3,
+                                bytes_reclaimed: 393_216,
+                                vacuum_batches: 3,
+                                error: None,
+                            });
+                        })
+                        .child(text("FingerprintClear")),
+                )
+                .child(
+                    button()
+                        .test_id("fingerprint-clear-empty")
+                        .on_press(move || {
+                            fingerprints_clear_empty.serve_clear(ClearReport {
+                                root: std::path::PathBuf::from("/music-b"),
+                                removed_tracks: 0,
+                                bytes_reclaimed: 0,
+                                vacuum_batches: 0,
+                                error: None,
+                            });
+                        })
+                        .child(text("FingerprintClearEmpty")),
                 ),
         )
 }
@@ -970,6 +1001,32 @@ fn fingerprint_pass_progress_and_outcomes_reach_the_signals() {
         "text:/toast Warning Fingerprint pass complete 1 analyzed \\(1 ready, 0 too short, 0 unreadable\\), 0 skipped in 1/",
     )
     .expect("fingerprint warning toast landed");
+}
+
+/// A per-path clear outcome lands on the fingerprint status line and settles
+/// as a toast; an empty clear reports that there was nothing to clear.
+#[test]
+fn fingerprint_clear_outcomes_reach_the_status_and_toasts() {
+    let mut app = start_probe();
+    app.wait_for("text:/^fingerprint none$/")
+        .expect("empty fingerprint status");
+
+    app.press("id:fingerprint-clear").expect("clear outcome");
+    app.wait_for(
+        "text:/^fingerprint Cleared analysis data for 3 tracks \\(reclaimed 384\\.0 KB\\)$/",
+    )
+    .expect("clear status landed");
+    app.wait_for(
+        "text:/toast Success Analysis data cleared Cleared analysis data for 3 tracks \\(reclaimed 384\\.0 KB\\) in 1/",
+    )
+    .expect("clear success toast landed");
+
+    app.press("id:fingerprint-clear-empty")
+        .expect("empty clear outcome");
+    app.wait_for("text:/^fingerprint Nothing to clear for this folder$/")
+        .expect("nothing-to-clear status landed");
+    app.wait_for("text:/toast Info Analysis data cleared Nothing to clear for this folder in 2/")
+        .expect("nothing-to-clear info toast landed");
 }
 
 /// A pass with nothing skipped settles Success with both counts, while the

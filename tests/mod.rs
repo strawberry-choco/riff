@@ -2669,6 +2669,7 @@ pub mod mocks {
     pub struct RecordingFingerprints {
         pub submitted: Arc<Mutex<Vec<riff_backend::app::fingerprint_service::FingerprintCommand>>>,
         outcomes: Arc<Mutex<VecDeque<riff_backend::app::fingerprint_pass::FingerprintPassReport>>>,
+        clears: Arc<Mutex<VecDeque<riff_backend::app::fingerprint_service::ClearReport>>>,
         progress: Arc<Mutex<(usize, usize)>>,
         running: Arc<AtomicBool>,
         cancelled: Arc<AtomicUsize>,
@@ -2681,6 +2682,11 @@ pub mod mocks {
             report: riff_backend::app::fingerprint_pass::FingerprintPassReport,
         ) {
             lock_cell(&self.outcomes).push_back(report);
+        }
+
+        /// Serve one settled clear report from the next `poll_clear`.
+        pub fn serve_clear(&self, report: riff_backend::app::fingerprint_service::ClearReport) {
+            lock_cell(&self.clears).push_back(report);
         }
 
         /// Set the `(done, total)` the next `poll_progress` answers.
@@ -2712,6 +2718,9 @@ pub mod mocks {
         }
         fn poll(&self) -> Option<riff_backend::app::fingerprint_pass::FingerprintPassReport> {
             lock_cell(&self.outcomes).pop_front()
+        }
+        fn poll_clear(&self) -> Option<riff_backend::app::fingerprint_service::ClearReport> {
+            lock_cell(&self.clears).pop_front()
         }
         fn poll_progress(&self) -> (usize, usize) {
             *lock_cell(&self.progress)

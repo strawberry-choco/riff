@@ -21,6 +21,7 @@ use crate::bridge::state::UiState;
 use crate::components::button::{self, Density, Weight};
 use crate::components::empty_state;
 use crate::components::track_row::{self, RowMode, TrackRowView};
+use crate::components::{POPUP_CLASS, POPUP_LIST_CLASS};
 use crate::model::display_path;
 use crate::shell::{Focus, Slot, reveal_focused_row};
 use crate::theme::icons::Icon;
@@ -28,25 +29,11 @@ use crate::theme::motion::MotionWash;
 use crate::theme::tokens;
 use crate::theme::type_roles::TypeRole;
 
-/// The dropdown panel's shared surface, matching the smart-list editor's.
-const POPUP_CLASS: &str = "bg-popover border border-border rounded-lg shadow-lg p-1";
-/// The list's own inset inside the popup.
-const POPUP_LIST_CLASS: &str = "p-1";
-
 /// Open the Duplicate Tracks stage occupant, refreshing its projection
 /// immediately for the current scope so a reopen never shows the previous
 /// visit's rows. Never starts a Fingerprint Pass.
 pub fn open(model: Stored<UiModel>, state: UiState) {
-    let scope = state
-        .duplicate_scope
-        .get_untracked()
-        .map_or(DuplicateScope::All, DuplicateScope::Root);
-    let view = model.with(|m| {
-        let groups = m.rt.session_views.duplicate_groups(&scope);
-        let coverage = m.rt.session_views.duplicate_coverage(&scope);
-        crate::model::DuplicateView { groups, coverage }
-    });
-    state.duplicates.set(view);
+    refresh_projection(model, state);
     state.duplicate_selected.set(0);
     state.duplicate_open.set(true);
 }
@@ -73,12 +60,7 @@ pub(crate) fn dismiss_escape(_model: Stored<UiModel>, state: UiState) -> bool {
 pub fn pass_label(coverage: &DuplicateCoverage, running: bool) -> &'static str {
     if running {
         "Cancel"
-    } else if coverage.analyzed == 0
-        && coverage.pending_fingerprint == coverage.total
-        && coverage.pending_match == 0
-        && coverage.too_short == 0
-        && coverage.failed == 0
-    {
+    } else if coverage.is_untouched() {
         "Find duplicates"
     } else if !coverage.is_complete() {
         "Analyze remaining"
@@ -124,12 +106,7 @@ fn empty_kind(has_folders: bool, scoped: bool, coverage: &DuplicateCoverage) -> 
     if !has_folders {
         return EmptyKind::NoFolders;
     }
-    let untouched = coverage.analyzed == 0
-        && coverage.pending_fingerprint == coverage.total
-        && coverage.pending_match == 0
-        && coverage.too_short == 0
-        && coverage.failed == 0;
-    if untouched {
+    if coverage.is_untouched() {
         return EmptyKind::NoAnalysis;
     }
     if scoped {
@@ -301,6 +278,13 @@ fn scope_selector(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
 /// scope switch repaints in the same commit rather than waiting for the
 /// pump's next tick.
 fn refresh_scope(model: Stored<UiModel>, state: UiState) {
+    refresh_projection(model, state);
+}
+
+/// Read the selected scope's projection through `SessionViews` and publish it
+/// to the screen's view signal. Shared by opening the occupant and a scope
+/// change so both refresh through the same read.
+fn refresh_projection(model: Stored<UiModel>, state: UiState) {
     let scope = state
         .duplicate_scope
         .get_untracked()

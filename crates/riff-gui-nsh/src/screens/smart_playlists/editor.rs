@@ -30,6 +30,7 @@ use riff_backend::domain::{CivilDateTime, Combine, Comparison, MatchableField, R
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
 use crate::components::button::{self, Density, Weight};
+use crate::components::{POPUP_CLASS, POPUP_LIST_CLASS};
 use crate::screens::smart_playlists::date_picker as dates;
 use crate::screens::smart_playlists::rules::{
     self, BoxDraft, ChildDraft, MAX_RULE_BOX_LEVELS, PICKER_LIMIT, RuleDraft, RuleProblem,
@@ -39,14 +40,6 @@ use crate::theme::icons::{Icon, icon};
 use crate::theme::motion::MotionWash;
 use crate::theme::type_roles::TypeRole;
 use crate::theme::{Palette, tokens};
-
-/// The shared surface every dropdown and the calendar float on: a filled,
-/// bordered, rounded panel, so a popup reads as a layer above the page
-/// instead of blending into it. `popover` and `border` are the theme's own
-/// tokens (`theme.json`), and `bg-popover` is what paints the fill.
-const POPUP_CLASS: &str = "bg-popover border border-border rounded-lg shadow-lg p-1";
-/// The list's own inset, inside the popup's padding.
-const POPUP_LIST_CLASS: &str = "p-1";
 
 /// The width of a text or Library-value well.
 fn value_width() -> f32 {

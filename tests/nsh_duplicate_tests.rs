@@ -252,9 +252,8 @@ struct DupScenario {
 impl DupScenario {
     /// The shared scenario every flow starts from: a two-copy group and a
     /// three-copy group in `/music-a`, a cross-root pair spanning
-    /// `/music-a` and `/music-b`, one pending Track, one failed Track and a
-    /// too-short Track. Total 8 Tracks; 6 analyzed (4 matched), 1 pending,
-    /// 1 failed.
+    /// `/music-a` and `/music-b`, one pending Track, and one failed Track.
+    /// Total 8 Tracks; 6 analyzed (6 matched), 1 pending, 1 failed.
     fn seeded() -> Self {
         let a1 = track(
             "/music-a/copies/one.flac",
@@ -844,8 +843,7 @@ fn the_scope_selector_filters_groups_and_coverage_and_the_pass_stays_library_wid
     open_duplicate_view(&mut app);
 
     // All folders: coverage is 8 total, 6 analyzed, 1 pending (pending
-    // fingerprint), 1 failed. The too-short Track is not in the fixture;
-    // the failed row is the unreadable one.
+    // fingerprint), 1 failed; the failed row is the unreadable one.
     app.wait_for("text:/Analyzed 6 of 8 . 1 pending . 1 failed/")
         .unwrap();
     assert_eq!(app.screen().count("id:duplicate-group").unwrap(), 3);
@@ -985,6 +983,22 @@ fn empty_states_cover_no_folders_partial_complete_and_failed_tracks() {
         .unwrap();
     app.wait_for("text:/2 tracks are still pending analysis\\./")
         .unwrap();
+}
+
+#[test]
+fn a_too_short_track_counts_as_analyzed_and_has_a_complete_empty_state() {
+    let mut app = Headless::start(too_short_desktop()).unwrap();
+    app.wait_for("id:player-bar").unwrap();
+    app.press("id:tools-open").unwrap();
+    app.choose_menu_item("Duplicate detection").unwrap();
+    app.wait_for("id:duplicate-stage").unwrap();
+    app.wait_for("text:/Analyzed 1 of 1 . 0 pending . 0 failed/")
+        .unwrap();
+    app.wait_for("text:No duplicates found").unwrap();
+    app.wait_for("text:/All 1 analyzed tracks are unique\\./")
+        .unwrap();
+    app.wait_for("id:duplicate-pass").unwrap();
+    app.wait_for("text:Find duplicates").unwrap();
 }
 
 #[test]
@@ -1246,6 +1260,29 @@ fn CompleteEmptyDupApp() -> impl IntoElement {
     })
 }
 
+/// Complete coverage over one too-short Track: analyzed, no group.
+#[component]
+fn TooShortDupApp() -> impl IntoElement {
+    let short = track("/music-a/short.flac", "Short Clip", "Artist", None);
+    let ids = vec![short.id.clone()];
+    let metadata = vec![meta(&short.id, FingerprintStatus::TooShort, false)];
+    scenario_probe(ScenarioProbe {
+        scenario: DupScenario {
+            tracks: vec![short],
+            metadata: metadata.clone(),
+            edges: Vec::new(),
+            roots: vec![PathBuf::from(ROOT_A)],
+            root_ids: HashMap::from([(PathBuf::from(ROOT_A), ids)]),
+            fingerprints: DupFingerprints::default(),
+            mutations: MockLibraryMutationStore::new(),
+        },
+        metadata,
+        edges: Vec::new(),
+        roots: vec![PathBuf::from(ROOT_A)],
+        root_ids: HashMap::new(),
+    })
+}
+
 /// Partial coverage: two matched-unique Tracks plus two pending Tracks.
 #[component]
 fn PartialEmptyDupApp() -> impl IntoElement {
@@ -1407,6 +1444,13 @@ fn complete_empty_desktop() -> EngineConfig {
 
 fn partial_empty_desktop() -> EngineConfig {
     let mut config = EngineConfig::new(Root::of::<PartialEmptyDupApp>());
+    config.environment.os = nsh_core::platform::Os::Windows;
+    config.viewport = size(px(1280.0), px(800.0));
+    config
+}
+
+fn too_short_desktop() -> EngineConfig {
+    let mut config = EngineConfig::new(Root::of::<TooShortDupApp>());
     config.environment.os = nsh_core::platform::Os::Windows;
     config.viewport = size(px(1280.0), px(800.0));
     config

@@ -3,18 +3,17 @@
 
 use crate::fixture::{
     ALBUMS_PER_ARTIST, LIBRARY_ROOT, TRACKS_PER_ALBUM, Workspace, database_bytes, expected_albums,
-    expected_artists, expected_genres,
+    expected_artists, expected_genres, open_store,
 };
 use crate::model::{Case, CaseKind, Measurement, QueryKind, measure_case};
 use riff_backend::app::state::TrackSort;
 use riff_backend::app::views::{SessionViews, SidebarCounts};
 use riff_infra::store::SqliteStore;
 use riff_persistence::store::{
-    LibraryCounts, LibraryQueryStore, Page, PlaylistStore, SortDirection, StoreChanged,
-    TrackListOrder,
+    LibraryCounts, LibraryQueryStore, Page, PlaylistStore, SortDirection, TrackListOrder,
 };
 use riff_persistence::track::{Album, GenreCount, SmartPlaylistKind};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 const SEARCH_QUERY: &str = "artist 0000";
 const SEARCH_HITS: usize = 200;
@@ -42,14 +41,6 @@ impl Expectations {
             root: PathBuf::from(LIBRARY_ROOT),
         }
     }
-}
-
-fn open_store(db_path: &Path) -> Result<SqliteStore, String> {
-    let (changes_tx, changes_rx) = crossbeam_channel::unbounded::<StoreChanged>();
-    let store = SqliteStore::open_and_migrate(db_path, changes_tx)
-        .map_err(|error| format!("cannot open {}: {error}", db_path.display()))?;
-    drop(changes_rx);
-    Ok(store)
 }
 
 fn new_views(store: &SqliteStore) -> SessionViews {

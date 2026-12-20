@@ -266,11 +266,13 @@ pub fn row_of_in(
             palette,
             playing_tint,
             mode,
-            title_facts,
-            artist_facts,
-            album_facts,
-            path_facts,
-            format_facts,
+            ColumnFacts {
+                title: title_facts,
+                artist: artist_facts,
+                album: album_facts,
+                path: path_facts,
+                format: format_facts,
+            },
         )
         .into_element(),
     );
@@ -420,6 +422,16 @@ pub(crate) fn text_tooltip(
         )
 }
 
+/// The five per-row fact closures the text columns read; all are clones of
+/// the row's one `facts` closure, so one type parameter carries them.
+struct ColumnFacts<F> {
+    title: F,
+    artist: F,
+    album: F,
+    path: F,
+    format: F,
+}
+
 /// The mode's text columns: the title (brand-tinted while the row is the
 /// player's current track) always; the artist everywhere but an album's own
 /// list; the album only in the library listing. Each truncates, each reads
@@ -431,17 +443,23 @@ pub(crate) fn text_tooltip(
 /// cell grows from a zero basis so only the factors divide the space. The
 /// listing header heads these cells with the same factors, which is what
 /// keeps every label over its own column.
-#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
-fn columns(
+#[allow(clippy::too_many_lines)]
+fn columns<F>(
     palette: Signal<crate::theme::Palette>,
     playing: impl Fn() -> bool + Clone + 'static,
     mode: RowMode,
-    title: impl Fn() -> TrackRowView + Clone + 'static,
-    artist: impl Fn() -> TrackRowView + Clone + 'static,
-    album: impl Fn() -> TrackRowView + Clone + 'static,
-    path: impl Fn() -> TrackRowView + Clone + 'static,
-    format: impl Fn() -> TrackRowView + Clone + 'static,
-) -> impl IntoElement {
+    facts: ColumnFacts<F>,
+) -> impl IntoElement
+where
+    F: Fn() -> TrackRowView + Clone + 'static,
+{
+    let ColumnFacts {
+        title,
+        artist,
+        album,
+        path,
+        format,
+    } = facts;
     let mut cells: Vec<AnyElement> = Vec::with_capacity(3);
     let title_tip = title.clone();
     cells.push(

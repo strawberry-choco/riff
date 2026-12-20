@@ -2,7 +2,7 @@
 //! `ScanService`, wired without `AppRuntime::spawn` and its user-data-dir
 //! side effects.
 
-use crate::fixture::{Workspace, database_bytes, walk_fixture};
+use crate::fixture::{Workspace, database_bytes, open_store, walk_fixture};
 use crate::model::{Case, CaseKind, Measurement, Profile, ScanKind, measure_case};
 use riff_infra::filesystem::AudioFileScanner;
 use riff_infra::media::LoftyMetadataReader;
@@ -11,7 +11,7 @@ use riff_library::app::scan::build_tracks;
 use riff_library::app::scan_service::{SCAN_BATCH_SIZE, ScanOutcome, ScanService, Scans};
 use riff_library::app::traits::MetadataReader;
 use riff_persistence::store::{
-    LibraryMutationStore, LibraryQueryStore, ScanOptions, StoreChanged, TrackListOrder,
+    LibraryMutationStore, LibraryQueryStore, ScanOptions, TrackListOrder,
 };
 use riff_persistence::track::TrackId;
 use std::path::Path;
@@ -78,16 +78,6 @@ fn checkpoint(store: &SqliteStore) -> Result<(), String> {
     store
         .with_connection(|conn| conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)"))
         .map_err(|error| format!("cannot checkpoint the scan store: {error}"))
-}
-
-fn open_store(db_path: &Path) -> Result<SqliteStore, String> {
-    let (changes_tx, changes_rx) = crossbeam_channel::unbounded::<StoreChanged>();
-    let store = SqliteStore::open_and_migrate(db_path, changes_tx)
-        .map_err(|error| format!("cannot open {}: {error}", db_path.display()))?;
-    // The store emits best-effort change notices beside its generation bumps;
-    // the harness has no event inbox, and dropped receivers are supported.
-    drop(changes_rx);
-    Ok(store)
 }
 
 fn scan_track_total(store: &SqliteStore) -> Result<usize, String> {

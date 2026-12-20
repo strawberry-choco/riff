@@ -343,20 +343,20 @@ pub fn install(model: Stored<UiModel>) {
             && sigs.settings_page.get_untracked() == crate::model::SettingsPage::Library;
         let outcome = model.with(|m| {
             let open = m.open.clone();
-            tick(
-                &mut m.rt,
-                &mut m.pump,
-                &mut m.covers,
-                &mut m.cover_views,
-                &mut m.list_window,
-                &mut m.album_rows,
-                open.as_ref(),
-                DuplicateRead {
+            tick(TickInputs {
+                rt: &mut m.rt,
+                cache: &mut m.pump,
+                covers: &mut m.covers,
+                cover_views: &mut m.cover_views,
+                list_window: &mut m.list_window,
+                album_rows_out: &mut m.album_rows,
+                open: open.as_ref(),
+                duplicate: DuplicateRead {
                     open: duplicate_open,
                     scope: duplicate_scope,
                     read: duplicate_open || settings_library,
                 },
-            )
+            })
         });
         // Every write below is outside the borrow: `set` notifies bindings
         // that may read the same store, and re-borrowing the `RefCell` here
@@ -569,18 +569,32 @@ struct DuplicateRead {
     read: bool,
 }
 
-/// One tick: read the backend, decide what moved, return the writes.
-#[allow(clippy::too_many_lines, clippy::too_many_arguments)]
-fn tick(
-    rt: &mut AppRuntime,
-    cache: &mut PumpCache,
-    covers: &mut CoverCache,
-    cover_views: &mut CoverViews,
-    list_window: &mut ListWindow,
-    album_rows_out: &mut Vec<Arc<riff_backend::domain::Track>>,
-    open: Option<&crate::model::OpenedList>,
+/// The borrows one pump tick reads and writes, bundled so [`tick`] takes one
+/// argument.
+struct TickInputs<'a> {
+    rt: &'a mut AppRuntime,
+    cache: &'a mut PumpCache,
+    covers: &'a mut CoverCache,
+    cover_views: &'a mut CoverViews,
+    list_window: &'a mut ListWindow,
+    album_rows_out: &'a mut Vec<Arc<riff_backend::domain::Track>>,
+    open: Option<&'a crate::model::OpenedList>,
     duplicate: DuplicateRead,
-) -> TickOutcome {
+}
+
+/// One tick: read the backend, decide what moved, return the writes.
+#[allow(clippy::too_many_lines)]
+fn tick(inputs: TickInputs<'_>) -> TickOutcome {
+    let TickInputs {
+        rt,
+        cache,
+        covers,
+        cover_views,
+        list_window,
+        album_rows_out,
+        open,
+        duplicate,
+    } = inputs;
     let mut outcome = TickOutcome {
         playback: None,
         library_revision: None,

@@ -302,7 +302,7 @@ mod tests {
             coverage,
             DuplicateCoverage {
                 total: 10,
-                analyzed: 8,
+                analyzed: 9,
                 matched: 8,
                 pending_fingerprint: 0,
                 pending_match: 0,
@@ -372,7 +372,10 @@ mod tests {
         assert_eq!(groups[0].copy_count(), 2);
         let coverage = views.duplicate_coverage(&DuplicateScope::All);
         assert_eq!(coverage.total, 4);
-        assert_eq!(coverage.analyzed, 3);
+        assert_eq!(
+            coverage.analyzed, 4,
+            "the too-short clip counts as analyzed coverage"
+        );
         assert_eq!(coverage.matched, 3);
         assert_eq!(coverage.too_short, 1);
         assert_eq!(coverage.pending(), 0);
@@ -436,16 +439,17 @@ mod tests {
                 &mut |_, _| {},
             )
         };
-        assert!(
-            report.cancelled,
-            "the run stops after the first committed batch"
+        assert!(report.cancelled, "the run stops at the cancel boundary");
+        assert_eq!(
+            report.matched, 0,
+            "no pending Track is marked matched before the scan completes"
         );
-        assert_eq!(report.matched, MATCH_BATCH_SIZE);
-        assert!(report.pending_remaining > 0);
+        assert_eq!(report.edges_committed, 0);
+        assert_eq!(report.pending_remaining, sources.len());
         assert_eq!(report.failed, 0);
 
-        // The interrupted state shows no stale group: only matched rows with
-        // both endpoints ready and matched can form a group.
+        // The interrupted state shows no stale group: every pending Track
+        // stays matched = 0 and no edge was committed.
         let pending_rows = store
             .all_fingerprint_metadata()
             .expect("metadata")
@@ -456,8 +460,12 @@ mod tests {
         let mut views = views_over(&store);
         let coverage = views.duplicate_coverage(&DuplicateScope::All);
         assert_eq!(coverage.pending_match, report.pending_remaining);
-        assert_eq!(coverage.matched, MATCH_BATCH_SIZE);
+        assert_eq!(coverage.matched, 0);
         let groups_mid = views.duplicate_groups(&DuplicateScope::All);
+        assert!(
+            groups_mid.is_empty(),
+            "no verified group is visible mid-run"
+        );
         for group in groups_mid.iter() {
             for track in group.tracks.iter() {
                 let record = store
@@ -697,6 +705,272 @@ mod tests {
             0,
             "the duplicate projection must never read fingerprint BLOBs"
         );
+    }
+
+    #[test]
+    fn removing_a_library_path_refreshes_the_core_snapshot_across_a_rescan() {
+        let (_dir, mut store) = fresh_store();
+        let fingerprinter = ChromaprintFingerprinter::new();
+        let raw = seeded_sequence(140, 41);
+        let blob = fingerprinter.compress_fingerprint(&raw).expect("compress");
+        let root_a = PathBuf::from("C:/music/a");
+        let root_b = PathBuf::from("C:/music/b");
+        let a_paths = [root_a.join("a1.flac"), root_a.join("a2.flac")];
+        let b_paths = [root_b.join("b1.flac"), root_b.join("b2.flac")];
+        for path in a_paths.iter().chain(b_paths.iter()) {
+            seed_track(&mut store, path, "Song");
+            seed_raw_blob(&mut store, path, blob.clone());
+        }
+        let mut mutations = store.clone();
+        let report = match_pending_observed(
+            &fingerprinter,
+            &store.clone(),
+            &mut mutations,
+            CURRENT_ALGORITHM_VERSION,
+            &AtomicBool::new(false),
+            &mut |_, _| {},
+            &mut |_, _| {},
+        );
+        assert_eq!(report.failed, 0, "{:?}", report.first_failure);
+        assert_eq!(report.verified_pairs, 6, "four copies form a clique");
+
+        let mut views = views_over(&store);
+        let all = views.duplicate_groups(&DuplicateScope::All);
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].copy_count(), 4);
+        let coverage = views.duplicate_coverage(&DuplicateScope::All);
+        assert_eq!(coverage.total, 4);
+        assert_eq!(coverage.analyzed, 4);
+        assert_eq!(coverage.matched, 4);
+
+        // Removing the root deletes its Tracks and cascades their fingerprint
+        // rows and edges through the foreign keys; only the Library
+        // generation moves.
+        let fingerprint_before = store.fingerprint_generation().current();
+        assert_eq!(
+            store.remove_library_path(&root_a).expect("remove root a"),
+            2
+        );
+        assert_eq!(
+            store.fingerprint_generation().current(),
+            fingerprint_before,
+            "the cascade bumps only the Library generation"
+        );
+        let remaining = views.duplicate_groups(&DuplicateScope::All);
+        assert_eq!(
+            remaining.len(),
+            1,
+            "the surviving sibling copies still form their group"
+        );
+        assert_eq!(remaining[0].copy_count(), 2);
+        let coverage = views.duplicate_coverage(&DuplicateScope::All);
+        assert_eq!(coverage.total, 2);
+        assert_eq!(coverage.analyzed, 2);
+        assert_eq!(coverage.matched, 2);
+
+        // Re-scanning the same paths adds the Tracks without fingerprints:
+        // the projection must not resurrect the old clique or coverage.
+        for path in &a_paths {
+            seed_track(&mut store, path, "Song");
+        }
+        assert!(
+            views.duplicate_groups(&DuplicateScope::All).len() == 1
+                && views.duplicate_groups(&DuplicateScope::All)[0].copy_count() == 2,
+            "a rescan shows no stale four-copy group before re-fingerprinting"
+        );
+        let coverage = views.duplicate_coverage(&DuplicateScope::All);
+        assert_eq!(
+            coverage,
+            DuplicateCoverage {
+                total: 4,
+                analyzed: 2,
+                matched: 2,
+                pending_fingerprint: 2,
+                pending_match: 0,
+                too_short: 0,
+                failed: 0,
+            }
+        );
+
+        // Re-fingerprinting and matching the rescanned Tracks restores the
+        // four-copy clique through a clean second match.
+        for path in &a_paths {
+            seed_raw_blob(&mut store, path, blob.clone());
+        }
+        let mut mutations = store.clone();
+        let report = match_pending_observed(
+            &fingerprinter,
+            &store.clone(),
+            &mut mutations,
+            CURRENT_ALGORITHM_VERSION,
+            &AtomicBool::new(false),
+            &mut |_, _| {},
+            &mut |_, _| {},
+        );
+        assert_eq!(report.failed, 0, "{:?}", report.first_failure);
+        let all = views.duplicate_groups(&DuplicateScope::All);
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].copy_count(), 4);
+        assert_eq!(views.duplicate_coverage(&DuplicateScope::All).matched, 4);
+    }
+
+    #[test]
+    fn clear_library_refreshes_the_core_snapshot_before_a_rescan() {
+        let (_dir, mut store) = fresh_store();
+        let fingerprinter = ChromaprintFingerprinter::new();
+        let raw = seeded_sequence(140, 42);
+        let blob = fingerprinter.compress_fingerprint(&raw).expect("compress");
+        let paths = [
+            PathBuf::from("C:/music/a/a1.flac"),
+            PathBuf::from("C:/music/b/b1.flac"),
+        ];
+        for path in &paths {
+            seed_track(&mut store, path, "Song");
+            seed_raw_blob(&mut store, path, blob.clone());
+        }
+        let mut mutations = store.clone();
+        match_pending_observed(
+            &fingerprinter,
+            &store.clone(),
+            &mut mutations,
+            CURRENT_ALGORITHM_VERSION,
+            &AtomicBool::new(false),
+            &mut |_, _| {},
+            &mut |_, _| {},
+        );
+        let mut views = views_over(&store);
+        assert_eq!(views.duplicate_groups(&DuplicateScope::All).len(), 1);
+
+        assert_eq!(store.clear_library().expect("clear library"), 2);
+        assert!(views.duplicate_groups(&DuplicateScope::All).is_empty());
+        let coverage = views.duplicate_coverage(&DuplicateScope::All);
+        assert_eq!(coverage.total, 0);
+        assert_eq!(coverage.analyzed, 0);
+
+        for path in &paths {
+            seed_track(&mut store, path, "Song");
+        }
+        assert!(
+            views.duplicate_groups(&DuplicateScope::All).is_empty(),
+            "the rescan has no fingerprints and must not show the cleared group"
+        );
+        let coverage = views.duplicate_coverage(&DuplicateScope::All);
+        assert_eq!(coverage.total, 2);
+        assert_eq!(coverage.analyzed, 0);
+        assert_eq!(coverage.pending_fingerprint, 2);
+        assert_eq!(coverage.pending(), 2);
+    }
+
+    #[test]
+    fn cancel_before_a_later_matched_partner_keeps_the_pending_track_pending() {
+        let (_dir, mut store) = fresh_store();
+        let fingerprinter = ChromaprintFingerprinter::new();
+        let raw = seeded_sequence(140, 51);
+        let blob = fingerprinter.compress_fingerprint(&raw).expect("compress");
+        let p_path = PathBuf::from("C:/music/a_pending.flac");
+        let q_path = PathBuf::from("C:/music/b_matched.flac");
+        seed_track(&mut store, &p_path, "Song");
+        seed_track(&mut store, &q_path, "Song");
+        seed_raw_blob(&mut store, &p_path, blob.clone());
+        seed_raw_blob(&mut store, &q_path, blob);
+        // Q already finished matching; P still sorts before it and can only
+        // be paired when Q's later scan position proposes the pair.
+        store
+            .apply_match_batch(&[], &[TrackId::from_path(&q_path)])
+            .expect("mark Q matched");
+
+        let cancel = AtomicBool::new(false);
+        let report = {
+            let mut mutations = store.clone();
+            match_pending_observed(
+                &fingerprinter,
+                &store.clone(),
+                &mut mutations,
+                CURRENT_ALGORITHM_VERSION,
+                &cancel,
+                &mut |done, _| {
+                    if done == 1 {
+                        cancel.store(true, Ordering::Relaxed);
+                    }
+                },
+                &mut |_, _| {},
+            )
+        };
+        assert!(report.cancelled);
+        assert_eq!(report.matched, 0);
+        assert_eq!(report.edges_committed, 0);
+        assert_eq!(report.pending_remaining, 1);
+        assert!(store.duplicate_edges().expect("edges").is_empty());
+        assert!(
+            !store
+                .fingerprint_metadata(&TrackId::from_path(&p_path))
+                .expect("metadata")
+                .expect("row")
+                .matched,
+            "P stays pending instead of being marked matched without its later partner"
+        );
+
+        let resumed = {
+            let mut mutations = store.clone();
+            match_pending_observed(
+                &fingerprinter,
+                &store.clone(),
+                &mut mutations,
+                CURRENT_ALGORITHM_VERSION,
+                &AtomicBool::new(false),
+                &mut |_, _| {},
+                &mut |_, _| {},
+            )
+        };
+        assert!(!resumed.cancelled);
+        assert_eq!(resumed.failed, 0, "{:?}", resumed.first_failure);
+        assert_eq!(resumed.matched, 1);
+        assert_eq!(resumed.verified_pairs, 1);
+        assert_eq!(resumed.edges_committed, 1);
+        assert_eq!(resumed.pending_remaining, 0);
+        let edges = store.duplicate_edges().expect("edges");
+        assert_eq!(edges.len(), 1);
+        assert_eq!(edges[0].track_a, TrackId::from_path(&p_path));
+        assert_eq!(edges[0].track_b, TrackId::from_path(&q_path));
+        let mut views = views_over(&store);
+        assert_eq!(views.duplicate_groups(&DuplicateScope::All).len(), 1);
+        assert_eq!(views.duplicate_coverage(&DuplicateScope::All).matched, 2);
+    }
+
+    #[test]
+    fn a_too_short_only_library_reports_complete_coverage() {
+        let (_dir, mut store) = fresh_store();
+        let path = PathBuf::from("C:/music/short.flac");
+        seed_track(&mut store, &path, "Short");
+        store
+            .apply_fingerprint_batch(&[FingerprintWrite {
+                path: TrackId::from_path(&path),
+                algorithm_version: CURRENT_ALGORITHM_VERSION,
+                duration_nanos: None,
+                source_len: 1,
+                source_mtime_nanos: Some(1),
+                status: FingerprintStatus::TooShort,
+                fingerprint: None,
+                error: None,
+            }])
+            .expect("seed too-short row");
+        let mut views = views_over(&store);
+        assert!(views.duplicate_groups(&DuplicateScope::All).is_empty());
+        let coverage = views.duplicate_coverage(&DuplicateScope::All);
+        assert_eq!(
+            coverage,
+            DuplicateCoverage {
+                total: 1,
+                analyzed: 1,
+                matched: 0,
+                pending_fingerprint: 0,
+                pending_match: 0,
+                too_short: 1,
+                failed: 0,
+            }
+        );
+        assert!(coverage.is_complete());
+        assert!(!coverage.is_untouched());
     }
 
     #[test]

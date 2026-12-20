@@ -274,9 +274,12 @@ The listener opens Tools in the title bar -> Duplicate detection (shell/actions.
           - full-verify each proposed candidate at those offsets with the Gate 0
             threshold: Hamming distance <= 3/32, score >= 0.5, aligned >= 30
             sub-fingerprints, overlap ratio >= 0.5
-          - every 10 pending Tracks commits one apply_match_batch transaction:
-            verified edges and matched = 1 land together; an interrupted or
-            cancelled match leaves matched = 0 for the next Pass
+          - verified edges are buffered until the scan over every
+            current-version ready row finishes cleanly; then every 10 pending
+            Tracks commits one apply_match_batch transaction with verified
+            edges and matched = 1 landing together. An interrupted or failed
+            match discards the buffers and leaves every pending Track at
+            matched = 0 for the next Pass
      -> The worker sends FingerprintPassReport through the outcome poll and
         publishes (done, total) progress; the pump turns the settled report
         into a status line and toast
@@ -285,11 +288,12 @@ The listener opens Tools in the title bar -> Duplicate detection (shell/actions.
      FingerprintQueryStore, with the adapter's CURRENT_ALGORITHM_VERSION):
         DuplicateProjection builds a core snapshot (BLOB-free metadata plus
         maximal cliques over verified ready+matched edges, enumerated with
-        Bron-Kerbosch) cached on the fingerprint generation and algorithm
-        version, and a scoped view (groups whose every Track is under the scope
-        root, scope coverage, and resolved Track rows) cached on the Library
-        generation with the fingerprint epoch, scope, and algorithm version in
-        its key
+        Bron-Kerbosch) cached on the fingerprint generation with the Library
+        epoch and algorithm version in its key (a Library cascade can delete
+        fingerprint rows and edges), and a scoped view (groups whose every
+        Track is under the scope root, scope coverage, and resolved Track
+        rows) cached on the Library generation with the fingerprint epoch,
+        scope, and algorithm version in its key
         -> Either generation bump invalidates the affected cache; a first read
            never reads the fingerprint BLOB column; the selected scope filters
            groups and coverage, while the Pass itself remains library-wide

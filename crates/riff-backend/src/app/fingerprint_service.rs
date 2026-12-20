@@ -28,6 +28,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::app::MutexExt;
+use crate::app::pass_service::PassWorkerLevers;
 
 /// How often the idle worker wakes to check its stop lever.
 const WORKER_POLL: Duration = Duration::from_millis(10);
@@ -112,6 +113,27 @@ pub struct FingerprintService {
     progress: Arc<Mutex<(usize, usize)>>,
 }
 
+/// The Fingerprint Pass service's ports: the fingerprinter, the Library and
+/// fingerprint query/mutation ports, the store maintenance port the per-path
+/// clear drives, the algorithm version, and the decode lane shared with the
+/// `ReplayGain` Pass.
+pub struct FingerprintServicePorts {
+    /// Fingerprints decoded Tracks.
+    pub fingerprinter: Box<dyn AudioFingerprinter + Send>,
+    /// Reads the Library Tracks a pass selects and fingerprints.
+    pub queries: Box<dyn LibraryQueryStore + Send>,
+    /// Reads stored fingerprint metadata, records, and edges.
+    pub fingerprint_queries: Box<dyn FingerprintQueryStore + Send>,
+    /// Commits fingerprint batches, match batches, and per-path clears.
+    pub fingerprint_mutations: Box<dyn FingerprintMutationStore + Send>,
+    /// Reclaims freed pages after a per-path clear.
+    pub maintenance: Box<dyn StoreMaintenance + Send>,
+    /// The fingerprint algorithm version rows are selected and matched under.
+    pub algorithm_version: u32,
+    /// The lane serializing library-wide decoding.
+    pub decode_lane: DecodeLane,
+}
+
 impl Fingerprints for FingerprintService {
     fn submit(&self, command: FingerprintCommand) {
         let is_clear = matches!(command, FingerprintCommand::ClearAnalysis { .. });
@@ -147,29 +169,27 @@ impl Fingerprints for FingerprintService {
 }
 
 impl FingerprintService {
-    /// Wire one service/worker pair over the given ports. `stop` ends the
-    /// worker thread; `cancel` aborts the pass in flight; `progress` is the
-    /// shared `(done, total)` cell the worker's pass writes and the front
-    /// end's `poll_progress` reads — caller-supplied so whoever wires the
-    /// runtime can hold the same cell the pass fills. `decode_lane` is the
-    /// lane shared with the `ReplayGain` Pass so only one library-wide decode
-    /// runs at a time; `algorithm_version` is the adapter's current version;
-    /// `maintenance` is the store's bounded vacuum and checkpoint port the
-    /// clear command drives after its commit.
-    #[allow(clippy::too_many_arguments)]
+    /// Wire one service/worker pair over its ports and shared control cells.
+    /// The levers carry the stop flag ending the worker thread, the cancel
+    /// flag aborting the pass in flight, and the shared `(done, total)`
+    /// progress cell the worker writes and the front end polls. The ports'
+    /// decode lane is shared with the `ReplayGain` Pass so only one
+    /// library-wide decode runs at a time.
     pub fn new(
-        fingerprinter: Box<dyn AudioFingerprinter + Send>,
-        queries: Box<dyn LibraryQueryStore + Send>,
-        fingerprint_queries: Box<dyn FingerprintQueryStore + Send>,
-        fingerprint_mutations: Box<dyn FingerprintMutationStore + Send>,
-        maintenance: Box<dyn StoreMaintenance + Send>,
-        algorithm_version: u32,
-        decode_lane: DecodeLane,
-        cancel: Arc<AtomicBool>,
-        stop: Arc<AtomicBool>,
-        progress: Arc<Mutex<(usize, usize)>>,
+        ports: FingerprintServicePorts,
+        levers: PassWorkerLevers,
     ) -> (Self, FingerprintWorker) {
-        Self::with_source_stamp(
+        Self::with_source_stamp(ports, levers, Box::new(file_source_stamp))
+    }
+
+    /// The same wiring with an injected source-stamp reader, so a test can
+    /// simulate changed or vanishing files without touching the filesystem.
+    fn with_source_stamp(
+        ports: FingerprintServicePorts,
+        levers: PassWorkerLevers,
+        source_stamp: SourceStampFn,
+    ) -> (Self, FingerprintWorker) {
+        let FingerprintServicePorts {
             fingerprinter,
             queries,
             fingerprint_queries,
@@ -177,29 +197,12 @@ impl FingerprintService {
             maintenance,
             algorithm_version,
             decode_lane,
-            cancel,
+        } = ports;
+        let PassWorkerLevers {
             stop,
+            cancel,
             progress,
-            Box::new(file_source_stamp),
-        )
-    }
-
-    /// The same wiring with an injected source-stamp reader, so a test can
-    /// simulate changed or vanishing files without touching the filesystem.
-    #[allow(clippy::too_many_arguments)]
-    fn with_source_stamp(
-        fingerprinter: Box<dyn AudioFingerprinter + Send>,
-        queries: Box<dyn LibraryQueryStore + Send>,
-        fingerprint_queries: Box<dyn FingerprintQueryStore + Send>,
-        fingerprint_mutations: Box<dyn FingerprintMutationStore + Send>,
-        maintenance: Box<dyn StoreMaintenance + Send>,
-        algorithm_version: u32,
-        decode_lane: DecodeLane,
-        cancel: Arc<AtomicBool>,
-        stop: Arc<AtomicBool>,
-        progress: Arc<Mutex<(usize, usize)>>,
-        source_stamp: SourceStampFn,
-    ) -> (Self, FingerprintWorker) {
+        } = levers;
         let (request_tx, request_rx) = unbounded();
         let (outcome_tx, outcome_rx) = unbounded();
         let (clear_tx, clear_rx) = unbounded();
@@ -516,16 +519,20 @@ mod tests {
         let fingerprinter = Arc::new(Mutex::new(FakeFingerprinter::new()));
         let calls = fingerprinter.lock().unwrap().calls();
         let (service, worker) = FingerprintService::with_source_stamp(
-            Box::new(Arc::clone(&fingerprinter)),
-            Box::new(library_of(tracks)),
-            Box::new(StubFingerprintQueryStore::empty()),
-            Box::new(StubFingerprintMutationStore::new()),
-            Box::new(StubStoreMaintenance),
-            TEST_VERSION,
-            DecodeLane::new(),
-            Arc::clone(&cancel),
-            Arc::clone(&stop),
-            Arc::clone(&progress),
+            FingerprintServicePorts {
+                fingerprinter: Box::new(Arc::clone(&fingerprinter)),
+                queries: Box::new(library_of(tracks)),
+                fingerprint_queries: Box::new(StubFingerprintQueryStore::empty()),
+                fingerprint_mutations: Box::new(StubFingerprintMutationStore::new()),
+                maintenance: Box::new(StubStoreMaintenance),
+                algorithm_version: TEST_VERSION,
+                decode_lane: DecodeLane::new(),
+            },
+            PassWorkerLevers::new(
+                Arc::clone(&stop),
+                Arc::clone(&cancel),
+                Arc::clone(&progress),
+            ),
             fixed_stamps(),
         );
         let handle = thread::spawn(move || worker.run());
@@ -762,16 +769,20 @@ mod tests {
             }
         }));
         let (service, worker) = FingerprintService::with_source_stamp(
-            Box::new(Arc::clone(&fingerprinter)),
-            Box::new(store.clone()),
-            Box::new(store.clone()),
-            Box::new(store.clone()),
-            Box::new(store.clone()),
-            TEST_VERSION,
-            DecodeLane::new(),
-            Arc::clone(&cancel),
-            Arc::clone(&stop),
-            Arc::clone(&progress),
+            FingerprintServicePorts {
+                fingerprinter: Box::new(Arc::clone(&fingerprinter)),
+                queries: Box::new(store.clone()),
+                fingerprint_queries: Box::new(store.clone()),
+                fingerprint_mutations: Box::new(store.clone()),
+                maintenance: Box::new(store.clone()),
+                algorithm_version: TEST_VERSION,
+                decode_lane: DecodeLane::new(),
+            },
+            PassWorkerLevers::new(
+                Arc::clone(&stop),
+                Arc::clone(&cancel),
+                Arc::clone(&progress),
+            ),
             fixed_stamps(),
         );
         let handle = thread::spawn(move || worker.run());
@@ -836,20 +847,24 @@ mod tests {
         let checkpoints = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let fingerprinter = Arc::new(Mutex::new(FakeFingerprinter::new()));
         let (service, worker) = FingerprintService::with_source_stamp(
-            Box::new(Arc::clone(&fingerprinter)),
-            Box::new(store.clone()),
-            Box::new(store.clone()),
-            Box::new(store.clone()),
-            Box::new(RecordingMaintenance {
-                batches: Arc::clone(&batches),
-                checkpoints: Arc::clone(&checkpoints),
-                replies: Arc::new(Mutex::new(VecDeque::new())),
-            }),
-            TEST_VERSION,
-            DecodeLane::new(),
-            Arc::clone(&cancel),
-            Arc::clone(&stop),
-            Arc::clone(&progress),
+            FingerprintServicePorts {
+                fingerprinter: Box::new(Arc::clone(&fingerprinter)),
+                queries: Box::new(store.clone()),
+                fingerprint_queries: Box::new(store.clone()),
+                fingerprint_mutations: Box::new(store.clone()),
+                maintenance: Box::new(RecordingMaintenance {
+                    batches: Arc::clone(&batches),
+                    checkpoints: Arc::clone(&checkpoints),
+                    replies: Arc::new(Mutex::new(VecDeque::new())),
+                }),
+                algorithm_version: TEST_VERSION,
+                decode_lane: DecodeLane::new(),
+            },
+            PassWorkerLevers::new(
+                Arc::clone(&stop),
+                Arc::clone(&cancel),
+                Arc::clone(&progress),
+            ),
             fixed_stamps(),
         );
         let handle = thread::spawn(move || worker.run());
@@ -919,20 +934,24 @@ mod tests {
         let progress = Arc::new(Mutex::new((0, 0)));
         let fingerprinter = Arc::new(Mutex::new(FakeFingerprinter::new()));
         let (service, worker) = FingerprintService::with_source_stamp(
-            Box::new(Arc::clone(&fingerprinter)),
-            Box::new(store.clone()),
-            Box::new(store.clone()),
-            Box::new(store.clone()),
-            Box::new(RecordingMaintenance {
-                batches: Arc::clone(&batches),
-                checkpoints: Arc::clone(&checkpoints),
-                replies: Arc::clone(&replies),
-            }),
-            TEST_VERSION,
-            DecodeLane::new(),
-            Arc::clone(&cancel),
-            Arc::clone(&stop),
-            Arc::clone(&progress),
+            FingerprintServicePorts {
+                fingerprinter: Box::new(Arc::clone(&fingerprinter)),
+                queries: Box::new(store.clone()),
+                fingerprint_queries: Box::new(store.clone()),
+                fingerprint_mutations: Box::new(store.clone()),
+                maintenance: Box::new(RecordingMaintenance {
+                    batches: Arc::clone(&batches),
+                    checkpoints: Arc::clone(&checkpoints),
+                    replies: Arc::clone(&replies),
+                }),
+                algorithm_version: TEST_VERSION,
+                decode_lane: DecodeLane::new(),
+            },
+            PassWorkerLevers::new(
+                Arc::clone(&stop),
+                Arc::clone(&cancel),
+                Arc::clone(&progress),
+            ),
             fixed_stamps(),
         );
         let handle = thread::spawn(move || worker.run());
@@ -1072,16 +1091,20 @@ mod tests {
         let fingerprinter = Arc::new(Mutex::new(FakeFingerprinter::new()));
         let calls = fingerprinter.lock().unwrap().calls();
         let (service, worker) = FingerprintService::with_source_stamp(
-            Box::new(Arc::clone(&fingerprinter)),
-            Box::new(library_of(1)),
-            Box::new(StubFingerprintQueryStore::empty()),
-            Box::new(StubFingerprintMutationStore::new()),
-            Box::new(StubStoreMaintenance),
-            TEST_VERSION,
-            lane.clone(),
-            Arc::clone(&fp_cancel),
-            Arc::clone(&fp_stop),
-            Arc::clone(&fp_progress),
+            FingerprintServicePorts {
+                fingerprinter: Box::new(Arc::clone(&fingerprinter)),
+                queries: Box::new(library_of(1)),
+                fingerprint_queries: Box::new(StubFingerprintQueryStore::empty()),
+                fingerprint_mutations: Box::new(StubFingerprintMutationStore::new()),
+                maintenance: Box::new(StubStoreMaintenance),
+                algorithm_version: TEST_VERSION,
+                decode_lane: lane.clone(),
+            },
+            PassWorkerLevers::new(
+                Arc::clone(&fp_stop),
+                Arc::clone(&fp_cancel),
+                Arc::clone(&fp_progress),
+            ),
             fixed_stamps(),
         );
         let fp_handle = thread::spawn(move || worker.run());

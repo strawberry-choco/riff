@@ -255,6 +255,16 @@ pub fn database_bytes(db_path: &Path) -> u64 {
     total
 }
 
+/// Open and migrate the Application Store at `db_path` for one benchmark
+/// sample, dropping the change-notice receiver the harness has no inbox for.
+pub fn open_store(db_path: &Path) -> Result<SqliteStore, String> {
+    let (changes_tx, changes_rx) = crossbeam_channel::unbounded::<StoreChanged>();
+    let store = SqliteStore::open_and_migrate(db_path, changes_tx)
+        .map_err(|error| format!("cannot open {}: {error}", db_path.display()))?;
+    drop(changes_rx);
+    Ok(store)
+}
+
 pub fn artist_name(index: usize) -> String {
     format!("Artist {index:04}")
 }
@@ -277,6 +287,49 @@ pub fn track_path(root: &Path, index: usize) -> PathBuf {
 /// library's paths.
 pub fn fingerprint_track_path(root: &Path, index: usize) -> PathBuf {
     album_dir(root, index).join(format!("Song {index:06}.flac"))
+}
+
+/// One synthetic Track at `index` in the fingerprint benchmark layout with
+/// the measured `duration` and optional tag `year`.
+fn fingerprint_fixture_track_with(
+    root: &Path,
+    index: usize,
+    duration: Duration,
+    year: Option<u32>,
+) -> Track {
+    let path = fingerprint_track_path(root, index);
+    let artist = artist_name(index / TRACKS_PER_ARTIST);
+    let metadata = TrackMetadata {
+        title: Some(format!("Song {index:06}")),
+        artist: Some(artist.clone()),
+        album: Some(album_title((index / TRACKS_PER_ALBUM) % ALBUMS_PER_ARTIST)),
+        album_artist: Some(artist),
+        track_number: Some(u32::try_from(index % TRACKS_PER_ALBUM + 1).unwrap_or(1)),
+        disc_number: Some(1),
+        year,
+        ..TrackMetadata::default()
+    };
+    Track::fresh_scan(
+        TrackId::from_path(&path),
+        path,
+        metadata,
+        Some(duration),
+        Some(44_100),
+        Some(2),
+        Some(UNIX_EPOCH + Duration::from_secs(index as u64)),
+    )
+}
+
+/// The duplicates benchmarks' synthetic ~3-minute Track at `index`.
+pub fn duplicate_fixture_track(root: &Path, index: usize) -> Track {
+    fingerprint_fixture_track_with(root, index, Duration::from_secs(180), None)
+}
+
+/// The fingerprint benchmarks' synthetic 150-second Track at `index`, with
+/// a year tag.
+pub fn fingerprint_fixture_track(root: &Path, index: usize) -> Track {
+    let year = Some(1990 + u32::try_from((index / TRACKS_PER_ALBUM) % 30).unwrap_or(0));
+    fingerprint_fixture_track_with(root, index, Duration::from_secs(150), year)
 }
 
 pub fn expected_artists(tracks: usize) -> usize {

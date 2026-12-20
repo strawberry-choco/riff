@@ -236,9 +236,13 @@ impl BlockingIndex {
                 if duration.abs_diff(other_duration) > self.duration_window {
                     continue;
                 }
-                // Equal bands at positions p_other (a) and p_current (b)
-                // align when a[i] matches b[i + d] with d = p_current - p_other.
-                let offset = current - i64::from(posting.position);
+                // Equal bands at the indexed Track's posting and the current
+                // Track's position align when a[i] matches b[i + d] in the
+                // proposed pair's (a, b) = (lower id, higher id) order.
+                // Insertion order can be reversed, so reorder the offset the
+                // same way as the endpoints: d = p_b - p_a.
+                let delta = current - i64::from(posting.position);
+                let offset = if other < track { delta } else { -delta };
                 *votes.entry((other, offset)).or_insert(0) += 1;
             }
         }
@@ -361,6 +365,32 @@ mod tests {
         let candidates = block_tracks(&[track(0, &a), track(1, &b)]);
         assert_eq!(candidates.len(), 1);
         assert!(candidates[0].offsets.contains(&12));
+    }
+
+    #[test]
+    fn reversed_track_order_keeps_offsets_in_pair_order() {
+        use crate::app::duplicate_detection::matcher::match_at_offsets;
+
+        let a = sequence(160, 2);
+        let mut b = sequence(12, 3);
+        b.extend_from_slice(&a);
+        // Track 0 is the shifted copy `b`; track 1 is `a`. Indexing track 1
+        // first makes `propose` reorder the pair from `(1, 0)` to `(0, 1)`.
+        let forward = block_tracks(&[track(0, &b), track(1, &a)]);
+        let reversed = block_tracks(&[track(1, &a), track(0, &b)]);
+        assert_eq!(forward.len(), 1);
+        assert_eq!(reversed.len(), 1);
+        assert_eq!((forward[0].a, forward[0].b), (0, 1));
+        assert_eq!((reversed[0].a, reversed[0].b), (0, 1));
+        assert_eq!(
+            forward[0].offsets, reversed[0].offsets,
+            "pair order, not insertion order, fixes the offset sign"
+        );
+        assert!(reversed[0].offsets.contains(&-12));
+        assert!(
+            match_at_offsets(&b, &a, &reversed[0].offsets).is_some_and(|score| score.verified),
+            "the matcher verifies at the returned pair-ordered offsets"
+        );
     }
 
     #[test]

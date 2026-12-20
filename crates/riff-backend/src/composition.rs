@@ -2,8 +2,9 @@
 //! adapters. [`AppRuntime::spawn`] opens the Application Store, constructs
 //! every real adapter from `riff-infra`, wires them into the slice-defined
 //! ports, and spawns the worker threads (audio engine, playback coordinator,
-//! scan worker, watcher forwarder, tag-edit and cover workers) exactly as
-//! the frontend's binary entry point did before backend-crate-split
+//! scan worker, watcher forwarder, tag-edit, cover, `ReplayGain` Pass, and
+//! Fingerprint Pass workers) exactly as the frontend's binary entry point did
+//! before backend-crate-split
 //! issue 08.
 //!
 //! It returns two halves. [`AppRuntime`] is what the frontend renders with;
@@ -47,8 +48,8 @@ use riff_playback::infra::ports::DecoderFactory;
 
 use crate::app::MutexExt;
 use crate::app::events::BackendEvents;
-use crate::app::fingerprint_service::{FingerprintService, Fingerprints};
-use crate::app::pass_service::PassService;
+use crate::app::fingerprint_service::{FingerprintService, FingerprintServicePorts, Fingerprints};
+use crate::app::pass_service::{PassService, PassServicePorts, PassWorkerLevers};
 use crate::app::preferences::Preferences;
 use crate::app::state::{LibrarySession, PlaybackSession};
 use crate::app::tag_edit_service::TagEditService;
@@ -410,21 +411,27 @@ impl AppRuntime {
         // Pass so only one library-wide decode runs at a time.
         let decode_lane = DecodeLane::new();
         let thumbnail_cache: Arc<dyn ThumbnailCache> = Arc::new(FileThumbnailCache::new()?);
+        let pass_levers = PassWorkerLevers::new(
+            Arc::clone(&pass_stop),
+            Arc::clone(&pass_cancel),
+            pass_progress,
+        );
+        let fingerprint_levers = PassWorkerLevers::new(
+            Arc::clone(&fingerprint_stop),
+            Arc::clone(&fingerprint_cancel),
+            fingerprint_progress,
+        );
         let (tag_edits, covers, passes, fingerprints, tag_edit, cover, pass, fingerprint) =
-            spawn_background_services(
-                library_query_store.clone(),
-                library_mutation_store.clone(),
-                Arc::clone(&thumbnail_cache),
-                Arc::clone(&tag_edit_stop),
-                Arc::clone(&cover_stop),
-                Arc::clone(&pass_stop),
-                Arc::clone(&pass_cancel),
-                pass_progress,
-                Arc::clone(&fingerprint_stop),
-                Arc::clone(&fingerprint_cancel),
-                fingerprint_progress,
+            spawn_background_services(BackgroundServiceInputs {
+                library_queries: library_query_store.clone(),
+                library_mutations: library_mutation_store.clone(),
+                thumbnail_cache: Arc::clone(&thumbnail_cache),
+                tag_edit_stop: Arc::clone(&tag_edit_stop),
+                cover_stop: Arc::clone(&cover_stop),
+                pass_levers,
+                fingerprint_levers,
                 decode_lane,
-            );
+            });
 
         // The UI's `Box<dyn Transport>` and the tray's transport are plain
         // `ChannelTransport`s over the same command channel: every UI and tray
@@ -566,26 +573,28 @@ fn spawn_fs_watcher(library: Arc<Mutex<LibrarySession>>, scans: ScanService) -> 
     })
 }
 
-/// Composition-root wiring for the background services (ADR 0006): construct
-/// the real Tag Edit, Cover, and `ReplayGain` Pass service pairs over real
-/// adapters and run each blocking worker on its dedicated thread — exactly
-/// like the Audio Engine. Returns the front-end handles the UI holds boxed
-/// (`Box<dyn TagEdits>`, `Box<dyn Covers>`, `Box<dyn Passes>`) plus each
-/// worker's join handle, in that order.
-#[allow(clippy::type_complexity, clippy::too_many_arguments)]
-fn spawn_background_services(
+/// The ports, stop levers, progress cells, and shared decode lane the
+/// background service workers are built over.
+struct BackgroundServiceInputs {
     library_queries: SqliteStore,
     library_mutations: SqliteStore,
     thumbnail_cache: Arc<dyn ThumbnailCache>,
     tag_edit_stop: Arc<AtomicBool>,
     cover_stop: Arc<AtomicBool>,
-    pass_stop: Arc<AtomicBool>,
-    pass_cancel: Arc<AtomicBool>,
-    pass_progress: Arc<Mutex<(usize, usize)>>,
-    fingerprint_stop: Arc<AtomicBool>,
-    fingerprint_cancel: Arc<AtomicBool>,
-    fingerprint_progress: Arc<Mutex<(usize, usize)>>,
+    pass_levers: PassWorkerLevers,
+    fingerprint_levers: PassWorkerLevers,
     decode_lane: DecodeLane,
+}
+
+/// Composition-root wiring for the background services (ADR 0006): construct
+/// the real Tag Edit, Cover, `ReplayGain` Pass, and Fingerprint Pass service
+/// pairs over real adapters and run each blocking worker on its dedicated
+/// thread — exactly like the Audio Engine. Returns the front-end handles the
+/// UI holds boxed (`Box<dyn TagEdits>`, `Box<dyn Covers>`, `Box<dyn Passes>`,
+/// `Box<dyn Fingerprints>`) plus each worker's join handle, in that order.
+#[allow(clippy::type_complexity)]
+fn spawn_background_services(
+    inputs: BackgroundServiceInputs,
 ) -> (
     TagEditService,
     CoverService,
@@ -596,6 +605,16 @@ fn spawn_background_services(
     JoinHandle<()>,
     JoinHandle<()>,
 ) {
+    let BackgroundServiceInputs {
+        library_queries,
+        library_mutations,
+        thumbnail_cache,
+        tag_edit_stop,
+        cover_stop,
+        pass_levers,
+        fingerprint_levers,
+        decode_lane,
+    } = inputs;
     // The cover worker reads the artwork policy fresh per resolution so
     // the Settings pane's "Read embedded artwork" toggle applies
     // immediately (design-handoff issue 12); a read failure falls back to
@@ -631,14 +650,14 @@ fn spawn_background_services(
     // (decode + `ebur128`), the real tag writer, and the store, on its own
     // thread with its own stop lever and cancel flag.
     let (passes, pass_worker) = PassService::new(
-        Box::new(Ebur128LoudnessAnalyzer::new()),
-        Box::new(LoftyMetadataWriter::new()),
-        Box::new(library_queries.clone()),
-        Box::new(library_mutations.clone()),
-        decode_lane.clone(),
-        pass_cancel,
-        pass_stop,
-        pass_progress,
+        PassServicePorts {
+            analyzer: Box::new(Ebur128LoudnessAnalyzer::new()),
+            writer: Box::new(LoftyMetadataWriter::new()),
+            queries: Box::new(library_queries.clone()),
+            mutations: Box::new(library_mutations.clone()),
+            decode_lane: decode_lane.clone(),
+        },
+        pass_levers,
     );
     let pass = thread::spawn(move || pass_worker.run());
 
@@ -650,16 +669,16 @@ fn spawn_background_services(
     // maintenance the per-path clear command drives.
     let store_maintenance = library_mutations.clone();
     let (fingerprints, fingerprint_worker) = FingerprintService::new(
-        Box::new(ChromaprintFingerprinter::new()),
-        Box::new(library_queries.clone()),
-        Box::new(library_queries),
-        Box::new(library_mutations),
-        Box::new(store_maintenance),
-        CURRENT_ALGORITHM_VERSION,
-        decode_lane,
-        fingerprint_cancel,
-        fingerprint_stop,
-        fingerprint_progress,
+        FingerprintServicePorts {
+            fingerprinter: Box::new(ChromaprintFingerprinter::new()),
+            queries: Box::new(library_queries.clone()),
+            fingerprint_queries: Box::new(library_queries),
+            fingerprint_mutations: Box::new(library_mutations),
+            maintenance: Box::new(store_maintenance),
+            algorithm_version: CURRENT_ALGORITHM_VERSION,
+            decode_lane,
+        },
+        fingerprint_levers,
     );
     let fingerprint = thread::spawn(move || fingerprint_worker.run());
 

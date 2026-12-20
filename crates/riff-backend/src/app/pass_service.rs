@@ -22,6 +22,49 @@ use crate::app::MutexExt;
 /// How often the idle worker wakes to check its stop lever.
 const WORKER_POLL: Duration = Duration::from_millis(10);
 
+/// The shared control cells of one library-wide decode worker: the stop lever
+/// that ends the thread, the cancel flag that aborts the pass in flight, and
+/// the progress cell the worker's pass writes and the front end polls.
+/// Shared by the `ReplayGain` Pass and the Fingerprint Pass.
+#[derive(Clone)]
+pub struct PassWorkerLevers {
+    pub(crate) stop: Arc<AtomicBool>,
+    pub(crate) cancel: Arc<AtomicBool>,
+    pub(crate) progress: Arc<Mutex<(usize, usize)>>,
+}
+
+impl PassWorkerLevers {
+    /// Bundle a worker's `stop`, `cancel`, and `progress` cells.
+    #[must_use]
+    pub fn new(
+        stop: Arc<AtomicBool>,
+        cancel: Arc<AtomicBool>,
+        progress: Arc<Mutex<(usize, usize)>>,
+    ) -> Self {
+        Self {
+            stop,
+            cancel,
+            progress,
+        }
+    }
+}
+
+/// The `ReplayGain` Pass service's ports: the analyzer, tag writer, Library
+/// query and mutation ports, and the decode lane shared with the Fingerprint
+/// Pass.
+pub struct PassServicePorts {
+    /// Measures each Track's integrated loudness.
+    pub analyzer: Box<dyn LoudnessAnalyzer + Send>,
+    /// Writes measured `ReplayGain` tags to files.
+    pub writer: Box<dyn ReplayGainWriter + Send>,
+    /// Reads the Library Tracks a pass measures.
+    pub queries: Box<dyn LibraryQueryStore + Send>,
+    /// Commits measured Track values and pass records.
+    pub mutations: Box<dyn LibraryMutationStore + Send>,
+    /// The lane serializing library-wide decoding.
+    pub decode_lane: DecodeLane,
+}
+
 /// The `ReplayGain` Pass front end: submit a pass command, poll its progress
 /// and its outcome.
 pub trait Passes: Send {
@@ -77,25 +120,26 @@ impl Passes for PassService {
 }
 
 impl PassService {
-    /// Wire one service/worker pair over the given ports. `stop` ends the
-    /// worker thread; `cancel` aborts the pass in flight; `progress` is the
-    /// shared `(done, total)` cell the worker's pass writes and the front
-    /// end's `poll_progress` reads — caller-supplied so whoever wires the
-    /// runtime can hold the same cell the pass fills. `decode_lane` is the
-    /// lane shared with the Fingerprint Pass so only one library-wide decode
-    /// runs at a time. The worker runs `pass` — the app-layer use case with
-    /// its real adapters already injected.
-    #[allow(clippy::too_many_arguments)]
-    pub fn new(
-        analyzer: Box<dyn LoudnessAnalyzer + Send>,
-        writer: Box<dyn ReplayGainWriter + Send>,
-        queries: Box<dyn LibraryQueryStore + Send>,
-        mutations: Box<dyn LibraryMutationStore + Send>,
-        decode_lane: DecodeLane,
-        cancel: Arc<AtomicBool>,
-        stop: Arc<AtomicBool>,
-        progress: Arc<Mutex<(usize, usize)>>,
-    ) -> (Self, PassWorker) {
+    /// Wire one service/worker pair over its ports and shared control cells.
+    /// The levers carry the stop flag ending the worker thread, the cancel
+    /// flag aborting the pass in flight, and the shared `(done, total)`
+    /// progress cell the worker writes and the front end polls. The ports'
+    /// decode lane is shared with the Fingerprint Pass so only one
+    /// library-wide decode runs at a time; the worker runs the app-layer use
+    /// case with its real adapters already injected.
+    pub fn new(ports: PassServicePorts, levers: PassWorkerLevers) -> (Self, PassWorker) {
+        let PassServicePorts {
+            analyzer,
+            writer,
+            queries,
+            mutations,
+            decode_lane,
+        } = ports;
+        let PassWorkerLevers {
+            stop,
+            cancel,
+            progress,
+        } = levers;
         let (request_tx, request_rx) = unbounded();
         let (outcome_tx, outcome_rx) = unbounded();
         let running = Arc::new(AtomicBool::new(false));
@@ -259,14 +303,18 @@ mod tests {
         let progress = Arc::new(Mutex::new((0, 0)));
         let analyzer = Arc::new(Mutex::new(FakeAnalyzer::new()));
         let (service, worker) = PassService::new(
-            Box::new(Arc::clone(&analyzer)),
-            Box::new(FakeWriter),
-            Box::new(library_of(tracks)),
-            Box::new(StubLibraryMutationStore::default()),
-            DecodeLane::new(),
-            Arc::clone(&cancel),
-            Arc::clone(&stop),
-            Arc::clone(&progress),
+            PassServicePorts {
+                analyzer: Box::new(Arc::clone(&analyzer)),
+                writer: Box::new(FakeWriter),
+                queries: Box::new(library_of(tracks)),
+                mutations: Box::new(StubLibraryMutationStore::default()),
+                decode_lane: DecodeLane::new(),
+            },
+            PassWorkerLevers::new(
+                Arc::clone(&stop),
+                Arc::clone(&cancel),
+                Arc::clone(&progress),
+            ),
         );
         let handle = thread::spawn(move || worker.run());
         (service, analyzer, cancel, progress, handle, stop)

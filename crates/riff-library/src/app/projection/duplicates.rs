@@ -7,18 +7,22 @@
 //! Fingerprint rows and edges move the **fingerprint** generation; Tracks and
 //! folders move the **library** generation. Coverage needs both because new
 //! Tracks change the total while new fingerprints change the numerator, and a
-//! group's resolved `Track` rows embed Library metadata. The projection uses
-//! two [`GenerationCache`]s:
+//! group's resolved `Track` rows embed Library metadata. A Library mutation
+//! can also cascade fingerprint rows and edges through the foreign keys
+//! (removing a Library Path, Clear Library, deleting a Track) without bumping
+//! the fingerprint generation, so the core snapshot must observe both
+//! counters as well. The projection uses two [`GenerationCache`]s:
 //!
 //! * the **core snapshot** (BLOB-free metadata plus maximal-clique groups) is
-//!   keyed on the fingerprint generation with the algorithm version in the
-//!   key; and
+//!   keyed on the fingerprint generation with the library epoch and the
+//!   algorithm version in the key; and
 //! * the **scoped view** (the scope's groups and coverage) is keyed on the
 //!   library generation with the fingerprint epoch, scope, and algorithm
 //!   version baked into the key.
 //!
-//! Either counter moving therefore drops the affected answer while the other
-//! stands still, and a fresh scoped read issues no store query at all.
+//! Either counter moving therefore drops the affected answer, so a cascade
+//! cannot leave a stale core behind, and a fresh scoped read issues no store
+//! query at all.
 //!
 //! ## Groups are maximal cliques
 //!
@@ -53,16 +57,20 @@ pub enum DuplicateScope {
 
 /// Coverage counts for one Duplicate Tracks scope.
 ///
-/// `analyzed` is the number of current-version `ready` rows (matched or
-/// awaiting matching). `pending()` combines Tracks awaiting a fingerprint
-/// (no row or a stale-version row) with current-version rows awaiting
-/// matching. `too_short` and `failed` (`unreadable`) are reported separately
-/// and never appear in groups.
+/// `analyzed` is the number of current-version rows that have finished
+/// fingerprinting: `ready` rows (matched or awaiting matching) plus
+/// `too_short` rows. A too-short clip has a completed result that simply
+/// cannot enter a group, so it counts as analyzed rather than leaving the
+/// coverage line short of the total. `pending()` combines Tracks awaiting a
+/// fingerprint (no row or a stale-version row) with current-version rows
+/// awaiting matching. `too_short` and `failed` (`unreadable`) are reported
+/// separately and never appear in groups.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct DuplicateCoverage {
     /// Every Track in the scope.
     pub total: usize,
-    /// Current-version `ready` rows in the scope (matched plus pending match).
+    /// Current-version rows that finished fingerprinting: `ready` rows
+    /// (matched plus pending match) and `too_short` rows.
     pub analyzed: usize,
     /// Current-version `ready` rows whose matching completed (`matched = 1`).
     pub matched: usize,
@@ -88,6 +96,19 @@ impl DuplicateCoverage {
     #[must_use]
     pub const fn is_complete(&self) -> bool {
         self.pending() == 0
+    }
+
+    /// Whether no Track in the scope has been analyzed yet: every Track is
+    /// still awaiting a fingerprint, with no matched, pending-match,
+    /// too-short, or failed rows. A complete scope with failed rows or
+    /// too-short rows is not untouched.
+    #[must_use]
+    pub const fn is_untouched(&self) -> bool {
+        self.analyzed == 0
+            && self.pending_fingerprint == self.total
+            && self.pending_match == 0
+            && self.too_short == 0
+            && self.failed == 0
     }
 }
 
@@ -141,6 +162,16 @@ struct CoreSnapshot {
     cliques: Vec<Clique>,
 }
 
+/// The key of one core snapshot beyond its fingerprint epoch: the Library
+/// generation it was built under (a Library cascade can delete fingerprint
+/// rows and edges without moving the fingerprint epoch) and the algorithm
+/// version.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct CoreKey {
+    library_epoch: u64,
+    algorithm_version: u32,
+}
+
 /// The key of one scoped view: the fingerprint epoch it was built under, the
 /// scope, and the algorithm version. The cache itself is stamped on the
 /// library generation.
@@ -166,12 +197,13 @@ struct ScopedView {
 
 /// Session Projection for the Duplicate Tracks view (ADR 0002).
 pub struct DuplicateProjection {
-    core: GenerationCache<u32, CoreBundle>,
+    core: GenerationCache<CoreKey, CoreBundle>,
     scoped: GenerationCache<ScopedKey, ScopedBundle>,
     algorithm_version: u32,
 }
 
-/// Cached bundle slot for the core snapshot keyed on algorithm version.
+/// Cached bundle slot for the core snapshot keyed on the library epoch and
+/// algorithm version, stamped on the fingerprint generation.
 #[derive(Default, Clone)]
 struct CoreBundle {
     snapshot: Option<Arc<CoreSnapshot>>,
@@ -210,14 +242,19 @@ impl DuplicateProjection {
         self.algorithm_version = algorithm_version;
     }
 
-    /// Load (or reuse) the core snapshot at the observed fingerprint epoch.
+    /// Load (or reuse) the core snapshot at the observed fingerprint and
+    /// Library epochs.
     fn core_snapshot(
         &mut self,
         fingerprint_epoch: u64,
+        library_epoch: u64,
         load_fingerprints: &mut dyn FnMut() -> Result<DuplicateSnapshot, StoreError>,
     ) -> Result<Arc<CoreSnapshot>, StoreError> {
-        let version = self.algorithm_version;
-        if self.core.holds(fingerprint_epoch, &version)
+        let key = CoreKey {
+            library_epoch,
+            algorithm_version: self.algorithm_version,
+        };
+        if self.core.holds(fingerprint_epoch, &key)
             && let Some(snapshot) = self
                 .core
                 .peek()
@@ -227,10 +264,10 @@ impl DuplicateProjection {
             return Ok(snapshot);
         }
         let raw = load_fingerprints()?;
-        let snapshot = Arc::new(build_core_snapshot(raw, version));
+        let snapshot = Arc::new(build_core_snapshot(raw, key.algorithm_version));
         self.core.store(
             fingerprint_epoch,
-            version,
+            key,
             CoreBundle {
                 snapshot: Some(Arc::clone(&snapshot)),
             },
@@ -273,7 +310,7 @@ impl DuplicateProjection {
 
         // Load before committing either cache: a failing read leaves the
         // previous entries intact so the next frame retries.
-        let core = self.core_snapshot(fingerprint_epoch, load_fingerprints)?;
+        let core = self.core_snapshot(fingerprint_epoch, library_epoch, load_fingerprints)?;
         let scope_ids = load_scope_ids(scope)?;
         let scope_set: HashSet<&str> = scope_ids.iter().map(|id| id.0.as_str()).collect();
         let coverage = coverage_for(&scope_ids, &core.metadata, self.algorithm_version);
@@ -322,9 +359,8 @@ impl DuplicateProjection {
         Ok(view)
     }
 
-    /// The groups for `scope`, cached per fingerprint generation (with the
-    /// algorithm version in the key) and per Library generation (with the
-    /// fingerprint epoch and scope in the key).
+    /// The groups for `scope`, cached per fingerprint generation and Library
+    /// generation (with the algorithm version and both epochs in the keys).
     ///
     /// # Errors
     /// Propagates loader failures without touching the cache.
@@ -537,7 +573,10 @@ fn coverage_for(
                         coverage.analyzed += 1;
                         coverage.pending_match += 1;
                     }
-                    (FingerprintStatus::TooShort, _) => coverage.too_short += 1,
+                    (FingerprintStatus::TooShort, _) => {
+                        coverage.analyzed += 1;
+                        coverage.too_short += 1;
+                    }
                     (FingerprintStatus::Unreadable, _) => coverage.failed += 1,
                 }
             }
@@ -808,7 +847,7 @@ mod tests {
             coverage,
             DuplicateCoverage {
                 total: 6,
-                analyzed: 2,
+                analyzed: 3,
                 matched: 1,
                 pending_fingerprint: 2,
                 pending_match: 1,
@@ -817,6 +856,40 @@ mod tests {
             }
         );
         assert_eq!(coverage.pending(), 3);
+        assert!(!coverage.is_complete());
+        assert!(!coverage.is_untouched());
+    }
+
+    #[test]
+    fn a_too_short_track_counts_as_analyzed_and_completes_coverage() {
+        let mut fixture = Fixture::new(&["music/short.flac"], Vec::new());
+        fixture.snapshot.metadata[0].status = FingerprintStatus::TooShort;
+        fixture.snapshot.metadata[0].matched = false;
+        let coverage = fixture.coverage(&DuplicateScope::All);
+        assert_eq!(
+            coverage,
+            DuplicateCoverage {
+                total: 1,
+                analyzed: 1,
+                matched: 0,
+                pending_fingerprint: 0,
+                pending_match: 0,
+                too_short: 1,
+                failed: 0,
+            }
+        );
+        assert!(coverage.is_complete());
+        assert!(!coverage.is_untouched());
+    }
+
+    #[test]
+    fn an_unanalyzed_scope_is_untouched() {
+        let mut fixture = Fixture::new(&["music/a.flac", "music/b.flac"], Vec::new());
+        fixture.snapshot.metadata.clear();
+        let coverage = fixture.coverage(&DuplicateScope::All);
+        assert_eq!(coverage.total, 2);
+        assert_eq!(coverage.pending_fingerprint, 2);
+        assert!(coverage.is_untouched());
         assert!(!coverage.is_complete());
     }
 
@@ -856,18 +929,51 @@ mod tests {
         assert_eq!(fixture.fingerprint_loads, 1);
         assert_eq!(fixture.scope_loads, 1);
 
-        // Library generation moves: scope reloads, fingerprint snapshot stays.
+        // Library generation moves: the scope reloads and the core snapshot
+        // reloads too, because a Library cascade can change stored rows.
         fixture.library_generation.bump();
         fixture.scope_ids.push(TrackId("music/c.flac".to_string()));
         let _ = fixture.coverage(&DuplicateScope::All);
-        assert_eq!(fixture.fingerprint_loads, 1);
+        assert_eq!(fixture.fingerprint_loads, 2);
         assert_eq!(fixture.scope_loads, 2);
 
         // Fingerprint generation moves: both reload.
         fixture.fingerprint_generation.bump();
         let _ = fixture.groups(&DuplicateScope::All);
-        assert_eq!(fixture.fingerprint_loads, 2);
+        assert_eq!(fixture.fingerprint_loads, 3);
         assert_eq!(fixture.scope_loads, 3);
+    }
+
+    #[test]
+    fn a_library_generation_change_refreshes_the_core_snapshot() {
+        let mut fixture = Fixture::new(
+            &["music/a.flac", "music/b.flac"],
+            vec![edge("music/a.flac", "music/b.flac", 0.9, 1.0)],
+        );
+        assert_eq!(fixture.groups(&DuplicateScope::All).len(), 1);
+        assert_eq!(fixture.fingerprint_loads, 1);
+
+        // A Library mutation can cascade fingerprint rows and edges (remove
+        // a Library Path, Clear Library, delete a Track) while only moving
+        // the Library generation. The core snapshot must not serve stale
+        // rows or cliques from the earlier epoch.
+        fixture.snapshot.metadata.truncate(1);
+        fixture.snapshot.edges.clear();
+        fixture.library_generation.bump();
+        let groups = fixture.groups(&DuplicateScope::All);
+        assert!(
+            groups.is_empty(),
+            "the cascaded edge and Track metadata are not served from the cached core"
+        );
+        assert_eq!(
+            fixture.fingerprint_loads, 2,
+            "the core snapshot reloaded when the Library generation moved"
+        );
+        let coverage = fixture.coverage(&DuplicateScope::All);
+        assert_eq!(coverage.total, 2);
+        assert_eq!(coverage.analyzed, 1);
+        assert_eq!(coverage.pending_fingerprint, 1);
+        assert_eq!(fixture.fingerprint_loads, 2, "the refreshed core is cached");
     }
 
     #[test]

@@ -12,7 +12,7 @@
 //!   Track and the actual `riff.sqlite3` growth after a WAL checkpoint, read
 //!   from the file.
 
-use crate::fixture::{Workspace, database_bytes};
+use crate::fixture::{Workspace, database_bytes, fingerprint_fixture_track, open_store};
 use crate::model::{Case, CaseKind, FingerprintKind, Measurement, Profile, measure_case};
 use riff_infra::audio::ChromaprintFingerprinter;
 use riff_infra::audio::fingerprinter::CURRENT_ALGORITHM_VERSION;
@@ -21,8 +21,8 @@ use riff_library::app::traits::{AudioFingerprinter, FingerprintOutcome};
 use riff_persistence::fingerprint::{
     FingerprintMutationStore, FingerprintQueryStore, FingerprintStatus, FingerprintWrite,
 };
-use riff_persistence::store::{LibraryMutationStore, StoreChanged};
-use riff_persistence::track::{Track, TrackId, TrackMetadata};
+use riff_persistence::store::LibraryMutationStore;
+use riff_persistence::track::{Track, TrackId};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -199,14 +199,6 @@ fn measure_extract(workspace: &Workspace, case: &Case, runs: usize) -> Result<Me
         "{EXTRACT_NOTES}; tracks={tracks_per_sample} formats=flac,mp3,aac; audio={total_audio_secs:.1}s; raw_hashes_per_round={raw_hashes}; compressed_bytes_per_round={compressed_bytes}; median_seconds_per_track={seconds_per_track:.4}; realtime_factor={rt_factor:.1}x"
     );
     Ok(measurement)
-}
-
-fn open_store(db_path: &Path) -> Result<SqliteStore, String> {
-    let (changes_tx, changes_rx) = crossbeam_channel::unbounded::<StoreChanged>();
-    let store = SqliteStore::open_and_migrate(db_path, changes_tx)
-        .map_err(|error| format!("cannot open {}: {error}", db_path.display()))?;
-    drop(changes_rx);
-    Ok(store)
 }
 
 fn checkpoint(store: &SqliteStore) -> Result<(), String> {
@@ -547,38 +539,6 @@ pub fn run_fingerprint_suite(
         measurements.push(measurement);
     }
     Ok(measurements)
-}
-
-/// A synthetic Track at `index` in the storage layout: the same `tracks` row
-/// shape the query fixture uses, with a fingerprint path.
-fn fingerprint_fixture_track(root: &Path, index: usize) -> Track {
-    let path = crate::fixture::fingerprint_track_path(root, index);
-    let artist = crate::fixture::artist_name(index / crate::fixture::TRACKS_PER_ARTIST);
-    let metadata = TrackMetadata {
-        title: Some(format!("Song {index:06}")),
-        artist: Some(artist.clone()),
-        album: Some(crate::fixture::album_title(
-            (index / crate::fixture::TRACKS_PER_ALBUM) % crate::fixture::ALBUMS_PER_ARTIST,
-        )),
-        album_artist: Some(artist),
-        track_number: Some(
-            u32::try_from(index % crate::fixture::TRACKS_PER_ALBUM + 1).unwrap_or(1),
-        ),
-        disc_number: Some(1),
-        year: Some(
-            1990 + u32::try_from((index / crate::fixture::TRACKS_PER_ALBUM) % 30).unwrap_or(0),
-        ),
-        ..TrackMetadata::default()
-    };
-    Track::fresh_scan(
-        TrackId::from_path(&path),
-        path,
-        metadata,
-        Some(Duration::from_secs(150)),
-        Some(44_100),
-        Some(2),
-        Some(std::time::UNIX_EPOCH + Duration::from_secs(index as u64)),
-    )
 }
 
 #[cfg(test)]

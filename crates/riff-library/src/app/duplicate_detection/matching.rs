@@ -9,15 +9,22 @@
 //! fingerprint payloads. The index is rebuilt per pass; V1 persists no band
 //! table.
 //!
-//! Interruption is resumable: a Track is marked `matched = 1` only in the same
-//! commit as its verified edges, so a cancelled or failed batch leaves its
-//! Tracks at `matched = 0` and the next pass selects them again.
+//! Interruption is resumable: no pending Track is marked `matched = 1` until
+//! the streaming scan over every current-version ready row finishes cleanly.
+//! Verified edges involving pending Tracks are buffered during the scan; on a
+//! clean completion they commit with the pending Tracks' matched flags in
+//! atomic [`MATCH_BATCH_SIZE`] batches. Cancellation, a read failure, or a
+//! decompression failure discards the buffers and leaves every still-pending
+//! Track at `matched = 0`, because an earlier-path pending Track may still
+//! meet its partner at a later path that was not scanned yet. The next run
+//! selects every `matched = 0` Track again while already-matched Tracks stay
+//! indexed, so resuming still pairs against them.
 
 use crate::app::duplicate_detection::blocking::{BlockingIndex, CandidatePair};
 use crate::app::duplicate_detection::matcher::match_at_offsets;
 use crate::app::store::{
     DuplicateEdge, FingerprintMetadata, FingerprintMutationStore, FingerprintQueryStore,
-    FingerprintStatus, StoreError, StoredFingerprint,
+    FingerprintStatus, StoredFingerprint,
 };
 use crate::app::traits::AudioFingerprinter;
 use riff_persistence::track::TrackId;
@@ -25,9 +32,9 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-/// How many matched Tracks share one durable `apply_match_batch` commit —
-/// the same batch size as the Fingerprint Pass, so an interrupted match keeps
-/// every batch it already committed.
+/// How many pending Tracks share one durable `apply_match_batch` commit after
+/// the scan completes cleanly — the same batch size as the Fingerprint Pass,
+/// so a resumed match keeps every batch it already committed.
 pub const MATCH_BATCH_SIZE: usize = 10;
 
 /// How many stored fingerprints one `ready_fingerprints` page brings across
@@ -73,7 +80,7 @@ impl MatchReport {
 
 /// Match every current-version ready Track that still has `matched = 0`,
 /// against every other current-version ready Track, committing verified
-/// edges and matched flags in atomic batches.
+/// edges and matched flags in atomic batches after a clean scan.
 ///
 /// `progress` receives `(done, total)` where `total` is the number of pending
 /// Tracks at the start of matching and `done` counts pending Tracks handled.
@@ -100,7 +107,6 @@ pub fn match_pending(
 /// [`match_pending`] with an observer called for every candidate pair blocking
 /// proposes, before full verification. Benchmarks use it to prove candidate
 /// recall without retaining candidate paths in memory.
-#[allow(clippy::too_many_arguments)]
 pub fn match_pending_observed(
     fingerprinter: &dyn AudioFingerprinter,
     queries: &dyn FingerprintQueryStore,
@@ -131,8 +137,8 @@ pub fn match_pending_observed(
         durations: Vec::new(),
         pending_flags: Vec::new(),
         candidate_cache: HashMap::new(),
-        batch_edges: Vec::new(),
-        batch_paths: Vec::new(),
+        buffered_edges: Vec::new(),
+        pending_seen: Vec::new(),
         done: 0,
     };
     let mut after: Option<TrackId> = None;
@@ -155,13 +161,16 @@ pub fn match_pending_observed(
         let page_len = page.len();
         let last_path = page.last().map(|row| row.path.clone());
         matcher.process_page(page, &pending, progress, &mut report);
-        matcher.flush(&mut report);
         if report.cancelled || page_len < MATCH_PAGE_SIZE {
             break;
         }
         after = last_path;
     }
-    matcher.flush(&mut report);
+    if !report.cancelled && report.failed == 0 {
+        matcher.commit_batches(&mut report);
+    } else {
+        matcher.discard_buffers();
+    }
     report.pending_remaining = pending.len().saturating_sub(report.matched);
     report
 }
@@ -180,25 +189,66 @@ struct Matcher<'a> {
     durations: Vec<Duration>,
     pending_flags: Vec<bool>,
     candidate_cache: HashMap<usize, Vec<u32>>,
-    batch_edges: Vec<DuplicateEdge>,
-    batch_paths: Vec<TrackId>,
+    buffered_edges: Vec<DuplicateEdge>,
+    pending_seen: Vec<TrackId>,
     done: usize,
 }
 
 impl Matcher<'_> {
-    /// Commit the open matching batch, if any.
-    fn flush(&mut self, report: &mut MatchReport) {
-        flush_match_batch(
-            self.mutations,
-            &mut self.batch_edges,
-            &mut self.batch_paths,
-            report,
-        );
+    /// Commit the buffered verified edges and pending Tracks' matched flags
+    /// after a clean scan, in batches of [`MATCH_BATCH_SIZE`] pending Tracks.
+    ///
+    /// Each batch carries every buffered edge incident to its pending Tracks
+    /// and that chunk's matched flags, so one `apply_match_batch` call lands
+    /// the edges and flags atomically. An edge between two pending Tracks
+    /// rides in the batch that marks the earlier of them and becomes visible
+    /// once both are matched. A failed batch leaves its Tracks pending.
+    fn commit_batches(&mut self, report: &mut MatchReport) {
+        if self.pending_seen.is_empty() && self.buffered_edges.is_empty() {
+            return;
+        }
+        let chunks: Vec<Vec<TrackId>> = self
+            .pending_seen
+            .chunks(MATCH_BATCH_SIZE)
+            .map(<[TrackId]>::to_vec)
+            .collect();
+        let mut by_chunk: Vec<Vec<DuplicateEdge>> = vec![Vec::new(); chunks.len()];
+        {
+            let mut chunk_of: HashMap<&str, usize> = HashMap::new();
+            for (index, chunk) in chunks.iter().enumerate() {
+                for path in chunk {
+                    chunk_of.insert(path.0.as_str(), index);
+                }
+            }
+            for edge in self.buffered_edges.drain(..) {
+                let a = chunk_of.get(edge.track_a.0.as_str()).copied();
+                let b = chunk_of.get(edge.track_b.0.as_str()).copied();
+                if let Some(index) = match (a, b) {
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    (Some(a), None) => Some(a),
+                    (None, Some(b)) => Some(b),
+                    (None, None) => None,
+                } {
+                    by_chunk[index].push(edge);
+                }
+            }
+        }
+        self.pending_seen.clear();
+        for (mut paths, mut edges) in chunks.into_iter().zip(by_chunk) {
+            flush_match_batch(self.mutations, &mut edges, &mut paths, report);
+        }
+    }
+
+    /// Drop the buffered work after an interrupted or failed scan: nothing is
+    /// committed, so every pending Track stays `matched = 0` for the next run.
+    fn discard_buffers(&mut self) {
+        self.buffered_edges.clear();
+        self.pending_seen.clear();
     }
 
     /// Process one keyset page of stored fingerprints in path order: propose
     /// against earlier Tracks, verify candidates involving a pending Track,
-    /// index the current Track, and flush a full batch.
+    /// and index the current Track.
     fn process_page(
         &mut self,
         page: Vec<StoredFingerprint>,
@@ -237,12 +287,9 @@ impl Matcher<'_> {
             }
             self.index.insert(current, duration, &raw);
             if current_pending {
-                self.batch_paths.push(stored.path);
+                self.pending_seen.push(stored.path);
                 self.done += 1;
                 progress(self.done, pending.len());
-            }
-            if self.batch_paths.len() >= MATCH_BATCH_SIZE {
-                self.flush(report);
             }
         }
     }
@@ -293,7 +340,7 @@ impl Matcher<'_> {
         } else {
             (self.paths[b].clone(), self.paths[a].clone())
         };
-        self.batch_edges.push(DuplicateEdge {
+        self.buffered_edges.push(DuplicateEdge {
             track_a,
             track_b,
             confidence: score.score,
@@ -409,16 +456,11 @@ fn flush_match_batch(
     paths.clear();
 }
 
-/// Marker keeping the public re-export surface honest when only store ports
-/// are used here.
-#[allow(dead_code)]
-fn _store_error_is_used(_: StoreError) {}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::app::errors::LibraryError;
-    use crate::app::store::{FingerprintWrite, StoreGeneration};
+    use crate::app::store::{FingerprintWrite, StoreError, StoreGeneration};
     use crate::app::traits::FingerprintOutcome;
     use riff_persistence::test_support::StubFingerprintQueryStore;
     use std::path::Path;
@@ -656,7 +698,7 @@ mod tests {
     }
 
     #[test]
-    fn cancel_flushes_the_processed_batch_and_leaves_the_rest_pending() {
+    fn cancel_discards_buffered_matches_and_leaves_every_pending_track_unmatched() {
         let raw = sequence(120, 7);
         let rows: Vec<(String, Vec<u32>, bool)> = (0..25usize)
             .map(|i| {
@@ -688,24 +730,20 @@ mod tests {
             },
         );
         assert!(report.cancelled);
-        assert_eq!(report.matched, 10);
-        assert_eq!(report.pending_remaining, 15);
-        let commits = mutations.commits();
-        assert_eq!(commits.len(), 1);
-        assert_eq!(commits[0].1.len(), 10);
+        assert_eq!(
+            report.matched, 0,
+            "no pending Track is marked matched before the scan completes"
+        );
+        assert_eq!(report.edges_committed, 0);
+        assert_eq!(report.pending_remaining, 25);
         assert!(
-            commits[0].0.is_empty(),
-            "the duplicate pair spans the cancelled boundary"
+            mutations.commits().is_empty(),
+            "the buffered edges and matched flags are discarded"
         );
 
-        // Resume over the committed state (the first ten rows are marked
-        // matched): the remaining fifteen complete and the pair is found.
-        let resumed: Vec<(&str, &[u32], bool)> = rows
-            .iter()
-            .enumerate()
-            .map(|(i, (path, raw, _))| (path.as_str(), raw.as_slice(), i < 10))
-            .collect();
-        let resumed_store = query_store(&resumed);
+        // Resume over the unchanged all-pending state: the scan completes,
+        // all 25 Tracks are marked matched, and the pair is found.
+        let resumed_store = query_store(&refs);
         let report = match_pending(
             &BytesFingerprinter,
             &resumed_store,
@@ -715,8 +753,149 @@ mod tests {
             &mut |_, _| {},
         );
         assert!(!report.cancelled);
-        assert_eq!(report.matched, 15);
+        assert_eq!(report.matched, 25);
         assert_eq!(report.verified_pairs, 1);
+        assert_eq!(report.edges_committed, 1);
+        assert_eq!(report.pending_remaining, 0);
+        let commits = mutations.commits();
+        assert_eq!(
+            commits
+                .iter()
+                .map(|(_, paths)| paths.len())
+                .collect::<Vec<_>>(),
+            vec![10, 10, 5]
+        );
+        assert_eq!(
+            commits[0].0.len(),
+            1,
+            "the t00-t24 edge rides the first batch that marks one endpoint"
+        );
+        assert_eq!(commits[0].0[0].track_a.0, "music/t00.flac");
+        assert_eq!(commits[0].0[0].track_b.0, "music/t24.flac");
+    }
+
+    #[test]
+    fn cancel_after_a_pending_lower_path_track_leaves_it_pending_for_the_next_run() {
+        let raw = sequence(120, 21);
+        // P sorts before the already-matched partner Q, so P's edge can only
+        // be verified when Q is processed later in the streaming scan.
+        let rows = [
+            ("music/a_pending.flac", raw.as_slice(), false),
+            ("music/b_matched.flac", raw.as_slice(), true),
+        ];
+        let store = query_store(&rows);
+        let mutations = Mutations::new();
+        let cancel = AtomicBool::new(false);
+        let report = match_pending(
+            &BytesFingerprinter,
+            &store,
+            &mut mutations.clone(),
+            VERSION,
+            &cancel,
+            &mut |done, _| {
+                if done == 1 {
+                    cancel.store(true, Ordering::Relaxed);
+                }
+            },
+        );
+        assert!(report.cancelled);
+        assert_eq!(report.matched, 0);
+        assert_eq!(report.edges_committed, 0);
+        assert_eq!(report.pending_remaining, 1);
+        assert!(mutations.commits().is_empty());
+        let metadata = store.all_fingerprint_metadata().expect("metadata");
+        let pending = metadata
+            .iter()
+            .find(|row| row.path.0 == "music/a_pending.flac")
+            .expect("pending row");
+        assert!(!pending.matched, "P stays pending matching");
+
+        // The next clean run indexes the already-matched partner after P,
+        // verifies the pair, and commits the edge with P's matched flag.
+        let resumed = Mutations::new();
+        let report = match_pending(
+            &BytesFingerprinter,
+            &store,
+            &mut resumed.clone(),
+            VERSION,
+            &AtomicBool::new(false),
+            &mut |_, _| {},
+        );
+        assert!(!report.cancelled);
+        assert_eq!(report.failed, 0);
+        assert_eq!(report.matched, 1);
+        assert_eq!(report.verified_pairs, 1);
+        assert_eq!(report.edges_committed, 1);
+        assert_eq!(report.pending_remaining, 0);
+        let commits = resumed.commits();
+        assert_eq!(commits.len(), 1);
+        assert_eq!(commits[0].0.len(), 1);
+        assert_eq!(commits[0].0[0].track_a.0, "music/a_pending.flac");
+        assert_eq!(commits[0].0[0].track_b.0, "music/b_matched.flac");
+        assert_eq!(
+            commits[0].1,
+            vec![TrackId("music/a_pending.flac".to_string())]
+        );
+    }
+
+    #[test]
+    fn a_decompress_failure_discards_buffered_matches_and_keeps_tracks_pending() {
+        let raw = sequence(120, 22);
+        let rows = [
+            metadata("music/a_pending.flac", false),
+            metadata("music/b_matched.flac", true),
+            metadata("music/c_corrupt.flac", true),
+        ];
+        let store = StubFingerprintQueryStore::empty()
+            .with_metadata(rows.to_vec())
+            .with_blob(TrackId("music/a_pending.flac".to_string()), blob(&raw))
+            .with_blob(TrackId("music/b_matched.flac".to_string()), blob(&raw))
+            .with_blob(TrackId("music/c_corrupt.flac".to_string()), vec![0, 1, 2]);
+        let mutations = Mutations::new();
+        let report = match_pending(
+            &BytesFingerprinter,
+            &store,
+            &mut mutations.clone(),
+            VERSION,
+            &AtomicBool::new(false),
+            &mut |_, _| {},
+        );
+        assert!(!report.cancelled);
+        assert_eq!(report.failed, 1, "the corrupt blob fails decompression");
+        assert_eq!(report.matched, 0);
+        assert_eq!(report.edges_committed, 0);
+        assert_eq!(report.pending_remaining, 1);
+        assert!(mutations.commits().is_empty());
+        let metadata = store.all_fingerprint_metadata().expect("metadata");
+        assert!(
+            !metadata
+                .iter()
+                .find(|row| row.path.0 == "music/a_pending.flac")
+                .expect("pending row")
+                .matched,
+            "P stays pending after the failed scan"
+        );
+
+        // Once the store is healthy again, the clean run verifies P-Q.
+        let other = sequence(120, 23);
+        let clean = query_store(&[
+            ("music/a_pending.flac", raw.as_slice(), false),
+            ("music/b_matched.flac", raw.as_slice(), true),
+            ("music/c_corrupt.flac", other.as_slice(), true),
+        ]);
+        let resumed = Mutations::new();
+        let report = match_pending(
+            &BytesFingerprinter,
+            &clean,
+            &mut resumed.clone(),
+            VERSION,
+            &AtomicBool::new(false),
+            &mut |_, _| {},
+        );
+        assert_eq!(report.failed, 0);
+        assert_eq!(report.matched, 1);
+        assert_eq!(report.verified_pairs, 1);
+        assert_eq!(report.edges_committed, 1);
         assert_eq!(report.pending_remaining, 0);
     }
 

@@ -13,13 +13,17 @@
 //! and verified, the stored edges equal the seeded pairs, candidate pairs stay
 //! below the Gate 0 bound, and wall time and peak RSS stay within budget.
 
-use crate::fixture::{Marker, Workspace, fingerprint_track_path};
+use crate::fixture::{
+    Marker, Workspace, duplicate_fixture_track, fingerprint_track_path, open_store,
+};
 use crate::model::{Case, CaseKind, DuplicatesKind, Measurement};
 use crate::resources::peak_working_set_bytes;
 use riff_backend::app::duplicate_detection::{MATCH_PAGE_SIZE, match_pending_observed};
 use riff_backend::app::fingerprint_service::{
-    CLEAR_VACUUM_BATCH_PAGES, ClearReport, FingerprintCommand, FingerprintService, Fingerprints,
+    CLEAR_VACUUM_BATCH_PAGES, ClearReport, FingerprintCommand, FingerprintService,
+    FingerprintServicePorts, Fingerprints,
 };
+use riff_backend::app::pass_service::PassWorkerLevers;
 use riff_backend::app::traits::AudioFingerprinter;
 use riff_backend::app::views::{
     DuplicateCoverage, DuplicateGroupView, DuplicateScope, SessionViews,
@@ -34,9 +38,9 @@ use riff_persistence::fingerprint::{
     FingerprintStatus, FingerprintWrite, StoreMaintenance, StoredFingerprint, VacuumBytes,
 };
 use riff_persistence::store::{
-    LibraryMutationStore, LibraryQueryStore, PlaylistStore, StoreChanged, StoreGeneration,
+    LibraryMutationStore, LibraryQueryStore, PlaylistStore, StoreGeneration,
 };
-use riff_persistence::track::{Track, TrackId, TrackMetadata};
+use riff_persistence::track::{Track, TrackId};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -90,14 +94,6 @@ fn sequence(seed: u64) -> Vec<u32> {
         .collect()
 }
 
-fn open_store(db_path: &Path) -> Result<SqliteStore, String> {
-    let (changes_tx, changes_rx) = crossbeam_channel::unbounded::<StoreChanged>();
-    let store = SqliteStore::open_and_migrate(db_path, changes_tx)
-        .map_err(|error| format!("cannot open {}: {error}", db_path.display()))?;
-    drop(changes_rx);
-    Ok(store)
-}
-
 /// Build the fixture store once: `count` Tracks seeded as `tracks` rows with
 /// ready, unmatched fingerprint rows and `count / SEEDED_GROUP_STRIDE` seeded
 /// duplicate copies.
@@ -122,7 +118,7 @@ fn build_fixture_db(db_path: &Path, count: usize) -> Result<(), String> {
     for chunk_start in (0..count).step_by(SEED_BATCH_SIZE) {
         let chunk_end = (chunk_start + SEED_BATCH_SIZE).min(count);
         let tracks: Vec<Track> = (chunk_start..chunk_end)
-            .map(|index| fixture_track(&root, index))
+            .map(|index| duplicate_fixture_track(&root, index))
             .collect();
         store
             .apply_scan_batch(&tracks)
@@ -147,33 +143,6 @@ fn build_fixture_db(db_path: &Path, count: usize) -> Result<(), String> {
         .with_connection(|conn| conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)"))
         .map_err(|error| format!("cannot checkpoint the fixture store: {error}"))?;
     Ok(())
-}
-
-fn fixture_track(root: &Path, index: usize) -> Track {
-    let path = fingerprint_track_path(root, index);
-    let artist = crate::fixture::artist_name(index / crate::fixture::TRACKS_PER_ARTIST);
-    let metadata = TrackMetadata {
-        title: Some(format!("Song {index:06}")),
-        artist: Some(artist.clone()),
-        album: Some(crate::fixture::album_title(
-            (index / crate::fixture::TRACKS_PER_ALBUM) % crate::fixture::ALBUMS_PER_ARTIST,
-        )),
-        album_artist: Some(artist),
-        track_number: Some(
-            u32::try_from(index % crate::fixture::TRACKS_PER_ALBUM + 1).unwrap_or(1),
-        ),
-        disc_number: Some(1),
-        ..TrackMetadata::default()
-    };
-    Track::fresh_scan(
-        TrackId::from_path(&path),
-        path,
-        metadata,
-        Some(Duration::from_secs(180)),
-        Some(44_100),
-        Some(2),
-        Some(std::time::UNIX_EPOCH + Duration::from_secs(index as u64)),
-    )
 }
 
 fn ensure_match_fixture(workspace: &Workspace, count: usize) -> Result<PathBuf, String> {
@@ -632,7 +601,10 @@ fn expected_views_coverage(count: usize) -> ExpectedCoverage {
                 coverage.pending_match += 1;
             }
             SeedRowKind::Missing => coverage.pending_fingerprint += 1,
-            SeedRowKind::TooShort => coverage.too_short += 1,
+            SeedRowKind::TooShort => {
+                coverage.analyzed += 1;
+                coverage.too_short += 1;
+            }
             SeedRowKind::Unreadable => coverage.failed += 1,
         }
     }
@@ -646,7 +618,7 @@ fn build_views_fixture_db(db_path: &Path, count: usize) -> Result<(), String> {
     for chunk_start in (0..count).step_by(SEED_BATCH_SIZE) {
         let chunk_end = (chunk_start + SEED_BATCH_SIZE).min(count);
         let tracks: Vec<Track> = (chunk_start..chunk_end)
-            .map(|index| fixture_track(&root, index))
+            .map(|index| duplicate_fixture_track(&root, index))
             .collect();
         store
             .apply_scan_batch(&tracks)
@@ -1078,7 +1050,7 @@ fn build_clear_fixture_db(db_path: &Path, tracks: usize) -> Result<(), String> {
         for (index, blob) in blobs.iter().enumerate().take(chunk_end).skip(chunk_start) {
             let (root, local) = clear_track_place(index, half, &root_a, &root_b);
             let path = fingerprint_track_path(root, local);
-            scan_tracks.push(fixture_track(root, local));
+            scan_tracks.push(duplicate_fixture_track(root, local));
             writes.push(FingerprintWrite {
                 path: TrackId::from_path(&path),
                 algorithm_version: CURRENT_ALGORITHM_VERSION,
@@ -1328,22 +1300,22 @@ fn clear_trial(
     let cancel = Arc::new(AtomicBool::new(false));
     let progress = Arc::new(Mutex::new((0, 0)));
     let (service, worker) = FingerprintService::new(
-        Box::new(ChromaprintFingerprinter::new()),
-        Box::new(store.clone()) as Box<dyn LibraryQueryStore + Send>,
-        Box::new(store.clone()) as Box<dyn FingerprintQueryStore + Send>,
-        Box::new(TimedMutations {
-            store: store.clone(),
-            metrics: Arc::clone(&metrics),
-        }) as Box<dyn FingerprintMutationStore + Send>,
-        Box::new(TimedMaintenance {
-            store: store.clone(),
-            metrics: Arc::clone(&metrics),
-        }) as Box<dyn StoreMaintenance + Send>,
-        CURRENT_ALGORITHM_VERSION,
-        DecodeLane::new(),
-        Arc::clone(&cancel),
-        Arc::clone(&stop),
-        progress,
+        FingerprintServicePorts {
+            fingerprinter: Box::new(ChromaprintFingerprinter::new()),
+            queries: Box::new(store.clone()) as Box<dyn LibraryQueryStore + Send>,
+            fingerprint_queries: Box::new(store.clone()) as Box<dyn FingerprintQueryStore + Send>,
+            fingerprint_mutations: Box::new(TimedMutations {
+                store: store.clone(),
+                metrics: Arc::clone(&metrics),
+            }) as Box<dyn FingerprintMutationStore + Send>,
+            maintenance: Box::new(TimedMaintenance {
+                store: store.clone(),
+                metrics: Arc::clone(&metrics),
+            }) as Box<dyn StoreMaintenance + Send>,
+            algorithm_version: CURRENT_ALGORITHM_VERSION,
+            decode_lane: DecodeLane::new(),
+        },
+        PassWorkerLevers::new(Arc::clone(&stop), Arc::clone(&cancel), progress),
     );
     let worker_handle = thread::spawn(move || worker.run());
     let start = Instant::now();
@@ -1659,7 +1631,7 @@ mod tests {
             coverage,
             ExpectedCoverage {
                 total: 10_000,
-                analyzed: 9_700,
+                analyzed: 9_800,
                 matched: 9_600,
                 pending_fingerprint: 100,
                 pending_match: 100,
@@ -1676,7 +1648,7 @@ mod tests {
             coverage_50k,
             ExpectedCoverage {
                 total: 50_000,
-                analyzed: 48_500,
+                analyzed: 49_000,
                 matched: 48_000,
                 pending_fingerprint: 500,
                 pending_match: 500,

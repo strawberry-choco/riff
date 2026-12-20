@@ -3409,6 +3409,7 @@ dependencies = [
  "riff-playback",
  "ringbuf",
  "rusqlite",
+ "serde_json",
  "sha2",
  "symphonia",
  "symphonia-adapter-libopus",

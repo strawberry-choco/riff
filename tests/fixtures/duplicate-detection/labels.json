@@ -1,0 +1,299 @@
+{
+  "schema_version": 1,
+  "corpus": "riff-duplicate-detection-gate0",
+  "definition": "Duplicate Group = two or more Tracks with different paths whose recorded audio is the same recording. Encodes and different masters of one performance are duplicates; a live version and unrelated tracks are not; too-short and unreadable fixtures cannot be duplicates.",
+  "pre_measurement": true,
+  "analysis_status": {
+    "main_flac": "ready",
+    "main_mp3_320": "ready",
+    "main_mp3_128": "ready",
+    "main_aac": "ready",
+    "main_master": "ready",
+    "live": "ready",
+    "unrelated_a": "ready",
+    "unrelated_b": "ready",
+    "too_short": "too_short",
+    "corrupt": "unreadable"
+  },
+  "duplicate_groups": [
+    [
+      "main_flac",
+      "main_mp3_320",
+      "main_mp3_128",
+      "main_aac",
+      "main_master"
+    ]
+  ],
+  "pairs": [
+    {
+      "a": "corrupt",
+      "b": "live",
+      "duplicate": false,
+      "reason": "`corrupt` has analysis status `unreadable`, so it cannot be a duplicate and analysis fails or is skipped."
+    },
+    {
+      "a": "corrupt",
+      "b": "main_aac",
+      "duplicate": false,
+      "reason": "`corrupt` has analysis status `unreadable`, so it cannot be a duplicate and analysis fails or is skipped."
+    },
+    {
+      "a": "corrupt",
+      "b": "main_flac",
+      "duplicate": false,
+      "reason": "`corrupt` has analysis status `unreadable`, so it cannot be a duplicate and analysis fails or is skipped."
+    },
+    {
+      "a": "corrupt",
+      "b": "main_master",
+      "duplicate": false,
+      "reason": "`corrupt` has analysis status `unreadable`, so it cannot be a duplicate and analysis fails or is skipped."
+    },
+    {
+      "a": "corrupt",
+      "b": "main_mp3_128",
+      "duplicate": false,
+      "reason": "`corrupt` has analysis status `unreadable`, so it cannot be a duplicate and analysis fails or is skipped."
+    },
+    {
+      "a": "corrupt",
+      "b": "main_mp3_320",
+      "duplicate": false,
+      "reason": "`corrupt` has analysis status `unreadable`, so it cannot be a duplicate and analysis fails or is skipped."
+    },
+    {
+      "a": "corrupt",
+      "b": "too_short",
+      "duplicate": false,
+      "reason": "`corrupt` has analysis status `unreadable`, so it cannot be a duplicate and analysis fails or is skipped."
+    },
+    {
+      "a": "corrupt",
+      "b": "unrelated_a",
+      "duplicate": false,
+      "reason": "`corrupt` has analysis status `unreadable`, so it cannot be a duplicate and analysis fails or is skipped."
+    },
+    {
+      "a": "corrupt",
+      "b": "unrelated_b",
+      "duplicate": false,
+      "reason": "`corrupt` has analysis status `unreadable`, so it cannot be a duplicate and analysis fails or is skipped."
+    },
+    {
+      "a": "live",
+      "b": "main_aac",
+      "duplicate": false,
+      "reason": "Live version has a different tempo, arrangement and audience noise; not the same recording as the studio version."
+    },
+    {
+      "a": "live",
+      "b": "main_flac",
+      "duplicate": false,
+      "reason": "Live version has a different tempo, arrangement and audience noise; not the same recording as the studio version."
+    },
+    {
+      "a": "live",
+      "b": "main_master",
+      "duplicate": false,
+      "reason": "Live version has a different tempo, arrangement and audience noise; not the same recording as the studio version."
+    },
+    {
+      "a": "live",
+      "b": "main_mp3_128",
+      "duplicate": false,
+      "reason": "Live version has a different tempo, arrangement and audience noise; not the same recording as the studio version."
+    },
+    {
+      "a": "live",
+      "b": "main_mp3_320",
+      "duplicate": false,
+      "reason": "Live version has a different tempo, arrangement and audience noise; not the same recording as the studio version."
+    },
+    {
+      "a": "live",
+      "b": "too_short",
+      "duplicate": false,
+      "reason": "`too_short` has analysis status `too_short`, so it cannot be a duplicate and analysis fails or is skipped."
+    },
+    {
+      "a": "live",
+      "b": "unrelated_a",
+      "duplicate": false,
+      "reason": "One fixture is the live version and the other is an unrelated recording."
+    },
+    {
+      "a": "live",
+      "b": "unrelated_b",
+      "duplicate": false,
+      "reason": "One fixture is the live version and the other is an unrelated recording."
+    },
+    {
+      "a": "main_aac",
+      "b": "main_flac",
+      "duplicate": true,
+      "reason": "Both are encodings or masters of the same recorded performance; same recording per the product definition."
+    },
+    {
+      "a": "main_aac",
+      "b": "main_master",
+      "duplicate": true,
+      "reason": "Both are encodings or masters of the same recorded performance; same recording per the product definition."
+    },
+    {
+      "a": "main_aac",
+      "b": "main_mp3_128",
+      "duplicate": true,
+      "reason": "Both are encodings or masters of the same recorded performance; same recording per the product definition."
+    },
+    {
+      "a": "main_aac",
+      "b": "main_mp3_320",
+      "duplicate": true,
+      "reason": "Both are encodings or masters of the same recorded performance; same recording per the product definition."
+    },
+    {
+      "a": "main_aac",
+      "b": "too_short",
+      "duplicate": false,
+      "reason": "`too_short` has analysis status `too_short`, so it cannot be a duplicate and analysis fails or is skipped."
+    },
+    {
+      "a": "main_aac",
+      "b": "unrelated_a",
+      "duplicate": false,
+      "reason": "At least one fixture is an unrelated recording with different music."
+    },
+    {
+      "a": "main_aac",
+      "b": "unrelated_b",
+      "duplicate": false,
+      "reason": "At least one fixture is an unrelated recording with different music."
+    },
+    {
+      "a": "main_flac",
+      "b": "main_master",
+      "duplicate": true,
+      "reason": "Both are encodings or masters of the same recorded performance; same recording per the product definition."
+    },
+    {
+      "a": "main_flac",
+      "b": "main_mp3_128",
+      "duplicate": true,
+      "reason": "Both are encodings or masters of the same recorded performance; same recording per the product definition."
+    },
+    {
+      "a": "main_flac",
+      "b": "main_mp3_320",
+      "duplicate": true,
+      "reason": "Both are encodings or masters of the same recorded performance; same recording per the product definition."
+    },
+    {
+      "a": "main_flac",
+      "b": "too_short",
+      "duplicate": false,
+      "reason": "`too_short` has analysis status `too_short`, so it cannot be a duplicate and analysis fails or is skipped."
+    },
+    {
+      "a": "main_flac",
+      "b": "unrelated_a",
+      "duplicate": false,
+      "reason": "At least one fixture is an unrelated recording with different music."
+    },
+    {
+      "a": "main_flac",
+      "b": "unrelated_b",
+      "duplicate": false,
+      "reason": "At least one fixture is an unrelated recording with different music."
+    },
+    {
+      "a": "main_master",
+      "b": "main_mp3_128",
+      "duplicate": true,
+      "reason": "Both are encodings or masters of the same recorded performance; same recording per the product definition."
+    },
+    {
+      "a": "main_master",
+      "b": "main_mp3_320",
+      "duplicate": true,
+      "reason": "Both are encodings or masters of the same recorded performance; same recording per the product definition."
+    },
+    {
+      "a": "main_master",
+      "b": "too_short",
+      "duplicate": false,
+      "reason": "`too_short` has analysis status `too_short`, so it cannot be a duplicate and analysis fails or is skipped."
+    },
+    {
+      "a": "main_master",
+      "b": "unrelated_a",
+      "duplicate": false,
+      "reason": "At least one fixture is an unrelated recording with different music."
+    },
+    {
+      "a": "main_master",
+      "b": "unrelated_b",
+      "duplicate": false,
+      "reason": "At least one fixture is an unrelated recording with different music."
+    },
+    {
+      "a": "main_mp3_128",
+      "b": "main_mp3_320",
+      "duplicate": true,
+      "reason": "Both are encodings or masters of the same recorded performance; same recording per the product definition."
+    },
+    {
+      "a": "main_mp3_128",
+      "b": "too_short",
+      "duplicate": false,
+      "reason": "`too_short` has analysis status `too_short`, so it cannot be a duplicate and analysis fails or is skipped."
+    },
+    {
+      "a": "main_mp3_128",
+      "b": "unrelated_a",
+      "duplicate": false,
+      "reason": "At least one fixture is an unrelated recording with different music."
+    },
+    {
+      "a": "main_mp3_128",
+      "b": "unrelated_b",
+      "duplicate": false,
+      "reason": "At least one fixture is an unrelated recording with different music."
+    },
+    {
+      "a": "main_mp3_320",
+      "b": "too_short",
+      "duplicate": false,
+      "reason": "`too_short` has analysis status `too_short`, so it cannot be a duplicate and analysis fails or is skipped."
+    },
+    {
+      "a": "main_mp3_320",
+      "b": "unrelated_a",
+      "duplicate": false,
+      "reason": "At least one fixture is an unrelated recording with different music."
+    },
+    {
+      "a": "main_mp3_320",
+      "b": "unrelated_b",
+      "duplicate": false,
+      "reason": "At least one fixture is an unrelated recording with different music."
+    },
+    {
+      "a": "too_short",
+      "b": "unrelated_a",
+      "duplicate": false,
+      "reason": "`too_short` has analysis status `too_short`, so it cannot be a duplicate and analysis fails or is skipped."
+    },
+    {
+      "a": "too_short",
+      "b": "unrelated_b",
+      "duplicate": false,
+      "reason": "`too_short` has analysis status `too_short`, so it cannot be a duplicate and analysis fails or is skipped."
+    },
+    {
+      "a": "unrelated_a",
+      "b": "unrelated_b",
+      "duplicate": false,
+      "reason": "At least one fixture is an unrelated recording with different music."
+    }
+  ]
+}

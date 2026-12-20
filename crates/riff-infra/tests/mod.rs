@@ -13,6 +13,7 @@
 //!   cargo test -p riff-infra `store_tests`
 
 pub mod adapter_tests;
+pub mod duplicate_detection_fixtures_tests;
 pub mod loudness_tests;
 pub mod playlist_name_uniqueness_tests;
 pub mod replaygain_tags_tests;

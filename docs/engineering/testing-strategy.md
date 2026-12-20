@@ -45,7 +45,7 @@ A few observations about the current coverage, stated neutrally:
 
 - The real-infrastructure tests live in `riff-infra/tests/` because that is where the adapters live; the root suite reaches real adapters only through the Composition Root test and the nsh settings round-trip tests.
 - The root suite's port-seam tests are mock-driven by design: they pin the port contracts the app layer codes against, while the `riff-infra` suite pins what the real adapters do.
-- Decoding real audio end to end would need sample media files, which are not checked in; behavior at the media ports is covered through the mocks and the lofty round-trip tests.
+- Decoding real audio end to end is covered by the license-clean duplicate-detection Gate 0 corpus checked in at `tests/fixtures/duplicate-detection/` (FLAC, MP3, AAC/M4A, too-short and corrupt files; see its README), with its integrity pinned by `riff-infra/tests/duplicate_detection_fixtures_tests.rs`. Other media-port behavior stays covered through the mocks and the lofty round-trip tests.
 
 Commands: run everything with `cargo test --all-targets`; run one crate's suite with `cargo test -p riff-infra`, `cargo test -p riff-gui-nsh` or `cargo test -p riff-tests`; run one module with `cargo test domain_tests`; see output with `cargo test -- --nocapture`.
 

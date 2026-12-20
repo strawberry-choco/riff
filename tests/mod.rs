@@ -25,6 +25,7 @@ pub mod domain_tests;
 pub mod duplicates_tests;
 pub mod integration_tests;
 pub mod nsh_bridge_tests;
+pub mod nsh_duplicate_tests;
 pub mod nsh_flow_tests;
 pub mod nsh_layout_tests;
 pub mod nsh_perf_fixture;
@@ -189,7 +190,7 @@ pub mod mocks {
     use riff_playback::infra::ports::{AudioDecoder, AudioFormatInfo, AudioOutput};
     use std::collections::{HashSet, VecDeque};
     use std::path::{Path, PathBuf};
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
@@ -1574,6 +1575,11 @@ pub mod mocks {
         pub folder_search_match: bool,
         /// Ids served by `track_ids_in_folder_tree`.
         pub folder_tree_ids: Vec<TrackId>,
+        /// Ids served by `track_ids_in_folder_tree`, keyed by the folder
+        /// asked about. Consulted first, with `folder_tree_ids` as the
+        /// fallback, so a fixture with several registered roots can scope
+        /// each one's subtree separately.
+        pub folder_tree_ids_by_root: std::collections::HashMap<PathBuf, Vec<TrackId>>,
         /// Tracks served by `tracks_in_folder`.
         pub folder_direct_tracks: Vec<Track>,
         /// Children served by `subdirs_with_audio` for any folder. A flat
@@ -1668,6 +1674,7 @@ pub mod mocks {
                 folder_has_audio: true,
                 folder_search_match: true,
                 folder_tree_ids: Vec::new(),
+                folder_tree_ids_by_root: std::collections::HashMap::new(),
                 folder_direct_tracks: Vec::new(),
                 folder_children: Vec::new(),
                 folder_children_by_dir: std::collections::HashMap::new(),
@@ -2027,7 +2034,11 @@ pub mod mocks {
             if self.failing.contains(&FailingQuery::TrackIdsInFolderTree) {
                 return Err(StoreError::InvalidOperation("folder tree boom".to_string()));
             }
-            Ok(self.folder_tree_ids.clone())
+            Ok(self
+                .folder_tree_ids_by_root
+                .get(folder)
+                .cloned()
+                .unwrap_or_else(|| self.folder_tree_ids.clone()))
         }
 
         fn tracks_in_folder(&self, folder: &Path) -> Result<Vec<Track>, StoreError> {
@@ -2659,6 +2670,8 @@ pub mod mocks {
         pub submitted: Arc<Mutex<Vec<riff_backend::app::fingerprint_service::FingerprintCommand>>>,
         outcomes: Arc<Mutex<VecDeque<riff_backend::app::fingerprint_pass::FingerprintPassReport>>>,
         progress: Arc<Mutex<(usize, usize)>>,
+        running: Arc<AtomicBool>,
+        cancelled: Arc<AtomicUsize>,
     }
 
     impl RecordingFingerprints {
@@ -2674,15 +2687,28 @@ pub mod mocks {
         pub fn serve_progress(&self, done: usize, total: usize) {
             *lock_cell(&self.progress) = (done, total);
         }
+
+        /// Model a pass in flight: `is_running` answers `running` until set
+        /// back to `false`.
+        pub fn set_running(&self, running: bool) {
+            self.running.store(running, Ordering::SeqCst);
+        }
+
+        /// How many `cancel` calls landed.
+        pub fn cancel_calls(&self) -> usize {
+            self.cancelled.load(Ordering::SeqCst)
+        }
     }
 
     impl riff_backend::app::fingerprint_service::Fingerprints for crate::mocks::RecordingFingerprints {
         fn submit(&self, command: riff_backend::app::fingerprint_service::FingerprintCommand) {
             lock_cell(&self.submitted).push(command);
         }
-        fn cancel(&self) {}
+        fn cancel(&self) {
+            self.cancelled.fetch_add(1, Ordering::SeqCst);
+        }
         fn is_running(&self) -> bool {
-            false
+            self.running.load(Ordering::SeqCst)
         }
         fn poll(&self) -> Option<riff_backend::app::fingerprint_pass::FingerprintPassReport> {
             lock_cell(&self.outcomes).pop_front()

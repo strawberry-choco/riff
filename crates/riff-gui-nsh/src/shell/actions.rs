@@ -53,7 +53,10 @@ pub(crate) fn chrome(model: Stored<UiModel>, state: UiState, slot: ChromeSlot, s
         }),
         ChromeSlot::Shortcuts => super::sheet::open(state),
         ChromeSlot::Tools => open_tools_menu(model, state),
-        ChromeSlot::Settings => crate::screens::settings::open(model, state),
+        ChromeSlot::Settings => {
+            crate::screens::duplicate_tracks::close(state);
+            crate::screens::settings::open(model, state);
+        }
         ChromeSlot::Toast => crate::bridge::toasts::dismiss_newest(state),
     }
 }

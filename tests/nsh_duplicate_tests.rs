@@ -1,0 +1,1155 @@
+//! Ticket 06's headless shell and flow tests for Duplicate Tracks: the
+//! title bar's Tools launcher, the stage occupant (scope, coverage, pass
+//! control, verified groups, standard track rows, empty states), its
+//! keyboard traversal, and the Settings → Library card.
+//!
+//! Every test drives the real shell over the mock runtime through the
+//! production test ids, with a seeded fingerprint snapshot in
+//! `SessionViews` so the projection is the real one.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use crossbeam_channel::unbounded;
+use nsh_base::button;
+use nsh_core::prelude::*;
+use nsh_engine::{EngineConfig, Root};
+use nsh_testing::Headless;
+use riff_backend::app::MutexExt;
+use riff_backend::app::StubThumbnailCache;
+use riff_backend::app::events::BackendEvents;
+use riff_backend::app::fingerprint_pass::FingerprintPassReport;
+use riff_backend::app::fingerprint_service::{FingerprintCommand, Fingerprints};
+use riff_backend::app::preferences::Preferences;
+use riff_backend::app::state::{LibrarySession, PlaybackSession};
+use riff_backend::app::store::{
+    DuplicateEdge, FingerprintMetadata, FingerprintStatus, LibraryCounts, StoreChanged,
+};
+use riff_backend::app::transport::ChannelTransport;
+use riff_backend::app::views::SessionViews;
+use riff_backend::composition::AppRuntime;
+use riff_backend::domain::{PlaybackCommand, Track, TrackId};
+use riff_gui_nsh::bridge::{UiModel, install};
+
+use crate::mocks::{
+    FakeTagEdits, MockLibraryMutationStore, MockLibraryQueryStore, MockPlaylistStore, MockScans,
+    MockSettingsStore, RecordingCovers, RecordingPasses,
+};
+use crate::nsh_bridge_tests::spawn_command_applier;
+use crate::test_utils::create_test_track_with_metadata;
+
+const ROOT_A: &str = "/music-a";
+const ROOT_B: &str = "/music-b";
+
+/// The in-test Fingerprints front end: records every submission and cancel
+/// and answers the running flag, progress and settled report the test sets.
+#[derive(Clone, Default)]
+struct DupFingerprints {
+    submitted: Arc<Mutex<Vec<FingerprintCommand>>>,
+    cancelled: Arc<AtomicUsize>,
+    running: Arc<AtomicBool>,
+    progress: Arc<Mutex<(usize, usize)>>,
+    reports: Arc<Mutex<Vec<FingerprintPassReport>>>,
+}
+
+impl Fingerprints for DupFingerprints {
+    fn submit(&self, command: FingerprintCommand) {
+        self.submitted.lock_or_recover().push(command);
+    }
+    fn cancel(&self) {
+        self.cancelled.fetch_add(1, Ordering::SeqCst);
+    }
+    fn is_running(&self) -> bool {
+        self.running.load(Ordering::SeqCst)
+    }
+    fn poll(&self) -> Option<FingerprintPassReport> {
+        let mut reports = self.reports.lock_or_recover();
+        if reports.is_empty() {
+            None
+        } else {
+            Some(reports.remove(0))
+        }
+    }
+    fn poll_progress(&self) -> (usize, usize) {
+        *self.progress.lock_or_recover()
+    }
+}
+
+/// The scenario a Duplicate Tracks test seeds into the mock runtime.
+#[derive(Clone)]
+struct DupScenario {
+    tracks: Vec<Track>,
+    metadata: Vec<FingerprintMetadata>,
+    edges: Vec<DuplicateEdge>,
+    roots: Vec<PathBuf>,
+    root_ids: HashMap<PathBuf, Vec<TrackId>>,
+    fingerprints: DupFingerprints,
+    mutations: MockLibraryMutationStore,
+}
+
+impl DupScenario {
+    /// The shared scenario every flow starts from: a two-copy group and a
+    /// three-copy group in `/music-a`, a cross-root pair spanning
+    /// `/music-a` and `/music-b`, one pending Track, one failed Track and a
+    /// too-short Track. Total 8 Tracks; 6 analyzed (4 matched), 1 pending,
+    /// 1 failed.
+    fn seeded() -> Self {
+        let a1 = track(
+            "/music-a/copies/one.flac",
+            "Same Song",
+            "Same Artist",
+            Some(Duration::from_secs(200)),
+        );
+        let a2 = track(
+            "/music-a/transcodes/one.mp3",
+            "Same Song",
+            "Same Artist",
+            Some(Duration::from_secs(201)),
+        );
+        let a3 = track(
+            "/music-a/transcodes/one.aac",
+            "Same Song",
+            "Same Artist",
+            Some(Duration::from_secs(202)),
+        );
+        let b1 = track(
+            "/music-b/other/one.ogg",
+            "Same Song",
+            "Same Artist",
+            Some(Duration::from_secs(200)),
+        );
+        let cross_a = track(
+            "/music-a/cross/track.flac",
+            "Cross Root",
+            "Artist",
+            Some(Duration::from_secs(100)),
+        );
+        let cross_b = track(
+            "/music-b/cross/track.mp3",
+            "Cross Root",
+            "Artist",
+            Some(Duration::from_secs(100)),
+        );
+        let pending = track(
+            "/music-a/pending.wav",
+            "Pending Track",
+            "Artist",
+            Some(Duration::from_secs(90)),
+        );
+        let failed = track(
+            "/music-b/failed.wav",
+            "Failed Track",
+            "Artist",
+            Some(Duration::from_secs(90)),
+        );
+        let tracks = vec![
+            a1.clone(),
+            a2.clone(),
+            a3.clone(),
+            b1.clone(),
+            cross_a.clone(),
+            cross_b.clone(),
+            pending.clone(),
+            failed.clone(),
+        ];
+        let mut metadata = Vec::new();
+        for t in [&a1, &a2, &a3, &b1, &cross_a, &cross_b] {
+            metadata.push(meta(&t.id, FingerprintStatus::Ready, true));
+        }
+        metadata.push(meta(&failed.id, FingerprintStatus::Unreadable, false));
+        let edges = vec![
+            edge(&a1.id, &a2.id, 0.9, 0.8),
+            edge(&a1.id, &a3.id, 0.85, 0.75),
+            edge(&a2.id, &a3.id, 0.92, 0.82),
+            edge(&a1.id, &b1.id, 0.88, 0.78),
+            edge(&cross_a.id, &cross_b.id, 0.95, 0.9),
+        ];
+        let root_a = PathBuf::from(ROOT_A);
+        let root_b = PathBuf::from(ROOT_B);
+        let root_ids = HashMap::from([
+            (
+                root_a.clone(),
+                vec![
+                    a1.id.clone(),
+                    a2.id.clone(),
+                    a3.id.clone(),
+                    cross_a.id.clone(),
+                    pending.id.clone(),
+                ],
+            ),
+            (
+                root_b.clone(),
+                vec![cross_b.id.clone(), failed.id.clone(), b1.id.clone()],
+            ),
+        ]);
+        Self {
+            tracks,
+            metadata,
+            edges,
+            roots: vec![root_a, root_b],
+            root_ids,
+            fingerprints: DupFingerprints::default(),
+            mutations: MockLibraryMutationStore::new(),
+        }
+    }
+}
+
+fn track(path: &str, title: &str, artist: &str, duration: Option<Duration>) -> Track {
+    let mut t = create_test_track_with_metadata(path, path, artist, title, "Album");
+    t.duration = duration;
+    t
+}
+
+fn meta(path: &TrackId, status: FingerprintStatus, matched: bool) -> FingerprintMetadata {
+    FingerprintMetadata {
+        path: path.clone(),
+        algorithm_version: 1,
+        duration_nanos: Some(100),
+        source_len: 1,
+        source_mtime_nanos: Some(1),
+        status,
+        error: None,
+        matched,
+        computed_at_nanos: 1,
+    }
+}
+
+fn edge(a: &TrackId, b: &TrackId, confidence: f64, overlap: f64) -> DuplicateEdge {
+    let (a, b) = if a.0 <= b.0 { (a, b) } else { (b, a) };
+    DuplicateEdge {
+        track_a: a.clone(),
+        track_b: b.clone(),
+        confidence,
+        overlap_ratio: overlap,
+    }
+}
+
+/// The probe root: the mock runtime with the scenario's snapshot, the
+/// controls a test presses to move the running flag and read the recorded
+/// writes back.
+#[component]
+pub(crate) fn DuplicateProbeApp() -> impl IntoElement {
+    let scenario = DupScenario::seeded();
+    let library_ids: Vec<TrackId> = scenario.tracks.iter().map(|t| t.id.clone()).collect();
+    let playback = Arc::new(Mutex::new(PlaybackSession::default()));
+    let (cmd_tx, cmd_rx) = unbounded::<PlaybackCommand>();
+    spawn_command_applier(cmd_rx, Arc::clone(&playback), library_ids);
+
+    let backend_events = Arc::new(Mutex::new(BackendEvents::default()));
+    let (_change_tx, change_rx) = unbounded::<StoreChanged>();
+    backend_events
+        .lock_or_recover()
+        .subscribe_to_backend_changes(change_rx);
+    let (_notice_tx, notice_rx) = unbounded::<String>();
+    backend_events
+        .lock_or_recover()
+        .subscribe_playback_notices(notice_rx);
+
+    let library = Arc::new(Mutex::new(LibrarySession::default()));
+    let settings_store = MockSettingsStore::default();
+    let preferences = Preferences::hydrate(
+        &playback,
+        &library,
+        &settings_store,
+        &ChannelTransport::new(unbounded().0),
+    );
+    {
+        let mut library = library.lock_or_recover();
+        let mut settings = MockSettingsStore::default();
+        for root in &scenario.roots {
+            library.library_paths.register(root.clone(), &mut settings);
+        }
+    }
+
+    let library_map: HashMap<TrackId, Track> = scenario
+        .tracks
+        .iter()
+        .map(|t| (t.id.clone(), t.clone()))
+        .collect();
+    let queries = MockLibraryQueryStore {
+        library: library_map,
+        flat: scenario.tracks.clone(),
+        library_counts: LibraryCounts {
+            tracks: scenario.tracks.len(),
+            artists: 2,
+            albums: 1,
+            genres: 0,
+        },
+        folder_tree_ids_by_root: scenario.root_ids.clone(),
+        ..MockLibraryQueryStore::default()
+    };
+    let fingerprint_queries = riff_persistence::test_support::StubFingerprintQueryStore::empty()
+        .with_metadata(scenario.metadata.clone())
+        .with_edges(scenario.edges.clone());
+    let views = SessionViews::new(
+        Box::new(queries),
+        Box::new(MockPlaylistStore::default()),
+        Box::new(fingerprint_queries),
+    );
+
+    let fingerprints = scenario.fingerprints.clone();
+    let mutations = scenario.mutations.clone();
+    let runtime = AppRuntime {
+        playback,
+        library: Arc::clone(&library),
+        backend_events,
+        ui_transport: Box::new(ChannelTransport::new(cmd_tx)),
+        tray_transport: ChannelTransport::new(unbounded().0),
+        preferences,
+        scans: Box::new(MockScans::default()),
+        quit_flag: Arc::new(AtomicBool::new(false)),
+        settings: Box::new(settings_store),
+        playlists: Box::new(MockPlaylistStore::default()),
+        library_mutations: Box::new(mutations.clone()),
+        session_views: views,
+        tag_edits: Box::new(FakeTagEdits::default()),
+        passes: Box::new(RecordingPasses::default()),
+        fingerprints: Box::new(fingerprints.clone()),
+        covers: Box::new(RecordingCovers::new()),
+        thumbnail_cache: Arc::new(StubThumbnailCache),
+    };
+
+    let model = stored(UiModel::new(runtime, None));
+    install(model);
+    let state = model.with(|m| m.signals());
+    let submitted_line = signal(String::new());
+    let submitted_out = submitted_line;
+    let cancelled_line = signal(String::new());
+    let cancelled_out = cancelled_line;
+    let favorites_line = signal(String::new());
+    let favorites_out = favorites_line;
+    let progress_line = signal(String::new());
+    let progress_out = progress_line;
+    let open_line = signal(String::new());
+    let open_out = open_line;
+
+    let fp_submit = scenario.fingerprints.clone();
+    let fp_cancel = scenario.fingerprints.clone();
+    let fp_running = scenario.fingerprints.clone();
+    let fp_progress = scenario.fingerprints.clone();
+    let fp_read = scenario.fingerprints.clone();
+    let fp_clear = scenario.fingerprints.clone();
+    let fp_report = scenario.fingerprints.clone();
+    let mutation_fav = scenario.mutations.clone();
+
+    view()
+        .flex_1()
+        .flex_col()
+        .child(riff_gui_nsh::shell::install(model))
+        .child(
+            view()
+                .flex_row()
+                .gap(px(8.0))
+                .child(
+                    button()
+                        .test_id("dup-set-running")
+                        .on_press(move || fp_running.running.store(true, Ordering::SeqCst))
+                        .child(text("set running")),
+                )
+                .child(
+                    button()
+                        .test_id("dup-clear-running")
+                        .on_press(move || fp_clear.running.store(false, Ordering::SeqCst))
+                        .child(text("clear running")),
+                )
+                .child(
+                    button()
+                        .test_id("dup-serve-progress")
+                        .on_press(move || *fp_progress.progress.lock_or_recover() = (3, 8))
+                        .child(text("serve progress")),
+                )
+                .child(
+                    button()
+                        .test_id("dup-serve-report")
+                        .on_press(move || {
+                            fp_report
+                                .reports
+                                .lock_or_recover()
+                                .push(FingerprintPassReport {
+                                    fingerprinted: 2,
+                                    ready: 2,
+                                    too_short: 0,
+                                    unreadable: 0,
+                                    skipped: 5,
+                                    match_pending: 0,
+                                    matched: 2,
+                                    edges_committed: 1,
+                                    failed: 0,
+                                    first_failure: None,
+                                    cancelled: false,
+                                });
+                        })
+                        .child(text("serve report")),
+                )
+                .child(
+                    button()
+                        .test_id("dup-read-submitted")
+                        .on_press(move || {
+                            let submitted = fp_read.submitted.lock_or_recover().clone();
+                            submitted_out.set(format!("dup submitted {}", submitted.len()));
+                        })
+                        .child(text("read submitted")),
+                )
+                .child(
+                    button()
+                        .test_id("dup-read-cancelled")
+                        .on_press(move || {
+                            cancelled_out.set(format!(
+                                "dup cancelled {}",
+                                fp_cancel.cancelled.load(Ordering::SeqCst)
+                            ));
+                        })
+                        .child(text("read cancelled")),
+                )
+                .child(
+                    button()
+                        .test_id("dup-read-favorites")
+                        .on_press(move || {
+                            let favs = mutation_fav.favorites();
+                            let last = favs.last().map_or_else(
+                                || "none".to_owned(),
+                                |(id, on)| format!("{} {}", id.0, on),
+                            );
+                            favorites_out.set(format!("dup favorites {} {last}", favs.len()));
+                        })
+                        .child(text("read favorites")),
+                )
+                .child(
+                    button()
+                        .test_id("dup-read-open")
+                        .on_press(move || {
+                            open_out.set(format!(
+                                "dup open {} selected {} scope {}",
+                                state.duplicate_open.get_untracked(),
+                                state.duplicate_selected.get_untracked(),
+                                state
+                                    .duplicate_scope
+                                    .get_untracked()
+                                    .map_or_else(|| "all".to_owned(), |p| p.display().to_string())
+                            ));
+                        })
+                        .child(text("read open")),
+                )
+                .child(
+                    button()
+                        .test_id("dup-read-progress")
+                        .on_press(move || {
+                            let (done, total) = state.fingerprint_progress.get_untracked();
+                            progress_out.set(format!("dup progress {done}/{total}"));
+                        })
+                        .child(text("read progress")),
+                ),
+        )
+        .child(
+            text(move || submitted_line.get())
+                .test_id("dup-submitted")
+                .into_element(),
+        )
+        .child(
+            text(move || cancelled_line.get())
+                .test_id("dup-cancelled")
+                .into_element(),
+        )
+        .child(
+            text(move || favorites_line.get())
+                .test_id("dup-favorites")
+                .into_element(),
+        )
+        .child(
+            text(move || progress_line.get())
+                .test_id("dup-progress")
+                .into_element(),
+        )
+        .child(
+            text(move || open_line.get())
+                .test_id("dup-open")
+                .into_element(),
+        )
+}
+
+fn desktop() -> EngineConfig {
+    let mut config = EngineConfig::new(Root::of::<DuplicateProbeApp>());
+    config.environment.os = nsh_core::platform::Os::Windows;
+    config.viewport = size(px(1280.0), px(800.0));
+    config
+}
+
+fn open_duplicate_view(app: &mut Headless) {
+    app.wait_for("id:player-bar").unwrap();
+    app.press("id:tools-open").unwrap();
+    app.choose_menu_item("Duplicate detection").unwrap();
+    app.wait_for("id:duplicate-stage").unwrap();
+}
+
+fn step_to_chrome(app: &mut Headless, index: usize) {
+    for _ in 0..=index {
+        app.press_key("down").unwrap();
+    }
+}
+
+#[test]
+fn the_tools_control_opens_the_menu_by_pointer_and_keyboard_and_tints_while_open() {
+    let mut app = Headless::start(desktop()).unwrap();
+    app.wait_for("id:player-bar").unwrap();
+
+    // The Tools control sits between Shortcuts and Settings, is named Tools,
+    // and takes the pointer press into the native popup menu.
+    let nodes = app.screen().layout_nodes();
+    let box_of = |id: &str| {
+        nodes
+            .iter()
+            .find(|node| node.test_id.as_deref() == Some(id))
+            .map(|node| node.bounds)
+            .unwrap()
+    };
+    let shortcuts = box_of("shortcuts-open");
+    let tools = box_of("tools-open");
+    let settings = box_of("settings-open");
+    assert!(
+        shortcuts.origin.x + shortcuts.size.width <= tools.origin.x
+            && tools.origin.x + tools.size.width <= settings.origin.x,
+        "Tools sits between Shortcuts and Settings"
+    );
+
+    app.press("id:tools-open").unwrap();
+    let menu = app.menu().expect("Tools opens the platform popup menu");
+    let labels: Vec<&str> = menu.iter().map(|e| e.label.as_str()).collect();
+    assert_eq!(labels, ["Duplicate detection"]);
+
+    app.choose_menu_item("Duplicate detection").unwrap();
+    app.wait_for("id:duplicate-stage").unwrap();
+    app.wait_for("id:duplicate-title").unwrap();
+    let tools_state = app.screen().accessibility_state("id:tools-open").unwrap();
+    assert!(
+        tools_state.selected,
+        "Tools reads active while Duplicate Tracks shows"
+    );
+    assert!(
+        !app.screen()
+            .accessibility_state("id:settings-open")
+            .unwrap()
+            .selected,
+        "the Settings gear is inactive while the duplicate view stands"
+    );
+    app.press("id:dup-read-open").unwrap();
+    app.wait_for("text:dup open true selected 0 scope all")
+        .unwrap();
+
+    // Back leaves for the previous occupant.
+    app.press("id:duplicate-back").unwrap();
+    app.wait_for_gone("id:duplicate-stage", Duration::from_secs(2))
+        .unwrap();
+    app.wait_for("id:track-list").unwrap();
+
+    // Keyboard activation: Tools is the thirteenth chrome slot (index 11,
+    // after Search, Info, Previous, Play, Next, Shuffle, Repeat, Queue,
+    // Mute, Expand, Shortcuts). Enter opens the same menu.
+    step_to_chrome(&mut app, 11);
+    app.press_key("enter").unwrap();
+    let menu = app
+        .menu()
+        .expect("Enter on the Tools slot opens the popup menu");
+    assert_eq!(menu[0].label, "Duplicate detection");
+    app.choose_menu_item("Duplicate detection").unwrap();
+    app.wait_for("id:duplicate-stage").unwrap();
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:duplicate-stage", Duration::from_secs(2))
+        .unwrap();
+    app.wait_for("id:track-list").unwrap();
+}
+
+#[test]
+fn the_occupant_yields_to_back_escape_sidebar_and_reopens_with_the_latest_projection() {
+    let mut app = Headless::start(desktop()).unwrap();
+    open_duplicate_view(&mut app);
+
+    // Groups render; the first is selected and its Tracks are shown.
+    app.wait_for("id:duplicate-groups >> id:duplicate-group")
+        .unwrap();
+    app.wait_for("id:duplicate-tracks >> id:track-row").unwrap();
+    app.wait_for("id:duplicate-group >> text:Same Song")
+        .unwrap();
+    app.wait_for("id:duplicate-group >> text:3 copies").unwrap();
+    app.wait_for("id:duplicate-group >> text:2 copies").unwrap();
+
+    // The group row carries the selection band and the evidence line.
+    let first = app
+        .screen()
+        .view_style("id:duplicate-group >> nth=0")
+        .unwrap();
+    assert!(
+        first.is_some_and(|style| style.background_color.is_some()),
+        "the first group is selected by default"
+    );
+    app.wait_for("text:/Match confidence 85% . overlap 75%/")
+        .unwrap();
+
+    // Track rows show path, format and duration, and carry the standard
+    // heart control.
+    app.wait_for("id:duplicate-tracks >> id:row-path").unwrap();
+    app.wait_for("id:duplicate-tracks >> text:FLAC").unwrap();
+    app.wait_for("id:duplicate-tracks >> id:row-duration")
+        .unwrap();
+    app.wait_for("id:duplicate-tracks >> id:row-favorite")
+        .unwrap();
+
+    // Selecting the third group swaps the detail column to the cross-root
+    // pair, whose evidence is the strongest in the fixture.
+    app.press("id:duplicate-group >> nth=2").unwrap();
+    app.wait_for("text:/Match confidence 95% . overlap 90%/")
+        .unwrap();
+    app.wait_for("id:duplicate-tracks >> text:Cross Root")
+        .unwrap();
+
+    // Sidebar selection leaves the occupant.
+    app.press("id:nav-artists").unwrap();
+    app.wait_for_gone("id:duplicate-stage", Duration::from_secs(2))
+        .unwrap();
+    app.wait_for("id:column-artists").unwrap();
+    // A sidebar row is active again once the occupant closes.
+    let artists = app.screen().view_style("id:nav-artists").unwrap();
+    assert!(artists.is_some_and(|style| style.background_color.is_some()));
+
+    // Reopen shows the latest projection immediately: the scope was kept and
+    // the first group is selected again.
+    app.press("id:tools-open").unwrap();
+    app.choose_menu_item("Duplicate detection").unwrap();
+    app.wait_for("id:duplicate-stage").unwrap();
+    app.press("id:dup-read-open").unwrap();
+    app.wait_for("text:dup open true selected 0 scope all")
+        .unwrap();
+}
+
+#[test]
+fn the_scope_selector_filters_groups_and_coverage_and_the_pass_stays_library_wide() {
+    let mut app = Headless::start(desktop()).unwrap();
+    open_duplicate_view(&mut app);
+
+    // All folders: coverage is 8 total, 6 analyzed, 1 pending (pending
+    // fingerprint), 1 failed. The too-short Track is not in the fixture;
+    // the failed row is the unreadable one.
+    app.wait_for("text:/Analyzed 6 of 8 . 1 pending . 1 failed/")
+        .unwrap();
+    assert_eq!(app.screen().count("id:duplicate-group").unwrap(), 3);
+
+    // Switch to /music-a: the cross-root group disappears (every Track must
+    // be under the root), the three-copy group remains, and coverage is
+    // scoped to the five Tracks under /music-a (4 analyzed, 1 pending, 0
+    // failed).
+    app.press("id:duplicate-scope").unwrap();
+    app.press("role:option[/music-a/]").unwrap();
+    app.wait_for("text:/Analyzed 4 of 5 . 1 pending . 0 failed/")
+        .unwrap();
+    assert_eq!(app.screen().count("id:duplicate-group").unwrap(), 1);
+    app.wait_for("id:duplicate-group >> text:3 copies").unwrap();
+    app.wait_for("id:duplicate-groups >> text:Same Song")
+        .unwrap();
+
+    // The pass control still runs the library-wide pass: one RunPass.
+    app.press("id:duplicate-pass").unwrap();
+    app.press("id:dup-read-submitted").unwrap();
+    app.wait_for("text:dup submitted 1").unwrap();
+
+    // Leaving and reopening keeps the chosen scope and paints its scoped
+    // projection immediately.
+    app.press("id:duplicate-back").unwrap();
+    app.wait_for_gone("id:duplicate-stage", Duration::from_secs(2))
+        .unwrap();
+    app.press("id:tools-open").unwrap();
+    app.choose_menu_item("Duplicate detection").unwrap();
+    app.wait_for("id:duplicate-stage").unwrap();
+    app.wait_for("text:/Analyzed 4 of 5 . 1 pending . 0 failed/")
+        .unwrap();
+    assert_eq!(app.screen().count("id:duplicate-group").unwrap(), 1);
+
+    // Switch to /music-b: only the two-copy cross-root group is excluded and
+    // no group is wholly under /music-b, so the path-scope empty state shows.
+    app.press("id:duplicate-scope").unwrap();
+    app.press("role:option[/music-b/]").unwrap();
+    app.wait_for("text:No duplicates in this folder").unwrap();
+    app.wait_for("text:/Groups spanning multiple folders appear under All folders/")
+        .unwrap();
+    app.wait_for("text:/Analyzed 2 of 3 . 0 pending . 1 failed/")
+        .unwrap();
+
+    // Back to All folders restores both groups.
+    app.press("id:duplicate-scope").unwrap();
+    app.press("role:option[All folders]").unwrap();
+    app.wait_for("text:/Analyzed 6 of 8 . 1 pending . 1 failed/")
+        .unwrap();
+    assert_eq!(app.screen().count("id:duplicate-group").unwrap(), 3);
+}
+
+#[test]
+fn the_pass_control_states_never_auto_start_and_show_live_progress() {
+    let mut app = Headless::start(desktop()).unwrap();
+    open_duplicate_view(&mut app);
+    app.wait_for("id:duplicate-pass").unwrap();
+
+    // Opening the view starts nothing.
+    app.press("id:dup-read-submitted").unwrap();
+    app.wait_for("text:dup submitted 0").unwrap();
+    app.wait_for("id:duplicate-pass").unwrap();
+    app.wait_for("text:Analyze remaining").unwrap();
+
+    // Pressing the control submits exactly one library-wide RunPass.
+    app.press("id:duplicate-pass").unwrap();
+    app.press("id:dup-read-submitted").unwrap();
+    app.wait_for("text:dup submitted 1").unwrap();
+
+    // Running: the pass button becomes Cancel and progress is live.
+    app.press("id:dup-set-running").unwrap();
+    app.press("id:dup-serve-progress").unwrap();
+    app.wait_for("id:duplicate-cancel").unwrap();
+    app.wait_for("text:Cancel").unwrap();
+    app.wait_for("text:3/8").unwrap();
+    app.wait_for_gone("id:duplicate-pass", Duration::from_secs(2))
+        .unwrap();
+
+    // Cancel reaches the service.
+    app.press("id:duplicate-cancel").unwrap();
+    app.press("id:dup-read-cancelled").unwrap();
+    app.wait_for("text:dup cancelled 1").unwrap();
+
+    // Idle again with the same incomplete coverage: Analyze remaining.
+    app.press("id:dup-clear-running").unwrap();
+    app.wait_for("id:duplicate-pass").unwrap();
+    app.wait_for("text:Analyze remaining").unwrap();
+}
+
+#[test]
+fn an_unanalyzed_library_offers_find_duplicates_and_never_auto_starts() {
+    // The empty runtime probe has no fingerprints: the header control says
+    // Find duplicates and the empty state names the hint.
+    let mut app = Headless::start(empty_desktop()).unwrap();
+    app.wait_for("id:player-bar").unwrap();
+    app.press("id:tools-open").unwrap();
+    app.choose_menu_item("Duplicate detection").unwrap();
+    app.wait_for("id:duplicate-stage").unwrap();
+    app.wait_for("id:duplicate-pass").unwrap();
+    app.wait_for("text:Find duplicates").unwrap();
+    app.wait_for("text:No duplicates checked yet").unwrap();
+    app.wait_for("text:/Run Find duplicates to analyze your tracks for copies/")
+        .unwrap();
+    app.press("id:empty-read-submitted").unwrap();
+    app.wait_for("text:empty submitted 0").unwrap();
+}
+
+#[test]
+fn empty_states_cover_no_folders_partial_complete_and_failed_tracks() {
+    // No folders registered: the shared empty state points at Settings →
+    // Library and its action opens that page.
+    let mut app = Headless::start(no_folders_desktop()).unwrap();
+    app.wait_for("id:player-bar").unwrap();
+    app.press("id:tools-open").unwrap();
+    app.choose_menu_item("Duplicate detection").unwrap();
+    app.wait_for("text:No folders in your library").unwrap();
+    app.press("id:duplicate-open-settings").unwrap();
+    app.wait_for("id:settings-library").unwrap();
+
+    // Complete coverage with no groups, and with failed Tracks named.
+    let mut app = Headless::start(complete_empty_desktop()).unwrap();
+    app.wait_for("id:player-bar").unwrap();
+    app.press("id:tools-open").unwrap();
+    app.choose_menu_item("Duplicate detection").unwrap();
+    app.wait_for("text:No duplicates found").unwrap();
+    app.wait_for("text:/All 3 analyzed tracks are unique; 1 failed analysis\\./")
+        .unwrap();
+    app.wait_for("id:duplicate-pass").unwrap();
+    app.wait_for("text:Find duplicates").unwrap();
+
+    // Partial coverage with no verified groups names the pending count.
+    let mut app = Headless::start(partial_empty_desktop()).unwrap();
+    app.wait_for("id:player-bar").unwrap();
+    app.press("id:tools-open").unwrap();
+    app.choose_menu_item("Duplicate detection").unwrap();
+    app.wait_for("text:No duplicates found in analyzed tracks")
+        .unwrap();
+    app.wait_for("text:/2 tracks are still pending analysis\\./")
+        .unwrap();
+}
+
+#[test]
+fn track_rows_play_select_open_the_menu_and_toggle_favorite() {
+    let mut app = Headless::start(desktop()).unwrap();
+    open_duplicate_view(&mut app);
+    app.wait_for("id:duplicate-tracks >> id:track-row").unwrap();
+
+    // Single press selects and opens the inspector for the copy's Track.
+    app.press("id:duplicate-tracks >> id:track-row >> nth=0")
+        .unwrap();
+    app.wait_for("id:inspector").unwrap();
+    app.wait_for("id:inspector >> text:Same Song").unwrap();
+
+    // Right-click opens the shared Track menu.
+    app.right_click("id:duplicate-tracks >> id:track-row >> nth=0")
+        .unwrap();
+    let menu = app.menu().expect("the shared Track menu opens");
+    let labels: Vec<&str> = menu.iter().map(|e| e.label.as_str()).collect();
+    assert!(
+        labels.contains(&"Play Next") && labels.contains(&"Add to Queue"),
+        "the standard Track menu is the row's context menu, got {labels:?}"
+    );
+    app.choose_menu_item("Add to Queue").unwrap();
+
+    // The heart toggles the durable favorite write.
+    app.press("id:duplicate-tracks >> id:row-favorite >> nth=0")
+        .unwrap();
+    app.press("id:dup-read-favorites").unwrap();
+    app.wait_for("text:dup favorites 1 /music-a/copies/one.flac true")
+        .unwrap();
+
+    // Double-click plays the Track.
+    app.press("id:duplicate-tracks >> id:track-row >> nth=0")
+        .unwrap();
+    app.press("id:duplicate-tracks >> id:track-row >> nth=0")
+        .unwrap();
+    app.wait_for("label:Pause").unwrap();
+}
+
+#[test]
+fn keyboard_traversal_reaches_groups_and_tracks_and_enter_activates() {
+    let mut app = Headless::start(desktop()).unwrap();
+    open_duplicate_view(&mut app);
+    app.wait_for("id:duplicate-groups >> id:duplicate-group")
+        .unwrap();
+    app.wait_for("id:duplicate-tracks >> id:track-row").unwrap();
+
+    // From nothing: 13 Downs reach Settings (the last chrome slot), the
+    // 14th reaches the sidebar's first row; Right enters the stage's last
+    // non-empty column (the Tracks column), and Enter activates the focused
+    // track row.
+    for _ in 0..14 {
+        app.press_key("down").unwrap();
+    }
+    app.press_key("right").unwrap();
+    app.press_key("enter").unwrap();
+    app.wait_for("id:inspector").unwrap();
+    app.wait_for("id:inspector >> text:Same Song").unwrap();
+
+    // Left moves to the group column; Down lands on the second group and
+    // Space activates it like a press, selecting it and swapping the detail.
+    app.press_key("left").unwrap();
+    app.press_key("down").unwrap();
+    app.press_key("space").unwrap();
+    app.press("id:dup-read-open").unwrap();
+    app.wait_for("text:dup open true selected 1 scope all")
+        .unwrap();
+    app.wait_for("text:/Match confidence 88% . overlap 78%/")
+        .unwrap();
+}
+
+#[test]
+fn pending_and_failed_tracks_never_appear_in_groups() {
+    let mut app = Headless::start(desktop()).unwrap();
+    open_duplicate_view(&mut app);
+    app.wait_for("id:duplicate-groups >> id:duplicate-group")
+        .unwrap();
+    let texts = app.screen().texts().join("\n");
+    assert!(
+        !texts.contains("Pending Track"),
+        "pending rows stay out of groups"
+    );
+    assert!(
+        !texts.contains("Failed Track"),
+        "failed rows stay out of groups"
+    );
+    // All folders coverage counts them, so they exist in the library.
+    app.wait_for("text:/Analyzed 6 of 8 . 1 pending . 1 failed/")
+        .unwrap();
+}
+
+#[test]
+fn the_settings_card_reports_coverage_and_runs_the_pass_manually() {
+    let mut app = Headless::start(desktop()).unwrap();
+    app.wait_for("id:player-bar").unwrap();
+    app.press("id:settings-open").unwrap();
+    app.wait_for("id:settings-library").unwrap();
+    app.wait_for("id:settings-library-duplicates").unwrap();
+    app.wait_for("text:/Analyzed 6 of 8 . 1 pending . 1 failed/")
+        .unwrap();
+
+    // Opening the page starts nothing.
+    app.press("id:dup-read-submitted").unwrap();
+    app.wait_for("text:dup submitted 0").unwrap();
+    app.wait_for("id:settings-duplicate-pass").unwrap();
+    app.wait_for("text:Analyze remaining").unwrap();
+
+    // Pressing the card's control submits one library-wide pass; running
+    // turns it into Cancel with live progress.
+    app.press("id:settings-duplicate-pass").unwrap();
+    app.press("id:dup-read-submitted").unwrap();
+    app.wait_for("text:dup submitted 1").unwrap();
+    app.press("id:dup-set-running").unwrap();
+    app.press("id:dup-serve-progress").unwrap();
+    app.wait_for("id:settings-duplicate-cancel").unwrap();
+    app.wait_for("text:Cancel").unwrap();
+    app.wait_for("text:3/8").unwrap();
+    app.press("id:settings-duplicate-cancel").unwrap();
+    app.press("id:dup-read-cancelled").unwrap();
+    app.wait_for("text:dup cancelled 1").unwrap();
+
+    // A settled pass report lands on the card's status line.
+    app.press("id:dup-clear-running").unwrap();
+    app.press("id:dup-serve-report").unwrap();
+    app.wait_for("id:settings-duplicate-status").unwrap();
+    app.wait_for("text:/Fingerprint pass: analyzed 2, skipped 5, failed 0/")
+        .unwrap();
+}
+
+#[test]
+fn the_settings_gear_leaves_the_duplicate_occupant_for_settings() {
+    let mut app = Headless::start(desktop()).unwrap();
+    open_duplicate_view(&mut app);
+    app.wait_for("id:duplicate-stage").unwrap();
+    app.press("id:settings-open").unwrap();
+    app.wait_for("id:settings").unwrap();
+    app.wait_for_gone("id:duplicate-stage", Duration::from_secs(2))
+        .unwrap();
+    assert!(
+        app.screen()
+            .accessibility_state("id:settings-open")
+            .unwrap()
+            .selected,
+        "the Settings gear reads active once Settings owns the stage"
+    );
+    assert!(
+        !app.screen()
+            .accessibility_state("id:tools-open")
+            .unwrap()
+            .selected,
+        "Tools drops its active treatment when the occupant closes"
+    );
+}
+
+// --- Secondary probes -----------------------------------------------------
+
+/// A probe with no fingerprint metadata and no edges: an unanalyzed library.
+#[component]
+fn EmptyDupApp() -> impl IntoElement {
+    let scenario = DupScenario::seeded();
+    scenario_probe(ScenarioProbe {
+        scenario,
+        metadata: Vec::new(),
+        edges: Vec::new(),
+        roots: vec![PathBuf::from(ROOT_A), PathBuf::from(ROOT_B)],
+        root_ids: HashMap::new(),
+    })
+}
+
+#[component]
+fn NoFoldersDupApp() -> impl IntoElement {
+    let scenario = DupScenario::seeded();
+    scenario_probe(ScenarioProbe {
+        scenario,
+        metadata: Vec::new(),
+        edges: Vec::new(),
+        roots: Vec::new(),
+        root_ids: HashMap::new(),
+    })
+}
+
+/// Complete coverage over three unique Tracks plus one unreadable Track.
+#[component]
+fn CompleteEmptyDupApp() -> impl IntoElement {
+    let one = track("/music-a/u1.flac", "Unique One", "Artist", None);
+    let two = track("/music-a/u2.flac", "Unique Two", "Artist", None);
+    let three = track("/music-a/u3.flac", "Unique Three", "Artist", None);
+    let failed = track("/music-a/bad.flac", "Bad File", "Artist", None);
+    let ids = vec![
+        one.id.clone(),
+        two.id.clone(),
+        three.id.clone(),
+        failed.id.clone(),
+    ];
+    let metadata = vec![
+        meta(&one.id, FingerprintStatus::Ready, true),
+        meta(&two.id, FingerprintStatus::Ready, true),
+        meta(&three.id, FingerprintStatus::Ready, true),
+        meta(&failed.id, FingerprintStatus::Unreadable, false),
+    ];
+    scenario_probe(ScenarioProbe {
+        scenario: DupScenario {
+            tracks: vec![one, two, three, failed],
+            metadata: metadata.clone(),
+            edges: Vec::new(),
+            roots: vec![PathBuf::from(ROOT_A)],
+            root_ids: HashMap::from([(PathBuf::from(ROOT_A), ids)]),
+            fingerprints: DupFingerprints::default(),
+            mutations: MockLibraryMutationStore::new(),
+        },
+        metadata,
+        edges: Vec::new(),
+        roots: vec![PathBuf::from(ROOT_A)],
+        root_ids: HashMap::new(),
+    })
+}
+
+/// Partial coverage: two matched-unique Tracks plus two pending Tracks.
+#[component]
+fn PartialEmptyDupApp() -> impl IntoElement {
+    let one = track("/music-a/u1.flac", "Unique One", "Artist", None);
+    let two = track("/music-a/u2.flac", "Unique Two", "Artist", None);
+    let p1 = track("/music-a/p1.flac", "Pending One", "Artist", None);
+    let p2 = track("/music-a/p2.flac", "Pending Two", "Artist", None);
+    let ids = vec![one.id.clone(), two.id.clone(), p1.id.clone(), p2.id.clone()];
+    let metadata = vec![
+        meta(&one.id, FingerprintStatus::Ready, true),
+        meta(&two.id, FingerprintStatus::Ready, true),
+    ];
+    scenario_probe(ScenarioProbe {
+        scenario: DupScenario {
+            tracks: vec![one, two, p1, p2],
+            metadata: metadata.clone(),
+            edges: Vec::new(),
+            roots: vec![PathBuf::from(ROOT_A)],
+            root_ids: HashMap::from([(PathBuf::from(ROOT_A), ids)]),
+            fingerprints: DupFingerprints::default(),
+            mutations: MockLibraryMutationStore::new(),
+        },
+        metadata,
+        edges: Vec::new(),
+        roots: vec![PathBuf::from(ROOT_A)],
+        root_ids: HashMap::new(),
+    })
+}
+
+struct ScenarioProbe {
+    scenario: DupScenario,
+    metadata: Vec<FingerprintMetadata>,
+    edges: Vec<DuplicateEdge>,
+    roots: Vec<PathBuf>,
+    root_ids: HashMap<PathBuf, Vec<TrackId>>,
+}
+
+fn scenario_probe(probe: ScenarioProbe) -> impl IntoElement {
+    let scenario = probe.scenario;
+    let library_ids: Vec<TrackId> = scenario.tracks.iter().map(|t| t.id.clone()).collect();
+    let playback = Arc::new(Mutex::new(PlaybackSession::default()));
+    let (cmd_tx, cmd_rx) = unbounded::<PlaybackCommand>();
+    spawn_command_applier(cmd_rx, Arc::clone(&playback), library_ids);
+    let backend_events = Arc::new(Mutex::new(BackendEvents::default()));
+    let (_change_tx, change_rx) = unbounded::<StoreChanged>();
+    backend_events
+        .lock_or_recover()
+        .subscribe_to_backend_changes(change_rx);
+    let (_notice_tx, notice_rx) = unbounded::<String>();
+    backend_events
+        .lock_or_recover()
+        .subscribe_playback_notices(notice_rx);
+    let library = Arc::new(Mutex::new(LibrarySession::default()));
+    let settings_store = MockSettingsStore::default();
+    let preferences = Preferences::hydrate(
+        &playback,
+        &library,
+        &settings_store,
+        &ChannelTransport::new(unbounded().0),
+    );
+    {
+        let mut library = library.lock_or_recover();
+        let mut settings = MockSettingsStore::default();
+        for root in &probe.roots {
+            library.library_paths.register(root.clone(), &mut settings);
+        }
+    }
+    let library_map: HashMap<TrackId, Track> = scenario
+        .tracks
+        .iter()
+        .map(|t| (t.id.clone(), t.clone()))
+        .collect();
+    let queries = MockLibraryQueryStore {
+        library: library_map,
+        flat: scenario.tracks.clone(),
+        library_counts: LibraryCounts {
+            tracks: scenario.tracks.len(),
+            artists: 1,
+            albums: 0,
+            genres: 0,
+        },
+        folder_tree_ids_by_root: probe.root_ids,
+        ..MockLibraryQueryStore::default()
+    };
+    let fingerprint_queries = riff_persistence::test_support::StubFingerprintQueryStore::empty()
+        .with_metadata(probe.metadata)
+        .with_edges(probe.edges);
+    let views = SessionViews::new(
+        Box::new(queries),
+        Box::new(MockPlaylistStore::default()),
+        Box::new(fingerprint_queries),
+    );
+    let runtime = AppRuntime {
+        playback,
+        library: Arc::clone(&library),
+        backend_events,
+        ui_transport: Box::new(ChannelTransport::new(cmd_tx)),
+        tray_transport: ChannelTransport::new(unbounded().0),
+        preferences,
+        scans: Box::new(MockScans::default()),
+        quit_flag: Arc::new(AtomicBool::new(false)),
+        settings: Box::new(settings_store),
+        playlists: Box::new(MockPlaylistStore::default()),
+        library_mutations: Box::new(scenario.mutations.clone()),
+        session_views: views,
+        tag_edits: Box::new(FakeTagEdits::default()),
+        passes: Box::new(RecordingPasses::default()),
+        fingerprints: Box::new(scenario.fingerprints.clone()),
+        covers: Box::new(RecordingCovers::new()),
+        thumbnail_cache: Arc::new(StubThumbnailCache),
+    };
+    let model = stored(UiModel::new(runtime, None));
+    install(model);
+    let submitted_line = signal(String::new());
+    let submitted_out = submitted_line;
+    let read = scenario.fingerprints.clone();
+    view()
+        .flex_1()
+        .flex_col()
+        .child(riff_gui_nsh::shell::install(model))
+        .child(
+            button()
+                .test_id("empty-read-submitted")
+                .on_press(move || {
+                    submitted_out.set(format!(
+                        "empty submitted {}",
+                        read.submitted.lock_or_recover().len()
+                    ));
+                })
+                .child(text("read submitted")),
+        )
+        .child(
+            text(move || submitted_line.get())
+                .test_id("empty-submitted")
+                .into_element(),
+        )
+}
+
+fn empty_desktop() -> EngineConfig {
+    let mut config = EngineConfig::new(Root::of::<EmptyDupApp>());
+    config.environment.os = nsh_core::platform::Os::Windows;
+    config.viewport = size(px(1280.0), px(800.0));
+    config
+}
+
+fn no_folders_desktop() -> EngineConfig {
+    let mut config = EngineConfig::new(Root::of::<NoFoldersDupApp>());
+    config.environment.os = nsh_core::platform::Os::Windows;
+    config.viewport = size(px(1280.0), px(800.0));
+    config
+}
+
+fn complete_empty_desktop() -> EngineConfig {
+    let mut config = EngineConfig::new(Root::of::<CompleteEmptyDupApp>());
+    config.environment.os = nsh_core::platform::Os::Windows;
+    config.viewport = size(px(1280.0), px(800.0));
+    config
+}
+
+fn partial_empty_desktop() -> EngineConfig {
+    let mut config = EngineConfig::new(Root::of::<PartialEmptyDupApp>());
+    config.environment.os = nsh_core::platform::Os::Windows;
+    config.viewport = size(px(1280.0), px(800.0));
+    config
+}

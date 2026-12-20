@@ -524,7 +524,7 @@ struct DuplicateRead {
 }
 
 /// One tick: read the backend, decide what moved, return the writes.
-#[allow(clippy::too_many_lines)]
+#[allow(clippy::too_many_lines, clippy::too_many_arguments)]
 fn tick(
     rt: &mut AppRuntime,
     cache: &mut PumpCache,

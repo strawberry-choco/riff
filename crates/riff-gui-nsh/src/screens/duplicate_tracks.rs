@@ -120,9 +120,9 @@ enum EmptyKind {
     Complete,
 }
 
-fn empty_kind(has_folders: bool, scoped: bool, coverage: &DuplicateCoverage) -> Option<EmptyKind> {
+fn empty_kind(has_folders: bool, scoped: bool, coverage: &DuplicateCoverage) -> EmptyKind {
     if !has_folders {
-        return Some(EmptyKind::NoFolders);
+        return EmptyKind::NoFolders;
     }
     let untouched = coverage.analyzed == 0
         && coverage.pending_fingerprint == coverage.total
@@ -130,15 +130,15 @@ fn empty_kind(has_folders: bool, scoped: bool, coverage: &DuplicateCoverage) -> 
         && coverage.too_short == 0
         && coverage.failed == 0;
     if untouched {
-        return Some(EmptyKind::NoAnalysis);
+        return EmptyKind::NoAnalysis;
     }
     if scoped {
-        return Some(EmptyKind::PathScope);
+        return EmptyKind::PathScope;
     }
     if !coverage.is_complete() {
-        return Some(EmptyKind::Partial);
+        return EmptyKind::Partial;
     }
-    Some(EmptyKind::Complete)
+    EmptyKind::Complete
 }
 
 /// The stage: the header (title, scope, pass control, Back), the coverage
@@ -223,7 +223,7 @@ pub fn screen(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl Into
                 let has_folders = !state.library_paths.get().is_empty();
                 let scoped = state.duplicate_scope.get().is_some();
                 let kind = empty_kind(has_folders, scoped, &view.coverage);
-                empty_block(model, state, kind.unwrap_or(EmptyKind::Complete)).into_element()
+                empty_block(model, state, kind).into_element()
             } else {
                 columns(model, state, focus, groups_list, tracks_list).into_element()
             }
@@ -459,6 +459,7 @@ fn columns(
 
 /// One Duplicate Group row: title, artist and copy count, with the raised
 /// selection band on the selected group.
+#[allow(clippy::too_many_lines)]
 fn group_row(
     _model: Stored<UiModel>,
     state: UiState,
@@ -471,8 +472,8 @@ fn group_row(
         selected_index(&view.groups, state.duplicate_selected.get()) == index
             && !view.groups.is_empty()
     };
-    let selected_a11y = selected.clone();
-    let hover_selected = selected.clone();
+    let selected_a11y = selected;
+    let hover_selected = selected;
     let label = move || {
         state.duplicates.get().groups.get(index).map_or_else(
             || "Duplicate group".to_owned(),
@@ -508,7 +509,7 @@ fn group_row(
         })
         .hover_wash()
         .hover(|s| {
-            let selected = hover_selected.clone();
+            let selected = hover_selected;
             s.bg(move || {
                 if selected() {
                     palette.get().surface_3

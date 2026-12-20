@@ -161,12 +161,11 @@ impl RowMode {
     /// the list.
     fn number(self, row: &TrackRowView) -> String {
         match self {
-            Self::Library => String::new(),
+            Self::Library | Self::Duplicate => String::new(),
             Self::Album => row
                 .track_number
                 .map_or_else(|| "-".to_owned(), |number| number.to_string()),
             Self::Playlist => row.index.saturating_add(1).to_string(),
-            Self::Duplicate => String::new(),
         }
     }
 }
@@ -432,7 +431,7 @@ pub(crate) fn text_tooltip(
 /// cell grows from a zero basis so only the factors divide the space. The
 /// listing header heads these cells with the same factors, which is what
 /// keeps every label over its own column.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn columns(
     palette: Signal<crate::theme::Palette>,
     playing: impl Fn() -> bool + Clone + 'static,

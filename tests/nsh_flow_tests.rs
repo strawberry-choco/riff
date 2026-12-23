@@ -500,7 +500,7 @@ fn open_properties(app: &mut Headless) {
 }
 
 /// Wait for the shell's laid-out box to take the viewport's new width, so the
-/// root's resize observer has run before a step that reads the narrow flag.
+/// root's resize observer has run before a step that reads the layout.
 fn wait_for_layout_width(app: &mut Headless, test_id: &str, width: f32) {
     app.wait_until(
         "the window's layout reaches the new width",
@@ -951,7 +951,7 @@ fn the_measurement_fields_open_from_their_disclosure() {
 }
 
 /// The tag editor's Save lives in the pinned footer: at the 600 px floor it
-/// lays out inside the inspector and above the player bar without scrolling.
+/// lays out inside the Properties pane and above the player bar without scrolling.
 #[test]
 fn the_tag_editor_footer_stays_inside_the_narrow_window() {
     let mut app = Headless::start(flow_desktop()).unwrap();
@@ -993,7 +993,7 @@ fn the_tag_editor_footer_stays_inside_the_narrow_window() {
 
     assert!(
         save_top >= inspector_top && save_bottom <= inspector_bottom + 0.5,
-        "Save spans {save_top}..{save_bottom} inside the inspector's {inspector_top}..{inspector_bottom}"
+        "Save spans {save_top}..{save_bottom} inside the Properties pane's {inspector_top}..{inspector_bottom}"
     );
     assert!(
         save_top >= 0.0 && save_bottom <= 600.0,
@@ -1244,11 +1244,11 @@ fn a_failed_tag_save_reports_the_reason_and_keeps_the_editor_open() {
         .expect("the inline line keeps the failure with its file");
 }
 
-/// The batch outlives the inspector: Save, close the editor and the panel,
+/// The batch outlives Properties: Save, close the editor and the panel,
 /// then serve the outcome. The pump is the drain now, so the toast still
 /// lands and the inline signal still settles.
 #[test]
-fn a_tag_batch_settles_after_the_inspector_closes() {
+fn a_tag_batch_settles_after_properties_closes() {
     let mut app = Headless::start(flow_desktop()).unwrap();
     app.wait_for("id:track-row").unwrap();
     open_properties(&mut app);
@@ -1267,13 +1267,13 @@ fn a_tag_batch_settles_after_the_inspector_closes() {
         .expect("the first Escape cancels the editor");
     app.press_key("escape").unwrap();
     app.wait_for_gone("id:inspector", Duration::from_secs(2))
-        .expect("the second Escape closes the inspector");
+        .expect("the second Escape closes Properties");
 
-    // The outcome arrives with no inspector mounted to poll it: the pump
+    // The outcome arrives with no Properties pane mounted to poll it: the pump
     // must still drain it.
     app.press("id:flow-serve-tag-saved").unwrap();
     app.wait_for("text:flow toast Success Tags saved 1 file in 1")
-        .expect("the closed inspector's batch still settles a toast");
+        .expect("the closed pane's batch still settles a toast");
     app.wait_for("text:flow tag status Saved")
         .expect("the settled signal updates with the panel gone");
 }

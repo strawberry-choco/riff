@@ -9,7 +9,7 @@
 This ranking is a 2026-09-15 draft; `features.md` is authoritative for what ships. Three ranked items have since been implemented and are closed here rather than left in the backlog. The tables below keep their original numbers for the items that remain open.
 
 - **#1 Smart playlist rule engine** — shipped as **Custom Smart Playlists**: user-authored Rules in all-of/any-of Rule Boxes, stored as collection data (ADR 0021).
-- **#5 Duplicate detection** — shipped as **Duplicate Tracks** using the acoustic heuristic instead of the metadata-only candidate view the draft hinted at: `chromaprint-next` 0.1.0 behind the `AudioFingerprinter` port, first-party blocking and verification at the fixed Gate 0 threshold (Hamming distance ≤ 3 of 32 bits, score ≥ 0.5, at least 30 aligned sub-fingerprints, overlap ratio ≥ 0.5; 2 s duration tolerance plus 1 s safety; sampled 24-bit banded index with a posting cap and at least 2 offset votes), verified pairwise-clique Duplicate Groups in the Duplicate Tracks stage, a manual library-wide Fingerprint Pass with per-path scope and coverage, and Settings → Library's per-path Clear analysis data. The decision and evidence are ADR 0023 and `docs/engineering/fingerprint-gate0.md`. V1 runs manually, has no ignore list, reveal, or delete action, and clears per Library Path only.
+- **#5 Duplicate detection** — shipped as **Duplicate Tracks** using the acoustic heuristic instead of the metadata-only candidate view the draft hinted at: `chromaprint-next` 0.1.0 behind the `AudioFingerprinter` port, first-party blocking and verification at the fixed Gate 0 threshold (Hamming distance ≤ 3 of 32 bits, score ≥ 0.5, at least 30 aligned sub-fingerprints, overlap ratio ≥ 0.5; 2 s duration tolerance plus 1 s safety; sampled 24-bit banded index with a posting cap and at least 2 offset votes), verified pairwise-clique Duplicate Groups in the Duplicates left tab (pane and stage), a manual library-wide Fingerprint Pass with per-path scope and coverage, and Settings → Library's per-path Clear analysis data. The decision and evidence are ADR 0023 and `docs/engineering/fingerprint-gate0.md`. V1 runs manually, has no ignore list, reveal, or delete action, and clears per Library Path only.
 - **#11 ReplayGain analysis pass + album gain** — shipped as the **ReplayGain Pass** (ReplayGain 2.0 / BS.1770; ADR 0013).
 
 ## Ranking criteria
@@ -43,7 +43,7 @@ Each candidate is scored on four axes, and the order below is the result:
 |---|---|---|
 | 7 | **Graphic equalizer (presets)** | The notable playback parity gap, but it contradicts the "no EQ / no crossfade / no per-track volume" posture asserted in `overview.md` and `features.md`. Needs `decisions/007-dsp-scope.md` *first* — the decision, not the code, is the missing piece. |
 | 8 | **Mini-player / full-screen media mode** | UI parity items; nice, not defining. |
-| 9 | **Playlist folders** | Hierarchy in the sidebar; only matters once #1 makes playlist count grow. |
+| 9 | **Playlist folders** | Hierarchy in the Playlists pane; only matters once #1 makes playlist count grow. |
 | 10 | **Lyrics pane** | Deferred twice already. Keep deferred. |
 
 ## Deliberately not ranked

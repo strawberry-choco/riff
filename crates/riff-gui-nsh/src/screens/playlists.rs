@@ -329,7 +329,7 @@ fn body(model: Stored<UiModel>, state: UiState, focus: Focus, list: ElementRef) 
             .flex_1()
             .p(px(tokens::SPACE_LG))
             .child(empty_state::state(palette, "Playlist not found", || {
-                "It may have been deleted. Pick another list from the sidebar.".to_owned()
+                "It may have been deleted. Pick another list from the Playlists pane.".to_owned()
             }))
             .into_element();
     };

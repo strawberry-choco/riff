@@ -226,16 +226,16 @@ host** rather than by this dispatch — see Flow 1's sibling note in
 The Fingerprint Pass runs on its own worker thread and is started only by an explicit press. The Duplicate Tracks view reads stored results through the Duplicate Projection; pairwise matching never runs on the UI thread.
 
 ```
-The listener opens Tools in the title bar -> Duplicate detection (shell/actions.rs)
-  -> screens/duplicate_tracks.rs::open reads the active scope's projection
-     immediately via SessionViews::duplicate_groups + duplicate_coverage, sets
-     duplicate_open, and never starts a pass
-  -> The stage occupant renders the scope selector (All folders + one entry per
+The listener activates the Duplicates left tab (shell/tool_tabs.rs::activate)
+  -> screens/duplicate_tracks.rs::restore_tab reads the active scope's
+     projection immediately via SessionViews::duplicate_groups +
+     duplicate_coverage and never starts a pass
+  -> The left pane renders the scope selector (All folders + one entry per
      registered Library Path, folder-prefix membership), the pass control
      ("Find duplicates" / "Analyze remaining" / "Cancel" + live progress), the
-     coverage line, and the two-column master/detail body: Duplicate Groups on
-     the left, the selected group's standard playable Track rows (with path,
-     format, duration, and the group's match-evidence line) on the right
+     coverage line and the Duplicate Group rows; the stage renders the selected
+     group's title, match-evidence line and standard playable Track rows (with
+     path, format, duration) — no page title and no Back button
   -> Pressing the pass control submits FingerprintCommand::RunPass through the
      Fingerprints front end (the Settings -> Library Duplicate detection card
      submits the same command)
@@ -283,8 +283,8 @@ The listener opens Tools in the title bar -> Duplicate detection (shell/actions.
      -> The worker sends FingerprintPassReport through the outcome poll and
         publishes (done, total) progress; the pump turns the settled report
         into a status line and toast
-  -> While the Duplicate Tracks occupant or Settings card is visible, the pump
-     reads the projection through SessionViews (third port =
+  -> While the Duplicates tab is active or Settings → Library is showing, the
+     pump reads the projection through SessionViews (third port =
      FingerprintQueryStore, with the adapter's CURRENT_ALGORITHM_VERSION):
         DuplicateProjection builds a core snapshot (BLOB-free metadata plus
         maximal cliques over verified ready+matched edges, enumerated with

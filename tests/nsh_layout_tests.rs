@@ -1,7 +1,7 @@
 //! Layout regressions headless: the real shell over the mock runtime, read
 //! through `nsh_testing`'s laid-out boxes rather than a screenshot. The first
-//! case is the inspector's art block: the cover takes the panel's width and
-//! the height its own aspect ratio asks for, so the whole art shows and the
+//! case is the Properties pane's art block: the cover takes the panel's width
+//! and the height its own aspect ratio asks for, so the whole art shows and the
 //! readout below it starts under the displayed cover, not under a fixed box
 //! the art would be cropped into.
 
@@ -140,7 +140,7 @@ fn probe_runtime(ports: ProbePorts) -> ProbeRuntime {
 }
 
 /// The shell over the mock runtime, with the Cover Service answering every
-/// request so the inspector's tile takes its real image branch.
+/// request so the Properties pane's tile takes its real image branch.
 #[component]
 pub(crate) fn LayoutProbeApp() -> impl IntoElement {
     let (one, two) = probe_tracks();
@@ -854,14 +854,14 @@ fn the_left_rail_fits_the_800x600_floor() {
 }
 
 #[test]
-fn the_inspector_cover_keeps_its_ratio_and_the_title_stays_below_it() {
+fn the_properties_cover_keeps_its_ratio_and_the_title_stays_below_it() {
     let mut app = Headless::start(layout_desktop()).unwrap();
     app.wait_for("id:track-row").unwrap();
     app.press("id:rail-tab-properties").unwrap();
     app.wait_for("id:inspector").unwrap();
     app.press("id:track-row >> nth=0").unwrap();
     app.wait_until(
-        "the inspector cover image arrives",
+        "the Properties cover image arrives",
         Duration::from_secs(5),
         |screen| {
             let nodes = screen.layout_nodes();
@@ -2145,7 +2145,7 @@ fn up_next_anchors_to_the_stage_and_clamps_at_both_sizes() {
 }
 
 /// A completed scan records its summary through the store and bumps the
-/// Library generation; the sidebar's freshness row reads the new stamp even
+/// Library generation; the Settings freshness row reads the new stamp even
 /// though the scan itself never wrote the signal.
 #[test]
 fn a_completed_scan_refreshes_the_last_scanned_readout() {
@@ -2163,4 +2163,235 @@ fn a_completed_scan_refreshes_the_last_scanned_readout() {
     app.wait_for("text:12 minutes ago")
         .expect("the settings freshness row shows the recorded stamp");
     assert_eq!(text_of(&app, "library-last-scan"), "12 minutes ago");
+}
+
+/// The suite's visual baseline for the shipped tool-tab frame. There is no
+/// PNG comparator in the nsh suite, so the baseline pins the laid-out boxes
+/// and palette fills through the real shell at 1280x800 and 800x600 across
+/// dark, light, High Contrast and Reduce Motion: the default folded
+/// Properties state with Library open, both panes open, all five left tabs,
+/// the Duplicates split, the Settings stage and pane, and the Properties
+/// placeholder.
+#[test]
+fn tool_tab_visual_baseline_holds_across_sizes_palettes_and_motion() {
+    use nsh_core::Checked;
+    use riff_gui_nsh::theme::Palette;
+
+    let mut app = Headless::start(layout_desktop()).unwrap();
+    app.wait_for("id:track-list").unwrap();
+
+    let resize = |app: &mut Headless, width: f32, height: f32| {
+        app.set_viewport(size(px(width), px(height))).unwrap();
+        app.wait_until(
+            "the shell reaches the viewport size",
+            Duration::from_secs(2),
+            move |screen| {
+                screen.layout_nodes().iter().any(|node| {
+                    node.test_id.as_deref() == Some("shell")
+                        && (node.bounds.size.width.0 - width).abs() < 0.5
+                })
+            },
+        )
+        .unwrap();
+    };
+    let box_of_id = |app: &Headless, id: &str| {
+        let nodes = app.screen().layout_nodes();
+        box_of(by_test_id(&nodes, id))
+    };
+    let stage_width = |app: &Headless, id: &str| {
+        let (left, _, right, _) = box_of_id(app, id);
+        right - left
+    };
+    let fill = |app: &Headless, id: &str| {
+        app.screen()
+            .view_style(&format!("id:{id}"))
+            .unwrap()
+            .unwrap_or_else(|| panic!("{id} is on screen"))
+            .background_color
+    };
+    let expect_fill = |app: &Headless, id: &str, hsla: nsh_core::color::Hsla, label: &str| {
+        assert_eq!(
+            fill(app, id),
+            Some(nsh_core::Color::from(hsla).0),
+            "{label}: `{id}` fill"
+        );
+    };
+
+    let configs = [
+        ("dark", "settings-appearance-dark", Palette::dark(), false),
+        (
+            "light",
+            "settings-appearance-light",
+            Palette::light(),
+            false,
+        ),
+        (
+            "high contrast",
+            "settings-appearance-dark-high-contrast",
+            Palette::dark().high_contrast(),
+            false,
+        ),
+        (
+            "reduce motion",
+            "settings-appearance-dark",
+            Palette::dark(),
+            true,
+        ),
+    ];
+    let sizes = [(1280.0_f32, 800.0_f32), (800.0, 600.0)];
+
+    for (config, appearance_id, palette, reduce_motion) in configs {
+        app.press("id:rail-tab-settings").unwrap();
+        app.wait_for("id:settings-pane").unwrap();
+        app.wait_for("id:settings").unwrap();
+        app.press("id:settings-page-appearance").unwrap();
+        app.wait_for("id:settings-appearance").unwrap();
+        app.press(&format!("id:{appearance_id}")).unwrap();
+
+        let toggle = "id:settings-reduce-motion-toggle";
+        let checked = app.screen().accessibility_state(toggle).unwrap().checked;
+        let want_checked = if reduce_motion {
+            Checked::True
+        } else {
+            Checked::False
+        };
+        if checked != Some(want_checked) {
+            app.press(toggle).unwrap();
+        }
+        assert_eq!(
+            app.screen().accessibility_state(toggle).unwrap().checked,
+            Some(want_checked),
+            "{config}: Reduce Motion state"
+        );
+
+        for (width, height) in sizes {
+            resize(&mut app, width, height);
+            if !app.screen().matches("id:settings-pane").unwrap_or(false) {
+                app.press("id:rail-tab-settings").unwrap();
+                app.wait_for("id:settings-pane").unwrap();
+                app.wait_for("id:settings").unwrap();
+            }
+            let label = format!("{config} {width:.0}x{height:.0}");
+
+            let titlebar = box_of_id(&app, "titlebar");
+            let player_bar = box_of_id(&app, "player-bar");
+            let left_rail = box_of_id(&app, "left-rail");
+            let right_rail = box_of_id(&app, "right-rail");
+            assert_eq!(titlebar.3 - titlebar.1, 56.0, "{label}: titlebar height");
+            assert_eq!(
+                player_bar.3 - player_bar.1,
+                88.0,
+                "{label}: player bar height"
+            );
+            assert_eq!(left_rail.2 - left_rail.0, 40.0, "{label}: left rail width");
+            assert_eq!(
+                right_rail.2 - right_rail.0,
+                40.0,
+                "{label}: right rail width"
+            );
+
+            // Settings stage and pane while the Appearance page is open.
+            let settings_pane = box_of_id(&app, "settings-pane");
+            assert_eq!(
+                settings_pane.2 - settings_pane.0,
+                280.0,
+                "{label}: Settings pane width"
+            );
+            assert!(
+                (stage_width(&app, "settings") - (width - 360.0)).abs() < 1.5,
+                "{label}: Settings stage width"
+            );
+            expect_fill(&app, "titlebar", palette.surface, &label);
+            expect_fill(&app, "left-rail", palette.surface, &label);
+            expect_fill(&app, "right-rail", palette.surface, &label);
+            expect_fill(&app, "settings-pane", palette.surface, &label);
+            expect_fill(&app, "settings", palette.surface_row, &label);
+            expect_fill(&app, "rail-tab-settings", palette.surface_3, &label);
+
+            // Duplicates split: 280px pane and the elastic stage beside it.
+            app.press("id:rail-tab-duplicates").unwrap();
+            app.wait_for("id:duplicates-pane").unwrap();
+            app.wait_for("id:duplicate-stage").unwrap();
+            let duplicates_pane = box_of_id(&app, "duplicates-pane");
+            assert_eq!(
+                duplicates_pane.2 - duplicates_pane.0,
+                280.0,
+                "{label}: Duplicates pane width"
+            );
+            assert!(
+                (stage_width(&app, "duplicate-stage") - (width - 360.0)).abs() < 1.5,
+                "{label}: Duplicates stage width"
+            );
+            expect_fill(&app, "duplicates-pane", palette.surface, &label);
+            expect_fill(&app, "duplicate-stage", palette.surface_row, &label);
+
+            // The remaining tabs keep the pane and stage in flow.
+            for (tab, pane_id, stage_id) in [
+                ("rail-tab-smart-lists", "smart-lists-pane", "library-stage"),
+                (
+                    "rail-tab-playlists",
+                    "playlists-pane",
+                    "playlists-empty-stage",
+                ),
+                ("rail-tab-library", "library-pane", "library-stage"),
+            ] {
+                app.press(&format!("id:{tab}")).unwrap();
+                app.wait_for(&format!("id:{pane_id}")).unwrap();
+                app.wait_for(&format!("id:{stage_id}")).unwrap();
+                let pane = box_of_id(&app, pane_id);
+                assert_eq!(pane.2 - pane.0, 280.0, "{label}: {pane_id} width");
+                assert!(
+                    (stage_width(&app, stage_id) - (width - 360.0)).abs() < 1.5,
+                    "{label}: {stage_id} width"
+                );
+                expect_fill(&app, pane_id, palette.surface, &label);
+                expect_fill(&app, stage_id, palette.surface_row, &label);
+                expect_fill(&app, tab, palette.surface_3, &label);
+            }
+
+            // Default folded Properties with Library open, then both panes
+            // open on the centered `Select track` placeholder.
+            assert_eq!(
+                count_test_id(&app, "inspector"),
+                0,
+                "{label}: Properties starts folded"
+            );
+            expect_fill(&app, "library-pane", palette.surface, &label);
+            expect_fill(&app, "library-stage", palette.surface_row, &label);
+            assert_eq!(
+                stage_width(&app, "library-stage"),
+                width - 360.0,
+                "{label}: folded Properties leaves the full stage"
+            );
+
+            app.press("id:rail-tab-properties").unwrap();
+            app.wait_for("id:inspector").unwrap();
+            app.wait_for("id:inspector-placeholder").unwrap();
+            let properties = box_of_id(&app, "inspector");
+            assert_eq!(
+                properties.2 - properties.0,
+                300.0,
+                "{label}: Properties width"
+            );
+            assert!(
+                (stage_width(&app, "library-stage") - (width - 660.0)).abs() < 1.5,
+                "{label}: both open panes leave the stage in flow"
+            );
+            assert_eq!(
+                text_of(&app, "inspector-placeholder"),
+                "Select track",
+                "{label}: placeholder copy"
+            );
+            expect_fill(&app, "inspector", palette.surface, &label);
+            app.press("id:rail-tab-properties").unwrap();
+            app.wait_for_gone("id:inspector", Duration::from_secs(2))
+                .unwrap();
+            assert_eq!(
+                stage_width(&app, "library-stage"),
+                width - 360.0,
+                "{label}: folding Properties restores the stage"
+            );
+        }
+    }
+    riff_gui_nsh::theme::motion::set_reduce_motion(false);
 }

@@ -233,14 +233,14 @@ pub struct LibrarySession {
 
 | Field | Meaning |
 |-------|---------|
-| `selected_track` | The track selected in the UI details panel (view-independent). |
+| `selected_track` | The track selected in the UI Properties pane (view-independent). |
 | `view_mode` | Which top-level View is showing: `Library`, `NowPlaying`, or `Settings`. |
 | `search_query` | The current search bar text. |
 | `library_paths` | The registered `LibraryPaths` value — one fact-set per root: the path, its Readiness, its Watch State, its live watcher, and its rows in the Application Store. The three collections are its private fields; the module's operations are the only way in. Readiness is written through `report_readiness` and read through `readiness`; Watch State is written only by `set_watch`, `set_watching_for_all`, and `retire`, each persisting the whole map in one write. |
 | `scan_status` | A human-readable status/error line for the most recent scan or playback error (playback errors arrive as typed notices through the event inbox). |
-| `browse_mode` | Whether the sidebar shows the metadata hierarchy (`Library`) or the folder tree (`Folders`). |
+| `browse_mode` | Whether the Library tool pane shows the metadata hierarchy (`Library`) or the folder tree (`Folders`). |
 | `selected_folder` | The selected folder in Folders browse mode. |
-| `ui_flags` | The persisted display preferences: `advanced_mode`, `appearance` (Dark, Light, System, or a High Contrast variant over either family), `smart_lists_collapsed`, `close_quits_app`, `reduce_motion`, and `system_notifications`. There is no `show_artists_view` field, and no display toggle is declared that is not read and persisted. |
+| `ui_flags` | The persisted display preferences: `advanced_mode`, `appearance` (Dark, Light, System, or a High Contrast variant over either family), `close_quits_app`, `reduce_motion`, `system_notifications`, and the tool-tab layout — `left_tool_order` (default `library,smart_lists,playlists,duplicates,settings`), `left_tool_active` (default `library`), `left_tool_open` (default true) and `properties_open` (default false), stored in `app_settings` by migration 26 and committed through the Preferences frame-end diff. `smart_lists_collapsed` remains in the scalar row for compatibility but is retired from behavior: no UI reads it. There is no `show_artists_view` field, and no display toggle is declared that is not read and persisted. |
 
 ### Supporting enums
 
@@ -266,7 +266,7 @@ The Application Store is riff's single authoritative persistent state — Librar
 - `FingerprintMutationStore` — `apply_fingerprint_batch` (DELETE + INSERT of each row with `matched = 0` in one transaction), `apply_match_batch` (verified edges and `matched = 1` together in one transaction), and `clear_under(root)` (folder-prefix delete returning the removed row count).
 - `StoreMaintenance` — `incremental_vacuum_pages(pages)` returning `VacuumBytes` and `checkpoint_truncate()`; the clear workflow's bounded reclaim primitives.
 
-Views never query SQLite directly: per-frame reads go through the Session Projections — the library-side projections in `riff-library/src/app/projection/` (bounded windows for the flat list and search, browsing/folder/smart-playlist/duplicate caches) and the playback-side projection in `riff-playback/src/app/projection.rs` (current Track, Up Next window, details-panel selection). All projections invalidate on generation bumps; the frontend reaches them through the Session Views seam in `riff-backend`, which takes the `FingerprintQueryStore` as its third port and exposes `duplicate_groups(scope)` and `duplicate_coverage(scope)`.
+Views never query SQLite directly: per-frame reads go through the Session Projections — the library-side projections in `riff-library/src/app/projection/` (bounded windows for the flat list and search, browsing/folder/smart-playlist/duplicate caches) and the playback-side projection in `riff-playback/src/app/projection.rs` (current Track, Up Next window, Properties pane selection). All projections invalidate on generation bumps; the frontend reaches them through the Session Views seam in `riff-backend`, which takes the `FingerprintQueryStore` as its third port and exposes `duplicate_groups(scope)` and `duplicate_coverage(scope)`.
 
 ### Fingerprint tables and derived-state lifecycle (migration 25)
 

@@ -33,7 +33,7 @@ use super::{ChromeSlot, actions, ring, tab_ring};
 /// token height, so the strip below is the only bar and the system's
 /// caption buttons land inside the `title_bar().right` region the strip's
 /// right flank reserves. The same attribute set carries the design's
-/// 800x600 floor: below it the fixed 280 px sidebar, the centered seek row
+/// 800x600 floor: below it the fixed 280 px left pane, the centered seek row
 /// and the settings path rows clip or collapse. Idempotent: the same
 /// options every time.
 pub fn install_chrome() {
@@ -48,7 +48,7 @@ pub fn install_chrome() {
 
 /// The strip: drag region first (the whole bar), then the children that
 /// take pointer events over their slice of it. The brand cluster fills the
-/// left, the settings flank fills the right, and the search field rides
+/// left, the shortcuts flank fills the right, and the search field rides
 /// above both on a full-width layer centered on the strip. Centering
 /// the field on the strip itself — not on the leftover space between two
 /// flanks of unequal minimums — is what keeps it on the window's center
@@ -56,7 +56,7 @@ pub fn install_chrome() {
 /// out between them drifts left by half that reservation. The platform's
 /// window controls are handled by the flanks rather than by the strip's
 /// padding — the left inset starts the brand past them, the right inset is
-/// the settings flank's own padding, which reserves the caption buttons'
+/// the shortcuts flank's own padding, which reserves the caption buttons'
 /// width (as the chrome spike proved the widths report) while leaving the
 /// strip's padding box symmetric.
 pub fn bar(model: Stored<UiModel>, search: &ElementRef, focus: super::Focus) -> impl IntoElement {

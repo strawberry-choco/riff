@@ -150,7 +150,7 @@ The visual anti-reference is the streaming client: gradient cards, cover-art wal
 - Amber-tinted hover washes instead of grey ones — hovering a row warms it rather than lightening it.
 - Four type sizes (12 / 14 / 20 / 30), one family (Inter), one monospace role (clock readouts).
 - Flat at rest, hairline-separated; no riff-authored surface casts a shadow.
-- Chrome is a fixed three-band frame — 56px titlebar, 280px sidebar, 88px player bar — that never scrolls away.
+- Chrome is a fixed titlebar (56px) and player bar (88px) around two 40px tool rails and foldable in-flow panes — 280px left tool pane, 300px Properties pane — that never scroll away.
 - Every control is invisible until pointed at or keyboard-focused.
 
 ## Colors
@@ -171,9 +171,9 @@ A single warm neutral ladder carrying one amber accent, with a keyboard-focus vi
 ### Neutral
 - **Unlit** (`#0e0d0c`): the window background — the room with the lights off.
 - **Floor** (`#121110`): the track/row plane and the settings page canvas, one step up from the window so a listing reads as a floor you walk on.
-- **Wall** (`#161514`): panels and cards — the titlebar, the sidebar, the player bar, a settings card.
+- **Wall** (`#161514`): panels and cards — the titlebar, both tool rails and tool panes, the player bar, a settings card.
 - **Lamp Wash** (`#1f1d1b`): hover fills on solid controls, popover background, the search field's well.
-- **Raised** (`#282521`): the selected band — the active sidebar row, the selected track row, a pressed control, the switch track when off.
+- **Raised** (`#282521`): the selected band — the active tool tab, the active pane row, the selected track row, a pressed control, the switch track when off.
 - **Amber Spill** (`#2a1c0e`): the wash under a hovered row. Hovering warms a row toward amber rather than lightening it toward grey; this is the single most distinctive move in the system.
 - **Bone** (`#ededf0`), **Bone Dim** (`#a8a8b4`), **Smoke** (`#8e8e9a`): the three ink rungs. Bone is primary text and the wordmark's neighbours; Bone Dim is every secondary column, nav label and icon; Smoke is metadata, durations, counts, section headers and hints.
 - **Hairline** (`rgba(255,255,255,0.08)`), **Edge** (`rgba(255,255,255,0.10)`): the 1px separators between bands and the slightly stronger 1px outline on bordered controls.
@@ -198,10 +198,10 @@ The light family is **derived, not designed separately**: surfaces mirror channe
 
 ### Hierarchy
 - **Display** (600, 30px): the Now Playing title, and nothing else. One per screen.
-- **Headline** (600, 20px): the current screen or panel title — the settings page, a playlist's, a smart list's, the rule editor's, the inspector's. One per screen; section headings inside a page stay labels.
+- **Headline** (600, 20px): the current screen or panel title — the settings page, a playlist's, a smart list's, the rule editor's, a duplicate group's title. One per screen; section headings inside a page stay labels.
 - **Title** (600, 18px): the `riff` wordmark. Sized large enough to sit beside an 18×20 mark, not large enough to be a headline. The one size outside the four steps; the only text tier a role setter does not cover.
 - **Body** (400, 14px): the workhorse. Nav rows, track titles, artist and album columns, button labels, setting names.
-- **Label** (400, 12px): metadata and structure — durations, counts, artist/album readouts, section headers (`LIBRARY`, `PLAYLISTS`, `SETTINGS`), hints. Medium (500) for the settings rail's `SETTINGS` header and for card headings.
+- **Label** (400, 12px): metadata and structure — durations, counts, artist/album readouts, pane toolbars (`SMART LISTS`, `PLAYLISTS`), hints. Medium (500) for the active tool tab's rotated label and card headings.
 - **Readout** (400, 12px, monospace): elapsed and total time. Tabular by nature so the digits do not shift as they count.
 
 No line-height or letter-spacing tokens are declared: the framework's defaults carry them. Section headers are uppercase at 12px with no added tracking — the uppercase itself does the work.
@@ -214,30 +214,30 @@ No line-height or letter-spacing tokens are declared: the framework's defaults c
 
 ## Layout
 
-A fixed three-band frame around one elastic stage:
+A fixed titlebar and player bar around two tool rails, foldable in-flow panes and one elastic stage:
 
-- **Titlebar** — 56px, full width, drag region. Brand cluster at the left, one 280px pill search field on the window's center line, the settings gear at the right flank (whose right padding reserves the platform's caption-button region). The status slot beside the brand paints the newest notice at its severity with the source's glyph, a dismiss control, and a six-second timeout; a newer notice or action status brings it back.
-- **Middle** — fills all remaining height. A 280px sidebar with a 1px right hairline, then the stage.
+- **Titlebar** — 56px, full width, drag region. Brand cluster at the left, one 280px pill search field on the window's center line, and the `?` shortcuts control at the right flank, whose right padding reserves the platform's caption-button region. There is no Details toggle, Tools menu or Settings gear: the tool rails own those jobs. Notices settle in the toast stack, never in the titlebar.
+- **Middle** — fills all remaining height. Left to right: a 40px left tool rail, an optional 280px left tool pane, the elastic stage, an optional 300px Properties pane and a 40px right tool rail. Rails and panes sit on `Wall` with 1px `Hairline` boundaries; the stage keeps its own background per surface. Panes narrow the stage in flow and never overlay it.
 - **Player bar** — 88px, pinned at the bottom, never scrolls. Inside it, 16px side insets and a 12px vertical inset leave a 64px band: a 32px seek row over a 40px transport row. The bar splits into three zones — a 250px-max now-playing cluster, a center column protected at a 152px minimum, and a right cluster — with 20px gaps between them.
-- **Up Next** — a 360×280 panel that floats above the player bar when the queue is open.
+- **Up Next** — a 360×280 panel anchored to the stage rectangle, inset 12px and clamped to the stage's width, floating above the player bar when the queue is open. It never covers a tool pane or either rail.
 
-The stage is a **row of elastic columns**: every list column prefers 280px, and the columns carve up the stage's width between them — shrinking proportionally when it is tight, with the last (absorbing) column taking the remainder when there is room to spare. There are no media breakpoints and no horizontal scrolling. The inspector, when open, is 300px at the right edge and is a column of the stage, not an overlay: above 1000px a selection opens it in place, and the browse columns take the remaining width, compressing proportionally. That rebalance is deliberate — the inspector is part of browsing, and the listing is allowed to narrow before the panel refuses to open. Below 1000px it stays closed until the Details control or Ctrl+I opens it, so a row press never squeezes the listing into a 196px strip. The settings screen replaces the stage with a 200px page rail beside a scrolling page padded 24px, whose cards sit 24px apart.
+The stage is a **row of elastic columns**: every list column prefers 280px, and the columns carve up the stage's width between them — shrinking proportionally when it is tight, with the last (absorbing) column taking the remainder when there is room to spare. There are no media breakpoints and no horizontal scrolling. The left pane is open by default on the Library tab; Properties starts folded. Both panes are fixed-width (280px left, 300px Properties, no resize handles), fold to nothing in flow, and are user-controlled alone: selection updates an open Properties pane in place and never opens a folded one, and resizing the window never changes either pane's state. There is no narrow-width gate. The Settings tab uses the same left pane for its five pages, with the selected page in the stage and no inner rail or Back control; Duplicates splits the same way, controls and group list in the pane and the selected group's detail in the stage.
 
-The window's floor is 800×600, enforced by the platform's minimum size. Below it the fixed 280px sidebar, the 440px seek row, the 320px hero, the 620px shortcut sheet and the settings path rows would clip or collapse, which is a broken frame rather than a compact one. A smaller window is a redesign, not a resize.
+The window's floor is 800×600, enforced by the platform's minimum size. At that floor the default state keeps a 440px stage (40px rail + 280px Library pane + 440px stage + 40px right rail), with the 440px seek row, 320px hero and 620px shortcut sheet still fitting. Opening both panes at the floor is an explicit user choice that leaves a 140px stage; panes never auto-fold. Below 600px the frame would clip or collapse, which is a broken frame rather than a compact one. A smaller window is a redesign, not a resize.
 
-Rhythm comes from six spacing steps: 4 (a glyph beside its label inside one control), 6 (a thumbnail beside its text, the row's own horizontal padding), 8 (siblings in a row), 12 (boundary between grouped regions, and the sidebar's own padding), 16 (a card's inner padding, the gap between a setting's label and its control), 24 (the settings page gutter and the gap between cards). Track rows are 44px tall; the cover tile inside them is 32px.
+Rhythm comes from six spacing steps: 4 (a glyph beside its label inside one control), 6 (a thumbnail beside its text, the row's own horizontal padding), 8 (siblings in a row), 12 (boundary between grouped regions, and the panes' own padding), 16 (a card's inner padding, the gap between a setting's label and its control), 24 (the settings page gutter and the gap between cards). Track rows are 44px tall; the cover tile inside them is 32px.
 
 ### Named Rules
 
-**The Three Bands Rule.** 56 / 280 / 88. The titlebar, the sidebar and the player bar are the frame, and the frame does not scroll with the content — the stage scrolls, the room stays put.
+**The Fixed Frame Rule.** The titlebar (56px) and player bar (88px) span the full window, the tool rails keep 40px each, and the panes keep their fixed 280px and 300px widths. The frame never scrolls with the content — the stage and each pane scroll themselves, the room stays put.
 
 **The Absorbing Column Rule.** Lists add columns to the right until the window runs out of room; the last column is the one that grows into the remainder, and when the stage is short of room every column shrinks proportionally instead of the stage scrolling sideways. A new column is never inserted in the middle.
 
-**The In-Flow Detail Rule.** Above 1000px the inspector is a stage column, not a floating layer: selecting a row opens it in place and the browse columns compress proportionally. Keep that rebalance; an overlay that preserves column widths would trade away the reading surface for room the design says should shrink. The 1000px gate is the only protection for a row press; below it Details or Ctrl+I opens the panel explicitly.
+**The In-Flow Detail Rule.** Properties is a shell pane in flow, not a stage column and not a floating layer. It starts folded, is user-controlled, and never auto-opens on selection: a row press updates an open pane and cannot resize a closed one. An open pane narrows the stage in flow; the user owns its open state, resizing never changes it, and there is no narrow-width gate. On unsupported views (Settings, Now Playing, the Smart Playlist editor) and with nothing selected it shows the centered `Select track` placeholder; Escape folds it only when it shows a readout.
 
 ## Elevation & Depth
 
-**The window is flat.** No riff-authored surface casts a shadow — not the sidebar, not the queue panel, not a settings card, not a menu a riff module builds. Depth inside the window is conveyed by exactly two devices: the five-step surface ladder (Unlit → Floor → Wall → Lamp Wash → Raised) and the 1px hairline. A settings card is `Wall` on a `Floor` canvas with a hairline border; a selected row is `Raised` on `Floor` with no border at all.
+**The window is flat.** No riff-authored surface casts a shadow — not a tool rail or pane, not the queue panel, not a settings card, not a menu a riff module builds. Depth inside the window is conveyed by exactly two devices: the five-step surface ladder (Unlit → Floor → Wall → Lamp Wash → Raised) and the 1px hairline. A settings card is `Wall` on a `Floor` canvas with a hairline border; a selected row is `Raised` on `Floor` with no border at all.
 
 Four shadow tokens do exist — menu and window, each in a dark and a light variant — because the framework draws popovers and context menus itself and reads them. They are not applied by any surface riff authors: outside the token catalogue screen, no call site uses them. Treat them as a framework contract, not as an available elevation.
 
@@ -283,7 +283,7 @@ The brand mark is four rounded bars (`[0.55, 0.95, 0.70, 0.40]` of the box heigh
 
 **The Anchored Layer Rule.** A floating layer enters from the edge it belongs to. The queue panel fades and rises 6px off the player bar; it never slides in from the stage edge, the screen edge, or off-window. A layer with no anchoring edge does not animate in.
 
-**The No Travel Rule.** Navigation between screens is a cut. Rows, columns, the inspector and the stage never slide, cross-fade or reflow through a transition; the fixed three-band frame is what makes the room feel still, and moving content through it would spend that stillness for nothing.
+**The No Travel Rule.** Navigation between screens is a cut. Rows, columns, the tool rails, the panes and the stage never slide, cross-fade or reflow through a transition; folding a pane, switching tabs and committing a reorder are instant cuts with no width tween, ghost or shadow. The fixed frame is what makes the room feel still, and moving content through it would spend that stillness for nothing.
 
 **The One Loop Rule.** The loading spinner is the only looping motion. Every other animation is a one-shot state change, ends where it started or at rest, and is interruptible because it is a style transition rather than a sequence.
 
@@ -321,9 +321,10 @@ The central reading surface of the app — one anatomy, three column sets, chose
 - **Listing header:** a 28px strip above the listing, laid out on the row's own grid rather than in its corner — the sort menu in the leading cell, then the columns' names in 12px `Smoke`: `Title`, `Artist`, `Album`, `Time`, and the album listing's `#` over the number cell. Every named column is a press target: a press takes that field's order, a second reverses it, and the field's label brightens to `Bone Dim` with `↑` or `↓` while it holds the listing. The file order has no column of its own, so the leading cell states it (`# ↑`, `# ↓`) there and is the sort glyph everywhere else, opening the ten-row menu — the strip always says the order once, never twice. Time sits in the duration's 44px box, so the column's name and its digits share a right edge. No rule, no fill: the header is the same plane as the listing it heads.
 
 ### Navigation
-- **Sidebar rows:** 14px `Bone Dim` label, optional 16px leading glyph, optional 12px `Smoke` count at the right, 4px/6px padding, 6px radius. Transparent at rest, amber spill on hover, `Raised` with a `Bone` label when active.
-- **Section headers:** 12px uppercase `Smoke` (`LIBRARY`, `PLAYLISTS`). Not a link, not clickable, never amber.
-- **Settings rail:** a 200px column of the same rows, `Raised` when active, with the 12px `SETTINGS` header pinned at the top.
+- **Tool rails:** two 40px strips (`Wall`, 1px `Hairline` facing the pane or stage) at the outer edges, 8px vertical padding, 4px gaps between tabs. The left rail holds five tabs — Library, Smart Lists, Playlists, Duplicates, Settings — and the right rail holds Properties alone. Inactive tabs are 32×40 with a 16px `Bone Dim` glyph and no label; hover takes an `Amber Spill` wash and a `Bone` glyph. The active tab is 32px wide and 110px tall — 8px top pad, 16px icon, 6px gap, a 72px rotated label slot, 8px bottom pad — with a `Raised` band, `Bone` glyph and a 12px/500 `Bone` label rotated 90° clockwise (reading bottom-to-top), kept whether its pane is open or folded. A picked-up drag tab wears `Raised` and `Bone` with the `Grabbing` cursor; a resting tab shows `Grab` on hover. Keyboard focus adds the 1px `Focus Violet` ring on top of the state band. No count badges, no shadows, no floating ghost, no travel. Inactive tabs reveal their name in the flat shadowless tooltip on hover and keyboard focus; every tab is a `Tab` in a `Tablist` with an accessible label and selected state. Left tabs reorder by pointer drag (past a 4pt slop, with a 2px `Lamp Amber Ink` insertion mark inset 4px from the rail edges, committing once on release inside the rail and restoring on Escape) or by Alt+Up/Down on the focused tab.
+- **Pane rows:** the same row anatomy in every left-pane tool — 14px `Bone Dim` label, optional 16px leading glyph, optional 12px `Smoke` count at the right, 4px/6px padding, 6px radius. Transparent at rest, amber spill on hover, `Raised` with a `Bone` label when active or selected. The Settings pane's five page rows carry icons and labels; the Duplicates pane's group rows are 44px with a 14px `Bone` title over a 12px artist/copy line.
+- **Pane toolbars:** 12px uppercase `Smoke` (`SMART LISTS`, `PLAYLISTS`) with the New `+` control beside them. Not a link, never amber. The Library pane has no heading, and no pane carries a fold chevron — the rail tab is the one fold control.
+- **Properties pane:** 300px wide, 1px `Hairline` on its left edge, a fixed-height header (`TRACK`/`ALBUM`/`ARTIST`/`GENRE`, or `PROPERTIES`, at 12px `Smoke`, with a 24px close control on the right) over a scrolling body, and a single centered 12px `Smoke` `Select track` placeholder when empty or unsupported. Selection never uses amber; the insertion mark and the Duplicates primary action are the only new amber marks.
 
 ### Cards
 - **Corner Style:** 10px (`{rounded.md}`).
@@ -353,8 +354,8 @@ Icon, title, hint — 16px glyph in `Smoke`, 14px `Bone Dim` line, 12px `Smoke` 
 - **Do** use the amber spill (`#2a1c0e`) for hover and the `Raised` step (`#282521`) for selection, in that order, so hover and selection never collapse into the same tone.
 - **Do** separate regions with a tonal step **or** a 1px hairline — pick one per boundary, and use `Hairline` between bands and `Edge` on controls.
 - **Do** keep to 12 / 14 / 20 / 30 (plus the 18px wordmark), and to Inter at three weights.
-- **Do** keep the frame fixed at 56 / 280 / 88 so the room never moves while the stage scrolls.
-- **Do** give the keyboard a 1px violet ring on every focusable control, and keep the traversal order matching the visual order — sidebar, stage, chrome.
+- **Do** keep the frame fixed — 56px titlebar, 88px player bar, 40px tool rails, 280px left pane, 300px Properties pane — so the room never moves while the stage and panes scroll.
+- **Do** give the keyboard a 1px violet ring on every focusable control, and keep the traversal order matching the visual order — chrome, left rail, left pane rows, stage, right rail, queue.
 - **Do** render a missing file as a still-visible row with muted `(missing)` text; the collection can be broken and the interface must not flinch.
 - **Do** size the radius from the surface's role: 6 for controls, 10 for panels, 18 for the hero only.
 
@@ -368,5 +369,6 @@ Icon, title, hint — 16px glyph in `Smoke`, 14px `Bone Dim` line, 12px `Smoke` 
 - **Don't** spend a status colour on library data: `warning` means the app could not do what you asked, never that the files disagree with each other. A readout states that fact in words and the muted ink rungs.
 - **Don't** box a track row in a card, or alternate row stripes. Rows live on the floor, separated by spacing, never by lines or zebra fills.
 - **Don't** add a texture: no wood, leather, brushed metal, noise overlay, or skeuomorphic knob.
-- **Don't** slide, cross-fade or reflow between screens, or stagger a listing's rows into place. Navigation is a cut and a listing appears whole; the room's stillness is the frame's to keep.
+- **Don't** slide, cross-fade or reflow between screens, or stagger a listing's rows into place. Navigation is a cut, pane folds and rail reorders are instant, and a listing appears whole; the room's stillness is the frame's to keep.
 - **Don't** animate a hovered element's own position. A hover warms; it never moves the row out from under the pointer.
+- **Don't** paint a dragged tab with a ghost or shadow, or use amber for selection. Selection is `Raised`; amber marks the lamp (and the drag insertion rule).

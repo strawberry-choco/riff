@@ -11,7 +11,7 @@
 use riff_backend::app::state::{BrowseMode, ViewMode};
 
 use crate::bridge::state::UiState;
-use crate::model::{OpenedList, stage_plan_parts};
+use crate::model::{LeftTab, OpenedList, stage_plan_parts};
 
 use super::sidebar;
 
@@ -83,7 +83,9 @@ pub(crate) fn chrome_slots(advanced: bool, now_playing: bool, toast: bool) -> Ve
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Slot {
     Chrome(ChromeSlot),
-    /// A sidebar row's index in its display order.
+    /// A left-rail tab's index in the rail's visual order.
+    Rail(usize),
+    /// A pane row's index in the active tab's display order.
     Sidebar(usize),
     /// A stage row: `column` is the stage plan's index (0 = leftmost), `row`
     /// the listing's row.
@@ -114,6 +116,9 @@ pub(crate) enum Dir {
 pub(crate) struct Shape {
     /// The chrome slots on screen, in paint order.
     pub chrome: Vec<ChromeSlot>,
+    /// The left rail's tab count; every tab is always visible.
+    pub rail_tabs: usize,
+    /// The active pane's row count; zero while the pane is folded.
     pub sidebar_rows: usize,
     /// Row count per stage column, indexed by the
     /// [`crate::model::stage_plan_parts`] position the column is drawn in
@@ -143,11 +148,10 @@ pub(crate) struct Shape {
 pub(crate) fn shape(state: &UiState) -> Shape {
     let nav = state.nav.get();
     let flags = state.settings.get().flags;
-    let view = state.sidebar.get();
-    let custom = state.custom_lists.get();
-    // The lists are stages of the Library view only: Settings, Now Playing
-    // and the smart-list editor take the stage without one, so a list left
-    // open behind them must not publish rows the cursor can land on.
+    let tab = state.left_tab.get();
+    // The active tab owns the stage family: Settings, Now Playing and the
+    // smart-list editor take the stage without rows, so a list left open
+    // behind them must not publish rows the cursor can land on.
     let stage_rows = if state.duplicate_open.get() {
         let view = state.duplicates.get();
         let len = view.groups.len();
@@ -165,23 +169,8 @@ pub(crate) fn shape(state: &UiState) -> Shape {
     } else if nav.view_mode != ViewMode::Library || state.smart_editing.get() {
         Vec::new()
     } else {
-        match nav.open.as_ref() {
-            Some(OpenedList::Playlist(_)) => {
-                vec![
-                    state
-                        .playlist_detail
-                        .get()
-                        .map_or(0, |detail| detail.rows.len()),
-                ]
-            }
-            Some(OpenedList::SmartList(_)) => vec![
-                state
-                    .smart_list_detail
-                    .get()
-                    .map_or(0, |detail| detail.tracks.len()),
-            ],
-            Some(OpenedList::CustomList(_)) => vec![state.custom_list_total.get()],
-            None => match nav.browse_mode {
+        match tab {
+            LeftTab::Library => match nav.browse_mode {
                 BrowseMode::Folders => vec![state.folder_targets.get().len()],
                 BrowseMode::Library => {
                     let plan =
@@ -190,6 +179,27 @@ pub(crate) fn shape(state: &UiState) -> Shape {
                         .map(|kind| state.stage_row_count(kind))
                         .collect()
                 }
+            },
+            LeftTab::SmartLists => match nav.open.as_ref() {
+                Some(OpenedList::SmartList(_)) => vec![
+                    state
+                        .smart_list_detail
+                        .get()
+                        .map_or(0, |detail| detail.tracks.len()),
+                ],
+                Some(OpenedList::CustomList(_)) => vec![state.custom_list_total.get()],
+                _ => Vec::new(),
+            },
+            LeftTab::Playlists => match nav.open.as_ref() {
+                Some(OpenedList::Playlist(_)) => {
+                    vec![
+                        state
+                            .playlist_detail
+                            .get()
+                            .map_or(0, |detail| detail.rows.len()),
+                    ]
+                }
+                _ => Vec::new(),
             },
         }
     };
@@ -200,13 +210,8 @@ pub(crate) fn shape(state: &UiState) -> Shape {
             nav.view_mode == ViewMode::NowPlaying,
             toast,
         ),
-        sidebar_rows: sidebar::nav_rows(
-            &view,
-            flags.smart_lists_collapsed,
-            flags.advanced_mode,
-            &custom,
-        )
-        .len(),
+        rail_tabs: LeftTab::ALL.len(),
+        sidebar_rows: sidebar::pane_row_count(state),
         stage: stage_rows,
         // The queue segment is live while its rows are drawn: the floating
         // panel on every screen but Now Playing, and that screen's inline
@@ -225,6 +230,7 @@ pub(crate) fn shape(state: &UiState) -> Shape {
 /// Steps the cursor one arrow. The current position is normalized first, so
 /// a stale slot (a control that just left the screen, a row past a shrunken
 /// listing) moves from where it really is.
+#[allow(clippy::too_many_lines)]
 pub(crate) fn step(at: Option<Slot>, dir: Dir, shape: &Shape) -> Option<Slot> {
     let Some(at) = at else {
         return shape.chrome.first().copied().map(Slot::Chrome);
@@ -241,6 +247,8 @@ pub(crate) fn step(at: Option<Slot>, dir: Dir, shape: &Shape) -> Option<Slot> {
                 Dir::Down | Dir::Right => {
                     if index + 1 < chrome.len() {
                         Some(Slot::Chrome(chrome[index + 1]))
+                    } else if shape.rail_tabs > 0 {
+                        Some(Slot::Rail(0))
                     } else if shape.sidebar_rows > 0 {
                         Some(Slot::Sidebar(0))
                     } else {
@@ -249,10 +257,30 @@ pub(crate) fn step(at: Option<Slot>, dir: Dir, shape: &Shape) -> Option<Slot> {
                 }
             }
         }
+        Slot::Rail(row) => match dir {
+            Dir::Up => Some(Slot::Rail(previous(row, shape.rail_tabs))),
+            Dir::Down => Some(Slot::Rail(next(row, shape.rail_tabs))),
+            Dir::Left => Some(Slot::Chrome(shape.chrome.first().copied()?)),
+            Dir::Right => {
+                if shape.sidebar_rows > 0 {
+                    Some(Slot::Sidebar(0))
+                } else if let Some((column, _)) = first_non_empty(&shape.stage) {
+                    Some(Slot::Stage { column, row: 0 })
+                } else {
+                    Some(Slot::Rail(row))
+                }
+            }
+        },
         Slot::Sidebar(row) => match dir {
             Dir::Up => Some(Slot::Sidebar(previous(row, shape.sidebar_rows))),
             Dir::Down => Some(Slot::Sidebar(next(row, shape.sidebar_rows))),
-            Dir::Left => Some(Slot::Chrome(shape.chrome.first().copied()?)),
+            Dir::Left => {
+                if shape.rail_tabs > 0 {
+                    Some(Slot::Rail(row.min(shape.rail_tabs - 1)))
+                } else {
+                    Some(Slot::Chrome(shape.chrome.first().copied()?))
+                }
+            }
             Dir::Right => {
                 let Some((column, rows)) = last_non_empty(&shape.stage) else {
                     return Some(Slot::Sidebar(row));
@@ -280,6 +308,8 @@ pub(crate) fn step(at: Option<Slot>, dir: Dir, shape: &Shape) -> Option<Slot> {
                     })
                 } else if shape.sidebar_rows > 0 {
                     Some(Slot::Sidebar(row.min(shape.sidebar_rows - 1)))
+                } else if shape.rail_tabs > 0 {
+                    Some(Slot::Rail(row.min(shape.rail_tabs - 1)))
                 } else {
                     Some(Slot::Chrome(shape.chrome.first().copied()?))
                 }
@@ -301,6 +331,8 @@ pub(crate) fn step(at: Option<Slot>, dir: Dir, shape: &Shape) -> Option<Slot> {
             Dir::Left => {
                 if shape.sidebar_rows > 0 {
                     Some(Slot::Sidebar(row.min(shape.sidebar_rows - 1)))
+                } else if shape.rail_tabs > 0 {
+                    Some(Slot::Rail(row.min(shape.rail_tabs - 1)))
                 } else {
                     Some(Slot::Chrome(shape.chrome.first().copied()?))
                 }
@@ -324,6 +356,7 @@ pub(crate) fn normalize(at: Option<Slot>, shape: &Shape) -> Option<Slot> {
                 Some(Slot::Chrome(nearest_chrome(slot, &shape.chrome)?))
             }
         }
+        Slot::Rail(row) => (shape.rail_tabs > 0).then(|| Slot::Rail(row.min(shape.rail_tabs - 1))),
         Slot::Sidebar(row) => {
             (shape.sidebar_rows > 0).then(|| Slot::Sidebar(row.min(shape.sidebar_rows - 1)))
         }
@@ -390,6 +423,14 @@ fn last_non_empty(stage: &[usize]) -> Option<(usize, usize)> {
         .map(|(column, rows)| (column, *rows))
 }
 
+fn first_non_empty(stage: &[usize]) -> Option<(usize, usize)> {
+    stage
+        .iter()
+        .enumerate()
+        .find(|(_, rows)| **rows > 0)
+        .map(|(column, rows)| (column, *rows))
+}
+
 fn non_empty_before(stage: &[usize], column: usize) -> Option<(usize, usize)> {
     (0..column)
         .rev()
@@ -418,6 +459,7 @@ mod tests {
     fn base_shape() -> Shape {
         Shape {
             chrome: chrome_slots(false, false, false),
+            rail_tabs: 3,
             sidebar_rows: 3,
             stage: vec![3],
             queue_rows: 3,
@@ -465,6 +507,7 @@ mod tests {
     fn the_chrome_wraps_in_both_directions() {
         let mut shape = base_shape();
         shape.sidebar_rows = 0;
+        shape.rail_tabs = 0;
         assert_eq!(
             step(None, Dir::Down, &shape),
             Some(Slot::Chrome(ChromeSlot::Search))
@@ -488,15 +531,57 @@ mod tests {
     }
 
     #[test]
-    fn the_chrome_hands_off_to_the_sidebar_at_its_last_slot() {
+    fn the_chrome_hands_off_to_the_rail_and_the_rail_to_the_pane() {
         let shape = base_shape();
         assert_eq!(
             step(Some(Slot::Chrome(ChromeSlot::Settings)), Dir::Down, &shape),
-            Some(Slot::Sidebar(0))
+            Some(Slot::Rail(0))
         );
         assert_eq!(
             step(Some(Slot::Chrome(ChromeSlot::Search)), Dir::Up, &shape),
             Some(Slot::Chrome(ChromeSlot::Settings))
+        );
+        assert_eq!(
+            step(Some(Slot::Rail(2)), Dir::Down, &shape),
+            Some(Slot::Rail(0))
+        );
+        assert_eq!(
+            step(Some(Slot::Rail(0)), Dir::Up, &shape),
+            Some(Slot::Rail(2))
+        );
+        assert_eq!(
+            step(Some(Slot::Rail(1)), Dir::Right, &shape),
+            Some(Slot::Sidebar(0)),
+            "Right enters the open pane's first row"
+        );
+        assert_eq!(
+            step(Some(Slot::Sidebar(2)), Dir::Left, &shape),
+            Some(Slot::Rail(2)),
+            "Left from a pane row returns to the rail"
+        );
+        assert_eq!(
+            step(
+                Some(Slot::Rail(1)),
+                Dir::Right,
+                &Shape {
+                    sidebar_rows: 0,
+                    ..shape.clone()
+                }
+            ),
+            Some(Slot::Stage { column: 0, row: 0 }),
+            "a folded pane sends Right to the stage"
+        );
+        assert_eq!(
+            step(
+                Some(Slot::Stage { column: 0, row: 1 }),
+                Dir::Left,
+                &Shape {
+                    sidebar_rows: 0,
+                    ..shape
+                }
+            ),
+            Some(Slot::Rail(1)),
+            "a folded pane sends Stage Left to the rail"
         );
     }
 
@@ -530,6 +615,7 @@ mod tests {
     fn the_sidebar_wraps_and_enters_the_last_stage_column() {
         let shape = Shape {
             chrome: chrome_slots(false, false, false),
+            rail_tabs: 3,
             sidebar_rows: 3,
             stage: vec![2, 0, 4],
             queue_rows: 0,
@@ -561,7 +647,7 @@ mod tests {
         );
         assert_eq!(
             step(Some(Slot::Sidebar(1)), Dir::Left, &shape),
-            Some(Slot::Chrome(ChromeSlot::Search))
+            Some(Slot::Rail(1))
         );
         assert_eq!(
             step(
@@ -581,6 +667,7 @@ mod tests {
     fn the_stage_wraps_within_its_column_and_skips_empty_columns() {
         let shape = Shape {
             chrome: chrome_slots(false, false, false),
+            rail_tabs: 3,
             sidebar_rows: 3,
             stage: vec![2, 0, 4],
             queue_rows: 0,
@@ -661,6 +748,7 @@ mod tests {
             normalize(Some(Slot::Sidebar(9)), &shape),
             Some(Slot::Sidebar(2))
         );
+        assert_eq!(normalize(Some(Slot::Rail(9)), &shape), Some(Slot::Rail(2)));
         assert_eq!(
             normalize(Some(Slot::Stage { column: 0, row: 9 }), &shape),
             Some(Slot::Stage { column: 0, row: 2 })
@@ -685,6 +773,7 @@ mod tests {
     fn normalize_clamps_a_shrunk_or_emptied_stage() {
         let shape = Shape {
             chrome: chrome_slots(false, false, false),
+            rail_tabs: 3,
             sidebar_rows: 3,
             stage: vec![0, 2, 0],
             queue_rows: 0,

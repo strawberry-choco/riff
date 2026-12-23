@@ -18,6 +18,7 @@ use riff_backend::app::state::ViewMode;
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
+use crate::model::LeftTab;
 use crate::theme::icons::Icon;
 
 /// One keystroke in the field: the session write and the signal mirror,
@@ -75,17 +76,12 @@ pub(crate) fn clear(model: Stored<UiModel>, state: UiState) {
 /// Returns whether the Library listing owns the stage when the call
 /// returns.
 pub(crate) fn retarget(model: Stored<UiModel>, state: UiState) -> bool {
+    // Dirty drafts route through the existing discard guards: the switch
+    // does not land until the listener answers the band.
+    if crate::shell::tool_tabs::guard_dirty_drafts(state) {
+        return false;
+    }
     if state.smart_editing.get_untracked() {
-        let saved = state.smart_saved.get_untracked();
-        let draft = state.smart_draft.get_untracked();
-        let dirty = saved
-            .as_ref()
-            .zip(draft.as_ref())
-            .is_none_or(|(saved, draft)| draft.differs_from(saved));
-        if dirty {
-            state.smart_confirm_discard.set(true);
-            return false;
-        }
         crate::screens::smart_playlists::editor::close(state);
     }
     // The Duplicate Tracks occupant yields the stage to the listing the
@@ -93,9 +89,14 @@ pub(crate) fn retarget(model: Stored<UiModel>, state: UiState) -> bool {
     crate::screens::duplicate_tracks::close(state);
     let nav_signal = state.nav;
     let mut nav = nav_signal.get_untracked();
-    if nav.view_mode == ViewMode::Library && nav.open.is_none() {
+    if state.left_tab.get_untracked() == LeftTab::Library
+        && nav.view_mode == ViewMode::Library
+        && nav.open.is_none()
+    {
         return true;
     }
+    // The Library tab becomes active without touching the pane's folded
+    // state: Ctrl+K and typing only land the filtered listing.
     nav = model.with(|m| {
         let mut library = m.rt.library.lock_or_recover();
         crate::shell::sidebar::land_on_library(&mut library, true);
@@ -104,7 +105,10 @@ pub(crate) fn retarget(model: Stored<UiModel>, state: UiState) -> bool {
         crate::model::mirror_view_fields(&library, &mut nav);
         nav
     });
+    let memory = crate::model::LibraryMemory::of(&nav);
     nav_signal.set(nav);
+    state.left_tab.set(LeftTab::Library);
+    state.library_memory.set(memory);
     true
 }
 

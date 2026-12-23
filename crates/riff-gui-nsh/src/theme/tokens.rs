@@ -140,8 +140,19 @@ pub const WORDMARK_MARK_W: f32 = 18.0;
 pub const WORDMARK_MARK_H: f32 = 20.0;
 /// The gap between the mark and the "riff" text: the egui strip's 16 px.
 pub const WORDMARK_GAP: f32 = 16.0;
-/// `--riff-sidebar-w` — 280 px sidebar.
+/// `--riff-sidebar-w` — 280 px sidebar, now the left tool pane's width.
 pub const SIDEBAR_W: f32 = 280.0;
+/// `--riff-tool-rail-w` — 40 px left tool rail.
+pub const TOOL_RAIL_W: f32 = 40.0;
+/// The rail tab's width: 32 px inside the 40 px rail (a 4 px side inset).
+pub const TOOL_TAB_W: f32 = 32.0;
+/// An inactive rail tab's height: 40 px (a 32 px glyph target with 4 px air).
+pub const TOOL_TAB_H: f32 = 40.0;
+/// The active rail tab's height: 8 px pad + 16 px icon + 6 px gap + 72 px
+/// label slot + 8 px pad = 110 px.
+pub const TOOL_TAB_ACTIVE_H: f32 = 110.0;
+/// The active tab's rotated label slot: 72 px, room for the longest tab name.
+pub const TOOL_TAB_LABEL_H: f32 = 72.0;
 /// The search pill's reserved shortcut-hint width: enough for `Ctrl+K` at
 /// the label role plus the pill's inner padding, so the hint never sits over
 /// a typed query.

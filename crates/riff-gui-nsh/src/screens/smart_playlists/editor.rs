@@ -1574,16 +1574,26 @@ fn save(model: Stored<UiModel>, state: UiState) {
 }
 
 fn back(state: UiState) {
-    let dirty = state
-        .smart_draft
-        .get()
-        .zip(state.smart_saved.get())
-        .is_some_and(|(draft, saved)| draft.differs_from(&saved));
-    if dirty || state.smart_saved.get().is_none() {
+    if has_unsaved_draft(state) {
         state.smart_confirm_discard.set(true);
         return;
     }
     close(state);
+}
+
+/// Whether the open editor holds a draft a view switch would throw away: a
+/// changed draft or one whose baseline never landed. Used by Back, Escape and
+/// the tool-tab switch guard so all three ask through the same discard band.
+pub(crate) fn has_unsaved_draft(state: UiState) -> bool {
+    if !state.smart_editing.get_untracked() {
+        return false;
+    }
+    let dirty = state
+        .smart_draft
+        .get_untracked()
+        .zip(state.smart_saved.get_untracked())
+        .is_some_and(|(draft, saved)| draft.differs_from(&saved));
+    dirty || state.smart_saved.get_untracked().is_none()
 }
 
 /// Abandon the editor: the flag, the draft and every line it carried go
@@ -1627,12 +1637,11 @@ pub(crate) fn dismiss_escape(_model: Stored<UiModel>, state: UiState) -> bool {
 
 /// Navigate to a saved list: the nav's open slot and the pump's mirror of it.
 pub fn open_list(model: Stored<UiModel>, state: UiState, id: riff_backend::domain::PlaylistId) {
-    let nav = state.nav;
-    let mut view = nav.get();
-    view.open = Some(crate::model::OpenedList::CustomList(id));
-    let open = view.open.clone();
-    nav.set(view);
-    model.with(|m| m.open = open);
+    crate::shell::tool_tabs::select_smart_list(
+        model,
+        state,
+        crate::model::SmartListSelection::Custom(id),
+    );
 }
 
 /// Delete the open custom list after its confirmation.
@@ -1642,13 +1651,16 @@ pub fn delete_open(model: Stored<UiModel>, state: UiState) {
     };
     match model.with(|m| m.rt.library_mutations.delete_smart_playlist(&id)) {
         Ok(_) => {
-            let nav = state.nav;
-            let mut view = nav.get();
-            view.open = None;
-            nav.set(view);
-            model.with(|m| m.open = None);
             state.smart_delete_confirm.set(false);
             state.custom_list_total.set(0);
+            // The deleted custom list is no longer offered: the Smart Lists
+            // tab selects its default built-in list instead of leaving the
+            // stage without a selection.
+            crate::shell::tool_tabs::select_smart_list(
+                model,
+                state,
+                crate::model::SmartListSelection::default(),
+            );
         }
         Err(e) => state.smart_status.set(Some(e.to_string())),
     }

@@ -13,15 +13,15 @@
 use nsh_core::element::{Signal, signal};
 use riff_backend::app::events::NoticePayload;
 use riff_backend::app::state::TrackSort;
-use riff_backend::domain::{MatchableField, Track, TrackId};
+use riff_backend::domain::{MatchableField, PlaylistId, Track, TrackId};
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::model::{
-    AppearanceMode, CustomListRow, DuplicateView, LibraryPathView, NavView, PlaybackView,
-    PlaylistDetail, SettingsPage, SettingsSnapshot, SidebarView, SmartListDetail, StageKind,
-    StageRows, TagDraft, TagEditTarget,
+    AppearanceMode, CustomListRow, DuplicateView, LeftTab, LibraryMemory, LibraryPathView, NavView,
+    PlaybackView, PlaylistDetail, SettingsPage, SettingsSnapshot, SidebarView, SmartListDetail,
+    SmartListSelection, StageKind, StageRows, TagDraft, TagEditTarget,
 };
 use crate::screens::smart_playlists::rules::{RuleProblem, SmartDraft};
 use crate::theme::Palette;
@@ -115,6 +115,20 @@ pub struct UiState {
     pub playlist_revision: Signal<u64>,
     /// The sidebar's counts and last-scan freshness.
     pub sidebar: Signal<SidebarView>,
+    /// The left rail's active tool tab. Session state in this slice: the
+    /// remembered order, active tab and pane open state persist in ticket 02.
+    pub left_tab: Signal<LeftTab>,
+    /// Whether the active left tab's pane shows. Defaults open.
+    pub left_pane_open: Signal<bool>,
+    /// The Library tab's remembered browse view, restored when the tab
+    /// becomes active again. Session state only.
+    pub library_memory: Signal<LibraryMemory>,
+    /// The Smart Lists tab's remembered selection, restored when the tab
+    /// becomes active again. Session state only.
+    pub smart_list_selection: Signal<SmartListSelection>,
+    /// The Playlists tab's remembered playlist; `None` resolves the first
+    /// playlist for the session. Session state only.
+    pub playlist_selection: Signal<Option<PlaylistId>>,
     /// Where the app's navigation stands: the selection handlers' own
     /// record of what they wrote. The pump never touches it — a selection
     /// write mutates no store, so the pump's sidebar rebuild cannot see it.
@@ -384,6 +398,11 @@ impl UiState {
             library_revision: signal(0),
             playlist_revision: signal(0),
             sidebar: signal(SidebarView::default()),
+            left_tab: signal(LeftTab::default()),
+            left_pane_open: signal(true),
+            library_memory: signal(LibraryMemory::default()),
+            smart_list_selection: signal(SmartListSelection::default()),
+            playlist_selection: signal(None),
             nav: signal(NavView::default()),
             focus_request: signal(None),
             shortcut_sheet: signal(false),

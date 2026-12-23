@@ -22,7 +22,7 @@ use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
 #[cfg(debug_assertions)]
 use crate::model::SettingsPage;
-use crate::model::{NavView, OpenedList, StageKind};
+use crate::model::{LeftTab, NavView, OpenedList, StageKind};
 use crate::screens::library::folders;
 use crate::theme::tokens;
 
@@ -55,6 +55,7 @@ pub fn install(model: Stored<UiModel>) -> impl IntoElement {
     restore_window_geometry(model);
     watch_window_geometry(model);
     crate::platform::install(model);
+    super::tool_tabs::install(model);
 
     let search = element_ref();
     let list = element_ref();
@@ -80,7 +81,15 @@ pub fn install(model: Stored<UiModel>) -> impl IntoElement {
     let nav = state.nav;
     let editing = state.smart_editing;
     let duplicate_open = state.duplicate_open;
-    let branch = computed(move || ShellBranch::of(&nav.get(), editing.get(), duplicate_open.get()));
+    let left_tab = state.left_tab;
+    let branch = computed(move || {
+        ShellBranch::of(
+            &nav.get(),
+            editing.get(),
+            duplicate_open.get(),
+            left_tab.get(),
+        )
+    });
     // Now Playing's own answer to "is the queue panel wanted here": a memo on
     // the one field that decides it, so a selection or a stage switch with
     // the panel open never rebuilds — and resets — the panel's own list.
@@ -221,12 +230,14 @@ enum ShellBranch {
     Playlist(PlaylistId),
     SmartList(SmartPlaylistKind),
     CustomList(PlaylistId),
+    /// The Playlists tab with no playlist to show: its stage empty state.
+    PlaylistsEmpty,
     Folders,
     Section(LibrarySection),
 }
 
 impl ShellBranch {
-    fn of(nav: &NavView, smart_editing: bool, duplicate_open: bool) -> Self {
+    fn of(nav: &NavView, smart_editing: bool, duplicate_open: bool, left_tab: LeftTab) -> Self {
         if duplicate_open {
             return Self::DuplicateTracks;
         }
@@ -239,16 +250,24 @@ impl ShellBranch {
         if nav.view_mode == ViewMode::Settings {
             return Self::Settings;
         }
-        match &nav.open {
-            Some(OpenedList::Playlist(id)) => return Self::Playlist(id.clone()),
-            Some(OpenedList::SmartList(kind)) => return Self::SmartList(*kind),
-            Some(OpenedList::CustomList(id)) => return Self::CustomList(id.clone()),
-            None => {}
+        match left_tab {
+            LeftTab::Library => {
+                if nav.browse_mode == BrowseMode::Folders {
+                    Self::Folders
+                } else {
+                    Self::Section(nav.library_section)
+                }
+            }
+            LeftTab::SmartLists => match &nav.open {
+                Some(OpenedList::SmartList(kind)) => Self::SmartList(*kind),
+                Some(OpenedList::CustomList(id)) => Self::CustomList(id.clone()),
+                _ => Self::SmartList(SmartPlaylistKind::RecentlyAdded),
+            },
+            LeftTab::Playlists => match &nav.open {
+                Some(OpenedList::Playlist(id)) => Self::Playlist(id.clone()),
+                _ => Self::PlaylistsEmpty,
+            },
         }
-        if nav.browse_mode == BrowseMode::Folders {
-            return Self::Folders;
-        }
-        Self::Section(nav.library_section)
     }
 }
 
@@ -269,7 +288,14 @@ fn middle(
     view()
         .flex_1()
         .flex_row()
-        .child(sidebar::panel(model, state, focus))
+        .child(super::tool_tabs::rail(model, state, focus))
+        .child(dynamic(move || {
+            if state.left_pane_open.get() {
+                sidebar::pane(model, state, focus)
+            } else {
+                view().into_element()
+            }
+        }))
         .child(dynamic(move || match branch.get() {
             ShellBranch::DuplicateTracks => {
                 crate::screens::duplicate_tracks::screen(model, state, focus).into_element()
@@ -287,6 +313,9 @@ fn middle(
             }
             ShellBranch::SmartList(_) | ShellBranch::CustomList(_) => {
                 crate::screens::smart_playlists::stage(model, state, focus).into_element()
+            }
+            ShellBranch::PlaylistsEmpty => {
+                crate::screens::playlists::empty_stage(model, state).into_element()
             }
             ShellBranch::Folders => folders::stage(model, state, tree, focus).into_element(),
             ShellBranch::Section(section) => match section {
@@ -489,6 +518,7 @@ fn keyboard(
         }
         match focus.get_untracked() {
             Some(super::Slot::Chrome(slot)) => activate_chrome(slot),
+            Some(super::Slot::Rail(tab)) => super::tool_tabs::activate_at(model, state, tab),
             Some(super::Slot::Sidebar(row)) => sidebar::activate(model, row),
             Some(super::Slot::Stage { .. } | super::Slot::Queue(_)) => {
                 actions::row(model, state, focus, RowVerb::Activate);
@@ -502,6 +532,7 @@ fn keyboard(
         }
         match focus.get_untracked() {
             Some(super::Slot::Chrome(slot)) => activate_chrome(slot),
+            Some(super::Slot::Rail(tab)) => super::tool_tabs::activate_at(model, state, tab),
             Some(super::Slot::Sidebar(row)) => sidebar::activate(model, row),
             Some(super::Slot::Stage { .. } | super::Slot::Queue(_)) => {
                 actions::row(model, state, focus, RowVerb::Activate);
@@ -523,6 +554,13 @@ fn keyboard(
         }
         focus.set(Some(super::Slot::Queue(0)));
         anchor.focus();
+    });
+    // Ctrl+B toggles the left pane without changing the active tab or
+    // stage; the pane is an in-flow column, so the stage follows the cut.
+    on_key("ctrl+b", move |_| {
+        if !sheet_covers(state) {
+            super::tool_tabs::toggle_pane(state);
+        }
     });
     // Ctrl+I is the inspector's explicit toggle at the narrowed window
     // width, where a selection press no longer opens the panel.

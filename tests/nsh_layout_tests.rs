@@ -791,6 +791,58 @@ fn the_settings_page_caps_at_the_reading_measure() {
     check(&app, "at a narrow window");
 }
 
+/// The 800x600 floor keeps the 40 px rail and the 280 px Library pane in
+/// flow, the three tabs stacked without rail scrolling, and the stage at the
+/// 440 px the design's floor budget names.
+#[test]
+fn the_left_rail_fits_the_800x600_floor() {
+    let mut app = Headless::start(layout_desktop()).unwrap();
+    app.wait_for("id:track-list").unwrap();
+    app.set_viewport(size(px(800.0), px(600.0))).unwrap();
+    app.wait_until(
+        "the shell lays out at the 800 px floor",
+        Duration::from_secs(2),
+        |screen| {
+            screen.layout_nodes().iter().any(|node| {
+                node.test_id.as_deref() == Some("shell")
+                    && (node.bounds.size.width.0 - 800.0).abs() < 0.5
+            })
+        },
+    )
+    .unwrap();
+
+    let nodes = app.screen().layout_nodes();
+    let rail = box_of(by_test_id(&nodes, "left-rail"));
+    let pane = box_of(by_test_id(&nodes, "library-pane"));
+    let stage = box_of(by_test_id(&nodes, "library-stage"));
+    let bar = box_of(by_test_id(&nodes, "player-bar"));
+    assert_eq!(rail.2 - rail.0, 40.0, "the rail keeps its 40 px width");
+    assert_eq!(pane.2 - pane.0, 280.0, "the pane keeps its 280 px width");
+    assert!(
+        (stage.2 - stage.0 - 480.0).abs() < 1.5,
+        "the left-rail floor stage is {} px, expected 480 (the right rail joins later)",
+        stage.2 - stage.0
+    );
+    assert!(
+        rail.3 <= bar.1 + 0.5,
+        "the rail ends at the player bar's top"
+    );
+
+    for (id, height) in [
+        ("rail-tab-library", 110.0),
+        ("rail-tab-smart-lists", 40.0),
+        ("rail-tab-playlists", 40.0),
+    ] {
+        let tab = box_of(by_test_id(&nodes, id));
+        assert_eq!(tab.2 - tab.0, 32.0, "{id} keeps its 32 px width");
+        assert_eq!(tab.3 - tab.1, height, "{id} keeps its {height} px height");
+        assert!(
+            tab.3 <= rail.3 + 0.5,
+            "{id} sits inside the rail with no rail scroll"
+        );
+    }
+}
+
 #[test]
 fn the_inspector_cover_keeps_its_ratio_and_the_title_stays_below_it() {
     let mut app = Headless::start(layout_desktop()).unwrap();

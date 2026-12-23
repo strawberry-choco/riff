@@ -1,0 +1,420 @@
+//! The left tool rail: the 40 px tab strip at the window's left edge, its
+//! tab registry, and the activation rules that switch the active tab, fold
+//! or open its pane, and restore each tab's remembered stage view.
+//!
+//! The rail is always visible. Inactive tabs are icon-only; the active tab
+//! shows its rotated label and keeps its raised band whether its pane is
+//! open or folded. Clicking an inactive tab activates it, opens its pane if
+//! folded, and lands its remembered or default selection on the stage in one
+//! action; clicking the active tab toggles only its pane. Enter and Space on
+//! a focused rail tab follow the same rules.
+
+use nsh_core::prelude::*;
+use riff_backend::app::MutexExt;
+use riff_backend::app::state::{BrowseMode, ViewMode};
+
+use crate::bridge::UiModel;
+use crate::bridge::state::UiState;
+use crate::components::track_row::text_tooltip;
+use crate::model::{LeftTab, LibraryMemory, OpenedList, SmartListSelection};
+use crate::theme::icons::{Icon, icon};
+use crate::theme::motion::MotionWash;
+use crate::theme::tokens;
+use crate::theme::type_roles::TypeRole;
+
+use super::{Focus, Slot, ring_when, tab_ring};
+
+/// The left rail: a 40 px strip of `Tab`s in a `Tablist`, each tab 32 px
+/// wide inside it. The rail never scrolls: the three tabs fit the 600 px
+/// window floor with room to spare.
+pub(crate) fn rail(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl IntoElement {
+    let palette = state.palette;
+    let mut list = view()
+        .w(px(tokens::TOOL_RAIL_W))
+        .flex_col()
+        .items_center()
+        .py(px(tokens::SPACE_MD))
+        .gap(px(tokens::SPACE_XS))
+        .bg(move || palette.get().surface)
+        .border_r(px(tokens::BORDER_HAIRLINE))
+        .border_color(move || palette.get().line)
+        .test_id("left-rail")
+        .role(AccessibilityRole::Tablist)
+        .label("Library tools");
+    for (at, tab) in LeftTab::ALL.into_iter().enumerate() {
+        list = list.child(dynamic(move || {
+            rail_tab(model, state, focus, at, tab).into_element()
+        }));
+    }
+    list
+}
+
+/// One rail tab. The active tab is 110 px tall with a 16 px icon over its
+/// 72 px rotated label slot; an inactive tab is 40 px tall with only its
+/// icon and a flat tooltip naming it.
+fn rail_tab(
+    model: Stored<UiModel>,
+    state: UiState,
+    focus: Focus,
+    at: usize,
+    tab: LeftTab,
+) -> impl IntoElement {
+    let palette = state.palette;
+    let active = state.left_tab.get() == tab;
+    let selected = move || state.left_tab.get() == tab;
+    let mut element = view()
+        .group()
+        .on_press(move || activate(model, state, tab))
+        .test_id(tab.test_id())
+        .label(tab.label())
+        .role(AccessibilityRole::Tab)
+        .accessibility_state(move || AccessibilityState {
+            selected: selected(),
+            ..AccessibilityState::default()
+        })
+        .w(px(tokens::TOOL_TAB_W))
+        .rounded(px(tokens::RADIUS_SM))
+        .hover_wash()
+        .hover(|s| {
+            s.bg(move || {
+                if state.left_tab.get() == tab {
+                    palette.get().surface_3
+                } else {
+                    palette.get().row_hover
+                }
+            })
+        });
+    if active {
+        element = element
+            .h(px(tokens::TOOL_TAB_ACTIVE_H))
+            .flex_col()
+            .items_center()
+            .pt(px(tokens::SPACE_MD))
+            .pb(px(tokens::SPACE_MD))
+            .gap(px(tokens::SPACE_SM))
+            .bg(move || palette.get().surface_3)
+            .child(icon(tab_icon(tab), tokens::ICON_INLINE, move || {
+                palette.get().ink
+            }))
+            .child(
+                view()
+                    .w(px(tokens::TOOL_TAB_W))
+                    .h(px(tokens::TOOL_TAB_LABEL_H))
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        text(tab.label())
+                            .role_label_strong()
+                            .text_color(move || palette.get().ink)
+                            .rotate(deg(-90.0)),
+                    ),
+            );
+    } else {
+        element = element
+            .h(px(tokens::TOOL_TAB_H))
+            .items_center()
+            .justify_center()
+            .bg(transparent_black())
+            .child(
+                icon(tab_icon(tab), tokens::ICON_INLINE, move || {
+                    palette.get().ink_2
+                })
+                .group_hover(move |s| s.text_color(move || palette.get().ink)),
+            )
+            .tooltip(
+                text_tooltip(palette, "rail-tab-tooltip", tab.label().to_owned()).into_element(),
+            );
+    }
+    tab_ring(
+        ring_when(element, move || focus.is(Slot::Rail(at)), palette),
+        palette,
+    )
+}
+
+/// The glyph each tab carries: the rail's own registry, beside the label
+/// and the stable id.
+fn tab_icon(tab: LeftTab) -> Icon {
+    match tab {
+        LeftTab::Library => Icon::Library,
+        LeftTab::SmartLists => Icon::Sparkles,
+        LeftTab::Playlists => Icon::List,
+    }
+}
+
+/// A rail tab's press, or Enter/Space on the focused tab. An active tab
+/// toggles only its pane — the stage, remembered selection and raised band
+/// stay. An inactive tab runs the dirty-draft guard, closes any clean stage
+/// override, opens its pane and switches the stage to its remembered or
+/// default selection in one action.
+pub(crate) fn activate(model: Stored<UiModel>, state: UiState, tab: LeftTab) {
+    let current = state.left_tab.get_untracked();
+    if tab == current {
+        toggle_pane(state);
+        return;
+    }
+    if guard_dirty_drafts(state) {
+        return;
+    }
+    crate::screens::smart_playlists::editor::close(state);
+    crate::screens::duplicate_tracks::close(state);
+    if current == LeftTab::Library {
+        remember_library_view(state);
+    }
+    state.left_tab.set(tab);
+    state.left_pane_open.set(true);
+    restore_tab(model, state, tab);
+}
+
+/// Enter/Space on a traversal-focused rail tab: the same rules as the press.
+pub(crate) fn activate_at(model: Stored<UiModel>, state: UiState, at: usize) {
+    if let Some(tab) = LeftTab::ALL.get(at).copied() {
+        activate(model, state, tab);
+    }
+}
+
+/// Ctrl+B: toggle the left pane without changing the active tab or stage.
+pub(crate) fn toggle_pane(state: UiState) {
+    state.left_pane_open.update(|open| *open = !*open);
+}
+
+/// Whether a dirty smart-rule draft or dirty tag draft blocks a tab or view
+/// switch. The existing discard bands own the question; the switch stands
+/// still until they answer.
+pub(crate) fn guard_dirty_drafts(state: UiState) -> bool {
+    if crate::screens::smart_playlists::editor::has_unsaved_draft(state) {
+        state.smart_confirm_discard.set(true);
+        return true;
+    }
+    if crate::screens::inspector::tag_editor::has_dirty_draft(state) {
+        if !state.tag_confirm_discard.get_untracked() {
+            state.tag_pending_target.set(None);
+            state.tag_confirm_discard.set(true);
+        }
+        return true;
+    }
+    false
+}
+
+/// Snapshot the Library tab's live browse view into its session memory. Only
+/// a Library-stage nav state counts: a view override or another tab's open
+/// list is not the Library tab's remembered selection.
+pub(crate) fn remember_library_view(state: UiState) {
+    let nav = state.nav.get_untracked();
+    if nav.view_mode == ViewMode::Library && nav.open.is_none() {
+        let memory = LibraryMemory::of(&nav);
+        if state.library_memory.get_untracked() != memory {
+            state.library_memory.set(memory);
+        }
+    }
+}
+
+/// Select a smart list (built-in or custom) in the Smart Lists tab: the tab
+/// becomes active, the selection is remembered, and the stage opens that
+/// list. Used by the pane rows, the editor's save/open paths and the built-in
+/// empty-state actions.
+pub(crate) fn select_smart_list(
+    model: Stored<UiModel>,
+    state: UiState,
+    selection: SmartListSelection,
+) {
+    if state.left_tab.get_untracked() == LeftTab::Library {
+        remember_library_view(state);
+    }
+    state.left_tab.set(LeftTab::SmartLists);
+    state.smart_list_selection.set(selection.clone());
+    crate::screens::duplicate_tracks::close(state);
+    write_smart_open(model, state, &selection);
+}
+
+/// Select a playlist (or none, for the `No playlists yet` stage) in the
+/// Playlists tab. Used by the pane rows, playlist creation and deletion.
+pub(crate) fn select_playlist(
+    model: Stored<UiModel>,
+    state: UiState,
+    chosen: Option<riff_backend::domain::PlaylistId>,
+) {
+    if state.left_tab.get_untracked() == LeftTab::Library {
+        remember_library_view(state);
+    }
+    state.left_tab.set(LeftTab::Playlists);
+    state.playlist_selection.set(chosen.clone());
+    crate::screens::duplicate_tracks::close(state);
+    write_playlist_open(model, state, chosen);
+}
+
+/// The Playlists tab's resolved playlist: the remembered one while it still
+/// exists, otherwise the first playlist, otherwise none.
+pub(crate) fn resolved_playlist(state: UiState) -> Option<riff_backend::domain::PlaylistId> {
+    let playlists = state.sidebar.get_untracked().playlists;
+    if let Some(id) = state.playlist_selection.get_untracked()
+        && playlists.iter().any(|row| row.id == id)
+    {
+        return Some(id);
+    }
+    playlists.first().map(|row| row.id.clone())
+}
+
+/// The Smart Lists tab's resolved selection: the remembered built-in or
+/// custom list while it is still offered, otherwise the first built-in.
+fn resolved_smart_list(state: UiState) -> SmartListSelection {
+    let advanced = state.settings.get_untracked().flags.advanced_mode;
+    match state.smart_list_selection.get_untracked() {
+        SmartListSelection::Builtin(kind) => {
+            if crate::shell::sidebar::smart_list_kinds(advanced).contains(&kind) {
+                SmartListSelection::Builtin(kind)
+            } else {
+                SmartListSelection::default()
+            }
+        }
+        SmartListSelection::Custom(id) => {
+            if state
+                .custom_lists
+                .get_untracked()
+                .iter()
+                .any(|row| row.id == id)
+            {
+                SmartListSelection::Custom(id)
+            } else {
+                SmartListSelection::default()
+            }
+        }
+    }
+}
+
+/// Restore one tab's remembered or default selection after it becomes active.
+fn restore_tab(model: Stored<UiModel>, state: UiState, tab: LeftTab) {
+    match tab {
+        LeftTab::Library => {
+            let memory = state.library_memory.get_untracked();
+            let nav_signal = state.nav;
+            let mut nav = nav_signal.get_untracked();
+            nav = model.with(|m| {
+                let mut library = m.rt.library.lock_or_recover();
+                library.view_mode = ViewMode::Library;
+                library.browse_mode = memory.browse_mode;
+                library.library_section = memory.library_section;
+                library.browser_path.clone_from(&memory.browser_path);
+                m.open = None;
+                nav.open = None;
+                crate::model::mirror_view_fields(&library, &mut nav);
+                nav
+            });
+            nav_signal.set(nav);
+        }
+        LeftTab::SmartLists => {
+            let selection = resolved_smart_list(state);
+            state.smart_list_selection.set(selection.clone());
+            write_smart_open(model, state, &selection);
+        }
+        LeftTab::Playlists => {
+            let chosen = resolved_playlist(state);
+            state.playlist_selection.set(chosen.clone());
+            write_playlist_open(model, state, chosen);
+        }
+    }
+}
+
+/// Write a smart-list selection onto the stage: the Library view with the
+/// list open over it, mirrored to the nav signal and the pump's open slot.
+fn write_smart_open(model: Stored<UiModel>, state: UiState, selection: &SmartListSelection) {
+    let open = match selection {
+        SmartListSelection::Builtin(kind) => OpenedList::SmartList(*kind),
+        SmartListSelection::Custom(id) => OpenedList::CustomList(id.clone()),
+    };
+    let nav_signal = state.nav;
+    let mut nav = nav_signal.get_untracked();
+    nav = model.with(|m| {
+        let mut library = m.rt.library.lock_or_recover();
+        library.view_mode = ViewMode::Library;
+        library.browse_mode = BrowseMode::Library;
+        library.reset_browser_path();
+        m.open = Some(open.clone());
+        nav.open = Some(open);
+        crate::model::mirror_view_fields(&library, &mut nav);
+        nav
+    });
+    nav_signal.set(nav);
+}
+
+/// Write a playlist selection onto the stage: the Library view with the
+/// playlist open over it (or no list, which the Playlists stage renders as
+/// its empty state), mirrored to the nav signal and the pump's open slot.
+fn write_playlist_open(
+    model: Stored<UiModel>,
+    state: UiState,
+    chosen: Option<riff_backend::domain::PlaylistId>,
+) {
+    let open = chosen.map(OpenedList::Playlist);
+    let nav_signal = state.nav;
+    let mut nav = nav_signal.get_untracked();
+    nav = model.with(|m| {
+        let mut library = m.rt.library.lock_or_recover();
+        library.view_mode = ViewMode::Library;
+        library.browse_mode = BrowseMode::Library;
+        library.reset_browser_path();
+        m.open = open.clone();
+        nav.open = open;
+        crate::model::mirror_view_fields(&library, &mut nav);
+        nav
+    });
+    nav_signal.set(nav);
+}
+
+/// The tab-state effects: the Library tab's memory follows live browse
+/// writes while it is active; a remembered playlist or custom smart list
+/// that leaves the live rows falls back to the tab's first/default entry.
+pub(crate) fn install(model: Stored<UiModel>) {
+    let state = model.with(|m| m.signals());
+    effect(move || {
+        let _ = state.nav.get();
+        if state.left_tab.get() == LeftTab::Library {
+            remember_library_view(state);
+        }
+    });
+    effect(move || {
+        let playlists = state.sidebar.get().playlists.clone();
+        let selected = state.playlist_selection.get_untracked();
+        let present = selected
+            .as_ref()
+            .is_some_and(|id| playlists.iter().any(|row| &row.id == id));
+        if selected.is_some() && !present {
+            let next = playlists.first().map(|row| row.id.clone());
+            state.playlist_selection.set(next.clone());
+            if state.left_tab.get_untracked() == LeftTab::Playlists {
+                write_playlist_open(model, state, next);
+            }
+        } else if selected.is_none()
+            && state.left_tab.get_untracked() == LeftTab::Playlists
+            && !playlists.is_empty()
+        {
+            let nav = state.nav.get_untracked();
+            if nav.view_mode == ViewMode::Library
+                && nav.open.is_none()
+                && !state.smart_editing.get_untracked()
+                && !state.duplicate_open.get_untracked()
+            {
+                let first = playlists.first().map(|row| row.id.clone());
+                state.playlist_selection.set(first.clone());
+                write_playlist_open(model, state, first);
+            }
+        }
+    });
+    effect(move || {
+        let custom = state.custom_lists.get();
+        let SmartListSelection::Custom(id) = state.smart_list_selection.get_untracked() else {
+            return;
+        };
+        if custom.iter().any(|row| row.id == id) {
+            return;
+        }
+        let fallback = SmartListSelection::default();
+        state.smart_list_selection.set(fallback.clone());
+        if state.left_tab.get_untracked() == LeftTab::SmartLists
+            && !state.smart_editing.get_untracked()
+            && !state.duplicate_open.get_untracked()
+            && state.nav.get_untracked().view_mode == ViewMode::Library
+        {
+            write_smart_open(model, state, &fallback);
+        }
+    });
+}

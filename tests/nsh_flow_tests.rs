@@ -511,6 +511,10 @@ fn wait_for_layout_width(app: &mut Headless, test_id: &str, width: f32) {
 fn a_playlist_is_created_renamed_and_deleted() {
     let mut app = Headless::start(flow_desktop()).unwrap();
     app.wait_for("id:player-bar").unwrap();
+    app.press("id:rail-tab-playlists").unwrap();
+    app.wait_for("id:playlists-pane").unwrap();
+    app.wait_for("id:playlists-empty-stage")
+        .expect("no playlists yet on a fresh store");
 
     app.press("id:playlist-create").unwrap();
     app.wait_for("id:playlist-name").unwrap();
@@ -522,8 +526,13 @@ fn a_playlist_is_created_renamed_and_deleted() {
     app.type_text("id:playlist-name", "Night Drive").unwrap();
     app.wait_for("id:playlist-create-commit").unwrap();
     app.press("id:playlist-create-commit").unwrap();
-    app.wait_for("id:sidebar >> label:Night Drive").unwrap();
+    app.wait_for("id:playlists-pane >> label:Night Drive")
+        .unwrap();
     app.wait_for("id:playlist-stage").unwrap();
+    assert!(
+        app.screen().selected("label:Night Drive").unwrap_or(false),
+        "the created playlist row is selected in the Playlists pane"
+    );
 
     app.press("id:playlist-rename").unwrap();
     app.wait_for("id:playlist-rename-input").unwrap();
@@ -536,13 +545,153 @@ fn a_playlist_is_created_renamed_and_deleted() {
     app.type_text("id:playlist-rename-input", "Dawn Drive")
         .unwrap();
     app.press("id:playlist-rename-save").unwrap();
-    app.wait_for("id:sidebar >> label:Dawn Drive").unwrap();
+    app.wait_for("id:playlists-pane >> label:Dawn Drive")
+        .unwrap();
 
     app.press("id:playlist-delete").unwrap();
     app.wait_for("id:playlist-delete-band").unwrap();
     app.press("id:playlist-delete-confirm").unwrap();
-    app.wait_for_gone("id:sidebar >> label:Dawn Drive", Duration::from_secs(3))
-        .expect("the deleted row leaves the sidebar");
+    app.wait_for_gone(
+        "id:playlists-pane >> label:Dawn Drive",
+        Duration::from_secs(3),
+    )
+    .expect("the deleted row leaves the pane");
+    app.wait_for("id:playlists-empty-stage")
+        .expect("the last playlist's stage is the empty state");
+    app.wait_for("text:No playlists yet").unwrap();
+}
+
+/// The empty Playlists stage explains the collection once: the stage holds
+/// the `No playlists yet` guidance, the pane keeps only its New control.
+#[test]
+fn the_playlists_stage_explains_an_empty_collection_once() {
+    let mut app = Headless::start(flow_desktop()).unwrap();
+    app.wait_for("id:player-bar").unwrap();
+    app.press("id:rail-tab-playlists").unwrap();
+    app.wait_for("id:playlists-pane").unwrap();
+    app.wait_for("id:playlists-empty-stage")
+        .expect("the stage carries the empty state");
+    app.wait_for("text:No playlists yet").unwrap();
+    assert_eq!(
+        app.screen()
+            .count("id:playlists-pane >> id:empty-state")
+            .unwrap_or(0),
+        0,
+        "the pane does not repeat the empty-state block"
+    );
+    assert_eq!(
+        app.screen()
+            .count("id:playlists-empty-stage >> id:playlist-create")
+            .unwrap_or(0),
+        0,
+        "the stage has no action duplicate; New playlist stays in the pane"
+    );
+    app.wait_for("id:playlist-create").unwrap();
+}
+
+/// Creating playlists selects and opens each new list in the Playlists tab;
+/// the tab remembers the chosen playlist when another tab and back.
+#[test]
+fn creating_playlists_selects_and_remembers_the_tab() {
+    let mut app = Headless::start(flow_desktop()).unwrap();
+    app.wait_for("id:player-bar").unwrap();
+    app.press("id:rail-tab-playlists").unwrap();
+    app.wait_for("id:playlists-pane").unwrap();
+
+    for name in ["First List", "Second List"] {
+        app.press("id:playlist-create").unwrap();
+        app.wait_for("id:playlist-name").unwrap();
+        app.type_text("id:playlist-name", name).unwrap();
+        app.press("id:playlist-create-commit").unwrap();
+        app.wait_for(&format!("id:playlists-pane >> label:{name}"))
+            .unwrap();
+        app.wait_for(&format!("id:playlist-header >> text:{name}"))
+            .unwrap();
+        assert!(
+            app.screen()
+                .selected(&format!("label:{name}"))
+                .unwrap_or(false),
+            "the created playlist row is selected"
+        );
+    }
+
+    app.press("label:First List").unwrap();
+    app.wait_for("id:playlist-header >> text:First List")
+        .expect("the first playlist opens on its row press");
+    app.press("id:rail-tab-library").unwrap();
+    app.wait_for("id:track-list").unwrap();
+    app.press("id:rail-tab-playlists").unwrap();
+    app.wait_for("id:playlist-header >> text:First List")
+        .expect("the Playlists tab remembers the chosen playlist");
+}
+
+/// A dirty smart-rule draft blocks a tab switch through the existing discard
+/// band; Keep editing leaves the draft, Discard closes the editor only.
+#[test]
+fn a_dirty_smart_editor_blocks_a_tab_switch() {
+    let mut app = Headless::start(flow_desktop()).unwrap();
+    app.wait_for("id:player-bar").unwrap();
+    app.press("id:rail-tab-smart-lists").unwrap();
+    app.wait_for("id:smart-lists-pane").unwrap();
+    app.press("id:smart-list-create").unwrap();
+    app.wait_for("id:smart-editor").unwrap();
+    app.type_text("id:smart-name", "Draft List").unwrap();
+
+    app.press("id:rail-tab-library").unwrap();
+    app.wait_for("id:smart-discard-band")
+        .expect("a dirty draft asks before a tab switch discards it");
+    app.wait_for("id:smart-editor").unwrap();
+    assert!(
+        app.screen().selected("id:rail-tab-smart-lists").unwrap(),
+        "the tab switch waits on the discard band"
+    );
+
+    app.press("id:smart-keep-editing").unwrap();
+    app.wait_for_gone("id:smart-discard-band", Duration::from_secs(2))
+        .unwrap();
+    app.wait_for("id:smart-editor").unwrap();
+
+    app.press("id:rail-tab-library").unwrap();
+    app.wait_for("id:smart-discard-band").unwrap();
+    app.press("id:smart-discard").unwrap();
+    app.wait_for_gone("id:smart-editor", Duration::from_secs(2))
+        .expect("Discard closes the editor");
+    app.press("id:rail-tab-library").unwrap();
+    app.wait_for("id:track-list")
+        .expect("the tab switch lands after the draft is resolved");
+}
+
+/// A dirty tag draft blocks a tab switch through the existing tag discard
+/// band and keeps the typed value while the question is open.
+#[test]
+fn a_dirty_tag_draft_blocks_a_tab_switch() {
+    let mut app = Headless::start(flow_desktop()).unwrap();
+    app.wait_for("id:track-row").unwrap();
+    app.press("id:track-row >> nth=0").unwrap();
+    app.wait_for("id:tag-edit-open").unwrap();
+    app.press("id:tag-edit-open").unwrap();
+    app.wait_for("id:tag-field-0").unwrap();
+    app.clear("id:tag-field-0").unwrap();
+    app.type_text("id:tag-field-0", "Renamed").unwrap();
+
+    app.press("id:rail-tab-smart-lists").unwrap();
+    app.wait_for("id:tag-discard-band")
+        .expect("a dirty tag draft asks before a tab switch discards it");
+    app.wait_for("id:tag-editor").unwrap();
+    assert!(
+        app.screen().selected("id:rail-tab-library").unwrap(),
+        "the tab switch waits on the tag discard band"
+    );
+    assert_eq!(
+        app.screen().input_text("id:tag-field-0").unwrap(),
+        Some("Renamed"),
+        "the dirty draft keeps its typed value"
+    );
+
+    app.press("id:tag-keep-editing").unwrap();
+    app.wait_for_gone("id:tag-discard-band", Duration::from_secs(2))
+        .unwrap();
+    app.wait_for("id:tag-editor").unwrap();
 }
 
 #[test]
@@ -550,9 +699,10 @@ fn the_smart_lists_plus_opens_the_editor_over_any_stage() {
     let mut app = Headless::start(flow_desktop()).unwrap();
     app.wait_for("id:player-bar").unwrap();
 
-    // The shell opens on a Library section, so the editor must take the stage
-    // from a view that has no smart list of its own.
-    app.wait_for("id:library-stage").unwrap();
+    // The New control lives in the Smart Lists pane, so the editor opens
+    // from the Smart Lists tool.
+    app.press("id:rail-tab-smart-lists").unwrap();
+    app.wait_for("id:smart-lists-pane").unwrap();
     app.press("id:smart-list-create").unwrap();
     app.wait_for("id:smart-editor")
         .expect("the plus puts the editor on the stage");
@@ -562,14 +712,16 @@ fn the_smart_lists_plus_opens_the_editor_over_any_stage() {
 fn a_navigation_row_closes_the_smart_list_editor() {
     let mut app = Headless::start(flow_desktop()).unwrap();
     app.wait_for("id:player-bar").unwrap();
+    app.press("id:rail-tab-smart-lists").unwrap();
+    app.wait_for("id:smart-lists-pane").unwrap();
     app.press("id:smart-list-create").unwrap();
     app.wait_for("id:smart-editor").unwrap();
 
-    app.press("id:nav-albums").unwrap();
-    app.wait_for("id:column-albums")
-        .expect("the pressed row's stage lands");
+    app.press("id:rail-tab-library").unwrap();
+    app.wait_for("id:track-list")
+        .expect("the Library tab's stage lands");
     app.wait_for_gone("id:smart-editor", Duration::from_secs(3))
-        .expect("the navigation closes the editor");
+        .expect("the tab switch closes the clean editor");
 }
 
 /// The editor's whole authoring loop through the production controls: a name,
@@ -580,6 +732,8 @@ fn a_custom_smart_list_is_authored_and_saved_from_the_editor() {
     let mut app = Headless::start(flow_desktop()).unwrap();
     app.wait_for("id:player-bar").unwrap();
 
+    app.press("id:rail-tab-smart-lists").unwrap();
+    app.wait_for("id:smart-lists-pane").unwrap();
     app.press("id:smart-list-create").unwrap();
     app.wait_for("id:smart-editor").unwrap();
     app.type_text("id:smart-name", "Probe Picks").unwrap();
@@ -607,6 +761,14 @@ fn a_custom_smart_list_is_authored_and_saved_from_the_editor() {
         .expect("the stage names the saved list");
     app.wait_for("id:custom-list-header >> text:2 tracks")
         .expect("the stage counts the saved list's tracks");
+    app.wait_for("id:smart-lists-pane >> label:Probe Picks")
+        .expect("the saved list lands selected in the Smart Lists pane");
+    assert!(
+        app.screen()
+            .selected("id:nav-list-spl-probe-picks")
+            .unwrap_or(false),
+        "the saved custom list's pane row is selected"
+    );
 
     app.press("id:flow-read-smart-save").unwrap();
     app.wait_for("text:flow smart saves Probe Picks:1")
@@ -618,6 +780,8 @@ fn a_favorite_rule_commits_yes_from_the_boolean_control() {
     let mut app = Headless::start(flow_desktop()).unwrap();
     app.wait_for("id:player-bar").unwrap();
 
+    app.press("id:rail-tab-smart-lists").unwrap();
+    app.wait_for("id:smart-lists-pane").unwrap();
     app.press("id:smart-list-create").unwrap();
     app.wait_for("id:smart-editor").unwrap();
     app.type_text("id:smart-name", "Probe Picks").unwrap();

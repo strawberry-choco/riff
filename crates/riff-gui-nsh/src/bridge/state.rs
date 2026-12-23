@@ -374,11 +374,6 @@ pub struct UiState {
     pub fingerprint_status: Signal<Option<String>>,
     /// Whether the Fingerprint Pass worker is currently running.
     pub fingerprint_running: Signal<bool>,
-    /// Whether the Duplicate Tracks stage occupant is showing. The stage
-    /// branch reads this ahead of the nav's View, so Back returns to the
-    /// previous occupant; the Tools control's active tint and the sidebar's
-    /// inactive rows read it too.
-    pub duplicate_open: Signal<bool>,
     /// The Duplicate Tracks scope: `None` = All folders, `Some(root)` = one
     /// registered Library Path. The pump and the stage's immediate refresh
     /// read it to choose the projection scope.
@@ -386,6 +381,9 @@ pub struct UiState {
     /// The selected Duplicate Group's index in the projection's group list,
     /// clamped by the pump when the list shrinks.
     pub duplicate_selected: Signal<usize>,
+    /// The navigation tab an Escape from the Duplicates tool returns to.
+    /// Session state only; Library when the tool was restored directly.
+    pub duplicate_return_tab: Signal<LeftTab>,
     /// The Duplicate Tracks projection (groups + coverage) for the active
     /// scope, as the pump or an immediate refresh last read it.
     pub duplicates: Signal<DuplicateView>,
@@ -484,9 +482,9 @@ impl UiState {
             fingerprint_progress: signal((0, 0)),
             fingerprint_status: signal(None),
             fingerprint_running: signal(false),
-            duplicate_open: signal(false),
             duplicate_scope: signal(None),
             duplicate_selected: signal(0),
+            duplicate_return_tab: signal(LeftTab::default()),
             duplicates: signal(DuplicateView::default()),
             pass_force: signal(false),
         }

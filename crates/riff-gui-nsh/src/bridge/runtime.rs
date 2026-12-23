@@ -61,9 +61,6 @@ pub struct UiModel {
     /// its detail without reading the nav signal. One slot, because one list
     /// stands open (see [`crate::model::OpenedList`]).
     pub(crate) open: Option<crate::model::OpenedList>,
-    /// The title bar's Tools control: the chrome action measures it so the
-    /// floating menu opens anchored under the control.
-    pub(crate) tools: nsh_core::element::ElementRef,
 }
 
 impl UiModel {
@@ -107,7 +104,7 @@ impl UiModel {
                 state.smart_list_selection.set(selection);
                 Some(opened)
             }
-            LeftTab::Library | LeftTab::Playlists => None,
+            LeftTab::Library | LeftTab::Playlists | LeftTab::Duplicates => None,
         };
 
         Self {
@@ -121,7 +118,6 @@ impl UiModel {
             scroll_memory: ScrollMemory::default(),
             pump: PumpCache::new(),
             open,
-            tools: nsh_core::element::element_ref(),
         }
     }
 
@@ -142,10 +138,9 @@ impl UiModel {
 /// while the session held another.
 pub(crate) fn set_view_mode(model: Stored<UiModel>, state: UiState, mode: ViewMode) {
     // A view-mode move names the stage's occupant, so it closes the Smart
-    // Playlist editor and the Duplicate Tracks occupant the same way a
-    // sidebar row does.
+    // Playlist editor; the active left tab keeps its own remembered
+    // view and returns when the override clears.
     crate::screens::smart_playlists::editor::close(state);
-    state.duplicate_open.set(false);
     let nav = state.nav;
     let mut view = nav.get();
     model.with(|m| {
@@ -154,6 +149,9 @@ pub(crate) fn set_view_mode(model: Stored<UiModel>, state: UiState, mode: ViewMo
         crate::model::mirror_view_fields(&library, &mut view);
     });
     nav.set(view);
+    if mode == ViewMode::Library && state.left_tab.get_untracked() == LeftTab::Duplicates {
+        crate::screens::duplicate_tracks::refresh_projection(model, state);
+    }
 }
 
 /// Flip the Up Next panel, written on both sides for [`set_view_mode`]'s

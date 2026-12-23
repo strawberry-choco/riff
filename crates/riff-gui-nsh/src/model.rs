@@ -124,18 +124,24 @@ pub struct PlaylistRow {
 
 /// One tab in the left tool rail. The rail's tab registry: each tab names
 /// its stable id, its visible/accessible label and the stage family it owns.
-/// Later tickets add Duplicates and Settings beside these three.
+/// Later tickets add Settings beside these four.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum LeftTab {
     #[default]
     Library,
     SmartLists,
     Playlists,
+    Duplicates,
 }
 
 impl LeftTab {
     /// The default tab order.
-    pub const ALL: [Self; 3] = [Self::Library, Self::SmartLists, Self::Playlists];
+    pub const ALL: [Self; 4] = [
+        Self::Library,
+        Self::SmartLists,
+        Self::Playlists,
+        Self::Duplicates,
+    ];
 
     /// The tab's stable storage id.
     #[must_use]
@@ -144,6 +150,7 @@ impl LeftTab {
             Self::Library => "library",
             Self::SmartLists => "smart_lists",
             Self::Playlists => "playlists",
+            Self::Duplicates => "duplicates",
         }
     }
 
@@ -154,6 +161,7 @@ impl LeftTab {
             Self::Library => "Library",
             Self::SmartLists => "Smart Lists",
             Self::Playlists => "Playlists",
+            Self::Duplicates => "Duplicates",
         }
     }
 
@@ -164,6 +172,7 @@ impl LeftTab {
             Self::Library => "rail-tab-library",
             Self::SmartLists => "rail-tab-smart-lists",
             Self::Playlists => "rail-tab-playlists",
+            Self::Duplicates => "rail-tab-duplicates",
         }
     }
 
@@ -176,6 +185,7 @@ impl LeftTab {
             "library" => Some(Self::Library),
             "smart_lists" => Some(Self::SmartLists),
             "playlists" => Some(Self::Playlists),
+            "duplicates" => Some(Self::Duplicates),
             _ => None,
         }
     }

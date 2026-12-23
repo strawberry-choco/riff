@@ -13,7 +13,7 @@
 //! owns the flat and album track listings; the playlist, browse, folder and
 //! queue arms are added by their tickets, one match arm each.
 
-use nsh_core::element::desktop::{MenuItem, popup_menu, popup_menu_at};
+use nsh_core::element::desktop::popup_menu;
 use nsh_core::prelude::*;
 use riff_backend::app::MutexExt;
 use riff_backend::app::state::{PlaybackState, ViewMode};
@@ -52,29 +52,9 @@ pub(crate) fn chrome(model: Stored<UiModel>, state: UiState, slot: ChromeSlot, s
                 .toggle_mute(&mut m.rt.playback.lock_or_recover());
         }),
         ChromeSlot::Shortcuts => super::sheet::open(state),
-        ChromeSlot::Tools => open_tools_menu(model, state),
-        ChromeSlot::Settings => {
-            crate::screens::duplicate_tracks::close(state);
-            crate::screens::settings::open(model, state);
-        }
+        ChromeSlot::Settings => crate::screens::settings::open(model, state),
         ChromeSlot::Toast => crate::bridge::toasts::dismiss_newest(state),
     }
-}
-
-/// The Tools menu: the platform's floating popup anchored under the Tools
-/// control (its measured page position), with the one item the menu carries
-/// today. The menu is a launcher only; scope is chosen inside the view.
-fn open_tools_menu(model: Stored<UiModel>, state: UiState) {
-    let tools = model.with(|m| m.tools);
-    spawn(async move {
-        let items = vec![MenuItem::new("Duplicate detection").on_select(move || {
-            crate::screens::duplicate_tracks::open(model, state);
-        })];
-        match tools.measure().await {
-            Some(measured) => drop(popup_menu_at(items, measured.page)),
-            None => drop(popup_menu(items)),
-        }
-    });
 }
 
 /// Toggle the inspector for the live selection. The title bar's Details
@@ -193,10 +173,10 @@ pub(crate) fn row(
     let Some(Slot::Stage { column, row }) = focus.get_untracked() else {
         return;
     };
-    // The Duplicate Tracks occupant owns its own stage verbs: the group
-    // column selects, the Tracks column keeps the standard track verbs.
-    if state.duplicate_open.get_untracked() {
-        crate::screens::duplicate_tracks::row_verb(model, state, column, row, verb);
+    // The Duplicates stage owns its own single Tracks column: the standard
+    // track verbs run on the selected group's row.
+    if crate::screens::duplicate_tracks::stage_active(&state) {
+        crate::screens::duplicate_tracks::row_verb(model, state, row, verb);
         return;
     }
     let nav = state.nav.get_untracked();

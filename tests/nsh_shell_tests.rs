@@ -383,18 +383,33 @@ pub(crate) fn ShellToolLayoutSmartListsProbeApp() -> impl IntoElement {
     )
 }
 
-/// The fallback probe: all stored order ids are unavailable at this point
-/// and the active id names a later tab, so the rail falls back to the
-/// default order and Library, with the folded pane restored from the store.
+/// The fallback probe: all stored order and active ids are unavailable at
+/// this point, so the rail falls back to the default order and Library, with
+/// the folded pane restored from the store.
 #[component]
 pub(crate) fn ShellToolLayoutFallbackProbeApp() -> impl IntoElement {
     probe_with(
         None,
         0,
         Some(ToolLayoutSeed {
-            order: "  ,bogus,,duplicates ",
-            active: "duplicates",
+            order: "  ,bogus,,unknown ",
+            active: "unknown",
             open: false,
+        }),
+    )
+}
+
+/// The restored-Duplicates probe: a store carrying Duplicates active with
+/// its pane open, so launch must restore the split duplicate stage.
+#[component]
+pub(crate) fn ShellToolLayoutDuplicatesProbeApp() -> impl IntoElement {
+    probe_with(
+        None,
+        0,
+        Some(ToolLayoutSeed {
+            order: "library,smart_lists,playlists,duplicates,settings",
+            active: "duplicates",
+            open: true,
         }),
     )
 }
@@ -563,6 +578,7 @@ fn the_left_rail_opens_library_with_tab_semantics_and_measures() {
     app.wait_for("role:tab[Library]").unwrap();
     app.wait_for("role:tab[Smart Lists]").unwrap();
     app.wait_for("role:tab[Playlists]").unwrap();
+    app.wait_for("role:tab[Duplicates]").unwrap();
     assert_eq!(
         app.screen().count("id:sidebar").unwrap_or(0),
         0,
@@ -574,6 +590,7 @@ fn the_left_rail_opens_library_with_tab_semantics_and_measures() {
     );
     assert!(!app.screen().selected("id:rail-tab-smart-lists").unwrap());
     assert!(!app.screen().selected("id:rail-tab-playlists").unwrap());
+    assert!(!app.screen().selected("id:rail-tab-duplicates").unwrap());
 
     let rail = app.screen().id("id:left-rail").unwrap();
     let pane = app.screen().id("id:library-pane").unwrap();
@@ -709,11 +726,12 @@ fn the_persisted_tool_layout_restores_active_tab_fold_and_order() {
         .expect("the active Playlists tab restores its first playlist on the stage");
 
     let playlists_y = rail_tab_y(&app, "rail-tab-playlists");
+    let duplicates_y = rail_tab_y(&app, "rail-tab-duplicates");
     let library_y = rail_tab_y(&app, "rail-tab-library");
     let smart_y = rail_tab_y(&app, "rail-tab-smart-lists");
     assert!(
-        playlists_y < library_y && library_y < smart_y,
-        "the normalized order puts Playlists first, then Library, then Smart Lists: {playlists_y} {library_y} {smart_y}"
+        playlists_y < duplicates_y && duplicates_y < library_y && library_y < smart_y,
+        "the normalized order puts Playlists first, then the now-known Duplicates, then Library, then Smart Lists: {playlists_y} {duplicates_y} {library_y} {smart_y}"
     );
 
     app.press("id:read-store").unwrap();
@@ -765,10 +783,25 @@ fn an_unusable_stored_tool_layout_falls_back_to_the_defaults() {
     let library_y = rail_tab_y(&app, "rail-tab-library");
     let smart_y = rail_tab_y(&app, "rail-tab-smart-lists");
     let playlists_y = rail_tab_y(&app, "rail-tab-playlists");
+    let duplicates_y = rail_tab_y(&app, "rail-tab-duplicates");
     assert!(
-        library_y < smart_y && smart_y < playlists_y,
-        "a malformed order falls back to the default order: {library_y} {smart_y} {playlists_y}"
+        library_y < smart_y && smart_y < playlists_y && playlists_y < duplicates_y,
+        "a malformed order falls back to the default order: {library_y} {smart_y} {playlists_y} {duplicates_y}"
     );
+}
+
+/// Restoring Duplicates as the active tab restores the split pane and stage.
+#[test]
+fn the_persisted_active_duplicates_tab_restores_its_stage() {
+    let mut config = EngineConfig::new(Root::of::<ShellToolLayoutDuplicatesProbeApp>());
+    config.environment.os = nsh_core::platform::Os::Windows;
+    config.viewport = size(px(1280.0), px(800.0));
+    let mut app = Headless::start(config).unwrap();
+    app.wait_for("id:shell").unwrap();
+    app.wait_for("id:duplicates-pane").unwrap();
+    app.wait_for("id:duplicate-stage").unwrap();
+    assert!(app.screen().selected("id:rail-tab-duplicates").unwrap());
+    assert_eq!(app.screen().count("id:library-pane").unwrap_or(0), 0);
 }
 
 /// Changing the active left tab, folding it and unfolding it each land in
@@ -788,8 +821,10 @@ fn changing_the_active_tab_and_folding_the_pane_commit_the_tool_layout() {
     app.wait_for("id:smart-lists-pane").unwrap();
     app.press("id:read-store").unwrap();
     app.press("id:read-store").unwrap();
-    app.wait_for("text:tool-layout library,smart_lists,playlists smart_lists true false")
-        .expect("the active tab and normalized order commit at frame end");
+    app.wait_for(
+        "text:tool-layout library,smart_lists,playlists,duplicates smart_lists true false",
+    )
+    .expect("the active tab and normalized order commit at frame end");
     app.wait_for("text:commits 2")
         .expect("one settled tab switch is one commit");
 
@@ -798,8 +833,10 @@ fn changing_the_active_tab_and_folding_the_pane_commit_the_tool_layout() {
         .expect("clicking the active tab folds the pane");
     app.press("id:read-store").unwrap();
     app.press("id:read-store").unwrap();
-    app.wait_for("text:tool-layout library,smart_lists,playlists smart_lists false false")
-        .expect("the fold commits the open flag");
+    app.wait_for(
+        "text:tool-layout library,smart_lists,playlists,duplicates smart_lists false false",
+    )
+    .expect("the fold commits the open flag");
     app.wait_for("text:commits 3")
         .expect("one settled fold is one commit");
 
@@ -807,8 +844,10 @@ fn changing_the_active_tab_and_folding_the_pane_commit_the_tool_layout() {
     app.wait_for("id:smart-lists-pane").unwrap();
     app.press("id:read-store").unwrap();
     app.press("id:read-store").unwrap();
-    app.wait_for("text:tool-layout library,smart_lists,playlists smart_lists true false")
-        .expect("Ctrl+B unfolds and commits the open flag back");
+    app.wait_for(
+        "text:tool-layout library,smart_lists,playlists,duplicates smart_lists true false",
+    )
+    .expect("Ctrl+B unfolds and commits the open flag back");
     app.wait_for("text:commits 4")
         .expect("one settled unfold is one commit");
 }
@@ -912,7 +951,7 @@ fn enter_and_space_on_a_focused_rail_tab_follow_the_click_rules() {
     let mut app = Headless::start(toast_desktop()).unwrap();
     app.wait_for("id:library-pane").unwrap();
 
-    for _ in 0..=13 {
+    for _ in 0..=12 {
         app.press_key("down").unwrap();
     }
     app.press_key("down").unwrap();
@@ -942,14 +981,14 @@ fn the_traversal_walks_the_rail_pane_and_stage() {
     let (mut app, borders) = ring_probe();
     let ring = ring_color(riff_gui_nsh::theme::Palette::dark());
 
-    for _ in 0..=13 {
+    for _ in 0..=12 {
         app.press_key("down").unwrap();
     }
     let library_tab = app.screen().id("id:rail-tab-library").unwrap();
     assert_eq!(
         top_border(&borders, library_tab),
         ring,
-        "the fourteenth Down lands on the rail's first tab"
+        "the thirteenth Down lands on the rail's first tab"
     );
 
     app.press_key("right").unwrap();
@@ -991,7 +1030,7 @@ fn a_folded_pane_and_shrinking_tabs_normalize_the_pane_cursor() {
     let borders = border_observer(&mut app);
     let ring = ring_color(riff_gui_nsh::theme::Palette::dark());
 
-    for _ in 0..=13 {
+    for _ in 0..=12 {
         app.press_key("down").unwrap();
     }
     app.press_key("right").unwrap();
@@ -1084,11 +1123,11 @@ fn arrows_reach_every_section_and_enter_activates() {
     let mut app = Headless::start(desktop()).unwrap();
     app.wait_for("id:sidebar-view").unwrap();
 
-    // From nothing: the thirteen chrome slots (Search, Info, Previous, Play,
-    // Next, Shuffle, Repeat, Queue, Mute, Expand, Shortcuts, Tools, Settings),
-    // then the rail's first tab, then Right into the pane — All Tracks —
-    // then Down to Artists.
-    for _ in 0..13 {
+    // From nothing: the twelve chrome slots (Search, Info, Previous, Play,
+    // Next, Shuffle, Repeat, Queue, Mute, Expand, Shortcuts, Settings), then
+    // the rail's first tab, then Right into the pane — All Tracks — then
+    // Down to Artists.
+    for _ in 0..12 {
         app.press_key("down").unwrap();
     }
     app.press_key("down").unwrap();
@@ -1116,7 +1155,7 @@ fn arrows_reach_every_section_and_enter_activates() {
     app.wait_for("text:/library_section: AllTracks/").unwrap();
 }
 
-/// A toast appends the fifteenth chrome slot: fourteen Downs land on Toast,
+/// A toast appends the thirteenth chrome slot: thirteen Downs land on Toast,
 /// Enter dismisses the newest card, and the cursor clamps back to Settings.
 #[test]
 fn the_toast_slot_follows_the_stack_and_enter_dismisses() {
@@ -1125,7 +1164,7 @@ fn the_toast_slot_follows_the_stack_and_enter_dismisses() {
     app.press("id:toast-push").unwrap();
     app.wait_for("id:toast-card").unwrap();
 
-    for _ in 0..14 {
+    for _ in 0..13 {
         app.press_key("down").unwrap();
     }
     app.press_key("enter").unwrap();
@@ -1138,13 +1177,13 @@ fn the_toast_slot_follows_the_stack_and_enter_dismisses() {
         .expect("the clamped cursor's next Enter opens Settings");
 }
 
-/// With no toast, the last chrome slot is Settings: thirteen Downs and Enter
+/// With no toast, the last chrome slot is Settings: twelve Downs and Enter
 /// still open Settings, never a phantom Toast slot.
 #[test]
 fn an_empty_stack_leaves_the_last_chrome_slot_at_settings() {
     let mut app = Headless::start(toast_desktop()).unwrap();
     app.wait_for("id:player-bar").unwrap();
-    for _ in 0..13 {
+    for _ in 0..12 {
         app.press_key("down").unwrap();
     }
     app.press_key("enter").unwrap();
@@ -2071,7 +2110,7 @@ fn the_traversal_reaches_the_list_and_enter_selects() {
     // step reveals the focused row and Enter selects it — asserted by the
     // selection's own facts, not by row 0's text (which the mount already
     // shows): the readout mounts, and the focused row's band paints.
-    for _ in 0..(13 + 1) {
+    for _ in 0..(12 + 1) {
         app.press_key("down").unwrap();
     }
     app.press_key("right").unwrap();
@@ -2856,10 +2895,10 @@ fn the_genres_walk_reaches_the_tracks() {
 }
 
 /// Steps the traversal from nothing into the active stage's last non-empty
-/// column: the thirteen chrome slots, the left rail's first tab, Right into
+/// column: the twelve chrome slots, the left rail's first tab, Right into
 /// the pane's first row, then Right into the stage.
 fn focus_browse_stage(app: &mut Headless) {
-    for _ in 0..(13 + 1) {
+    for _ in 0..(12 + 1) {
         app.press_key("down").unwrap();
     }
     app.press_key("right").unwrap();
@@ -3734,10 +3773,10 @@ fn start_folders() -> Headless {
     app
 }
 
-/// Steps from nothing through the thirteen chrome slots, the left rail's
+/// Steps from nothing through the twelve chrome slots, the left rail's
 /// first tab and the pane's first row into the tree's root row.
 fn focus_folder_root(app: &mut Headless) {
-    for _ in 0..(13 + 1) {
+    for _ in 0..(12 + 1) {
         app.press_key("down").unwrap();
     }
     app.press_key("right").unwrap();
@@ -4098,7 +4137,7 @@ fn a_stage_switch_clears_the_list_focus() {
     let mut app = start_browse();
     app.wait_for("text:Neon One").expect("the flat list primed");
 
-    for _ in 0..(13 + 1) {
+    for _ in 0..(12 + 1) {
         app.press_key("down").unwrap();
     }
     app.press_key("right").unwrap();
@@ -4323,8 +4362,8 @@ fn tab_focus_paints_the_palette_ring_on_chrome_sidebar_and_rows() {
             "the search field keeps its geometry when the ring appears in {mode}"
         );
 
-        // The question-mark control, the Tools wrench and the Settings gear
-        // are the next Tab stops and paint the same token.
+        // The question-mark control and the Settings gear are the next Tab
+        // stops and paint the same token.
         let help = app.screen().id("id:shortcuts-open").unwrap();
         let help_bounds = bounds_of(&app, help);
         app.press_key("tab").unwrap();
@@ -4338,21 +4377,6 @@ fn tab_focus_paints_the_palette_ring_on_chrome_sidebar_and_rows() {
             bounds_of(&app, focused),
             help_bounds,
             "the shortcuts button keeps its geometry when the ring appears in {mode}"
-        );
-
-        let tools = app.screen().id("id:tools-open").unwrap();
-        let tools_bounds = bounds_of(&app, tools);
-        app.press_key("tab").unwrap();
-        let focused = app.screen().id("id:tools-open").unwrap();
-        assert_eq!(
-            top_border(&borders, focused),
-            expected,
-            "the Tools wrench's Tab ring paints in {mode}"
-        );
-        assert_eq!(
-            bounds_of(&app, focused),
-            tools_bounds,
-            "the Tools wrench keeps its geometry when the ring appears in {mode}"
         );
 
         let gear = app.screen().id("id:settings-open").unwrap();
@@ -4403,10 +4427,10 @@ fn an_arrow_step_leaves_native_focus_so_enter_owns_the_cursor() {
         ring_color(riff_gui_nsh::theme::Palette::dark()),
     );
 
-    // Thirteen chrome slots, then the rail's first tab, Right into the pane
+    // Twelve chrome slots, then the rail's first tab, Right into the pane
     // and Down: the arrow cursor lands on Artists while the stale native
     // focus is still All Tracks.
-    for _ in 0..(13 + 1) {
+    for _ in 0..(12 + 1) {
         app.press_key("down").unwrap();
     }
     app.press_key("right").unwrap();
@@ -4697,11 +4721,11 @@ fn step_to_chrome(app: &mut Headless, index: usize) {
     }
 }
 
-/// Steps from nothing through the thirteen chrome slots, the left rail's
+/// Steps from nothing through the twelve chrome slots, the left rail's
 /// first tab and the pane's first row into the flat stage, then down to
 /// `row`.
 fn focus_flat_row(app: &mut Headless, row: usize) {
-    for _ in 0..(13 + 1) {
+    for _ in 0..(12 + 1) {
         app.press_key("down").unwrap();
     }
     app.press_key("right").unwrap();
@@ -4921,7 +4945,7 @@ fn enter_on_the_settings_slot_opens_settings() {
     let mut app = Headless::start(actions_desktop()).unwrap();
     app.wait_for("id:player-bar").unwrap();
 
-    step_to_chrome(&mut app, 12);
+    step_to_chrome(&mut app, 11);
     app.press_key("enter").unwrap();
     app.wait_for("id:settings")
         .expect("Enter on the Settings gear opens Settings");
@@ -5420,7 +5444,7 @@ fn open_playlist(app: &mut Headless) {
 fn focus_list_row(app: &mut Headless, row: usize) {
     app.press_key("escape").unwrap();
     app.press_key("escape").unwrap();
-    for _ in 0..(13 + 1) {
+    for _ in 0..(12 + 1) {
         app.press_key("down").unwrap();
     }
     app.press_key("right").unwrap();
@@ -6136,7 +6160,7 @@ fn has_focus_command(app: &Headless, id: NodeId) -> bool {
 fn opening_settings_from_the_keyboard_focuses_the_rail_and_a_pointer_open_does_not() {
     let mut app = Headless::start(actions_desktop()).unwrap();
     app.wait_for("id:player-bar").unwrap();
-    step_to_chrome(&mut app, 12);
+    step_to_chrome(&mut app, 11);
     app.clear_commands();
     app.press_key("enter").unwrap();
     app.wait_for("id:settings").unwrap();
@@ -6171,7 +6195,7 @@ fn opening_settings_from_the_keyboard_focuses_the_rail_and_a_pointer_open_does_n
 fn escape_closes_settings_and_enter_reopens_from_the_same_slot() {
     let mut app = Headless::start(actions_desktop()).unwrap();
     app.wait_for("id:player-bar").unwrap();
-    step_to_chrome(&mut app, 12);
+    step_to_chrome(&mut app, 11);
     app.press_key("enter").unwrap();
     app.wait_for("id:settings").unwrap();
 

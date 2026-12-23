@@ -182,6 +182,7 @@ pub(crate) fn rows_for(
         LeftTab::Library => library_rows(view),
         LeftTab::SmartLists => smart_list_rows(view, advanced, custom),
         LeftTab::Playlists => playlist_rows(view),
+        LeftTab::Duplicates => Vec::new(),
     }
 }
 
@@ -194,10 +195,14 @@ pub(crate) fn active_pane_rows(state: &UiState) -> Vec<NavRow> {
 }
 
 /// The pane row count the traversal's shape reads: zero while the pane is
-/// folded, so hidden rows cannot be focused.
+/// folded, so hidden rows cannot be focused. The Duplicates pane's rows are
+/// its Duplicate Groups, in the same shared cursor slot.
 pub(crate) fn pane_row_count(state: &UiState) -> usize {
     if !state.left_pane_open.get() {
         return 0;
+    }
+    if state.left_tab.get() == LeftTab::Duplicates {
+        return state.duplicates.get().groups.len();
     }
     active_pane_rows(state).len()
 }
@@ -219,12 +224,15 @@ pub fn pane(model: Stored<UiModel>, state: UiState, focus: Focus) -> AnyElement 
         LeftTab::Library => library_pane(model, state, focus).into_element(),
         LeftTab::SmartLists => smart_lists_pane(model, state, focus).into_element(),
         LeftTab::Playlists => playlists_pane(model, state, focus).into_element(),
+        LeftTab::Duplicates => {
+            crate::screens::duplicate_tracks::pane(model, state, focus).into_element()
+        }
     }
 }
 
 /// The shared pane shell: 280 px of `Wall` surface with a right hairline and
 /// the scrolling body as its only child.
-fn pane_shell(
+pub(crate) fn pane_shell(
     palette: Signal<Palette>,
     test_id: &'static str,
     body: impl IntoElement,
@@ -499,11 +507,10 @@ fn nav_row(
     let id = row_id(&row);
     let label = row.label.clone();
     let active_target = row.target.clone();
-    let active = move || is_active(state.nav.get(), state.duplicate_open.get(), &active_target);
+    let active = move || is_active(state.nav.get(), &active_target);
     let hover_active = active.clone();
     let label_target = row.target.clone();
-    let label_active =
-        move || is_active(state.nav.get(), state.duplicate_open.get(), &label_target);
+    let label_active = move || is_active(state.nav.get(), &label_target);
     let selected_a11y = active.clone();
     let press_target = row.target.clone();
     let menu_target = row.target.clone();
@@ -612,10 +619,7 @@ fn custom_list_menu(model: Stored<UiModel>, state: UiState, id: PlaylistId, at: 
 /// browse mode does and no list is opened over it; a list row while the
 /// Library view stands and that list is the one opened. No row is active
 /// while Settings stands, whatever list was left open behind it.
-fn is_active(nav: NavView, duplicate_open: bool, target: &SidebarTarget) -> bool {
-    if duplicate_open {
-        return false;
-    }
+fn is_active(nav: NavView, target: &SidebarTarget) -> bool {
     match target {
         SidebarTarget::Section(section) => {
             nav.view_mode == ViewMode::Library
@@ -644,9 +648,17 @@ fn is_active(nav: NavView, duplicate_open: bool, target: &SidebarTarget) -> bool
 }
 
 /// The focused row's activation, the key map's Enter and Space on a
-/// sidebar row: the same write the row's press makes.
+/// sidebar row: the same write the row's press makes. In the Duplicates pane
+/// the row is a Duplicate Group index.
 pub(crate) fn activate(model: Stored<UiModel>, at: usize) {
     let state = model.with(|m| m.signals());
+    if state.left_tab.get_untracked() == LeftTab::Duplicates {
+        let len = state.duplicates.get_untracked().groups.len();
+        if at < len {
+            state.duplicate_selected.set(at);
+        }
+        return;
+    }
     let rows = active_pane_rows(&state);
     if let Some(row) = rows.into_iter().nth(at) {
         apply(model, row.target);
@@ -669,11 +681,9 @@ pub(crate) fn apply(model: Stored<UiModel>, target: SidebarTarget) {
     if crate::shell::tool_tabs::guard_dirty_drafts(state) {
         return;
     }
-    // Every row press closes the rule editor and the Duplicate Tracks
-    // occupant: they occupy the stage, and the row names the surface that
-    // takes it back.
+    // A row press closes the rule editor: the row names the surface that
+    // takes the stage back.
     crate::screens::smart_playlists::editor::close(state);
-    crate::screens::duplicate_tracks::close(state);
     match target {
         SidebarTarget::Section(section) => {
             select_library_target(model, state, |library| {

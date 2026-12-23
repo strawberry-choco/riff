@@ -140,7 +140,6 @@ fn right_flank(
         .pointer_events(PointerEvents::BoxNone)
         .child(details_toggle(model, state, palette))
         .child(shortcuts_button(model, state, *search, focus, palette))
-        .child(tools_button(model, state, *search, focus, palette))
         .child(settings_button(model, state, *search, focus, palette))
 }
 
@@ -208,42 +207,6 @@ fn shortcuts_button(
     tab_ring(ring(button, ChromeSlot::Shortcuts, focus, palette), palette)
 }
 
-/// The Tools control: the wrench immediately left of the Settings gear. It
-/// opens the platform's floating popup menu anchored under the control, the
-/// one launcher for the Duplicate Tracks view; while that view shows, the
-/// glyph takes the same brand-ink active treatment the gear takes for
-/// Settings.
-fn tools_button(
-    model: Stored<UiModel>,
-    state: UiState,
-    search: ElementRef,
-    focus: super::Focus,
-    palette: Signal<Palette>,
-) -> impl IntoElement {
-    let tools = model.with(|m| m.tools);
-    let button = view()
-        .element_ref(&tools)
-        .on_press(move || actions::chrome(model, state, ChromeSlot::Tools, search))
-        .test_id("tools-open")
-        .label("Tools")
-        .accessibility_state(move || AccessibilityState {
-            selected: state.duplicate_open.get(),
-            ..AccessibilityState::default()
-        })
-        .p(px(tokens::SPACE_XS))
-        .rounded(px(tokens::RADIUS_SM))
-        .hover_wash()
-        .hover(|s| s.bg(move || palette.get().row_hover))
-        .child(icon(Icon::Wrench, tokens::ICON_CHROME, move || {
-            if state.duplicate_open.get() {
-                palette.get().brand_ink
-            } else {
-                palette.get().ink_2
-            }
-        }));
-    tab_ring(ring(button, ChromeSlot::Tools, focus, palette), palette)
-}
-
 /// The Settings control: the gear alone at the bar's right end, the
 /// affordance the sidebar footer used to carry. Its glyph takes the brand
 /// ink while Settings stands, so the chrome names the open surface even
@@ -260,8 +223,7 @@ fn settings_button(
         .test_id("settings-open")
         .label("Settings")
         .accessibility_state(move || AccessibilityState {
-            selected: state.nav.get().view_mode == ViewMode::Settings
-                && !state.duplicate_open.get(),
+            selected: state.nav.get().view_mode == ViewMode::Settings,
             ..AccessibilityState::default()
         })
         .p(px(tokens::SPACE_XS))
@@ -269,7 +231,7 @@ fn settings_button(
         .hover_wash()
         .hover(|s| s.bg(move || palette.get().row_hover))
         .child(icon(Icon::Settings, tokens::ICON_CHROME, move || {
-            if state.nav.get().view_mode == ViewMode::Settings && !state.duplicate_open.get() {
+            if state.nav.get().view_mode == ViewMode::Settings {
                 palette.get().brand_ink
             } else {
                 palette.get().ink_2

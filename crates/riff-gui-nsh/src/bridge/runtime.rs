@@ -89,6 +89,7 @@ impl UiModel {
         let active = LeftTab::from_id(&flags.left_tool_active).unwrap_or_default();
         state.left_tab.set(active);
         state.left_pane_open.set(flags.left_tool_open);
+        state.properties_open.set(flags.properties_open);
 
         // An active Smart Lists tab opens its default built-in list before
         // the first paint, so the stage and the pump's detail read agree

@@ -188,6 +188,7 @@ pub(crate) fn persist_layout(model: Stored<UiModel>, state: UiState) {
     let order = LeftTab::encode_order(&state.left_tool_order.get_untracked());
     let active = state.left_tab.get_untracked();
     let open = state.left_pane_open.get_untracked();
+    let properties_open = state.properties_open.get_untracked();
     model.with(|m| {
         let mut library = m.rt.library.lock_or_recover();
         library.ui_flags.left_tool_order = order;
@@ -195,18 +196,22 @@ pub(crate) fn persist_layout(model: Stored<UiModel>, state: UiState) {
             .id()
             .clone_into(&mut library.ui_flags.left_tool_active);
         library.ui_flags.left_tool_open = open;
+        library.ui_flags.properties_open = properties_open;
     });
 }
 
-/// Whether a dirty smart-rule draft or dirty tag draft blocks a tab or view
-/// switch. The existing discard bands own the question; the switch stands
-/// still until they answer.
+/// Whether an unsaved smart-rule draft or an open tag edit blocks a tab or
+/// view switch. The existing discard bands own the question; the switch
+/// stands still until they answer.
 pub(crate) fn guard_dirty_drafts(state: UiState) -> bool {
     if crate::screens::smart_playlists::editor::has_unsaved_draft(state) {
         state.smart_confirm_discard.set(true);
         return true;
     }
-    if crate::screens::inspector::tag_editor::has_dirty_draft(state) {
+    if state.tag_edit.get_untracked().is_some() {
+        // Any open tag edit — dirty or clean — stays Properties' content
+        // until the discard guard resolves; a view or tab switch never
+        // silently drops the session.
         if !state.tag_confirm_discard.get_untracked() {
             state.tag_pending_target.set(None);
             state.tag_confirm_discard.set(true);

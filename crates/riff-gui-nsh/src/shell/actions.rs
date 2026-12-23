@@ -77,23 +77,6 @@ fn open_tools_menu(model: Stored<UiModel>, state: UiState) {
     });
 }
 
-/// Toggle the inspector for the live selection. The title bar's Details
-/// control and Ctrl+I call this, so the panel has one open and close path
-/// outside the selection writes.
-pub(crate) fn toggle_inspector(model: Stored<UiModel>, state: UiState) {
-    let selected = state.selection.get_untracked().is_some()
-        || !state.nav.get_untracked().browser_path.is_empty();
-    if !selected {
-        return;
-    }
-    if state.inspector_open.get_untracked() {
-        crate::screens::inspector::tag_editor::cancel(model);
-        state.inspector_open.set(false);
-    } else {
-        state.inspector_open.set(true);
-    }
-}
-
 /// What the primary control does. The one classification both consumers
 /// read: the press below dispatches it, and the player bar's face maps it to
 /// its glyph and label.

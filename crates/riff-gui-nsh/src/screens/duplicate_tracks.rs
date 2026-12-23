@@ -205,7 +205,7 @@ pub fn screen(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl Into
                 columns(model, state, focus, groups_list, tracks_list).into_element()
             }
         }));
-    crate::screens::library::browse::stage_frame(model, state, "duplicate-stage", column)
+    crate::screens::library::browse::stage_frame(palette, "duplicate-stage", column)
 }
 
 /// The selected group's index, clamped to the current group list.

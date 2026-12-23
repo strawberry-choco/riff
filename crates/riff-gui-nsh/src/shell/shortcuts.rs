@@ -128,13 +128,9 @@ pub(crate) const REMOVE: Shortcut = key(
     "Remove the focused playlist entry or Up Next row",
 );
 
-/// Show or hide the inspector for the current selection (`Ctrl+I`).
-pub(crate) const INSPECTOR: Shortcut = key(
-    Group::Global,
-    "ctrl+i",
-    "Ctrl+I",
-    "Show or hide the inspector",
-);
+/// Show or hide the Properties pane (`Ctrl+I`).
+pub(crate) const INSPECTOR: Shortcut =
+    key(Group::Global, "ctrl+i", "Ctrl+I", "Show or hide Properties");
 
 /// Play the focused upcoming queue row now (`Enter`).
 pub(crate) const QUEUE_PLAY: Shortcut = key(

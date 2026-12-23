@@ -491,6 +491,14 @@ fn flow_desktop() -> EngineConfig {
     config
 }
 
+/// Open Properties through its right-rail tab when folded.
+fn open_properties(app: &mut Headless) {
+    if !app.screen().matches("id:inspector").unwrap_or(false) {
+        app.press("id:rail-tab-properties").unwrap();
+        app.wait_for("id:inspector").unwrap();
+    }
+}
+
 /// Wait for the shell's laid-out box to take the viewport's new width, so the
 /// root's resize observer has run before a step that reads the narrow flag.
 fn wait_for_layout_width(app: &mut Headless, test_id: &str, width: f32) {
@@ -667,6 +675,7 @@ fn a_dirty_smart_editor_blocks_a_tab_switch() {
 fn a_dirty_tag_draft_blocks_a_tab_switch() {
     let mut app = Headless::start(flow_desktop()).unwrap();
     app.wait_for("id:track-row").unwrap();
+    open_properties(&mut app);
     app.press("id:track-row >> nth=0").unwrap();
     app.wait_for("id:tag-edit-open").unwrap();
     app.press("id:tag-edit-open").unwrap();
@@ -829,6 +838,7 @@ fn a_favorite_rule_commits_yes_from_the_boolean_control() {
 fn a_tag_edit_submits_one_request() {
     let mut app = Headless::start(flow_desktop()).unwrap();
     app.wait_for("id:track-row").unwrap();
+    open_properties(&mut app);
 
     app.press("id:track-row >> nth=0").unwrap();
     app.wait_for("id:tag-edit-open").unwrap();
@@ -847,6 +857,7 @@ fn a_tag_edit_submits_one_request() {
 fn the_tag_editor_shows_each_selections_values() {
     let mut app = Headless::start(flow_desktop()).unwrap();
     app.wait_for("id:track-row").unwrap();
+    open_properties(&mut app);
 
     app.press("id:track-row >> nth=0").unwrap();
     app.wait_for("id:tag-edit-open").unwrap();
@@ -873,7 +884,7 @@ fn the_tag_editor_shows_each_selections_values() {
 }
 
 #[test]
-fn the_narrow_window_opens_the_inspector_only_from_details() {
+fn the_narrow_window_keeps_properties_folded_until_explicitly_opened() {
     let mut app = Headless::start(flow_desktop()).unwrap();
     app.wait_for("id:track-row").unwrap();
 
@@ -881,21 +892,24 @@ fn the_narrow_window_opens_the_inspector_only_from_details() {
     wait_for_layout_width(&mut app, "shell", 800.0);
 
     app.press("id:track-row >> nth=0").unwrap();
-    app.wait_for("id:details-toggle")
-        .expect("the selection mounts the Details control");
+    assert_eq!(
+        app.screen().count("id:details-toggle").unwrap(),
+        0,
+        "the title bar's Details control is gone"
+    );
     assert_eq!(
         app.screen().count("id:inspector").unwrap(),
         0,
-        "a row press does not squeeze the listing into a 196 px strip"
+        "a row press does not open the folded Properties pane"
     );
 
-    app.press("id:details-toggle").unwrap();
+    app.press("id:rail-tab-properties").unwrap();
     app.wait_for("id:inspector")
-        .expect("Details opens the panel explicitly");
+        .expect("the Properties tab opens the pane explicitly");
 
-    app.press("id:details-toggle").unwrap();
+    app.press("id:rail-tab-properties").unwrap();
     app.wait_for_gone("id:inspector", Duration::from_secs(2))
-        .expect("a second press hides the panel");
+        .expect("a second press folds the pane");
 }
 
 /// Gain and peak start behind the disclosure; opening it mounts fields 7-10
@@ -904,6 +918,7 @@ fn the_narrow_window_opens_the_inspector_only_from_details() {
 fn the_measurement_fields_open_from_their_disclosure() {
     let mut app = Headless::start(flow_desktop()).unwrap();
     app.wait_for("id:track-row").unwrap();
+    open_properties(&mut app);
 
     app.press("id:track-row >> nth=0").unwrap();
     app.wait_for("id:tag-edit-open").unwrap();
@@ -936,9 +951,8 @@ fn the_tag_editor_footer_stays_inside_the_narrow_window() {
     app.set_viewport(size(px(800.0), px(600.0))).unwrap();
     wait_for_layout_width(&mut app, "shell", 800.0);
 
+    open_properties(&mut app);
     app.press("id:track-row >> nth=0").unwrap();
-    app.wait_for("id:details-toggle").unwrap();
-    app.press("id:details-toggle").unwrap();
     app.wait_for("id:inspector").unwrap();
     app.wait_for("id:tag-edit-open").unwrap();
     app.press("id:tag-edit-open").unwrap();
@@ -982,6 +996,7 @@ fn the_tag_editor_footer_stays_inside_the_narrow_window() {
 fn edit_tags_on_the_open_track_keeps_its_draft_and_fields_together() {
     let mut app = Headless::start(flow_desktop()).unwrap();
     app.wait_for("id:track-row").unwrap();
+    open_properties(&mut app);
 
     app.press("id:track-row >> nth=0").unwrap();
     app.wait_for("id:tag-edit-open").unwrap();
@@ -1013,6 +1028,7 @@ fn an_album_tag_edit_saves_every_track() {
     app.press("id:nav-albums").unwrap();
     app.wait_for("id:column-albums >> label:Probe Album")
         .unwrap();
+    open_properties(&mut app);
     app.press("id:column-albums >> id:entity-row").unwrap();
     app.wait_for("id:column-tracks >> text:Probe One").unwrap();
     app.wait_for("id:inspector >> text:Probe Album").unwrap();
@@ -1048,6 +1064,7 @@ fn a_dirty_tag_draft_asks_before_the_selection_move_discards_it() {
     app.press("id:nav-albums").unwrap();
     app.wait_for("id:column-albums >> label:Probe Album")
         .unwrap();
+    open_properties(&mut app);
     app.press("id:column-albums >> id:entity-row").unwrap();
     app.wait_for("id:column-tracks >> text:Probe One").unwrap();
     app.wait_for("id:tag-edit-open").unwrap();
@@ -1102,6 +1119,7 @@ fn a_dirty_tag_draft_asks_before_the_selection_move_discards_it() {
 fn edit_tags_on_another_row_asks_before_it_replaces_the_draft() {
     let mut app = Headless::start(flow_desktop()).unwrap();
     app.wait_for("id:track-row").unwrap();
+    open_properties(&mut app);
 
     app.press("id:track-row >> nth=0").unwrap();
     app.wait_for("id:tag-edit-open").unwrap();
@@ -1137,6 +1155,7 @@ fn edit_tags_on_another_row_asks_before_it_replaces_the_draft() {
 fn a_single_track_tag_save_settles_one_success_toast() {
     let mut app = Headless::start(flow_desktop()).unwrap();
     app.wait_for("id:track-row").unwrap();
+    open_properties(&mut app);
 
     app.press("id:track-row >> nth=0").unwrap();
     app.wait_for("id:tag-edit-open").unwrap();
@@ -1166,6 +1185,7 @@ fn an_album_tag_save_settles_one_toast_for_the_whole_batch() {
     app.press("id:nav-albums").unwrap();
     app.wait_for("id:column-albums >> label:Probe Album")
         .unwrap();
+    open_properties(&mut app);
     app.press("id:column-albums >> id:entity-row").unwrap();
     app.wait_for("id:inspector >> text:Probe Album").unwrap();
     app.press("id:tag-edit-open").unwrap();
@@ -1195,6 +1215,7 @@ fn an_album_tag_save_settles_one_toast_for_the_whole_batch() {
 fn a_failed_tag_save_reports_the_reason_and_keeps_the_editor_open() {
     let mut app = Headless::start(flow_desktop()).unwrap();
     app.wait_for("id:track-row").unwrap();
+    open_properties(&mut app);
 
     app.press("id:track-row >> nth=0").unwrap();
     app.wait_for("id:tag-edit-open").unwrap();
@@ -1221,6 +1242,7 @@ fn a_failed_tag_save_reports_the_reason_and_keeps_the_editor_open() {
 fn a_tag_batch_settles_after_the_inspector_closes() {
     let mut app = Headless::start(flow_desktop()).unwrap();
     app.wait_for("id:track-row").unwrap();
+    open_properties(&mut app);
 
     app.press("id:track-row >> nth=0").unwrap();
     app.wait_for("id:tag-edit-open").unwrap();
@@ -1254,6 +1276,7 @@ fn a_tag_batch_settles_after_the_inspector_closes() {
 fn a_settled_batch_does_not_close_the_same_target_reopened() {
     let mut app = Headless::start(flow_desktop()).unwrap();
     app.wait_for("id:track-row").unwrap();
+    open_properties(&mut app);
 
     app.press("id:track-row >> nth=0").unwrap();
     app.wait_for("id:tag-edit-open").unwrap();
@@ -1300,6 +1323,7 @@ fn a_settled_batch_does_not_close_the_same_target_reopened() {
 fn a_settled_batch_does_not_close_a_reopened_editor() {
     let mut app = Headless::start(flow_desktop()).unwrap();
     app.wait_for("id:track-row").unwrap();
+    open_properties(&mut app);
 
     app.press("id:track-row >> nth=0").unwrap();
     app.wait_for("id:tag-edit-open").unwrap();
@@ -1337,6 +1361,149 @@ fn a_settled_batch_does_not_close_a_reopened_editor() {
         |screen| screen.input_text("id:tag-field-0").ok().flatten() == Some("Probe Two"),
     )
     .unwrap();
+}
+
+/// The Properties pane keeps its frame on unsupported views and shows only
+/// the `Select track` placeholder there; returning to a supported view
+/// restores the selected track's readout.
+#[test]
+fn properties_shows_the_placeholder_on_unsupported_views_and_restores_the_readout() {
+    let mut app = Headless::start(flow_desktop()).unwrap();
+    app.wait_for("id:track-row").unwrap();
+    app.press("id:rail-tab-properties").unwrap();
+    app.wait_for("id:inspector").unwrap();
+    app.wait_for("id:inspector-placeholder").unwrap();
+    app.wait_for("text:Select track").unwrap();
+    app.wait_for("id:inspector-header >> text:PROPERTIES")
+        .expect("an empty pane names itself PROPERTIES");
+    assert_eq!(
+        app.screen().count("id:inspector-title").unwrap(),
+        0,
+        "the placeholder shows no readout"
+    );
+
+    app.press("id:track-row >> nth=0").unwrap();
+    app.wait_for("id:inspector >> text:Probe One").unwrap();
+    app.wait_for("id:inspector-header >> text:TRACK").unwrap();
+    assert_eq!(
+        app.screen().count("id:inspector-placeholder").unwrap(),
+        0,
+        "the selected track replaces the placeholder"
+    );
+
+    // Settings is unsupported: the pane stays mounted with the placeholder
+    // and header fallback even though a selection exists.
+    app.press("id:settings-open").unwrap();
+    app.wait_for("id:settings").unwrap();
+    app.wait_for("id:inspector").unwrap();
+    app.wait_for("id:inspector-placeholder").unwrap();
+    app.wait_for("id:inspector-header >> text:PROPERTIES")
+        .unwrap();
+    assert_eq!(
+        app.screen().count("id:inspector-title").unwrap(),
+        0,
+        "Settings shows no selection readout"
+    );
+    app.press_key("escape").unwrap();
+    app.wait_for("id:track-list").unwrap();
+    app.wait_for("id:inspector >> text:Probe One")
+        .expect("returning to Library restores the readout");
+    app.wait_for("id:inspector-header >> text:TRACK").unwrap();
+
+    // Now Playing is unsupported too, and closing it restores the readout.
+    app.press("id:now-playing-toggle").unwrap();
+    app.wait_for("id:now-playing").unwrap();
+    app.wait_for("id:inspector-placeholder").unwrap();
+    app.wait_for("id:inspector-header >> text:PROPERTIES")
+        .unwrap();
+    assert_eq!(app.screen().count("id:inspector-title").unwrap(), 0);
+    app.press("id:now-playing-close").unwrap();
+    app.wait_for_gone("id:now-playing", Duration::from_secs(2))
+        .unwrap();
+    app.wait_for("id:inspector >> text:Probe One").unwrap();
+    app.wait_for("id:inspector-header >> text:TRACK").unwrap();
+
+    // The Smart Playlist editor is unsupported; the Smart Lists stage that
+    // returns after Back is supported.
+    app.press("id:rail-tab-smart-lists").unwrap();
+    app.wait_for("id:smart-lists-pane").unwrap();
+    app.press("id:smart-list-create").unwrap();
+    app.wait_for("id:smart-editor").unwrap();
+    app.wait_for("id:inspector-placeholder").unwrap();
+    app.wait_for("id:inspector-header >> text:PROPERTIES")
+        .unwrap();
+    assert_eq!(app.screen().count("id:inspector-title").unwrap(), 0);
+    app.press("id:smart-back").unwrap();
+    app.wait_for_gone("id:smart-editor", Duration::from_secs(2))
+        .unwrap();
+    app.wait_for("id:inspector >> text:Probe One")
+        .expect("the supported Smart Lists stage restores the readout");
+    app.wait_for("id:inspector-header >> text:TRACK").unwrap();
+}
+
+/// An in-progress tag edit stays Properties' content across a tab switch:
+/// even a clean session asks through the existing discard guard instead of
+/// silently disappearing, and Keep editing leaves the editor mounted.
+#[test]
+fn an_in_progress_tag_edit_is_guarded_on_a_tab_switch() {
+    let mut app = Headless::start(flow_desktop()).unwrap();
+    app.wait_for("id:track-row").unwrap();
+    open_properties(&mut app);
+    app.press("id:track-row >> nth=0").unwrap();
+    app.wait_for("id:tag-edit-open").unwrap();
+    app.press("id:tag-edit-open").unwrap();
+    app.wait_for("id:tag-editor").unwrap();
+
+    app.press("id:rail-tab-smart-lists").unwrap();
+    app.wait_for("id:tag-discard-band")
+        .expect("a tab switch asks before dropping the open tag edit");
+    app.wait_for("id:tag-editor").unwrap();
+    assert!(
+        app.screen().selected("id:rail-tab-library").unwrap(),
+        "the tab switch waits for the discard guard"
+    );
+    app.press("id:tag-keep-editing").unwrap();
+    app.wait_for_gone("id:tag-discard-band", Duration::from_secs(2))
+        .unwrap();
+    app.wait_for("id:tag-editor").unwrap();
+    app.press("id:tag-cancel").unwrap();
+    app.wait_for_gone("id:tag-editor", Duration::from_secs(2))
+        .unwrap();
+}
+
+/// Opening Settings while a dirty tag draft exists keeps the editor and its
+/// typed value mounted as the Properties content; a view switch never drops
+/// the draft silently.
+#[test]
+fn a_dirty_tag_draft_stays_as_properties_content_across_a_view_switch() {
+    let mut app = Headless::start(flow_desktop()).unwrap();
+    app.wait_for("id:track-row").unwrap();
+    open_properties(&mut app);
+    app.press("id:track-row >> nth=0").unwrap();
+    app.wait_for("id:tag-edit-open").unwrap();
+    app.press("id:tag-edit-open").unwrap();
+    app.wait_for("id:tag-field-5").unwrap();
+    app.type_text("id:tag-field-5", "2001").unwrap();
+
+    app.press("id:settings-open").unwrap();
+    app.wait_for("id:settings").unwrap();
+    app.wait_for("id:tag-editor")
+        .expect("the open tag edit stays as Properties content over Settings");
+    assert_eq!(
+        app.screen().input_text("id:tag-field-5").unwrap(),
+        Some("2001"),
+        "the dirty draft keeps its typed year across the view switch"
+    );
+    assert_eq!(
+        app.screen().count("id:inspector-placeholder").unwrap(),
+        0,
+        "the editor takes precedence over the unsupported-view placeholder"
+    );
+    assert_eq!(
+        app.screen().count("id:inspector >> text:2001").unwrap(),
+        1,
+        "the typed value is still visible in the pane's field"
+    );
 }
 
 #[test]

@@ -75,10 +75,11 @@ pub fn panel(
     state: UiState,
     focus: Focus,
     row_refs: QueueRefs,
+    width: f32,
 ) -> impl IntoElement {
     let palette = state.palette;
     view()
-        .w(px(tokens::QUEUE_PANEL_W))
+        .w(px(width))
         .h(px(tokens::QUEUE_PANEL_H))
         .flex_col()
         .rounded(px(tokens::RADIUS_MD))

@@ -76,7 +76,7 @@ pub fn stage(
         },
     )
     .otherwise(move || tree(model, state, tree_ref, focus).into_element());
-    crate::screens::library::browse::stage_shell(model, state, listing)
+    crate::screens::library::browse::stage_shell(palette, listing)
 }
 
 /// The tree: one scrolling region painting the cached target list in display

@@ -272,17 +272,10 @@ pub struct UiState {
     /// control consumes it in its first layout, when its node exists; a
     /// pointer press clears it so a pointer open does not steal focus.
     pub now_playing_focus: Signal<u64>,
-    /// Whether the inspector column shows, while the library holds a
-    /// selection for it to read out. A row press opens it above the narrow
-    /// threshold and its close dismisses it — view state, so no store row
-    /// carries it: the inspector is a readout of a selection, never a panel
-    /// of its own.
-    pub inspector_open: Signal<bool>,
-    /// Whether the window is narrower than the inspector's explicit-open
-    /// threshold. The shell's layout observer writes it; the selection
-    /// writes read it so a row press opens the panel only when the listing
-    /// has room beside it.
-    pub(crate) inspector_narrow: Signal<bool>,
+    /// Whether the Properties pane shows beside the stage. The right tool
+    /// rail's tab and Ctrl+I toggle it; the sheet is view chrome, persisted
+    /// at the next frame-end Preferences diff through `UiFlags`.
+    pub properties_open: Signal<bool>,
     /// Whether the tag editor's four measurement fields are expanded. The
     /// disclosure starts closed, so a tag edit opens on the six tag fields
     /// a collector edits daily.
@@ -438,8 +431,7 @@ impl UiState {
             tag_session: signal(0),
             queue_open: signal(false),
             now_playing_focus: signal(0),
-            inspector_open: signal(true),
-            inspector_narrow: signal(false),
+            properties_open: signal(false),
             tag_measurements: signal(false),
             queue_clear_confirm: signal(false),
             custom_lists: signal(Arc::from([])),

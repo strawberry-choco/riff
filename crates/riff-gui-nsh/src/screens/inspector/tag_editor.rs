@@ -37,10 +37,9 @@ use crate::theme::type_roles::TypeRole;
 pub fn begin(model: Stored<UiModel>, target: TagEditTarget) {
     let state = model.with(|m| m.signals());
     // Editing tags is an explicit request for the editor's surface, so it
-    // reopens the inspector even at the narrow width where a row press stays
-    // closed. Without this a menu's Edit Tags would write a draft no visible
-    // panel could reach.
-    state.inspector_open.set(true);
+    // opens the Properties pane when folded. Without this a menu's Edit Tags
+    // would write a draft no visible panel could reach.
+    crate::screens::inspector::open(model, state);
     let open = state.tag_edit.get();
     if open.as_ref() == Some(&target) {
         // The open session owns the draft and the mounted inputs. Raising the
@@ -212,18 +211,6 @@ pub fn footer(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
 /// a field the user merely touched back to its value as an edit.
 pub(crate) fn draft_is_dirty(draft: &TagDraft, baseline: &TagDraft) -> bool {
     (0..TAG_FIELDS.len()).any(|index| draft.field(index) != baseline.field(index))
-}
-
-/// Whether an open tag-edit session holds typed changes a view switch would
-/// throw away. The tab and view switch guards ask through the existing tag
-/// discard band instead of silently dropping the editor.
-pub(crate) fn has_dirty_draft(state: UiState) -> bool {
-    if state.tag_edit.get_untracked().is_none() {
-        return false;
-    }
-    let draft = state.tag_draft.get_untracked();
-    let baseline = state.tag_baseline.get_untracked();
-    draft_is_dirty(&draft, &baseline)
 }
 
 /// The unsaved guard: a selection move with a dirty draft asks before the

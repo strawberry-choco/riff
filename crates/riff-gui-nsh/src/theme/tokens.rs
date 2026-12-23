@@ -170,21 +170,17 @@ pub const EDITOR_WELL_W: f32 = 200.0;
 /// The smart-list editor's name field: 480 px, wide enough for a real name
 /// without spanning the whole form.
 pub const EDITOR_NAME_W: f32 = 480.0;
-/// Width of the collapsible inspector (the former selection panel).
+/// Width of the Properties pane (the former selection panel).
 pub const INSPECTOR_WIDTH: f32 = 300.0;
-/// The window width below which the inspector stays closed until the
-/// Details control or Ctrl+I opens it: 1000 px, the narrowest width where
-/// the sidebar, a usable listing and the 300 px panel fit side by side.
-/// Above it the panel opens in flow on a selection and the browse columns
-/// compress proportionally; that rebalance is deliberate (DESIGN.md, The
-/// In-Flow Detail Rule).
-pub const INSPECTOR_NARROW_BELOW: f32 = 1000.0;
-/// The inspector cover's edge: 160 px, so the title and facts stay above
+/// The Properties cover's edge: 160 px, so the title and facts stay above
 /// the fold instead of starting under a 275 px picture.
 pub const INSPECTOR_COVER: f32 = 160.0;
-/// The inspector header's close target: 24 px square — the header's own
+/// The Properties header's close target: 24 px square — the header's own
 /// control box, around an [`ICON_INLINE`] glyph.
 pub const INSPECTOR_CLOSE: f32 = 24.0;
+/// The Properties header's height: the 24 px close target plus the header's
+/// vertical padding, held steady across readout, editor and placeholder.
+pub const PROPERTIES_HEADER_H: f32 = INSPECTOR_CLOSE + 2.0 * SPACE_MD;
 /// The widest a tooltip's bubble grows before its text wraps: 220 px, a
 /// gloss measured against the inspector's 300 px column rather than the
 /// window, so a bubble never outgrows the surface that raised it.

@@ -50,9 +50,9 @@ pub fn stage(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl IntoE
                 .map_or(0, |detail| detail.rows.len())
         },
     );
+    let palette = state.palette;
     crate::screens::library::browse::stage_frame(
-        model,
-        state,
+        palette,
         "playlist-stage",
         view()
             .flex_1()
@@ -67,11 +67,10 @@ pub fn stage(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl IntoE
 /// The Playlists stage with no playlist to show: `No playlists yet` with
 /// guidance and no action. The New Playlist control lives in the pane, so
 /// the stage never duplicates it.
-pub fn empty_stage(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
+pub fn empty_stage(_model: Stored<UiModel>, state: UiState) -> impl IntoElement {
     let palette = state.palette;
     crate::screens::library::browse::stage_frame(
-        model,
-        state,
+        palette,
         "playlists-empty-stage",
         view()
             .flex_1()

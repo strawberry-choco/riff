@@ -7880,14 +7880,14 @@ fn properties_open_restores_before_first_paint_and_commits_toggles() {
         .unwrap();
     app.press("id:read-store").unwrap();
     app.press("id:read-store").unwrap();
-    app.wait_for("text:tool-layout library,smart_lists,playlists library true false")
+    app.wait_for("text:tool-layout library,smart_lists,playlists,duplicates library true false")
         .expect("folding through the tab commits properties_open false");
 
     app.press_key("ctrl+i").unwrap();
     app.wait_for("id:inspector").unwrap();
     app.press("id:read-store").unwrap();
     app.press("id:read-store").unwrap();
-    app.wait_for("text:tool-layout library,smart_lists,playlists library true true")
+    app.wait_for("text:tool-layout library,smart_lists,playlists,duplicates library true true")
         .expect("Ctrl+I commits properties_open true");
 }
 

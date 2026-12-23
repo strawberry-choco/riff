@@ -140,6 +140,7 @@ fn tab_icon(tab: LeftTab) -> Icon {
         LeftTab::SmartLists => Icon::Sparkles,
         LeftTab::Playlists => Icon::List,
         LeftTab::Duplicates => Icon::Copy,
+        LeftTab::Settings => Icon::Settings,
     }
 }
 
@@ -164,6 +165,9 @@ pub(crate) fn activate(model: Stored<UiModel>, state: UiState, tab: LeftTab) {
     if tab == LeftTab::Duplicates {
         state.duplicate_return_tab.set(current);
     }
+    if tab == LeftTab::Settings {
+        state.settings_return_tab.set(current);
+    }
     state.left_tab.set(tab);
     state.left_pane_open.set(true);
     restore_tab(model, state, tab);
@@ -173,8 +177,18 @@ pub(crate) fn activate(model: Stored<UiModel>, state: UiState, tab: LeftTab) {
 /// Enter/Space on a traversal-focused rail tab: the same rules as the press.
 pub(crate) fn activate_at(model: Stored<UiModel>, state: UiState, at: usize) {
     let order = state.left_tool_order.get_untracked();
-    if let Some(tab) = order.get(at).copied() {
-        activate(model, state, tab);
+    let Some(tab) = order.get(at).copied() else {
+        return;
+    };
+    let before = state.left_tab.get_untracked();
+    let was_open = state.left_pane_open.get_untracked();
+    activate(model, state, tab);
+    if tab == LeftTab::Settings
+        && state.left_tab.get_untracked() == LeftTab::Settings
+        && state.left_pane_open.get_untracked()
+        && (before != LeftTab::Settings || !was_open)
+    {
+        state.focus_request.set(Some(Slot::Sidebar(0)));
     }
 }
 
@@ -360,6 +374,17 @@ fn restore_tab(model: Stored<UiModel>, state: UiState, tab: LeftTab) {
             nav_signal.set(nav);
             crate::screens::duplicate_tracks::refresh_projection(model, state);
         }
+        LeftTab::Settings => {
+            let nav_signal = state.nav;
+            let mut nav = nav_signal.get_untracked();
+            nav = model.with(|m| {
+                let mut library = m.rt.library.lock_or_recover();
+                library.view_mode = ViewMode::Settings;
+                crate::model::mirror_view_fields(&library, &mut nav);
+                nav
+            });
+            nav_signal.set(nav);
+        }
     }
 }
 
@@ -378,6 +403,71 @@ pub(crate) fn leave_duplicates(model: Stored<UiModel>, state: UiState) {
     state.left_tab.set(target);
     restore_tab(model, state, target);
     persist_layout(model, state);
+}
+
+/// Escape from Settings returns to the remembered navigation tab without
+/// changing the pane's folded state.
+pub(crate) fn leave_settings(model: Stored<UiModel>, state: UiState) {
+    if state.left_tab.get_untracked() != LeftTab::Settings {
+        return;
+    }
+    let remembered = state.settings_return_tab.get_untracked();
+    let target = if remembered == LeftTab::Settings {
+        LeftTab::Library
+    } else {
+        remembered
+    };
+    state.left_tab.set(target);
+    restore_tab(model, state, target);
+    persist_layout(model, state);
+}
+
+/// Open Settings on `page` (or its remembered page for `None`) from any
+/// surface: the active tab becomes Settings, its pane opens, and the
+/// session's view mode is synchronized with the tab. Returns whether the
+/// switch was allowed through the dirty-draft guard.
+pub(crate) fn open_settings(
+    model: Stored<UiModel>,
+    state: UiState,
+    page: Option<crate::model::SettingsPage>,
+) -> bool {
+    let current = state.left_tab.get_untracked();
+    if current != LeftTab::Settings && guard_dirty_drafts(state) {
+        return false;
+    }
+    if current != LeftTab::Settings {
+        crate::screens::smart_playlists::editor::close(state);
+        if current == LeftTab::Library {
+            remember_library_view(state);
+        }
+        state.settings_return_tab.set(current);
+        state.left_tab.set(LeftTab::Settings);
+    }
+    if let Some(page) = page {
+        state.settings_page.set(page);
+    }
+    state.left_pane_open.set(true);
+    let nav_signal = state.nav;
+    let mut nav = nav_signal.get_untracked();
+    nav = model.with(|m| {
+        let mut library = m.rt.library.lock_or_recover();
+        library.view_mode = ViewMode::Settings;
+        crate::model::mirror_view_fields(&library, &mut nav);
+        nav
+    });
+    nav_signal.set(nav);
+    persist_layout(model, state);
+    true
+}
+
+/// The view mode the active left tab's stage needs after a stage override
+/// (Now Playing) closes.
+pub(crate) fn active_tab_view_mode(state: UiState) -> ViewMode {
+    if state.left_tab.get_untracked() == LeftTab::Settings {
+        ViewMode::Settings
+    } else {
+        ViewMode::Library
+    }
 }
 
 /// Write a smart-list selection onto the stage: the Library view with the

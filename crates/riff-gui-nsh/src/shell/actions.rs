@@ -52,7 +52,6 @@ pub(crate) fn chrome(model: Stored<UiModel>, state: UiState, slot: ChromeSlot, s
                 .toggle_mute(&mut m.rt.playback.lock_or_recover());
         }),
         ChromeSlot::Shortcuts => super::sheet::open(state),
-        ChromeSlot::Settings => crate::screens::settings::open(model, state),
         ChromeSlot::Toast => crate::bridge::toasts::dismiss_newest(state),
     }
 }

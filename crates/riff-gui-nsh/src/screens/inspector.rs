@@ -264,16 +264,10 @@ pub(crate) fn open(model: Stored<UiModel>, state: UiState) {
 /// Tracks stage. Settings, Now Playing and the Smart Playlist editor always
 /// show the placeholder.
 fn supports_readout(state: UiState) -> bool {
-    if state.left_tab.get() == LeftTab::Duplicates
-        && state.nav.get().view_mode == ViewMode::Library
-        && !state.smart_editing.get()
-    {
-        return true;
-    }
-    if state.smart_editing.get() {
+    if state.smart_editing.get() || state.nav.get().view_mode != ViewMode::Library {
         return false;
     }
-    state.nav.get().view_mode == ViewMode::Library
+    state.left_tab.get() != LeftTab::Settings
 }
 
 /// The column: the header strip over the scrolling readout. The body keeps

@@ -350,7 +350,6 @@ fn the_token_scale_matches_the_egui_store() {
         ("TITLEBAR_H", tokens::TITLEBAR_H, 56.0),
         ("SIDEBAR_W", tokens::SIDEBAR_W, 280.0),
         ("COLUMN_WIDTH", tokens::COLUMN_WIDTH, 280.0),
-        ("SETTINGS_RAIL_W", tokens::SETTINGS_RAIL_W, 200.0),
         ("EDITOR_WELL_W", tokens::EDITOR_WELL_W, 200.0),
         ("INSPECTOR_WIDTH", tokens::INSPECTOR_WIDTH, 300.0),
         ("PLAYERBAR_H", tokens::PLAYERBAR_H, 88.0),

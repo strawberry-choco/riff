@@ -229,9 +229,6 @@ impl ShellBranch {
         if nav.view_mode == ViewMode::NowPlaying {
             return Self::NowPlaying;
         }
-        if nav.view_mode == ViewMode::Settings {
-            return Self::Settings;
-        }
         match left_tab {
             LeftTab::Library => {
                 if nav.browse_mode == BrowseMode::Folders {
@@ -250,6 +247,7 @@ impl ShellBranch {
                 _ => Self::PlaylistsEmpty,
             },
             LeftTab::Duplicates => Self::DuplicateTracks,
+            LeftTab::Settings => Self::Settings,
         }
     }
 }
@@ -498,14 +496,7 @@ fn keyboard(
             return;
         }
         let queue_was_open = state.queue_open.get_untracked();
-        // Settings has a keyboard-only open: the rail takes the focus. Every
-        // other slot runs the control's own action; the queue toggle then
-        // lands the cursor on the segment's first row.
-        if slot == super::ChromeSlot::Settings {
-            crate::screens::settings::open_keyboard(model, state);
-        } else {
-            actions::chrome(model, state, slot, search);
-        }
+        actions::chrome(model, state, slot, search);
         if slot == super::ChromeSlot::Queue && !queue_was_open {
             focus.set(Some(super::Slot::Queue(0)));
             anchor.focus();

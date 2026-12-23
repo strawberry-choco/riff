@@ -33,15 +33,14 @@ pub(crate) enum ChromeSlot {
     Mute,
     Expand,
     Shortcuts,
-    Settings,
     Toast,
 }
 
 impl ChromeSlot {
     /// Every chrome control, in paint order — the order the cursor walks.
-    /// The bars paint the slots up to `Settings`; the stack's `Toast` slot
+    /// The bars paint the slots up to `Shortcuts`; the stack's `Toast` slot
     /// is appended after them.
-    pub(crate) const ALL: [Self; 14] = [
+    pub(crate) const ALL: [Self; 13] = [
         Self::Search,
         Self::Info,
         Self::Previous,
@@ -54,7 +53,6 @@ impl ChromeSlot {
         Self::Mute,
         Self::Expand,
         Self::Shortcuts,
-        Self::Settings,
         Self::Toast,
     ];
 }
@@ -204,6 +202,7 @@ pub(crate) fn shape(state: &UiState) -> Shape {
                     ]
                 }
             }
+            LeftTab::Settings => Vec::new(),
         }
     };
     let toast = !state.toasts.get().is_empty();
@@ -487,7 +486,7 @@ mod tests {
     fn base_shape() -> Shape {
         Shape {
             chrome: chrome_slots(false, false, false),
-            rail_tabs: 4,
+            rail_tabs: 5,
             sidebar_rows: 3,
             right_rail_tabs: 1,
             stage: vec![3],
@@ -511,19 +510,18 @@ mod tests {
                 ChromeSlot::Mute,
                 ChromeSlot::Expand,
                 ChromeSlot::Shortcuts,
-                ChromeSlot::Settings,
             ]
         );
-        assert_eq!(chrome_slots(false, false, false).len(), 12);
-        assert_eq!(chrome_slots(true, false, false).len(), 13);
-        assert_eq!(chrome_slots(false, true, false).len(), 11);
+        assert_eq!(chrome_slots(false, false, false).len(), 11);
+        assert_eq!(chrome_slots(true, false, false).len(), 12);
+        assert_eq!(chrome_slots(false, true, false).len(), 10);
         assert_eq!(
             chrome_slots(false, false, true).last().copied(),
             Some(ChromeSlot::Toast),
-            "the toast slot is appended after Settings"
+            "the toast slot is appended after Shortcuts"
         );
-        assert_eq!(chrome_slots(false, false, true).len(), 13);
-        assert_eq!(chrome_slots(true, true, true).len(), 13);
+        assert_eq!(chrome_slots(false, false, true).len(), 12);
+        assert_eq!(chrome_slots(true, true, true).len(), 12);
         assert_eq!(
             chrome_slots(true, false, false)[5],
             ChromeSlot::Stop,
@@ -541,19 +539,23 @@ mod tests {
             Some(Slot::Chrome(ChromeSlot::Search))
         );
         assert_eq!(
-            step(Some(Slot::Chrome(ChromeSlot::Settings)), Dir::Down, &shape),
+            step(Some(Slot::Chrome(ChromeSlot::Shortcuts)), Dir::Down, &shape),
             Some(Slot::Chrome(ChromeSlot::Search))
         );
         assert_eq!(
             step(Some(Slot::Chrome(ChromeSlot::Search)), Dir::Up, &shape),
-            Some(Slot::Chrome(ChromeSlot::Settings))
+            Some(Slot::Chrome(ChromeSlot::Shortcuts))
         );
         assert_eq!(
             step(Some(Slot::Chrome(ChromeSlot::Search)), Dir::Left, &shape),
-            Some(Slot::Chrome(ChromeSlot::Settings))
+            Some(Slot::Chrome(ChromeSlot::Shortcuts))
         );
         assert_eq!(
-            step(Some(Slot::Chrome(ChromeSlot::Settings)), Dir::Right, &shape),
+            step(
+                Some(Slot::Chrome(ChromeSlot::Shortcuts)),
+                Dir::Right,
+                &shape
+            ),
             Some(Slot::Chrome(ChromeSlot::Search))
         );
     }
@@ -562,20 +564,20 @@ mod tests {
     fn the_chrome_hands_off_to_the_rail_and_the_rail_to_the_pane() {
         let shape = base_shape();
         assert_eq!(
-            step(Some(Slot::Chrome(ChromeSlot::Settings)), Dir::Down, &shape),
+            step(Some(Slot::Chrome(ChromeSlot::Shortcuts)), Dir::Down, &shape),
             Some(Slot::Rail(0))
         );
         assert_eq!(
             step(Some(Slot::Chrome(ChromeSlot::Search)), Dir::Up, &shape),
-            Some(Slot::Chrome(ChromeSlot::Settings))
+            Some(Slot::Chrome(ChromeSlot::Shortcuts))
         );
         assert_eq!(
-            step(Some(Slot::Rail(3)), Dir::Down, &shape),
+            step(Some(Slot::Rail(4)), Dir::Down, &shape),
             Some(Slot::Rail(0))
         );
         assert_eq!(
             step(Some(Slot::Rail(0)), Dir::Up, &shape),
-            Some(Slot::Rail(3))
+            Some(Slot::Rail(4))
         );
         assert_eq!(
             step(Some(Slot::Rail(1)), Dir::Right, &shape),
@@ -643,7 +645,7 @@ mod tests {
     fn the_sidebar_wraps_and_enters_the_last_stage_column() {
         let shape = Shape {
             chrome: chrome_slots(false, false, false),
-            rail_tabs: 4,
+            rail_tabs: 5,
             sidebar_rows: 3,
             right_rail_tabs: 1,
             stage: vec![2, 0, 4],
@@ -696,7 +698,7 @@ mod tests {
     fn the_stage_wraps_within_its_column_and_skips_empty_columns() {
         let shape = Shape {
             chrome: chrome_slots(false, false, false),
-            rail_tabs: 4,
+            rail_tabs: 5,
             sidebar_rows: 3,
             right_rail_tabs: 1,
             stage: vec![2, 0, 4],
@@ -806,7 +808,7 @@ mod tests {
             normalize(Some(Slot::Sidebar(9)), &shape),
             Some(Slot::Sidebar(2))
         );
-        assert_eq!(normalize(Some(Slot::Rail(9)), &shape), Some(Slot::Rail(3)));
+        assert_eq!(normalize(Some(Slot::Rail(9)), &shape), Some(Slot::Rail(4)));
         assert_eq!(
             normalize(Some(Slot::RightRail(0)), &shape),
             Some(Slot::RightRail(0))
@@ -837,7 +839,7 @@ mod tests {
     fn normalize_clamps_a_shrunk_or_emptied_stage() {
         let shape = Shape {
             chrome: chrome_slots(false, false, false),
-            rail_tabs: 4,
+            rail_tabs: 5,
             sidebar_rows: 3,
             right_rail_tabs: 1,
             stage: vec![0, 2, 0],

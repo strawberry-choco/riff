@@ -105,6 +105,17 @@ impl UiModel {
                 state.smart_list_selection.set(selection);
                 Some(opened)
             }
+            LeftTab::Settings => {
+                let mut nav = state.nav.get_untracked();
+                nav = {
+                    let mut library = rt.library.lock_or_recover();
+                    library.view_mode = ViewMode::Settings;
+                    crate::model::mirror_view_fields(&library, &mut nav);
+                    nav
+                };
+                state.nav.set(nav);
+                None
+            }
             LeftTab::Library | LeftTab::Playlists | LeftTab::Duplicates => None,
         };
 

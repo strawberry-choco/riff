@@ -352,11 +352,6 @@ pub struct UiState {
     pub library_add_draft: Signal<String>,
     pub settings_status: Signal<Option<String>>,
     pub clear_confirm: Signal<bool>,
-    /// A clock the keyboard's Settings opener bumps: the screen's focus
-    /// effect sees the new value and moves the focus to the rail's first
-    /// row. Pointer openings never write it, so a click keeps the focus
-    /// where the pointer put it.
-    pub settings_focus: Signal<u64>,
     /// The thumbnail cache clear's settled outcome, and the `ReplayGain`
     /// pass's progress and settled report.
     pub cache_status: Signal<Option<String>>,
@@ -377,6 +372,9 @@ pub struct UiState {
     /// The navigation tab an Escape from the Duplicates tool returns to.
     /// Session state only; Library when the tool was restored directly.
     pub duplicate_return_tab: Signal<LeftTab>,
+    /// The navigation tab an Escape from the Settings tool returns to.
+    /// Session state only; Library when the tool was restored directly.
+    pub settings_return_tab: Signal<LeftTab>,
     /// The Duplicate Tracks projection (groups + coverage) for the active
     /// scope, as the pump or an immediate refresh last read it.
     pub duplicates: Signal<DuplicateView>,
@@ -467,7 +465,6 @@ impl UiState {
             library_add_draft: signal(String::new()),
             settings_status: signal(None),
             clear_confirm: signal(false),
-            settings_focus: signal(0),
             cache_status: signal(None),
             pass_progress: signal((0, 0)),
             pass_status: signal(None),
@@ -477,6 +474,7 @@ impl UiState {
             duplicate_scope: signal(None),
             duplicate_selected: signal(0),
             duplicate_return_tab: signal(LeftTab::default()),
+            settings_return_tab: signal(LeftTab::default()),
             duplicates: signal(DuplicateView::default()),
             pass_force: signal(false),
         }

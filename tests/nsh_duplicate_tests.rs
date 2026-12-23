@@ -962,7 +962,7 @@ fn the_scope_selector_filters_groups_and_coverage_and_the_pass_stays_library_wid
     // The Settings → Library card stays library-wide even while the
     // Duplicates tab remembers a path scope; closing Settings restores the
     // scoped projection.
-    app.press("id:settings-open").unwrap();
+    app.press("id:rail-tab-settings").unwrap();
     app.wait_for("id:settings-library").unwrap();
     app.wait_for("id:settings-library-duplicates").unwrap();
     app.wait_for("id:settings-library-duplicates >> text:/Analyzed 6 of 8 . 1 pending . 1 failed/")
@@ -1102,6 +1102,15 @@ fn empty_states_cover_no_folders_partial_complete_and_failed_tracks() {
     );
     app.press("id:duplicate-open-settings").unwrap();
     app.wait_for("id:settings-library").unwrap();
+    assert!(
+        app.screen().selected("id:rail-tab-settings").unwrap(),
+        "Open Settings activates the Settings tab"
+    );
+    app.wait_for("id:settings-pane").unwrap();
+    assert!(
+        app.screen().selected("id:settings-page-library").unwrap(),
+        "Open Settings lands on the Library page"
+    );
 
     // Complete coverage with no groups, and with failed Tracks named: the
     // pane keeps controls and coverage, leaves the list quiet, and the stage
@@ -1203,9 +1212,9 @@ fn keyboard_traversal_reaches_groups_in_the_pane_and_tracks_in_the_stage() {
     app.press("id:rail-tab-properties").unwrap();
     app.wait_for("id:inspector").unwrap();
 
-    // From nothing: 12 chrome slots then the rail's first tab; Down walks to
+    // From nothing: 11 chrome slots then the rail's first tab; Down walks to
     // the Duplicates tab, Right enters the pane's first Duplicate Group row.
-    for _ in 0..(12 + 1) {
+    for _ in 0..(11 + 1) {
         app.press_key("down").unwrap();
     }
     for _ in 0..3 {
@@ -1287,7 +1296,7 @@ fn the_projection_reads_while_duplicates_is_active_or_settings_library_shows() {
 
     // Settings → Library shows the card: the pump reads the library-wide
     // projection even though Library is the active left tab.
-    app.press("id:settings-open").unwrap();
+    app.press("id:rail-tab-settings").unwrap();
     app.wait_for("id:settings-library").unwrap();
     app.wait_for("id:settings-library-duplicates").unwrap();
     app.run_for(Duration::from_millis(100)).unwrap();
@@ -1356,7 +1365,7 @@ fn pending_and_failed_tracks_never_appear_in_groups() {
 fn the_settings_card_reports_coverage_and_runs_the_pass_manually() {
     let mut app = Headless::start(desktop()).unwrap();
     app.wait_for("id:player-bar").unwrap();
-    app.press("id:settings-open").unwrap();
+    app.press("id:rail-tab-settings").unwrap();
     app.wait_for("id:settings-library").unwrap();
     app.wait_for("id:settings-library-duplicates").unwrap();
     app.wait_for("text:/Analyzed 6 of 8 . 1 pending . 1 failed/")
@@ -1394,7 +1403,7 @@ fn the_settings_card_reports_coverage_and_runs_the_pass_manually() {
 fn the_settings_library_clears_analysis_data_per_path_and_reports_the_outcome() {
     let mut app = Headless::start(desktop()).unwrap();
     app.wait_for("id:player-bar").unwrap();
-    app.press("id:settings-open").unwrap();
+    app.press("id:rail-tab-settings").unwrap();
     app.wait_for("id:settings-library").unwrap();
     app.wait_for("id:settings-library-duplicates").unwrap();
     app.wait_for("text:/Analyzed 6 of 8 . 1 pending . 1 failed/")
@@ -1434,20 +1443,21 @@ fn the_settings_library_clears_analysis_data_per_path_and_reports_the_outcome() 
 }
 
 #[test]
-fn the_settings_gear_leaves_duplicates_for_settings() {
+fn the_settings_tab_leaves_duplicates_for_settings_with_no_gear() {
     let mut app = Headless::start(desktop()).unwrap();
     open_duplicate_view(&mut app);
     app.wait_for("id:duplicate-stage").unwrap();
-    app.press("id:settings-open").unwrap();
+    assert_eq!(app.screen().count("id:settings-open").unwrap_or(0), 0);
+    app.press("id:rail-tab-settings").unwrap();
     app.wait_for("id:settings").unwrap();
     app.wait_for_gone("id:duplicate-stage", Duration::from_secs(2))
         .unwrap();
     assert!(
         app.screen()
-            .accessibility_state("id:settings-open")
+            .accessibility_state("id:rail-tab-settings")
             .unwrap()
             .selected,
-        "the Settings gear reads active once Settings owns the stage"
+        "the Settings rail tab reads active once Settings owns the stage"
     );
     assert_eq!(app.screen().count("id:tools-open").unwrap_or(0), 0);
 }

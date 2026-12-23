@@ -160,9 +160,6 @@ pub const SEARCH_HINT_W: f32 = 52.0;
 /// Preferred width of an entity list column in the elastic column stage:
 /// every non-last list column keeps this width while the window allows it.
 pub const COLUMN_WIDTH: f32 = 280.0;
-/// The settings screen's page rail: a 200 px column that navigates and
-/// nothing else.
-pub const SETTINGS_RAIL_W: f32 = 200.0;
 /// A smart-list form well's width: the text and Library-value wells at
 /// 200 px; a numeric well is half of it and a duration well a third, so the
 /// form's three duration wells sit beside each other.

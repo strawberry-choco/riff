@@ -329,10 +329,12 @@ fn up_next(
         .into_element()
 }
 
-/// Close: back to the Library view, the session field and the nav mirror
-/// written together.
+/// Close: back to the active left tab's view (Settings when Settings is
+/// active, otherwise Library), the session field and the nav mirror written
+/// together.
 pub fn close(model: Stored<UiModel>, state: UiState) {
-    crate::bridge::runtime::set_view_mode(model, state, ViewMode::Library);
+    let mode = crate::shell::tool_tabs::active_tab_view_mode(state);
+    crate::bridge::runtime::set_view_mode(model, state, mode);
 }
 
 /// Open: the Now Playing mode, mirrored to the nav signal.

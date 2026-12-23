@@ -2,7 +2,7 @@
 //! `show_titlebar`) — drag region first, then the controls that sit on top
 //! of it — with the platform's own bar hidden and its height reserved. The
 //! brand sits at the left, the search field on the window's center line,
-//! and the keyboard-shortcuts and Settings controls sit at the right end.
+//! and the keyboard-shortcuts control sits at the right end.
 //! Settled events live in the toast stack (`shell::toasts`), never in this
 //! pinned chrome line.
 //!
@@ -16,8 +16,6 @@ use nsh_core::desktop::{TitleBarOptions, TitleBarStyle, WindowAttributes};
 use nsh_core::element::desktop::{current_window, title_bar};
 use nsh_core::element::{ImageSrc, svg};
 use nsh_core::prelude::*;
-
-use riff_backend::app::state::ViewMode;
 
 use crate::APP_NAME;
 use crate::bridge::UiModel;
@@ -114,10 +112,10 @@ fn left_cluster(palette: Signal<Palette>) -> impl IntoElement {
         .child(brand(palette))
 }
 
-/// The right flank: the keyboard-shortcuts and Settings controls at its
-/// end, under the centered search layer. Its right padding is the caption
-/// buttons' region, the strip's former right inset, and its minimum width
-/// is that same region.
+/// The right flank: the keyboard-shortcuts control at its end, under the
+/// centered search layer. Its right padding is the caption buttons' region,
+/// the strip's former right inset, and its minimum width is that same
+/// region.
 /// The field is centered on the strip, so at the 800x600 floor its 280 px
 /// pill spans 260..540; the caption region begins at the strip's right edge
 /// minus that reservation, far enough past 540 that the field never slides
@@ -139,13 +137,12 @@ fn right_flank(
         .pr(move || title_bar().right + px(tokens::SPACE_LG))
         .pointer_events(PointerEvents::BoxNone)
         .child(shortcuts_button(model, state, *search, focus, palette))
-        .child(settings_button(model, state, *search, focus, palette))
 }
 
-/// The keyboard-shortcuts control: the question-mark glyph immediately
-/// left of the Settings gear. It opens the same focus-contained sheet as
-/// F1 and `?`, through the chrome action seam so its pointer press and
-/// Enter/Space activation cannot drift apart.
+/// The keyboard-shortcuts control: the question-mark glyph at the bar's
+/// right end. It opens the same focus-contained sheet as F1 and `?`,
+/// through the chrome action seam so its pointer press and Enter/Space
+/// activation cannot drift apart.
 fn shortcuts_button(
     model: Stored<UiModel>,
     state: UiState,
@@ -165,39 +162,6 @@ fn shortcuts_button(
             palette.get().ink_2
         }));
     tab_ring(ring(button, ChromeSlot::Shortcuts, focus, palette), palette)
-}
-
-/// The Settings control: the gear alone at the bar's right end, the
-/// affordance the sidebar footer used to carry. Its glyph takes the brand
-/// ink while Settings stands, so the chrome names the open surface even
-/// though the bar itself stays pinned.
-fn settings_button(
-    model: Stored<UiModel>,
-    state: UiState,
-    search: ElementRef,
-    focus: super::Focus,
-    palette: Signal<Palette>,
-) -> impl IntoElement {
-    let button = view()
-        .on_press(move || actions::chrome(model, state, ChromeSlot::Settings, search))
-        .test_id("settings-open")
-        .label("Settings")
-        .accessibility_state(move || AccessibilityState {
-            selected: state.nav.get().view_mode == ViewMode::Settings,
-            ..AccessibilityState::default()
-        })
-        .p(px(tokens::SPACE_XS))
-        .rounded(px(tokens::RADIUS_SM))
-        .hover_wash()
-        .hover(|s| s.bg(move || palette.get().row_hover))
-        .child(icon(Icon::Settings, tokens::ICON_CHROME, move || {
-            if state.nav.get().view_mode == ViewMode::Settings {
-                palette.get().brand_ink
-            } else {
-                palette.get().ink_2
-            }
-        }));
-    tab_ring(ring(button, ChromeSlot::Settings, focus, palette), palette)
 }
 
 /// The brand cluster: the equalizer mark, then the "riff" wordmark — the

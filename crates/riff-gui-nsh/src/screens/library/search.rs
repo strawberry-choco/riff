@@ -68,6 +68,9 @@ pub(crate) fn clear(model: Stored<UiModel>, state: UiState) {
 /// A visible Library listing (the flat list, a browse drill, the folder
 /// tree) is left exactly as it is: the query filters what the listener can
 /// see, and a retarget there would throw away the drill they are reading.
+/// That early return stands ahead of the discard guards: landing nothing
+/// changes nothing, so an open tag editor in Properties stays untouched and
+/// never raises a false discard band.
 ///
 /// A dirty smart-list draft is not thrown away: the retarget opens the
 /// editor's discard band instead and reports that it did not land, so the
@@ -76,6 +79,13 @@ pub(crate) fn clear(model: Stored<UiModel>, state: UiState) {
 /// Returns whether the Library listing owns the stage when the call
 /// returns.
 pub(crate) fn retarget(model: Stored<UiModel>, state: UiState) -> bool {
+    if state.left_tab.get_untracked() == LeftTab::Library
+        && !state.smart_editing.get_untracked()
+        && state.nav.get_untracked().view_mode == ViewMode::Library
+        && state.nav.get_untracked().open.is_none()
+    {
+        return true;
+    }
     // Dirty drafts route through the existing discard guards: the switch
     // does not land until the listener answers the band.
     if crate::shell::tool_tabs::guard_dirty_drafts(state) {
@@ -104,7 +114,11 @@ pub(crate) fn retarget(model: Stored<UiModel>, state: UiState) -> bool {
     });
     let memory = crate::model::LibraryMemory::of(&nav);
     nav_signal.set(nav);
-    let switched = state.left_tab.get_untracked() != LeftTab::Library;
+    let previous = state.left_tab.get_untracked();
+    let switched = previous != LeftTab::Library;
+    if previous == LeftTab::Settings {
+        crate::screens::settings::entered(state);
+    }
     state.left_tab.set(LeftTab::Library);
     state.library_memory.set(memory);
     if switched {

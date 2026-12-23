@@ -341,16 +341,20 @@ fn middle(
 /// The one cursor-hygiene effect: it observes every signal that can move a
 /// segment's shape and maps the current cursor onto the live shape — the
 /// chrome's availability, a shrunken listing, a column that emptied, a
-/// closed queue. A nav move is a stage switch: stage and queue rows unmount,
-/// so they clear while the chrome and sidebar slots survive (clamped if
-/// their own shape moved).
+/// closed queue. A nav move or a left-tab switch is a stage switch: stage
+/// and queue rows belong to the outgoing stage, so they clear while the
+/// chrome and sidebar slots survive (clamped if their own shape moved). The
+/// left tab is tracked beside the nav because two tabs can share identical
+/// view fields (Library and Duplicates both land on the Library view).
 ///
 /// The read of `position` is untracked and the write is skipped when the
 /// normalized slot is unchanged, so the effect never retriggers itself.
 fn normalize_focus(state: UiState, position: Signal<Option<super::Slot>>) {
     let last_nav = stored(None::<NavView>);
+    let last_tab = stored(None::<LeftTab>);
     effect(move || {
         let nav = state.nav.get();
+        let tab = state.left_tab.get();
         // Every signal whose write can change the shape: the search needle
         // shrinks the flat listing, a detail replaces a list's rows, the
         // fold empties the sidebar, a folder expands or collapses, and the
@@ -371,7 +375,8 @@ fn normalize_focus(state: UiState, position: Signal<Option<super::Slot>>) {
         // group list or selection moves.
         let _ = state.duplicates.get();
         let _ = state.duplicate_selected.get();
-        let switched = last_nav.replace(Some(nav.clone())) != Some(nav.clone());
+        let switched = last_nav.replace(Some(nav.clone())) != Some(nav.clone())
+            || last_tab.replace(Some(tab)) != Some(tab);
         let at = position.get_untracked();
         let shape = super::shape(&state);
         // A browse drill's nav write is a stage switch, so the ordinary rule

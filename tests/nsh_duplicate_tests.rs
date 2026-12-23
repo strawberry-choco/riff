@@ -768,6 +768,22 @@ fn the_duplicates_tab_opens_the_split_pane_and_stage_with_no_tools_or_back() {
         .unwrap();
     app.wait_for("id:duplicates-pane >> id:duplicate-groups >> id:duplicate-group")
         .unwrap();
+    app.wait_for("role:tablist[Duplicate groups]")
+        .expect("the Duplicates pane exposes a Tablist");
+    assert_eq!(
+        app.screen()
+            .count("id:duplicates-pane >> role:tab")
+            .unwrap(),
+        3,
+        "every Duplicate Group row is a Tab"
+    );
+    assert!(
+        app.screen()
+            .accessibility_state("id:duplicate-group >> nth=0")
+            .unwrap()
+            .selected,
+        "the selected Duplicate Group carries its Tab selected state"
+    );
     app.wait_for("id:duplicate-stage >> id:duplicate-group-heading")
         .unwrap();
     assert!(
@@ -1719,4 +1735,37 @@ fn too_short_desktop() -> EngineConfig {
     config.environment.os = nsh_core::platform::Os::Windows;
     config.viewport = size(px(1280.0), px(800.0));
     config
+}
+
+/// Switching from the Library stage to Duplicates with the same nav view
+/// fields still clears the stage cursor: Space on the newly active tab runs
+/// the global transport toggle instead of a stale stage row verb. Duplicates
+/// is opened once first so its remembered projection already has rows when
+/// the switch lands, leaving the old cursor valid against the new stage.
+#[test]
+fn switching_from_library_to_duplicates_clears_the_stage_cursor() {
+    let mut app = Headless::start(desktop()).unwrap();
+    app.wait_for("id:track-row").unwrap();
+
+    // Populate the Duplicates projection, then return to Library so the
+    // next switch finds rows already published for the new stage.
+    app.press("id:rail-tab-duplicates").unwrap();
+    app.wait_for("id:duplicate-stage").unwrap();
+    app.wait_for("id:duplicate-group").unwrap();
+    app.press("id:rail-tab-library").unwrap();
+    app.wait_for("id:track-row").unwrap();
+
+    // From no cursor: twelve Downs reach the Library rail tab, two Rights
+    // enter its pane row then the flat stage's first row.
+    for _ in 0..(11 + 1) {
+        app.press_key("down").unwrap();
+    }
+    app.press_key("right").unwrap();
+    app.press_key("right").unwrap();
+
+    app.press("id:rail-tab-duplicates").unwrap();
+    app.wait_for("id:duplicate-stage").unwrap();
+    app.press_key("space").unwrap();
+    app.wait_for("label:Pause")
+        .expect("the stage cursor cleared, so Space toggles playback");
 }

@@ -269,6 +269,8 @@ pub(crate) fn step(at: Option<Slot>, dir: Dir, shape: &Shape) -> Option<Slot> {
                     Some(Slot::Sidebar(0))
                 } else if let Some((column, _)) = first_non_empty(&shape.stage) {
                     Some(Slot::Stage { column, row: 0 })
+                } else if shape.right_rail_tabs > 0 {
+                    Some(Slot::RightRail(0))
                 } else {
                     Some(Slot::Rail(row))
                 }
@@ -286,7 +288,11 @@ pub(crate) fn step(at: Option<Slot>, dir: Dir, shape: &Shape) -> Option<Slot> {
             }
             Dir::Right => {
                 let Some((column, rows)) = last_non_empty(&shape.stage) else {
-                    return Some(Slot::Sidebar(row));
+                    return if shape.right_rail_tabs > 0 {
+                        Some(Slot::RightRail(row.min(shape.right_rail_tabs - 1)))
+                    } else {
+                        Some(Slot::Sidebar(row))
+                    };
                 };
                 Some(Slot::Stage {
                     column,
@@ -686,11 +692,38 @@ mod tests {
                 Dir::Right,
                 &Shape {
                     stage: vec![0, 0],
-                    ..shape
+                    ..shape.clone()
                 }
             ),
-            Some(Slot::Sidebar(1)),
-            "no stage rows leaves the sidebar cursor where it is"
+            Some(Slot::RightRail(0)),
+            "no stage rows crosses from the pane to the right rail"
+        );
+        let stageless = Shape {
+            sidebar_rows: 0,
+            stage: Vec::new(),
+            ..shape.clone()
+        };
+        assert_eq!(
+            step(Some(Slot::Rail(1)), Dir::Right, &stageless),
+            Some(Slot::RightRail(0)),
+            "a folded pane and no stage rows crosses from the rail to the right rail"
+        );
+        assert_eq!(
+            step(
+                Some(Slot::RightRail(0)),
+                Dir::Left,
+                &Shape {
+                    sidebar_rows: 0,
+                    ..stageless
+                }
+            ),
+            Some(Slot::Rail(0)),
+            "Left from the right rail falls back to the rail when no pane or stage row exists"
+        );
+        assert_eq!(
+            step(Some(Slot::RightRail(0)), Dir::Left, &shape),
+            Some(Slot::Stage { column: 2, row: 0 }),
+            "Left from the right rail returns to the stage's last non-empty column"
         );
     }
 

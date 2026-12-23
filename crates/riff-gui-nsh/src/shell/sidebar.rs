@@ -298,6 +298,8 @@ fn library_pane(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl In
             .flex_col()
             .gap(px(tokens::SPACE_LG))
             .test_id("left-pane-rows")
+            .role(AccessibilityRole::Tablist)
+            .label("Library rows")
             .child(dynamic(move || {
                 pane_rows(model, state, focus, LeftTab::Library)
             })),
@@ -316,6 +318,8 @@ fn smart_lists_pane(model: Stored<UiModel>, state: UiState, focus: Focus) -> imp
             .flex_col()
             .gap(px(tokens::SPACE_LG))
             .test_id("left-pane-rows")
+            .role(AccessibilityRole::Tablist)
+            .label("Smart Lists rows")
             .child(smart_lists_toolbar(state))
             .child(dynamic(move || {
                 pane_rows(model, state, focus, LeftTab::SmartLists)
@@ -335,6 +339,8 @@ fn playlists_pane(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl 
             .flex_col()
             .gap(px(tokens::SPACE_LG))
             .test_id("left-pane-rows")
+            .role(AccessibilityRole::Tablist)
+            .label("Playlists rows")
             .child(playlists_header(state))
             .child(dynamic(move || create_row(model, state)))
             .child(dynamic(move || {
@@ -617,9 +623,7 @@ fn nav_row(
             custom_list_menu(model, state, list.clone(), event.page_position);
         });
     }
-    if matches!(row.target, SidebarTarget::SettingsPage(_)) {
-        element = element.role(AccessibilityRole::Tab);
-    }
+    element = element.role(AccessibilityRole::Tab);
     tab_ring(
         ring_when(element, move || focus.is(Slot::Sidebar(at)), palette),
         palette,
@@ -783,8 +787,12 @@ fn select_library_target(
     state: UiState,
     write: impl FnOnce(&mut LibrarySession),
 ) {
-    if state.left_tab.get_untracked() == LeftTab::Library {
+    let previous = state.left_tab.get_untracked();
+    if previous == LeftTab::Library {
         crate::shell::tool_tabs::remember_library_view(state);
+    }
+    if previous == LeftTab::Settings {
+        crate::screens::settings::entered(state);
     }
     let nav_signal = state.nav;
     let mut nav = nav_signal.get_untracked();
@@ -798,7 +806,7 @@ fn select_library_target(
     });
     let memory = LibraryMemory::of(&nav);
     nav_signal.set(nav);
-    let switched = state.left_tab.get_untracked() != LeftTab::Library;
+    let switched = previous != LeftTab::Library;
     state.left_tab.set(LeftTab::Library);
     state.library_memory.set(memory);
     if switched {

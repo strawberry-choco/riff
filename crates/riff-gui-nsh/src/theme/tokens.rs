@@ -153,6 +153,9 @@ pub const TOOL_TAB_H: f32 = 40.0;
 pub const TOOL_TAB_ACTIVE_H: f32 = 110.0;
 /// The active tab's rotated label slot: 72 px, room for the longest tab name.
 pub const TOOL_TAB_LABEL_H: f32 = 72.0;
+/// The active tab's label rotation in degrees: 90° counter-clockwise
+/// (`-90.0`), so the vertical name reads bottom-to-top on both rails.
+pub const TOOL_TAB_LABEL_ROTATION_DEG: f32 = -90.0;
 /// The left rail's pointer drag slop: movement past this many points claims
 /// the gesture as a tab reorder; a shorter press stays a click.
 pub const TOOL_DRAG_SLOP: f32 = 4.0;

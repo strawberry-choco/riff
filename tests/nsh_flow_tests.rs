@@ -1594,3 +1594,26 @@ fn the_queue_clear_keeps_the_current_track() {
         "a playing queue's clear keeps the current track, so it is not empty"
     );
 }
+
+/// Right from an empty Playlists rail tab (no pane rows and no stage rows)
+/// reaches the right rail's Properties tab instead of staying on the rail.
+#[test]
+fn right_from_an_empty_playlists_tab_reaches_the_right_rail() {
+    let mut app = Headless::start(flow_desktop()).unwrap();
+    app.wait_for("id:player-bar").unwrap();
+    app.press("id:rail-tab-playlists").unwrap();
+    app.wait_for("id:playlists-pane").unwrap();
+    app.wait_for("id:playlists-empty-stage").unwrap();
+
+    // From no cursor: twelve Downs land on the rail's first tab, two more
+    // walk to Playlists.
+    for _ in 0..(11 + 1 + 2) {
+        app.press_key("down").unwrap();
+    }
+    app.press_key("right").unwrap();
+    app.press_key("enter").unwrap();
+    app.wait_for("id:inspector")
+        .expect("Right from the empty Playlists tab reaches the Properties tab");
+    app.wait_for("id:playlists-pane")
+        .expect("the empty pane stays open while Properties toggles");
+}

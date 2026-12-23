@@ -120,8 +120,11 @@ fn page(model: Stored<UiModel>, state: UiState) -> AnyElement {
     }
 }
 
-/// Clear the page-local status when Settings is entered.
-fn entered(state: UiState) {
+/// Clear the page-local transient state when Settings is entered or left:
+/// an armed Clear library band and a stale status line belong to one visit
+/// and never survive a tab switch. Shared by the rail, the Escape return
+/// and the explicit Settings openers.
+pub(crate) fn entered(state: UiState) {
     state.clear_confirm.set(false);
     state.settings_status.set(None);
 }
@@ -129,16 +132,13 @@ fn entered(state: UiState) {
 /// Open the Settings tab on its remembered page, its pane open and the
 /// session's view mode synchronized with the active tab.
 pub fn open(model: Stored<UiModel>, state: UiState) {
-    if crate::shell::tool_tabs::open_settings(model, state, None) {
-        entered(state);
-    }
+    let _ = crate::shell::tool_tabs::open_settings(model, state, None);
 }
 
 /// The keyboard's Settings arm: open and land the traversal cursor on the
 /// first page row once the pane is on screen.
 pub fn open_keyboard(model: Stored<UiModel>, state: UiState) {
     if crate::shell::tool_tabs::open_settings(model, state, None) {
-        entered(state);
         state
             .focus_request
             .set(Some(crate::shell::Slot::Sidebar(0)));
@@ -149,9 +149,7 @@ pub fn open_keyboard(model: Stored<UiModel>, state: UiState) {
 /// picker's error fallback, the library empty states and the Duplicates
 /// no-folder action share this target.
 pub fn open_library(model: Stored<UiModel>, state: UiState) {
-    if crate::shell::tool_tabs::open_settings(model, state, Some(SettingsPage::Library)) {
-        entered(state);
-    }
+    let _ = crate::shell::tool_tabs::open_settings(model, state, Some(SettingsPage::Library));
 }
 
 // --- Shared controls -------------------------------------------------------

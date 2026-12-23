@@ -5,16 +5,28 @@ riff is an offline-first desktop music player. This context covers the language 
 ## Language
 
 **View**:
-One of the primary content modes selectable from the shared chrome — Library, Folders, or Settings; exactly one is active at a time.
+The top-level stage mode: Library, Settings, or the Now Playing override; exactly one is active at a time. Library hosts the Library Sections, the Folders browse mode, opened Playlists and opened Smart Lists; Settings shows one Settings page. The active **Tool tab** chooses which View the stage shows, except that Now Playing overrides it temporarily. Folders is a Library browse mode, not a View.
 _Avoid_: page, screen, tab
 
 **Stage**:
-The region of the shared chrome where the active View renders — right of the sidebar, between the titlebar and the player bar. It hosts exactly one occupant at a time: the active View's content, or a surface opened in its place, such as the Smart Playlist editor. A View is what shows; the Stage is where it shows.
+The region between the left pane (or left rail, when folded) and the Properties pane (or right rail, when folded), between the titlebar and the player bar. It hosts exactly one occupant at a time: the active Tool tab's stage content (a Library browse or folder listing, an opened Playlist or Smart List, the Duplicates detail, a Settings page), or a surface opened in its place such as the Smart Playlist editor or Now Playing. A View is what shows; the Stage is where it shows.
 _Avoid_: content area, main pane, canvas, page
 
 **Section**:
-One of the Library browse sections selectable from the sidebar; exactly one is active at a time, and each keeps its own Scroll Memory while the app runs.
+One of the Library browse sections selectable from the Library tool tab's pane — All Tracks, Artists, Albums, Genres or Folders; exactly one is active at a time, and each keeps its own Scroll Memory while the app runs.
 _Avoid_: view, tab, page
+
+**Tool rail**:
+One of the two always-visible 40px vertical strips at the outer edges of the window that hold Tool tabs. The left rail holds the five collection tools — Library, Smart Lists, Playlists, Duplicates and Settings; the right rail holds Properties alone. Inactive tabs are icon-only; the active tab shows its rotated label and keeps its raised band whether its pane is open or folded. Left-rail tabs reorder by pointer drag or Alt+Up/Down and persist their order; the right rail has no reordering.
+_Avoid_: sidebar, dock, toolbar
+
+**Tool tab**:
+One entry in a Tool rail that owns a Tool pane and a stage content family. Activating an inactive left tab selects it, opens its pane if folded, and lands its remembered or default stage view in one action; activating the active tab folds or unfolds only its pane. The six tabs are Library, Smart Lists, Playlists, Duplicates, Settings and Properties. A Tool tab is UI chrome — not a Section and not a View.
+_Avoid_: section, view, page
+
+**Tool pane**:
+The foldable in-flow column opened beside the stage by a Tool tab: 280px on the left for the active left tool, 300px on the right for Properties. A pane narrows the stage in flow rather than covering it; it has a fixed width and no resize handle. The left pane starts open, Properties starts folded, and both are user-controlled: selection never auto-opens Properties, and resizing the window never changes either pane's state.
+_Avoid_: sidebar, drawer, panel
 
 **Artists Column**:
 A list column of Artists — the Artists Section's root list, or a Genre's Artists.
@@ -41,7 +53,7 @@ What one entity-Column is, declared once where it renders: its **Section**, the 
 _Avoid_: column config, per-action section, drill level argument
 
 **Now Playing**:
-A presentation mode that temporarily replaces the active View with the current Track's details; closing it always returns to the Library View.
+A stage override that temporarily replaces the active Tool tab's view with the current Track's details while keeping the active tab and both panes' open states untouched. Closing it returns to the active left tab's view (Library, Smart Lists, Playlists, Duplicates or Settings); activating a different left tab while it is open exits it to that tab's view.
 _Avoid_: now-playing page, player view
 
 **Application Store**:
@@ -153,7 +165,7 @@ When playback starts on a Track while the Playback Queue is empty, the whole Lib
 _Avoid_: auto-fill, auto-populate
 
 **Settings**:
-Persisted user preferences that are not music-collection data, such as Library Paths, volume, Watch States, and display toggles.
+Persisted user preferences that are not music-collection data, such as Library Paths, volume, Watch States, tool layout, and display toggles. Settings is also the fifth left Tool tab: its pane lists the five Settings pages (Library, Playback, Appearance, Advanced, About) and its stage shows the selected page, with no inner rail and no Back control.
 _Avoid_: config, options
 
 **Preferences**:
@@ -200,12 +212,12 @@ _Avoid_: auto-advance, next-track logic, skip handling
 The operation that discovers audio files under a Library Path and commits them into the Library in durable batches; progress and completion are reported to the session, and an interrupted scan keeps committed batches.
 _Avoid_: scanner thread, directory walker
 
-**Detail Panel**:
-The rightmost selection readout showing the currently selected entity or Track — its art, title, secondary line, tag rows, and detail rows. It follows the live selection: single-clicking a Track anywhere shows that Track; selecting an Album, Artist, or Genre in the browser shows the entity readout. A readout displays rather than acts: it carries no action buttons and no menu of its own, because an entity's actions belong to the entity. Its one way inward is the tag rows, which open the Inline Tag Editor.
-_Avoid_: inspector, selection panel, readout column
+**Properties**:
+The 300px right-hand Tool pane and its single right-rail Tool tab, showing the currently selected entity or Track — its art, title, secondary line, tag rows, and detail rows. It is available on every screen and starts folded; the rail tab, Ctrl+I or the header close control opens and folds it, and selection updates an open pane in place without ever opening a folded one. On supported views (Library listings including Folders, Playlists, Smart Lists and the Duplicates stage) it shows the readout; on unsupported views (Settings, Now Playing and the Smart Playlist editor) and with no selection it shows the centered `Select track` placeholder. A readout displays rather than acts: it carries no action buttons and no menu of its own, because an entity's actions belong to the entity. Its one way inward is the tag rows, which open the Inline Tag Editor; its fixed-height header names the selection kind (or `PROPERTIES`) beside the close control. **Detail Panel** is the retired name for this surface.
+_Avoid_: Detail Panel (retired term), inspector, selection panel, readout column
 
 **Inline Tag Editor**:
-The tag editing surface that lives inside the Detail Panel, replacing the retired Edit Tags modal. It renders one row per editable field — Metadata or ReplayGain; editing happens in place and saving commits through the Tag Edit service. It has exactly **one entry point**: the **Track-menu host** opens it, from whichever surface the gesture came from, and the Detail Panel's tag rows open the same draft through the same controller. A Track row's "Edit Tags" item is therefore not a second way in — it is that one opening, reached from a row.
+The tag editing surface that lives inside the Properties pane, replacing the retired Edit Tags modal. It renders one row per editable field — Metadata or ReplayGain; editing happens in place and saving commits through the Tag Edit service. It has exactly **one entry point**: the **Track-menu host** opens it, from whichever surface the gesture came from, and the Properties pane's tag rows open the same draft through the same controller. A Track row's "Edit Tags" item is therefore not a second way in — it is that one opening, reached from a row.
 _Avoid_: edit dialog, tag modal, second tag editor
 
 **Track-menu host**:
@@ -245,7 +257,7 @@ A Track's audio reduced to a compact sequence of acoustic sub-fingerprints by th
 _Avoid_: acoustic hash, audio signature, sound fingerprint, tag fingerprint
 
 **Fingerprint Pass**:
-One library-wide run that turns Tracks into Fingerprints in durable batches and then matches pending Tracks into verified Duplicate Groups. It is started manually from Duplicate Tracks or Settings → Library — opening either never starts it — and resumes by selecting missing rows, algorithm-version mismatches, changed source stamps, and rows awaiting matching; an interrupted or cancelled pass keeps every batch it already committed. A shared decode lane (`DecodeLane`) serializes it with the ReplayGain Pass so only one library-wide decode runs at a time.
+One library-wide run that turns Tracks into Fingerprints in durable batches and then matches pending Tracks into verified Duplicate Groups. It is started manually from the Duplicates pane or Settings → Library — opening either never starts it — and resumes by selecting missing rows, algorithm-version mismatches, changed source stamps, and rows awaiting matching; an interrupted or cancelled pass keeps every batch it already committed. A shared decode lane (`DecodeLane`) serializes it with the ReplayGain Pass so only one library-wide decode runs at a time.
 _Avoid_: duplicate scan, fingerprint scan, duplicate analysis, scanning for duplicates
 
 **Duplicate Group**:
@@ -253,8 +265,8 @@ Two or more Tracks with different paths whose recorded audio is the same recordi
 _Avoid_: duplicate set, duplicate cluster, duplicate album, duplicate chain
 
 **Duplicate Tracks**:
-The stage occupant that lists verified Duplicate Groups beside the selected group's Tracks, opened from the title bar's Tools menu and scoped to All folders or one Library Path. Its header carries the manual pass control and the coverage line; it shows verified groups only and offers no delete, move, ignore, or reveal action in v1. Not the **Duplicate** action, which copies a Custom Smart Playlist.
-_Avoid_: Duplicates view, Show Duplicates, duplicate page, duplicate checker
+The Duplicates left Tool tab's split tool: the left pane holds the scope selector (All folders or one Library Path), the manual Fingerprint Pass control and coverage line, and the Duplicate Group rows; the stage shows the selected group's title, match-evidence line and standard Track rows. Reached from the Duplicates tab (the former title-bar Tools menu is retired); Escape returns to the previously active navigation tab without changing the pane's fold state. It shows verified groups only and offers no delete, move, ignore, or reveal action in v1. Not the **Duplicate** action, which copies a Custom Smart Playlist.
+_Avoid_: Duplicates view, Show Duplicates, duplicate page, duplicate checker, Tools menu
 
 **Clear analysis data**:
 The per-Library-Path action in Settings → Library that deletes that root's generated analysis data — its Fingerprints and the duplicate edges between them — and reclaims the freed store space, leaving the Library Path, its Tracks, albums, playlists, watch state, and thumbnails intact. Generated analysis data can be rebuilt by a later Fingerprint Pass; there is no global clear in v1, and clearing one root never touches a sibling root.

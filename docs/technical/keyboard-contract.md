@@ -1,11 +1,11 @@
 # The keyboard contract
 
 riff's whole window is operable from the keyboard: a single traversal cursor
-covers the chrome, the sidebar, the active stage and Up Next; Enter and Space
-activate whatever the cursor names; every Tab stop and every cursor row paints
-the same focus ring; and one Escape order unwinds the surface stack. F1 or `?`
-— or the title bar's question-mark control — opens this contract in the app
-as the shortcut sheet.
+covers the chrome, the left tool rail, the left pane's rows, the active stage,
+the right rail and Up Next; Enter and Space activate whatever the cursor names;
+every Tab stop and every cursor row paints the same focus ring; and one Escape
+order unwinds the surface stack. F1 or `?` — or the title bar's
+question-mark control — opens this contract in the app as the shortcut sheet.
 
 The sheet, the context menus and this document all read the one table in
 `crates/riff-gui-nsh/src/shell/shortcuts.rs`. If a key is not in that table it
@@ -14,7 +14,7 @@ levers `mod+alt+*`).
 
 ## The focus model
 
-### One cursor, four segments
+### One cursor, six segments
 
 `crates/riff-gui-nsh/src/shell/focus.rs` owns the model. The shell has exactly
 one traversal position, a `Slot`:
@@ -22,53 +22,77 @@ one traversal position, a `Slot`:
 - `Chrome(ChromeSlot)` — a title-bar, player-bar or toast control. Slots are
   typed, not numeric indexes: `Search`, `Info`, `Previous`, `Play`, `Next`,
   `Stop`, `Shuffle`, `Repeat`, `Queue`, `Mute`, `Expand`, `Shortcuts`,
-  `Settings`, `Toast`. The title bar's question-mark control is the
-  `Shortcuts` slot, immediately before the Settings gear in paint order.
-- `Sidebar(row)` — a row of the sectioned nav, in display order.
+  `Toast`. The title bar's question-mark control is the `Shortcuts` slot, the
+  last control the bars paint; `Toast` is appended after it while a toast card
+  shows. There is no Settings, Tools or Details slot — the tool rails own them.
+- `Rail(row)` — a left-rail tool tab, indexed in visual order (`left_tool_order`).
+- `Sidebar(row)` — a row of the active left pane, in display order. Every
+  left-pane tool shares this segment: Library sections, Smart Lists, Playlists,
+  Duplicate Group rows and Settings pages. The segment is empty while the pane
+  is folded.
 - `Stage { column, row }` — a row of the active stage. `column` is the stage
   plan's index (`model::stage_plan_parts`); a single-listing stage (All Tracks,
-  a playlist, a smart list, the folder tree) uses column 0.
+  a playlist, a smart list, the folder tree, a Duplicate Group's Tracks) uses
+  column 0.
+- `RightRail(row)` — the right rail's single Properties tab (`row` is 0).
 - `Queue(row)` — a row of Up Next. Row 0 is the pinned current track; row
   `n > 0` is upcoming-window position `n - 1`, exactly the position the row's
   promote/remove press passes.
 
 The chrome is an availability vector, not a fixed count: `Stop` exists only in
 advanced mode, `Queue` only while the queue toggle renders (every screen but
-Now Playing), and `Toast` only while the toast stack has a card. A step
-enumerates the vector, so an unavailable control is never a dead landing.
+Now Playing), and `Toast` only while the toast stack has a card. The rail tabs
+and the right-rail tab are always present; the pane-row segment has zero rows
+while the left pane is folded, and the stage's rows follow the active Tool tab's
+stage. A step enumerates the shape, so an unavailable control or hidden row is
+never a dead landing.
 
 ### Movement
 
 | From | Up / Left | Down / Right |
 |---|---|---|
 | Nothing | — | first available chrome slot (`Search`) |
-| Chrome | previous available slot, wrapping | next available slot; past the last one, `Sidebar(0)` when the sidebar has rows |
+| Chrome | previous available slot, wrapping | next available slot; past the last one, `Rail(0)` |
+| Rail | previous tab, wrapping | next tab, wrapping |
 | Sidebar | previous row, wrapping | next row, wrapping |
+| RightRail | previous tab, wrapping | next tab, wrapping |
 | Stage | previous row in the column, wrapping | next row in the column, wrapping |
 | Queue | previous queue row, wrapping | next queue row, wrapping |
 
-The side pairs differ at the segment edges: Sidebar Right enters the stage's
-last non-empty column; Stage Left moves to the previous non-empty column, or
-the sidebar at the first; Stage Right moves to the next non-empty column, or
-the chrome at the last; Queue Left returns to the sidebar and Right to the
-chrome. The folder tree owns Left/Right before this generic walk: Right expands
-a collapsed folder or enters its first child, Left collapses an expanded
-folder or climbs to its parent.
+The side pairs differ at the segment edges. Chrome Right past the last slot
+enters `Rail(0)`; Rail Left returns to the chrome's first slot, and Rail Right
+enters the open pane's first row (`Sidebar(0)`), or the stage's first non-empty
+column while the pane is folded. Pane Left returns to the rail (row clamped);
+pane Right enters the stage's last non-empty column. Stage Left moves to the
+previous non-empty column, or the pane when it is open, or the rail when it is
+folded; Stage Right moves to the next non-empty column, otherwise the right
+rail's Properties tab. RightRail Left returns to the stage's last non-empty
+column, else the pane or rail; RightRail Right returns to the chrome. Queue
+Left returns to the pane when it has rows, else the rail, else the chrome;
+Queue Right returns to the chrome. The folder tree owns Left/Right before this
+generic walk: Right expands a collapsed folder or enters its first child, Left
+collapses an expanded folder or climbs to its parent.
 
 ### Clamp and normalize
 
 `shape(state)` reads the same signals the surfaces render from, and one
 `normalize_focus` effect (in `shell/layout.rs`) maps the cursor onto the live
-shape whenever anything that can change it moves: nav/view, search, queue
-open, list totals, playlist and smart-list detail, folder expansion, the
-folder target cache and the custom-list total. Rules:
+shape whenever anything that can change it moves: nav/view, the active left
+tab, the pane fold, the left-tool order, the right-rail tab, search, queue
+open, list totals, playlist and smart-list detail, Duplicate Groups and their
+selection, folder expansion, the folder target cache and the custom-list total.
+Rules:
 
 - an unavailable chrome slot becomes the nearest available one;
-- a sidebar row past the end clamps to the last row;
+- a rail tab past the end clamps to the last tab; the right-rail tab clamps to
+  its one slot;
+- a sidebar row past the end clamps to the last row; folding the left pane
+  clears the pane-row count to zero, so a cursor standing there clears;
 - a stage column or row past the end clamps; an empty column is skipped, never
   landed on; a stage with no rows clears the cursor;
 - a queue row past the end clamps; a closed queue segment clears it;
-- a stage switch clears stage and queue focus but keeps chrome and sidebar.
+- a stage switch clears stage and queue focus but keeps chrome, rail, right
+  rail and pane focus (clamped to the new shape).
 
 The one-shot `focus_request` signal lets a handler whose write is itself a
 stage switch (a browse drill that opens a column) name where the cursor should
@@ -102,12 +126,13 @@ context menus render the platform's own label from the same keystroke.
 
 | Keys | Action |
 |---|---|
-| Ctrl+K | Focus the search field and land on the Library |
+| Ctrl+K | Activate the Library tab, focus the search field and show the filtered Library listing without changing the pane's fold state |
 | F1 | Open keyboard shortcuts |
 | ? | Open keyboard shortcuts |
 | Esc | Dismiss the topmost layer |
 | Ctrl+U | Open Up Next and focus the queue |
-| Ctrl+I | Show or hide the inspector for the current selection |
+| Ctrl+I | Show or hide Properties |
+| Ctrl+B | Show or hide the left pane |
 | Tab | Move to the next control and clear the cursor |
 | Shift+Tab | Move to the previous control and clear the cursor |
 
@@ -140,13 +165,16 @@ is a no-op when no duration is known; volume clamps to `0..=1`.
 |---|---|
 | Up | Move the cursor up |
 | Down | Move the cursor down |
-| Left | Move left: column, parent folder, sidebar or chrome |
-| Right | Move right: column, first child or stage |
+| Left | Move left: column, parent folder, left pane, rail or chrome |
+| Right | Move right: column, first child, stage, right rail or pane |
 | Enter / Space | Activate the focused control or row |
 
 Activation goes through one action table per region, and the keyboard calls
-the same functions the pointer press calls. A focused chrome control never
-falls through to global playback.
+the same functions the pointer press calls. Enter and Space on a focused left
+rail tab follow the click rules — an inactive tab activates, opens its pane if
+folded and lands its stage view; the active tab toggles only its pane — while
+Enter and Space on the right-rail tab toggle Properties. A focused chrome
+control never falls through to global playback.
 
 ### Lists
 
@@ -157,8 +185,8 @@ falls through to global playback.
 | Ctrl+Shift+Enter | Add the focused track to the queue |
 | F | Favorite the focused track |
 | Shift+F10 | Open the focused row's menu |
-| Alt+Up | Move the focused playlist entry up |
-| Alt+Down | Move the focused playlist entry down |
+| Alt+Up | Move the focused playlist entry or left-rail tab up |
+| Alt+Down | Move the focused playlist entry or left-rail tab down |
 | Delete | Remove the focused playlist entry or Up Next row |
 | Backspace | Remove the focused playlist entry or Up Next row |
 
@@ -166,7 +194,11 @@ The row verbs resolve the focused row through the same read the row's press
 uses, so the key and the pointer can never name different rows. Missing
 playlist entries stay focusable for reorder and remove but have no playback
 verb. Custom smart lists have no manual reorder because their order is rule-
-or sort-derived.
+or sort-derived. Alt+Up/Down on a focused left-rail tab moves it one slot in
+the visual order, keeps the cursor on it and persists the order through the
+same scalar a pointer reorder commits; the active tab, pane fold and stage stay
+unchanged. A live pointer drag on the rail is cancelled by Escape before any
+other layer.
 
 ### Queue
 
@@ -209,21 +241,27 @@ own keys and a field-local `on_key_down` never sees Escape on a desktop). One
 dispatcher in `shell/escape.rs`, first match wins; every layer is idempotent
 and reads untracked state:
 
+0. **A live left-rail drag** — cancels the drag and restores the original tab
+   order before any other layer sees the key.
 1. **The framework/native menu** — OS-owned; the platform dismisses it before
    the app sees the key.
 2. **The shortcut sheet** — closes the sheet and nothing under it.
 3. **An armed destructive confirmation** — the playlist delete band, the
    Settings clear-library band, the Up Next clear band, the smart editor's
-   discard band. Only the band closes.
+   discard band and the tag editor's discard band. Only the band closes.
 4. **Inline edit bands** — playlist and custom-list rename; the tag editor
-   (the editor cancels, the inspector stays).
+   (the editor cancels, Properties stays).
 5. **Up Next** — closes the panel and returns the cursor to the queue toggle.
 6. **The search field and query** — clears the session query and the field's
    visible text (the field is keyed on `search_epoch`, so the native input is
    remounted empty), restoring the full listing.
-7. **Now Playing, Settings, the smart-list editor, the inspector** — each
-   screen's dismissal; a dirty smart-editor draft asks through its discard
-   band (which layer 3 owns on a later Escape).
+7. **Now Playing, Duplicates, Settings, the smart-list editor, Properties** —
+   each screen's dismissal. Now Playing closes to the active left tab's view;
+   Duplicates and Settings return to the previously active navigation tab
+   (Library when none) without changing the pane's fold state; the smart-list
+   editor asks through its discard band when dirty; Properties closes only when
+   it is open and showing a supported readout, so a placeholder-only pane stays
+   open — its rail tab or Ctrl+I folds it.
 8. **The traversal cursor** — cleared last.
 
 The field's own key handling is not a second dispatcher: the search input has
@@ -294,11 +332,15 @@ platform-context-menu behavior needs a Linux probe.
 
 ### The acceptance seam
 
-The one acceptance seam is the existing headless shell suite,
+The acceptance seam is the existing headless shell suite,
 `tests/nsh_shell_tests.rs`: it mounts the real production shell over the mock
 ports and drives keys, presses, typing, focus commands and style reads. The
-pure traversal math in `focus.rs` keeps unit tests; those are supporting
-regression, not acceptance.
+same shell is read through `tests/nsh_layout_tests.rs` for laid-out boxes and
+palette styles of the rails, panes, stage and Up Next, with `Headless::drag`
+and `drag_and_hold` driving pointer rail reorders; `tests/nsh_flow_tests.rs`
+and `tests/nsh_duplicate_tests.rs` cover the Settings tab, Duplicates split and
+dirty-draft guards. The pure traversal math in `focus.rs` keeps unit tests;
+those are supporting regression, not acceptance.
 
 - Keys: `press_key("f1")`, `press_key("ctrl+u")`, `press_key("shift+/")`.
 - Presses: `press("id:shortcut-sheet-close")`.
@@ -330,8 +372,7 @@ violet in dark and light, gold in high contrast.
    Next, a playlist and the smart-list editor: press `F1`; the sheet appears
    with Close focused and every group (Global, Transport, Navigation, Lists,
    Queue, Forms) visible. Close it. Repeat from the same places with `?`. The
-   title bar's question-mark control, left of the Settings gear, opens the
-   same sheet.
+   title bar's question-mark control on the right flank opens the same sheet.
 2. **`?` stays typing.** Ctrl+K to the search field, type `?`: the field shows
    `?` and the sheet does not open.
 3. **Focus containment.** With the sheet open, Tab and Shift+Tab cycle only
@@ -340,19 +381,23 @@ violet in dark and light, gold in high contrast.
 4. **Dismissal and restore.** Escape closes the sheet; Close closes it; focus
    returns to the opener and the next Enter acts on the same chrome slot or
    control. The traversal cursor did not move.
-5. **Ring geometry.** Arrow-step across the chrome, the sidebar, a stage row
-   and an Up Next row: the same ring paints and no control shifts by a pixel
-   (the 1 px border is reserved at rest). Tab through a settings switch, a
-   sort header, a tag field and the seek slider: the same ring paints.
+5. **Ring geometry.** Arrow-step across the chrome, the left rail, the left
+   pane's rows, a stage row, the right rail and an Up Next row: the same ring
+   paints and no control shifts by a pixel (the 1 px border is reserved at
+   rest). Tab through a settings switch, a sort header, a tag field and the
+   seek slider: the same ring paints.
 6. **High contrast.** Switch to a high-contrast theme: the ring is gold and
    remains visible on every surface above. Switch back; the violet returns.
-7. **Escape order.** Open a track context menu and press Escape (menu closes
-   only); open the sheet over Up Next and press Escape (sheet closes, queue
-   stays); arm the playlist delete band and press Escape (band closes, header
-   stays); open the tag editor and press Escape (editor cancels, inspector
-   stays); press Escape again (inspector closes); type in search and press
-   Escape (query and visible text clear, listing restores); with nothing else
-   open, Escape clears the cursor.
+7. **Escape order.** Start a left-rail drag and press Escape (the drag
+   cancels, the original order returns); open a track context menu and press
+   Escape (menu closes only); open the sheet over Up Next and press Escape
+   (sheet closes, queue stays); arm the playlist delete band and press Escape
+   (band closes, header stays); open the tag editor and press Escape (editor
+   cancels, Properties stays); press Escape again (Properties closes); with a
+   placeholder-only Properties pane open, Escape leaves it open (its tab or
+   Ctrl+I folds it); type in search and press Escape (query and visible text
+   clear, listing restores); from Duplicates or Settings, Escape returns to
+   the previously active tab; with nothing else open, Escape clears the cursor.
 8. **Menus.** Right-click a resolved track: Play, Play Next, Add to Queue and
    (on a playlist row) Remove from Playlist show the shortcut labels. Their
    labels agree with the sheet's Lists group.
@@ -367,6 +412,18 @@ violet in dark and light, gold in high contrast.
     removes it, F favorites it, Shift+F10 opens its menu, and the pinned row
     refuses play, promote and remove; Escape closes the panel and returns to
     the queue toggle.
+12. **Tool rails and panes.** On Library, click Smart Lists, Playlists,
+    Duplicates, Settings and back to Library: each opens its pane in flow and
+    shows its stage (Duplicates splits with scope, pass, coverage and group
+    rows in the pane and the selected group's title, evidence and Tracks in
+    the stage; Settings pages in the pane with no Back). Clicking the active
+    tab folds only its pane, keeping its raised band and rotated label. Drag a
+    left tab past a few points and release inside the rail: a 2 px amber
+    insertion mark tracks the gap, the order commits once, and Escape mid-drag
+    restores it; Alt+Up/Down on a focused tab moves it one slot. Ctrl+B toggles
+    the left pane; Ctrl+I toggles Properties (starts folded, shows
+    `Select track` when empty, updates on selection only while open, and stays
+    open across resize; both panes open at 800×600 leave a 140 px stage).
 
 ### Platform notes
 

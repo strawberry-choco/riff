@@ -17,10 +17,11 @@ use riff_persistence::field_catalog::ValueType;
 use riff_persistence::fingerprint::{StoreMaintenance, VacuumBytes};
 use riff_persistence::playlist::{Playlist, PlaylistId};
 use riff_persistence::store::{
-    CustomSmartPlaylist, FullScanSummary, LOST_GEMS_THRESHOLD, LibraryCounts, LibraryMutationStore,
-    LibraryQueryStore, Page, PlaylistEntry, PlaylistStore, RuleTree, ScalarSettings, Settings,
-    SettingsStore, SmartPlaylistTree, SortDirection, StoreChanged, StoreGeneration,
-    StoreMigrations, TrackListOrder, WatchState,
+    CustomSmartPlaylist, DEFAULT_LEFT_TOOL_ACTIVE, DEFAULT_LEFT_TOOL_ORDER, FullScanSummary,
+    LOST_GEMS_THRESHOLD, LibraryCounts, LibraryMutationStore, LibraryQueryStore, Page,
+    PlaylistEntry, PlaylistStore, RuleTree, ScalarSettings, Settings, SettingsStore,
+    SmartPlaylistTree, SortDirection, StoreChanged, StoreGeneration, StoreMigrations,
+    TrackListOrder, WatchState,
 };
 use riff_persistence::sync::MutexExt;
 use riff_persistence::track::{
@@ -4050,7 +4051,8 @@ impl SettingsStore for SqliteStore {
                             smart_lists_collapsed, close_quits_app,
                             replaygain_pass_track, replaygain_pass_album,
                             replaygain_mode, reduce_motion, system_notifications,
-                            window_x, window_y, window_width, window_height, window_maximized
+                            window_x, window_y, window_width, window_height, window_maximized,
+                            left_tool_order, left_tool_active, left_tool_open, properties_open
                      FROM app_settings WHERE id = 1",
                     [],
                     |row| {
@@ -4081,6 +4083,14 @@ impl SettingsStore for SqliteStore {
                             window_width: row.get(18)?,
                             window_height: row.get(19)?,
                             window_maximized: row.get::<_, i64>(20)? != 0,
+                            left_tool_order: row
+                                .get::<_, Option<String>>(21)?
+                                .unwrap_or_else(|| DEFAULT_LEFT_TOOL_ORDER.to_owned()),
+                            left_tool_active: row
+                                .get::<_, Option<String>>(22)?
+                                .unwrap_or_else(|| DEFAULT_LEFT_TOOL_ACTIVE.to_owned()),
+                            left_tool_open: row.get::<_, Option<i64>>(23)?.unwrap_or(1) != 0,
+                            properties_open: row.get::<_, Option<i64>>(24)?.unwrap_or(0) != 0,
                         })
                     },
                 )
@@ -4139,7 +4149,9 @@ impl SettingsStore for SqliteStore {
                          reduce_motion = ?15, system_notifications = ?16,
                          window_x = ?17, window_y = ?18,
                          window_width = ?19, window_height = ?20,
-                         window_maximized = ?21
+                         window_maximized = ?21,
+                         left_tool_order = ?22, left_tool_active = ?23,
+                         left_tool_open = ?24, properties_open = ?25
                      WHERE id = 1",
                     rusqlite::params![
                         scalars.volume,
@@ -4163,6 +4175,10 @@ impl SettingsStore for SqliteStore {
                         scalars.window_width,
                         scalars.window_height,
                         i64::from(scalars.window_maximized),
+                        scalars.left_tool_order.as_str(),
+                        scalars.left_tool_active.as_str(),
+                        i64::from(scalars.left_tool_open),
+                        i64::from(scalars.properties_open),
                     ],
                 )
                 .map(|_| ())

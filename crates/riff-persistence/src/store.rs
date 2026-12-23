@@ -29,6 +29,15 @@ pub enum WatchState {
 /// format chips (design-handoff issue 12).
 pub const AUDIO_EXTENSIONS: &[&str] = &["mp3", "m4a", "aac", "opus", "ogg", "flac", "wav"];
 
+/// The default persisted left-tool order, across all five tool tabs the
+/// finished layout offers: Library, Smart Lists, Playlists, Duplicates and
+/// Settings. The frontend owns parsing, normalization and encoding; this
+/// string is what a fresh or upgraded store carries until the user reorders.
+pub const DEFAULT_LEFT_TOOL_ORDER: &str = "library,smart_lists,playlists,duplicates,settings";
+
+/// The default active left tool tab: Library.
+pub const DEFAULT_LEFT_TOOL_ACTIVE: &str = "library";
+
 /// The Library Scan's behavior knobs, projected from the persisted
 /// [`ScalarSettings`] and handed to the filesystem walk as an explicit
 /// value (design-handoff issue 12). The default is the persisted row's own
@@ -146,6 +155,17 @@ pub struct ScalarSettings {
     pub window_height: Option<f32>,
     /// Whether the window was maximized when the frame was last saved.
     pub window_maximized: bool,
+    /// The left tool rail's tab order, stored as a comma-separated list of
+    /// stable tab ids. The frontend parses and normalizes it; this row keeps
+    /// the opaque persisted string. Defaults to the five-tab order.
+    pub left_tool_order: String,
+    /// The active left tool tab's stable id. The frontend falls back to
+    /// Library when the stored id is unknown or missing.
+    pub left_tool_active: String,
+    /// Whether the active left tool tab's pane is open. Defaults open.
+    pub left_tool_open: bool,
+    /// Whether the Properties pane is open. Defaults folded.
+    pub properties_open: bool,
 }
 
 impl Default for ScalarSettings {
@@ -178,6 +198,10 @@ impl Default for ScalarSettings {
             window_width: None,
             window_height: None,
             window_maximized: false,
+            left_tool_order: DEFAULT_LEFT_TOOL_ORDER.to_owned(),
+            left_tool_active: DEFAULT_LEFT_TOOL_ACTIVE.to_owned(),
+            left_tool_open: true,
+            properties_open: false,
         }
     }
 }

@@ -210,7 +210,7 @@ pub(crate) fn shape(state: &UiState) -> Shape {
             nav.view_mode == ViewMode::NowPlaying,
             toast,
         ),
-        rail_tabs: LeftTab::ALL.len(),
+        rail_tabs: state.left_tool_order.get().len(),
         sidebar_rows: sidebar::pane_row_count(state),
         stage: stage_rows,
         // The queue segment is live while its rows are drawn: the floating

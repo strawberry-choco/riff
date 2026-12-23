@@ -33,7 +33,7 @@ pub fn page(model: Stored<UiModel>, state: UiState) -> AnyElement {
 fn interface_card(model: Stored<UiModel>, state: UiState) -> AnyElement {
     let flags = move || {
         let _ = state.settings.get();
-        model.with(|m| m.rt.library.lock_or_recover().ui_flags)
+        model.with(|m| m.rt.library.lock_or_recover().ui_flags.clone())
     };
     section(
         state,

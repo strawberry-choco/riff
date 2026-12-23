@@ -36,12 +36,13 @@ fn test_store_fresh_start_creates_file_and_applies_initial_migration_once() {
     //   Smart Playlist rule tables) + v21 (the system-notifications
     //   preference) + v22 (the window geometry columns) + v23 (the full
     //   persisted appearance mode) + v24 (the read-path indexes)
-    //   + v25 (the fingerprint and duplicate-edge tables).
+    //   + v25 (the fingerprint and duplicate-edge tables)
+    //   + v26 (the tool-tab layout columns).
     assert_eq!(
         applied.iter().map(|(v, _)| *v).collect::<Vec<_>>(),
         vec![
             1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
-            25
+            25, 26
         ]
     );
 }
@@ -94,12 +95,12 @@ fn test_store_double_apply_is_idempotent() {
             mapped.collect()
         })
         .expect("reading schema_migrations must work");
-    assert_eq!(rows.len(), 25, "no duplicate migration rows allowed");
+    assert_eq!(rows.len(), 26, "no duplicate migration rows allowed");
     assert_eq!(
         rows.iter().map(|(v, _)| *v).collect::<Vec<_>>(),
         vec![
             1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
-            25
+            25, 26
         ]
     );
 
@@ -133,15 +134,15 @@ fn test_store_migration_010_drops_the_missing_artwork_strategy_column() {
     // non-default scalars that 010's table rebuild must preserve. The later
     // app_settings-column migrations (013 `close_quits_app`, 015 the
     // metadata version, 017 the ReplayGain Mode, 018 the pass's Settings
-    // gating, 019 Reduce Motion, 021 system notifications) are also
-    // un-applied, because
+    // gating, 019 Reduce Motion, 021 system notifications, 026 tool layout)
+    // are also un-applied, because
     // 010 rebuilds the settings row from a column snapshot predating them;
     // re-applying them on the way back keeps the newest scalars present for
     // reads.
     store
         .with_connection(|conn| {
             conn.execute_batch(
-                "DELETE FROM schema_migrations WHERE version IN (10, 13, 15, 17, 18, 19, 21, 22, 23);
+                "DELETE FROM schema_migrations WHERE version IN (10, 13, 15, 17, 18, 19, 21, 22, 23, 26);
                  ALTER TABLE app_settings DROP COLUMN appearance;
                  ALTER TABLE app_settings
                    ADD COLUMN high_contrast INTEGER NOT NULL DEFAULT 0
@@ -371,7 +372,7 @@ fn test_store_checksum_tamper_is_fatal() {
             )
             .expect("the tampered bookkeeping row must still be there");
     assert_eq!(
-        tampered, 25,
+        tampered, 26,
         "the store's own migration rows are untouched: nothing re-applied, nothing replaced"
     );
 }
@@ -725,6 +726,13 @@ fn test_store_scalar_settings_roundtrip_across_reopen() {
         assert!(!settings.scalars.replaygain_pass_album);
         assert!(!settings.scalars.smart_lists_collapsed);
         assert!(!settings.scalars.close_quits_app);
+        assert_eq!(
+            settings.scalars.left_tool_order,
+            "library,smart_lists,playlists,duplicates,settings"
+        );
+        assert_eq!(settings.scalars.left_tool_active, "library");
+        assert!(settings.scalars.left_tool_open);
+        assert!(!settings.scalars.properties_open);
     }
 
     // Change every scalar and drop the connection (the "restart").
@@ -745,6 +753,10 @@ fn test_store_scalar_settings_roundtrip_across_reopen() {
                 repeat_mode: 2,
                 smart_lists_collapsed: true,
                 close_quits_app: true,
+                left_tool_order: "playlists,library,smart_lists".to_owned(),
+                left_tool_active: "smart_lists".to_owned(),
+                left_tool_open: false,
+                properties_open: true,
                 ..riff_persistence::store::ScalarSettings::default()
             })
             .expect("saving scalars must work");
@@ -769,6 +781,178 @@ fn test_store_scalar_settings_roundtrip_across_reopen() {
     assert_eq!(settings.scalars.repeat_mode, 2);
     assert!(settings.scalars.smart_lists_collapsed);
     assert!(settings.scalars.close_quits_app);
+    assert_eq!(
+        settings.scalars.left_tool_order, "playlists,library,smart_lists",
+        "the stored tool order survives the restart verbatim"
+    );
+    assert_eq!(settings.scalars.left_tool_active, "smart_lists");
+    assert!(
+        !settings.scalars.left_tool_open,
+        "a folded left pane survives the restart"
+    );
+    assert!(
+        settings.scalars.properties_open,
+        "Properties-open round-trips even before its UI exists"
+    );
+}
+
+/// Migration 026 adds the tool-tab layout columns: the persisted left order
+/// and active tab, both pane-open flags, and their defaults. A store that
+/// predates the migration upgrades with the layout defaults while keeping
+/// every earlier scalar; the booleans are CHECK-constrained to 0/1; the
+/// migration is recorded as the latest version with a valid checksum; and
+/// all four values round-trip across a reopen.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one test walks the migration defaults, checks, reopen and round-trip end to end"
+)]
+fn test_store_migration_026_adds_the_tool_layout_columns() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("riff.sqlite3");
+
+    // A migrated store with non-default settings, rolled back to the
+    // pre-026 schema: the four columns are dropped and version 26 is
+    // forgotten, exactly as an install that predated the migration.
+    {
+        let (changes_tx, _changes_rx) =
+            crossbeam_channel::unbounded::<riff_persistence::store::StoreChanged>();
+        let mut store =
+            riff_infra::store::SqliteStore::open_and_migrate(&db_path, changes_tx).unwrap();
+        store
+            .save_scalars(&riff_persistence::store::ScalarSettings {
+                volume: Some(0.42),
+                advanced_mode: true,
+                ..riff_persistence::store::ScalarSettings::default()
+            })
+            .expect("saving pre-026 scalars must work");
+        store
+            .with_connection(|conn| {
+                conn.execute_batch(
+                    "DELETE FROM schema_migrations WHERE version = 26;
+                     ALTER TABLE app_settings DROP COLUMN left_tool_order;
+                     ALTER TABLE app_settings DROP COLUMN left_tool_active;
+                     ALTER TABLE app_settings DROP COLUMN left_tool_open;
+                     ALTER TABLE app_settings DROP COLUMN properties_open;",
+                )
+            })
+            .expect("rolling back to the pre-026 schema must work");
+    }
+
+    // Reopening applies migration 026: the layout arrives at its defaults
+    // and the existing scalar values carry over untouched.
+    {
+        let (changes_tx, _changes_rx) =
+            crossbeam_channel::unbounded::<riff_persistence::store::StoreChanged>();
+        let store = riff_infra::store::SqliteStore::open_and_migrate(&db_path, changes_tx)
+            .expect("reopening the pre-026 store must succeed");
+        let settings = store
+            .load_settings()
+            .expect("loading settings from the upgraded store must work");
+        assert_eq!(settings.scalars.volume, Some(0.42));
+        assert!(settings.scalars.advanced_mode);
+        assert_eq!(
+            settings.scalars.left_tool_order, "library,smart_lists,playlists,duplicates,settings",
+            "migration 026 defaults left_tool_order to the full five-tab order"
+        );
+        assert_eq!(settings.scalars.left_tool_active, "library");
+        assert!(settings.scalars.left_tool_open);
+        assert!(!settings.scalars.properties_open);
+
+        let latest: (i64, String) = store
+            .with_connection(|conn| {
+                conn.query_row(
+                    "SELECT version, name FROM schema_migrations ORDER BY version DESC LIMIT 1",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+            })
+            .expect("the reopened store must record migration 026");
+        assert_eq!(latest, (26, "026_tool_tab_layout".to_owned()));
+
+        let count: i64 = store
+            .with_connection(|conn| {
+                conn.query_row("SELECT COUNT(*) FROM schema_migrations", [], |row| {
+                    row.get(0)
+                })
+            })
+            .expect("counting migration rows must work");
+        assert_eq!(count, 26, "migration 026 is the latest and only new row");
+
+        // Both boolean columns are constrained to 0/1.
+        let open_err = store
+            .with_connection(|conn| {
+                conn.execute(
+                    "UPDATE app_settings SET left_tool_open = 2 WHERE id = 1",
+                    [],
+                )
+            })
+            .expect_err("left_tool_open must reject values outside 0/1");
+        assert!(
+            open_err.to_string().contains("CHECK"),
+            "the rejection is the column's CHECK constraint: {open_err}"
+        );
+        let properties_err = store
+            .with_connection(|conn| {
+                conn.execute(
+                    "UPDATE app_settings SET properties_open = 2 WHERE id = 1",
+                    [],
+                )
+            })
+            .expect_err("properties_open must reject values outside 0/1");
+        assert!(
+            properties_err.to_string().contains("CHECK"),
+            "the rejection is the column's CHECK constraint: {properties_err}"
+        );
+    }
+
+    // Save non-default layout values, then "restart": all four survive.
+    {
+        let (changes_tx, _changes_rx) =
+            crossbeam_channel::unbounded::<riff_persistence::store::StoreChanged>();
+        let mut store =
+            riff_infra::store::SqliteStore::open_and_migrate(&db_path, changes_tx).unwrap();
+        store
+            .save_scalars(&riff_persistence::store::ScalarSettings {
+                left_tool_order: "playlists,library,smart_lists".to_owned(),
+                left_tool_active: "playlists".to_owned(),
+                left_tool_open: false,
+                properties_open: true,
+                ..riff_persistence::store::ScalarSettings::default()
+            })
+            .expect("saving the tool layout must work");
+    }
+    {
+        let (changes_tx, _changes_rx) =
+            crossbeam_channel::unbounded::<riff_persistence::store::StoreChanged>();
+        let reopened = riff_infra::store::SqliteStore::open_and_migrate(&db_path, changes_tx)
+            .expect("reopening after the layout save must succeed");
+        let scalars = reopened
+            .load_settings()
+            .expect("loading settings after reopen must work")
+            .scalars;
+        assert_eq!(scalars.left_tool_order, "playlists,library,smart_lists");
+        assert_eq!(scalars.left_tool_active, "playlists");
+        assert!(!scalars.left_tool_open);
+        assert!(scalars.properties_open);
+    }
+
+    // A second reopen keeps 026 as the latest recorded version without
+    // reapplying it.
+    {
+        let (changes_tx, _changes_rx) =
+            crossbeam_channel::unbounded::<riff_persistence::store::StoreChanged>();
+        let reopened = riff_infra::store::SqliteStore::open_and_migrate(&db_path, changes_tx)
+            .expect("a second reopen must succeed");
+        let latest: i64 = reopened
+            .with_connection(|conn| {
+                conn.query_row("SELECT MAX(version) FROM schema_migrations", [], |row| {
+                    row.get(0)
+                })
+            })
+            .expect("reading the latest version must work");
+        assert_eq!(latest, 26, "026 remains the latest recorded migration");
+    }
 }
 
 /// Migration 019 adds the Reduce Motion accessibility preference. A store
@@ -1051,7 +1235,7 @@ fn test_store_migration_023_replaces_high_contrast_with_the_appearance_mode() {
         store
             .with_connection(|conn| {
                 conn.execute_batch(
-                    "DELETE FROM schema_migrations WHERE version = 23;
+                    "DELETE FROM schema_migrations WHERE version IN (23, 26);
                      ALTER TABLE app_settings DROP COLUMN appearance;
                      ALTER TABLE app_settings
                        ADD COLUMN high_contrast INTEGER NOT NULL DEFAULT 0
@@ -1140,13 +1324,13 @@ fn test_store_migration_012_drops_the_browser_layout_column() {
     // The later app_settings-column migrations (013 `close_quits_app`, 015
     // the metadata version, 017 the ReplayGain Mode, 018 the pass's Settings
     // gating, 019 Reduce Motion, 021 system notifications, 022 the window
-    // geometry columns) are also un-applied, because 012 rebuilds the
-    // settings row from a column snapshot predating them; re-applying them
-    // keeps the newest scalars present for reads.
+    // geometry columns, 026 tool layout) are also un-applied, because 012
+    // rebuilds the settings row from a column snapshot predating them;
+    // re-applying them keeps the newest scalars present for reads.
     store
         .with_connection(|conn| {
             conn.execute_batch(
-                "DELETE FROM schema_migrations WHERE version IN (12, 13, 15, 17, 18, 19, 21, 22, 23);
+                "DELETE FROM schema_migrations WHERE version IN (12, 13, 15, 17, 18, 19, 21, 22, 23, 26);
                  ALTER TABLE app_settings DROP COLUMN appearance;
                  ALTER TABLE app_settings
                    ADD COLUMN high_contrast INTEGER NOT NULL DEFAULT 0
@@ -11925,8 +12109,8 @@ fn opening_a_pre_25_store_converts_to_incremental_auto_vacuum_once() {
         .expect("reading schema_migrations");
     assert_eq!(
         versions.last(),
-        Some(&25),
-        "migration 25 applies before the conversion in the same open"
+        Some(&26),
+        "the latest migration applies before the conversion in the same open"
     );
     let library_paths: Vec<String> = store
         .with_connection(|conn| {

@@ -640,4 +640,22 @@ const MIGRATIONS: &[Migration] = &[
           CHECK (track_a < track_b)
         );",
     },
+    Migration {
+        version: 26,
+        name: "026_tool_tab_layout",
+        // The tool-tab layout: the left rail's order and active tab as opaque
+        // strings the frontend owns, the left pane's open flag (default open)
+        // and Properties' open flag (default folded). Same add-a-column
+        // precedent as migrations 019/021/022; both booleans carry the
+        // 0/1 CHECK constraint, and the existing scalar row keeps every
+        // earlier value untouched.
+        sql: "ALTER TABLE app_settings
+          ADD COLUMN left_tool_order TEXT NOT NULL DEFAULT 'library,smart_lists,playlists,duplicates,settings';
+        ALTER TABLE app_settings
+          ADD COLUMN left_tool_active TEXT NOT NULL DEFAULT 'library';
+        ALTER TABLE app_settings
+          ADD COLUMN left_tool_open INTEGER NOT NULL DEFAULT 1 CHECK (left_tool_open IN (0, 1));
+        ALTER TABLE app_settings
+          ADD COLUMN properties_open INTEGER NOT NULL DEFAULT 0 CHECK (properties_open IN (0, 1));",
+    },
 ];

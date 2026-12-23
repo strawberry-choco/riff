@@ -559,7 +559,7 @@ fn keyboard(
     // stage; the pane is an in-flow column, so the stage follows the cut.
     on_key("ctrl+b", move |_| {
         if !sheet_covers(state) {
-            super::tool_tabs::toggle_pane(state);
+            super::tool_tabs::toggle_pane(model, state);
         }
     });
     // Ctrl+I is the inspector's explicit toggle at the narrowed window

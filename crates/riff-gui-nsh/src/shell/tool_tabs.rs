@@ -29,7 +29,7 @@ use super::{Focus, Slot, ring_when, tab_ring};
 /// window floor with room to spare.
 pub(crate) fn rail(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl IntoElement {
     let palette = state.palette;
-    let mut list = view()
+    view()
         .w(px(tokens::TOOL_RAIL_W))
         .flex_col()
         .items_center()
@@ -40,13 +40,14 @@ pub(crate) fn rail(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl
         .border_color(move || palette.get().line)
         .test_id("left-rail")
         .role(AccessibilityRole::Tablist)
-        .label("Library tools");
-    for (at, tab) in LeftTab::ALL.into_iter().enumerate() {
-        list = list.child(dynamic(move || {
-            rail_tab(model, state, focus, at, tab).into_element()
-        }));
-    }
-    list
+        .label("Library tools")
+        .child(each(
+            state.left_tool_order,
+            |tab| *tab,
+            move |tab: ReadSignal<LeftTab>, at: ReadSignal<usize>| {
+                dynamic(move || rail_tab(model, state, focus, at.get(), tab.get()).into_element())
+            },
+        ))
 }
 
 /// One rail tab. The active tab is 110 px tall with a 16 px icon over its
@@ -149,7 +150,7 @@ fn tab_icon(tab: LeftTab) -> Icon {
 pub(crate) fn activate(model: Stored<UiModel>, state: UiState, tab: LeftTab) {
     let current = state.left_tab.get_untracked();
     if tab == current {
-        toggle_pane(state);
+        toggle_pane(model, state);
         return;
     }
     if guard_dirty_drafts(state) {
@@ -163,18 +164,38 @@ pub(crate) fn activate(model: Stored<UiModel>, state: UiState, tab: LeftTab) {
     state.left_tab.set(tab);
     state.left_pane_open.set(true);
     restore_tab(model, state, tab);
+    persist_layout(model, state);
 }
 
 /// Enter/Space on a traversal-focused rail tab: the same rules as the press.
 pub(crate) fn activate_at(model: Stored<UiModel>, state: UiState, at: usize) {
-    if let Some(tab) = LeftTab::ALL.get(at).copied() {
+    let order = state.left_tool_order.get_untracked();
+    if let Some(tab) = order.get(at).copied() {
         activate(model, state, tab);
     }
 }
 
 /// Ctrl+B: toggle the left pane without changing the active tab or stage.
-pub(crate) fn toggle_pane(state: UiState) {
+pub(crate) fn toggle_pane(model: Stored<UiModel>, state: UiState) {
     state.left_pane_open.update(|open| *open = !*open);
+    persist_layout(model, state);
+}
+
+/// Copy the frontend's layout signals onto the library session's UI flags so
+/// the pump's frame-end Preferences diff commits them. The one write path for
+/// active-tab, order and pane-fold changes: no handler touches the store.
+pub(crate) fn persist_layout(model: Stored<UiModel>, state: UiState) {
+    let order = LeftTab::encode_order(&state.left_tool_order.get_untracked());
+    let active = state.left_tab.get_untracked();
+    let open = state.left_pane_open.get_untracked();
+    model.with(|m| {
+        let mut library = m.rt.library.lock_or_recover();
+        library.ui_flags.left_tool_order = order;
+        active
+            .id()
+            .clone_into(&mut library.ui_flags.left_tool_active);
+        library.ui_flags.left_tool_open = open;
+    });
 }
 
 /// Whether a dirty smart-rule draft or dirty tag draft blocks a tab or view
@@ -217,6 +238,7 @@ pub(crate) fn select_smart_list(
     state: UiState,
     selection: SmartListSelection,
 ) {
+    let switched = state.left_tab.get_untracked() != LeftTab::SmartLists;
     if state.left_tab.get_untracked() == LeftTab::Library {
         remember_library_view(state);
     }
@@ -224,6 +246,9 @@ pub(crate) fn select_smart_list(
     state.smart_list_selection.set(selection.clone());
     crate::screens::duplicate_tracks::close(state);
     write_smart_open(model, state, &selection);
+    if switched {
+        persist_layout(model, state);
+    }
 }
 
 /// Select a playlist (or none, for the `No playlists yet` stage) in the
@@ -233,6 +258,7 @@ pub(crate) fn select_playlist(
     state: UiState,
     chosen: Option<riff_backend::domain::PlaylistId>,
 ) {
+    let switched = state.left_tab.get_untracked() != LeftTab::Playlists;
     if state.left_tab.get_untracked() == LeftTab::Library {
         remember_library_view(state);
     }
@@ -240,6 +266,9 @@ pub(crate) fn select_playlist(
     state.playlist_selection.set(chosen.clone());
     crate::screens::duplicate_tracks::close(state);
     write_playlist_open(model, state, chosen);
+    if switched {
+        persist_layout(model, state);
+    }
 }
 
 /// The Playlists tab's resolved playlist: the remembered one while it still

@@ -166,6 +166,50 @@ impl LeftTab {
             Self::Playlists => "rail-tab-playlists",
         }
     }
+
+    /// The tab a stable storage id names, or `None` for an unknown or empty
+    /// id. Surrounding whitespace is tolerated so a hand-edited list still
+    /// resolves.
+    #[must_use]
+    pub fn from_id(id: &str) -> Option<Self> {
+        match id.trim() {
+            "library" => Some(Self::Library),
+            "smart_lists" => Some(Self::SmartLists),
+            "playlists" => Some(Self::Playlists),
+            _ => None,
+        }
+    }
+
+    /// Encode a tab order as the persisted comma-separated id list.
+    #[must_use]
+    pub fn encode_order(tabs: &[Self]) -> String {
+        tabs.iter()
+            .map(|tab| tab.id())
+            .collect::<Vec<_>>()
+            .join(",")
+    }
+
+    /// Normalize a persisted order for the tabs available now: split on
+    /// commas, drop unknown and duplicate ids, then append every missing
+    /// available tab in default order. An empty or all-unknown string
+    /// therefore yields the full default order.
+    #[must_use]
+    pub fn normalize_order(stored: &str) -> Vec<Self> {
+        let mut order: Vec<Self> = Vec::with_capacity(Self::ALL.len());
+        for id in stored.split(',') {
+            if let Some(tab) = Self::from_id(id)
+                && !order.contains(&tab)
+            {
+                order.push(tab);
+            }
+        }
+        for tab in Self::ALL {
+            if !order.contains(&tab) {
+                order.push(tab);
+            }
+        }
+        order
+    }
 }
 
 /// The Library tab's remembered browse view: the section, browse mode and
@@ -600,7 +644,7 @@ impl SettingsSnapshot {
         library: &LibrarySession,
     ) -> Self {
         Self {
-            flags: library.ui_flags,
+            flags: library.ui_flags.clone(),
             scan_prefs: library.scan_prefs.clone(),
             replaygain_enabled,
             replaygain_mode,

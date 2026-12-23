@@ -1007,10 +1007,11 @@ fn track_rows_play_select_open_the_menu_and_toggle_favorite() {
     open_duplicate_view(&mut app);
     app.wait_for("id:duplicate-tracks >> id:track-row").unwrap();
 
-    // Single press selects and opens the inspector for the copy's Track.
+    // Single press updates the open Properties pane for the copy's Track.
+    app.press("id:rail-tab-properties").unwrap();
+    app.wait_for("id:inspector").unwrap();
     app.press("id:duplicate-tracks >> id:track-row >> nth=0")
         .unwrap();
-    app.wait_for("id:inspector").unwrap();
     app.wait_for("id:inspector >> text:Same Song").unwrap();
 
     // Right-click opens the shared Track menu.
@@ -1046,6 +1047,8 @@ fn keyboard_traversal_reaches_groups_and_tracks_and_enter_activates() {
     app.wait_for("id:duplicate-groups >> id:duplicate-group")
         .unwrap();
     app.wait_for("id:duplicate-tracks >> id:track-row").unwrap();
+    app.press("id:rail-tab-properties").unwrap();
+    app.wait_for("id:inspector").unwrap();
 
     // From nothing: 13 Downs reach Settings (the last chrome slot), one more
     // reaches the rail's first tab; Right enters the pane's first row, Right

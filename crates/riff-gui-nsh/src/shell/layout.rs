@@ -592,17 +592,23 @@ fn keyboard(
             actions::row(model, state, focus, verb);
         });
     }
-    // A playlist entry's own verbs: Alt+Up/Down moves it and keeps the
-    // cursor on the entry, Delete/Backspace removes it and lands the cursor
-    // on the neighbour. Every other surface's arm is a no-op.
-    for (key, verb) in [
-        ("alt+up", RowVerb::ReorderUp),
-        ("alt+down", RowVerb::ReorderDown),
-    ] {
+    // Reorder verbs: Alt+Up/Down moves the focused left-rail tab one slot
+    // (keeping the cursor on it), or a focused playlist entry, Delete and
+    // Backspace remove the focused entry. Every other surface's arm is a
+    // no-op.
+    for (key, dir) in [("alt+up", super::Dir::Up), ("alt+down", super::Dir::Down)] {
         on_key(key, move |_| {
             if sheet_covers(state) {
                 return;
             }
+            if let Some(super::Slot::Rail(at)) = focus.get_untracked() {
+                super::tool_tabs::move_by_keyboard(model, state, super::Focus::on(focus), at, dir);
+                return;
+            }
+            let verb = match dir {
+                super::Dir::Up => RowVerb::ReorderUp,
+                _ => RowVerb::ReorderDown,
+            };
             actions::row(model, state, focus, verb);
         });
     }

@@ -236,13 +236,13 @@ pub(crate) const ALL: &[Shortcut] = &[
         Group::Lists,
         "alt+up",
         "Alt+Up",
-        "Move the focused playlist entry up",
+        "Move the focused playlist entry or rail tab up",
     ),
     key(
         Group::Lists,
         "alt+down",
         "Alt+Down",
-        "Move the focused playlist entry down",
+        "Move the focused playlist entry or rail tab down",
     ),
     REMOVE,
     key(

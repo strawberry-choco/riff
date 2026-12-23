@@ -7,22 +7,26 @@
 //! open or folded. Clicking an inactive tab activates it, opens its pane if
 //! folded, and lands its remembered or default selection on the stage in one
 //! action; clicking the active tab toggles only its pane. Enter and Space on
-//! a focused rail tab follow the same rules.
+//! a focused rail tab follow the same rules. Dragging a tab past the slop
+//! picks it up and marks the gap under the pointer; raising inside the rail
+//! commits the order once, while a release outside or Escape restores it.
+//! Alt+Up/Down on the traversal cursor moves the focused tab one slot.
 
 use nsh_core::prelude::*;
 use riff_backend::app::MutexExt;
 use riff_backend::app::state::{BrowseMode, ViewMode};
 
 use crate::bridge::UiModel;
-use crate::bridge::state::UiState;
+use crate::bridge::state::{RailDrag, UiState};
 use crate::components::track_row::text_tooltip;
 use crate::model::{LeftTab, LibraryMemory, OpenedList, SmartListSelection};
+use crate::theme::Palette;
 use crate::theme::icons::{Icon, icon};
 use crate::theme::motion::MotionWash;
 use crate::theme::tokens;
 use crate::theme::type_roles::TypeRole;
 
-use super::{Focus, Slot, ring_when, tab_ring};
+use super::{Dir, Focus, Slot, ring_when, tab_ring};
 
 /// The left rail: a 40 px strip of `Tab`s in a `Tablist`, each tab 32 px
 /// wide inside it. The rail never scrolls: the tabs fit the 600 px window
@@ -30,6 +34,7 @@ use super::{Focus, Slot, ring_when, tab_ring};
 pub(crate) fn rail(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl IntoElement {
     let palette = state.palette;
     view()
+        .relative()
         .w(px(tokens::TOOL_RAIL_W))
         .flex_col()
         .items_center()
@@ -38,6 +43,21 @@ pub(crate) fn rail(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl
         .bg(move || palette.get().surface)
         .border_r(px(tokens::BORDER_HAIRLINE))
         .border_color(move || palette.get().line)
+        .on_layout(move |frame: &Bounds<Points>| {
+            // The rail's frame is relative to the middle row, which starts
+            // under the fixed title bar; its page rectangle rejects drops
+            // outside the left rail (another rail or the stage included).
+            let page = Bounds::new(
+                point(
+                    px(frame.origin.x.0),
+                    px(tokens::TITLEBAR_H + frame.origin.y.0),
+                ),
+                frame.size,
+            );
+            if state.rail_page_bounds.get_untracked() != page {
+                state.rail_page_bounds.set(page);
+            }
+        })
         .test_id("left-rail")
         .role(AccessibilityRole::Tablist)
         .label("Library tools")
@@ -48,11 +68,16 @@ pub(crate) fn rail(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl
                 dynamic(move || rail_tab(model, state, focus, at.get(), tab.get()).into_element())
             },
         ))
+        .child(insertion_mark(state, palette))
 }
 
 /// One rail tab. The active tab is 110 px tall with a 16 px icon over its
 /// 72 px rotated label slot; an inactive tab is 40 px tall with only its
 /// icon and a flat tooltip naming it.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one tab builder holds its click, drag responder, measured box and state bands"
+)]
 fn rail_tab(
     model: Stored<UiModel>,
     state: UiState,
@@ -63,9 +88,46 @@ fn rail_tab(
     let palette = state.palette;
     let active = state.left_tab.get() == tab;
     let selected = move || state.left_tab.get() == tab;
+    let picked = move || state.rail_drag.get().is_some_and(|drag| drag.tab == tab);
+    let slot = tab_slot(tab);
     let mut element = view()
         .group()
-        .on_press(move || activate(model, state, tab))
+        .on_press(move || {
+            if state.rail_suppress_click.get_untracked() {
+                state.rail_suppress_click.set(false);
+                return;
+            }
+            activate(model, state, tab);
+        })
+        .on_press_down(move || {
+            state.rail_suppress_click.set(false);
+        })
+        .claim_touches(TouchClaim::on_move().ask(|request: &ClaimRequest| {
+            let delta = request.event.gesture.delta;
+            if delta.x.0.hypot(delta.y.0) > tokens::TOOL_DRAG_SLOP {
+                request.claim();
+            }
+        }))
+        .on_responder_grant(move |event: &ResponderEvent| begin_drag(state, tab, event.page))
+        .on_responder_move(move |event: &ResponderEvent| move_drag(state, tab, event.page))
+        .on_responder_release(move |event: &ResponderEvent| {
+            finish_drag(model, state, focus, tab, event.page);
+        })
+        .on_responder_terminate(move |_event: &ResponderEvent| terminate_drag(state, tab))
+        .on_layout(move |frame: &Bounds<Points>| {
+            let mut bounds = state.rail_tab_bounds.get_untracked();
+            if bounds[slot] != Some(*frame) {
+                bounds[slot] = Some(*frame);
+                state.rail_tab_bounds.set(bounds);
+            }
+        })
+        .style_with(move |style| {
+            style.cursor(if picked() {
+                Cursor::Grabbing
+            } else {
+                Cursor::Grab
+            })
+        })
         .test_id(tab.test_id())
         .label(tab.label())
         .role(AccessibilityRole::Tab)
@@ -78,7 +140,7 @@ fn rail_tab(
         .hover_wash()
         .hover(|s| {
             s.bg(move || {
-                if state.left_tab.get() == tab {
+                if state.left_tab.get() == tab || picked() {
                     palette.get().surface_3
                 } else {
                     palette.get().row_hover
@@ -115,10 +177,20 @@ fn rail_tab(
             .h(px(tokens::TOOL_TAB_H))
             .items_center()
             .justify_center()
-            .bg(transparent_black())
+            .bg(move || {
+                if picked() {
+                    palette.get().surface_3
+                } else {
+                    transparent_black()
+                }
+            })
             .child(
                 icon(tab_icon(tab), tokens::ICON_INLINE, move || {
-                    palette.get().ink_2
+                    if picked() {
+                        palette.get().ink
+                    } else {
+                        palette.get().ink_2
+                    }
                 })
                 .group_hover(move |s| s.text_color(move || palette.get().ink)),
             )
@@ -130,6 +202,224 @@ fn rail_tab(
         ring_when(element, move || focus.is(Slot::Rail(at)), palette),
         palette,
     )
+}
+
+/// The tab's index in [`LeftTab::ALL`], the slot its measured bounds live in.
+fn tab_slot(tab: LeftTab) -> usize {
+    LeftTab::ALL
+        .iter()
+        .position(|known| *known == tab)
+        .unwrap_or(0)
+}
+
+/// The 2 px amber insertion bar, drawn over the rail at the gap the pointer
+/// currently names. Nothing else moves while dragging: the tabs stay at rest
+/// and the bar appears and disappears with the drag.
+fn insertion_mark(state: UiState, palette: Signal<Palette>) -> impl IntoElement {
+    dynamic(move || {
+        let Some(drag) = state.rail_drag.get() else {
+            return view().into_element();
+        };
+        let order = state.left_tool_order.get();
+        let bounds = state.rail_tab_bounds.get();
+        let top = gap_center(&order, &bounds, drag.gap)
+            .map_or(0.0, |center| center - tokens::TOOL_INSERT_MARK_H / 2.0);
+        view()
+            .absolute()
+            .left(px(tokens::TOOL_INSERT_INSET))
+            .top(px(top))
+            .w(px(tokens::TOOL_TAB_W))
+            .h(px(tokens::TOOL_INSERT_MARK_H))
+            .bg(move || palette.get().brand_ink)
+            .pointer_events(PointerEvents::BoxNone)
+            .test_id("rail-insertion-mark")
+            .into_element()
+    })
+}
+
+/// The measured vertical centre of gap `gap` in the rail's tabs: before the
+/// first tab, between two measured tabs, or after the last — each centred in
+/// the 4 px gap, so mixed active and inactive heights resolve from the real
+/// boxes.
+fn gap_center(
+    order: &[LeftTab],
+    bounds: &[Option<Bounds<Points>>; LeftTab::ALL.len()],
+    gap: usize,
+) -> Option<f32> {
+    let len = order.len();
+    if len == 0 {
+        return None;
+    }
+    let half_gap = tokens::SPACE_XS / 2.0;
+    if gap == 0 {
+        let first = bounds[tab_slot(*order.first()?)]?;
+        return Some(first.origin.y.0 - half_gap);
+    }
+    if gap >= len {
+        let last = bounds[tab_slot(*order.last()?)]?;
+        return Some(last.origin.y.0 + last.size.height.0 + half_gap);
+    }
+    let before = bounds[tab_slot(order[gap - 1])]?;
+    let after = bounds[tab_slot(order[gap])]?;
+    Some((before.origin.y.0 + before.size.height.0 + after.origin.y.0) / 2.0)
+}
+
+/// The insertion gap nearest `page.y`, compared in the rail's own points so
+/// the measured tab boxes and the pointer share one origin.
+fn gap_for_pointer(state: UiState, page_y: f32) -> usize {
+    let order = state.left_tool_order.get_untracked();
+    let bounds = state.rail_tab_bounds.get_untracked();
+    let rail = state.rail_page_bounds.get_untracked();
+    let local = page_y - rail.origin.y.0;
+    let mut best = 0;
+    let mut best_distance = f32::INFINITY;
+    for gap in 0..=order.len() {
+        let Some(center) = gap_center(&order, &bounds, gap) else {
+            continue;
+        };
+        let distance = (center - local).abs();
+        if distance < best_distance {
+            best_distance = distance;
+            best = gap;
+        }
+    }
+    best
+}
+
+/// The tab was claimed past the slop: pick it up at the pointer's gap. The
+/// order, active tab, pane fold and stage stay untouched until release.
+fn begin_drag(state: UiState, tab: LeftTab, page: Point<Points>) {
+    let gap = gap_for_pointer(state, page.y.0);
+    state.rail_drag.set(Some(RailDrag { tab, gap }));
+    // The claimed gesture never clicks, even when the platform's press
+    // event arrives after the responder release.
+    state.rail_suppress_click.set(true);
+}
+
+/// The responder moved: move only the insertion mark, never the order and
+/// never the store.
+fn move_drag(state: UiState, tab: LeftTab, page: Point<Points>) {
+    let Some(drag) = state.rail_drag.get_untracked() else {
+        return;
+    };
+    if drag.tab != tab {
+        return;
+    }
+    let gap = gap_for_pointer(state, page.y.0);
+    if gap != drag.gap {
+        state.rail_drag.set(Some(RailDrag { tab, gap }));
+    }
+}
+
+/// Whether `page` lies inside the left rail's measured rectangle. A release
+/// outside it (on the right rail or in the stage/pane) commits nothing.
+fn inside_rail(state: UiState, page: Point<Points>) -> bool {
+    let rail = state.rail_page_bounds.get_untracked();
+    let left = rail.origin.x.0;
+    let top = rail.origin.y.0;
+    page.x.0 >= left
+        && page.x.0 <= left + rail.size.width.0
+        && page.y.0 >= top
+        && page.y.0 <= top + rail.size.height.0
+}
+
+/// The pointer released after claiming the gesture: inside the left rail
+/// commit the reordered tabs in one cut (keeping the cursor attached to the
+/// tab it stood on); outside, or when the order did not move, commit nothing.
+fn finish_drag(
+    model: Stored<UiModel>,
+    state: UiState,
+    focus: Focus,
+    tab: LeftTab,
+    page: Point<Points>,
+) {
+    let Some(drag) = state.rail_drag.get_untracked() else {
+        return;
+    };
+    if drag.tab != tab {
+        return;
+    }
+    state.rail_drag.set(None);
+    if !inside_rail(state, page) {
+        return;
+    }
+    let order = state.left_tool_order.get_untracked();
+    let Some(from) = order.iter().position(|known| *known == tab) else {
+        return;
+    };
+    let gap = gap_for_pointer(state, page.y.0);
+    let target = if gap > from { gap - 1 } else { gap };
+    let target = target.min(order.len().saturating_sub(1));
+    if target == from {
+        return;
+    }
+    let mut next = order.clone();
+    let moved = next.remove(from);
+    next.insert(target, moved);
+    if let Some(Slot::Rail(at)) = focus.slot()
+        && let Some(under_cursor) = order.get(at)
+        && let Some(new_at) = next.iter().position(|known| known == under_cursor)
+        && new_at != at
+    {
+        focus.set(Slot::Rail(new_at));
+    }
+    state.left_tool_order.set(next);
+    persist_layout(model, state);
+}
+
+/// The responder was terminated (or the pointer cancelled): restore the
+/// original order by leaving it untouched and dropping the picked-up state.
+fn terminate_drag(state: UiState, tab: LeftTab) {
+    if state
+        .rail_drag
+        .get_untracked()
+        .is_some_and(|drag| drag.tab == tab)
+    {
+        state.rail_drag.set(None);
+    }
+}
+
+/// Whether a rail drag is live; Escape cancels it before any other layer.
+pub(crate) fn cancel_drag(state: UiState) -> bool {
+    if state.rail_drag.get_untracked().is_some() {
+        state.rail_drag.set(None);
+        true
+    } else {
+        false
+    }
+}
+
+/// Alt+Up/Down with the traversal cursor on a rail tab: move that tab one
+/// slot in the visual order, keep the cursor on it, and commit the same
+/// order scalar. The active tab, pane fold, stage and selection stay as they
+/// are; the existing playlist-entry rows keep their own reorder path.
+pub(crate) fn move_by_keyboard(
+    model: Stored<UiModel>,
+    state: UiState,
+    focus: Focus,
+    at: usize,
+    dir: Dir,
+) {
+    if state.rail_drag.get_untracked().is_some() {
+        return;
+    }
+    let order = state.left_tool_order.get_untracked();
+    if at >= order.len() {
+        return;
+    }
+    let target = match dir {
+        Dir::Up => at.checked_sub(1),
+        Dir::Down => (at + 1 < order.len()).then_some(at + 1),
+        Dir::Left | Dir::Right => None,
+    };
+    let Some(target) = target else {
+        return;
+    };
+    let mut next = order;
+    next.swap(at, target);
+    state.left_tool_order.set(next);
+    focus.set(Slot::Rail(target));
+    persist_layout(model, state);
 }
 
 /// The glyph each tab carries: the rail's own registry, beside the label

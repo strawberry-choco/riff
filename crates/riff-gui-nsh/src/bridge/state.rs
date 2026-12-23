@@ -10,7 +10,9 @@
 //! [`UiState`] is `Copy` because every field is a `Signal` handle, and the
 //! app copies the handles it renders from once.
 
+use nsh_core::Bounds;
 use nsh_core::element::{Signal, signal};
+use nsh_core::geometry::Points;
 use riff_backend::app::events::NoticePayload;
 use riff_backend::app::state::TrackSort;
 use riff_backend::domain::{MatchableField, PlaylistId, Track, TrackId};
@@ -96,6 +98,15 @@ impl PartialEq for FolderTarget {
     }
 }
 
+/// The live left-rail pointer drag: which tab is picked up and which
+/// insertion gap the pointer currently names among the rail's measured tabs.
+/// Session state only; the order commits on release and never during moves.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct RailDrag {
+    pub tab: LeftTab,
+    pub gap: usize,
+}
+
 /// The signals the bridge owns. One bundle, copied out of the model once per
 /// consumer — never passed by reference across a `stored` borrow (P0
 /// correction 20: a signal write inside the borrow re-borrows the `RefCell`
@@ -119,6 +130,20 @@ pub struct UiState {
     /// persisted layout before first paint and normalized to the tabs
     /// available now.
     pub left_tool_order: Signal<Vec<LeftTab>>,
+    /// The live pointer drag on the left rail, if any: the picked-up tab and
+    /// its insertion gap. Session state only.
+    pub rail_drag: Signal<Option<RailDrag>>,
+    /// Whether the current press gesture was claimed as a drag: a press
+    /// event landing after its release must not also click the tab. Cleared
+    /// on the next press down or consumed with the suppressed click.
+    pub rail_suppress_click: Signal<bool>,
+    /// Each left tab's measured frame inside the rail, indexed by
+    /// [`LeftTab::ALL`]'s order. Written by the tabs' own layout listeners so
+    /// insertion gaps resolve against the real active and inactive heights.
+    pub rail_tab_bounds: Signal<[Option<Bounds<Points>>; LeftTab::ALL.len()]>,
+    /// The rail's measured page rectangle, so a release outside the rail
+    /// (or on another rail) commits nothing.
+    pub rail_page_bounds: Signal<Bounds<Points>>,
     /// The left rail's active tool tab, hydrated from the persisted layout
     /// before first paint (Library when the stored id is unknown).
     pub left_tab: Signal<LeftTab>,
@@ -393,6 +418,10 @@ impl UiState {
             playlist_revision: signal(0),
             sidebar: signal(SidebarView::default()),
             left_tool_order: signal(LeftTab::ALL.to_vec()),
+            rail_drag: signal(None),
+            rail_suppress_click: signal(false),
+            rail_tab_bounds: signal([None; LeftTab::ALL.len()]),
+            rail_page_bounds: signal(Bounds::default()),
             left_tab: signal(LeftTab::default()),
             left_pane_open: signal(true),
             library_memory: signal(LibraryMemory::default()),

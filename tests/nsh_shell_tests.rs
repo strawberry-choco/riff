@@ -92,6 +92,15 @@ struct ToolLayoutSeed {
     order: &'static str,
     active: &'static str,
     open: bool,
+    properties: bool,
+}
+
+/// Open the Properties pane through its right-rail tab when it is folded.
+fn open_properties(app: &mut Headless) {
+    if !app.screen().matches("id:inspector").unwrap_or(false) {
+        app.press("id:rail-tab-properties").unwrap();
+        app.wait_for("id:inspector").unwrap();
+    }
 }
 
 /// A rail tab's laid-out top edge, used to assert the visual tab order.
@@ -150,6 +159,7 @@ fn probe_with(
         settings_store.state.scalars.left_tool_order = layout.order.to_owned();
         settings_store.state.scalars.left_tool_active = layout.active.to_owned();
         settings_store.state.scalars.left_tool_open = layout.open;
+        settings_store.state.scalars.properties_open = layout.properties;
     }
     if let Some(geometry) = preset {
         settings_store.state.scalars.window_x = geometry.x;
@@ -364,6 +374,7 @@ pub(crate) fn ShellToolLayoutProbeApp() -> impl IntoElement {
             order: "playlists,duplicates,library,library,bogus",
             active: "playlists",
             open: false,
+            properties: false,
         }),
     )
 }
@@ -379,6 +390,7 @@ pub(crate) fn ShellToolLayoutSmartListsProbeApp() -> impl IntoElement {
             order: "library,smart_lists,playlists,duplicates,settings",
             active: "smart_lists",
             open: true,
+            properties: false,
         }),
     )
 }
@@ -395,6 +407,23 @@ pub(crate) fn ShellToolLayoutFallbackProbeApp() -> impl IntoElement {
             order: "  ,bogus,,unknown ",
             active: "unknown",
             open: false,
+            properties: false,
+        }),
+    )
+}
+
+/// The Properties-open probe: a store restoring Properties open beside the
+/// Library tab's open pane. Launch must show the pane before first paint.
+#[component]
+pub(crate) fn ShellPropertiesOpenProbeApp() -> impl IntoElement {
+    probe_with(
+        None,
+        0,
+        Some(ToolLayoutSeed {
+            order: "library,smart_lists,playlists",
+            active: "library",
+            open: true,
+            properties: true,
         }),
     )
 }
@@ -410,6 +439,7 @@ pub(crate) fn ShellToolLayoutDuplicatesProbeApp() -> impl IntoElement {
             order: "library,smart_lists,playlists,duplicates,settings",
             active: "duplicates",
             open: true,
+            properties: false,
         }),
     )
 }
@@ -1800,12 +1830,20 @@ fn a_row_press_selects_and_the_inspector_follows() {
     assert_eq!(
         app.screen().count("id:inspector").unwrap(),
         0,
-        "nothing selected, no column"
+        "Properties starts folded"
     );
 
     app.press("id:track-row >> nth=0").unwrap();
+    app.wait_for("text:Probe 000").unwrap();
+    assert_eq!(
+        app.screen().count("id:inspector").unwrap(),
+        0,
+        "a row press never opens a folded Properties pane"
+    );
+
+    open_properties(&mut app);
     app.wait_for("id:inspector >> text:Probe 000")
-        .expect("the press mounted the readout");
+        .expect("the open pane shows the selection");
 
     app.press("id:track-row >> nth=1").unwrap();
     app.wait_for("id:inspector >> text:Probe 001")
@@ -1825,11 +1863,9 @@ fn a_row_press_selects_and_the_inspector_follows() {
     );
 }
 
-/// The inspector belongs to the selection, not to the window: with nothing
-/// selected it does not mount and the stage owns the width, a press mounts
-/// it under its kind header, and the header's close dismisses it — the
-/// selection surviving, the next press on the row bringing the readout
-/// back.
+/// Properties starts folded: a row press updates an open pane only, the
+/// right-rail tab or Ctrl+I opens it, and the header's close folds it again
+/// without losing the selection.
 #[test]
 fn the_inspector_mounts_on_selection_and_closes() {
     let mut app = Headless::start(list_desktop()).unwrap();
@@ -1837,6 +1873,14 @@ fn the_inspector_mounts_on_selection_and_closes() {
     app.wait_for("text:Probe 000").expect("rows primed");
 
     app.press("id:track-row >> nth=0").unwrap();
+    app.wait_for("text:Probe 000").unwrap();
+    assert_eq!(
+        app.screen().count("id:inspector").unwrap(),
+        0,
+        "Properties starts folded"
+    );
+
+    open_properties(&mut app);
     app.wait_for("id:inspector >> text:TRACK")
         .expect("the track readout names its kind");
     app.wait_for("id:inspector-close")
@@ -1851,10 +1895,18 @@ fn the_inspector_mounts_on_selection_and_closes() {
         "the close is view state only: the row keeps its selection"
     );
 
-    // The way back is the act that opened it: a press on the row.
+    // A press on the row does not reopen a folded pane.
     app.press("id:track-row >> nth=0").unwrap();
-    app.wait_for("id:inspector")
-        .expect("the press mounted the readout again");
+    app.wait_for("text:Probe 000").unwrap();
+    assert_eq!(
+        app.screen().count("id:inspector").unwrap(),
+        0,
+        "a row press never reopens a folded Properties pane"
+    );
+
+    app.press_key("ctrl+i").unwrap();
+    app.wait_for("id:inspector >> text:TRACK")
+        .expect("Ctrl+I opens the readout again");
 }
 
 #[test]
@@ -2104,6 +2156,7 @@ fn the_traversal_reaches_the_list_and_enter_selects() {
         0,
         "the inspector is a selection's, not the window's"
     );
+    open_properties(&mut app);
 
     // Through the chrome ring (13), the left rail's first tab, Right into
     // the pane's first row and Right into the flat stage's first column; the
@@ -2706,6 +2759,7 @@ fn the_artists_walk_lands_on_albums_then_tracks() {
         .expect("the artists root");
     app.wait_for("id:column-artists >> label:Quiet Foxes")
         .expect("every artist");
+    open_properties(&mut app);
 
     app.press("id:column-artists >> id:entity-row >> nth=1")
         .unwrap();
@@ -2830,6 +2884,7 @@ fn selecting_an_album_opens_its_readout_in_the_inspector() {
     app.press("id:nav-albums").unwrap();
     app.wait_for("id:column-albums >> label:Neon Tide")
         .expect("the albums root");
+    open_properties(&mut app);
 
     app.press("id:column-albums >> id:entity-row >> nth=0")
         .unwrap();
@@ -2873,6 +2928,7 @@ fn the_genres_walk_reaches_the_tracks() {
         .expect("the genres root");
     app.wait_for("id:column-genres >> text:4 tracks")
         .expect("the genre's count line");
+    open_properties(&mut app);
 
     app.press("id:column-genres >> id:entity-row >> nth=0")
         .unwrap();
@@ -2995,6 +3051,7 @@ fn browse_entity_rows_ring_and_enter_drills_into_the_next_column() {
         "Right returns to the later column"
     );
 
+    open_properties(&mut app);
     app.press_key("down").unwrap();
     app.press_key("enter").unwrap();
     app.wait_for("id:inspector >> text:Neon Two")
@@ -3027,6 +3084,7 @@ fn the_genres_drill_reaches_the_tracks_column_from_the_keyboard() {
     app.press("id:nav-genres").unwrap();
     app.wait_for("id:column-genres >> label:Ambient")
         .expect("the genres root");
+    open_properties(&mut app);
     focus_browse_stage(&mut app);
 
     app.press_key("enter").unwrap();
@@ -3309,6 +3367,7 @@ fn escape_clears_the_query_and_the_visible_field_text() {
         .expect("the full flat list");
 
     // A selection the query must not invalidate.
+    open_properties(&mut app);
     app.press("id:track-row >> nth=0").unwrap();
     app.wait_for("id:inspector >> text:Neon One")
         .expect("the first row's selection readout");
@@ -3850,6 +3909,7 @@ fn the_folder_cursor_expands_enters_collapses_and_toggles() {
 #[test]
 fn enter_on_a_folder_track_selects_it_and_ctrl_enter_plays_it() {
     let mut app = start_folders();
+    open_properties(&mut app);
     focus_first_folder_track(&mut app);
 
     app.press_key("enter").unwrap();
@@ -3902,6 +3962,7 @@ fn the_folder_track_uses_the_shared_queue_verbs() {
 #[test]
 fn shift_f10_opens_the_folder_tracks_menu() {
     let mut app = start_folders();
+    open_properties(&mut app);
     focus_first_folder_track(&mut app);
 
     app.press_key("shift+f10").unwrap();
@@ -4136,6 +4197,7 @@ fn the_folder_tree_restores_its_scroll_offset() {
 fn a_stage_switch_clears_the_list_focus() {
     let mut app = start_browse();
     app.wait_for("text:Neon One").expect("the flat list primed");
+    open_properties(&mut app);
 
     for _ in 0..(12 + 1) {
         app.press_key("down").unwrap();
@@ -5099,6 +5161,7 @@ fn ctrl_enter_plays_the_focused_flat_row_without_selecting() {
 fn shift_enter_plays_the_focused_flat_row_next() {
     let mut app = Headless::start(list_desktop()).unwrap();
     app.wait_for("id:track-row").unwrap();
+    open_properties(&mut app);
     app.press("id:track-row >> nth=0").unwrap();
     app.press("id:track-row >> nth=0").unwrap();
     app.wait_for("label:Pause").unwrap();
@@ -5134,6 +5197,7 @@ fn shift_enter_plays_the_focused_flat_row_next() {
 fn ctrl_shift_enter_adds_the_focused_flat_row_to_the_queue() {
     let mut app = Headless::start(list_desktop()).unwrap();
     app.wait_for("id:track-row").unwrap();
+    open_properties(&mut app);
     app.press("id:track-row >> nth=0").unwrap();
     app.press("id:track-row >> nth=0").unwrap();
     app.wait_for("label:Pause").unwrap();
@@ -5168,6 +5232,7 @@ fn ctrl_shift_enter_adds_the_focused_flat_row_to_the_queue() {
 fn shift_f10_opens_the_focused_flat_rows_context_menu() {
     let mut app = Headless::start(list_desktop()).unwrap();
     app.wait_for("id:track-row").unwrap();
+    open_properties(&mut app);
 
     focus_flat_row(&mut app, 1);
     app.press_key("shift+f10").unwrap();
@@ -5192,6 +5257,7 @@ fn shift_f10_opens_the_focused_flat_rows_context_menu() {
 fn space_on_a_focused_flat_row_selects_it_and_does_not_play() {
     let mut app = Headless::start(list_desktop()).unwrap();
     app.wait_for("id:track-row").unwrap();
+    open_properties(&mut app);
 
     focus_flat_row(&mut app, 1);
     app.press_key("space").unwrap();
@@ -6328,8 +6394,9 @@ fn linux_tag_fields_paint_the_tab_ring() {
         let borders = border_observer(&mut app);
         let expected = ring_color(palette);
 
+        open_properties(&mut app);
         app.press("id:track-row >> nth=0").unwrap();
-        app.wait_for("id:inspector").unwrap();
+        app.wait_for("id:inspector >> text:Probe 000").unwrap();
         let close = app.screen().id("id:inspector-close").unwrap();
         let close_bounds = bounds_of(&app, close);
         let focused = shift_tab_until_ring(&mut app, &borders, "id:inspector-close", expected);
@@ -6415,6 +6482,7 @@ fn a_saved_tag_edit_settles_and_closes_the_form() {
     let mut app = Headless::start(list_desktop()).unwrap();
     app.wait_for("id:track-list").unwrap();
     app.wait_for("text:Probe 000").expect("the rows prime");
+    open_properties(&mut app);
     app.press("id:track-row >> nth=0").unwrap();
     app.wait_for("id:tag-edit-open").unwrap();
     app.press("id:tag-edit-open").unwrap();
@@ -6435,6 +6503,7 @@ fn escape_cancels_the_tag_editor_then_closes_the_inspector() {
     app.wait_for("id:track-list").unwrap();
     app.wait_for("text:Probe 000").unwrap();
     let borders = border_observer(&mut app);
+    open_properties(&mut app);
     app.press("id:track-row >> nth=0").unwrap();
     app.wait_for("id:inspector").unwrap();
     app.press("id:tag-edit-open").unwrap();
@@ -7593,6 +7662,309 @@ fn switching_library_sections_shows_a_loading_spinner_until_the_rows_land() {
         0,
         "the flat spinner goes with its rows"
     );
+}
+
+// --- Properties (ticket 05) -------------------------------------------------
+
+/// The right rail holds one always-selected Properties tab. The pane starts
+/// folded, sits in flow left of the rail, and the tab or Ctrl+I toggles it
+/// without changing the tab's raised band or visible label.
+#[test]
+fn the_properties_rail_tab_is_always_selected_and_toggles_the_pane() {
+    let mut app = Headless::start(toast_desktop()).unwrap();
+    app.wait_for("id:right-rail").unwrap();
+    app.wait_for("role:tab[Properties]").unwrap();
+    assert_eq!(
+        app.screen().count("id:inspector").unwrap(),
+        0,
+        "Properties starts folded"
+    );
+    assert!(
+        app.screen().selected("id:rail-tab-properties").unwrap(),
+        "the single right-rail tab is selected"
+    );
+    assert_eq!(
+        app.screen()
+            .count("id:rail-tab-properties >> text:Properties")
+            .unwrap(),
+        1,
+        "the active tab shows its vertical label even folded"
+    );
+    let folded_style = app
+        .screen()
+        .view_style("id:rail-tab-properties")
+        .unwrap()
+        .expect("the tab paints a band");
+    assert!(
+        folded_style.background_color.is_some(),
+        "the folded tab keeps its raised band"
+    );
+
+    let rail = app.screen().id("id:right-rail").unwrap();
+    let stage = app.screen().id("id:library-stage").unwrap();
+    let rail_bounds = bounds_of(&app, rail);
+    let folded_stage = bounds_of(&app, stage);
+    assert_eq!(size_of(rail_bounds).0, 40.0, "the right rail is 40 px wide");
+    assert!(
+        (folded_stage.2 - rail_bounds.0).abs() < 1.5,
+        "the stage ends at the right rail's left edge"
+    );
+
+    app.press("id:rail-tab-properties").unwrap();
+    app.wait_for("id:inspector").unwrap();
+    assert!(
+        app.screen().selected("id:rail-tab-properties").unwrap(),
+        "the tab stays selected when the pane opens"
+    );
+    assert_eq!(
+        app.screen()
+            .count("id:rail-tab-properties >> text:Properties")
+            .unwrap(),
+        1
+    );
+    let pane = bounds_of(&app, app.screen().id("id:inspector").unwrap());
+    let open_stage = bounds_of(&app, app.screen().id("id:library-stage").unwrap());
+    let rail_bounds = bounds_of(&app, app.screen().id("id:right-rail").unwrap());
+    assert_eq!(size_of(pane).0, 300.0, "the pane is 300 px wide");
+    assert!(
+        (open_stage.2 - pane.0).abs() < 1.5,
+        "the open pane narrows the stage in flow rather than overlaying it"
+    );
+    assert!(
+        (pane.2 - rail_bounds.0).abs() < 1.5,
+        "the pane sits left of the right rail"
+    );
+    assert!(
+        folded_stage.2 - open_stage.2 >= 299.0,
+        "opening the pane takes 300 px from the stage"
+    );
+
+    app.press("id:rail-tab-properties").unwrap();
+    app.wait_for_gone("id:inspector", Duration::from_secs(2))
+        .unwrap();
+    assert!(
+        app.screen().selected("id:rail-tab-properties").unwrap(),
+        "the tab keeps its selected state when folded"
+    );
+    assert_eq!(
+        app.screen()
+            .count("id:rail-tab-properties >> text:Properties")
+            .unwrap(),
+        1
+    );
+
+    app.press_key("ctrl+i").unwrap();
+    app.wait_for("id:inspector").unwrap();
+    app.press_key("ctrl+i").unwrap();
+    app.wait_for_gone("id:inspector", Duration::from_secs(2))
+        .expect("Ctrl+I toggles the pane");
+}
+
+/// Selection updates an open Properties pane only: neither a track row nor
+/// an entity row opens a folded pane, and selecting another row in place
+/// swaps the readout.
+#[test]
+fn selection_updates_an_open_pane_and_never_opens_a_folded_one() {
+    let mut app = start_browse();
+    app.wait_for("text:Neon One").unwrap();
+    app.press("id:track-row >> nth=0").unwrap();
+    assert_eq!(
+        app.screen().count("id:inspector").unwrap(),
+        0,
+        "a folded Properties pane is not opened by a track selection"
+    );
+    open_properties(&mut app);
+    app.wait_for("id:inspector >> text:Neon One")
+        .expect("the open pane shows the selected track");
+    app.wait_for("id:inspector >> text:TRACK").unwrap();
+    app.press("id:track-row >> nth=1").unwrap();
+    app.wait_for("id:inspector >> text:Neon Two")
+        .expect("the open pane follows the next selection");
+
+    app.press_key("ctrl+i").unwrap();
+    app.wait_for_gone("id:inspector", Duration::from_secs(2))
+        .unwrap();
+    app.press("id:track-row >> nth=0").unwrap();
+    assert_eq!(
+        app.screen().count("id:inspector").unwrap(),
+        0,
+        "a row press never reopens the folded pane"
+    );
+
+    app.press("id:nav-artists").unwrap();
+    app.wait_for("id:column-artists >> id:entity-row").unwrap();
+    app.press("id:column-artists >> id:entity-row >> nth=0")
+        .unwrap();
+    assert_eq!(
+        app.screen().count("id:inspector").unwrap(),
+        0,
+        "an entity selection does not open the folded pane"
+    );
+    open_properties(&mut app);
+    app.wait_for("id:inspector >> text:Paper Lanterns")
+        .expect("the open pane shows the selected artist");
+    app.wait_for("id:inspector >> text:ARTIST").unwrap();
+}
+
+/// Escape ignores a placeholder-only Properties pane; an open readout is
+/// closed by Escape after the tag editor layer, and the close control folds
+/// the pane with the same persisted state.
+#[test]
+fn escape_closes_only_a_properties_pane_showing_a_readout() {
+    let mut app = Headless::start(list_desktop()).unwrap();
+    app.wait_for("id:track-row").unwrap();
+    app.press("id:rail-tab-properties").unwrap();
+    app.wait_for("id:inspector-placeholder").unwrap();
+    app.press_key("escape").unwrap();
+    app.wait_for("id:inspector").unwrap();
+    assert_eq!(
+        app.screen().count("id:inspector").unwrap(),
+        1,
+        "Escape leaves a placeholder-only Properties pane open"
+    );
+
+    app.press("id:track-row >> nth=0").unwrap();
+    app.wait_for("id:inspector >> text:Probe 000").unwrap();
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:inspector", Duration::from_secs(2))
+        .expect("Escape closes a readout-bearing Properties pane");
+}
+
+/// Folding Properties while a tag edit is open, or closing it through the
+/// header, cancels the editor with the pane's established behaviour.
+#[test]
+fn folding_or_closing_properties_during_a_tag_edit_cancels_the_editor() {
+    let mut app = Headless::start(list_desktop()).unwrap();
+    app.wait_for("id:track-row").unwrap();
+    open_properties(&mut app);
+    app.press("id:track-row >> nth=0").unwrap();
+    app.wait_for("id:tag-edit-open").unwrap();
+    app.press("id:tag-edit-open").unwrap();
+    app.wait_for("id:tag-editor").unwrap();
+    app.press("id:inspector-close").unwrap();
+    app.wait_for_gone("id:tag-editor", Duration::from_secs(2))
+        .expect("the header close cancels the open tag edit");
+    app.wait_for_gone("id:inspector", Duration::from_secs(2))
+        .expect("the header close folds the pane");
+
+    app.press("id:rail-tab-properties").unwrap();
+    app.wait_for("id:tag-edit-open").unwrap();
+    app.press("id:tag-edit-open").unwrap();
+    app.wait_for("id:tag-editor").unwrap();
+    app.press("id:rail-tab-properties").unwrap();
+    app.wait_for_gone("id:tag-editor", Duration::from_secs(2))
+        .expect("folding the pane cancels the open tag edit");
+    app.wait_for_gone("id:inspector", Duration::from_secs(2))
+        .expect("the rail tab folds the pane");
+}
+
+/// Properties restores open from the hydrated scalar before first paint and
+/// every tab/Ctrl+I toggle commits through the frame-end Preferences diff.
+#[test]
+fn properties_open_restores_before_first_paint_and_commits_toggles() {
+    let mut config = EngineConfig::new(Root::of::<ShellPropertiesOpenProbeApp>());
+    config.environment.os = nsh_core::platform::Os::Windows;
+    config.viewport = size(px(1280.0), px(800.0));
+    let mut app = Headless::start(config).unwrap();
+    app.wait_for("id:shell").unwrap();
+    app.wait_for("id:inspector")
+        .expect("a saved open Properties pane shows before the first paint settles");
+    app.wait_for("id:inspector-placeholder").unwrap();
+    app.press("id:read-store").unwrap();
+    app.press("id:read-store").unwrap();
+    app.wait_for("text:tool-layout library,smart_lists,playlists library true true")
+        .expect("the restored row stays open");
+
+    app.press("id:rail-tab-properties").unwrap();
+    app.wait_for_gone("id:inspector", Duration::from_secs(2))
+        .unwrap();
+    app.press("id:read-store").unwrap();
+    app.press("id:read-store").unwrap();
+    app.wait_for("text:tool-layout library,smart_lists,playlists library true false")
+        .expect("folding through the tab commits properties_open false");
+
+    app.press_key("ctrl+i").unwrap();
+    app.wait_for("id:inspector").unwrap();
+    app.press("id:read-store").unwrap();
+    app.press("id:read-store").unwrap();
+    app.wait_for("text:tool-layout library,smart_lists,playlists library true true")
+        .expect("Ctrl+I commits properties_open true");
+}
+
+/// The shortcut sheet names Properties and the removed Details control;
+/// closing via the header exposes the `Close Properties` accessible name.
+#[test]
+fn properties_copy_replaces_inspector_and_details_in_the_sheet() {
+    let mut app = Headless::start(actions_desktop()).unwrap();
+    app.wait_for("id:player-bar").unwrap();
+    let texts = app.screen().texts().join("\n");
+    assert!(
+        !texts.contains("Details"),
+        "no user-facing Details copy remains on screen"
+    );
+    app.press("id:rail-tab-properties").unwrap();
+    app.wait_for("id:inspector-close").unwrap();
+    app.wait_for("label:Close Properties").unwrap();
+    app.press_key("f1").unwrap();
+    app.wait_for("id:shortcut-sheet").unwrap();
+    app.wait_for("id:shortcut-sheet >> text:Show or hide Properties")
+        .expect("the shortcut sheet's Ctrl+I copy names Properties");
+    let sheet = app.screen().texts().join("\n");
+    assert!(
+        !sheet.contains("inspector"),
+        "the sheet carries no retired inspector copy"
+    );
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:shortcut-sheet", Duration::from_secs(2))
+        .unwrap();
+}
+
+/// Traversal extends to the right rail: Right from the stage rings the
+/// Properties tab, Up/Down stay on its single tab, Enter toggles the pane,
+/// and Left returns to the stage.
+#[test]
+fn right_rail_traversal_reaches_properties_and_returns_to_the_stage() {
+    let (mut app, borders) = ring_probe();
+    let ring = ring_color(riff_gui_nsh::theme::Palette::dark());
+    focus_browse_stage(&mut app);
+
+    app.press_key("right").unwrap();
+    let tab = app.screen().id("id:rail-tab-properties").unwrap();
+    assert_eq!(
+        top_border(&borders, tab),
+        ring,
+        "Right from the stage rings the Properties tab"
+    );
+    app.press_key("down").unwrap();
+    assert_eq!(
+        top_border(&borders, tab),
+        ring,
+        "Down on the single right-rail tab is a no-op"
+    );
+    app.press_key("up").unwrap();
+    assert_eq!(top_border(&borders, tab), ring);
+
+    app.press_key("enter").unwrap();
+    app.wait_for("id:inspector")
+        .expect("Enter on the focused Properties tab opens the pane");
+    app.press_key("left").unwrap();
+    let stage_row = app
+        .screen()
+        .id("id:track-list >> id:track-row >> nth=0")
+        .unwrap();
+    assert_eq!(
+        top_border(&borders, stage_row),
+        ring,
+        "Left from the right rail returns to the stage"
+    );
+    assert_ne!(
+        top_border(&borders, app.screen().id("id:rail-tab-properties").unwrap()),
+        ring,
+        "the Properties tab releases the cursor"
+    );
+    app.press_key("space").unwrap();
+    app.wait_for("id:inspector >> text:Neon One")
+        .expect("the stage cursor still selects after returning from the rail");
 }
 
 /// The About page's action opens the same reference, so the contract is

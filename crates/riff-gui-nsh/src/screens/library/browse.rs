@@ -34,23 +34,21 @@ use crate::theme::motion::MotionWash;
 use crate::theme::tokens;
 use crate::theme::type_roles::TypeRole;
 
-/// The single-list stage's shell: the listing beside the inspector — the
-/// flat stage's shape, the Folders stage's and the smart-list stages'. The
-/// browse sections compose their own columns in [`stage`].
+/// The single-list stage's shell: the listing only — the flat stage's shape,
+/// the Folders stage's and the smart-list stages'. The browse sections
+/// compose their own columns in [`stage`].
 pub(crate) fn stage_shell(
-    model: Stored<UiModel>,
-    state: UiState,
+    palette: Signal<crate::theme::Palette>,
     listing: impl IntoElement,
 ) -> impl IntoElement {
-    stage_shell_with_header(model, state, None, listing)
+    stage_shell_with_header(palette, None, listing)
 }
 
 /// The same shell with a header strip above the listing: the track stages
 /// pass their sort bar here, so the control sits on the listing's own 12 px
 /// gutter rather than inside the virtual list it heads.
 pub(crate) fn stage_shell_with_header(
-    model: Stored<UiModel>,
-    state: UiState,
+    palette: Signal<crate::theme::Palette>,
     header: Option<AnyElement>,
     listing: impl IntoElement,
 ) -> impl IntoElement {
@@ -59,26 +57,22 @@ pub(crate) fn stage_shell_with_header(
         Some(header) => column.child(header),
         None => column,
     };
-    stage_frame(model, state, "library-stage", column.child(listing))
+    stage_frame(palette, "library-stage", column.child(listing))
 }
 
-/// The stage frame: a listing beside the inspector. Every Library stage that
-/// shows a track row mounts through this, so the editor its context menu
-/// opens has a parent on every one of them.
+/// The stage frame: the stage content alone. The Properties pane is shell
+/// chrome mounted beside the stage, on every screen, not owned by a stage.
 pub(crate) fn stage_frame(
-    model: Stored<UiModel>,
-    state: UiState,
+    palette: Signal<crate::theme::Palette>,
     test_id: &'static str,
     listing: impl IntoElement,
 ) -> impl IntoElement {
-    let palette = state.palette;
     view()
         .flex_1()
         .flex_row()
         .test_id(test_id)
         .bg(move || palette.get().surface_row)
         .child(listing)
-        .child(crate::screens::inspector::panel(model, state))
 }
 
 /// The browse stage: one column per entry of the section's plan, left to
@@ -95,9 +89,9 @@ pub fn stage(
     focus: Focus,
 ) -> impl IntoElement {
     let nav = state.nav;
+    let palette = state.palette;
     stage_frame(
-        model,
-        state,
+        palette,
         "library-stage",
         each(
             move || stage_plan_parts(BrowseMode::Library, section, &nav.get().browser_path),
@@ -527,14 +521,11 @@ fn entity_row(
 /// the stage table and the row highlights read it) and to the selection
 /// signal outside the borrow. `select_at` clears the track selection: the
 /// two selections are mutually exclusive, and the signal follows the
-/// session the same way the row presses' mirror does. The press opens the
-/// inspector above the narrow threshold; below it the Details control or
-/// Ctrl+I opens the panel.
+/// session the same way the row presses' mirror does. The press updates an
+/// already-open Properties pane; it never opens or folds the pane itself.
 pub fn select_entity(model: Stored<UiModel>, level: usize, selection: BrowserSelection) {
     let nav_signal = model.with(|m| m.state.nav);
     let selection_signal = model.with(|m| m.state.selection);
-    let inspector_open = model.with(|m| m.state.inspector_open);
-    let inspector_narrow = model.with(|m| m.state.inspector_narrow);
     let mut nav = nav_signal.get();
     nav = model.with(|m| {
         let mut library = m.rt.library.lock_or_recover();
@@ -544,9 +535,6 @@ pub fn select_entity(model: Stored<UiModel>, level: usize, selection: BrowserSel
     });
     nav_signal.set(nav);
     selection_signal.set(None);
-    if !inspector_narrow.get_untracked() {
-        inspector_open.set(true);
-    }
 }
 
 /// The selection a row's key denotes, at the depth its stage renders: the

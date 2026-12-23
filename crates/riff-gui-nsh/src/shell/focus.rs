@@ -75,7 +75,7 @@ pub(crate) fn chrome_slots(advanced: bool, now_playing: bool, toast: bool) -> Ve
         .collect()
 }
 
-/// One cursor position. The four segments are one enum rather than four
+/// One cursor position. The segments are one enum rather than separate
 /// signals kept exclusive by hand, so a step writes one handle and every
 /// leaf asks the one question it has — "does the cursor stand on my slot?".
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -85,6 +85,8 @@ pub(crate) enum Slot {
     Rail(usize),
     /// A pane row's index in the active tab's display order.
     Sidebar(usize),
+    /// The right rail's single Properties tab.
+    RightRail(usize),
     /// A stage row: `column` is the stage plan's index (0 = leftmost), `row`
     /// the listing's row.
     Stage {
@@ -118,6 +120,8 @@ pub(crate) struct Shape {
     pub rail_tabs: usize,
     /// The active pane's row count; zero while the pane is folded.
     pub sidebar_rows: usize,
+    /// The right rail's tab count; the single Properties tab is always there.
+    pub right_rail_tabs: usize,
     /// Row count per stage column, indexed by the
     /// [`crate::model::stage_plan_parts`] position the column is drawn in
     /// (0 = leftmost). A single-listing stage — the flat list, an album's
@@ -211,6 +215,7 @@ pub(crate) fn shape(state: &UiState) -> Shape {
         ),
         rail_tabs: state.left_tool_order.get().len(),
         sidebar_rows: sidebar::pane_row_count(state),
+        right_rail_tabs: 1,
         stage: stage_rows,
         // The queue segment is live while its rows are drawn: the floating
         // panel on every screen but Now Playing, and that screen's inline
@@ -319,10 +324,31 @@ pub(crate) fn step(at: Option<Slot>, dir: Dir, shape: &Shape) -> Option<Slot> {
                         column,
                         row: row.min(rows - 1),
                     })
+                } else if shape.right_rail_tabs > 0 {
+                    Some(Slot::RightRail(0))
                 } else {
                     Some(Slot::Chrome(shape.chrome.first().copied()?))
                 }
             }
+        },
+        Slot::RightRail(row) => match dir {
+            Dir::Up => Some(Slot::RightRail(previous(row, shape.right_rail_tabs))),
+            Dir::Down => Some(Slot::RightRail(next(row, shape.right_rail_tabs))),
+            Dir::Left => {
+                if let Some((column, rows)) = last_non_empty(&shape.stage) {
+                    Some(Slot::Stage {
+                        column,
+                        row: row.min(rows - 1),
+                    })
+                } else if shape.sidebar_rows > 0 {
+                    Some(Slot::Sidebar(row.min(shape.sidebar_rows - 1)))
+                } else if shape.rail_tabs > 0 {
+                    Some(Slot::Rail(row.min(shape.rail_tabs - 1)))
+                } else {
+                    Some(Slot::Chrome(shape.chrome.first().copied()?))
+                }
+            }
+            Dir::Right => Some(Slot::Chrome(shape.chrome.first().copied()?)),
         },
         Slot::Queue(row) => match dir {
             Dir::Up => Some(Slot::Queue(previous(row, shape.queue_rows))),
@@ -358,6 +384,9 @@ pub(crate) fn normalize(at: Option<Slot>, shape: &Shape) -> Option<Slot> {
         Slot::Rail(row) => (shape.rail_tabs > 0).then(|| Slot::Rail(row.min(shape.rail_tabs - 1))),
         Slot::Sidebar(row) => {
             (shape.sidebar_rows > 0).then(|| Slot::Sidebar(row.min(shape.sidebar_rows - 1)))
+        }
+        Slot::RightRail(row) => {
+            (shape.right_rail_tabs > 0).then(|| Slot::RightRail(row.min(shape.right_rail_tabs - 1)))
         }
         Slot::Stage { column, row } => {
             let (column, rows) = nearest_column(column, &shape.stage)?;
@@ -460,6 +489,7 @@ mod tests {
             chrome: chrome_slots(false, false, false),
             rail_tabs: 4,
             sidebar_rows: 3,
+            right_rail_tabs: 1,
             stage: vec![3],
             queue_rows: 3,
         }
@@ -615,6 +645,7 @@ mod tests {
             chrome: chrome_slots(false, false, false),
             rail_tabs: 4,
             sidebar_rows: 3,
+            right_rail_tabs: 1,
             stage: vec![2, 0, 4],
             queue_rows: 0,
         };
@@ -667,6 +698,7 @@ mod tests {
             chrome: chrome_slots(false, false, false),
             rail_tabs: 4,
             sidebar_rows: 3,
+            right_rail_tabs: 1,
             stage: vec![2, 0, 4],
             queue_rows: 0,
         };
@@ -714,7 +746,35 @@ mod tests {
         );
         assert_eq!(
             step(Some(Slot::Stage { column: 2, row: 0 }), Dir::Right, &shape),
-            Some(Slot::Chrome(ChromeSlot::Search))
+            Some(Slot::RightRail(0)),
+            "the last stage column hands off to the Properties tab"
+        );
+        assert_eq!(
+            step(Some(Slot::RightRail(0)), Dir::Left, &shape),
+            Some(Slot::Stage { column: 2, row: 0 }),
+            "Left from the right rail returns to the stage"
+        );
+        assert_eq!(
+            step(Some(Slot::RightRail(0)), Dir::Down, &shape),
+            Some(Slot::RightRail(0)),
+            "one tab wraps onto itself"
+        );
+        assert_eq!(
+            step(Some(Slot::RightRail(0)), Dir::Up, &shape),
+            Some(Slot::RightRail(0))
+        );
+        assert_eq!(
+            step(
+                Some(Slot::Stage { column: 0, row: 1 }),
+                Dir::Right,
+                &Shape {
+                    right_rail_tabs: 0,
+                    stage: vec![4],
+                    ..shape
+                }
+            ),
+            Some(Slot::Chrome(ChromeSlot::Search)),
+            "without a right rail the last stage column returns to chrome"
         );
     }
 
@@ -748,6 +808,10 @@ mod tests {
         );
         assert_eq!(normalize(Some(Slot::Rail(9)), &shape), Some(Slot::Rail(3)));
         assert_eq!(
+            normalize(Some(Slot::RightRail(0)), &shape),
+            Some(Slot::RightRail(0))
+        );
+        assert_eq!(
             normalize(Some(Slot::Stage { column: 0, row: 9 }), &shape),
             Some(Slot::Stage { column: 0, row: 2 })
         );
@@ -757,9 +821,11 @@ mod tests {
         );
 
         shape.sidebar_rows = 0;
+        shape.right_rail_tabs = 0;
         shape.stage.clear();
         shape.queue_rows = 0;
         assert_eq!(normalize(Some(Slot::Sidebar(3)), &shape), None);
+        assert_eq!(normalize(Some(Slot::RightRail(0)), &shape), None);
         assert_eq!(
             normalize(Some(Slot::Stage { column: 0, row: 0 }), &shape),
             None
@@ -773,6 +839,7 @@ mod tests {
             chrome: chrome_slots(false, false, false),
             rail_tabs: 4,
             sidebar_rows: 3,
+            right_rail_tabs: 1,
             stage: vec![0, 2, 0],
             queue_rows: 0,
         };

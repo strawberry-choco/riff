@@ -531,7 +531,7 @@ pub fn screen(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl Into
         .child(dynamic(move || {
             stage_content(model, state, focus, tracks_list).into_element()
         }));
-    crate::screens::library::browse::stage_frame(model, state, "duplicate-stage", column)
+    crate::screens::library::browse::stage_frame(palette, "duplicate-stage", column)
 }
 
 /// The stage's body: the shared empty state when there are no groups, or

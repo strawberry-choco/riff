@@ -816,12 +816,22 @@ fn the_left_rail_fits_the_800x600_floor() {
     let pane = box_of(by_test_id(&nodes, "library-pane"));
     let stage = box_of(by_test_id(&nodes, "library-stage"));
     let bar = box_of(by_test_id(&nodes, "player-bar"));
+    let right_rail = box_of(by_test_id(&nodes, "right-rail"));
     assert_eq!(rail.2 - rail.0, 40.0, "the rail keeps its 40 px width");
     assert_eq!(pane.2 - pane.0, 280.0, "the pane keeps its 280 px width");
+    assert_eq!(
+        right_rail.2 - right_rail.0,
+        40.0,
+        "the right rail keeps its 40 px width"
+    );
     assert!(
-        (stage.2 - stage.0 - 480.0).abs() < 1.5,
-        "the left-rail floor stage is {} px, expected 480 (the right rail joins later)",
+        (stage.2 - stage.0 - 440.0).abs() < 1.5,
+        "the floor stage is {} px, expected 440 (left pane open, Properties folded)",
         stage.2 - stage.0
+    );
+    assert!(
+        (stage.2 - right_rail.0).abs() < 1.5,
+        "the stage ends at the right rail's left edge"
     );
     assert!(
         rail.3 <= bar.1 + 0.5,
@@ -848,6 +858,8 @@ fn the_left_rail_fits_the_800x600_floor() {
 fn the_inspector_cover_keeps_its_ratio_and_the_title_stays_below_it() {
     let mut app = Headless::start(layout_desktop()).unwrap();
     app.wait_for("id:track-row").unwrap();
+    app.press("id:rail-tab-properties").unwrap();
+    app.wait_for("id:inspector").unwrap();
     app.press("id:track-row >> nth=0").unwrap();
     app.wait_until(
         "the inspector cover image arrives",
@@ -1352,15 +1364,17 @@ fn the_search_field_centers_on_the_window() {
         "the search glyph spans {glyph_left}..{glyph_right}, outside the pill's {pill_left}..{pill_right}"
     );
 
-    // The 800x600 floor: the pill stays centered and the flank controls
-    // (Details and Settings) never slide under it.
-    app.press("id:track-row >> nth=0").unwrap();
-    app.wait_for("id:details-toggle").unwrap();
+    // The 800x600 floor: the pill stays centered and the right flank controls
+    // never slide under it; the old Details control is gone.
     app.set_viewport(size(px(800.0), px(600.0))).unwrap();
     let nodes = app.screen().layout_nodes();
+    assert_eq!(
+        app.screen().count("id:details-toggle").unwrap(),
+        0,
+        "the title bar's Details control is removed"
+    );
     let bar = by_test_id(&nodes, "titlebar");
     let field = by_test_id(&nodes, "search");
-    let details = by_test_id(&nodes, "details-toggle");
     let shortcuts = by_test_id(&nodes, "shortcuts-open");
     let settings = by_test_id(&nodes, "settings-open");
     let (bar_left, _, bar_right, _) = box_of(bar);
@@ -1371,18 +1385,15 @@ fn the_search_field_centers_on_the_window() {
         (floor_center - floor_bar_center).abs() < 1.0,
         "at the floor the field centers at {floor_center}, the strip at {floor_bar_center}"
     );
-    let (details_left, _, details_right, _) = box_of(details);
     let (shortcuts_left, _, shortcuts_right, _) = box_of(shortcuts);
     let (settings_left, ..) = box_of(settings);
     assert!(
-        floor_right <= details_left
-            && floor_right <= shortcuts_left
-            && floor_right <= settings_left,
-        "the pill ends at {floor_right}, before Details at {details_left}, Shortcuts at {shortcuts_left} and Settings at {settings_left}"
+        floor_right <= shortcuts_left && floor_right <= settings_left,
+        "the pill ends at {floor_right}, before Shortcuts at {shortcuts_left} and Settings at {settings_left}"
     );
     assert!(
-        details_right <= shortcuts_left && shortcuts_right <= settings_left,
-        "the question-mark control sits between Details and the gear: {details_right} <= {shortcuts_right} <= {settings_left}"
+        shortcuts_right <= settings_left,
+        "the question-mark control sits before the gear: {shortcuts_right} <= {settings_left}"
     );
 
     app.set_viewport(size(px(1600.0), px(900.0))).unwrap();
@@ -1889,6 +1900,245 @@ fn a_watcher_scan_completes_with_a_toast() {
         text_of(&app, "toast-readout"),
         format!("Success:Scan complete:7 tracks in {root}")
     );
+}
+
+// --- Properties (ticket 05) -------------------------------------------------
+
+/// The scripted layout addendum's grid: the shell stage at 1280x800 and
+/// 800x600 with Properties folded and explicitly opened, in flow beside the
+/// rails, with no resize auto-fold.
+#[test]
+fn properties_pane_widths_hold_at_the_desktop_and_the_800x600_floor() {
+    let mut app = Headless::start(layout_desktop()).unwrap();
+    app.wait_for("id:track-list").unwrap();
+    let stage_width = |app: &Headless| {
+        let nodes = app.screen().layout_nodes();
+        let (left, _, right, _) = box_of(by_test_id(&nodes, "library-stage"));
+        right - left
+    };
+    let wait_stage = |app: &mut Headless, label: &str, expected: f32| {
+        app.wait_until(label, Duration::from_secs(2), |screen| {
+            let nodes = screen.layout_nodes();
+            let (left, _, right, _) = box_of(by_test_id(&nodes, "library-stage"));
+            ((right - left) - expected).abs() < 1.5
+        })
+        .unwrap_or_else(|error| panic!("{label}: {error}"));
+    };
+
+    wait_stage(&mut app, "the 1280x800 default stage", 920.0);
+    assert_eq!(
+        app.screen().count("id:inspector").unwrap(),
+        0,
+        "Properties starts folded at the desktop size"
+    );
+    app.press("id:rail-tab-properties").unwrap();
+    app.wait_for("id:inspector").unwrap();
+    wait_stage(&mut app, "open Properties at 1280x800", 620.0);
+    {
+        let nodes = app.screen().layout_nodes();
+        let stage = box_of(by_test_id(&nodes, "library-stage"));
+        let pane = box_of(by_test_id(&nodes, "inspector"));
+        let rail = box_of(by_test_id(&nodes, "right-rail"));
+        assert!((pane.2 - pane.0 - 300.0).abs() < 0.5);
+        assert!(
+            (stage.2 - pane.0).abs() < 1.5,
+            "the pane sits right of the stage"
+        );
+        assert!(
+            (pane.2 - rail.0).abs() < 1.5,
+            "the pane sits left of the rail"
+        );
+    }
+
+    app.set_viewport(size(px(800.0), px(600.0))).unwrap();
+    app.wait_until(
+        "the shell reaches the 800 px floor",
+        Duration::from_secs(2),
+        |screen| {
+            screen.layout_nodes().iter().any(|node| {
+                node.test_id.as_deref() == Some("shell")
+                    && (node.bounds.size.width.0 - 800.0).abs() < 0.5
+            })
+        },
+    )
+    .unwrap();
+    wait_stage(&mut app, "both panes open at the floor", 140.0);
+    assert_eq!(
+        app.screen().count("id:inspector").unwrap(),
+        1,
+        "resizing never auto-folds the explicitly open Properties pane"
+    );
+
+    app.press_key("ctrl+b").unwrap();
+    wait_stage(&mut app, "left folded, Properties open at the floor", 420.0);
+    app.press_key("ctrl+i").unwrap();
+    app.wait_for_gone("id:inspector", Duration::from_secs(2))
+        .unwrap();
+    wait_stage(&mut app, "both folded at the floor", 720.0);
+    app.press_key("ctrl+i").unwrap();
+    app.wait_for("id:inspector").unwrap();
+    wait_stage(&mut app, "Properties reopened at the floor", 420.0);
+    app.press_key("ctrl+b").unwrap();
+    wait_stage(&mut app, "both panes open again at the floor", 140.0);
+
+    app.set_viewport(size(px(1280.0), px(800.0))).unwrap();
+    app.wait_for("id:track-list").unwrap();
+    wait_stage(&mut app, "back at 1280x800", 620.0);
+    assert_eq!(
+        app.screen().count("id:inspector").unwrap(),
+        1,
+        "the open pane stays open through a resize back up"
+    );
+    assert!(stage_width(&app) > 0.0);
+}
+
+/// The Properties header keeps one height across placeholder and readout,
+/// and the placeholder is the single centered `Select track` label.
+#[test]
+fn properties_header_height_is_stable_and_the_placeholder_centers() {
+    let mut app = Headless::start(layout_desktop()).unwrap();
+    app.wait_for("id:track-row").unwrap();
+    app.press("id:rail-tab-properties").unwrap();
+    app.wait_for("id:inspector-placeholder").unwrap();
+
+    let nodes = app.screen().layout_nodes();
+    let header = box_of(by_test_id(&nodes, "inspector-header"));
+    let body = box_of(by_test_id(&nodes, "inspector-body"));
+    let placeholder = box_of(by_test_id(&nodes, "inspector-placeholder"));
+    let header_h = header.3 - header.1;
+    assert!(
+        (header_h - riff_gui_nsh::theme::tokens::PROPERTIES_HEADER_H).abs() < 0.5,
+        "the header is {header_h} px tall"
+    );
+    assert_eq!(
+        text_of(&app, "inspector-placeholder"),
+        "Select track",
+        "the placeholder is the exact copy"
+    );
+    let placeholder_cx = (placeholder.0 + placeholder.2) / 2.0;
+    let placeholder_cy = (placeholder.1 + placeholder.3) / 2.0;
+    let body_cx = (body.0 + body.2) / 2.0;
+    let body_cy = (body.1 + body.3) / 2.0;
+    assert!(
+        (placeholder_cx - body_cx).abs() < 2.0,
+        "the placeholder centers horizontally"
+    );
+    assert!(
+        (placeholder_cy - body_cy).abs() < 2.0,
+        "the placeholder centers vertically"
+    );
+    assert_eq!(
+        app.screen().count("id:inspector-title").unwrap(),
+        0,
+        "the placeholder body shows no readout"
+    );
+
+    app.press("id:track-row >> nth=0").unwrap();
+    app.wait_for("id:inspector-title").unwrap();
+    app.wait_for("id:inspector-header >> text:TRACK").unwrap();
+    let nodes = app.screen().layout_nodes();
+    let readout_header = box_of(by_test_id(&nodes, "inspector-header"));
+    assert!(
+        ((readout_header.3 - readout_header.1) - header_h).abs() < 0.5,
+        "the header height does not shift between placeholder and readout"
+    );
+}
+
+/// Up Next anchors to the stage rectangle: 12 px insets, clamped to the
+/// stage width at 1280x800 and the 800x600 floor, never covering the
+/// Properties pane or either rail.
+#[test]
+fn up_next_anchors_to_the_stage_and_clamps_at_both_sizes() {
+    let mut app = Headless::start(layout_desktop()).unwrap();
+    app.wait_for("id:track-list").unwrap();
+    app.press("id:queue-toggle").unwrap();
+    app.wait_for("id:queue-panel").unwrap();
+
+    let assert_contained = |app: &Headless, label: &str| {
+        let nodes = app.screen().layout_nodes();
+        let panel = box_of(by_test_id(&nodes, "queue-panel"));
+        let stage = box_of(by_test_id(&nodes, "library-stage"));
+        let rail = box_of(by_test_id(&nodes, "right-rail"));
+        let inset = riff_gui_nsh::theme::tokens::SPACE_LG;
+        assert!(
+            (stage.2 - panel.2 - inset).abs() < 1.5,
+            "{label}: panel right {} is 12 px inside stage right {}",
+            panel.2,
+            stage.2
+        );
+        assert!(
+            (stage.3 - panel.3 - inset).abs() < 1.5,
+            "{label}: panel bottom {} is 12 px above stage bottom {}",
+            panel.3,
+            stage.3
+        );
+        assert!(
+            panel.0 >= stage.0 + inset - 1.5 && panel.2 <= stage.2 - inset + 1.5,
+            "{label}: panel [{}, {}] stays inside the stage [{}, {}]",
+            panel.0,
+            panel.2,
+            stage.0,
+            stage.2
+        );
+        assert!(
+            panel.2 <= rail.0 + 0.5,
+            "{label}: Up Next never reaches the right rail"
+        );
+        if let Some(pane) = nodes
+            .iter()
+            .find(|node| node.test_id.as_deref() == Some("inspector"))
+        {
+            let pane = box_of(pane);
+            assert!(
+                panel.2 <= pane.0 + 0.5,
+                "{label}: Up Next never covers the Properties pane"
+            );
+        }
+    };
+    assert_contained(&app, "1280x800 default");
+    {
+        let nodes = app.screen().layout_nodes();
+        let panel = box_of(by_test_id(&nodes, "queue-panel"));
+        assert!((panel.2 - panel.0 - 360.0).abs() < 0.5);
+    }
+
+    app.set_viewport(size(px(800.0), px(600.0))).unwrap();
+    app.wait_until(
+        "the shell reaches the 800 px floor",
+        Duration::from_secs(2),
+        |screen| {
+            screen.layout_nodes().iter().any(|node| {
+                node.test_id.as_deref() == Some("shell")
+                    && (node.bounds.size.width.0 - 800.0).abs() < 0.5
+            })
+        },
+    )
+    .unwrap();
+    assert_contained(&app, "800x600 default");
+    {
+        let nodes = app.screen().layout_nodes();
+        let panel = box_of(by_test_id(&nodes, "queue-panel"));
+        assert!(
+            (panel.2 - panel.0 - 360.0).abs() < 0.5,
+            "the 360 px card fits the 440 px default floor stage"
+        );
+    }
+
+    app.press("id:rail-tab-properties").unwrap();
+    app.wait_for("id:inspector").unwrap();
+    app.wait_until(
+        "the queue card clamps to the 140 px stage minus insets",
+        Duration::from_secs(2),
+        |screen| {
+            let nodes = screen.layout_nodes();
+            nodes
+                .iter()
+                .find(|node| node.test_id.as_deref() == Some("queue-panel"))
+                .is_some_and(|panel| (panel.bounds.size.width.0 - 116.0).abs() < 1.5)
+        },
+    )
+    .expect("the card clamps to the stage width minus both 12 px insets");
+    assert_contained(&app, "800x600 both panes open");
 }
 
 /// A completed scan records its summary through the store and bumps the

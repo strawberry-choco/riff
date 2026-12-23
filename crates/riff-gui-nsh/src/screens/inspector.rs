@@ -1,20 +1,21 @@
-//! The inspector: the stage's rightmost column, the readout of the live
-//! selection. It follows the selection the way the egui crate's
+//! Properties: the 300 px shell-level readout pane and the single-tab right
+//! tool rail that toggles it. The pane starts folded, sits in flow beside the
+//! stage on every screen, and is opened by its rail tab or Ctrl+I. Selection
+//! updates an open pane in place and never opens or closes it.
+//!
+//! The readout follows the selection the way the egui crate's
 //! `resolve_inspector` did, which is the contract `ui/selection.rs` and
 //! `ui/app/selection_pane.rs` set. The selected track wins when a track row
 //! was pressed in any listing. Otherwise the deepest entity of the browser's
 //! drill-down path (`album > artist > genre`) is read out, each kind with its
 //! cover, title, secondary line, tag section and detail rows.
 //!
-//! The column is the selection's, not the window's: with nothing selected it
-//! does not mount at all, and the stage takes its width (the product's
-//! "fully hidden when nothing is selected"). A selection press mounts it above
-//! the narrow threshold; below it the title bar's Details control or Ctrl+I
-//! does. A 40 px header names the kind and carries the panel's one control,
-//! the close, which dismisses the readout until the next explicit open. The
-//! empty state below is the leftover case the two rules cannot cover — a
-//! selection the store no longer carries — where the panel would otherwise
-//! paint facts that are gone.
+//! Supported stages show the readout or inline tag editor; unsupported
+//! stages (Settings, Now Playing and the Smart Playlist editor) and a
+//! selection-less pane show only the centered `Select track` placeholder. A
+//! fixed-height header names the readout's kind (or `PROPERTIES`) and carries
+//! the close control. Folding the pane cancels an open tag edit, matching the
+//! panel's established close behaviour.
 //!
 //! One readout shape for all four kinds. The panel's anatomy is stated once
 //! ([`readout_view`]) and each kind fills facts, so an entity readout cannot
@@ -29,7 +30,7 @@
 //! opens, the pressed track or the selected album.
 
 use nsh_core::prelude::*;
-use riff_backend::app::state::BrowserSelection;
+use riff_backend::app::state::{BrowserSelection, ViewMode};
 use riff_backend::app::views::SessionViews;
 use riff_backend::domain::{Track, TrackId};
 use std::time::SystemTime;
@@ -37,8 +38,8 @@ use std::time::SystemTime;
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
 use crate::components::cover;
-use crate::components::empty_state;
-use crate::model::{TagDraft, TagEditTarget, album_word, track_word};
+use crate::model::{LeftTab, TagDraft, TagEditTarget, album_word, track_word};
+use crate::shell::{Focus, Slot, ring_when, tab_ring};
 use crate::theme::icons::{Icon, icon};
 use crate::theme::motion::MotionWash;
 use crate::theme::tokens;
@@ -161,29 +162,118 @@ struct TagRow {
     value: TagValue,
 }
 
-/// The panel: the column and its content, mounted only while it has a
-/// readout to paint. With no selection — or with the readout dismissed —
-/// the stage takes the width instead of a column saying it has nothing to
-/// say.
+/// The Properties pane: a 300 px in-flow column mounted by the shell on
+/// every screen, beside the stage and left of the right tool rail. The pane
+/// folds to nothing when closed; its content is the readout or inline tag
+/// editor on supported views, and the centered `Select track` placeholder
+/// everywhere else.
 pub fn panel(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
     request_cover_on_selection(model, state);
     close_editor_on_selection_move(model, state);
     dynamic(move || {
-        if !state.inspector_open.get() || !has_selection(state) {
+        if !state.properties_open.get() {
             return view().into_element();
         }
         column(model, state).into_element()
     })
 }
 
-/// Whether the library holds a selection for the panel to read out: the
-/// selected track, or the browser path's deepest entry. The cheap form of
-/// [`resolve`]'s rule — the column's mount asks this every time the
-/// selection moves, and it must not read the store to answer. The facts
-/// themselves still come from [`resolve`], which answers `None` when the
-/// store no longer carries what the signals name.
-fn has_selection(state: UiState) -> bool {
-    state.selection.get().is_some() || !state.nav.get().browser_path.is_empty()
+/// The right tool rail: a 40 px strip holding the single Properties tab.
+/// The tab is always selected and always shows its raised band and rotated
+/// label, whether the pane is open or folded.
+pub(crate) fn rail(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl IntoElement {
+    let palette = state.palette;
+    let tab = view()
+        .group()
+        .on_press(move || toggle(model, state))
+        .test_id("rail-tab-properties")
+        .label("Properties")
+        .role(AccessibilityRole::Tab)
+        .accessibility_state(|| AccessibilityState {
+            selected: true,
+            ..AccessibilityState::default()
+        })
+        .w(px(tokens::TOOL_TAB_W))
+        .h(px(tokens::TOOL_TAB_ACTIVE_H))
+        .flex_col()
+        .items_center()
+        .pt(px(tokens::SPACE_MD))
+        .pb(px(tokens::SPACE_MD))
+        .gap(px(tokens::SPACE_SM))
+        .rounded(px(tokens::RADIUS_SM))
+        .bg(move || palette.get().surface_3)
+        .hover_wash()
+        .hover(|s| s.bg(move || palette.get().surface_3))
+        .child(icon(Icon::Info, tokens::ICON_INLINE, move || {
+            palette.get().ink
+        }))
+        .child(
+            view()
+                .w(px(tokens::TOOL_TAB_W))
+                .h(px(tokens::TOOL_TAB_LABEL_H))
+                .items_center()
+                .justify_center()
+                .child(
+                    text("Properties")
+                        .role_label_strong()
+                        .text_color(move || palette.get().ink)
+                        .rotate(deg(-90.0)),
+                ),
+        );
+    view()
+        .w(px(tokens::TOOL_RAIL_W))
+        .flex_col()
+        .items_center()
+        .py(px(tokens::SPACE_MD))
+        .gap(px(tokens::SPACE_XS))
+        .bg(move || palette.get().surface)
+        .border_l(px(tokens::BORDER_HAIRLINE))
+        .border_color(move || palette.get().line)
+        .test_id("right-rail")
+        .role(AccessibilityRole::Tablist)
+        .label("Properties")
+        .child(tab_ring(
+            ring_when(tab, move || focus.is(Slot::RightRail(0)), palette),
+            palette,
+        ))
+}
+
+/// Toggle Properties: the right-rail tab and Ctrl+I. Closing cancels an open
+/// tag edit (the pane's existing fold behaviour); opening never touches the
+/// selection or stage.
+pub(crate) fn toggle(model: Stored<UiModel>, state: UiState) {
+    if state.properties_open.get_untracked() {
+        close(model, state);
+    } else {
+        open(model, state);
+    }
+}
+
+/// Open Properties when it is folded, persisting the layout through the
+/// frame-end Preferences diff. Used by the explicit Edit Tags request, which
+/// must have a visible pane to mount its editor in.
+pub(crate) fn open(model: Stored<UiModel>, state: UiState) {
+    if !state.properties_open.get_untracked() {
+        state.properties_open.set(true);
+        crate::shell::tool_tabs::persist_layout(model, state);
+    }
+}
+
+/// Whether the current stage supports the selection readout: Library
+/// listings (including Folders), Playlists, Smart Lists and the Duplicate
+/// Tracks stage. Settings, Now Playing and the Smart Playlist editor always
+/// show the placeholder.
+fn supports_readout(state: UiState) -> bool {
+    if state.left_tab.get() == LeftTab::Duplicates
+        && state.nav.get().view_mode == ViewMode::Library
+        && !state.smart_editing.get()
+    {
+        return true;
+    }
+    if state.smart_editing.get() {
+        return false;
+    }
+    state.nav.get().view_mode == ViewMode::Library
 }
 
 /// The column: the header strip over the scrolling readout. The body keeps
@@ -200,24 +290,35 @@ fn column(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
         .test_id("inspector")
         .child(header(model, state))
         .child(
-            scroll()
-                .flex_1()
-                .flex_col()
-                .p(px(tokens::SPACE_LG))
-                .gap(px(tokens::SPACE_LG))
-                .test_id("inspector-body")
-                .child(
-                    when(
-                        move || state.tag_edit.get().is_some(),
-                        move || tag_editor::form(model, state).into_element(),
-                    )
-                    .otherwise(move || {
-                        dynamic(move || match resolve(model, state) {
-                            Some(readout) => readout_view(model, state, readout).into_element(),
-                            None => nothing_selected(palette).into_element(),
-                        })
-                    }),
-                ),
+            view().flex_1().flex_col().test_id("inspector-body").child(
+                when(
+                    move || state.tag_edit.get().is_some(),
+                    move || {
+                        scroll()
+                            .flex_1()
+                            .flex_col()
+                            .p(px(tokens::SPACE_LG))
+                            .gap(px(tokens::SPACE_LG))
+                            .child(tag_editor::form(model, state).into_element())
+                            .into_element()
+                    },
+                )
+                .otherwise(move || {
+                    dynamic(move || {
+                        let supported = supports_readout(state);
+                        if supported && let Some(readout) = resolve(model, state) {
+                            return scroll()
+                                .flex_1()
+                                .flex_col()
+                                .p(px(tokens::SPACE_LG))
+                                .gap(px(tokens::SPACE_LG))
+                                .child(readout_view(model, state, readout))
+                                .into_element();
+                        }
+                        placeholder(palette).into_element()
+                    })
+                }),
+            ),
         )
         .child(
             when(
@@ -228,43 +329,43 @@ fn column(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
         )
 }
 
-/// The header: the selection's kind at the left, the panel's close at the
-/// right. It resolves through the same [`resolve`] the body does, so the
-/// word cannot name a kind the body is not showing.
+/// The header: the selection's kind at the left when a supported readout is
+/// showing, otherwise `PROPERTIES`; the pane's close is always at the right.
+/// Height is fixed so readout and placeholder never shift the body.
 fn header(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
     let palette = state.palette;
-    dynamic(move || {
-        let Some(readout) = resolve(model, state) else {
-            return view().into_element();
-        };
-        view()
-            .flex_row()
-            .items_center()
-            .gap(px(tokens::SPACE_MD))
-            .px(px(tokens::SPACE_LG))
-            .py(px(tokens::SPACE_MD))
-            .test_id("inspector-header")
-            .child(
-                text(readout.kind.label())
-                    .flex_1()
-                    .role_label()
-                    .text_color(move || palette.get().ink_3)
-                    .test_id("inspector-kind"),
-            )
-            .child(close_control(model, state))
-            .into_element()
-    })
+    view()
+        .flex_row()
+        .items_center()
+        .gap(px(tokens::SPACE_MD))
+        .px(px(tokens::SPACE_LG))
+        .h(px(tokens::PROPERTIES_HEADER_H))
+        .test_id("inspector-header")
+        .child(dynamic(move || {
+            let label = if supports_readout(state) {
+                resolve(model, state).map_or("PROPERTIES", |readout| readout.kind.label())
+            } else {
+                "PROPERTIES"
+            };
+            text(label)
+                .flex_1()
+                .role_label()
+                .text_color(move || palette.get().ink_3)
+                .test_id("inspector-kind")
+                .into_element()
+        }))
+        .child(close_control(model, state))
 }
 
 /// The header's close: the panel's one control, 24 px square around the
 /// 14 px glyph.
 fn close_control(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
     let palette = state.palette;
-    crate::shell::tab_ring(
+    tab_ring(
         view()
             .on_press(move || close(model, state))
             .test_id("inspector-close")
-            .label("Close the inspector")
+            .label("Close Properties")
             .w(px(tokens::INSPECTOR_CLOSE))
             .h(px(tokens::INSPECTOR_CLOSE))
             .items_center()
@@ -279,36 +380,29 @@ fn close_control(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
     )
 }
 
-/// Close: a dismissal, not a mode. The selection stays where it is and the
-/// stage takes the width back; above the narrow threshold the next press on a
-/// row, the act that asked for the panel in the first place, opens it again
-/// (`select_track` and `select_entity` both raise the flag), while below it
-/// the Details control or Ctrl+I is the way back. An open tag draft closes
-/// with the panel: hiding the form would leave a draft no surface can reach.
+/// Close: fold the pane and persist the fold. The selection stays where it
+/// is; an open tag draft cancels with the panel, because hiding the form
+/// would leave a draft no surface can reach.
 fn close(model: Stored<UiModel>, state: UiState) {
     tag_editor::cancel(model);
-    state.inspector_open.set(false);
+    if state.properties_open.get_untracked() {
+        state.properties_open.set(false);
+        crate::shell::tool_tabs::persist_layout(model, state);
+    }
 }
 
-/// Layer 7's inspector arm: with the panel open and no tag editor over it,
-/// Escape closes the panel and the selection keeps the cursor (the row the
-/// panel reads out stays where it was). The tag editor itself cancels at
-/// the inline-edit layer first, so one Escape cancels the editor and a
-/// second closes the panel.
+/// Layer 7's Properties arm: Escape closes the pane only when it is open
+/// and showing a supported readout. The tag editor cancels at the inline
+/// edit layer first; a placeholder-only pane is not dismissed by Escape —
+/// its tab or Ctrl+I folds it.
 pub(crate) fn dismiss_escape(model: Stored<UiModel>, state: UiState) -> bool {
     if state.tag_edit.get_untracked().is_some() {
         return false;
     }
-    if !state.inspector_open.get_untracked() {
+    if !state.properties_open.get_untracked() {
         return false;
     }
-    // The panel is drawn by every Library stage through `browse::stage_frame`
-    // and only while a selection exists. The non-Library surfaces return
-    // before this layer, so Escape here belongs to an inspector that is on
-    // screen.
-    let nav = state.nav.get_untracked();
-    let selected = state.selection.get_untracked().is_some() || !nav.browser_path.is_empty();
-    if !selected {
+    if !supports_readout(state) || resolve(model, state).is_none() {
         return false;
     }
     close(model, state);
@@ -351,13 +445,15 @@ fn close_editor_on_selection_move(model: Stored<UiModel>, state: UiState) {
     });
 }
 
-/// The no-selection state: the egui panel's copy, through the shared empty
-/// state. Reachable only when a signal names a selection the store no
-/// longer carries — the column does not mount with nothing selected.
-fn nothing_selected(palette: Signal<crate::theme::Palette>) -> impl IntoElement {
-    empty_state::state(palette, "Nothing selected", || {
-        "Select a track in the browser to see it here.".to_owned()
-    })
+/// The placeholder body: the single centered 12 px Smoke `Select track`
+/// label, with no glyph, hint or action.
+fn placeholder(palette: Signal<crate::theme::Palette>) -> impl IntoElement {
+    view().flex_1().items_center().justify_center().child(
+        text("Select track")
+            .role_label()
+            .text_color(move || palette.get().ink_3)
+            .test_id("inspector-placeholder"),
+    )
 }
 
 /// The live selection resolved through the read seam, at dispatch time. A

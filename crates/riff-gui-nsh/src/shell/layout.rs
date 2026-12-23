@@ -1,8 +1,9 @@
-//! The shell root: the window's one layout — titlebar over a sidebar-stage
-//! middle over the player bar — plus the two behaviors the egui frame owned
-//! as composition: the keyboard map (`ui/frame.rs`'s `apply_keyboard` and
-//! the arrows) and the window-geometry loop (the nsh frontend's own: the
-//! egui app opens at a fixed size). The Up Next panel is not a row of that
+//! The shell root: the window's one layout — titlebar over a middle of tool
+//! rail, panes and elastic stage, over the player bar — plus the behaviors
+//! the egui frame owned as composition: the keyboard map (`ui/frame.rs`'s
+//! `apply_keyboard` and the arrows) and the window-geometry loop (the nsh
+//! frontend's own: the egui app opens at a fixed size). The Up Next panel is
+//! not a row of that
 //! column: it hangs over the stage's lower right, anchored to the bar's top
 //! edge, so opening it never resizes what it covers. Geometry restores at
 //! mount and reports its settled frame to the `Preferences` handle, whose
@@ -76,6 +77,9 @@ pub fn install(model: Stored<UiModel>) -> impl IntoElement {
     // branch's `dynamic`: a ref made in the dynamic's scope is gone with the
     // rebuild, while this one carries the node a keyboard open focuses.
     let now_playing_close = element_ref();
+    // The stage's measured width, so the Up Next card clamps inside the stage
+    // rectangle rather than the whole middle.
+    let stage_width = signal(0.0_f32);
     keyboard(model, state, position, search, list, tree, anchor);
     normalize_focus(state, position);
     let nav = state.nav;
@@ -93,38 +97,21 @@ pub fn install(model: Stored<UiModel>) -> impl IntoElement {
         .test_id("shell")
         .bg(move || palette.get().background)
         .text_color(move || palette.get().ink)
-        .on_layout(move |bounds: &Bounds<Points>| {
-            let narrow = bounds.size.width.0 < tokens::INSPECTOR_NARROW_BELOW;
-            if state.inspector_narrow.get_untracked() != narrow {
-                state.inspector_narrow.set(narrow);
-                if narrow {
-                    // The panel starts open in the state bundle. Crossing into
-                    // the narrow width closes it so a row press cannot mount
-                    // it; Details or Ctrl+I reopens it explicitly.
-                    state.inspector_open.set(false);
-                }
-            }
-        })
         .child(title_bar::bar(model, &search, focus))
-        // The stage and the panel that floats over it share one box, so the
-        // panel is placed against the stage's own edges and takes no height
-        // from it: opening Up Next must not move the columns it covers.
-        .child(
-            view()
-                .flex_1()
-                .relative()
-                .child(middle(
-                    model,
-                    state,
-                    focus,
-                    list,
-                    tree,
-                    now_playing_close,
-                    branch,
-                ))
-                .child(queue_layer(model, state, focus, now_playing))
-                .child(super::toasts::layer(state, focus)),
-        )
+        // The stage and every floating layer that belongs to it share one
+        // box, so Up Next is placed against the stage's own edges and takes
+        // no height from it: opening it must not move the columns it covers.
+        .child(view().flex_1().relative().child(middle(
+            model,
+            state,
+            focus,
+            list,
+            tree,
+            now_playing_close,
+            branch,
+            now_playing,
+            stage_width,
+        )))
         .child(player_bar::bar(model, state, focus, search))
         // The keyboard reference: a modal layer that presents itself only
         // while its flag holds. Mounted here, once, so its Close ref and
@@ -173,6 +160,7 @@ fn queue_layer(
     state: UiState,
     focus: super::Focus,
     now_playing: Memo<bool>,
+    stage_width: Signal<f32>,
 ) -> impl IntoElement {
     // One ref per queue row, made once with the shell: the panel's rows
     // reuse them across opens and closes, and the reveal effect lives with
@@ -183,22 +171,28 @@ fn queue_layer(
         if !state.queue_open.get() || now_playing.get() {
             return view().into_element();
         }
+        let measured = stage_width.get();
+        let available = if measured > 0.0 {
+            measured - 2.0 * tokens::SPACE_LG
+        } else {
+            tokens::QUEUE_PANEL_W
+        };
+        let width = tokens::QUEUE_PANEL_W.min(available.max(tokens::QUEUE_PANEL_W.min(0.0)));
         view()
             .absolute()
-            .left(px(0.0))
-            .right(px(0.0))
-            .bottom(px(0.0))
+            .left(px(tokens::SPACE_LG))
+            .right(px(tokens::SPACE_LG))
+            .bottom(px(tokens::SPACE_LG))
             .flex_row()
             .items_end()
             .justify_end()
-            .px(px(tokens::SPACE_LG))
-            .pb(px(tokens::SPACE_LG))
             .pointer_events(PointerEvents::BoxNone)
             .child(crate::screens::queue::panel(
                 model,
                 state,
                 focus,
                 row_refs.clone(),
+                width,
             ))
             .into_element()
     })
@@ -260,11 +254,15 @@ impl ShellBranch {
     }
 }
 
-/// The middle region: the sidebar panel beside the stage slot. The branch
-/// memo picks the surface; the browse stage builds its columns from the nav
-/// signal it reads itself. `flex_1` is load-bearing: without it the region
-/// sizes to its children and the stage collapses to nothing (P0 correction
-/// 21).
+/// The middle region: left tool rail, optional left pane, elastic stage,
+/// optional Properties pane and right tool rail. The branch memo picks the
+/// stage surface; Up Next and toasts float over the stage rectangle. `flex_1`
+/// is load-bearing: without it the region sizes to its children and the stage
+/// collapses to nothing (P0 correction 21).
+#[allow(
+    clippy::too_many_arguments,
+    reason = "one builder per shell region takes the shared model, state, focus and refs"
+)]
 fn middle(
     model: Stored<UiModel>,
     state: UiState,
@@ -273,6 +271,8 @@ fn middle(
     tree: ElementRef,
     now_playing_close: ElementRef,
     branch: Memo<ShellBranch>,
+    now_playing: Memo<bool>,
+    stage_width: Signal<f32>,
 ) -> impl IntoElement {
     view()
         .flex_1()
@@ -285,36 +285,60 @@ fn middle(
                 view().into_element()
             }
         }))
-        .child(dynamic(move || match branch.get() {
-            ShellBranch::DuplicateTracks => {
-                crate::screens::duplicate_tracks::screen(model, state, focus).into_element()
-            }
-            ShellBranch::SmartEditor => {
-                crate::screens::smart_playlists::editor::screen(model, state).into_element()
-            }
-            ShellBranch::NowPlaying => {
-                crate::screens::now_playing::screen(model, state, focus, now_playing_close)
-                    .into_element()
-            }
-            ShellBranch::Settings => crate::screens::settings::screen(model, state).into_element(),
-            ShellBranch::Playlist(_) => {
-                crate::screens::playlists::stage(model, state, focus).into_element()
-            }
-            ShellBranch::SmartList(_) | ShellBranch::CustomList(_) => {
-                crate::screens::smart_playlists::stage(model, state, focus).into_element()
-            }
-            ShellBranch::PlaylistsEmpty => {
-                crate::screens::playlists::empty_stage(model, state).into_element()
-            }
-            ShellBranch::Folders => folders::stage(model, state, tree, focus).into_element(),
-            ShellBranch::Section(section) => match section {
-                LibrarySection::AllTracks => {
-                    crate::screens::library::list::stage(model, state, list, focus).into_element()
-                }
-                _ => crate::screens::library::browse::stage(model, state, section, list, focus)
-                    .into_element(),
-            },
-        }))
+        .child(
+            view()
+                .flex_1()
+                .min_w(px(0.0))
+                .relative()
+                .flex_row()
+                .on_layout(move |bounds: &Bounds<Points>| {
+                    let width = bounds.size.width.0;
+                    if (stage_width.get_untracked() - width).abs() > 0.5 {
+                        stage_width.set(width);
+                    }
+                })
+                .child(dynamic(move || match branch.get() {
+                    ShellBranch::DuplicateTracks => {
+                        crate::screens::duplicate_tracks::screen(model, state, focus).into_element()
+                    }
+                    ShellBranch::SmartEditor => {
+                        crate::screens::smart_playlists::editor::screen(model, state).into_element()
+                    }
+                    ShellBranch::NowPlaying => {
+                        crate::screens::now_playing::screen(model, state, focus, now_playing_close)
+                            .into_element()
+                    }
+                    ShellBranch::Settings => {
+                        crate::screens::settings::screen(model, state).into_element()
+                    }
+                    ShellBranch::Playlist(_) => {
+                        crate::screens::playlists::stage(model, state, focus).into_element()
+                    }
+                    ShellBranch::SmartList(_) | ShellBranch::CustomList(_) => {
+                        crate::screens::smart_playlists::stage(model, state, focus).into_element()
+                    }
+                    ShellBranch::PlaylistsEmpty => {
+                        crate::screens::playlists::empty_stage(model, state).into_element()
+                    }
+                    ShellBranch::Folders => {
+                        folders::stage(model, state, tree, focus).into_element()
+                    }
+                    ShellBranch::Section(section) => match section {
+                        LibrarySection::AllTracks => {
+                            crate::screens::library::list::stage(model, state, list, focus)
+                                .into_element()
+                        }
+                        _ => crate::screens::library::browse::stage(
+                            model, state, section, list, focus,
+                        )
+                        .into_element(),
+                    },
+                }))
+                .child(queue_layer(model, state, focus, now_playing, stage_width))
+                .child(super::toasts::layer(state, focus)),
+        )
+        .child(crate::screens::inspector::panel(model, state))
+        .child(crate::screens::inspector::rail(model, state, focus))
 }
 /// The one cursor-hygiene effect: it observes every signal that can move a
 /// segment's shape and maps the current cursor onto the live shape — the
@@ -508,6 +532,7 @@ fn keyboard(
             Some(super::Slot::Chrome(slot)) => activate_chrome(slot),
             Some(super::Slot::Rail(tab)) => super::tool_tabs::activate_at(model, state, tab),
             Some(super::Slot::Sidebar(row)) => sidebar::activate(model, row),
+            Some(super::Slot::RightRail(_)) => crate::screens::inspector::toggle(model, state),
             Some(super::Slot::Stage { .. } | super::Slot::Queue(_)) => {
                 actions::row(model, state, focus, RowVerb::Activate);
             }
@@ -522,6 +547,7 @@ fn keyboard(
             Some(super::Slot::Chrome(slot)) => activate_chrome(slot),
             Some(super::Slot::Rail(tab)) => super::tool_tabs::activate_at(model, state, tab),
             Some(super::Slot::Sidebar(row)) => sidebar::activate(model, row),
+            Some(super::Slot::RightRail(_)) => crate::screens::inspector::toggle(model, state),
             Some(super::Slot::Stage { .. } | super::Slot::Queue(_)) => {
                 actions::row(model, state, focus, RowVerb::Activate);
             }
@@ -550,13 +576,13 @@ fn keyboard(
             super::tool_tabs::toggle_pane(model, state);
         }
     });
-    // Ctrl+I is the inspector's explicit toggle at the narrowed window
-    // width, where a selection press no longer opens the panel.
+    // Ctrl+I toggles the Properties pane without changing the stage or
+    // selection; folding it while a tag edit is open cancels the editor.
     on_key("ctrl+i", move |_| {
         if sheet_covers(state) {
             return;
         }
-        actions::toggle_inspector(model, state);
+        crate::screens::inspector::toggle(model, state);
     });
     // The focused row's verbs: play, play next, add to queue, the favorite
     // toggle, and the context menu that names the same actions. The screens

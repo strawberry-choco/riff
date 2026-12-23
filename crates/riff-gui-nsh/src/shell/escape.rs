@@ -15,17 +15,23 @@ use crate::bridge::state::UiState;
 
 use super::{ChromeSlot, Slot};
 
-/// Escape, in order: the framework menu (OS-owned, nothing to call here);
-/// the shortcut sheet; an armed destructive confirmation; an inline edit
-/// band; Up Next; the search field and its query; Now Playing, Settings or
-/// the smart-list editor; then the traversal cursor. The last layer always
-/// consumes the key, so Escape never falls through to a platform default.
+/// Escape, in order: a live left-rail drag; the framework menu (OS-owned,
+/// nothing to call here); the shortcut sheet; an armed destructive
+/// confirmation; an inline edit band; Up Next; the search field and its
+/// query; Now Playing, Settings or the smart-list editor; then the traversal
+/// cursor. The last layer always consumes the key, so Escape never falls
+/// through to a platform default.
 pub(crate) fn handle(
     model: Stored<UiModel>,
     state: UiState,
     focus: Signal<Option<Slot>>,
     search: ElementRef,
 ) {
+    // 0. A live rail drag: cancel it and restore the original order before
+    //    any other layer sees the key.
+    if super::tool_tabs::cancel_drag(state) {
+        return;
+    }
     // 1. The framework's native menu is OS-owned: the platform dismisses it
     //    before the app sees the key. Headless closes it through the
     //    framework's own `close_menu`, so there is nothing to call here.

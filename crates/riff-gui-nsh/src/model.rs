@@ -1698,6 +1698,27 @@ pub fn display_path(path: &Path) -> String {
 mod tests {
     use super::*;
 
+    /// Saved rail orders drop unknown and duplicate ids and append any
+    /// missing known tabs in default order; an empty string restores all.
+    #[test]
+    fn left_tab_order_normalizes_unknown_duplicates_and_missing() {
+        assert_eq!(
+            LeftTab::normalize_order("duplicates, bogus, duplicates, smart_lists,"),
+            vec![
+                LeftTab::Duplicates,
+                LeftTab::SmartLists,
+                LeftTab::Library,
+                LeftTab::Playlists,
+                LeftTab::Settings,
+            ]
+        );
+        assert_eq!(LeftTab::normalize_order(""), LeftTab::ALL.to_vec());
+        assert_eq!(
+            LeftTab::encode_order(&LeftTab::ALL),
+            "library,smart_lists,playlists,duplicates,settings"
+        );
+    }
+
     /// The View half's eviction holds both bounds, and every eviction is
     /// reported so the decision half's `arrived` set stays the mirror.
     #[test]

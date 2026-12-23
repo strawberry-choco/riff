@@ -153,6 +153,14 @@ pub const TOOL_TAB_H: f32 = 40.0;
 pub const TOOL_TAB_ACTIVE_H: f32 = 110.0;
 /// The active tab's rotated label slot: 72 px, room for the longest tab name.
 pub const TOOL_TAB_LABEL_H: f32 = 72.0;
+/// The left rail's pointer drag slop: movement past this many points claims
+/// the gesture as a tab reorder; a shorter press stays a click.
+pub const TOOL_DRAG_SLOP: f32 = 4.0;
+/// The rail insertion mark's height: a 2 px amber bar at the computed gap.
+pub const TOOL_INSERT_MARK_H: f32 = 2.0;
+/// The insertion mark's horizontal inset from the rail's edges: 4 px, so
+/// the 2 px bar spans the same 32 px as a tab.
+pub const TOOL_INSERT_INSET: f32 = 4.0;
 /// The search pill's reserved shortcut-hint width: enough for `Ctrl+K` at
 /// the label role plus the pill's inner padding, so the hint never sits over
 /// a typed query.

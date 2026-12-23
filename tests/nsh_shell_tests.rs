@@ -378,6 +378,22 @@ pub(crate) fn ShellToolLayoutProbeApp() -> impl IntoElement {
         }),
     )
 }
+/// The drag-reordered probe: the order a committed rail reorder leaves in
+/// the scalar row, mounted fresh to prove a restart restores it with the
+/// active tab and pane state intact.
+#[component]
+pub(crate) fn ShellReorderedToolLayoutProbeApp() -> impl IntoElement {
+    probe_with(
+        None,
+        0,
+        Some(ToolLayoutSeed {
+            order: "settings,library,smart_lists,playlists,duplicates",
+            active: "library",
+            open: true,
+            properties: false,
+        }),
+    )
+}
 
 /// The Smart Lists probe: a store restoring Smart Lists active with its pane
 /// open. Launch must open the default built-in list on the stage.
@@ -8291,4 +8307,801 @@ fn the_persisted_folded_settings_tab_still_restores_the_settings_stage() {
     );
     app.press("id:read-session").unwrap();
     app.wait_for("text:/session Settings/").unwrap();
+}
+
+// --- Left-rail reorder (ticket 06) -----------------------------------------
+
+const DEFAULT_RAIL: [&str; 5] = [
+    "rail-tab-library",
+    "rail-tab-smart-lists",
+    "rail-tab-playlists",
+    "rail-tab-duplicates",
+    "rail-tab-settings",
+];
+
+fn layout_box(app: &Headless, test_id: &str) -> (f32, f32, f32, f32) {
+    let raw = test_id.strip_prefix("id:").unwrap_or(test_id);
+    let nodes = app.screen().layout_nodes();
+    let node = nodes
+        .iter()
+        .find(|node| node.test_id.as_deref() == Some(raw))
+        .unwrap_or_else(|| panic!("`{test_id}` is laid out"));
+    let origin = node.bounds.origin;
+    (
+        origin.x.0,
+        origin.y.0,
+        origin.x.0 + node.bounds.size.width.0,
+        origin.y.0 + node.bounds.size.height.0,
+    )
+}
+
+fn rail_center(app: &Headless, test_id: &str) -> (f32, f32) {
+    let (left, top, right, bottom) = layout_box(app, test_id);
+    ((left + right) / 2.0, (top + bottom) / 2.0)
+}
+
+fn gap_y(app: &Headless, order: &[&str], gap: usize) -> f32 {
+    if gap == 0 {
+        layout_box(app, order[0]).1 - 2.0
+    } else if gap == order.len() {
+        layout_box(app, order[order.len() - 1]).3 + 2.0
+    } else {
+        (layout_box(app, order[gap - 1]).3 + layout_box(app, order[gap]).1) / 2.0
+    }
+}
+
+fn drag_and_hold_to(app: &mut Headless, test_id: &str, x: f32, y: f32) {
+    let (cx, cy) = rail_center(app, test_id);
+    app.drag_and_hold(test_id, point(px(x - cx), px(y - cy)))
+        .unwrap();
+}
+
+fn wait_rail_order(app: &mut Headless, order: &[&str]) {
+    let expected: Vec<String> = order.iter().map(|id| (*id).to_owned()).collect();
+    app.wait_until(
+        &format!("the rail shows {order:?} top to bottom"),
+        Duration::from_secs(2),
+        move |screen| {
+            let nodes = screen.layout_nodes();
+            let mut tops = Vec::with_capacity(expected.len());
+            for id in &expected {
+                let Some(node) = nodes
+                    .iter()
+                    .find(|node| node.test_id.as_deref() == Some(id.as_str()))
+                else {
+                    return false;
+                };
+                tops.push(node.bounds.origin.y.0);
+            }
+            tops.windows(2).all(|pair| pair[0] < pair[1])
+        },
+    )
+    .unwrap_or_else(|error| panic!("the rail never showed {order:?}: {error}"));
+}
+
+fn assert_rail_order(app: &Headless, order: &[&str]) {
+    let tops: Vec<f32> = order.iter().map(|id| layout_box(app, id).1).collect();
+    assert!(
+        tops.windows(2).all(|pair| pair[0] < pair[1]),
+        "the rail is in {order:?} top to bottom: {tops:?}"
+    );
+}
+
+type CursorMap = Arc<Mutex<HashMap<NodeId, Cursor>>>;
+
+fn cursor_observer(app: &mut Headless) -> CursorMap {
+    let cursors: CursorMap = Arc::new(Mutex::new(HashMap::new()));
+    let sink = Arc::clone(&cursors);
+    app.observe(move |_step, batch| {
+        let mut map = sink
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for item in &batch.items {
+            if let MountItem::ViewStyle { id, style } = item {
+                map.insert(*id, style.cursor);
+            }
+        }
+    });
+    cursors
+}
+
+fn observed_cursor(cursors: &CursorMap, id: NodeId) -> Option<Cursor> {
+    cursors
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(&id)
+        .copied()
+}
+
+fn actions_ready() -> Headless {
+    let mut app = Headless::start(actions_desktop()).unwrap();
+    app.wait_for("id:track-list").unwrap();
+    app.wait_for("id:track-row").unwrap();
+    app.wait_for("id:library-pane").unwrap();
+    app
+}
+
+/// Press movement below the 4-point slop remains a click and activates the
+/// tab; past the slop the tab is picked up with the raised band, Grabbing
+/// cursor and insertion mark, and no activation, fold or stage switch happens.
+#[test]
+fn short_drags_click_while_past_slop_picks_up_without_activating() {
+    let mut app = Headless::start(actions_desktop()).unwrap();
+    app.wait_for("id:track-list").unwrap();
+    app.wait_for("id:library-pane").unwrap();
+    let cursors = cursor_observer(&mut app);
+    let smart = app.screen().id("id:rail-tab-smart-lists").unwrap();
+    app.hover("id:rail-tab-smart-lists").unwrap();
+    app.wait_until(
+        "the resting tab shows the Grab cursor on hover",
+        Duration::from_secs(2),
+        |_| observed_cursor(&cursors, smart) == Some(Cursor::Grab),
+    )
+    .unwrap();
+
+    // Three points stays a click: the inactive tab switches in one action.
+    app.drag("id:rail-tab-smart-lists", point(px(0.0), px(3.0)))
+        .unwrap();
+    app.wait_for("id:smart-lists-pane")
+        .expect("a sub-slop press still activates the tab");
+    assert!(app.screen().selected("id:rail-tab-smart-lists").unwrap());
+    assert_rail_order(&app, &DEFAULT_RAIL);
+
+    // Five points is past the 4-point slop even though it stays inside the
+    // tab: the drag claims the pointer and no activation happens.
+    let mut app = Headless::start(actions_desktop()).unwrap();
+    app.wait_for("id:track-list").unwrap();
+    app.wait_for("id:library-pane").unwrap();
+    app.drag("id:rail-tab-playlists", point(px(0.0), px(5.0)))
+        .unwrap();
+    assert!(
+        app.screen().selected("id:rail-tab-library").unwrap(),
+        "a drag past the slop never activates the tab"
+    );
+    assert!(app.screen().matches("id:library-pane").unwrap());
+    assert_eq!(app.screen().count("id:playlists-pane").unwrap_or(0), 0);
+    assert_rail_order(&app, &DEFAULT_RAIL);
+
+    // Past the slop an inactive tab is picked up; the Library tab stays
+    // active, open and on its stage, and the picked tab stays raised.
+    let mut app = Headless::start(actions_desktop()).unwrap();
+    app.wait_for("id:track-list").unwrap();
+    app.wait_for("id:library-pane").unwrap();
+    app.wait_for("id:rail-tab-playlists").unwrap();
+    let cursors = cursor_observer(&mut app);
+    let playlists = app.screen().id("id:rail-tab-playlists").unwrap();
+    let target = gap_y(&app, &DEFAULT_RAIL, 3);
+    drag_and_hold_to(&mut app, "id:rail-tab-playlists", 20.0, target);
+    app.wait_for("id:rail-insertion-mark").unwrap();
+    assert!(
+        app.screen()
+            .view_style("id:rail-tab-playlists")
+            .unwrap()
+            .is_some_and(|style| style.background_color.is_some()),
+        "the picked-up tab wears the raised band"
+    );
+    assert!(
+        app.screen()
+            .view_style("id:rail-tab-library")
+            .unwrap()
+            .is_some_and(|style| style.background_color.is_some()),
+        "the active tab keeps its raised band"
+    );
+    assert!(
+        app.screen()
+            .view_style("id:rail-tab-settings")
+            .unwrap()
+            .is_none_or(|style| style.background_color.is_none()),
+        "another resting tab stays at rest"
+    );
+    app.wait_until(
+        "the picked-up tab shows the Grabbing cursor",
+        Duration::from_secs(2),
+        |_| observed_cursor(&cursors, playlists) == Some(Cursor::Grabbing),
+    )
+    .unwrap();
+    assert!(
+        app.screen().selected("id:rail-tab-library").unwrap(),
+        "a drag never switches the active tab"
+    );
+    assert!(
+        app.screen().matches("id:library-pane").unwrap(),
+        "a drag never folds the active pane"
+    );
+    assert_eq!(
+        app.screen().count("id:playlists-pane").unwrap_or(0),
+        0,
+        "a drag never opens the dragged tab's pane"
+    );
+    assert!(
+        app.screen().matches("id:track-list").unwrap(),
+        "a drag never changes the stage"
+    );
+
+    let rail = layout_box(&app, "left-rail");
+    let mark = layout_box(&app, "rail-insertion-mark");
+    let playlists_box = layout_box(&app, "rail-tab-playlists");
+    let duplicates_box = layout_box(&app, "rail-tab-duplicates");
+    assert!(
+        (mark.0 - (rail.0 + 4.0)).abs() < 0.5 && (mark.2 - mark.0 - 32.0).abs() < 0.5,
+        "the insertion bar is inset 4 px from the rail edges: {mark:?} in {rail:?}"
+    );
+    assert!(
+        (mark.3 - mark.1 - 2.0).abs() < 0.5,
+        "the insertion bar is 2 px tall: {mark:?}"
+    );
+    assert!(
+        mark.1 >= playlists_box.3 && mark.3 <= duplicates_box.1,
+        "the bar sits inside the computed gap between the measured tabs: {mark:?} {playlists_box:?} {duplicates_box:?}"
+    );
+
+    app.drop_held().unwrap();
+    app.wait_for_gone("id:rail-insertion-mark", Duration::from_secs(2))
+        .unwrap();
+    assert!(
+        app.screen()
+            .view_style("id:rail-tab-playlists")
+            .unwrap()
+            .is_none_or(|style| style.background_color.is_none()),
+        "the picked band drops on release"
+    );
+    assert!(app.screen().selected("id:rail-tab-library").unwrap());
+    assert!(app.screen().matches("id:library-pane").unwrap());
+    assert!(app.screen().matches("id:track-list").unwrap());
+    assert_rail_order(&app, &DEFAULT_RAIL);
+    assert!(
+        app.screen()
+            .view_style("id:rail-tab-library")
+            .unwrap()
+            .is_some_and(|style| style.background_color.is_some()),
+        "the active tab's band is intact"
+    );
+    app.wait_until(
+        "the resting cursor returns to Grab after the drag",
+        Duration::from_secs(2),
+        |_| observed_cursor(&cursors, playlists) == Some(Cursor::Grab),
+    )
+    .unwrap();
+}
+
+/// A sub-slop motion on the active tab still folds it; a past-slop drag of a
+/// folded active tab keeps the pane folded and the stage unchanged.
+#[test]
+fn small_drag_on_the_active_tab_folds_and_a_drag_keeps_it_folded() {
+    let mut app = actions_ready();
+    app.drag("id:rail-tab-library", point(px(0.0), px(2.0)))
+        .unwrap();
+    app.wait_for_gone("id:library-pane", Duration::from_secs(2))
+        .expect("movement under the slop remains a click and folds the active tab");
+    assert!(app.screen().selected("id:rail-tab-library").unwrap());
+    assert!(app.screen().matches("id:track-list").unwrap());
+
+    let target = gap_y(&app, &DEFAULT_RAIL, 2);
+    drag_and_hold_to(&mut app, "id:rail-tab-library", 20.0, target);
+    app.wait_for("id:rail-insertion-mark").unwrap();
+    assert!(
+        !app.screen().matches("id:library-pane").unwrap(),
+        "a drag never unfolds the active pane"
+    );
+    app.drop_held().unwrap();
+    app.wait_for_gone("id:rail-insertion-mark", Duration::from_secs(2))
+        .unwrap();
+    let expected = [
+        "rail-tab-smart-lists",
+        "rail-tab-library",
+        "rail-tab-playlists",
+        "rail-tab-duplicates",
+        "rail-tab-settings",
+    ];
+    wait_rail_order(&mut app, &expected);
+    assert!(
+        !app.screen().matches("id:library-pane").unwrap(),
+        "the folded pane stays folded across the reorder"
+    );
+    assert!(app.screen().selected("id:rail-tab-library").unwrap());
+    assert!(app.screen().matches("id:track-list").unwrap());
+}
+
+/// Dragging commits at the top, middle and end gaps computed from measured
+/// tab boxes, including the 110 px active tab among 40 px inactive ones.
+#[test]
+fn pointer_drag_commits_top_middle_and_end_orders() {
+    // Top: Settings to before the first tab.
+    let mut app = actions_ready();
+    let target = gap_y(&app, &DEFAULT_RAIL, 0);
+    drag_and_hold_to(&mut app, "rail-tab-settings", 20.0, target);
+    app.wait_for("id:rail-insertion-mark").unwrap();
+    let rail = layout_box(&app, "left-rail");
+    let mark = layout_box(&app, "rail-insertion-mark");
+    let first = layout_box(&app, DEFAULT_RAIL[0]);
+    assert!(
+        (mark.0 - (rail.0 + 4.0)).abs() < 0.5
+            && (mark.2 - mark.0 - 32.0).abs() < 0.5
+            && (mark.3 - mark.1 - 2.0).abs() < 0.5,
+        "the top insertion bar is 32 x 2 inset 4 px: {mark:?} in {rail:?}"
+    );
+    assert!(
+        mark.3 <= first.1 + 0.5,
+        "the before-first bar sits above the first measured tab: {mark:?} {first:?}"
+    );
+    app.drop_held().unwrap();
+    app.wait_for_gone("id:rail-insertion-mark", Duration::from_secs(2))
+        .unwrap();
+    let top = [
+        "rail-tab-settings",
+        "rail-tab-library",
+        "rail-tab-smart-lists",
+        "rail-tab-playlists",
+        "rail-tab-duplicates",
+    ];
+    wait_rail_order(&mut app, &top);
+    assert_eq!(
+        layout_box(&app, "rail-tab-settings").3 - layout_box(&app, "rail-tab-settings").1,
+        40.0
+    );
+    assert_eq!(
+        layout_box(&app, "rail-tab-library").3 - layout_box(&app, "rail-tab-library").1,
+        110.0,
+        "the active tab keeps its 110 px box wherever it moves"
+    );
+    assert!(app.screen().selected("id:rail-tab-library").unwrap());
+    assert!(app.screen().matches("id:library-pane").unwrap());
+    assert!(app.screen().matches("id:track-list").unwrap());
+
+    // Middle: the active Library tab between Smart Lists and Playlists.
+    let mut app = actions_ready();
+    let target = gap_y(&app, &DEFAULT_RAIL, 2);
+    drag_and_hold_to(&mut app, "rail-tab-library", 20.0, target);
+    app.wait_for("id:rail-insertion-mark").unwrap();
+    let mark = layout_box(&app, "rail-insertion-mark");
+    let before = layout_box(&app, "rail-tab-smart-lists");
+    let after = layout_box(&app, "rail-tab-playlists");
+    assert!(
+        mark.1 >= before.3 && mark.3 <= after.1,
+        "the middle bar sits in the measured gap between Smart Lists and Playlists: {mark:?} {before:?} {after:?}"
+    );
+    app.drop_held().unwrap();
+    app.wait_for_gone("id:rail-insertion-mark", Duration::from_secs(2))
+        .unwrap();
+    let middle = [
+        "rail-tab-smart-lists",
+        "rail-tab-library",
+        "rail-tab-playlists",
+        "rail-tab-duplicates",
+        "rail-tab-settings",
+    ];
+    wait_rail_order(&mut app, &middle);
+    assert_eq!(
+        layout_box(&app, "rail-tab-library").3 - layout_box(&app, "rail-tab-library").1,
+        110.0
+    );
+    assert!(app.screen().selected("id:rail-tab-library").unwrap());
+    assert!(app.screen().matches("id:library-pane").unwrap());
+    assert!(app.screen().matches("id:track-list").unwrap());
+
+    // End: Smart Lists after the last tab.
+    let mut app = actions_ready();
+    let target = gap_y(&app, &DEFAULT_RAIL, 5);
+    drag_and_hold_to(&mut app, "rail-tab-smart-lists", 20.0, target);
+    app.wait_for("id:rail-insertion-mark").unwrap();
+    let mark = layout_box(&app, "rail-insertion-mark");
+    let last = layout_box(&app, "rail-tab-settings");
+    assert!(
+        mark.1 >= last.3 - 0.5,
+        "the after-last bar sits below the last measured tab: {mark:?} {last:?}"
+    );
+    app.drop_held().unwrap();
+    app.wait_for_gone("id:rail-insertion-mark", Duration::from_secs(2))
+        .unwrap();
+    let end = [
+        "rail-tab-library",
+        "rail-tab-playlists",
+        "rail-tab-duplicates",
+        "rail-tab-settings",
+        "rail-tab-smart-lists",
+    ];
+    wait_rail_order(&mut app, &end);
+    assert_eq!(
+        layout_box(&app, "rail-tab-smart-lists").3 - layout_box(&app, "rail-tab-smart-lists").1,
+        40.0
+    );
+    assert!(app.screen().selected("id:rail-tab-library").unwrap());
+    assert!(app.screen().matches("id:library-pane").unwrap());
+    assert!(app.screen().matches("id:track-list").unwrap());
+}
+
+/// Releases on the right rail, in the stage, or above the rail commit nothing
+/// and leave no store write; the active tab, pane and stage stay put.
+#[test]
+fn drops_outside_the_left_rail_or_on_the_right_rail_commit_nothing() {
+    let mut app = Headless::start(desktop()).unwrap();
+    app.wait_for("id:library-pane").unwrap();
+    app.press("id:read-store").unwrap();
+    app.press("id:read-store").unwrap();
+    app.wait_for("text:commits 1").unwrap();
+
+    let right = layout_box(&app, "right-rail");
+    drag_and_hold_to(
+        &mut app,
+        "rail-tab-smart-lists",
+        (right.0 + right.2) / 2.0,
+        300.0,
+    );
+    app.wait_for("id:rail-insertion-mark").unwrap();
+    app.drop_held().unwrap();
+    app.wait_for_gone("id:rail-insertion-mark", Duration::from_secs(2))
+        .unwrap();
+    assert_rail_order(&app, &DEFAULT_RAIL);
+    assert!(app.screen().selected("id:rail-tab-library").unwrap());
+    assert!(app.screen().matches("id:library-pane").unwrap());
+    assert_eq!(app.screen().count("id:smart-lists-pane").unwrap_or(0), 0);
+
+    // Outside the rail in the stage.
+    drag_and_hold_to(&mut app, "rail-tab-playlists", 200.0, 300.0);
+    app.wait_for("id:rail-insertion-mark").unwrap();
+    app.drop_held().unwrap();
+    app.wait_for_gone("id:rail-insertion-mark", Duration::from_secs(2))
+        .unwrap();
+    assert_rail_order(&app, &DEFAULT_RAIL);
+    assert!(app.screen().selected("id:rail-tab-library").unwrap());
+
+    // Above the rail's top edge (in the title bar).
+    drag_and_hold_to(&mut app, "rail-tab-duplicates", 20.0, 20.0);
+    app.wait_for("id:rail-insertion-mark").unwrap();
+    app.drop_held().unwrap();
+    app.wait_for_gone("id:rail-insertion-mark", Duration::from_secs(2))
+        .unwrap();
+    assert_rail_order(&app, &DEFAULT_RAIL);
+    assert!(app.screen().selected("id:rail-tab-library").unwrap());
+    assert!(app.screen().matches("id:library-pane").unwrap());
+
+    app.press("id:read-store").unwrap();
+    app.press("id:read-store").unwrap();
+    app.wait_for("text:commits 1")
+        .expect("no outside drop writes the settings store");
+    app.wait_for(
+        "text:tool-layout library,smart_lists,playlists,duplicates,settings library true false",
+    )
+    .unwrap();
+}
+
+/// Escape cancels a live drag before any other Escape layer and restores the
+/// order; a responder terminate (touch cancel) does the same.
+#[test]
+fn escape_and_responder_terminate_cancel_a_drag() {
+    let mut app = Headless::start(desktop()).unwrap();
+    app.wait_for("id:library-pane").unwrap();
+    app.press("id:read-store").unwrap();
+    app.press("id:read-store").unwrap();
+    app.wait_for("text:commits 1").unwrap();
+
+    let target = gap_y(&app, &DEFAULT_RAIL, 0);
+    drag_and_hold_to(&mut app, "rail-tab-playlists", 20.0, target);
+    app.wait_for("id:rail-insertion-mark").unwrap();
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:rail-insertion-mark", Duration::from_secs(2))
+        .expect("Escape cancels the drag");
+    assert!(
+        app.screen()
+            .view_style("id:rail-tab-playlists")
+            .unwrap()
+            .is_none_or(|style| style.background_color.is_none()),
+        "Escape drops the picked-up band"
+    );
+    app.drop_held().unwrap();
+    assert_rail_order(&app, &DEFAULT_RAIL);
+    assert!(app.screen().selected("id:rail-tab-library").unwrap());
+    assert!(app.screen().matches("id:library-pane").unwrap());
+    app.press("id:read-store").unwrap();
+    app.press("id:read-store").unwrap();
+    app.wait_for("text:commits 1")
+        .expect("a cancelled drag never writes the layout row");
+
+    // A cancelled touch (responder terminate) restores the same way.
+    drag_and_hold_to(&mut app, "rail-tab-duplicates", 20.0, target);
+    app.wait_for("id:rail-insertion-mark").unwrap();
+    let cancel = nsh_core::TouchEvent {
+        phase: nsh_core::TouchPhase::Cancel,
+        timestamp: 0.0,
+        points: vec![nsh_core::TouchPoint {
+            id: 1,
+            target: app.screen().id("id:rail-tab-duplicates").unwrap(),
+            path: Vec::new(),
+            page: point(px(20.0), px(300.0)),
+            location: point(px(10.0), px(10.0)),
+            changed: true,
+            pointer_type: nsh_core::PointerType::Touch,
+            pressure: 0.0,
+            tilt_x: 0.0,
+            tilt_y: 0.0,
+        }],
+        activated: None,
+        modifiers: Default::default(),
+    };
+    app.engine().control().dispatch_event(
+        nsh_core::ROOT_ID,
+        nsh_core::EventKind::Touch,
+        nsh_core::EventPayload::Touch(Box::new(cancel)),
+    );
+    app.wait_until(
+        "the terminated responder drops the insertion mark",
+        Duration::from_secs(2),
+        |screen| screen.id("id:rail-insertion-mark").is_err(),
+    )
+    .unwrap();
+    assert_rail_order(&app, &DEFAULT_RAIL);
+    assert!(app.screen().selected("id:rail-tab-library").unwrap());
+    assert!(app.screen().matches("id:library-pane").unwrap());
+    app.drop_held().unwrap();
+    app.press("id:read-store").unwrap();
+    app.press("id:read-store").unwrap();
+    app.wait_for("text:commits 1")
+        .expect("a terminated drag never writes the layout row");
+}
+
+/// Dragging keeps the traversal cursor on the moved tab and leaves the
+/// selected row, active tab, pane and stage untouched.
+#[test]
+fn a_committed_drag_keeps_cursor_and_selection() {
+    let mut app = actions_ready();
+    let borders = border_observer(&mut app);
+    let ring = ring_color(riff_gui_nsh::theme::Palette::dark());
+    app.press("id:track-row >> nth=0").unwrap();
+    wait_for_selection(&mut app, "id:track-row >> nth=0");
+
+    for _ in 0..12 {
+        app.press_key("down").unwrap();
+    }
+    app.press_key("down").unwrap();
+    let smart = app.screen().id("id:rail-tab-smart-lists").unwrap();
+    assert_eq!(top_border(&borders, smart), ring);
+
+    let target = gap_y(&app, &DEFAULT_RAIL, 0);
+    drag_and_hold_to(&mut app, "rail-tab-smart-lists", 20.0, target);
+    app.wait_for("id:rail-insertion-mark").unwrap();
+    app.drop_held().unwrap();
+    let expected = [
+        "rail-tab-smart-lists",
+        "rail-tab-library",
+        "rail-tab-playlists",
+        "rail-tab-duplicates",
+        "rail-tab-settings",
+    ];
+    wait_rail_order(&mut app, &expected);
+    let smart = app.screen().id("id:rail-tab-smart-lists").unwrap();
+    assert_eq!(
+        top_border(&borders, smart),
+        ring,
+        "the traversal cursor follows the moved tab to its new slot"
+    );
+    assert!(app.screen().selected("id:rail-tab-library").unwrap());
+    assert!(app.screen().matches("id:library-pane").unwrap());
+    assert!(app.screen().matches("id:track-list").unwrap());
+    assert!(
+        app.screen()
+            .view_style("id:track-row >> nth=0")
+            .unwrap()
+            .is_some_and(|style| style.background_color.is_some()),
+        "the selected row keeps its band across the reorder"
+    );
+}
+
+/// Alt+Up/Down moves the focused rail tab one slot, keeps the cursor on it,
+/// commits the order and leaves active tab, pane and stage unchanged; the
+/// boundaries are no-ops and Enter/Space still follow the click rules.
+#[test]
+fn alt_up_down_reorders_the_focused_rail_tab_and_persists() {
+    let mut app = Headless::start(desktop()).unwrap();
+    app.wait_for("id:library-pane").unwrap();
+    let borders = border_observer(&mut app);
+    let ring = ring_color(riff_gui_nsh::theme::Palette::dark());
+    app.press("id:read-store").unwrap();
+    app.press("id:read-store").unwrap();
+    app.wait_for("text:commits 1").unwrap();
+
+    for _ in 0..12 {
+        app.press_key("down").unwrap();
+    }
+    let library = app.screen().id("id:rail-tab-library").unwrap();
+    assert_eq!(top_border(&borders, library), ring);
+
+    app.press_key("alt+down").unwrap();
+    let after_down = [
+        "rail-tab-smart-lists",
+        "rail-tab-library",
+        "rail-tab-playlists",
+        "rail-tab-duplicates",
+        "rail-tab-settings",
+    ];
+    wait_rail_order(&mut app, &after_down);
+    let library = app.screen().id("id:rail-tab-library").unwrap();
+    assert_eq!(
+        top_border(&borders, library),
+        ring,
+        "the cursor stays on the moved Library tab"
+    );
+    assert!(app.screen().selected("id:rail-tab-library").unwrap());
+    assert!(app.screen().matches("id:library-pane").unwrap());
+    app.press("id:read-store").unwrap();
+    app.press("id:read-store").unwrap();
+    app.wait_for("text:commits 2").unwrap();
+    app.wait_for(
+        "text:tool-layout smart_lists,library,playlists,duplicates,settings library true false",
+    )
+    .unwrap();
+
+    app.press_key("alt+up").unwrap();
+    wait_rail_order(&mut app, &DEFAULT_RAIL);
+    let library = app.screen().id("id:rail-tab-library").unwrap();
+    assert_eq!(top_border(&borders, library), ring);
+    app.press("id:read-store").unwrap();
+    app.press("id:read-store").unwrap();
+    app.wait_for("text:commits 3").unwrap();
+    app.wait_for(
+        "text:tool-layout library,smart_lists,playlists,duplicates,settings library true false",
+    )
+    .unwrap();
+
+    // Alt+Up at the top is a no-op and writes nothing.
+    app.press_key("alt+up").unwrap();
+    assert_rail_order(&app, &DEFAULT_RAIL);
+    assert!(app.screen().selected("id:rail-tab-library").unwrap());
+    app.press("id:read-store").unwrap();
+    app.press("id:read-store").unwrap();
+    app.wait_for("text:commits 3")
+        .expect("a boundary Alt+Up commits nothing");
+
+    // Move the cursor to Smart Lists and reorder it down one slot.
+    app.press_key("down").unwrap();
+    let smart = app.screen().id("id:rail-tab-smart-lists").unwrap();
+    assert_eq!(top_border(&borders, smart), ring);
+    app.press_key("alt+down").unwrap();
+    let reordered = [
+        "rail-tab-library",
+        "rail-tab-playlists",
+        "rail-tab-smart-lists",
+        "rail-tab-duplicates",
+        "rail-tab-settings",
+    ];
+    wait_rail_order(&mut app, &reordered);
+    let smart = app.screen().id("id:rail-tab-smart-lists").unwrap();
+    assert_eq!(top_border(&borders, smart), ring);
+    assert!(app.screen().selected("id:rail-tab-library").unwrap());
+    assert!(app.screen().matches("id:library-pane").unwrap());
+    app.press("id:read-store").unwrap();
+    app.press("id:read-store").unwrap();
+    app.wait_for("text:commits 4").unwrap();
+    app.wait_for(
+        "text:tool-layout library,playlists,smart_lists,duplicates,settings library true false",
+    )
+    .unwrap();
+
+    // Traversal follows the visual order: Up from Smart Lists lands on the
+    // Playlists tab now in the slot above it.
+    app.press_key("up").unwrap();
+    let playlists = app.screen().id("id:rail-tab-playlists").unwrap();
+    assert_eq!(top_border(&borders, playlists), ring);
+    app.press_key("down").unwrap();
+    let smart = app.screen().id("id:rail-tab-smart-lists").unwrap();
+    assert_eq!(top_border(&borders, smart), ring);
+
+    // Enter/Space on a rail tab still keeps the click rules.
+    app.press_key("space").unwrap();
+    app.wait_for("id:smart-lists-pane")
+        .expect("Space on the focused tab activates it as a click does");
+    assert!(app.screen().selected("id:rail-tab-smart-lists").unwrap());
+}
+
+/// A committed drag persists the order through the settings scalar row, and
+/// a fresh mount restores it with the active tab and pane state.
+#[test]
+fn a_committed_drag_persists_and_remounts_the_saved_order() {
+    let mut app = Headless::start(desktop()).unwrap();
+    app.wait_for("id:library-pane").unwrap();
+    app.press("id:read-store").unwrap();
+    app.press("id:read-store").unwrap();
+    app.wait_for("text:commits 1").unwrap();
+
+    let target = gap_y(&app, &DEFAULT_RAIL, 0);
+    drag_and_hold_to(&mut app, "rail-tab-settings", 20.0, target);
+    app.wait_for("id:rail-insertion-mark").unwrap();
+    assert!(
+        app.screen().matches("id:library-pane").unwrap(),
+        "dragging Settings does not switch or open its pane"
+    );
+    app.drop_held().unwrap();
+    let expected = [
+        "rail-tab-settings",
+        "rail-tab-library",
+        "rail-tab-smart-lists",
+        "rail-tab-playlists",
+        "rail-tab-duplicates",
+    ];
+    wait_rail_order(&mut app, &expected);
+    assert!(app.screen().selected("id:rail-tab-library").unwrap());
+    assert!(app.screen().matches("id:library-pane").unwrap());
+    app.press("id:read-store").unwrap();
+    app.press("id:read-store").unwrap();
+    app.wait_for("text:commits 2")
+        .expect("the whole multi-step drag commits the layout once");
+    app.wait_for(
+        "text:tool-layout settings,library,smart_lists,playlists,duplicates library true false",
+    )
+    .expect("the reordered ids land in the left-tool-order scalar");
+
+    // A fresh mount over a store seeded with that committed row restores it.
+    let mut config = EngineConfig::new(Root::of::<ShellReorderedToolLayoutProbeApp>());
+    config.environment.os = nsh_core::platform::Os::Windows;
+    config.viewport = size(px(1280.0), px(800.0));
+    let mut remounted = Headless::start(config).unwrap();
+    remounted.wait_for("id:shell").unwrap();
+    remounted.wait_for("id:rail-tab-settings").unwrap();
+    wait_rail_order(&mut remounted, &expected);
+    assert!(remounted.screen().selected("id:rail-tab-library").unwrap());
+    remounted.wait_for("id:library-pane").unwrap();
+    remounted.press("id:read-store").unwrap();
+    remounted.press("id:read-store").unwrap();
+    remounted
+        .wait_for("text:commits 1")
+        .expect("a mounted saved layout does not rewrite itself");
+    remounted
+        .wait_for(
+            "text:tool-layout settings,library,smart_lists,playlists,duplicates library true false",
+        )
+        .unwrap();
+}
+
+/// The reordered rail still fits the 800x600 floor without scrolling or
+/// clipping any of the five tabs.
+#[test]
+fn the_reordered_rail_still_fits_800x600() {
+    let mut app = actions_ready();
+    app.set_viewport(size(px(800.0), px(600.0))).unwrap();
+    app.wait_until(
+        "the shell lays out at the 800 px floor",
+        Duration::from_secs(2),
+        |screen| {
+            screen.layout_nodes().iter().any(|node| {
+                node.test_id.as_deref() == Some("shell")
+                    && (node.bounds.size.width.0 - 800.0).abs() < 0.5
+            })
+        },
+    )
+    .unwrap();
+    let target = gap_y(&app, &DEFAULT_RAIL, 0);
+    drag_and_hold_to(&mut app, "rail-tab-settings", 20.0, target);
+    app.wait_for("id:rail-insertion-mark").unwrap();
+    app.drop_held().unwrap();
+    let expected = [
+        "rail-tab-settings",
+        "rail-tab-library",
+        "rail-tab-smart-lists",
+        "rail-tab-playlists",
+        "rail-tab-duplicates",
+    ];
+    wait_rail_order(&mut app, &expected);
+    let rail = layout_box(&app, "left-rail");
+    for id in expected {
+        let tab = layout_box(&app, id);
+        assert!(
+            tab.1 >= rail.1 - 0.5 && tab.3 <= rail.3 + 0.5,
+            "{id} stays inside the rail at the 800x600 floor: {tab:?} in {rail:?}"
+        );
+    }
+}
+
+/// The shortcut sheet names the rail-tab reorder on Alt+Up/Down.
+#[test]
+fn the_shortcut_sheet_names_rail_tab_reorder_on_alt_up_down() {
+    let mut app = Headless::start(actions_desktop()).unwrap();
+    app.wait_for("id:player-bar").unwrap();
+    app.press_key("f1").unwrap();
+    app.wait_for("id:shortcut-sheet").unwrap();
+    app.wait_for("id:shortcut-sheet >> text:Move the focused playlist entry or rail tab up")
+        .expect("the sheet names the rail-tab Alt+Up reorder");
+    app.wait_for("id:shortcut-sheet >> text:Move the focused playlist entry or rail tab down")
+        .expect("the sheet names the rail-tab Alt+Down reorder");
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:shortcut-sheet", Duration::from_secs(2))
+        .unwrap();
 }

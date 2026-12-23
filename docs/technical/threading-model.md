@@ -111,7 +111,7 @@ The engine pushes decoded samples into the output adapter with a blocking write:
 
 ### The UI never blocks
 
-The main thread must return from each frame quickly. All heavy work — scanning, tag writing, metadata reading, image decoding — happens on worker threads. The UI only ever performs non-blocking polls on its incoming channels and short locked reads of the session structs. The one per-frame OS call it makes is macOS's traffic-light re-centring (`ui::traffic_lights::apply`, called from `RiffApp::logic`): in the steady state that reads two frames and compares two floats and writes nothing, and the writes it does make when the geometry has drifted are one container resize plus a per-button origin write, each followed by an `updateTrackingAreas()` — all on this thread's own window. It spawns no worker, owns no channel, and is joined by nothing, which is why the thread inventory above has no entry for it.
+The main thread must return from each frame quickly. All heavy work — scanning, tag writing, metadata reading, image decoding — happens on worker threads. The UI only ever performs non-blocking polls on its incoming channels and short locked reads of the session structs. The nsh shell's own window tracking is reactive rather than a per-frame OS poll: `shell/layout.rs`'s geometry effect observes the window state and reports a settled move or resize to `Preferences`, whose frame-end diff-commit lands it in the Application Store. It spawns no worker, owns no channel, and is joined by nothing, which is why the thread inventory above has no entry for it.
 
 ### No nested locking
 

@@ -10,7 +10,7 @@
 # covers this crate through the six library crates it builds.
 #
 # Single integration-test crate rooted at tests/mod.rs (autotests = false,
-# one [[test]] target), organized into domain/app/infra/ui/golden/integration
+# one [[test]] target), organized into domain/app/infra/ui/integration
 # suites with shared test_utils/mocks/integration_helpers.
 #
 # Depends on every workspace crate by name (per-crate imports) so each
@@ -20,8 +20,7 @@
 #   cargo test -p riff-tests
 #   cargo test -p riff-tests domain_tests
 #
-# See docs/engineering/testing-strategy.md and
-# docs/engineering/golden-image-testing.md.
+# See docs/engineering/testing-strategy.md.
 
 [package]
 name = "riff-tests"

@@ -79,7 +79,7 @@ pub const SPACE_XS: f32 = 4.0;
 pub const SPACE_SM: f32 = 6.0;
 /// 8 px — the default gap between sibling controls in a row.
 pub const SPACE_MD: f32 = 8.0;
-/// 12 px — the gap at a boundary between grouped regions (the inspector's
+/// 12 px — the gap at a boundary between grouped regions (Properties pane
 /// sections).
 pub const SPACE_LG: f32 = 12.0;
 /// 16 px — a settings card's inner padding, and the gutter between a
@@ -187,7 +187,7 @@ pub const INSPECTOR_CLOSE: f32 = 24.0;
 /// vertical padding, held steady across readout, editor and placeholder.
 pub const PROPERTIES_HEADER_H: f32 = INSPECTOR_CLOSE + 2.0 * SPACE_MD;
 /// The widest a tooltip's bubble grows before its text wraps: 220 px, a
-/// gloss measured against the inspector's 300 px column rather than the
+/// gloss measured against Properties' 300 px pane rather than the
 /// window, so a bubble never outgrows the surface that raised it.
 pub const TOOLTIP_MAX_W: f32 = 220.0;
 /// The widest an empty state's title or hint wraps: 360 px, so a first-run
@@ -219,9 +219,6 @@ pub const COLUMN_GROW: [f32; 3] = [2.2, 1.2, 1.0];
 /// The settings page's reading measure: the content column's cap, so a
 /// label and its control never sit 1300 px apart at a wide window.
 pub const SETTINGS_PAGE_MAX_W: f32 = 760.0;
-/// The gap a header needs between its two 24 px icon targets, so the plus
-/// and the fold chevron never touch edge to edge.
-pub const HEADER_TARGET_GAP: f32 = 6.0;
 /// Width of a track row's sequence cell — the track number an album's own
 /// listing leads with, the position a playlist's does. Three 12 px tabular
 /// digits fit with the right edge held, so 9 and 10 line up.

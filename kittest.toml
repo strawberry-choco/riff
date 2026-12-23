@@ -1,3 +1,10 @@
+# LEGACY (egui era): the nsh test suite has no PNG comparator and no
+# golden_tests module, so nothing currently reads `tests/snapshots/` or
+# this file. The committed PNGs and these thresholds are kept as historical
+# baselines until they are either re-authored for nsh or removed. Current
+# visual baseline checks live in `tests/nsh_layout_tests.rs` as layout-box
+# and palette-style assertions.
+#
 # Path to the snapshot directory. The integration-test crate is rooted at
 # `tests/Cargo.toml`; the snapshots are committed one level above it under
 # `tests/snapshots/`, so the relative path from the test crate's manifest is

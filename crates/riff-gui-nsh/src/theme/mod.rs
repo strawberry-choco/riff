@@ -15,7 +15,7 @@
 //! - [`motion`] — the motion tokens applied: the hover and default color
 //!   transition helpers, collapsing to zero under Reduce Motion.
 //! - [`fonts`] — the four vendored Inter weights and their asset constants.
-//! - [`icons`] — the 35 Lucide glyphs with the size-and-tint API.
+//! - [`icons`] — the 43 vendored glyphs with the size-and-tint API.
 //! - [`brand`] — the riff equalizer mark shared by the titlebar and tray.
 
 pub mod brand;

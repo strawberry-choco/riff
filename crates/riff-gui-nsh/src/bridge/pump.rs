@@ -45,8 +45,9 @@ use crate::bridge::runtime::UiModel;
 use crate::bridge::state::UiState;
 use crate::bridge::toasts::ToastEvent;
 use crate::model::{
-    CoverViews, DuplicateView, EntityView, ListWindow, PlaybackView, PlaylistRow, SettingsSnapshot,
-    SidebarView, StageKind, StageRows, TagEditTarget, album_rows, entity_rows, stage_plan_parts,
+    CoverViews, DuplicateView, EntityView, LeftTab, ListWindow, PlaybackView, PlaylistRow,
+    SettingsSnapshot, SidebarView, StageKind, StageRows, TagEditTarget, album_rows, entity_rows,
+    stage_plan_parts,
 };
 
 /// How far ahead of the current track the projection's Up Next window is
@@ -337,7 +338,7 @@ pub fn install(model: Stored<UiModel>) {
     let sigs = model.with(|m| m.state);
     set_interval(TICK, move || {
         crate::bridge::toasts::sweep(sigs, nsh_core::time::now());
-        let duplicate_open = sigs.duplicate_open.get_untracked();
+        let duplicates_active = sigs.left_tab.get_untracked() == LeftTab::Duplicates;
         let duplicate_scope = sigs.duplicate_scope.get_untracked();
         let settings_library = sigs.nav.get_untracked().view_mode == ViewMode::Settings
             && sigs.settings_page.get_untracked() == crate::model::SettingsPage::Library;
@@ -352,9 +353,9 @@ pub fn install(model: Stored<UiModel>) {
                 album_rows_out: &mut m.album_rows,
                 open: open.as_ref(),
                 duplicate: DuplicateRead {
-                    open: duplicate_open,
+                    active: duplicates_active && !settings_library,
                     scope: duplicate_scope,
-                    read: duplicate_open || settings_library,
+                    read: duplicates_active || settings_library,
                 },
             })
         });
@@ -559,12 +560,12 @@ fn clear_report_line(
 }
 
 /// What the tick should do about the Duplicate Tracks projection: whether the
-/// stage occupant is open (its scope applies), the stage's scope, and whether
-/// any surface that shows the projection is visible. When not reading, the
-/// cache stays as it was so unrelated screens pay no store query.
+/// Duplicates left tab is active (its scope applies), the stage's scope, and
+/// whether any surface that shows the projection is visible. When not
+/// reading, the cache stays as it was so unrelated screens pay no store query.
 #[derive(Clone)]
 struct DuplicateRead {
-    open: bool,
+    active: bool,
     scope: Option<PathBuf>,
     read: bool,
 }
@@ -1148,11 +1149,11 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
         outcome.fingerprint_running = Some(fingerprint_running);
     }
     // The Duplicate Tracks projection: only a surface that shows it pays for
-    // the read. The stage occupant uses its selected scope; the Settings card
-    // is always library-wide. The projection's second read (coverage) is the
-    // same cached scoped view, so the pair costs one build.
+    // the read. The active Duplicates tab uses its selected scope; the
+    // Settings card is always library-wide. The projection's second read
+    // (coverage) is the same cached scoped view, so the pair costs one build.
     if duplicate.read {
-        let scope = if duplicate.open {
+        let scope = if duplicate.active {
             duplicate
                 .scope
                 .map_or(DuplicateScope::All, DuplicateScope::Root)

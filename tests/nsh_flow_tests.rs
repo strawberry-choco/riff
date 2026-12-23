@@ -645,9 +645,9 @@ fn a_dirty_smart_editor_blocks_a_tab_switch() {
     app.wait_for("id:smart-editor").unwrap();
     app.type_text("id:smart-name", "Draft List").unwrap();
 
-    app.press("id:rail-tab-library").unwrap();
+    app.press("id:rail-tab-duplicates").unwrap();
     app.wait_for("id:smart-discard-band")
-        .expect("a dirty draft asks before a tab switch discards it");
+        .expect("a dirty draft asks before switching to Duplicates");
     app.wait_for("id:smart-editor").unwrap();
     assert!(
         app.screen().selected("id:rail-tab-smart-lists").unwrap(),
@@ -659,13 +659,13 @@ fn a_dirty_smart_editor_blocks_a_tab_switch() {
         .unwrap();
     app.wait_for("id:smart-editor").unwrap();
 
-    app.press("id:rail-tab-library").unwrap();
+    app.press("id:rail-tab-duplicates").unwrap();
     app.wait_for("id:smart-discard-band").unwrap();
     app.press("id:smart-discard").unwrap();
     app.wait_for_gone("id:smart-editor", Duration::from_secs(2))
         .expect("Discard closes the editor");
-    app.press("id:rail-tab-library").unwrap();
-    app.wait_for("id:track-list")
+    app.press("id:rail-tab-duplicates").unwrap();
+    app.wait_for("id:duplicate-stage")
         .expect("the tab switch lands after the draft is resolved");
 }
 
@@ -683,9 +683,9 @@ fn a_dirty_tag_draft_blocks_a_tab_switch() {
     app.clear("id:tag-field-0").unwrap();
     app.type_text("id:tag-field-0", "Renamed").unwrap();
 
-    app.press("id:rail-tab-smart-lists").unwrap();
+    app.press("id:rail-tab-duplicates").unwrap();
     app.wait_for("id:tag-discard-band")
-        .expect("a dirty tag draft asks before a tab switch discards it");
+        .expect("a dirty tag draft asks before switching to Duplicates");
     app.wait_for("id:tag-editor").unwrap();
     assert!(
         app.screen().selected("id:rail-tab-library").unwrap(),
@@ -701,6 +701,15 @@ fn a_dirty_tag_draft_blocks_a_tab_switch() {
     app.wait_for_gone("id:tag-discard-band", Duration::from_secs(2))
         .unwrap();
     app.wait_for("id:tag-editor").unwrap();
+
+    app.press("id:rail-tab-duplicates").unwrap();
+    app.wait_for("id:tag-discard-band").unwrap();
+    app.press("id:tag-discard").unwrap();
+    app.wait_for_gone("id:tag-editor", Duration::from_secs(2))
+        .expect("Discard closes the tag editor");
+    app.press("id:rail-tab-duplicates").unwrap();
+    app.wait_for("id:duplicate-stage")
+        .expect("the Duplicates tab opens once the draft is resolved");
 }
 
 #[test]

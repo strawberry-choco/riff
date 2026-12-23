@@ -41,6 +41,8 @@ pub enum Icon {
     Check,
     /// Lucide `x`, the close affordance.
     Close,
+    /// Lucide `copy`, the Duplicates tool tab.
+    Copy,
     /// Lucide `disc-3`, the Library empty-state disc.
     Disc,
     /// The Lucide corner-bracket expand glyph (fullscreen/expand button).
@@ -129,6 +131,7 @@ impl Icon {
         Icon::ChevronRight,
         Icon::Check,
         Icon::Close,
+        Icon::Copy,
         Icon::Disc,
         Icon::Expand,
         Icon::Collapse,
@@ -178,6 +181,7 @@ impl Icon {
             Icon::ChevronRight => "chevron-right",
             Icon::Check => "check",
             Icon::Close => "x",
+            Icon::Copy => "copy",
             Icon::Disc => "disc-3",
             Icon::Expand => "maximize",
             Icon::Collapse => "minimize-corners",
@@ -233,6 +237,7 @@ impl Icon {
             Icon::ChevronRight => include_str!("../../assets/icons/chevron-right.svg"),
             Icon::Check => include_str!("../../assets/icons/check.svg"),
             Icon::Close => include_str!("../../assets/icons/x.svg"),
+            Icon::Copy => include_str!("../../assets/icons/copy.svg"),
             Icon::Disc => include_str!("../../assets/icons/disc-3.svg"),
             Icon::Expand => include_str!("../../assets/icons/maximize.svg"),
             Icon::Collapse => include_str!("../../assets/icons/minimize-corners.svg"),

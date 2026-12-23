@@ -1,7 +1,8 @@
-//! Ticket 06's headless shell and flow tests for Duplicate Tracks: the
-//! title bar's Tools launcher, the stage occupant (scope, coverage, pass
-//! control, verified groups, standard track rows, empty states), its
-//! keyboard traversal, and the Settings → Library card.
+//! Headless shell and flow tests for Duplicate Tracks: the Duplicates left
+//! tab's split pane (scope, pass control, coverage, verified groups) and
+//! stage (selected group title, evidence, standard track rows, empty
+//! states), its keyboard traversal and returns, the projection read trigger,
+//! and the Settings → Library card.
 //!
 //! Every test drives the real shell over the mock runtime through the
 //! production test ids, with a seeded fingerprint snapshot in
@@ -11,7 +12,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use crossbeam_channel::unbounded;
 use nsh_base::button;
@@ -484,6 +485,8 @@ pub(crate) fn DuplicateProbeApp() -> impl IntoElement {
     let open_out = open_line;
     let last_submit_line = signal(String::new());
     let last_submit_out = last_submit_line;
+    let projected_line = signal(String::new());
+    let projected_out = projected_line;
 
     let fp_submit = scenario.fingerprints.clone();
     let fp_cancel = scenario.fingerprints.clone();
@@ -495,7 +498,8 @@ pub(crate) fn DuplicateProbeApp() -> impl IntoElement {
     let fp_serve_clear = scenario.fingerprints.clone();
     let fp_serve_clear_empty = scenario.fingerprints.clone();
     let fp_last_submit = scenario.fingerprints.clone();
-    let clear_store = shared_fingerprints;
+    let clear_store = shared_fingerprints.clone();
+    let mutate_store = shared_fingerprints;
     let mutation_fav = scenario.mutations.clone();
 
     view()
@@ -505,6 +509,7 @@ pub(crate) fn DuplicateProbeApp() -> impl IntoElement {
         .child(
             view()
                 .flex_row()
+                .flex_wrap()
                 .gap(px(8.0))
                 .child(
                     button()
@@ -579,6 +584,14 @@ pub(crate) fn DuplicateProbeApp() -> impl IntoElement {
                 )
                 .child(
                     button()
+                        .test_id("dup-mutate-away-b")
+                        .on_press(move || {
+                            mutate_store.clear_under(Path::new(ROOT_B));
+                        })
+                        .child(text("mutate away b")),
+                )
+                .child(
+                    button()
                         .test_id("dup-read-last-submit")
                         .on_press(move || {
                             let submitted = fp_last_submit.submitted.lock_or_recover();
@@ -632,7 +645,7 @@ pub(crate) fn DuplicateProbeApp() -> impl IntoElement {
                         .on_press(move || {
                             open_out.set(format!(
                                 "dup open {} selected {} scope {}",
-                                state.duplicate_open.get_untracked(),
+                                state.left_tab.get_untracked().label() == "Duplicates",
                                 state.duplicate_selected.get_untracked(),
                                 state
                                     .duplicate_scope
@@ -641,6 +654,18 @@ pub(crate) fn DuplicateProbeApp() -> impl IntoElement {
                             ));
                         })
                         .child(text("read open")),
+                )
+                .child(
+                    button()
+                        .test_id("dup-read-projected")
+                        .on_press(move || {
+                            projected_out.set(format!(
+                                "dup projected {} selected {}",
+                                state.duplicates.get_untracked().groups.len(),
+                                state.duplicate_selected.get_untracked()
+                            ));
+                        })
+                        .child(text("read projected")),
                 )
                 .child(
                     button()
@@ -682,6 +707,11 @@ pub(crate) fn DuplicateProbeApp() -> impl IntoElement {
                 .test_id("dup-last-submit")
                 .into_element(),
         )
+        .child(
+            text(move || projected_line.get())
+                .test_id("dup-projected")
+                .into_element(),
+        )
 }
 
 fn desktop() -> EngineConfig {
@@ -691,97 +721,131 @@ fn desktop() -> EngineConfig {
     config
 }
 
-fn open_duplicate_view(app: &mut Headless) {
-    app.wait_for("id:player-bar").unwrap();
-    app.press("id:tools-open").unwrap();
-    app.choose_menu_item("Duplicate detection").unwrap();
-    app.wait_for("id:duplicate-stage").unwrap();
+/// The same desktop on a manual clock, so the pump's projection read can be
+/// observed with `run_for` instead of slept.
+fn manual_desktop() -> EngineConfig {
+    let mut config = desktop();
+    config.clock = nsh_core::time::Clock::manual(SystemTime::now());
+    config
 }
 
-fn step_to_chrome(app: &mut Headless, index: usize) {
-    for _ in 0..=index {
-        app.press_key("down").unwrap();
-    }
+fn open_duplicate_view(app: &mut Headless) {
+    app.wait_for("id:player-bar").unwrap();
+    app.press("id:rail-tab-duplicates").unwrap();
+    app.wait_for("id:duplicate-stage").unwrap();
+    app.wait_for("id:duplicates-pane").unwrap();
 }
 
 #[test]
-fn the_tools_control_opens_the_menu_by_pointer_and_keyboard_and_tints_while_open() {
+fn the_duplicates_tab_opens_the_split_pane_and_stage_with_no_tools_or_back() {
     let mut app = Headless::start(desktop()).unwrap();
     app.wait_for("id:player-bar").unwrap();
 
-    // The Tools control sits between Shortcuts and Settings, is named Tools,
-    // and takes the pointer press into the native popup menu.
+    // The title-bar Tools entry is gone. The Duplicates tab is the fourth
+    // left tab, after Playlists, with the copy glyph and the shared tooltip.
+    assert_eq!(app.screen().count("id:tools-open").unwrap_or(0), 0);
     let nodes = app.screen().layout_nodes();
-    let box_of = |id: &str| {
+    let y_of = |id: &str| {
         nodes
             .iter()
             .find(|node| node.test_id.as_deref() == Some(id))
-            .map(|node| node.bounds)
-            .unwrap()
+            .map_or_else(|| panic!("{id} lays out"), |node| node.bounds.origin.y.0)
     };
-    let shortcuts = box_of("shortcuts-open");
-    let tools = box_of("tools-open");
-    let settings = box_of("settings-open");
     assert!(
-        shortcuts.origin.x + shortcuts.size.width <= tools.origin.x
-            && tools.origin.x + tools.size.width <= settings.origin.x,
-        "Tools sits between Shortcuts and Settings"
+        y_of("rail-tab-playlists") < y_of("rail-tab-duplicates"),
+        "Duplicates follows Playlists in the default rail order"
+    );
+    app.wait_for("role:tab[Duplicates]").unwrap();
+    app.hover("id:rail-tab-duplicates").unwrap();
+    app.wait_for("id:rail-tab-tooltip >> text:Duplicates")
+        .expect("an inactive tab names itself in its tooltip");
+
+    open_duplicate_view(&mut app);
+    assert!(app.screen().selected("id:rail-tab-duplicates").unwrap());
+    app.wait_for("id:duplicate-scope").unwrap();
+    app.wait_for("id:duplicate-pass").unwrap();
+    app.wait_for("id:duplicates-pane >> id:duplicate-coverage")
+        .unwrap();
+    app.wait_for("id:duplicates-pane >> id:duplicate-groups >> id:duplicate-group")
+        .unwrap();
+    app.wait_for("id:duplicate-stage >> id:duplicate-group-heading")
+        .unwrap();
+    assert!(
+        app.screen().texts().contains(&"Same Song"),
+        "the stage names the selected group"
+    );
+    app.wait_for("id:duplicate-stage >> id:duplicate-evidence")
+        .unwrap();
+    app.wait_for("id:duplicate-stage >> id:duplicate-tracks >> id:track-row")
+        .unwrap();
+    assert_eq!(app.screen().count("id:duplicate-back").unwrap_or(0), 0);
+    assert_eq!(app.screen().count("id:duplicate-title").unwrap_or(0), 0);
+    assert_eq!(
+        app.screen()
+            .count("id:duplicate-stage >> id:duplicate-group")
+            .unwrap_or(0),
+        0,
+        "group rows are pane rows, not a second stage column"
+    );
+    assert_eq!(
+        app.screen()
+            .count("id:duplicates-pane >> id:duplicate-tracks")
+            .unwrap_or(0),
+        0,
+        "track rows are stage rows, not pane rows"
+    );
+    assert_eq!(app.screen().count("id:duplicate-group").unwrap(), 3);
+    assert!(
+        !app.screen().texts().join("\n").contains("Duplicate Tracks"),
+        "the old full-stage page title is gone"
     );
 
-    app.press("id:tools-open").unwrap();
-    let menu = app.menu().expect("Tools opens the platform popup menu");
-    let labels: Vec<&str> = menu.iter().map(|e| e.label.as_str()).collect();
-    assert_eq!(labels, ["Duplicate detection"]);
-
-    app.choose_menu_item("Duplicate detection").unwrap();
-    app.wait_for("id:duplicate-stage").unwrap();
-    app.wait_for("id:duplicate-title").unwrap();
-    let tools_state = app.screen().accessibility_state("id:tools-open").unwrap();
+    // Split geometry: the 280 px pane sits left of the stage; the scope and
+    // pass controls fill its inner width; group rows are 44 px; the stage
+    // carries the 12 px gutter.
+    let nodes = app.screen().layout_nodes();
+    let bounds = |id: &str| {
+        nodes
+            .iter()
+            .find(|node| node.test_id.as_deref() == Some(id))
+            .map_or_else(|| panic!("{id} lays out"), |node| node.bounds)
+    };
+    let pane = bounds("duplicates-pane");
+    let stage = bounds("duplicate-stage");
+    assert_eq!(pane.size.width.0, 280.0, "the Duplicates pane is 280 px");
     assert!(
-        tools_state.selected,
-        "Tools reads active while Duplicate Tracks shows"
+        pane.origin.x.0 + pane.size.width.0 <= stage.origin.x.0 + 0.5,
+        "the pane narrows the stage in flow"
+    );
+    let scope = bounds("duplicate-scope");
+    let pass = bounds("duplicate-pass");
+    assert!(
+        (scope.size.width.0 - pass.size.width.0).abs() < 0.5,
+        "the scope selector and primary pass action share the full width"
     );
     assert!(
-        !app.screen()
-            .accessibility_state("id:settings-open")
-            .unwrap()
-            .selected,
-        "the Settings gear is inactive while the duplicate view stands"
+        scope.size.width.0 > 200.0,
+        "the scope selector spans the pane's inner width, got {}",
+        scope.size.width.0
     );
-    app.press("id:dup-read-open").unwrap();
-    app.wait_for("text:dup open true selected 0 scope all")
-        .unwrap();
-
-    // Back leaves for the previous occupant.
-    app.press("id:duplicate-back").unwrap();
-    app.wait_for_gone("id:duplicate-stage", Duration::from_secs(2))
-        .unwrap();
-    app.wait_for("id:track-list").unwrap();
-
-    // Keyboard activation: Tools is the thirteenth chrome slot (index 11,
-    // after Search, Info, Previous, Play, Next, Shuffle, Repeat, Queue,
-    // Mute, Expand, Shortcuts). Enter opens the same menu.
-    step_to_chrome(&mut app, 11);
-    app.press_key("enter").unwrap();
-    let menu = app
-        .menu()
-        .expect("Enter on the Tools slot opens the popup menu");
-    assert_eq!(menu[0].label, "Duplicate detection");
-    app.choose_menu_item("Duplicate detection").unwrap();
-    app.wait_for("id:duplicate-stage").unwrap();
-    app.press_key("escape").unwrap();
-    app.wait_for_gone("id:duplicate-stage", Duration::from_secs(2))
-        .unwrap();
-    app.wait_for("id:track-list").unwrap();
+    let group = bounds("duplicate-group");
+    assert_eq!(group.size.height.0, 44.0, "group rows are 44 px");
+    let heading = bounds("duplicate-group-heading");
+    let content = bounds("duplicate-content");
+    assert!(
+        (heading.origin.x.0 - (content.origin.x.0 + 12.0)).abs() < 1.0,
+        "the stage keeps its 12 px padding"
+    );
 }
 
 #[test]
-fn the_occupant_yields_to_back_escape_sidebar_and_reopens_with_the_latest_projection() {
+fn the_split_view_remembers_the_selected_group_and_escape_returns_the_previous_tab() {
     let mut app = Headless::start(desktop()).unwrap();
+    app.wait_for("id:library-pane").unwrap();
     open_duplicate_view(&mut app);
 
     // Groups render; the first is selected and its Tracks are shown.
-    app.wait_for("id:duplicate-groups >> id:duplicate-group")
+    app.wait_for("id:duplicates-pane >> id:duplicate-groups >> id:duplicate-group")
         .unwrap();
     app.wait_for("id:duplicate-tracks >> id:track-row").unwrap();
     app.wait_for("id:duplicate-group >> text:Same Song")
@@ -810,31 +874,60 @@ fn the_occupant_yields_to_back_escape_sidebar_and_reopens_with_the_latest_projec
     app.wait_for("id:duplicate-tracks >> id:row-favorite")
         .unwrap();
 
-    // Selecting the third group swaps the detail column to the cross-root
-    // pair, whose evidence is the strongest in the fixture.
+    // Selecting the third group swaps the stage to the cross-root pair,
+    // whose evidence is the strongest in the fixture.
     app.press("id:duplicate-group >> nth=2").unwrap();
-    app.wait_for("text:/Match confidence 95% . overlap 90%/")
+    app.wait_for("id:duplicate-stage >> text:/Match confidence 95% . overlap 90%/")
         .unwrap();
     app.wait_for("id:duplicate-tracks >> text:Cross Root")
         .unwrap();
+    app.press("id:dup-read-open").unwrap();
+    app.wait_for("text:dup open true selected 2 scope all")
+        .unwrap();
 
-    // Sidebar selection leaves the occupant.
-    app.press("id:nav-artists").unwrap();
+    // Escape returns to the previously active navigation tab (Library),
+    // leaving the pane fold as it was.
+    app.press_key("escape").unwrap();
     app.wait_for_gone("id:duplicate-stage", Duration::from_secs(2))
         .unwrap();
-    app.wait_for("id:column-artists").unwrap();
-    // A sidebar row is active again once the occupant closes.
-    let artists = app.screen().view_style("id:nav-artists").unwrap();
-    assert!(artists.is_some_and(|style| style.background_color.is_some()));
+    app.wait_for("id:track-list").unwrap();
+    assert!(app.screen().selected("id:rail-tab-library").unwrap());
+    app.wait_for("id:library-pane").unwrap();
 
-    // Reopen shows the latest projection immediately: the scope was kept and
-    // the first group is selected again.
-    app.press("id:tools-open").unwrap();
-    app.choose_menu_item("Duplicate detection").unwrap();
+    // Re-entering Duplicates restores the remembered group.
+    app.press("id:rail-tab-duplicates").unwrap();
     app.wait_for("id:duplicate-stage").unwrap();
-    app.press("id:dup-read-open").unwrap();
-    app.wait_for("text:dup open true selected 0 scope all")
+    app.wait_for("id:duplicate-stage >> text:/Match confidence 95% . overlap 90%/")
+        .expect("the Duplicates tab remembers its selected group");
+    assert_eq!(app.screen().count("id:duplicate-group").unwrap(), 3);
+
+    // Clicking another tab leaves Duplicates for that tab's view.
+    app.press("id:rail-tab-playlists").unwrap();
+    app.wait_for("id:playlists-pane").unwrap();
+    app.wait_for("id:playlists-empty-stage")
+        .expect("the Playlists tab lands its empty stage");
+    app.wait_for_gone("id:duplicate-stage", Duration::from_secs(2))
         .unwrap();
+    assert!(app.screen().selected("id:rail-tab-playlists").unwrap());
+
+    // A folded pane stays folded through Escape, and Escape returns to the
+    // tab that opened Duplicates (Playlists).
+    app.press("id:rail-tab-duplicates").unwrap();
+    app.wait_for("id:duplicates-pane").unwrap();
+    app.wait_for("id:duplicate-stage >> text:/Match confidence 95% . overlap 90%/")
+        .expect("the remembered group survives leaving and returning");
+    app.press("id:rail-tab-duplicates").unwrap();
+    app.wait_for_gone("id:duplicates-pane", Duration::from_secs(2))
+        .expect("the active Duplicates tab folds its pane");
+    app.press_key("escape").unwrap();
+    app.wait_for("id:playlists-empty-stage")
+        .expect("Escape returns to the tab that opened Duplicates");
+    assert!(app.screen().selected("id:rail-tab-playlists").unwrap());
+    assert_eq!(
+        app.screen().count("id:playlists-pane").unwrap_or(0),
+        0,
+        "Escape does not change the pane's folded state"
+    );
 }
 
 #[test]
@@ -866,13 +959,28 @@ fn the_scope_selector_filters_groups_and_coverage_and_the_pass_stays_library_wid
     app.press("id:dup-read-submitted").unwrap();
     app.wait_for("text:dup submitted 1").unwrap();
 
-    // Leaving and reopening keeps the chosen scope and paints its scoped
+    // The Settings → Library card stays library-wide even while the
+    // Duplicates tab remembers a path scope; closing Settings restores the
+    // scoped projection.
+    app.press("id:settings-open").unwrap();
+    app.wait_for("id:settings-library").unwrap();
+    app.wait_for("id:settings-library-duplicates").unwrap();
+    app.wait_for("id:settings-library-duplicates >> text:/Analyzed 6 of 8 . 1 pending . 1 failed/")
+        .unwrap();
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:settings", Duration::from_secs(2))
+        .unwrap();
+    app.wait_for("id:duplicate-stage").unwrap();
+    app.wait_for("text:/Analyzed 4 of 5 . 1 pending . 0 failed/")
+        .unwrap();
+
+    // Leaving and returning keeps the chosen scope and paints its scoped
     // projection immediately.
-    app.press("id:duplicate-back").unwrap();
+    app.press_key("escape").unwrap();
     app.wait_for_gone("id:duplicate-stage", Duration::from_secs(2))
         .unwrap();
-    app.press("id:tools-open").unwrap();
-    app.choose_menu_item("Duplicate detection").unwrap();
+    app.wait_for("id:track-list").unwrap();
+    app.press("id:rail-tab-duplicates").unwrap();
     app.wait_for("id:duplicate-stage").unwrap();
     app.wait_for("text:/Analyzed 4 of 5 . 1 pending . 0 failed/")
         .unwrap();
@@ -935,13 +1043,10 @@ fn the_pass_control_states_never_auto_start_and_show_live_progress() {
 
 #[test]
 fn an_unanalyzed_library_offers_find_duplicates_and_never_auto_starts() {
-    // The empty runtime probe has no fingerprints: the header control says
-    // Find duplicates and the empty state names the hint.
+    // The empty runtime probe has no fingerprints: the pane control says
+    // Find duplicates and the stage's empty state names the hint.
     let mut app = Headless::start(empty_desktop()).unwrap();
-    app.wait_for("id:player-bar").unwrap();
-    app.press("id:tools-open").unwrap();
-    app.choose_menu_item("Duplicate detection").unwrap();
-    app.wait_for("id:duplicate-stage").unwrap();
+    open_duplicate_view(&mut app);
     app.wait_for("id:duplicate-pass").unwrap();
     app.wait_for("text:Find duplicates").unwrap();
     app.wait_for("text:No duplicates checked yet").unwrap();
@@ -953,45 +1058,93 @@ fn an_unanalyzed_library_offers_find_duplicates_and_never_auto_starts() {
 
 #[test]
 fn empty_states_cover_no_folders_partial_complete_and_failed_tracks() {
-    // No folders registered: the shared empty state points at Settings →
-    // Library and its action opens that page.
+    // No folders registered: the pane omits scope and pass, keeps its frame,
+    // and the stage owns the single shared empty state with Open Settings.
     let mut app = Headless::start(no_folders_desktop()).unwrap();
-    app.wait_for("id:player-bar").unwrap();
-    app.press("id:tools-open").unwrap();
-    app.choose_menu_item("Duplicate detection").unwrap();
+    open_duplicate_view(&mut app);
     app.wait_for("text:No folders in your library").unwrap();
+    assert_eq!(
+        app.screen().count("id:duplicate-scope").unwrap_or(0),
+        0,
+        "no scope selector without Library Paths"
+    );
+    assert_eq!(
+        app.screen().count("id:duplicate-pass").unwrap_or(0),
+        0,
+        "no dead primary pass action without Library Paths"
+    );
+    assert_eq!(app.screen().count("id:duplicate-group").unwrap_or(0), 0);
+    assert_eq!(
+        app.screen().count("id:empty-state").unwrap(),
+        1,
+        "the empty state appears once, in the stage"
+    );
+    assert_eq!(
+        app.screen()
+            .count("id:duplicates-pane >> text:/No folders in your library/")
+            .unwrap_or(0),
+        0,
+        "the pane does not repeat the no-folder explanation"
+    );
+    assert_eq!(
+        app.screen()
+            .count("id:duplicates-pane >> text:/Add a music folder in Settings/")
+            .unwrap_or(0),
+        0,
+        "the pane does not repeat the no-folder hint"
+    );
+    assert_eq!(
+        app.screen()
+            .count("id:duplicates-pane >> id:empty-state")
+            .unwrap_or(0),
+        0,
+        "the pane never repeats empty-state copy"
+    );
     app.press("id:duplicate-open-settings").unwrap();
     app.wait_for("id:settings-library").unwrap();
 
-    // Complete coverage with no groups, and with failed Tracks named.
+    // Complete coverage with no groups, and with failed Tracks named: the
+    // pane keeps controls and coverage, leaves the list quiet, and the stage
+    // owns the explanation.
     let mut app = Headless::start(complete_empty_desktop()).unwrap();
-    app.wait_for("id:player-bar").unwrap();
-    app.press("id:tools-open").unwrap();
-    app.choose_menu_item("Duplicate detection").unwrap();
-    app.wait_for("text:No duplicates found").unwrap();
+    open_duplicate_view(&mut app);
+    app.wait_for("id:duplicates-pane >> id:duplicate-scope")
+        .unwrap();
+    app.wait_for("id:duplicates-pane >> id:duplicate-pass")
+        .unwrap();
+    app.wait_for("id:duplicates-pane >> id:duplicate-coverage")
+        .unwrap();
+    assert_eq!(app.screen().count("id:duplicate-group").unwrap_or(0), 0);
+    assert_eq!(
+        app.screen()
+            .count("id:duplicates-pane >> id:empty-state")
+            .unwrap_or(0),
+        0,
+        "the pane leaves the list area quiet"
+    );
+    app.wait_for("id:duplicate-stage >> text:No duplicates found")
+        .unwrap();
     app.wait_for("text:/All 3 analyzed tracks are unique; 1 failed analysis\\./")
         .unwrap();
+    assert_eq!(app.screen().count("id:empty-state").unwrap(), 1);
     app.wait_for("id:duplicate-pass").unwrap();
     app.wait_for("text:Find duplicates").unwrap();
 
     // Partial coverage with no verified groups names the pending count.
     let mut app = Headless::start(partial_empty_desktop()).unwrap();
-    app.wait_for("id:player-bar").unwrap();
-    app.press("id:tools-open").unwrap();
-    app.choose_menu_item("Duplicate detection").unwrap();
-    app.wait_for("text:No duplicates found in analyzed tracks")
+    open_duplicate_view(&mut app);
+    app.wait_for("id:duplicate-stage >> text:No duplicates found in analyzed tracks")
         .unwrap();
     app.wait_for("text:/2 tracks are still pending analysis\\./")
+        .unwrap();
+    app.wait_for("id:duplicates-pane >> id:duplicate-pass")
         .unwrap();
 }
 
 #[test]
 fn a_too_short_track_counts_as_analyzed_and_has_a_complete_empty_state() {
     let mut app = Headless::start(too_short_desktop()).unwrap();
-    app.wait_for("id:player-bar").unwrap();
-    app.press("id:tools-open").unwrap();
-    app.choose_menu_item("Duplicate detection").unwrap();
-    app.wait_for("id:duplicate-stage").unwrap();
+    open_duplicate_view(&mut app);
     app.wait_for("text:/Analyzed 1 of 1 . 0 pending . 0 failed/")
         .unwrap();
     app.wait_for("text:No duplicates found").unwrap();
@@ -1041,7 +1194,7 @@ fn track_rows_play_select_open_the_menu_and_toggle_favorite() {
 }
 
 #[test]
-fn keyboard_traversal_reaches_groups_and_tracks_and_enter_activates() {
+fn keyboard_traversal_reaches_groups_in_the_pane_and_tracks_in_the_stage() {
     let mut app = Headless::start(desktop()).unwrap();
     open_duplicate_view(&mut app);
     app.wait_for("id:duplicate-groups >> id:duplicate-group")
@@ -1050,29 +1203,133 @@ fn keyboard_traversal_reaches_groups_and_tracks_and_enter_activates() {
     app.press("id:rail-tab-properties").unwrap();
     app.wait_for("id:inspector").unwrap();
 
-    // From nothing: 13 Downs reach Settings (the last chrome slot), one more
-    // reaches the rail's first tab; Right enters the pane's first row, Right
-    // the stage's last non-empty column (the Tracks column), and Enter
-    // activates the focused track row.
-    for _ in 0..(13 + 1) {
+    // From nothing: 12 chrome slots then the rail's first tab; Down walks to
+    // the Duplicates tab, Right enters the pane's first Duplicate Group row.
+    for _ in 0..(12 + 1) {
+        app.press_key("down").unwrap();
+    }
+    for _ in 0..3 {
         app.press_key("down").unwrap();
     }
     app.press_key("right").unwrap();
-    app.press_key("right").unwrap();
-    app.press_key("enter").unwrap();
-    app.wait_for("id:inspector").unwrap();
-    app.wait_for("id:inspector >> text:Same Song").unwrap();
 
-    // Left moves to the group column; Down lands on the second group and
-    // Space activates it like a press, selecting it and swapping the detail.
-    app.press_key("left").unwrap();
+    // Down lands on the second group and Space activates it like a press,
+    // selecting it and swapping the stage detail.
     app.press_key("down").unwrap();
     app.press_key("space").unwrap();
     app.press("id:dup-read-open").unwrap();
     app.wait_for("text:dup open true selected 1 scope all")
         .unwrap();
-    app.wait_for("text:/Match confidence 88% . overlap 78%/")
+    app.wait_for("id:duplicate-stage >> text:/Match confidence 88% . overlap 78%/")
         .unwrap();
+    assert!(
+        app.screen()
+            .accessibility_state("id:duplicate-group >> nth=1")
+            .unwrap()
+            .selected,
+        "the pane row carries the group selection"
+    );
+
+    // Right enters the stage's single Tracks column and Enter activates the
+    // focused track row.
+    app.press_key("right").unwrap();
+    app.press_key("enter").unwrap();
+    app.wait_for("id:inspector").unwrap();
+    app.wait_for("id:inspector >> text:Same Song").unwrap();
+}
+
+#[test]
+fn now_playing_keeps_the_duplicates_view_and_returns_to_the_selected_group() {
+    let mut app = Headless::start(desktop()).unwrap();
+    open_duplicate_view(&mut app);
+    app.wait_for("id:duplicate-groups >> id:duplicate-group")
+        .unwrap();
+    app.press("id:duplicate-group >> nth=1").unwrap();
+    app.wait_for("id:duplicate-stage >> text:/Match confidence 88% . overlap 78%/")
+        .unwrap();
+
+    app.press("id:now-playing-toggle").unwrap();
+    app.wait_for("id:now-playing").unwrap();
+    assert!(
+        app.screen().selected("id:rail-tab-duplicates").unwrap(),
+        "Now Playing keeps the active Duplicates tab selected"
+    );
+    app.wait_for("id:duplicates-pane")
+        .expect("Now Playing keeps the active tab's pane");
+    app.wait_for_gone("id:duplicate-stage", Duration::from_secs(2))
+        .expect("Now Playing owns the stage while open");
+
+    app.press("id:now-playing-close").unwrap();
+    app.wait_for("id:duplicate-stage")
+        .expect("closing Now Playing returns to the active tab's view");
+    app.wait_for("id:duplicate-stage >> text:/Match confidence 88% . overlap 78%/")
+        .expect("the selected group survives the Now Playing round trip");
+    assert!(app.screen().selected("id:rail-tab-duplicates").unwrap());
+
+    // Clicking another tab while Now Playing is open exits Now Playing for
+    // that tab's view.
+    app.press("id:now-playing-toggle").unwrap();
+    app.wait_for("id:now-playing").unwrap();
+    app.press("id:rail-tab-library").unwrap();
+    app.wait_for_gone("id:now-playing", Duration::from_secs(2))
+        .expect("a tab click leaves Now Playing");
+    app.wait_for("id:track-list").unwrap();
+    assert!(app.screen().selected("id:rail-tab-library").unwrap());
+}
+
+#[test]
+fn the_projection_reads_while_duplicates_is_active_or_settings_library_shows() {
+    let mut app = Headless::start(manual_desktop()).unwrap();
+    app.wait_for("id:player-bar").unwrap();
+    app.press("id:dup-read-projected").unwrap();
+    app.wait_for("text:dup projected 0 selected 0")
+        .expect("no projection is read on the default Library view");
+
+    // Settings → Library shows the card: the pump reads the library-wide
+    // projection even though Library is the active left tab.
+    app.press("id:settings-open").unwrap();
+    app.wait_for("id:settings-library").unwrap();
+    app.wait_for("id:settings-library-duplicates").unwrap();
+    app.run_for(Duration::from_millis(100)).unwrap();
+    app.wait_for("id:settings-library-duplicates >> text:/Analyzed 6 of 8 . 1 pending . 1 failed/")
+        .unwrap();
+    app.press("id:dup-read-projected").unwrap();
+    app.wait_for("text:dup projected 3 selected 0")
+        .expect("the Settings card triggers the projection read");
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:settings", Duration::from_secs(2))
+        .unwrap();
+    app.wait_for("id:track-list").unwrap();
+
+    // The active Duplicates tab reads and refreshes the projection; select
+    // the last group.
+    app.press("id:rail-tab-duplicates").unwrap();
+    app.wait_for("id:duplicate-groups >> id:duplicate-group")
+        .unwrap();
+    app.press("id:duplicate-group >> nth=2").unwrap();
+    app.press("id:dup-read-projected").unwrap();
+    app.wait_for("text:dup projected 3 selected 2")
+        .expect("the active tab reads and remembers its selected group");
+
+    // Leaving Duplicates stops the projection read: a store mutation while
+    // Library shows leaves the signal stale.
+    app.press("id:rail-tab-library").unwrap();
+    app.wait_for("id:track-list").unwrap();
+    app.press("id:dup-mutate-away-b").unwrap();
+    app.run_for(Duration::from_millis(100)).unwrap();
+    app.press("id:dup-read-projected").unwrap();
+    app.wait_for("text:dup projected 3 selected 2")
+        .expect("an inactive Duplicates tab does not pay for the projection read");
+
+    // Returning refreshes immediately, and the remembered selection clamps
+    // to the shrunken group list.
+    app.press("id:rail-tab-duplicates").unwrap();
+    app.wait_for("id:duplicate-stage").unwrap();
+    app.press("id:dup-read-projected").unwrap();
+    app.wait_for("text:dup projected 1 selected 0")
+        .expect("returning refreshes and clamps the selected group");
+    assert_eq!(app.screen().count("id:duplicate-group").unwrap(), 1);
+    app.wait_for("id:duplicate-group >> text:3 copies").unwrap();
 }
 
 #[test]
@@ -1177,7 +1434,7 @@ fn the_settings_library_clears_analysis_data_per_path_and_reports_the_outcome() 
 }
 
 #[test]
-fn the_settings_gear_leaves_the_duplicate_occupant_for_settings() {
+fn the_settings_gear_leaves_duplicates_for_settings() {
     let mut app = Headless::start(desktop()).unwrap();
     open_duplicate_view(&mut app);
     app.wait_for("id:duplicate-stage").unwrap();
@@ -1192,13 +1449,7 @@ fn the_settings_gear_leaves_the_duplicate_occupant_for_settings() {
             .selected,
         "the Settings gear reads active once Settings owns the stage"
     );
-    assert!(
-        !app.screen()
-            .accessibility_state("id:tools-open")
-            .unwrap()
-            .selected,
-        "Tools drops its active treatment when the occupant closes"
-    );
+    assert_eq!(app.screen().count("id:tools-open").unwrap_or(0), 0);
 }
 
 // --- Secondary probes -----------------------------------------------------

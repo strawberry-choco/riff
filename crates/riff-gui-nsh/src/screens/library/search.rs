@@ -84,9 +84,6 @@ pub(crate) fn retarget(model: Stored<UiModel>, state: UiState) -> bool {
     if state.smart_editing.get_untracked() {
         crate::screens::smart_playlists::editor::close(state);
     }
-    // The Duplicate Tracks occupant yields the stage to the listing the
-    // query filters, exactly as another View does.
-    crate::screens::duplicate_tracks::close(state);
     let nav_signal = state.nav;
     let mut nav = nav_signal.get_untracked();
     if state.left_tab.get_untracked() == LeftTab::Library

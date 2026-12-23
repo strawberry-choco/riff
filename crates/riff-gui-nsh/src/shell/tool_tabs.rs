@@ -25,8 +25,8 @@ use crate::theme::type_roles::TypeRole;
 use super::{Focus, Slot, ring_when, tab_ring};
 
 /// The left rail: a 40 px strip of `Tab`s in a `Tablist`, each tab 32 px
-/// wide inside it. The rail never scrolls: the three tabs fit the 600 px
-/// window floor with room to spare.
+/// wide inside it. The rail never scrolls: the tabs fit the 600 px window
+/// floor with room to spare.
 pub(crate) fn rail(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl IntoElement {
     let palette = state.palette;
     view()
@@ -139,6 +139,7 @@ fn tab_icon(tab: LeftTab) -> Icon {
         LeftTab::Library => Icon::Library,
         LeftTab::SmartLists => Icon::Sparkles,
         LeftTab::Playlists => Icon::List,
+        LeftTab::Duplicates => Icon::Copy,
     }
 }
 
@@ -157,9 +158,11 @@ pub(crate) fn activate(model: Stored<UiModel>, state: UiState, tab: LeftTab) {
         return;
     }
     crate::screens::smart_playlists::editor::close(state);
-    crate::screens::duplicate_tracks::close(state);
     if current == LeftTab::Library {
         remember_library_view(state);
+    }
+    if tab == LeftTab::Duplicates {
+        state.duplicate_return_tab.set(current);
     }
     state.left_tab.set(tab);
     state.left_pane_open.set(true);
@@ -249,7 +252,6 @@ pub(crate) fn select_smart_list(
     }
     state.left_tab.set(LeftTab::SmartLists);
     state.smart_list_selection.set(selection.clone());
-    crate::screens::duplicate_tracks::close(state);
     write_smart_open(model, state, &selection);
     if switched {
         persist_layout(model, state);
@@ -269,7 +271,6 @@ pub(crate) fn select_playlist(
     }
     state.left_tab.set(LeftTab::Playlists);
     state.playlist_selection.set(chosen.clone());
-    crate::screens::duplicate_tracks::close(state);
     write_playlist_open(model, state, chosen);
     if switched {
         persist_layout(model, state);
@@ -345,7 +346,38 @@ fn restore_tab(model: Stored<UiModel>, state: UiState, tab: LeftTab) {
             state.playlist_selection.set(chosen.clone());
             write_playlist_open(model, state, chosen);
         }
+        LeftTab::Duplicates => {
+            let nav_signal = state.nav;
+            let mut nav = nav_signal.get_untracked();
+            nav = model.with(|m| {
+                let mut library = m.rt.library.lock_or_recover();
+                library.view_mode = ViewMode::Library;
+                m.open = None;
+                nav.open = None;
+                crate::model::mirror_view_fields(&library, &mut nav);
+                nav
+            });
+            nav_signal.set(nav);
+            crate::screens::duplicate_tracks::refresh_projection(model, state);
+        }
     }
+}
+
+/// Escape from Duplicates returns to the remembered navigation tab without
+/// changing the pane's folded state.
+pub(crate) fn leave_duplicates(model: Stored<UiModel>, state: UiState) {
+    if state.left_tab.get_untracked() != LeftTab::Duplicates {
+        return;
+    }
+    let remembered = state.duplicate_return_tab.get_untracked();
+    let target = if remembered == LeftTab::Duplicates {
+        LeftTab::Library
+    } else {
+        remembered
+    };
+    state.left_tab.set(target);
+    restore_tab(model, state, target);
+    persist_layout(model, state);
 }
 
 /// Write a smart-list selection onto the stage: the Library view with the
@@ -425,7 +457,6 @@ pub(crate) fn install(model: Stored<UiModel>) {
             if nav.view_mode == ViewMode::Library
                 && nav.open.is_none()
                 && !state.smart_editing.get_untracked()
-                && !state.duplicate_open.get_untracked()
             {
                 let first = playlists.first().map(|row| row.id.clone());
                 state.playlist_selection.set(first.clone());
@@ -445,10 +476,17 @@ pub(crate) fn install(model: Stored<UiModel>) {
         state.smart_list_selection.set(fallback.clone());
         if state.left_tab.get_untracked() == LeftTab::SmartLists
             && !state.smart_editing.get_untracked()
-            && !state.duplicate_open.get_untracked()
             && state.nav.get_untracked().view_mode == ViewMode::Library
         {
             write_smart_open(model, state, &fallback);
+        }
+    });
+    effect(move || {
+        let len = state.duplicates.get().groups.len();
+        let selected = state.duplicate_selected.get_untracked();
+        let clamped = if len == 0 { 0 } else { selected.min(len - 1) };
+        if clamped != selected {
+            state.duplicate_selected.set(clamped);
         }
     });
 }

@@ -792,7 +792,7 @@ fn the_settings_page_caps_at_the_reading_measure() {
 }
 
 /// The 800x600 floor keeps the 40 px rail and the 280 px Library pane in
-/// flow, the three tabs stacked without rail scrolling, and the stage at the
+/// flow, the four tabs stacked without rail scrolling, and the stage at the
 /// 440 px the design's floor budget names.
 #[test]
 fn the_left_rail_fits_the_800x600_floor() {
@@ -842,6 +842,7 @@ fn the_left_rail_fits_the_800x600_floor() {
         ("rail-tab-library", 110.0),
         ("rail-tab-smart-lists", 40.0),
         ("rail-tab-playlists", 40.0),
+        ("rail-tab-duplicates", 40.0),
     ] {
         let tab = box_of(by_test_id(&nodes, id));
         assert_eq!(tab.2 - tab.0, 32.0, "{id} keeps its 32 px width");
@@ -1375,7 +1376,6 @@ fn the_search_field_centers_on_the_window() {
     let bar = by_test_id(&nodes, "titlebar");
     let field = by_test_id(&nodes, "search");
     let shortcuts = by_test_id(&nodes, "shortcuts-open");
-    let tools = by_test_id(&nodes, "tools-open");
     let settings = by_test_id(&nodes, "settings-open");
     let (bar_left, _, bar_right, _) = box_of(bar);
     let (floor_left, _, floor_right, _) = box_of(field);
@@ -1386,15 +1386,14 @@ fn the_search_field_centers_on_the_window() {
         "at the floor the field centers at {floor_center}, the strip at {floor_bar_center}"
     );
     let (shortcuts_left, _, shortcuts_right, _) = box_of(shortcuts);
-    let (tools_left, _, tools_right, _) = box_of(tools);
     let (settings_left, ..) = box_of(settings);
     assert!(
-        floor_right <= shortcuts_left && floor_right <= tools_left && floor_right <= settings_left,
-        "the pill ends at {floor_right}, before Shortcuts at {shortcuts_left}, Tools at {tools_left} and Settings at {settings_left}"
+        floor_right <= shortcuts_left && floor_right <= settings_left,
+        "the pill ends at {floor_right}, before Shortcuts at {shortcuts_left} and Settings at {settings_left}"
     );
     assert!(
-        shortcuts_right <= tools_left && tools_right <= settings_left,
-        "the question-mark and wrench controls sit before the gear: {shortcuts_right} <= {tools_left} and {tools_right} <= {settings_left}"
+        shortcuts_right <= settings_left,
+        "the question-mark control sits before the gear: {shortcuts_right} <= {settings_left}"
     );
 
     app.set_viewport(size(px(1600.0), px(900.0))).unwrap();

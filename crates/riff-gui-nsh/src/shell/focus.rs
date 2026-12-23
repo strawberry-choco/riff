@@ -33,7 +33,6 @@ pub(crate) enum ChromeSlot {
     Mute,
     Expand,
     Shortcuts,
-    Tools,
     Settings,
     Toast,
 }
@@ -42,7 +41,7 @@ impl ChromeSlot {
     /// Every chrome control, in paint order — the order the cursor walks.
     /// The bars paint the slots up to `Settings`; the stack's `Toast` slot
     /// is appended after them.
-    pub(crate) const ALL: [Self; 15] = [
+    pub(crate) const ALL: [Self; 14] = [
         Self::Search,
         Self::Info,
         Self::Previous,
@@ -55,7 +54,6 @@ impl ChromeSlot {
         Self::Mute,
         Self::Expand,
         Self::Shortcuts,
-        Self::Tools,
         Self::Settings,
         Self::Toast,
     ];
@@ -155,22 +153,9 @@ pub(crate) fn shape(state: &UiState) -> Shape {
     let tab = state.left_tab.get();
     // The active tab owns the stage family: Settings, Now Playing and the
     // smart-list editor take the stage without rows, so a list left open
-    // behind them must not publish rows the cursor can land on.
-    let stage_rows = if state.duplicate_open.get() {
-        let view = state.duplicates.get();
-        let len = view.groups.len();
-        if len == 0 {
-            Vec::new()
-        } else {
-            let selected = state.duplicate_selected.get().min(len - 1);
-            vec![
-                len,
-                view.groups
-                    .get(selected)
-                    .map_or(0, |group| group.tracks.len()),
-            ]
-        }
-    } else if nav.view_mode != ViewMode::Library || state.smart_editing.get() {
+    // behind them must not publish rows the cursor can land on. The
+    // Duplicates tab publishes its selected group's single Tracks column.
+    let stage_rows = if nav.view_mode != ViewMode::Library || state.smart_editing.get() {
         Vec::new()
     } else {
         match tab {
@@ -205,6 +190,20 @@ pub(crate) fn shape(state: &UiState) -> Shape {
                 }
                 _ => Vec::new(),
             },
+            LeftTab::Duplicates => {
+                let view = state.duplicates.get();
+                let len = view.groups.len();
+                if len == 0 {
+                    Vec::new()
+                } else {
+                    let selected = state.duplicate_selected.get().min(len - 1);
+                    vec![
+                        view.groups
+                            .get(selected)
+                            .map_or(0, |group| group.tracks.len()),
+                    ]
+                }
+            }
         }
     };
     let toast = !state.toasts.get().is_empty();
@@ -488,7 +487,7 @@ mod tests {
     fn base_shape() -> Shape {
         Shape {
             chrome: chrome_slots(false, false, false),
-            rail_tabs: 3,
+            rail_tabs: 4,
             sidebar_rows: 3,
             right_rail_tabs: 1,
             stage: vec![3],
@@ -512,20 +511,19 @@ mod tests {
                 ChromeSlot::Mute,
                 ChromeSlot::Expand,
                 ChromeSlot::Shortcuts,
-                ChromeSlot::Tools,
                 ChromeSlot::Settings,
             ]
         );
-        assert_eq!(chrome_slots(false, false, false).len(), 13);
-        assert_eq!(chrome_slots(true, false, false).len(), 14);
-        assert_eq!(chrome_slots(false, true, false).len(), 12);
+        assert_eq!(chrome_slots(false, false, false).len(), 12);
+        assert_eq!(chrome_slots(true, false, false).len(), 13);
+        assert_eq!(chrome_slots(false, true, false).len(), 11);
         assert_eq!(
             chrome_slots(false, false, true).last().copied(),
             Some(ChromeSlot::Toast),
             "the toast slot is appended after Settings"
         );
-        assert_eq!(chrome_slots(false, false, true).len(), 14);
-        assert_eq!(chrome_slots(true, true, true).len(), 14);
+        assert_eq!(chrome_slots(false, false, true).len(), 13);
+        assert_eq!(chrome_slots(true, true, true).len(), 13);
         assert_eq!(
             chrome_slots(true, false, false)[5],
             ChromeSlot::Stop,
@@ -572,12 +570,12 @@ mod tests {
             Some(Slot::Chrome(ChromeSlot::Settings))
         );
         assert_eq!(
-            step(Some(Slot::Rail(2)), Dir::Down, &shape),
+            step(Some(Slot::Rail(3)), Dir::Down, &shape),
             Some(Slot::Rail(0))
         );
         assert_eq!(
             step(Some(Slot::Rail(0)), Dir::Up, &shape),
-            Some(Slot::Rail(2))
+            Some(Slot::Rail(3))
         );
         assert_eq!(
             step(Some(Slot::Rail(1)), Dir::Right, &shape),
@@ -645,7 +643,7 @@ mod tests {
     fn the_sidebar_wraps_and_enters_the_last_stage_column() {
         let shape = Shape {
             chrome: chrome_slots(false, false, false),
-            rail_tabs: 3,
+            rail_tabs: 4,
             sidebar_rows: 3,
             right_rail_tabs: 1,
             stage: vec![2, 0, 4],
@@ -698,7 +696,7 @@ mod tests {
     fn the_stage_wraps_within_its_column_and_skips_empty_columns() {
         let shape = Shape {
             chrome: chrome_slots(false, false, false),
-            rail_tabs: 3,
+            rail_tabs: 4,
             sidebar_rows: 3,
             right_rail_tabs: 1,
             stage: vec![2, 0, 4],
@@ -808,7 +806,7 @@ mod tests {
             normalize(Some(Slot::Sidebar(9)), &shape),
             Some(Slot::Sidebar(2))
         );
-        assert_eq!(normalize(Some(Slot::Rail(9)), &shape), Some(Slot::Rail(2)));
+        assert_eq!(normalize(Some(Slot::Rail(9)), &shape), Some(Slot::Rail(3)));
         assert_eq!(
             normalize(Some(Slot::RightRail(0)), &shape),
             Some(Slot::RightRail(0))
@@ -839,7 +837,7 @@ mod tests {
     fn normalize_clamps_a_shrunk_or_emptied_stage() {
         let shape = Shape {
             chrome: chrome_slots(false, false, false),
-            rail_tabs: 3,
+            rail_tabs: 4,
             sidebar_rows: 3,
             right_rail_tabs: 1,
             stage: vec![0, 2, 0],

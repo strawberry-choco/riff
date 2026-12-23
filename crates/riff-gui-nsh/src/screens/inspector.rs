@@ -38,7 +38,7 @@ use std::time::SystemTime;
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
 use crate::components::cover;
-use crate::model::{TagDraft, TagEditTarget, album_word, track_word};
+use crate::model::{LeftTab, TagDraft, TagEditTarget, album_word, track_word};
 use crate::shell::{Focus, Slot, ring_when, tab_ring};
 use crate::theme::icons::{Icon, icon};
 use crate::theme::motion::MotionWash;
@@ -264,7 +264,10 @@ pub(crate) fn open(model: Stored<UiModel>, state: UiState) {
 /// Tracks stage. Settings, Now Playing and the Smart Playlist editor always
 /// show the placeholder.
 fn supports_readout(state: UiState) -> bool {
-    if state.duplicate_open.get() {
+    if state.left_tab.get() == LeftTab::Duplicates
+        && state.nav.get().view_mode == ViewMode::Library
+        && !state.smart_editing.get()
+    {
         return true;
     }
     if state.smart_editing.get() {

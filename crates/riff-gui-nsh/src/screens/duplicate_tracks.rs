@@ -1,54 +1,50 @@
-//! The Duplicate Tracks stage occupant: verified Duplicate Groups in the
-//! selected scope beside the selected group's Tracks, with the scope
-//! selector, the manual Fingerprint Pass control, the coverage line, the
-//! shared empty states, and the stage's traversal hooks.
+//! The Duplicates tool tab: the left pane holding the scope selector, the
+//! manual Fingerprint Pass control, the coverage line and the Duplicate Group
+//! rows, and the stage showing the selected group's title, evidence line and
+//! standard virtualized Track rows.
 //!
-//! The occupant replaces the active View on the stage without touching the
-//! nav: [`open`] clears `duplicate_open`'s false state by writing the latest
-//! projection first (scope read untracked, groups and coverage read through
-//! the projection seam), so reopening shows current data on the first frame
-//! even before the pump's next tick. Back, a sidebar row, a view-mode switch
-//! and Escape all close it the same way — the previous occupant is still
-//! under it because nothing in nav moved.
+//! The active Duplicates left tab is the source of truth for the split view
+//! and the projection: selecting the tab lands here, the pump reads the
+//! projection while the tab is active or Settings → Library is showing, and
+//! Escape returns to the previously active navigation tab without changing
+//! the pane's folded state.
 
 use nsh_base::{SelectItem, SelectValue, select};
 use nsh_core::prelude::*;
 use riff_backend::app::fingerprint_service::FingerprintCommand;
+use riff_backend::app::state::ViewMode;
 use riff_backend::app::views::{DuplicateCoverage, DuplicateGroupView, DuplicateScope};
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
 use crate::components::button::{self, Density, Weight};
 use crate::components::empty_state;
-use crate::components::track_row::{self, RowMode, TrackRowView};
+use crate::components::track_row::{self, RowMode, TrackRowView, text_tooltip};
 use crate::components::{POPUP_CLASS, POPUP_LIST_CLASS};
-use crate::model::display_path;
+use crate::model::{LeftTab, display_path};
 use crate::shell::{Focus, Slot, reveal_focused_row};
 use crate::theme::icons::Icon;
 use crate::theme::motion::MotionWash;
 use crate::theme::tokens;
 use crate::theme::type_roles::TypeRole;
 
-/// Open the Duplicate Tracks stage occupant, refreshing its projection
-/// immediately for the current scope so a reopen never shows the previous
-/// visit's rows. Never starts a Fingerprint Pass.
-pub fn open(model: Stored<UiModel>, state: UiState) {
-    refresh_projection(model, state);
-    state.duplicate_selected.set(0);
-    state.duplicate_open.set(true);
+/// Whether the duplicate stage currently owns the stage: the Duplicates tab
+/// is active, the Library view is not overridden by Now Playing or Settings,
+/// and the Smart Playlist editor is not on top.
+pub(crate) fn stage_active(state: &UiState) -> bool {
+    state.left_tab.get_untracked() == LeftTab::Duplicates
+        && state.nav.get_untracked().view_mode == ViewMode::Library
+        && !state.smart_editing.get_untracked()
 }
 
-/// Leave the occupant, returning the stage to the previous View.
-pub fn close(state: UiState) {
-    state.duplicate_open.set(false);
-}
-
-/// Escape's stage-overlay layer: leave the occupant when it is showing.
-pub(crate) fn dismiss_escape(_model: Stored<UiModel>, state: UiState) -> bool {
-    if !state.duplicate_open.get_untracked() {
+/// Escape's stage-overlay layer: leave the Duplicates view for the
+/// previously active navigation tab (Library when none) without touching
+/// the pane's folded state.
+pub(crate) fn dismiss_escape(model: Stored<UiModel>, state: UiState) -> bool {
+    if !stage_active(&state) {
         return false;
     }
-    close(state);
+    crate::shell::tool_tabs::leave_duplicates(model, state);
     true
 }
 
@@ -118,96 +114,6 @@ fn empty_kind(has_folders: bool, scoped: bool, coverage: &DuplicateCoverage) -> 
     EmptyKind::Complete
 }
 
-/// The stage: the header (title, scope, pass control, Back), the coverage
-/// line, and the two-column body inside the standard stage frame.
-pub fn screen(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl IntoElement {
-    let palette = state.palette;
-    let groups_list = element_ref();
-    let tracks_list = element_ref();
-    reveal_focused_row(
-        focus,
-        groups_list,
-        || 0,
-        move || state.duplicates.get().groups.len(),
-    );
-    reveal_focused_row(
-        focus,
-        tracks_list,
-        || 1,
-        move || {
-            let view = state.duplicates.get();
-            let selected = selected_index(&view.groups, state.duplicate_selected.get());
-            view.groups
-                .get(selected)
-                .map_or(0, |group| group.tracks.len())
-        },
-    );
-    let header = view()
-        .flex_row()
-        .items_center()
-        .gap(px(tokens::SPACE_MD))
-        .child(
-            text("Duplicate Tracks")
-                .role_headline()
-                .text_color(move || palette.get().ink)
-                .test_id("duplicate-title"),
-        )
-        .child(dynamic(move || scope_selector(model, state).into_element()))
-        .child(dynamic(move || {
-            let view = state.duplicates.get();
-            pass_control(
-                model,
-                state,
-                &view.coverage,
-                "duplicate-pass",
-                "duplicate-cancel",
-                "duplicate-progress",
-                Density::Compact,
-            )
-            .into_element()
-        }))
-        .child(
-            button::text(
-                palette,
-                "duplicate-back",
-                "Back",
-                "Back",
-                Weight::Secondary,
-                Density::Dense,
-                move || close(state),
-            )
-            .into_element(),
-        );
-    let coverage = dynamic(move || {
-        let coverage = state.duplicates.get().coverage;
-        text(coverage_line(&coverage))
-            .role_label()
-            .text_color(move || palette.get().ink_2)
-            .test_id("duplicate-coverage")
-            .into_element()
-    });
-    let column = view()
-        .flex_1()
-        .min_w(px(0.0))
-        .flex_col()
-        .gap(px(tokens::SPACE_MD))
-        .p(px(tokens::SPACE_LG))
-        .child(header)
-        .child(coverage)
-        .child(dynamic(move || {
-            let view = state.duplicates.get();
-            if view.groups.is_empty() {
-                let has_folders = !state.library_paths.get().is_empty();
-                let scoped = state.duplicate_scope.get().is_some();
-                let kind = empty_kind(has_folders, scoped, &view.coverage);
-                empty_block(model, state, kind).into_element()
-            } else {
-                columns(model, state, focus, groups_list, tracks_list).into_element()
-            }
-        }));
-    crate::screens::library::browse::stage_frame(palette, "duplicate-stage", column)
-}
-
 /// The selected group's index, clamped to the current group list.
 fn selected_index(groups: &[DuplicateGroupView], selected: usize) -> usize {
     if groups.is_empty() {
@@ -217,74 +123,11 @@ fn selected_index(groups: &[DuplicateGroupView], selected: usize) -> usize {
     }
 }
 
-/// The scope selector: All folders plus one entry per registered Library
-/// Path, labelled by its display path.
-fn scope_selector(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
-    let palette = state.palette;
-    let paths = state.library_paths.get();
-    let current = state.duplicate_scope.get();
-    let current_value = current
-        .as_ref()
-        .and_then(|selected| paths.iter().position(|row| &row.path == selected))
-        .map_or_else(|| "all".to_owned(), |index| format!("root:{index}"));
-    let label = current.as_ref().map_or_else(
-        || "All folders".to_owned(),
-        |selected| display_path(selected),
-    );
-    let mut items = vec![SelectItem::new("all", "All folders")];
-    for (index, row) in paths.iter().enumerate() {
-        items.push(SelectItem::new(
-            format!("root:{index}"),
-            display_path(&row.path),
-        ));
-    }
-    select()
-        .items(items)
-        .value(SelectValue::Controlled(Some(SharedString::from(
-            current_value,
-        ))))
-        .accessibility_label("Scope")
-        .popup_class(POPUP_CLASS)
-        .list_class(POPUP_LIST_CLASS)
-        .trigger(chip(palette, label, "duplicate-scope"))
-        .on_change(move |value: &Option<SharedString>| {
-            let Some(value) = value.as_deref() else {
-                return;
-            };
-            if value == "all" {
-                state.duplicate_scope.set(None);
-            } else if let Some(index) = value
-                .strip_prefix("root:")
-                .and_then(|rest| rest.parse::<usize>().ok())
-            {
-                let path = state
-                    .library_paths
-                    .get_untracked()
-                    .get(index)
-                    .map(|row| row.path.clone());
-                let Some(path) = path else {
-                    return;
-                };
-                state.duplicate_scope.set(Some(path));
-            } else {
-                return;
-            }
-            state.duplicate_selected.set(0);
-            refresh_scope(model, state);
-        })
-}
-
-/// Re-read the projection for the newly chosen scope immediately, so the
-/// scope switch repaints in the same commit rather than waiting for the
-/// pump's next tick.
-fn refresh_scope(model: Stored<UiModel>, state: UiState) {
-    refresh_projection(model, state);
-}
-
-/// Read the selected scope's projection through `SessionViews` and publish it
-/// to the screen's view signal. Shared by opening the occupant and a scope
-/// change so both refresh through the same read.
-fn refresh_projection(model: Stored<UiModel>, state: UiState) {
+/// Read the selected scope's projection through `SessionViews`, publish it to
+/// the view signal and clamp the remembered group selection when the list
+/// shrinks. Shared by opening the tab, a scope change and the returns from
+/// an override so every path refreshes through the same read.
+pub(crate) fn refresh_projection(model: Stored<UiModel>, state: UiState) {
     let scope = state
         .duplicate_scope
         .get_untracked()
@@ -294,162 +137,94 @@ fn refresh_projection(model: Stored<UiModel>, state: UiState) {
         let coverage = m.rt.session_views.duplicate_coverage(&scope);
         crate::model::DuplicateView { groups, coverage }
     });
+    let len = view.groups.len();
+    let selected = state.duplicate_selected.get_untracked();
+    let clamped = if len == 0 { 0 } else { selected.min(len - 1) };
+    if clamped != selected {
+        state.duplicate_selected.set(clamped);
+    }
     state.duplicates.set(view);
 }
 
-/// The scope chip the select's trigger wears: current scope word and a
-/// chevron, with the test id and accessible name on the trigger itself.
-fn chip(palette: Signal<crate::theme::Palette>, label: String, id: &'static str) -> View {
-    view()
-        .test_id(id)
-        .label(label.clone())
-        .flex_row()
-        .items_center()
-        .gap(px(tokens::SPACE_XS))
-        .px(px(tokens::SPACE_SM))
-        .py(px(tokens::SPACE_XS))
-        .rounded(px(tokens::RADIUS_SM))
-        .border(px(tokens::BORDER_HAIRLINE))
-        .border_color(move || palette.get().border)
-        .focus_visible(move |s| s.border_color(move || palette.get().focus_ring))
-        .bg(move || palette.get().surface_2)
-        .hover_wash()
-        .hover(|s| s.bg(move || palette.get().surface_3))
-        .child(
-            text(label)
-                .role_label()
-                .text_color(move || palette.get().ink_2),
-        )
-        .child(
-            text("\u{25be}")
-                .role_label()
-                .text_color(move || palette.get().ink_3),
-        )
+/// The Duplicates left pane: the scope and pass controls when Library Paths
+/// exist, the coverage line, and the Duplicate Group rows in the shared
+/// pane-row cursor. The pane scrolls itself independently of the stage.
+pub(crate) fn pane(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl IntoElement {
+    let palette = state.palette;
+    crate::shell::sidebar::pane_shell(
+        palette,
+        "duplicates-pane",
+        scroll()
+            .flex_1()
+            .flex_col()
+            .gap(px(tokens::SPACE_LG))
+            .test_id("left-pane-rows")
+            .child(dynamic(move || pane_controls(model, state)))
+            .child(dynamic(move || group_rows(model, state, focus))),
+    )
 }
 
-/// The manual Fingerprint Pass control: Cancel with live progress while the
-/// pass runs, otherwise the coverage-dependent Find duplicates / Analyze
-/// remaining button. Shared by the stage header and the Settings card, each
-/// with its own test ids.
-pub(crate) fn pass_control(
-    model: Stored<UiModel>,
-    state: UiState,
-    coverage: &DuplicateCoverage,
-    pass_id: &'static str,
-    cancel_id: &'static str,
-    progress_id: &'static str,
-    density: Density,
-) -> impl IntoElement {
+/// The pane's controls: the full-width scope selector and primary pass
+/// action when folders exist, then the muted coverage line. With no Library
+/// Paths the scope and pass controls are omitted so no dead primary action
+/// appears; the pane keeps its frame.
+fn pane_controls(model: Stored<UiModel>, state: UiState) -> AnyElement {
     let palette = state.palette;
-    let running = state.fingerprint_running.get();
-    if running {
-        let (done, total) = state.fingerprint_progress.get();
-        let progress = if total == 0 {
-            String::new()
-        } else {
-            format!("{done}/{total}")
-        };
-        view()
-            .flex_row()
-            .items_center()
-            .gap(px(tokens::SPACE_MD))
-            .child(
-                button::text(
-                    palette,
-                    cancel_id,
-                    "Cancel",
-                    "Cancel",
-                    Weight::Secondary,
-                    density,
-                    move || model.with(|m| m.rt.fingerprints.cancel()),
-                )
-                .into_element(),
-            )
-            .child(
-                text(progress)
-                    .role_label()
-                    .text_color(move || palette.get().ink_2)
-                    .test_id(progress_id),
-            )
-            .into_element()
-    } else {
-        let label = pass_label(coverage, false);
-        button::text(
-            palette,
-            pass_id,
-            label,
-            label,
-            Weight::Primary,
-            density,
-            move || {
-                model.with(|m| {
-                    m.rt.fingerprints.submit(FingerprintCommand::RunPass);
-                });
-            },
-        )
-        .into_element()
-    }
-}
-
-/// The two-column master/detail body: Duplicate Groups on the left, the
-/// selected group's Tracks on the right.
-fn columns(
-    model: Stored<UiModel>,
-    state: UiState,
-    focus: Focus,
-    groups_list: ElementRef,
-    tracks_list: ElementRef,
-) -> impl IntoElement {
-    let palette = state.palette;
-    view()
-        .flex_1()
-        .min_h(px(0.0))
-        .flex_row()
-        .test_id("duplicate-columns")
-        .child(
-            view()
-                .flex_col()
-                .min_w(px(0.0))
-                .flex_shrink(1.0)
-                .basis(px(tokens::COLUMN_WIDTH))
-                .overflow_hidden()
-                .border_r(px(tokens::BORDER_HAIRLINE))
-                .border_color(move || palette.get().line)
-                .test_id("duplicate-groups-column")
-                .child(
-                    virtual_list(
-                        move || state.duplicates.get().groups.len(),
-                        move |at| {
-                            let index = at.index();
-                            group_row(model, state, focus, index)
-                        },
+    let has_paths = !state.library_paths.get().is_empty();
+    let mut column = view().w_full().flex_col().gap(px(tokens::SPACE_MD));
+    if has_paths {
+        column = column
+            .child(dynamic(move || scope_selector(model, state).into_element()))
+            .child(dynamic(move || {
+                let coverage = state.duplicates.get().coverage;
+                view()
+                    .w_full()
+                    .flex_col()
+                    .child(
+                        pass_control(
+                            model,
+                            state,
+                            &coverage,
+                            "duplicate-pass",
+                            "duplicate-cancel",
+                            "duplicate-progress",
+                            Density::Compact,
+                        )
+                        .into_element(),
                     )
-                    .estimated_item_size(px(tokens::ROW_H))
-                    .flex_1()
-                    .element_ref(&groups_list)
-                    .test_id("duplicate-groups"),
-                ),
-        )
-        .child(
-            view()
-                .flex_1()
-                .min_w(px(0.0))
-                .flex_col()
-                .p(px(tokens::SPACE_LG))
-                .test_id("duplicate-detail-column")
-                .child(dynamic(move || detail(model, state, focus, tracks_list))),
-        )
+                    .into_element()
+            }));
+    }
+    column
+        .child(dynamic(move || {
+            let coverage = state.duplicates.get().coverage;
+            text(coverage_line(&coverage))
+                .role_label()
+                .text_color(move || palette.get().ink_3)
+                .test_id("duplicate-coverage")
+                .into_element()
+        }))
+        .into_element()
 }
 
-/// One Duplicate Group row: title, artist and copy count, with the raised
-/// selection band on the selected group.
+/// The Duplicate Group rows: left-pane rows in the shared cursor slot. An
+/// empty list renders no copy here — the stage owns every empty state.
+fn group_rows(_model: Stored<UiModel>, state: UiState, focus: Focus) -> AnyElement {
+    let len = state.duplicates.get().groups.len();
+    view()
+        .w_full()
+        .flex_col()
+        .gap(px(tokens::SPACE_XS))
+        .test_id("duplicate-groups")
+        .children((0..len).map(|index| group_row(state, focus, index)))
+        .into_element()
+}
+
+/// One Duplicate Group row: 44 px, title in 14 px Bone, artist and copy count
+/// in 12 px Bone Dim / Smoke, with the raised selection band and the shared
+/// hover and focus treatments. A press selects the group for the stage.
 #[allow(clippy::too_many_lines)]
-fn group_row(
-    _model: Stored<UiModel>,
-    state: UiState,
-    focus: Focus,
-    index: usize,
-) -> impl IntoElement {
+fn group_row(state: UiState, focus: Focus, index: usize) -> impl IntoElement {
     let palette = state.palette;
     let selected = move || {
         let view = state.duplicates.get();
@@ -472,6 +247,7 @@ fn group_row(
         )
     };
     let row = view()
+        .w_full()
         .h(px(tokens::ROW_H))
         .flex_col()
         .justify_center()
@@ -504,10 +280,7 @@ fn group_row(
         })
         .on_press(move || {
             state.duplicate_selected.set(index);
-            focus.set(Slot::Stage {
-                column: 0,
-                row: index,
-            });
+            focus.set(Slot::Sidebar(index));
         })
         .child(
             text(move || {
@@ -559,12 +332,7 @@ fn group_row(
         );
     crate::shell::ring_when(
         crate::shell::tab_ring(row, palette),
-        move || {
-            focus.is(Slot::Stage {
-                column: 0,
-                row: index,
-            })
-        },
+        move || focus.is(Slot::Sidebar(index)),
         palette,
     )
 }
@@ -577,9 +345,198 @@ fn copies_label(count: usize) -> String {
     }
 }
 
-/// The selected group's detail column: the muted evidence line over the
-/// standard track rows, or the shared empty state when no group is selected.
-fn detail(
+/// The scope selector: All folders plus one entry per registered Library
+/// Path, labelled by its display path. It fills the pane's width.
+fn scope_selector(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
+    let palette = state.palette;
+    let paths = state.library_paths.get();
+    let current = state.duplicate_scope.get();
+    let current_value = current
+        .as_ref()
+        .and_then(|selected| paths.iter().position(|row| &row.path == selected))
+        .map_or_else(|| "all".to_owned(), |index| format!("root:{index}"));
+    let label = current.as_ref().map_or_else(
+        || "All folders".to_owned(),
+        |selected| display_path(selected),
+    );
+    let mut items = vec![SelectItem::new("all", "All folders")];
+    for (index, row) in paths.iter().enumerate() {
+        items.push(SelectItem::new(
+            format!("root:{index}"),
+            display_path(&row.path),
+        ));
+    }
+    select()
+        .items(items)
+        .value(SelectValue::Controlled(Some(SharedString::from(
+            current_value,
+        ))))
+        .accessibility_label("Scope")
+        .popup_class(POPUP_CLASS)
+        .list_class(POPUP_LIST_CLASS)
+        .trigger(chip(palette, label, "duplicate-scope"))
+        .on_change(move |value: &Option<SharedString>| {
+            let Some(value) = value.as_deref() else {
+                return;
+            };
+            if value == "all" {
+                state.duplicate_scope.set(None);
+            } else if let Some(index) = value
+                .strip_prefix("root:")
+                .and_then(|rest| rest.parse::<usize>().ok())
+            {
+                let path = state
+                    .library_paths
+                    .get_untracked()
+                    .get(index)
+                    .map(|row| row.path.clone());
+                let Some(path) = path else {
+                    return;
+                };
+                state.duplicate_scope.set(Some(path));
+            } else {
+                return;
+            }
+            state.duplicate_selected.set(0);
+            refresh_projection(model, state);
+        })
+}
+
+/// The scope chip the select's trigger wears: current scope word and a
+/// chevron, full width with the test id and accessible name on the trigger
+/// itself.
+fn chip(palette: Signal<crate::theme::Palette>, label: String, id: &'static str) -> View {
+    view()
+        .test_id(id)
+        .label(label.clone())
+        .w_full()
+        .flex_row()
+        .items_center()
+        .gap(px(tokens::SPACE_XS))
+        .px(px(tokens::SPACE_SM))
+        .py(px(tokens::SPACE_XS))
+        .rounded(px(tokens::RADIUS_SM))
+        .border(px(tokens::BORDER_HAIRLINE))
+        .border_color(move || palette.get().border)
+        .focus_visible(move |s| s.border_color(move || palette.get().focus_ring))
+        .bg(move || palette.get().surface_2)
+        .hover_wash()
+        .hover(|s| s.bg(move || palette.get().surface_3))
+        .child(
+            text(label)
+                .flex_1()
+                .truncate()
+                .role_label()
+                .text_color(move || palette.get().ink_2),
+        )
+        .child(
+            text("\u{25be}")
+                .role_label()
+                .text_color(move || palette.get().ink_3),
+        )
+}
+
+/// The manual Fingerprint Pass control: Cancel with live progress while the
+/// pass runs, otherwise the coverage-dependent Find duplicates / Analyze
+/// remaining button. Shared by the Duplicates pane and the Settings card,
+/// each with its own test ids.
+pub(crate) fn pass_control(
+    model: Stored<UiModel>,
+    state: UiState,
+    coverage: &DuplicateCoverage,
+    pass_id: &'static str,
+    cancel_id: &'static str,
+    progress_id: &'static str,
+    density: Density,
+) -> impl IntoElement {
+    let palette = state.palette;
+    let running = state.fingerprint_running.get();
+    if running {
+        let (done, total) = state.fingerprint_progress.get();
+        let progress = if total == 0 {
+            String::new()
+        } else {
+            format!("{done}/{total}")
+        };
+        view()
+            .w_full()
+            .flex_row()
+            .items_center()
+            .gap(px(tokens::SPACE_MD))
+            .child(
+                button::text(
+                    palette,
+                    cancel_id,
+                    "Cancel",
+                    "Cancel",
+                    Weight::Secondary,
+                    density,
+                    move || model.with(|m| m.rt.fingerprints.cancel()),
+                )
+                .into_element(),
+            )
+            .child(
+                text(progress)
+                    .role_label()
+                    .text_color(move || palette.get().ink_2)
+                    .test_id(progress_id),
+            )
+            .into_element()
+    } else {
+        let label = pass_label(coverage, false);
+        button::text(
+            palette,
+            pass_id,
+            label,
+            label,
+            Weight::Primary,
+            density,
+            move || {
+                model.with(|m| {
+                    m.rt.fingerprints.submit(FingerprintCommand::RunPass);
+                });
+            },
+        )
+        .into_element()
+    }
+}
+
+/// The stage: the selected group's one-line title, evidence line and
+/// virtualized Track rows, or the shared empty state for the scope. The
+/// stage carries no page title, scope control, coverage line or Back button.
+pub fn screen(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl IntoElement {
+    let palette = state.palette;
+    let tracks_list = element_ref();
+    reveal_focused_row(
+        focus,
+        tracks_list,
+        || 0,
+        move || {
+            let view = state.duplicates.get();
+            let selected = selected_index(&view.groups, state.duplicate_selected.get());
+            view.groups
+                .get(selected)
+                .map_or(0, |group| group.tracks.len())
+        },
+    );
+    let column = view()
+        .flex_1()
+        .min_w(px(0.0))
+        .min_h(px(0.0))
+        .flex_col()
+        .gap(px(tokens::SPACE_SM))
+        .p(px(tokens::SPACE_LG))
+        .bg(move || palette.get().surface_row)
+        .test_id("duplicate-content")
+        .child(dynamic(move || {
+            stage_content(model, state, focus, tracks_list).into_element()
+        }));
+    crate::screens::library::browse::stage_frame(palette, "duplicate-stage", column)
+}
+
+/// The stage's body: the shared empty state when there are no groups, or
+/// the selected group's title, evidence and Tracks.
+fn stage_content(
     model: Stored<UiModel>,
     state: UiState,
     focus: Focus,
@@ -587,15 +544,21 @@ fn detail(
 ) -> AnyElement {
     let palette = state.palette;
     let projection = state.duplicates.get();
-    let Some(group) = projection.groups.get(selected_index(
-        &projection.groups,
-        state.duplicate_selected.get(),
-    )) else {
+    if projection.groups.is_empty() {
+        let has_folders = !state.library_paths.get().is_empty();
+        let scoped = state.duplicate_scope.get().is_some();
+        let kind = empty_kind(has_folders, scoped, &projection.coverage);
+        return empty_block(model, state, kind).into_element();
+    }
+    let selected = selected_index(&projection.groups, state.duplicate_selected.get());
+    let Some(group) = projection.groups.get(selected) else {
         return empty_state::state_with_glyph(palette, Icon::Music, "No group selected", || {
             "Choose a duplicate group to see its tracks.".to_owned()
         })
         .into_element();
     };
+    let title = group.title.clone();
+    let tip = title.clone();
     let evidence = evidence_line(group);
     view()
         .flex_1()
@@ -603,6 +566,14 @@ fn detail(
         .min_h(px(0.0))
         .flex_col()
         .gap(px(tokens::SPACE_SM))
+        .child(
+            text(title)
+                .role_headline()
+                .truncate()
+                .text_color(move || palette.get().ink)
+                .test_id("duplicate-group-heading")
+                .tooltip(text_tooltip(palette, "duplicate-heading-tooltip", tip).into_element()),
+        )
         .child(
             text(evidence)
                 .role_label()
@@ -631,7 +602,7 @@ fn detail(
                             |track| TrackRowView::of(track, index),
                         )
                     };
-                    track_row::row_of(model, state, RowMode::Duplicate, 1, facts, focus)
+                    track_row::row_of(model, state, RowMode::Duplicate, 0, facts, focus)
                 },
             )
             .estimated_item_size(px(tokens::ROW_H))
@@ -642,8 +613,8 @@ fn detail(
         .into_element()
 }
 
-/// The shared empty state for the group list, with the copy the selected
-/// scope's state calls for.
+/// The shared empty state for the stage, with the copy the selected scope's
+/// state calls for. Empty-state copy lives only here, never in the pane.
 fn empty_block(model: Stored<UiModel>, state: UiState, kind: EmptyKind) -> impl IntoElement {
     let palette = state.palette;
     let coverage = state.duplicates.get().coverage;
@@ -703,26 +674,15 @@ fn empty_block(model: Stored<UiModel>, state: UiState, kind: EmptyKind) -> impl 
     }
 }
 
-/// The row verb dispatch for the Duplicate Tracks stage: column 0 selects a
-/// group, column 1 runs the standard track verbs on the selected group's
-/// row.
+/// The row verb dispatch for the Duplicate Tracks stage: its single column
+/// runs the standard track verbs on the selected group's row. Group rows are
+/// pane rows and go through `sidebar::activate`.
 pub(crate) fn row_verb(
     model: Stored<UiModel>,
     state: UiState,
-    column: usize,
     row: usize,
     verb: crate::shell::actions::RowVerb,
 ) {
-    use crate::shell::actions::RowVerb;
-    if column == 0 {
-        if matches!(verb, RowVerb::Activate) {
-            let len = state.duplicates.get_untracked().groups.len();
-            if row < len {
-                state.duplicate_selected.set(row);
-            }
-        }
-        return;
-    }
     let view = state.duplicates.get_untracked();
     let selected = selected_index(&view.groups, state.duplicate_selected.get_untracked());
     let Some(group) = view.groups.get(selected) else {

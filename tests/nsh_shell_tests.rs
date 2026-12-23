@@ -1858,7 +1858,7 @@ fn list_desktop() -> EngineConfig {
     config.environment.os = nsh_core::platform::Os::Windows;
     // The N6 row's columns need a desktop stage: the default headless
     // viewport is the phone (correction 13), which leaves no width beside
-    // the sidebar and the inspector.
+    // the left pane and the Properties pane.
     config.viewport = size(px(1280.0), px(800.0));
     config
 }
@@ -1898,7 +1898,7 @@ fn the_stage_renders_the_virtual_track_list() {
 }
 
 #[test]
-fn a_row_press_selects_and_the_inspector_follows() {
+fn a_row_press_selects_and_properties_follows() {
     let mut app = Headless::start(list_desktop()).unwrap();
     app.wait_for("id:track-list").unwrap();
     app.wait_for("text:Probe 000").expect("rows primed");
@@ -1942,7 +1942,7 @@ fn a_row_press_selects_and_the_inspector_follows() {
 /// right-rail tab or Ctrl+I opens it, and the header's close folds it again
 /// without losing the selection.
 #[test]
-fn the_inspector_mounts_on_selection_and_closes() {
+fn properties_mounts_on_explicit_open_and_closes() {
     let mut app = Headless::start(list_desktop()).unwrap();
     app.wait_for("id:track-list").unwrap();
     app.wait_for("text:Probe 000").expect("rows primed");
@@ -2229,7 +2229,7 @@ fn the_traversal_reaches_the_list_and_enter_selects() {
     assert_eq!(
         app.screen().count("id:inspector").unwrap(),
         0,
-        "the inspector is a selection's, not the window's"
+        "Properties is a selection's, not the window's"
     );
     open_properties(&mut app);
 
@@ -2948,13 +2948,13 @@ fn the_album_track_row_draws_the_sequence_not_the_names() {
 }
 
 /// Selecting an album opens that album in the stage's rightmost column. The
-/// inspector resolves the live selection, the selected track first and the
+/// Properties pane resolves the live selection, the selected track first and the
 /// deepest entity of the drill-down path (`album > artist > genre`) next, so
 /// an album row press reads the album's title, artist-year line, aggregated
 /// tag section and details, and a track press takes the panel back to the
 /// track.
 #[test]
-fn selecting_an_album_opens_its_readout_in_the_inspector() {
+fn selecting_an_album_opens_its_readout_in_properties() {
     let mut app = start_browse();
     app.press("id:nav-albums").unwrap();
     app.wait_for("id:column-albums >> label:Neon Tide")
@@ -3979,7 +3979,7 @@ fn the_folder_cursor_expands_enters_collapses_and_toggles() {
         .expect("Space toggles the folder shut");
 }
 
-/// Enter on a direct track selects it (the inspector follows) and Ctrl+Enter
+/// Enter on a direct track selects it (Properties follows) and Ctrl+Enter
 /// plays it — the shared track verbs, resolved through the cached targets.
 #[test]
 fn enter_on_a_folder_track_selects_it_and_ctrl_enter_plays_it() {
@@ -6134,11 +6134,11 @@ fn edit_tags_on_a_playlist_entry_mounts_and_saves() {
     app.wait_for_gone("id:tag-editor", Duration::from_secs(2))
         .expect("Escape cancels the editor");
     app.wait_for("id:inspector")
-        .expect("the inspector stays after the editor closes");
+        .expect("Properties stays after the editor closes");
 
     app.press_key("escape").unwrap();
     app.wait_for_gone("id:inspector", Duration::from_secs(2))
-        .expect("the next Escape closes the playlist's inspector");
+        .expect("the next Escape closes the playlist's Properties pane");
 }
 
 // --- Now Playing (ticket 07) ------------------------------------------------
@@ -6502,7 +6502,7 @@ fn linux_tag_fields_paint_the_tab_ring() {
         assert_eq!(
             bounds_of(&app, focused),
             close_bounds,
-            "the inspector close keeps its geometry when its Tab ring appears"
+            "the Properties close keeps its geometry when its Tab ring appears"
         );
 
         app.press("id:tag-edit-open").unwrap();
@@ -6597,7 +6597,7 @@ fn a_saved_tag_edit_settles_and_closes_the_form() {
 }
 
 #[test]
-fn escape_cancels_the_tag_editor_then_closes_the_inspector() {
+fn escape_cancels_the_tag_editor_then_closes_properties() {
     let mut app = Headless::start(list_desktop()).unwrap();
     app.wait_for("id:track-list").unwrap();
     app.wait_for("text:Probe 000").unwrap();
@@ -6629,11 +6629,11 @@ fn escape_cancels_the_tag_editor_then_closes_the_inspector() {
     app.wait_for_gone("id:tag-editor", Duration::from_secs(2))
         .expect("Escape cancels the tag editor first");
     app.wait_for("id:inspector")
-        .expect("the inspector stays after the editor closes");
+        .expect("Properties stays after the editor closes");
 
     app.press_key("escape").unwrap();
     app.wait_for_gone("id:inspector", Duration::from_secs(2))
-        .expect("the next Escape closes the inspector");
+        .expect("the next Escape closes Properties");
 }
 
 #[test]

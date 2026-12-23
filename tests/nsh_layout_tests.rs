@@ -1,7 +1,7 @@
 //! Layout regressions headless: the real shell over the mock runtime, read
 //! through `nsh_testing`'s laid-out boxes rather than a screenshot. The first
-//! case is the inspector's art block: the cover takes the panel's width and
-//! the height its own aspect ratio asks for, so the whole art shows and the
+//! case is the Properties pane's art block: the cover takes the panel's width
+//! and the height its own aspect ratio asks for, so the whole art shows and the
 //! readout below it starts under the displayed cover, not under a fixed box
 //! the art would be cropped into.
 
@@ -140,7 +140,7 @@ fn probe_runtime(ports: ProbePorts) -> ProbeRuntime {
 }
 
 /// The shell over the mock runtime, with the Cover Service answering every
-/// request so the inspector's tile takes its real image branch.
+/// request so the Properties pane's tile takes its real image branch.
 #[component]
 pub(crate) fn LayoutProbeApp() -> impl IntoElement {
     let (one, two) = probe_tracks();
@@ -854,14 +854,14 @@ fn the_left_rail_fits_the_800x600_floor() {
 }
 
 #[test]
-fn the_inspector_cover_keeps_its_ratio_and_the_title_stays_below_it() {
+fn the_properties_cover_keeps_its_ratio_and_the_title_stays_below_it() {
     let mut app = Headless::start(layout_desktop()).unwrap();
     app.wait_for("id:track-row").unwrap();
     app.press("id:rail-tab-properties").unwrap();
     app.wait_for("id:inspector").unwrap();
     app.press("id:track-row >> nth=0").unwrap();
     app.wait_until(
-        "the inspector cover image arrives",
+        "the Properties cover image arrives",
         Duration::from_secs(5),
         |screen| {
             let nodes = screen.layout_nodes();
@@ -2145,7 +2145,7 @@ fn up_next_anchors_to_the_stage_and_clamps_at_both_sizes() {
 }
 
 /// A completed scan records its summary through the store and bumps the
-/// Library generation; the sidebar's freshness row reads the new stamp even
+/// Library generation; the Settings freshness row reads the new stamp even
 /// though the scan itself never wrote the signal.
 #[test]
 fn a_completed_scan_refreshes_the_last_scanned_readout() {

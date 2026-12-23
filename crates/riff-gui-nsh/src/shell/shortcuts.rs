@@ -165,6 +165,12 @@ pub(crate) const ALL: &[Shortcut] = &[
     INSPECTOR,
     key(
         Group::Global,
+        "ctrl+b",
+        "Ctrl+B",
+        "Show or hide the left pane",
+    ),
+    key(
+        Group::Global,
         "tab",
         "Tab",
         "Move to the next control and clear the cursor",

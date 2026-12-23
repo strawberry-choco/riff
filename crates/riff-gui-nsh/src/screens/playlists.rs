@@ -15,9 +15,8 @@ use std::path::Path;
 
 use nsh_core::element::desktop::popup_menu_at;
 use nsh_core::prelude::*;
-use riff_backend::app::MutexExt;
 use riff_backend::app::events::NoticeSeverity;
-use riff_backend::app::state::{LibrarySection, ViewMode};
+use riff_backend::app::state::LibrarySection;
 use riff_backend::domain::{PlaylistId, TrackId};
 
 use crate::bridge::UiModel;
@@ -62,6 +61,28 @@ pub fn stage(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl IntoE
             .child(dynamic(move || rename_band(model, state)))
             .child(dynamic(move || delete_band(model, state)))
             .child(dynamic(move || body(model, state, focus, list))),
+    )
+}
+
+/// The Playlists stage with no playlist to show: `No playlists yet` with
+/// guidance and no action. The New Playlist control lives in the pane, so
+/// the stage never duplicates it.
+pub fn empty_stage(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
+    let palette = state.palette;
+    crate::screens::library::browse::stage_frame(
+        model,
+        state,
+        "playlists-empty-stage",
+        view()
+            .flex_1()
+            .flex_col()
+            .p(px(tokens::SPACE_LG))
+            .child(empty_state::state_with_glyph(
+                palette,
+                Icon::List,
+                "No playlists yet",
+                || "Use New playlist in the Playlists pane to start one.".to_owned(),
+            )),
     )
 }
 
@@ -646,19 +667,24 @@ fn delete(model: Stored<UiModel>, state: UiState) {
     let Some(detail) = state.playlist_detail.get() else {
         return;
     };
+    let deleted = detail.id.clone();
     match model.with(|m| m.rt.playlists.delete_playlist(&detail.id)) {
         Ok(_) => {
-            let nav = state.nav;
-            let mut view = nav.get();
-            view.open = None;
-            nav.set(view);
-            model.with(|m| {
-                m.open = None;
-                m.rt.library.lock_or_recover().view_mode = ViewMode::Library;
-            });
+            // The Playlists tab falls back to its first remaining playlist,
+            // or to its `No playlists yet` empty stage when the last one
+            // went. The sidebar may still carry the deleted row until the
+            // next pump tick, so it is filtered out here.
+            let next = state
+                .sidebar
+                .get_untracked()
+                .playlists
+                .iter()
+                .find(|row| row.id != deleted)
+                .map(|row| row.id.clone());
             state.playlist_detail.set(None);
             state.playlist_delete_confirm.set(false);
             state.playlist_error.set(None);
+            crate::shell::tool_tabs::select_playlist(model, state, next);
         }
         Err(e) => state.playlist_error.set(Some(e.to_string())),
     }

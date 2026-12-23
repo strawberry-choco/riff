@@ -1047,13 +1047,14 @@ fn keyboard_traversal_reaches_groups_and_tracks_and_enter_activates() {
         .unwrap();
     app.wait_for("id:duplicate-tracks >> id:track-row").unwrap();
 
-    // From nothing: 13 Downs reach Settings (the last chrome slot), the
-    // 14th reaches the sidebar's first row; Right enters the stage's last
-    // non-empty column (the Tracks column), and Enter activates the focused
-    // track row.
-    for _ in 0..14 {
+    // From nothing: 13 Downs reach Settings (the last chrome slot), one more
+    // reaches the rail's first tab; Right enters the pane's first row, Right
+    // the stage's last non-empty column (the Tracks column), and Enter
+    // activates the focused track row.
+    for _ in 0..(13 + 1) {
         app.press_key("down").unwrap();
     }
+    app.press_key("right").unwrap();
     app.press_key("right").unwrap();
     app.press_key("enter").unwrap();
     app.wait_for("id:inspector").unwrap();

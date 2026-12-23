@@ -420,10 +420,26 @@ fn the_sidebar_primes_on_a_settled_library() {
     // the user playlist's entry count.
     app.wait_for("text:sidebar 2 1 1 1 0 smart 4 playlists Mix(3)")
         .unwrap();
-    app.wait_for("label:Mix").unwrap();
-    app.wait_for("id:nav-list-mix >> text:3").unwrap();
+    // The Library tab is open by default and its pane shows only the five
+    // Library rows: the old always-stacked sidebar is gone.
+    app.wait_for("id:library-pane").unwrap();
     app.wait_for("label:All Tracks").unwrap();
-    app.wait_for("label:Favorites").unwrap();
+    app.wait_for("label:Folders").unwrap();
+    assert_eq!(
+        app.screen().count("id:sidebar").unwrap_or(0),
+        0,
+        "the stacked sidebar test id is gone"
+    );
+    assert_eq!(
+        app.screen().count("id:nav-list-mix").unwrap_or(0),
+        0,
+        "playlist rows live in the Playlists pane"
+    );
+    assert_eq!(
+        app.screen().count("id:nav-favorites").unwrap_or(0),
+        0,
+        "smart-list rows live in the Smart Lists pane"
+    );
     // The first-run block adds a folder directly; Settings stays beside it
     // as the typed-path fallback.
     app.wait_for("id:empty-add-music-folder").unwrap();
@@ -432,6 +448,366 @@ fn the_sidebar_primes_on_a_settled_library() {
     let (empty_x, empty_y) = center_of(&app, "id:track-list >> id:empty-state");
     assert!((empty_x - list_x).abs() < 1.0);
     assert!((empty_y - list_y).abs() < 1.0);
+
+    // The Smart Lists pane carries its built-in rows and counts.
+    app.press("id:rail-tab-smart-lists").unwrap();
+    app.wait_for("id:smart-lists-pane").unwrap();
+    app.wait_for("label:Favorites").unwrap();
+    // The Playlists pane carries the user playlist and its count.
+    app.press("id:rail-tab-playlists").unwrap();
+    app.wait_for("id:playlists-pane").unwrap();
+    app.wait_for("label:Mix").unwrap();
+    app.wait_for("id:nav-list-mix >> text:3").unwrap();
+}
+
+/// The rail opens on Library with the 40 px strip outside the 280 px pane;
+/// the tabs expose Tablist/Tab semantics, selected state and names, and the
+/// active-only label rule keeps the inactive tabs icon-only.
+#[test]
+fn the_left_rail_opens_library_with_tab_semantics_and_measures() {
+    let mut app = Headless::start(toast_desktop()).unwrap();
+    app.wait_for("id:left-rail").unwrap();
+    app.wait_for("id:library-pane").unwrap();
+    app.wait_for("role:tablist").unwrap();
+    app.wait_for("role:tab[Library]").unwrap();
+    app.wait_for("role:tab[Smart Lists]").unwrap();
+    app.wait_for("role:tab[Playlists]").unwrap();
+    assert_eq!(
+        app.screen().count("id:sidebar").unwrap_or(0),
+        0,
+        "the old always-stacked sidebar is gone"
+    );
+    assert!(
+        app.screen().selected("id:rail-tab-library").unwrap(),
+        "the Library tab is selected on first paint"
+    );
+    assert!(!app.screen().selected("id:rail-tab-smart-lists").unwrap());
+    assert!(!app.screen().selected("id:rail-tab-playlists").unwrap());
+
+    let rail = app.screen().id("id:left-rail").unwrap();
+    let pane = app.screen().id("id:library-pane").unwrap();
+    let stage = app.screen().id("id:library-stage").unwrap();
+    assert_eq!(size_of(bounds_of(&app, rail)).0, 40.0, "the rail is 40 px");
+    assert_eq!(
+        size_of(bounds_of(&app, pane)).0,
+        280.0,
+        "the pane is 280 px"
+    );
+    let (rail_left, _, rail_right, _) = bounds_of(&app, rail);
+    let (pane_left, _, pane_right, _) = bounds_of(&app, pane);
+    let (stage_left, ..) = bounds_of(&app, stage);
+    assert!(rail_left < pane_left, "the rail sits outside the pane");
+    assert!(
+        rail_right <= pane_left + 0.5,
+        "the rail's right edge {rail_right} meets the pane's left {pane_left}"
+    );
+    assert!(
+        pane_right <= stage_left + 0.5,
+        "the pane narrows the stage in flow: {} <= {stage_left}",
+        pane_right
+    );
+
+    let active = app.screen().id("id:rail-tab-library").unwrap();
+    let inactive = app.screen().id("id:rail-tab-smart-lists").unwrap();
+    assert_eq!(
+        size_of(bounds_of(&app, active)),
+        (32.0, 110.0),
+        "the active tab is a 32 x 110 target"
+    );
+    assert_eq!(
+        size_of(bounds_of(&app, inactive)),
+        (32.0, 40.0),
+        "an inactive tab is a 32 x 40 target"
+    );
+    assert_eq!(
+        app.screen()
+            .count("id:rail-tab-library >> text:Library")
+            .unwrap_or(0),
+        1,
+        "the active tab shows its label"
+    );
+    assert_eq!(
+        app.screen()
+            .count("id:rail-tab-smart-lists >> text:Smart Lists")
+            .unwrap_or(0),
+        0,
+        "an inactive tab is icon-only"
+    );
+
+    app.hover("id:rail-tab-playlists").unwrap();
+    app.wait_for("id:rail-tab-tooltip >> text:Playlists")
+        .expect("an inactive tab names itself in its tooltip");
+}
+
+/// Clicking an inactive tab activates it, opens its pane and switches the
+/// stage in one action; clicking the active tab only folds its pane.
+#[test]
+fn clicking_rail_tabs_switches_or_folds_in_one_action() {
+    let mut app = Headless::start(toast_desktop()).unwrap();
+    app.wait_for("id:library-pane").unwrap();
+
+    app.press("id:rail-tab-library").unwrap();
+    app.wait_for_gone("id:library-pane", Duration::from_secs(2))
+        .expect("the active tab folds the pane");
+    assert!(app.screen().selected("id:rail-tab-library").unwrap());
+
+    app.press("id:rail-tab-smart-lists").unwrap();
+    app.wait_for("id:smart-lists-pane")
+        .expect("an inactive tab opens its pane");
+    app.wait_for("text:/open: Some.SmartList.RecentlyAdded../")
+        .expect("the Smart Lists tab defaults to the first built-in list");
+    app.wait_for("id:smart-list-stage").unwrap();
+
+    app.press("id:rail-tab-playlists").unwrap();
+    app.wait_for("id:playlists-pane").unwrap();
+    app.wait_for("text:/open: Some.Playlist../")
+        .expect("the Playlists tab defaults to the first playlist");
+    app.wait_for("id:playlist-list").unwrap();
+    app.wait_for("id:nav-list-mix >> text:3").unwrap();
+}
+
+/// Each tab remembers its own stage selection for the session.
+#[test]
+fn rail_tabs_remember_their_stage_selection() {
+    let mut app = Headless::start(toast_desktop()).unwrap();
+    app.wait_for("id:library-pane").unwrap();
+
+    app.press("id:nav-artists").unwrap();
+    app.wait_for("text:/library_section: Artists/").unwrap();
+    app.wait_for("id:column-artists").unwrap();
+
+    app.press("id:rail-tab-smart-lists").unwrap();
+    app.wait_for("id:smart-lists-pane").unwrap();
+    app.press("id:nav-favorites").unwrap();
+    app.wait_for("text:/open: Some.SmartList.Favorites../")
+        .unwrap();
+
+    app.press("id:rail-tab-library").unwrap();
+    app.wait_for("text:/library_section: Artists/")
+        .expect("Library returns to its remembered browse row");
+    app.wait_for("id:column-artists").unwrap();
+
+    app.press("id:rail-tab-smart-lists").unwrap();
+    app.wait_for("text:/open: Some.SmartList.Favorites../")
+        .expect("Smart Lists returns to its remembered list");
+}
+
+/// Ctrl+B toggles the left pane without changing the active tab or stage.
+#[test]
+fn ctrl_b_toggles_the_left_pane_without_changing_the_active_tab() {
+    let mut app = Headless::start(toast_desktop()).unwrap();
+    app.wait_for("id:library-pane").unwrap();
+    app.press("id:rail-tab-smart-lists").unwrap();
+    app.wait_for("id:smart-list-stage").unwrap();
+
+    app.press_key("ctrl+b").unwrap();
+    app.wait_for_gone("id:smart-lists-pane", Duration::from_secs(2))
+        .expect("Ctrl+B folds the pane");
+    app.wait_for("text:/open: Some.SmartList.RecentlyAdded../")
+        .expect("Ctrl+B leaves the active tab and stage alone");
+    app.wait_for("id:smart-list-stage").unwrap();
+    assert!(app.screen().selected("id:rail-tab-smart-lists").unwrap());
+
+    app.press_key("ctrl+b").unwrap();
+    app.wait_for("id:smart-lists-pane")
+        .expect("Ctrl+B reopens the pane");
+}
+
+/// Ctrl+K (and typing in the field) activates the Library tab and lands the
+/// filtered listing without changing the pane's folded state.
+#[test]
+fn ctrl_k_activates_library_and_keeps_the_pane_folded_state() {
+    let mut app = start_browse();
+    app.press("id:rail-tab-smart-lists").unwrap();
+    app.wait_for("id:smart-lists-pane").unwrap();
+
+    app.type_text("id:search", "neon").unwrap();
+    app.wait_for("id:track-list")
+        .expect("typing lands the filtered Library listing");
+    app.wait_for("text:Neon One").unwrap();
+    assert!(
+        app.screen().selected("id:rail-tab-library").unwrap(),
+        "typing activates the Library tab"
+    );
+    app.wait_for("id:library-pane")
+        .expect("the open pane stays open");
+
+    app.press("id:rail-tab-smart-lists").unwrap();
+    app.wait_for("id:smart-lists-pane").unwrap();
+    app.press_key("ctrl+b").unwrap();
+    app.wait_for_gone("id:smart-lists-pane", Duration::from_secs(2))
+        .unwrap();
+    app.press_key("ctrl+k").unwrap();
+    app.wait_for("id:track-list").unwrap();
+    app.wait_for("text:Neon One").unwrap();
+    assert!(
+        app.screen().selected("id:rail-tab-library").unwrap(),
+        "Ctrl+K activates the Library tab"
+    );
+    assert_eq!(
+        app.screen().count("id:library-pane").unwrap_or(0),
+        0,
+        "Ctrl+K leaves the folded pane folded"
+    );
+}
+
+/// Now Playing is a stage override, not a tab: opening it keeps the active
+/// tab and pane, closing returns to that tab's view, and activating another
+/// tab exits it.
+#[test]
+fn now_playing_keeps_the_active_tab_and_tab_switch_exits_it() {
+    let mut app = Headless::start(toast_desktop()).unwrap();
+    app.wait_for("id:library-pane").unwrap();
+    app.press("id:rail-tab-smart-lists").unwrap();
+    app.wait_for("id:smart-list-stage").unwrap();
+
+    app.press("id:now-playing-toggle").unwrap();
+    app.wait_for("id:now-playing").unwrap();
+    assert!(
+        app.screen().selected("id:rail-tab-smart-lists").unwrap(),
+        "Now Playing keeps the active tab selected"
+    );
+    app.wait_for("id:smart-lists-pane").unwrap();
+
+    app.press("id:now-playing-close").unwrap();
+    app.wait_for("id:smart-list-stage")
+        .expect("closing Now Playing returns to the active tab's view");
+    app.wait_for("text:/open: Some.SmartList.RecentlyAdded../")
+        .expect("the active tab's remembered selection survives");
+
+    app.press("id:now-playing-toggle").unwrap();
+    app.wait_for("id:now-playing").unwrap();
+    app.press("id:rail-tab-library").unwrap();
+    app.wait_for_gone("id:now-playing", Duration::from_secs(2))
+        .expect("activating another tab exits Now Playing");
+    app.wait_for("id:track-list")
+        .expect("the newly active tab's view lands");
+    app.wait_for("text:/open: None/").unwrap();
+}
+
+/// Enter and Space on a focused rail tab follow the click rules.
+#[test]
+fn enter_and_space_on_a_focused_rail_tab_follow_the_click_rules() {
+    let mut app = Headless::start(toast_desktop()).unwrap();
+    app.wait_for("id:library-pane").unwrap();
+
+    for _ in 0..=13 {
+        app.press_key("down").unwrap();
+    }
+    app.press_key("down").unwrap();
+    app.press_key("enter").unwrap();
+    app.wait_for("id:smart-lists-pane")
+        .expect("Enter activates the focused inactive tab");
+    app.wait_for("text:/open: Some.SmartList.RecentlyAdded../")
+        .unwrap();
+    assert!(app.screen().selected("id:rail-tab-smart-lists").unwrap());
+
+    app.press_key("enter").unwrap();
+    app.wait_for_gone("id:smart-lists-pane", Duration::from_secs(2))
+        .expect("Enter on the active tab folds its pane");
+    app.wait_for("id:smart-list-stage")
+        .expect("the stage stays on the active tab's view");
+
+    app.press_key("space").unwrap();
+    app.wait_for("id:smart-lists-pane")
+        .expect("Space on the active tab reopens its pane");
+}
+
+/// The single cursor walks the chrome, the rail, the pane and the stage:
+/// Right enters the open pane's first row, another Right its stage, and
+/// Left returns the way it came.
+#[test]
+fn the_traversal_walks_the_rail_pane_and_stage() {
+    let (mut app, borders) = ring_probe();
+    let ring = ring_color(riff_gui_nsh::theme::Palette::dark());
+
+    for _ in 0..=13 {
+        app.press_key("down").unwrap();
+    }
+    let library_tab = app.screen().id("id:rail-tab-library").unwrap();
+    assert_eq!(
+        top_border(&borders, library_tab),
+        ring,
+        "the fourteenth Down lands on the rail's first tab"
+    );
+
+    app.press_key("right").unwrap();
+    let all_tracks = app.screen().id("id:nav-all-tracks").unwrap();
+    assert_eq!(
+        top_border(&borders, all_tracks),
+        ring,
+        "Right enters the open pane's first row"
+    );
+
+    app.press_key("right").unwrap();
+    let first_row = app.screen().id("id:track-row >> nth=0").unwrap();
+    assert_eq!(
+        top_border(&borders, first_row),
+        ring,
+        "Right enters the stage's first row"
+    );
+
+    app.press_key("left").unwrap();
+    assert_eq!(
+        top_border(&borders, all_tracks),
+        ring,
+        "Left returns to the pane row"
+    );
+    app.press_key("left").unwrap();
+    assert_eq!(
+        top_border(&borders, library_tab),
+        ring,
+        "Left returns to the rail tab"
+    );
+}
+
+/// A folded pane or a tab with fewer rows normalizes the pane cursor, so a
+/// hidden row can never keep the ring.
+#[test]
+fn a_folded_pane_and_shrinking_tabs_normalize_the_pane_cursor() {
+    let mut app = Headless::start(toast_desktop()).unwrap();
+    app.wait_for("id:library-pane").unwrap();
+    let borders = border_observer(&mut app);
+    let ring = ring_color(riff_gui_nsh::theme::Palette::dark());
+
+    for _ in 0..=13 {
+        app.press_key("down").unwrap();
+    }
+    app.press_key("right").unwrap();
+    for _ in 0..4 {
+        app.press_key("down").unwrap();
+    }
+    let folders = app.screen().id("id:nav-folders").unwrap();
+    assert_eq!(top_border(&borders, folders), ring);
+
+    app.press("id:rail-tab-smart-lists").unwrap();
+    app.wait_for("id:smart-lists-pane").unwrap();
+    let favorites = app.screen().id("id:nav-favorites").unwrap();
+    assert_eq!(
+        top_border(&borders, favorites),
+        ring,
+        "the pane cursor clamps onto the new tab's last row"
+    );
+
+    app.press("id:rail-tab-playlists").unwrap();
+    app.wait_for("id:playlists-pane").unwrap();
+    let mix = app.screen().id("id:nav-list-mix").unwrap();
+    assert_eq!(
+        top_border(&borders, mix),
+        ring,
+        "one playlist clamps the cursor to its single row"
+    );
+
+    app.press("id:rail-tab-playlists").unwrap();
+    app.wait_for_gone("id:playlists-pane", Duration::from_secs(2))
+        .unwrap();
+    app.press_key("down").unwrap();
+    let search = app.screen().id("id:search").unwrap();
+    assert_eq!(
+        top_border(&borders, search),
+        ring,
+        "a folded pane clears the hidden pane cursor"
+    );
 }
 
 /// The selection: the artists row's press lands the egui
@@ -489,11 +865,13 @@ fn arrows_reach_every_section_and_enter_activates() {
 
     // From nothing: the thirteen chrome slots (Search, Info, Previous, Play,
     // Next, Shuffle, Repeat, Queue, Mute, Expand, Shortcuts, Tools, Settings),
-    // then the sidebar's first row — All Tracks — then Artists.
+    // then the rail's first tab, then Right into the pane — All Tracks —
+    // then Down to Artists.
     for _ in 0..13 {
         app.press_key("down").unwrap();
     }
     app.press_key("down").unwrap();
+    app.press_key("right").unwrap();
     app.press_key("down").unwrap();
     app.press_key("enter").unwrap();
     app.wait_for("text:/library_section: Artists/")
@@ -552,28 +930,49 @@ fn an_empty_stack_leaves_the_last_chrome_slot_at_settings() {
     app.wait_for("id:settings-library").unwrap();
 }
 
-/// The fold: the collapse chevron's press flips the persisted flag through
-/// the session and the pump's settings diff lands it in the snapshot the
-/// rows read, so the smart list rows fold away — and an opened smart list
-/// closes with the section.
+/// The active tab's press folds its pane without changing the tab, stage or
+/// remembered selection; a second press reopens it. The Smart Lists fold
+/// chevron is retired.
 #[test]
-fn the_fold_chevron_collapses_the_smart_lists() {
+fn the_active_tab_folds_and_opens_its_pane() {
     let mut app = Headless::start(desktop()).unwrap();
     app.wait_for("id:sidebar-view").unwrap();
+    app.press("id:rail-tab-smart-lists").unwrap();
+    app.wait_for("id:smart-lists-pane").unwrap();
+    app.wait_for("text:/open: Some.SmartList.RecentlyAdded../")
+        .unwrap();
+    assert_eq!(
+        app.screen().count("id:smart-lists-collapse").unwrap_or(0),
+        0,
+        "the Smart Lists fold chevron is retired"
+    );
 
-    app.wait_for("label:Favorites").unwrap();
-    app.press("id:nav-favorites").unwrap();
-    app.wait_for("text:/open: Some.SmartList.Favorites../")
-        .unwrap();
+    app.press("id:rail-tab-smart-lists").unwrap();
+    app.wait_for_gone("id:smart-lists-pane", Duration::from_secs(2))
+        .expect("the active tab folds its pane");
+    app.wait_for("text:/open: Some.SmartList.RecentlyAdded../")
+        .expect("the stage and remembered selection stay");
+    assert!(
+        app.screen().selected("id:rail-tab-smart-lists").unwrap(),
+        "the folded active tab stays selected"
+    );
+    assert!(
+        app.screen()
+            .view_style("id:rail-tab-smart-lists")
+            .unwrap()
+            .is_some_and(|style| style.background_color.is_some()),
+        "the folded active tab keeps its raised band"
+    );
+    assert_eq!(
+        app.screen()
+            .count("id:rail-tab-smart-lists >> text:Smart Lists")
+            .unwrap_or(0),
+        1,
+        "the folded active tab keeps its visible label"
+    );
 
-    app.press("id:smart-lists-collapse").unwrap();
-    app.wait_for_gone("label:Favorites", Duration::from_secs(2))
-        .unwrap();
-    app.wait_for("text:/open: None/")
-        .expect("the fold closed the opened list");
-    app.press("id:read-session").unwrap();
-    app.wait_for("text:session Library Library AllTracks")
-        .unwrap();
+    app.press("id:rail-tab-smart-lists").unwrap();
+    app.wait_for("id:smart-lists-pane").unwrap();
 }
 
 #[test]
@@ -1446,14 +1845,15 @@ fn the_traversal_reaches_the_list_and_enter_selects() {
         "the inspector is a selection's, not the window's"
     );
 
-    // Through the chrome ring (13) and the sidebar's first row, then Right
-    // into the flat stage's first column; the step reveals the focused row
-    // and Enter selects it — asserted by the selection's own facts, not by
-    // row 0's text (which the mount already shows): the readout mounts, and
-    // the focused row's band paints.
+    // Through the chrome ring (13), the left rail's first tab, Right into
+    // the pane's first row and Right into the flat stage's first column; the
+    // step reveals the focused row and Enter selects it — asserted by the
+    // selection's own facts, not by row 0's text (which the mount already
+    // shows): the readout mounts, and the focused row's band paints.
     for _ in 0..(13 + 1) {
         app.press_key("down").unwrap();
     }
+    app.press_key("right").unwrap();
     app.press_key("right").unwrap();
     app.press_key("enter").unwrap();
     app.wait_for("id:inspector")
@@ -2228,18 +2628,20 @@ fn the_genres_walk_reaches_the_tracks() {
 
     app.press("id:column-genre-artist-albums >> id:entity-row >> nth=0")
         .unwrap();
-    app.wait_for("id:column-tracks >> text:Neon One")
+    app.wait_for("id:column-tracks >> label:/^Neon One/")
         .expect("the genre-scoped tracks");
     app.wait_for("id:column-genres >> label:Ambient")
         .expect("the root column stays at the left edge");
 }
 
 /// Steps the traversal from nothing into the active stage's last non-empty
-/// column: the thirteen chrome slots, the sidebar's first row, then Right.
+/// column: the thirteen chrome slots, the left rail's first tab, Right into
+/// the pane's first row, then Right into the stage.
 fn focus_browse_stage(app: &mut Headless) {
     for _ in 0..(13 + 1) {
         app.press_key("down").unwrap();
     }
+    app.press_key("right").unwrap();
     app.press_key("right").unwrap();
 }
 
@@ -2374,7 +2776,7 @@ fn the_genres_drill_reaches_the_tracks_column_from_the_keyboard() {
     app.wait_for("id:column-genre-artist-albums >> label:Neon Tide")
         .expect("Enter drilled into the artist's genre albums");
     app.press_key("enter").unwrap();
-    app.wait_for("id:column-tracks >> text:Neon One")
+    app.wait_for("id:column-tracks >> label:/^Neon One/")
         .expect("Enter drilled into the genre-scoped tracks");
 
     let tracks = app
@@ -2734,6 +3136,8 @@ fn ctrl_k_and_typing_land_the_library_listing_from_another_view() {
         .expect("the nav mirror landed on the All Tracks root");
 
     // An opened list does not survive it either.
+    app.press("id:rail-tab-smart-lists").unwrap();
+    app.wait_for("id:smart-lists-pane").unwrap();
     app.press("id:nav-favorites").unwrap();
     app.wait_for("text:/open: Some.SmartList.Favorites../")
         .expect("the smart list opened");
@@ -2806,6 +3210,8 @@ fn escape_closes_the_playlist_edit_bands_without_leaving_the_playlist() {
     let mut app = Headless::start(wide).unwrap();
     app.wait_for("id:sidebar-view").unwrap();
     // The playlist row arrives with the pump's priming tick, not at mount.
+    app.press("id:rail-tab-playlists").unwrap();
+    app.wait_for("id:playlists-pane").unwrap();
     app.wait_for("label:Mix").unwrap();
     app.wait_for("id:nav-list-mix >> text:3").unwrap();
 
@@ -3107,12 +3513,13 @@ fn start_folders() -> Headless {
     app
 }
 
-/// Steps from nothing through the thirteen chrome slots and the first sidebar
-/// row into the tree's root row.
+/// Steps from nothing through the thirteen chrome slots, the left rail's
+/// first tab and the pane's first row into the tree's root row.
 fn focus_folder_root(app: &mut Headless) {
     for _ in 0..(13 + 1) {
         app.press_key("down").unwrap();
     }
+    app.press_key("right").unwrap();
     app.press_key("right").unwrap();
 }
 
@@ -3470,9 +3877,10 @@ fn a_stage_switch_clears_the_list_focus() {
     let mut app = start_browse();
     app.wait_for("text:Neon One").expect("the flat list primed");
 
-    for _ in 0..(13 + 9) {
+    for _ in 0..(13 + 1) {
         app.press_key("down").unwrap();
     }
+    app.press_key("right").unwrap();
     app.press_key("right").unwrap();
     app.press_key("enter").unwrap();
     app.wait_for("id:inspector")
@@ -3774,11 +4182,14 @@ fn an_arrow_step_leaves_native_focus_so_enter_owns_the_cursor() {
         ring_color(riff_gui_nsh::theme::Palette::dark()),
     );
 
-    // Thirteen chrome slots, then the sidebar's first row: the arrow cursor
-    // lands on Artists while the stale native focus is still All Tracks.
-    for _ in 0..(13 + 2) {
+    // Thirteen chrome slots, then the rail's first tab, Right into the pane
+    // and Down: the arrow cursor lands on Artists while the stale native
+    // focus is still All Tracks.
+    for _ in 0..(13 + 1) {
         app.press_key("down").unwrap();
     }
+    app.press_key("right").unwrap();
+    app.press_key("down").unwrap();
     app.press_key("enter").unwrap();
     app.wait_for("label:Paper Lanterns")
         .expect("Enter activated the cursor's row, not the Tab-focused one");
@@ -4065,12 +4476,14 @@ fn step_to_chrome(app: &mut Headless, index: usize) {
     }
 }
 
-/// Steps from nothing through the thirteen chrome slots and the sidebar's
-/// first row into the flat stage, then down to `row`.
+/// Steps from nothing through the thirteen chrome slots, the left rail's
+/// first tab and the pane's first row into the flat stage, then down to
+/// `row`.
 fn focus_flat_row(app: &mut Headless, row: usize) {
     for _ in 0..(13 + 1) {
         app.press_key("down").unwrap();
     }
+    app.press_key("right").unwrap();
     app.press_key("right").unwrap();
     for _ in 0..row {
         app.press_key("down").unwrap();
@@ -4754,13 +5167,21 @@ fn playlist_desktop() -> EngineConfig {
 /// A fresh playlist probe with the mount-batch border observer attached.
 fn playlist_probe() -> (Headless, BorderMap) {
     let mut app = Headless::start(playlist_desktop()).unwrap();
-    app.wait_for("id:sidebar").unwrap();
+    app.wait_for("id:left-rail").unwrap();
+    app.press("id:rail-tab-playlists").unwrap();
+    app.wait_for("id:playlists-pane").unwrap();
     app.wait_for("label:Probe Mix")
-        .expect("the playlist row primed the sidebar");
+        .expect("the playlist row primed the pane");
     app.wait_for("id:nav-list-probe-list >> text:31")
         .expect("the playlist row carries its entry count at the right");
     let borders = border_observer(&mut app);
     (app, borders)
+}
+
+/// Switch the active pane to Smart Lists on a probe that started elsewhere.
+fn open_smart_lists_pane(app: &mut Headless) {
+    app.press("id:rail-tab-smart-lists").unwrap();
+    app.wait_for("id:smart-lists-pane").unwrap();
 }
 
 fn open_playlist(app: &mut Headless) {
@@ -4772,15 +5193,16 @@ fn open_playlist(app: &mut Headless) {
 /// Steps from nothing to the playlist's single stage column and down to
 /// `row`: Escape closes an open inspector, the next Escape surrenders any
 /// cursor without handing the keyboard to the search field (Tab's first
-/// stop), the twelve chrome slots and the sidebar's first row lead to
-/// Sidebar(0), Right enters column 0 at row 0, and Down walks to the wanted
-/// entry.
+/// stop), the chrome slots and the rail's first tab lead to the rail,
+/// Right enters the pane's first row, Right the stage's column at row 0,
+/// and Down walks to the wanted entry.
 fn focus_list_row(app: &mut Headless, row: usize) {
     app.press_key("escape").unwrap();
     app.press_key("escape").unwrap();
     for _ in 0..(13 + 1) {
         app.press_key("down").unwrap();
     }
+    app.press_key("right").unwrap();
     app.press_key("right").unwrap();
     for _ in 0..row {
         app.press_key("down").unwrap();
@@ -5124,6 +5546,7 @@ fn the_missing_rows_remove_control_drops_the_entry() {
 #[test]
 fn custom_smart_list_rows_join_the_cursor_and_do_not_reorder() {
     let (mut app, borders) = playlist_probe();
+    open_smart_lists_pane(&mut app);
     app.press("id:nav-list-probe-picks").unwrap();
     app.wait_for("id:custom-list-list")
         .expect("the saved list's stage opens");
@@ -5161,6 +5584,7 @@ fn custom_smart_list_rows_join_the_cursor_and_do_not_reorder() {
 #[test]
 fn builtin_smart_list_rows_join_the_cursor_and_play() {
     let (mut app, borders) = playlist_probe();
+    open_smart_lists_pane(&mut app);
     app.press("id:nav-favorites").unwrap();
     app.wait_for("id:smart-list-list")
         .expect("the built-in list's stage opens");
@@ -5223,6 +5647,7 @@ fn smart_list_header_actions_are_tab_stops_with_the_ring() {
     let expected = ring_color(riff_gui_nsh::theme::Palette::dark());
 
     let (mut app, borders) = playlist_probe();
+    open_smart_lists_pane(&mut app);
     app.press("id:nav-list-probe-picks").unwrap();
     app.wait_for("id:custom-list-list").unwrap();
     for gone in [
@@ -5241,6 +5666,7 @@ fn smart_list_header_actions_are_tab_stops_with_the_ring() {
     tab_until_ring(&mut app, &borders, "id:custom-list-more", expected);
 
     let (mut app, borders) = playlist_probe();
+    open_smart_lists_pane(&mut app);
     app.press("id:nav-favorites").unwrap();
     app.wait_for("id:smart-list-list").unwrap();
     tab_until_ring(&mut app, &borders, "id:smart-list-play", expected);
@@ -5251,6 +5677,7 @@ fn smart_list_header_actions_are_tab_stops_with_the_ring() {
 #[test]
 fn escape_closes_the_custom_list_delete_band_and_keeps_the_list() {
     let (mut app, _) = playlist_probe();
+    open_smart_lists_pane(&mut app);
     app.press("id:nav-list-probe-picks").unwrap();
     app.wait_for("id:custom-list-list").unwrap();
 
@@ -5721,6 +6148,8 @@ fn linux_smart_editor_fields_paint_the_tab_ring() {
         let borders = border_observer(&mut app);
         let expected = ring_color(palette);
 
+        app.press("id:rail-tab-smart-lists").unwrap();
+        app.wait_for("id:smart-lists-pane").unwrap();
         app.press("id:smart-list-create").unwrap();
         app.wait_for("id:smart-editor").unwrap();
         tab_until_ring(&mut app, &borders, "id:smart-rule-field", expected);
@@ -5798,6 +6227,8 @@ fn escape_cancels_the_tag_editor_then_closes_the_inspector() {
 fn a_dirty_smart_editor_asks_before_escape_discards() {
     let mut app = Headless::start(flow_probe_desktop()).unwrap();
     app.wait_for("id:player-bar").unwrap();
+    app.press("id:rail-tab-smart-lists").unwrap();
+    app.wait_for("id:smart-lists-pane").unwrap();
     app.press("id:smart-list-create").unwrap();
     app.wait_for("id:smart-editor").unwrap();
     app.type_text("id:smart-name", "Keyboard draft").unwrap();

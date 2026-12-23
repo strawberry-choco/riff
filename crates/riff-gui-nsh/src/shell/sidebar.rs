@@ -17,7 +17,9 @@ use riff_backend::domain::{PlaylistId, SmartPlaylistKind};
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
-use crate::model::{NavView, OpenedList, SidebarView};
+use crate::model::{
+    CustomListRow, LeftTab, LibraryMemory, NavView, OpenedList, SidebarView, SmartListSelection,
+};
 use crate::theme::Palette;
 use crate::theme::icons::{Icon, icon};
 use crate::theme::motion::MotionWash;
@@ -69,7 +71,7 @@ const LIBRARY_ROWS: [(LibrarySection, &str, Icon); 4] = [
 /// The smart lists a library shows, the egui sidebar's gate: the four core
 /// lists always, Never Played and Lost Gems behind Advanced mode
 /// (`ui/app.rs`'s `smart_list_kinds`).
-fn smart_list_kinds(advanced: bool) -> Vec<SmartPlaylistKind> {
+pub(crate) fn smart_list_kinds(advanced: bool) -> Vec<SmartPlaylistKind> {
     const CORE: [SmartPlaylistKind; 4] = [
         SmartPlaylistKind::RecentlyAdded,
         SmartPlaylistKind::RecentlyPlayed,
@@ -108,15 +110,9 @@ fn smart_count(view: &SidebarView, kind: SmartPlaylistKind) -> usize {
         .map_or(0, |(_, total)| *total)
 }
 
-/// Every nav row in display order: LIBRARY, then SMART LISTS (folded away
-/// when the persisted flag says so), then PLAYLISTS. The keyboard
-/// traversal's row count is this list's length.
-pub(crate) fn nav_rows(
-    view: &SidebarView,
-    collapsed: bool,
-    advanced: bool,
-    custom: &[crate::model::CustomListRow],
-) -> Vec<NavRow> {
+/// The LIBRARY pane's rows: All Tracks, Artists, Albums, Genres and Folders,
+/// with their live counts and no section heading.
+pub(crate) fn library_rows(view: &SidebarView) -> Vec<NavRow> {
     let mut rows: Vec<NavRow> = LIBRARY_ROWS
         .iter()
         .map(|(section, label, glyph)| NavRow {
@@ -132,27 +128,78 @@ pub(crate) fn nav_rows(
         glyph: Some(Icon::Folder),
         count: Some(view.folder_roots),
     });
-    if !collapsed {
-        rows.extend(smart_list_kinds(advanced).into_iter().map(|kind| NavRow {
+    rows
+}
+
+/// The SMART LISTS pane's rows: the built-in kinds the advanced flag admits,
+/// then the saved custom smart playlists. Custom rows carry no count (their
+/// rules decide their total).
+pub(crate) fn smart_list_rows(
+    view: &SidebarView,
+    advanced: bool,
+    custom: &[CustomListRow],
+) -> Vec<NavRow> {
+    let mut rows: Vec<NavRow> = smart_list_kinds(advanced)
+        .into_iter()
+        .map(|kind| NavRow {
             target: SidebarTarget::SmartList(kind),
             label: kind.display_name().to_owned(),
             glyph: Some(smart_glyph(kind)),
             count: Some(smart_count(view, kind)),
-        }));
-        rows.extend(custom.iter().map(|list| NavRow {
-            target: SidebarTarget::CustomList(list.id.clone()),
-            label: list.name.clone(),
-            glyph: Some(Icon::Sparkles),
-            count: None,
-        }));
-    }
-    rows.extend(view.playlists.iter().map(|playlist| NavRow {
-        target: SidebarTarget::Playlist(playlist.id.clone()),
-        label: playlist.name.clone(),
-        glyph: None,
-        count: Some(playlist.tracks),
+        })
+        .collect();
+    rows.extend(custom.iter().map(|list| NavRow {
+        target: SidebarTarget::CustomList(list.id.clone()),
+        label: list.name.clone(),
+        glyph: Some(Icon::Sparkles),
+        count: None,
     }));
     rows
+}
+
+/// The PLAYLISTS pane's rows: every user playlist with its live entry count.
+pub(crate) fn playlist_rows(view: &SidebarView) -> Vec<NavRow> {
+    view.playlists
+        .iter()
+        .map(|playlist| NavRow {
+            target: SidebarTarget::Playlist(playlist.id.clone()),
+            label: playlist.name.clone(),
+            glyph: None,
+            count: Some(playlist.tracks),
+        })
+        .collect()
+}
+
+/// The rows of one tab's pane, in display order. The keyboard traversal's
+/// pane cursor indexes this list.
+pub(crate) fn rows_for(
+    tab: LeftTab,
+    view: &SidebarView,
+    advanced: bool,
+    custom: &[CustomListRow],
+) -> Vec<NavRow> {
+    match tab {
+        LeftTab::Library => library_rows(view),
+        LeftTab::SmartLists => smart_list_rows(view, advanced, custom),
+        LeftTab::Playlists => playlist_rows(view),
+    }
+}
+
+/// The active tab's pane rows from the live signals.
+pub(crate) fn active_pane_rows(state: &UiState) -> Vec<NavRow> {
+    let view = state.sidebar.get();
+    let advanced = state.settings.get().flags.advanced_mode;
+    let custom = state.custom_lists.get();
+    rows_for(state.left_tab.get(), &view, advanced, &custom)
+}
+
+/// The pane row count the traversal's shape reads: zero while the pane is
+/// folded, so hidden rows cannot be focused.
+pub(crate) fn pane_row_count(state: &UiState) -> usize {
+    if !state.left_pane_open.get() {
+        return 0;
+    }
+    active_pane_rows(state).len()
 }
 
 /// The LIBRARY row's count: the sidebar's own field per section.
@@ -165,82 +212,107 @@ fn count_of(view: &SidebarView, section: LibrarySection) -> usize {
     }
 }
 
-/// The panel: sections and rows over the scrolling region.
-pub fn panel(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl IntoElement {
-    let palette = state.palette;
+/// The active tab's pane: the 280 px in-flow column beside the rail. The
+/// active tab owns which rows render; the pane scrolls itself.
+pub fn pane(model: Stored<UiModel>, state: UiState, focus: Focus) -> AnyElement {
+    match state.left_tab.get() {
+        LeftTab::Library => library_pane(model, state, focus).into_element(),
+        LeftTab::SmartLists => smart_lists_pane(model, state, focus).into_element(),
+        LeftTab::Playlists => playlists_pane(model, state, focus).into_element(),
+    }
+}
+
+/// The shared pane shell: 280 px of `Wall` surface with a right hairline and
+/// the scrolling body as its only child.
+fn pane_shell(
+    palette: Signal<Palette>,
+    test_id: &'static str,
+    body: impl IntoElement,
+) -> impl IntoElement {
     view()
         .w(px(tokens::SIDEBAR_W))
         .flex_col()
-        .test_id("sidebar")
+        .test_id(test_id)
         .bg(move || palette.get().surface)
         .border_r(px(tokens::BORDER_HAIRLINE))
         .border_color(move || palette.get().line)
         .p(px(tokens::SPACE_LG))
-        .gap(px(tokens::SPACE_LG))
-        .child(
-            scroll()
-                .flex_1()
-                .flex_col()
-                .gap(px(tokens::SPACE_LG))
-                .test_id("sidebar-rows")
-                .child(header(palette, "LIBRARY"))
-                .child(dynamic(move || {
-                    section_rows(model, state, focus, |target| {
-                        matches!(target, SidebarTarget::Section(_) | SidebarTarget::Folders)
-                    })
-                }))
-                .child(smart_lists_header(model, state))
-                .child(dynamic(move || {
-                    section_rows(model, state, focus, |target| {
-                        matches!(
-                            target,
-                            SidebarTarget::SmartList(_) | SidebarTarget::CustomList(_)
-                        )
-                    })
-                }))
-                .child(playlists_header(state))
-                .child(dynamic(move || create_row(model, state)))
-                .child(dynamic(move || {
-                    section_rows(model, state, focus, |target| {
-                        matches!(target, SidebarTarget::Playlist(_))
-                    })
-                })),
-        )
+        .child(body)
 }
 
-/// The rows of one section, cut out of the display order by `keep` — the
-/// region's rows keep their global traversal index, which is what the key
-/// map's activation reads. Rebuilt when the counts or the fold move; the
+/// The LIBRARY pane: its five browse rows and nothing above them.
+fn library_pane(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl IntoElement {
+    let palette = state.palette;
+    pane_shell(
+        palette,
+        "library-pane",
+        scroll()
+            .flex_1()
+            .flex_col()
+            .gap(px(tokens::SPACE_LG))
+            .test_id("left-pane-rows")
+            .child(dynamic(move || {
+                pane_rows(model, state, focus, LeftTab::Library)
+            })),
+    )
+}
+
+/// The SMART LISTS pane: the SMART LISTS toolbar with its New control, then
+/// the built-in and custom rows.
+fn smart_lists_pane(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl IntoElement {
+    let palette = state.palette;
+    pane_shell(
+        palette,
+        "smart-lists-pane",
+        scroll()
+            .flex_1()
+            .flex_col()
+            .gap(px(tokens::SPACE_LG))
+            .test_id("left-pane-rows")
+            .child(smart_lists_toolbar(state))
+            .child(dynamic(move || {
+                pane_rows(model, state, focus, LeftTab::SmartLists)
+            })),
+    )
+}
+
+/// The PLAYLISTS pane: the PLAYLISTS toolbar with its New control, the
+/// inline create row while it is open, then the playlist rows.
+fn playlists_pane(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl IntoElement {
+    let palette = state.palette;
+    pane_shell(
+        palette,
+        "playlists-pane",
+        scroll()
+            .flex_1()
+            .flex_col()
+            .gap(px(tokens::SPACE_LG))
+            .test_id("left-pane-rows")
+            .child(playlists_header(state))
+            .child(dynamic(move || create_row(model, state)))
+            .child(dynamic(move || {
+                pane_rows(model, state, focus, LeftTab::Playlists)
+            })),
+    )
+}
+
+/// One tab's pane rows in display order, indexed by the traversal's Sidebar
+/// cursor slot. Rebuilt when the counts, advanced gate or rows move; the
 /// selection and the traversal ride the rows' own bindings.
-fn section_rows(
+fn pane_rows(
     model: Stored<UiModel>,
     state: UiState,
     focus: Focus,
-    keep: impl Fn(&SidebarTarget) -> bool,
+    tab: LeftTab,
 ) -> Vec<impl IntoElement> {
     let view = state.sidebar.get();
-    let flags = state.settings.get().flags;
+    let advanced = state.settings.get().flags.advanced_mode;
     let custom = state.custom_lists.get();
-    nav_rows(
-        &view,
-        flags.smart_lists_collapsed,
-        flags.advanced_mode,
-        &custom,
-    )
-    .into_iter()
-    .enumerate()
-    .filter(|(_, row)| keep(&row.target))
-    .map(|(at, row)| nav_row(model, state, focus, at, row))
-    .collect()
-}
-
-/// A section header: the small caps label the egui sidebar led its
-/// sections with.
-fn header(palette: Signal<Palette>, label: &'static str) -> impl IntoElement {
-    text(label)
-        .role_label()
-        .text_color(move || palette.get().ink_3)
-        .test_id("sidebar-section")
+    rows_for(tab, &view, advanced, &custom)
+        .into_iter()
+        .enumerate()
+        .map(|(at, row)| nav_row(model, state, focus, at, row))
+        .collect()
 }
 
 /// The PLAYLISTS header with the create control, the egui section header's
@@ -377,13 +449,11 @@ fn create_playlist(model: Stored<UiModel>, state: UiState) {
     }
 }
 
-/// The SMART LISTS header with the fold chevron the egui header pinned at
-/// its right edge. The fold is a persisted flag: the handler flips the
-/// session's, and the pump's settings diff lands it back in the snapshot
-/// this header and the rows read.
-fn smart_lists_header(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
+/// The SMART LISTS toolbar: the small-caps name and the New smart list
+/// control. Folding the Smart Lists tool is the tab's job now, so no fold
+/// chevron sits beside it.
+fn smart_lists_toolbar(state: UiState) -> impl IntoElement {
     let palette = state.palette;
-    let collapsed = move || state.settings.get().flags.smart_lists_collapsed;
     view()
         .flex_row()
         .items_center()
@@ -394,55 +464,22 @@ fn smart_lists_header(model: Stored<UiModel>, state: UiState) -> impl IntoElemen
                 .role_label()
                 .text_color(move || palette.get().ink_3),
         )
-        .child(
-            // The two 24px icon targets sit apart: a header on a fixed width
-            // is no reason for adjacent press targets to share an edge.
+        .child(tab_ring(
             view()
-                .flex_row()
-                .items_center()
-                .gap(px(tokens::HEADER_TARGET_GAP))
-                .child(tab_ring(
-                    view()
-                        .on_press(move || {
-                            crate::screens::smart_playlists::editor::create_new(state);
-                        })
-                        .test_id("smart-list-create")
-                        .label("New smart playlist")
-                        .p(px(tokens::SPACE_XS))
-                        .rounded(px(tokens::RADIUS_SM))
-                        .hover_wash()
-                        .hover(|s| s.bg(move || palette.get().row_hover))
-                        .child(icon(Icon::Plus, tokens::ICON_INLINE, move || {
-                            palette.get().ink_2
-                        })),
-                    palette,
-                ))
-                .child(tab_ring(
-                    view()
-                        .on_press(move || toggle_smart_lists(model))
-                        .test_id("smart-lists-collapse")
-                        .label(move || {
-                            if collapsed() {
-                                "Expand Smart Lists"
-                            } else {
-                                "Collapse Smart Lists"
-                            }
-                        })
-                        .p(px(tokens::SPACE_XS))
-                        .rounded(px(tokens::RADIUS_SM))
-                        .hover_wash()
-                        .hover(|s| s.bg(move || palette.get().row_hover))
-                        .child(dynamic(move || {
-                            let glyph = if collapsed() {
-                                Icon::ChevronRight
-                            } else {
-                                Icon::ChevronDown
-                            };
-                            icon(glyph, tokens::ICON_INLINE, move || palette.get().ink_2)
-                        })),
-                    palette,
-                )),
-        )
+                .on_press(move || {
+                    crate::screens::smart_playlists::editor::create_new(state);
+                })
+                .test_id("smart-list-create")
+                .label("New smart list")
+                .p(px(tokens::SPACE_XS))
+                .rounded(px(tokens::RADIUS_SM))
+                .hover_wash()
+                .hover(|s| s.bg(move || palette.get().row_hover))
+                .child(icon(Icon::Plus, tokens::ICON_INLINE, move || {
+                    palette.get().ink_2
+                })),
+            palette,
+        ))
 }
 
 /// A nav row: the egui `tree_row`'s anatomy — leading glyph, label, the
@@ -610,14 +647,7 @@ fn is_active(nav: NavView, duplicate_open: bool, target: &SidebarTarget) -> bool
 /// sidebar row: the same write the row's press makes.
 pub(crate) fn activate(model: Stored<UiModel>, at: usize) {
     let state = model.with(|m| m.signals());
-    let flags = state.settings.get().flags;
-    let custom = state.custom_lists.get();
-    let rows = nav_rows(
-        &state.sidebar.get(),
-        flags.smart_lists_collapsed,
-        flags.advanced_mode,
-        &custom,
-    );
+    let rows = active_pane_rows(&state);
     if let Some(row) = rows.into_iter().nth(at) {
         apply(model, row.target);
     }
@@ -634,56 +664,80 @@ pub(crate) fn activate(model: Stored<UiModel>, at: usize) {
 /// same line — there is no second slot to forget.
 pub(crate) fn apply(model: Stored<UiModel>, target: SidebarTarget) {
     let state = model.with(|m| m.signals());
+    // A view switch never silently drops a dirty smart-rule or tag draft:
+    // the existing discard guard asks first and the switch waits.
+    if crate::shell::tool_tabs::guard_dirty_drafts(state) {
+        return;
+    }
     // Every row press closes the rule editor and the Duplicate Tracks
     // occupant: they occupy the stage, and the row names the surface that
     // takes it back.
     crate::screens::smart_playlists::editor::close(state);
     crate::screens::duplicate_tracks::close(state);
+    match target {
+        SidebarTarget::Section(section) => {
+            select_library_target(model, state, |library| {
+                land_on_library(library, false);
+                library.library_section = section;
+            });
+            crate::screens::library::search::clear(model, state);
+        }
+        SidebarTarget::Folders => {
+            select_library_target(model, state, |library| {
+                land_on_library(library, false);
+                library.browse_mode = BrowseMode::Folders;
+            });
+            crate::screens::library::search::clear(model, state);
+        }
+        SidebarTarget::SmartList(kind) => {
+            crate::shell::tool_tabs::select_smart_list(
+                model,
+                state,
+                SmartListSelection::Builtin(kind),
+            );
+            crate::screens::library::search::clear(model, state);
+        }
+        SidebarTarget::CustomList(id) => {
+            crate::shell::tool_tabs::select_smart_list(
+                model,
+                state,
+                SmartListSelection::Custom(id),
+            );
+            crate::screens::library::search::clear(model, state);
+        }
+        SidebarTarget::Playlist(id) => {
+            // A playlist row lands on the Library view (leaving Settings or
+            // Folders like every other row) but keeps the typed needle.
+            crate::shell::tool_tabs::select_playlist(model, state, Some(id));
+        }
+    }
+}
+
+/// Write a Library-section or Folders selection: the Library tab becomes
+/// active, its browse memory follows the write, and the stage is the view's
+/// own.
+fn select_library_target(
+    model: Stored<UiModel>,
+    state: UiState,
+    write: impl FnOnce(&mut LibrarySession),
+) {
+    if state.left_tab.get_untracked() == LeftTab::Library {
+        crate::shell::tool_tabs::remember_library_view(state);
+    }
     let nav_signal = state.nav;
-    let mut nav = nav_signal.get();
-    // Every row lands on the Library view; a playlist row keeps the needle
-    // it was typed as and opens its list over that filtered library.
+    let mut nav = nav_signal.get_untracked();
     nav = model.with(|m| {
         let mut library = m.rt.library.lock_or_recover();
-        let open = match &target {
-            SidebarTarget::Section(section) => {
-                land_on_library(&mut library, false);
-                library.library_section = *section;
-                None
-            }
-            SidebarTarget::Folders => {
-                land_on_library(&mut library, false);
-                library.browse_mode = BrowseMode::Folders;
-                None
-            }
-            SidebarTarget::SmartList(kind) => {
-                land_on_library(&mut library, false);
-                Some(OpenedList::SmartList(*kind))
-            }
-            SidebarTarget::CustomList(id) => {
-                land_on_library(&mut library, false);
-                Some(OpenedList::CustomList(id.clone()))
-            }
-            // A playlist opens over the Library view: the row lands it first
-            // — leaving Settings or Folders like every other row — but keeps
-            // the typed needle, so the list draws over the filtered library.
-            SidebarTarget::Playlist(id) => {
-                land_on_library(&mut library, true);
-                Some(OpenedList::Playlist(id.clone()))
-            }
-        };
-        m.open = open.clone();
-        nav.open = open;
+        write(&mut library);
+        m.open = None;
+        nav.open = None;
         crate::model::mirror_view_fields(&library, &mut nav);
         nav
     });
-    // The four section rows clear the search in the session *and* in the
-    // render mirror: a stale mirror would keep the listing unfiltered while
-    // Escape still saw a needle to consume. A playlist row keeps its query.
-    if !matches!(&target, SidebarTarget::Playlist(_)) {
-        crate::screens::library::search::clear(model, state);
-    }
+    let memory = LibraryMemory::of(&nav);
     nav_signal.set(nav);
+    state.left_tab.set(LeftTab::Library);
+    state.library_memory.set(memory);
 }
 
 /// The shared "land on the Library view" reset, the egui frame's
@@ -698,31 +752,6 @@ pub(crate) fn land_on_library(library: &mut LibrarySession, keep_search: bool) {
     if !keep_search {
         library.search_query.clear();
     }
-}
-
-/// The fold chevron's write, the egui `ToggleSmartListsCollapsed`: the
-/// persisted flag flips through the guard and any opened smart list closes
-/// with it — with the rows gone there is no other way back to that view.
-/// The playlist slot is the egui frame's, left alone.
-fn toggle_smart_lists(model: Stored<UiModel>) {
-    let nav_signal = model.with(|m| m.state.nav);
-    let mut nav = nav_signal.get();
-    let shown = matches!(nav.open, Some(OpenedList::SmartList(_)));
-    if shown {
-        nav.open = None;
-    }
-    nav = model.with(|m| {
-        let mut library = m.rt.library.lock_or_recover();
-        library.ui_flags.smart_lists_collapsed = !library.ui_flags.smart_lists_collapsed;
-        if shown {
-            // The folded rows are the only way back to the list, so the open
-            // slot closes on both sides in the same write.
-            m.open = None;
-        }
-        crate::model::mirror_view_fields(&library, &mut nav);
-        nav
-    });
-    nav_signal.set(nav);
 }
 
 /// A row's test id, derived from its label so the sweep of row ids stays
@@ -760,7 +789,7 @@ mod tests {
     }
 
     #[test]
-    fn nav_rows_carry_every_sections_counts() {
+    fn pane_rows_carry_each_tabs_counts() {
         let view = SidebarView {
             tracks: 50_000,
             artists: 120,
@@ -776,13 +805,15 @@ mod tests {
             .into(),
             last_scan: None,
         };
-        let rows = nav_rows(&view, false, true, &[]);
-        assert_eq!(rows.len(), 5 + 6 + 1);
-        assert_eq!(rows[0].count, Some(50_000));
-        assert_eq!(rows[3].count, Some(9));
-        assert_eq!(rows[4].count, Some(2));
+        let library = library_rows(&view);
+        assert_eq!(library.len(), 5);
+        assert_eq!(library[0].count, Some(50_000));
+        assert_eq!(library[3].count, Some(9));
+        assert_eq!(library[4].count, Some(2));
+        let smart = smart_list_rows(&view, true, &[]);
+        assert_eq!(smart.len(), 6);
         assert_eq!(
-            rows[5],
+            smart[0],
             NavRow {
                 target: SidebarTarget::SmartList(SmartPlaylistKind::RecentlyAdded),
                 label: "Recently Added".to_owned(),
@@ -790,8 +821,10 @@ mod tests {
                 count: Some(0),
             }
         );
-        assert_eq!(rows[11].label, "Night Drive");
-        assert_eq!(rows[11].count, Some(12));
+        let playlists = playlist_rows(&view);
+        assert_eq!(playlists.len(), 1);
+        assert_eq!(playlists[0].label, "Night Drive");
+        assert_eq!(playlists[0].count, Some(12));
     }
 
     #[test]
@@ -805,14 +838,5 @@ mod tests {
         );
         assert_eq!(smart_glyph(SmartPlaylistKind::NeverPlayed), Icon::Music);
         assert_eq!(smart_glyph(SmartPlaylistKind::LostGems), Icon::Sparkles);
-    }
-
-    #[test]
-    fn the_fold_removes_the_smart_rows_only() {
-        let view = SidebarView::default();
-        let open = nav_rows(&view, false, false, &[]);
-        let folded = nav_rows(&view, true, false, &[]);
-        assert_eq!(open.len(), 9);
-        assert_eq!(folded.len(), 5);
     }
 }

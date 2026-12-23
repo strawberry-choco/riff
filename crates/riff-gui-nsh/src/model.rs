@@ -122,6 +122,103 @@ pub struct PlaylistRow {
     pub tracks: usize,
 }
 
+/// One tab in the left tool rail. The rail's tab registry: each tab names
+/// its stable id, its visible/accessible label and the stage family it owns.
+/// Later tickets add Duplicates and Settings beside these three.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum LeftTab {
+    #[default]
+    Library,
+    SmartLists,
+    Playlists,
+}
+
+impl LeftTab {
+    /// The default tab order.
+    pub const ALL: [Self; 3] = [Self::Library, Self::SmartLists, Self::Playlists];
+
+    /// The tab's stable storage id.
+    #[must_use]
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Library => "library",
+            Self::SmartLists => "smart_lists",
+            Self::Playlists => "playlists",
+        }
+    }
+
+    /// The tab's visible and accessible name.
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Library => "Library",
+            Self::SmartLists => "Smart Lists",
+            Self::Playlists => "Playlists",
+        }
+    }
+
+    /// The tab's automation test id.
+    #[must_use]
+    pub fn test_id(self) -> &'static str {
+        match self {
+            Self::Library => "rail-tab-library",
+            Self::SmartLists => "rail-tab-smart-lists",
+            Self::Playlists => "rail-tab-playlists",
+        }
+    }
+}
+
+/// The Library tab's remembered browse view: the section, browse mode and
+/// drill-down path the tab returns to when it becomes active again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LibraryMemory {
+    pub browse_mode: BrowseMode,
+    pub library_section: LibrarySection,
+    pub browser_path: Vec<BrowserSelection>,
+}
+
+impl LibraryMemory {
+    /// The default: All Tracks in the Library browse mode with no drill-down.
+    #[must_use]
+    pub fn all_tracks() -> Self {
+        Self {
+            browse_mode: BrowseMode::Library,
+            library_section: LibrarySection::AllTracks,
+            browser_path: Vec::new(),
+        }
+    }
+
+    /// The browse view a nav state names.
+    #[must_use]
+    pub fn of(nav: &NavView) -> Self {
+        Self {
+            browse_mode: nav.browse_mode,
+            library_section: nav.library_section,
+            browser_path: nav.browser_path.clone(),
+        }
+    }
+}
+
+impl Default for LibraryMemory {
+    fn default() -> Self {
+        Self::all_tracks()
+    }
+}
+
+/// The Smart Lists tab's remembered selection: a built-in list's kind or a
+/// saved custom smart playlist's id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SmartListSelection {
+    Builtin(SmartPlaylistKind),
+    Custom(PlaylistId),
+}
+
+impl Default for SmartListSelection {
+    fn default() -> Self {
+        Self::Builtin(SmartPlaylistKind::RecentlyAdded)
+    }
+}
+
 /// Where the app's navigation stands: the Library session's view fields as
 /// the shell's selection handlers last wrote them, plus the list a selection
 /// opened over the Library view (the egui frame's `parts::smart_playlist_view`

@@ -214,6 +214,18 @@ pub(crate) fn draft_is_dirty(draft: &TagDraft, baseline: &TagDraft) -> bool {
     (0..TAG_FIELDS.len()).any(|index| draft.field(index) != baseline.field(index))
 }
 
+/// Whether an open tag-edit session holds typed changes a view switch would
+/// throw away. The tab and view switch guards ask through the existing tag
+/// discard band instead of silently dropping the editor.
+pub(crate) fn has_dirty_draft(state: UiState) -> bool {
+    if state.tag_edit.get_untracked().is_none() {
+        return false;
+    }
+    let draft = state.tag_draft.get_untracked();
+    let baseline = state.tag_baseline.get_untracked();
+    draft_is_dirty(&draft, &baseline)
+}
+
 /// The unsaved guard: a selection move with a dirty draft asks before the
 /// close that would throw the typed corrections away. Neither control writes
 /// a file; Discard is the same close Cancel takes, Keep editing leaves the

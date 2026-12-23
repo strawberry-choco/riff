@@ -22,6 +22,7 @@ pub(crate) mod focus;
 pub(crate) mod sheet;
 pub(crate) mod shortcuts;
 pub(crate) mod toasts;
+pub(crate) mod tool_tabs;
 
 pub(crate) use focus::{ChromeSlot, Dir, Shape, Slot, normalize, shape, step};
 

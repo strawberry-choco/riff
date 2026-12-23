@@ -183,43 +183,25 @@ pub fn panel(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
 /// label, whether the pane is open or folded.
 pub(crate) fn rail(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl IntoElement {
     let palette = state.palette;
-    let tab = view()
-        .group()
-        .on_press(move || toggle(model, state))
-        .test_id("rail-tab-properties")
-        .label("Properties")
-        .role(AccessibilityRole::Tab)
-        .accessibility_state(|| AccessibilityState {
-            selected: true,
-            ..AccessibilityState::default()
-        })
-        .w(px(tokens::TOOL_TAB_W))
-        .h(px(tokens::TOOL_TAB_ACTIVE_H))
-        .flex_col()
-        .items_center()
-        .pt(px(tokens::SPACE_MD))
-        .pb(px(tokens::SPACE_MD))
-        .gap(px(tokens::SPACE_SM))
-        .rounded(px(tokens::RADIUS_SM))
-        .bg(move || palette.get().surface_3)
-        .hover_wash()
-        .hover(|s| s.bg(move || palette.get().surface_3))
-        .child(icon(Icon::Info, tokens::ICON_INLINE, move || {
-            palette.get().ink
-        }))
-        .child(
-            view()
-                .w(px(tokens::TOOL_TAB_W))
-                .h(px(tokens::TOOL_TAB_LABEL_H))
-                .items_center()
-                .justify_center()
-                .child(
-                    text("Properties")
-                        .role_label_strong()
-                        .text_color(move || palette.get().ink)
-                        .rotate(deg(-90.0)),
-                ),
-        );
+    let tab = crate::shell::tool_tabs::active_tab_face(
+        view()
+            .group()
+            .on_press(move || toggle(model, state))
+            .test_id("rail-tab-properties")
+            .label("Properties")
+            .role(AccessibilityRole::Tab)
+            .accessibility_state(|| AccessibilityState {
+                selected: true,
+                ..AccessibilityState::default()
+            })
+            .w(px(tokens::TOOL_TAB_W))
+            .rounded(px(tokens::RADIUS_SM))
+            .hover_wash()
+            .hover(|s| s.bg(move || palette.get().surface_3)),
+        palette,
+        Icon::Info,
+        "Properties",
+    );
     view()
         .w(px(tokens::TOOL_RAIL_W))
         .flex_col()

@@ -19,6 +19,8 @@ use riff_backend::app::traits::{ReplayGainTags, TagEdit};
 use riff_backend::app::views::{DuplicateCoverage, DuplicateGroupView, SessionViews};
 use riff_backend::domain::{Album, PlaylistId, SmartPlaylistKind, Track, TrackId};
 
+use crate::theme::icons::Icon;
+
 /// One playback snapshot, exactly the plan's lines 200-213.
 ///
 /// [`PartialEq`] is manual on purpose: `Track` carries no `PartialEq`, and
@@ -122,6 +124,18 @@ pub struct PlaylistRow {
     pub tracks: usize,
 }
 
+/// The static presentation facts of one left tool tab: its stable storage
+/// id, its visible/accessible label, its automation id and its glyph. One
+/// record per tab so adding a tool edits its behavior matches and this
+/// metadata table, never separate id/label/icon matches across modules.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TabSpec {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub test_id: &'static str,
+    pub icon: Icon,
+}
+
 /// One tab in the left tool rail. The rail's tab registry: each tab names
 /// its stable id, its visible/accessible label and the stage family it owns.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -144,40 +158,66 @@ impl LeftTab {
         Self::Settings,
     ];
 
+    /// The tab's static presentation metadata: storage id, label, test id
+    /// and glyph.
+    #[must_use]
+    pub fn spec(self) -> TabSpec {
+        match self {
+            Self::Library => TabSpec {
+                id: "library",
+                label: "Library",
+                test_id: "rail-tab-library",
+                icon: Icon::Library,
+            },
+            Self::SmartLists => TabSpec {
+                id: "smart_lists",
+                label: "Smart Lists",
+                test_id: "rail-tab-smart-lists",
+                icon: Icon::Sparkles,
+            },
+            Self::Playlists => TabSpec {
+                id: "playlists",
+                label: "Playlists",
+                test_id: "rail-tab-playlists",
+                icon: Icon::List,
+            },
+            Self::Duplicates => TabSpec {
+                id: "duplicates",
+                label: "Duplicates",
+                test_id: "rail-tab-duplicates",
+                icon: Icon::Copy,
+            },
+            Self::Settings => TabSpec {
+                id: "settings",
+                label: "Settings",
+                test_id: "rail-tab-settings",
+                icon: Icon::Settings,
+            },
+        }
+    }
+
     /// The tab's stable storage id.
     #[must_use]
     pub fn id(self) -> &'static str {
-        match self {
-            Self::Library => "library",
-            Self::SmartLists => "smart_lists",
-            Self::Playlists => "playlists",
-            Self::Duplicates => "duplicates",
-            Self::Settings => "settings",
-        }
+        self.spec().id
     }
 
     /// The tab's visible and accessible name.
     #[must_use]
     pub fn label(self) -> &'static str {
-        match self {
-            Self::Library => "Library",
-            Self::SmartLists => "Smart Lists",
-            Self::Playlists => "Playlists",
-            Self::Duplicates => "Duplicates",
-            Self::Settings => "Settings",
-        }
+        self.spec().label
     }
 
     /// The tab's automation test id.
     #[must_use]
     pub fn test_id(self) -> &'static str {
-        match self {
-            Self::Library => "rail-tab-library",
-            Self::SmartLists => "rail-tab-smart-lists",
-            Self::Playlists => "rail-tab-playlists",
-            Self::Duplicates => "rail-tab-duplicates",
-            Self::Settings => "rail-tab-settings",
-        }
+        self.spec().test_id
+    }
+
+    /// The tab's glyph on the rail.
+    #[must_use]
+    pub fn icon(self) -> Icon {
+        self.spec().icon
     }
 
     /// The tab a stable storage id names, or `None` for an unknown or empty

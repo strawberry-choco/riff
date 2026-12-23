@@ -11,7 +11,7 @@
 
 use nsh_core::prelude::Stored;
 use riff_backend::app::MutexExt;
-use riff_backend::app::state::ViewMode;
+use riff_backend::app::state::{BrowseMode, ViewMode};
 use riff_backend::composition::{AppRuntime, RuntimeLifecycle};
 use riff_backend::domain::Track;
 use std::sync::Arc;
@@ -19,7 +19,9 @@ use std::sync::Arc;
 use crate::bridge::covers::CoverCache;
 use crate::bridge::pump::PumpCache;
 use crate::bridge::state::UiState;
-use crate::model::{CoverViews, LeftTab, ListWindow, OpenedList, ScrollMemory, SmartListSelection};
+use crate::model::{
+    CoverViews, LeftTab, ListWindow, OpenedList, PlaylistRow, ScrollMemory, SmartListSelection,
+};
 
 /// What a component renders with: the backend's handles, the signals, and
 /// the cover halves. The pump and every handler reach the runtime through
@@ -70,7 +72,7 @@ impl UiModel {
     /// session never paints one Dark frame and a restored tab or folded pane
     /// never flashes its default while the shell mounts.
     #[must_use]
-    pub fn new(rt: AppRuntime, lifecycle: Option<RuntimeLifecycle>) -> Self {
+    pub fn new(mut rt: AppRuntime, lifecycle: Option<RuntimeLifecycle>) -> Self {
         let (appearance, flags) = {
             let library = rt.library.lock_or_recover();
             (library.ui_flags.appearance, library.ui_flags.clone())
@@ -88,10 +90,11 @@ impl UiModel {
         state.left_pane_open.set(flags.left_tool_open);
         state.properties_open.set(flags.properties_open);
 
-        // An active Smart Lists tab opens its default built-in list before
-        // the first paint, so the stage and the pump's detail read agree
-        // from the start. Playlists waits for the pump's sidebar rows and
-        // its install effect selects the first playlist (or the empty state).
+        // An active tab resolves its stage selection before the first paint,
+        // so the first frame and the pump's detail read agree from the start:
+        // Smart Lists opens its default built-in list, Playlists its first
+        // playlist (or the empty state), and Settings its Settings view.
+        // Duplicates and Library need no open list.
         let open = match active {
             LeftTab::SmartLists => {
                 let selection = SmartListSelection::default();
@@ -105,6 +108,39 @@ impl UiModel {
                 state.smart_list_selection.set(selection);
                 Some(opened)
             }
+            LeftTab::Playlists => {
+                let playlists = rt.session_views.playlists();
+                let first = playlists.first().map(|playlist| playlist.id.clone());
+                state.playlist_selection.set(first.clone());
+                // Seed the pane's own rows from the same read before the
+                // pump's first tick, so the reconciliation effect sees the
+                // restored selection present instead of clearing it against
+                // an unprimed sidebar.
+                let mut sidebar = state.sidebar.get_untracked();
+                sidebar.playlists = playlists
+                    .iter()
+                    .map(|playlist| PlaylistRow {
+                        id: playlist.id.clone(),
+                        name: playlist.name.clone(),
+                        tracks: playlist.tracks.len(),
+                    })
+                    .collect::<Vec<_>>()
+                    .into();
+                state.sidebar.set(sidebar);
+                let opened = first.map(OpenedList::Playlist);
+                let mut nav = state.nav.get_untracked();
+                nav = {
+                    let mut library = rt.library.lock_or_recover();
+                    library.view_mode = ViewMode::Library;
+                    library.browse_mode = BrowseMode::Library;
+                    library.reset_browser_path();
+                    nav.open.clone_from(&opened);
+                    crate::model::mirror_view_fields(&library, &mut nav);
+                    nav
+                };
+                state.nav.set(nav);
+                opened
+            }
             LeftTab::Settings => {
                 let mut nav = state.nav.get_untracked();
                 nav = {
@@ -116,7 +152,7 @@ impl UiModel {
                 state.nav.set(nav);
                 None
             }
-            LeftTab::Library | LeftTab::Playlists | LeftTab::Duplicates => None,
+            LeftTab::Library | LeftTab::Duplicates => None,
         };
 
         Self {

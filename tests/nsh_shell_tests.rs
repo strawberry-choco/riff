@@ -9105,3 +9105,171 @@ fn the_shortcut_sheet_names_rail_tab_reorder_on_alt_up_down() {
     app.wait_for_gone("id:shortcut-sheet", Duration::from_secs(2))
         .unwrap();
 }
+
+/// A restored active Playlists tab resolves its first playlist before the
+/// first frame, so launch paints that playlist's stage rather than flashing
+/// `No playlists yet` until the pump's sidebar rows arrive.
+#[test]
+fn the_persisted_active_playlists_tab_restores_its_first_playlist_before_first_paint() {
+    let mut config = EngineConfig::new(Root::of::<ShellToolLayoutProbeApp>());
+    config.environment.os = nsh_core::platform::Os::Windows;
+    config.viewport = size(px(1280.0), px(800.0));
+    config.clock = nsh_core::time::Clock::manual(std::time::SystemTime::now());
+    let mut app = Headless::start(config).unwrap();
+    app.wait_for("id:shell").unwrap();
+    assert_eq!(
+        app.screen().count("id:playlists-empty-stage").unwrap_or(0),
+        0,
+        "the restored Playlists tab must not paint the empty stage first"
+    );
+    assert!(
+        app.screen().matches("id:playlist-stage").unwrap(),
+        "the first frame mounts the restored playlist stage"
+    );
+    assert!(app.screen().selected("id:rail-tab-playlists").unwrap());
+    app.run_for(Duration::from_millis(40)).unwrap();
+    app.wait_for("id:playlist-header >> text:Mix")
+        .expect("the seeded first playlist's detail lands on the stage");
+}
+
+/// Returning to Settings through the rail clears the page-local transient
+/// state: an armed Clear library band and a stale status line do not survive
+/// a visit to another tool.
+#[test]
+fn entering_settings_through_the_rail_clears_the_armed_clear_band_and_status() {
+    let mut app = Headless::start(toast_desktop()).unwrap();
+    app.wait_for("id:library-pane").unwrap();
+    app.press("id:rail-tab-settings").unwrap();
+    app.wait_for("id:settings-library").unwrap();
+
+    app.press("id:library-add").unwrap();
+    app.wait_for("id:settings-status").unwrap();
+    app.press("id:library-clear").unwrap();
+    app.wait_for("id:library-clear-band").unwrap();
+
+    app.press("id:rail-tab-library").unwrap();
+    app.wait_for("id:library-pane").unwrap();
+    app.press("id:rail-tab-settings").unwrap();
+    app.wait_for("id:settings-library").unwrap();
+    app.wait_for_gone("id:library-clear-band", Duration::from_secs(2))
+        .expect("returning to Settings through the rail clears the armed band");
+    assert_eq!(
+        app.screen().count("id:settings-status").unwrap_or(0),
+        0,
+        "the stale status line clears with the band"
+    );
+}
+
+/// Right from a pane or rail whose stage has no rows still crosses to the
+/// right rail; Settings has no stage rows, so the pane row reaches Properties
+/// and Left returns to the pane row.
+#[test]
+fn right_from_a_stageless_settings_pane_reaches_the_right_rail() {
+    let (mut app, borders) = ring_probe();
+    let ring = ring_color(riff_gui_nsh::theme::Palette::dark());
+    app.press("id:rail-tab-settings").unwrap();
+    app.wait_for("id:settings-library").unwrap();
+
+    // From no cursor: twelve Downs land on the rail's first tab, four more
+    // walk to Settings.
+    for _ in 0..(11 + 1) {
+        app.press_key("down").unwrap();
+    }
+    for _ in 0..4 {
+        app.press_key("down").unwrap();
+    }
+    let settings_tab = app.screen().id("id:rail-tab-settings").unwrap();
+    assert_eq!(
+        top_border(&borders, settings_tab),
+        ring,
+        "the cursor lands on the Settings rail tab"
+    );
+
+    app.press_key("right").unwrap();
+    let library_page = app.screen().id("id:settings-page-library").unwrap();
+    assert_eq!(
+        top_border(&borders, library_page),
+        ring,
+        "Right enters the Settings pane's first page row"
+    );
+
+    app.press_key("right").unwrap();
+    let properties_tab = app.screen().id("id:rail-tab-properties").unwrap();
+    assert_eq!(
+        top_border(&borders, properties_tab),
+        ring,
+        "Right from the stageless Settings pane crosses to the right rail"
+    );
+
+    app.press_key("left").unwrap();
+    assert_eq!(
+        top_border(&borders, library_page),
+        ring,
+        "Left from the right rail returns to the Settings pane row"
+    );
+}
+
+/// Every tool pane exposes Tablist/Tab semantics: the pane's row group is a
+/// Tablist and its rows are Tabs with accessible names and selected state.
+#[test]
+fn every_tool_pane_exposes_tablist_and_tab_roles() {
+    let mut app = Headless::start(toast_desktop()).unwrap();
+    app.wait_for("id:library-pane").unwrap();
+    app.wait_for("role:tablist[Library rows]").unwrap();
+    app.wait_for("role:tab[All Tracks]").unwrap();
+    assert!(app.screen().selected("id:nav-all-tracks").unwrap());
+
+    app.press("id:rail-tab-smart-lists").unwrap();
+    app.wait_for("id:smart-lists-pane").unwrap();
+    app.wait_for("role:tablist[Smart Lists rows]").unwrap();
+    app.wait_for("role:tab[Recently Added]").unwrap();
+    assert!(app.screen().selected("id:nav-recently-added").unwrap());
+
+    app.press("id:rail-tab-playlists").unwrap();
+    app.wait_for("id:playlists-pane").unwrap();
+    app.wait_for("role:tablist[Playlists rows]").unwrap();
+    app.wait_for("role:tab[Mix]").unwrap();
+    assert!(app.screen().selected("id:nav-list-mix").unwrap());
+
+    app.press("id:rail-tab-settings").unwrap();
+    app.wait_for("id:settings-pane").unwrap();
+    app.wait_for("role:tablist[Settings pages]").unwrap();
+    app.wait_for("role:tab[Playback]").unwrap();
+    assert!(app.screen().selected("id:settings-page-library").unwrap());
+}
+
+/// Typing in search on the already-landed Library listing filters without
+/// asking to discard an open tag draft in Properties; Ctrl+K keeps the same
+/// rule.
+#[test]
+fn search_on_the_landed_library_listing_keeps_an_open_tag_draft_unasked() {
+    let mut app = start_browse();
+    app.wait_for("text:Neon One").unwrap();
+    open_properties(&mut app);
+    app.press("id:track-row >> nth=0").unwrap();
+    app.wait_for("id:tag-edit-open").unwrap();
+    app.press("id:tag-edit-open").unwrap();
+    app.wait_for("id:tag-field-5").unwrap();
+    app.type_text("id:tag-field-5", "2001").unwrap();
+
+    app.type_text("id:search", "neon").unwrap();
+    app.wait_for("text:needle neon").unwrap();
+    app.wait_for_gone("text:Paper Heart", Duration::from_secs(2))
+        .expect("the Library listing filters to the matching album rows");
+    app.wait_for("text:Neon One").unwrap();
+    assert_eq!(
+        app.screen().count("id:tag-discard-band").unwrap_or(0),
+        0,
+        "typing in search on the landed Library listing never asks to discard the tag draft"
+    );
+    app.wait_for("id:tag-editor")
+        .expect("the open tag edit stays as Properties content");
+
+    app.press_key("ctrl+k").unwrap();
+    assert_eq!(
+        app.screen().count("id:tag-discard-band").unwrap_or(0),
+        0,
+        "Ctrl+K keeps the same landed-listing path without a discard band"
+    );
+    app.wait_for("text:Neon One").unwrap();
+}

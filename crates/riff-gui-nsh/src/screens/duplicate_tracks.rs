@@ -216,6 +216,8 @@ fn group_rows(_model: Stored<UiModel>, state: UiState, focus: Focus) -> AnyEleme
         .flex_col()
         .gap(px(tokens::SPACE_XS))
         .test_id("duplicate-groups")
+        .role(AccessibilityRole::Tablist)
+        .label("Duplicate groups")
         .children((0..len).map(|index| group_row(state, focus, index)))
         .into_element()
 }
@@ -256,6 +258,7 @@ fn group_row(state: UiState, focus: Focus, index: usize) -> impl IntoElement {
         .rounded(px(tokens::RADIUS_SM))
         .test_id("duplicate-group")
         .label(label)
+        .role(AccessibilityRole::Tab)
         .accessibility_state(move || AccessibilityState {
             selected: selected_a11y(),
             ..AccessibilityState::default()

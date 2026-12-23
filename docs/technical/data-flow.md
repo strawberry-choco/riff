@@ -227,8 +227,9 @@ The Fingerprint Pass runs on its own worker thread and is started only by an exp
 
 ```
 The listener activates the Duplicates left tab (shell/tool_tabs.rs::activate)
-  -> screens/duplicate_tracks.rs::restore_tab reads the active scope's
-     projection immediately via SessionViews::duplicate_groups +
+  -> shell/tool_tabs.rs::restore_tab calls
+     screens/duplicate_tracks.rs::refresh_projection, which reads the active
+     scope's projection immediately via SessionViews::duplicate_groups +
      duplicate_coverage and never starts a pass
   -> The left pane renders the scope selector (All folders + one entry per
      registered Library Path, folder-prefix membership), the pass control

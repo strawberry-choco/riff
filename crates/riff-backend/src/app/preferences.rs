@@ -142,6 +142,16 @@ impl Preferences {
             session.ui_flags.close_quits_app = settings.scalars.close_quits_app;
             session.ui_flags.reduce_motion = settings.scalars.reduce_motion;
             session.ui_flags.system_notifications = settings.scalars.system_notifications;
+            session
+                .ui_flags
+                .left_tool_order
+                .clone_from(&settings.scalars.left_tool_order);
+            session
+                .ui_flags
+                .left_tool_active
+                .clone_from(&settings.scalars.left_tool_active);
+            session.ui_flags.left_tool_open = settings.scalars.left_tool_open;
+            session.ui_flags.properties_open = settings.scalars.properties_open;
             session.scan_prefs = ScanPrefs::from(&settings.scalars);
             session.pass_prefs = PassPrefs {
                 track_values: settings.scalars.replaygain_pass_track,
@@ -225,6 +235,10 @@ fn scalar_settings(
         close_quits_app: library.ui_flags.close_quits_app,
         reduce_motion: library.ui_flags.reduce_motion,
         system_notifications: library.ui_flags.system_notifications,
+        left_tool_order: library.ui_flags.left_tool_order.clone(),
+        left_tool_active: library.ui_flags.left_tool_active.clone(),
+        left_tool_open: library.ui_flags.left_tool_open,
+        properties_open: library.ui_flags.properties_open,
         replaygain_pass_track: library.pass_prefs.track_values,
         replaygain_pass_album: library.pass_prefs.album_values,
         window_x: window.x,

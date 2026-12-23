@@ -58,7 +58,9 @@ pub use riff_playback::domain::{
 };
 
 /// Re-exported from `riff_persistence::store`.
-pub use riff_persistence::store::{ScalarSettings, WatchState};
+pub use riff_persistence::store::{
+    DEFAULT_LEFT_TOOL_ACTIVE, DEFAULT_LEFT_TOOL_ORDER, ScalarSettings, WatchState,
+};
 
 /// The Library Scan preferences the Settings Library pane drives
 /// (design-handoff issue 12), hydrated from the Application Store's scalar
@@ -236,7 +238,7 @@ pub enum AppearanceMode {
 
 /// UI display flags grouped out of [`LibrarySession`] so the top-level state
 /// struct stays cohesive.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[allow(
     clippy::struct_excessive_bools,
     reason = "each persisted display preference is independent, including the appearance mode"
@@ -270,6 +272,17 @@ pub struct UiFlags {
     /// store column's default of 1, so a session that predates the first
     /// hydrate and a fresh store agree before the first read ever happens.
     pub system_notifications: bool,
+    /// The left tool rail's tab order as the opaque persisted string. The
+    /// frontend owns parsing, normalization and encoding; the backend only
+    /// round-trips the value. Defaults to the five-tab order.
+    pub left_tool_order: String,
+    /// The active left tool tab's stable id. The frontend falls back to
+    /// Library when the value is unknown or missing. Defaults to `library`.
+    pub left_tool_active: String,
+    /// Whether the active left tool tab's pane is open. Defaults open.
+    pub left_tool_open: bool,
+    /// Whether the Properties pane is open. Defaults folded.
+    pub properties_open: bool,
 }
 
 /// Manual because one flag breaks the all-false pattern: the store column
@@ -285,6 +298,10 @@ impl Default for UiFlags {
             close_quits_app: false,
             reduce_motion: false,
             system_notifications: true,
+            left_tool_order: DEFAULT_LEFT_TOOL_ORDER.to_owned(),
+            left_tool_active: DEFAULT_LEFT_TOOL_ACTIVE.to_owned(),
+            left_tool_open: true,
+            properties_open: false,
         }
     }
 }

@@ -19,7 +19,7 @@ use std::sync::Arc;
 use crate::bridge::covers::CoverCache;
 use crate::bridge::pump::PumpCache;
 use crate::bridge::state::UiState;
-use crate::model::{CoverViews, ListWindow, ScrollMemory};
+use crate::model::{CoverViews, LeftTab, ListWindow, OpenedList, ScrollMemory, SmartListSelection};
 
 /// What a component renders with: the backend's handles, the signals, and
 /// the cover halves. The pump and every handler reach the runtime through
@@ -68,17 +68,48 @@ pub struct UiModel {
 
 impl UiModel {
     /// A model over a spawned runtime. Runs on the engine thread: it creates
-    /// signals, and resolves the hydrated appearance into them before the
-    /// first view is built, so a Light or High Contrast session never paints
-    /// one Dark frame while the shell mounts.
+    /// signals, and resolves the hydrated appearance and tool layout into
+    /// them before the first view is built, so a Light or High Contrast
+    /// session never paints one Dark frame and a restored tab or folded pane
+    /// never flashes its default while the shell mounts.
     #[must_use]
     pub fn new(rt: AppRuntime, lifecycle: Option<RuntimeLifecycle>) -> Self {
-        let appearance = rt.library.lock_or_recover().ui_flags.appearance;
+        let (appearance, flags) = {
+            let library = rt.library.lock_or_recover();
+            (library.ui_flags.appearance, library.ui_flags.clone())
+        };
         let state = UiState::new();
         state.appearance.set(appearance);
         state
             .palette
             .set(crate::model::appearance_palette(appearance));
+        state
+            .left_tool_order
+            .set(LeftTab::normalize_order(&flags.left_tool_order));
+        let active = LeftTab::from_id(&flags.left_tool_active).unwrap_or_default();
+        state.left_tab.set(active);
+        state.left_pane_open.set(flags.left_tool_open);
+
+        // An active Smart Lists tab opens its default built-in list before
+        // the first paint, so the stage and the pump's detail read agree
+        // from the start. Playlists waits for the pump's sidebar rows and
+        // its install effect selects the first playlist (or the empty state).
+        let open = match active {
+            LeftTab::SmartLists => {
+                let selection = SmartListSelection::default();
+                let opened = match &selection {
+                    SmartListSelection::Builtin(kind) => OpenedList::SmartList(*kind),
+                    SmartListSelection::Custom(id) => OpenedList::CustomList(id.clone()),
+                };
+                let mut nav = state.nav.get_untracked();
+                nav.open = Some(opened.clone());
+                state.nav.set(nav);
+                state.smart_list_selection.set(selection);
+                Some(opened)
+            }
+            LeftTab::Library | LeftTab::Playlists => None,
+        };
+
         Self {
             rt,
             lifecycle,
@@ -89,7 +120,7 @@ impl UiModel {
             album_rows: Vec::new(),
             scroll_memory: ScrollMemory::default(),
             pump: PumpCache::new(),
-            open: None,
+            open,
             tools: nsh_core::element::element_ref(),
         }
     }

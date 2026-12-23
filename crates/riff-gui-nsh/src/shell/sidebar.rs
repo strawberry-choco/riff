@@ -736,8 +736,12 @@ fn select_library_target(
     });
     let memory = LibraryMemory::of(&nav);
     nav_signal.set(nav);
+    let switched = state.left_tab.get_untracked() != LeftTab::Library;
     state.left_tab.set(LeftTab::Library);
     state.library_memory.set(memory);
+    if switched {
+        crate::shell::tool_tabs::persist_layout(model, state);
+    }
 }
 
 /// The shared "land on the Library view" reset, the egui frame's

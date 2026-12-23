@@ -115,10 +115,15 @@ pub struct UiState {
     pub playlist_revision: Signal<u64>,
     /// The sidebar's counts and last-scan freshness.
     pub sidebar: Signal<SidebarView>,
-    /// The left rail's active tool tab. Session state in this slice: the
-    /// remembered order, active tab and pane open state persist in ticket 02.
+    /// The left rail's normalized visual tab order, hydrated from the
+    /// persisted layout before first paint and normalized to the tabs
+    /// available now.
+    pub left_tool_order: Signal<Vec<LeftTab>>,
+    /// The left rail's active tool tab, hydrated from the persisted layout
+    /// before first paint (Library when the stored id is unknown).
     pub left_tab: Signal<LeftTab>,
-    /// Whether the active left tab's pane shows. Defaults open.
+    /// Whether the active left tab's pane shows. Hydrated from the persisted
+    /// layout before first paint; defaults open.
     pub left_pane_open: Signal<bool>,
     /// The Library tab's remembered browse view, restored when the tab
     /// becomes active again. Session state only.
@@ -398,6 +403,7 @@ impl UiState {
             library_revision: signal(0),
             playlist_revision: signal(0),
             sidebar: signal(SidebarView::default()),
+            left_tool_order: signal(LeftTab::ALL.to_vec()),
             left_tab: signal(LeftTab::default()),
             left_pane_open: signal(true),
             library_memory: signal(LibraryMemory::default()),

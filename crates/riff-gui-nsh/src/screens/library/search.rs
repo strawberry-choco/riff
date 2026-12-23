@@ -107,8 +107,12 @@ pub(crate) fn retarget(model: Stored<UiModel>, state: UiState) -> bool {
     });
     let memory = crate::model::LibraryMemory::of(&nav);
     nav_signal.set(nav);
+    let switched = state.left_tab.get_untracked() != LeftTab::Library;
     state.left_tab.set(LeftTab::Library);
     state.library_memory.set(memory);
+    if switched {
+        crate::shell::tool_tabs::persist_layout(model, state);
+    }
     true
 }
 

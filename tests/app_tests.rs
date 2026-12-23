@@ -7573,6 +7573,86 @@ mod preferences_tests {
         assert!(library.lock_or_recover().ui_flags.reduce_motion);
     }
 
+    /// The tool-tab layout hydrates from the scalar row into the library
+    /// session: the order and active id verbatim, the two pane flags, and
+    /// the documented defaults for a fresh store.
+    #[test]
+    fn hydrate_lands_the_stored_tool_layout_in_the_library_session() {
+        let mut fresh_store = MockSettingsStore::default();
+        let playback = Arc::new(Mutex::new(PlaybackSession::default()));
+        let library = Arc::new(Mutex::new(LibrarySession::default()));
+        let _prefs = hydrate_from(&fresh_store, &playback, &library);
+        {
+            let session = library.lock_or_recover();
+            assert_eq!(
+                session.ui_flags.left_tool_order,
+                "library,smart_lists,playlists,duplicates,settings"
+            );
+            assert_eq!(session.ui_flags.left_tool_active, "library");
+            assert!(session.ui_flags.left_tool_open);
+            assert!(!session.ui_flags.properties_open);
+        }
+
+        fresh_store.state.scalars.left_tool_order = "playlists,library,smart_lists".to_owned();
+        fresh_store.state.scalars.left_tool_active = "smart_lists".to_owned();
+        fresh_store.state.scalars.left_tool_open = false;
+        fresh_store.state.scalars.properties_open = true;
+        let library = Arc::new(Mutex::new(LibrarySession::default()));
+        let _prefs = hydrate_from(&fresh_store, &playback, &library);
+        let flags = library.lock_or_recover().ui_flags.clone();
+        assert_eq!(flags.left_tool_order, "playlists,library,smart_lists");
+        assert_eq!(flags.left_tool_active, "smart_lists");
+        assert!(!flags.left_tool_open);
+        assert!(flags.properties_open);
+    }
+
+    /// A tool-layout mutation rides the one frame-end diff commit: the
+    /// session flags commit all four scalars exactly once, an unchanged
+    /// frame is a no-op, and re-hydrating over the saved store restores
+    /// them — Properties-open included, even before its UI exists.
+    #[test]
+    fn a_tool_layout_change_commits_the_scalar_row_and_round_trips() {
+        let playback = Arc::new(Mutex::new(PlaybackSession::default()));
+        let library = Arc::new(Mutex::new(LibrarySession::default()));
+        let mut prefs = hydrate_from(&MockSettingsStore::default(), &playback, &library);
+
+        {
+            let mut session = library.lock_or_recover();
+            session.ui_flags.left_tool_order = "smart_lists,library,playlists".to_owned();
+            session.ui_flags.left_tool_active = "smart_lists".to_owned();
+            session.ui_flags.left_tool_open = false;
+            session.ui_flags.properties_open = true;
+        }
+        let snapshot = playback.lock_or_recover().clone();
+        let mut store = MockSettingsStore::default();
+        prefs.commit_if_changed(&snapshot, &library.lock_or_recover(), &mut store);
+        assert_eq!(store.calls, vec![SettingsCall::Scalars]);
+        assert_eq!(
+            store.state.scalars.left_tool_order,
+            "smart_lists,library,playlists"
+        );
+        assert_eq!(store.state.scalars.left_tool_active, "smart_lists");
+        assert!(!store.state.scalars.left_tool_open);
+        assert!(
+            store.state.scalars.properties_open,
+            "Properties-open reaches the store through the same scalar row"
+        );
+
+        // The same state again: no second commit.
+        prefs.commit_if_changed(&snapshot, &library.lock_or_recover(), &mut store);
+        assert_eq!(store.calls, vec![SettingsCall::Scalars]);
+
+        // Rehydrating from the saved store restores every value.
+        let replayed_playback = Arc::new(Mutex::new(PlaybackSession::default()));
+        let replayed_library = Arc::new(Mutex::new(LibrarySession::default()));
+        let _replayed = hydrate_from(&store, &replayed_playback, &replayed_library);
+        let flags = replayed_library.lock_or_recover().ui_flags.clone();
+        assert_eq!(flags.left_tool_order, "smart_lists,library,playlists");
+        assert_eq!(flags.left_tool_active, "smart_lists");
+        assert!(!flags.left_tool_open);
+        assert!(flags.properties_open);
+    }
+
     /// A hand-edited or future store code is read as Dark rather than
     /// reaching the frontend as a mode it has no palette for.
     #[test]

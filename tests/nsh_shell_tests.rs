@@ -87,12 +87,40 @@ fn geometry_text(geometry: WindowGeometry) -> String {
     )
 }
 
+/// The persisted tool-layout values a probe's store seeds before hydration.
+struct ToolLayoutSeed {
+    order: &'static str,
+    active: &'static str,
+    open: bool,
+}
+
+/// A rail tab's laid-out top edge, used to assert the visual tab order.
+fn rail_tab_y(app: &Headless, test_id: &str) -> f32 {
+    app.screen()
+        .layout_nodes()
+        .into_iter()
+        .find(|node| node.test_id.as_deref() == Some(test_id))
+        .unwrap_or_else(|| panic!("{test_id} lays out"))
+        .bounds
+        .origin
+        .y
+        .0
+}
+
 /// The probe's one body: the mock runtime (the bridge tests' composition)
 /// under the real shell, plus a press that counts the settings commits the
 /// pump's diff-commit made and renders the persisted row. The handle is
 /// hydrated first so the sessions and the snapshot agree — the one diff a
 /// resting probe can produce is the shell's own window-frame report.
 fn probe(preset: Option<WindowGeometry>, appearance: i64) -> impl IntoElement {
+    probe_with(preset, appearance, None)
+}
+
+fn probe_with(
+    preset: Option<WindowGeometry>,
+    appearance: i64,
+    layout: Option<ToolLayoutSeed>,
+) -> impl IntoElement {
     let playback = Arc::new(Mutex::new(PlaybackSession::default()));
     let (cmd_tx, cmd_rx) = unbounded::<PlaybackCommand>();
     spawn_command_applier(cmd_rx, Arc::clone(&playback), Vec::new());
@@ -118,6 +146,11 @@ fn probe(preset: Option<WindowGeometry>, appearance: i64) -> impl IntoElement {
         ..MockSettingsStore::default()
     };
     settings_store.state.scalars.appearance = appearance;
+    if let Some(layout) = layout {
+        settings_store.state.scalars.left_tool_order = layout.order.to_owned();
+        settings_store.state.scalars.left_tool_active = layout.active.to_owned();
+        settings_store.state.scalars.left_tool_open = layout.open;
+    }
     if let Some(geometry) = preset {
         settings_store.state.scalars.window_x = geometry.x;
         settings_store.state.scalars.window_y = geometry.y;
@@ -195,6 +228,8 @@ fn probe(preset: Option<WindowGeometry>, appearance: i64) -> impl IntoElement {
     let state = model.with(|m| m.signals());
     let row = signal(String::new());
     let row_line = row;
+    let tool_layout = signal(String::new());
+    let tool_layout_line = tool_layout;
     let commits = signal(0_usize);
     let commits_line = commits;
     let session = signal(String::new());
@@ -250,6 +285,13 @@ fn probe(preset: Option<WindowGeometry>, appearance: i64) -> impl IntoElement {
                         height: scalars.window_height,
                         maximized: scalars.window_maximized,
                     }));
+                    tool_layout.set(format!(
+                        "tool-layout {} {} {} {}",
+                        scalars.left_tool_order,
+                        scalars.left_tool_active,
+                        scalars.left_tool_open,
+                        scalars.properties_open
+                    ));
                 })
                 .child(text("read store")),
         )
@@ -279,6 +321,7 @@ fn probe(preset: Option<WindowGeometry>, appearance: i64) -> impl IntoElement {
                 .child(text("toast")),
         )
         .child(text(move || row_line.get()).test_id("store-geometry"))
+        .child(text(move || tool_layout_line.get()).test_id("store-tool-layout"))
         .child(text(move || format!("commits {}", commits_line.get())).test_id("commit-count"))
         .child(
             text(move || {
@@ -306,6 +349,54 @@ pub(crate) fn ShellProbeApp() -> impl IntoElement {
 #[component]
 pub(crate) fn ShellRestoreProbeApp() -> impl IntoElement {
     probe(Some(RESTORED_FRAME), 0)
+}
+
+/// The tool-layout probe: a store carrying a folded left pane, Playlists
+/// active, and an order with an unknown id, a duplicate and a missing
+/// available tab. Launch must restore the active tab and fold, and normalize
+/// the order to the tabs available now: Playlists, Library, Smart Lists.
+#[component]
+pub(crate) fn ShellToolLayoutProbeApp() -> impl IntoElement {
+    probe_with(
+        None,
+        0,
+        Some(ToolLayoutSeed {
+            order: "playlists,duplicates,library,library,bogus",
+            active: "playlists",
+            open: false,
+        }),
+    )
+}
+
+/// The Smart Lists probe: a store restoring Smart Lists active with its pane
+/// open. Launch must open the default built-in list on the stage.
+#[component]
+pub(crate) fn ShellToolLayoutSmartListsProbeApp() -> impl IntoElement {
+    probe_with(
+        None,
+        0,
+        Some(ToolLayoutSeed {
+            order: "library,smart_lists,playlists,duplicates,settings",
+            active: "smart_lists",
+            open: true,
+        }),
+    )
+}
+
+/// The fallback probe: all stored order ids are unavailable at this point
+/// and the active id names a later tab, so the rail falls back to the
+/// default order and Library, with the folded pane restored from the store.
+#[component]
+pub(crate) fn ShellToolLayoutFallbackProbeApp() -> impl IntoElement {
+    probe_with(
+        None,
+        0,
+        Some(ToolLayoutSeed {
+            order: "  ,bogus,,duplicates ",
+            active: "duplicates",
+            open: false,
+        }),
+    )
 }
 
 /// The appearance probe: a store carrying Light High Contrast while the OS
@@ -590,6 +681,136 @@ fn rail_tabs_remember_their_stage_selection() {
     app.press("id:rail-tab-smart-lists").unwrap();
     app.wait_for("text:/open: Some.SmartList.Favorites../")
         .expect("Smart Lists returns to its remembered list");
+}
+
+/// A fresh mount over a Settings store carrying a saved tool layout restores
+/// the active tab, the folded pane and the normalized tab order before the
+/// first paint. Unknown ids and duplicates leave the order, missing known
+/// tabs are appended, and an untouched mount commits nothing beyond the
+/// shell's own window frame.
+#[test]
+fn the_persisted_tool_layout_restores_active_tab_fold_and_order() {
+    let mut config = EngineConfig::new(Root::of::<ShellToolLayoutProbeApp>());
+    config.environment.os = nsh_core::platform::Os::Windows;
+    config.viewport = size(px(1280.0), px(800.0));
+    let mut app = Headless::start(config).unwrap();
+    app.wait_for("id:shell").unwrap();
+    app.wait_for("id:rail-tab-playlists").unwrap();
+
+    assert!(
+        app.screen().selected("id:rail-tab-playlists").unwrap(),
+        "the stored active tab is selected before first paint"
+    );
+    assert!(
+        !app.screen().matches("id:playlists-pane").unwrap(),
+        "the stored folded left pane stays folded"
+    );
+    app.wait_for("id:playlist-stage")
+        .expect("the active Playlists tab restores its first playlist on the stage");
+
+    let playlists_y = rail_tab_y(&app, "rail-tab-playlists");
+    let library_y = rail_tab_y(&app, "rail-tab-library");
+    let smart_y = rail_tab_y(&app, "rail-tab-smart-lists");
+    assert!(
+        playlists_y < library_y && library_y < smart_y,
+        "the normalized order puts Playlists first, then Library, then Smart Lists: {playlists_y} {library_y} {smart_y}"
+    );
+
+    app.press("id:read-store").unwrap();
+    app.press("id:read-store").unwrap();
+    app.wait_for("text:commits 1")
+        .expect("hydrating a normalized layout must not itself commit");
+    app.wait_for(
+        "text:tool-layout playlists,duplicates,library,library,bogus playlists false false",
+    )
+    .expect("a resting mount leaves the stored layout row untouched");
+}
+
+/// Restoring an active Smart Lists tab opens its default built-in list
+/// before the pane and stage settle, with the pane open as stored.
+#[test]
+fn the_persisted_active_smart_lists_tab_restores_its_default_list() {
+    let mut config = EngineConfig::new(Root::of::<ShellToolLayoutSmartListsProbeApp>());
+    config.environment.os = nsh_core::platform::Os::Windows;
+    config.viewport = size(px(1280.0), px(800.0));
+    let mut app = Headless::start(config).unwrap();
+    app.wait_for("id:shell").unwrap();
+    app.wait_for("id:smart-lists-pane").unwrap();
+    assert!(app.screen().selected("id:rail-tab-smart-lists").unwrap());
+    app.wait_for("text:/open: Some.SmartList.RecentlyAdded../")
+        .expect("the Smart Lists tab defaults to the first built-in list");
+    app.wait_for("id:smart-list-stage").unwrap();
+}
+
+/// An order whose ids are all unavailable at this point and an active id
+/// naming a later tab both fall back to the defaults: the default rail order
+/// and Library active, with the stored folded pane still restored.
+#[test]
+fn an_unusable_stored_tool_layout_falls_back_to_the_defaults() {
+    let mut config = EngineConfig::new(Root::of::<ShellToolLayoutFallbackProbeApp>());
+    config.environment.os = nsh_core::platform::Os::Windows;
+    config.viewport = size(px(1280.0), px(800.0));
+    let mut app = Headless::start(config).unwrap();
+    app.wait_for("id:shell").unwrap();
+    app.wait_for("id:rail-tab-library").unwrap();
+
+    assert!(
+        app.screen().selected("id:rail-tab-library").unwrap(),
+        "an unknown active id falls back to Library"
+    );
+    assert!(
+        !app.screen().matches("id:library-pane").unwrap(),
+        "the valid folded pane value still restores"
+    );
+    let library_y = rail_tab_y(&app, "rail-tab-library");
+    let smart_y = rail_tab_y(&app, "rail-tab-smart-lists");
+    let playlists_y = rail_tab_y(&app, "rail-tab-playlists");
+    assert!(
+        library_y < smart_y && smart_y < playlists_y,
+        "a malformed order falls back to the default order: {library_y} {smart_y} {playlists_y}"
+    );
+}
+
+/// Changing the active left tab, folding it and unfolding it each land in
+/// the scalar row through the frame-end Preferences diff — one commit per
+/// settled change, with no per-event store write.
+#[test]
+fn changing_the_active_tab_and_folding_the_pane_commit_the_tool_layout() {
+    let mut app = Headless::start(toast_desktop()).unwrap();
+    app.wait_for("id:library-pane").unwrap();
+
+    app.press("id:read-store").unwrap();
+    app.press("id:read-store").unwrap();
+    app.wait_for("text:commits 1")
+        .expect("the resting shell commits only its window frame");
+
+    app.press("id:rail-tab-smart-lists").unwrap();
+    app.wait_for("id:smart-lists-pane").unwrap();
+    app.press("id:read-store").unwrap();
+    app.press("id:read-store").unwrap();
+    app.wait_for("text:tool-layout library,smart_lists,playlists smart_lists true false")
+        .expect("the active tab and normalized order commit at frame end");
+    app.wait_for("text:commits 2")
+        .expect("one settled tab switch is one commit");
+
+    app.press("id:rail-tab-smart-lists").unwrap();
+    app.wait_for_gone("id:smart-lists-pane", Duration::from_secs(2))
+        .expect("clicking the active tab folds the pane");
+    app.press("id:read-store").unwrap();
+    app.press("id:read-store").unwrap();
+    app.wait_for("text:tool-layout library,smart_lists,playlists smart_lists false false")
+        .expect("the fold commits the open flag");
+    app.wait_for("text:commits 3")
+        .expect("one settled fold is one commit");
+
+    app.press_key("ctrl+b").unwrap();
+    app.wait_for("id:smart-lists-pane").unwrap();
+    app.press("id:read-store").unwrap();
+    app.press("id:read-store").unwrap();
+    app.wait_for("text:tool-layout library,smart_lists,playlists smart_lists true false")
+        .expect("Ctrl+B unfolds and commits the open flag back");
+    app.wait_for("text:commits 4")
+        .expect("one settled unfold is one commit");
 }
 
 /// Ctrl+B toggles the left pane without changing the active tab or stage.

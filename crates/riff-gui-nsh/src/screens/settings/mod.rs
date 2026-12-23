@@ -3,13 +3,12 @@
 //! the same session field or backend lever it wrote there, so the pump's
 //! frame-end diff-commit lands it in the Application Store.
 //!
-//! The screen is a view mode of the shell: the titlebar's Settings control
-//! opens it, and Back returns to whichever surface opened Settings — the
-//! Library view or a list still open over it. The rail is page navigation
-//! only, the page header names the page and carries Back, and the page body
-//! is a column of headed cards across the page's width — a setting reads as
-//! a label, its explanation, and the control that owns it, never as a bare
-//! row on the window's background.
+//! Settings is the fifth left tool tab: its five pages live as rows in the
+//! left pane, and the stage shows the selected page under its title and
+//! blurb with no Back control. The page body is a column of headed cards
+//! across the page's width — a setting reads as a label, its explanation,
+//! and the control that owns it, never as a bare row on the window's
+//! background.
 
 pub mod about;
 pub mod advanced;
@@ -21,29 +20,25 @@ use std::borrow::Cow;
 
 use nsh_core::Checked;
 use nsh_core::prelude::*;
-use riff_backend::app::state::ViewMode;
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
 use crate::components::button::{Density, Weight};
-use crate::model::SettingsPage;
-use crate::shell::tab_ring;
+use crate::model::{LeftTab, SettingsPage};
 use crate::theme::Palette;
-use crate::theme::icons::{Icon, icon};
+use crate::theme::icons::Icon;
 use crate::theme::motion::MotionWash;
 use crate::theme::tokens;
 use crate::theme::type_roles::TypeRole;
 
-/// The screen: the page list beside the selected page.
+/// The screen: the selected page under its title and blurb.
 pub fn screen(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
     let palette = state.palette;
-    let rail_first = element_ref();
     view()
         .flex_1()
-        .flex_row()
+        .flex_col()
         .test_id("settings")
         .bg(move || palette.get().surface_row)
-        .child(nav(state, rail_first))
         .child(
             scroll().flex_1().flex_col().child(
                 // The reading measure: the page keeps its padding but never
@@ -57,7 +52,7 @@ pub fn screen(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                         .gap(px(tokens::SPACE_XXL))
                         .p(px(tokens::SPACE_XXL))
                         .test_id("settings-page")
-                        .child(header(model, state))
+                        .child(header(state))
                         .child(dynamic(move || {
                             // Rebuild on a session change so a toggle flips
                             // its own row without a page-local signal; typing
@@ -72,57 +67,24 @@ pub fn screen(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
         )
 }
 
-/// The page's title, its one-line context, and Back.
-fn header(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
+/// The page's title and its one-line context.
+fn header(state: UiState) -> impl IntoElement {
     let palette = state.palette;
     view()
-        .flex_row()
-        .items_start()
-        .gap(px(tokens::SPACE_LG))
+        .flex_col()
+        .gap(px(tokens::SPACE_XS))
         .test_id("settings-header")
         .child(
-            view()
-                .flex_1()
-                .flex_col()
-                .gap(px(tokens::SPACE_XS))
-                .child(
-                    text(move || state.settings_page.get().label().to_owned())
-                        .role_headline()
-                        .text_color(move || palette.get().ink)
-                        .test_id("settings-title"),
-                )
-                .child(
-                    text(move || blurb(state.settings_page.get()).to_owned())
-                        .role_label()
-                        .text_color(move || palette.get().ink_3),
-                ),
+            text(move || state.settings_page.get().label().to_owned())
+                .role_headline()
+                .text_color(move || palette.get().ink)
+                .test_id("settings-title"),
         )
-        .child(tab_ring(
-            // Back returns to whichever surface opened Settings — the
-            // Library view, or the list still open over it — so its
-            // accessible name is the visible word, not a promise of one.
-            view()
-                .on_press(move || close(model, state))
-                .test_id("settings-back")
-                .label("Back")
-                .flex_row()
-                .items_center()
-                .gap(px(tokens::SPACE_SM))
-                .px(px(tokens::SPACE_MD))
-                .py(px(tokens::SPACE_SM))
-                .rounded(px(tokens::RADIUS_SM))
-                .hover_wash()
-                .hover(|s| s.bg(move || palette.get().row_hover))
-                .child(icon(Icon::ArrowLeft, tokens::ICON_INLINE, move || {
-                    palette.get().ink_2
-                }))
-                .child(
-                    text("Back")
-                        .role_body()
-                        .text_color(move || palette.get().ink_2),
-                ),
-            palette,
-        ))
+        .child(
+            text(move || blurb(state.settings_page.get()).to_owned())
+                .role_label()
+                .text_color(move || palette.get().ink_3),
+        )
 }
 
 /// What the page is for, one line under its title.
@@ -136,103 +98,8 @@ fn blurb(page: SettingsPage) -> &'static str {
     }
 }
 
-/// The page list: a rail that navigates, and nothing else.
-fn nav(state: UiState, first: ElementRef) -> impl IntoElement {
-    let palette = state.palette;
-    view()
-        .w(px(tokens::SETTINGS_RAIL_W))
-        .flex_col()
-        .gap(px(tokens::SPACE_XS))
-        .p(px(tokens::SPACE_LG))
-        .border_r(px(tokens::BORDER_HAIRLINE))
-        .border_color(move || palette.get().line)
-        .bg(move || palette.get().surface)
-        .test_id("settings-nav")
-        .child(
-            text("SETTINGS")
-                .role_label_strong()
-                .px(px(tokens::SPACE_SM))
-                .py(px(tokens::SPACE_SM))
-                .text_color(move || palette.get().ink_3),
-        )
-        .children(
-            SettingsPage::ALL
-                .iter()
-                .enumerate()
-                .map(|(at, page)| nav_row(state, *page, (at == 0).then_some(first))),
-        )
-}
-
-/// One rail row: its glyph, its name, and the selected band, which hover
-/// keeps instead of replacing with the wash.
-fn nav_row(state: UiState, page: SettingsPage, first_ref: Option<ElementRef>) -> impl IntoElement {
-    let palette = state.palette;
-    let active = move || state.settings_page.get() == page;
-    let element = view()
-        .on_press(move || state.settings_page.set(page))
-        .test_id(&format!("settings-page-{}", page.label().to_lowercase()))
-        .label(page.label())
-        .accessibility_state(move || AccessibilityState {
-            selected: active(),
-            ..AccessibilityState::default()
-        })
-        .flex_row()
-        .items_center()
-        .gap(px(tokens::SPACE_SM))
-        .px(px(tokens::SPACE_SM))
-        .py(px(tokens::SPACE_SM))
-        .rounded(px(tokens::RADIUS_SM))
-        .bg(move || {
-            if active() {
-                palette.get().surface_3
-            } else {
-                transparent_black()
-            }
-        })
-        .hover_wash()
-        .hover(|s| {
-            s.bg(move || {
-                if active() {
-                    palette.get().surface_3
-                } else {
-                    palette.get().row_hover
-                }
-            })
-        })
-        .child(icon(page_icon(page), tokens::ICON_INLINE, move || {
-            if active() {
-                palette.get().ink
-            } else {
-                palette.get().ink_2
-            }
-        }))
-        .child(text(page.label()).role_body().text_color(move || {
-            if active() {
-                palette.get().ink
-            } else {
-                palette.get().ink_2
-            }
-        }));
-    let element = if let Some(first_ref) = first_ref {
-        // The keyboard opener's arm: the first row consumes the request on
-        // its first layout, when its node exists, and moves the platform
-        // focus there. A pointer open never ticks the clock.
-        element
-            .element_ref(&first_ref)
-            .on_layout(move |_: &Bounds<Points>| {
-                if state.settings_focus.get_untracked() != 0 {
-                    state.settings_focus.set(0);
-                    first_ref.focus();
-                }
-            })
-    } else {
-        element
-    };
-    tab_ring(element, palette)
-}
-
-/// The glyph each page's rail row carries.
-fn page_icon(page: SettingsPage) -> Icon {
+/// The glyph each Settings page row carries.
+pub(crate) fn page_icon(page: SettingsPage) -> Icon {
     match page {
         SettingsPage::Library => Icon::Library,
         SettingsPage::Playback => Icon::VolumeHigh,
@@ -253,36 +120,38 @@ fn page(model: Stored<UiModel>, state: UiState) -> AnyElement {
     }
 }
 
-/// Open the Settings view, mirrored to the nav signal. From the keyboard
-/// (`actions::chrome`'s Settings slot) the opener also arms the rail's
-/// focus; a pointer press opens with no arm, so the click's own focus is
-/// not overridden.
-pub fn open(model: Stored<UiModel>, state: UiState) {
-    crate::bridge::runtime::set_view_mode(model, state, ViewMode::Settings);
+/// Clear the page-local status when Settings is entered.
+fn entered(state: UiState) {
     state.clear_confirm.set(false);
     state.settings_status.set(None);
 }
 
-/// The keyboard's Settings arm: open and move the focus to the rail's first
-/// row once the surface is on screen.
+/// Open the Settings tab on its remembered page, its pane open and the
+/// session's view mode synchronized with the active tab.
+pub fn open(model: Stored<UiModel>, state: UiState) {
+    if crate::shell::tool_tabs::open_settings(model, state, None) {
+        entered(state);
+    }
+}
+
+/// The keyboard's Settings arm: open and land the traversal cursor on the
+/// first page row once the pane is on screen.
 pub fn open_keyboard(model: Stored<UiModel>, state: UiState) {
-    open(model, state);
-    state
-        .settings_focus
-        .update(|clock| *clock = clock.wrapping_add(1));
+    if crate::shell::tool_tabs::open_settings(model, state, None) {
+        entered(state);
+        state
+            .focus_request
+            .set(Some(crate::shell::Slot::Sidebar(0)));
+    }
 }
 
 /// Open Settings on the Library page — the one place a folder is added. The
-/// picker's error fallback and the library empty states share this target.
+/// picker's error fallback, the library empty states and the Duplicates
+/// no-folder action share this target.
 pub fn open_library(model: Stored<UiModel>, state: UiState) {
-    open(model, state);
-    state.settings_page.set(SettingsPage::Library);
-}
-
-/// Close: back to the Library view.
-pub fn close(model: Stored<UiModel>, state: UiState) {
-    crate::bridge::runtime::set_view_mode(model, state, ViewMode::Library);
-    state.clear_confirm.set(false);
+    if crate::shell::tool_tabs::open_settings(model, state, Some(SettingsPage::Library)) {
+        entered(state);
+    }
 }
 
 // --- Shared controls -------------------------------------------------------
@@ -641,14 +510,13 @@ pub(crate) fn status_line(
         .into_element()
 }
 
-/// Escape closes Settings back to the Library view (after the clear
-/// band's own layer has had its chance). The cursor's Settings chrome slot
-/// survives the mode change, so the next arrow or Tab starts from where
-/// the opener left it.
+/// Escape leaves Settings for the previously active navigation tab without
+/// changing the pane's folded state (after the clear band's own layer has
+/// had its chance).
 pub(crate) fn dismiss_escape(model: Stored<UiModel>, state: UiState) -> bool {
-    if state.nav.get().view_mode != ViewMode::Settings {
+    if state.left_tab.get_untracked() != LeftTab::Settings {
         return false;
     }
-    close(model, state);
+    crate::shell::tool_tabs::leave_settings(model, state);
     true
 }

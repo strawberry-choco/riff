@@ -340,7 +340,8 @@ pub fn install(model: Stored<UiModel>) {
         crate::bridge::toasts::sweep(sigs, nsh_core::time::now());
         let duplicates_active = sigs.left_tab.get_untracked() == LeftTab::Duplicates;
         let duplicate_scope = sigs.duplicate_scope.get_untracked();
-        let settings_library = sigs.nav.get_untracked().view_mode == ViewMode::Settings
+        let settings_library = sigs.left_tab.get_untracked() == LeftTab::Settings
+            && sigs.nav.get_untracked().view_mode == ViewMode::Settings
             && sigs.settings_page.get_untracked() == crate::model::SettingsPage::Library;
         let outcome = model.with(|m| {
             let open = m.open.clone();

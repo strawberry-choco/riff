@@ -444,6 +444,37 @@ pub(crate) fn ShellToolLayoutDuplicatesProbeApp() -> impl IntoElement {
     )
 }
 
+/// The restored-Settings probe: a store carrying Settings active with its
+/// pane open, so launch must restore the Settings stage on its Library page.
+#[component]
+pub(crate) fn ShellToolLayoutSettingsProbeApp() -> impl IntoElement {
+    probe_with(
+        None,
+        0,
+        Some(ToolLayoutSeed {
+            order: "library,smart_lists,playlists,duplicates,settings",
+            active: "settings",
+            open: true,
+            properties: false,
+        }),
+    )
+}
+
+/// The restored-Settings probe with the left pane folded.
+#[component]
+pub(crate) fn ShellToolLayoutSettingsFoldedProbeApp() -> impl IntoElement {
+    probe_with(
+        None,
+        0,
+        Some(ToolLayoutSeed {
+            order: "library,smart_lists,playlists,duplicates,settings",
+            active: "settings",
+            open: false,
+            properties: false,
+        }),
+    )
+}
+
 /// The appearance probe: a store carrying Light High Contrast while the OS
 /// scheme is dark. Restoring the persisted mode must win over both the
 /// frontend's Dark default and the environment.
@@ -609,6 +640,7 @@ fn the_left_rail_opens_library_with_tab_semantics_and_measures() {
     app.wait_for("role:tab[Smart Lists]").unwrap();
     app.wait_for("role:tab[Playlists]").unwrap();
     app.wait_for("role:tab[Duplicates]").unwrap();
+    app.wait_for("role:tab[Settings]").unwrap();
     assert_eq!(
         app.screen().count("id:sidebar").unwrap_or(0),
         0,
@@ -621,6 +653,7 @@ fn the_left_rail_opens_library_with_tab_semantics_and_measures() {
     assert!(!app.screen().selected("id:rail-tab-smart-lists").unwrap());
     assert!(!app.screen().selected("id:rail-tab-playlists").unwrap());
     assert!(!app.screen().selected("id:rail-tab-duplicates").unwrap());
+    assert!(!app.screen().selected("id:rail-tab-settings").unwrap());
 
     let rail = app.screen().id("id:left-rail").unwrap();
     let pane = app.screen().id("id:library-pane").unwrap();
@@ -675,6 +708,24 @@ fn the_left_rail_opens_library_with_tab_semantics_and_measures() {
     app.hover("id:rail-tab-playlists").unwrap();
     app.wait_for("id:rail-tab-tooltip >> text:Playlists")
         .expect("an inactive tab names itself in its tooltip");
+
+    let duplicates_y = rail_tab_y(&app, "rail-tab-duplicates");
+    let settings_y = rail_tab_y(&app, "rail-tab-settings");
+    assert!(
+        duplicates_y < settings_y,
+        "Settings is the fifth left tab by default: {duplicates_y} < {settings_y}"
+    );
+    assert_eq!(
+        size_of(bounds_of(
+            &app,
+            app.screen().id("id:rail-tab-settings").unwrap()
+        )),
+        (32.0, 40.0),
+        "the inactive Settings tab is a 32 x 40 target"
+    );
+    app.hover("id:rail-tab-settings").unwrap();
+    app.wait_for("id:rail-tab-tooltip >> text:Settings")
+        .expect("the inactive Settings tab names itself in its tooltip");
 }
 
 /// Clicking an inactive tab activates it, opens its pane and switches the
@@ -759,9 +810,13 @@ fn the_persisted_tool_layout_restores_active_tab_fold_and_order() {
     let duplicates_y = rail_tab_y(&app, "rail-tab-duplicates");
     let library_y = rail_tab_y(&app, "rail-tab-library");
     let smart_y = rail_tab_y(&app, "rail-tab-smart-lists");
+    let settings_y = rail_tab_y(&app, "rail-tab-settings");
     assert!(
-        playlists_y < duplicates_y && duplicates_y < library_y && library_y < smart_y,
-        "the normalized order puts Playlists first, then the now-known Duplicates, then Library, then Smart Lists: {playlists_y} {duplicates_y} {library_y} {smart_y}"
+        playlists_y < duplicates_y
+            && duplicates_y < library_y
+            && library_y < smart_y
+            && smart_y < settings_y,
+        "the normalized order puts Playlists first, then the now-known Duplicates, then Library, Smart Lists and Settings: {playlists_y} {duplicates_y} {library_y} {smart_y} {settings_y}"
     );
 
     app.press("id:read-store").unwrap();
@@ -814,9 +869,13 @@ fn an_unusable_stored_tool_layout_falls_back_to_the_defaults() {
     let smart_y = rail_tab_y(&app, "rail-tab-smart-lists");
     let playlists_y = rail_tab_y(&app, "rail-tab-playlists");
     let duplicates_y = rail_tab_y(&app, "rail-tab-duplicates");
+    let settings_y = rail_tab_y(&app, "rail-tab-settings");
     assert!(
-        library_y < smart_y && smart_y < playlists_y && playlists_y < duplicates_y,
-        "a malformed order falls back to the default order: {library_y} {smart_y} {playlists_y} {duplicates_y}"
+        library_y < smart_y
+            && smart_y < playlists_y
+            && playlists_y < duplicates_y
+            && duplicates_y < settings_y,
+        "a malformed order falls back to the full default order: {library_y} {smart_y} {playlists_y} {duplicates_y} {settings_y}"
     );
 }
 
@@ -852,7 +911,7 @@ fn changing_the_active_tab_and_folding_the_pane_commit_the_tool_layout() {
     app.press("id:read-store").unwrap();
     app.press("id:read-store").unwrap();
     app.wait_for(
-        "text:tool-layout library,smart_lists,playlists,duplicates smart_lists true false",
+        "text:tool-layout library,smart_lists,playlists,duplicates,settings smart_lists true false",
     )
     .expect("the active tab and normalized order commit at frame end");
     app.wait_for("text:commits 2")
@@ -864,7 +923,7 @@ fn changing_the_active_tab_and_folding_the_pane_commit_the_tool_layout() {
     app.press("id:read-store").unwrap();
     app.press("id:read-store").unwrap();
     app.wait_for(
-        "text:tool-layout library,smart_lists,playlists,duplicates smart_lists false false",
+        "text:tool-layout library,smart_lists,playlists,duplicates,settings smart_lists false false",
     )
     .expect("the fold commits the open flag");
     app.wait_for("text:commits 3")
@@ -875,7 +934,7 @@ fn changing_the_active_tab_and_folding_the_pane_commit_the_tool_layout() {
     app.press("id:read-store").unwrap();
     app.press("id:read-store").unwrap();
     app.wait_for(
-        "text:tool-layout library,smart_lists,playlists,duplicates smart_lists true false",
+        "text:tool-layout library,smart_lists,playlists,duplicates,settings smart_lists true false",
     )
     .expect("Ctrl+B unfolds and commits the open flag back");
     app.wait_for("text:commits 4")
@@ -981,7 +1040,7 @@ fn enter_and_space_on_a_focused_rail_tab_follow_the_click_rules() {
     let mut app = Headless::start(toast_desktop()).unwrap();
     app.wait_for("id:library-pane").unwrap();
 
-    for _ in 0..=12 {
+    for _ in 0..=11 {
         app.press_key("down").unwrap();
     }
     app.press_key("down").unwrap();
@@ -1011,14 +1070,14 @@ fn the_traversal_walks_the_rail_pane_and_stage() {
     let (mut app, borders) = ring_probe();
     let ring = ring_color(riff_gui_nsh::theme::Palette::dark());
 
-    for _ in 0..=12 {
+    for _ in 0..=11 {
         app.press_key("down").unwrap();
     }
     let library_tab = app.screen().id("id:rail-tab-library").unwrap();
     assert_eq!(
         top_border(&borders, library_tab),
         ring,
-        "the thirteenth Down lands on the rail's first tab"
+        "the twelfth Down lands on the rail's first tab"
     );
 
     app.press_key("right").unwrap();
@@ -1060,7 +1119,7 @@ fn a_folded_pane_and_shrinking_tabs_normalize_the_pane_cursor() {
     let borders = border_observer(&mut app);
     let ring = ring_color(riff_gui_nsh::theme::Palette::dark());
 
-    for _ in 0..=12 {
+    for _ in 0..=11 {
         app.press_key("down").unwrap();
     }
     app.press_key("right").unwrap();
@@ -1153,11 +1212,11 @@ fn arrows_reach_every_section_and_enter_activates() {
     let mut app = Headless::start(desktop()).unwrap();
     app.wait_for("id:sidebar-view").unwrap();
 
-    // From nothing: the twelve chrome slots (Search, Info, Previous, Play,
-    // Next, Shuffle, Repeat, Queue, Mute, Expand, Shortcuts, Settings), then
-    // the rail's first tab, then Right into the pane — All Tracks — then
-    // Down to Artists.
-    for _ in 0..12 {
+    // From nothing: the eleven chrome slots (Search, Info, Previous, Play,
+    // Next, Shuffle, Repeat, Queue, Mute, Expand, Shortcuts), then the
+    // rail's first tab, then Right into the pane — All Tracks — then Down to
+    // Artists.
+    for _ in 0..11 {
         app.press_key("down").unwrap();
     }
     app.press_key("down").unwrap();
@@ -1185,8 +1244,8 @@ fn arrows_reach_every_section_and_enter_activates() {
     app.wait_for("text:/library_section: AllTracks/").unwrap();
 }
 
-/// A toast appends the thirteenth chrome slot: thirteen Downs land on Toast,
-/// Enter dismisses the newest card, and the cursor clamps back to Settings.
+/// A toast appends the twelfth chrome slot: twelve Downs land on Toast,
+/// Enter dismisses the newest card, and the cursor clamps back to Shortcuts.
 #[test]
 fn the_toast_slot_follows_the_stack_and_enter_dismisses() {
     let mut app = Headless::start(toast_desktop()).unwrap();
@@ -1194,7 +1253,7 @@ fn the_toast_slot_follows_the_stack_and_enter_dismisses() {
     app.press("id:toast-push").unwrap();
     app.wait_for("id:toast-card").unwrap();
 
-    for _ in 0..13 {
+    for _ in 0..12 {
         app.press_key("down").unwrap();
     }
     app.press_key("enter").unwrap();
@@ -1203,21 +1262,21 @@ fn the_toast_slot_follows_the_stack_and_enter_dismisses() {
     assert_eq!(app.screen().count("id:toast-card").unwrap(), 0);
 
     app.press_key("enter").unwrap();
-    app.wait_for("id:settings-library")
-        .expect("the clamped cursor's next Enter opens Settings");
+    app.wait_for("id:shortcut-sheet")
+        .expect("the clamped cursor's next Enter opens the shortcuts sheet");
 }
 
-/// With no toast, the last chrome slot is Settings: twelve Downs and Enter
-/// still open Settings, never a phantom Toast slot.
+/// With no toast, the last chrome slot is Shortcuts: eleven Downs and Enter
+/// open the shortcuts sheet, never a phantom Toast slot.
 #[test]
-fn an_empty_stack_leaves_the_last_chrome_slot_at_settings() {
+fn an_empty_stack_leaves_the_last_chrome_slot_at_shortcuts() {
     let mut app = Headless::start(toast_desktop()).unwrap();
     app.wait_for("id:player-bar").unwrap();
-    for _ in 0..12 {
+    for _ in 0..11 {
         app.press_key("down").unwrap();
     }
     app.press_key("enter").unwrap();
-    app.wait_for("id:settings-library").unwrap();
+    app.wait_for("id:shortcut-sheet").unwrap();
 }
 
 /// The active tab's press folds its pane without changing the tab, stage or
@@ -2163,7 +2222,7 @@ fn the_traversal_reaches_the_list_and_enter_selects() {
     // step reveals the focused row and Enter selects it — asserted by the
     // selection's own facts, not by row 0's text (which the mount already
     // shows): the readout mounts, and the focused row's band paints.
-    for _ in 0..(12 + 1) {
+    for _ in 0..(11 + 1) {
         app.press_key("down").unwrap();
     }
     app.press_key("right").unwrap();
@@ -2951,10 +3010,10 @@ fn the_genres_walk_reaches_the_tracks() {
 }
 
 /// Steps the traversal from nothing into the active stage's last non-empty
-/// column: the twelve chrome slots, the left rail's first tab, Right into
+/// column: the eleven chrome slots, the left rail's first tab, Right into
 /// the pane's first row, then Right into the stage.
 fn focus_browse_stage(app: &mut Headless) {
-    for _ in 0..(12 + 1) {
+    for _ in 0..(11 + 1) {
         app.press_key("down").unwrap();
     }
     app.press_key("right").unwrap();
@@ -3434,7 +3493,7 @@ fn ctrl_k_and_typing_land_the_library_listing_from_another_view() {
     let mut app = start_browse();
 
     // Settings: the stage is the Settings page, the listing is not there.
-    app.press("id:settings-open").unwrap();
+    app.press("id:rail-tab-settings").unwrap();
     app.wait_for("id:settings").expect("Settings opened");
     app.press_key("mod+k").unwrap();
     app.wait_for("id:track-list")
@@ -3470,7 +3529,7 @@ fn ctrl_k_and_typing_land_the_library_listing_from_another_view() {
 
     // The first non-empty keystroke does the same: typing in Settings
     // lands the listing the query filters.
-    app.press("id:settings-open").unwrap();
+    app.press("id:rail-tab-settings").unwrap();
     app.wait_for("id:settings").unwrap();
     app.type_text("id:search", "neon").unwrap();
     app.wait_for("id:track-list")
@@ -3491,7 +3550,7 @@ fn escape_closes_the_armed_band_before_it_clears_the_query() {
     app.type_text("id:search", "neon").unwrap();
     app.wait_for("text:needle neon").expect("the needle set");
 
-    app.press("id:settings-open").unwrap();
+    app.press("id:rail-tab-settings").unwrap();
     app.wait_for("id:settings").expect("Settings opened");
     app.press("id:library-clear").unwrap();
     app.wait_for("id:library-clear-band")
@@ -3832,10 +3891,10 @@ fn start_folders() -> Headless {
     app
 }
 
-/// Steps from nothing through the twelve chrome slots, the left rail's
+/// Steps from nothing through the eleven chrome slots, the left rail's
 /// first tab and the pane's first row into the tree's root row.
 fn focus_folder_root(app: &mut Headless) {
-    for _ in 0..(12 + 1) {
+    for _ in 0..(11 + 1) {
         app.press_key("down").unwrap();
     }
     app.press_key("right").unwrap();
@@ -4199,7 +4258,7 @@ fn a_stage_switch_clears_the_list_focus() {
     app.wait_for("text:Neon One").expect("the flat list primed");
     open_properties(&mut app);
 
-    for _ in 0..(12 + 1) {
+    for _ in 0..(11 + 1) {
         app.press_key("down").unwrap();
     }
     app.press_key("right").unwrap();
@@ -4346,12 +4405,12 @@ fn ring_probe() -> (Headless, BorderMap) {
 /// The caller's surface must be under the shell; the return waits only for
 /// the listing both probes show.
 fn choose_palette_mode(app: &mut Headless, mode: &str) {
-    app.press("id:settings-open").unwrap();
+    app.press("id:rail-tab-settings").unwrap();
     app.wait_for("id:settings-page-appearance").unwrap();
     app.press("id:settings-page-appearance").unwrap();
     app.wait_for("id:settings-appearance").unwrap();
     app.press(mode).unwrap();
-    app.press("id:settings-back").unwrap();
+    app.press_key("escape").unwrap();
     app.wait_for("id:track-list").unwrap();
 }
 
@@ -4390,15 +4449,15 @@ fn tab_focus_paints_the_palette_ring_on_chrome_sidebar_and_rows() {
             let (mut app, borders) = ring_probe();
             app.press_key("up").unwrap();
             app.press_key("up").unwrap();
-            let gear = app.screen().id("id:settings-open").unwrap();
+            let last = app.screen().id("id:shortcuts-open").unwrap();
             assert_eq!(
-                top_border(&borders, gear),
+                top_border(&borders, last),
                 expected,
-                "the arrow cursor rings the Settings control"
+                "the arrow cursor rings the last chrome control"
             );
             app.press_key("tab").unwrap();
             assert_ne!(
-                top_border(&borders, gear),
+                top_border(&borders, last),
                 expected,
                 "Tab clears the app cursor"
             );
@@ -4424,8 +4483,8 @@ fn tab_focus_paints_the_palette_ring_on_chrome_sidebar_and_rows() {
             "the search field keeps its geometry when the ring appears in {mode}"
         );
 
-        // The question-mark control and the Settings gear are the next Tab
-        // stops and paint the same token.
+        // The question-mark control is the next Tab stop and paints the
+        // same token; Settings is a left-rail tab now.
         let help = app.screen().id("id:shortcuts-open").unwrap();
         let help_bounds = bounds_of(&app, help);
         app.press_key("tab").unwrap();
@@ -4441,19 +4500,10 @@ fn tab_focus_paints_the_palette_ring_on_chrome_sidebar_and_rows() {
             "the shortcuts button keeps its geometry when the ring appears in {mode}"
         );
 
-        let gear = app.screen().id("id:settings-open").unwrap();
-        let gear_bounds = bounds_of(&app, gear);
-        app.press_key("tab").unwrap();
-        let focused = app.screen().id("id:settings-open").unwrap();
         assert_eq!(
-            top_border(&borders, focused),
-            expected,
-            "the Settings gear's Tab ring paints in {mode}"
-        );
-        assert_eq!(
-            bounds_of(&app, focused),
-            gear_bounds,
-            "the Settings gear keeps its geometry when the ring appears in {mode}"
+            app.screen().count("id:settings-open").unwrap_or(0),
+            0,
+            "the title bar's Settings gear is gone in {mode}"
         );
 
         let nav = app.screen().id("id:nav-all-tracks").unwrap();
@@ -4489,10 +4539,10 @@ fn an_arrow_step_leaves_native_focus_so_enter_owns_the_cursor() {
         ring_color(riff_gui_nsh::theme::Palette::dark()),
     );
 
-    // Twelve chrome slots, then the rail's first tab, Right into the pane
+    // Eleven chrome slots, then the rail's first tab, Right into the pane
     // and Down: the arrow cursor lands on Artists while the stale native
     // focus is still All Tracks.
-    for _ in 0..(12 + 1) {
+    for _ in 0..(11 + 1) {
         app.press_key("down").unwrap();
     }
     app.press_key("right").unwrap();
@@ -4783,11 +4833,11 @@ fn step_to_chrome(app: &mut Headless, index: usize) {
     }
 }
 
-/// Steps from nothing through the twelve chrome slots, the left rail's
+/// Steps from nothing through the eleven chrome slots, the left rail's
 /// first tab and the pane's first row into the flat stage, then down to
 /// `row`.
 fn focus_flat_row(app: &mut Headless, row: usize) {
-    for _ in 0..(12 + 1) {
+    for _ in 0..(11 + 1) {
         app.press_key("down").unwrap();
     }
     app.press_key("right").unwrap();
@@ -4904,12 +4954,12 @@ fn play_on_a_stopped_queue_restarts_its_current_track() {
     app.press_key("enter").unwrap();
     app.wait_for("text:/current=/music/probe/002.wav/").unwrap();
 
-    app.press("id:settings-open").unwrap();
+    app.press("id:rail-tab-settings").unwrap();
     app.wait_for("id:settings-page-advanced").unwrap();
     app.press("id:settings-page-advanced").unwrap();
     app.wait_for("id:settings-advanced").unwrap();
     app.press("id:settings-advanced-mode-toggle").unwrap();
-    app.press("id:settings-back").unwrap();
+    app.press_key("escape").unwrap();
     app.wait_for("id:track-list").unwrap();
     app.wait_for("id:transport-stop")
         .expect("Advanced mode draws the Stop control");
@@ -4938,12 +4988,12 @@ fn enter_on_stop_stops_in_advanced_mode() {
     let mut app = Headless::start(actions_desktop()).unwrap();
     app.wait_for("id:player-bar").unwrap();
 
-    app.press("id:settings-open").unwrap();
+    app.press("id:rail-tab-settings").unwrap();
     app.wait_for("id:settings-page-advanced").unwrap();
     app.press("id:settings-page-advanced").unwrap();
     app.wait_for("id:settings-advanced").unwrap();
     app.press("id:settings-advanced-mode-toggle").unwrap();
-    app.press("id:settings-back").unwrap();
+    app.press_key("escape").unwrap();
     app.wait_for("id:track-list").unwrap();
     app.wait_for("id:transport-stop")
         .expect("Advanced mode draws the Stop control");
@@ -5003,14 +5053,24 @@ fn enter_on_the_queue_slot_opens_up_next_and_escape_returns_to_it() {
 }
 
 #[test]
-fn enter_on_the_settings_slot_opens_settings() {
+fn enter_on_the_settings_rail_tab_opens_settings_on_its_first_page() {
     let mut app = Headless::start(actions_desktop()).unwrap();
     app.wait_for("id:player-bar").unwrap();
 
-    step_to_chrome(&mut app, 11);
+    for _ in 0..(11 + 1) {
+        app.press_key("down").unwrap();
+    }
+    for _ in 0..4 {
+        app.press_key("down").unwrap();
+    }
     app.press_key("enter").unwrap();
     app.wait_for("id:settings")
-        .expect("Enter on the Settings gear opens Settings");
+        .expect("Enter on the Settings rail tab opens Settings");
+    app.wait_for("id:settings-pane").unwrap();
+    assert!(
+        app.screen().selected("id:rail-tab-settings").unwrap(),
+        "the Settings tab is selected"
+    );
 }
 
 #[test]
@@ -5510,7 +5570,7 @@ fn open_playlist(app: &mut Headless) {
 fn focus_list_row(app: &mut Headless, row: usize) {
     app.press_key("escape").unwrap();
     app.press_key("escape").unwrap();
-    for _ in 0..(12 + 1) {
+    for _ in 0..(11 + 1) {
         app.press_key("down").unwrap();
     }
     app.press_key("right").unwrap();
@@ -6215,53 +6275,79 @@ fn flow_probe_desktop() -> EngineConfig {
     config
 }
 
-fn has_focus_command(app: &Headless, id: NodeId) -> bool {
-    app.screen()
-        .commands()
-        .iter()
-        .any(|(node, command)| *node == id && *command == Command::Focus)
-}
-
 #[test]
-fn opening_settings_from_the_keyboard_focuses_the_rail_and_a_pointer_open_does_not() {
-    let mut app = Headless::start(actions_desktop()).unwrap();
-    app.wait_for("id:player-bar").unwrap();
-    step_to_chrome(&mut app, 11);
-    app.clear_commands();
+fn opening_settings_from_the_keyboard_lands_the_cursor_on_its_first_page_row() {
+    let ring = ring_color(riff_gui_nsh::theme::Palette::dark());
+    let (mut app, borders) = ring_probe();
+    for _ in 0..(11 + 1) {
+        app.press_key("down").unwrap();
+    }
+    for _ in 0..4 {
+        app.press_key("down").unwrap();
+    }
     app.press_key("enter").unwrap();
     app.wait_for("id:settings").unwrap();
-    let rail = app.screen().id("id:settings-page-library").unwrap();
-    app.wait_until(
-        "the rail takes the keyboard focus",
-        Duration::from_secs(3),
-        |screen| {
-            screen
-                .commands()
-                .iter()
-                .any(|(node, command)| *node == rail && *command == Command::Focus)
-        },
-    )
-    .expect("a keyboard open moves the platform focus to the rail");
-
-    // A pointer open must not steal the focus.
-    app.press_key("escape").unwrap();
-    app.wait_for_gone("id:settings", Duration::from_secs(2))
-        .unwrap();
-    app.clear_commands();
-    app.press("id:settings-open").unwrap();
-    app.wait_for("id:settings").unwrap();
-    let rail = app.screen().id("id:settings-page-library").unwrap();
+    let first = app.screen().id("id:settings-page-library").unwrap();
+    assert_eq!(
+        top_border(&borders, first),
+        ring,
+        "a keyboard open lands the cursor on the first Settings page row"
+    );
+    app.press_key("down").unwrap();
+    let playback = app.screen().id("id:settings-page-playback").unwrap();
+    assert_eq!(
+        top_border(&borders, playback),
+        ring,
+        "Down walks the Settings page rows in display order"
+    );
+    app.press_key("enter").unwrap();
+    app.wait_for("id:settings-playback").unwrap();
     assert!(
-        !has_focus_command(&app, rail),
-        "a pointer open must not move the keyboard focus"
+        app.screen().selected("id:settings-page-playback").unwrap(),
+        "Enter selects the focused Settings page in place"
+    );
+    assert_eq!(
+        text_of(&app, "id:settings-title"),
+        "Playback",
+        "the stage names the selected page"
+    );
+
+    // Folding the active Settings tab clears the hidden row cursor.
+    app.press("id:rail-tab-settings").unwrap();
+    app.wait_for_gone("id:settings-pane", Duration::from_secs(2))
+        .expect("clicking the active Settings tab folds its pane");
+    app.wait_for("id:settings-playback")
+        .expect("the Settings stage stays on its selected page");
+    app.press_key("down").unwrap();
+    let search = app.screen().id("id:search").unwrap();
+    assert_eq!(
+        top_border(&borders, search),
+        ring,
+        "the folded pane's hidden rows cannot hold the cursor"
+    );
+
+    // A pointer open leaves the cursor where it was.
+    let (mut pointer_app, pointer_borders) = ring_probe();
+    pointer_app.press("id:rail-tab-settings").unwrap();
+    pointer_app.wait_for("id:settings").unwrap();
+    let first = pointer_app.screen().id("id:settings-page-library").unwrap();
+    assert_ne!(
+        top_border(&pointer_borders, first),
+        ring,
+        "a pointer open does not move the traversal cursor"
     );
 }
 
 #[test]
-fn escape_closes_settings_and_enter_reopens_from_the_same_slot() {
+fn escape_closes_settings_back_to_the_previous_tab() {
     let mut app = Headless::start(actions_desktop()).unwrap();
     app.wait_for("id:player-bar").unwrap();
-    step_to_chrome(&mut app, 11);
+    for _ in 0..(11 + 1) {
+        app.press_key("down").unwrap();
+    }
+    for _ in 0..4 {
+        app.press_key("down").unwrap();
+    }
     app.press_key("enter").unwrap();
     app.wait_for("id:settings").unwrap();
 
@@ -6269,10 +6355,7 @@ fn escape_closes_settings_and_enter_reopens_from_the_same_slot() {
     app.wait_for_gone("id:settings", Duration::from_secs(2))
         .expect("Escape leaves Settings");
     app.wait_for("id:track-list").unwrap();
-
-    app.press_key("enter").unwrap();
-    app.wait_for("id:settings")
-        .expect("the Settings chrome slot still holds the cursor");
+    assert!(app.screen().selected("id:rail-tab-library").unwrap());
 }
 
 #[test]
@@ -6280,7 +6363,7 @@ fn settings_forms_paint_the_tab_ring() {
     let expected = ring_color(riff_gui_nsh::theme::Palette::dark());
     let (mut app, borders) = shell_ring_probe();
     app.wait_for("id:player-bar").unwrap();
-    app.press("id:settings-open").unwrap();
+    app.press("id:rail-tab-settings").unwrap();
     app.wait_for("id:settings").unwrap();
 
     tab_until_ring(&mut app, &borders, "id:settings-page-library", expected);
@@ -6327,7 +6410,7 @@ fn settings_forms_paint_the_tab_ring() {
 fn the_switch_press_target_reaches_past_its_drawn_track() {
     let mut app = Headless::start(actions_desktop()).unwrap();
     app.wait_for("id:player-bar").unwrap();
-    app.press("id:settings-open").unwrap();
+    app.press("id:rail-tab-settings").unwrap();
     app.wait_for("id:settings").unwrap();
     app.press("id:settings-page-appearance").unwrap();
     app.wait_for("id:settings-appearance").unwrap();
@@ -6352,7 +6435,7 @@ fn the_switch_press_target_reaches_past_its_drawn_track() {
 fn the_about_page_shows_and_opens_the_apache_license() {
     let mut app = Headless::start(actions_desktop()).unwrap();
     app.wait_for("id:player-bar").unwrap();
-    app.press("id:settings-open").unwrap();
+    app.press("id:rail-tab-settings").unwrap();
     app.wait_for("id:settings").unwrap();
     app.press("id:settings-page-about").unwrap();
     app.wait_for("id:settings-about").unwrap();
@@ -7880,15 +7963,19 @@ fn properties_open_restores_before_first_paint_and_commits_toggles() {
         .unwrap();
     app.press("id:read-store").unwrap();
     app.press("id:read-store").unwrap();
-    app.wait_for("text:tool-layout library,smart_lists,playlists,duplicates library true false")
-        .expect("folding through the tab commits properties_open false");
+    app.wait_for(
+        "text:tool-layout library,smart_lists,playlists,duplicates,settings library true false",
+    )
+    .expect("folding through the tab commits properties_open false");
 
     app.press_key("ctrl+i").unwrap();
     app.wait_for("id:inspector").unwrap();
     app.press("id:read-store").unwrap();
     app.press("id:read-store").unwrap();
-    app.wait_for("text:tool-layout library,smart_lists,playlists,duplicates library true true")
-        .expect("Ctrl+I commits properties_open true");
+    app.wait_for(
+        "text:tool-layout library,smart_lists,playlists,duplicates,settings library true true",
+    )
+    .expect("Ctrl+I commits properties_open true");
 }
 
 /// The shortcut sheet names Properties and the removed Details control;
@@ -7974,7 +8061,7 @@ fn about_links_to_the_shortcut_sheet() {
     let mut app = Headless::start(actions_desktop()).unwrap();
     app.wait_for("id:player-bar").unwrap();
 
-    app.press("id:settings-open").unwrap();
+    app.press("id:rail-tab-settings").unwrap();
     app.wait_for("id:settings").unwrap();
     app.press("id:settings-page-about").unwrap();
     app.wait_for("id:about-shortcuts").unwrap();
@@ -7986,4 +8073,222 @@ fn about_links_to_the_shortcut_sheet() {
         .unwrap();
     app.wait_for("id:settings-about")
         .expect("closing the sheet leaves Settings where it was");
+}
+
+/// The Settings pane carries the five pages as icon-and-label rows with no
+/// heading and no inner rail; selecting a row switches the stage page in
+/// place and the page is remembered for the session.
+#[test]
+fn the_settings_pane_lists_five_pages_and_switches_them_in_place() {
+    let mut app = Headless::start(toast_desktop()).unwrap();
+    app.wait_for("id:library-pane").unwrap();
+    app.press("id:rail-tab-settings").unwrap();
+    app.wait_for("id:settings").unwrap();
+    app.wait_for("id:settings-pane").unwrap();
+    app.wait_for("role:tablist[Settings pages]")
+        .expect("the Settings pane exposes a Tablist");
+    app.wait_for("role:tab[Playback]")
+        .expect("each Settings page is a Tab with its label");
+
+    assert!(app.screen().selected("id:rail-tab-settings").unwrap());
+    assert_eq!(app.screen().count("id:settings-nav").unwrap_or(0), 0);
+    assert_eq!(app.screen().count("id:settings-back").unwrap_or(0), 0);
+    assert_eq!(
+        app.screen()
+            .count("id:settings-pane >> text:SETTINGS")
+            .unwrap_or(0),
+        0,
+        "the pane has no repeated SETTINGS heading"
+    );
+    let (pane_left, _, pane_right, _) =
+        bounds_of(&app, app.screen().id("id:settings-pane").unwrap());
+    assert_eq!(
+        pane_right - pane_left,
+        280.0,
+        "the Settings pane is the shared 280 px left pane"
+    );
+    for id in [
+        "settings-page-library",
+        "settings-page-playback",
+        "settings-page-appearance",
+        "settings-page-advanced",
+        "settings-page-about",
+    ] {
+        app.wait_for(&format!("id:settings-pane >> id:{id}"))
+            .unwrap_or_else(|_| panic!("{id} sits in the Settings pane"));
+    }
+    assert!(app.screen().selected("id:settings-page-library").unwrap());
+    assert!(!app.screen().selected("id:settings-page-playback").unwrap());
+    assert!(
+        app.screen()
+            .view_style("id:settings-page-library")
+            .unwrap()
+            .is_some_and(|style| style.background_color.is_some()),
+        "the selected page row paints its raised band"
+    );
+
+    app.press("id:settings-page-appearance").unwrap();
+    app.wait_for("id:settings-appearance").unwrap();
+    assert_eq!(
+        text_of(&app, "id:settings-title"),
+        "Appearance",
+        "the stage title follows the selected page"
+    );
+    assert!(
+        app.screen()
+            .selected("id:settings-page-appearance")
+            .unwrap()
+    );
+    assert!(!app.screen().selected("id:settings-page-library").unwrap());
+    assert_eq!(app.screen().count("id:settings-back").unwrap_or(0), 0);
+    assert_eq!(app.screen().count("id:settings-nav").unwrap_or(0), 0);
+
+    app.press("id:rail-tab-library").unwrap();
+    app.wait_for("id:track-list").unwrap();
+    app.press("id:rail-tab-settings").unwrap();
+    app.wait_for("id:settings-appearance")
+        .expect("the Settings page is remembered for the session");
+    assert!(
+        app.screen()
+            .selected("id:settings-page-appearance")
+            .unwrap()
+    );
+}
+
+/// Clicking the active Settings tab only folds or unfolds its pane and keeps
+/// the Settings stage; Escape returns to the previous tab without changing
+/// the pane's folded state.
+#[test]
+fn the_settings_tab_folds_only_its_pane_and_escape_returns_to_the_previous_tab() {
+    let mut app = Headless::start(toast_desktop()).unwrap();
+    app.wait_for("id:library-pane").unwrap();
+    app.press("id:rail-tab-smart-lists").unwrap();
+    app.wait_for("id:smart-lists-pane").unwrap();
+    app.wait_for("id:smart-list-stage").unwrap();
+
+    app.press("id:rail-tab-settings").unwrap();
+    app.wait_for("id:settings-library").unwrap();
+    app.wait_for("id:settings-pane").unwrap();
+
+    app.press("id:rail-tab-settings").unwrap();
+    app.wait_for_gone("id:settings-pane", Duration::from_secs(2))
+        .expect("the active Settings tab folds its pane");
+    app.wait_for("id:settings-library")
+        .expect("folding keeps the Settings stage");
+    assert!(app.screen().selected("id:rail-tab-settings").unwrap());
+    app.wait_for("id:rail-tab-settings >> text:Settings")
+        .expect("the folded active tab keeps its label");
+
+    app.press("id:rail-tab-settings").unwrap();
+    app.wait_for("id:settings-pane").unwrap();
+    app.press_key("ctrl+b").unwrap();
+    app.wait_for_gone("id:settings-pane", Duration::from_secs(2))
+        .unwrap();
+    app.wait_for("id:settings-library").unwrap();
+
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:settings", Duration::from_secs(2))
+        .expect("Escape leaves Settings");
+    app.wait_for("id:smart-list-stage")
+        .expect("Escape returns to the previously active tab");
+    assert!(app.screen().selected("id:rail-tab-smart-lists").unwrap());
+    assert_eq!(
+        app.screen().count("id:smart-lists-pane").unwrap_or(0),
+        0,
+        "Escape leaves the pane folded as Settings left it"
+    );
+    app.press_key("ctrl+b").unwrap();
+    app.wait_for("id:smart-lists-pane").unwrap();
+}
+
+/// Empty-library settings actions activate the Settings tab with its pane
+/// open on the Library page.
+#[test]
+fn the_empty_library_settings_action_opens_the_settings_tab_on_library() {
+    let mut app = Headless::start(toast_desktop()).unwrap();
+    app.wait_for("id:empty-open-library-settings").unwrap();
+    app.press("id:empty-open-library-settings").unwrap();
+    app.wait_for("id:settings").unwrap();
+    app.wait_for("id:settings-library").unwrap();
+    app.wait_for("id:settings-pane").unwrap();
+    assert!(app.screen().selected("id:rail-tab-settings").unwrap());
+    assert!(app.screen().selected("id:settings-page-library").unwrap());
+    assert_eq!(app.screen().count("id:settings-back").unwrap_or(0), 0);
+    assert_eq!(app.screen().count("id:settings-nav").unwrap_or(0), 0);
+}
+
+/// A restored Settings tab shows the Settings stage on the Library page with
+/// the pane open; Now Playing over Settings returns to Settings and a tab
+/// switch exits it.
+#[test]
+fn the_persisted_active_settings_tab_restores_its_stage_and_library_page() {
+    let mut config = EngineConfig::new(Root::of::<ShellToolLayoutSettingsProbeApp>());
+    config.environment.os = nsh_core::platform::Os::Windows;
+    config.viewport = size(px(1280.0), px(800.0));
+    let mut app = Headless::start(config).unwrap();
+    app.wait_for("id:shell").unwrap();
+    app.wait_for("id:settings").unwrap();
+    app.wait_for("id:settings-pane").unwrap();
+    app.wait_for("id:settings-library").unwrap();
+    assert!(app.screen().selected("id:rail-tab-settings").unwrap());
+    assert!(app.screen().selected("id:settings-page-library").unwrap());
+    assert!(
+        !app.screen()
+            .selected("id:settings-page-appearance")
+            .unwrap()
+    );
+    app.press("id:read-session").unwrap();
+    app.wait_for("text:/session Settings/")
+        .expect("the restored active Settings tab synchronizes the session view mode");
+
+    app.press("id:now-playing-toggle").unwrap();
+    app.wait_for("id:now-playing").unwrap();
+    assert!(
+        app.screen().selected("id:rail-tab-settings").unwrap(),
+        "Now Playing keeps the Settings tab selected"
+    );
+    app.wait_for("id:settings-pane").unwrap();
+    app.press("id:now-playing-close").unwrap();
+    app.wait_for_gone("id:now-playing", Duration::from_secs(2))
+        .unwrap();
+    app.wait_for("id:settings-library")
+        .expect("closing Now Playing returns to the Settings stage");
+    assert!(app.screen().selected("id:rail-tab-settings").unwrap());
+    assert!(app.screen().selected("id:settings-page-library").unwrap());
+
+    app.press("id:now-playing-toggle").unwrap();
+    app.wait_for("id:now-playing").unwrap();
+    app.press("id:rail-tab-library").unwrap();
+    app.wait_for_gone("id:now-playing", Duration::from_secs(2))
+        .expect("activating another tab exits Now Playing");
+    app.wait_for("id:track-list").unwrap();
+    assert!(app.screen().selected("id:rail-tab-library").unwrap());
+    app.press("id:read-session").unwrap();
+    app.wait_for("text:/session Library/").unwrap();
+}
+
+/// A restored folded Settings tab still restores the Settings stage on its
+/// Library page without mounting the folded pane.
+#[test]
+fn the_persisted_folded_settings_tab_still_restores_the_settings_stage() {
+    let mut config = EngineConfig::new(Root::of::<ShellToolLayoutSettingsFoldedProbeApp>());
+    config.environment.os = nsh_core::platform::Os::Windows;
+    config.viewport = size(px(1280.0), px(800.0));
+    let mut app = Headless::start(config).unwrap();
+    app.wait_for("id:shell").unwrap();
+    app.wait_for("id:settings").unwrap();
+    app.wait_for("id:settings-library").unwrap();
+    assert!(app.screen().selected("id:rail-tab-settings").unwrap());
+    assert_eq!(
+        app.screen().count("id:settings-pane").unwrap_or(0),
+        0,
+        "the stored folded pane stays folded"
+    );
+    assert_eq!(
+        text_of(&app, "id:settings-title"),
+        "Library",
+        "the Settings stage opens on the default Library page"
+    );
+    app.press("id:read-session").unwrap();
+    app.wait_for("text:/session Settings/").unwrap();
 }

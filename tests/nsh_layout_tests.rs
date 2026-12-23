@@ -759,28 +759,26 @@ fn inside(nodes: &[LayoutNode], node: &LayoutNode, ancestor: &LayoutNode) -> boo
 fn the_settings_page_caps_at_the_reading_measure() {
     let mut app = Headless::start(layout_desktop()).unwrap();
     app.wait_for("id:player-bar").unwrap();
-    app.press("id:settings-open").unwrap();
+    app.press("id:rail-tab-settings").unwrap();
     app.wait_for("id:settings-library").unwrap();
 
     let measure = riff_gui_nsh::theme::tokens::SETTINGS_PAGE_MAX_W;
-    let rail = riff_gui_nsh::theme::tokens::SETTINGS_RAIL_W;
     let check = |app: &Headless, label: &str| {
         let nodes = app.screen().layout_nodes();
         let (root_left, _, root_right, _) = box_of(by_test_id(&nodes, "settings"));
         let (page_left, _, page_right, _) = box_of(by_test_id(&nodes, "settings-page"));
-        let region_left = root_left + rail;
-        let region = root_right - region_left;
+        let region = root_right - root_left;
         let expect = region.min(measure);
         let width = page_right - page_left;
         assert!(
             (width - expect).abs() < 1.5,
-            "{label}: the page is {width} px wide in a {region} px region (expected {expect})"
+            "{label}: the page is {width} px wide in a {region} px stage (expected {expect})"
         );
         let center = (page_left + page_right) / 2.0;
-        let region_center = (region_left + root_right) / 2.0;
+        let region_center = (root_left + root_right) / 2.0;
         assert!(
             (center - region_center).abs() < 1.5,
-            "{label}: the page's center {center} sits on the region's {region_center}"
+            "{label}: the page's center {center} sits on the stage's {region_center}"
         );
     };
 
@@ -792,7 +790,7 @@ fn the_settings_page_caps_at_the_reading_measure() {
 }
 
 /// The 800x600 floor keeps the 40 px rail and the 280 px Library pane in
-/// flow, the four tabs stacked without rail scrolling, and the stage at the
+/// flow, the five tabs stacked without rail scrolling, and the stage at the
 /// 440 px the design's floor budget names.
 #[test]
 fn the_left_rail_fits_the_800x600_floor() {
@@ -843,6 +841,7 @@ fn the_left_rail_fits_the_800x600_floor() {
         ("rail-tab-smart-lists", 40.0),
         ("rail-tab-playlists", 40.0),
         ("rail-tab-duplicates", 40.0),
+        ("rail-tab-settings", 40.0),
     ] {
         let tab = box_of(by_test_id(&nodes, id));
         assert_eq!(tab.2 - tab.0, 32.0, "{id} keeps its 32 px width");
@@ -1294,7 +1293,7 @@ fn the_title_bar_follows_the_palette() {
     let dark = fill(&app);
     assert_eq!(dark, Some(0x1615_14ff), "the dark strip");
 
-    app.press("id:settings-open").unwrap();
+    app.press("id:rail-tab-settings").unwrap();
     app.wait_for("id:settings-library").unwrap();
     app.press("id:settings-page-appearance").unwrap();
     app.wait_for("id:settings-appearance").unwrap();
@@ -1376,7 +1375,6 @@ fn the_search_field_centers_on_the_window() {
     let bar = by_test_id(&nodes, "titlebar");
     let field = by_test_id(&nodes, "search");
     let shortcuts = by_test_id(&nodes, "shortcuts-open");
-    let settings = by_test_id(&nodes, "settings-open");
     let (bar_left, _, bar_right, _) = box_of(bar);
     let (floor_left, _, floor_right, _) = box_of(field);
     let floor_center = (floor_left + floor_right) / 2.0;
@@ -1385,15 +1383,20 @@ fn the_search_field_centers_on_the_window() {
         (floor_center - floor_bar_center).abs() < 1.0,
         "at the floor the field centers at {floor_center}, the strip at {floor_bar_center}"
     );
-    let (shortcuts_left, _, shortcuts_right, _) = box_of(shortcuts);
-    let (settings_left, ..) = box_of(settings);
+    let (shortcuts_left, ..) = box_of(shortcuts);
     assert!(
-        floor_right <= shortcuts_left && floor_right <= settings_left,
-        "the pill ends at {floor_right}, before Shortcuts at {shortcuts_left} and Settings at {settings_left}"
+        floor_right <= shortcuts_left,
+        "the pill ends at {floor_right}, before Shortcuts at {shortcuts_left}"
     );
-    assert!(
-        shortcuts_right <= settings_left,
-        "the question-mark control sits before the gear: {shortcuts_right} <= {settings_left}"
+    assert_eq!(
+        app.screen().count("id:settings-open").unwrap_or(0),
+        0,
+        "the title bar's Settings gear is removed"
+    );
+    assert_eq!(
+        app.screen().count("id:tools-open").unwrap_or(0),
+        0,
+        "the title bar's Tools control is removed"
     );
 
     app.set_viewport(size(px(1600.0), px(900.0))).unwrap();
@@ -1623,7 +1626,7 @@ fn folder_outcomes_become_success_and_warning_toasts() {
 #[test]
 fn settings_outcomes_settle_toasts_over_their_inline_status() {
     let mut app = start_toast_probe();
-    app.press("id:settings-open").unwrap();
+    app.press("id:rail-tab-settings").unwrap();
     app.wait_for("id:settings-page-advanced").unwrap();
     app.press("id:settings-page-advanced").unwrap();
     app.wait_for("id:settings-advanced").unwrap();
@@ -2148,7 +2151,7 @@ fn up_next_anchors_to_the_stage_and_clamps_at_both_sizes() {
 fn a_completed_scan_refreshes_the_last_scanned_readout() {
     let mut app = Headless::start(scan_desktop(Root::of::<ScanRefreshProbeApp>())).unwrap();
     app.wait_for("id:player-bar").unwrap();
-    app.press("id:settings-open").unwrap();
+    app.press("id:rail-tab-settings").unwrap();
     app.wait_for("id:settings-library").unwrap();
     app.wait_for("text:just now")
         .expect("the seeded 30 s stamp reads fresh");

@@ -18,7 +18,8 @@ use riff_backend::domain::{PlaylistId, SmartPlaylistKind};
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
 use crate::model::{
-    CustomListRow, LeftTab, LibraryMemory, NavView, OpenedList, SidebarView, SmartListSelection,
+    CustomListRow, LeftTab, LibraryMemory, OpenedList, SettingsPage, SidebarView,
+    SmartListSelection,
 };
 use crate::theme::Palette;
 use crate::theme::icons::{Icon, icon};
@@ -44,6 +45,8 @@ pub(crate) enum SidebarTarget {
     CustomList(PlaylistId),
     /// A PLAYLISTS row: the list it opens.
     Playlist(PlaylistId),
+    /// A SETTINGS row: the page it selects in place.
+    SettingsPage(SettingsPage),
 }
 
 /// One nav row's facts: what it opens, what it paints. The one model the
@@ -183,7 +186,22 @@ pub(crate) fn rows_for(
         LeftTab::SmartLists => smart_list_rows(view, advanced, custom),
         LeftTab::Playlists => playlist_rows(view),
         LeftTab::Duplicates => Vec::new(),
+        LeftTab::Settings => settings_page_rows(),
     }
+}
+
+/// The SETTINGS pane's rows: the five pages with their own glyphs and
+/// labels, no section heading and no count.
+fn settings_page_rows() -> Vec<NavRow> {
+    SettingsPage::ALL
+        .into_iter()
+        .map(|page| NavRow {
+            target: SidebarTarget::SettingsPage(page),
+            label: page.label().to_owned(),
+            glyph: Some(crate::screens::settings::page_icon(page)),
+            count: None,
+        })
+        .collect()
 }
 
 /// The active tab's pane rows from the live signals.
@@ -227,7 +245,28 @@ pub fn pane(model: Stored<UiModel>, state: UiState, focus: Focus) -> AnyElement 
         LeftTab::Duplicates => {
             crate::screens::duplicate_tracks::pane(model, state, focus).into_element()
         }
+        LeftTab::Settings => settings_pane(model, state, focus).into_element(),
     }
+}
+
+/// The SETTINGS pane: the five pages with their icons and labels, the selected
+/// page on the raised band, no heading and no inner rail.
+fn settings_pane(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl IntoElement {
+    let palette = state.palette;
+    pane_shell(
+        palette,
+        "settings-pane",
+        scroll()
+            .flex_1()
+            .flex_col()
+            .gap(px(tokens::SPACE_LG))
+            .test_id("left-pane-rows")
+            .role(AccessibilityRole::Tablist)
+            .label("Settings pages")
+            .child(dynamic(move || {
+                pane_rows(model, state, focus, LeftTab::Settings)
+            })),
+    )
 }
 
 /// The shared pane shell: 280 px of `Wall` surface with a right hairline and
@@ -507,10 +546,10 @@ fn nav_row(
     let id = row_id(&row);
     let label = row.label.clone();
     let active_target = row.target.clone();
-    let active = move || is_active(state.nav.get(), &active_target);
+    let active = move || is_active(state, &active_target);
     let hover_active = active.clone();
     let label_target = row.target.clone();
-    let label_active = move || is_active(state.nav.get(), &label_target);
+    let label_active = move || is_active(state, &label_target);
     let selected_a11y = active.clone();
     let press_target = row.target.clone();
     let menu_target = row.target.clone();
@@ -578,6 +617,9 @@ fn nav_row(
             custom_list_menu(model, state, list.clone(), event.page_position);
         });
     }
+    if matches!(row.target, SidebarTarget::SettingsPage(_)) {
+        element = element.role(AccessibilityRole::Tab);
+    }
     tab_ring(
         ring_when(element, move || focus.is(Slot::Sidebar(at)), palette),
         palette,
@@ -619,7 +661,11 @@ fn custom_list_menu(model: Stored<UiModel>, state: UiState, id: PlaylistId, at: 
 /// browse mode does and no list is opened over it; a list row while the
 /// Library view stands and that list is the one opened. No row is active
 /// while Settings stands, whatever list was left open behind it.
-fn is_active(nav: NavView, target: &SidebarTarget) -> bool {
+fn is_active(state: UiState, target: &SidebarTarget) -> bool {
+    if let SidebarTarget::SettingsPage(page) = target {
+        return state.left_tab.get() == LeftTab::Settings && state.settings_page.get() == *page;
+    }
+    let nav = state.nav.get();
     match target {
         SidebarTarget::Section(section) => {
             nav.view_mode == ViewMode::Library
@@ -644,6 +690,7 @@ fn is_active(nav: NavView, target: &SidebarTarget) -> bool {
             nav.view_mode == ViewMode::Library
                 && matches!(&nav.open, Some(OpenedList::Playlist(open)) if open == id)
         }
+        SidebarTarget::SettingsPage(_) => unreachable!("handled above"),
     }
 }
 
@@ -676,6 +723,10 @@ pub(crate) fn activate(model: Stored<UiModel>, at: usize) {
 /// same line — there is no second slot to forget.
 pub(crate) fn apply(model: Stored<UiModel>, target: SidebarTarget) {
     let state = model.with(|m| m.signals());
+    if let SidebarTarget::SettingsPage(page) = target {
+        state.settings_page.set(page);
+        return;
+    }
     // A view switch never silently drops a dirty smart-rule or tag draft:
     // the existing discard guard asks first and the switch waits.
     if crate::shell::tool_tabs::guard_dirty_drafts(state) {
@@ -720,6 +771,7 @@ pub(crate) fn apply(model: Stored<UiModel>, target: SidebarTarget) {
             // Folders like every other row) but keeps the typed needle.
             crate::shell::tool_tabs::select_playlist(model, state, Some(id));
         }
+        SidebarTarget::SettingsPage(_) => unreachable!("handled above"),
     }
 }
 
@@ -775,6 +827,9 @@ fn row_id(row: &NavRow) -> String {
     match &row.target {
         SidebarTarget::Playlist(id) | SidebarTarget::CustomList(id) => {
             format!("nav-list-{}", id.0)
+        }
+        SidebarTarget::SettingsPage(_) => {
+            format!("settings-page-{}", row.label.to_lowercase())
         }
         _ => nav_id(&row.label),
     }

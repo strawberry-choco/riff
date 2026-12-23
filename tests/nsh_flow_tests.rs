@@ -1402,7 +1402,7 @@ fn properties_shows_the_placeholder_on_unsupported_views_and_restores_the_readou
 
     // Settings is unsupported: the pane stays mounted with the placeholder
     // and header fallback even though a selection exists.
-    app.press("id:settings-open").unwrap();
+    app.press("id:rail-tab-settings").unwrap();
     app.wait_for("id:settings").unwrap();
     app.wait_for("id:inspector").unwrap();
     app.wait_for("id:inspector-placeholder").unwrap();
@@ -1480,11 +1480,11 @@ fn an_in_progress_tag_edit_is_guarded_on_a_tab_switch() {
         .unwrap();
 }
 
-/// Opening Settings while a dirty tag draft exists keeps the editor and its
-/// typed value mounted as the Properties content; a view switch never drops
-/// the draft silently.
+/// Opening the Settings tab while a dirty tag draft exists routes through
+/// the existing discard guard: the editor and its typed value stay mounted
+/// and the tab switch waits until the draft is resolved.
 #[test]
-fn a_dirty_tag_draft_stays_as_properties_content_across_a_view_switch() {
+fn a_dirty_tag_draft_blocks_switching_to_the_settings_tab() {
     let mut app = Headless::start(flow_desktop()).unwrap();
     app.wait_for("id:track-row").unwrap();
     open_properties(&mut app);
@@ -1494,25 +1494,38 @@ fn a_dirty_tag_draft_stays_as_properties_content_across_a_view_switch() {
     app.wait_for("id:tag-field-5").unwrap();
     app.type_text("id:tag-field-5", "2001").unwrap();
 
-    app.press("id:settings-open").unwrap();
-    app.wait_for("id:settings").unwrap();
+    app.press("id:rail-tab-settings").unwrap();
+    app.wait_for("id:tag-discard-band")
+        .expect("switching to Settings asks before discarding the draft");
+    assert!(
+        app.screen().selected("id:rail-tab-library").unwrap(),
+        "the Settings tab waits on the discard guard"
+    );
     app.wait_for("id:tag-editor")
-        .expect("the open tag edit stays as Properties content over Settings");
+        .expect("the open tag edit stays as Properties content while guarded");
     assert_eq!(
         app.screen().input_text("id:tag-field-5").unwrap(),
         Some("2001"),
-        "the dirty draft keeps its typed year across the view switch"
+        "the dirty draft keeps its typed year while the band asks"
     );
     assert_eq!(
         app.screen().count("id:inspector-placeholder").unwrap(),
         0,
         "the editor takes precedence over the unsupported-view placeholder"
     );
-    assert_eq!(
-        app.screen().count("id:inspector >> text:2001").unwrap(),
-        1,
-        "the typed value is still visible in the pane's field"
-    );
+
+    app.press("id:tag-keep-editing").unwrap();
+    app.wait_for_gone("id:tag-discard-band", Duration::from_secs(2))
+        .unwrap();
+    app.press("id:rail-tab-settings").unwrap();
+    app.wait_for("id:tag-discard-band").unwrap();
+    app.press("id:tag-discard").unwrap();
+    app.wait_for_gone("id:tag-editor", Duration::from_secs(2))
+        .expect("Discard closes the tag editor");
+    app.press("id:rail-tab-settings").unwrap();
+    app.wait_for("id:settings").unwrap();
+    app.wait_for("id:inspector-placeholder")
+        .expect("the unsupported Settings view shows the placeholder");
 }
 
 #[test]
@@ -1520,7 +1533,7 @@ fn the_settings_toggle_writes_the_session() {
     let mut app = Headless::start(flow_desktop()).unwrap();
     app.wait_for("id:player-bar").unwrap();
 
-    app.press("id:settings-open").unwrap();
+    app.press("id:rail-tab-settings").unwrap();
     app.wait_for("id:settings").unwrap();
     app.press("id:settings-page-advanced").unwrap();
     app.wait_for("id:settings-advanced-mode").unwrap();

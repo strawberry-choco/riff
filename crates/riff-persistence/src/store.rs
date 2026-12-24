@@ -1777,6 +1777,17 @@ pub struct FidelityCoverage {
     pub unanalyzed: usize,
 }
 
+/// The freshness stamp stored beside a Fidelity Passport row: the analysis
+/// version that produced it and the source file's length and modification
+/// time at that moment. The library-wide pass compares a Track's current
+/// source stamp against this without loading the full Passport.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FidelityStamp {
+    pub analysis_version: u32,
+    pub source_len: u64,
+    pub source_mtime_nanos: i64,
+}
+
 /// The Fidelity Passport store port: a Track's measured report, keyed by its
 /// path, with its own session generation.
 ///
@@ -1818,6 +1829,17 @@ pub trait FidelityStore: Send + Sync {
     /// Returns [`StoreError::InvalidOperation`] when the aggregate read
     /// fails.
     fn fidelity_coverage(&self, analysis_version: u32) -> Result<FidelityCoverage, StoreError>;
+
+    /// Every stored Passport stamp at `analysis_version`, keyed by the Track
+    /// path. Rows at any other version are omitted, and no full Passport
+    /// record is loaded.
+    ///
+    /// # Errors
+    /// Returns [`StoreError::InvalidOperation`] when the read fails.
+    fn fidelity_stamps(
+        &self,
+        analysis_version: u32,
+    ) -> Result<HashMap<TrackId, FidelityStamp>, StoreError>;
 
     /// The session fidelity generation bumped after each committed fidelity
     /// batch. Clones share the implementor's own counter.

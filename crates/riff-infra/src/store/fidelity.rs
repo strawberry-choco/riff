@@ -17,10 +17,11 @@ use riff_persistence::errors::StoreError;
 use riff_persistence::fidelity::{
     AudioCodec, FidelityFacts, FidelityStatus, IntegrityOutcome, TrackFidelity,
 };
-use riff_persistence::store::{FidelityCoverage, FidelityStore, StoreGeneration};
+use riff_persistence::store::{FidelityCoverage, FidelityStamp, FidelityStore, StoreGeneration};
 use riff_persistence::track::TrackId;
 use rusqlite::types::Type;
 use rusqlite::{Connection, OptionalExtension, Row, params};
+use std::collections::HashMap;
 
 use super::sqlite::{SessionGeneration, SqliteStore, store_refusal};
 
@@ -44,6 +45,11 @@ const COVERAGE_SQL: &str = "SELECT
      FROM tracks t
      LEFT JOIN track_fidelity f
        ON f.path = t.path AND f.analysis_version = ?1";
+
+/// Every current-version Passport's freshness stamp, without loading facts.
+const STAMPS_SQL: &str = "SELECT path, analysis_version, source_len,
+        source_mtime_nanos
+ FROM track_fidelity WHERE analysis_version = ?1";
 
 const UPSERT_SQL: &str = "INSERT INTO track_fidelity (
         path, analysis_version, source_len, source_mtime_nanos,
@@ -119,6 +125,32 @@ impl FidelityStore for SqliteStore {
                         unanalyzed: total - ready - silent - failed,
                     })
                 })
+        })
+    }
+
+    fn fidelity_stamps(
+        &self,
+        analysis_version: u32,
+    ) -> Result<HashMap<TrackId, FidelityStamp>, StoreError> {
+        self.with_connection(|conn| {
+            let mut stmt = conn.prepare_cached(STAMPS_SQL)?;
+            let rows = stmt.query_map([i64::from(analysis_version)], |row| {
+                let path: String = row.get(0)?;
+                Ok((
+                    TrackId(path),
+                    FidelityStamp {
+                        analysis_version: u32_column(row, 1, "analysis_version")?,
+                        source_len: u64_column(row, 2, "source_len")?,
+                        source_mtime_nanos: row.get(3)?,
+                    },
+                ))
+            })?;
+            let mut stamps = HashMap::new();
+            for row in rows {
+                let (path, stamp) = row?;
+                stamps.insert(path, stamp);
+            }
+            Ok(stamps)
         })
     }
 

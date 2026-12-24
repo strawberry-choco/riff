@@ -17,8 +17,8 @@ use riff_persistence::fidelity::{
     AudioCodec, FidelityFacts, FidelityStatus, IntegrityOutcome, TrackFidelity,
 };
 use riff_persistence::store::{
-    FidelityCoverage, FidelityStore, LibraryMutationStore, LibraryQueryStore, PlaylistStore,
-    ScalarSettings, SettingsStore, StoreChanged, StoreGeneration,
+    FidelityCoverage, FidelityStamp, FidelityStore, LibraryMutationStore, LibraryQueryStore,
+    PlaylistStore, ScalarSettings, SettingsStore, StoreChanged, StoreGeneration,
 };
 use riff_persistence::track::{Track, TrackId, TrackMetadata};
 
@@ -908,6 +908,90 @@ fn coverage_counts_current_version_rows_once_and_derives_unanalyzed() {
             failed: 0,
             unanalyzed: 6,
         }
+    );
+}
+
+#[test]
+fn stamps_return_only_current_version_rows_by_track_id() {
+    let (_dir, _path, mut store, _changes) = open_store();
+    let paths = [
+        "m:\\stamps\\ready.flac",
+        "m:\\stamps\\silent.flac",
+        "m:\\stamps\\failed.flac",
+        "m:\\stamps\\stale.flac",
+        "m:\\stamps\\missing.flac",
+    ];
+    seed_tracks(&mut store, &paths);
+    let rows = [
+        TrackFidelity {
+            source_len: 111,
+            source_mtime_nanos: 222,
+            ..ready_row(paths[0], full_facts())
+        },
+        TrackFidelity {
+            source_len: 333,
+            source_mtime_nanos: 444,
+            ..silent_row(paths[1])
+        },
+        TrackFidelity {
+            source_len: 555,
+            source_mtime_nanos: 666,
+            ..failed_row(paths[2], "decode failed", 555, 666)
+        },
+        TrackFidelity {
+            analysis_version: FIDELITY_ANALYSIS_VERSION + 1,
+            source_len: 777,
+            source_mtime_nanos: 888,
+            ..ready_row(paths[3], full_facts())
+        },
+    ];
+    store
+        .upsert_fidelity_batch(&rows)
+        .expect("seeding passports works");
+
+    let stamps = store
+        .fidelity_stamps(FIDELITY_ANALYSIS_VERSION)
+        .expect("stamps query works");
+    assert_eq!(stamps.len(), 3, "only rows at the requested version");
+    assert_eq!(
+        stamps.get(&TrackId(paths[0].to_string())),
+        Some(&FidelityStamp {
+            analysis_version: FIDELITY_ANALYSIS_VERSION,
+            source_len: 111,
+            source_mtime_nanos: 222,
+        })
+    );
+    assert_eq!(
+        stamps.get(&TrackId(paths[1].to_string())),
+        Some(&FidelityStamp {
+            analysis_version: FIDELITY_ANALYSIS_VERSION,
+            source_len: 333,
+            source_mtime_nanos: 444,
+        })
+    );
+    assert_eq!(
+        stamps.get(&TrackId(paths[2].to_string())),
+        Some(&FidelityStamp {
+            analysis_version: FIDELITY_ANALYSIS_VERSION,
+            source_len: 555,
+            source_mtime_nanos: 666,
+        }),
+        "failed rows carry their stamp for freshness planning"
+    );
+    assert!(!stamps.contains_key(&TrackId(paths[3].to_string())));
+    assert!(!stamps.contains_key(&TrackId(paths[4].to_string())));
+
+    let other = store
+        .fidelity_stamps(FIDELITY_ANALYSIS_VERSION + 1)
+        .expect("stamps query works at another version");
+    assert_eq!(other.len(), 1);
+    assert_eq!(
+        other.get(&TrackId(paths[3].to_string())),
+        Some(&FidelityStamp {
+            analysis_version: FIDELITY_ANALYSIS_VERSION + 1,
+            source_len: 777,
+            source_mtime_nanos: 888,
+        })
     );
 }
 

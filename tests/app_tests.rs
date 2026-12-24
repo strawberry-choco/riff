@@ -10531,7 +10531,8 @@ mod fidelity_reads_tests {
     use riff_backend::app::errors::StoreError;
     use riff_backend::app::events::{BackendEvent, BackendEvents};
     use riff_backend::app::store::{
-        FidelityCoverage, FidelityStore, LibraryMutationStore, StoreChanged, StoreGeneration,
+        FidelityCoverage, FidelityStamp, FidelityStore, LibraryMutationStore, StoreChanged,
+        StoreGeneration,
     };
     use riff_backend::app::views::{SessionViews, TrackFidelityRead};
     use riff_backend::domain::TrackId;
@@ -10540,6 +10541,7 @@ mod fidelity_reads_tests {
     use riff_persistence::fidelity::{
         AudioCodec, FidelityFacts, FidelityStatus, IntegrityOutcome, TrackFidelity,
     };
+    use std::collections::HashMap;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
@@ -10610,6 +10612,13 @@ mod fidelity_reads_tests {
                 ));
             }
             self.inner.fidelity_coverage(analysis_version)
+        }
+
+        fn fidelity_stamps(
+            &self,
+            analysis_version: u32,
+        ) -> Result<HashMap<TrackId, FidelityStamp>, StoreError> {
+            self.inner.fidelity_stamps(analysis_version)
         }
 
         fn fidelity_generation(&self) -> StoreGeneration {

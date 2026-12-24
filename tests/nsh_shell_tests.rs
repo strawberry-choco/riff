@@ -30,8 +30,8 @@ use riff_backend::app::events::BackendEvents;
 use riff_backend::app::preferences::{Preferences, WindowGeometry};
 use riff_backend::app::state::PlaybackSession;
 use riff_backend::app::store::{
-    CustomSmartPlaylist, FidelityCoverage, FidelityStore, StoreChanged, StoreGeneration,
-    TrackFidelity,
+    CustomSmartPlaylist, FidelityCoverage, FidelityStamp, FidelityStore, StoreChanged,
+    StoreGeneration, TrackFidelity,
 };
 use riff_backend::app::transport::ChannelTransport;
 use riff_backend::app::views::SessionViews;
@@ -41,12 +41,14 @@ use riff_backend::domain::{
     PlaylistId, SmartPlaylistKind, Track, TrackId, Trigger,
 };
 use riff_gui_nsh::bridge::{UiModel, install};
+use riff_gui_nsh::theme::type_roles::TypeRole;
 
 use riff_backend::app::MutexExt;
 
 use crate::mocks::{
     FakeTagEdits, MockLibraryMutationStore, MockLibraryQueryStore, MockPlaylistStore, MockScans,
-    MockSettingsStore, RecordingCovers, RecordingFingerprints, RecordingPasses, SettingsCall,
+    MockSettingsStore, RecordingCovers, RecordingFidelity, RecordingFingerprints, RecordingPasses,
+    SettingsCall,
 };
 use crate::nsh_bridge_tests::spawn_command_applier;
 use crate::nsh_flow_tests::FlowPlaylists;
@@ -10016,6 +10018,13 @@ impl FidelityStore for CoverageFidelityStore {
         Ok(*self.coverage.lock_or_recover())
     }
 
+    fn fidelity_stamps(
+        &self,
+        _analysis_version: u32,
+    ) -> Result<HashMap<TrackId, FidelityStamp>, StoreError> {
+        Ok(HashMap::new())
+    }
+
     fn fidelity_generation(&self) -> StoreGeneration {
         self.generation.clone()
     }
@@ -10162,4 +10171,325 @@ fn fidelity_pass_card_shows_the_description_and_refreshes_its_coverage() {
 
     app.press("id:probe-library-coverage").unwrap();
     wait_for_coverage(&mut app, "1,204 of 1,251 tracks analyzed \u{b7} 3 failed");
+}
+
+/// Settings → Advanced's Fidelity pass controls over a mock runtime whose
+/// Fidelity service answers scripted progress and outcomes.
+#[component]
+fn FidelityPassProbeApp() -> impl IntoElement {
+    let playback = Arc::new(Mutex::new(PlaybackSession::default()));
+    let (cmd_tx, cmd_rx) = unbounded::<PlaybackCommand>();
+    spawn_command_applier(cmd_rx, Arc::clone(&playback), Vec::new());
+    let backend_events = Arc::new(Mutex::new(BackendEvents::default()));
+    let (_change_tx, change_rx) = unbounded::<StoreChanged>();
+    backend_events
+        .lock_or_recover()
+        .subscribe_to_backend_changes(change_rx);
+    let (_notice_tx, notice_rx) = unbounded::<String>();
+    backend_events
+        .lock_or_recover()
+        .subscribe_playback_notices(notice_rx);
+
+    let library = Arc::new(Mutex::new(
+        riff_backend::app::state::LibrarySession::default(),
+    ));
+    let settings_store = MockSettingsStore::default();
+    let preferences = Preferences::hydrate(
+        &playback,
+        &library,
+        &settings_store,
+        &ChannelTransport::new(unbounded().0),
+    );
+    let views = SessionViews::new(
+        Box::new(MockLibraryQueryStore::default()),
+        Box::new(MockPlaylistStore::default()),
+        Box::new(riff_persistence::test_support::StubFingerprintQueryStore::empty()),
+        Box::new(riff_persistence::test_support::StubFidelityStore::empty()),
+    );
+    let fidelity = RecordingFidelity::default();
+    let runtime = AppRuntime {
+        playback,
+        library,
+        backend_events,
+        ui_transport: Box::new(ChannelTransport::new(cmd_tx)),
+        tray_transport: ChannelTransport::new(unbounded().0),
+        preferences,
+        scans: Box::new(MockScans::default()),
+        quit_flag: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        settings: Box::new(settings_store),
+        playlists: Box::new(MockPlaylistStore::default()),
+        library_mutations: Box::new(MockLibraryMutationStore::new()),
+        session_views: views,
+        tag_edits: Box::new(FakeTagEdits::new()),
+        passes: Box::new(RecordingPasses::default()),
+        fingerprints: Box::new(RecordingFingerprints::default()),
+        fidelity: Arc::new(fidelity.clone()),
+        fidelity_inspect: Arc::new(crate::mocks::NoopFidelityInspect),
+        covers: Box::new(RecordingCovers::new()),
+        thumbnail_cache: Arc::new(StubThumbnailCache),
+    };
+
+    let model = stored(UiModel::new(runtime, None));
+    install(model);
+    let state = model.with(|m| m.signals());
+    let log = signal(String::new());
+    let progress_fidelity = fidelity.clone();
+    let running_fidelity = fidelity.clone();
+    let idle_fidelity = fidelity.clone();
+    let fresh_fidelity = fidelity.clone();
+    let success_fidelity = fidelity.clone();
+    let failed_fidelity = fidelity.clone();
+    let cancelled_fidelity = fidelity.clone();
+    let submitted_fidelity = fidelity.clone();
+    let cancel_fidelity = fidelity;
+    let submitted_line = log;
+    let cancel_line = log;
+    view()
+        .flex_1()
+        .flex_col()
+        .child(riff_gui_nsh::shell::install(model))
+        .child(
+            button()
+                .test_id("probe-fidelity-progress")
+                .on_press(move || progress_fidelity.serve_progress(3, 10))
+                .child(text("progress")),
+        )
+        .child(
+            button()
+                .test_id("probe-fidelity-running")
+                .on_press(move || {
+                    running_fidelity.serve_progress(2, 10);
+                    running_fidelity.set_running(true);
+                })
+                .child(text("running")),
+        )
+        .child(
+            button()
+                .test_id("probe-fidelity-idle")
+                .on_press(move || {
+                    idle_fidelity.serve_progress(4, 10);
+                    idle_fidelity.set_running(false);
+                })
+                .child(text("idle")),
+        )
+        .child(
+            button()
+                .test_id("probe-fidelity-fresh")
+                .on_press(move || {
+                    fresh_fidelity.serve_library_report(
+                        riff_backend::app::fidelity_pass::FidelityReport {
+                            skipped: 5,
+                            ..Default::default()
+                        },
+                    );
+                })
+                .child(text("fresh")),
+        )
+        .child(
+            button()
+                .test_id("probe-fidelity-success")
+                .on_press(move || {
+                    success_fidelity.serve_library_report(
+                        riff_backend::app::fidelity_pass::FidelityReport {
+                            analyzed: 4,
+                            skipped: 2,
+                            ..Default::default()
+                        },
+                    );
+                })
+                .child(text("success")),
+        )
+        .child(
+            button()
+                .test_id("probe-fidelity-failed")
+                .on_press(move || {
+                    failed_fidelity.serve_library_report(
+                        riff_backend::app::fidelity_pass::FidelityReport {
+                            analyzed: 1,
+                            failed: 1,
+                            first_failure: Some("decode failed".to_owned()),
+                            ..Default::default()
+                        },
+                    );
+                })
+                .child(text("failed")),
+        )
+        .child(
+            button()
+                .test_id("probe-fidelity-cancelled")
+                .on_press(move || {
+                    cancelled_fidelity.serve_library_report(
+                        riff_backend::app::fidelity_pass::FidelityReport {
+                            analyzed: 2,
+                            cancelled: true,
+                            ..Default::default()
+                        },
+                    );
+                })
+                .child(text("cancelled")),
+        )
+        .child(
+            button()
+                .test_id("probe-read-fidelity-submitted")
+                .on_press(move || {
+                    let entries = submitted_fidelity.submitted.lock_or_recover().clone();
+                    let line = entries
+                        .iter()
+                        .map(|command| match command {
+                            riff_backend::app::fidelity_pass::FidelityCommand::Track(id) => {
+                                format!("track {}", id.0)
+                            }
+                            riff_backend::app::fidelity_pass::FidelityCommand::LibraryWide {
+                                force,
+                            } => format!("library-wide force={force}"),
+                        })
+                        .collect::<Vec<_>>()
+                        .join(",");
+                    submitted_line.set(format!("submitted:{line}"));
+                })
+                .child(text("submitted")),
+        )
+        .child(
+            button()
+                .test_id("probe-read-fidelity-cancel")
+                .on_press(move || {
+                    cancel_line.set(format!("cancelled:{}", cancel_fidelity.cancel_calls()));
+                })
+                .child(text("cancel count")),
+        )
+        .child(
+            text(move || log.get())
+                .test_id("fidelity-probe-log")
+                .role_label(),
+        )
+}
+
+fn fidelity_pass_probe_desktop() -> EngineConfig {
+    let mut config = EngineConfig::new(Root::of::<FidelityPassProbeApp>());
+    config.environment.os = nsh_core::platform::Os::Windows;
+    config.viewport = size(px(1280.0), px(2000.0));
+    config
+}
+
+fn start_fidelity_pass_probe() -> Headless {
+    let mut app = Headless::start(fidelity_pass_probe_desktop()).unwrap();
+    app.wait_for("id:rail-tab-settings").unwrap();
+    app.press("id:rail-tab-settings").unwrap();
+    app.wait_for("id:settings-page-advanced").unwrap();
+    app.press("id:settings-page-advanced").unwrap();
+    app.wait_for("id:settings-advanced").unwrap();
+    app.wait_for("id:settings-advanced-fidelity").unwrap();
+    app
+}
+
+fn wait_fidelity_card_text(app: &mut Headless, test_id: &str, expected: &str) {
+    let selector = format!("id:{test_id}");
+    let expected = expected.to_owned();
+    let what = format!("{selector} reads {expected:?}");
+    app.wait_until(&what, Duration::from_secs(5), move |screen| {
+        title_in(screen, &selector) == expected
+    })
+    .unwrap_or_else(|error| panic!("{error}"));
+}
+
+fn wait_probe_log(app: &mut Headless, expected: &str) {
+    let expected = expected.to_owned();
+    let what = format!("the fidelity probe log reads {expected:?}");
+    app.wait_until(&what, Duration::from_secs(5), move |screen| {
+        title_in(screen, "id:fidelity-probe-log") == expected
+    })
+    .unwrap_or_else(|error| panic!("{error}"));
+}
+
+#[test]
+fn fidelity_pass_card_has_force_toggle_start_cancel_and_copy() {
+    let mut app = start_fidelity_pass_probe();
+    app.wait_for("text:/Re-analyze analyzed tracks/").unwrap();
+    app.wait_for("text:/Ignore stored passports and analyze everything again\\./")
+        .unwrap();
+    app.wait_for("id:settings-fidelity-start").unwrap();
+    app.wait_for("id:settings-fidelity-cancel").unwrap();
+
+    app.press("id:settings-fidelity-start").unwrap();
+    app.press("id:probe-read-fidelity-submitted").unwrap();
+    wait_probe_log(&mut app, "submitted:library-wide force=false");
+
+    app.press("id:settings-fidelity-force-toggle").unwrap();
+    app.press("id:settings-fidelity-start").unwrap();
+    app.press("id:probe-read-fidelity-submitted").unwrap();
+    wait_probe_log(
+        &mut app,
+        "submitted:library-wide force=false,library-wide force=true",
+    );
+
+    app.press("id:settings-fidelity-cancel").unwrap();
+    app.press("id:probe-read-fidelity-cancel").unwrap();
+    wait_probe_log(&mut app, "cancelled:1");
+}
+
+#[test]
+fn fidelity_pass_card_shows_progress_running_status_toasts_and_quiet_fresh_report() {
+    let mut app = start_fidelity_pass_probe();
+
+    app.press("id:probe-fidelity-progress").unwrap();
+    wait_fidelity_card_text(&mut app, "settings-fidelity-progress", "3/10");
+
+    app.press("id:probe-fidelity-running").unwrap();
+    app.wait_for("id:settings-advanced-fidelity >> text:Running")
+        .expect("Running shows while the service is running");
+    wait_fidelity_card_text(&mut app, "settings-fidelity-progress", "2/10");
+    app.press("id:probe-fidelity-idle").unwrap();
+    app.wait_for_gone(
+        "id:settings-advanced-fidelity >> text:Running",
+        Duration::from_secs(2),
+    )
+    .expect("Running clears when the service is idle");
+
+    // A fresh-only pass updates the status line and raises no toast.
+    app.press("id:probe-fidelity-fresh").unwrap();
+    wait_fidelity_card_text(
+        &mut app,
+        "settings-fidelity-status",
+        "Fidelity pass: analyzed 0, skipped 5, failed 0",
+    );
+    assert_eq!(
+        app.screen().count("id:toast-card").unwrap_or(0),
+        0,
+        "a fresh-only pass raises no toast"
+    );
+
+    // The settled line stays until the next pass settles, even as progress moves.
+    app.press("id:probe-fidelity-progress").unwrap();
+    wait_fidelity_card_text(&mut app, "settings-fidelity-progress", "3/10");
+    assert_eq!(
+        text_of(&app, "id:settings-fidelity-status"),
+        "Fidelity pass: analyzed 0, skipped 5, failed 0"
+    );
+
+    app.press("id:probe-fidelity-success").unwrap();
+    wait_fidelity_card_text(
+        &mut app,
+        "settings-fidelity-status",
+        "Fidelity pass: analyzed 4, skipped 2, failed 0",
+    );
+    app.wait_for("label:Success, Fidelity pass complete, 4 analyzed, 0 failed")
+        .expect("a success toast carries the counts");
+
+    app.press("id:probe-fidelity-failed").unwrap();
+    wait_fidelity_card_text(
+        &mut app,
+        "settings-fidelity-status",
+        "Fidelity pass: analyzed 1, skipped 0, failed 1: decode failed",
+    );
+    app.wait_for("label:Warning, Fidelity pass complete, 1 analyzed, 1 failed")
+        .expect("a failed pass raises a warning toast");
+
+    app.press("id:probe-fidelity-cancelled").unwrap();
+    wait_fidelity_card_text(
+        &mut app,
+        "settings-fidelity-status",
+        "Fidelity pass: analyzed 2, skipped 0, failed 0 (cancelled)",
+    );
+    app.wait_for("label:Warning, Fidelity pass complete, 2 analyzed, 0 failed")
+        .expect("a cancelled pass raises a warning toast");
 }

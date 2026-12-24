@@ -22,7 +22,8 @@ use crate::app::WORKER_POLL;
 /// The shared control cells of one library-wide decode worker: the stop lever
 /// that ends the thread, the cancel flag that aborts the pass in flight, and
 /// the progress cell the worker's pass writes and the front end polls.
-/// Shared by the `ReplayGain` Pass and the Fingerprint Pass.
+/// Shared by the `ReplayGain` Pass, the Fingerprint Pass, and the Fidelity
+/// Pass.
 #[derive(Clone)]
 pub struct PassWorkerLevers {
     pub(crate) stop: Arc<AtomicBool>,

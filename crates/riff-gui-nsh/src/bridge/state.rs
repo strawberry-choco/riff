@@ -446,6 +446,11 @@ pub struct UiState {
     pub fingerprint_status: Signal<Option<String>>,
     /// Whether the Fingerprint Pass worker is currently running.
     pub fingerprint_running: Signal<bool>,
+    /// The Fidelity pass's `(done, total)` work progress, settled status line,
+    /// and session-only force switch.
+    pub fidelity_progress: Signal<(usize, usize)>,
+    pub fidelity_status: Signal<Option<String>>,
+    pub fidelity_force: Signal<bool>,
     /// The Duplicate Tracks scope: `None` = All folders, `Some(root)` = one
     /// registered Library Path. The pump and the stage's immediate refresh
     /// read it to choose the projection scope.
@@ -470,6 +475,7 @@ pub struct UiState {
 impl UiState {
     /// The bundle a fresh model starts with: everything empty except the
     /// palette, which opens dark like the N1/N2 app did.
+    #[allow(clippy::too_many_lines)]
     pub(crate) fn new() -> Self {
         Self {
             playback: signal(PlaybackView::default()),
@@ -564,6 +570,9 @@ impl UiState {
             fingerprint_progress: signal((0, 0)),
             fingerprint_status: signal(None),
             fingerprint_running: signal(false),
+            fidelity_progress: signal((0, 0)),
+            fidelity_status: signal(None),
+            fidelity_force: signal(false),
             duplicate_scope: signal(None),
             duplicate_selected: signal(0),
             duplicate_return_tab: signal(LeftTab::default()),

@@ -101,7 +101,7 @@ pub struct AppRuntime {
     pub passes: Box<dyn crate::app::pass_service::Passes>,
     /// The Fingerprint Pass service front-end handle.
     pub fingerprints: Box<dyn Fingerprints>,
-    /// The targeted Fidelity analysis service front-end handle.
+    /// The Fidelity Pass service front-end handle.
     pub fidelity: Arc<dyn FidelityService>,
     /// The Fidelity inspect worker front-end handle.
     pub fidelity_inspect: Arc<dyn FidelityInspectService>,
@@ -145,7 +145,7 @@ pub struct RuntimeLifecycle {
     pass: WorkerCell,
     /// The Fingerprint Pass worker thread cell.
     fingerprint: WorkerCell,
-    /// The targeted Fidelity analysis worker thread cell.
+    /// The Fidelity analysis worker thread cell.
     fidelity: WorkerCell,
     /// The Fidelity inspect worker thread cell.
     fidelity_inspect: WorkerCell,
@@ -162,6 +162,9 @@ pub struct RuntimeLifecycle {
     /// The Fingerprint Pass worker's cancel flag, held for the same reason:
     /// shutdown aborts a pass in flight so the join below cannot outwait it.
     fingerprint_cancel: Arc<AtomicBool>,
+    /// The Fidelity worker's cancel flag, held for the same reason: shutdown
+    /// aborts a library-wide pass in flight so the join cannot outwait it.
+    fidelity_cancel: Arc<AtomicBool>,
     /// The shared library session, held solely for shutdown's clear of the
     /// Library Path module's installed watch pair. Clearing it there drops
     /// the filesystem watcher, which drops the event sender the forwarder is
@@ -261,6 +264,7 @@ impl RuntimeLifecycle {
         // scan's cancellation above.
         self.pass_cancel.store(true, Ordering::Relaxed);
         self.fingerprint_cancel.store(true, Ordering::Relaxed);
+        self.fidelity_cancel.store(true, Ordering::Relaxed);
 
         {
             let mut library = self.library.lock_or_recover();
@@ -425,8 +429,10 @@ impl AppRuntime {
         let fingerprint_cancel = Arc::new(AtomicBool::new(false));
         let fingerprint_progress = Arc::new(Mutex::new((0, 0)));
         let fidelity_stop = Arc::new(AtomicBool::new(false));
-        // One decode lane shared by the ReplayGain Pass and the Fingerprint
-        // Pass so only one library-wide decode runs at a time.
+        let fidelity_cancel = Arc::new(AtomicBool::new(false));
+        let fidelity_progress = Arc::new(Mutex::new((0, 0)));
+        // One decode lane shared by the ReplayGain, Fingerprint, and Fidelity
+        // Passes so only one library-wide decode runs at a time.
         let decode_lane = DecodeLane::new();
         let thumbnail_cache: Arc<dyn ThumbnailCache> = Arc::new(FileThumbnailCache::new()?);
         let pass_levers = PassWorkerLevers::new(
@@ -438,6 +444,11 @@ impl AppRuntime {
             Arc::clone(&fingerprint_stop),
             Arc::clone(&fingerprint_cancel),
             fingerprint_progress,
+        );
+        let fidelity_levers = PassWorkerLevers::new(
+            Arc::clone(&fidelity_stop),
+            Arc::clone(&fidelity_cancel),
+            fidelity_progress,
         );
         let (
             tag_edits,
@@ -458,9 +469,9 @@ impl AppRuntime {
             cover_stop: Arc::clone(&cover_stop),
             pass_levers,
             fingerprint_levers,
+            fidelity_levers,
             decode_lane,
             fidelity_store,
-            fidelity_stop: Arc::clone(&fidelity_stop),
         });
 
         // The Fidelity inspect worker: one decode at a time into the bounded
@@ -537,6 +548,7 @@ impl AppRuntime {
             scan_cancel,
             pass_cancel,
             fingerprint_cancel,
+            fidelity_cancel,
             library: lifecycle_library,
         };
 
@@ -630,14 +642,14 @@ struct BackgroundServiceInputs {
     cover_stop: Arc<AtomicBool>,
     pass_levers: PassWorkerLevers,
     fingerprint_levers: PassWorkerLevers,
+    fidelity_levers: PassWorkerLevers,
     decode_lane: DecodeLane,
     fidelity_store: SqliteStore,
-    fidelity_stop: Arc<AtomicBool>,
 }
 
 /// Composition-root wiring for the background services (ADR 0006): construct
 /// the real Tag Edit, Cover, `ReplayGain` Pass, Fingerprint Pass, and
-/// targeted Fidelity analysis service pairs over real adapters and run each
+/// Fidelity Pass service pairs over real adapters and run each
 /// blocking worker on its dedicated thread — exactly like the Audio Engine.
 /// Returns the front-end handles the UI holds boxed (`Box<dyn TagEdits>`,
 /// `Box<dyn Covers>`, `Box<dyn Passes>`, `Box<dyn Fingerprints>`,
@@ -665,9 +677,9 @@ fn spawn_background_services(
         cover_stop,
         pass_levers,
         fingerprint_levers,
+        fidelity_levers,
         decode_lane,
         fidelity_store,
-        fidelity_stop,
     } = inputs;
     // The cover worker reads the artwork policy fresh per resolution so
     // the Settings pane's "Read embedded artwork" toggle applies
@@ -715,26 +727,28 @@ fn spawn_background_services(
     );
     let pass = thread::spawn(move || pass_worker.run());
 
-    // The targeted Fidelity Pass worker: the use case over the real
-    // analyzer (decode + `ebur128` + streamed `realfft`), the real
-    // filesystem source-stamp reader, the shared Library query handle, and
-    // the shared store handle's Fidelity port, on its own thread with its
-    // own stop flag. Commands are handled one at a time.
+    // The Fidelity Pass worker: the use case over the real analyzer (decode
+    // + `ebur128` + streamed `realfft`), the real filesystem source-stamp
+    // reader, the shared Library query handle, and the shared store handle's
+    // Fidelity port, on its own thread. A library-wide command takes the
+    // shared decode lane; a targeted Track command does not.
     let (fidelity_service, fidelity_worker) = FidelityPassService::new(
         FidelityServicePorts {
             analyzer: Box::new(SymphoniaFidelityAnalyzer::new()),
             source_stamps: Box::new(FileSourceStamps::new()),
             queries: Box::new(library_queries.clone()),
             fidelity_store: Box::new(fidelity_store),
+            decode_lane: decode_lane.clone(),
         },
-        fidelity_stop,
+        fidelity_levers,
     );
     let fidelity_worker = thread::spawn(move || fidelity_worker.run());
 
     // The Fingerprint Pass worker: the use case over the real fingerprinter
     // (`chromaprint-next` behind `AudioFingerprinter`), the store's Library
     // and fingerprint ports, on its own thread with its own stop lever and
-    // cancel flag, sharing the decode lane with the ReplayGain Pass. A clone
+    // cancel flag, sharing the decode lane with the ReplayGain and Fidelity
+    // Passes. A clone
     // of the same store handle supplies the bounded vacuum and checkpoint
     // maintenance the per-path clear command drives.
     let store_maintenance = library_mutations.clone();

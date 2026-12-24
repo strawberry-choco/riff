@@ -2,9 +2,10 @@
 //! Store (ADR 0002).
 //!
 //! [`SessionViews`] owns the bounded Session Projections, the Library query
-//! port, the Playlists query port, and the Fingerprint query port, from whose
-//! handles it derives the three session-local generation counters
-//! ([`crate::app::store::StoreGeneration`]) at construction. Every view
+//! port, the Playlists query port, the Fingerprint query port, and the
+//! Fidelity store port, from whose handles it derives the four session-local
+//! generation counters ([`crate::app::store::StoreGeneration`]) at
+//! construction. Every view
 //! shape the UI renders has one method here; callers pass only intent (a
 //! folder path, a search query, a queue) and receive ready-to-render data.
 //! Staleness handling and store-error fallbacks all live inside this
@@ -53,24 +54,27 @@ use crate::app::projection::{
 // The playlist and duplicate view shapes are part of the seam's public
 // surface: the projection module itself is private, so UI code imports these
 // from here.
+use crate::app::MutexExt;
 pub use crate::app::projection::{
     DuplicateCoverage, DuplicateGroupView, DuplicateScope, PlaylistEntryRow, PlaylistView,
 };
 use crate::app::state::TrackSort;
 use crate::app::store::{
-    CustomSmartPlaylist, FingerprintQueryStore, LibraryCounts, LibraryQueryStore, PlaylistStore,
-    SmartPlaylistTree, SortDirection, TrackListOrder,
+    CustomSmartPlaylist, FidelityStore, FingerprintQueryStore, LibraryCounts, LibraryQueryStore,
+    PlaylistStore, SmartPlaylistTree, SortDirection, StoreGeneration, TrackListOrder,
 };
 use crate::domain::{
     Album, Artist, GenreCount, MatchableField, Playlist, PlaylistId, SmartPlaylistKind, Track,
     TrackId,
 };
+use riff_library::app::fidelity::FIDELITY_ANALYSIS_VERSION;
 use riff_library::app::projection::CountsProjection;
+use riff_persistence::fidelity::TrackFidelity;
 use riff_playback::app::projection::PlaybackProjection;
 use riff_playback::domain::PlaybackQueue;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
 /// Max entries in [`SessionViews`]'s per-artist first-track LRU. The cache
@@ -115,6 +119,86 @@ pub struct SidebarCounts {
     pub playlists: Vec<(PlaylistId, usize)>,
 }
 
+/// One Track's stored Fidelity Passport as the read seam serves it: present
+/// only when the row exists and its `analysis_version` matches
+/// [`FIDELITY_ANALYSIS_VERSION`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct TrackFidelityRead {
+    pub row: TrackFidelity,
+}
+
+/// The generation pair the Fidelity Passport read cache is keyed on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FidelityReadStamp {
+    fidelity: u64,
+    library: u64,
+}
+
+/// The cache behind [`SessionViews::track_fidelity`], keyed on both
+/// generations: a committed Fidelity Passport batch or a Library mutation
+/// invalidates every cached answer, while repeated reads at one pair are
+/// served from memory. Both answers — a current-version row and "missing or
+/// stale version" — are cached, so an absent or stale row is not requeried
+/// per frame.
+struct FidelityReadCache {
+    fidelity_generation: StoreGeneration,
+    library_generation: StoreGeneration,
+    state: Mutex<FidelityReadCacheState>,
+}
+
+#[derive(Default)]
+struct FidelityReadCacheState {
+    stamp: Option<FidelityReadStamp>,
+    rows: HashMap<TrackId, Option<TrackFidelityRead>>,
+}
+
+/// One cache lookup: a miss at this stamp, or the cached answer (which can
+/// itself be `None` for a missing or stale-version row). Boxing the row to
+/// shrink this transient value would allocate on every cache hit.
+#[allow(clippy::large_enum_variant)]
+enum FidelityCacheLookup {
+    Miss,
+    Hit(Option<TrackFidelityRead>),
+}
+
+impl FidelityReadCache {
+    fn new(fidelity_generation: StoreGeneration, library_generation: StoreGeneration) -> Self {
+        Self {
+            fidelity_generation,
+            library_generation,
+            state: Mutex::new(FidelityReadCacheState::default()),
+        }
+    }
+
+    fn observe(&self) -> FidelityReadStamp {
+        FidelityReadStamp {
+            fidelity: self.fidelity_generation.current(),
+            library: self.library_generation.current(),
+        }
+    }
+
+    fn get(&self, stamp: FidelityReadStamp, id: &TrackId) -> FidelityCacheLookup {
+        let state = self.state.lock_or_recover();
+        if state.stamp != Some(stamp) {
+            return FidelityCacheLookup::Miss;
+        }
+        state
+            .rows
+            .get(id)
+            .cloned()
+            .map_or(FidelityCacheLookup::Miss, FidelityCacheLookup::Hit)
+    }
+
+    fn store(&self, stamp: FidelityReadStamp, id: &TrackId, read: Option<TrackFidelityRead>) {
+        let mut state = self.state.lock_or_recover();
+        if state.stamp != Some(stamp) {
+            state.stamp = Some(stamp);
+            state.rows.clear();
+        }
+        state.rows.insert(id.clone(), read);
+    }
+}
+
 /// The flat read seam over the Session Projections and the Library query port
 /// (ADR 0002). One instance per UI session; constructed by composition root
 /// injection in `main.rs`.
@@ -128,6 +212,11 @@ pub struct SessionViews {
     /// projection reads BLOB-free metadata and verified edges through it, and
     /// derives its fingerprint generation from it at construction.
     fingerprint_queries: Box<dyn FingerprintQueryStore>,
+    /// Query-use-only handle over the Fidelity Passport table: the read seam
+    /// serves `track_fidelity` through it, cached on the fidelity and
+    /// Library generations derived from the same store at construction.
+    fidelity_queries: Box<dyn FidelityStore>,
+    fidelity_cache: FidelityReadCache,
     tracks: TrackListProjection,
     /// The two query-keyed hit-list projections (Albums and Artists roots
     /// under a query): bounded windows keyed by the query text, so a
@@ -251,23 +340,22 @@ macro_rules! paged_listing {
 }
 
 impl SessionViews {
-    /// Wire the seam to the Library query port and the Playlists query port —
-    /// and to nothing else. The seam derives both session counters itself,
-    /// at one instant, from the handles it is about to keep: the Library
-    /// generation read once from the Library query port and the dedicated
-    /// playlist generation (the one the store bumps after each committed
-    /// playlist mutation) read once from the Playlists query port. The
-    /// same-store-same-instant rule — both counters belong to the same store
-    /// the seam reads through, taken together — is enforced by this shape: a
-    /// stale counter, or one from a different store handle, is
-    /// unrepresentable. The handles are consumed here: every projection
-    /// observes its counter internally, and no epoch value ever leaves this
-    /// module.
+    /// Wire the seam to its store ports — Library, Playlists, Fingerprint,
+    /// and Fidelity — and to nothing else. The seam derives every session
+    /// counter itself, at one instant, from the handles it is about to keep:
+    /// the Library, playlist, fingerprint, and fidelity generations read
+    /// once from their ports. The same-store-same-instant rule — all counters
+    /// belong to the same store the seam reads through, taken together — is
+    /// enforced by this shape: a stale counter, or one from a different store
+    /// handle, is unrepresentable. The handles are consumed here: every
+    /// projection observes its counter internally, and no epoch value ever
+    /// leaves this module.
     #[must_use]
     pub fn new(
         queries: Box<dyn LibraryQueryStore>,
         playlist_queries: Box<dyn PlaylistStore>,
         fingerprint_queries: Box<dyn FingerprintQueryStore>,
+        fidelity_queries: Box<dyn FidelityStore>,
     ) -> Self {
         // The wiring read, one per port, all at this instant: the counters
         // the projections are about to observe come from the ports this
@@ -276,6 +364,8 @@ impl SessionViews {
         let generation = queries.library_generation();
         let playlist_generation = playlist_queries.playlist_generation();
         let fingerprint_generation = fingerprint_queries.fingerprint_generation();
+        let fidelity_generation = fidelity_queries.fidelity_generation();
+        let fidelity_cache = FidelityReadCache::new(fidelity_generation, generation.clone());
         let tracks = TrackListProjection::new(
             generation.clone(),
             ProjectionKey::Flat(TrackListOrder::default()),
@@ -339,6 +429,8 @@ impl SessionViews {
             queries,
             playlist_queries,
             fingerprint_queries,
+            fidelity_queries,
+            fidelity_cache,
             tracks,
             hit_albums,
             hit_artists,
@@ -1415,5 +1507,35 @@ impl SessionViews {
             || format!("Failed to resolve selected track {id:?} from the store"),
             || None,
         )
+    }
+
+    // --- Fidelity Passport ------------------------------------------------------
+
+    /// One Track's current Fidelity Passport: the stored row when one exists
+    /// at [`FIDELITY_ANALYSIS_VERSION`], `None` when the Track has no row or
+    /// the row is at another version (treated as unanalyzed). Cached on the
+    /// fidelity and Library generations, so repeated reads at one pair of
+    /// revisions never query the store again and a move of either generation
+    /// refetches. On a store error logs a warning and returns `None` without
+    /// stamping the cache, so the next call retries.
+    #[must_use]
+    pub fn track_fidelity(&self, id: &TrackId) -> Option<TrackFidelityRead> {
+        let stamp = self.fidelity_cache.observe();
+        if let FidelityCacheLookup::Hit(cached) = self.fidelity_cache.get(stamp, id) {
+            return cached;
+        }
+        match self.fidelity_queries.track_fidelity(id) {
+            Ok(row) => {
+                let read = row
+                    .filter(|row| row.analysis_version == FIDELITY_ANALYSIS_VERSION)
+                    .map(|row| TrackFidelityRead { row });
+                self.fidelity_cache.store(stamp, id, read.clone());
+                read
+            }
+            Err(error) => {
+                tracing::warn!("Failed to load fidelity for track {id:?} from the store: {error}");
+                None
+            }
+        }
     }
 }

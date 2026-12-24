@@ -446,6 +446,7 @@ pub(crate) fn DuplicateProbeApp() -> impl IntoElement {
         Box::new(queries),
         Box::new(MockPlaylistStore::default()),
         Box::new(shared_fingerprints.clone()),
+        Box::new(riff_persistence::test_support::StubFidelityStore::empty()),
     );
 
     let fingerprints = scenario.fingerprints.clone();
@@ -1659,6 +1660,7 @@ fn scenario_probe(probe: ScenarioProbe) -> impl IntoElement {
         Box::new(queries),
         Box::new(MockPlaylistStore::default()),
         Box::new(fingerprint_queries),
+        Box::new(riff_persistence::test_support::StubFidelityStore::empty()),
     );
     let runtime = AppRuntime {
         playback,

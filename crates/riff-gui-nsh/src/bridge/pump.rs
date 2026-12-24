@@ -8,8 +8,8 @@
 //! engine thread.
 //!
 //! Why a poller and not an event sink: `BackendEvent` has only typed notices
-//! and coalesced Library generations (P0 correction 1) — there is no
-//! playback event — so the pump locks `PlaybackSession` and reads it every
+//! and coalesced Library and Fidelity generations (P0 correction 1) — there
+//! is no playback event — so the pump locks `PlaybackSession` and reads it every
 //! tick, and the inbox serves notices and generations only.
 //!
 //! The idle-CPU contract (the spike's pump measured 15.65% because it
@@ -65,6 +65,7 @@ const TICK: Duration = Duration::from_millis(16);
 struct TickOutcome {
     playback: Option<PlaybackView>,
     library_revision: Option<u64>,
+    fidelity_revision: Option<u64>,
     playlist_revision: Option<u64>,
     sidebar: Option<SidebarView>,
     settings: Option<SettingsSnapshot>,
@@ -150,6 +151,7 @@ pub(crate) struct PumpCache {
     last_playlists: Option<Arc<[riff_backend::domain::Playlist]>>,
     playlist_revision: u64,
     library_generation: u64,
+    fidelity_generation: u64,
     notice_log: VecDeque<NoticePayload>,
     primed: bool,
     list_total: usize,
@@ -196,6 +198,7 @@ impl PumpCache {
             last_playlists: None,
             playlist_revision: 0,
             library_generation: 0,
+            fidelity_generation: 0,
             notice_log: VecDeque::new(),
             // True so the first tick builds the sidebar once; the tick's
             // own `primed = false` makes every later tick event-gated. A
@@ -368,6 +371,9 @@ pub fn install(model: Stored<UiModel>) {
         }
         if let Some(revision) = outcome.library_revision {
             sigs.library_revision.set(revision);
+        }
+        if let Some(revision) = outcome.fidelity_revision {
+            sigs.fidelity_revision.set(revision);
         }
         if let Some(revision) = outcome.playlist_revision {
             sigs.playlist_revision.set(revision);
@@ -600,6 +606,7 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
     let mut outcome = TickOutcome {
         playback: None,
         library_revision: None,
+        fidelity_revision: None,
         playlist_revision: None,
         sidebar: None,
         settings: None,
@@ -632,8 +639,8 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
     };
     let mut sidebar_dirty = cache.primed;
 
-    // 1. The inbox: notices and coalesced Library generations only (P0
-    //    correction 1).
+    // 1. The inbox: notices and coalesced Library and Fidelity generations
+    //    only (P0 correction 1).
     for event in rt.backend_events.lock_or_recover().events() {
         match event {
             BackendEvent::TypedNotice(notice) => {
@@ -647,6 +654,12 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
                     // The Library moved: the sidebar's counts and last-scan
                     // freshness are read off it.
                     sidebar_dirty = true;
+                }
+            }
+            BackendEvent::FidelityChanged { generation } => {
+                if generation > cache.fidelity_generation {
+                    cache.fidelity_generation = generation;
+                    outcome.fidelity_revision = Some(generation);
                 }
             }
         }

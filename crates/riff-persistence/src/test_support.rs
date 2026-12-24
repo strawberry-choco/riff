@@ -23,6 +23,7 @@ use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
 use crate::errors::StoreError;
+use crate::fidelity::TrackFidelity;
 use crate::fingerprint::{
     DuplicateEdge, FingerprintMetadata, FingerprintMutationStore, FingerprintQueryStore,
     FingerprintRecord, FingerprintStatus, FingerprintWrite, StoreMaintenance, StoredFingerprint,
@@ -30,9 +31,9 @@ use crate::fingerprint::{
 };
 use crate::playlist::{Playlist, PlaylistId};
 use crate::store::{
-    CustomSmartPlaylist, FullScanSummary, LibraryCounts, LibraryMutationStore, LibraryQueryStore,
-    Page, PlaylistEntry, PlaylistStore, RuleTree, SmartPlaylistTree, SortDirection,
-    StoreGeneration, TrackListOrder,
+    CustomSmartPlaylist, FidelityStore, FullScanSummary, LibraryCounts, LibraryMutationStore,
+    LibraryQueryStore, Page, PlaylistEntry, PlaylistStore, RuleTree, SmartPlaylistTree,
+    SortDirection, StoreGeneration, TrackListOrder,
 };
 use crate::thumbnail::{EncodedThumbnail, ThumbnailBox, ThumbnailCache};
 use crate::track::{
@@ -708,6 +709,53 @@ impl FingerprintQueryStore for StubFingerprintQueryStore {
                 .cmp(&(b.track_a.0.as_str(), b.track_b.0.as_str()))
         });
         Ok(edges)
+    }
+}
+
+/// A [`FidelityStore`] backed by an in-memory Passport row map and a fresh
+/// shared fidelity generation. Suites that only wire `SessionViews` use the
+/// empty stub; `with_row` seeds a stored Passport, and `upsert_fidelity_batch`
+/// replaces rows and bumps the generation exactly as a committed batch does.
+#[derive(Default)]
+pub struct StubFidelityStore {
+    rows: Mutex<HashMap<TrackId, TrackFidelity>>,
+    generation: StoreGeneration,
+}
+
+impl StubFidelityStore {
+    /// The empty stub: no Track has a stored Passport.
+    pub fn empty() -> Self {
+        Self::default()
+    }
+
+    /// Seed `row` as the stored Passport for its Track.
+    #[must_use]
+    pub fn with_row(self, row: TrackFidelity) -> Self {
+        self.rows.lock().unwrap().insert(row.path.clone(), row);
+        self
+    }
+}
+
+impl FidelityStore for StubFidelityStore {
+    fn upsert_fidelity_batch(&self, rows: &[TrackFidelity]) -> Answer<()> {
+        if rows.is_empty() {
+            return Ok(());
+        }
+        let mut stored = self.rows.lock().unwrap();
+        for row in rows {
+            stored.insert(row.path.clone(), row.clone());
+        }
+        drop(stored);
+        self.generation.bump();
+        Ok(())
+    }
+
+    fn track_fidelity(&self, id: &TrackId) -> Answer<Option<TrackFidelity>> {
+        Ok(self.rows.lock().unwrap().get(id).cloned())
+    }
+
+    fn fidelity_generation(&self) -> StoreGeneration {
+        self.generation.clone()
     }
 }
 

@@ -212,15 +212,12 @@ impl PassWorker {
                     self.cancel.store(false, Ordering::Relaxed);
                     let report = if takes_decode_lane(&command) {
                         let lane = self.decode_lane.clone();
-                        match lane.acquire_interruptible(&self.stop, &self.cancel) {
-                            Ok(guard) => {
-                                let report =
-                                    self.pass.run(&command, &self.cancel, |done, total| {
-                                        *self.progress.lock_or_recover() = (done, total);
-                                    });
-                                drop(guard);
-                                report
-                            }
+                        match lane.run_interruptible(&self.stop, &self.cancel, || {
+                            self.pass.run(&command, &self.cancel, |done, total| {
+                                *self.progress.lock_or_recover() = (done, total);
+                            })
+                        }) {
+                            Ok(report) => report,
                             Err(LaneAbort::Cancelled) => PassReport {
                                 cancelled: true,
                                 ..PassReport::default()

@@ -204,9 +204,8 @@ pub trait LoudnessAnalyzer: Send + Sync {
 /// set one decode produced.
 ///
 /// `Ok` from [`FidelityAnalyzer::analyze_track`] carries only
-/// [`FidelityStatus::Ready`](riff_persistence::fidelity::FidelityStatus::Ready)
-/// or [`FidelityStatus::Silent`](riff_persistence::fidelity::FidelityStatus::Silent);
-/// failures are [`LibraryError::Fidelity`] errors.
+/// [`FidelityStatus::Ready`] or [`FidelityStatus::Silent`]; failures are
+/// [`LibraryError::Fidelity`] errors.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TrackAnalysis {
     pub status: FidelityStatus,

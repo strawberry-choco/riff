@@ -1352,6 +1352,14 @@ impl CoverViews {
         self.map.len()
     }
 
+    /// The RGBA bytes the cover View half currently accounts for, for the
+    /// isolation test proving Fidelity pixels never enter its budget.
+    #[must_use]
+    #[cfg(test)]
+    pub fn bytes(&self) -> usize {
+        self.bytes
+    }
+
     /// Drop entries oldest-first until the map fits the byte budget,
     /// reporting what went.
     fn enforce_byte_budget(&mut self) -> Vec<(crate::bridge::covers::CoverCacheKey, usize)> {

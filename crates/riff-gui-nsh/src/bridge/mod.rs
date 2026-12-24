@@ -16,6 +16,7 @@
 //! correction 9), so the model is engine-thread-only by construction.
 
 pub mod covers;
+pub mod fidelity;
 pub mod pump;
 pub mod runtime;
 pub mod state;

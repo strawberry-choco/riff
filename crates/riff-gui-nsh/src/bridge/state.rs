@@ -107,6 +107,50 @@ pub struct RailDrag {
     pub gap: usize,
 }
 
+/// How the Fidelity pane's targeted analysis stands for one Track. An
+/// explicit open or Analyze submits a command and holds `Pending` until the
+/// current Passport row lands on `fidelity_revision` or the worker's report
+/// settles. A report that settles with no row (a missing Track or a store
+/// failure) keeps its reason in `Failed`; a stored failed row is read
+/// through the Passport instead.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum FidelityAnalysisView {
+    #[default]
+    Idle,
+    Pending {
+        track_id: TrackId,
+        /// The `fidelity_revision` when the command was submitted; the pane
+        /// waits for a newer revision (or a settled report) before clearing
+        /// the analyzing state, so a re-analysis does not mistake the old
+        /// Passport for the new row.
+        since_revision: u64,
+    },
+    Failed {
+        track_id: TrackId,
+        reason: String,
+    },
+}
+
+/// How the inspector data for the Fidelity pane's visual parts stands.
+/// `Loading` holds while a request is in flight; `Ready` points at the one
+/// pair of grid and RGBA frame held in the model; `Failed` keeps the
+/// inspector's reason readable while the facts stay above it.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum FidelityInspectView {
+    #[default]
+    Idle,
+    Loading {
+        track_id: TrackId,
+    },
+    Ready {
+        track_id: TrackId,
+    },
+    Failed {
+        track_id: TrackId,
+        reason: String,
+    },
+}
+
 /// The signals the bridge owns. One bundle, copied out of the model once per
 /// consumer — never passed by reference across a `stored` borrow (P0
 /// correction 20: a signal write inside the borrow re-borrows the `RefCell`
@@ -122,6 +166,14 @@ pub struct UiState {
     /// The Fidelity generation, as the event inbox last reported it. Moves
     /// with committed Fidelity Passport batches.
     pub fidelity_revision: Signal<u64>,
+    /// The Fidelity pane's analysis state, written by the explicit-open seam
+    /// and the pump.
+    pub fidelity_analysis: Signal<FidelityAnalysisView>,
+    /// The Fidelity pane's inspector state for its visual parts.
+    pub fidelity_inspect: Signal<FidelityInspectView>,
+    /// Bumped whenever the pane's one held grid/RGBA pair is replaced,
+    /// recoloured or dropped, so the render binding repaints from the model.
+    pub fidelity_visual_rev: Signal<u64>,
     /// Bumped when the playlist projection's cached list is observed to have
     /// changed. The playlist generation has no event (the inbox carries
     /// Library generations only), so the pump observes the projection's
@@ -423,6 +475,9 @@ impl UiState {
             playback: signal(PlaybackView::default()),
             library_revision: signal(0),
             fidelity_revision: signal(0),
+            fidelity_analysis: signal(FidelityAnalysisView::default()),
+            fidelity_inspect: signal(FidelityInspectView::default()),
+            fidelity_visual_rev: signal(0),
             playlist_revision: signal(0),
             sidebar: signal(SidebarView::default()),
             left_tool_order: signal(LeftTab::ALL.to_vec()),

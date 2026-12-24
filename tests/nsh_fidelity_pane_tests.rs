@@ -1,0 +1,1561 @@
+//! The Fidelity pane report, driven through the real shell headless over the
+//! mock runtime: Ready/Silent/Failed facts and wording, the monochrome
+//! spectrogram and 120-bar loudness distribution, the states that follow the
+//! selection and the explicit-open seam, the held inspection's replacement
+//! and drop rules, Escape folding, and the removed-Track empty state.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use crossbeam_channel::unbounded;
+use nsh_base::button;
+use nsh_core::NodeId;
+use nsh_core::prelude::*;
+use nsh_engine::{EngineConfig, Root};
+use nsh_testing::Headless;
+use riff_backend::app::FidelityCommand;
+use riff_backend::app::StubThumbnailCache;
+use riff_backend::app::errors::StoreError;
+use riff_backend::app::events::BackendEvents;
+use riff_backend::app::fidelity_inspect_service::FidelityInspectResult;
+use riff_backend::app::preferences::Preferences;
+use riff_backend::app::state::{LibrarySession, PlaybackSession};
+use riff_backend::app::store::{
+    AudioCodec, FidelityFacts, FidelityStatus, FidelityStore, IntegrityOutcome, StoreChanged,
+    StoreGeneration, TrackFidelity,
+};
+use riff_backend::app::traits::{Spectrogram, TrackInspection};
+use riff_backend::app::transport::ChannelTransport;
+use riff_backend::app::views::SessionViews;
+use riff_backend::composition::AppRuntime;
+use riff_backend::domain::{PlaybackCommand, Track, TrackId, TrackMetadata};
+use riff_gui_nsh::bridge::state::UiState;
+use riff_gui_nsh::bridge::{UiModel, install};
+use riff_gui_nsh::theme::palette::{Palette, spectrogram_ink};
+use riff_gui_nsh::theme::tokens;
+use riff_gui_nsh::theme::type_roles::TypeRole;
+use riff_library::app::errors::LibraryError;
+use riff_library::app::fidelity::FIDELITY_ANALYSIS_VERSION;
+
+use crate::MutexExt;
+use crate::mocks::{
+    FakeTagEdits, MockLibraryMutationStore, MockLibraryQueryStore, MockPlaylistStore, MockScans,
+    MockSettingsStore, RecordingCovers, RecordingFidelity, RecordingFingerprints, RecordingPasses,
+    ScriptedFidelityInspect,
+};
+use crate::nsh_bridge_tests::spawn_command_applier;
+
+const ALPHA: &str = "/music/probe/alpha.flac";
+const BETA: &str = "/music/probe/beta.mp3";
+const REMOVED: &str = "/music/probe/removed.wav";
+const ARTIST: &str = "Probe Artist";
+const FOOTER: &str = "Measurements describe this file's audio. riff never changes your files.";
+const CAPTION: &str =
+    "3 s short-term loudness, 100 ms grid; values below -60 LUFS in the first bin";
+
+/// The in-memory row map the pane reads through its FidelityStore port.
+#[derive(Clone, Default)]
+struct SharedFidelityStore {
+    rows: Arc<Mutex<HashMap<TrackId, TrackFidelity>>>,
+    generation: StoreGeneration,
+}
+
+impl SharedFidelityStore {
+    fn store(&self, row: TrackFidelity) {
+        self.rows.lock_or_recover().insert(row.path.clone(), row);
+        self.generation.bump();
+    }
+
+    fn revision(&self) -> u64 {
+        self.generation.current()
+    }
+}
+
+impl FidelityStore for SharedFidelityStore {
+    fn upsert_fidelity_batch(&self, rows: &[TrackFidelity]) -> Result<(), StoreError> {
+        if rows.is_empty() {
+            return Ok(());
+        }
+        {
+            let mut stored = self.rows.lock_or_recover();
+            for row in rows {
+                stored.insert(row.path.clone(), row.clone());
+            }
+        }
+        self.generation.bump();
+        Ok(())
+    }
+
+    fn track_fidelity(&self, id: &TrackId) -> Result<Option<TrackFidelity>, StoreError> {
+        Ok(self.rows.lock_or_recover().get(id).cloned())
+    }
+
+    fn fidelity_generation(&self) -> StoreGeneration {
+        self.generation.clone()
+    }
+}
+
+fn probe_track(name: &str, id: &str, number: u32) -> Track {
+    Track::fresh_scan(
+        TrackId(id.to_owned()),
+        PathBuf::from(id),
+        TrackMetadata {
+            title: Some(format!("Probe {name}")),
+            artist: Some(ARTIST.to_owned()),
+            album: Some("Probe Album".to_owned()),
+            genre: Some("Ambient".to_owned()),
+            year: Some(2024),
+            track_number: Some(number),
+            ..TrackMetadata::default()
+        },
+        Some(Duration::from_secs(180)),
+        Some(44_100),
+        Some(2),
+        None,
+    )
+}
+
+fn base_facts(
+    codec: AudioCodec,
+    sample_rate: u32,
+    channels: u16,
+    bit_depth: Option<u16>,
+    bitrate_bps: Option<u64>,
+    integrity: IntegrityOutcome,
+) -> FidelityFacts {
+    FidelityFacts {
+        codec,
+        sample_rate,
+        channels,
+        bit_depth,
+        bitrate_bps,
+        loudness_lufs: None,
+        true_peak_dbtp: None,
+        sample_peak_dbfs: None,
+        loudness_range_lu: None,
+        plr_lu: None,
+        clipped_samples: 0,
+        clipped_runs: 0,
+        bandwidth_hz: None,
+        edge_db_per_octave: None,
+        dead_zone_share: None,
+        effective_bit_depth: None,
+        expected_frames: None,
+        decoded_frames: 0,
+        integrity,
+    }
+}
+
+fn row(
+    id: &str,
+    version: u32,
+    source_len: u64,
+    status: FidelityStatus,
+    facts: Option<FidelityFacts>,
+    error: Option<&str>,
+) -> TrackFidelity {
+    TrackFidelity {
+        path: TrackId(id.to_owned()),
+        analysis_version: version,
+        source_len,
+        source_mtime_nanos: 1,
+        status,
+        error: error.map(str::to_owned),
+        facts,
+        computed_at_nanos: 1,
+    }
+}
+
+fn ready_lossless(id: &str) -> TrackFidelity {
+    let mut facts = base_facts(
+        AudioCodec::Flac,
+        96_000,
+        2,
+        Some(24),
+        None,
+        IntegrityOutcome::Verified,
+    );
+    facts.loudness_lufs = Some(-14.2);
+    facts.true_peak_dbtp = Some(-0.4);
+    facts.loudness_range_lu = Some(6.1);
+    facts.plr_lu = Some(13.8);
+    facts.clipped_samples = 12;
+    facts.clipped_runs = 2;
+    facts.bandwidth_hz = Some(21_400.0);
+    facts.effective_bit_depth = Some(24);
+    row(
+        id,
+        FIDELITY_ANALYSIS_VERSION,
+        52_428_800,
+        FidelityStatus::Ready,
+        Some(facts),
+        None,
+    )
+}
+
+fn ready_lossy(id: &str) -> TrackFidelity {
+    let mut facts = base_facts(
+        AudioCodec::Mp3,
+        44_100,
+        2,
+        None,
+        Some(192_000),
+        IntegrityOutcome::NotApplicable,
+    );
+    facts.loudness_lufs = Some(-9.5);
+    facts.loudness_range_lu = Some(4.2);
+    facts.bandwidth_hz = None;
+    facts.effective_bit_depth = None;
+    row(
+        id,
+        FIDELITY_ANALYSIS_VERSION,
+        7_864_320,
+        FidelityStatus::Ready,
+        Some(facts),
+        None,
+    )
+}
+
+fn silent_row(id: &str) -> TrackFidelity {
+    let facts = base_facts(
+        AudioCodec::Flac,
+        44_100,
+        2,
+        Some(16),
+        None,
+        IntegrityOutcome::NoChecksum,
+    );
+    row(
+        id,
+        FIDELITY_ANALYSIS_VERSION,
+        4096,
+        FidelityStatus::Silent,
+        Some(facts),
+        None,
+    )
+}
+
+fn failed_row(id: &str) -> TrackFidelity {
+    row(
+        id,
+        FIDELITY_ANALYSIS_VERSION,
+        0,
+        FidelityStatus::Failed,
+        None,
+        Some("decode failed: unsupported header"),
+    )
+}
+
+fn stale_row(id: &str) -> TrackFidelity {
+    let mut row = ready_lossless(id);
+    row.analysis_version = FIDELITY_ANALYSIS_VERSION - 1;
+    row
+}
+
+/// The inspector answer for one Track, with the grid values varying so the
+/// image is not flat, and a histogram whose first and last bins stand out.
+fn inspection_result(id: &str, duration: f32, width: u16, height: u16) -> FidelityInspectResult {
+    let values: Vec<u8> = (0..usize::from(width) * usize::from(height))
+        .map(|i| u8::try_from((i * 37) % 256).unwrap())
+        .collect();
+    let mut histogram = vec![1_u16; 120];
+    histogram[0] = 5;
+    histogram[119] = 20;
+    FidelityInspectResult {
+        track_id: TrackId(id.to_owned()),
+        result: Ok(TrackInspection {
+            track_id: TrackId(id.to_owned()),
+            spectrogram: Spectrogram {
+                width,
+                height,
+                values,
+                max_frequency_hz: 24_000,
+                duration_secs: duration,
+            },
+            loudness_histogram: histogram,
+        }),
+    }
+}
+
+fn silent_inspection_result(id: &str) -> FidelityInspectResult {
+    let mut histogram = vec![0_u16; 120];
+    histogram[0] = 0;
+    FidelityInspectResult {
+        track_id: TrackId(id.to_owned()),
+        result: Ok(TrackInspection {
+            track_id: TrackId(id.to_owned()),
+            spectrogram: Spectrogram {
+                width: 1,
+                height: 256,
+                values: vec![0_u8; 256],
+                max_frequency_hz: 22_050,
+                duration_secs: 90.0,
+            },
+            loudness_histogram: histogram,
+        }),
+    }
+}
+
+fn max_inspection_result(id: &str) -> FidelityInspectResult {
+    FidelityInspectResult {
+        track_id: TrackId(id.to_owned()),
+        result: Ok(TrackInspection {
+            track_id: TrackId(id.to_owned()),
+            spectrogram: Spectrogram {
+                width: 1024,
+                height: 256,
+                values: vec![200_u8; 1024 * 256],
+                max_frequency_hz: 96_000,
+                duration_secs: 180.0,
+            },
+            loudness_histogram: vec![3_u16; 120],
+        }),
+    }
+}
+
+fn failure_inspection_result(id: &str, reason: &str) -> FidelityInspectResult {
+    FidelityInspectResult {
+        track_id: TrackId(id.to_owned()),
+        result: Err(LibraryError::Fidelity(reason.to_owned())),
+    }
+}
+
+#[component]
+fn FidelityPaneProbeApp() -> impl IntoElement {
+    let alpha = probe_track("Alpha", ALPHA, 1);
+    let beta = probe_track("Beta", BETA, 2);
+    let playback = Arc::new(Mutex::new(PlaybackSession::default()));
+    let (cmd_tx, cmd_rx) = unbounded::<PlaybackCommand>();
+    spawn_command_applier(
+        cmd_rx,
+        Arc::clone(&playback),
+        vec![alpha.id.clone(), beta.id.clone()],
+    );
+
+    let backend_events = Arc::new(Mutex::new(BackendEvents::default()));
+    let (_change_tx, change_rx) = unbounded::<StoreChanged>();
+    backend_events
+        .lock_or_recover()
+        .subscribe_to_backend_changes(change_rx);
+    let (_notice_tx, notice_rx) = unbounded::<String>();
+    backend_events
+        .lock_or_recover()
+        .subscribe_playback_notices(notice_rx);
+
+    let library = Arc::new(Mutex::new(LibrarySession::default()));
+    let settings_store = MockSettingsStore::default();
+    let preferences = Preferences::hydrate(
+        &playback,
+        &library,
+        &settings_store,
+        &ChannelTransport::new(unbounded::<PlaybackCommand>().0),
+    );
+
+    let store = SharedFidelityStore::default();
+    let query = MockLibraryQueryStore {
+        library: HashMap::from([
+            (alpha.id.clone(), alpha.clone()),
+            (beta.id.clone(), beta.clone()),
+        ]),
+        flat: vec![alpha.clone(), beta.clone()],
+        library_counts: riff_persistence::store::LibraryCounts {
+            tracks: 2,
+            artists: 1,
+            albums: 1,
+            genres: 1,
+        },
+        ..MockLibraryQueryStore::default()
+    };
+    let playlist_store = MockPlaylistStore::default();
+    let views = SessionViews::new(
+        Box::new(query),
+        Box::new(playlist_store.clone()),
+        Box::new(riff_persistence::test_support::StubFingerprintQueryStore::empty()),
+        Box::new(store.clone()),
+    );
+    let fidelity = RecordingFidelity::default();
+    let inspect = ScriptedFidelityInspect::default();
+
+    let runtime = AppRuntime {
+        playback,
+        library,
+        backend_events,
+        ui_transport: Box::new(ChannelTransport::new(cmd_tx)),
+        tray_transport: ChannelTransport::new(unbounded().0),
+        preferences,
+        scans: Box::new(MockScans::default()),
+        quit_flag: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        settings: Box::new(settings_store),
+        playlists: Box::new(playlist_store),
+        library_mutations: Box::new(MockLibraryMutationStore::new()),
+        session_views: views,
+        tag_edits: Box::new(FakeTagEdits::new()),
+        passes: Box::new(RecordingPasses::default()),
+        fingerprints: Box::new(RecordingFingerprints::default()),
+        fidelity: Arc::new(fidelity.clone()),
+        fidelity_inspect: Arc::new(inspect.clone()),
+        covers: Box::new(RecordingCovers::new()),
+        thumbnail_cache: Arc::new(StubThumbnailCache),
+    };
+
+    let model = stored(UiModel::new(runtime, None));
+    install(model);
+    let state = model.with(|m| m.signals());
+
+    let alpha_id = alpha.id.clone();
+    let beta_id = beta.id.clone();
+    let log = signal(String::new());
+    let log_line = log;
+    let submitted_handle = fidelity.clone();
+    let requests_handle = inspect.clone();
+
+    view()
+        .flex_1()
+        .flex_col()
+        .child(riff_gui_nsh::shell::install(model))
+        .child(probe_button("probe-select-alpha", {
+            let id = alpha_id.clone();
+            move || state.selection.set(Some(id.clone()))
+        }))
+        .child(probe_button("probe-select-beta", {
+            let id = beta_id.clone();
+            move || state.selection.set(Some(id.clone()))
+        }))
+        .child(probe_button("probe-select-none", move || {
+            state.selection.set(None);
+        }))
+        .child(probe_button("probe-select-album", move || {
+            state.selection.set(None);
+            let mut nav = state.nav.get();
+            nav.browser_path = vec![riff_backend::app::state::BrowserSelection::Album {
+                artist: ARTIST.to_owned(),
+                title: "Probe Album".to_owned(),
+            }];
+            state.nav.set(nav);
+        }))
+        .child(probe_button("probe-select-removed", {
+            move || {
+                let mut nav = state.nav.get();
+                nav.browser_path.clear();
+                state.nav.set(nav);
+                state.selection.set(Some(TrackId(REMOVED.to_owned())));
+            }
+        }))
+        .child(probe_button("probe-inspect-alpha", {
+            let id = alpha_id.clone();
+            move || riff_gui_nsh::screens::fidelity::inspect_track(model, state, id.clone())
+        }))
+        .child(probe_button("probe-analyze-alpha", {
+            let id = alpha_id.clone();
+            move || riff_gui_nsh::screens::fidelity::analyze_track(model, state, id.clone())
+        }))
+        .child(probe_button("probe-inspect-beta", {
+            let id = beta_id.clone();
+            move || riff_gui_nsh::screens::fidelity::inspect_track(model, state, id.clone())
+        }))
+        .child(probe_button("probe-analyze-beta", {
+            let id = beta_id.clone();
+            move || riff_gui_nsh::screens::fidelity::analyze_track(model, state, id.clone())
+        }))
+        .child(seed_button(
+            state,
+            store.clone(),
+            "probe-seed-ready-alpha",
+            alpha_id.clone(),
+            ready_lossless,
+        ))
+        .child(seed_button(
+            state,
+            store.clone(),
+            "probe-seed-lossy-alpha",
+            alpha_id.clone(),
+            ready_lossy,
+        ))
+        .child(seed_button(
+            state,
+            store.clone(),
+            "probe-seed-silent-alpha",
+            alpha_id.clone(),
+            silent_row,
+        ))
+        .child(seed_button(
+            state,
+            store.clone(),
+            "probe-seed-failed-alpha",
+            alpha_id.clone(),
+            failed_row,
+        ))
+        .child(seed_button(
+            state,
+            store.clone(),
+            "probe-seed-stale-alpha",
+            alpha_id.clone(),
+            stale_row,
+        ))
+        .child(seed_button(
+            state,
+            store.clone(),
+            "probe-seed-ready-beta",
+            beta_id.clone(),
+            ready_lossless,
+        ))
+        .child(seed_button(
+            state,
+            store.clone(),
+            "probe-seed-silent-beta",
+            beta_id.clone(),
+            silent_row,
+        ))
+        .child(serve_button(
+            &inspect,
+            "probe-serve-alpha",
+            inspection_result(ALPHA, 201.5, 8, 4),
+        ))
+        .child(serve_button(
+            &inspect,
+            "probe-serve-alpha-long",
+            inspection_result(ALPHA, 400.0, 8, 4),
+        ))
+        .child(serve_button(
+            &inspect,
+            "probe-serve-beta",
+            inspection_result(BETA, 90.0, 4, 4),
+        ))
+        .child(serve_button(
+            &inspect,
+            "probe-serve-silent-alpha",
+            silent_inspection_result(ALPHA),
+        ))
+        .child(serve_button(
+            &inspect,
+            "probe-serve-silent-beta",
+            silent_inspection_result(BETA),
+        ))
+        .child(serve_button(
+            &inspect,
+            "probe-serve-max-alpha",
+            max_inspection_result(ALPHA),
+        ))
+        .child(serve_button(
+            &inspect,
+            "probe-serve-fail-alpha",
+            failure_inspection_result(ALPHA, "decode failed: bad frame"),
+        ))
+        .child(probe_button("probe-report-ok", {
+            let fidelity = fidelity.clone();
+            move || {
+                fidelity.serve_report(riff_backend::app::fidelity_pass::FidelityReport {
+                    analyzed: 1,
+                    failed: 0,
+                    first_failure: None,
+                });
+            }
+        }))
+        .child(probe_button("probe-report-missing", {
+            let fidelity = fidelity.clone();
+            move || {
+                fidelity.serve_report(riff_backend::app::fidelity_pass::FidelityReport {
+                    analyzed: 0,
+                    failed: 0,
+                    first_failure: Some("Track is no longer in the Library".to_owned()),
+                });
+            }
+        }))
+        .child(probe_button("probe-read-submitted", move || {
+            let entries = submitted_handle.submitted.lock_or_recover();
+            let line = if entries.is_empty() {
+                "submitted:none".to_owned()
+            } else {
+                let ids: Vec<&str> = entries
+                    .iter()
+                    .map(|command| match command {
+                        FidelityCommand::Track(id) => short_id(id),
+                    })
+                    .collect();
+                format!("submitted:{}", ids.join(","))
+            };
+            log_line.set(line);
+        }))
+        .child(probe_button("probe-read-requests", move || {
+            let log_line = log_line;
+            let requests = requests_handle.requests();
+            let line = if requests.is_empty() {
+                "requests:none".to_owned()
+            } else {
+                let ids: Vec<&str> = requests.iter().map(short_id).collect();
+                format!("requests:{}", ids.join(","))
+            };
+            log_line.set(line);
+        }))
+        .child(text(move || log.get()).test_id("probe-log").role_label())
+        .child(probe_button("probe-palette-light", move || {
+            state.palette.set(Palette::light());
+        }))
+        .child(probe_button("probe-palette-dark-hc", move || {
+            state.palette.set(Palette::dark().high_contrast());
+        }))
+        .child(probe_button("probe-palette-light-hc", move || {
+            state.palette.set(Palette::light().high_contrast());
+        }))
+        .child(probe_button("probe-palette-dark", move || {
+            state.palette.set(Palette::dark());
+        }))
+}
+
+fn short_id(id: &TrackId) -> &str {
+    id.0.rsplit('/').next().unwrap_or(&id.0)
+}
+
+fn probe_button(id: &'static str, on_press: impl Fn() + 'static) -> impl IntoElement {
+    button().test_id(id).on_press(on_press).child(text(id))
+}
+
+fn seed_button(
+    state: UiState,
+    store: SharedFidelityStore,
+    test_id: &'static str,
+    id: TrackId,
+    build: fn(&str) -> TrackFidelity,
+) -> impl IntoElement {
+    probe_button(test_id, move || {
+        store.store(build(&id.0));
+        state.fidelity_revision.set(store.revision());
+    })
+}
+
+fn serve_button(
+    inspect: &ScriptedFidelityInspect,
+    test_id: &'static str,
+    result: FidelityInspectResult,
+) -> impl IntoElement {
+    let inspect = inspect.clone();
+    probe_button(test_id, move || inspect.serve(result.clone()))
+}
+
+fn probe_desktop() -> EngineConfig {
+    let mut config = EngineConfig::new(Root::of::<FidelityPaneProbeApp>());
+    config.environment.os = nsh_core::platform::Os::Windows;
+    // Tall enough for the full report and the probe's button column.
+    config.viewport = size(px(1280.0), px(2400.0));
+    config
+}
+
+fn start_probe() -> Headless {
+    let mut app = Headless::start(probe_desktop()).unwrap();
+    app.wait_for("id:track-list").unwrap();
+    app
+}
+
+/// Open the Fidelity pane from the right rail when it is folded.
+fn open_fidelity(app: &mut Headless) {
+    if !app.screen().matches("id:fidelity-pane").unwrap_or(false) {
+        app.press("id:rail-tab-fidelity").unwrap();
+        app.wait_for("id:fidelity-pane").unwrap();
+    }
+}
+
+fn wait_value(app: &mut Headless, row: usize, value: &str) {
+    let selector = format!("id:fidelity-row >> nth={row} >> text:{value}");
+    app.wait_for(&selector)
+        .unwrap_or_else(|_| panic!("expected Fidelity row {row} to read {value:?}"));
+}
+
+fn wait_label(app: &mut Headless, row: usize, label: &str) {
+    let selector = format!("id:fidelity-row >> nth={row} >> text:{label}");
+    app.wait_for(&selector)
+        .unwrap_or_else(|_| panic!("expected Fidelity row {row} to be labelled {label:?}"));
+}
+
+/// Wait for the text view `selector` names to hold `expected`. Selectors do
+/// not match a view against itself after `>>`, so a text view's own copy is
+/// read from its laid-out node rather than searched inside itself.
+fn wait_text(app: &mut Headless, selector: &str, expected: &str) {
+    let selector_owned = selector.to_owned();
+    let expected_owned = expected.to_owned();
+    let what = format!("{selector} to read {expected:?}");
+    app.wait_until(&what, Duration::from_secs(5), move |screen| {
+        id_text(screen, &selector_owned).as_deref() == Some(expected_owned.as_str())
+    })
+    .unwrap_or_else(|error| panic!("{error}"));
+}
+
+fn id_text(screen: &nsh_testing::Screen, selector: &str) -> Option<String> {
+    let id = screen.id(selector).ok()?;
+    screen
+        .layout_nodes()
+        .into_iter()
+        .find(|node| node.id == id)
+        .and_then(|node| node.text)
+        .map(|text| text.text.text.clone())
+}
+
+fn row_count(app: &Headless) -> usize {
+    app.screen().count("id:fidelity-row").unwrap_or(0)
+}
+
+fn has_label(app: &Headless, label: &str) -> bool {
+    app.screen()
+        .matches(&format!("id:fidelity-rows >> text:{label}"))
+        .unwrap_or(false)
+}
+
+fn bounds_of(app: &Headless, id: NodeId) -> (f32, f32, f32, f32) {
+    let node = app
+        .screen()
+        .layout_nodes()
+        .into_iter()
+        .find(|node| node.id == id)
+        .expect("the target lays out");
+    let origin = node.bounds.origin;
+    (
+        origin.x.0,
+        origin.y.0,
+        origin.x.0 + node.bounds.size.width.0,
+        origin.y.0 + node.bounds.size.height.0,
+    )
+}
+
+fn read_log(app: &mut Headless, button_id: &str, expected: &str) {
+    if app
+        .screen()
+        .matches(&format!("text:{expected}"))
+        .unwrap_or(false)
+    {
+        return;
+    }
+    app.press(button_id).unwrap();
+    if app.wait_for(&format!("text:{expected}")).is_err() {
+        panic!(
+            "expected probe log {expected:?}, actual {:?}",
+            text_of(app, "id:probe-log")
+        );
+    }
+}
+
+#[test]
+fn ready_report_shows_every_measured_row_with_definition_tooltips() {
+    let mut app = start_probe();
+    app.press("id:probe-seed-ready-alpha").unwrap();
+    app.press("id:probe-select-alpha").unwrap();
+    open_fidelity(&mut app);
+    app.wait_for("id:fidelity-report").unwrap();
+    wait_text(&mut app, "id:fidelity-track-title", "Probe Alpha");
+    wait_text(&mut app, "id:fidelity-track-artist", "Probe Artist");
+
+    assert_eq!(row_count(&app), 10, "Ready shows all ten measured rows");
+    let expected = [
+        ("Format", "FLAC \u{b7} 24-bit \u{b7} 96 kHz \u{b7} stereo"),
+        ("Loudness", "-14.2 LUFS"),
+        ("True peak", "-0.4 dBTP"),
+        ("Loudness range", "6.1 LU"),
+        ("Peak to loudness", "13.8 LU"),
+        ("Clipping", "12 samples, 2 runs"),
+        ("Bandwidth", "21.4 kHz"),
+        ("Effective bit depth", "24-bit"),
+        ("Integrity", "Checksum verified"),
+        ("File size and duration", "50.0 MB \u{b7} Not measured"),
+    ];
+    for (index, (label, value)) in expected.iter().enumerate() {
+        wait_label(&mut app, index, label);
+        wait_value(&mut app, index, value);
+    }
+
+    // Every row carries its short definition in the shared tooltip visuals.
+    let definitions = [
+        "Codec, declared bit depth, lossy bitrate, sample rate and channels.",
+        "Integrated loudness (BS.1770-4 gated) in LUFS.",
+        "Maximum true peak across channels in dBTP.",
+        "Loudness range in LU; not dynamic range or crest factor.",
+        "True peak minus integrated loudness, in LU.",
+        "Samples at or above full scale and runs of three or more clipped samples; lossless codecs only.",
+        "Highest frequency within 60 dB of the average spectrum peak.",
+        "Bit depth the decoded samples actually use.",
+        "Container checksum result for the decoded audio.",
+        "Source file size and decoded audio length.",
+    ];
+    for (index, definition) in definitions.iter().enumerate() {
+        let value = format!("id:fidelity-row >> nth={index} >> id:fidelity-row-value");
+        app.hover(&value).unwrap();
+        app.wait_for(&format!("id:fidelity-row-tooltip >> text:{definition}"))
+            .unwrap_or_else(|_| panic!("row {index} definition tooltip did not show"));
+    }
+    // Leave the pointer off the rows so later assertions read clean state.
+    app.press("id:probe-select-alpha").unwrap();
+
+    wait_text(&mut app, "id:fidelity-footer", FOOTER);
+    app.wait_for("id:fidelity-inspector-loading").unwrap();
+    read_log(
+        &mut app,
+        "probe-read-requests",
+        &format!("requests:{}", short_id(&TrackId(ALPHA.to_owned()))),
+    );
+}
+
+#[test]
+fn lossy_ready_reads_not_measured_and_clipping_not_applicable() {
+    let mut app = start_probe();
+    app.press("id:probe-seed-lossy-alpha").unwrap();
+    app.press("id:probe-select-alpha").unwrap();
+    open_fidelity(&mut app);
+    app.wait_for("id:fidelity-report").unwrap();
+
+    wait_value(
+        &mut app,
+        0,
+        "MP3 \u{b7} 192 kbps \u{b7} 44.1 kHz \u{b7} stereo",
+    );
+    wait_label(&mut app, 1, "Loudness");
+    wait_value(&mut app, 1, "-9.5 LUFS");
+    wait_label(&mut app, 2, "True peak");
+    wait_value(&mut app, 2, "Not measured");
+    wait_label(&mut app, 3, "Loudness range");
+    wait_value(&mut app, 3, "4.2 LU");
+    wait_label(&mut app, 4, "Peak to loudness");
+    wait_value(&mut app, 4, "Not measured");
+    wait_label(&mut app, 5, "Clipping");
+    wait_value(&mut app, 5, "Not applicable");
+    wait_label(&mut app, 6, "Bandwidth");
+    wait_value(&mut app, 6, "Not measured");
+    wait_label(&mut app, 7, "Effective bit depth");
+    wait_value(&mut app, 7, "Not measured");
+    wait_label(&mut app, 8, "Integrity");
+    wait_value(&mut app, 8, "Not applicable");
+    // Never a zero or -Infinity for an undefined measurement.
+    let texts = app.screen().texts().join("\n");
+    assert!(!texts.contains("-Infinity"), "no -Infinity is shown");
+    assert!(!texts.contains("-inf"), "no -inf is shown");
+}
+
+#[test]
+fn silent_report_keeps_file_rows_and_zeroed_visuals_without_signal_rows() {
+    let mut app = start_probe();
+    app.press("id:probe-seed-silent-alpha").unwrap();
+    app.press("id:probe-select-alpha").unwrap();
+    open_fidelity(&mut app);
+    app.wait_for("id:fidelity-report").unwrap();
+    app.press("id:probe-serve-silent-alpha").unwrap();
+    app.wait_for("id:fidelity-spectrogram-image").unwrap();
+
+    assert_eq!(
+        row_count(&app),
+        3,
+        "Silent keeps Format, Integrity and File size and duration"
+    );
+    wait_label(&mut app, 0, "Format");
+    wait_value(
+        &mut app,
+        0,
+        "FLAC \u{b7} 16-bit \u{b7} 44.1 kHz \u{b7} stereo",
+    );
+    wait_label(&mut app, 1, "Integrity");
+    wait_value(&mut app, 1, "No checksum");
+    wait_label(&mut app, 2, "File size and duration");
+    wait_value(&mut app, 2, "4.0 KB \u{b7} 1:30");
+    for absent in [
+        "Loudness",
+        "True peak",
+        "Loudness range",
+        "Peak to loudness",
+        "Clipping",
+        "Bandwidth",
+        "Effective bit depth",
+    ] {
+        assert!(!has_label(&app, absent), "Silent omits {absent}");
+    }
+    wait_text(&mut app, "id:fidelity-freq-max", "22.1 kHz");
+    wait_text(&mut app, "id:fidelity-freq-min", "0 kHz");
+    wait_text(&mut app, "id:fidelity-time-max", "1:30");
+    assert_eq!(
+        app.screen().count("id:fidelity-histogram-bar").unwrap(),
+        120,
+        "the zeroed histogram still draws 120 bars"
+    );
+    wait_text(&mut app, "id:fidelity-histogram-caption", CAPTION);
+}
+
+#[test]
+fn failed_row_shows_the_stored_reason_without_rows_or_automatic_retry() {
+    let mut app = start_probe();
+    app.press("id:probe-seed-failed-alpha").unwrap();
+    app.press("id:probe-select-alpha").unwrap();
+    open_fidelity(&mut app);
+    app.wait_for("id:fidelity-report").unwrap();
+    app.wait_for("id:fidelity-failed").unwrap();
+    wait_text(
+        &mut app,
+        "id:fidelity-failed-reason",
+        "decode failed: unsupported header",
+    );
+    wait_text(&mut app, "id:fidelity-track-title", "Probe Alpha");
+    assert_eq!(row_count(&app), 0, "Failed shows no measured rows");
+    assert_eq!(
+        app.screen()
+            .count("id:fidelity-spectrogram-image")
+            .unwrap_or(0),
+        0
+    );
+    // The pane gives it time: nothing retries the analysis or the inspector.
+    app.wait(Duration::from_millis(120)).unwrap();
+    read_log(&mut app, "probe-read-submitted", "submitted:none");
+    read_log(&mut app, "probe-read-requests", "requests:none");
+}
+
+#[test]
+fn unanalyzed_followed_selection_does_not_submit_and_explicit_open_analyzes() {
+    let mut app = start_probe();
+    app.press("id:probe-select-alpha").unwrap();
+    open_fidelity(&mut app);
+    app.wait_for("id:fidelity-unanalyzed").unwrap();
+    app.wait_for("id:fidelity-unanalyzed >> text:Not analyzed")
+        .unwrap();
+    assert_eq!(row_count(&app), 0);
+    app.wait(Duration::from_millis(120)).unwrap();
+    read_log(&mut app, "probe-read-submitted", "submitted:none");
+
+    // Explicit open with no current Passport submits analysis and analyzes.
+    app.press("id:probe-inspect-alpha").unwrap();
+    app.wait_for("id:fidelity-analyzing").unwrap();
+    read_log(&mut app, "probe-read-submitted", "submitted:alpha.flac");
+    read_log(&mut app, "probe-read-requests", "requests:none");
+
+    // The row lands on the new fidelity revision: facts show and the pane
+    // requests inspector data.
+    app.press("id:probe-seed-ready-alpha").unwrap();
+    app.wait_for("id:fidelity-row").unwrap();
+    wait_value(
+        &mut app,
+        0,
+        "FLAC \u{b7} 24-bit \u{b7} 96 kHz \u{b7} stereo",
+    );
+    app.wait_for("id:fidelity-inspector-loading").unwrap();
+    read_log(&mut app, "probe-read-requests", "requests:alpha.flac");
+    assert_eq!(
+        app.screen()
+            .count("id:fidelity-spectrogram-image")
+            .unwrap_or(0),
+        0,
+        "the visual parts wait for the inspector result"
+    );
+    app.press("id:probe-serve-alpha").unwrap();
+    app.wait_for("id:fidelity-spectrogram-image").unwrap();
+}
+
+#[test]
+fn explicit_inspect_shows_current_passport_immediately_and_requests_inspector() {
+    let mut app = start_probe();
+    app.press("id:probe-seed-ready-alpha").unwrap();
+    app.press("id:probe-inspect-alpha").unwrap();
+    app.wait_for("id:fidelity-pane").unwrap();
+    app.wait_for("id:fidelity-report").unwrap();
+    assert!(
+        app.screen().selected("id:rail-tab-fidelity").unwrap(),
+        "explicit open activates the Fidelity tab"
+    );
+    wait_value(
+        &mut app,
+        0,
+        "FLAC \u{b7} 24-bit \u{b7} 96 kHz \u{b7} stereo",
+    );
+    read_log(&mut app, "probe-read-submitted", "submitted:none");
+    read_log(&mut app, "probe-read-requests", "requests:alpha.flac");
+    app.wait_for("id:fidelity-inspector-loading").unwrap();
+}
+
+#[test]
+fn stale_version_row_counts_as_unanalyzed_for_follow_and_explicit_open() {
+    let mut app = start_probe();
+    app.press("id:probe-seed-stale-alpha").unwrap();
+    app.press("id:probe-select-alpha").unwrap();
+    open_fidelity(&mut app);
+    app.wait_for("id:fidelity-unanalyzed").unwrap();
+    assert_eq!(
+        row_count(&app),
+        0,
+        "a stale-version row shows no measured rows"
+    );
+
+    app.press("id:probe-inspect-alpha").unwrap();
+    app.wait_for("id:fidelity-analyzing").unwrap();
+    read_log(&mut app, "probe-read-submitted", "submitted:alpha.flac");
+    assert_eq!(
+        app.screen().count("id:fidelity-unanalyzed").unwrap_or(0),
+        0,
+        "analyzing replaces the unanalyzed content"
+    );
+}
+
+#[test]
+fn analyze_submits_unconditionally_and_shows_analyzing_until_the_new_row_lands() {
+    let mut app = start_probe();
+    app.press("id:probe-seed-ready-alpha").unwrap();
+    app.press("id:probe-select-alpha").unwrap();
+    app.press("id:probe-analyze-alpha").unwrap();
+    app.wait_for("id:fidelity-pane").unwrap();
+    app.wait_for("id:fidelity-analyzing").unwrap();
+    assert!(app.screen().selected("id:rail-tab-fidelity").unwrap());
+    read_log(&mut app, "probe-read-submitted", "submitted:alpha.flac");
+    assert_eq!(
+        row_count(&app),
+        0,
+        "the old facts are replaced by the analyzing state"
+    );
+    assert_eq!(
+        app.screen()
+            .count("id:fidelity-spectrogram-image")
+            .unwrap_or(0),
+        0
+    );
+
+    // The new row lands on a newer fidelity revision.
+    app.press("id:probe-seed-ready-alpha").unwrap();
+    app.wait_for("id:fidelity-row").unwrap();
+    read_log(&mut app, "probe-read-requests", "requests:alpha.flac");
+}
+
+#[test]
+fn a_worker_report_settles_analyzing_with_its_failure_reason() {
+    let mut app = start_probe();
+    app.press("id:probe-select-alpha").unwrap();
+    open_fidelity(&mut app);
+    app.press("id:probe-analyze-alpha").unwrap();
+    app.wait_for("id:fidelity-analyzing").unwrap();
+    app.press("id:probe-report-missing").unwrap();
+    app.wait_for("id:fidelity-failed").unwrap();
+    wait_text(
+        &mut app,
+        "id:fidelity-failed-reason",
+        "Track is no longer in the Library",
+    );
+    assert_eq!(
+        row_count(&app),
+        0,
+        "no numeric rows for a settled analysis failure"
+    );
+}
+
+#[test]
+fn following_selection_never_auto_opens_switches_tabs_or_submits() {
+    let mut app = start_probe();
+    app.wait_for("id:track-row").unwrap();
+    // Folded Fidelity on the active right tab: selection moves keep it
+    // folded and keep the active tab.
+    app.press("id:rail-tab-fidelity").unwrap();
+    app.wait_for("id:fidelity-pane").unwrap();
+    app.press("id:rail-tab-fidelity").unwrap();
+    app.wait_for_gone("id:fidelity-pane", Duration::from_secs(2))
+        .unwrap();
+    app.press("id:track-row >> nth=0").unwrap();
+    app.wait_for("id:track-row >> nth=0 >> text:Probe Alpha")
+        .unwrap();
+    assert_eq!(app.screen().count("id:fidelity-pane").unwrap_or(0), 0);
+    assert!(app.screen().selected("id:rail-tab-fidelity").unwrap());
+    app.press("id:track-row >> nth=1").unwrap();
+    app.wait_for("id:track-row >> nth=1 >> text:Probe Beta")
+        .unwrap();
+    assert_eq!(app.screen().count("id:fidelity-pane").unwrap_or(0), 0);
+    assert!(app.screen().selected("id:rail-tab-fidelity").unwrap());
+    read_log(&mut app, "probe-read-submitted", "submitted:none");
+
+    // Open Fidelity follows the selection in place and stays on its tab.
+    app.press("id:rail-tab-fidelity").unwrap();
+    app.wait_for("id:fidelity-pane").unwrap();
+    app.wait_for("id:fidelity-unanalyzed").unwrap();
+    app.press("id:track-row >> nth=0").unwrap();
+    wait_text(&mut app, "id:fidelity-track-title", "Probe Alpha");
+    app.wait_for("id:fidelity-unanalyzed").unwrap();
+    app.press("id:track-row >> nth=1").unwrap();
+    wait_text(&mut app, "id:fidelity-track-title", "Probe Beta");
+    app.wait_for("id:fidelity-unanalyzed").unwrap();
+    assert!(app.screen().selected("id:rail-tab-fidelity").unwrap());
+    assert!(app.screen().selected("id:rail-tab-library").unwrap());
+    read_log(&mut app, "probe-read-submitted", "submitted:none");
+    read_log(&mut app, "probe-read-requests", "requests:none");
+}
+
+#[test]
+fn placeholder_shows_for_no_selection_entity_selection_and_unsupported_views() {
+    let mut app = start_probe();
+    open_fidelity(&mut app);
+    app.wait_for("id:fidelity-placeholder").unwrap();
+    assert_eq!(
+        text_of(&app, "id:fidelity-placeholder"),
+        "Select track",
+        "the standard placeholder copy"
+    );
+
+    app.press("id:probe-select-album").unwrap();
+    app.wait_for("id:fidelity-placeholder").unwrap();
+    assert_eq!(row_count(&app), 0, "an entity selection has no report");
+
+    app.press("id:probe-select-alpha").unwrap();
+    app.wait_for("id:fidelity-unanalyzed").unwrap();
+
+    app.press("id:rail-tab-settings").unwrap();
+    app.wait_for("id:settings-library").unwrap();
+    app.wait_for("id:fidelity-placeholder").unwrap();
+    assert_eq!(
+        app.screen().count("id:fidelity-pane").unwrap(),
+        1,
+        "the pane stays mounted on an unsupported view"
+    );
+    app.press("id:rail-tab-library").unwrap();
+    app.wait_for("id:track-list").unwrap();
+    app.wait_for("id:fidelity-unanalyzed").unwrap();
+}
+
+fn text_of(app: &Headless, selector: &str) -> String {
+    id_text(app.screen(), selector).unwrap_or_default()
+}
+
+#[test]
+fn removed_track_shows_the_empty_state_and_its_close_folds_the_pane() {
+    let mut app = start_probe();
+    app.press("id:probe-seed-ready-alpha").unwrap();
+    app.press("id:probe-select-alpha").unwrap();
+    open_fidelity(&mut app);
+    app.wait_for("id:fidelity-report").unwrap();
+
+    app.press("id:probe-select-removed").unwrap();
+    app.wait_for("id:fidelity-removed").unwrap();
+    app.wait_for("id:fidelity-removed >> text:Track removed")
+        .unwrap();
+    app.wait_for("id:fidelity-removed >> text:Track is no longer in the library.")
+        .unwrap();
+    assert_eq!(row_count(&app), 0);
+    assert_eq!(
+        app.screen()
+            .count("id:fidelity-spectrogram-image")
+            .unwrap_or(0),
+        0
+    );
+
+    app.press("id:fidelity-removed-close").unwrap();
+    app.wait_for_gone("id:fidelity-pane", Duration::from_secs(2))
+        .unwrap();
+    assert!(
+        app.screen().selected("id:rail-tab-fidelity").unwrap(),
+        "the close action folds the pane without switching the right tab"
+    );
+}
+
+#[test]
+fn spectrogram_axes_legend_scale_and_distribution_follow_the_spec() {
+    let mut app = start_probe();
+    app.press("id:probe-seed-ready-alpha").unwrap();
+    app.press("id:probe-select-alpha").unwrap();
+    open_fidelity(&mut app);
+    app.press("id:probe-serve-alpha").unwrap();
+    app.wait_for("id:fidelity-spectrogram-image").unwrap();
+
+    // Readable axes and legend.
+    wait_text(&mut app, "id:fidelity-freq-max", "24 kHz");
+    wait_text(&mut app, "id:fidelity-freq-mid", "12 kHz");
+    wait_text(&mut app, "id:fidelity-freq-min", "0 kHz");
+    wait_text(&mut app, "id:fidelity-time-min", "0:00");
+    wait_text(&mut app, "id:fidelity-time-max", "3:21");
+    wait_text(&mut app, "id:fidelity-legend-min", "-90 dBFS");
+    wait_text(&mut app, "id:fidelity-legend-max", "0 dBFS");
+    assert_eq!(
+        app.screen().count("id:fidelity-legend-swatch").unwrap(),
+        8,
+        "the legend draws the ramp's eight stops"
+    );
+
+    // The image is monochrome and scaled to the pane's inner width at a fixed
+    // height; the pane frame stays 300 px.
+    let image = app.screen().id("id:fidelity-spectrogram-image").unwrap();
+    app.wait_for("label:/^Spectrogram from 0 kHz to 24 kHz over 3:21$/")
+        .unwrap();
+    let pane = bounds_of(&app, app.screen().id("id:fidelity-pane").unwrap());
+    let chart = bounds_of(
+        &app,
+        app.screen().id("id:fidelity-spectrogram-chart").unwrap(),
+    );
+    let image_bounds = bounds_of(&app, image);
+    assert!((pane.2 - pane.0 - tokens::INSPECTOR_WIDTH).abs() < 0.5);
+    assert!(
+        (image_bounds.3 - image_bounds.1 - tokens::FIDELITY_SPECTROGRAM_H).abs() < 1.5,
+        "the image keeps its fixed display height"
+    );
+    assert!(
+        (chart.2
+            - chart.0
+            - (tokens::INSPECTOR_WIDTH - tokens::BORDER_HAIRLINE - 2.0 * tokens::SPACE_LG))
+            .abs()
+            < 1.5,
+        "the chart spans the pane's inner width: {chart:?} vs pane {pane:?}"
+    );
+    assert!(
+        image_bounds.0 > pane.0 && (image_bounds.2 - chart.2).abs() < 1.5,
+        "the image fills the chart's inner width up to its right edge"
+    );
+    assert!(
+        image_bounds.2 - image_bounds.0 > 150.0,
+        "the image fills the chart's remaining width"
+    );
+
+    // The loudness distribution has 120 ordinary-view bars across -60..0,
+    // its exact caption, and no LRA wording or bracket.
+    assert_eq!(
+        app.screen().count("id:fidelity-histogram-bar").unwrap(),
+        120
+    );
+    wait_text(&mut app, "id:fidelity-histogram-caption", CAPTION);
+    wait_text(&mut app, "id:fidelity-histogram-min", "-60 LUFS");
+    wait_text(&mut app, "id:fidelity-histogram-max", "0 LUFS");
+    let texts = app.screen().texts().join("\n");
+    assert!(
+        !texts.contains("LRA"),
+        "the distribution is not labelled LRA and has no LRA bracket"
+    );
+    // The last bar is 20/20 of the field and the first is 5/20.
+    let mut heights = Vec::with_capacity(120);
+    for index in 0..120 {
+        let id = app
+            .screen()
+            .id(&format!("id:fidelity-histogram-bar >> nth={index}"))
+            .unwrap();
+        let (_, y0, _, y1) = bounds_of(&app, id);
+        heights.push(y1 - y0);
+    }
+    assert_eq!(heights.len(), 120);
+    assert!(
+        (heights[119] - tokens::FIDELITY_HISTOGRAM_H).abs() < 1.0,
+        "the tallest bar fills the field"
+    );
+    assert!(
+        (heights[0] - tokens::FIDELITY_HISTOGRAM_H / 4.0).abs() < 1.0,
+        "the first bar reflects its count"
+    );
+
+    wait_text(&mut app, "id:fidelity-footer", FOOTER);
+    // The duration row now reads the inspector duration.
+    wait_value(&mut app, 9, "50.0 MB \u{b7} 3:21");
+}
+
+#[test]
+fn the_data_area_stays_monochrome_in_every_palette_mode() {
+    let mut app = start_probe();
+    app.press("id:probe-seed-ready-alpha").unwrap();
+    app.press("id:probe-select-alpha").unwrap();
+    open_fidelity(&mut app);
+    app.press("id:probe-serve-alpha").unwrap();
+    app.wait_for("id:fidelity-spectrogram-image").unwrap();
+
+    let modes: [(&str, &str, Palette); 4] = [
+        ("probe-palette-dark", "dark", Palette::dark()),
+        ("probe-palette-light", "light", Palette::light()),
+        (
+            "probe-palette-dark-hc",
+            "high-contrast dark",
+            Palette::dark().high_contrast(),
+        ),
+        (
+            "probe-palette-light-hc",
+            "high-contrast light",
+            Palette::light().high_contrast(),
+        ),
+    ];
+    for (button, name, palette) in modes {
+        app.press(button).unwrap();
+        // The legend swatch is the ramp's first stop and the bars use ink_2.
+        let swatch = app
+            .screen()
+            .view_style("id:fidelity-legend-swatch >> nth=0")
+            .unwrap()
+            .unwrap();
+        let expected = u32::from(spectrogram_ink(&palette, 0).to_rgb());
+        assert_eq!(
+            swatch.background_color,
+            Some(expected),
+            "{name}: the legend reads the palette's ink ramp"
+        );
+        let bar = app
+            .screen()
+            .view_style("id:fidelity-histogram-bar >> nth=0")
+            .unwrap()
+            .unwrap();
+        let expected_bar = u32::from(palette.ink_2.to_rgb());
+        assert_eq!(
+            bar.background_color,
+            Some(expected_bar),
+            "{name}: the distribution uses ink, never amber or a status colour"
+        );
+        for forbidden in [
+            palette.brand_primary,
+            palette.warning,
+            palette.success,
+            palette.error,
+            palette.info,
+        ] {
+            assert_ne!(
+                swatch.background_color,
+                Some(u32::from(forbidden.to_rgb())),
+                "{name}: the data area never wears brand or status ink"
+            );
+            assert_ne!(
+                bar.background_color,
+                Some(u32::from(forbidden.to_rgb())),
+                "{name}: the data area never wears brand or status ink"
+            );
+        }
+    }
+}
+
+#[test]
+fn inspector_loading_failure_and_result_states_keep_the_facts_visible() {
+    let mut app = start_probe();
+    app.press("id:probe-seed-ready-alpha").unwrap();
+    app.press("id:probe-select-alpha").unwrap();
+    open_fidelity(&mut app);
+    app.wait_for("id:fidelity-row").unwrap();
+    app.wait_for("id:fidelity-inspector-loading").unwrap();
+    assert_eq!(row_count(&app), 10, "facts stay visible while loading");
+
+    app.press("id:probe-serve-fail-alpha").unwrap();
+    app.wait_for("id:fidelity-inspector-error").unwrap();
+    wait_text(
+        &mut app,
+        "id:fidelity-inspector-error-reason",
+        "Fidelity error: decode failed: bad frame",
+    );
+    assert_eq!(
+        row_count(&app),
+        10,
+        "facts stay visible on inspector failure"
+    );
+    assert_eq!(
+        app.screen()
+            .count("id:fidelity-spectrogram-image")
+            .unwrap_or(0),
+        0
+    );
+
+    // An explicit inspect replaces the failure with a fresh loading state,
+    // and the result replaces it with visuals.
+    app.press("id:probe-inspect-alpha").unwrap();
+    app.wait_for("id:fidelity-inspector-loading").unwrap();
+    app.wait_for_gone("id:fidelity-inspector-error", Duration::from_secs(2))
+        .unwrap();
+    app.press("id:probe-serve-alpha").unwrap();
+    app.wait_for("id:fidelity-spectrogram-image").unwrap();
+    wait_text(&mut app, "id:fidelity-time-max", "3:21");
+}
+
+#[test]
+fn a_new_inspection_replaces_the_old_and_stale_track_results_are_dropped() {
+    let mut app = start_probe();
+    app.press("id:probe-seed-ready-alpha").unwrap();
+    app.press("id:probe-seed-ready-beta").unwrap();
+    app.press("id:probe-select-alpha").unwrap();
+    open_fidelity(&mut app);
+    app.press("id:probe-serve-alpha").unwrap();
+    app.wait_for("id:fidelity-spectrogram-image").unwrap();
+    wait_text(&mut app, "id:fidelity-time-max", "3:21");
+
+    // A new inspection drops the old image while loading, then replaces it.
+    app.press("id:probe-inspect-alpha").unwrap();
+    app.wait_for("id:fidelity-inspector-loading").unwrap();
+    app.wait_for_gone("id:fidelity-spectrogram-image", Duration::from_secs(2))
+        .unwrap();
+    app.press("id:probe-serve-alpha-long").unwrap();
+    app.wait_for("id:fidelity-spectrogram-image").unwrap();
+    wait_text(&mut app, "id:fidelity-time-max", "6:40");
+    assert_ne!(
+        id_text(app.screen(), "id:fidelity-time-max").as_deref(),
+        Some("3:21"),
+        "the previous inspection's duration is gone"
+    );
+
+    // Moving to Beta requests Beta; a result tagged Alpha is dropped.
+    app.press("id:probe-select-beta").unwrap();
+    wait_text(&mut app, "id:fidelity-track-title", "Probe Beta");
+    app.wait_for("id:fidelity-inspector-loading").unwrap();
+    app.wait_for_gone("id:fidelity-spectrogram-image", Duration::from_secs(2))
+        .unwrap();
+    app.press("id:probe-serve-alpha").unwrap();
+    app.wait(Duration::from_millis(120)).unwrap();
+    app.wait_for("id:fidelity-inspector-loading").unwrap();
+    assert_eq!(
+        app.screen()
+            .count("id:fidelity-spectrogram-image")
+            .unwrap_or(0),
+        0,
+        "a stale Track's result is dropped"
+    );
+    app.press("id:probe-serve-beta").unwrap();
+    app.wait_for("id:fidelity-spectrogram-image").unwrap();
+    wait_text(&mut app, "id:fidelity-time-max", "1:30");
+    read_log(
+        &mut app,
+        "probe-read-requests",
+        "requests:alpha.flac,alpha.flac,beta.mp3",
+    );
+}
+
+#[test]
+fn folding_leaving_fidelity_or_changing_track_drops_the_pair_and_re_requests() {
+    let mut app = start_probe();
+    app.press("id:probe-seed-ready-alpha").unwrap();
+    app.press("id:probe-seed-ready-beta").unwrap();
+    app.press("id:probe-select-alpha").unwrap();
+    open_fidelity(&mut app);
+    app.press("id:probe-serve-alpha").unwrap();
+    app.wait_for("id:fidelity-spectrogram-image").unwrap();
+
+    // Folding the pane through its close drops the held pair; reopening asks
+    // the inspector again and shows loading until the new result arrives.
+    app.press("id:fidelity-close").unwrap();
+    app.wait_for_gone("id:fidelity-pane", Duration::from_secs(2))
+        .unwrap();
+    app.press("id:rail-tab-fidelity").unwrap();
+    app.wait_for("id:fidelity-pane").unwrap();
+    app.wait_for("id:fidelity-inspector-loading").unwrap();
+    assert_eq!(
+        app.screen()
+            .count("id:fidelity-spectrogram-image")
+            .unwrap_or(0),
+        0,
+        "the old pair was dropped on fold"
+    );
+    app.press("id:probe-serve-alpha").unwrap();
+    app.wait_for("id:fidelity-spectrogram-image").unwrap();
+    read_log(
+        &mut app,
+        "probe-read-requests",
+        "requests:alpha.flac,alpha.flac",
+    );
+
+    // Leaving Fidelity for Properties drops the pair; returning re-requests.
+    app.press("id:rail-tab-properties").unwrap();
+    app.wait_for("id:inspector").unwrap();
+    app.press("id:rail-tab-fidelity").unwrap();
+    app.wait_for("id:fidelity-pane").unwrap();
+    app.wait_for("id:fidelity-inspector-loading").unwrap();
+    assert_eq!(
+        app.screen()
+            .count("id:fidelity-spectrogram-image")
+            .unwrap_or(0),
+        0
+    );
+
+    // Changing the selected Track drops the old pair at once.
+    app.press("id:probe-select-beta").unwrap();
+    wait_text(&mut app, "id:fidelity-track-title", "Probe Beta");
+    wait_value(
+        &mut app,
+        0,
+        "FLAC \u{b7} 24-bit \u{b7} 96 kHz \u{b7} stereo",
+    );
+    app.wait_for("id:fidelity-inspector-loading").unwrap();
+    assert_eq!(
+        app.screen()
+            .count("id:fidelity-spectrogram-image")
+            .unwrap_or(0),
+        0
+    );
+    app.press("id:probe-serve-alpha").unwrap();
+    app.wait(Duration::from_millis(120)).unwrap();
+    assert_eq!(
+        app.screen()
+            .count("id:fidelity-spectrogram-image")
+            .unwrap_or(0),
+        0,
+        "a stale Track's result is dropped"
+    );
+    app.wait_for("id:fidelity-inspector-loading").unwrap();
+    app.press("id:probe-serve-beta").unwrap();
+    app.wait_for("id:fidelity-spectrogram-image").unwrap();
+    wait_text(&mut app, "id:fidelity-time-max", "1:30");
+    read_log(
+        &mut app,
+        "probe-read-requests",
+        "requests:alpha.flac,alpha.flac,alpha.flac,beta.mp3",
+    );
+}
+
+#[test]
+fn the_maximum_grid_renders_and_keeps_the_image_bounded_to_the_pane() {
+    let mut app = start_probe();
+    app.press("id:probe-seed-ready-alpha").unwrap();
+    app.press("id:probe-select-alpha").unwrap();
+    open_fidelity(&mut app);
+    app.press("id:probe-serve-max-alpha").unwrap();
+    app.wait_for("id:fidelity-spectrogram-image").unwrap();
+    wait_text(&mut app, "id:fidelity-freq-max", "96 kHz");
+    let pane = bounds_of(&app, app.screen().id("id:fidelity-pane").unwrap());
+    let image = bounds_of(
+        &app,
+        app.screen().id("id:fidelity-spectrogram-image").unwrap(),
+    );
+    assert!(
+        image.2 <= pane.2 + 0.5,
+        "a 1024x256 grid never widens the 300 px pane"
+    );
+    assert!((pane.2 - pane.0 - tokens::INSPECTOR_WIDTH).abs() < 0.5);
+}
+
+#[test]
+fn escape_folds_report_content_but_leaves_the_placeholder_open() {
+    let mut app = start_probe();
+    open_fidelity(&mut app);
+    app.wait_for("id:fidelity-placeholder").unwrap();
+    app.press_key("escape").unwrap();
+    app.wait_for("id:fidelity-pane").unwrap();
+    assert_eq!(
+        app.screen().count("id:fidelity-pane").unwrap(),
+        1,
+        "Escape never folds a placeholder-only pane"
+    );
+
+    // Unanalyzed content (a selected Track) is report content and folds.
+    app.press("id:probe-select-alpha").unwrap();
+    app.wait_for("id:fidelity-unanalyzed").unwrap();
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:fidelity-pane", Duration::from_secs(2))
+        .unwrap();
+    assert!(app.screen().selected("id:rail-tab-fidelity").unwrap());
+
+    // Failed content also folds.
+    app.press("id:probe-seed-failed-alpha").unwrap();
+    app.press("id:rail-tab-fidelity").unwrap();
+    app.wait_for("id:fidelity-failed").unwrap();
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:fidelity-pane", Duration::from_secs(2))
+        .unwrap();
+
+    // Analyzing content also folds.
+    app.press("id:probe-select-beta").unwrap();
+    app.press("id:probe-analyze-beta").unwrap();
+    app.wait_for("id:fidelity-analyzing").unwrap();
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:fidelity-pane", Duration::from_secs(2))
+        .unwrap();
+}
+
+#[test]
+fn a_stale_track_result_is_ignored_while_the_pane_is_folded_or_on_properties() {
+    let mut app = start_probe();
+    app.press("id:probe-seed-ready-alpha").unwrap();
+    app.press("id:probe-select-alpha").unwrap();
+    open_fidelity(&mut app);
+    app.wait_for("id:fidelity-inspector-loading").unwrap();
+    // Queue a result, fold the pane before the pump can accept it.
+    app.press("id:probe-serve-alpha").unwrap();
+    app.press("id:fidelity-close").unwrap();
+    app.wait_for_gone("id:fidelity-pane", Duration::from_secs(2))
+        .unwrap();
+    app.wait(Duration::from_millis(120)).unwrap();
+    app.press("id:rail-tab-fidelity").unwrap();
+    app.wait_for("id:fidelity-pane").unwrap();
+    app.wait_for("id:fidelity-inspector-loading").unwrap();
+    assert_eq!(
+        app.screen()
+            .count("id:fidelity-spectrogram-image")
+            .unwrap_or(0),
+        0,
+        "a result that arrived while folded is dropped"
+    );
+}

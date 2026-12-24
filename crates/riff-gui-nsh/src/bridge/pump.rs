@@ -41,8 +41,9 @@ use riff_backend::app::views::{DuplicateCoverage, DuplicateGroupView, DuplicateS
 use riff_backend::composition::AppRuntime;
 
 use crate::bridge::covers::{CoverArrival, CoverCache};
+use crate::bridge::fidelity::FidelityVisuals;
 use crate::bridge::runtime::UiModel;
-use crate::bridge::state::UiState;
+use crate::bridge::state::{FidelityAnalysisView, FidelityInspectView, UiState};
 use crate::bridge::toasts::ToastEvent;
 use crate::model::{
     CoverViews, DuplicateView, EntityView, LeftTab, ListWindow, PlaybackView, PlaylistRow,
@@ -66,6 +67,9 @@ struct TickOutcome {
     playback: Option<PlaybackView>,
     library_revision: Option<u64>,
     fidelity_revision: Option<u64>,
+    fidelity_inspect: Option<FidelityInspectView>,
+    fidelity_analysis: Option<FidelityAnalysisView>,
+    fidelity_visuals_changed: bool,
     playlist_revision: Option<u64>,
     sidebar: Option<SidebarView>,
     settings: Option<SettingsSnapshot>,
@@ -350,9 +354,11 @@ pub fn install(model: Stored<UiModel>) {
             let open = m.open.clone();
             tick(TickInputs {
                 rt: &mut m.rt,
+                state: sigs,
                 cache: &mut m.pump,
                 covers: &mut m.covers,
                 cover_views: &mut m.cover_views,
+                fidelity_visuals: &mut m.fidelity_visuals,
                 list_window: &mut m.list_window,
                 album_rows_out: &mut m.album_rows,
                 open: open.as_ref(),
@@ -374,6 +380,16 @@ pub fn install(model: Stored<UiModel>) {
         }
         if let Some(revision) = outcome.fidelity_revision {
             sigs.fidelity_revision.set(revision);
+        }
+        if let Some(view) = outcome.fidelity_inspect {
+            sigs.fidelity_inspect.set(view);
+        }
+        if let Some(view) = outcome.fidelity_analysis {
+            sigs.fidelity_analysis.set(view);
+        }
+        if outcome.fidelity_visuals_changed {
+            sigs.fidelity_visual_rev
+                .update(|revision| *revision = revision.wrapping_add(1));
         }
         if let Some(revision) = outcome.playlist_revision {
             sigs.playlist_revision.set(revision);
@@ -581,9 +597,11 @@ struct DuplicateRead {
 /// argument.
 struct TickInputs<'a> {
     rt: &'a mut AppRuntime,
+    state: UiState,
     cache: &'a mut PumpCache,
     covers: &'a mut CoverCache,
     cover_views: &'a mut CoverViews,
+    fidelity_visuals: &'a mut FidelityVisuals,
     list_window: &'a mut ListWindow,
     album_rows_out: &'a mut Vec<Arc<riff_backend::domain::Track>>,
     open: Option<&'a crate::model::OpenedList>,
@@ -595,9 +613,11 @@ struct TickInputs<'a> {
 fn tick(inputs: TickInputs<'_>) -> TickOutcome {
     let TickInputs {
         rt,
+        state,
         cache,
         covers,
         cover_views,
+        fidelity_visuals,
         list_window,
         album_rows_out,
         open,
@@ -607,6 +627,9 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
         playback: None,
         library_revision: None,
         fidelity_revision: None,
+        fidelity_inspect: None,
+        fidelity_analysis: None,
+        fidelity_visuals_changed: false,
         playlist_revision: None,
         sidebar: None,
         settings: None,
@@ -1314,6 +1337,14 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
             }
         }
     }
+
+    // 8e. The Fidelity pane: settle the inspect and targeted analysis
+    //     workers, drop stale results and reconcile the one held grid/RGBA
+    //     pair with the open pane's Track and visibility.
+    let fidelity = crate::bridge::fidelity::tick(rt, state, fidelity_visuals);
+    outcome.fidelity_inspect = fidelity.inspect;
+    outcome.fidelity_analysis = fidelity.analysis;
+    outcome.fidelity_visuals_changed = fidelity.visuals_changed;
 
     // 9. The settings round-trip: the pump is this frontend's frame end.
     //    Both session locks, acquired in `hydrate`'s order (playback, then

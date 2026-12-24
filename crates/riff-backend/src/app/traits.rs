@@ -14,3 +14,5 @@ pub use riff_library::app::traits::{
     FingerprintOutcome, MetadataReader, MetadataWriter, ReplayGainTags, ReplayGainWriter,
     RequestedSize, TagEdit, TrackFingerprint,
 };
+
+pub use riff_library::infra::ports::{FidelityInspector, Spectrogram, TrackInspection};

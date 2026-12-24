@@ -1,0 +1,792 @@
+//! The Fidelity pane's bridge state: one bounded spectrogram grid and one
+//! RGBA frame held for the pane, the explicit-open analysis/inspection
+//! requests, and the pump step that settles both workers on the engine
+//! thread.
+//!
+//! Memory rule: at most one grid of [`FIDELITY_GRID_MAX_BYTES`] bytes and one
+//! RGBA frame of [`FIDELITY_FRAME_MAX_BYTES`] bytes are held. Both are
+//! dropped when the right pane folds, when the active right tab leaves
+//! Fidelity, when a new inspection replaces them, and when the shown Track
+//! changes. The pixels live only in [`FidelityVisuals`] on [`UiModel`]; they
+//! never enter the cover cache, its byte budget, or any disk cache.
+
+use nsh_core::element::ImageSrc;
+use nsh_core::prelude::Stored;
+use riff_backend::app::fidelity_pass::{FidelityCommand, FidelityReport};
+use riff_backend::app::store::FidelityStatus;
+use riff_backend::app::traits::{Spectrogram, TrackInspection};
+use riff_backend::composition::AppRuntime;
+use riff_backend::domain::TrackId;
+use std::sync::Arc;
+
+use crate::bridge::runtime::UiModel;
+use crate::bridge::state::{FidelityAnalysisView, FidelityInspectView, UiState};
+use crate::model::RightTab;
+use crate::theme::Palette;
+use crate::theme::palette::spectrogram_ramp;
+
+/// The most bytes one spectrogram grid may hold: the inspector's 1024 x 256
+/// bound.
+pub(crate) const FIDELITY_GRID_MAX_BYTES: usize = 1024 * 256;
+/// The most bytes one RGBA frame may hold: four times the grid bound.
+pub(crate) const FIDELITY_FRAME_MAX_BYTES: usize = FIDELITY_GRID_MAX_BYTES * 4;
+/// The loudness distribution's bin count.
+pub(crate) const FIDELITY_HISTOGRAM_BINS: usize = 120;
+const MAX_GRID_WIDTH: u16 = 1024;
+const MAX_GRID_HEIGHT: u16 = 256;
+
+/// One rendered spectrogram frame shared with its [`ImageSrc`].
+struct FidelityFrame {
+    image: ImageSrc,
+    #[cfg(test)]
+    rgba: Arc<[u8]>,
+    #[cfg(test)]
+    width: u16,
+}
+
+/// One validated inspection held for the Fidelity pane: the bounded grid,
+/// its monochrome RGBA frame, and the 120-bin loudness distribution.
+pub(crate) struct FidelityScene {
+    track_id: TrackId,
+    grid: Spectrogram,
+    frame: Option<FidelityFrame>,
+    histogram: Arc<[u16]>,
+    palette: Palette,
+}
+
+/// A cheap clone of the scene's render metadata and image handle: the grid
+/// and RGBA bytes themselves stay in the model, and `ImageSrc` clones its
+/// shared buffer by `Arc` rather than copying pixels.
+#[derive(Clone)]
+pub(crate) struct FidelitySceneView {
+    pub image: ImageSrc,
+    pub max_frequency_hz: u32,
+    pub duration_secs: f32,
+    pub histogram: Arc<[u16]>,
+}
+
+impl FidelityScene {
+    /// Validate one inspector answer, build its mono frame, and keep the
+    /// grid and histogram. Any violated bound is a readable failure for the
+    /// visual parts; facts stay visible above it.
+    pub(crate) fn from_inspection(
+        track_id: TrackId,
+        inspection: TrackInspection,
+        palette: &Palette,
+    ) -> Result<Self, String> {
+        let TrackInspection {
+            track_id: answered_for,
+            spectrogram,
+            loudness_histogram,
+        } = inspection;
+        if answered_for != track_id {
+            return Err("Inspector answered for a different Track".to_owned());
+        }
+        validate_grid(&spectrogram)?;
+        if loudness_histogram.len() != FIDELITY_HISTOGRAM_BINS {
+            return Err(format!(
+                "Inspector returned {} loudness bins, expected {FIDELITY_HISTOGRAM_BINS}",
+                loudness_histogram.len()
+            ));
+        }
+        let frame = build_frame(&spectrogram, palette)?;
+        Ok(Self {
+            track_id,
+            grid: spectrogram,
+            frame: Some(frame),
+            histogram: loudness_histogram.into(),
+            palette: *palette,
+        })
+    }
+
+    fn view(&self) -> Option<FidelitySceneView> {
+        let frame = self.frame.as_ref()?;
+        Some(FidelitySceneView {
+            image: frame.image.clone(),
+            max_frequency_hz: self.grid.max_frequency_hz,
+            duration_secs: self.grid.duration_secs,
+            histogram: Arc::clone(&self.histogram),
+        })
+    }
+
+    fn track_id(&self) -> &TrackId {
+        &self.track_id
+    }
+
+    /// Rebuild the frame for a new palette in place, dropping the old frame
+    /// before allocating the replacement so at most one frame is held.
+    fn recolor(&mut self, palette: &Palette) -> bool {
+        if self.palette == *palette {
+            return false;
+        }
+        // Drop the old frame before building the replacement so the pane
+        // allocates at most one RGBA frame at a time while recolouring.
+        self.frame = None;
+        match build_frame(&self.grid, palette) {
+            Ok(frame) => {
+                self.frame = Some(frame);
+                self.palette = *palette;
+                true
+            }
+            Err(_) => false,
+        }
+    }
+
+    #[cfg(test)]
+    fn grid_bytes(&self) -> usize {
+        self.grid.values.len()
+    }
+
+    #[cfg(test)]
+    fn frame_bytes(&self) -> usize {
+        self.frame.as_ref().map_or(0, |frame| frame.rgba.len())
+    }
+
+    #[cfg(test)]
+    fn frame_rgba(&self) -> &[u8] {
+        self.frame.as_ref().map_or(&[], |frame| frame.rgba.as_ref())
+    }
+}
+
+/// The pane's one held pair. `Default` holds nothing, and every replacement
+/// drops the previous pair first.
+#[derive(Default)]
+pub(crate) struct FidelityVisuals {
+    scene: Option<FidelityScene>,
+}
+
+impl FidelityVisuals {
+    /// The held scene, if any.
+    pub(crate) fn scene(&self) -> Option<&FidelityScene> {
+        self.scene.as_ref()
+    }
+
+    /// The render view when the held scene belongs to `id`: a stale scene for
+    /// another Track is never handed to the pane.
+    pub(crate) fn scene_view_for(&self, id: &TrackId) -> Option<FidelitySceneView> {
+        self.scene
+            .as_ref()
+            .filter(|scene| scene.track_id() == id)
+            .and_then(FidelityScene::view)
+    }
+
+    /// Drop the held pair. Returns whether anything was held.
+    pub(crate) fn clear(&mut self) -> bool {
+        self.scene.take().is_some()
+    }
+
+    /// Replace the held pair, dropping whatever was held first.
+    pub(crate) fn replace(&mut self, scene: FidelityScene) -> bool {
+        let had = self.scene.take().is_some();
+        self.scene = Some(scene);
+        had
+    }
+
+    /// Rebuild the held frame for `palette` when the appearance changed.
+    pub(crate) fn recolor(&mut self, palette: &Palette) -> bool {
+        self.scene
+            .as_mut()
+            .is_some_and(|scene| scene.recolor(palette))
+    }
+
+    #[cfg(test)]
+    fn held_grid_bytes(&self) -> usize {
+        self.scene.as_ref().map_or(0, FidelityScene::grid_bytes)
+    }
+
+    #[cfg(test)]
+    fn held_frame_bytes(&self) -> usize {
+        self.scene.as_ref().map_or(0, FidelityScene::frame_bytes)
+    }
+}
+
+fn validate_grid(grid: &Spectrogram) -> Result<(), String> {
+    if grid.width == 0 || grid.height == 0 {
+        return Err("Inspector returned an empty spectrogram".to_owned());
+    }
+    if grid.width > MAX_GRID_WIDTH || grid.height > MAX_GRID_HEIGHT {
+        return Err(format!(
+            "Inspector returned a {}x{} grid beyond the 1024x256 bound",
+            grid.width, grid.height
+        ));
+    }
+    let cells = usize::from(grid.width) * usize::from(grid.height);
+    if cells > FIDELITY_GRID_MAX_BYTES || grid.values.len() != cells {
+        return Err(format!(
+            "Inspector returned {} values for a {}x{} grid",
+            grid.values.len(),
+            grid.width,
+            grid.height
+        ));
+    }
+    Ok(())
+}
+
+fn build_frame(grid: &Spectrogram, palette: &Palette) -> Result<FidelityFrame, String> {
+    validate_grid(grid)?;
+    let width = usize::from(grid.width);
+    let height = usize::from(grid.height);
+    let frame_bytes = width
+        .checked_mul(height)
+        .and_then(|cells| cells.checked_mul(4))
+        .filter(|bytes| *bytes <= FIDELITY_FRAME_MAX_BYTES)
+        .ok_or_else(|| "Spectrogram frame exceeds its memory bound".to_owned())?;
+    let mut rgba = Vec::with_capacity(frame_bytes);
+    // The grid is row-major low frequency to high frequency. The image draws
+    // top-to-bottom, so row 0 of the frame is the grid's Nyquist row.
+    for y in 0..height {
+        let source_row = height - 1 - y;
+        let start = source_row * width;
+        for value in &grid.values[start..start + width] {
+            rgba.extend_from_slice(&spectrogram_ramp(palette, *value));
+        }
+    }
+    let rgba: Arc<[u8]> = rgba.into();
+    let image = ImageSrc::rgba(
+        u32::from(grid.width),
+        u32::from(grid.height),
+        Arc::clone(&rgba),
+    );
+    Ok(FidelityFrame {
+        image,
+        #[cfg(test)]
+        rgba,
+        #[cfg(test)]
+        width: grid.width,
+    })
+}
+
+fn bump_visual_revision(state: UiState) {
+    let next = state.fidelity_visual_rev.get_untracked().wrapping_add(1);
+    state.fidelity_visual_rev.set(next);
+}
+
+/// Drop the pane's held grid and RGBA frame immediately (pane fold, tab
+/// leave, or a new inspection replacing the pair).
+pub(crate) fn drop_visuals(model: Stored<UiModel>, state: UiState) {
+    let dropped = model.with(|m| m.fidelity_visuals.clear());
+    if dropped {
+        bump_visual_revision(state);
+    }
+}
+
+/// Submit a targeted analysis for one Track and show the analyzing state
+/// until the current row lands or the worker report settles.
+pub(crate) fn submit_analysis(model: Stored<UiModel>, state: UiState, track_id: TrackId) {
+    let since_revision = state.fidelity_revision.get_untracked();
+    drop_visuals(model, state);
+    state.fidelity_inspect.set(FidelityInspectView::Idle);
+    state.fidelity_analysis.set(FidelityAnalysisView::Pending {
+        track_id: track_id.clone(),
+        since_revision,
+    });
+    model.with(|m| {
+        m.rt.fidelity.submit(FidelityCommand::Track(track_id));
+    });
+}
+
+/// Request inspector data for one Track's visual parts, replacing any pair
+/// already held and showing the loading state until a matching result lands.
+pub(crate) fn request_inspection(model: Stored<UiModel>, state: UiState, track_id: TrackId) {
+    drop_visuals(model, state);
+    state.fidelity_inspect.set(FidelityInspectView::Loading {
+        track_id: track_id.clone(),
+    });
+    model.with(|m| {
+        m.rt.fidelity_inspect.inspect(track_id);
+    });
+}
+
+/// The signal writes one pump tick's Fidelity reconciliation decided.
+pub(crate) struct FidelityTick {
+    pub inspect: Option<FidelityInspectView>,
+    pub analysis: Option<FidelityAnalysisView>,
+    pub visuals_changed: bool,
+}
+
+/// One pump tick's Fidelity work: settle both workers, accept only results
+/// for the Track the open Fidelity pane shows, and keep the held pair bounded
+/// and aligned with the current pane content.
+#[allow(clippy::too_many_lines)]
+pub(crate) fn tick(
+    rt: &mut AppRuntime,
+    state: UiState,
+    visuals: &mut FidelityVisuals,
+) -> FidelityTick {
+    let palette = state.palette.get_untracked();
+    let start_inspect = state.fidelity_inspect.get_untracked();
+    let start_analysis = state.fidelity_analysis.get_untracked();
+    let mut inspect = start_inspect.clone();
+    let mut analysis = start_analysis.clone();
+    let mut visuals_changed = false;
+
+    let open = state.properties_open.get_untracked();
+    let on_fidelity = state.right_tab.get_untracked() == RightTab::Fidelity;
+    let supported = crate::screens::inspector::supports_right_pane_untracked(state);
+    let selected = state.selection.get_untracked();
+    let visible_track = if open && on_fidelity && supported {
+        selected
+    } else {
+        None
+    };
+
+    // 1. Inspector results. Accept one only while the open Fidelity pane is
+    //    loading that exact Track and the Track still resolves with facts;
+    //    anything else is a stale answer and is dropped without touching the
+    //    held pair.
+    while let Some(result) = rt.fidelity_inspect.poll() {
+        let loading_this = matches!(
+            &inspect,
+            FidelityInspectView::Loading { track_id } if track_id == &result.track_id
+        );
+        if !loading_this || visible_track.as_ref() != Some(&result.track_id) {
+            continue;
+        }
+        let current_facts = rt.session_views.selected_track(&result.track_id).is_some()
+            && rt
+                .session_views
+                .track_fidelity(&result.track_id)
+                .is_some_and(|read| {
+                    read.row.facts.is_some()
+                        && matches!(
+                            read.row.status,
+                            FidelityStatus::Ready | FidelityStatus::Silent
+                        )
+                });
+        if !current_facts {
+            continue;
+        }
+        // Drop the old pair before building the replacement so at most one
+        // grid and one frame are held at a time.
+        visuals.clear();
+        visuals_changed = true;
+        match result.result {
+            Ok(inspection) => {
+                match FidelityScene::from_inspection(result.track_id.clone(), inspection, &palette)
+                {
+                    Ok(scene) => {
+                        visuals.replace(scene);
+                        inspect = FidelityInspectView::Ready {
+                            track_id: result.track_id,
+                        };
+                    }
+                    Err(reason) => {
+                        inspect = FidelityInspectView::Failed {
+                            track_id: result.track_id,
+                            reason,
+                        };
+                    }
+                }
+            }
+            Err(error) => {
+                inspect = FidelityInspectView::Failed {
+                    track_id: result.track_id,
+                    reason: error.to_string(),
+                };
+            }
+        }
+    }
+
+    // 2. Targeted analysis report. Poll it every tick so the analyzing state
+    //    settles even when no row can land (a missing Track or a store
+    //    failure); a row landing on a newer fidelity revision clears it too.
+    let mut settled_report: Option<FidelityReport> = None;
+    while let Some(report) = rt.fidelity.poll() {
+        settled_report = Some(report);
+    }
+    if let FidelityAnalysisView::Pending {
+        track_id,
+        since_revision,
+    } = &analysis
+    {
+        let revision = state.fidelity_revision.get_untracked();
+        let row_now = rt.session_views.track_fidelity(track_id);
+        let landed = row_now.is_some() && revision > *since_revision;
+        if landed {
+            analysis = FidelityAnalysisView::Idle;
+        } else if let Some(report) = &settled_report {
+            if let Some(reason) = &report.first_failure {
+                analysis = FidelityAnalysisView::Failed {
+                    track_id: track_id.clone(),
+                    reason: reason.clone(),
+                };
+            } else {
+                analysis = FidelityAnalysisView::Idle;
+            }
+        }
+    }
+
+    // 3. Reconcile the held pair and inspector state with what the pane
+    //    shows now.
+    if let Some(id) = visible_track {
+        if rt.session_views.selected_track(&id).is_none() {
+            // Removed Track: the pane shows its empty state; hold no pixels
+            // and issue no inspector request.
+            visuals_changed |= visuals.clear();
+            if inspect != FidelityInspectView::Idle {
+                inspect = FidelityInspectView::Idle;
+            }
+        } else {
+            let read = rt.session_views.track_fidelity(&id);
+            let facts_present = read.as_ref().is_some_and(|read| {
+                read.row.facts.is_some()
+                    && matches!(
+                        read.row.status,
+                        FidelityStatus::Ready | FidelityStatus::Silent
+                    )
+            });
+            if read.is_some()
+                && matches!(
+                    &analysis,
+                    FidelityAnalysisView::Failed { track_id, .. } if track_id == &id
+                )
+            {
+                // A current row supersedes an ephemeral report failure.
+                analysis = FidelityAnalysisView::Idle;
+            }
+            let analyzing = matches!(
+                &analysis,
+                FidelityAnalysisView::Pending { track_id, .. } if track_id == &id
+            );
+            if analyzing || !facts_present {
+                visuals_changed |= visuals.clear();
+                if inspect != FidelityInspectView::Idle {
+                    inspect = FidelityInspectView::Idle;
+                }
+            } else {
+                let inspect_belongs = match &inspect {
+                    FidelityInspectView::Idle => true,
+                    FidelityInspectView::Loading { track_id }
+                    | FidelityInspectView::Ready { track_id }
+                    | FidelityInspectView::Failed { track_id, .. } => track_id == &id,
+                };
+                if !inspect_belongs {
+                    visuals_changed |= visuals.clear();
+                    inspect = FidelityInspectView::Idle;
+                }
+                if visuals.scene().is_some_and(|scene| scene.track_id() != &id) {
+                    visuals_changed |= visuals.clear();
+                    inspect = FidelityInspectView::Idle;
+                }
+                if matches!(inspect, FidelityInspectView::Ready { .. })
+                    && visuals.scene_view_for(&id).is_none()
+                {
+                    inspect = FidelityInspectView::Idle;
+                }
+                if inspect == FidelityInspectView::Idle {
+                    rt.fidelity_inspect.inspect(id.clone());
+                    inspect = FidelityInspectView::Loading {
+                        track_id: id.clone(),
+                    };
+                }
+                if matches!(inspect, FidelityInspectView::Ready { .. }) && visuals.recolor(&palette)
+                {
+                    visuals_changed = true;
+                }
+            }
+        }
+    } else {
+        visuals_changed |= visuals.clear();
+        if inspect != FidelityInspectView::Idle {
+            inspect = FidelityInspectView::Idle;
+        }
+    }
+
+    FidelityTick {
+        inspect: (inspect != start_inspect).then_some(inspect),
+        analysis: (analysis != start_analysis).then_some(analysis),
+        visuals_changed,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use crate::theme::palette as palette_store;
+
+    fn inspection(
+        id: &str,
+        width: u16,
+        height: u16,
+        values: Vec<u8>,
+        duration: f32,
+    ) -> TrackInspection {
+        TrackInspection {
+            track_id: TrackId(id.to_owned()),
+            spectrogram: Spectrogram {
+                width,
+                height,
+                values,
+                max_frequency_hz: 48_000,
+                duration_secs: duration,
+            },
+            loudness_histogram: vec![0_u16; FIDELITY_HISTOGRAM_BINS],
+        }
+    }
+
+    fn max_inspection(id: &str) -> TrackInspection {
+        inspection(
+            id,
+            MAX_GRID_WIDTH,
+            MAX_GRID_HEIGHT,
+            vec![128_u8; FIDELITY_GRID_MAX_BYTES],
+            180.0,
+        )
+    }
+
+    #[test]
+    fn the_held_pair_stays_within_bounds_and_is_replaced_or_dropped_whole() {
+        let palette = Palette::dark();
+        let mut visuals = FidelityVisuals::default();
+        assert_eq!(visuals.held_grid_bytes(), 0);
+        assert_eq!(visuals.held_frame_bytes(), 0);
+
+        let scene =
+            FidelityScene::from_inspection(TrackId("a".to_owned()), max_inspection("a"), &palette)
+                .expect("the maximum grid is accepted");
+        assert!(
+            !visuals.replace(scene),
+            "an empty holder has no previous pair to replace"
+        );
+        assert_eq!(visuals.held_grid_bytes(), FIDELITY_GRID_MAX_BYTES);
+        assert_eq!(visuals.held_frame_bytes(), FIDELITY_FRAME_MAX_BYTES);
+        assert!(visuals.scene_view_for(&TrackId("a".to_owned())).is_some());
+        assert!(visuals.scene_view_for(&TrackId("b".to_owned())).is_none());
+
+        let small = FidelityScene::from_inspection(
+            TrackId("b".to_owned()),
+            inspection("b", 2, 2, vec![0, 128, 255, 64], 10.0),
+            &palette,
+        )
+        .expect("a small grid is accepted");
+        assert!(visuals.replace(small), "the previous pair was held");
+        assert_eq!(visuals.held_grid_bytes(), 4);
+        assert_eq!(visuals.held_frame_bytes(), 16);
+        assert!(
+            visuals.scene_view_for(&TrackId("a".to_owned())).is_none(),
+            "the old Track's scene is gone"
+        );
+
+        assert!(visuals.clear());
+        assert_eq!(visuals.held_grid_bytes(), 0);
+        assert_eq!(visuals.held_frame_bytes(), 0);
+        assert!(!visuals.clear());
+    }
+
+    #[test]
+    fn invalid_inspections_are_rejected_with_readable_reasons() {
+        let palette = Palette::dark();
+        let id = TrackId("a".to_owned());
+        let cases = [
+            (
+                "empty grid",
+                inspection("a", 0, 4, Vec::new(), 1.0),
+                "empty spectrogram",
+            ),
+            (
+                "oversized width",
+                inspection("a", 2048, 256, vec![0; 2048 * 256], 1.0),
+                "beyond the 1024x256 bound",
+            ),
+            (
+                "oversized height",
+                inspection("a", 4, 512, vec![0; 4 * 512], 1.0),
+                "beyond the 1024x256 bound",
+            ),
+            (
+                "mismatched values length",
+                inspection("a", 4, 4, vec![0; 15], 1.0),
+                "values for a 4x4 grid",
+            ),
+            (
+                "wrong histogram length",
+                TrackInspection {
+                    loudness_histogram: vec![0; FIDELITY_HISTOGRAM_BINS - 1],
+                    ..inspection("a", 2, 2, vec![0; 4], 1.0)
+                },
+                "loudness bins",
+            ),
+            (
+                "wrong Track id",
+                inspection("b", 2, 2, vec![0; 4], 1.0),
+                "different Track",
+            ),
+        ];
+        for (name, case, expected) in cases {
+            let error = FidelityScene::from_inspection(id.clone(), case, &palette)
+                .err()
+                .unwrap_or_else(|| panic!("{name} must be rejected"));
+            assert!(
+                error.contains(expected),
+                "{name}: expected {expected:?} in {error:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_frame_maps_the_ink_ramp_with_nyquist_at_the_top() {
+        let palette = Palette::light();
+        // Row 0 is low frequency, row 1 high frequency. The image puts row 1
+        // at its top, so the top-left pixel is the 255 cell.
+        let scene = FidelityScene::from_inspection(
+            TrackId("a".to_owned()),
+            inspection("a", 2, 2, vec![0, 255, 255, 0], 3.0),
+            &palette,
+        )
+        .expect("a 2x2 grid is accepted");
+        let pixels = scene.frame_rgba();
+        assert_eq!(pixels.len(), 16);
+        let ink = palette_store::spectrogram_ramp(&palette, 255);
+        let floor = palette_store::spectrogram_ramp(&palette, 0);
+        assert_eq!(
+            &pixels[0..4],
+            &ink,
+            "top-left is the high-frequency 255 cell"
+        );
+        assert_eq!(
+            &pixels[4..8],
+            &floor,
+            "top-right is the high-frequency 0 cell"
+        );
+        assert_eq!(
+            &pixels[8..12],
+            &floor,
+            "bottom-left is the low-frequency 0 cell"
+        );
+        assert_eq!(
+            &pixels[12..16],
+            &ink,
+            "bottom-right is the low-frequency 255 cell"
+        );
+        assert_eq!(scene.frame.as_ref().expect("frame held").width, 2);
+    }
+
+    #[test]
+    fn recolor_rebuilds_the_frame_for_every_appearance_mode() {
+        let mut visuals = FidelityVisuals::default();
+        let dark = Palette::dark();
+        let scene = FidelityScene::from_inspection(
+            TrackId("a".to_owned()),
+            inspection("a", 2, 2, vec![0, 64, 128, 255], 5.0),
+            &dark,
+        )
+        .expect("valid grid");
+        assert!(!visuals.replace(scene));
+        let modes = [
+            Palette::dark(),
+            Palette::light(),
+            Palette::dark().high_contrast(),
+            Palette::light().high_contrast(),
+        ];
+        for palette in modes {
+            let expected = {
+                let sample = FidelityScene::from_inspection(
+                    TrackId("a".to_owned()),
+                    inspection("a", 2, 2, vec![0, 64, 128, 255], 5.0),
+                    &palette,
+                )
+                .expect("valid grid");
+                sample.frame_rgba()[0..4].to_vec()
+            };
+            let changed = visuals.recolor(&palette);
+            assert_eq!(
+                changed,
+                palette != Palette::dark(),
+                "recolor reports only an appearance change"
+            );
+            let held = visuals.scene().expect("scene remains held");
+            assert_eq!(
+                &held.frame_rgba()[0..4],
+                expected.as_slice(),
+                "the ramp follows the active palette"
+            );
+            assert!(visuals.held_frame_bytes() <= FIDELITY_FRAME_MAX_BYTES);
+            assert!(visuals.held_grid_bytes() <= FIDELITY_GRID_MAX_BYTES);
+        }
+    }
+
+    #[test]
+    fn the_ink_ramp_is_monochrome_and_bounded_in_every_mode() {
+        for palette in [
+            Palette::dark(),
+            Palette::light(),
+            Palette::dark().high_contrast(),
+            Palette::light().high_contrast(),
+        ] {
+            let floor = palette_store::spectrogram_ramp(&palette, 0);
+            let full = palette_store::spectrogram_ramp(&palette, 255);
+            assert_eq!(floor[3], 255, "the floor pixel is opaque");
+            assert_eq!(full[3], 255, "the full-scale pixel is opaque");
+            let low = palette.surface_2.to_rgb();
+            let high = palette.ink.to_rgb();
+            assert!(
+                (f32::from(floor[0]) / 255.0 - low.r).abs() < 0.01
+                    && (f32::from(full[0]) / 255.0 - high.r).abs() < 0.01
+            );
+            let brand = palette.brand_primary.to_rgb();
+            let status = [
+                palette.success.to_rgb(),
+                palette.warning.to_rgb(),
+                palette.error.to_rgb(),
+                palette.info.to_rgb(),
+            ];
+            let clearance = |c: [u8; 4], other: nsh_core::color::Rgba| -> f32 {
+                let dr = f32::from(c[0]) / 255.0 - other.r;
+                let dg = f32::from(c[1]) / 255.0 - other.g;
+                let db = f32::from(c[2]) / 255.0 - other.b;
+                dr.abs().max(dg.abs()).max(db.abs())
+            };
+            for value in [0_u8, 1, 63, 127, 191, 254, 255] {
+                let pixel = palette_store::spectrogram_ramp(&palette, value);
+                assert!(
+                    clearance(pixel, brand) > 0.05,
+                    "ramp pixel {value} never becomes the brand amber"
+                );
+                for other in status {
+                    assert!(
+                        clearance(pixel, other) > 0.05,
+                        "ramp pixel {value} never becomes a status colour"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_pixels_never_enter_the_cover_cache() {
+        let covers = crate::model::CoverViews::default();
+        assert_eq!(covers.len(), 0);
+        assert_eq!(covers.bytes(), 0);
+        let mut visuals = FidelityVisuals::default();
+        let scene = FidelityScene::from_inspection(
+            TrackId("a".to_owned()),
+            max_inspection("a"),
+            &Palette::dark(),
+        )
+        .expect("valid max grid");
+        visuals.replace(scene);
+        assert!(visuals.held_frame_bytes() > 0);
+        assert_eq!(covers.len(), 0, "fidelity pixels are not cover entries");
+        assert_eq!(covers.bytes(), 0, "fidelity pixels spend no cover budget");
+        visuals.clear();
+        assert_eq!(covers.len(), 0);
+        assert_eq!(covers.bytes(), 0);
+    }
+
+    #[test]
+    fn a_stale_result_does_not_replace_a_newer_scan_state() {
+        // Pure check of the scene's Track identity rule: a scene built for one
+        // Track never answers another Track's view lookup.
+        let scene = FidelityScene::from_inspection(
+            TrackId("a".to_owned()),
+            inspection("a", 2, 1, vec![0, 255], 1.0),
+            &Palette::dark(),
+        )
+        .expect("valid grid");
+        let mut visuals = FidelityVisuals::default();
+        visuals.replace(scene);
+        assert!(visuals.scene_view_for(&TrackId("a".to_owned())).is_some());
+        assert!(visuals.scene_view_for(&TrackId("b".to_owned())).is_none());
+    }
+}

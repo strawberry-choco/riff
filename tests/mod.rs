@@ -26,6 +26,7 @@ pub mod duplicates_tests;
 pub mod integration_tests;
 pub mod nsh_bridge_tests;
 pub mod nsh_duplicate_tests;
+pub mod nsh_fidelity_pane_tests;
 pub mod nsh_fidelity_properties_tests;
 pub mod nsh_flow_tests;
 pub mod nsh_layout_tests;
@@ -2667,6 +2668,47 @@ pub mod mocks {
     /// requests and settles nothing. Tests that drive the real inspect worker
     /// wire [`FidelityInspectHandle`] directly.
     pub struct NoopFidelityInspect;
+
+    /// A scripted Fidelity inspect front end: records every request and
+    /// serves queued results from `poll`, so a headless probe can hold a
+    /// request loading, settle a success or failure, or hand back a result
+    /// for a Track the pane no longer shows.
+    #[derive(Default, Clone)]
+    pub struct ScriptedFidelityInspect {
+        requested: Arc<Mutex<Vec<TrackId>>>,
+        results: Arc<
+            Mutex<VecDeque<riff_backend::app::fidelity_inspect_service::FidelityInspectResult>>,
+        >,
+    }
+
+    impl ScriptedFidelityInspect {
+        /// Queue one settled result for the next `poll`.
+        pub fn serve(
+            &self,
+            result: riff_backend::app::fidelity_inspect_service::FidelityInspectResult,
+        ) {
+            lock_cell(&self.results).push_back(result);
+        }
+
+        /// Every Track id `inspect` was asked for, in call order.
+        pub fn requests(&self) -> Vec<TrackId> {
+            lock_cell(&self.requested).clone()
+        }
+    }
+
+    impl riff_backend::app::fidelity_inspect_service::FidelityInspectService
+        for crate::mocks::ScriptedFidelityInspect
+    {
+        fn inspect(&self, track_id: TrackId) {
+            lock_cell(&self.requested).push(track_id);
+        }
+
+        fn poll(
+            &self,
+        ) -> Option<riff_backend::app::fidelity_inspect_service::FidelityInspectResult> {
+            lock_cell(&self.results).pop_front()
+        }
+    }
 
     impl riff_backend::app::fidelity_inspect_service::FidelityInspectService for NoopFidelityInspect {
         fn inspect(&self, _track_id: TrackId) {}

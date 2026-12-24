@@ -17,6 +17,7 @@ use riff_backend::domain::Track;
 use std::sync::Arc;
 
 use crate::bridge::covers::CoverCache;
+use crate::bridge::fidelity::FidelityVisuals;
 use crate::bridge::pump::PumpCache;
 use crate::bridge::state::UiState;
 use crate::model::{
@@ -47,6 +48,10 @@ pub struct UiModel {
     /// The covers View half: the pixels, bounded (N6's eviction policy,
     /// P0 corrections 10 and 24).
     pub(crate) cover_views: CoverViews,
+    /// The Fidelity pane's one held spectrogram grid and RGBA frame,
+    /// dropped on fold, tab leave, replacement or Track change. Never part
+    /// of the cover cache or its byte budget.
+    pub(crate) fidelity_visuals: FidelityVisuals,
     /// The list screen's warm row window, filled by the viewability handler
     /// (sequential reads, P0 correction 22) and reset by the pump when the
     /// listing's rows move.
@@ -165,6 +170,7 @@ impl UiModel {
             state,
             covers: CoverCache::new(),
             cover_views: CoverViews::default(),
+            fidelity_visuals: FidelityVisuals::default(),
             list_window: ListWindow::default(),
             album_rows: Vec::new(),
             scroll_memory: ScrollMemory::default(),

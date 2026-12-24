@@ -1,0 +1,920 @@
+// riff-infra — Fidelity Passport storage and the persisted right-tab setting.
+//
+// Migration 027 adds `track_fidelity` and `app_settings.right_tool_active`.
+// These tests pin the migration on a fresh store and as an upgrade from the
+// previous schema, the Ready/Silent/Failed row shapes (including unknown
+// codecs and absent optional numbers), batch atomicity, the foreign-key
+// cascades, and the fidelity generation/change notice isolated from every
+// Library and Playlist counter.
+//
+// Run: cargo test -p riff-infra --test integration fidelity_store_tests
+
+use std::path::{Path, PathBuf};
+
+use riff_infra::store::SqliteStore;
+use riff_library::app::fidelity::FIDELITY_ANALYSIS_VERSION;
+use riff_persistence::fidelity::{
+    AudioCodec, FidelityFacts, FidelityStatus, IntegrityOutcome, TrackFidelity,
+};
+use riff_persistence::store::{
+    FidelityStore, LibraryMutationStore, LibraryQueryStore, PlaylistStore, ScalarSettings,
+    SettingsStore, StoreChanged, StoreGeneration,
+};
+use riff_persistence::track::{Track, TrackId, TrackMetadata};
+
+type Changes = crossbeam_channel::Receiver<StoreChanged>;
+
+fn open_store() -> (tempfile::TempDir, PathBuf, SqliteStore, Changes) {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("riff.sqlite3");
+    let (changes_tx, changes_rx) = crossbeam_channel::unbounded();
+    let store = SqliteStore::open_and_migrate(&db_path, changes_tx).unwrap();
+    (dir, db_path, store, changes_rx)
+}
+
+fn reopen(db_path: &Path) -> (SqliteStore, Changes) {
+    let (changes_tx, changes_rx) = crossbeam_channel::unbounded();
+    let store = SqliteStore::open_and_migrate(db_path, changes_tx).unwrap();
+    (store, changes_rx)
+}
+
+fn drain_changes(rx: &Changes) -> Vec<StoreChanged> {
+    let mut events = Vec::new();
+    while let Ok(event) = rx.try_recv() {
+        events.push(event);
+    }
+    events
+}
+
+fn library_track(path: &str) -> Track {
+    Track::fresh_scan(
+        TrackId::from_path(Path::new(path)),
+        PathBuf::from(path),
+        TrackMetadata {
+            title: Some(path.to_string()),
+            ..TrackMetadata::default()
+        },
+        None,
+        None,
+        None,
+        None,
+    )
+}
+
+fn seed_tracks(store: &mut SqliteStore, paths: &[&str]) {
+    let tracks: Vec<Track> = paths.iter().map(|path| library_track(path)).collect();
+    store
+        .apply_scan_batch(&tracks)
+        .expect("seeding tracks works");
+}
+
+fn full_facts() -> FidelityFacts {
+    FidelityFacts {
+        codec: AudioCodec::Flac,
+        sample_rate: 96_000,
+        channels: 2,
+        bit_depth: Some(24),
+        bitrate_bps: None,
+        loudness_lufs: Some(-14.2),
+        true_peak_dbtp: Some(-0.4),
+        sample_peak_dbfs: Some(-0.9),
+        loudness_range_lu: Some(6.1),
+        plr_lu: Some(13.8),
+        clipped_samples: 12,
+        clipped_runs: 2,
+        bandwidth_hz: Some(21_400.0),
+        edge_db_per_octave: Some(17.5),
+        dead_zone_share: Some(0.0),
+        effective_bit_depth: Some(24),
+        expected_frames: Some(288_000_000),
+        decoded_frames: 288_000_000,
+        integrity: IntegrityOutcome::Verified,
+    }
+}
+
+fn silent_facts() -> FidelityFacts {
+    FidelityFacts {
+        codec: AudioCodec::Pcm,
+        sample_rate: 44_100,
+        channels: 1,
+        bit_depth: Some(16),
+        bitrate_bps: None,
+        loudness_lufs: None,
+        true_peak_dbtp: None,
+        sample_peak_dbfs: None,
+        loudness_range_lu: None,
+        plr_lu: None,
+        clipped_samples: 0,
+        clipped_runs: 0,
+        bandwidth_hz: None,
+        edge_db_per_octave: None,
+        dead_zone_share: None,
+        effective_bit_depth: None,
+        expected_frames: None,
+        decoded_frames: 0,
+        integrity: IntegrityOutcome::NoChecksum,
+    }
+}
+
+fn lossy_facts(codec: AudioCodec) -> FidelityFacts {
+    FidelityFacts {
+        codec,
+        sample_rate: 44_100,
+        channels: 2,
+        bit_depth: None,
+        bitrate_bps: Some(192_000),
+        loudness_lufs: Some(-9.75),
+        true_peak_dbtp: Some(0.5),
+        sample_peak_dbfs: Some(-0.1),
+        loudness_range_lu: None,
+        plr_lu: Some(10.25),
+        clipped_samples: 0,
+        clipped_runs: 0,
+        bandwidth_hz: Some(19_500.0),
+        edge_db_per_octave: None,
+        dead_zone_share: Some(1.0),
+        effective_bit_depth: None,
+        expected_frames: None,
+        decoded_frames: 44_100,
+        integrity: IntegrityOutcome::NotApplicable,
+    }
+}
+
+fn ready_row(path: &str, facts: FidelityFacts) -> TrackFidelity {
+    TrackFidelity {
+        path: TrackId(path.to_string()),
+        analysis_version: FIDELITY_ANALYSIS_VERSION,
+        source_len: 10_000_000,
+        source_mtime_nanos: 1_700_000_000_000_000_000,
+        status: FidelityStatus::Ready,
+        error: None,
+        facts: Some(facts),
+        computed_at_nanos: 1_700_000_001_000_000_000,
+    }
+}
+
+fn silent_row(path: &str) -> TrackFidelity {
+    TrackFidelity {
+        path: TrackId(path.to_string()),
+        analysis_version: FIDELITY_ANALYSIS_VERSION,
+        source_len: 4096,
+        source_mtime_nanos: 42,
+        status: FidelityStatus::Silent,
+        error: None,
+        facts: Some(silent_facts()),
+        computed_at_nanos: 77,
+    }
+}
+
+fn failed_row(path: &str, error: &str, source_len: u64, mtime: i64) -> TrackFidelity {
+    TrackFidelity {
+        path: TrackId(path.to_string()),
+        analysis_version: FIDELITY_ANALYSIS_VERSION,
+        source_len,
+        source_mtime_nanos: mtime,
+        status: FidelityStatus::Failed,
+        error: Some(error.to_string()),
+        facts: None,
+        computed_at_nanos: 99,
+    }
+}
+
+fn migration_rows(store: &SqliteStore) -> Vec<(i64, String)> {
+    store
+        .with_connection(|conn| {
+            let mut stmt =
+                conn.prepare("SELECT version, name FROM schema_migrations ORDER BY version")?;
+            let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+            rows.collect()
+        })
+        .expect("reading schema_migrations works")
+}
+
+fn table_columns(store: &SqliteStore, table: &str) -> Vec<String> {
+    store
+        .with_connection(|conn| {
+            let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+            let rows = stmt.query_map([], |row| row.get::<_, String>(1))?;
+            rows.collect()
+        })
+        .expect("reading table info works")
+}
+
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one test walks the fresh schema, settings defaults and CHECK constraints"
+)]
+fn migration_027_creates_the_track_fidelity_table_and_right_tool_default() {
+    let (_dir, _path, store, _changes) = open_store();
+
+    let latest = migration_rows(&store)
+        .pop()
+        .expect("at least one migration");
+    assert_eq!(
+        latest,
+        (27, "027_track_fidelity".to_owned()),
+        "migration 027 is the newest shipped migration"
+    );
+
+    let settings = store.load_settings().expect("loading settings works");
+    assert_eq!(
+        settings.scalars.right_tool_active, "properties",
+        "a fresh store's active right tab defaults to properties"
+    );
+    assert!(
+        !settings.scalars.properties_open,
+        "the shared right-pane open flag still defaults folded"
+    );
+    assert_eq!(settings.scalars.left_tool_active, "library");
+    assert_eq!(
+        settings.scalars.left_tool_order,
+        "library,smart_lists,playlists,duplicates,settings"
+    );
+
+    let columns = table_columns(&store, "track_fidelity");
+    assert_eq!(
+        columns,
+        vec![
+            "path",
+            "analysis_version",
+            "source_len",
+            "source_mtime_nanos",
+            "status",
+            "error",
+            "codec",
+            "codec_lossless",
+            "sample_rate",
+            "channels",
+            "bit_depth",
+            "bitrate_bps",
+            "loudness_lufs",
+            "true_peak_dbtp",
+            "sample_peak_dbfs",
+            "loudness_range_lu",
+            "plr_lu",
+            "clipped_samples",
+            "clipped_runs",
+            "bandwidth_hz",
+            "edge_db_per_octave",
+            "dead_zone_share",
+            "effective_bit_depth",
+            "expected_frames",
+            "decoded_frames",
+            "integrity",
+            "computed_at_nanos",
+        ],
+        "track_fidelity carries exactly the passport columns, no finding mask"
+    );
+
+    let settings_columns = table_columns(&store, "app_settings");
+    assert!(
+        settings_columns.iter().any(|c| c == "right_tool_active"),
+        "migration 027 adds right_tool_active"
+    );
+    assert_eq!(
+        settings_columns
+            .iter()
+            .filter(|column| column.ends_with("_open"))
+            .cloned()
+            .collect::<Vec<_>>(),
+        vec!["left_tool_open".to_owned(), "properties_open".to_owned()],
+        "properties_open remains the shared right-pane open flag"
+    );
+
+    // The schema CHECKs reject values outside the stored vocabulary.
+    let mut store = store;
+    seed_tracks(&mut store, &["m:\\mig\\a.flac"]);
+    let err = store
+        .with_connection(|conn| {
+            conn.execute(
+                "INSERT INTO track_fidelity(
+                    path, analysis_version, source_len, source_mtime_nanos,
+                    status, computed_at_nanos)
+                 VALUES (?1, 1, 1, 1, 'broken', 1)",
+                ["m:\\mig\\a.flac"],
+            )
+        })
+        .expect_err("status must be CHECK-constrained");
+    assert!(
+        err.to_string().contains("CHECK"),
+        "the status CHECK rejects an unknown spelling: {err}"
+    );
+    let err = store
+        .with_connection(|conn| {
+            conn.execute(
+                "INSERT INTO track_fidelity(
+                    path, analysis_version, source_len, source_mtime_nanos,
+                    status, integrity, computed_at_nanos)
+                 VALUES (?1, 1, 1, 1, 'ready', 'unknown', 1)",
+                ["m:\\mig\\a.flac"],
+            )
+        })
+        .expect_err("integrity must be CHECK-constrained");
+    assert!(
+        err.to_string().contains("CHECK"),
+        "the integrity CHECK rejects an unknown spelling: {err}"
+    );
+}
+
+#[test]
+fn migration_027_upgrades_a_pre_027_store_and_preserves_existing_state() {
+    let (_dir, db_path, mut store, _changes) = open_store();
+    seed_tracks(&mut store, &["m:\\upgrade\\existing.flac"]);
+    store
+        .save_scalars(&ScalarSettings {
+            volume: Some(0.42),
+            advanced_mode: true,
+            left_tool_order: "playlists,library,smart_lists".to_owned(),
+            left_tool_active: "playlists".to_owned(),
+            left_tool_open: false,
+            properties_open: true,
+            ..ScalarSettings::default()
+        })
+        .expect("saving pre-027 scalars works");
+    store
+        .with_connection(|conn| {
+            conn.execute_batch(
+                "DELETE FROM schema_migrations WHERE version = 27;
+                 DROP TABLE track_fidelity;
+                 ALTER TABLE app_settings DROP COLUMN right_tool_active;",
+            )
+        })
+        .expect("rolling back to the pre-027 schema works");
+    drop(store);
+
+    let (upgraded, _changes) = reopen(&db_path);
+    let latest = migration_rows(&upgraded).pop().expect("migrations");
+    assert_eq!(latest, (27, "027_track_fidelity".to_owned()));
+
+    let scalars = upgraded
+        .load_settings()
+        .expect("loading upgraded settings works")
+        .scalars;
+    assert_eq!(scalars.volume, Some(0.42));
+    assert!(scalars.advanced_mode);
+    assert_eq!(scalars.left_tool_order, "playlists,library,smart_lists");
+    assert_eq!(scalars.left_tool_active, "playlists");
+    assert!(!scalars.left_tool_open);
+    assert!(
+        scalars.properties_open,
+        "the shared right-pane open flag survives the upgrade"
+    );
+    assert_eq!(
+        scalars.right_tool_active, "properties",
+        "the new right-tab setting arrives at its default on upgrade"
+    );
+
+    // Existing tracks survived and their Passports can now be stored.
+    let row = ready_row("m:\\upgrade\\existing.flac", full_facts());
+    upgraded
+        .upsert_fidelity_batch(std::slice::from_ref(&row))
+        .expect("the upgraded table accepts a passport");
+    assert_eq!(
+        upgraded
+            .track_fidelity(&TrackId(row.path.0.clone()))
+            .expect("reading the row works"),
+        Some(row)
+    );
+}
+
+#[test]
+fn right_tool_active_round_trips_and_leaves_the_other_layout_columns_untouched() {
+    let (_dir, db_path, mut store, _changes) = open_store();
+    store
+        .save_scalars(&ScalarSettings {
+            right_tool_active: "fidelity".to_owned(),
+            left_tool_order: "duplicates,playlists,library".to_owned(),
+            left_tool_active: "duplicates".to_owned(),
+            left_tool_open: false,
+            properties_open: true,
+            ..ScalarSettings::default()
+        })
+        .expect("saving the layout works");
+    drop(store);
+
+    let (mut reopened, _changes) = reopen(&db_path);
+    let scalars = reopened
+        .load_settings()
+        .expect("loading settings works")
+        .scalars;
+    assert_eq!(scalars.right_tool_active, "fidelity");
+    assert_eq!(scalars.left_tool_order, "duplicates,playlists,library");
+    assert_eq!(scalars.left_tool_active, "duplicates");
+    assert!(!scalars.left_tool_open);
+    assert!(
+        scalars.properties_open,
+        "the shared right-pane open flag is untouched by the right-tab save"
+    );
+
+    // The frontend owns tab ids: the store keeps the opaque string verbatim.
+    reopened
+        .save_scalars(&ScalarSettings {
+            right_tool_active: "some_future_tab".to_owned(),
+            ..scalars
+        })
+        .expect("saving an unknown tab id works");
+    drop(reopened);
+
+    let (reopened, _changes) = reopen(&db_path);
+    let scalars = reopened
+        .load_settings()
+        .expect("loading settings works")
+        .scalars;
+    assert_eq!(scalars.right_tool_active, "some_future_tab");
+    assert_eq!(scalars.left_tool_active, "duplicates");
+    assert!(scalars.properties_open);
+}
+
+#[test]
+fn ready_silent_and_failed_passports_round_trip() {
+    let (_dir, _path, mut store, _changes) = open_store();
+    let paths = [
+        "m:\\passports\\ready.flac",
+        "m:\\passports\\silent.wav",
+        "m:\\passports\\failed.mp3",
+    ];
+    seed_tracks(&mut store, &paths);
+
+    let ready = TrackFidelity {
+        computed_at_nanos: 1_700_000_002_000_000_000,
+        ..ready_row(paths[0], full_facts())
+    };
+    let silent = silent_row(paths[1]);
+    let failed = failed_row(paths[2], "decode failed: unsupported codec", 0, 0);
+    store
+        .upsert_fidelity_batch(&[ready.clone(), silent.clone(), failed.clone()])
+        .expect("the batch commits");
+
+    let read_ready = store
+        .track_fidelity(&ready.path)
+        .expect("reading ready works")
+        .expect("ready exists");
+    assert_eq!(read_ready, ready, "Ready rows round-trip every fact column");
+    assert!(read_ready.facts.is_some());
+    assert!(read_ready.error.is_none());
+
+    let read_silent = store
+        .track_fidelity(&silent.path)
+        .expect("reading silent works")
+        .expect("silent exists");
+    assert_eq!(
+        read_silent, silent,
+        "Silent rows round-trip with no signal numbers"
+    );
+    let facts = read_silent.facts.expect("Silent facts are present");
+    assert_eq!(facts.loudness_lufs, None);
+    assert_eq!(facts.true_peak_dbtp, None);
+    assert_eq!(facts.sample_peak_dbfs, None);
+    assert_eq!(facts.loudness_range_lu, None);
+    assert_eq!(facts.plr_lu, None);
+    assert_eq!(facts.bandwidth_hz, None);
+    assert_eq!(facts.edge_db_per_octave, None);
+    assert_eq!(facts.dead_zone_share, None);
+    assert_eq!(facts.effective_bit_depth, None);
+    assert_eq!(facts.clipped_samples, 0);
+    assert_eq!(facts.clipped_runs, 0);
+    assert_eq!(facts.codec, AudioCodec::Pcm);
+    assert_eq!(facts.integrity, IntegrityOutcome::NoChecksum);
+
+    let read_failed = store
+        .track_fidelity(&failed.path)
+        .expect("reading failed works")
+        .expect("failed exists");
+    assert_eq!(read_failed, failed);
+    assert!(read_failed.facts.is_none(), "Failed rows carry no facts");
+    assert_eq!(
+        read_failed.error.as_deref(),
+        Some("decode failed: unsupported codec")
+    );
+
+    // The Failed row stores NULL in every fact column, not zeroes or blanks.
+    let non_null_fact_columns: i64 = store
+        .with_connection(|conn| {
+            conn.query_row(
+                "SELECT COUNT(*) FROM track_fidelity
+                 WHERE path = ?1
+                   AND (codec IS NOT NULL OR codec_lossless IS NOT NULL
+                     OR sample_rate IS NOT NULL OR channels IS NOT NULL
+                     OR bit_depth IS NOT NULL OR bitrate_bps IS NOT NULL
+                     OR loudness_lufs IS NOT NULL OR true_peak_dbtp IS NOT NULL
+                     OR sample_peak_dbfs IS NOT NULL OR loudness_range_lu IS NOT NULL
+                     OR plr_lu IS NOT NULL OR clipped_samples IS NOT NULL
+                     OR clipped_runs IS NOT NULL OR bandwidth_hz IS NOT NULL
+                     OR edge_db_per_octave IS NOT NULL OR dead_zone_share IS NOT NULL
+                     OR effective_bit_depth IS NOT NULL OR expected_frames IS NOT NULL
+                     OR decoded_frames IS NOT NULL OR integrity IS NOT NULL)",
+                [&failed.path.0],
+                |row| row.get(0),
+            )
+        })
+        .expect("counting non-null fact columns works");
+    assert_eq!(non_null_fact_columns, 0);
+
+    assert_eq!(
+        store
+            .track_fidelity(&TrackId("m:\\passports\\absent.flac".to_string()))
+            .expect("absent read works"),
+        None
+    );
+}
+
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one test walks every optional-number absence and both Other codec flags"
+)]
+fn unknown_codecs_round_trip_and_absent_numbers_stay_absent() {
+    let (_dir, _path, mut store, _changes) = open_store();
+    let paths = [
+        "m:\\codecs\\wavpack.wv",
+        "m:\\codecs\\musepack.mpc",
+        "m:\\codecs\\lossy.mp3",
+    ];
+    seed_tracks(&mut store, &paths);
+
+    let mut other_lossless = full_facts();
+    other_lossless.codec = AudioCodec::Other {
+        name: "WavPack".to_owned(),
+        lossless: true,
+    };
+    // Every optional number absent: the round-trip must not coerce them to 0.
+    other_lossless.bit_depth = None;
+    other_lossless.bitrate_bps = None;
+    other_lossless.loudness_lufs = None;
+    other_lossless.true_peak_dbtp = None;
+    other_lossless.sample_peak_dbfs = None;
+    other_lossless.loudness_range_lu = None;
+    other_lossless.plr_lu = None;
+    other_lossless.bandwidth_hz = None;
+    other_lossless.edge_db_per_octave = None;
+    other_lossless.dead_zone_share = None;
+    other_lossless.effective_bit_depth = None;
+    other_lossless.expected_frames = None;
+
+    let mut other_lossy = lossy_facts(AudioCodec::Other {
+        name: "Musepack".to_owned(),
+        lossless: false,
+    });
+    other_lossy.dead_zone_share = Some(0.0);
+    other_lossy.loudness_range_lu = None;
+
+    let mp3 = lossy_facts(AudioCodec::Mp3);
+
+    let rows = [
+        ready_row(paths[0], other_lossless),
+        ready_row(paths[1], other_lossy),
+        ready_row(paths[2], mp3),
+    ];
+    store
+        .upsert_fidelity_batch(&rows)
+        .expect("the batch commits");
+
+    let wavpack = store
+        .track_fidelity(&rows[0].path)
+        .expect("read")
+        .expect("row");
+    assert_eq!(wavpack, rows[0]);
+    let facts = wavpack.facts.expect("facts");
+    assert_eq!(
+        facts.codec,
+        AudioCodec::Other {
+            name: "WavPack".to_owned(),
+            lossless: true,
+        }
+    );
+    assert!(facts.codec.is_lossless());
+    assert_eq!(facts.bit_depth, None);
+    assert_eq!(facts.bitrate_bps, None);
+    assert_eq!(facts.loudness_lufs, None);
+    assert_eq!(facts.true_peak_dbtp, None);
+    assert_eq!(facts.sample_peak_dbfs, None);
+    assert_eq!(facts.loudness_range_lu, None);
+    assert_eq!(facts.plr_lu, None);
+    assert_eq!(facts.bandwidth_hz, None);
+    assert_eq!(facts.edge_db_per_octave, None);
+    assert_eq!(facts.dead_zone_share, None);
+    assert_eq!(facts.effective_bit_depth, None);
+    assert_eq!(facts.expected_frames, None);
+    assert_eq!(facts.clipped_samples, 12);
+    assert_eq!(facts.clipped_runs, 2);
+
+    let musepack = store
+        .track_fidelity(&rows[1].path)
+        .expect("read")
+        .expect("row");
+    assert_eq!(musepack, rows[1]);
+    let facts = musepack.facts.expect("facts");
+    assert_eq!(
+        facts.codec,
+        AudioCodec::Other {
+            name: "Musepack".to_owned(),
+            lossless: false,
+        }
+    );
+    assert!(!facts.codec.is_lossless());
+    assert_eq!(
+        facts.dead_zone_share,
+        Some(0.0),
+        "a measured zero survives as zero, distinct from an absent value"
+    );
+    assert_eq!(facts.loudness_range_lu, None);
+    assert_eq!(facts.bit_depth, None);
+
+    let mp3 = store
+        .track_fidelity(&rows[2].path)
+        .expect("read")
+        .expect("row");
+    assert_eq!(mp3, rows[2]);
+    let facts = mp3.facts.expect("facts");
+    assert_eq!(facts.codec, AudioCodec::Mp3);
+    assert!(!facts.codec.is_lossless());
+    assert_eq!(facts.integrity, IntegrityOutcome::NotApplicable);
+    assert_eq!(facts.bitrate_bps, Some(192_000));
+    assert_eq!(facts.bit_depth, None);
+
+    // Known-codec losslessness is fixed by the codec, not the stored flag.
+    assert!(AudioCodec::Flac.is_lossless());
+    assert!(AudioCodec::Pcm.is_lossless());
+    assert!(AudioCodec::Alac.is_lossless());
+    assert!(!AudioCodec::Mp3.is_lossless());
+    assert!(!AudioCodec::Aac.is_lossless());
+    assert!(!AudioCodec::Vorbis.is_lossless());
+    assert!(!AudioCodec::Opus.is_lossless());
+}
+
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one test pins empty no-op, commit, both rollback paths, overwrite and reopen"
+)]
+fn batch_upsert_is_atomic_and_an_empty_batch_is_a_no_op() {
+    let (_dir, db_path, mut store, changes_rx) = open_store();
+    let path_a = "m:\\batch\\a.flac";
+    let path_b = "m:\\batch\\b.flac";
+    let missing = "m:\\batch\\missing.flac";
+    seed_tracks(&mut store, &[path_a, path_b]);
+    let _ = drain_changes(&changes_rx);
+    let generation = store.fidelity_generation();
+    assert_eq!(generation.current(), 0);
+
+    // An empty batch commits nothing, bumps nothing, and notices nothing.
+    store
+        .upsert_fidelity_batch(&[])
+        .expect("an empty batch is Ok");
+    assert_eq!(generation.current(), 0);
+    assert!(drain_changes(&changes_rx).is_empty());
+
+    let first_a = TrackFidelity {
+        analysis_version: 1,
+        ..ready_row(path_a, full_facts())
+    };
+    store
+        .upsert_fidelity_batch(std::slice::from_ref(&first_a))
+        .expect("one row commits");
+    assert_eq!(generation.current(), 1);
+    assert_eq!(
+        drain_changes(&changes_rx),
+        vec![StoreChanged::Fidelity(1)],
+        "one committed batch emits one fidelity notice carrying the new generation"
+    );
+
+    // A batch whose second row has no Track rolls the whole batch back.
+    let replacement_a = TrackFidelity {
+        analysis_version: 2,
+        ..ready_row(path_a, silent_facts())
+    };
+    let err = store
+        .upsert_fidelity_batch(&[replacement_a.clone(), ready_row(missing, full_facts())])
+        .expect_err("a missing Track fails the whole batch");
+    assert!(
+        err.to_string().contains("failed to upsert fidelity batch"),
+        "the store error names the operation: {err}"
+    );
+    assert_eq!(
+        generation.current(),
+        1,
+        "a rolled-back batch does not bump the fidelity generation"
+    );
+    assert!(
+        drain_changes(&changes_rx).is_empty(),
+        "a rolled-back batch emits no change notice"
+    );
+    assert_eq!(
+        store
+            .track_fidelity(&TrackId(path_a.to_string()))
+            .expect("read works"),
+        Some(first_a.clone()),
+        "the rolled-back batch leaves the prior row untouched"
+    );
+    assert_eq!(
+        store
+            .track_fidelity(&TrackId(missing.to_string()))
+            .expect("read works"),
+        None
+    );
+
+    // A malformed row (Failed carrying facts) is refused before any row in
+    // the same batch lands.
+    let mut invalid_failed = failed_row(path_a, "reason", 1, 1);
+    invalid_failed.facts = Some(full_facts());
+    let row_b = ready_row(path_b, full_facts());
+    let err = store
+        .upsert_fidelity_batch(&[row_b.clone(), invalid_failed])
+        .expect_err("a Failed row with facts is refused");
+    assert!(
+        err.to_string().contains("failed to upsert fidelity batch"),
+        "the refusal is wrapped by the operation context: {err}"
+    );
+    assert_eq!(generation.current(), 1);
+    assert!(drain_changes(&changes_rx).is_empty());
+    assert_eq!(
+        store
+            .track_fidelity(&TrackId(path_b.to_string()))
+            .expect("read works"),
+        None,
+        "the batch stopped before the earlier valid row landed"
+    );
+
+    // A valid multi-row batch writes every row and bumps once.
+    store
+        .upsert_fidelity_batch(&[replacement_a.clone(), row_b.clone()])
+        .expect("the replacement batch commits");
+    assert_eq!(generation.current(), 2);
+    assert_eq!(drain_changes(&changes_rx), vec![StoreChanged::Fidelity(2)]);
+    assert_eq!(
+        store
+            .track_fidelity(&TrackId(path_a.to_string()))
+            .expect("read works"),
+        Some(replacement_a.clone())
+    );
+    assert_eq!(
+        store
+            .track_fidelity(&TrackId(path_b.to_string()))
+            .expect("read works"),
+        Some(row_b.clone())
+    );
+
+    // Rows persist across reopen; the generation is session-local and resets.
+    drop(store);
+    let (reopened, _changes) = reopen(&db_path);
+    assert_eq!(reopened.fidelity_generation().current(), 0);
+    assert_eq!(
+        reopened
+            .track_fidelity(&TrackId(path_a.to_string()))
+            .expect("read works"),
+        Some(replacement_a)
+    );
+    assert_eq!(
+        reopened
+            .track_fidelity(&TrackId(path_b.to_string()))
+            .expect("read works"),
+        Some(row_b)
+    );
+}
+
+#[test]
+fn deleting_tracks_and_clear_library_cascade_passports() {
+    let (_dir, _path, mut store, _changes) = open_store();
+    let root_a = "m:\\cascade\\a";
+    let paths = [
+        "m:\\cascade\\a\\one.flac",
+        "m:\\cascade\\a\\two.flac",
+        "m:\\cascade\\b\\three.flac",
+    ];
+    seed_tracks(&mut store, &paths);
+    let rows = [
+        ready_row(paths[0], full_facts()),
+        silent_row(paths[1]),
+        failed_row(paths[2], "decode failed", 0, 0),
+    ];
+    store
+        .upsert_fidelity_batch(&rows)
+        .expect("seeding passports works");
+
+    let removed = store
+        .remove_library_path(Path::new(root_a))
+        .expect("removing the library path works");
+    assert_eq!(removed, 2);
+    assert_eq!(
+        store
+            .track_fidelity(&TrackId(paths[0].to_string()))
+            .expect("read works"),
+        None,
+        "removing a Track cascades its passport"
+    );
+    assert_eq!(
+        store
+            .track_fidelity(&TrackId(paths[1].to_string()))
+            .expect("read works"),
+        None
+    );
+    assert_eq!(
+        store
+            .track_fidelity(&TrackId(paths[2].to_string()))
+            .expect("read works"),
+        Some(rows[2].clone()),
+        "a sibling root keeps its passport"
+    );
+
+    let cleared = store.clear_library().expect("clearing the library works");
+    assert_eq!(cleared, 1);
+    for path in &paths {
+        assert_eq!(
+            store
+                .track_fidelity(&TrackId((*path).to_string()))
+                .expect("read works"),
+            None,
+            "Clear Library removes every passport by cascade"
+        );
+    }
+    let remaining: i64 = store
+        .with_connection(|conn| {
+            conn.query_row("SELECT COUNT(*) FROM track_fidelity", [], |row| row.get(0))
+        })
+        .expect("counting rows works");
+    assert_eq!(remaining, 0);
+}
+
+#[test]
+fn fidelity_generation_and_notice_are_isolated_from_library_and_playlist_mutations() {
+    let (_dir, _path, mut store, changes_rx) = open_store();
+    let kept = "m:\\isolate\\keep.flac";
+    let removed = "m:\\isolate\\gone\\track.flac";
+    seed_tracks(&mut store, &[kept, removed]);
+
+    let library_gen: StoreGeneration = store.library_generation();
+    let playlist_gen: StoreGeneration = store.playlist_generation();
+    let fidelity_gen: StoreGeneration = store.fidelity_generation();
+    assert_eq!(library_gen.current(), 1, "the seeding scan bumped Library");
+    assert_eq!(playlist_gen.current(), 0);
+    assert_eq!(fidelity_gen.current(), 0);
+    assert_eq!(drain_changes(&changes_rx), vec![StoreChanged::Library(1)]);
+
+    // A committed fidelity batch bumps only fidelity and emits only Fidelity.
+    let row_kept = ready_row(kept, full_facts());
+    store
+        .upsert_fidelity_batch(std::slice::from_ref(&row_kept))
+        .expect("fidelity batch commits");
+    assert_eq!(fidelity_gen.current(), 1);
+    assert_eq!(
+        library_gen.current(),
+        1,
+        "fidelity writes never bump Library"
+    );
+    assert_eq!(playlist_gen.current(), 0);
+    assert_eq!(drain_changes(&changes_rx), vec![StoreChanged::Fidelity(1)]);
+
+    // Library mutations never bump fidelity or emit a fidelity notice.
+    assert!(
+        store
+            .set_track_favorite(&TrackId(kept.to_string()), true)
+            .expect("favorite toggle works")
+    );
+    assert_eq!(library_gen.current(), 2);
+    assert_eq!(fidelity_gen.current(), 1);
+    assert_eq!(drain_changes(&changes_rx), vec![StoreChanged::Library(2)]);
+
+    let playlist = store
+        .create_playlist("Isolation session", &[])
+        .expect("playlist creation works");
+    assert_eq!(playlist_gen.current(), 1);
+    assert_eq!(fidelity_gen.current(), 1);
+    assert!(drain_changes(&changes_rx).is_empty());
+
+    assert_eq!(
+        store
+            .remove_library_path(Path::new("m:\\isolate\\gone"))
+            .expect("removing a root works"),
+        1
+    );
+    assert_eq!(library_gen.current(), 3);
+    assert_eq!(fidelity_gen.current(), 1);
+    assert_eq!(drain_changes(&changes_rx), vec![StoreChanged::Library(3)]);
+
+    assert_eq!(store.clear_library().expect("clear library works"), 1);
+    assert_eq!(library_gen.current(), 4);
+    assert_eq!(
+        fidelity_gen.current(),
+        1,
+        "clear_library is a Library mutation and leaves fidelity alone"
+    );
+    assert_eq!(drain_changes(&changes_rx), vec![StoreChanged::Library(4)]);
+
+    // A later fidelity write (after the Track is gone the row is simply new)
+    // bumps only fidelity and leaves the Library counter where it was.
+    seed_tracks(&mut store, &[kept]);
+    assert_eq!(library_gen.current(), 5);
+    assert_eq!(drain_changes(&changes_rx), vec![StoreChanged::Library(5)]);
+    let second = TrackFidelity {
+        analysis_version: 2,
+        ..ready_row(kept, full_facts())
+    };
+    store
+        .upsert_fidelity_batch(std::slice::from_ref(&second))
+        .expect("second fidelity batch commits");
+    assert_eq!(fidelity_gen.current(), 2);
+    assert_eq!(library_gen.current(), 5);
+    assert_eq!(drain_changes(&changes_rx), vec![StoreChanged::Fidelity(2)]);
+    assert!(!playlist.0.is_empty());
+}

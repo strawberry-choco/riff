@@ -6,6 +6,7 @@
 //! `rusqlite` connection, and the UI never imports `rusqlite` directly.
 
 use crate::errors::StoreError;
+use crate::fidelity::TrackFidelity;
 use crate::playlist::{Playlist, PlaylistId};
 use crate::rule::{RootBox, RuleBox, RuleChild, RuleValue};
 use crate::track::{Album, Artist, GenreCount, SmartPlaylistKind, Track, TrackId};
@@ -37,6 +38,9 @@ pub const DEFAULT_LEFT_TOOL_ORDER: &str = "library,smart_lists,playlists,duplica
 
 /// The default active left tool tab: Library.
 pub const DEFAULT_LEFT_TOOL_ACTIVE: &str = "library";
+
+/// The default active right tool tab: Properties.
+pub const DEFAULT_RIGHT_TOOL_ACTIVE: &str = "properties";
 
 /// The Library Scan's behavior knobs, projected from the persisted
 /// [`ScalarSettings`] and handed to the filesystem walk as an explicit
@@ -164,8 +168,13 @@ pub struct ScalarSettings {
     pub left_tool_active: String,
     /// Whether the active left tool tab's pane is open. Defaults open.
     pub left_tool_open: bool,
-    /// Whether the Properties pane is open. Defaults folded.
+    /// Whether the shared right pane (Properties or Fidelity) is open.
+    /// Defaults folded.
     pub properties_open: bool,
+    /// The active right tool tab's stable id (`properties` or `fidelity`).
+    /// The frontend parses and normalizes it; this row keeps the opaque
+    /// persisted string and defaults to Properties.
+    pub right_tool_active: String,
 }
 
 impl Default for ScalarSettings {
@@ -202,6 +211,7 @@ impl Default for ScalarSettings {
             left_tool_active: DEFAULT_LEFT_TOOL_ACTIVE.to_owned(),
             left_tool_open: true,
             properties_open: false,
+            right_tool_active: DEFAULT_RIGHT_TOOL_ACTIVE.to_owned(),
         }
     }
 }
@@ -1754,18 +1764,60 @@ pub trait LibraryQueryStore {
     fn library_generation(&self) -> StoreGeneration;
 }
 
+/// The Fidelity Passport store port: a Track's measured report, keyed by its
+/// path, with its own session generation.
+///
+/// Fidelity writes are deliberately outside the Library generation: a
+/// targeted analysis must not make Library listings and detail reads refetch.
+/// Library mutations (scan, tag edit, removal, Clear Library) never bump this
+/// generation either; a Passport that cascades away with its removed Track is
+/// covered by the Library notice, while facts for surviving Tracks stay
+/// untouched.
+pub trait FidelityStore: Send + Sync {
+    /// Upsert every row in one immediate durable transaction.
+    ///
+    /// A targeted run passes a batch of one. An empty batch is a no-op: no
+    /// transaction, no generation bump, no notice. A failure rolls the whole
+    /// batch back and bumps nothing. Each row must be internally consistent:
+    /// `Ready` and `Silent` carry `facts = Some` and `error = None`; `Failed`
+    /// carries `facts = None` and `error = Some`.
+    ///
+    /// # Errors
+    /// Returns [`StoreError::InvalidOperation`] when a row is inconsistent,
+    /// a referenced Track does not exist, a value cannot be stored, or the
+    /// transaction fails.
+    fn upsert_fidelity_batch(&self, rows: &[TrackFidelity]) -> Result<(), StoreError>;
+
+    /// One Track's stored Passport at any analysis version, or `None` when
+    /// the Track has no row. Callers compare `analysis_version` with the
+    /// current constant to decide freshness.
+    ///
+    /// # Errors
+    /// Returns [`StoreError::InvalidOperation`] when the read fails or the
+    /// stored row cannot be decoded.
+    fn track_fidelity(&self, id: &TrackId) -> Result<Option<TrackFidelity>, StoreError>;
+
+    /// The session fidelity generation bumped after each committed fidelity
+    /// batch. Clones share the implementor's own counter.
+    #[must_use]
+    fn fidelity_generation(&self) -> StoreGeneration;
+}
+
 /// Notification the `Application Store` emits (best-effort) over a
 /// crossbeam channel sender whenever a committed mutation bumps its Library
-/// session generation (ADR 0002). `BackendEvents` drains this channel on the
-/// frontend frame path, coalesces rapid Library bumps, and surfaces them as
-/// `BackendEvents`. The playlist generation has no variant here: its readers
-/// are the session projections, which observe the counter directly — the
-/// bump itself, not a notice about it, is the mutation's observable.
+/// or Fidelity session generation (ADR 0002). `BackendEvents` drains this
+/// channel on the frontend frame path, coalesces rapid bumps, and surfaces
+/// them as `BackendEvents`. The playlist and fingerprint generations have no
+/// variant here: their readers are the session projections, which observe the
+/// counters directly — the bump itself, not a notice about it, is the
+/// mutation's observable.
 ///
-/// Invariant (emit-beside-bump): every committed Library mutation in
-/// the `SqliteStore` adapter sends exactly one of these over the
-/// sender, immediately after bumping the Library generation. A
-/// mutation that fails to commit sends nothing.
+/// Invariant (emit-beside-bump): every committed Library mutation in the
+/// `SqliteStore` adapter sends exactly one [`StoreChanged::Library`] over the
+/// sender, immediately after bumping the Library generation; every committed
+/// fidelity batch sends exactly one [`StoreChanged::Fidelity`] immediately
+/// after bumping the fidelity generation. A mutation that fails to commit
+/// sends nothing.
 #[derive(Debug, Clone, PartialEq)]
 pub enum StoreChanged {
     /// The session Library generation moved to `gen` on a committed
@@ -1775,4 +1827,9 @@ pub enum StoreChanged {
     /// Tracks — the Rule tree's own writes are below, and move this counter
     /// never. `BackendEvents` coalesces these to roughly four per second.
     Library(u64),
+    /// The session fidelity generation moved to `gen` on a committed
+    /// Fidelity Passport batch. `BackendEvents` coalesces these like Library
+    /// changes; Library mutations never send this and fidelity writes never
+    /// send [`StoreChanged::Library`].
+    Fidelity(u64),
 }

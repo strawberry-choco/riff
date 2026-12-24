@@ -13,6 +13,7 @@
 //! and the integration tests keep their existing imports.
 
 pub mod errors;
+pub mod fidelity;
 pub mod field_catalog;
 pub mod fingerprint;
 pub mod levels;

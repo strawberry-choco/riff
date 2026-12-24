@@ -658,4 +658,46 @@ const MIGRATIONS: &[Migration] = &[
         ALTER TABLE app_settings
           ADD COLUMN properties_open INTEGER NOT NULL DEFAULT 0 CHECK (properties_open IN (0, 1));",
     },
+    Migration {
+        version: 27,
+        name: "027_track_fidelity",
+        // A Track's Fidelity Passport: one derived row per Track, keyed by
+        // its path and cascading with the Track (including Clear Library).
+        // Failed rows store NULL in every fact column beside their reason;
+        // Ready/Silent rows fill the fact columns. The active right-tool tab
+        // is an opaque frontend-owned string like `left_tool_active`; it
+        // defaults to Properties and shares the existing `properties_open`
+        // scalar as its pane-open flag, so no second open column is added.
+        sql: "CREATE TABLE track_fidelity (
+          path TEXT PRIMARY KEY REFERENCES tracks(path) ON DELETE CASCADE,
+          analysis_version INTEGER NOT NULL,
+          source_len INTEGER NOT NULL,
+          source_mtime_nanos INTEGER NOT NULL,
+          status TEXT NOT NULL CHECK (status IN ('ready', 'silent', 'failed')),
+          error TEXT,
+          codec TEXT,
+          codec_lossless INTEGER CHECK (codec_lossless IN (0, 1)),
+          sample_rate INTEGER,
+          channels INTEGER,
+          bit_depth INTEGER,
+          bitrate_bps INTEGER,
+          loudness_lufs REAL,
+          true_peak_dbtp REAL,
+          sample_peak_dbfs REAL,
+          loudness_range_lu REAL,
+          plr_lu REAL,
+          clipped_samples INTEGER,
+          clipped_runs INTEGER,
+          bandwidth_hz REAL,
+          edge_db_per_octave REAL,
+          dead_zone_share REAL,
+          effective_bit_depth INTEGER,
+          expected_frames INTEGER,
+          decoded_frames INTEGER,
+          integrity TEXT CHECK (integrity IN ('verified', 'mismatch', 'no_checksum', 'not_applicable')),
+          computed_at_nanos INTEGER NOT NULL
+        );
+        ALTER TABLE app_settings
+          ADD COLUMN right_tool_active TEXT NOT NULL DEFAULT 'properties';",
+    },
 ];

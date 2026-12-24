@@ -239,6 +239,7 @@ fn scalar_settings(
         left_tool_active: library.ui_flags.left_tool_active.clone(),
         left_tool_open: library.ui_flags.left_tool_open,
         properties_open: library.ui_flags.properties_open,
+        right_tool_active: riff_persistence::store::DEFAULT_RIGHT_TOOL_ACTIVE.to_owned(),
         replaygain_pass_track: library.pass_prefs.track_values,
         replaygain_pass_album: library.pass_prefs.album_values,
         window_x: window.x,

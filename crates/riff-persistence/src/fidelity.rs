@@ -1,0 +1,234 @@
+//! A Track's Fidelity Passport: the typed codec, status, integrity, and
+//! measurement facts stored in `track_fidelity` (migration 27).
+//!
+//! The crate stays `std`-only: the enums carry stable stored spellings, and
+//! [`TrackFidelity`] is the row shape the [`FidelityStore`](crate::store::FidelityStore)
+//! port reads and writes. Display labels belong to the frontend; this module
+//! only records and decodes what the analyzer measured.
+
+use crate::track::TrackId;
+
+/// The audio codec a Track was decoded as.
+///
+/// Known codecs carry the analyzer's mapping; any decodable codec outside the
+/// known set lands in [`AudioCodec::Other`] with its name and losslessness so
+/// the Passport never loses a codec it does not recognise.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum AudioCodec {
+    Flac,
+    Pcm,
+    Alac,
+    Mp3,
+    Aac,
+    Vorbis,
+    Opus,
+    Other { name: String, lossless: bool },
+}
+
+impl AudioCodec {
+    /// Whether the codec is lossless: `Flac`, `Pcm`, `Alac`, and an `Other`
+    /// marked lossless. Lossy codecs are clipped-count-free and carry an
+    /// average bitrate when known.
+    #[must_use]
+    pub fn is_lossless(&self) -> bool {
+        match self {
+            Self::Flac | Self::Pcm | Self::Alac => true,
+            Self::Mp3 | Self::Aac | Self::Vorbis | Self::Opus => false,
+            Self::Other { lossless, .. } => *lossless,
+        }
+    }
+
+    /// The canonical stored codec name: the known codec's id or the `Other`
+    /// codec's own name.
+    #[must_use]
+    pub fn stored_name(&self) -> &str {
+        match self {
+            Self::Flac => "flac",
+            Self::Pcm => "pcm",
+            Self::Alac => "alac",
+            Self::Mp3 => "mp3",
+            Self::Aac => "aac",
+            Self::Vorbis => "vorbis",
+            Self::Opus => "opus",
+            Self::Other { name, .. } => name,
+        }
+    }
+
+    /// Rebuild a codec from the stored name and losslessness flag. Known names
+    /// map to their variants; anything else becomes [`AudioCodec::Other`].
+    #[must_use]
+    pub fn from_stored(name: &str, lossless: bool) -> Self {
+        match name {
+            "flac" => Self::Flac,
+            "pcm" => Self::Pcm,
+            "alac" => Self::Alac,
+            "mp3" => Self::Mp3,
+            "aac" => Self::Aac,
+            "vorbis" => Self::Vorbis,
+            "opus" => Self::Opus,
+            _ => Self::Other {
+                name: name.to_owned(),
+                lossless,
+            },
+        }
+    }
+}
+
+/// The typed outcome of one fidelity analysis, stored in
+/// `track_fidelity.status`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum FidelityStatus {
+    /// The Track was decoded and measured; `facts` is present.
+    Ready,
+    /// The Track decoded as silence: a successful analysis with no signal
+    /// numbers, `facts` still present.
+    Silent,
+    /// The Track could not be analyzed or was missing its file metadata;
+    /// `facts` is `None` and `error` carries the reason.
+    Failed,
+}
+
+impl FidelityStatus {
+    /// The exact text stored in the `status` column.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Ready => "ready",
+            Self::Silent => "silent",
+            Self::Failed => "failed",
+        }
+    }
+
+    /// Parse a stored `status` column value; `None` for a spelling outside
+    /// the schema's `CHECK` list.
+    #[must_use]
+    pub fn from_stored(value: &str) -> Option<Self> {
+        match value {
+            "ready" => Some(Self::Ready),
+            "silent" => Some(Self::Silent),
+            "failed" => Some(Self::Failed),
+            _ => None,
+        }
+    }
+}
+
+/// The checksum/integrity result recorded for a decoded Track, stored in
+/// `track_fidelity.integrity`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum IntegrityOutcome {
+    /// The container's checksum was present and matched the decoded audio.
+    Verified,
+    /// The container's checksum was present and did not match.
+    Mismatch,
+    /// The container supports a checksum but the file carried none.
+    NoChecksum,
+    /// The codec does not expose a checksum of the decoded audio.
+    NotApplicable,
+}
+
+impl IntegrityOutcome {
+    /// The exact text stored in the `integrity` column.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Verified => "verified",
+            Self::Mismatch => "mismatch",
+            Self::NoChecksum => "no_checksum",
+            Self::NotApplicable => "not_applicable",
+        }
+    }
+
+    /// Parse a stored `integrity` column value; `None` for a spelling outside
+    /// the schema's `CHECK` list.
+    #[must_use]
+    pub fn from_stored(value: &str) -> Option<Self> {
+        match value {
+            "verified" => Some(Self::Verified),
+            "mismatch" => Some(Self::Mismatch),
+            "no_checksum" => Some(Self::NoChecksum),
+            "not_applicable" => Some(Self::NotApplicable),
+            _ => None,
+        }
+    }
+}
+
+/// Every measured and file fact a successful Track analysis records.
+///
+/// Optional numbers are `None` when the measurement is undefined for the file
+/// (for example signal numbers on a silent Track, a declared bit depth on a
+/// lossy codec, or a missing bitrate); they are never coerced to zero. The
+/// `clipped_samples` and `clipped_runs` counts stay zero for lossy codecs and
+/// silence.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FidelityFacts {
+    /// The codec the Track was decoded as.
+    pub codec: AudioCodec,
+    /// Declared or decoded sample rate in Hz.
+    pub sample_rate: u32,
+    /// Channel count.
+    pub channels: u16,
+    /// Declared sample width, `Some` only when the codec carries one.
+    pub bit_depth: Option<u16>,
+    /// Average bitrate for lossy codecs; `None` for lossless codecs and
+    /// unknown durations.
+    pub bitrate_bps: Option<u64>,
+    /// BS.1770-4 gated integrated loudness in LUFS.
+    pub loudness_lufs: Option<f64>,
+    /// BS.1770-4 Annex 2 true peak in dBTP.
+    pub true_peak_dbtp: Option<f64>,
+    /// Maximum sample magnitude in dBFS.
+    pub sample_peak_dbfs: Option<f64>,
+    /// EBU Tech 3342 loudness range in LU.
+    pub loudness_range_lu: Option<f64>,
+    /// Peak to loudness ratio: `true_peak_dbtp - loudness_lufs` when both
+    /// exist.
+    pub plr_lu: Option<f64>,
+    /// Samples at or above 0.999 full scale, lossless codecs only.
+    pub clipped_samples: u64,
+    /// Runs of at least three consecutive clipped samples, lossless only.
+    pub clipped_runs: u64,
+    /// Highest frequency whose averaged power is within 60 dB of the peak.
+    pub bandwidth_hz: Option<f64>,
+    /// Transition steepness from -20 dB to -60 dB relative to the peak.
+    pub edge_db_per_octave: Option<f64>,
+    /// Share of non-silent frames whose strongest bin above the dead-zone
+    /// floor is at least 75 dB below the frame peak.
+    pub dead_zone_share: Option<f64>,
+    /// Declared bit depth minus trailing zeros of the OR'd sample magnitudes.
+    pub effective_bit_depth: Option<u16>,
+    /// Frame count the container declares, when it declares one.
+    pub expected_frames: Option<u64>,
+    /// Frame count actually decoded.
+    pub decoded_frames: u64,
+    /// Checksum/integrity result for the decoded audio.
+    pub integrity: IntegrityOutcome,
+}
+
+/// One complete `track_fidelity` row: the Track's Fidelity Passport at a
+/// given analysis version, with either its facts or its failure reason.
+///
+/// `facts` is `Some` exactly for [`FidelityStatus::Ready`] and
+/// [`FidelityStatus::Silent`] rows; [`FidelityStatus::Failed`] rows carry
+/// `facts = None` and `error = Some(reason)`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TrackFidelity {
+    /// The Track's path — the row's key, `track_fidelity.path`.
+    pub path: TrackId,
+    /// The analysis version that produced this row; callers compare it with
+    /// the current constant to decide freshness.
+    pub analysis_version: u32,
+    /// Source file length in bytes when the row was computed. `0` on a
+    /// metadata failure.
+    pub source_len: u64,
+    /// Source file modification time in UTC epoch nanoseconds when the row
+    /// was computed. `0` on a metadata failure.
+    pub source_mtime_nanos: i64,
+    /// The typed outcome of the analysis.
+    pub status: FidelityStatus,
+    /// Why the analysis failed (`None` unless `status == Failed`).
+    pub error: Option<String>,
+    /// Measured facts (`Some` exactly for `Ready` and `Silent`).
+    pub facts: Option<FidelityFacts>,
+    /// When the row was computed, in UTC epoch nanoseconds.
+    pub computed_at_nanos: i64,
+}

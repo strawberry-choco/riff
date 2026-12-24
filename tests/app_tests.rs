@@ -10531,7 +10531,7 @@ mod fidelity_reads_tests {
     use riff_backend::app::errors::StoreError;
     use riff_backend::app::events::{BackendEvent, BackendEvents};
     use riff_backend::app::store::{
-        FidelityStore, LibraryMutationStore, StoreChanged, StoreGeneration,
+        FidelityCoverage, FidelityStore, LibraryMutationStore, StoreChanged, StoreGeneration,
     };
     use riff_backend::app::views::{SessionViews, TrackFidelityRead};
     use riff_backend::domain::TrackId;
@@ -10551,6 +10551,8 @@ mod fidelity_reads_tests {
         inner: SqliteStore,
         reads: Arc<AtomicUsize>,
         fail_reads: Arc<AtomicBool>,
+        coverage_reads: Arc<AtomicUsize>,
+        fail_coverage: Arc<AtomicBool>,
     }
 
     impl CountingFidelityStore {
@@ -10562,9 +10564,27 @@ mod fidelity_reads_tests {
                     inner,
                     reads: Arc::clone(&reads),
                     fail_reads: Arc::clone(&fail_reads),
+                    coverage_reads: Arc::new(AtomicUsize::new(0)),
+                    fail_coverage: Arc::new(AtomicBool::new(false)),
                 },
                 reads,
                 fail_reads,
+            )
+        }
+
+        fn coverage(inner: SqliteStore) -> (Self, Arc<AtomicUsize>, Arc<AtomicBool>) {
+            let coverage_reads = Arc::new(AtomicUsize::new(0));
+            let fail_coverage = Arc::new(AtomicBool::new(false));
+            (
+                Self {
+                    inner,
+                    reads: Arc::new(AtomicUsize::new(0)),
+                    fail_reads: Arc::new(AtomicBool::new(false)),
+                    coverage_reads: Arc::clone(&coverage_reads),
+                    fail_coverage: Arc::clone(&fail_coverage),
+                },
+                coverage_reads,
+                fail_coverage,
             )
         }
     }
@@ -10580,6 +10600,16 @@ mod fidelity_reads_tests {
                 return Err(StoreError::InvalidOperation("fidelity boom".to_string()));
             }
             self.inner.track_fidelity(id)
+        }
+
+        fn fidelity_coverage(&self, analysis_version: u32) -> Result<FidelityCoverage, StoreError> {
+            self.coverage_reads.fetch_add(1, Ordering::SeqCst);
+            if self.fail_coverage.load(Ordering::SeqCst) {
+                return Err(StoreError::InvalidOperation(
+                    "fidelity coverage boom".to_string(),
+                ));
+            }
+            self.inner.fidelity_coverage(analysis_version)
         }
 
         fn fidelity_generation(&self) -> StoreGeneration {
@@ -10625,6 +10655,39 @@ mod fidelity_reads_tests {
                 expected_frames: Some(288_000_000),
                 decoded_frames: 288_000_000,
                 integrity: IntegrityOutcome::Verified,
+            }),
+            computed_at_nanos: 1,
+        }
+    }
+
+    fn silent_row(path: &str, analysis_version: u32) -> TrackFidelity {
+        TrackFidelity {
+            path: TrackId(path.to_string()),
+            analysis_version,
+            source_len: 10_000_000,
+            source_mtime_nanos: 1_700_000_000_000_000_000,
+            status: FidelityStatus::Silent,
+            error: None,
+            facts: Some(FidelityFacts {
+                codec: AudioCodec::Pcm,
+                sample_rate: 44_100,
+                channels: 1,
+                bit_depth: Some(16),
+                bitrate_bps: None,
+                loudness_lufs: None,
+                true_peak_dbtp: None,
+                sample_peak_dbfs: None,
+                loudness_range_lu: None,
+                plr_lu: None,
+                clipped_samples: 0,
+                clipped_runs: 0,
+                bandwidth_hz: None,
+                edge_db_per_octave: None,
+                dead_zone_share: None,
+                effective_bit_depth: None,
+                expected_frames: None,
+                decoded_frames: 0,
+                integrity: IntegrityOutcome::NoChecksum,
             }),
             computed_at_nanos: 1,
         }
@@ -10817,6 +10880,162 @@ mod fidelity_reads_tests {
             5,
             "the healed answer is cached at its revision"
         );
+    }
+
+    #[test]
+    fn fidelity_coverage_caches_and_refetches_on_either_generation() {
+        let (_dir, mut store) = open_scratch();
+        let paths = [
+            "/music/fidelity/coverage-ready.flac",
+            "/music/fidelity/coverage-silent.flac",
+            "/music/fidelity/coverage-failed.flac",
+            "/music/fidelity/coverage-stale.flac",
+        ];
+        let tracks: Vec<_> = paths
+            .iter()
+            .map(|path| probe_track(path, "Coverage"))
+            .collect();
+        store.apply_scan_batch(&tracks).expect("seed tracks");
+        let rows = [
+            ready_row(&tracks[0].id.0, FIDELITY_ANALYSIS_VERSION),
+            silent_row(&tracks[1].id.0, FIDELITY_ANALYSIS_VERSION),
+            failed_row(&tracks[2].id.0, FIDELITY_ANALYSIS_VERSION, "decode failed"),
+            ready_row(&tracks[3].id.0, FIDELITY_ANALYSIS_VERSION + 1),
+        ];
+        store
+            .upsert_fidelity_batch(&rows)
+            .expect("initial passports commit");
+        let (fidelity, reads, _fail) = CountingFidelityStore::coverage(store.clone());
+        let views = views_over(&store, fidelity);
+
+        let expected = FidelityCoverage {
+            total: 4,
+            ready: 1,
+            silent: 1,
+            failed: 1,
+            unanalyzed: 1,
+        };
+        assert_eq!(views.fidelity_coverage(), expected);
+        assert_eq!(reads.load(Ordering::SeqCst), 1);
+        assert_eq!(views.fidelity_coverage(), expected);
+        assert_eq!(
+            reads.load(Ordering::SeqCst),
+            1,
+            "repeated reads at one revision never query the aggregate again"
+        );
+
+        assert!(
+            store
+                .set_track_favorite(&tracks[0].id, true)
+                .expect("favorite commits"),
+            "a committed Library mutation moved the Library generation"
+        );
+        assert_eq!(
+            views.fidelity_coverage(),
+            expected,
+            "a Library move refetches the coverage"
+        );
+        assert_eq!(reads.load(Ordering::SeqCst), 2);
+        assert_eq!(views.fidelity_coverage(), expected);
+        assert_eq!(reads.load(Ordering::SeqCst), 2);
+
+        let replacements = [
+            ready_row(&tracks[2].id.0, FIDELITY_ANALYSIS_VERSION),
+            silent_row(&tracks[3].id.0, FIDELITY_ANALYSIS_VERSION),
+        ];
+        store
+            .upsert_fidelity_batch(&replacements)
+            .expect("replacement passports commit");
+        let updated = FidelityCoverage {
+            total: 4,
+            ready: 2,
+            silent: 2,
+            failed: 0,
+            unanalyzed: 0,
+        };
+        assert_eq!(
+            views.fidelity_coverage(),
+            updated,
+            "a fidelity batch refetches the coverage"
+        );
+        assert_eq!(reads.load(Ordering::SeqCst), 3);
+        assert_eq!(views.fidelity_coverage(), updated);
+        assert_eq!(reads.load(Ordering::SeqCst), 3);
+    }
+
+    #[test]
+    fn fidelity_coverage_degrades_on_store_error_and_retries() {
+        let (_dir, mut store) = open_scratch();
+        let ready = probe_track("/music/fidelity/cov-error-ready.flac", "Ready");
+        let silent = probe_track("/music/fidelity/cov-error-silent.flac", "Silent");
+        store
+            .apply_scan_batch(&[ready.clone(), silent.clone()])
+            .expect("seed tracks");
+        store
+            .upsert_fidelity_batch(std::slice::from_ref(&ready_row(
+                &ready.id.0,
+                FIDELITY_ANALYSIS_VERSION,
+            )))
+            .expect("ready passport commits");
+        let (fidelity, reads, fail) = CountingFidelityStore::coverage(store.clone());
+        let views = views_over(&store, fidelity);
+
+        fail.store(true, Ordering::SeqCst);
+        assert_eq!(
+            views.fidelity_coverage(),
+            FidelityCoverage::default(),
+            "a first-read failure degrades to an empty coverage"
+        );
+        assert_eq!(reads.load(Ordering::SeqCst), 1);
+
+        fail.store(false, Ordering::SeqCst);
+        let initial = FidelityCoverage {
+            total: 2,
+            ready: 1,
+            silent: 0,
+            failed: 0,
+            unanalyzed: 1,
+        };
+        assert_eq!(
+            views.fidelity_coverage(),
+            initial,
+            "the next call retries after the failed read"
+        );
+        assert_eq!(reads.load(Ordering::SeqCst), 2);
+        assert_eq!(views.fidelity_coverage(), initial);
+        assert_eq!(
+            reads.load(Ordering::SeqCst),
+            2,
+            "the healed answer is cached"
+        );
+
+        fail.store(true, Ordering::SeqCst);
+        store
+            .upsert_fidelity_batch(std::slice::from_ref(&silent_row(
+                &silent.id.0,
+                FIDELITY_ANALYSIS_VERSION,
+            )))
+            .expect("silent passport commits");
+        assert_eq!(
+            views.fidelity_coverage(),
+            initial,
+            "a refetch failure keeps the last good coverage"
+        );
+        assert_eq!(reads.load(Ordering::SeqCst), 3);
+
+        fail.store(false, Ordering::SeqCst);
+        assert_eq!(
+            views.fidelity_coverage(),
+            FidelityCoverage {
+                total: 2,
+                ready: 1,
+                silent: 1,
+                failed: 0,
+                unanalyzed: 0,
+            },
+            "the next call after the healed store retries the refetch"
+        );
+        assert_eq!(reads.load(Ordering::SeqCst), 4);
     }
 
     #[test]

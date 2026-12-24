@@ -17,7 +17,7 @@ use riff_persistence::errors::StoreError;
 use riff_persistence::fidelity::{
     AudioCodec, FidelityFacts, FidelityStatus, IntegrityOutcome, TrackFidelity,
 };
-use riff_persistence::store::{FidelityStore, StoreGeneration};
+use riff_persistence::store::{FidelityCoverage, FidelityStore, StoreGeneration};
 use riff_persistence::track::TrackId;
 use rusqlite::types::Type;
 use rusqlite::{Connection, OptionalExtension, Row, params};
@@ -32,6 +32,18 @@ const SELECT_BY_PATH_SQL: &str = "SELECT path, analysis_version, source_len,
         bandwidth_hz, edge_db_per_octave, dead_zone_share, effective_bit_depth,
         expected_frames, decoded_frames, integrity, computed_at_nanos
  FROM track_fidelity WHERE path = ?1";
+
+/// One aggregate over every Library Track, left-joined to its Passport at the
+/// requested version so a stale-version row counts as unanalyzed and each
+/// Track is counted once.
+const COVERAGE_SQL: &str = "SELECT
+        COUNT(*),
+        COALESCE(SUM(CASE WHEN f.status = 'ready' THEN 1 ELSE 0 END), 0),
+        COALESCE(SUM(CASE WHEN f.status = 'silent' THEN 1 ELSE 0 END), 0),
+        COALESCE(SUM(CASE WHEN f.status = 'failed' THEN 1 ELSE 0 END), 0)
+     FROM tracks t
+     LEFT JOIN track_fidelity f
+       ON f.path = t.path AND f.analysis_version = ?1";
 
 const UPSERT_SQL: &str = "INSERT INTO track_fidelity (
         path, analysis_version, source_len, source_mtime_nanos,
@@ -88,6 +100,25 @@ impl FidelityStore for SqliteStore {
             conn.prepare_cached(SELECT_BY_PATH_SQL)?
                 .query_row([&id.0], decode_row)
                 .optional()
+        })
+    }
+
+    fn fidelity_coverage(&self, analysis_version: u32) -> Result<FidelityCoverage, StoreError> {
+        self.with_connection(|conn| {
+            conn.prepare_cached(COVERAGE_SQL)?
+                .query_row([i64::from(analysis_version)], |row| {
+                    let total = count_column(row, 0, "coverage.total")?;
+                    let ready = count_column(row, 1, "coverage.ready")?;
+                    let silent = count_column(row, 2, "coverage.silent")?;
+                    let failed = count_column(row, 3, "coverage.failed")?;
+                    Ok(FidelityCoverage {
+                        total,
+                        ready,
+                        silent,
+                        failed,
+                        unanalyzed: total - ready - silent - failed,
+                    })
+                })
         })
     }
 
@@ -250,6 +281,11 @@ fn int_param(value: u64, column: &'static str) -> rusqlite::Result<i64> {
             "track_fidelity.{column} value {value} exceeds SQLite INTEGER range"
         ))
     })
+}
+
+fn count_column(row: &Row<'_>, index: usize, column: &'static str) -> rusqlite::Result<usize> {
+    let raw: i64 = row.get(index)?;
+    usize::try_from(raw).map_err(|_| invalid_column(index, column, Type::Integer))
 }
 
 fn u64_column(row: &Row<'_>, index: usize, column: &'static str) -> rusqlite::Result<u64> {

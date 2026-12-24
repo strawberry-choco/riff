@@ -17,8 +17,8 @@ use riff_persistence::fidelity::{
     AudioCodec, FidelityFacts, FidelityStatus, IntegrityOutcome, TrackFidelity,
 };
 use riff_persistence::store::{
-    FidelityStore, LibraryMutationStore, LibraryQueryStore, PlaylistStore, ScalarSettings,
-    SettingsStore, StoreChanged, StoreGeneration,
+    FidelityCoverage, FidelityStore, LibraryMutationStore, LibraryQueryStore, PlaylistStore,
+    ScalarSettings, SettingsStore, StoreChanged, StoreGeneration,
 };
 use riff_persistence::track::{Track, TrackId, TrackMetadata};
 
@@ -834,6 +834,145 @@ fn deleting_tracks_and_clear_library_cascade_passports() {
         })
         .expect("counting rows works");
     assert_eq!(remaining, 0);
+}
+
+#[test]
+fn coverage_counts_current_version_rows_once_and_derives_unanalyzed() {
+    let (_dir, _path, mut store, _changes) = open_store();
+    let paths = [
+        "m:\\coverage\\ready-one.flac",
+        "m:\\coverage\\ready-two.flac",
+        "m:\\coverage\\silent.flac",
+        "m:\\coverage\\failed.flac",
+        "m:\\coverage\\missing.flac",
+        "m:\\coverage\\stale.flac",
+    ];
+    seed_tracks(&mut store, &paths);
+    let rows = [
+        ready_row(paths[0], full_facts()),
+        ready_row(paths[1], full_facts()),
+        silent_row(paths[2]),
+        failed_row(paths[3], "decode failed", 0, 0),
+        TrackFidelity {
+            analysis_version: FIDELITY_ANALYSIS_VERSION + 1,
+            ..ready_row(paths[5], full_facts())
+        },
+    ];
+    store
+        .upsert_fidelity_batch(&rows)
+        .expect("seeding passports works");
+
+    let coverage = store
+        .fidelity_coverage(FIDELITY_ANALYSIS_VERSION)
+        .expect("coverage query works");
+    assert_eq!(
+        coverage,
+        FidelityCoverage {
+            total: 6,
+            ready: 2,
+            silent: 1,
+            failed: 1,
+            unanalyzed: 2,
+        },
+        "the missing row and the stale-version row both count as unanalyzed"
+    );
+    assert_eq!(
+        coverage.total,
+        coverage.ready + coverage.silent + coverage.failed + coverage.unanalyzed
+    );
+
+    let other_version = store
+        .fidelity_coverage(FIDELITY_ANALYSIS_VERSION + 1)
+        .expect("coverage query works at another version");
+    assert_eq!(
+        other_version,
+        FidelityCoverage {
+            total: 6,
+            ready: 1,
+            silent: 0,
+            failed: 0,
+            unanalyzed: 5,
+        },
+        "only rows at the requested version count"
+    );
+
+    let empty = store
+        .fidelity_coverage(FIDELITY_ANALYSIS_VERSION + 2)
+        .expect("coverage query works when no rows match");
+    assert_eq!(
+        empty,
+        FidelityCoverage {
+            total: 6,
+            ready: 0,
+            silent: 0,
+            failed: 0,
+            unanalyzed: 6,
+        }
+    );
+}
+
+#[test]
+fn coverage_follows_cascade_removal_and_clear_library() {
+    let (_dir, _path, mut store, _changes) = open_store();
+    let root_a = "m:\\coverage\\gone";
+    let paths = [
+        "m:\\coverage\\gone\\ready.flac",
+        "m:\\coverage\\gone\\silent.flac",
+        "m:\\coverage\\kept\\failed.flac",
+        "m:\\coverage\\kept\\missing.flac",
+    ];
+    seed_tracks(&mut store, &paths);
+    store
+        .upsert_fidelity_batch(&[
+            ready_row(paths[0], full_facts()),
+            silent_row(paths[1]),
+            failed_row(paths[2], "decode failed", 0, 0),
+        ])
+        .expect("seeding passports works");
+    assert_eq!(
+        store
+            .fidelity_coverage(FIDELITY_ANALYSIS_VERSION)
+            .expect("coverage query works"),
+        FidelityCoverage {
+            total: 4,
+            ready: 1,
+            silent: 1,
+            failed: 1,
+            unanalyzed: 1,
+        }
+    );
+
+    assert_eq!(
+        store
+            .remove_library_path(Path::new(root_a))
+            .expect("removing the library path works"),
+        2
+    );
+    assert_eq!(
+        store
+            .fidelity_coverage(FIDELITY_ANALYSIS_VERSION)
+            .expect("coverage query works"),
+        FidelityCoverage {
+            total: 2,
+            ready: 0,
+            silent: 0,
+            failed: 1,
+            unanalyzed: 1,
+        },
+        "removing a Track removes both its total and its Passport contribution"
+    );
+
+    assert_eq!(
+        store.clear_library().expect("clearing the library works"),
+        2
+    );
+    assert_eq!(
+        store
+            .fidelity_coverage(FIDELITY_ANALYSIS_VERSION)
+            .expect("coverage query works"),
+        FidelityCoverage::default(),
+        "an empty library has no tracks to count"
+    );
 }
 
 #[test]

@@ -60,8 +60,9 @@ pub use crate::app::projection::{
 };
 use crate::app::state::TrackSort;
 use crate::app::store::{
-    CustomSmartPlaylist, FidelityStore, FingerprintQueryStore, LibraryCounts, LibraryQueryStore,
-    PlaylistStore, SmartPlaylistTree, SortDirection, StoreGeneration, TrackListOrder,
+    CustomSmartPlaylist, FidelityCoverage, FidelityStore, FingerprintQueryStore, LibraryCounts,
+    LibraryQueryStore, PlaylistStore, SmartPlaylistTree, SortDirection, StoreGeneration,
+    TrackListOrder,
 };
 use crate::domain::{
     Album, Artist, GenreCount, MatchableField, Playlist, PlaylistId, SmartPlaylistKind, Track,
@@ -134,12 +135,12 @@ struct FidelityReadStamp {
     library: u64,
 }
 
-/// The cache behind [`SessionViews::track_fidelity`], keyed on both
-/// generations: a committed Fidelity Passport batch or a Library mutation
-/// invalidates every cached answer, while repeated reads at one pair are
-/// served from memory. Both answers — a current-version row and "missing or
-/// stale version" — are cached, so an absent or stale row is not requeried
-/// per frame.
+/// The cache behind [`SessionViews::track_fidelity`] and
+/// [`SessionViews::fidelity_coverage`], keyed on both generations: a
+/// committed Fidelity Passport batch or a Library mutation invalidates every
+/// cached answer, while repeated reads at one pair are served from memory.
+/// Both answers — a current-version row and "missing or stale version" — are
+/// cached, so an absent or stale row is not requeried per frame.
 struct FidelityReadCache {
     fidelity_generation: StoreGeneration,
     library_generation: StoreGeneration,
@@ -150,6 +151,8 @@ struct FidelityReadCache {
 struct FidelityReadCacheState {
     stamp: Option<FidelityReadStamp>,
     rows: HashMap<TrackId, Option<TrackFidelityRead>>,
+    coverage_stamp: Option<FidelityReadStamp>,
+    coverage: Option<FidelityCoverage>,
 }
 
 /// One cache lookup: a miss at this stamp, or the cached answer (which can
@@ -196,6 +199,24 @@ impl FidelityReadCache {
             state.rows.clear();
         }
         state.rows.insert(id.clone(), read);
+    }
+
+    fn coverage(&self, stamp: FidelityReadStamp) -> Option<FidelityCoverage> {
+        let state = self.state.lock_or_recover();
+        if state.coverage_stamp != Some(stamp) {
+            return None;
+        }
+        state.coverage
+    }
+
+    fn last_coverage(&self) -> Option<FidelityCoverage> {
+        self.state.lock_or_recover().coverage
+    }
+
+    fn store_coverage(&self, stamp: FidelityReadStamp, coverage: FidelityCoverage) {
+        let mut state = self.state.lock_or_recover();
+        state.coverage_stamp = Some(stamp);
+        state.coverage = Some(coverage);
     }
 }
 
@@ -1535,6 +1556,33 @@ impl SessionViews {
             Err(error) => {
                 tracing::warn!("Failed to load fidelity for track {id:?} from the store: {error}");
                 None
+            }
+        }
+    }
+
+    /// How much of the Library has a current-version Fidelity Passport.
+    /// Cached on the fidelity and Library generations, so repeated reads at
+    /// one pair of revisions never query the store again and a move of either
+    /// generation refetches. On a store error logs a warning and returns the
+    /// last good coverage, or an empty coverage when none was read yet,
+    /// without stamping the cache so the next call retries.
+    #[must_use]
+    pub fn fidelity_coverage(&self) -> FidelityCoverage {
+        let stamp = self.fidelity_cache.observe();
+        if let Some(cached) = self.fidelity_cache.coverage(stamp) {
+            return cached;
+        }
+        match self
+            .fidelity_queries
+            .fidelity_coverage(FIDELITY_ANALYSIS_VERSION)
+        {
+            Ok(coverage) => {
+                self.fidelity_cache.store_coverage(stamp, coverage);
+                coverage
+            }
+            Err(error) => {
+                tracing::warn!("Failed to load fidelity coverage from the store: {error}");
+                self.fidelity_cache.last_coverage().unwrap_or_default()
             }
         }
     }

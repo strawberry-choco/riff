@@ -32,6 +32,8 @@ pub enum Icon {
     ArrowLeft,
     /// Lucide `arrow-up-down`, the listing's sort menu.
     Sort,
+    /// Lucide `audio-lines`, the Fidelity tool tab.
+    AudioLines,
     /// The Lucide chevron glyphs for collapsible section headers: down when
     /// expanded, right when folded.
     ChevronDown,
@@ -125,6 +127,7 @@ impl Icon {
     pub const ALL: &'static [Icon] = &[
         Icon::ArrowLeft,
         Icon::Sort,
+        Icon::AudioLines,
         Icon::ChevronDown,
         Icon::ChevronRight,
         Icon::Check,
@@ -174,6 +177,7 @@ impl Icon {
         match self {
             Icon::ArrowLeft => "arrow-left",
             Icon::Sort => "arrow-up-down",
+            Icon::AudioLines => "audio-lines",
             Icon::ChevronDown => "chevron-down",
             Icon::ChevronRight => "chevron-right",
             Icon::Check => "check",
@@ -229,6 +233,7 @@ impl Icon {
         match self {
             Icon::ArrowLeft => include_str!("../../assets/icons/arrow-left.svg"),
             Icon::Sort => include_str!("../../assets/icons/arrow-up-down.svg"),
+            Icon::AudioLines => include_str!("../../assets/icons/audio-lines.svg"),
             Icon::ChevronDown => include_str!("../../assets/icons/chevron-down.svg"),
             Icon::ChevronRight => include_str!("../../assets/icons/chevron-right.svg"),
             Icon::Check => include_str!("../../assets/icons/check.svg"),

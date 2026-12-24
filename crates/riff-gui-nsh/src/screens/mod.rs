@@ -8,6 +8,7 @@ pub mod bridge_readout;
 pub mod dev_tokens;
 
 pub mod duplicate_tracks;
+pub mod fidelity;
 pub mod inspector;
 pub mod library;
 pub mod now_playing;

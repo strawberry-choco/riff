@@ -22,8 +22,8 @@ use std::sync::Arc;
 
 use crate::model::{
     AppearanceMode, CustomListRow, DuplicateView, LeftTab, LibraryMemory, LibraryPathView, NavView,
-    PlaybackView, PlaylistDetail, SettingsPage, SettingsSnapshot, SidebarView, SmartListDetail,
-    SmartListSelection, StageKind, StageRows, TagDraft, TagEditTarget,
+    PlaybackView, PlaylistDetail, RightTab, SettingsPage, SettingsSnapshot, SidebarView,
+    SmartListDetail, SmartListSelection, StageKind, StageRows, TagDraft, TagEditTarget,
 };
 use crate::screens::smart_playlists::rules::{RuleProblem, SmartDraft};
 use crate::theme::Palette;
@@ -297,9 +297,13 @@ pub struct UiState {
     /// control consumes it in its first layout, when its node exists; a
     /// pointer press clears it so a pointer open does not steal focus.
     pub now_playing_focus: Signal<u64>,
-    /// Whether the Properties pane shows beside the stage. The right tool
-    /// rail's tab and Ctrl+I toggle it; the sheet is view chrome, persisted
-    /// at the next frame-end Preferences diff through `UiFlags`.
+    /// The right tool rail's active tab, hydrated from the persisted layout
+    /// before first paint (Properties when the stored id is unknown).
+    pub right_tab: Signal<RightTab>,
+    /// Whether the right pane shows beside the stage, whichever right tab is
+    /// active. The right tool rail's tabs and Ctrl+I toggle or open it; the
+    /// state is shared by Properties and Fidelity and persisted at the next
+    /// frame-end Preferences diff through `UiFlags::properties_open`.
     pub properties_open: Signal<bool>,
     /// Whether the tag editor's four measurement fields are expanded. The
     /// disclosure starts closed, so a tag edit opens on the six tag fields
@@ -456,6 +460,7 @@ impl UiState {
             tag_session: signal(0),
             queue_open: signal(false),
             now_playing_focus: signal(0),
+            right_tab: signal(RightTab::default()),
             properties_open: signal(false),
             tag_measurements: signal(false),
             queue_clear_confirm: signal(false),

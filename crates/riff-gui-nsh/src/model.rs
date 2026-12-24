@@ -267,6 +267,77 @@ impl LeftTab {
     }
 }
 
+/// One tab in the right tool rail. Both tabs share the one 300 px right
+/// pane and its open/folded state; Properties is the default.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum RightTab {
+    #[default]
+    Properties,
+    Fidelity,
+}
+
+impl RightTab {
+    /// The right rail's fixed order: Properties, then Fidelity. The right
+    /// rail has no reordering.
+    pub const ALL: [Self; 2] = [Self::Properties, Self::Fidelity];
+
+    /// The tab's static presentation metadata: storage id, label, test id
+    /// and glyph.
+    #[must_use]
+    pub fn spec(self) -> TabSpec {
+        match self {
+            Self::Properties => TabSpec {
+                id: "properties",
+                label: "Properties",
+                test_id: "rail-tab-properties",
+                icon: Icon::Info,
+            },
+            Self::Fidelity => TabSpec {
+                id: "fidelity",
+                label: "Fidelity",
+                test_id: "rail-tab-fidelity",
+                icon: Icon::AudioLines,
+            },
+        }
+    }
+
+    /// The tab's stable storage id.
+    #[must_use]
+    pub fn id(self) -> &'static str {
+        self.spec().id
+    }
+
+    /// The tab's visible and accessible name.
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        self.spec().label
+    }
+
+    /// The tab's automation test id.
+    #[must_use]
+    pub fn test_id(self) -> &'static str {
+        self.spec().test_id
+    }
+
+    /// The tab's glyph on the rail.
+    #[must_use]
+    pub fn icon(self) -> Icon {
+        self.spec().icon
+    }
+
+    /// The tab a stable storage id names, or `None` for an unknown or empty
+    /// id. Surrounding whitespace is tolerated so a hand-edited value still
+    /// resolves; callers fall back to [`RightTab::Properties`].
+    #[must_use]
+    pub fn from_id(id: &str) -> Option<Self> {
+        match id.trim() {
+            "properties" => Some(Self::Properties),
+            "fidelity" => Some(Self::Fidelity),
+            _ => None,
+        }
+    }
+}
+
 /// The Library tab's remembered browse view: the section, browse mode and
 /// drill-down path the tab returns to when it becomes active again.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1737,6 +1808,27 @@ pub fn display_path(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The right rail's two tabs carry stable ids, labels, automation ids
+    /// and glyphs; Properties is the default and an unknown id resolves to
+    /// `None` so the caller falls back to Properties.
+    #[test]
+    fn right_tab_metadata_and_ids_match_the_rail_contract() {
+        assert_eq!(RightTab::default(), RightTab::Properties);
+        assert_eq!(RightTab::ALL, [RightTab::Properties, RightTab::Fidelity]);
+        assert_eq!(RightTab::Properties.id(), "properties");
+        assert_eq!(RightTab::Properties.label(), "Properties");
+        assert_eq!(RightTab::Properties.test_id(), "rail-tab-properties");
+        assert_eq!(RightTab::Properties.icon(), Icon::Info);
+        assert_eq!(RightTab::Fidelity.id(), "fidelity");
+        assert_eq!(RightTab::Fidelity.label(), "Fidelity");
+        assert_eq!(RightTab::Fidelity.test_id(), "rail-tab-fidelity");
+        assert_eq!(RightTab::Fidelity.icon(), Icon::AudioLines);
+        assert_eq!(RightTab::from_id("properties"), Some(RightTab::Properties));
+        assert_eq!(RightTab::from_id(" fidelity "), Some(RightTab::Fidelity));
+        assert_eq!(RightTab::from_id(""), None);
+        assert_eq!(RightTab::from_id("future_tab"), None);
+    }
 
     /// Saved rail orders drop unknown and duplicate ids and append any
     /// missing known tabs in default order; an empty string restores all.

@@ -23,7 +23,9 @@
 //! roles chain exactly where `text_xs()` used to:
 //! `text(..).role_headline().text_color(..)`.
 
-use nsh_core::element::{FontWeight, Styled};
+use std::sync::LazyLock;
+
+use nsh_core::element::{FontWeight, Styled, measure_text};
 use nsh_core::{LineHeight, geometry::px};
 
 use super::fonts::{INTER_FAMILY, MONO_FAMILY, WEIGHT_MEDIUM, WEIGHT_REGULAR, WEIGHT_SEMIBOLD};
@@ -111,4 +113,18 @@ fn role<S: Styled>(
         .line_height(LineHeight::Points(px(line)))
         .font_weight(weight)
         .font_family(family)
+}
+
+/// The CSS `font` shorthand [`TypeRole::role_label_strong`] lays text out
+/// with, cached for measuring label-strong text at the call site.
+fn label_strong_font() -> &'static str {
+    static FONT: LazyLock<String> =
+        LazyLock::new(|| format!("{} {}px {}", WEIGHT_MEDIUM.0, tokens::TEXT_XS, INTER_FAMILY));
+    FONT.as_str()
+}
+
+/// The natural single-line width of `text` in the `LabelStrong` role, in
+/// points.
+pub(crate) fn label_strong_width(text: &str) -> f32 {
+    measure_text(label_strong_font(), text).0
 }

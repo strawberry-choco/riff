@@ -644,8 +644,8 @@ fn the_sidebar_primes_on_a_settled_library() {
 }
 
 /// The rail opens on Library with the 40 px strip outside the 280 px pane;
-/// the tabs expose Tablist/Tab semantics, selected state and names, and the
-/// active-only label rule keeps the inactive tabs icon-only.
+/// the tabs expose Tablist/Tab semantics, selected state and names, and every
+/// left tab keeps its rotated title displayed and sized to its content.
 #[test]
 fn the_left_rail_opens_library_with_tab_semantics_and_measures() {
     let mut app = Headless::start(toast_desktop()).unwrap();
@@ -696,34 +696,48 @@ fn the_left_rail_opens_library_with_tab_semantics_and_measures() {
 
     let active = app.screen().id("id:rail-tab-library").unwrap();
     let inactive = app.screen().id("id:rail-tab-smart-lists").unwrap();
-    assert_eq!(
-        size_of(bounds_of(&app, active)),
-        (32.0, 110.0),
-        "the active tab is a 32 x 110 target"
+    let active_size = size_of(bounds_of(&app, active));
+    assert_eq!(active_size.0, 32.0, "the active tab keeps its 32 px width");
+    let preferred_height = content_tab_height(&app, "rail-tab-library", "Library");
+    let min_height = preferred_height
+        - 2.0
+            * (riff_gui_nsh::theme::tokens::TOOL_TAB_PAD_Y
+                - riff_gui_nsh::theme::tokens::TOOL_TAB_PAD_MIN_Y);
+    assert!(
+        active_size.1 >= min_height - 0.5 && active_size.1 <= preferred_height + 0.5,
+        "the active tab is {} px tall, following its label content within the adaptive padding range [{min_height}, {preferred_height}]",
+        active_size.1
     );
+    let inactive_size = size_of(bounds_of(&app, inactive));
     assert_eq!(
-        size_of(bounds_of(&app, inactive)),
-        (32.0, 40.0),
-        "an inactive tab is a 32 x 40 target"
+        inactive_size.0, 32.0,
+        "an inactive tab keeps its 32 px width"
     );
-    assert_eq!(
-        app.screen()
-            .count("id:rail-tab-library >> text:Library")
-            .unwrap_or(0),
-        1,
-        "the active tab shows its label"
+    let preferred_inactive = content_tab_height(&app, "rail-tab-smart-lists", "Smart Lists");
+    let min_inactive = preferred_inactive
+        - 2.0
+            * (riff_gui_nsh::theme::tokens::TOOL_TAB_PAD_Y
+                - riff_gui_nsh::theme::tokens::TOOL_TAB_PAD_MIN_Y);
+    assert!(
+        inactive_size.1 >= min_inactive - 0.5 && inactive_size.1 <= preferred_inactive + 0.5,
+        "an inactive tab is {} px tall, following its label content within the adaptive padding range [{min_inactive}, {preferred_inactive}]",
+        inactive_size.1
     );
-    assert_eq!(
-        app.screen()
-            .count("id:rail-tab-smart-lists >> text:Smart Lists")
-            .unwrap_or(0),
-        0,
-        "an inactive tab is icon-only"
-    );
-
-    app.hover("id:rail-tab-playlists").unwrap();
-    app.wait_for("id:rail-tab-tooltip >> text:Playlists")
-        .expect("an inactive tab names itself in its tooltip");
+    for (id, label) in [
+        ("rail-tab-library", "Library"),
+        ("rail-tab-smart-lists", "Smart Lists"),
+        ("rail-tab-playlists", "Playlists"),
+        ("rail-tab-duplicates", "Duplicates"),
+        ("rail-tab-settings", "Settings"),
+    ] {
+        assert_eq!(
+            app.screen()
+                .count(&format!("id:{id} >> text:{label}"))
+                .unwrap_or(0),
+            1,
+            "{label}: every left tab shows its title"
+        );
+    }
 
     let duplicates_y = rail_tab_y(&app, "rail-tab-duplicates");
     let settings_y = rail_tab_y(&app, "rail-tab-settings");
@@ -731,17 +745,21 @@ fn the_left_rail_opens_library_with_tab_semantics_and_measures() {
         duplicates_y < settings_y,
         "Settings is the fifth left tab by default: {duplicates_y} < {settings_y}"
     );
-    assert_eq!(
-        size_of(bounds_of(
-            &app,
-            app.screen().id("id:rail-tab-settings").unwrap()
-        )),
-        (32.0, 40.0),
-        "the inactive Settings tab is a 32 x 40 target"
+    let settings = size_of(bounds_of(
+        &app,
+        app.screen().id("id:rail-tab-settings").unwrap(),
+    ));
+    let preferred_settings = content_tab_height(&app, "rail-tab-settings", "Settings");
+    let min_settings = preferred_settings
+        - 2.0
+            * (riff_gui_nsh::theme::tokens::TOOL_TAB_PAD_Y
+                - riff_gui_nsh::theme::tokens::TOOL_TAB_PAD_MIN_Y);
+    assert_eq!(settings.0, 32.0, "the Settings tab keeps its 32 px width");
+    assert!(
+        settings.1 >= min_settings - 0.5 && settings.1 <= preferred_settings + 0.5,
+        "the Settings tab is {} px tall, following its label content within the adaptive padding range [{min_settings}, {preferred_settings}]",
+        settings.1
     );
-    app.hover("id:rail-tab-settings").unwrap();
-    app.wait_for("id:rail-tab-tooltip >> text:Settings")
-        .expect("the inactive Settings tab names itself in its tooltip");
 }
 
 /// Clicking an inactive tab activates it, opens its pane and switches the
@@ -1682,42 +1700,55 @@ pub(crate) fn ActionsProbeApp() -> impl IntoElement {
         .flex_1()
         .flex_col()
         .child(riff_gui_nsh::shell::install(model))
+        // Probe controls are an absolute overlay, so the shell keeps the
+        // full window height at the 800x600 floor rather than losing a band
+        // below the player bar.
         .child(
-            text(move || {
-                let view = state.playback.get();
-                format!(
-                    "playback state={:?} shuffle={} repeat={:?} muted={} volume={:.2} position={:.1} queue {} of {} current={}",
-                    view.state,
-                    view.shuffle,
-                    view.repeat,
-                    view.muted,
-                    view.volume,
-                    view.position_secs,
-                    view.queue_index,
-                    view.queue_len,
-                    view.current
-                        .as_ref()
-                        .map_or("-", |track| track.id.0.as_str()),
+            view()
+                .absolute()
+                .left(px(0.0))
+                .bottom(px(0.0))
+                .flex_row()
+                .gap(px(8.0))
+                .pointer_events(PointerEvents::BoxNone)
+                .child(
+                    text(move || {
+                        let view = state.playback.get();
+                        format!(
+                            "playback state={:?} shuffle={} repeat={:?} muted={} volume={:.2} position={:.1} queue {} of {} current={}",
+                            view.state,
+                            view.shuffle,
+                            view.repeat,
+                            view.muted,
+                            view.volume,
+                            view.position_secs,
+                            view.queue_index,
+                            view.queue_len,
+                            view.current
+                                .as_ref()
+                                .map_or("-", |track| track.id.0.as_str()),
+                        )
+                    })
+                    .test_id("playback-view")
+                    .pointer_events(PointerEvents::None),
                 )
-            })
-            .test_id("playback-view"),
-        )
-        .child(
-            button()
-                .test_id("set-position-end")
-                .on_press(move || {
-                    at_end.lock_or_recover().current_position.current =
-                        Duration::from_secs(178);
-                })
-                .child(text("end")),
-        )
-        .child(
-            button()
-                .test_id("clear-duration")
-                .on_press(move || {
-                    no_duration.lock_or_recover().current_position.total = None;
-                })
-                .child(text("no duration")),
+                .child(
+                    button()
+                        .test_id("set-position-end")
+                        .on_press(move || {
+                            at_end.lock_or_recover().current_position.current =
+                                Duration::from_secs(178);
+                        })
+                        .child(text("end")),
+                )
+                .child(
+                    button()
+                        .test_id("clear-duration")
+                        .on_press(move || {
+                            no_duration.lock_or_recover().current_position.total = None;
+                        })
+                        .child(text("no duration")),
+                ),
         )
 }
 
@@ -4346,6 +4377,58 @@ fn bounds_of(app: &Headless, id: NodeId) -> (f32, f32, f32, f32) {
 /// changes the size itself.
 fn size_of(bounds: (f32, f32, f32, f32)) -> (f32, f32) {
     (bounds.2 - bounds.0, bounds.3 - bounds.1)
+}
+
+/// A rail tab's content-driven height at the preferred padding: top pad,
+/// icon, one-space gap, the unwrapped rotated label's layout width (its
+/// visual height), and bottom pad.
+fn content_tab_height(app: &Headless, tab_id: &str, label: &str) -> f32 {
+    let nodes = app.screen().layout_nodes();
+    let tab = nodes
+        .iter()
+        .find(|node| node.test_id.as_deref() == Some(tab_id))
+        .unwrap_or_else(|| panic!("`{tab_id}` is laid out"));
+    let label_node = nodes
+        .iter()
+        .find(|node| {
+            node.text
+                .as_ref()
+                .is_some_and(|text| text.text.text == label)
+                && descends_from(&nodes, node, tab.id)
+        })
+        .unwrap_or_else(|| panic!("`{tab_id}` lays out its `{label}` label"));
+    let text = label_node
+        .text
+        .as_ref()
+        .expect("the label node carries text");
+    assert!(
+        text.text.no_wrap,
+        "{label}: the rotated label must never wrap"
+    );
+    riff_gui_nsh::theme::tokens::TOOL_TAB_PAD_Y * 2.0
+        + riff_gui_nsh::theme::tokens::ICON_INLINE
+        + riff_gui_nsh::theme::tokens::TOOL_TAB_ICON_GAP
+        + label_node.bounds.size.width.0
+}
+
+fn descends_from(
+    nodes: &[nsh_testing::LayoutNode],
+    node: &nsh_testing::LayoutNode,
+    ancestor: NodeId,
+) -> bool {
+    let mut parent = node.parent;
+    loop {
+        if parent == ancestor {
+            return true;
+        }
+        let Some(next) = nodes.iter().find(|candidate| candidate.id == parent) else {
+            return false;
+        };
+        if next.parent == parent {
+            return false;
+        }
+        parent = next.parent;
+    }
 }
 
 /// Presses `key` until `selector`'s top border is the expected ring colour,
@@ -8603,11 +8686,13 @@ fn small_drag_on_the_active_tab_folds_and_a_drag_keeps_it_folded() {
 }
 
 /// Dragging commits at the top, middle and end gaps computed from measured
-/// tab boxes, including the 110 px active tab among 40 px inactive ones.
+/// tab boxes, all content-sized around their always-visible titles.
 #[test]
 fn pointer_drag_commits_top_middle_and_end_orders() {
     // Top: Settings to before the first tab.
     let mut app = actions_ready();
+    let active_height =
+        layout_box(&app, "rail-tab-library").3 - layout_box(&app, "rail-tab-library").1;
     let target = gap_y(&app, &DEFAULT_RAIL, 0);
     drag_and_hold_to(&mut app, "rail-tab-settings", 20.0, target);
     app.wait_for("id:rail-insertion-mark").unwrap();
@@ -8635,14 +8720,18 @@ fn pointer_drag_commits_top_middle_and_end_orders() {
         "rail-tab-duplicates",
     ];
     wait_rail_order(&mut app, &top);
-    assert_eq!(
-        layout_box(&app, "rail-tab-settings").3 - layout_box(&app, "rail-tab-settings").1,
-        40.0
+    let settings_height = content_tab_height(&app, "rail-tab-settings", "Settings");
+    assert!(
+        ((layout_box(&app, "rail-tab-settings").3 - layout_box(&app, "rail-tab-settings").1)
+            - settings_height)
+            .abs()
+            < 0.5,
+        "an inactive titled tab keeps its content-driven height wherever it moves"
     );
     assert_eq!(
         layout_box(&app, "rail-tab-library").3 - layout_box(&app, "rail-tab-library").1,
-        110.0,
-        "the active tab keeps its 110 px box wherever it moves"
+        active_height,
+        "the active tab keeps its content-driven height wherever it moves"
     );
     assert!(app.screen().selected("id:rail-tab-library").unwrap());
     assert!(app.screen().matches("id:library-pane").unwrap());
@@ -8673,7 +8762,7 @@ fn pointer_drag_commits_top_middle_and_end_orders() {
     wait_rail_order(&mut app, &middle);
     assert_eq!(
         layout_box(&app, "rail-tab-library").3 - layout_box(&app, "rail-tab-library").1,
-        110.0
+        active_height
     );
     assert!(app.screen().selected("id:rail-tab-library").unwrap());
     assert!(app.screen().matches("id:library-pane").unwrap());
@@ -8701,9 +8790,12 @@ fn pointer_drag_commits_top_middle_and_end_orders() {
         "rail-tab-smart-lists",
     ];
     wait_rail_order(&mut app, &end);
-    assert_eq!(
-        layout_box(&app, "rail-tab-smart-lists").3 - layout_box(&app, "rail-tab-smart-lists").1,
-        40.0
+    let smart_lists_height = content_tab_height(&app, "rail-tab-smart-lists", "Smart Lists");
+    assert!(
+        ((layout_box(&app, "rail-tab-smart-lists").3 - layout_box(&app, "rail-tab-smart-lists").1)
+            - smart_lists_height)
+            .abs()
+            < 0.5
     );
     assert!(app.screen().selected("id:rail-tab-library").unwrap());
     assert!(app.screen().matches("id:library-pane").unwrap());
@@ -9058,13 +9150,30 @@ fn the_reordered_rail_still_fits_800x600() {
     let mut app = actions_ready();
     app.set_viewport(size(px(800.0), px(600.0))).unwrap();
     app.wait_until(
-        "the shell lays out at the 800 px floor",
+        "the shell lays out at the 800 px floor with all five titled tabs inside the rail",
         Duration::from_secs(2),
         |screen| {
-            screen.layout_nodes().iter().any(|node| {
+            let nodes = screen.layout_nodes();
+            let at_floor = nodes.iter().any(|node| {
                 node.test_id.as_deref() == Some("shell")
                     && (node.bounds.size.width.0 - 800.0).abs() < 0.5
-            })
+            });
+            let Some(rail) = nodes
+                .iter()
+                .find(|node| node.test_id.as_deref() == Some("left-rail"))
+            else {
+                return false;
+            };
+            let rail_bottom = rail.bounds.origin.y.0 + rail.bounds.size.height.0;
+            let tabs_fit = DEFAULT_RAIL.iter().all(|id| {
+                nodes
+                    .iter()
+                    .find(|node| node.test_id.as_deref() == Some(*id))
+                    .is_some_and(|tab| {
+                        tab.bounds.origin.y.0 + tab.bounds.size.height.0 <= rail_bottom + 0.5
+                    })
+            });
+            at_floor && tabs_fit
         },
     )
     .unwrap();

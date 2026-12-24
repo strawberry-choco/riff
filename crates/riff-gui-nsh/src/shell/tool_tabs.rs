@@ -2,9 +2,10 @@
 //! tab registry, and the activation rules that switch the active tab, fold
 //! or open its pane, and restore each tab's remembered stage view.
 //!
-//! The rail is always visible. Inactive tabs are icon-only; the active tab
-//! shows its rotated label and keeps its raised band whether its pane is
-//! open or folded. Clicking an inactive tab activates it, opens its pane if
+//! The rail is always visible. Every left tab shows its unclipped rotated
+//! label; the active tab wears the raised band whether its pane is open or
+//! folded, and inactive tabs stay quiet with their titles always displayed.
+//! Clicking an inactive tab activates it, opens its pane if
 //! folded, and lands its remembered or default selection on the stage in one
 //! action; clicking the active tab toggles only its pane. Enter and Space on
 //! a focused rail tab follow the same rules. Dragging a tab past the slop
@@ -18,7 +19,6 @@ use riff_backend::app::state::{BrowseMode, ViewMode};
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
-use crate::components::track_row::text_tooltip;
 use crate::model::{LeftTab, LibraryMemory, OpenedList, SmartListSelection};
 use crate::theme::Palette;
 use crate::theme::icons::{Icon, icon};
@@ -34,16 +34,28 @@ pub(crate) use drag::cancel_drag;
 
 /// The left rail: a 40 px strip of `Tab`s in a `Tablist`, each tab 32 px
 /// wide inside it. The rail never scrolls: the tabs fit the 600 px window
-/// floor with room to spare.
+/// floor with room to spare, compacting their vertical padding from the
+/// preferred 8 px toward 4 px only when the window height demands it.
 pub(crate) fn rail(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl IntoElement {
     let palette = state.palette;
+    let tab_count =
+        f32::from(u8::try_from(LeftTab::ALL.len()).expect("the left rail holds five tabs"));
+    let label_sum: f32 = LeftTab::ALL
+        .iter()
+        .map(|tab| crate::theme::type_roles::label_strong_width(tab.label()).ceil())
+        .sum();
+    let fixed = 2.0 * tokens::TOOL_RAIL_PAD_Y
+        + (tab_count - 1.0) * tokens::TOOL_TAB_GAP
+        + tab_count * (tokens::ICON_INLINE + tokens::TOOL_TAB_ICON_GAP)
+        + label_sum;
+    let tab_pad_y = signal(tokens::TOOL_TAB_PAD_Y);
     view()
         .relative()
         .w(px(tokens::TOOL_RAIL_W))
         .flex_col()
         .items_center()
-        .py(px(tokens::SPACE_MD))
-        .gap(px(tokens::SPACE_XS))
+        .py(px(tokens::TOOL_RAIL_PAD_Y))
+        .gap(px(tokens::TOOL_TAB_GAP))
         .bg(move || palette.get().surface)
         .border_r(px(tokens::BORDER_HAIRLINE))
         .border_color(move || palette.get().line)
@@ -61,6 +73,16 @@ pub(crate) fn rail(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl
             if state.rail_page_bounds.get_untracked() != page {
                 state.rail_page_bounds.set(page);
             }
+            // Every titled tab has one icon, one space-width gap and its
+            // measured label; share whatever height is left over as equal
+            // top and bottom padding, bounded by the floor-safe minimum and
+            // the preferred air.
+            let pad = ((frame.size.height.0 - fixed) / (2.0 * tab_count))
+                .floor()
+                .clamp(tokens::TOOL_TAB_PAD_MIN_Y, tokens::TOOL_TAB_PAD_Y);
+            if (tab_pad_y.get_untracked() - pad).abs() > 0.01 {
+                tab_pad_y.set(pad);
+            }
         })
         .test_id("left-rail")
         .role(AccessibilityRole::Tablist)
@@ -69,15 +91,18 @@ pub(crate) fn rail(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl
             state.left_tool_order,
             |tab| *tab,
             move |tab: ReadSignal<LeftTab>, at: ReadSignal<usize>| {
-                dynamic(move || rail_tab(model, state, focus, at.get(), tab.get()).into_element())
+                dynamic(move || {
+                    rail_tab(model, state, focus, at.get(), tab.get(), tab_pad_y).into_element()
+                })
             },
         ))
         .child(drag::insertion_mark(state, palette))
 }
 
-/// One rail tab. The active tab is 110 px tall with a 16 px icon over its
-/// 72 px rotated label slot; an inactive tab is 40 px tall with only its
-/// icon and a flat tooltip naming it.
+/// One rail tab. Every left tab is as tall as its content: a 16 px icon over
+/// its single-line rotated label, whose natural width becomes the label's
+/// visual height. The active tab wears the raised band and `Bone` ink;
+/// inactive tabs stay transparent with `Bone Dim` ink and brighten on hover.
 #[allow(
     clippy::too_many_lines,
     reason = "one tab builder holds its click, drag responder, measured box and state bands"
@@ -88,6 +113,7 @@ fn rail_tab(
     focus: Focus,
     at: usize,
     tab: LeftTab,
+    tab_pad_y: Signal<f32>,
 ) -> impl IntoElement {
     let palette = state.palette;
     let active = state.left_tab.get() == tab;
@@ -152,32 +178,33 @@ fn rail_tab(
             })
         });
     if active {
-        element = active_tab_face(element, palette, tab.icon(), tab.label());
+        element = rail_tab_face(
+            element,
+            palette,
+            tab.icon(),
+            tab.label(),
+            true,
+            || false,
+            move || tab_pad_y.get(),
+        )
+        .bg(move || palette.get().surface_3);
     } else {
-        element = element
-            .h(px(tokens::TOOL_TAB_H))
-            .items_center()
-            .justify_center()
-            .bg(move || {
-                if picked() {
-                    palette.get().surface_3
-                } else {
-                    transparent_black()
-                }
-            })
-            .child(
-                icon(tab.icon(), tokens::ICON_INLINE, move || {
-                    if picked() {
-                        palette.get().ink
-                    } else {
-                        palette.get().ink_2
-                    }
-                })
-                .group_hover(move |s| s.text_color(move || palette.get().ink)),
-            )
-            .tooltip(
-                text_tooltip(palette, "rail-tab-tooltip", tab.label().to_owned()).into_element(),
-            );
+        element = rail_tab_face(
+            element,
+            palette,
+            tab.icon(),
+            tab.label(),
+            false,
+            picked,
+            move || tab_pad_y.get(),
+        )
+        .bg(move || {
+            if picked() {
+                palette.get().surface_3
+            } else {
+                transparent_black()
+            }
+        });
     }
     tab_ring(
         ring_when(element, move || focus.is(Slot::Rail(at)), palette),
@@ -185,37 +212,82 @@ fn rail_tab(
     )
 }
 
-/// The active tab's shared face: the 110 px raised band, centered 16 px
-/// glyph and 12 px/500 label rotated 90° counter-clockwise in its 72 px
-/// slot. Used by the left rail's active tab and the Properties right tab so
-/// both rails read as one control.
+/// One rail tab's face: a centered 16 px glyph, one space-width gap, over
+/// its 12 px/500 single-line label rotated 90° counter-clockwise. The label
+/// sits in a square slot sized by its measured natural width (rounded up to
+/// a whole pixel), so the rotated label fills that width as height and the
+/// tab grows to fit its content plus its vertical padding. The active and
+/// picked tabs use `Bone` ink; inactive tabs use `Bone Dim` until hover
+/// brightens them.
+fn rail_tab_face(
+    tab: View,
+    palette: Signal<Palette>,
+    glyph: Icon,
+    label: &'static str,
+    active: bool,
+    picked: impl Fn() -> bool + Copy + 'static,
+    pad_y: impl Fn() -> f32 + Copy + 'static,
+) -> View {
+    let label_w = crate::theme::type_roles::label_strong_width(label).ceil();
+    tab.h(move || px(pad_y() * 2.0 + tokens::ICON_INLINE + tokens::TOOL_TAB_ICON_GAP + label_w))
+        .flex_col()
+        .items_center()
+        .pt(move || px(pad_y()))
+        .pb(move || px(pad_y()))
+        .gap(px(tokens::TOOL_TAB_ICON_GAP))
+        .child(
+            icon(glyph, tokens::ICON_INLINE, move || {
+                if active || picked() {
+                    palette.get().ink
+                } else {
+                    palette.get().ink_2
+                }
+            })
+            .group_hover(move |s| s.text_color(move || palette.get().ink)),
+        )
+        .child(
+            view()
+                .w(px(label_w))
+                .h(px(label_w))
+                .items_center()
+                .justify_center()
+                .pointer_events(PointerEvents::None)
+                .child(
+                    text(label)
+                        .role_label_strong()
+                        .text_color(move || {
+                            if active || picked() {
+                                palette.get().ink
+                            } else {
+                                palette.get().ink_2
+                            }
+                        })
+                        .app_class("whitespace-nowrap")
+                        .rotate(deg(tokens::TOOL_TAB_LABEL_ROTATION_DEG))
+                        .group_hover(move |s| s.text_color(move || palette.get().ink)),
+                ),
+        )
+}
+
+/// The active tab's shared face: the raised band over [`rail_tab_face`],
+/// used by the left rail's active tab and the Properties right tab so both
+/// rails read as one control.
 pub(crate) fn active_tab_face(
     tab: View,
     palette: Signal<Palette>,
     glyph: Icon,
     label: &'static str,
 ) -> View {
-    tab.h(px(tokens::TOOL_TAB_ACTIVE_H))
-        .flex_col()
-        .items_center()
-        .pt(px(tokens::SPACE_MD))
-        .pb(px(tokens::SPACE_MD))
-        .gap(px(tokens::SPACE_SM))
-        .bg(move || palette.get().surface_3)
-        .child(icon(glyph, tokens::ICON_INLINE, move || palette.get().ink))
-        .child(
-            view()
-                .w(px(tokens::TOOL_TAB_W))
-                .h(px(tokens::TOOL_TAB_LABEL_H))
-                .items_center()
-                .justify_center()
-                .child(
-                    text(label)
-                        .role_label_strong()
-                        .text_color(move || palette.get().ink)
-                        .rotate(deg(tokens::TOOL_TAB_LABEL_ROTATION_DEG)),
-                ),
-        )
+    rail_tab_face(
+        tab,
+        palette,
+        glyph,
+        label,
+        true,
+        || false,
+        || tokens::TOOL_TAB_PAD_Y,
+    )
+    .bg(move || palette.get().surface_3)
 }
 
 /// Alt+Up/Down with the traversal cursor on a rail tab: move that tab one

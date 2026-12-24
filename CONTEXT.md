@@ -17,7 +17,7 @@ One of the Library browse sections selectable from the Library tool tab's pane �
 _Avoid_: view, tab, page
 
 **Tool rail**:
-One of the two always-visible 40px vertical strips at the outer edges of the window that hold Tool tabs. The left rail holds the five collection tools — Library, Smart Lists, Playlists, Duplicates and Settings; the right rail holds Properties alone. Inactive tabs are icon-only; the active tab shows its rotated label and keeps its raised band whether its pane is open or folded. Left-rail tabs reorder by pointer drag or Alt+Up/Down and persist their order; the right rail has no reordering.
+One of the two always-visible 40px vertical strips at the outer edges of the window that hold Tool tabs. The left rail holds the five collection tools — Library, Smart Lists, Playlists, Duplicates and Settings; the right rail holds Properties alone. Every tab shows its rotated title at all times with a height sized to that title; the active tab keeps its raised band whether its pane is open or folded. Left-rail tabs reorder by pointer drag or Alt+Up/Down and persist their order; the right rail has no reordering.
 _Avoid_: sidebar, dock, toolbar
 
 **Tool tab**:

@@ -742,7 +742,7 @@ fn the_duplicates_tab_opens_the_split_pane_and_stage_with_no_tools_or_back() {
     app.wait_for("id:player-bar").unwrap();
 
     // The title-bar Tools entry is gone. The Duplicates tab is the fourth
-    // left tab, after Playlists, with the copy glyph and the shared tooltip.
+    // left tab, after Playlists, with the copy glyph and its visible title.
     assert_eq!(app.screen().count("id:tools-open").unwrap_or(0), 0);
     let nodes = app.screen().layout_nodes();
     let y_of = |id: &str| {
@@ -756,9 +756,13 @@ fn the_duplicates_tab_opens_the_split_pane_and_stage_with_no_tools_or_back() {
         "Duplicates follows Playlists in the default rail order"
     );
     app.wait_for("role:tab[Duplicates]").unwrap();
-    app.hover("id:rail-tab-duplicates").unwrap();
-    app.wait_for("id:rail-tab-tooltip >> text:Duplicates")
-        .expect("an inactive tab names itself in its tooltip");
+    assert_eq!(
+        app.screen()
+            .count("id:rail-tab-duplicates >> text:Duplicates")
+            .unwrap_or(0),
+        1,
+        "the Duplicates tab keeps its title visible"
+    );
 
     open_duplicate_view(&mut app);
     assert!(app.screen().selected("id:rail-tab-duplicates").unwrap());

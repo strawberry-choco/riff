@@ -46,7 +46,7 @@ Confirmed and shipped:
 - **Playback**: gapless across an album, opt-in ReplayGain 2 (BS.1770; never 1.0), shuffle, repeat, an explicit queue, and a Now Playing view with large art and full metadata.
 - **Playlists**: create, rename, add from any listing, reorder. A track whose file has vanished stays visible, struck through, and is skipped on playback rather than breaking the list. Smart playlists are collection data (rule-based, ADR 0021).
 - **Discovery lists**: built on-device from local play history.
-- **Tool rails and panes**: 40px left and right rails with foldable in-flow panes — Library, Smart Lists, Playlists, Duplicates and Settings on the left, Properties on the right — with persisted order, active tab and open state; the titlebar keeps only the brand, search, `?` shortcuts and platform captions.
+- **Tool rails and panes**: 40px left and right rails with foldable in-flow panes — Library, Smart Lists, Playlists, Duplicates and Settings on the left, Properties on the right — with every tab's rotated title always visible and content-sized, plus persisted order, active tab and open state; the titlebar keeps only the brand, search, `?` shortcuts and platform captions.
 - **Tag editing**: inline in the Properties pane — title, artist, album, genre, year, track number; album readout edits the whole set at once; writes to the file and updates the library without a rescan. File tags are the source of truth (ADR 0014).
 - **System integration**: tray on macOS/Windows; Linux runs window-only by design; native folder picker on macOS/Windows.
 - **Accessibility baseline**: the whole app is operable from the keyboard with a visible focus ring, plus a high-contrast theme and reduce-motion support that resolves to tempo rather than palette (ADR 0017).

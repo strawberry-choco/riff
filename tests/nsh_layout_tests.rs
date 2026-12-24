@@ -30,6 +30,7 @@ use riff_backend::composition::AppRuntime;
 use riff_backend::domain::{PlaybackCommand, Track, TrackId};
 use riff_gui_nsh::bridge::state::UiState;
 use riff_gui_nsh::bridge::{UiModel, install};
+use riff_gui_nsh::theme::tokens;
 use riff_library::app::scan_service::{ScanOutcome, ScanTrigger, Scans};
 
 use crate::mocks::{
@@ -755,6 +756,36 @@ fn inside(nodes: &[LayoutNode], node: &LayoutNode, ancestor: &LayoutNode) -> boo
     }
 }
 
+/// A rail tab and its label text node under `tab_id`.
+fn tab_label<'a>(
+    nodes: &'a [LayoutNode],
+    tab_id: &str,
+    label: &str,
+) -> (&'a LayoutNode, &'a LayoutNode) {
+    let tab = by_test_id(nodes, tab_id);
+    let text = nodes
+        .iter()
+        .find(|node| {
+            node.text
+                .as_ref()
+                .is_some_and(|text| text.text.text == label)
+                && inside(nodes, node, tab)
+        })
+        .unwrap_or_else(|| panic!("{tab_id} lays out its `{label}` label"));
+    (tab, text)
+}
+
+/// A rail tab's content-driven height at the preferred padding: top pad,
+/// icon, one-space gap, the unwrapped rotated label's layout width (its
+/// visual height), and bottom pad.
+fn content_tab_height(nodes: &[LayoutNode], tab_id: &str, label: &str) -> f32 {
+    let (_, label_node) = tab_label(nodes, tab_id, label);
+    tokens::TOOL_TAB_PAD_Y * 2.0
+        + tokens::ICON_INLINE
+        + tokens::TOOL_TAB_ICON_GAP
+        + label_node.bounds.size.width.0
+}
+
 #[test]
 fn the_settings_page_caps_at_the_reading_measure() {
     let mut app = Headless::start(layout_desktop()).unwrap();
@@ -798,13 +829,38 @@ fn the_left_rail_fits_the_800x600_floor() {
     app.wait_for("id:track-list").unwrap();
     app.set_viewport(size(px(800.0), px(600.0))).unwrap();
     app.wait_until(
-        "the shell lays out at the 800 px floor",
+        "the shell lays out at the 800 px floor with all five titled tabs inside the rail",
         Duration::from_secs(2),
         |screen| {
-            screen.layout_nodes().iter().any(|node| {
+            let nodes = screen.layout_nodes();
+            let at_floor = nodes.iter().any(|node| {
                 node.test_id.as_deref() == Some("shell")
                     && (node.bounds.size.width.0 - 800.0).abs() < 0.5
-            })
+            });
+            let Some(rail) = nodes
+                .iter()
+                .find(|node| node.test_id.as_deref() == Some("left-rail"))
+            else {
+                return false;
+            };
+            let rail_bottom = rail.bounds.origin.y.0 + rail.bounds.size.height.0;
+            let tabs_fit = [
+                "rail-tab-library",
+                "rail-tab-smart-lists",
+                "rail-tab-playlists",
+                "rail-tab-duplicates",
+                "rail-tab-settings",
+            ]
+            .iter()
+            .all(|id| {
+                nodes
+                    .iter()
+                    .find(|node| node.test_id.as_deref() == Some(*id))
+                    .is_some_and(|tab| {
+                        tab.bounds.origin.y.0 + tab.bounds.size.height.0 <= rail_bottom + 0.5
+                    })
+            });
+            at_floor && tabs_fit
         },
     )
     .unwrap();
@@ -836,19 +892,129 @@ fn the_left_rail_fits_the_800x600_floor() {
         "the rail ends at the player bar's top"
     );
 
-    for (id, height) in [
-        ("rail-tab-library", 110.0),
-        ("rail-tab-smart-lists", 40.0),
-        ("rail-tab-playlists", 40.0),
-        ("rail-tab-duplicates", 40.0),
-        ("rail-tab-settings", 40.0),
+    for (id, label) in [
+        ("rail-tab-library", "Library"),
+        ("rail-tab-smart-lists", "Smart Lists"),
+        ("rail-tab-playlists", "Playlists"),
+        ("rail-tab-duplicates", "Duplicates"),
+        ("rail-tab-settings", "Settings"),
     ] {
         let tab = box_of(by_test_id(&nodes, id));
+        let (_, label_node) = tab_label(&nodes, id, label);
+        let content =
+            tokens::ICON_INLINE + tokens::TOOL_TAB_ICON_GAP + label_node.bounds.size.width.0;
+        let min_height = tokens::TOOL_TAB_PAD_MIN_Y * 2.0 + content;
+        let max_height = tokens::TOOL_TAB_PAD_Y * 2.0 + content;
+        let height = tab.3 - tab.1;
         assert_eq!(tab.2 - tab.0, 32.0, "{id} keeps its 32 px width");
-        assert_eq!(tab.3 - tab.1, height, "{id} keeps its {height} px height");
+        assert!(
+            height >= min_height - 0.5 && height <= max_height + 0.5,
+            "{id} compacts its padding to fit at the floor: {height} px in [{min_height}, {max_height}]"
+        );
         assert!(
             tab.3 <= rail.3 + 0.5,
             "{id} sits inside the rail with no rail scroll"
+        );
+    }
+}
+
+/// Every left-rail tab always lays out its rotated title on one unwrapped
+/// line, and each tab's height follows that title's natural width instead of
+/// a fixed box.
+#[test]
+fn tool_tab_titles_are_always_shown_on_one_line_and_size_the_tab_to_their_content() {
+    let mut app = Headless::start(layout_desktop()).unwrap();
+    app.wait_for("id:track-list").unwrap();
+
+    let assert_tab = |app: &Headless, tab_id: &str, label: &str| -> f32 {
+        let nodes = app.screen().layout_nodes();
+        let (tab, label_node) = tab_label(&nodes, tab_id, label);
+        let text = label_node
+            .text
+            .as_ref()
+            .expect("the label node carries text");
+        assert!(
+            text.text.no_wrap,
+            "{label}: the rotated label must never wrap"
+        );
+        let line_height = label_node.bounds.size.height.0;
+        assert!(
+            line_height < tokens::TEXT_XS * 2.0,
+            "{label}: laid out on one line, not wrapped ({line_height} px tall)"
+        );
+        assert_eq!(
+            tab.bounds.size.width.0,
+            tokens::TOOL_TAB_W,
+            "{label}: the tab keeps its 32 px width"
+        );
+        let expected = content_tab_height(&nodes, tab_id, label);
+        let height = tab.bounds.size.height.0;
+        assert!(
+            (height - expected).abs() < 0.5,
+            "{label}: the tab is {height} px tall, following its {expected} px content"
+        );
+        height
+    };
+
+    let tabs = [
+        ("rail-tab-library", "Library"),
+        ("rail-tab-smart-lists", "Smart Lists"),
+        ("rail-tab-playlists", "Playlists"),
+        ("rail-tab-duplicates", "Duplicates"),
+        ("rail-tab-settings", "Settings"),
+    ];
+    let mut heights = Vec::new();
+    for (tab_id, label) in tabs {
+        heights.push(assert_tab(&app, tab_id, label));
+        assert_eq!(
+            app.screen()
+                .count(&format!("id:{tab_id} >> text:{label}"))
+                .unwrap_or(0),
+            1,
+            "{label}: the title is displayed before its tab is active"
+        );
+    }
+    let library = heights[0];
+    let smart_lists = heights[1];
+    let playlists = heights[2];
+    let duplicates = heights[3];
+    let settings = heights[4];
+    let properties = assert_tab(&app, "rail-tab-properties", "Properties");
+
+    assert!(
+        library < smart_lists,
+        "Smart Lists is taller than Library: {library} < {smart_lists}"
+    );
+    assert!(
+        library < playlists && playlists < smart_lists,
+        "Playlists sits between Library and Smart Lists: {library} < {playlists} < {smart_lists}"
+    );
+    assert!(
+        duplicates > library,
+        "Duplicates follows its own label width: {duplicates} > {library}"
+    );
+    assert!(
+        settings > library,
+        "Settings follows its own label width: {settings} > {library}"
+    );
+    assert!(
+        properties > library,
+        "Properties follows its own label width too: {properties} > {library}"
+    );
+
+    app.press("id:rail-tab-smart-lists").unwrap();
+    app.wait_for("id:smart-list-stage").unwrap();
+    for ((tab_id, label), height) in tabs.into_iter().zip(heights.iter()) {
+        assert!(
+            (assert_tab(&app, tab_id, label) - height).abs() < 0.5,
+            "{label}: the title and its content height stay put when another tab activates"
+        );
+        assert_eq!(
+            app.screen()
+                .count(&format!("id:{tab_id} >> text:{label}"))
+                .unwrap_or(0),
+            1,
+            "{label}: the title stays displayed after switching tabs"
         );
     }
 }

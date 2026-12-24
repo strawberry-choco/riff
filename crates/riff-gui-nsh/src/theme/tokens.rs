@@ -146,13 +146,20 @@ pub const SIDEBAR_W: f32 = 280.0;
 pub const TOOL_RAIL_W: f32 = 40.0;
 /// The rail tab's width: 32 px inside the 40 px rail (a 4 px side inset).
 pub const TOOL_TAB_W: f32 = 32.0;
-/// An inactive rail tab's height: 40 px (a 32 px glyph target with 4 px air).
-pub const TOOL_TAB_H: f32 = 40.0;
-/// The active rail tab's height: 8 px pad + 16 px icon + 6 px gap + 72 px
-/// label slot + 8 px pad = 110 px.
-pub const TOOL_TAB_ACTIVE_H: f32 = 110.0;
-/// The active tab's rotated label slot: 72 px, room for the longest tab name.
-pub const TOOL_TAB_LABEL_H: f32 = 72.0;
+/// The preferred vertical padding inside a rail tab, top and bottom: 8 px.
+/// The left rail compacts toward [`TOOL_TAB_PAD_MIN_Y`] only when the
+/// 800×600 floor needs the room.
+pub const TOOL_TAB_PAD_Y: f32 = 8.0;
+/// The tightest vertical padding inside a rail tab, top and bottom: 4 px,
+/// used when all five titled tabs must fit the 800×600 floor.
+pub const TOOL_TAB_PAD_MIN_Y: f32 = 4.0;
+/// The gap between tabs in a rail: 2 px.
+pub const TOOL_TAB_GAP: f32 = 2.0;
+/// The vertical padding inside a tool rail, top and bottom: 4 px.
+pub const TOOL_RAIL_PAD_Y: f32 = 4.0;
+/// The gap between a rail tab's icon and its rotated label: 4 px — one
+/// space at 12 px, so the title never touches its glyph.
+pub const TOOL_TAB_ICON_GAP: f32 = 4.0;
 /// The active tab's label rotation in degrees: 90° counter-clockwise
 /// (`-90.0`), so the vertical name reads bottom-to-top on both rails.
 pub const TOOL_TAB_LABEL_ROTATION_DEG: f32 = -90.0;

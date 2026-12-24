@@ -7596,12 +7596,14 @@ mod preferences_tests {
             assert_eq!(session.ui_flags.left_tool_active, "library");
             assert!(session.ui_flags.left_tool_open);
             assert!(!session.ui_flags.properties_open);
+            assert_eq!(session.ui_flags.right_tool_active, "properties");
         }
 
         fresh_store.state.scalars.left_tool_order = "playlists,library,smart_lists".to_owned();
         fresh_store.state.scalars.left_tool_active = "smart_lists".to_owned();
         fresh_store.state.scalars.left_tool_open = false;
         fresh_store.state.scalars.properties_open = true;
+        fresh_store.state.scalars.right_tool_active = "fidelity".to_owned();
         let library = Arc::new(Mutex::new(LibrarySession::default()));
         let _prefs = hydrate_from(&fresh_store, &playback, &library);
         let flags = library.lock_or_recover().ui_flags.clone();
@@ -7609,6 +7611,7 @@ mod preferences_tests {
         assert_eq!(flags.left_tool_active, "smart_lists");
         assert!(!flags.left_tool_open);
         assert!(flags.properties_open);
+        assert_eq!(flags.right_tool_active, "fidelity");
     }
 
     /// A tool-layout mutation rides the one frame-end diff commit: the
@@ -7627,6 +7630,7 @@ mod preferences_tests {
             session.ui_flags.left_tool_active = "smart_lists".to_owned();
             session.ui_flags.left_tool_open = false;
             session.ui_flags.properties_open = true;
+            session.ui_flags.right_tool_active = "fidelity".to_owned();
         }
         let snapshot = playback.lock_or_recover().clone();
         let mut store = MockSettingsStore::default();
@@ -7642,6 +7646,10 @@ mod preferences_tests {
             store.state.scalars.properties_open,
             "Properties-open reaches the store through the same scalar row"
         );
+        assert_eq!(
+            store.state.scalars.right_tool_active, "fidelity",
+            "the active right tab reaches the same scalar row"
+        );
 
         // The same state again: no second commit.
         prefs.commit_if_changed(&snapshot, &library.lock_or_recover(), &mut store);
@@ -7656,6 +7664,7 @@ mod preferences_tests {
         assert_eq!(flags.left_tool_active, "smart_lists");
         assert!(!flags.left_tool_open);
         assert!(flags.properties_open);
+        assert_eq!(flags.right_tool_active, "fidelity");
     }
 
     /// A hand-edited or future store code is read as Dark rather than

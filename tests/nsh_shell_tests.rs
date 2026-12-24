@@ -93,6 +93,7 @@ struct ToolLayoutSeed {
     active: &'static str,
     open: bool,
     properties: bool,
+    right_active: &'static str,
 }
 
 /// Open the Properties pane through its right-rail tab when it is folded.
@@ -160,6 +161,7 @@ fn probe_with(
         settings_store.state.scalars.left_tool_active = layout.active.to_owned();
         settings_store.state.scalars.left_tool_open = layout.open;
         settings_store.state.scalars.properties_open = layout.properties;
+        settings_store.state.scalars.right_tool_active = layout.right_active.to_owned();
     }
     if let Some(geometry) = preset {
         settings_store.state.scalars.window_x = geometry.x;
@@ -297,11 +299,12 @@ fn probe_with(
                         maximized: scalars.window_maximized,
                     }));
                     tool_layout.set(format!(
-                        "tool-layout {} {} {} {}",
+                        "tool-layout {} {} {} {} {}",
                         scalars.left_tool_order,
                         scalars.left_tool_active,
                         scalars.left_tool_open,
-                        scalars.properties_open
+                        scalars.properties_open,
+                        scalars.right_tool_active
                     ));
                 })
                 .child(text("read store")),
@@ -376,6 +379,7 @@ pub(crate) fn ShellToolLayoutProbeApp() -> impl IntoElement {
             active: "playlists",
             open: false,
             properties: false,
+            right_active: "properties",
         }),
     )
 }
@@ -392,6 +396,7 @@ pub(crate) fn ShellReorderedToolLayoutProbeApp() -> impl IntoElement {
             active: "library",
             open: true,
             properties: false,
+            right_active: "properties",
         }),
     )
 }
@@ -408,6 +413,7 @@ pub(crate) fn ShellToolLayoutSmartListsProbeApp() -> impl IntoElement {
             active: "smart_lists",
             open: true,
             properties: false,
+            right_active: "properties",
         }),
     )
 }
@@ -425,6 +431,7 @@ pub(crate) fn ShellToolLayoutFallbackProbeApp() -> impl IntoElement {
             active: "unknown",
             open: false,
             properties: false,
+            right_active: "properties",
         }),
     )
 }
@@ -441,6 +448,59 @@ pub(crate) fn ShellPropertiesOpenProbeApp() -> impl IntoElement {
             active: "library",
             open: true,
             properties: true,
+            right_active: "properties",
+        }),
+    )
+}
+
+/// The Fidelity-open probe: a store restoring Fidelity as the active right
+/// tab with the right pane open. Launch must show the Fidelity pane before
+/// first paint, never Properties.
+#[component]
+pub(crate) fn ShellFidelityOpenProbeApp() -> impl IntoElement {
+    probe_with(
+        None,
+        0,
+        Some(ToolLayoutSeed {
+            order: "library,smart_lists,playlists",
+            active: "library",
+            open: true,
+            properties: true,
+            right_active: "fidelity",
+        }),
+    )
+}
+
+/// The Fidelity-folded probe: Fidelity is the active right tab while the
+/// shared right pane stays folded.
+#[component]
+pub(crate) fn ShellFidelityFoldedProbeApp() -> impl IntoElement {
+    probe_with(
+        None,
+        0,
+        Some(ToolLayoutSeed {
+            order: "library,smart_lists,playlists",
+            active: "library",
+            open: true,
+            properties: false,
+            right_active: "fidelity",
+        }),
+    )
+}
+
+/// The unknown-right-tab probe: an unavailable stored id falls back to
+/// Properties, with the stored open pane still restored.
+#[component]
+pub(crate) fn ShellUnknownRightToolProbeApp() -> impl IntoElement {
+    probe_with(
+        None,
+        0,
+        Some(ToolLayoutSeed {
+            order: "library,smart_lists,playlists",
+            active: "library",
+            open: true,
+            properties: true,
+            right_active: "future_tab",
         }),
     )
 }
@@ -457,6 +517,7 @@ pub(crate) fn ShellToolLayoutDuplicatesProbeApp() -> impl IntoElement {
             active: "duplicates",
             open: true,
             properties: false,
+            right_active: "properties",
         }),
     )
 }
@@ -473,6 +534,7 @@ pub(crate) fn ShellToolLayoutSettingsProbeApp() -> impl IntoElement {
             active: "settings",
             open: true,
             properties: false,
+            right_active: "properties",
         }),
     )
 }
@@ -488,6 +550,7 @@ pub(crate) fn ShellToolLayoutSettingsFoldedProbeApp() -> impl IntoElement {
             active: "settings",
             open: false,
             properties: false,
+            right_active: "properties",
         }),
     )
 }
@@ -859,7 +922,7 @@ fn the_persisted_tool_layout_restores_active_tab_fold_and_order() {
     app.wait_for("text:commits 1")
         .expect("hydrating a normalized layout must not itself commit");
     app.wait_for(
-        "text:tool-layout playlists,duplicates,library,library,bogus playlists false false",
+        "text:tool-layout playlists,duplicates,library,library,bogus playlists false false properties",
     )
     .expect("a resting mount leaves the stored layout row untouched");
 }
@@ -946,7 +1009,7 @@ fn changing_the_active_tab_and_folding_the_pane_commit_the_tool_layout() {
     app.press("id:read-store").unwrap();
     app.press("id:read-store").unwrap();
     app.wait_for(
-        "text:tool-layout library,smart_lists,playlists,duplicates,settings smart_lists true false",
+        "text:tool-layout library,smart_lists,playlists,duplicates,settings smart_lists true false properties",
     )
     .expect("the active tab and normalized order commit at frame end");
     app.wait_for("text:commits 2")
@@ -958,7 +1021,7 @@ fn changing_the_active_tab_and_folding_the_pane_commit_the_tool_layout() {
     app.press("id:read-store").unwrap();
     app.press("id:read-store").unwrap();
     app.wait_for(
-        "text:tool-layout library,smart_lists,playlists,duplicates,settings smart_lists false false",
+        "text:tool-layout library,smart_lists,playlists,duplicates,settings smart_lists false false properties",
     )
     .expect("the fold commits the open flag");
     app.wait_for("text:commits 3")
@@ -969,7 +1032,7 @@ fn changing_the_active_tab_and_folding_the_pane_commit_the_tool_layout() {
     app.press("id:read-store").unwrap();
     app.press("id:read-store").unwrap();
     app.wait_for(
-        "text:tool-layout library,smart_lists,playlists,duplicates,settings smart_lists true false",
+        "text:tool-layout library,smart_lists,playlists,duplicates,settings smart_lists true false properties",
     )
     .expect("Ctrl+B unfolds and commits the open flag back");
     app.wait_for("text:commits 4")
@@ -7855,9 +7918,9 @@ fn switching_library_sections_shows_a_loading_spinner_until_the_rows_land() {
 
 // --- Properties (ticket 05) -------------------------------------------------
 
-/// The right rail holds one always-selected Properties tab. The pane starts
-/// folded, sits in flow left of the rail, and the tab or Ctrl+I toggles it
-/// without changing the tab's raised band or visible label.
+/// The right rail defaults to Properties. The pane starts folded, sits in
+/// flow left of the rail, and the tab or Ctrl+I toggles it without changing
+/// the tab's raised band or visible label.
 #[test]
 fn the_properties_rail_tab_is_always_selected_and_toggles_the_pane() {
     let mut app = Headless::start(toast_desktop()).unwrap();
@@ -7870,7 +7933,7 @@ fn the_properties_rail_tab_is_always_selected_and_toggles_the_pane() {
     );
     assert!(
         app.screen().selected("id:rail-tab-properties").unwrap(),
-        "the single right-rail tab is selected"
+        "Properties is selected by default"
     );
     assert_eq!(
         app.screen()
@@ -8061,7 +8124,7 @@ fn properties_open_restores_before_first_paint_and_commits_toggles() {
     app.wait_for("id:inspector-placeholder").unwrap();
     app.press("id:read-store").unwrap();
     app.press("id:read-store").unwrap();
-    app.wait_for("text:tool-layout library,smart_lists,playlists library true true")
+    app.wait_for("text:tool-layout library,smart_lists,playlists library true true properties")
         .expect("the restored row stays open");
 
     app.press("id:rail-tab-properties").unwrap();
@@ -8070,7 +8133,7 @@ fn properties_open_restores_before_first_paint_and_commits_toggles() {
     app.press("id:read-store").unwrap();
     app.press("id:read-store").unwrap();
     app.wait_for(
-        "text:tool-layout library,smart_lists,playlists,duplicates,settings library true false",
+        "text:tool-layout library,smart_lists,playlists,duplicates,settings library true false properties",
     )
     .expect("folding through the tab commits properties_open false");
 
@@ -8079,7 +8142,7 @@ fn properties_open_restores_before_first_paint_and_commits_toggles() {
     app.press("id:read-store").unwrap();
     app.press("id:read-store").unwrap();
     app.wait_for(
-        "text:tool-layout library,smart_lists,playlists,duplicates,settings library true true",
+        "text:tool-layout library,smart_lists,playlists,duplicates,settings library true true properties",
     )
     .expect("Ctrl+I commits properties_open true");
 }
@@ -8112,52 +8175,560 @@ fn properties_copy_replaces_inspector_and_details_in_the_sheet() {
         .unwrap();
 }
 
-/// Traversal extends to the right rail: Right from the stage rings the
-/// Properties tab, Up/Down stay on its single tab, Enter toggles the pane,
-/// and Left returns to the stage.
+/// The right rail shows both tabs with the shared tool-tab anatomy: rotated
+/// labels always visible, a raised band on the active tab, a quiet inactive
+/// tab, Tablist/Tab roles with selected state and accessible names, and no
+/// reordering.
 #[test]
-fn right_rail_traversal_reaches_properties_and_returns_to_the_stage() {
+fn the_right_rail_shows_both_tabs_with_shared_anatomy_and_order() {
+    let mut app = Headless::start(toast_desktop()).unwrap();
+    app.wait_for("id:right-rail").unwrap();
+    app.wait_for("role:tablist[Right tools]").unwrap();
+    app.wait_for("role:tab[Properties]").unwrap();
+    app.wait_for("role:tab[Fidelity]").unwrap();
+    assert!(app.screen().selected("id:rail-tab-properties").unwrap());
+    assert!(!app.screen().selected("id:rail-tab-fidelity").unwrap());
+    assert_eq!(
+        app.screen()
+            .count("id:rail-tab-properties >> text:Properties")
+            .unwrap(),
+        1,
+        "the Properties label shows while folded"
+    );
+    assert_eq!(
+        app.screen()
+            .count("id:rail-tab-fidelity >> text:Fidelity")
+            .unwrap(),
+        1,
+        "the inactive Fidelity label shows too"
+    );
+    assert_eq!(app.screen().count("id:inspector").unwrap_or(0), 0);
+    assert_eq!(app.screen().count("id:fidelity-pane").unwrap_or(0), 0);
+
+    let properties_y = rail_tab_y(&app, "rail-tab-properties");
+    let fidelity_y = rail_tab_y(&app, "rail-tab-fidelity");
+    assert!(
+        properties_y < fidelity_y,
+        "fixed order: Properties above Fidelity"
+    );
+
+    for (tab_id, label) in [
+        ("rail-tab-properties", "Properties"),
+        ("rail-tab-fidelity", "Fidelity"),
+    ] {
+        let bounds = bounds_of(&app, app.screen().id(&format!("id:{tab_id}")).unwrap());
+        assert_eq!(
+            size_of(bounds).0,
+            32.0,
+            "{tab_id} keeps the 32 px tool-tab width"
+        );
+        let expected = content_tab_height(&app, tab_id, label);
+        let height = size_of(bounds).1;
+        assert!(
+            (height - expected).abs() < 0.5,
+            "{tab_id} is content-sized: {height} px vs {expected} px"
+        );
+    }
+
+    let active = app
+        .screen()
+        .view_style("id:rail-tab-properties")
+        .unwrap()
+        .unwrap();
+    let quiet = app
+        .screen()
+        .view_style("id:rail-tab-fidelity")
+        .unwrap()
+        .unwrap();
+    assert!(
+        active.background_color.is_some(),
+        "the active tab wears the raised band"
+    );
+    assert_ne!(
+        quiet.background_color, active.background_color,
+        "the inactive tab stays quiet"
+    );
+
+    app.press("id:rail-tab-fidelity").unwrap();
+    app.wait_for("id:fidelity-pane").unwrap();
+    assert!(app.screen().selected("id:rail-tab-fidelity").unwrap());
+    assert!(!app.screen().selected("id:rail-tab-properties").unwrap());
+    let active = app
+        .screen()
+        .view_style("id:rail-tab-fidelity")
+        .unwrap()
+        .unwrap();
+    let quiet = app
+        .screen()
+        .view_style("id:rail-tab-properties")
+        .unwrap()
+        .unwrap();
+    assert!(active.background_color.is_some());
+    assert_ne!(quiet.background_color, active.background_color);
+    assert!(
+        rail_tab_y(&app, "rail-tab-properties") < rail_tab_y(&app, "rail-tab-fidelity"),
+        "activating Fidelity never reorders the right rail"
+    );
+    assert_eq!(
+        app.screen()
+            .count("id:rail-tab-properties >> text:Properties")
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        app.screen()
+            .count("id:rail-tab-fidelity >> text:Fidelity")
+            .unwrap(),
+        1
+    );
+}
+
+/// The active right tab toggles the shared pane; the inactive tab switches
+/// content and opens a folded pane. The pane stays a fixed 300 px in-flow
+/// column beside the stage for both tabs.
+#[test]
+fn right_tab_activation_toggles_switches_and_opens_the_shared_pane() {
+    let mut app = Headless::start(list_desktop()).unwrap();
+    app.wait_for("id:track-list").unwrap();
+
+    app.press("id:rail-tab-properties").unwrap();
+    app.wait_for("id:inspector").unwrap();
+    app.press("id:rail-tab-properties").unwrap();
+    app.wait_for_gone("id:inspector", Duration::from_secs(2))
+        .unwrap();
+
+    app.press("id:rail-tab-fidelity").unwrap();
+    app.wait_for("id:fidelity-pane").unwrap();
+    assert!(app.screen().selected("id:rail-tab-fidelity").unwrap());
+    assert_eq!(app.screen().count("id:inspector").unwrap_or(0), 0);
+    let stage = bounds_of(&app, app.screen().id("id:library-stage").unwrap());
+    let pane = bounds_of(&app, app.screen().id("id:fidelity-pane").unwrap());
+    let rail = bounds_of(&app, app.screen().id("id:right-rail").unwrap());
+    assert!(
+        (pane.2 - pane.0 - 300.0).abs() < 0.5,
+        "the Fidelity pane keeps the fixed 300 px width"
+    );
+    assert!(
+        (stage.2 - pane.0).abs() < 1.5,
+        "the Fidelity pane sits in flow right of the stage"
+    );
+    assert!(
+        (pane.2 - rail.0).abs() < 1.5,
+        "the Fidelity pane sits left of the right rail"
+    );
+
+    app.press("id:rail-tab-fidelity").unwrap();
+    app.wait_for_gone("id:fidelity-pane", Duration::from_secs(2))
+        .unwrap();
+    assert!(app.screen().selected("id:rail-tab-fidelity").unwrap());
+    assert_eq!(app.screen().count("id:inspector").unwrap_or(0), 0);
+
+    app.press("id:rail-tab-properties").unwrap();
+    app.wait_for("id:inspector").unwrap();
+    assert!(app.screen().selected("id:rail-tab-properties").unwrap());
+
+    app.press("id:rail-tab-fidelity").unwrap();
+    app.wait_for("id:fidelity-pane").unwrap();
+    assert_eq!(app.screen().count("id:inspector").unwrap_or(0), 0);
+    app.press("id:rail-tab-properties").unwrap();
+    app.wait_for("id:inspector").unwrap();
+    assert_eq!(app.screen().count("id:fidelity-pane").unwrap_or(0), 0);
+}
+
+/// Switching right tabs leaves the left tab, stage and selection untouched;
+/// selection changes never open a folded right pane or switch the active
+/// right tab.
+#[test]
+fn right_tab_switches_leave_the_left_side_and_selection_untouched() {
+    let mut app = Headless::start(list_desktop()).unwrap();
+    app.wait_for("id:track-list").unwrap();
+    app.wait_for("text:Probe 000").unwrap();
+    app.press("id:track-row >> nth=0").unwrap();
+    app.wait_for("text:Probe 000").unwrap();
+
+    // Fidelity active folded: selection changes neither open the pane nor
+    // switch the right tab.
+    app.press("id:rail-tab-fidelity").unwrap();
+    app.wait_for("id:fidelity-pane").unwrap();
+    app.press("id:rail-tab-fidelity").unwrap();
+    app.wait_for_gone("id:fidelity-pane", Duration::from_secs(2))
+        .unwrap();
+    assert!(app.screen().selected("id:rail-tab-fidelity").unwrap());
+
+    app.press("id:track-row >> nth=1").unwrap();
+    app.wait_for("text:Probe 001").unwrap();
+    assert_eq!(
+        app.screen().count("id:fidelity-pane").unwrap_or(0),
+        0,
+        "a selection never opens folded Fidelity"
+    );
+    assert_eq!(
+        app.screen().count("id:inspector").unwrap_or(0),
+        0,
+        "a selection never opens folded Properties"
+    );
+    assert!(app.screen().selected("id:rail-tab-fidelity").unwrap());
+    assert!(app.screen().selected("id:rail-tab-library").unwrap());
+    app.wait_for("id:track-list").unwrap();
+
+    // Open Fidelity follows the selection in place without switching tabs.
+    app.press("id:rail-tab-fidelity").unwrap();
+    app.wait_for("id:fidelity-pane").unwrap();
+    app.press("id:track-row >> nth=2").unwrap();
+    app.wait_for("text:Probe 002").unwrap();
+    assert_eq!(app.screen().count("id:fidelity-pane").unwrap(), 1);
+    assert!(app.screen().selected("id:rail-tab-fidelity").unwrap());
+
+    // Switching to Properties keeps the same left tab, stage and selection.
+    app.press("id:rail-tab-properties").unwrap();
+    app.wait_for("id:inspector >> text:Probe 002").unwrap();
+    assert!(app.screen().selected("id:rail-tab-library").unwrap());
+    assert_eq!(app.screen().count("id:fidelity-pane").unwrap_or(0), 0);
+    app.wait_for("id:track-list").unwrap();
+    assert!(
+        app.screen()
+            .view_style("id:track-row >> nth=2")
+            .unwrap()
+            .is_some_and(|style| style.background_color.is_some()),
+        "the selected track row keeps its band"
+    );
+
+    // Switching right tabs on another left tab keeps that left tab and stage.
+    app.press("id:rail-tab-smart-lists").unwrap();
+    app.wait_for("id:smart-list-stage").unwrap();
+    app.wait_for("id:smart-lists-pane").unwrap();
+    app.press("id:rail-tab-fidelity").unwrap();
+    app.wait_for("id:fidelity-pane").unwrap();
+    assert!(app.screen().selected("id:rail-tab-smart-lists").unwrap());
+    app.wait_for("id:smart-list-stage").unwrap();
+    assert!(app.screen().selected("id:rail-tab-fidelity").unwrap());
+}
+
+/// Ctrl+I names Properties: with Properties active it toggles the shared
+/// pane; with Fidelity active it activates Properties and opens the pane.
+#[test]
+fn ctrl_i_names_properties_from_either_tab() {
+    let mut app = Headless::start(list_desktop()).unwrap();
+    app.wait_for("id:track-list").unwrap();
+
+    app.press_key("ctrl+i").unwrap();
+    app.wait_for("id:inspector").unwrap();
+    app.press_key("ctrl+i").unwrap();
+    app.wait_for_gone("id:inspector", Duration::from_secs(2))
+        .unwrap();
+
+    app.press("id:rail-tab-fidelity").unwrap();
+    app.wait_for("id:fidelity-pane").unwrap();
+    app.press_key("ctrl+i").unwrap();
+    app.wait_for("id:inspector").unwrap();
+    assert!(app.screen().selected("id:rail-tab-properties").unwrap());
+    assert_eq!(app.screen().count("id:fidelity-pane").unwrap_or(0), 0);
+
+    app.press("id:rail-tab-fidelity").unwrap();
+    app.wait_for("id:fidelity-pane").unwrap();
+    app.press("id:rail-tab-fidelity").unwrap();
+    app.wait_for_gone("id:fidelity-pane", Duration::from_secs(2))
+        .unwrap();
+    assert!(app.screen().selected("id:rail-tab-fidelity").unwrap());
+    app.press_key("ctrl+i").unwrap();
+    app.wait_for("id:inspector").unwrap();
+    assert!(app.screen().selected("id:rail-tab-properties").unwrap());
+    assert_eq!(app.screen().count("id:fidelity-pane").unwrap_or(0), 0);
+}
+
+/// The Fidelity pane mounts on every screen and shows the standard
+/// `Select track` placeholder with no Track selected and on unsupported
+/// views; a selected Track on a supported view reaches the report body seam.
+#[test]
+fn fidelity_pane_shows_the_placeholder_and_close_folds_persisted_pane() {
+    let mut app = Headless::start(list_desktop()).unwrap();
+    app.wait_for("id:track-list").unwrap();
+    app.press("id:rail-tab-fidelity").unwrap();
+    app.wait_for("id:fidelity-pane").unwrap();
+    app.wait_for("id:fidelity-header >> text:FIDELITY").unwrap();
+    let header = bounds_of(&app, app.screen().id("id:fidelity-header").unwrap());
+    assert!(
+        ((header.3 - header.1) - riff_gui_nsh::theme::tokens::PROPERTIES_HEADER_H).abs() < 0.5,
+        "the Fidelity header keeps the Properties header height"
+    );
+    assert_eq!(
+        text_of(&app, "id:fidelity-placeholder"),
+        "Select track",
+        "the standard placeholder copy"
+    );
+    let close = app.screen().id("id:fidelity-close").unwrap();
+    let close_size = size_of(bounds_of(&app, close));
+    assert!(
+        (close_size.0 - 24.0).abs() < 0.5 && (close_size.1 - 24.0).abs() < 0.5,
+        "the close control is 24 px square: {close_size:?}"
+    );
+    app.wait_for("label:Close Fidelity").unwrap();
+
+    app.press("id:track-row >> nth=0").unwrap();
+    app.wait_for_gone("id:fidelity-placeholder", Duration::from_secs(2))
+        .unwrap();
+    assert_eq!(app.screen().count("id:fidelity-pane").unwrap(), 1);
+
+    app.press("id:rail-tab-settings").unwrap();
+    app.wait_for("id:settings-library").unwrap();
+    app.wait_for("id:fidelity-pane").unwrap();
+    app.wait_for("id:fidelity-placeholder").unwrap();
+
+    app.press("id:now-playing-toggle").unwrap();
+    app.wait_for("id:now-playing").unwrap();
+    app.wait_for("id:fidelity-pane").unwrap();
+    app.wait_for("id:fidelity-placeholder").unwrap();
+    app.press("id:now-playing-close").unwrap();
+    app.wait_for_gone("id:now-playing", Duration::from_secs(2))
+        .unwrap();
+
+    app.press("id:rail-tab-smart-lists").unwrap();
+    app.wait_for("id:smart-lists-pane").unwrap();
+    app.press("id:smart-list-create").unwrap();
+    app.wait_for("id:smart-editor").unwrap();
+    app.wait_for("id:fidelity-pane").unwrap();
+    app.wait_for("id:fidelity-placeholder").unwrap();
+
+    app.press("id:fidelity-close").unwrap();
+    app.wait_for_gone("id:fidelity-pane", Duration::from_secs(2))
+        .unwrap();
+    assert!(
+        app.screen().selected("id:rail-tab-fidelity").unwrap(),
+        "folding through the close keeps Fidelity active"
+    );
+}
+
+/// An entity selection is not a Track, so Fidelity shows the placeholder
+/// while the pane stays open and folded state untouched.
+#[test]
+fn fidelity_pane_shows_placeholder_for_an_entity_selection() {
+    let mut app = start_browse();
+    app.wait_for("text:Neon One").unwrap();
+    app.press("id:rail-tab-fidelity").unwrap();
+    app.wait_for("id:fidelity-placeholder").unwrap();
+    app.press("id:track-row >> nth=0").unwrap();
+    app.wait_for_gone("id:fidelity-placeholder", Duration::from_secs(2))
+        .unwrap();
+
+    app.press("id:nav-artists").unwrap();
+    app.wait_for("id:column-artists >> id:entity-row").unwrap();
+    app.press("id:column-artists >> id:entity-row >> nth=0")
+        .unwrap();
+    app.wait_for("id:fidelity-placeholder").unwrap();
+    assert_eq!(
+        app.screen().count("id:fidelity-pane").unwrap(),
+        1,
+        "an entity selection never folds the pane"
+    );
+    assert!(app.screen().selected("id:rail-tab-fidelity").unwrap());
+}
+
+/// Escape leaves a placeholder-only Fidelity pane open; Properties readouts
+/// still fold at the same layer.
+#[test]
+fn escape_leaves_a_placeholder_fidelity_pane_open() {
+    let mut app = Headless::start(list_desktop()).unwrap();
+    app.wait_for("id:track-list").unwrap();
+    app.press("id:rail-tab-fidelity").unwrap();
+    app.wait_for("id:fidelity-placeholder").unwrap();
+    app.press_key("escape").unwrap();
+    app.wait_for("id:fidelity-pane").unwrap();
+    assert_eq!(
+        app.screen().count("id:fidelity-pane").unwrap(),
+        1,
+        "Escape never folds a placeholder-only Fidelity pane"
+    );
+    assert!(app.screen().selected("id:rail-tab-fidelity").unwrap());
+}
+
+/// Both tabs persist through the frame-end Preferences diff and an unknown
+/// stored right-tab id falls back to Properties before first paint.
+#[test]
+fn right_tab_layout_defaults_persists_and_restores_before_first_paint() {
+    let mut app = Headless::start(toast_desktop()).unwrap();
+    app.wait_for("id:right-rail").unwrap();
+    app.press("id:read-store").unwrap();
+    app.press("id:read-store").unwrap();
+    app.wait_for(
+        "text:tool-layout library,smart_lists,playlists,duplicates,settings library true false properties",
+    )
+    .expect("a fresh store is Properties with the right pane folded");
+
+    app.press("id:rail-tab-fidelity").unwrap();
+    app.wait_for("id:fidelity-pane").unwrap();
+    app.press("id:read-store").unwrap();
+    app.press("id:read-store").unwrap();
+    app.wait_for(
+        "text:tool-layout library,smart_lists,playlists,duplicates,settings library true true fidelity",
+    )
+    .expect("switching to Fidelity persists the tab and the shared open flag");
+
+    app.press("id:fidelity-close").unwrap();
+    app.wait_for_gone("id:fidelity-pane", Duration::from_secs(2))
+        .unwrap();
+    app.press("id:read-store").unwrap();
+    app.press("id:read-store").unwrap();
+    app.wait_for(
+        "text:tool-layout library,smart_lists,playlists,duplicates,settings library true false fidelity",
+    )
+    .expect("the close folds through the same persisted open flag");
+
+    app.press_key("ctrl+i").unwrap();
+    app.wait_for("id:inspector").unwrap();
+    app.press("id:read-store").unwrap();
+    app.press("id:read-store").unwrap();
+    app.wait_for(
+        "text:tool-layout library,smart_lists,playlists,duplicates,settings library true true properties",
+    )
+    .expect("Ctrl+I from Fidelity activates Properties and persists");
+
+    // A fresh mount restoring Fidelity open shows Fidelity before first paint.
+    let mut config = EngineConfig::new(Root::of::<ShellFidelityOpenProbeApp>());
+    config.environment.os = nsh_core::platform::Os::Windows;
+    config.viewport = size(px(1280.0), px(800.0));
+    let mut restored = Headless::start(config).unwrap();
+    restored.wait_for("id:shell").unwrap();
+    restored
+        .wait_for("id:fidelity-pane")
+        .expect("the saved Fidelity pane shows before the first paint settles");
+    assert!(restored.screen().selected("id:rail-tab-fidelity").unwrap());
+    assert!(
+        !restored
+            .screen()
+            .selected("id:rail-tab-properties")
+            .unwrap()
+    );
+    assert_eq!(restored.screen().count("id:inspector").unwrap_or(0), 0);
+    restored.wait_for("id:fidelity-placeholder").unwrap();
+    restored.press("id:read-store").unwrap();
+    restored.press("id:read-store").unwrap();
+    restored
+        .wait_for("text:tool-layout library,smart_lists,playlists library true true fidelity")
+        .expect("the restored layout row stays untouched");
+
+    // A fresh mount restoring Fidelity folded keeps the pane closed.
+    let mut config = EngineConfig::new(Root::of::<ShellFidelityFoldedProbeApp>());
+    config.environment.os = nsh_core::platform::Os::Windows;
+    config.viewport = size(px(1280.0), px(800.0));
+    let mut folded = Headless::start(config).unwrap();
+    folded.wait_for("id:shell").unwrap();
+    folded.wait_for("id:rail-tab-fidelity").unwrap();
+    assert!(folded.screen().selected("id:rail-tab-fidelity").unwrap());
+    assert_eq!(folded.screen().count("id:fidelity-pane").unwrap_or(0), 0);
+    assert_eq!(folded.screen().count("id:inspector").unwrap_or(0), 0);
+
+    // An unknown stored id falls back to Properties before first paint.
+    let mut config = EngineConfig::new(Root::of::<ShellUnknownRightToolProbeApp>());
+    config.environment.os = nsh_core::platform::Os::Windows;
+    config.viewport = size(px(1280.0), px(800.0));
+    let mut fallback = Headless::start(config).unwrap();
+    fallback.wait_for("id:shell").unwrap();
+    fallback.wait_for("id:inspector").unwrap();
+    assert!(
+        fallback
+            .screen()
+            .selected("id:rail-tab-properties")
+            .unwrap()
+    );
+    assert!(!fallback.screen().selected("id:rail-tab-fidelity").unwrap());
+    assert_eq!(fallback.screen().count("id:fidelity-pane").unwrap_or(0), 0);
+    fallback.press("id:read-store").unwrap();
+    fallback.press("id:read-store").unwrap();
+    fallback
+        .wait_for("text:tool-layout library,smart_lists,playlists library true true future_tab")
+        .expect("falling back to Properties leaves the stored id untouched");
+}
+
+/// Traversal extends to both right-rail tabs: Right from the stage rings
+/// Properties, Up/Down walk and wrap Properties and Fidelity, Enter/Space
+/// follow the activation rules, Alt+Down does not reorder the rail, and Left
+/// returns to the stage.
+#[test]
+fn right_rail_traversal_walks_both_tabs_and_returns_to_the_stage() {
     let (mut app, borders) = ring_probe();
     let ring = ring_color(riff_gui_nsh::theme::Palette::dark());
     focus_browse_stage(&mut app);
 
     app.press_key("right").unwrap();
-    let tab = app.screen().id("id:rail-tab-properties").unwrap();
+    let properties = app.screen().id("id:rail-tab-properties").unwrap();
     assert_eq!(
-        top_border(&borders, tab),
+        top_border(&borders, properties),
         ring,
         "Right from the stage rings the Properties tab"
     );
     app.press_key("down").unwrap();
+    let fidelity = app.screen().id("id:rail-tab-fidelity").unwrap();
     assert_eq!(
-        top_border(&borders, tab),
+        top_border(&borders, fidelity),
         ring,
-        "Down on the single right-rail tab is a no-op"
+        "Down walks to the Fidelity tab"
+    );
+    assert_ne!(
+        top_border(&borders, properties),
+        ring,
+        "only the focused right tab rings"
+    );
+    app.press_key("down").unwrap();
+    assert_eq!(
+        top_border(&borders, properties),
+        ring,
+        "Down wraps from Fidelity to Properties"
     );
     app.press_key("up").unwrap();
-    assert_eq!(top_border(&borders, tab), ring);
+    assert_eq!(
+        top_border(&borders, fidelity),
+        ring,
+        "Up wraps from Properties to Fidelity"
+    );
 
     app.press_key("enter").unwrap();
-    app.wait_for("id:inspector")
-        .expect("Enter on the focused Properties tab opens the pane");
+    app.wait_for("id:fidelity-pane")
+        .expect("Enter on the focused Fidelity tab opens the pane");
+    assert!(app.screen().selected("id:rail-tab-fidelity").unwrap());
+    app.press_key("space").unwrap();
+    app.wait_for_gone("id:fidelity-pane", Duration::from_secs(2))
+        .expect("Space on the active Fidelity tab folds the pane");
+    app.press_key("space").unwrap();
+    app.wait_for("id:fidelity-pane")
+        .expect("Space on the folded active tab opens it again");
+
+    app.press_key("alt+down").unwrap();
+    app.wait_for("id:fidelity-pane").unwrap();
+    let properties_y = rail_tab_y(&app, "rail-tab-properties");
+    let fidelity_y = rail_tab_y(&app, "rail-tab-fidelity");
+    assert!(
+        properties_y < fidelity_y,
+        "Alt+Down never reorders the right rail"
+    );
+
     app.press_key("left").unwrap();
+    assert_ne!(
+        top_border(&borders, fidelity),
+        ring,
+        "Left from Fidelity releases the right rail"
+    );
     let stage_row = app
         .screen()
-        .id("id:track-list >> id:track-row >> nth=0")
+        .id("id:track-list >> id:track-row >> nth=1")
         .unwrap();
     assert_eq!(
         top_border(&borders, stage_row),
         ring,
-        "Left from the right rail returns to the stage"
-    );
-    assert_ne!(
-        top_border(&borders, app.screen().id("id:rail-tab-properties").unwrap()),
-        ring,
-        "the Properties tab releases the cursor"
+        "Left from the Fidelity tab returns to the stage"
     );
     app.press_key("space").unwrap();
-    app.wait_for("id:inspector >> text:Neon One")
-        .expect("the stage cursor still selects after returning from the rail");
+    app.wait_until(
+        "Space selects the stage row the cursor returned to",
+        Duration::from_secs(2),
+        |screen| {
+            screen
+                .view_style("id:track-list >> id:track-row >> nth=1")
+                .ok()
+                .flatten()
+                .is_some_and(|style| style.background_color.is_some())
+        },
+    )
+    .expect("the row under the returned cursor is selected");
 }
 
 /// The About page's action opens the same reference, so the contract is
@@ -8859,7 +9430,7 @@ fn drops_outside_the_left_rail_or_on_the_right_rail_commit_nothing() {
     app.wait_for("text:commits 1")
         .expect("no outside drop writes the settings store");
     app.wait_for(
-        "text:tool-layout library,smart_lists,playlists,duplicates,settings library true false",
+        "text:tool-layout library,smart_lists,playlists,duplicates,settings library true false properties",
     )
     .unwrap();
 }
@@ -9025,7 +9596,7 @@ fn alt_up_down_reorders_the_focused_rail_tab_and_persists() {
     app.press("id:read-store").unwrap();
     app.wait_for("text:commits 2").unwrap();
     app.wait_for(
-        "text:tool-layout smart_lists,library,playlists,duplicates,settings library true false",
+        "text:tool-layout smart_lists,library,playlists,duplicates,settings library true false properties",
     )
     .unwrap();
 
@@ -9037,7 +9608,7 @@ fn alt_up_down_reorders_the_focused_rail_tab_and_persists() {
     app.press("id:read-store").unwrap();
     app.wait_for("text:commits 3").unwrap();
     app.wait_for(
-        "text:tool-layout library,smart_lists,playlists,duplicates,settings library true false",
+        "text:tool-layout library,smart_lists,playlists,duplicates,settings library true false properties",
     )
     .unwrap();
 
@@ -9071,7 +9642,7 @@ fn alt_up_down_reorders_the_focused_rail_tab_and_persists() {
     app.press("id:read-store").unwrap();
     app.wait_for("text:commits 4").unwrap();
     app.wait_for(
-        "text:tool-layout library,playlists,smart_lists,duplicates,settings library true false",
+        "text:tool-layout library,playlists,smart_lists,duplicates,settings library true false properties",
     )
     .unwrap();
 
@@ -9124,7 +9695,7 @@ fn a_committed_drag_persists_and_remounts_the_saved_order() {
     app.wait_for("text:commits 2")
         .expect("the whole multi-step drag commits the layout once");
     app.wait_for(
-        "text:tool-layout settings,library,smart_lists,playlists,duplicates library true false",
+        "text:tool-layout settings,library,smart_lists,playlists,duplicates library true false properties",
     )
     .expect("the reordered ids land in the left-tool-order scalar");
 
@@ -9145,7 +9716,7 @@ fn a_committed_drag_persists_and_remounts_the_saved_order() {
         .expect("a mounted saved layout does not rewrite itself");
     remounted
         .wait_for(
-            "text:tool-layout settings,library,smart_lists,playlists,duplicates library true false",
+            "text:tool-layout settings,library,smart_lists,playlists,duplicates library true false properties",
         )
         .unwrap();
 }

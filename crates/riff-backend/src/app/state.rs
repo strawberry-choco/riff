@@ -59,7 +59,8 @@ pub use riff_playback::domain::{
 
 /// Re-exported from `riff_persistence::store`.
 pub use riff_persistence::store::{
-    DEFAULT_LEFT_TOOL_ACTIVE, DEFAULT_LEFT_TOOL_ORDER, ScalarSettings, WatchState,
+    DEFAULT_LEFT_TOOL_ACTIVE, DEFAULT_LEFT_TOOL_ORDER, DEFAULT_RIGHT_TOOL_ACTIVE, ScalarSettings,
+    WatchState,
 };
 
 /// The Library Scan preferences the Settings Library pane drives
@@ -281,7 +282,12 @@ pub struct UiFlags {
     pub left_tool_active: String,
     /// Whether the active left tool tab's pane is open. Defaults open.
     pub left_tool_open: bool,
-    /// Whether the Properties pane is open. Defaults folded.
+    /// The right tool rail's active tab's stable id. The frontend falls back
+    /// to Properties when the value is unknown or missing. Defaults to
+    /// `properties`.
+    pub right_tool_active: String,
+    /// Whether the right pane (Properties or Fidelity, whichever tab is
+    /// active) is open. Defaults folded.
     pub properties_open: bool,
 }
 
@@ -301,6 +307,7 @@ impl Default for UiFlags {
             left_tool_order: DEFAULT_LEFT_TOOL_ORDER.to_owned(),
             left_tool_active: DEFAULT_LEFT_TOOL_ACTIVE.to_owned(),
             left_tool_open: true,
+            right_tool_active: DEFAULT_RIGHT_TOOL_ACTIVE.to_owned(),
             properties_open: false,
         }
     }

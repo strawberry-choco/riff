@@ -12,6 +12,8 @@ pub enum LibraryError {
     CoverLoad(String),
     #[error("Loudness measurement error: {0}")]
     Loudness(String),
+    #[error("Fidelity error: {0}")]
+    Fidelity(String),
     #[error("Fingerprint error: {0}")]
     Fingerprint(String),
     #[error("IO error: {0}")]

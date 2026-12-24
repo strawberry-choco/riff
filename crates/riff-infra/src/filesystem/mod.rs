@@ -3,7 +3,9 @@
 //! needs.
 
 pub mod scanner;
+pub mod source_stamp;
 pub mod watcher;
 
 pub use scanner::AudioFileScanner;
+pub use source_stamp::FileSourceStamps;
 pub use watcher::FilesystemWatcher;

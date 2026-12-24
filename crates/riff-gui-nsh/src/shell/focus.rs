@@ -11,7 +11,7 @@
 use riff_backend::app::state::{BrowseMode, ViewMode};
 
 use crate::bridge::state::UiState;
-use crate::model::{LeftTab, OpenedList, stage_plan_parts};
+use crate::model::{LeftTab, OpenedList, RightTab, stage_plan_parts};
 
 use super::sidebar;
 
@@ -83,7 +83,8 @@ pub(crate) enum Slot {
     Rail(usize),
     /// A pane row's index in the active tab's display order.
     Sidebar(usize),
-    /// The right rail's single Properties tab.
+    /// A right-rail tab's index in the fixed order: 0 = Properties,
+    /// 1 = Fidelity.
     RightRail(usize),
     /// A stage row: `column` is the stage plan's index (0 = leftmost), `row`
     /// the listing's row.
@@ -118,7 +119,7 @@ pub(crate) struct Shape {
     pub rail_tabs: usize,
     /// The active pane's row count; zero while the pane is folded.
     pub sidebar_rows: usize,
-    /// The right rail's tab count; the single Properties tab is always there.
+    /// The right rail's tab count; Properties and Fidelity are always there.
     pub right_rail_tabs: usize,
     /// Row count per stage column, indexed by the
     /// [`crate::model::stage_plan_parts`] position the column is drawn in
@@ -214,7 +215,7 @@ pub(crate) fn shape(state: &UiState) -> Shape {
         ),
         rail_tabs: state.left_tool_order.get().len(),
         sidebar_rows: sidebar::pane_row_count(state),
-        right_rail_tabs: 1,
+        right_rail_tabs: RightTab::ALL.len(),
         stage: stage_rows,
         // The queue segment is live while its rows are drawn: the floating
         // panel on every screen but Now Playing, and that screen's inline
@@ -289,7 +290,7 @@ pub(crate) fn step(at: Option<Slot>, dir: Dir, shape: &Shape) -> Option<Slot> {
             Dir::Right => {
                 let Some((column, rows)) = last_non_empty(&shape.stage) else {
                     return if shape.right_rail_tabs > 0 {
-                        Some(Slot::RightRail(row.min(shape.right_rail_tabs - 1)))
+                        Some(Slot::RightRail(0))
                     } else {
                         Some(Slot::Sidebar(row))
                     };
@@ -494,7 +495,7 @@ mod tests {
             chrome: chrome_slots(false, false, false),
             rail_tabs: 5,
             sidebar_rows: 3,
-            right_rail_tabs: 1,
+            right_rail_tabs: 2,
             stage: vec![3],
             queue_rows: 3,
         }
@@ -653,7 +654,7 @@ mod tests {
             chrome: chrome_slots(false, false, false),
             rail_tabs: 5,
             sidebar_rows: 3,
-            right_rail_tabs: 1,
+            right_rail_tabs: 2,
             stage: vec![2, 0, 4],
             queue_rows: 0,
         };
@@ -733,7 +734,7 @@ mod tests {
             chrome: chrome_slots(false, false, false),
             rail_tabs: 5,
             sidebar_rows: 3,
-            right_rail_tabs: 1,
+            right_rail_tabs: 2,
             stage: vec![2, 0, 4],
             queue_rows: 0,
         };
@@ -791,12 +792,33 @@ mod tests {
         );
         assert_eq!(
             step(Some(Slot::RightRail(0)), Dir::Down, &shape),
+            Some(Slot::RightRail(1)),
+            "Down walks from Properties to Fidelity"
+        );
+        assert_eq!(
+            step(Some(Slot::RightRail(1)), Dir::Down, &shape),
             Some(Slot::RightRail(0)),
-            "one tab wraps onto itself"
+            "Down wraps from Fidelity back to Properties"
         );
         assert_eq!(
             step(Some(Slot::RightRail(0)), Dir::Up, &shape),
-            Some(Slot::RightRail(0))
+            Some(Slot::RightRail(1)),
+            "Up wraps from Properties to Fidelity"
+        );
+        assert_eq!(
+            step(Some(Slot::RightRail(1)), Dir::Up, &shape),
+            Some(Slot::RightRail(0)),
+            "Up walks from Fidelity to Properties"
+        );
+        assert_eq!(
+            step(Some(Slot::RightRail(1)), Dir::Left, &shape),
+            Some(Slot::Stage { column: 2, row: 1 }),
+            "Left from Fidelity returns to the stage"
+        );
+        assert_eq!(
+            step(Some(Slot::RightRail(1)), Dir::Right, &shape),
+            Some(Slot::Chrome(ChromeSlot::Search)),
+            "Right from the last right tab returns to the chrome"
         );
         assert_eq!(
             step(
@@ -847,6 +869,11 @@ mod tests {
             Some(Slot::RightRail(0))
         );
         assert_eq!(
+            normalize(Some(Slot::RightRail(9)), &shape),
+            Some(Slot::RightRail(1)),
+            "a past-the-end right-rail tab clamps to Fidelity"
+        );
+        assert_eq!(
             normalize(Some(Slot::Stage { column: 0, row: 9 }), &shape),
             Some(Slot::Stage { column: 0, row: 2 })
         );
@@ -874,7 +901,7 @@ mod tests {
             chrome: chrome_slots(false, false, false),
             rail_tabs: 5,
             sidebar_rows: 3,
-            right_rail_tabs: 1,
+            right_rail_tabs: 2,
             stage: vec![0, 2, 0],
             queue_rows: 0,
         };

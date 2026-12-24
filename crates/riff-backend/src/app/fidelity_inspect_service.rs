@@ -16,13 +16,10 @@ use riff_library::infra::ports::FidelityInspector;
 use riff_library::infra::ports::TrackInspection;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use crate::app::MutexExt;
+use crate::app::WORKER_POLL;
 use crate::domain::TrackId;
-
-/// How often the idle worker wakes to check its stop lever.
-const WORKER_POLL: Duration = Duration::from_millis(10);
 
 /// One completed inspection, tagged with the Track it was requested for.
 ///
@@ -134,6 +131,7 @@ mod tests {
     use super::*;
     use riff_library::infra::ports::Spectrogram;
     use std::thread::{self, JoinHandle};
+    use std::time::Duration;
 
     struct BlockingInspector {
         calls: Arc<Mutex<Vec<TrackId>>>,

@@ -35,18 +35,14 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
+
+use crate::app::WORKER_POLL;
 
 /// Tracks per durable commit. Every batch commits to the Application Store
 /// as ONE immediate transaction first — an interrupted (or cancelled) scan
 /// keeps all committed batches (spec user story 3).
 pub const SCAN_BATCH_SIZE: usize = 10;
-
-/// How long [`ScanWorker::run`] waits for the next request before it looks at
-/// its stop flag. The worker is idle almost all the time, so the wait must
-/// expire: with a blocking `recv` the thread could never be asked to stop
-/// without dropping every [`ScanService`] front end first.
-const WORKER_POLL: Duration = Duration::from_millis(10);
 
 /// Files whose freshness and metadata are prepared together; a multiple of
 /// [`SCAN_BATCH_SIZE`] so progress and commit batches stay aligned with the

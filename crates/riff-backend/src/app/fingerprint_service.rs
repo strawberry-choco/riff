@@ -25,13 +25,10 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use crate::app::MutexExt;
+use crate::app::WORKER_POLL;
 use crate::app::pass_service::PassWorkerLevers;
-
-/// How often the idle worker wakes to check its stop lever.
-const WORKER_POLL: Duration = Duration::from_millis(10);
 
 /// Pages one bounded `PRAGMA incremental_vacuum(N)` call reclaims while the
 /// worker clears analysis data: 256 pages (1 MiB at the default 4 KiB page
@@ -411,7 +408,7 @@ mod tests {
     use std::collections::VecDeque;
     use std::path::{Path, PathBuf};
     use std::thread;
-    use std::time::Instant;
+    use std::time::{Duration, Instant};
 
     const TEST_VERSION: u32 = 7;
 

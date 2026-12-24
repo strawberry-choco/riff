@@ -28,7 +28,8 @@ use riff_library::app::errors::LibraryError;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+
+use crate::app::WORKER_POLL;
 
 /// Failure reason reported when the edited Track no longer resolves from the
 /// Application Store (removed mid-edit, or the read failed): nothing is
@@ -60,12 +61,6 @@ impl<W: MetadataWriter + ReplayGainWriter + Send + Sync> ReplayGainWriter
         self.0.write_replaygain(path, tags)
     }
 }
-
-/// How long [`TagEditWorker::run`] waits for the next request before it looks
-/// at its stop flag. The worker is idle almost all the time, so the wait must
-/// expire: with a blocking `recv` the thread could never be asked to stop
-/// without dropping every [`TagEditService`] front end first.
-const WORKER_POLL: Duration = Duration::from_millis(10);
 
 /// One requested Tag Edit: the Track's identity (its full file path), the
 /// file to write, and the edit itself. Pure application-layer DTO.

@@ -1,5 +1,12 @@
 //! Application-layer code for the library capability.
 
+use std::time::Duration;
+
+/// How often an idle app-layer worker wakes to check its stop flag or stop
+/// lever. Ten milliseconds bounds every worker's shutdown latency while it
+/// waits for its next request, without busy-spinning.
+pub const WORKER_POLL: Duration = Duration::from_millis(10);
+
 pub mod cover_resolver;
 pub mod cover_service;
 pub mod decode_lane;

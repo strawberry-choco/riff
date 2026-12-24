@@ -14,6 +14,7 @@
 
 pub mod adapter_tests;
 pub mod duplicate_detection_fixtures_tests;
+pub mod fidelity_analyzer_tests;
 pub mod fidelity_store_tests;
 pub mod fingerprint_adapter_tests;
 pub mod fingerprint_gate0_tests;
@@ -23,6 +24,7 @@ pub mod replaygain_tags_tests;
 pub mod rule_tree_generator_tests;
 pub mod smart_playlist_tables_tests;
 pub mod smart_playlist_writes_tests;
+pub mod source_stamp_tests;
 pub mod store_tests;
 pub mod thumbnail_path_tests;
 pub mod thumbnail_store_tests;

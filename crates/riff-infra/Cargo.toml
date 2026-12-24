@@ -46,6 +46,7 @@ ringbuf = "0.5"
 # Metadata reading/writing
 lofty = "0.25.4"
 ebur128 = "0.1"
+realfft = "3.5"
 
 # Acoustic fingerprinting (package `chromaprint-next`, library `chromaprint`)
 chromaprint-next = { workspace = true }

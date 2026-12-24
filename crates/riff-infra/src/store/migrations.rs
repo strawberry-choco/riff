@@ -700,4 +700,15 @@ const MIGRATIONS: &[Migration] = &[
         ALTER TABLE app_settings
           ADD COLUMN right_tool_active TEXT NOT NULL DEFAULT 'properties';",
     },
+    Migration {
+        version: 28,
+        name: "028_fidelity_pass_after_scan",
+        // The persisted Fidelity Pass after-scan preference: the same
+        // add-a-column precedent as migrations 018/019/021/022/026/027, so
+        // an existing scalar row keeps every earlier value and a fresh store
+        // arrives at the default (off). A future settings-table rebuild must
+        // carry this column in its snapshot and INSERT lists like the rest.
+        sql: "ALTER TABLE app_settings
+          ADD COLUMN fidelity_pass_after_scan INTEGER NOT NULL DEFAULT 0 CHECK (fidelity_pass_after_scan IN (0, 1));",
+    },
 ];

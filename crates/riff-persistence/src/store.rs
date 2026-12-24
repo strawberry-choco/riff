@@ -138,6 +138,10 @@ pub struct ScalarSettings {
     /// persisted — an automatic pass never redoes finished work.
     pub replaygain_pass_track: bool,
     pub replaygain_pass_album: bool,
+    /// Whether a completed Library Scan starts a library-wide Fidelity Pass
+    /// automatically. Defaults off; Force is deliberately NOT persisted — an
+    /// automatic pass never redoes finished work.
+    pub fidelity_pass_after_scan: bool,
     /// Accessibility flag: when `true` the UI suppresses non-essential motion
     /// (view transitions, animated reveals) in favor of instant changes,
     /// honouring the listener's system reduce-motion preference. `false`
@@ -200,6 +204,7 @@ impl Default for ScalarSettings {
             close_quits_app: false,
             replaygain_pass_track: false,
             replaygain_pass_album: false,
+            fidelity_pass_after_scan: false,
             reduce_motion: false,
             system_notifications: true,
             window_x: None,

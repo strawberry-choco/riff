@@ -34,6 +34,7 @@ use nsh_core::element::{Stored, set_interval};
 use riff_backend::app::MutexExt;
 use riff_backend::app::ScanOutcome;
 use riff_backend::app::events::{BackendEvent, NoticePayload};
+use riff_backend::app::fidelity_pass::FidelityCommand;
 use riff_backend::app::state::{
     LibraryStatus, PlaybackSession, PlaybackState, RepeatMode, TrackSort, ViewMode,
 };
@@ -711,53 +712,68 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
     //     the settled toasts are rendered later from the tracker.
     let scan_outcomes = rt.scans.poll();
     if !scan_outcomes.is_empty() {
-        let mut library = rt.library.lock_or_recover();
-        for scan_outcome in scan_outcomes {
-            let manual_message =
-                crate::platform::notifications::scan_outcome_message(&scan_outcome);
-            // A manual scan success with OS notifications on settles as the
-            // system notification only. With the setting off, the in-app card
-            // is the only feedback left. Failures always keep the in-app Error
-            // card so the reason stays readable when the OS cannot show one.
-            let suppress_toast = manual_message.is_some() && library.ui_flags.system_notifications;
-            if let Some(message) = manual_message {
-                outcome.desktop_notifications.push(message);
-            }
-            match scan_outcome {
-                ScanOutcome::Progress { path, files_found } => {
-                    library
-                        .library_paths
-                        .report_readiness(&path, LibraryStatus::Scanning { files_found });
+        let mut start_fidelity_pass = false;
+        {
+            let mut library = rt.library.lock_or_recover();
+            for scan_outcome in scan_outcomes {
+                let manual_message =
+                    crate::platform::notifications::scan_outcome_message(&scan_outcome);
+                // A manual scan success with OS notifications on settles as the
+                // system notification only. With the setting off, the in-app card
+                // is the only feedback left. Failures always keep the in-app Error
+                // card so the reason stays readable when the OS cannot show one.
+                let suppress_toast =
+                    manual_message.is_some() && library.ui_flags.system_notifications;
+                if let Some(message) = manual_message {
+                    outcome.desktop_notifications.push(message);
                 }
-                ScanOutcome::Complete {
-                    path, total_files, ..
-                } => {
-                    library
-                        .library_paths
-                        .report_readiness(&path, LibraryStatus::Scanned(total_files));
-                    if !suppress_toast {
+                match scan_outcome {
+                    ScanOutcome::Progress { path, files_found } => {
+                        library
+                            .library_paths
+                            .report_readiness(&path, LibraryStatus::Scanning { files_found });
+                    }
+                    ScanOutcome::Complete {
+                        path, total_files, ..
+                    } => {
+                        library
+                            .library_paths
+                            .report_readiness(&path, LibraryStatus::Scanned(total_files));
+                        if !suppress_toast {
+                            outcome.settled.push(ToastEvent {
+                                severity: riff_backend::app::events::NoticeSeverity::Success,
+                                title: "Scan complete",
+                                body: format!("{total_files} tracks in {}", path.display()),
+                            });
+                        }
+                        // The after-scan preference is read under the library
+                        // lock; the submission happens after the lock drops.
+                        start_fidelity_pass = library.fidelity_prefs.analyze_after_scan;
+                    }
+                    ScanOutcome::Failed { path, reason, .. } => {
+                        // A failed scan must not leave the row claiming to still
+                        // scan; the toast carries the reason.
+                        library
+                            .library_paths
+                            .report_readiness(&path, LibraryStatus::Idle);
                         outcome.settled.push(ToastEvent {
-                            severity: riff_backend::app::events::NoticeSeverity::Success,
-                            title: "Scan complete",
-                            body: format!("{total_files} tracks in {}", path.display()),
+                            severity: riff_backend::app::events::NoticeSeverity::Error,
+                            title: "Scan failed",
+                            body: reason,
                         });
                     }
                 }
-                ScanOutcome::Failed { path, reason, .. } => {
-                    // A failed scan must not leave the row claiming to still
-                    // scan; the toast carries the reason.
-                    library
-                        .library_paths
-                        .report_readiness(&path, LibraryStatus::Idle);
-                    outcome.settled.push(ToastEvent {
-                        severity: riff_backend::app::events::NoticeSeverity::Error,
-                        title: "Scan failed",
-                        body: reason,
-                    });
-                }
             }
+            sidebar_dirty = true;
         }
-        sidebar_dirty = true;
+        // A completed scan starts a library-wide pass only when the listener
+        // opted in and no pass is already queued or running. Progress and
+        // Failed never reach this branch, and the library lock is already
+        // released.
+        if start_fidelity_pass && !rt.fidelity.is_running() {
+            rt.fidelity
+                .submit(FidelityCommand::LibraryWide { force: false });
+        }
     }
     // 2. Playback: one lock, a cheap comparison, and — every tick, because
     //    it is a stamp comparison when nothing moved — the projection's

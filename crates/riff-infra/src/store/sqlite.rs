@@ -4081,7 +4081,7 @@ impl SettingsStore for SqliteStore {
                             replaygain_mode, reduce_motion, system_notifications,
                             window_x, window_y, window_width, window_height, window_maximized,
                             left_tool_order, left_tool_active, left_tool_open, properties_open,
-                            right_tool_active
+                            right_tool_active, fidelity_pass_after_scan
                      FROM app_settings WHERE id = 1",
                     [],
                     |row| {
@@ -4123,6 +4123,7 @@ impl SettingsStore for SqliteStore {
                             right_tool_active: row
                                 .get::<_, Option<String>>(25)?
                                 .unwrap_or_else(|| DEFAULT_RIGHT_TOOL_ACTIVE.to_owned()),
+                            fidelity_pass_after_scan: row.get::<_, i64>(26)? != 0,
                         })
                     },
                 )
@@ -4184,7 +4185,8 @@ impl SettingsStore for SqliteStore {
                          window_maximized = ?21,
                          left_tool_order = ?22, left_tool_active = ?23,
                          left_tool_open = ?24, properties_open = ?25,
-                         right_tool_active = ?26
+                         right_tool_active = ?26,
+                         fidelity_pass_after_scan = ?27
                      WHERE id = 1",
                     rusqlite::params![
                         scalars.volume,
@@ -4213,6 +4215,7 @@ impl SettingsStore for SqliteStore {
                         i64::from(scalars.left_tool_open),
                         i64::from(scalars.properties_open),
                         scalars.right_tool_active.as_str(),
+                        i64::from(scalars.fidelity_pass_after_scan),
                     ],
                 )
                 .map(|_| ())

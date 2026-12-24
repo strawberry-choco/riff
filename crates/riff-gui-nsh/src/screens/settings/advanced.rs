@@ -245,6 +245,10 @@ fn fidelity_pass_card(model: Stored<UiModel>, state: UiState) -> AnyElement {
         let _ = state.library_revision.get();
         model.with(|m| m.rt.session_views.fidelity_coverage())
     };
+    let fidelity_prefs = move || {
+        let _ = state.settings.get();
+        model.with(|m| m.rt.library.lock_or_recover().fidelity_prefs)
+    };
     let progress = move || {
         let (done, total) = state.fidelity_progress.get();
         if total == 0 {
@@ -281,6 +285,22 @@ fn fidelity_pass_card(model: Stored<UiModel>, state: UiState) -> AnyElement {
                     .test_id("settings-fidelity-coverage")
                     .into_element()
             })
+            .into_element(),
+            toggle_row(
+                state,
+                "settings-fidelity-after-scan",
+                "Analyze after every scan",
+                "Start a library-wide pass after a completed scan.",
+                move || fidelity_prefs().analyze_after_scan,
+                move |on| {
+                    model.with(|m| {
+                        m.rt.library
+                            .lock_or_recover()
+                            .fidelity_prefs
+                            .analyze_after_scan = on;
+                    });
+                },
+            )
             .into_element(),
             toggle_row(
                 state,

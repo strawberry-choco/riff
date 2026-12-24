@@ -316,6 +316,7 @@ fn FidelityProbeApp() -> impl IntoElement {
         tag_edits: Box::new(FakeTagEdits::new()),
         passes: Box::new(RecordingPasses::default()),
         fingerprints: Box::new(RecordingFingerprints::default()),
+        fidelity: Arc::new(crate::mocks::RecordingFidelity::default()),
         covers: Box::new(RecordingCovers::new()),
         thumbnail_cache: Arc::new(StubThumbnailCache),
     };

@@ -1,5 +1,6 @@
 pub mod errors;
 pub mod events;
+pub mod fidelity_service;
 pub mod fingerprint_service;
 pub mod library_paths;
 pub mod pass_service;
@@ -17,6 +18,7 @@ pub use riff_library::app::{
     cover_service::{COVER_CACHE_CAP, CoverService, CoverWorker, Covers, lru_insert},
     duplicate_detection::matching::{MATCH_BATCH_SIZE, MATCH_PAGE_SIZE, MatchReport},
     errors::LibraryError,
+    fidelity_pass::{FidelityCommand, FidelityPass, FidelityReport},
     fingerprint_pass::{
         FINGERPRINT_BATCH_SIZE, FingerprintCoverage, FingerprintPass, FingerprintPassReport,
         FingerprintSelection, SourceStamp, TrackFingerprintNeed,
@@ -36,8 +38,8 @@ pub use riff_library::app::{
 /// frontend and integration tests keep their historical
 /// `riff_backend::app::<module>::` import paths across the crate split.
 pub use riff_library::app::{
-    cover_service, decode_lane, duplicate_detection, fingerprint_pass, playlist_manager,
-    projection, replaygain, replaygain_pass, scan, scan_service,
+    cover_service, decode_lane, duplicate_detection, fidelity_pass, fingerprint_pass,
+    playlist_manager, projection, replaygain, replaygain_pass, scan, scan_service,
 };
 pub use riff_playback::app::{gapless, playback_coordinator, transport};
 pub use riff_playback::infra::audio_engine;

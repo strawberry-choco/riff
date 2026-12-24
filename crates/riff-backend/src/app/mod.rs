@@ -15,6 +15,7 @@ pub mod views;
 
 /// Re-export library capability from riff-library.
 pub use riff_library::app::{
+    WORKER_POLL,
     cover_resolver::CoverResolver,
     cover_service::{COVER_CACHE_CAP, CoverService, CoverWorker, Covers, lru_insert},
     duplicate_detection::matching::{MATCH_BATCH_SIZE, MATCH_PAGE_SIZE, MatchReport},

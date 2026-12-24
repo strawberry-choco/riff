@@ -64,8 +64,9 @@ struct Readout {
     art: Option<TrackId>,
     /// The tag section's rows; empty for the kinds that carry no tags.
     tags: Vec<TagRow>,
-    /// The Fidelity section's rows; present on a Track readout only.
-    fidelity: Option<Vec<FidelityRow>>,
+    /// The Fidelity section's Track and rows; present on a Track readout
+    /// only.
+    fidelity: Option<FidelityReadout>,
     /// The detail rows: label over value.
     details: Vec<(&'static str, String)>,
     /// The target the tag section's pencil opens the editor on: the track on
@@ -170,6 +171,14 @@ struct FidelityRow {
     value: String,
     muted: bool,
     tooltip: String,
+}
+
+/// The pressable Fidelity block's readout: the Track the explicit open
+/// targets and the section's rows.
+#[derive(Debug, Clone)]
+struct FidelityReadout {
+    track_id: TrackId,
+    rows: Vec<FidelityRow>,
 }
 
 /// One row of the tag section: the field's label and its display state.
@@ -626,7 +635,7 @@ fn readout_view(model: Stored<UiModel>, state: UiState, readout: Readout) -> imp
         body = body.child(tag_section(model, state, edit, tags));
     }
     if let Some(fidelity) = fidelity {
-        body = body.child(fidelity_section(palette, fidelity));
+        body = body.child(fidelity_section(model, state, fidelity));
     }
     body.child(details_view(palette, details))
 }
@@ -757,21 +766,35 @@ pub(crate) fn bubble(
 
 /// The Fidelity section: the measured rows, a failed analysis's status, or
 /// the unanalyzed scanned facts, under the muted `FIDELITY` header. Present
-/// on a Track readout only, between `TAGS` and `DETAILS`.
+/// on a Track readout only, between `TAGS` and `DETAILS`. A pressable block
+/// with the shared focus ring: it selects that Track, activates the Fidelity
+/// right tab, unfolds the pane and lets the explicit-open seam analyze only
+/// when no current Passport exists.
 fn fidelity_section(
-    palette: Signal<crate::theme::Palette>,
-    rows: Vec<FidelityRow>,
+    model: Stored<UiModel>,
+    state: UiState,
+    fidelity: FidelityReadout,
 ) -> impl IntoElement {
-    view()
-        .flex_col()
-        .gap(px(tokens::SPACE_MD))
-        .test_id("inspector-fidelity")
-        .child(
-            text("FIDELITY")
-                .role_label()
-                .text_color(move || palette.get().ink_3),
-        )
-        .children(rows.into_iter().map(move |row| fidelity_row(palette, row)))
+    let palette = state.palette;
+    let FidelityReadout { track_id, rows } = fidelity;
+    tab_ring(
+        view()
+            .flex_col()
+            .gap(px(tokens::SPACE_MD))
+            .rounded(px(tokens::RADIUS_SM))
+            .on_press(move || {
+                crate::screens::fidelity::inspect_track(model, state, track_id.clone());
+            })
+            .test_id("inspector-fidelity")
+            .label("FIDELITY")
+            .child(
+                text("FIDELITY")
+                    .role_label()
+                    .text_color(move || palette.get().ink_3),
+            )
+            .children(rows.into_iter().map(move |row| fidelity_row(palette, row))),
+        palette,
+    )
 }
 
 /// One Fidelity row, using the detail row's visuals: the muted label over
@@ -1094,7 +1117,10 @@ fn track_readout(track: &Track, fidelity: Option<TrackFidelityRead>) -> Readout 
             tag_field("Year", field(5)),
             tag_field("Track number", field(6)),
         ],
-        fidelity: Some(fidelity_rows(fidelity, track)),
+        fidelity: Some(FidelityReadout {
+            track_id: track.id.clone(),
+            rows: fidelity_rows(fidelity, track),
+        }),
         details: vec![
             ("Plays", track.play_count.to_string()),
             ("Last played", last_played_line(track.last_played)),

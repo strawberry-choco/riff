@@ -2,9 +2,9 @@
 //! egui components crate's track menu ported to a native popup, over one home
 //! for what a track's own controls do. The item order and labels are that
 //! renderer's — Play, Play Next, Add to Queue, Add to Playlist, the Favourite
-//! flip, Remove from Playlist (playlist rows), Edit Tags and Measure
-//! `ReplayGain` (resolved tracks) — with a missing row reduced to what needs
-//! no Track.
+//! flip, Remove from Playlist (playlist rows), Edit Tags, Measure
+//! `ReplayGain`, Analyze Fidelity and Inspect Fidelity (resolved tracks) —
+//! with a missing row reduced to what needs no Track.
 //!
 //! The dispatch is the egui host's: every playback item is one transport
 //! call, the playlist items are one durable store call, and the Favourite
@@ -34,7 +34,7 @@ pub struct TrackMenuSubject {
     pub id: TrackId,
     pub favorite: bool,
     /// `false` for a dangling playlist entry: no playback, no favourite, no
-    /// tag or `ReplayGain` items.
+    /// tag, `ReplayGain` or Fidelity items.
     pub resolved: bool,
     /// `Some` only for a user playlist's row.
     pub playlist: Option<PlaylistId>,
@@ -114,6 +114,14 @@ pub fn track_menu_items(model: Stored<UiModel>, subject: &TrackMenuSubject) -> V
         items.push(MenuItem::new("Measure ReplayGain").on_select({
             let id = subject.id.clone();
             move || measure_replaygain(model, id.clone())
+        }));
+        items.push(MenuItem::new("Analyze Fidelity").on_select({
+            let id = subject.id.clone();
+            move || analyze_fidelity(model, id.clone())
+        }));
+        items.push(MenuItem::new("Inspect Fidelity").on_select({
+            let id = subject.id.clone();
+            move || inspect_fidelity(model, id.clone())
         }));
     }
     items
@@ -291,4 +299,20 @@ pub(crate) fn measure_replaygain(model: Stored<UiModel>, id: TrackId) {
                 .submit(riff_backend::app::replaygain_pass::PassCommand::Track(id));
         }
     });
+}
+
+/// One targeted Fidelity analysis, submitted unconditionally even when a
+/// current Passport exists. The explicit-open seam selects the Track,
+/// activates the Fidelity tab and unfolds the right pane first.
+pub(crate) fn analyze_fidelity(model: Stored<UiModel>, id: TrackId) {
+    let state = model.with(|m| m.signals());
+    crate::screens::fidelity::analyze_track(model, state, id);
+}
+
+/// Open the Fidelity pane on one Track: select it, activate the Fidelity
+/// tab and unfold the right pane, showing a current Passport or submitting
+/// analysis when none exists. The explicit-open seam owns those rules.
+pub(crate) fn inspect_fidelity(model: Stored<UiModel>, id: TrackId) {
+    let state = model.with(|m| m.signals());
+    crate::screens::fidelity::inspect_track(model, state, id);
 }

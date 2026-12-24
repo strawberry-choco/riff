@@ -332,6 +332,10 @@ impl Palette {
     }
 }
 
+/// The monochrome level legend's ramp stops, floor to full scale: eight
+/// evenly spaced [`spectrogram_ramp`] inputs for the legend swatches.
+pub(crate) const SPECTROGRAM_LEGEND_STOPS: [u8; 8] = [0, 36, 73, 109, 146, 182, 219, 255];
+
 /// The Fidelity spectrogram's monochrome ink ramp: `0` is [`Palette::surface_2`]
 /// (the quiet floor) and `255` is [`Palette::ink`] (full scale), interpolated
 /// linearly per RGB channel so the data area stays neutral in every appearance

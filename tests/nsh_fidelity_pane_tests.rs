@@ -1036,6 +1036,101 @@ fn a_worker_report_settles_analyzing_with_its_failure_reason() {
 }
 
 #[test]
+fn an_earlier_tracks_report_does_not_settle_or_fail_a_later_track() {
+    let mut app = start_probe();
+    app.press("id:probe-analyze-alpha").unwrap();
+    app.wait_for("id:fidelity-analyzing").unwrap();
+    app.press("id:probe-analyze-beta").unwrap();
+    wait_text(&mut app, "id:fidelity-track-title", "Probe Beta");
+    app.wait_for("id:fidelity-analyzing").unwrap();
+
+    // Alpha's failure report belongs to Alpha; Beta is still analyzing and
+    // must not show Alpha's failure.
+    app.press("id:probe-report-missing").unwrap();
+    app.wait(Duration::from_millis(120)).unwrap();
+    assert_eq!(
+        app.screen().count("id:fidelity-analyzing").unwrap_or(0),
+        1,
+        "Alpha's report leaves Beta analyzing"
+    );
+    assert_eq!(
+        app.screen().count("id:fidelity-failed").unwrap_or(0),
+        0,
+        "Alpha's failure is never painted on Beta"
+    );
+
+    // Beta's own report settles Beta with its failure reason.
+    app.press("id:probe-report-missing").unwrap();
+    app.wait_for("id:fidelity-failed").unwrap();
+    wait_text(
+        &mut app,
+        "id:fidelity-failed-reason",
+        "Track is no longer in the Library",
+    );
+    assert_eq!(
+        row_count(&app),
+        0,
+        "Beta stays in the settled failure state"
+    );
+
+    // The failure belongs to Beta, not Alpha.
+    app.press("id:probe-select-alpha").unwrap();
+    wait_text(&mut app, "id:fidelity-track-title", "Probe Alpha");
+    app.wait_for_gone("id:fidelity-failed", Duration::from_secs(2))
+        .unwrap();
+    app.wait_for("id:fidelity-unanalyzed").unwrap();
+}
+
+#[test]
+fn an_earlier_tracks_row_landing_does_not_settle_a_later_track() {
+    let mut app = start_probe();
+    // Beta already carries a Passport, so a naive revision check would settle
+    // Beta the moment Alpha's row lands.
+    app.press("id:probe-seed-ready-beta").unwrap();
+    app.press("id:probe-analyze-alpha").unwrap();
+    app.wait_for("id:fidelity-analyzing").unwrap();
+    app.press("id:probe-analyze-beta").unwrap();
+    wait_text(&mut app, "id:fidelity-track-title", "Probe Beta");
+    app.wait_for("id:fidelity-analyzing").unwrap();
+
+    app.press("id:probe-seed-ready-alpha").unwrap();
+    app.wait(Duration::from_millis(120)).unwrap();
+    assert_eq!(
+        app.screen().count("id:fidelity-analyzing").unwrap_or(0),
+        1,
+        "Alpha's row landing leaves Beta analyzing"
+    );
+    assert_eq!(
+        row_count(&app),
+        0,
+        "Beta's old Passport stays hidden while Beta analyzes"
+    );
+
+    // Alpha's own success report also leaves Beta analyzing.
+    app.press("id:probe-report-ok").unwrap();
+    app.wait(Duration::from_millis(120)).unwrap();
+    assert_eq!(
+        app.screen().count("id:fidelity-analyzing").unwrap_or(0),
+        1,
+        "Alpha's success report leaves Beta analyzing"
+    );
+
+    // Beta's own row landing settles Beta and shows its new facts.
+    app.press("id:probe-seed-ready-beta").unwrap();
+    app.wait_for("id:fidelity-row").unwrap();
+    wait_value(
+        &mut app,
+        0,
+        "FLAC \u{b7} 24-bit \u{b7} 96 kHz \u{b7} stereo",
+    );
+    assert_eq!(
+        app.screen().count("id:fidelity-analyzing").unwrap_or(0),
+        0,
+        "Beta's own row settles its analyzing state"
+    );
+}
+
+#[test]
 fn following_selection_never_auto_opens_switches_tabs_or_submits() {
     let mut app = start_probe();
     app.wait_for("id:track-row").unwrap();

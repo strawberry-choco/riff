@@ -25,10 +25,10 @@ use crate::bridge::fidelity::{
 use crate::bridge::state::{FidelityAnalysisView, FidelityInspectView, UiState};
 use crate::components::{button, empty_state, time};
 use crate::model::RightTab;
+use crate::screens::fidelity_shared::{self, FidelityRow, FidelityRowIds};
 use crate::theme::Palette;
-use crate::theme::icons::{Icon, icon};
-use crate::theme::motion::MotionWash;
-use crate::theme::palette::spectrogram_ink;
+use crate::theme::icons::Icon;
+use crate::theme::palette::{SPECTROGRAM_LEGEND_STOPS, spectrogram_ink};
 use crate::theme::tokens;
 use crate::theme::type_roles::TypeRole;
 
@@ -38,8 +38,6 @@ pub(crate) const HISTOGRAM_CAPTION: &str =
 /// The exact footer under every resolved Track report.
 pub(crate) const FOOTER_COPY: &str =
     "Measurements describe this file's audio. riff never changes your files.";
-/// The monochrome legend's ramp stops, floor to full scale.
-const LEGEND_STOPS: [u8; 8] = [0, 36, 73, 109, 146, 182, 219, 255];
 
 /// The Fidelity pane: the shared 300 px in-flow column mounted beside the
 /// stage whenever the right pane is open and Fidelity is the active tab.
@@ -62,14 +60,6 @@ pub fn pane(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
         )
 }
 
-/// Whether the active view supports the Fidelity report: the same stage set
-/// as the Properties readout (Library listings including Folders, Playlists,
-/// Smart Lists and the Duplicate Tracks stage). Settings, Now Playing and
-/// the Smart Playlist editor are unsupported and show the placeholder.
-pub(crate) fn supports_report(state: UiState) -> bool {
-    crate::screens::inspector::supports_right_pane(state)
-}
-
 /// Whether the Fidelity pane shows report content right now, so Escape may
 /// fold it. Any selected Track on a supported view shows report content or
 /// the removed-Track empty state; only the no-selection, entity-selection
@@ -77,7 +67,7 @@ pub(crate) fn supports_report(state: UiState) -> bool {
 /// stays open on Escape. Failed, analyzing, unanalyzed and inspector
 /// failure/loading states are report content and fold.
 pub(crate) fn shows_report(_model: Stored<UiModel>, state: UiState) -> bool {
-    supports_report(state) && state.selection.get().is_some()
+    crate::screens::inspector::supports_right_pane(state) && state.selection.get().is_some()
 }
 
 /// Select a Track, activate the Fidelity tab, unfold the right pane, and
@@ -142,7 +132,7 @@ fn body(model: Stored<UiModel>, state: UiState) -> AnyElement {
     let palette = state.palette;
     // Every read below is tracked so a selection, navigation, revision,
     // palette or pane-state move repaints the body.
-    let supported = supports_report(state);
+    let supported = crate::screens::inspector::supports_right_pane(state);
     let selection = state.selection.get();
     let analysis = state.fidelity_analysis.get();
     let inspect = state.fidelity_inspect.get();
@@ -192,18 +182,12 @@ fn body(model: Stored<UiModel>, state: UiState) -> AnyElement {
             ..
         } = row;
         match (status, facts) {
-            (FidelityStatus::Ready, Some(facts)) => {
-                let rows = ready_rows(&facts, source_len, duration);
-                let visuals = visuals_body(palette, &track_id, &inspect, scene);
-                view()
-                    .flex_col()
-                    .gap(px(tokens::SPACE_LG))
-                    .child(rows_section(palette, rows))
-                    .child(visuals)
-                    .into_element()
-            }
-            (FidelityStatus::Silent, Some(facts)) => {
-                let rows = silent_rows(&facts, source_len, duration);
+            (FidelityStatus::Ready | FidelityStatus::Silent, Some(facts)) => {
+                let rows = if status == FidelityStatus::Ready {
+                    ready_rows(&facts, source_len, duration)
+                } else {
+                    silent_rows(&facts, source_len, duration)
+                };
                 let visuals = visuals_body(palette, &track_id, &inspect, scene);
                 view()
                     .flex_col()
@@ -239,47 +223,21 @@ fn body(model: Stored<UiModel>, state: UiState) -> AnyElement {
 }
 
 /// The fixed-height header: the muted `FIDELITY` label at the left and the
-/// pane's close control at the right. The height matches the Properties
-/// header so switching tabs never shifts the body.
+/// shared right-pane close control at the right. The height matches the
+/// Properties header so switching tabs never shifts the body.
 fn header(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
     let palette = state.palette;
-    view()
-        .flex_row()
-        .items_center()
-        .gap(px(tokens::SPACE_MD))
-        .px(px(tokens::SPACE_LG))
-        .h(px(tokens::PROPERTIES_HEADER_H))
-        .test_id("fidelity-header")
-        .child(
-            text("FIDELITY")
-                .flex_1()
-                .role_label()
-                .text_color(move || palette.get().ink_3)
-                .test_id("fidelity-kind"),
-        )
-        .child(close_control(model, state))
-}
-
-/// The header's close: 24 px square around the 14 px glyph. Folding here
-/// shares the persisted right-pane state with the rail tabs.
-fn close_control(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
-    let palette = state.palette;
-    crate::shell::tab_ring(
-        view()
-            .on_press(move || crate::screens::inspector::close(model, state))
-            .test_id("fidelity-close")
-            .label("Close Fidelity")
-            .w(px(tokens::INSPECTOR_CLOSE))
-            .h(px(tokens::INSPECTOR_CLOSE))
-            .items_center()
-            .justify_center()
-            .rounded(px(tokens::RADIUS_SM))
-            .hover_wash()
-            .hover(|s| s.bg(move || palette.get().row_hover))
-            .child(icon(Icon::Close, tokens::ICON_INLINE, move || {
-                palette.get().ink_3
-            })),
-        palette,
+    crate::screens::inspector::right_pane_header(
+        model,
+        state,
+        "fidelity-header",
+        text("FIDELITY")
+            .flex_1()
+            .role_label()
+            .text_color(move || palette.get().ink_3)
+            .test_id("fidelity-kind"),
+        "fidelity-close",
+        "Close Fidelity",
     )
 }
 
@@ -346,62 +304,26 @@ fn identity(palette: Signal<Palette>, title: String, artist: String) -> impl Int
         )
 }
 
-/// One measured row in the Fidelity pane: muted label over body value with a
-/// short definition tooltip, using the Properties readout's row visuals.
-struct PaneRow {
-    label: &'static str,
-    value: String,
-    muted: bool,
-    definition: &'static str,
-}
+/// The test ids the Fidelity pane rows carry.
+const PANE_ROW_IDS: FidelityRowIds = FidelityRowIds {
+    row: "fidelity-row",
+    label: "fidelity-row-label",
+    value: "fidelity-row-value",
+    tooltip: "fidelity-row-tooltip",
+};
 
-fn rows_section(palette: Signal<Palette>, rows: Vec<PaneRow>) -> impl IntoElement {
+fn rows_section(palette: Signal<Palette>, rows: Vec<FidelityRow>) -> impl IntoElement {
     view()
         .flex_col()
         .gap(px(tokens::SPACE_MD))
         .test_id("fidelity-rows")
-        .children(rows.into_iter().map(move |row| pane_row(palette, row)))
-}
-
-fn pane_row(palette: Signal<Palette>, row: PaneRow) -> impl IntoElement {
-    let PaneRow {
-        label,
-        value,
-        muted,
-        definition,
-    } = row;
-    let shown = value;
-    view()
-        .flex_col()
-        .gap(px(tokens::SPACE_XS))
-        .test_id("fidelity-row")
-        .child(
-            text(label)
-                .role_label()
-                .text_color(move || palette.get().ink_3)
-                .test_id("fidelity-row-label"),
-        )
-        .child(
-            text(move || shown.clone())
-                .role_body()
-                .truncate()
-                .text_color(move || {
-                    let palette = palette.get();
-                    if muted { palette.ink_3 } else { palette.ink }
-                })
-                .test_id("fidelity-row-value")
-                .tooltip(
-                    crate::screens::inspector::bubble(
-                        palette,
-                        "fidelity-row-tooltip",
-                        definition.to_owned(),
-                    )
-                    .into_element(),
-                ),
+        .children(
+            rows.into_iter()
+                .map(move |row| fidelity_shared::row(palette, row, PANE_ROW_IDS)),
         )
 }
 
-fn ready_rows(facts: &FidelityFacts, source_len: u64, duration: Option<f32>) -> Vec<PaneRow> {
+fn ready_rows(facts: &FidelityFacts, source_len: u64, duration: Option<f32>) -> Vec<FidelityRow> {
     vec![
         format_row(facts),
         loudness_row(facts),
@@ -416,7 +338,7 @@ fn ready_rows(facts: &FidelityFacts, source_len: u64, duration: Option<f32>) -> 
     ]
 }
 
-fn silent_rows(facts: &FidelityFacts, source_len: u64, duration: Option<f32>) -> Vec<PaneRow> {
+fn silent_rows(facts: &FidelityFacts, source_len: u64, duration: Option<f32>) -> Vec<FidelityRow> {
     vec![
         format_row(facts),
         integrity_row(facts),
@@ -424,17 +346,17 @@ fn silent_rows(facts: &FidelityFacts, source_len: u64, duration: Option<f32>) ->
     ]
 }
 
-fn format_row(facts: &FidelityFacts) -> PaneRow {
-    let value = crate::screens::inspector::format_facts(facts);
-    PaneRow {
+fn format_row(facts: &FidelityFacts) -> FidelityRow {
+    let value = fidelity_shared::format_facts(facts);
+    FidelityRow {
         label: "Format",
         value,
         muted: false,
-        definition: "Codec, declared bit depth, lossy bitrate, sample rate and channels.",
+        tooltip: "Codec, declared bit depth, lossy bitrate, sample rate and channels.".to_owned(),
     }
 }
 
-fn loudness_row(facts: &FidelityFacts) -> PaneRow {
+fn loudness_row(facts: &FidelityFacts) -> FidelityRow {
     measured_row(
         "Loudness",
         facts.loudness_lufs.map(|value| format!("{value:.1} LUFS")),
@@ -442,7 +364,7 @@ fn loudness_row(facts: &FidelityFacts) -> PaneRow {
     )
 }
 
-fn true_peak_row(facts: &FidelityFacts) -> PaneRow {
+fn true_peak_row(facts: &FidelityFacts) -> FidelityRow {
     measured_row(
         "True peak",
         facts.true_peak_dbtp.map(|value| format!("{value:.1} dBTP")),
@@ -450,7 +372,7 @@ fn true_peak_row(facts: &FidelityFacts) -> PaneRow {
     )
 }
 
-fn loudness_range_row(facts: &FidelityFacts) -> PaneRow {
+fn loudness_range_row(facts: &FidelityFacts) -> FidelityRow {
     measured_row(
         "Loudness range",
         facts
@@ -460,7 +382,7 @@ fn loudness_range_row(facts: &FidelityFacts) -> PaneRow {
     )
 }
 
-fn peak_to_loudness_row(facts: &FidelityFacts) -> PaneRow {
+fn peak_to_loudness_row(facts: &FidelityFacts) -> FidelityRow {
     measured_row(
         "Peak to loudness",
         facts.plr_lu.map(|value| format!("{value:.1} LU")),
@@ -468,13 +390,13 @@ fn peak_to_loudness_row(facts: &FidelityFacts) -> PaneRow {
     )
 }
 
-fn clipping_row(facts: &FidelityFacts) -> PaneRow {
+fn clipping_row(facts: &FidelityFacts) -> FidelityRow {
     if !facts.codec.is_lossless() {
-        return PaneRow {
+        return FidelityRow {
             label: "Clipping",
             value: "Not applicable".to_owned(),
             muted: true,
-            definition: "Samples at or above full scale and runs of three or more clipped samples; lossless codecs only.",
+            tooltip: "Samples at or above full scale and runs of three or more clipped samples; lossless codecs only.".to_owned(),
         };
     }
     let samples = if facts.clipped_samples == 1 {
@@ -487,15 +409,15 @@ fn clipping_row(facts: &FidelityFacts) -> PaneRow {
     } else {
         format!("{} runs", facts.clipped_runs)
     };
-    PaneRow {
+    FidelityRow {
         label: "Clipping",
         value: format!("{samples}, {runs}"),
         muted: false,
-        definition: "Samples at or above full scale and runs of three or more clipped samples; lossless codecs only.",
+        tooltip: "Samples at or above full scale and runs of three or more clipped samples; lossless codecs only.".to_owned(),
     }
 }
 
-fn bandwidth_row(facts: &FidelityFacts) -> PaneRow {
+fn bandwidth_row(facts: &FidelityFacts) -> FidelityRow {
     measured_row(
         "Bandwidth",
         facts
@@ -505,7 +427,7 @@ fn bandwidth_row(facts: &FidelityFacts) -> PaneRow {
     )
 }
 
-fn effective_bit_depth_row(facts: &FidelityFacts) -> PaneRow {
+fn effective_bit_depth_row(facts: &FidelityFacts) -> FidelityRow {
     measured_row(
         "Effective bit depth",
         facts.effective_bit_depth.map(|bits| format!("{bits}-bit")),
@@ -513,40 +435,44 @@ fn effective_bit_depth_row(facts: &FidelityFacts) -> PaneRow {
     )
 }
 
-fn integrity_row(facts: &FidelityFacts) -> PaneRow {
-    let (value, muted) = crate::screens::inspector::integrity_words(facts.integrity);
-    PaneRow {
+fn integrity_row(facts: &FidelityFacts) -> FidelityRow {
+    let (value, muted) = fidelity_shared::integrity_words(facts.integrity);
+    FidelityRow {
         label: "Integrity",
         value: value.to_owned(),
         muted,
-        definition: "Container checksum result for the decoded audio.",
+        tooltip: "Container checksum result for the decoded audio.".to_owned(),
     }
 }
 
-fn file_row(source_len: u64, duration: Option<f32>) -> PaneRow {
+fn file_row(source_len: u64, duration: Option<f32>) -> FidelityRow {
     let size = format_bytes(source_len);
     let length = duration.map_or_else(|| "Not measured".to_owned(), time::total);
-    PaneRow {
+    FidelityRow {
         label: "File size and duration",
         value: format!("{size} \u{b7} {length}"),
         muted: false,
-        definition: "Source file size and decoded audio length.",
+        tooltip: "Source file size and decoded audio length.".to_owned(),
     }
 }
 
-fn measured_row(label: &'static str, value: Option<String>, definition: &'static str) -> PaneRow {
+fn measured_row(
+    label: &'static str,
+    value: Option<String>,
+    definition: &'static str,
+) -> FidelityRow {
     match value {
-        Some(value) => PaneRow {
+        Some(value) => FidelityRow {
             label,
             value,
             muted: false,
-            definition,
+            tooltip: definition.to_owned(),
         },
-        None => PaneRow {
+        None => FidelityRow {
             label,
             value: "Not measured".to_owned(),
             muted: true,
-            definition,
+            tooltip: definition.to_owned(),
         },
     }
 }
@@ -666,8 +592,8 @@ fn spectrogram_section(
     max_frequency_hz: u32,
     duration_secs: f32,
 ) -> impl IntoElement {
-    let max_label = crate::screens::inspector::format_sample_rate(max_frequency_hz);
-    let mid_label = crate::screens::inspector::format_sample_rate(max_frequency_hz / 2);
+    let max_label = fidelity_shared::format_sample_rate(max_frequency_hz);
+    let mid_label = fidelity_shared::format_sample_rate(max_frequency_hz / 2);
     let duration_label = time::total(duration_secs);
     let mid_time = time::total(duration_secs / 2.0);
     let accessible = format!("Spectrogram from 0 kHz to {max_label} over {duration_label}");
@@ -767,7 +693,7 @@ fn spectrogram_section(
                         .rounded(px(tokens::RADIUS_XS))
                         .overflow_hidden()
                         .test_id("fidelity-legend-ramp")
-                        .children(LEGEND_STOPS.into_iter().map(move |value| {
+                        .children(SPECTROGRAM_LEGEND_STOPS.into_iter().map(move |value| {
                             view()
                                 .flex_1()
                                 .h_full()

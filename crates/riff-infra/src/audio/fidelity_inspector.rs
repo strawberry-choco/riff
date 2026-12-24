@@ -3,11 +3,13 @@
 //! short-term loudness histogram the Fidelity pane draws.
 //!
 //! The grid is aggregated from the same 4096-point Hann-windowed `realfft`
-//! STFT the analyzer uses, taking the maximum energy inside each time column
-//! and frequency row bucket, converting to dB relative to full scale, clamping
-//! to -90..=0 dB, and scaling to 0..=255. The FFT is planned once per
-//! inspector instance and reused for every frame. The inspector never writes
-//! the Application Store or a file.
+//! STFT the analyzer uses, taking the maximum energy inside each uniform time
+//! column and frequency row bucket, converting to dB relative to full scale,
+//! clamping to -90..=0 dB, and scaling to 0..=255. Every STFT frame occupies
+//! its time bucket, silent frames included, so gaps keep their place on the
+//! time axis. The grid is row-major, low frequency to high frequency. The FFT
+//! is planned once per inspector instance and reused for every frame. The
+//! inspector never writes the Application Store or a file.
 
 use ebur128::{EbuR128, Mode};
 use realfft::num_complex::Complex;
@@ -69,7 +71,8 @@ impl FidelityInspector for SymphoniaFidelityInspector {
         let path = Path::new(&id.0);
         let mut stream = open_fidelity_stream(path)?;
         let format = stream.info().clone();
-        let mut grid = SpectrogramAccumulator::new(&self.stft, format.channels_usize);
+        let mut grid =
+            SpectrogramAccumulator::new(&self.stft, format.channels_usize, format.expected_frames);
         let mut histogram =
             LoudnessHistogram::new(path, format.sample_rate, format.channels_usize)?;
         let mut peak_abs = 0.0_f32;
@@ -127,6 +130,16 @@ fn duration_secs(decoded_frames: u64, sample_rate: u32) -> f32 {
 }
 
 /// Streaming spectrogram grid over fixed-size per-channel STFT buffers.
+///
+/// Time columns are uniform buckets of `span` STFT frames. With a container
+/// `expected_frames` declaration, the span is chosen up front from the
+/// expected STFT frame count (`expected_frames / hop`) so at most 1024 uniform
+/// columns cover the Track. Without one, the span starts at one frame and
+/// doubles (merging adjacent columns pairwise) whenever a new frame would
+/// exceed the 1024-column bound: every column stays a uniform time bucket and
+/// memory stays within 1024×256 cells. Every STFT frame maps to
+/// `frame_index / span`, silent frames included, so silence keeps its columns
+/// at floor energy.
 struct SpectrogramAccumulator<'a> {
     forward: &'a StftForward,
     channels: usize,
@@ -142,13 +155,17 @@ struct SpectrogramAccumulator<'a> {
     row_power: Vec<f64>,
     /// RMS threshold below which an STFT frame is not measured.
     rms_floor: f64,
-    /// Row-major `column_count * rows` energy cells, at most 1024×256.
+    /// Column-major `column_count * rows` energy cells, at most 1024×256.
     columns: Vec<f32>,
     column_count: usize,
+    /// Number of STFT frames consumed, silent or not.
+    frame_index: usize,
+    /// STFT frames aggregated into each uniform time column.
+    span: usize,
 }
 
 impl<'a> SpectrogramAccumulator<'a> {
-    fn new(forward: &'a StftForward, channels: usize) -> Self {
+    fn new(forward: &'a StftForward, channels: usize, expected_frames: Option<u64>) -> Self {
         let rows = usize::from(MAX_SPECTROGRAM_HEIGHT);
         Self {
             forward,
@@ -167,6 +184,8 @@ impl<'a> SpectrogramAccumulator<'a> {
                 usize::from(MAX_SPECTROGRAM_WIDTH) * usize::from(MAX_SPECTROGRAM_HEIGHT),
             ),
             column_count: 0,
+            frame_index: 0,
+            span: initial_span(expected_frames),
         }
     }
 
@@ -233,16 +252,22 @@ impl<'a> SpectrogramAccumulator<'a> {
             }
         }
         if any_active {
-            self.append_column();
+            self.fill_row_power();
+        } else {
+            // Silent frames keep their time bucket at floor energy.
+            self.row_power.fill(0.0);
         }
+        self.record_frame();
         for pending in &mut self.pending {
             pending.drain(..STFT_HOP_SIZE);
         }
         Ok(())
     }
 
+    /// Aggregate the frame's per-bin power into the 256 frequency rows,
+    /// taking the maximum inside each row bucket.
     #[allow(clippy::cast_possible_truncation)]
-    fn append_column(&mut self) {
+    fn fill_row_power(&mut self) {
         let rows = usize::from(MAX_SPECTROGRAM_HEIGHT);
         for row in 0..rows {
             let start = row * STFT_HALF_SPECTRUM_BINS / rows;
@@ -256,25 +281,59 @@ impl<'a> SpectrogramAccumulator<'a> {
             }
             self.row_power[row] = max;
         }
+    }
 
+    /// Place one STFT frame's row powers in its uniform time column. Silent
+    /// frames arrive with zeroed `row_power`, so they occupy their column and
+    /// leave it at floor energy.
+    #[allow(clippy::cast_possible_truncation)]
+    fn record_frame(&mut self) {
+        let rows = usize::from(MAX_SPECTROGRAM_HEIGHT);
+        let frame_index = self.frame_index;
+        self.frame_index = self.frame_index.saturating_add(1);
         let max_columns = usize::from(MAX_SPECTROGRAM_WIDTH);
-        if self.column_count == max_columns {
-            let half = max_columns / 2;
-            for column in 0..half {
-                for row in 0..rows {
-                    let left = self.columns[(column * 2) * rows + row];
-                    let right = self.columns[(column * 2 + 1) * rows + row];
-                    self.columns[column * rows + row] = left.max(right);
+        while frame_index / self.span >= max_columns {
+            self.merge_columns();
+            self.span = self.span.saturating_mul(2);
+        }
+        let column = frame_index / self.span;
+        if column == self.column_count {
+            for &power in &self.row_power {
+                self.columns.push(power as f32);
+            }
+            self.column_count += 1;
+        } else {
+            let offset = column * rows;
+            for row in 0..rows {
+                let power = self.row_power[row] as f32;
+                if power > self.columns[offset + row] {
+                    self.columns[offset + row] = power;
                 }
             }
-            self.columns.truncate(half * rows);
-            self.column_count = half;
         }
+    }
 
-        for &power in &self.row_power {
-            self.columns.push(power as f32);
+    /// Halve the column count by taking the maximum of each adjacent pair, so
+    /// doubling the bucket span keeps every column the same duration.
+    fn merge_columns(&mut self) {
+        let rows = usize::from(MAX_SPECTROGRAM_HEIGHT);
+        let new_count = self.column_count.div_ceil(2);
+        for column in 0..new_count {
+            let left = column * 2;
+            let right = left + 1;
+            for row in 0..rows {
+                let mut value = self.columns[left * rows + row];
+                if right < self.column_count {
+                    let other = self.columns[right * rows + row];
+                    if other > value {
+                        value = other;
+                    }
+                }
+                self.columns[column * rows + row] = value;
+            }
         }
-        self.column_count += 1;
+        self.columns.truncate(new_count * rows);
+        self.column_count = new_count;
     }
 
     #[allow(
@@ -291,19 +350,39 @@ impl<'a> SpectrogramAccumulator<'a> {
         let width = u16::try_from(self.column_count).unwrap_or(MAX_SPECTROGRAM_WIDTH);
         let full_scale_power = (STFT_FRAME_SIZE as f64 / 4.0).powi(2);
         let mut values = Vec::with_capacity(self.column_count * rows);
-        for &power in &self.columns {
-            let power = f64::from(power);
-            let db = if power > 0.0 && power.is_finite() {
-                10.0 * (power / full_scale_power).log10()
-            } else {
-                SPECTROGRAM_FLOOR_DB
-            };
-            let clamped = db.clamp(SPECTROGRAM_FLOOR_DB, 0.0);
-            let scaled = ((clamped - SPECTROGRAM_FLOOR_DB) / SPECTROGRAM_RANGE_DB * 255.0).round();
-            values.push(scaled as u8);
+        // Row-major output: rows outermost, low frequency to high frequency.
+        for row in 0..rows {
+            for column in 0..self.column_count {
+                let power = f64::from(self.columns[column * rows + row]);
+                let db = if power > 0.0 && power.is_finite() {
+                    10.0 * (power / full_scale_power).log10()
+                } else {
+                    SPECTROGRAM_FLOOR_DB
+                };
+                let clamped = db.clamp(SPECTROGRAM_FLOOR_DB, 0.0);
+                let scaled =
+                    ((clamped - SPECTROGRAM_FLOOR_DB) / SPECTROGRAM_RANGE_DB * 255.0).round();
+                values.push(scaled as u8);
+            }
         }
         (width, height, values)
     }
+}
+
+/// The starting uniform time-bucket span: the expected STFT frame count
+/// (`expected_frames / hop`, rounded up) spread over at most 1024 columns so
+/// the finished grid partitions the Track's duration evenly. One frame per
+/// column when the container declares no expected length;
+/// [`SpectrogramAccumulator::record_frame`] widens the span by merging pairs
+/// if the decode still outgrows the bound.
+fn initial_span(expected_frames: Option<u64>) -> usize {
+    let Some(frames) = expected_frames.filter(|&frames| frames > 0) else {
+        return 1;
+    };
+    let hop = STFT_HOP_SIZE as u64;
+    let total = frames.div_ceil(hop).max(1);
+    let span = total.div_ceil(u64::from(MAX_SPECTROGRAM_WIDTH)).max(1);
+    usize::try_from(span).unwrap_or(usize::MAX)
 }
 
 /// 100 ms-grid short-term loudness histogram over 120 half-LU bins.
@@ -459,6 +538,29 @@ mod tests {
         assert_eq!(
             before, after,
             "the inspector's forward plan must not be rebuilt"
+        );
+    }
+
+    #[test]
+    #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+    fn test_finish_emits_rows_outermost_low_to_high() {
+        let forward = StftForward::new();
+        let mut grid = SpectrogramAccumulator::new(&forward, 1, None);
+        let rows = usize::from(MAX_SPECTROGRAM_HEIGHT);
+        let full_scale_power = (STFT_FRAME_SIZE as f64 / 4.0).powi(2) as f32;
+        let mut columns = vec![0.0_f32; 2 * rows];
+        columns[0] = full_scale_power;
+        columns[rows] = full_scale_power;
+        columns[rows + 1] = full_scale_power;
+        grid.columns = columns;
+        grid.column_count = 2;
+        let (width, height, values) = grid.finish();
+        assert_eq!((width, height), (2, MAX_SPECTROGRAM_HEIGHT));
+        assert_eq!(values.len(), 2 * rows);
+        assert_eq!(
+            &values[..4],
+            &[255, 255, 0, 255],
+            "values are row-major: row 0 column 0/1, then row 1 column 0/1"
         );
     }
 

@@ -12,11 +12,12 @@
 
 use nsh_core::element::ImageSrc;
 use nsh_core::prelude::Stored;
-use riff_backend::app::fidelity_pass::{FidelityCommand, FidelityReport};
+use riff_backend::app::fidelity_pass::FidelityCommand;
 use riff_backend::app::store::FidelityStatus;
 use riff_backend::app::traits::{Spectrogram, TrackInspection};
 use riff_backend::composition::AppRuntime;
 use riff_backend::domain::TrackId;
+use std::collections::VecDeque;
 use std::sync::Arc;
 
 use crate::bridge::runtime::UiModel;
@@ -155,6 +156,96 @@ pub(crate) struct FidelityVisuals {
     scene: Option<FidelityScene>,
 }
 
+/// One submitted targeted analysis awaiting its worker report and/or its
+/// committed row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PendingAnalysis {
+    track_id: TrackId,
+    since_revision: u64,
+    /// Whether a newer `fidelity_revision` carrying this Track's row has been
+    /// observed for this command.
+    row_landed: bool,
+}
+
+/// FIFO bookkeeping for submitted targeted analyses. The serial worker sends
+/// one report per submitted command, in submission order, and writes at most
+/// one row per command before that report. Matching both reports and rows in
+/// that order keeps an earlier Track's report or row landing from settling a
+/// later Track's analyzing state or failure.
+#[derive(Default)]
+pub(crate) struct FidelityAnalysisQueue {
+    /// Commands whose worker report has not been polled yet, in submission
+    /// order. An entry stays here until its report arrives even after its row
+    /// landed, so FIFO report matching cannot shift.
+    reports: VecDeque<PendingAnalysis>,
+    /// Commands whose report arrived with a committed row that has not yet
+    /// been observed on `fidelity_revision`.
+    awaiting_rows: VecDeque<PendingAnalysis>,
+}
+
+impl FidelityAnalysisQueue {
+    fn push(&mut self, track_id: TrackId, since_revision: u64) {
+        self.reports.push_back(PendingAnalysis {
+            track_id,
+            since_revision,
+            row_landed: false,
+        });
+    }
+
+    /// Rebase commands submitted before `revision`, so one observed row
+    /// landing is attributed to one command.
+    fn rebase(&mut self, revision: u64) {
+        for entry in self.reports.iter_mut().chain(self.awaiting_rows.iter_mut()) {
+            if entry.since_revision < revision {
+                entry.since_revision = revision;
+            }
+        }
+    }
+
+    /// Attribute a row landing at `revision` to the oldest command that wrote
+    /// a row and has not seen that landing yet. `row_exists` reports whether
+    /// that command's row is currently visible in the read seam.
+    fn take_row_landing(
+        &mut self,
+        revision: u64,
+        row_exists: impl Fn(&TrackId) -> bool,
+    ) -> Option<TrackId> {
+        if let Some(front) = self.awaiting_rows.front()
+            && revision > front.since_revision
+            && row_exists(&front.track_id)
+        {
+            let landed = self.awaiting_rows.pop_front()?;
+            self.rebase(revision);
+            return Some(landed.track_id);
+        }
+        let landed = self.reports.iter_mut().find(|entry| {
+            !entry.row_landed && revision > entry.since_revision && row_exists(&entry.track_id)
+        })?;
+        landed.row_landed = true;
+        let track_id = landed.track_id.clone();
+        self.rebase(revision);
+        Some(track_id)
+    }
+
+    /// Pop the command the next polled worker report belongs to.
+    fn pop_report(&mut self) -> Option<PendingAnalysis> {
+        self.reports.pop_front()
+    }
+
+    /// Remember a command whose report arrived with a committed row whose
+    /// revision bump has not been observed yet.
+    fn await_row(&mut self, entry: PendingAnalysis) {
+        if !entry.row_landed {
+            self.awaiting_rows.push_back(entry);
+        }
+    }
+
+    #[cfg(test)]
+    fn is_empty(&self) -> bool {
+        self.reports.is_empty() && self.awaiting_rows.is_empty()
+    }
+}
+
 impl FidelityVisuals {
     /// The held scene, if any.
     pub(crate) fn scene(&self) -> Option<&FidelityScene> {
@@ -281,6 +372,7 @@ pub(crate) fn submit_analysis(model: Stored<UiModel>, state: UiState, track_id: 
         since_revision,
     });
     model.with(|m| {
+        m.fidelity_pending.push(track_id.clone(), since_revision);
         m.rt.fidelity.submit(FidelityCommand::Track(track_id));
     });
 }
@@ -312,6 +404,7 @@ pub(crate) fn tick(
     rt: &mut AppRuntime,
     state: UiState,
     visuals: &mut FidelityVisuals,
+    pending: &mut FidelityAnalysisQueue,
 ) -> FidelityTick {
     let palette = state.palette.get_untracked();
     let start_inspect = state.fidelity_inspect.get_untracked();
@@ -387,32 +480,39 @@ pub(crate) fn tick(
         }
     }
 
-    // 2. Targeted analysis report. Poll it every tick so the analyzing state
-    //    settles even when no row can land (a missing Track or a store
-    //    failure); a row landing on a newer fidelity revision clears it too.
-    let mut settled_report: Option<FidelityReport> = None;
-    while let Some(report) = rt.fidelity.poll() {
-        settled_report = Some(report);
+    // 2. Targeted analysis. Rows and reports settle only the Track they
+    //    belong to: commands run one at a time on the serial worker, so both
+    //    are matched FIFO against the submitted queue. A row or report for an
+    //    earlier Track never clears or fails a later Track still analyzing.
+    let revision = state.fidelity_revision.get_untracked();
+    if let Some(landed_track) = pending.take_row_landing(revision, |track_id| {
+        rt.session_views.track_fidelity(track_id).is_some()
+    }) && matches!(
+        &analysis,
+        FidelityAnalysisView::Pending { track_id, .. } if track_id == &landed_track
+    ) {
+        analysis = FidelityAnalysisView::Idle;
     }
-    if let FidelityAnalysisView::Pending {
-        track_id,
-        since_revision,
-    } = &analysis
-    {
-        let revision = state.fidelity_revision.get_untracked();
-        let row_now = rt.session_views.track_fidelity(track_id);
-        let landed = row_now.is_some() && revision > *since_revision;
-        if landed {
-            analysis = FidelityAnalysisView::Idle;
-        } else if let Some(report) = &settled_report {
+    while let Some(report) = rt.fidelity.poll() {
+        let Some(entry) = pending.pop_report() else {
+            continue;
+        };
+        let row_written = report.analyzed > 0 || report.failed > 0;
+        if matches!(
+            &analysis,
+            FidelityAnalysisView::Pending { track_id, .. } if track_id == &entry.track_id
+        ) {
             if let Some(reason) = &report.first_failure {
                 analysis = FidelityAnalysisView::Failed {
-                    track_id: track_id.clone(),
+                    track_id: entry.track_id.clone(),
                     reason: reason.clone(),
                 };
             } else {
                 analysis = FidelityAnalysisView::Idle;
             }
+        }
+        if row_written {
+            pending.await_row(entry);
         }
     }
 
@@ -504,6 +604,78 @@ mod tests {
     use super::*;
 
     use crate::theme::palette as palette_store;
+
+    #[test]
+    fn reports_pop_pending_commands_in_submission_order() {
+        let mut queue = FidelityAnalysisQueue::default();
+        let alpha = TrackId("a".to_owned());
+        let beta = TrackId("b".to_owned());
+        queue.push(alpha.clone(), 0);
+        queue.push(beta.clone(), 0);
+        assert_eq!(
+            queue.pop_report().map(|entry| entry.track_id),
+            Some(alpha.clone())
+        );
+        assert_eq!(
+            queue.pop_report().map(|entry| entry.track_id),
+            Some(beta.clone())
+        );
+        assert!(queue.is_empty());
+    }
+
+    #[test]
+    fn row_landing_attributes_to_the_oldest_pending_command_and_rebases_later() {
+        let mut queue = FidelityAnalysisQueue::default();
+        let alpha = TrackId("a".to_owned());
+        let beta = TrackId("b".to_owned());
+        queue.push(alpha.clone(), 0);
+        queue.push(beta.clone(), 0);
+        let both_exist = |id: &TrackId| *id == alpha || *id == beta;
+        assert_eq!(
+            queue.take_row_landing(1, both_exist),
+            Some(alpha.clone()),
+            "Alpha's row landing is not attributed to Beta"
+        );
+        assert_eq!(
+            queue.take_row_landing(1, both_exist),
+            None,
+            "one revision bump settles one row"
+        );
+        assert_eq!(
+            queue.take_row_landing(2, both_exist),
+            Some(beta.clone()),
+            "Beta's own row landing settles Beta"
+        );
+        assert_eq!(
+            queue.pop_report().map(|entry| entry.track_id),
+            Some(alpha.clone())
+        );
+        assert_eq!(
+            queue.pop_report().map(|entry| entry.track_id),
+            Some(beta.clone())
+        );
+        assert!(queue.is_empty());
+    }
+
+    #[test]
+    fn a_report_that_wrote_a_row_keeps_that_row_for_the_next_revision_bump() {
+        let mut queue = FidelityAnalysisQueue::default();
+        let alpha = TrackId("a".to_owned());
+        let beta = TrackId("b".to_owned());
+        queue.push(alpha.clone(), 0);
+        queue.push(beta.clone(), 0);
+        let entry = queue.pop_report().expect("Alpha's report");
+        queue.await_row(entry);
+        let both_exist = |id: &TrackId| *id == alpha || *id == beta;
+        assert_eq!(queue.take_row_landing(1, both_exist), Some(alpha.clone()));
+        assert_eq!(queue.take_row_landing(1, both_exist), None);
+        assert_eq!(queue.take_row_landing(2, both_exist), Some(beta.clone()));
+        assert_eq!(
+            queue.pop_report().map(|entry| entry.track_id),
+            Some(beta.clone())
+        );
+        assert!(queue.is_empty());
+    }
 
     fn inspection(
         id: &str,

@@ -15,12 +15,9 @@ use riff_library::app::traits::{LoudnessAnalyzer, ReplayGainWriter};
 use riff_persistence::store::{LibraryMutationStore, LibraryQueryStore};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use crate::app::MutexExt;
-
-/// How often the idle worker wakes to check its stop lever.
-const WORKER_POLL: Duration = Duration::from_millis(10);
+use crate::app::WORKER_POLL;
 
 /// The shared control cells of one library-wide decode worker: the stop lever
 /// that ends the thread, the cancel flag that aborts the pass in flight, and
@@ -215,7 +212,7 @@ mod tests {
     use riff_persistence::track::{Track, TrackId, TrackMetadata};
     use std::path::Path;
     use std::thread;
-    use std::time::Instant;
+    use std::time::{Duration, Instant};
 
     // --- Fakes (the pass use case's own suite asserts its rule set; these
     // only need to make the service seam observable) -------------------------

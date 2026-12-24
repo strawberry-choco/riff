@@ -15,11 +15,8 @@ use riff_library::app::traits::{FidelityAnalyzer, FidelitySourceStamps};
 use riff_persistence::store::{FidelityStore, LibraryQueryStore};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
 
-/// How often the idle worker wakes to check its stop flag. Ten milliseconds
-/// is the upper bound the targeted analysis contract allows between checks.
-const WORKER_POLL: Duration = Duration::from_millis(10);
+use crate::app::WORKER_POLL;
 
 /// The targeted Fidelity analysis front end: submit one Track command,
 /// observe whether it is running, and poll the settled report.

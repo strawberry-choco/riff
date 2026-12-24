@@ -780,6 +780,18 @@ mod tests {
             Some(Slot::Sidebar(1)),
             "the stage row clamps onto the sidebar's last row"
         );
+    }
+
+    #[test]
+    fn the_right_rail_hands_off_with_the_stage_and_chrome() {
+        let shape = Shape {
+            chrome: chrome_slots(false, false, false),
+            rail_tabs: 5,
+            sidebar_rows: 3,
+            right_rail_tabs: 2,
+            stage: vec![2, 0, 4],
+            queue_rows: 0,
+        };
         assert_eq!(
             step(Some(Slot::Stage { column: 2, row: 0 }), Dir::Right, &shape),
             Some(Slot::RightRail(0)),

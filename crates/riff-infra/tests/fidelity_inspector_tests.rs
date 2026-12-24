@@ -184,7 +184,7 @@ fn test_grid_rows_run_low_to_high_frequency() {
         (0..height)
             .map(|row| {
                 (0..width)
-                    .map(|column| grid.values[column * height + row])
+                    .map(|column| grid.values[row * width + column])
                     .max()
                     .unwrap_or(0)
             })
@@ -199,6 +199,15 @@ fn test_grid_rows_run_low_to_high_frequency() {
     assert!(
         high_row > low_row,
         "row-major grid should run low to high frequency: low {low_row}, high {high_row}"
+    );
+    let height = usize::from(MAX_SPECTROGRAM_HEIGHT);
+    assert!(
+        low_row < height / 8,
+        "a 500 Hz tone belongs in the low-frequency rows, got row {low_row}"
+    );
+    assert!(
+        high_row > height / 4,
+        "an 8 kHz tone belongs above the low-frequency rows, got row {high_row}"
     );
 }
 
@@ -228,7 +237,7 @@ fn test_band_limited_cutoff_agrees_with_analyzer_within_one_row() {
         let row_db: Vec<f64> = (0..height)
             .map(|row| {
                 let max_value = (0..width)
-                    .map(|column| grid.values[column * height + row])
+                    .map(|column| grid.values[row * width + column])
                     .max()
                     .unwrap_or(0);
                 value_to_db(max_value)
@@ -256,7 +265,9 @@ fn test_long_track_caps_grid_at_1024_columns() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("long.wav");
     // 50 s at 48 kHz is over 1100 STFT frames, beyond the 1024-column cap.
-    write_sine(&path, 48_000, 1, 50.0, 1_000.0, 0.2);
+    let sample_rate = 48_000_u32;
+    let seconds = 50_u32;
+    write_sine(&path, sample_rate, 1, f64::from(seconds), 1_000.0, 0.2);
     let id = track_id(&path);
     let inspection = inspector().inspect_track(&id).expect("inspect long tone");
     let grid = &inspection.spectrogram;
@@ -264,6 +275,93 @@ fn test_long_track_caps_grid_at_1024_columns() {
     assert_eq!(
         grid.values.len(),
         usize::from(grid.width) * usize::from(grid.height)
+    );
+    // Uniform time buckets: 50 s at 48 kHz is about 1172 STFT frames, so
+    // ceil(1172 / 1024) = 2 frames per column and about 586 columns. The old
+    // halving fallback left earlier columns coarser and produced ~659.
+    let expected_frames = u64::from(sample_rate) * u64::from(seconds);
+    let total_stft_frames = expected_frames.div_ceil(2048);
+    let span = total_stft_frames
+        .div_ceil(u64::from(MAX_SPECTROGRAM_WIDTH))
+        .max(1);
+    let expected_width = u32::try_from(total_stft_frames.div_ceil(span)).expect("fits u32");
+    assert!(
+        u32::from(grid.width).abs_diff(expected_width) <= 1,
+        "a long track uses uniform time buckets: width {} vs expected {expected_width}",
+        grid.width
+    );
+}
+
+#[test]
+fn test_silent_gap_keeps_uniform_floor_columns_between_tones() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("gap.wav");
+    let sample_rate = 48_000;
+    let mut samples = sine_f32(sample_rate, 1, 0.5, 1_000.0, 1.0);
+    // One second of digital silence between two half-second tones.
+    let silence = usize::try_from(sample_rate).expect("sample rate fits usize");
+    samples.resize(samples.len() + silence, 0.0);
+    samples.extend_from_slice(&sine_f32(sample_rate, 1, 0.5, 1_000.0, 1.0));
+    write_wav_f32(&path, sample_rate, 1, &samples);
+    let id = track_id(&path);
+    let inspection = inspector()
+        .inspect_track(&id)
+        .expect("inspect gapped tones");
+    let grid = &inspection.spectrogram;
+    let width = usize::from(grid.width);
+    let height = usize::from(grid.height);
+    assert_eq!(grid.values.len(), width * height);
+    // 2 s at 48 kHz is 96000 frames: about 45-47 STFT frames, all of them
+    // columns at span 1, including the silent middle frames.
+    assert!(
+        (45..=47).contains(&width),
+        "silent frames keep their time columns: width {width}"
+    );
+    let energies: Vec<u8> = (0..width)
+        .map(|column| {
+            (0..height)
+                .map(|row| grid.values[row * width + column])
+                .max()
+                .unwrap_or(0)
+        })
+        .collect();
+    assert!(
+        energies.first().is_some_and(|&value| value > 0),
+        "the leading tone lights the opening columns"
+    );
+    assert!(
+        energies.last().is_some_and(|&value| value > 0),
+        "the trailing tone lights the closing columns"
+    );
+    let first_active = energies
+        .iter()
+        .position(|&value| value > 0)
+        .expect("leading tone");
+    let last_active = energies
+        .iter()
+        .rposition(|&value| value > 0)
+        .expect("trailing tone");
+    let mut longest_gap = 0;
+    let mut gap_start = 0;
+    let mut current = 0;
+    for (index, &value) in energies[first_active..=last_active].iter().enumerate() {
+        if value == 0 {
+            if current == 0 {
+                gap_start = first_active + index;
+            }
+            current += 1;
+            longest_gap = longest_gap.max(current);
+        } else {
+            current = 0;
+        }
+    }
+    assert!(
+        longest_gap >= width / 3,
+        "the silent middle keeps floor columns: longest gap {longest_gap} of width {width}"
+    );
+    assert!(
+        gap_start > 0 && gap_start + longest_gap < width,
+        "the gap sits between the two tones: start {gap_start}, length {longest_gap}, width {width}"
     );
 }
 

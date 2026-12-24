@@ -41,7 +41,7 @@ use riff_backend::app::views::{DuplicateCoverage, DuplicateGroupView, DuplicateS
 use riff_backend::composition::AppRuntime;
 
 use crate::bridge::covers::{CoverArrival, CoverCache};
-use crate::bridge::fidelity::FidelityVisuals;
+use crate::bridge::fidelity::{FidelityAnalysisQueue, FidelityVisuals};
 use crate::bridge::runtime::UiModel;
 use crate::bridge::state::{FidelityAnalysisView, FidelityInspectView, UiState};
 use crate::bridge::toasts::ToastEvent;
@@ -359,6 +359,7 @@ pub fn install(model: Stored<UiModel>) {
                 covers: &mut m.covers,
                 cover_views: &mut m.cover_views,
                 fidelity_visuals: &mut m.fidelity_visuals,
+                fidelity_pending: &mut m.fidelity_pending,
                 list_window: &mut m.list_window,
                 album_rows_out: &mut m.album_rows,
                 open: open.as_ref(),
@@ -602,6 +603,7 @@ struct TickInputs<'a> {
     covers: &'a mut CoverCache,
     cover_views: &'a mut CoverViews,
     fidelity_visuals: &'a mut FidelityVisuals,
+    fidelity_pending: &'a mut FidelityAnalysisQueue,
     list_window: &'a mut ListWindow,
     album_rows_out: &'a mut Vec<Arc<riff_backend::domain::Track>>,
     open: Option<&'a crate::model::OpenedList>,
@@ -618,6 +620,7 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
         covers,
         cover_views,
         fidelity_visuals,
+        fidelity_pending,
         list_window,
         album_rows_out,
         open,
@@ -1341,7 +1344,7 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
     // 8e. The Fidelity pane: settle the inspect and targeted analysis
     //     workers, drop stale results and reconcile the one held grid/RGBA
     //     pair with the open pane's Track and visibility.
-    let fidelity = crate::bridge::fidelity::tick(rt, state, fidelity_visuals);
+    let fidelity = crate::bridge::fidelity::tick(rt, state, fidelity_visuals, fidelity_pending);
     outcome.fidelity_inspect = fidelity.inspect;
     outcome.fidelity_analysis = fidelity.analysis;
     outcome.fidelity_visuals_changed = fidelity.visuals_changed;

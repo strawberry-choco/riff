@@ -532,7 +532,7 @@ fn keyboard(
             Some(super::Slot::Rail(tab)) => super::tool_tabs::activate_at(model, state, tab),
             Some(super::Slot::Sidebar(row)) => sidebar::activate(model, row),
             Some(super::Slot::RightRail(at)) => {
-                crate::screens::inspector::activate_at(model, state, at)
+                crate::screens::inspector::activate_at(model, state, at);
             }
             Some(super::Slot::Stage { .. } | super::Slot::Queue(_)) => {
                 actions::row(model, state, focus, RowVerb::Activate);
@@ -549,7 +549,7 @@ fn keyboard(
             Some(super::Slot::Rail(tab)) => super::tool_tabs::activate_at(model, state, tab),
             Some(super::Slot::Sidebar(row)) => sidebar::activate(model, row),
             Some(super::Slot::RightRail(at)) => {
-                crate::screens::inspector::activate_at(model, state, at)
+                crate::screens::inspector::activate_at(model, state, at);
             }
             Some(super::Slot::Stage { .. } | super::Slot::Queue(_)) => {
                 actions::row(model, state, focus, RowVerb::Activate);

@@ -840,6 +840,7 @@ fn views_trial(fixture_db: &Path, count: usize) -> Result<ViewsOutcome, String> 
         Box::new(store.clone()) as Box<dyn LibraryQueryStore>,
         Box::new(store.clone()) as Box<dyn PlaylistStore>,
         Box::new(store.clone()) as Box<dyn FingerprintQueryStore>,
+        Box::new(store.clone()) as Box<dyn riff_backend::app::store::FidelityStore>,
     );
     views.set_fingerprint_algorithm_version(CURRENT_ALGORITHM_VERSION);
     let groups = views.duplicate_groups(&DuplicateScope::All);
@@ -1114,6 +1115,7 @@ fn session_views_over(store: &SqliteStore) -> SessionViews {
         Box::new(store.clone()) as Box<dyn LibraryQueryStore>,
         Box::new(store.clone()) as Box<dyn PlaylistStore>,
         Box::new(store.clone()) as Box<dyn FingerprintQueryStore>,
+        Box::new(store.clone()) as Box<dyn riff_backend::app::store::FidelityStore>,
     );
     views.set_fingerprint_algorithm_version(CURRENT_ALGORITHM_VERSION);
     views

@@ -167,6 +167,7 @@ mod tests {
             Box::new(store.clone()),
             Box::new(store.clone()),
             Box::new(store.clone()),
+            Box::new(store.clone()),
         );
         views.set_fingerprint_algorithm_version(CURRENT_ALGORITHM_VERSION);
         views
@@ -694,6 +695,7 @@ mod tests {
             Box::new(library),
             Box::new(crate::mocks::MockPlaylistStore::default()),
             Box::new(fingerprint_store),
+            Box::new(riff_persistence::test_support::StubFidelityStore::empty()),
         );
         let groups = views.duplicate_groups(&DuplicateScope::All);
         assert_eq!(groups.len(), 1);

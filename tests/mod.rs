@@ -26,6 +26,7 @@ pub mod duplicates_tests;
 pub mod integration_tests;
 pub mod nsh_bridge_tests;
 pub mod nsh_duplicate_tests;
+pub mod nsh_fidelity_properties_tests;
 pub mod nsh_flow_tests;
 pub mod nsh_layout_tests;
 pub mod nsh_perf_fixture;

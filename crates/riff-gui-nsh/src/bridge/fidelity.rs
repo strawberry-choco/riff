@@ -12,7 +12,7 @@
 
 use nsh_core::element::ImageSrc;
 use nsh_core::prelude::Stored;
-use riff_backend::app::fidelity_pass::FidelityCommand;
+use riff_backend::app::fidelity_pass::{FidelityCommand, FidelityReport};
 use riff_backend::app::store::FidelityStatus;
 use riff_backend::app::traits::{Spectrogram, TrackInspection};
 use riff_backend::composition::AppRuntime;
@@ -232,6 +232,12 @@ impl FidelityAnalysisQueue {
         self.reports.pop_front()
     }
 
+    /// Whether any submitted targeted command is still awaiting its worker
+    /// report or its committed row.
+    pub(crate) fn has_pending_reports(&self) -> bool {
+        !self.reports.is_empty() || !self.awaiting_rows.is_empty()
+    }
+
     /// Remember a command whose report arrived with a committed row whose
     /// revision bump has not been observed yet.
     fn await_row(&mut self, entry: PendingAnalysis) {
@@ -405,6 +411,7 @@ pub(crate) fn tick(
     state: UiState,
     visuals: &mut FidelityVisuals,
     pending: &mut FidelityAnalysisQueue,
+    targeted_reports: &[FidelityReport],
 ) -> FidelityTick {
     let palette = state.palette.get_untracked();
     let start_inspect = state.fidelity_inspect.get_untracked();
@@ -493,7 +500,7 @@ pub(crate) fn tick(
     ) {
         analysis = FidelityAnalysisView::Idle;
     }
-    while let Some(report) = rt.fidelity.poll() {
+    for report in targeted_reports {
         let Some(entry) = pending.pop_report() else {
             continue;
         };

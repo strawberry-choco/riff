@@ -23,8 +23,8 @@ use riff_backend::app::fidelity_inspect_service::FidelityInspectResult;
 use riff_backend::app::preferences::Preferences;
 use riff_backend::app::state::{LibrarySession, PlaybackSession};
 use riff_backend::app::store::{
-    AudioCodec, FidelityCoverage, FidelityFacts, FidelityStatus, FidelityStore, IntegrityOutcome,
-    StoreChanged, StoreGeneration, TrackFidelity,
+    AudioCodec, FidelityCoverage, FidelityFacts, FidelityStamp, FidelityStatus, FidelityStore,
+    IntegrityOutcome, StoreChanged, StoreGeneration, TrackFidelity,
 };
 use riff_backend::app::traits::{Spectrogram, TrackInspection};
 use riff_backend::app::transport::ChannelTransport;
@@ -110,6 +110,27 @@ impl FidelityStore for SharedFidelityStore {
         }
         coverage.unanalyzed = coverage.total - coverage.ready - coverage.silent - coverage.failed;
         Ok(coverage)
+    }
+
+    fn fidelity_stamps(
+        &self,
+        analysis_version: u32,
+    ) -> Result<HashMap<TrackId, FidelityStamp>, StoreError> {
+        let rows = self.rows.lock_or_recover();
+        Ok(rows
+            .values()
+            .filter(|row| row.analysis_version == analysis_version)
+            .map(|row| {
+                (
+                    row.path.clone(),
+                    FidelityStamp {
+                        analysis_version: row.analysis_version,
+                        source_len: row.source_len,
+                        source_mtime_nanos: row.source_mtime_nanos,
+                    },
+                )
+            })
+            .collect())
     }
 
     fn fidelity_generation(&self) -> StoreGeneration {
@@ -570,6 +591,7 @@ fn FidelityPaneProbeApp() -> impl IntoElement {
                     analyzed: 1,
                     failed: 0,
                     first_failure: None,
+                    ..Default::default()
                 });
             }
         }))
@@ -580,6 +602,7 @@ fn FidelityPaneProbeApp() -> impl IntoElement {
                     analyzed: 0,
                     failed: 0,
                     first_failure: Some("Track is no longer in the Library".to_owned()),
+                    ..Default::default()
                 });
             }
         }))
@@ -592,6 +615,7 @@ fn FidelityPaneProbeApp() -> impl IntoElement {
                     .iter()
                     .map(|command| match command {
                         FidelityCommand::Track(id) => short_id(id),
+                        FidelityCommand::LibraryWide { .. } => "library-wide",
                     })
                     .collect();
                 format!("submitted:{}", ids.join(","))

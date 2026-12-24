@@ -20,8 +20,8 @@ use riff_backend::app::events::BackendEvents;
 use riff_backend::app::preferences::Preferences;
 use riff_backend::app::state::{BrowserSelection, LibrarySession, PlaybackSession};
 use riff_backend::app::store::{
-    AudioCodec, FidelityCoverage, FidelityFacts, FidelityStatus, FidelityStore, IntegrityOutcome,
-    LibraryCounts, StoreChanged, StoreGeneration, TrackFidelity,
+    AudioCodec, FidelityCoverage, FidelityFacts, FidelityStamp, FidelityStatus, FidelityStore,
+    IntegrityOutcome, LibraryCounts, StoreChanged, StoreGeneration, TrackFidelity,
 };
 use riff_backend::app::transport::ChannelTransport;
 use riff_backend::app::views::SessionViews;
@@ -96,6 +96,27 @@ impl FidelityStore for SharedFidelityStore {
         }
         coverage.unanalyzed = coverage.total - coverage.ready - coverage.silent - coverage.failed;
         Ok(coverage)
+    }
+
+    fn fidelity_stamps(
+        &self,
+        analysis_version: u32,
+    ) -> Result<HashMap<TrackId, FidelityStamp>, StoreError> {
+        let rows = self.rows.lock_or_recover();
+        Ok(rows
+            .values()
+            .filter(|row| row.analysis_version == analysis_version)
+            .map(|row| {
+                (
+                    row.path.clone(),
+                    FidelityStamp {
+                        analysis_version: row.analysis_version,
+                        source_len: row.source_len,
+                        source_mtime_nanos: row.source_mtime_nanos,
+                    },
+                )
+            })
+            .collect())
     }
 
     fn fidelity_generation(&self) -> StoreGeneration {

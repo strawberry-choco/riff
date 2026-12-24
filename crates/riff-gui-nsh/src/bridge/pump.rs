@@ -101,6 +101,8 @@ struct TickOutcome {
     fingerprint_progress: Option<(usize, usize)>,
     fingerprint_status: Option<String>,
     fingerprint_running: Option<bool>,
+    fidelity_progress: Option<(usize, usize)>,
+    fidelity_status: Option<String>,
     /// The Duplicate Tracks projection for the active scope, written only
     /// when the group list's identity or the coverage moved.
     duplicates: Option<DuplicateView>,
@@ -183,6 +185,8 @@ pub(crate) struct PumpCache {
     fingerprint_progress: (usize, usize),
     fingerprint_status: Option<String>,
     fingerprint_running: bool,
+    fidelity_progress: (usize, usize),
+    fidelity_status: Option<String>,
     cache_status: Option<String>,
     /// The Duplicate Tracks projection the last tick read: the scope it was
     /// read for, the group list's identity and the coverage.
@@ -223,6 +227,8 @@ impl PumpCache {
             fingerprint_progress: (0, 0),
             fingerprint_status: None,
             fingerprint_running: false,
+            fidelity_progress: (0, 0),
+            fidelity_status: None,
             cache_status: None,
             duplicate_groups: None,
             duplicate_coverage: DuplicateCoverage::default(),
@@ -471,6 +477,12 @@ pub fn install(model: Stored<UiModel>) {
         if let Some(running) = outcome.fingerprint_running {
             sigs.fingerprint_running.set(running);
         }
+        if let Some(progress) = outcome.fidelity_progress {
+            sigs.fidelity_progress.set(progress);
+        }
+        if let Some(status) = outcome.fidelity_status {
+            sigs.fidelity_status.set(Some(status));
+        }
         if let Some(view) = outcome.duplicates {
             let groups = view.groups.clone();
             sigs.duplicates.set(view);
@@ -657,6 +669,8 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
         fingerprint_progress: None,
         fingerprint_status: None,
         fingerprint_running: None,
+        fidelity_progress: None,
+        fidelity_status: None,
         duplicates: None,
         tag_status: None,
         tag_close: None,
@@ -1215,6 +1229,49 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
             outcome.duplicates = Some(DuplicateView { groups, coverage });
         }
     }
+    let fidelity_progress = rt.fidelity.poll_progress();
+    if fidelity_progress != cache.fidelity_progress {
+        cache.fidelity_progress = fidelity_progress;
+        outcome.fidelity_progress = Some(fidelity_progress);
+    }
+    let mut targeted_fidelity_reports = Vec::new();
+    while let Some(report) = rt.fidelity.poll() {
+        let library_wide = rt
+            .fidelity
+            .last_poll_was_library_wide()
+            .unwrap_or_else(|| !fidelity_pending.has_pending_reports());
+        if !library_wide {
+            targeted_fidelity_reports.push(report);
+            continue;
+        }
+        let mut line = format!(
+            "Fidelity pass: analyzed {}, skipped {}, failed {}",
+            report.analyzed, report.skipped, report.failed
+        );
+        if report.cancelled {
+            line.push_str(" (cancelled)");
+        }
+        if let Some(reason) = &report.first_failure {
+            line.push_str(": ");
+            line.push_str(reason);
+        }
+        if cache.fidelity_status.as_deref() != Some(line.as_str()) {
+            cache.fidelity_status = Some(line.clone());
+            outcome.fidelity_status = Some(line);
+        }
+        if report.analyzed + report.failed > 0 || report.cancelled {
+            let severity = if report.failed > 0 || report.cancelled {
+                riff_backend::app::events::NoticeSeverity::Warning
+            } else {
+                riff_backend::app::events::NoticeSeverity::Success
+            };
+            outcome.settled.push(ToastEvent {
+                severity,
+                title: "Fidelity pass complete",
+                body: format!("{} analyzed, {} failed", report.analyzed, report.failed),
+            });
+        }
+    }
     if let Some(report) = rt.fingerprints.poll() {
         let severity = if report.failed > 0 || report.cancelled {
             riff_backend::app::events::NoticeSeverity::Warning
@@ -1344,7 +1401,13 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
     // 8e. The Fidelity pane: settle the inspect and targeted analysis
     //     workers, drop stale results and reconcile the one held grid/RGBA
     //     pair with the open pane's Track and visibility.
-    let fidelity = crate::bridge::fidelity::tick(rt, state, fidelity_visuals, fidelity_pending);
+    let fidelity = crate::bridge::fidelity::tick(
+        rt,
+        state,
+        fidelity_visuals,
+        fidelity_pending,
+        &targeted_fidelity_reports,
+    );
     outcome.fidelity_inspect = fidelity.inspect;
     outcome.fidelity_analysis = fidelity.analysis;
     outcome.fidelity_visuals_changed = fidelity.visuals_changed;

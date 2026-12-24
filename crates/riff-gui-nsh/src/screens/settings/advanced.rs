@@ -3,6 +3,7 @@
 
 use nsh_core::prelude::*;
 use riff_backend::app::MutexExt;
+use riff_backend::app::fidelity_pass::FidelityCommand;
 use riff_backend::app::replaygain_pass::PassCommand;
 use riff_backend::app::store::FidelityCoverage;
 
@@ -234,15 +235,27 @@ fn pass_card(model: Stored<UiModel>, state: UiState) -> AnyElement {
     .into_element()
 }
 
-/// The library-wide Fidelity Pass: what it measures and how much of the
-/// Library is measured. The pass controls arrive with the library-wide pass
-/// slice.
+/// The library-wide Fidelity Pass: what it measures, how much of the Library
+/// is measured, and its run controls.
+#[allow(clippy::too_many_lines)]
 fn fidelity_pass_card(model: Stored<UiModel>, state: UiState) -> AnyElement {
     let palette = state.palette;
     let coverage = move || {
         let _ = state.fidelity_revision.get();
         let _ = state.library_revision.get();
         model.with(|m| m.rt.session_views.fidelity_coverage())
+    };
+    let progress = move || {
+        let (done, total) = state.fidelity_progress.get();
+        if total == 0 {
+            String::new()
+        } else {
+            format!("{done}/{total}")
+        }
+    };
+    let running = move || {
+        let _ = state.fidelity_progress.get();
+        model.with(|m| m.rt.fidelity.is_running())
     };
     section(
         state,
@@ -266,6 +279,63 @@ fn fidelity_pass_card(model: Stored<UiModel>, state: UiState) -> AnyElement {
                     .role_label()
                     .text_color(move || palette.get().ink_3)
                     .test_id("settings-fidelity-coverage")
+                    .into_element()
+            })
+            .into_element(),
+            toggle_row(
+                state,
+                "settings-fidelity-force",
+                "Re-analyze analyzed tracks",
+                "Ignore stored passports and analyze everything again.",
+                move || state.fidelity_force.get(),
+                move |on| state.fidelity_force.set(on),
+            )
+            .into_element(),
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(tokens::SPACE_MD))
+                .py(px(tokens::SPACE_SM))
+                .child(action_row(
+                    state,
+                    "settings-fidelity-start",
+                    "Start pass",
+                    move || {
+                        let force = state.fidelity_force.get();
+                        model.with(|m| {
+                            m.rt.fidelity.submit(FidelityCommand::LibraryWide { force });
+                        });
+                    },
+                ))
+                .child(action_row(
+                    state,
+                    "settings-fidelity-cancel",
+                    "Cancel pass",
+                    move || model.with(|m| m.rt.fidelity.cancel()),
+                ))
+                .child(
+                    text(progress)
+                        .role_label()
+                        .text_color(move || palette.get().ink_3)
+                        .test_id("settings-fidelity-progress"),
+                )
+                .children(running().then(|| {
+                    text("Running")
+                        .role_label()
+                        .text_color(move || palette.get().brand_ink)
+                }))
+                .into_element(),
+            dynamic(move || {
+                let Some(status) = state.fidelity_status.get() else {
+                    return view().into_element();
+                };
+                view()
+                    .pb(px(tokens::SPACE_SM))
+                    .child(status_line(
+                        palette,
+                        Some(status),
+                        "settings-fidelity-status",
+                    ))
                     .into_element()
             })
             .into_element(),

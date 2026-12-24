@@ -31,9 +31,9 @@ use crate::fingerprint::{
 };
 use crate::playlist::{Playlist, PlaylistId};
 use crate::store::{
-    CustomSmartPlaylist, FidelityCoverage, FidelityStore, FullScanSummary, LibraryCounts,
-    LibraryMutationStore, LibraryQueryStore, Page, PlaylistEntry, PlaylistStore, RuleTree,
-    SmartPlaylistTree, SortDirection, StoreGeneration, TrackListOrder,
+    CustomSmartPlaylist, FidelityCoverage, FidelityStamp, FidelityStore, FullScanSummary,
+    LibraryCounts, LibraryMutationStore, LibraryQueryStore, Page, PlaylistEntry, PlaylistStore,
+    RuleTree, SmartPlaylistTree, SortDirection, StoreGeneration, TrackListOrder,
 };
 use crate::thumbnail::{EncodedThumbnail, ThumbnailBox, ThumbnailCache};
 use crate::track::{
@@ -772,6 +772,24 @@ impl FidelityStore for StubFidelityStore {
         }
         coverage.unanalyzed = coverage.total - coverage.ready - coverage.silent - coverage.failed;
         Ok(coverage)
+    }
+
+    fn fidelity_stamps(&self, analysis_version: u32) -> Answer<HashMap<TrackId, FidelityStamp>> {
+        let rows = self.rows.lock().unwrap();
+        Ok(rows
+            .values()
+            .filter(|row| row.analysis_version == analysis_version)
+            .map(|row| {
+                (
+                    row.path.clone(),
+                    FidelityStamp {
+                        analysis_version: row.analysis_version,
+                        source_len: row.source_len,
+                        source_mtime_nanos: row.source_mtime_nanos,
+                    },
+                )
+            })
+            .collect())
     }
 
     fn fidelity_generation(&self) -> StoreGeneration {

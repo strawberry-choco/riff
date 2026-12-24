@@ -290,6 +290,7 @@ pub(crate) fn FlowProbeApp() -> impl IntoElement {
         }),
         Box::new(playlists.clone()),
         Box::new(riff_persistence::test_support::StubFingerprintQueryStore::empty()),
+        Box::new(riff_persistence::test_support::StubFidelityStore::empty()),
     );
 
     let tag_edits = FakeTagEdits::new();

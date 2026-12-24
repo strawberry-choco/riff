@@ -38,13 +38,16 @@ use riff_backend::app::fingerprint_service::ClearReport;
 use riff_backend::app::preferences::Preferences;
 use riff_backend::app::replaygain_pass::PassReport;
 use riff_backend::app::state::{LibrarySession, PlaybackQueue, PlaybackSession, PlaybackState};
-use riff_backend::app::store::{LibraryCounts, StoreChanged};
+use riff_backend::app::store::{FidelityStore, LibraryCounts, LibraryMutationStore, StoreChanged};
 use riff_backend::app::transport::{ChannelTransport, Transport};
 use riff_backend::app::views::SessionViews;
 use riff_backend::composition::AppRuntime;
 use riff_backend::domain::{PlaybackCommand, Track, TrackId};
 use riff_gui_nsh::bridge::{UiModel, install};
 use riff_gui_nsh::screens::library::search;
+use riff_infra::store::SqliteStore;
+use riff_library::app::fidelity::FIDELITY_ANALYSIS_VERSION;
+use riff_persistence::fidelity::{FidelityStatus, TrackFidelity};
 
 use crate::MutexExt;
 use crate::mocks::{
@@ -177,18 +180,42 @@ pub(crate) fn BridgeProbeApp() -> impl IntoElement {
     let session_for_volume = Arc::clone(&playback);
 
     // The event inbox, with the two channels the store-side effects ride:
-    // the store's Library generations and the coordinator's notices. The
-    // trigger buttons below send on them the way the real store and
+    // the store's Library and Fidelity generations and the coordinator's
+    // notices. The triggers below send on them the way the real store and
     // coordinator do.
     let backend_events = Arc::new(Mutex::new(BackendEvents::default()));
     let (change_tx, change_rx) = unbounded::<StoreChanged>();
-    backend_events
-        .lock_or_recover()
-        .subscribe_to_backend_changes(change_rx);
+
+    // A scratch real store behind the Fidelity trigger: a direct
+    // `upsert_fidelity_batch` commits and sends `StoreChanged::Fidelity`
+    // onto the same inbox channel the pump drains. Seeding its Track sends
+    // one Library change, drained before the inbox subscribes so the
+    // readout's revision starts at zero like a settled Library.
+    let fidelity_dir = tempfile::tempdir().expect("fidelity scratch dir");
+    let mut fidelity_store =
+        SqliteStore::open_and_migrate(&fidelity_dir.path().join("riff.sqlite3"), change_tx.clone())
+            .expect("fidelity scratch store opens");
+    fidelity_store
+        .apply_scan_batch(std::slice::from_ref(&one))
+        .expect("the probe track seeds the fidelity store");
+    while change_rx.try_recv().is_ok() {}
+    let fidelity_row = TrackFidelity {
+        path: one.id.clone(),
+        analysis_version: FIDELITY_ANALYSIS_VERSION,
+        source_len: 0,
+        source_mtime_nanos: 0,
+        status: FidelityStatus::Failed,
+        error: Some("probe".to_owned()),
+        facts: None,
+        computed_at_nanos: 1,
+    };
+
     let (notice_tx, notice_rx) = unbounded::<String>();
-    backend_events
-        .lock_or_recover()
-        .subscribe_playback_notices(notice_rx);
+    {
+        let mut f = backend_events.lock_or_recover();
+        f.subscribe_to_backend_changes(change_rx);
+        f.subscribe_playback_notices(notice_rx);
+    }
 
     // The mock stores. The playlist generation handle is shared with the
     // component so its trigger can move it; the settings log is shared so
@@ -215,6 +242,7 @@ pub(crate) fn BridgeProbeApp() -> impl IntoElement {
         Box::new(query),
         Box::new(playlist.clone()),
         Box::new(riff_persistence::test_support::StubFingerprintQueryStore::empty()),
+        Box::new(riff_persistence::test_support::StubFidelityStore::empty()),
     );
 
     // The scan front end, kept as a handle so a trigger can queue the
@@ -261,6 +289,7 @@ pub(crate) fn BridgeProbeApp() -> impl IntoElement {
     let playback_sig = state.playback;
     let library_sig = state.library_revision;
     let playlist_sig = state.playlist_revision;
+    let fidelity_sig = state.fidelity_revision;
     let covers_sig = state.covers;
     let notices_sig = state.notices;
     let toasts_sig = state.toasts;
@@ -333,9 +362,10 @@ pub(crate) fn BridgeProbeApp() -> impl IntoElement {
         .child(
             text(move || {
                 format!(
-                    "lib {} pl {} covers {}",
+                    "lib {} pl {} fid {} covers {}",
                     library_sig.get(),
                     playlist_sig.get(),
+                    fidelity_sig.get(),
                     covers_sig.get(),
                 )
             })
@@ -491,6 +521,16 @@ pub(crate) fn BridgeProbeApp() -> impl IntoElement {
                             playlist_gen.bump();
                         })
                         .child(text("PlaylistChange")),
+                )
+                .child(
+                    button()
+                        .test_id("fidelity-change")
+                        .on_press(move || {
+                            let _keep = &fidelity_dir;
+                            let _ = fidelity_store
+                                .upsert_fidelity_batch(std::slice::from_ref(&fidelity_row));
+                        })
+                        .child(text("FidelityChange")),
                 )
                 .child(
                     button()
@@ -883,6 +923,26 @@ fn library_and_playlist_revisions_move_with_their_generations() {
 /// so the pump cannot see it through a generation — it re-stamps the row
 /// window's query, drops the rows and bumps the list revision, the same
 /// seam a committed Library mutation and a sort change announce through.
+/// A direct store write commits a Passport row and its `StoreChanged::Fidelity`
+/// reaches the pump through the event inbox, moving the fidelity revision
+/// signal once per committed generation.
+#[test]
+fn fidelity_revision_moves_with_direct_store_writes() {
+    let mut app = start_probe();
+    app.wait_for("text:/lib 0 pl 1 fid 0/")
+        .expect("the revisions start at their settled defaults");
+
+    app.press("id:fidelity-change")
+        .expect("the fidelity trigger presses");
+    app.wait_for("text:/fid 1/")
+        .expect("the first committed fidelity generation landed");
+
+    app.press("id:fidelity-change")
+        .expect("the fidelity trigger presses again");
+    app.wait_for("text:/fid 2/")
+        .expect("the second committed fidelity generation landed");
+}
+
 #[test]
 fn a_search_write_bumps_the_list_revision_through_the_window_reset() {
     let mut app = start_probe();

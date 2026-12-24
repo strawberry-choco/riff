@@ -104,6 +104,7 @@ fn probe_runtime(ports: ProbePorts) -> ProbeRuntime {
         Box::new(store),
         Box::new(MockPlaylistStore::default()),
         Box::new(riff_persistence::test_support::StubFingerprintQueryStore::empty()),
+        Box::new(riff_persistence::test_support::StubFidelityStore::empty()),
     );
 
     let runtime = AppRuntime {

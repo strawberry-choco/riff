@@ -64,6 +64,7 @@ fn the_50k_fixture_prints_its_numbers() {
         }),
         Box::new(crate::mocks::MockPlaylistStore::default()),
         Box::new(riff_persistence::test_support::StubFingerprintQueryStore::empty()),
+        Box::new(riff_persistence::test_support::StubFidelityStore::empty()),
     );
     println!("fixture build: {} ms", build.elapsed().as_millis());
 

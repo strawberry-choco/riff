@@ -13,8 +13,10 @@
 //!   forwards straight to the Audio Engine, and the commands themselves are
 //!   read from the session, not from this inbox.
 //! - The inbox holds no session handles; both sessions stay backend-side.
-//! - Draining never loses a store change: Library generations coalesce to
-//!   the latest. The change stream carries Library generations only — the
+//! - Draining never loses a store change: Library and Fidelity generations
+//!   each coalesce to the latest, and a generation held back by the coalesce
+//!   window stays pending until a later drain once the window elapses. The
+//!   change stream carries Library and Fidelity generations only — the
 //!   playlist generation's readers are the session projections, which read
 //!   the counter itself.
 
@@ -70,6 +72,44 @@ pub enum BackendEvent {
     TypedNotice(NoticePayload),
     /// Library generation moved (coalesced to about four emissions/sec).
     LibraryChanged { generation: u64 },
+    /// Fidelity generation moved (coalesced to about four emissions/sec).
+    FidelityChanged { generation: u64 },
+}
+
+/// One generation stream's coalescing state: the latest generation seen,
+/// the newest one awaiting emission, and when the last event was emitted.
+#[derive(Default)]
+struct GenerationCoalescer {
+    latest: u64,
+    pending: Option<u64>,
+    last_emitted_at: Option<Instant>,
+}
+
+impl GenerationCoalescer {
+    /// Record a generation the store reported; older or duplicate
+    /// generations are ignored, and the newest one is retained pending.
+    fn observe(&mut self, generation: u64) {
+        if generation > self.latest {
+            self.latest = generation;
+            self.pending = Some(generation);
+        }
+    }
+
+    /// Emit the retained generation once the window since the last emission
+    /// has elapsed. A generation held back by the window stays pending for a
+    /// later drain instead of being forgotten.
+    fn drain(&mut self, now: Instant, window: Duration) -> Option<u64> {
+        let pending = self.pending?;
+        let ready = self
+            .last_emitted_at
+            .is_none_or(|last| now.duration_since(last) >= window);
+        if !ready {
+            return None;
+        }
+        self.pending = None;
+        self.last_emitted_at = Some(now);
+        Some(pending)
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -83,8 +123,8 @@ pub struct BackendEvents {
 
     // --- Event backbone (issue 04) ---------------------------------------
     backend_changes: Receiver<StoreChanged>,
-    last_library_change_time: Option<Instant>,
-    last_library_generation: u64,
+    library_changes: GenerationCoalescer,
+    fidelity_changes: GenerationCoalescer,
 
     // --- Playback notices (issue 01 seam fix) ----------------------------
     /// Pre-formatted playback error messages from the Playback Coordinator.
@@ -99,45 +139,43 @@ impl Default for BackendEvents {
         Self {
             events: VecDeque::new(),
             backend_changes: crossbeam_channel::unbounded().1,
-            last_library_change_time: None,
-            last_library_generation: 0,
+            library_changes: GenerationCoalescer::default(),
+            fidelity_changes: GenerationCoalescer::default(),
             playback_notices: crossbeam_channel::unbounded().1,
         }
     }
 }
 
 impl BackendEvents {
-    /// Coalesce window for [`BackendEvent::LibraryChanged`]: ~4 emissions/sec.
+    /// Coalesce window for [`BackendEvent::LibraryChanged`] and
+    /// [`BackendEvent::FidelityChanged`]: ~4 emissions/sec.
     pub const COALESCE_WINDOW: Duration = Duration::from_millis(250);
 
     // --- Event inbox -----------------------------------------------------
 
     pub fn events(&mut self) -> Vec<BackendEvent> {
+        self.events_at(Instant::now())
+    }
+
+    /// Drain the inbox as of `now`. Split out so the coalescing window is
+    /// testable without sleeping on the wall clock.
+    fn events_at(&mut self, now: Instant) -> Vec<BackendEvent> {
         let mut out: Vec<BackendEvent> = self.events.drain(..).collect();
-        let mut latest_library_gen: Option<u64> = None;
         while let Ok(change) = self.backend_changes.try_recv() {
             match change {
                 StoreChanged::Library(generation) => {
-                    if generation <= self.last_library_generation {
-                        continue;
-                    }
-                    self.last_library_generation = generation;
-                    latest_library_gen = Some(generation);
+                    self.library_changes.observe(generation);
                 }
-                StoreChanged::Fidelity(_) => {}
+                StoreChanged::Fidelity(generation) => {
+                    self.fidelity_changes.observe(generation);
+                }
             }
         }
-        if let Some(latest) = latest_library_gen {
-            let now = Instant::now();
-            let since_last = self.last_library_change_time.map(|t| now.duration_since(t));
-            let should_emit = match since_last {
-                None => true,
-                Some(d) => d >= Self::COALESCE_WINDOW,
-            };
-            if should_emit {
-                out.push(BackendEvent::LibraryChanged { generation: latest });
-                self.last_library_change_time = Some(now);
-            }
+        if let Some(generation) = self.library_changes.drain(now, Self::COALESCE_WINDOW) {
+            out.push(BackendEvent::LibraryChanged { generation });
+        }
+        if let Some(generation) = self.fidelity_changes.drain(now, Self::COALESCE_WINDOW) {
+            out.push(BackendEvent::FidelityChanged { generation });
         }
         // Drain playback-error notices into typed notices (issue 01 seam fix).
         while let Ok(message) = self.playback_notices.try_recv() {
@@ -218,6 +256,102 @@ mod issue04_events {
         );
     }
 }
+#[cfg(test)]
+mod issue05_fidelity_events {
+    use std::time::{Duration, Instant};
+
+    use crossbeam_channel::unbounded;
+
+    use super::{BackendEvent, BackendEvents, StoreChanged};
+
+    #[test]
+    fn rapid_fidelity_generations_coalesce_to_the_newest() {
+        let (tx, rx) = unbounded::<StoreChanged>();
+        let mut f = BackendEvents::default();
+        f.subscribe_to_backend_changes(rx);
+        let start = Instant::now();
+
+        for generation in 1..=100 {
+            let _ = tx.send(StoreChanged::Fidelity(generation));
+        }
+        let events = f.events_at(start);
+        let fidelity: Vec<_> = events
+            .iter()
+            .filter(|event| matches!(event, BackendEvent::FidelityChanged { .. }))
+            .collect();
+        assert_eq!(
+            fidelity,
+            vec![&BackendEvent::FidelityChanged { generation: 100 }],
+            "one event carries the newest generation in the window"
+        );
+
+        let _ = tx.send(StoreChanged::Fidelity(101));
+        let _ = tx.send(StoreChanged::Fidelity(102));
+        let held = f.events_at(start + Duration::from_millis(100));
+        assert!(
+            !held
+                .iter()
+                .any(|event| matches!(event, BackendEvent::FidelityChanged { .. })),
+            "a generation inside the coalesce window is held back"
+        );
+        let released = f.events_at(start + BackendEvents::COALESCE_WINDOW);
+        assert_eq!(
+            released,
+            vec![BackendEvent::FidelityChanged { generation: 102 }],
+            "the retained newest generation emits once the window elapses"
+        );
+        assert!(
+            f.events_at(start + Duration::from_millis(500)).is_empty(),
+            "nothing is emitted once the pending generation has drained"
+        );
+    }
+
+    #[test]
+    fn a_newer_fidelity_generation_is_never_lost() {
+        let (tx, rx) = unbounded::<StoreChanged>();
+        let mut f = BackendEvents::default();
+        f.subscribe_to_backend_changes(rx);
+        let start = Instant::now();
+
+        let _ = tx.send(StoreChanged::Fidelity(1));
+        assert_eq!(
+            f.events_at(start),
+            vec![BackendEvent::FidelityChanged { generation: 1 }]
+        );
+
+        let _ = tx.send(StoreChanged::Fidelity(2));
+        assert!(f.events_at(start + Duration::from_millis(10)).is_empty());
+        assert!(
+            f.events_at(start + Duration::from_millis(200)).is_empty(),
+            "the pending generation survives empty drains inside the window"
+        );
+        assert_eq!(
+            f.events_at(start + BackendEvents::COALESCE_WINDOW),
+            vec![BackendEvent::FidelityChanged { generation: 2 }]
+        );
+    }
+
+    #[test]
+    fn a_newer_library_generation_is_never_lost() {
+        let (tx, rx) = unbounded::<StoreChanged>();
+        let mut f = BackendEvents::default();
+        f.subscribe_to_backend_changes(rx);
+        let start = Instant::now();
+
+        let _ = tx.send(StoreChanged::Library(1));
+        assert_eq!(
+            f.events_at(start),
+            vec![BackendEvent::LibraryChanged { generation: 1 }]
+        );
+
+        let _ = tx.send(StoreChanged::Library(2));
+        assert!(f.events_at(start + Duration::from_millis(10)).is_empty());
+        assert_eq!(
+            f.events_at(start + BackendEvents::COALESCE_WINDOW),
+            vec![BackendEvent::LibraryChanged { generation: 2 }]
+        );
+    }
+}
 
 #[cfg(test)]
 mod issue01_playback_notices {
@@ -239,7 +373,8 @@ mod issue01_playback_notices {
                 assert_eq!(payload.source, NoticeSource::Playback);
                 assert_eq!(payload.message, "Playback error: boom");
             }
-            other @ BackendEvent::LibraryChanged { .. } => {
+            other
+            @ (BackendEvent::LibraryChanged { .. } | BackendEvent::FidelityChanged { .. }) => {
                 panic!("expected TypedNotice, got {other:?}")
             }
         }

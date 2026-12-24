@@ -48,6 +48,7 @@ fn new_views(store: &SqliteStore) -> SessionViews {
         Box::new(store.clone()) as Box<dyn LibraryQueryStore>,
         Box::new(store.clone()) as Box<dyn PlaylistStore>,
         Box::new(store.clone()) as Box<dyn riff_backend::app::store::FingerprintQueryStore>,
+        Box::new(store.clone()) as Box<dyn riff_backend::app::store::FidelityStore>,
     )
 }
 

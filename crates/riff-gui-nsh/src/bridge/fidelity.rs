@@ -156,6 +156,96 @@ pub(crate) struct FidelityVisuals {
     scene: Option<FidelityScene>,
 }
 
+/// One submitted targeted analysis awaiting its worker report and/or its
+/// committed row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PendingAnalysis {
+    track_id: TrackId,
+    since_revision: u64,
+    /// Whether a newer `fidelity_revision` carrying this Track's row has been
+    /// observed for this command.
+    row_landed: bool,
+}
+
+/// FIFO bookkeeping for submitted targeted analyses. The serial worker sends
+/// one report per submitted command, in submission order, and writes at most
+/// one row per command before that report. Matching both reports and rows in
+/// that order keeps an earlier Track's report or row landing from settling a
+/// later Track's analyzing state or failure.
+#[derive(Default)]
+pub(crate) struct FidelityAnalysisQueue {
+    /// Commands whose worker report has not been polled yet, in submission
+    /// order. An entry stays here until its report arrives even after its row
+    /// landed, so FIFO report matching cannot shift.
+    reports: VecDeque<PendingAnalysis>,
+    /// Commands whose report arrived with a committed row that has not yet
+    /// been observed on `fidelity_revision`.
+    awaiting_rows: VecDeque<PendingAnalysis>,
+}
+
+impl FidelityAnalysisQueue {
+    fn push(&mut self, track_id: TrackId, since_revision: u64) {
+        self.reports.push_back(PendingAnalysis {
+            track_id,
+            since_revision,
+            row_landed: false,
+        });
+    }
+
+    /// Rebase commands submitted before `revision`, so one observed row
+    /// landing is attributed to one command.
+    fn rebase(&mut self, revision: u64) {
+        for entry in self.reports.iter_mut().chain(self.awaiting_rows.iter_mut()) {
+            if entry.since_revision < revision {
+                entry.since_revision = revision;
+            }
+        }
+    }
+
+    /// Attribute a row landing at `revision` to the oldest command that wrote
+    /// a row and has not seen that landing yet. `row_exists` reports whether
+    /// that command's row is currently visible in the read seam.
+    fn take_row_landing(
+        &mut self,
+        revision: u64,
+        row_exists: impl Fn(&TrackId) -> bool,
+    ) -> Option<TrackId> {
+        if let Some(front) = self.awaiting_rows.front()
+            && revision > front.since_revision
+            && row_exists(&front.track_id)
+        {
+            let landed = self.awaiting_rows.pop_front()?;
+            self.rebase(revision);
+            return Some(landed.track_id);
+        }
+        let landed = self.reports.iter_mut().find(|entry| {
+            !entry.row_landed && revision > entry.since_revision && row_exists(&entry.track_id)
+        })?;
+        landed.row_landed = true;
+        let track_id = landed.track_id.clone();
+        self.rebase(revision);
+        Some(track_id)
+    }
+
+    /// Pop the command the next polled worker report belongs to.
+    fn pop_report(&mut self) -> Option<PendingAnalysis> {
+        self.reports.pop_front()
+    }
+
+    /// Remember a command whose report arrived with a committed row whose
+    /// revision bump has not been observed yet.
+    fn await_row(&mut self, entry: PendingAnalysis) {
+        if !entry.row_landed {
+            self.awaiting_rows.push_back(entry);
+        }
+    }
+
+    #[cfg(test)]
+    fn is_empty(&self) -> bool {
+        self.reports.is_empty() && self.awaiting_rows.is_empty()
+    }
+}
+
 impl FidelityVisuals {
     /// The held scene, if any.
     pub(crate) fn scene(&self) -> Option<&FidelityScene> {

@@ -468,6 +468,7 @@ pub(crate) fn DuplicateProbeApp() -> impl IntoElement {
         passes: Box::new(RecordingPasses::default()),
         fingerprints: Box::new(fingerprints.clone()),
         fidelity: Arc::new(crate::mocks::RecordingFidelity::default()),
+        fidelity_inspect: Arc::new(crate::mocks::NoopFidelityInspect),
         covers: Box::new(RecordingCovers::new()),
         thumbnail_cache: Arc::new(StubThumbnailCache),
     };
@@ -1680,6 +1681,7 @@ fn scenario_probe(probe: ScenarioProbe) -> impl IntoElement {
         passes: Box::new(RecordingPasses::default()),
         fingerprints: Box::new(scenario.fingerprints.clone()),
         fidelity: Arc::new(crate::mocks::RecordingFidelity::default()),
+        fidelity_inspect: Arc::new(crate::mocks::NoopFidelityInspect),
         covers: Box::new(RecordingCovers::new()),
         thumbnail_cache: Arc::new(StubThumbnailCache),
     };

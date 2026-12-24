@@ -233,6 +233,7 @@ fn probe_with(
         passes: Box::new(RecordingPasses::default()),
         fingerprints: Box::new(RecordingFingerprints::default()),
         fidelity: Arc::new(crate::mocks::RecordingFidelity::default()),
+        fidelity_inspect: Arc::new(crate::mocks::NoopFidelityInspect),
         covers: Box::new(RecordingCovers::new()),
         thumbnail_cache: Arc::new(StubThumbnailCache),
     };
@@ -1577,6 +1578,7 @@ pub(crate) fn ListProbeApp() -> impl IntoElement {
         passes: Box::new(crate::mocks::RecordingPasses::default()),
         fingerprints: Box::new(RecordingFingerprints::default()),
         fidelity: Arc::new(crate::mocks::RecordingFidelity::default()),
+        fidelity_inspect: Arc::new(crate::mocks::NoopFidelityInspect),
         covers: Box::new(SharedCovers(covers_mock.clone())),
         thumbnail_cache: Arc::new(StubThumbnailCache),
     };
@@ -1756,6 +1758,7 @@ pub(crate) fn ActionsProbeApp() -> impl IntoElement {
         passes: Box::new(RecordingPasses::default()),
         fingerprints: Box::new(RecordingFingerprints::default()),
         fidelity: Arc::new(crate::mocks::RecordingFidelity::default()),
+        fidelity_inspect: Arc::new(crate::mocks::NoopFidelityInspect),
         covers: Box::new(RecordingCovers::new()),
         thumbnail_cache: Arc::new(StubThumbnailCache),
     };
@@ -1865,6 +1868,7 @@ fn row_probe_runtime() -> UiModel {
             passes: Box::new(crate::mocks::RecordingPasses::default()),
             fingerprints: Box::new(RecordingFingerprints::default()),
             fidelity: Arc::new(crate::mocks::RecordingFidelity::default()),
+            fidelity_inspect: Arc::new(crate::mocks::NoopFidelityInspect),
             covers: Box::new(crate::mocks::RecordingCovers::new()),
             thumbnail_cache: Arc::new(StubThumbnailCache),
         },
@@ -2790,6 +2794,7 @@ pub(crate) fn BrowseProbeApp() -> impl IntoElement {
         passes: Box::new(crate::mocks::RecordingPasses::default()),
         fingerprints: Box::new(RecordingFingerprints::default()),
         fidelity: Arc::new(crate::mocks::RecordingFidelity::default()),
+        fidelity_inspect: Arc::new(crate::mocks::NoopFidelityInspect),
         covers: Box::new(SharedCovers(Arc::clone(&covers_mock))),
         thumbnail_cache: Arc::new(StubThumbnailCache),
     };
@@ -5645,6 +5650,7 @@ pub(crate) fn PlaylistProbeApp() -> impl IntoElement {
         passes: Box::new(RecordingPasses::default()),
         fingerprints: Box::new(RecordingFingerprints::default()),
         fidelity: Arc::new(crate::mocks::RecordingFidelity::default()),
+        fidelity_inspect: Arc::new(crate::mocks::NoopFidelityInspect),
         covers: Box::new(RecordingCovers::new()),
         thumbnail_cache: Arc::new(StubThumbnailCache),
     };
@@ -6963,6 +6969,7 @@ fn queue_probe(seed: QueueSeed) -> impl IntoElement {
         passes: Box::new(RecordingPasses::default()),
         fingerprints: Box::new(RecordingFingerprints::default()),
         fidelity: Arc::new(crate::mocks::RecordingFidelity::default()),
+        fidelity_inspect: Arc::new(crate::mocks::NoopFidelityInspect),
         covers: Box::new(RecordingCovers::new()),
         thumbnail_cache: Arc::new(StubThumbnailCache),
     };

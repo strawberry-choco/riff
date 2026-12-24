@@ -2663,6 +2663,21 @@ pub mod mocks {
         }
     }
 
+    /// A minimal Fidelity inspect front end for headless runtimes: it accepts
+    /// requests and settles nothing. Tests that drive the real inspect worker
+    /// wire [`FidelityInspectHandle`] directly.
+    pub struct NoopFidelityInspect;
+
+    impl riff_backend::app::fidelity_inspect_service::FidelityInspectService for NoopFidelityInspect {
+        fn inspect(&self, _track_id: TrackId) {}
+
+        fn poll(
+            &self,
+        ) -> Option<riff_backend::app::fidelity_inspect_service::FidelityInspectResult> {
+            None
+        }
+    }
+
     /// A [`Fingerprints`](riff_backend::app::fingerprint_service::Fingerprints)
     /// that records every submission and serves scripted outcomes, so a probe
     /// can drive the Fingerprint Pass seam without a worker thread.

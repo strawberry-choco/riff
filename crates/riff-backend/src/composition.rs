@@ -27,7 +27,7 @@ use crossbeam_channel::unbounded;
 use riff_infra::audio::loudness_analyzer::Ebur128LoudnessAnalyzer;
 use riff_infra::audio::{
     CURRENT_ALGORITHM_VERSION, ChromaprintFingerprinter, CpalAudioOutput, SymphoniaDecoder,
-    SymphoniaFidelityAnalyzer,
+    SymphoniaFidelityAnalyzer, SymphoniaFidelityInspector,
 };
 use riff_infra::filesystem::{AudioFileScanner, FileSourceStamps, FilesystemWatcher};
 use riff_infra::media::{
@@ -49,6 +49,7 @@ use riff_playback::infra::ports::DecoderFactory;
 
 use crate::app::MutexExt;
 use crate::app::events::BackendEvents;
+use crate::app::fidelity_inspect_service::{FidelityInspectHandle, FidelityInspectService};
 use crate::app::fidelity_service::{FidelityPassService, FidelityService, FidelityServicePorts};
 use crate::app::fingerprint_service::{FingerprintService, FingerprintServicePorts, Fingerprints};
 use crate::app::pass_service::{PassService, PassServicePorts, PassWorkerLevers};
@@ -102,6 +103,8 @@ pub struct AppRuntime {
     pub fingerprints: Box<dyn Fingerprints>,
     /// The targeted Fidelity analysis service front-end handle.
     pub fidelity: Arc<dyn FidelityService>,
+    /// The Fidelity inspect worker front-end handle.
+    pub fidelity_inspect: Arc<dyn FidelityInspectService>,
     /// The Cover service front-end handle.
     pub covers: Box<dyn riff_library::app::cover_service::Covers>,
     /// The persistent Thumbnail cache, shared with the Cover worker.
@@ -144,6 +147,8 @@ pub struct RuntimeLifecycle {
     fingerprint: WorkerCell,
     /// The targeted Fidelity analysis worker thread cell.
     fidelity: WorkerCell,
+    /// The Fidelity inspect worker thread cell.
+    fidelity_inspect: WorkerCell,
     /// The filesystem-event forwarder thread cell. No stop lever: it exits
     /// when clearing the watcher drops the event sender it is parked on.
     fs_forwarder: WorkerCell,
@@ -248,6 +253,7 @@ impl RuntimeLifecycle {
         self.pass.raise_stop();
         self.fingerprint.raise_stop();
         self.fidelity.raise_stop();
+        self.fidelity_inspect.raise_stop();
 
         self.scan_cancel.store(true, Ordering::Relaxed);
         // A pass in flight aborts at its next measurement boundary, keeping
@@ -269,6 +275,7 @@ impl RuntimeLifecycle {
         self.pass.join("ReplayGain pass worker");
         self.fingerprint.join("Fingerprint pass worker");
         self.fidelity.join("Fidelity analysis worker");
+        self.fidelity_inspect.join("Fidelity inspect worker");
         self.fs_forwarder.join("filesystem-event forwarder");
     }
 }
@@ -456,6 +463,17 @@ impl AppRuntime {
             fidelity_stop: Arc::clone(&fidelity_stop),
         });
 
+        // The Fidelity inspect worker: one decode at a time into the bounded
+        // spectrogram grid and short-term loudness histogram. Latest request
+        // wins; it takes no analysis lane and never touches the store.
+        let fidelity_inspect_stop = Arc::new(AtomicBool::new(false));
+        let (fidelity_inspect, fidelity_inspect_worker) = FidelityInspectHandle::new(
+            Arc::new(SymphoniaFidelityInspector::new()),
+            Arc::clone(&fidelity_inspect_stop),
+        );
+        let fidelity_inspect_thread = thread::spawn(move || fidelity_inspect_worker.run());
+        let fidelity_inspect: Arc<dyn FidelityInspectService> = Arc::new(fidelity_inspect);
+
         // The UI's `Box<dyn Transport>` and the tray's transport are plain
         // `ChannelTransport`s over the same command channel: every UI and tray
         // intent is one send to the engine, with no inbox lock on the path.
@@ -500,6 +518,7 @@ impl AppRuntime {
             passes: Box::new(passes),
             fingerprints: Box::new(fingerprints),
             fidelity: Arc::new(fidelity_service),
+            fidelity_inspect,
             covers: Box::new(covers),
             thumbnail_cache,
         };
@@ -513,6 +532,7 @@ impl AppRuntime {
             pass: WorkerCell::new(Some(pass_stop), pass),
             fingerprint: WorkerCell::new(Some(fingerprint_stop), fingerprint),
             fidelity: WorkerCell::new(Some(fidelity_stop), fidelity_worker),
+            fidelity_inspect: WorkerCell::new(Some(fidelity_inspect_stop), fidelity_inspect_thread),
             fs_forwarder: WorkerCell::new(None, fs_forwarder),
             scan_cancel,
             pass_cancel,

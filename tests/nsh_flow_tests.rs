@@ -318,6 +318,7 @@ pub(crate) fn FlowProbeApp() -> impl IntoElement {
         passes: Box::new(RecordingPasses::default()),
         fingerprints: Box::new(RecordingFingerprints::default()),
         fidelity: Arc::new(crate::mocks::RecordingFidelity::default()),
+        fidelity_inspect: Arc::new(crate::mocks::NoopFidelityInspect),
         covers: Box::new(RecordingCovers::new()),
         thumbnail_cache: Arc::new(StubThumbnailCache),
     };

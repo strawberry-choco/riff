@@ -1,5 +1,6 @@
 pub mod errors;
 pub mod events;
+pub mod fidelity_inspect_service;
 pub mod fidelity_service;
 pub mod fingerprint_service;
 pub mod library_paths;

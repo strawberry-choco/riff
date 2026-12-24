@@ -819,6 +819,102 @@ mod composition_root_tests {
         shutdown_within_budget(lifecycle, "a freshly spawned runtime");
     }
 
+    /// The Composition Root wires the real Fidelity analyzer, file source
+    /// stamps, shared store handle, and targeted pass into the analysis worker
+    /// exposed on `AppRuntime.fidelity`.
+    #[test]
+    fn test_composition_root_runs_targeted_fidelity_analysis_through_the_real_worker() {
+        use riff_backend::app::FidelityCommand;
+        use riff_persistence::fidelity::FidelityStatus;
+        use riff_persistence::store::FidelityStore;
+
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("riff.sqlite3");
+        let music = dir.path().join("music");
+        std::fs::create_dir_all(&music).unwrap();
+        let wav = music.join("song.wav");
+        write_minimal_wav(&wav);
+
+        let (rt, lifecycle) =
+            AppRuntime::spawn(&db_path).expect("runtime must spawn over a fresh store");
+        let _lifecycle = LifecycleGuard(lifecycle);
+
+        rt.scans.request(music.clone());
+        poll_until(Duration::from_secs(10), "scan Complete", || {
+            rt.scans
+                .poll()
+                .into_iter()
+                .any(|outcome| {
+                    matches!(outcome, ScanOutcome::Complete { ref path, .. } if path.as_path() == music)
+                })
+                .then_some(())
+        });
+
+        let track_id = TrackId::from_path(&wav);
+        rt.fidelity.submit(FidelityCommand::Track(track_id.clone()));
+        let report = poll_until(
+            Duration::from_secs(30),
+            "targeted fidelity analysis outcome",
+            || rt.fidelity.poll(),
+        );
+        assert_eq!(report.analyzed, 1);
+        assert_eq!(report.failed, 0);
+        assert_eq!(report.first_failure, None);
+        assert!(
+            !rt.fidelity.is_running(),
+            "the worker is idle after the command"
+        );
+
+        // The row landed through the shared store handle, readable from a
+        // fresh connection over the same database file.
+        let (changes_tx, changes_rx) = crossbeam_channel::unbounded();
+        let store = riff_infra::store::SqliteStore::open_and_migrate(&db_path, changes_tx)
+            .expect("the store reopens");
+        drop(changes_rx);
+        let row = store
+            .track_fidelity(&track_id)
+            .expect("the fidelity row reads")
+            .expect("the targeted run stored a row");
+        assert_eq!(row.status, FidelityStatus::Ready);
+        assert_eq!(
+            row.analysis_version,
+            riff_library::app::fidelity::FIDELITY_ANALYSIS_VERSION
+        );
+        assert_eq!(
+            row.source_len,
+            std::fs::metadata(&wav).expect("fixture metadata").len()
+        );
+        assert!(row.facts.is_some(), "a Ready row carries its facts");
+    }
+
+    /// A missing Track reports the missing reason through the real worker and
+    /// store, and the fidelity worker joins on shutdown like every other one.
+    #[test]
+    fn test_shutdown_joins_the_fidelity_worker_after_a_command() {
+        use riff_backend::app::FidelityCommand;
+
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("riff.sqlite3");
+        let (rt, lifecycle) =
+            AppRuntime::spawn(&db_path).expect("runtime must spawn over a fresh store");
+
+        rt.fidelity
+            .submit(FidelityCommand::Track(TrackId("missing.wav".to_string())));
+        let report = poll_until(
+            Duration::from_secs(10),
+            "missing-track fidelity outcome",
+            || rt.fidelity.poll(),
+        );
+        assert_eq!(report.analyzed, 0);
+        assert_eq!(report.failed, 0);
+        assert_eq!(
+            report.first_failure.as_deref(),
+            Some("Track is no longer in the Library")
+        );
+
+        shutdown_within_budget(lifecycle, "a runtime with the fidelity worker");
+    }
+
     /// Every join handle is `Option`-wrapped and taken before it is joined, so
     /// shutting down twice is not an error and not a second join.
     #[test]

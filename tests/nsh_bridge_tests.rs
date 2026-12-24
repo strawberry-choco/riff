@@ -278,6 +278,7 @@ pub(crate) fn BridgeProbeApp() -> impl IntoElement {
         tag_edits: Box::new(FakeTagEdits::new()),
         passes: Box::new(passes),
         fingerprints: Box::new(fingerprints),
+        fidelity: Arc::new(crate::mocks::RecordingFidelity::default()),
         covers: Box::new(covers),
         thumbnail_cache: Arc::new(StubThumbnailCache),
     };

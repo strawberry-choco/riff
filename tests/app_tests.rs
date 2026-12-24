@@ -9552,7 +9552,6 @@ mod replaygain_mirror_tests {
             Box::new(MockMetadataWriter::recording()),
             Box::new(queries),
             Box::new(mutations.clone()),
-            riff_library::app::decode_lane::DecodeLane::new(),
         );
 
         let report = pass.run(

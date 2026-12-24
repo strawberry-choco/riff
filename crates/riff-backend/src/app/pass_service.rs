@@ -9,7 +9,7 @@
 //! this worker's to interleave.
 
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, unbounded};
-use riff_library::app::decode_lane::DecodeLane;
+use riff_library::app::decode_lane::{DecodeLane, LaneAbort};
 use riff_library::app::replaygain_pass::{PassCommand, PassReport, ReplayGainPass};
 use riff_library::app::traits::{LoudnessAnalyzer, ReplayGainWriter};
 use riff_persistence::store::{LibraryMutationStore, LibraryQueryStore};
@@ -47,8 +47,8 @@ impl PassWorkerLevers {
 }
 
 /// The `ReplayGain` Pass service's ports: the analyzer, tag writer, Library
-/// query and mutation ports, and the decode lane shared with the Fingerprint
-/// Pass.
+/// query and mutation ports, and the decode lane shared by the library-wide
+/// passes.
 pub struct PassServicePorts {
     /// Measures each Track's integrated loudness.
     pub analyzer: Box<dyn LoudnessAnalyzer + Send>,
@@ -155,9 +155,22 @@ impl PassService {
                 running,
                 progress,
                 stop,
-                pass: ReplayGainPass::new(analyzer, writer, queries, mutations, decode_lane),
+                decode_lane,
+                pass: ReplayGainPass::new(analyzer, writer, queries, mutations),
             },
         )
+    }
+}
+
+/// Whether a pass command decodes more than one Track and so must hold the
+/// shared decode lane. A targeted Track command never takes the lane, so it
+/// can run while another pass is decoding.
+fn takes_decode_lane(command: &PassCommand) -> bool {
+    match command {
+        PassCommand::Track(_) => false,
+        PassCommand::AlbumAggregate { .. }
+        | PassCommand::AlbumTracks { .. }
+        | PassCommand::LibraryWide { .. } => true,
     }
 }
 
@@ -169,12 +182,18 @@ pub struct PassWorker {
     running: Arc<AtomicBool>,
     progress: Arc<Mutex<(usize, usize)>>,
     stop: Arc<AtomicBool>,
+    decode_lane: DecodeLane,
     pass: ReplayGainPass,
 }
 
 impl PassWorker {
     /// Serve pass commands until the stop lever is raised or the front end
     /// disconnects.
+    ///
+    /// A library-wide or album-wide command takes the shared decode lane and
+    /// holds it for the whole run; a targeted Track command does not take
+    /// the lane. Waiting for the lane observes stop and cancel, so a pass
+    /// cancelled or stopping while it waits returns promptly.
     pub fn run(mut self) {
         while !self.stop.load(Ordering::Relaxed) {
             match self.request_rx.recv_timeout(WORKER_POLL) {
@@ -190,9 +209,31 @@ impl PassWorker {
                     // A fresh pass starts uncancelled — a cancel that landed
                     // between submit and start must not eat it.
                     self.cancel.store(false, Ordering::Relaxed);
-                    let report = self.pass.run(&command, &self.cancel, |done, total| {
-                        *self.progress.lock_or_recover() = (done, total);
-                    });
+                    let report = if takes_decode_lane(&command) {
+                        let lane = self.decode_lane.clone();
+                        match lane.acquire_interruptible(&self.stop, &self.cancel) {
+                            Ok(guard) => {
+                                let report =
+                                    self.pass.run(&command, &self.cancel, |done, total| {
+                                        *self.progress.lock_or_recover() = (done, total);
+                                    });
+                                drop(guard);
+                                report
+                            }
+                            Err(LaneAbort::Cancelled) => PassReport {
+                                cancelled: true,
+                                ..PassReport::default()
+                            },
+                            Err(LaneAbort::Stopped) => {
+                                self.running.store(false, Ordering::Relaxed);
+                                break;
+                            }
+                        }
+                    } else {
+                        self.pass.run(&command, &self.cancel, |done, total| {
+                            *self.progress.lock_or_recover() = (done, total);
+                        })
+                    };
                     self.running.store(false, Ordering::Relaxed);
                     let _ = self.outcome_tx.send(report);
                 }
@@ -210,7 +251,9 @@ mod tests {
     use riff_library::app::traits::{ReplayGainTags, TrackLoudness};
     use riff_persistence::test_support::{StubLibraryMutationStore, StubLibraryQueryStore};
     use riff_persistence::track::{Track, TrackId, TrackMetadata};
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::AtomicUsize;
+    use std::sync::mpsc;
     use std::thread;
     use std::time::{Duration, Instant};
 
@@ -320,12 +363,143 @@ mod tests {
     /// Poll until the worker settles the outcome (bounded, so a broken seam
     /// fails the test instead of hanging it).
     fn wait_outcome(service: &PassService) -> PassReport {
-        let deadline = Instant::now() + Duration::from_secs(5);
+        wait_outcome_within(service, Duration::from_secs(5))
+    }
+
+    fn wait_outcome_within(service: &PassService, timeout: Duration) -> PassReport {
+        let deadline = Instant::now() + timeout;
         loop {
             if let Some(report) = service.poll() {
                 return report;
             }
             assert!(Instant::now() < deadline, "the pass never settled");
+            thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    /// What the lane tests' analyzers record across workers: active and peak
+    /// concurrency, and total measurements.
+    #[derive(Default)]
+    struct AnalyzerProbe {
+        active: AtomicUsize,
+        peak: AtomicUsize,
+        calls: AtomicUsize,
+    }
+
+    /// An analyzer that counts concurrent calls and, when gated, blocks until
+    /// the test releases it so a pass can hold the shared lane on demand.
+    struct ProbeAnalyzer {
+        probe: Arc<AnalyzerProbe>,
+        gate: Option<Arc<Mutex<mpsc::Receiver<()>>>>,
+    }
+
+    impl ProbeAnalyzer {
+        fn new(probe: Arc<AnalyzerProbe>) -> Self {
+            Self { probe, gate: None }
+        }
+
+        fn gated(probe: Arc<AnalyzerProbe>, gate: mpsc::Receiver<()>) -> Self {
+            Self {
+                probe,
+                gate: Some(Arc::new(Mutex::new(gate))),
+            }
+        }
+    }
+
+    impl LoudnessAnalyzer for ProbeAnalyzer {
+        fn measure_track(&self, _path: &Path) -> Result<TrackLoudness, LibraryError> {
+            let active = self.probe.active.fetch_add(1, Ordering::SeqCst) + 1;
+            self.probe.peak.fetch_max(active, Ordering::SeqCst);
+            self.probe.calls.fetch_add(1, Ordering::SeqCst);
+            if let Some(gate) = &self.gate {
+                let _ = gate.lock_or_recover().recv();
+            }
+            self.probe.active.fetch_sub(1, Ordering::SeqCst);
+            Ok(TrackLoudness {
+                track_gain_db: -6.0,
+                track_peak: 0.5,
+            })
+        }
+    }
+
+    struct SpawnedPass {
+        service: PassService,
+        cancel: Arc<AtomicBool>,
+        stop: Arc<AtomicBool>,
+        done: mpsc::Receiver<()>,
+        handle: thread::JoinHandle<()>,
+    }
+
+    impl SpawnedPass {
+        fn stop(self) {
+            self.stop.store(true, Ordering::Relaxed);
+            self.done
+                .recv_timeout(Duration::from_secs(5))
+                .expect("the worker stops promptly");
+            self.handle.join().expect("the worker ends cleanly");
+        }
+    }
+
+    /// Spawn one real worker over fake ports sharing `lane`.
+    fn spawn_pass(
+        lane: DecodeLane,
+        analyzer: Box<dyn LoudnessAnalyzer + Send>,
+        queries: Box<dyn LibraryQueryStore + Send>,
+    ) -> SpawnedPass {
+        let stop = Arc::new(AtomicBool::new(false));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let progress = Arc::new(Mutex::new((0, 0)));
+        let (service, worker) = PassService::new(
+            PassServicePorts {
+                analyzer,
+                writer: Box::new(FakeWriter),
+                queries,
+                mutations: Box::new(StubLibraryMutationStore::default()),
+                decode_lane: lane,
+            },
+            PassWorkerLevers::new(
+                Arc::clone(&stop),
+                Arc::clone(&cancel),
+                Arc::clone(&progress),
+            ),
+        );
+        let (done_tx, done_rx) = mpsc::channel();
+        let handle = thread::spawn(move || {
+            worker.run();
+            let _ = done_tx.send(());
+        });
+        SpawnedPass {
+            service,
+            cancel,
+            stop,
+            done: done_rx,
+            handle,
+        }
+    }
+
+    fn library_wide_command() -> PassCommand {
+        PassCommand::LibraryWide {
+            track_values: true,
+            album_values: false,
+            force: false,
+        }
+    }
+
+    fn wait_for_calls(probe: &AnalyzerProbe, calls: usize) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while probe.calls.load(Ordering::SeqCst) < calls {
+            assert!(
+                Instant::now() < deadline,
+                "the pass never reached the analyzer"
+            );
+            thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    fn wait_until_running(service: &PassService) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !service.is_running() {
+            assert!(Instant::now() < deadline, "the pass never started");
             thread::sleep(Duration::from_millis(2));
         }
     }
@@ -421,5 +595,237 @@ mod tests {
         stop.store(true, Ordering::Relaxed);
         handle.join().expect("an idle worker ends on the lever");
         let _ = service;
+    }
+
+    #[test]
+    fn two_library_wide_passes_never_overlap_on_the_shared_lane() {
+        let lane = DecodeLane::new();
+        let probe = Arc::new(AnalyzerProbe::default());
+        let (release_tx, release_rx) = mpsc::channel();
+        let holder = spawn_pass(
+            lane.clone(),
+            Box::new(ProbeAnalyzer::gated(Arc::clone(&probe), release_rx)),
+            Box::new(library_of(1)),
+        );
+        holder.service.submit(library_wide_command());
+        wait_for_calls(&probe, 1);
+
+        let second = spawn_pass(
+            lane,
+            Box::new(ProbeAnalyzer::new(Arc::clone(&probe))),
+            Box::new(library_of(1)),
+        );
+        second.service.submit(library_wide_command());
+        wait_until_running(&second.service);
+        thread::sleep(Duration::from_millis(50));
+        assert_eq!(
+            probe.calls.load(Ordering::SeqCst),
+            1,
+            "the second library-wide pass waits for the held lane"
+        );
+        assert_eq!(
+            probe.peak.load(Ordering::SeqCst),
+            1,
+            "library-wide passes never decode concurrently"
+        );
+
+        release_tx.send(()).expect("release the first pass");
+        assert_eq!(wait_outcome(&holder.service).measured, 1);
+        assert_eq!(wait_outcome(&second.service).measured, 1);
+        assert_eq!(probe.calls.load(Ordering::SeqCst), 2);
+        assert_eq!(
+            probe.peak.load(Ordering::SeqCst),
+            1,
+            "the second pass only starts after the first returns"
+        );
+        holder.stop();
+        second.stop();
+    }
+
+    #[test]
+    fn cancelling_a_pass_while_it_waits_for_the_lane_returns_promptly() {
+        let lane = DecodeLane::new();
+        let probe = Arc::new(AnalyzerProbe::default());
+        let (release_tx, release_rx) = mpsc::channel();
+        let holder = spawn_pass(
+            lane.clone(),
+            Box::new(ProbeAnalyzer::gated(Arc::clone(&probe), release_rx)),
+            Box::new(library_of(1)),
+        );
+        holder.service.submit(library_wide_command());
+        wait_for_calls(&probe, 1);
+
+        let waiting = spawn_pass(
+            lane,
+            Box::new(ProbeAnalyzer::new(Arc::clone(&probe))),
+            Box::new(library_of(1)),
+        );
+        waiting.service.submit(library_wide_command());
+        wait_until_running(&waiting.service);
+
+        let cancelled_at = Instant::now();
+        waiting.cancel.store(true, Ordering::Relaxed);
+        let report = wait_outcome_within(&waiting.service, Duration::from_secs(1));
+        assert!(
+            report.cancelled,
+            "a pass cancelled while waiting reports cancelled"
+        );
+        assert_eq!(report.measured, 0);
+        assert!(
+            cancelled_at.elapsed() < Duration::from_secs(1),
+            "the cancelled pass returned while the lane stayed held"
+        );
+        assert_eq!(
+            probe.calls.load(Ordering::SeqCst),
+            1,
+            "the cancelled pass never decoded"
+        );
+
+        release_tx.send(()).expect("release the holder");
+        assert_eq!(wait_outcome(&holder.service).measured, 1);
+        holder.stop();
+        waiting.stop();
+    }
+
+    #[test]
+    fn stopping_a_worker_while_it_waits_for_the_lane_ends_promptly() {
+        let lane = DecodeLane::new();
+        let probe = Arc::new(AnalyzerProbe::default());
+        let (release_tx, release_rx) = mpsc::channel();
+        let holder = spawn_pass(
+            lane.clone(),
+            Box::new(ProbeAnalyzer::gated(Arc::clone(&probe), release_rx)),
+            Box::new(library_of(1)),
+        );
+        holder.service.submit(library_wide_command());
+        wait_for_calls(&probe, 1);
+
+        let waiting = spawn_pass(
+            lane,
+            Box::new(ProbeAnalyzer::new(Arc::clone(&probe))),
+            Box::new(library_of(1)),
+        );
+        waiting.service.submit(library_wide_command());
+        wait_until_running(&waiting.service);
+
+        waiting.stop.store(true, Ordering::Relaxed);
+        waiting
+            .done
+            .recv_timeout(Duration::from_secs(1))
+            .expect("the stopped worker returns while the lane stays held");
+        waiting.handle.join().expect("the worker ends cleanly");
+        assert!(
+            waiting.service.poll().is_none(),
+            "a stopped pass does not settle a report"
+        );
+        assert_eq!(
+            probe.calls.load(Ordering::SeqCst),
+            1,
+            "the stopped pass never decoded"
+        );
+
+        release_tx.send(()).expect("release the holder");
+        assert_eq!(wait_outcome(&holder.service).measured, 1);
+        holder.stop();
+    }
+
+    #[test]
+    fn a_targeted_track_command_proceeds_while_the_lane_is_held() {
+        let lane = DecodeLane::new();
+        let holder_probe = Arc::new(AnalyzerProbe::default());
+        let (release_tx, release_rx) = mpsc::channel();
+        let holder = spawn_pass(
+            lane.clone(),
+            Box::new(ProbeAnalyzer::gated(Arc::clone(&holder_probe), release_rx)),
+            Box::new(library_of(1)),
+        );
+        holder.service.submit(library_wide_command());
+        wait_for_calls(&holder_probe, 1);
+
+        let targeted_probe = Arc::new(AnalyzerProbe::default());
+        let targeted = spawn_pass(
+            lane,
+            Box::new(ProbeAnalyzer::new(Arc::clone(&targeted_probe))),
+            Box::new(library_of(1)),
+        );
+        targeted
+            .service
+            .submit(PassCommand::Track(TrackId("music/t00.flac".to_string())));
+        let report = wait_outcome_within(&targeted.service, Duration::from_secs(1));
+        assert_eq!(report.measured, 1);
+        assert!(!report.cancelled);
+        assert_eq!(
+            targeted_probe.calls.load(Ordering::SeqCst),
+            1,
+            "the targeted Track command does not wait for the decode lane"
+        );
+
+        release_tx.send(()).expect("release the holder");
+        assert_eq!(wait_outcome(&holder.service).measured, 1);
+        holder.stop();
+        targeted.stop();
+    }
+
+    #[test]
+    fn album_wide_commands_wait_for_the_lane() {
+        let album_track = Track::fresh_scan(
+            TrackId("music/a1.flac".to_string()),
+            PathBuf::from("music/a1.flac"),
+            TrackMetadata::default(),
+            Some(Duration::from_secs(10)),
+            None,
+            None,
+            None,
+        );
+        let commands = [
+            PassCommand::AlbumAggregate {
+                album_artist: "Artist".to_string(),
+                album_title: "Album".to_string(),
+            },
+            PassCommand::AlbumTracks {
+                album_artist: "Artist".to_string(),
+                album_title: "Album".to_string(),
+            },
+        ];
+        for command in commands {
+            let lane = DecodeLane::new();
+            let holder_probe = Arc::new(AnalyzerProbe::default());
+            let (release_tx, release_rx) = mpsc::channel();
+            let holder = spawn_pass(
+                lane.clone(),
+                Box::new(ProbeAnalyzer::gated(Arc::clone(&holder_probe), release_rx)),
+                Box::new(library_of(1)),
+            );
+            holder.service.submit(library_wide_command());
+            wait_for_calls(&holder_probe, 1);
+
+            let album_probe = Arc::new(AnalyzerProbe::default());
+            let track_for_get = album_track.clone();
+            let track_for_album = album_track.clone();
+            let queries = StubLibraryQueryStore::new(move |id| {
+                (id == &track_for_get.id).then(|| track_for_get.clone())
+            })
+            .with_album_tracks(move |_, _| vec![track_for_album.clone()]);
+            let album = spawn_pass(
+                lane,
+                Box::new(ProbeAnalyzer::new(Arc::clone(&album_probe))),
+                Box::new(queries),
+            );
+            album.service.submit(command);
+            wait_until_running(&album.service);
+            thread::sleep(Duration::from_millis(50));
+            assert_eq!(
+                album_probe.calls.load(Ordering::SeqCst),
+                0,
+                "an album-wide command waits for the held lane"
+            );
+
+            release_tx.send(()).expect("release the holder");
+            assert_eq!(wait_outcome(&album.service).measured, 1);
+            assert_eq!(album_probe.calls.load(Ordering::SeqCst), 1);
+            assert_eq!(wait_outcome(&holder.service).measured, 1);
+            holder.stop();
+            album.stop();
+        }
     }
 }

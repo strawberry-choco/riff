@@ -385,9 +385,10 @@ impl FingerprintWorker {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::pass_service::{PassService, PassServicePorts, Passes};
     use riff_infra::store::SqliteStore;
     use riff_library::app::errors::LibraryError;
-    use riff_library::app::replaygain_pass::{PassCommand, ReplayGainPass};
+    use riff_library::app::replaygain_pass::{PassCommand, PassReport};
     use riff_library::app::store::{
         FingerprintMutationStore, FingerprintQueryStore, LibraryMutationStore, StoreError,
         StoreMaintenance,
@@ -553,6 +554,20 @@ mod tests {
                 return report;
             }
             assert!(Instant::now() < deadline, "the pass never settled");
+            thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    fn wait_pass_outcome(service: &PassService) -> PassReport {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(report) = service.poll() {
+                return report;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the ReplayGain pass never settled"
+            );
             thread::sleep(Duration::from_millis(2));
         }
     }
@@ -1047,33 +1062,29 @@ mod tests {
         let (entered_tx, entered_rx) = std::sync::mpsc::channel();
         let (release_tx, release_rx) = std::sync::mpsc::channel();
 
-        // The ReplayGain service, holding the shared lane.
+        // The ReplayGain service and its worker, holding the shared lane.
         let rg_stop = Arc::new(AtomicBool::new(false));
         let rg_cancel = Arc::new(AtomicBool::new(false));
+        let rg_progress = Arc::new(Mutex::new((0, 0)));
         let analyzer = BlockingAnalyzer {
             entered: Arc::new(Mutex::new(Some(entered_tx))),
             release: Arc::new(Mutex::new(Some(release_rx))),
         };
-        let mut rg_pass = ReplayGainPass::new(
-            Box::new(analyzer),
-            Box::new(NoopWriter),
-            Box::new(library_of(1)),
-            Box::new(StubLibraryMutationStore::default()),
-            lane.clone(),
+        let (rg_service, rg_worker) = PassService::new(
+            PassServicePorts {
+                analyzer: Box::new(analyzer),
+                writer: Box::new(NoopWriter),
+                queries: Box::new(library_of(1)),
+                mutations: Box::new(StubLibraryMutationStore::default()),
+                decode_lane: lane.clone(),
+            },
+            PassWorkerLevers::new(Arc::clone(&rg_stop), Arc::clone(&rg_cancel), rg_progress),
         );
-        let rg_cancel_worker = Arc::clone(&rg_cancel);
-        let rg_handle = thread::spawn(move || {
-            // Mirror the worker's one-command loop with the shared cancel
-            // flag, so the ReplayGain pass holds the lane while it decodes.
-            rg_pass.run(
-                &PassCommand::LibraryWide {
-                    track_values: true,
-                    album_values: false,
-                    force: false,
-                },
-                &rg_cancel_worker,
-                |_, _| {},
-            );
+        let rg_handle = thread::spawn(move || rg_worker.run());
+        rg_service.submit(PassCommand::LibraryWide {
+            track_values: true,
+            album_values: false,
+            force: false,
         });
 
         // Wait until the ReplayGain pass is inside its decode.
@@ -1116,7 +1127,8 @@ mod tests {
         );
 
         release_tx.send(()).expect("release the ReplayGain decode");
-        rg_handle.join().expect("the ReplayGain pass ends");
+        let rg_report = wait_pass_outcome(&rg_service);
+        assert_eq!(rg_report.measured, 1);
         let report = wait_outcome(&service);
         assert_eq!(report.fingerprinted, 1);
         assert_eq!(calls.lock().unwrap().len(), 1);
@@ -1124,5 +1136,8 @@ mod tests {
         fp_stop.store(true, Ordering::Relaxed);
         fp_handle.join().expect("the worker ends cleanly");
         rg_stop.store(true, Ordering::Relaxed);
+        rg_handle
+            .join()
+            .expect("the ReplayGain worker ends cleanly");
     }
 }

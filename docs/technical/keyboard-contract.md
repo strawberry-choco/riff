@@ -34,7 +34,8 @@ one traversal position, a `Slot`:
   plan's index (`model::stage_plan_parts`); a single-listing stage (All Tracks,
   a playlist, a smart list, the folder tree, a Duplicate Group's Tracks) uses
   column 0.
-- `RightRail(row)` — the right rail's single Properties tab (`row` is 0).
+- `RightRail(row)` — the right rail's two tabs in fixed order: row 0 is
+  Properties and row 1 is Fidelity.
 - `Queue(row)` — a row of Up Next. Row 0 is the pinned current track; row
   `n > 0` is upcoming-window position `n - 1`, exactly the position the row's
   promote/remove press passes.
@@ -42,7 +43,7 @@ one traversal position, a `Slot`:
 The chrome is an availability vector, not a fixed count: `Stop` exists only in
 advanced mode, `Queue` only while the queue toggle renders (every screen but
 Now Playing), and `Toast` only while the toast stack has a card. The rail tabs
-and the right-rail tab are always present; the pane-row segment has zero rows
+and the right-rail tabs are always present; the pane-row segment has zero rows
 while the left pane is folded, and the stage's rows follow the active Tool tab's
 stage. A step enumerates the shape, so an unavailable control or hidden row is
 never a dead landing.
@@ -66,26 +67,28 @@ column while the pane is folded. Pane Left returns to the rail (row clamped);
 pane Right enters the stage's last non-empty column. Stage Left moves to the
 previous non-empty column, or the pane when it is open, or the rail when it is
 folded; Stage Right moves to the next non-empty column, otherwise the right
-rail's Properties tab. RightRail Left returns to the stage's last non-empty
-column, else the pane or rail; RightRail Right returns to the chrome. Queue
-Left returns to the pane when it has rows, else the rail, else the chrome;
-Queue Right returns to the chrome. The folder tree owns Left/Right before this
-generic walk: Right expands a collapsed folder or enters its first child, Left
-collapses an expanded folder or climbs to its parent.
+rail's first tab (`RightRail(0)`, Properties). RightRail Left returns to the
+stage's last non-empty column, else the left pane when it has rows, else the
+left rail, else the chrome; RightRail Right returns to the chrome. Up and Down
+on the right rail walk both tabs in fixed order and wrap between Properties and
+Fidelity. Queue Left returns to the pane when it has rows, else the rail, else
+the chrome; Queue Right returns to the chrome. The folder tree owns Left/Right
+before this generic walk: Right expands a collapsed folder or enters its first
+child, Left collapses an expanded folder or climbs to its parent.
 
 ### Clamp and normalize
 
 `shape(state)` reads the same signals the surfaces render from, and one
 `normalize_focus` effect (in `shell/layout.rs`) maps the cursor onto the live
 shape whenever anything that can change it moves: nav/view, the active left
-tab, the pane fold, the left-tool order, the right-rail tab, search, queue
+tab, the pane fold, the left-tool order, the active right tab, search, queue
 open, list totals, playlist and smart-list detail, Duplicate Groups and their
 selection, folder expansion, the folder target cache and the custom-list total.
 Rules:
 
 - an unavailable chrome slot becomes the nearest available one;
-- a rail tab past the end clamps to the last tab; the right-rail tab clamps to
-  its one slot;
+- a rail tab past the end clamps to the last tab; a right-rail tab past the end
+  clamps to the last tab (`RightRail(1)`, Fidelity);
 - a sidebar row past the end clamps to the last row; folding the left pane
   clears the pane-row count to zero, so a cursor standing there clears;
 - a stage column or row past the end clamps; an empty column is skipped, never
@@ -131,10 +134,13 @@ context menus render the platform's own label from the same keystroke.
 | ? | Open keyboard shortcuts |
 | Esc | Dismiss the topmost layer |
 | Ctrl+U | Open Up Next and focus the queue |
-| Ctrl+I | Show or hide Properties |
+| Ctrl+I | Show or hide Properties: with Properties active, toggle the right pane; with Fidelity active, activate Properties and open the pane |
 | Ctrl+B | Show or hide the left pane |
 | Tab | Move to the next control and clear the cursor |
 | Shift+Tab | Move to the previous control and clear the cursor |
+
+The sheet's short label for Ctrl+I is `Show or hide Properties`; Ctrl+I always
+names Properties, even while Fidelity is the active right tab.
 
 F1 and `?` are bound under `When::Auto`: F-keys fire even while a text field
 has the keyboard focus, while `?` (`shift+/`) is an editing character there, so
@@ -173,7 +179,10 @@ Activation goes through one action table per region, and the keyboard calls
 the same functions the pointer press calls. Enter and Space on a focused left
 rail tab follow the click rules — an inactive tab activates, opens its pane if
 folded and lands its stage view; the active tab toggles only its pane — while
-Enter and Space on the right-rail tab toggle Properties. A focused chrome
+Enter and Space on a right-rail tab follow the same press rules as a click: an
+inactive tab becomes active, switches the shared right pane's content and opens
+the pane if folded; the active tab toggles only the shared right pane. Right-tab
+activation never changes the left tab, stage or selection. A focused chrome
 control never falls through to global playback.
 
 ### Lists
@@ -255,13 +264,13 @@ and reads untracked state:
 6. **The search field and query** — clears the session query and the field's
    visible text (the field is keyed on `search_epoch`, so the native input is
    remounted empty), restoring the full listing.
-7. **Now Playing, Duplicates, Settings, the smart-list editor, Properties** —
-   each screen's dismissal. Now Playing closes to the active left tab's view;
-   Duplicates and Settings return to the previously active navigation tab
-   (Library when none) without changing the pane's fold state; the smart-list
-   editor asks through its discard band when dirty; Properties closes only when
-   it is open and showing a supported readout, so a placeholder-only pane stays
-   open — its rail tab or Ctrl+I folds it.
+7. **Now Playing, Duplicates, Settings, the smart-list editor, the active right
+   pane** — each screen's dismissal. Now Playing closes to the active left
+   tab's view; Duplicates and Settings return to the previously active navigation
+   tab (Library when none) without changing the pane's fold state; the smart-list
+   editor asks through its discard band when dirty; the active right pane closes
+   only when it is open and shows a readout (Properties) or a report (Fidelity),
+   so a placeholder-only pane stays open — its rail tab or Ctrl+I folds it.
 8. **The traversal cursor** — cleared last.
 
 The field's own key handling is not a second dispatcher: the search input has
@@ -382,8 +391,8 @@ violet in dark and light, gold in high contrast.
    returns to the opener and the next Enter acts on the same chrome slot or
    control. The traversal cursor did not move.
 5. **Ring geometry.** Arrow-step across the chrome, the left rail, the left
-   pane's rows, a stage row, the right rail and an Up Next row: the same ring
-   paints and no control shifts by a pixel (the 1 px border is reserved at
+   pane's rows, a stage row, both right-rail tabs and an Up Next row: the same
+   ring paints and no control shifts by a pixel (the 1 px border is reserved at
    rest). Tab through a settings switch, a sort header, a tag field and the
    seek slider: the same ring paints.
 6. **High contrast.** Switch to a high-contrast theme: the ring is gold and
@@ -393,8 +402,9 @@ violet in dark and light, gold in high contrast.
    Escape (menu closes only); open the sheet over Up Next and press Escape
    (sheet closes, queue stays); arm the playlist delete band and press Escape
    (band closes, header stays); open the tag editor and press Escape (editor
-   cancels, Properties stays); press Escape again (Properties closes); with a
-   placeholder-only Properties pane open, Escape leaves it open (its tab or
+   cancels, Properties stays); press Escape again (the right pane closes); with
+   a Fidelity report showing, Escape folds the right pane; with a placeholder-only
+   Properties or Fidelity pane open, Escape leaves it open (its rail tab or
    Ctrl+I folds it); type in search and press Escape (query and visible text
    clear, listing restores); from Duplicates or Settings, Escape returns to
    the previously active tab; with nothing else open, Escape clears the cursor.
@@ -421,9 +431,16 @@ violet in dark and light, gold in high contrast.
     left tab past a few points and release inside the rail: a 2 px amber
     insertion mark tracks the gap, the order commits once, and Escape mid-drag
     restores it; Alt+Up/Down on a focused tab moves it one slot. Ctrl+B toggles
-    the left pane; Ctrl+I toggles Properties (starts folded, shows
-    `Select track` when empty, updates on selection only while open, and stays
-    open across resize; both panes open at 800×600 leave a 140 px stage).
+    the left pane; Ctrl+I names Properties (starts folded, shows `Select track`
+    when empty, updates on selection only while open, and stays open across
+    resize; both panes open at 800×600 leave a 140 px stage): with Properties
+    active it toggles the right pane, and with Fidelity active it activates
+    Properties and opens the pane. The right rail holds Properties then Fidelity
+    in fixed order with no reordering: clicking the inactive tab switches the
+    shared pane and opens it if folded, clicking the active tab folds or unfolds
+    only the pane, and switching right tabs leaves the left tab, stage and
+    selection alone. Up/Down on the right rail walks and wraps both tabs;
+    Enter/Space follows the same press rules.
 
 ### Platform notes
 

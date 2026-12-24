@@ -331,3 +331,41 @@ impl Palette {
         }
     }
 }
+
+/// The Fidelity spectrogram's monochrome ink ramp: `0` is [`Palette::surface_2`]
+/// (the quiet floor) and `255` is [`Palette::ink`] (full scale), interpolated
+/// linearly per RGB channel so the data area stays neutral in every appearance
+/// mode and High Contrast variant. Returns straight RGBA bytes for
+/// [`nsh_core::element::ImageSrc::rgba`].
+#[must_use]
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "the interpolated channel is clamped to 0..=255 before the cast"
+)]
+pub fn spectrogram_ramp(palette: &Palette, value: u8) -> [u8; 4] {
+    let t = f32::from(value) / 255.0;
+    let low = palette.surface_2.to_rgb();
+    let high = palette.ink.to_rgb();
+    let channel =
+        |a: f32, b: f32| -> u8 { ((a + (b - a) * t) * 255.0).round().clamp(0.0, 255.0) as u8 };
+    [
+        channel(low.r, high.r),
+        channel(low.g, high.g),
+        channel(low.b, high.b),
+        255,
+    ]
+}
+
+/// [`spectrogram_ramp`] as an [`Hsla`] for the legend swatches, so the
+/// legend and the image pixels read the same ramp rule.
+#[must_use]
+pub fn spectrogram_ink(palette: &Palette, value: u8) -> Hsla {
+    let [r, g, b, a] = spectrogram_ramp(palette, value);
+    Hsla::from(nsh_core::color::Rgba {
+        r: f32::from(r) / 255.0,
+        g: f32::from(g) / 255.0,
+        b: f32::from(b) / 255.0,
+        a: f32::from(a) / 255.0,
+    })
+}

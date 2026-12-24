@@ -203,6 +203,20 @@ pub const TOOLTIP_MAX_W: f32 = 220.0;
 /// The widest an empty state's title or hint wraps: 360 px, so a first-run
 /// sentence stays a signpost rather than a paragraph across the stage.
 pub const EMPTY_TEXT_MAX_W: f32 = 360.0;
+// --- Fidelity pane -----------------------------------------------------------
+
+/// Height of the spectrogram's still image box: the 1024 x 256 grid scales
+/// to the pane's inner width at this height instead of widening the frame.
+pub const FIDELITY_SPECTROGRAM_H: f32 = 128.0;
+/// Width of the spectrogram's frequency-axis column on the left.
+pub const FIDELITY_AXIS_W: f32 = 48.0;
+/// Height of the spectrogram's level legend bar.
+pub const FIDELITY_LEGEND_H: f32 = 8.0;
+/// Height of the loudness distribution's 120-bar field.
+pub const FIDELITY_HISTOGRAM_H: f32 = 64.0;
+/// Gap between adjacent loudness-distribution bars.
+pub const FIDELITY_HISTOGRAM_GAP: f32 = 1.0;
+
 /// Height of a track-listing row, and the row estimate the virtual list
 /// lays unmeasured rows out with (the plan's N6 line).
 pub const ROW_H: f32 = 44.0;

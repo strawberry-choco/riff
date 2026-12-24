@@ -275,9 +275,13 @@ pub(crate) fn activate_right_tab(model: Stored<UiModel>, state: UiState, tab: Ri
         toggle(model, state);
         return;
     }
+    let leaving_fidelity = state.right_tab.get_untracked() == RightTab::Fidelity;
     state.right_tab.set(tab);
     if !state.properties_open.get_untracked() {
         state.properties_open.set(true);
+    }
+    if leaving_fidelity {
+        crate::bridge::fidelity::drop_visuals(model, state);
     }
     crate::shell::tool_tabs::persist_layout(model, state);
 }
@@ -311,6 +315,7 @@ pub(crate) fn toggle_properties(model: Stored<UiModel>, state: UiState) {
     }
     state.right_tab.set(RightTab::Properties);
     state.properties_open.set(true);
+    crate::bridge::fidelity::drop_visuals(model, state);
     crate::shell::tool_tabs::persist_layout(model, state);
 }
 
@@ -322,6 +327,9 @@ pub(crate) fn open(model: Stored<UiModel>, state: UiState) {
     let showing_properties = state.right_tab.get_untracked() == RightTab::Properties;
     let open = state.properties_open.get_untracked();
     if !showing_properties || !open {
+        if !showing_properties {
+            crate::bridge::fidelity::drop_visuals(model, state);
+        }
         state.right_tab.set(RightTab::Properties);
         state.properties_open.set(true);
         crate::shell::tool_tabs::persist_layout(model, state);
@@ -333,10 +341,25 @@ pub(crate) fn open(model: Stored<UiModel>, state: UiState) {
 /// stage. Settings, Now Playing and the Smart Playlist editor always show
 /// their placeholder.
 pub(crate) fn supports_right_pane(state: UiState) -> bool {
-    if state.smart_editing.get() || state.nav.get().view_mode != ViewMode::Library {
-        return false;
-    }
-    state.left_tab.get() != LeftTab::Settings
+    supports_right_pane_state(
+        state.smart_editing.get(),
+        state.nav.get().view_mode,
+        state.left_tab.get(),
+    )
+}
+
+/// [`supports_right_pane`]'s rule over untracked reads, for the pump's
+/// per-tick reconciliation (a pump tick subscribes to nothing).
+pub(crate) fn supports_right_pane_untracked(state: UiState) -> bool {
+    supports_right_pane_state(
+        state.smart_editing.get_untracked(),
+        state.nav.get_untracked().view_mode,
+        state.left_tab.get_untracked(),
+    )
+}
+
+fn supports_right_pane_state(smart_editing: bool, view_mode: ViewMode, left_tab: LeftTab) -> bool {
+    !smart_editing && view_mode == ViewMode::Library && left_tab != LeftTab::Settings
 }
 
 /// The column: the header strip over the scrolling readout. The body keeps
@@ -451,6 +474,7 @@ pub(crate) fn close(model: Stored<UiModel>, state: UiState) {
     tag_editor::cancel(model);
     if state.properties_open.get_untracked() {
         state.properties_open.set(false);
+        crate::bridge::fidelity::drop_visuals(model, state);
         crate::shell::tool_tabs::persist_layout(model, state);
     }
 }
@@ -711,7 +735,7 @@ fn tag_row(palette: Signal<crate::theme::Palette>, row: TagRow) -> impl IntoElem
 /// row's line. A surface riff draws is flat — a `Lamp Wash` panel with a
 /// hairline edge and no shadow — and it wraps at [`tokens::TOOLTIP_MAX_W`]
 /// rather than stretching the inspector.
-fn bubble(
+pub(crate) fn bubble(
     palette: Signal<crate::theme::Palette>,
     test_id: &'static str,
     value: String,
@@ -866,7 +890,7 @@ fn format_row(facts: &FidelityFacts) -> FidelityRow {
     }
 }
 
-fn format_facts(facts: &FidelityFacts) -> String {
+pub(crate) fn format_facts(facts: &FidelityFacts) -> String {
     let mut parts = Vec::with_capacity(4);
     parts.push(codec_label(&facts.codec).to_owned());
     if let Some(bits) = facts.bit_depth {
@@ -914,8 +938,8 @@ fn format_bitrate(bps: u64) -> String {
     }
 }
 
-fn format_sample_rate(rate: u32) -> String {
-    if rate % 1000 == 0 {
+pub(crate) fn format_sample_rate(rate: u32) -> String {
+    if rate.is_multiple_of(1000) {
         format!("{} kHz", rate / 1000)
     } else {
         format!("{:.1} kHz", f64::from(rate) / 1000.0)
@@ -978,17 +1002,23 @@ fn bandwidth_row(facts: &FidelityFacts) -> FidelityRow {
 }
 
 fn integrity_row(outcome: IntegrityOutcome) -> FidelityRow {
-    let (value, muted) = match outcome {
-        IntegrityOutcome::Verified => ("Checksum verified", false),
-        IntegrityOutcome::Mismatch => ("Checksum mismatch", false),
-        IntegrityOutcome::NoChecksum => ("No checksum", false),
-        IntegrityOutcome::NotApplicable => ("Not applicable", true),
-    };
+    let (value, muted) = integrity_words(outcome);
     FidelityRow {
         label: "Integrity",
         value: value.to_owned(),
         muted,
         tooltip: value.to_owned(),
+    }
+}
+
+/// The Integrity row's wording and muted state, shared by the Properties
+/// readout and the Fidelity pane so both surfaces say the same words.
+pub(crate) fn integrity_words(outcome: IntegrityOutcome) -> (&'static str, bool) {
+    match outcome {
+        IntegrityOutcome::Verified => ("Checksum verified", false),
+        IntegrityOutcome::Mismatch => ("Checksum mismatch", false),
+        IntegrityOutcome::NoChecksum => ("No checksum", false),
+        IntegrityOutcome::NotApplicable => ("Not applicable", true),
     }
 }
 

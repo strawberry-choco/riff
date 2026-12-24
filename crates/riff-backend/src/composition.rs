@@ -288,6 +288,7 @@ impl AppRuntime {
             library_mutation_store,
             library_query_store,
             fingerprint_query_store,
+            fidelity_store,
             changes_rx,
         ) = open_application_store(store_path)?;
 
@@ -311,6 +312,7 @@ impl AppRuntime {
             Box::new(library_query_store.clone()),
             Box::new(playlist_store.clone()),
             Box::new(fingerprint_query_store.clone()),
+            Box::new(fidelity_store),
         );
         session_views.set_fingerprint_algorithm_version(CURRENT_ALGORITHM_VERSION);
 
@@ -513,6 +515,7 @@ fn open_application_store(
         SqliteStore,
         SqliteStore,
         SqliteStore,
+        SqliteStore,
         crossbeam_channel::Receiver<crate::app::store::StoreChanged>,
     ),
     StoreError,
@@ -521,6 +524,7 @@ fn open_application_store(
         crossbeam_channel::unbounded::<crate::app::store::StoreChanged>();
     let store = SqliteStore::open_and_migrate(store_path, changes_tx)?;
     Ok((
+        store.clone(),
         store.clone(),
         store.clone(),
         store.clone(),

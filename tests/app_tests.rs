@@ -851,6 +851,7 @@ mod tests {
             Box::new(Arc::clone(&mock)),
             Box::new(crate::mocks::MockPlaylistStore::default()),
             Box::new(riff_persistence::test_support::StubFingerprintQueryStore::empty()),
+            Box::new(riff_persistence::test_support::StubFidelityStore::empty()),
         );
         let generation = mock.library_generation();
         (views, mock, generation)
@@ -1982,6 +1983,7 @@ mod tests {
             Box::new(Arc::clone(&mock)),
             Box::new(Arc::clone(&playlists)),
             Box::new(riff_persistence::test_support::StubFingerprintQueryStore::empty()),
+            Box::new(riff_persistence::test_support::StubFidelityStore::empty()),
         );
         let generation = mock.library_generation();
         let playlist_generation = playlists.playlist_generation();
@@ -2965,6 +2967,7 @@ mod tests {
             Box::new(Arc::new(Mutex::new(MockLibraryQueryStore::default()))),
             playlist_queries,
             Box::new(riff_persistence::test_support::StubFingerprintQueryStore::empty()),
+            Box::new(riff_persistence::test_support::StubFidelityStore::empty()),
         );
 
         // Fresh then cached: one listing per playlist generation.
@@ -2998,6 +3001,7 @@ mod tests {
             Box::new(Arc::new(Mutex::new(MockLibraryQueryStore::default()))),
             playlist_queries,
             Box::new(riff_persistence::test_support::StubFingerprintQueryStore::empty()),
+            Box::new(riff_persistence::test_support::StubFidelityStore::empty()),
         );
         assert_eq!(views.playlists().len(), 1);
 
@@ -6438,6 +6442,7 @@ mod playlist_projection_tests {
                 Box::new(store.clone()),
                 Box::new(playlist_queries),
                 Box::new(store.clone()),
+                Box::new(store.clone()),
             );
             Self {
                 dir,
@@ -7959,6 +7964,7 @@ mod browse_row_seam_tests {
             Box::new(Arc::clone(&mock)),
             Box::new(crate::mocks::MockPlaylistStore::default()),
             Box::new(riff_persistence::test_support::StubFingerprintQueryStore::empty()),
+            Box::new(riff_persistence::test_support::StubFidelityStore::empty()),
         );
         let generation = mock.library_generation();
         (views, mock, generation)
@@ -8651,6 +8657,7 @@ mod paged_listing_real_store_tests {
                 .expect("scratch store opens and migrates");
             let mutations = store.clone();
             let views = SessionViews::new(
+                Box::new(store.clone()),
                 Box::new(store.clone()),
                 Box::new(store.clone()),
                 Box::new(store.clone()),
@@ -9673,6 +9680,7 @@ mod custom_list_projection_tests {
             Box::new(Arc::clone(&mock)),
             playlist_queries,
             Box::new(riff_persistence::test_support::StubFingerprintQueryStore::empty()),
+            Box::new(riff_persistence::test_support::StubFidelityStore::empty()),
         );
         let library_generation = mock.library_generation();
         (views, mock, library_generation, playlist_generation)
@@ -10511,6 +10519,330 @@ mod custom_list_projection_tests {
         assert!(
             mock.lock().unwrap().custom_page_calls().is_empty(),
             "no query at all: the short-circuit is the tree's own, not a canned answer"
+        );
+    }
+}
+
+/// Ticket 05: the Fidelity Passport read seam and its change notice, driven
+/// by direct `SQLite` store writes. The seam returns the stored row only at
+/// the current analysis version, caches each answer on the fidelity and
+/// Library generations, refetches when either moves, and retries after a
+/// store error.
+mod fidelity_reads_tests {
+    use riff_backend::app::errors::StoreError;
+    use riff_backend::app::events::{BackendEvent, BackendEvents};
+    use riff_backend::app::store::{
+        FidelityStore, LibraryMutationStore, StoreChanged, StoreGeneration,
+    };
+    use riff_backend::app::views::{SessionViews, TrackFidelityRead};
+    use riff_backend::domain::TrackId;
+    use riff_infra::store::SqliteStore;
+    use riff_library::app::fidelity::FIDELITY_ANALYSIS_VERSION;
+    use riff_persistence::fidelity::{
+        AudioCodec, FidelityFacts, FidelityStatus, IntegrityOutcome, TrackFidelity,
+    };
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    /// Counting [`FidelityStore`] decorator: delegates to the real store
+    /// while counting `track_fidelity` reads and failing them on demand, so
+    /// the suite can tell a cached answer from a store hit and prove a failed
+    /// read is retried on the next call.
+    struct CountingFidelityStore {
+        inner: SqliteStore,
+        reads: Arc<AtomicUsize>,
+        fail_reads: Arc<AtomicBool>,
+    }
+
+    impl CountingFidelityStore {
+        fn new(inner: SqliteStore) -> (Self, Arc<AtomicUsize>, Arc<AtomicBool>) {
+            let reads = Arc::new(AtomicUsize::new(0));
+            let fail_reads = Arc::new(AtomicBool::new(false));
+            (
+                Self {
+                    inner,
+                    reads: Arc::clone(&reads),
+                    fail_reads: Arc::clone(&fail_reads),
+                },
+                reads,
+                fail_reads,
+            )
+        }
+    }
+
+    impl FidelityStore for CountingFidelityStore {
+        fn upsert_fidelity_batch(&self, rows: &[TrackFidelity]) -> Result<(), StoreError> {
+            self.inner.upsert_fidelity_batch(rows)
+        }
+
+        fn track_fidelity(&self, id: &TrackId) -> Result<Option<TrackFidelity>, StoreError> {
+            self.reads.fetch_add(1, Ordering::SeqCst);
+            if self.fail_reads.load(Ordering::SeqCst) {
+                return Err(StoreError::InvalidOperation("fidelity boom".to_string()));
+            }
+            self.inner.track_fidelity(id)
+        }
+
+        fn fidelity_generation(&self) -> StoreGeneration {
+            self.inner.fidelity_generation()
+        }
+    }
+
+    fn probe_track(path: &str, title: &str) -> riff_backend::domain::Track {
+        crate::test_utils::create_test_track_with_metadata(
+            path,
+            path,
+            "Fidelity Artist",
+            title,
+            "Fidelity Album",
+        )
+    }
+
+    fn ready_row(path: &str, analysis_version: u32) -> TrackFidelity {
+        TrackFidelity {
+            path: TrackId(path.to_string()),
+            analysis_version,
+            source_len: 10_000_000,
+            source_mtime_nanos: 1_700_000_000_000_000_000,
+            status: FidelityStatus::Ready,
+            error: None,
+            facts: Some(FidelityFacts {
+                codec: AudioCodec::Flac,
+                sample_rate: 96_000,
+                channels: 2,
+                bit_depth: Some(24),
+                bitrate_bps: None,
+                loudness_lufs: Some(-14.2),
+                true_peak_dbtp: Some(-0.4),
+                sample_peak_dbfs: Some(-0.9),
+                loudness_range_lu: Some(6.1),
+                plr_lu: Some(13.8),
+                clipped_samples: 12,
+                clipped_runs: 2,
+                bandwidth_hz: Some(21_400.0),
+                edge_db_per_octave: Some(17.5),
+                dead_zone_share: Some(0.0),
+                effective_bit_depth: Some(24),
+                expected_frames: Some(288_000_000),
+                decoded_frames: 288_000_000,
+                integrity: IntegrityOutcome::Verified,
+            }),
+            computed_at_nanos: 1,
+        }
+    }
+
+    fn failed_row(path: &str, analysis_version: u32, error: &str) -> TrackFidelity {
+        TrackFidelity {
+            path: TrackId(path.to_string()),
+            analysis_version,
+            source_len: 0,
+            source_mtime_nanos: 0,
+            status: FidelityStatus::Failed,
+            error: Some(error.to_string()),
+            facts: None,
+            computed_at_nanos: 2,
+        }
+    }
+
+    fn open_scratch() -> (tempfile::TempDir, SqliteStore) {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let (changes_tx, _changes_rx) = crossbeam_channel::unbounded::<StoreChanged>();
+        let store = SqliteStore::open_and_migrate(&dir.path().join("riff.sqlite3"), changes_tx)
+            .expect("scratch store opens");
+        (dir, store)
+    }
+
+    fn views_over(store: &SqliteStore, fidelity: CountingFidelityStore) -> SessionViews {
+        SessionViews::new(
+            Box::new(store.clone()),
+            Box::new(crate::mocks::MockPlaylistStore::default()),
+            Box::new(riff_persistence::test_support::StubFingerprintQueryStore::empty()),
+            Box::new(fidelity),
+        )
+    }
+
+    #[test]
+    fn track_fidelity_returns_the_current_row_and_none_for_missing_or_stale() {
+        let (_dir, mut store) = open_scratch();
+        let current = probe_track("/music/fidelity/current.flac", "Current");
+        let stale = probe_track("/music/fidelity/stale.flac", "Stale");
+        store
+            .apply_scan_batch(&[current.clone(), stale.clone()])
+            .expect("seed tracks");
+        let (fidelity, reads, _fail_reads) = CountingFidelityStore::new(store.clone());
+        let views = views_over(&store, fidelity);
+        let missing = TrackId("/music/fidelity/missing.flac".to_string());
+
+        assert!(views.track_fidelity(&missing).is_none());
+        assert!(views.track_fidelity(&missing).is_none());
+        assert_eq!(
+            reads.load(Ordering::SeqCst),
+            1,
+            "the missing answer is cached at the revision"
+        );
+
+        let row = ready_row(&current.id.0, FIDELITY_ANALYSIS_VERSION);
+        store
+            .upsert_fidelity_batch(std::slice::from_ref(&row))
+            .expect("current-version row commits");
+        let read = views
+            .track_fidelity(&current.id)
+            .expect("the current-version row is served");
+        assert_eq!(read, TrackFidelityRead { row: row.clone() });
+        assert_eq!(reads.load(Ordering::SeqCst), 2);
+        assert_eq!(
+            views.track_fidelity(&current.id),
+            Some(TrackFidelityRead { row: row.clone() })
+        );
+        assert_eq!(
+            reads.load(Ordering::SeqCst),
+            2,
+            "repeated reads at one revision never query again"
+        );
+
+        let stale_row = ready_row(&stale.id.0, FIDELITY_ANALYSIS_VERSION + 1);
+        store
+            .upsert_fidelity_batch(std::slice::from_ref(&stale_row))
+            .expect("older-version row commits");
+        assert!(
+            views.track_fidelity(&stale.id).is_none(),
+            "an older-version row is treated as unanalyzed"
+        );
+        assert_eq!(reads.load(Ordering::SeqCst), 3);
+        assert!(views.track_fidelity(&stale.id).is_none());
+        assert_eq!(
+            reads.load(Ordering::SeqCst),
+            3,
+            "the stale-version answer is cached at the revision"
+        );
+    }
+
+    #[test]
+    fn track_fidelity_refetches_on_either_generation_and_retries_after_error() {
+        let (_dir, mut store) = open_scratch();
+        let target = probe_track("/music/fidelity/target.flac", "Target");
+        store
+            .apply_scan_batch(std::slice::from_ref(&target))
+            .expect("seed track");
+        let row = ready_row(&target.id.0, FIDELITY_ANALYSIS_VERSION);
+        store
+            .upsert_fidelity_batch(std::slice::from_ref(&row))
+            .expect("initial row commits");
+        let (fidelity, reads, fail_reads) = CountingFidelityStore::new(store.clone());
+        let views = views_over(&store, fidelity);
+
+        assert_eq!(
+            views.track_fidelity(&target.id),
+            Some(TrackFidelityRead { row: row.clone() })
+        );
+        assert_eq!(reads.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            views.track_fidelity(&target.id),
+            Some(TrackFidelityRead { row: row.clone() })
+        );
+        assert_eq!(reads.load(Ordering::SeqCst), 1, "same revision cached");
+
+        assert!(
+            store
+                .set_track_favorite(&target.id, true)
+                .expect("favorite commits"),
+            "a committed Library mutation moved the Library generation"
+        );
+        assert_eq!(
+            views.track_fidelity(&target.id),
+            Some(TrackFidelityRead { row: row.clone() }),
+            "the same Passport row is still current after a Library move"
+        );
+        assert_eq!(
+            reads.load(Ordering::SeqCst),
+            2,
+            "a Library generation change refetches the read"
+        );
+        assert_eq!(
+            views.track_fidelity(&target.id),
+            Some(TrackFidelityRead { row: row.clone() })
+        );
+        assert_eq!(reads.load(Ordering::SeqCst), 2);
+
+        let replacement = failed_row(&target.id.0, FIDELITY_ANALYSIS_VERSION, "decode failed");
+        store
+            .upsert_fidelity_batch(std::slice::from_ref(&replacement))
+            .expect("replacement row commits");
+        assert_eq!(
+            views.track_fidelity(&target.id),
+            Some(TrackFidelityRead {
+                row: replacement.clone()
+            })
+        );
+        assert_eq!(
+            reads.load(Ordering::SeqCst),
+            3,
+            "a fidelity generation change refetches the read"
+        );
+        assert_eq!(
+            views.track_fidelity(&target.id),
+            Some(TrackFidelityRead {
+                row: replacement.clone()
+            })
+        );
+        assert_eq!(reads.load(Ordering::SeqCst), 3);
+
+        fail_reads.store(true, Ordering::SeqCst);
+        let after_error = failed_row(&target.id.0, FIDELITY_ANALYSIS_VERSION, "transient failure");
+        store
+            .upsert_fidelity_batch(std::slice::from_ref(&after_error))
+            .expect("the moved row commits before the read fails");
+        assert!(
+            views.track_fidelity(&target.id).is_none(),
+            "a store error degrades to None"
+        );
+        assert_eq!(reads.load(Ordering::SeqCst), 4);
+
+        fail_reads.store(false, Ordering::SeqCst);
+        assert_eq!(
+            views.track_fidelity(&target.id),
+            Some(TrackFidelityRead {
+                row: after_error.clone()
+            }),
+            "the next call retries after the failed read"
+        );
+        assert_eq!(reads.load(Ordering::SeqCst), 5);
+        assert_eq!(
+            views.track_fidelity(&target.id),
+            Some(TrackFidelityRead {
+                row: after_error.clone()
+            })
+        );
+        assert_eq!(
+            reads.load(Ordering::SeqCst),
+            5,
+            "the healed answer is cached at its revision"
+        );
+    }
+
+    #[test]
+    fn a_direct_fidelity_write_reaches_the_inbox_as_a_fidelity_change() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let (changes_tx, changes_rx) = crossbeam_channel::unbounded::<StoreChanged>();
+        let mut store = SqliteStore::open_and_migrate(&dir.path().join("riff.sqlite3"), changes_tx)
+            .expect("scratch store opens");
+        let target = probe_track("/music/fidelity/event.flac", "Event");
+        store
+            .apply_scan_batch(std::slice::from_ref(&target))
+            .expect("seed track");
+
+        let mut inbox = BackendEvents::default();
+        inbox.subscribe_to_backend_changes(changes_rx);
+        let _seeding_events = inbox.events();
+
+        let row = ready_row(&target.id.0, FIDELITY_ANALYSIS_VERSION);
+        store
+            .upsert_fidelity_batch(std::slice::from_ref(&row))
+            .expect("passport row commits");
+        assert_eq!(
+            inbox.events(),
+            vec![BackendEvent::FidelityChanged { generation: 1 }],
+            "the committed Passport batch sends only its Fidelity generation"
         );
     }
 }

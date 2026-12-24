@@ -213,6 +213,7 @@ fn probe_with(
         }),
         Box::new(playlist_store.clone()),
         Box::new(riff_persistence::test_support::StubFingerprintQueryStore::empty()),
+        Box::new(riff_persistence::test_support::StubFidelityStore::empty()),
     );
 
     let runtime = AppRuntime {
@@ -1549,6 +1550,7 @@ pub(crate) fn ListProbeApp() -> impl IntoElement {
         }),
         Box::new(crate::mocks::MockPlaylistStore::default()),
         Box::new(riff_persistence::test_support::StubFingerprintQueryStore::empty()),
+        Box::new(riff_persistence::test_support::StubFidelityStore::empty()),
     );
 
     let mutations = crate::mocks::MockLibraryMutationStore::new();
@@ -1730,6 +1732,7 @@ pub(crate) fn ActionsProbeApp() -> impl IntoElement {
         }),
         Box::new(MockPlaylistStore::default()),
         Box::new(riff_persistence::test_support::StubFingerprintQueryStore::empty()),
+        Box::new(riff_persistence::test_support::StubFidelityStore::empty()),
     );
 
     let runtime = AppRuntime {
@@ -1837,6 +1840,7 @@ fn row_probe_runtime() -> UiModel {
         Box::new(crate::mocks::MockLibraryQueryStore::default()),
         Box::new(crate::mocks::MockPlaylistStore::default()),
         Box::new(riff_persistence::test_support::StubFingerprintQueryStore::empty()),
+        Box::new(riff_persistence::test_support::StubFidelityStore::empty()),
     );
     UiModel::new(
         AppRuntime {
@@ -2754,6 +2758,7 @@ pub(crate) fn BrowseProbeApp() -> impl IntoElement {
         }),
         Box::new(crate::mocks::MockPlaylistStore::default()),
         Box::new(riff_persistence::test_support::StubFingerprintQueryStore::empty()),
+        Box::new(riff_persistence::test_support::StubFidelityStore::empty()),
     );
 
     let preferences = Preferences::hydrate(
@@ -5613,6 +5618,7 @@ pub(crate) fn PlaylistProbeApp() -> impl IntoElement {
         }),
         Box::new(playlists.clone()),
         Box::new(riff_persistence::test_support::StubFingerprintQueryStore::empty()),
+        Box::new(riff_persistence::test_support::StubFidelityStore::empty()),
     );
 
     let tag_edits = FakeTagEdits::new();
@@ -6929,6 +6935,7 @@ fn queue_probe(seed: QueueSeed) -> impl IntoElement {
         }),
         Box::new(MockPlaylistStore::default()),
         Box::new(riff_persistence::test_support::StubFingerprintQueryStore::empty()),
+        Box::new(riff_persistence::test_support::StubFidelityStore::empty()),
     );
 
     let runtime = AppRuntime {

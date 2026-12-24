@@ -119,6 +119,9 @@ pub struct UiState {
     /// The Library generation, as the event inbox last reported it. Moves
     /// with scans and other committed Library mutations.
     pub library_revision: Signal<u64>,
+    /// The Fidelity generation, as the event inbox last reported it. Moves
+    /// with committed Fidelity Passport batches.
+    pub fidelity_revision: Signal<u64>,
     /// Bumped when the playlist projection's cached list is observed to have
     /// changed. The playlist generation has no event (the inbox carries
     /// Library generations only), so the pump observes the projection's
@@ -419,6 +422,7 @@ impl UiState {
         Self {
             playback: signal(PlaybackView::default()),
             library_revision: signal(0),
+            fidelity_revision: signal(0),
             playlist_revision: signal(0),
             sidebar: signal(SidebarView::default()),
             left_tool_order: signal(LeftTab::ALL.to_vec()),

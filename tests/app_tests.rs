@@ -7915,6 +7915,115 @@ mod preferences_tests {
             }
         );
     }
+
+    /// The Fidelity Pass's after-scan preference follows the ReplayGain pass
+    /// pattern: off by default, hydrated from the scalar row, committed back
+    /// when it drifts, and restored on the next hydrate.
+    #[test]
+    fn fidelity_after_scan_preference_defaults_off_hydrates_and_commits_back() {
+        let playback = Arc::new(Mutex::new(PlaybackSession::default()));
+        let library = Arc::new(Mutex::new(LibrarySession::default()));
+        let mut prefs = hydrate_from(&MockSettingsStore::default(), &playback, &library);
+
+        assert!(
+            !library.lock_or_recover().fidelity_prefs.analyze_after_scan,
+            "the preference defaults off until the listener opts in"
+        );
+
+        library.lock_or_recover().fidelity_prefs.analyze_after_scan = true;
+        let snapshot = playback.lock_or_recover().clone();
+        let mut store = MockSettingsStore::default();
+        prefs.commit_if_changed(&snapshot, &library.lock_or_recover(), &mut store);
+
+        assert_eq!(store.calls, vec![SettingsCall::Scalars]);
+        assert!(
+            store.state.scalars.fidelity_pass_after_scan,
+            "the after-scan toggle persists through the one diff commit"
+        );
+
+        store.calls.clear();
+        prefs.commit_if_changed(&snapshot, &library.lock_or_recover(), &mut store);
+        assert!(store.calls.is_empty(), "an unchanged frame saves nothing");
+
+        let replayed_playback = Arc::new(Mutex::new(PlaybackSession::default()));
+        let replayed_library = Arc::new(Mutex::new(LibrarySession::default()));
+        let mut replayed = hydrate_from(&store, &replayed_playback, &replayed_library);
+        assert!(
+            replayed_library
+                .lock_or_recover()
+                .fidelity_prefs
+                .analyze_after_scan,
+            "a stored true hydrates back into the session"
+        );
+
+        replayed_library
+            .lock_or_recover()
+            .fidelity_prefs
+            .analyze_after_scan = false;
+        let snapshot = replayed_playback.lock_or_recover().clone();
+        store.calls.clear();
+        replayed.commit_if_changed(&snapshot, &replayed_library.lock_or_recover(), &mut store);
+        assert_eq!(store.calls, vec![SettingsCall::Scalars]);
+        assert!(
+            !store.state.scalars.fidelity_pass_after_scan,
+            "turning the preference back off commits false"
+        );
+    }
+
+    /// Force is a Settings-surface option, never persisted: the scalar row
+    /// carries only the after-scan preference, and an exhaustive destructure
+    /// pins that adding a persisted force field is a deliberate change.
+    #[test]
+    fn fidelity_force_is_not_part_of_the_persisted_scalar_row() {
+        use riff_backend::app::state::ScalarSettings;
+
+        let playback = Arc::new(Mutex::new(PlaybackSession::default()));
+        let library = Arc::new(Mutex::new(LibrarySession::default()));
+        let mut prefs = hydrate_from(&MockSettingsStore::default(), &playback, &library);
+        library.lock_or_recover().fidelity_prefs.analyze_after_scan = true;
+        let snapshot = playback.lock_or_recover().clone();
+        let mut store = MockSettingsStore::default();
+        prefs.commit_if_changed(&snapshot, &library.lock_or_recover(), &mut store);
+
+        assert_eq!(
+            store.state.scalars,
+            ScalarSettings {
+                volume: Some(snapshot.current_volume),
+                fidelity_pass_after_scan: true,
+                ..Default::default()
+            },
+            "only the after-scan preference moved; there is no persisted force field"
+        );
+        let ScalarSettings {
+            volume: _,
+            advanced_mode: _,
+            appearance: _,
+            smart_lists_collapsed: _,
+            replaygain_enabled: _,
+            replaygain_mode: _,
+            shuffle: _,
+            repeat_mode: _,
+            skip_hidden_files: _,
+            scan_formats: _,
+            read_embedded_artwork: _,
+            close_quits_app: _,
+            replaygain_pass_track: _,
+            replaygain_pass_album: _,
+            fidelity_pass_after_scan: _,
+            reduce_motion: _,
+            system_notifications: _,
+            window_x: _,
+            window_y: _,
+            window_width: _,
+            window_height: _,
+            window_maximized: _,
+            left_tool_order: _,
+            left_tool_active: _,
+            left_tool_open: _,
+            properties_open: _,
+            right_tool_active: _,
+        } = &store.state.scalars;
+    }
 }
 
 // --- Paged browse seam reads (paginate-browse-columns 02-05) ---------------

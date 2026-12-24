@@ -10193,7 +10193,17 @@ fn FidelityPassProbeApp() -> impl IntoElement {
     let library = Arc::new(Mutex::new(
         riff_backend::app::state::LibrarySession::default(),
     ));
-    let settings_store = MockSettingsStore::default();
+    let shared_row: Arc<Mutex<riff_backend::app::store::Settings>> =
+        Arc::new(Mutex::new(Default::default()));
+    let shared_calls: Arc<Mutex<Vec<SettingsCall>>> = Arc::new(Mutex::new(Vec::new()));
+    let shared_row_read = Arc::clone(&shared_row);
+    let shared_calls_read = Arc::clone(&shared_calls);
+    let shared_calls_clear = Arc::clone(&shared_calls);
+    let settings_store = MockSettingsStore {
+        shared_calls: Some(shared_calls),
+        shared_state: Some(shared_row),
+        ..MockSettingsStore::default()
+    };
     let preferences = Preferences::hydrate(
         &playback,
         &library,
@@ -10244,6 +10254,7 @@ fn FidelityPassProbeApp() -> impl IntoElement {
     let cancel_fidelity = fidelity;
     let submitted_line = log;
     let cancel_line = log;
+    let settings_line = log;
     view()
         .flex_1()
         .flex_col()
@@ -10358,6 +10369,34 @@ fn FidelityPassProbeApp() -> impl IntoElement {
                 .child(text("cancel count")),
         )
         .child(
+            button()
+                .test_id("probe-clear-settings-calls")
+                .on_press(move || {
+                    shared_calls_clear
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .clear();
+                })
+                .child(text("clear calls")),
+        )
+        .child(
+            button()
+                .test_id("probe-read-fidelity-settings")
+                .on_press(move || {
+                    let calls = shared_calls_read
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .len();
+                    let after_scan = shared_row_read
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .scalars
+                        .fidelity_pass_after_scan;
+                    settings_line.set(format!("settings:calls={calls},after-scan={after_scan}"));
+                })
+                .child(text("read settings")),
+        )
+        .child(
             text(move || log.get())
                 .test_id("fidelity-probe-log")
                 .role_label(),
@@ -10404,17 +10443,48 @@ fn wait_probe_log(app: &mut Headless, expected: &str) {
 #[test]
 fn fidelity_pass_card_has_force_toggle_start_cancel_and_copy() {
     let mut app = start_fidelity_pass_probe();
+    // Settle the shell's own window-frame commit, then clear the call log so
+    // the preference assertions below observe only the toggle under test.
+    app.press("id:probe-read-fidelity-settings").unwrap();
+    app.press("id:probe-read-fidelity-settings").unwrap();
+    app.press("id:probe-clear-settings-calls").unwrap();
+
+    app.wait_for("text:/Analyze after every scan/").unwrap();
+    app.wait_for("text:/Start a library-wide pass after a completed scan\\./")
+        .unwrap();
     app.wait_for("text:/Re-analyze analyzed tracks/").unwrap();
     app.wait_for("text:/Ignore stored passports and analyze everything again\\./")
         .unwrap();
     app.wait_for("id:settings-fidelity-start").unwrap();
     app.wait_for("id:settings-fidelity-cancel").unwrap();
 
+    // The persisted toggle hydrates off, flips the session preference, and
+    // lands in the scalar row through the frame-end diff commit.
+    app.press("id:probe-read-fidelity-settings").unwrap();
+    app.press("id:probe-read-fidelity-settings").unwrap();
+    wait_probe_log(&mut app, "settings:calls=0,after-scan=false");
+
+    app.press("id:settings-fidelity-after-scan-toggle").unwrap();
+    app.press("id:probe-read-fidelity-settings").unwrap();
+    app.press("id:probe-read-fidelity-settings").unwrap();
+    wait_probe_log(&mut app, "settings:calls=1,after-scan=true");
+
+    app.press("id:settings-fidelity-after-scan-toggle").unwrap();
+    app.press("id:probe-read-fidelity-settings").unwrap();
+    app.press("id:probe-read-fidelity-settings").unwrap();
+    wait_probe_log(&mut app, "settings:calls=2,after-scan=false");
+
     app.press("id:settings-fidelity-start").unwrap();
     app.press("id:probe-read-fidelity-submitted").unwrap();
     wait_probe_log(&mut app, "submitted:library-wide force=false");
 
+    // Force is session-only: toggling it writes no settings scalar.
+    app.press("id:probe-clear-settings-calls").unwrap();
     app.press("id:settings-fidelity-force-toggle").unwrap();
+    app.press("id:probe-read-fidelity-settings").unwrap();
+    app.press("id:probe-read-fidelity-settings").unwrap();
+    wait_probe_log(&mut app, "settings:calls=0,after-scan=false");
+
     app.press("id:settings-fidelity-start").unwrap();
     app.press("id:probe-read-fidelity-submitted").unwrap();
     wait_probe_log(
@@ -10492,4 +10562,336 @@ fn fidelity_pass_card_shows_progress_running_status_toasts_and_quiet_fresh_repor
     );
     app.wait_for("label:Warning, Fidelity pass complete, 2 analyzed, 0 failed")
         .expect("a cancelled pass raises a warning toast");
+}
+
+/// The after-scan trigger probe: scan outcomes queued through the mock scan
+/// front end, the Fidelity service recording every submission, and the
+/// library session's after-scan preference under probe control.
+#[component]
+fn FidelityAfterScanProbeApp() -> impl IntoElement {
+    let playback = Arc::new(Mutex::new(PlaybackSession::default()));
+    let (cmd_tx, cmd_rx) = unbounded::<PlaybackCommand>();
+    spawn_command_applier(cmd_rx, Arc::clone(&playback), Vec::new());
+    let backend_events = Arc::new(Mutex::new(BackendEvents::default()));
+    let (_change_tx, change_rx) = unbounded::<StoreChanged>();
+    backend_events
+        .lock_or_recover()
+        .subscribe_to_backend_changes(change_rx);
+    let (_notice_tx, notice_rx) = unbounded::<String>();
+    backend_events
+        .lock_or_recover()
+        .subscribe_playback_notices(notice_rx);
+
+    let library = Arc::new(Mutex::new(
+        riff_backend::app::state::LibrarySession::default(),
+    ));
+    let pref_on = Arc::clone(&library);
+    let pref_off = Arc::clone(&library);
+    let settings_store = MockSettingsStore::default();
+    let preferences = Preferences::hydrate(
+        &playback,
+        &library,
+        &settings_store,
+        &ChannelTransport::new(unbounded().0),
+    );
+    let views = SessionViews::new(
+        Box::new(MockLibraryQueryStore::default()),
+        Box::new(MockPlaylistStore::default()),
+        Box::new(riff_persistence::test_support::StubFingerprintQueryStore::empty()),
+        Box::new(riff_persistence::test_support::StubFidelityStore::empty()),
+    );
+    let scans = MockScans::default();
+    let scan_progress = scans.clone();
+    let scan_complete = scans.clone();
+    let scan_complete_manual = scans.clone();
+    let scan_complete_again = scans.clone();
+    let scan_failed = scans.clone();
+    let fidelity = RecordingFidelity::default();
+    let running_on = fidelity.clone();
+    let running_off = fidelity.clone();
+    let fresh_fidelity = fidelity.clone();
+    let submitted_fidelity = fidelity.clone();
+    let runtime = AppRuntime {
+        playback,
+        library,
+        backend_events,
+        ui_transport: Box::new(ChannelTransport::new(cmd_tx)),
+        tray_transport: ChannelTransport::new(unbounded().0),
+        preferences,
+        scans: Box::new(scans),
+        quit_flag: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        settings: Box::new(settings_store),
+        playlists: Box::new(MockPlaylistStore::default()),
+        library_mutations: Box::new(MockLibraryMutationStore::new()),
+        session_views: views,
+        tag_edits: Box::new(FakeTagEdits::new()),
+        passes: Box::new(RecordingPasses::default()),
+        fingerprints: Box::new(RecordingFingerprints::default()),
+        fidelity: Arc::new(fidelity),
+        fidelity_inspect: Arc::new(crate::mocks::NoopFidelityInspect),
+        covers: Box::new(RecordingCovers::new()),
+        thumbnail_cache: Arc::new(StubThumbnailCache),
+    };
+
+    let model = stored(UiModel::new(runtime, None));
+    install(model);
+    let state = model.with(|m| m.signals());
+    let log = signal(String::new());
+    let submitted_line = log;
+    view()
+        .flex_1()
+        .flex_col()
+        .child(riff_gui_nsh::shell::install(model))
+        .child(
+            button()
+                .test_id("probe-after-scan-on")
+                .on_press(move || {
+                    pref_on.lock_or_recover().fidelity_prefs.analyze_after_scan = true;
+                })
+                .child(text("after-scan on")),
+        )
+        .child(
+            button()
+                .test_id("probe-after-scan-off")
+                .on_press(move || {
+                    pref_off.lock_or_recover().fidelity_prefs.analyze_after_scan = false;
+                })
+                .child(text("after-scan off")),
+        )
+        .child(
+            button()
+                .test_id("probe-scan-progress")
+                .on_press(move || {
+                    scan_progress.queue(riff_backend::app::ScanOutcome::Progress {
+                        path: std::path::PathBuf::from("/music"),
+                        files_found: 42,
+                    });
+                })
+                .child(text("scan progress")),
+        )
+        .child(
+            button()
+                .test_id("probe-scan-complete")
+                .on_press(move || {
+                    scan_complete.queue(riff_backend::app::ScanOutcome::Complete {
+                        path: std::path::PathBuf::from("/music"),
+                        total_files: 1_234,
+                        trigger: riff_backend::app::ScanTrigger::Automatic,
+                    });
+                })
+                .child(text("scan complete")),
+        )
+        .child(
+            button()
+                .test_id("probe-scan-complete-manual")
+                .on_press(move || {
+                    scan_complete_manual.queue(riff_backend::app::ScanOutcome::Complete {
+                        path: std::path::PathBuf::from("/music"),
+                        total_files: 111,
+                        trigger: riff_backend::app::ScanTrigger::Manual,
+                    });
+                })
+                .child(text("manual scan complete")),
+        )
+        .child(
+            button()
+                .test_id("probe-scan-complete-again")
+                .on_press(move || {
+                    scan_complete_again.queue(riff_backend::app::ScanOutcome::Complete {
+                        path: std::path::PathBuf::from("/music"),
+                        total_files: 222,
+                        trigger: riff_backend::app::ScanTrigger::Automatic,
+                    });
+                })
+                .child(text("scan complete again")),
+        )
+        .child(
+            button()
+                .test_id("probe-scan-failed")
+                .on_press(move || {
+                    scan_failed.queue(riff_backend::app::ScanOutcome::Failed {
+                        path: std::path::PathBuf::from("/music"),
+                        reason: "disk unavailable".to_owned(),
+                        trigger: riff_backend::app::ScanTrigger::Automatic,
+                    });
+                })
+                .child(text("scan failed")),
+        )
+        .child(
+            button()
+                .test_id("probe-fidelity-running")
+                .on_press(move || running_on.set_running(true))
+                .child(text("fidelity running")),
+        )
+        .child(
+            button()
+                .test_id("probe-fidelity-idle")
+                .on_press(move || running_off.set_running(false))
+                .child(text("fidelity idle")),
+        )
+        .child(
+            button()
+                .test_id("probe-fidelity-fresh")
+                .on_press(move || {
+                    fresh_fidelity.serve_library_report(
+                        riff_backend::app::fidelity_pass::FidelityReport {
+                            skipped: 5,
+                            ..Default::default()
+                        },
+                    );
+                })
+                .child(text("fresh report")),
+        )
+        .child(
+            button()
+                .test_id("probe-read-fidelity-submitted")
+                .on_press(move || {
+                    let entries = submitted_fidelity.submitted.lock_or_recover().clone();
+                    let line = entries
+                        .iter()
+                        .map(|command| match command {
+                            riff_backend::app::fidelity_pass::FidelityCommand::Track(id) => {
+                                format!("track {}", id.0)
+                            }
+                            riff_backend::app::fidelity_pass::FidelityCommand::LibraryWide {
+                                force,
+                            } => format!("library-wide force={force}"),
+                        })
+                        .collect::<Vec<_>>()
+                        .join(",");
+                    submitted_line.set(format!("submitted:{line}"));
+                })
+                .child(text("read submitted")),
+        )
+        .child(
+            text(move || log.get())
+                .test_id("fidelity-after-scan-log")
+                .role_label(),
+        )
+        .child(
+            text(move || state.fidelity_status.get().unwrap_or_default())
+                .test_id("fidelity-after-scan-status")
+                .role_label(),
+        )
+}
+
+fn fidelity_after_scan_probe_desktop() -> EngineConfig {
+    let mut config = EngineConfig::new(Root::of::<FidelityAfterScanProbeApp>());
+    config.environment.os = nsh_core::platform::Os::Windows;
+    config.viewport = size(px(1280.0), px(1600.0));
+    config
+}
+
+fn start_fidelity_after_scan_probe() -> Headless {
+    let mut app = Headless::start(fidelity_after_scan_probe_desktop()).unwrap();
+    app.wait_for("id:player-bar").unwrap();
+    app
+}
+
+fn wait_after_scan_log(app: &mut Headless, expected: &str) {
+    let expected = expected.to_owned();
+    let what = format!("the after-scan probe log reads {expected:?}");
+    app.wait_until(&what, Duration::from_secs(5), move |screen| {
+        title_in(screen, "id:fidelity-after-scan-log") == expected
+    })
+    .unwrap_or_else(|error| panic!("{error}"));
+}
+
+fn wait_after_scan_status(app: &mut Headless, expected: &str) {
+    let expected = expected.to_owned();
+    let what = format!("the after-scan probe status reads {expected:?}");
+    app.wait_until(&what, Duration::from_secs(5), move |screen| {
+        title_in(screen, "id:fidelity-after-scan-status") == expected
+    })
+    .unwrap_or_else(|error| panic!("{error}"));
+}
+
+#[test]
+fn after_scan_preference_on_starts_a_pass_only_after_a_completed_scan() {
+    let mut app = start_fidelity_after_scan_probe();
+    app.press("id:probe-after-scan-on").unwrap();
+
+    // Progress and failure never start a pass, even with the preference on.
+    app.press("id:probe-scan-progress").unwrap();
+    app.press("id:probe-scan-failed").unwrap();
+    app.wait_for("label:Error, Scan failed, disk unavailable")
+        .expect("the failed scan settles its error toast");
+    app.press("id:probe-read-fidelity-submitted").unwrap();
+    app.press("id:probe-read-fidelity-submitted").unwrap();
+    wait_after_scan_log(&mut app, "submitted:");
+
+    // A completed scan starts one library-wide pass, never forced.
+    app.press("id:probe-scan-complete").unwrap();
+    app.wait_for("label:Success, Scan complete, 1234 tracks in /music")
+        .expect("the completed scan settles its success toast");
+    app.press("id:probe-read-fidelity-submitted").unwrap();
+    app.press("id:probe-read-fidelity-submitted").unwrap();
+    wait_after_scan_log(&mut app, "submitted:library-wide force=false");
+}
+
+#[test]
+fn after_scan_preference_off_never_starts_a_pass() {
+    let mut app = start_fidelity_after_scan_probe();
+
+    app.press("id:probe-scan-complete").unwrap();
+    app.wait_for("label:Success, Scan complete, 1234 tracks in /music")
+        .expect("the completed scan settles its success toast");
+    app.press("id:probe-read-fidelity-submitted").unwrap();
+    app.press("id:probe-read-fidelity-submitted").unwrap();
+    wait_after_scan_log(&mut app, "submitted:");
+
+    // Progress and failure stay quiet with the preference off as well.
+    app.press("id:probe-scan-progress").unwrap();
+    app.press("id:probe-scan-failed").unwrap();
+    app.wait_for("label:Error, Scan failed, disk unavailable")
+        .expect("the failed scan settles its error toast");
+    app.press("id:probe-read-fidelity-submitted").unwrap();
+    app.press("id:probe-read-fidelity-submitted").unwrap();
+    wait_after_scan_log(&mut app, "submitted:");
+}
+
+#[test]
+fn after_scan_does_not_start_a_second_pass_while_one_is_running() {
+    let mut app = start_fidelity_after_scan_probe();
+    app.press("id:probe-after-scan-on").unwrap();
+    app.press("id:probe-scan-complete").unwrap();
+    app.wait_for("label:Success, Scan complete, 1234 tracks in /music")
+        .expect("the first completed scan settles");
+    app.press("id:probe-read-fidelity-submitted").unwrap();
+    app.press("id:probe-read-fidelity-submitted").unwrap();
+    wait_after_scan_log(&mut app, "submitted:library-wide force=false");
+
+    app.press("id:probe-fidelity-running").unwrap();
+    app.press("id:probe-scan-complete-again").unwrap();
+    app.wait_for("label:Success, Scan complete, 222 tracks in /music")
+        .expect("the second completed scan settles");
+    app.press("id:probe-read-fidelity-submitted").unwrap();
+    app.press("id:probe-read-fidelity-submitted").unwrap();
+    wait_after_scan_log(&mut app, "submitted:library-wide force=false");
+}
+
+#[test]
+fn unchanged_rescan_automatic_pass_updates_status_and_raises_no_toast() {
+    let mut app = start_fidelity_after_scan_probe();
+    app.press("id:probe-after-scan-on").unwrap();
+
+    // A manual scan success with notifications on raises no in-app toast, so
+    // any toast below could only come from the automatic Fidelity pass.
+    app.press("id:probe-scan-complete-manual").unwrap();
+    app.press("id:probe-read-fidelity-submitted").unwrap();
+    app.press("id:probe-read-fidelity-submitted").unwrap();
+    wait_after_scan_log(&mut app, "submitted:library-wide force=false");
+    assert_eq!(
+        app.screen().count("id:toast-card").unwrap_or(0),
+        0,
+        "the manual scan's success went to the OS, not the toast stack"
+    );
+
+    app.press("id:probe-fidelity-fresh").unwrap();
+    wait_after_scan_status(&mut app, "Fidelity pass: analyzed 0, skipped 5, failed 0");
+    assert_eq!(
+        app.screen().count("id:toast-card").unwrap_or(0),
+        0,
+        "a fresh-only automatic pass updates the status line and raises no toast"
+    );
 }

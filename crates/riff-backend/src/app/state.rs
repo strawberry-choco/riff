@@ -201,6 +201,10 @@ pub struct LibrarySession {
     /// kinds a library-wide pass writes, on demand and after every Library
     /// Scan. Force is not persisted and lives with the Settings surface.
     pub pass_prefs: PassPrefs,
+    /// The Fidelity Pass's Settings gating (see [`FidelityPrefs`]): whether a
+    /// completed Library Scan starts a library-wide pass automatically. Force
+    /// is not persisted and lives with the Settings surface.
+    pub fidelity_prefs: FidelityPrefs,
 }
 
 /// The `ReplayGain` Pass's Settings gating, hydrated from the Application
@@ -215,6 +219,16 @@ pub struct PassPrefs {
     /// Library-wide passes write each affected Album's aggregate to its
     /// Tracks.
     pub album_values: bool,
+}
+
+/// The Fidelity Pass's Settings gating, hydrated from the Application Store's
+/// scalar row at startup and written back on every change. Defaults off: a
+/// scan's behavior is unchanged until the listener opts in. Force is not
+/// persisted and lives with the Settings surface.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FidelityPrefs {
+    /// A completed Library Scan starts a library-wide Fidelity Pass.
+    pub analyze_after_scan: bool,
 }
 
 /// The appearance choice Settings → Appearance offers: the palette family
@@ -338,6 +352,7 @@ impl Default for LibrarySession {
             ui_flags: UiFlags::default(),
             scan_prefs: ScanPrefs::default(),
             pass_prefs: PassPrefs::default(),
+            fidelity_prefs: FidelityPrefs::default(),
         }
     }
 }

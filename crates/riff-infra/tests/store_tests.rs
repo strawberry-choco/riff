@@ -38,12 +38,13 @@ fn test_store_fresh_start_creates_file_and_applies_initial_migration_once() {
     //   persisted appearance mode) + v24 (the read-path indexes)
     //   + v25 (the fingerprint and duplicate-edge tables)
     //   + v26 (the tool-tab layout columns)
-    //   + v27 (the fidelity passport table and right-tab active scalar).
+    //   + v27 (the fidelity passport table and right-tab active scalar)
+    //   + v28 (the fidelity after-scan preference).
     assert_eq!(
         applied.iter().map(|(v, _)| *v).collect::<Vec<_>>(),
         vec![
             1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
-            25, 26, 27
+            25, 26, 27, 28
         ]
     );
 }
@@ -96,12 +97,12 @@ fn test_store_double_apply_is_idempotent() {
             mapped.collect()
         })
         .expect("reading schema_migrations must work");
-    assert_eq!(rows.len(), 27, "no duplicate migration rows allowed");
+    assert_eq!(rows.len(), 28, "no duplicate migration rows allowed");
     assert_eq!(
         rows.iter().map(|(v, _)| *v).collect::<Vec<_>>(),
         vec![
             1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
-            25, 26, 27
+            25, 26, 27, 28
         ]
     );
 
@@ -136,14 +137,14 @@ fn test_store_migration_010_drops_the_missing_artwork_strategy_column() {
     // app_settings-column migrations (013 `close_quits_app`, 015 the
     // metadata version, 017 the ReplayGain Mode, 018 the pass's Settings
     // gating, 019 Reduce Motion, 021 system notifications, 026 tool layout,
-    // 027 track fidelity) are also un-applied, because
-    // 010 rebuilds the settings row from a column snapshot predating them;
-    // re-applying them on the way back keeps the newest scalars present for
-    // reads.
+    // 027 track fidelity, 028 fidelity after-scan) are also un-applied,
+    // because 010 rebuilds the settings row from a column snapshot predating
+    // them; re-applying them on the way back keeps the newest scalars present
+    // for reads.
     store
         .with_connection(|conn| {
             conn.execute_batch(
-                "DELETE FROM schema_migrations WHERE version IN (10, 13, 15, 17, 18, 19, 21, 22, 23, 26, 27);
+                "DELETE FROM schema_migrations WHERE version IN (10, 13, 15, 17, 18, 19, 21, 22, 23, 26, 27, 28);
                  DROP TABLE track_fidelity;
                  ALTER TABLE app_settings DROP COLUMN appearance;
                  ALTER TABLE app_settings
@@ -374,7 +375,7 @@ fn test_store_checksum_tamper_is_fatal() {
             )
             .expect("the tampered bookkeeping row must still be there");
     assert_eq!(
-        tampered, 27,
+        tampered, 28,
         "the store's own migration rows are untouched: nothing re-applied, nothing replaced"
     );
 }
@@ -880,8 +881,8 @@ fn test_store_migration_026_adds_the_tool_layout_columns() {
             })
             .expect("counting migration rows must work");
         assert_eq!(
-            count, 27,
-            "migration 026 is re-recorded beside 027, not duplicated"
+            count, 28,
+            "migration 026 is re-recorded beside 027 and 028, not duplicated"
         );
 
         // Both boolean columns are constrained to 0/1.
@@ -955,7 +956,7 @@ fn test_store_migration_026_adds_the_tool_layout_columns() {
                 })
             })
             .expect("reading the latest version must work");
-        assert_eq!(latest, 27, "027 remains the latest recorded migration");
+        assert_eq!(latest, 28, "028 is the latest recorded migration");
     }
 }
 
@@ -1239,9 +1240,9 @@ fn test_store_migration_023_replaces_high_contrast_with_the_appearance_mode() {
         store
             .with_connection(|conn| {
                 conn.execute_batch(
-                    "DELETE FROM schema_migrations WHERE version IN (23, 26, 27);
-                     DROP TABLE track_fidelity;
-                     ALTER TABLE app_settings DROP COLUMN appearance;
+                    "DELETE FROM schema_migrations WHERE version IN (23, 26, 27, 28);
+                 DROP TABLE track_fidelity;
+                 ALTER TABLE app_settings DROP COLUMN appearance;
                      ALTER TABLE app_settings
                        ADD COLUMN high_contrast INTEGER NOT NULL DEFAULT 0
                          CHECK (high_contrast IN (0, 1));
@@ -1329,14 +1330,14 @@ fn test_store_migration_012_drops_the_browser_layout_column() {
     // The later app_settings-column migrations (013 `close_quits_app`, 015
     // the metadata version, 017 the ReplayGain Mode, 018 the pass's Settings
     // gating, 019 Reduce Motion, 021 system notifications, 022 the window
-    // geometry columns, 026 tool layout, 027 track fidelity) are also
-    // un-applied, because 012
+    // geometry columns, 026 tool layout, 027 track fidelity, 028 fidelity
+    // after-scan) are also un-applied, because 012
     // rebuilds the settings row from a column snapshot predating them;
     // re-applying them keeps the newest scalars present for reads.
     store
         .with_connection(|conn| {
             conn.execute_batch(
-                "DELETE FROM schema_migrations WHERE version IN (12, 13, 15, 17, 18, 19, 21, 22, 23, 26, 27);
+                "DELETE FROM schema_migrations WHERE version IN (12, 13, 15, 17, 18, 19, 21, 22, 23, 26, 27, 28);
                  DROP TABLE track_fidelity;
                  ALTER TABLE app_settings DROP COLUMN appearance;
                  ALTER TABLE app_settings
@@ -12116,7 +12117,7 @@ fn opening_a_pre_25_store_converts_to_incremental_auto_vacuum_once() {
         .expect("reading schema_migrations");
     assert_eq!(
         versions.last(),
-        Some(&27),
+        Some(&28),
         "the latest migration applies before the conversion in the same open"
     );
     let library_paths: Vec<String> = store

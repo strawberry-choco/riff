@@ -1,11 +1,12 @@
 // riff-infra — Fidelity Passport storage and the persisted right-tab setting.
 //
-// Migration 027 adds `track_fidelity` and `app_settings.right_tool_active`.
-// These tests pin the migration on a fresh store and as an upgrade from the
-// previous schema, the Ready/Silent/Failed row shapes (including unknown
-// codecs and absent optional numbers), batch atomicity, the foreign-key
-// cascades, and the fidelity generation/change notice isolated from every
-// Library and Playlist counter.
+// Migration 027 adds `track_fidelity` and `app_settings.right_tool_active`;
+// migration 028 adds `app_settings.fidelity_pass_after_scan`. These tests pin
+// the migrations on a fresh store and as an upgrade from the previous schema,
+// the Ready/Silent/Failed row shapes (including unknown codecs and absent
+// optional numbers), batch atomicity, the foreign-key cascades, and the
+// fidelity generation/change notice isolated from every Library and Playlist
+// counter.
 //
 // Run: cargo test -p riff-infra --test integration fidelity_store_tests
 
@@ -208,13 +209,16 @@ fn table_columns(store: &SqliteStore, table: &str) -> Vec<String> {
 fn migration_027_creates_the_track_fidelity_table_and_right_tool_default() {
     let (_dir, _path, store, _changes) = open_store();
 
-    let latest = migration_rows(&store)
-        .pop()
-        .expect("at least one migration");
+    let migrations = migration_rows(&store);
+    assert!(
+        migrations.contains(&(27, "027_track_fidelity".to_owned())),
+        "migration 027 is recorded"
+    );
+    let latest = migrations.last().expect("at least one migration");
     assert_eq!(
         latest,
-        (27, "027_track_fidelity".to_owned()),
-        "migration 027 is the newest shipped migration"
+        &(28, "028_fidelity_pass_after_scan".to_owned()),
+        "migration 028 is the newest shipped migration"
     );
 
     let settings = store.load_settings().expect("loading settings works");
@@ -317,6 +321,142 @@ fn migration_027_creates_the_track_fidelity_table_and_right_tool_default() {
     );
 }
 
+/// Migration 028 adds the persisted Fidelity Pass after-scan preference: a
+/// fresh store carries the column at its default (off) beside every earlier
+/// scalar.
+#[test]
+fn migration_028_adds_fidelity_pass_after_scan_on_a_fresh_store() {
+    let (_dir, _path, store, _changes) = open_store();
+
+    let latest = migration_rows(&store)
+        .pop()
+        .expect("at least one migration");
+    assert_eq!(
+        latest,
+        (28, "028_fidelity_pass_after_scan".to_owned()),
+        "migration 028 is the newest shipped migration"
+    );
+
+    let settings_columns = table_columns(&store, "app_settings");
+    assert!(
+        settings_columns
+            .iter()
+            .any(|column| column == "fidelity_pass_after_scan"),
+        "migration 028 adds fidelity_pass_after_scan"
+    );
+
+    let settings = store.load_settings().expect("loading settings works");
+    assert!(
+        !settings.scalars.fidelity_pass_after_scan,
+        "the after-scan preference defaults off on a fresh store"
+    );
+
+    // The 0/1 CHECK rejects values outside the boolean vocabulary.
+    let err = store
+        .with_connection(|conn| {
+            conn.execute(
+                "UPDATE app_settings SET fidelity_pass_after_scan = 2 WHERE id = 1",
+                [],
+            )
+        })
+        .expect_err("fidelity_pass_after_scan must reject values outside 0/1");
+    assert!(
+        err.to_string().contains("CHECK"),
+        "the rejection is the column's CHECK constraint: {err}"
+    );
+}
+
+/// Migration 028 upgrades a store that stopped at schema 27: the column
+/// arrives at its default (off), every earlier scalar and existing Passport
+/// survives, and the setting round-trips through the typed port both ways.
+#[test]
+fn migration_028_upgrades_a_pre_028_store_and_the_setting_round_trips() {
+    let (_dir, db_path, mut store, _changes) = open_store();
+    seed_tracks(&mut store, &["m:\\upgrade\\kept.flac"]);
+    let row = ready_row("m:\\upgrade\\kept.flac", full_facts());
+    store
+        .upsert_fidelity_batch(std::slice::from_ref(&row))
+        .expect("seeding a passport works");
+    store
+        .save_scalars(&ScalarSettings {
+            volume: Some(0.33),
+            advanced_mode: true,
+            right_tool_active: "fidelity".to_owned(),
+            fidelity_pass_after_scan: true,
+            ..ScalarSettings::default()
+        })
+        .expect("saving pre-upgrade scalars works");
+    store
+        .with_connection(|conn| {
+            conn.execute_batch(
+                "DELETE FROM schema_migrations WHERE version = 28;
+                 ALTER TABLE app_settings DROP COLUMN fidelity_pass_after_scan;",
+            )
+        })
+        .expect("rolling back to the pre-028 schema works");
+    drop(store);
+
+    let (mut upgraded, _changes) = reopen(&db_path);
+    assert_eq!(
+        migration_rows(&upgraded).last(),
+        Some(&(28, "028_fidelity_pass_after_scan".to_owned())),
+        "reopening applies migration 028"
+    );
+    let scalars = upgraded
+        .load_settings()
+        .expect("loading upgraded settings works")
+        .scalars;
+    assert_eq!(scalars.volume, Some(0.33), "existing scalars survive");
+    assert!(scalars.advanced_mode);
+    assert_eq!(scalars.right_tool_active, "fidelity");
+    assert!(
+        !scalars.fidelity_pass_after_scan,
+        "the new setting arrives at its default on upgrade"
+    );
+    assert_eq!(
+        upgraded
+            .track_fidelity(&TrackId(row.path.0.clone()))
+            .expect("reading the passport works"),
+        Some(row),
+        "existing passports survive the upgrade"
+    );
+
+    upgraded
+        .save_scalars(&ScalarSettings {
+            fidelity_pass_after_scan: true,
+            ..scalars
+        })
+        .expect("saving the setting on works");
+    drop(upgraded);
+    let (mut reopened, _changes) = reopen(&db_path);
+    let on = reopened
+        .load_settings()
+        .expect("loading settings works")
+        .scalars;
+    assert!(
+        on.fidelity_pass_after_scan,
+        "the after-scan setting round-trips as true"
+    );
+    assert_eq!(on.volume, Some(0.33), "siblings stay untouched");
+
+    reopened
+        .save_scalars(&ScalarSettings {
+            fidelity_pass_after_scan: false,
+            ..on
+        })
+        .expect("saving the setting off works");
+    drop(reopened);
+    let (reopened, _changes) = reopen(&db_path);
+    assert!(
+        !reopened
+            .load_settings()
+            .expect("loading settings works")
+            .scalars
+            .fidelity_pass_after_scan,
+        "the after-scan setting round-trips as false again"
+    );
+}
+
 #[test]
 fn migration_027_upgrades_a_pre_027_store_and_preserves_existing_state() {
     let (_dir, db_path, mut store, _changes) = open_store();
@@ -335,17 +475,27 @@ fn migration_027_upgrades_a_pre_027_store_and_preserves_existing_state() {
     store
         .with_connection(|conn| {
             conn.execute_batch(
-                "DELETE FROM schema_migrations WHERE version = 27;
+                "DELETE FROM schema_migrations WHERE version IN (27, 28);
                  DROP TABLE track_fidelity;
-                 ALTER TABLE app_settings DROP COLUMN right_tool_active;",
+                 ALTER TABLE app_settings DROP COLUMN right_tool_active;
+                 ALTER TABLE app_settings DROP COLUMN fidelity_pass_after_scan;",
             )
         })
         .expect("rolling back to the pre-027 schema works");
     drop(store);
 
     let (upgraded, _changes) = reopen(&db_path);
-    let latest = migration_rows(&upgraded).pop().expect("migrations");
-    assert_eq!(latest, (27, "027_track_fidelity".to_owned()));
+    let migrations = migration_rows(&upgraded);
+    assert!(
+        migrations.contains(&(27, "027_track_fidelity".to_owned())),
+        "reopening re-applies migration 027"
+    );
+    let latest = migrations.last().expect("migrations");
+    assert_eq!(
+        latest,
+        &(28, "028_fidelity_pass_after_scan".to_owned()),
+        "the upgrade lands on the newest migration"
+    );
 
     let scalars = upgraded
         .load_settings()
@@ -363,6 +513,10 @@ fn migration_027_upgrades_a_pre_027_store_and_preserves_existing_state() {
     assert_eq!(
         scalars.right_tool_active, "properties",
         "the new right-tab setting arrives at its default on upgrade"
+    );
+    assert!(
+        !scalars.fidelity_pass_after_scan,
+        "the after-scan preference arrives off on upgrade"
     );
 
     // Existing tracks survived and their Passports can now be stored.

@@ -30,7 +30,7 @@ use riff_playback::app::state::{PlaybackSession, ReplayGainMode};
 use riff_playback::app::transport::Transport;
 
 use crate::app::MutexExt;
-use crate::app::state::{AppearanceMode, LibrarySession, PassPrefs, ScanPrefs};
+use crate::app::state::{AppearanceMode, FidelityPrefs, LibrarySession, PassPrefs, ScanPrefs};
 use crate::app::store::{Settings, SettingsStore};
 use crate::domain::RepeatMode;
 
@@ -161,6 +161,9 @@ impl Preferences {
                 track_values: settings.scalars.replaygain_pass_track,
                 album_values: settings.scalars.replaygain_pass_album,
             };
+            session.fidelity_prefs = FidelityPrefs {
+                analyze_after_scan: settings.scalars.fidelity_pass_after_scan,
+            };
             // Seed the snapshot from the freshly hydrated sessions so the
             // first frame-end commit is a no-op.
             scalar_settings(&playback_snapshot, &session, window)
@@ -246,6 +249,7 @@ fn scalar_settings(
         right_tool_active: library.ui_flags.right_tool_active.clone(),
         replaygain_pass_track: library.pass_prefs.track_values,
         replaygain_pass_album: library.pass_prefs.album_values,
+        fidelity_pass_after_scan: library.fidelity_prefs.analyze_after_scan,
         window_x: window.x,
         window_y: window.y,
         window_width: window.width,

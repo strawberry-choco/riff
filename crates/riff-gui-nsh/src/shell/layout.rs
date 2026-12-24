@@ -335,6 +335,9 @@ fn middle(
                 .child(queue_layer(model, state, focus, now_playing, stage_width))
                 .child(super::toasts::layer(state, focus)),
         )
+        // The shared 300 px right-pane slot: `panel` dispatches its content
+        // by the active right tab, so Properties and Fidelity share one
+        // open/folded state and one fixed width beside the stage.
         .child(crate::screens::inspector::panel(model, state))
         .child(crate::screens::inspector::rail(model, state, focus))
 }
@@ -528,7 +531,9 @@ fn keyboard(
             Some(super::Slot::Chrome(slot)) => activate_chrome(slot),
             Some(super::Slot::Rail(tab)) => super::tool_tabs::activate_at(model, state, tab),
             Some(super::Slot::Sidebar(row)) => sidebar::activate(model, row),
-            Some(super::Slot::RightRail(_)) => crate::screens::inspector::toggle(model, state),
+            Some(super::Slot::RightRail(at)) => {
+                crate::screens::inspector::activate_at(model, state, at)
+            }
             Some(super::Slot::Stage { .. } | super::Slot::Queue(_)) => {
                 actions::row(model, state, focus, RowVerb::Activate);
             }
@@ -543,7 +548,9 @@ fn keyboard(
             Some(super::Slot::Chrome(slot)) => activate_chrome(slot),
             Some(super::Slot::Rail(tab)) => super::tool_tabs::activate_at(model, state, tab),
             Some(super::Slot::Sidebar(row)) => sidebar::activate(model, row),
-            Some(super::Slot::RightRail(_)) => crate::screens::inspector::toggle(model, state),
+            Some(super::Slot::RightRail(at)) => {
+                crate::screens::inspector::activate_at(model, state, at)
+            }
             Some(super::Slot::Stage { .. } | super::Slot::Queue(_)) => {
                 actions::row(model, state, focus, RowVerb::Activate);
             }
@@ -572,13 +579,14 @@ fn keyboard(
             super::tool_tabs::toggle_pane(model, state);
         }
     });
-    // Ctrl+I toggles the Properties pane without changing the stage or
-    // selection; folding it while a tag edit is open cancels the editor.
+    // Ctrl+I names Properties: with Properties active it toggles the right
+    // pane; with Fidelity active it activates Properties and opens the pane.
+    // Folding while a tag edit is open cancels the editor.
     on_key("ctrl+i", move |_| {
         if sheet_covers(state) {
             return;
         }
-        crate::screens::inspector::toggle(model, state);
+        crate::screens::inspector::toggle_properties(model, state);
     });
     // The focused row's verbs: play, play next, add to queue, the favorite
     // toggle, and the context menu that names the same actions. The screens

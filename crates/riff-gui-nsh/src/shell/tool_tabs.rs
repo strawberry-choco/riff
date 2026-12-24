@@ -269,25 +269,31 @@ fn rail_tab_face(
         )
 }
 
-/// The active tab's shared face: the raised band over [`rail_tab_face`],
-/// used by the left rail's active tab and the Properties right tab so both
-/// rails read as one control.
-pub(crate) fn active_tab_face(
+/// A rail tab's shared face over [`rail_tab_face`], used by the left rail's
+/// active tab and both right-rail tabs so both rails read as one control.
+/// The active tab wears the raised band; an inactive tab sits transparent
+/// with `Bone Dim` ink until hover brightens it.
+pub(crate) fn tool_tab_face(
     tab: View,
     palette: Signal<Palette>,
     glyph: Icon,
     label: &'static str,
+    active: bool,
 ) -> View {
-    rail_tab_face(
+    let face = rail_tab_face(
         tab,
         palette,
         glyph,
         label,
-        true,
+        active,
         || false,
         || tokens::TOOL_TAB_PAD_Y,
-    )
-    .bg(move || palette.get().surface_3)
+    );
+    if active {
+        face.bg(move || palette.get().surface_3)
+    } else {
+        face.bg(transparent_black())
+    }
 }
 
 /// Alt+Up/Down with the traversal cursor on a rail tab: move that tab one
@@ -387,6 +393,7 @@ pub(crate) fn persist_layout(model: Stored<UiModel>, state: UiState) {
     let order = LeftTab::encode_order(&state.left_tool_order.get_untracked());
     let active = state.left_tab.get_untracked();
     let open = state.left_pane_open.get_untracked();
+    let right_active = state.right_tab.get_untracked();
     let properties_open = state.properties_open.get_untracked();
     model.with(|m| {
         let mut library = m.rt.library.lock_or_recover();
@@ -395,6 +402,9 @@ pub(crate) fn persist_layout(model: Stored<UiModel>, state: UiState) {
             .id()
             .clone_into(&mut library.ui_flags.left_tool_active);
         library.ui_flags.left_tool_open = open;
+        right_active
+            .id()
+            .clone_into(&mut library.ui_flags.right_tool_active);
         library.ui_flags.properties_open = properties_open;
     });
 }

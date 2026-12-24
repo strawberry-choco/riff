@@ -1,7 +1,9 @@
-//! Properties: the 300 px shell-level readout pane and the single-tab right
-//! tool rail that toggles it. The pane starts folded, sits in flow beside the
-//! stage on every screen, and is opened by its rail tab or Ctrl+I. Selection
-//! updates an open pane in place and never opens or closes it.
+//! Properties: the 300 px shell-level readout pane and the right tool rail
+//! (Properties and Fidelity) that toggles it. Both tabs share the pane and
+//! its folded state; the pane starts folded, sits in flow beside the stage
+//! on every screen, and is opened by its rail tabs or Ctrl+I. Selection
+//! updates an open pane in place and never opens or closes it. The Fidelity
+//! tab dispatches to [`crate::screens::fidelity`]'s pane.
 //!
 //! The readout follows the selection the way the egui crate's
 //! `resolve_inspector` did, which is the contract `ui/selection.rs` and
@@ -38,7 +40,7 @@ use std::time::SystemTime;
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
 use crate::components::cover;
-use crate::model::{LeftTab, TagDraft, TagEditTarget, album_word, track_word};
+use crate::model::{LeftTab, RightTab, TagDraft, TagEditTarget, album_word, track_word};
 use crate::shell::{Focus, Slot, ring_when, tab_ring};
 use crate::theme::icons::{Icon, icon};
 use crate::theme::motion::MotionWash;
@@ -174,35 +176,20 @@ pub fn panel(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
         if !state.properties_open.get() {
             return view().into_element();
         }
-        column(model, state).into_element()
+        match state.right_tab.get() {
+            RightTab::Properties => column(model, state).into_element(),
+            RightTab::Fidelity => crate::screens::fidelity::pane(model, state).into_element(),
+        }
     })
 }
 
-/// The right tool rail: a 40 px strip holding the single Properties tab.
-/// The tab is always selected and always shows its raised band and rotated
-/// label, whether the pane is open or folded.
+/// The right tool rail: a 40 px strip holding the Properties and Fidelity
+/// tabs in their fixed order, with no reordering. Every tab shows its rotated
+/// label; the active tab wears the raised band whether the pane is open or
+/// folded, and the inactive tab stays quiet.
 pub(crate) fn rail(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl IntoElement {
     let palette = state.palette;
-    let tab = crate::shell::tool_tabs::active_tab_face(
-        view()
-            .group()
-            .on_press(move || toggle(model, state))
-            .test_id("rail-tab-properties")
-            .label("Properties")
-            .role(AccessibilityRole::Tab)
-            .accessibility_state(|| AccessibilityState {
-                selected: true,
-                ..AccessibilityState::default()
-            })
-            .w(px(tokens::TOOL_TAB_W))
-            .rounded(px(tokens::RADIUS_SM))
-            .hover_wash()
-            .hover(|s| s.bg(move || palette.get().surface_3)),
-        palette,
-        Icon::Info,
-        "Properties",
-    );
-    view()
+    let mut rail = view()
         .w(px(tokens::TOOL_RAIL_W))
         .flex_col()
         .items_center()
@@ -213,39 +200,124 @@ pub(crate) fn rail(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl
         .border_color(move || palette.get().line)
         .test_id("right-rail")
         .role(AccessibilityRole::Tablist)
-        .label("Properties")
-        .child(tab_ring(
-            ring_when(tab, move || focus.is(Slot::RightRail(0)), palette),
-            palette,
-        ))
+        .label("Right tools");
+    for (at, tab) in RightTab::ALL.into_iter().enumerate() {
+        rail = rail.child(dynamic(move || {
+            right_rail_tab(model, state, focus, at, tab).into_element()
+        }));
+    }
+    rail
 }
 
-/// Toggle Properties: the right-rail tab and Ctrl+I. Closing cancels an open
-/// tag edit (the pane's existing fold behaviour); opening never touches the
-/// selection or stage.
+/// One right-rail tab: the shared tool-tab anatomy (rotated label, icon,
+/// raised band on the active tab, quiet inactive tab) and the shared focus
+/// ring on its traversal slot.
+fn right_rail_tab(
+    model: Stored<UiModel>,
+    state: UiState,
+    focus: Focus,
+    at: usize,
+    tab: RightTab,
+) -> impl IntoElement {
+    let palette = state.palette;
+    let active = state.right_tab.get() == tab;
+    let element = view()
+        .group()
+        .on_press(move || activate_right_tab(model, state, tab))
+        .test_id(tab.test_id())
+        .label(tab.label())
+        .role(AccessibilityRole::Tab)
+        .accessibility_state(move || AccessibilityState {
+            selected: state.right_tab.get() == tab,
+            ..AccessibilityState::default()
+        })
+        .w(px(tokens::TOOL_TAB_W))
+        .rounded(px(tokens::RADIUS_SM))
+        .hover_wash()
+        .hover(move |s| {
+            s.bg(move || {
+                if state.right_tab.get() == tab {
+                    palette.get().surface_3
+                } else {
+                    palette.get().row_hover
+                }
+            })
+        });
+    let element =
+        crate::shell::tool_tabs::tool_tab_face(element, palette, tab.icon(), tab.label(), active);
+    tab_ring(
+        ring_when(element, move || focus.is(Slot::RightRail(at)), palette),
+        palette,
+    )
+}
+
+/// A right-rail tab's press, or Enter/Space on the focused tab. The active
+/// tab toggles the shared right pane; an inactive tab becomes active,
+/// switches the pane's content and opens the pane if it was folded. Neither
+/// changes the left tab, stage or selection, and the rail never reorders.
+pub(crate) fn activate_right_tab(model: Stored<UiModel>, state: UiState, tab: RightTab) {
+    if state.right_tab.get_untracked() == tab {
+        toggle(model, state);
+        return;
+    }
+    state.right_tab.set(tab);
+    if !state.properties_open.get_untracked() {
+        state.properties_open.set(true);
+    }
+    crate::shell::tool_tabs::persist_layout(model, state);
+}
+
+/// Enter/Space on a traversal-focused right-rail tab: the same rules as the
+/// press.
+pub(crate) fn activate_at(model: Stored<UiModel>, state: UiState, at: usize) {
+    if let Some(tab) = RightTab::ALL.get(at).copied() {
+        activate_right_tab(model, state, tab);
+    }
+}
+
+/// Toggle the shared right pane without changing the active right tab, the
+/// left tab, the stage or the selection. Closing cancels an open tag edit
+/// (the pane's existing fold behaviour).
 pub(crate) fn toggle(model: Stored<UiModel>, state: UiState) {
     if state.properties_open.get_untracked() {
         close(model, state);
     } else {
-        open(model, state);
-    }
-}
-
-/// Open Properties when it is folded, persisting the layout through the
-/// frame-end Preferences diff. Used by the explicit Edit Tags request, which
-/// must have a visible pane to mount its editor in.
-pub(crate) fn open(model: Stored<UiModel>, state: UiState) {
-    if !state.properties_open.get_untracked() {
         state.properties_open.set(true);
         crate::shell::tool_tabs::persist_layout(model, state);
     }
 }
 
-/// Whether the current stage supports the selection readout: Library
-/// listings (including Folders), Playlists, Smart Lists and the Duplicate
-/// Tracks stage. Settings, Now Playing and the Smart Playlist editor always
-/// show the placeholder.
-fn supports_readout(state: UiState) -> bool {
+/// Ctrl+I names Properties: with Properties active it toggles the right
+/// pane; with Fidelity active it activates Properties and opens the pane.
+pub(crate) fn toggle_properties(model: Stored<UiModel>, state: UiState) {
+    if state.right_tab.get_untracked() == RightTab::Properties {
+        toggle(model, state);
+        return;
+    }
+    state.right_tab.set(RightTab::Properties);
+    state.properties_open.set(true);
+    crate::shell::tool_tabs::persist_layout(model, state);
+}
+
+/// Open Properties when it is folded or another tab is active, persisting
+/// the layout through the frame-end Preferences diff. Used by the explicit
+/// Edit Tags request, which must have the Properties pane visible to mount
+/// its editor in.
+pub(crate) fn open(model: Stored<UiModel>, state: UiState) {
+    let showing_properties = state.right_tab.get_untracked() == RightTab::Properties;
+    let open = state.properties_open.get_untracked();
+    if !showing_properties || !open {
+        state.right_tab.set(RightTab::Properties);
+        state.properties_open.set(true);
+        crate::shell::tool_tabs::persist_layout(model, state);
+    }
+}
+
+/// Whether the current stage supports right-pane content: Library listings
+/// (including Folders), Playlists, Smart Lists and the Duplicate Tracks
+/// stage. Settings, Now Playing and the Smart Playlist editor always show
+/// their placeholder.
+pub(crate) fn supports_right_pane(state: UiState) -> bool {
     if state.smart_editing.get() || state.nav.get().view_mode != ViewMode::Library {
         return false;
     }
@@ -281,7 +353,7 @@ fn column(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                 )
                 .otherwise(move || {
                     dynamic(move || {
-                        let supported = supports_readout(state);
+                        let supported = supports_right_pane(state);
                         if supported && let Some(readout) = resolve(model, state) {
                             return scroll()
                                 .flex_1()
@@ -318,7 +390,7 @@ fn header(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
         .h(px(tokens::PROPERTIES_HEADER_H))
         .test_id("inspector-header")
         .child(dynamic(move || {
-            let label = if supports_readout(state) {
+            let label = if supports_right_pane(state) {
                 resolve(model, state).map_or("PROPERTIES", |readout| readout.kind.label())
             } else {
                 "PROPERTIES"
@@ -356,10 +428,11 @@ fn close_control(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
     )
 }
 
-/// Close: fold the pane and persist the fold. The selection stays where it
-/// is; an open tag draft cancels with the panel, because hiding the form
-/// would leave a draft no surface can reach.
-fn close(model: Stored<UiModel>, state: UiState) {
+/// Close: fold the right pane and persist the fold. Shared by both tabs'
+/// headers. The selection stays where it is; an open tag draft cancels with
+/// the panel, because hiding the form would leave a draft no surface can
+/// reach.
+pub(crate) fn close(model: Stored<UiModel>, state: UiState) {
     tag_editor::cancel(model);
     if state.properties_open.get_untracked() {
         state.properties_open.set(false);
@@ -367,10 +440,10 @@ fn close(model: Stored<UiModel>, state: UiState) {
     }
 }
 
-/// Layer 7's Properties arm: Escape closes the pane only when it is open
-/// and showing a supported readout. The tag editor cancels at the inline
-/// edit layer first; a placeholder-only pane is not dismissed by Escape —
-/// its tab or Ctrl+I folds it.
+/// Layer 7's right-pane arm: Escape folds the active right pane only when
+/// it shows a readout (Properties) or a report (Fidelity). The tag editor
+/// cancels at the inline edit layer first; a placeholder-only pane is not
+/// dismissed by Escape — its tab or Ctrl+I folds it.
 pub(crate) fn dismiss_escape(model: Stored<UiModel>, state: UiState) -> bool {
     if state.tag_edit.get_untracked().is_some() {
         return false;
@@ -378,7 +451,11 @@ pub(crate) fn dismiss_escape(model: Stored<UiModel>, state: UiState) -> bool {
     if !state.properties_open.get_untracked() {
         return false;
     }
-    if !supports_readout(state) || resolve(model, state).is_none() {
+    let shows_content = match state.right_tab.get_untracked() {
+        RightTab::Properties => supports_right_pane(state) && resolve(model, state).is_some(),
+        RightTab::Fidelity => crate::screens::fidelity::shows_report(model, state),
+    };
+    if !shows_content {
         return false;
     }
     close(model, state);

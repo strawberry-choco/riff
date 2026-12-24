@@ -20,7 +20,8 @@ use crate::bridge::covers::CoverCache;
 use crate::bridge::pump::PumpCache;
 use crate::bridge::state::UiState;
 use crate::model::{
-    CoverViews, LeftTab, ListWindow, OpenedList, PlaylistRow, ScrollMemory, SmartListSelection,
+    CoverViews, LeftTab, ListWindow, OpenedList, PlaylistRow, RightTab, ScrollMemory,
+    SmartListSelection,
 };
 
 /// What a component renders with: the backend's handles, the signals, and
@@ -88,6 +89,9 @@ impl UiModel {
         let active = LeftTab::from_id(&flags.left_tool_active).unwrap_or_default();
         state.left_tab.set(active);
         state.left_pane_open.set(flags.left_tool_open);
+        state
+            .right_tab
+            .set(RightTab::from_id(&flags.right_tool_active).unwrap_or_default());
         state.properties_open.set(flags.properties_open);
 
         // An active tab resolves its stage selection before the first paint,

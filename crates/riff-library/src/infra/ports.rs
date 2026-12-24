@@ -4,6 +4,7 @@
 //! notify watcher) live in `riff-infra` and implement these traits.
 
 use crate::app::errors::LibraryError;
+use riff_persistence::fidelity::{FidelityFacts, FidelityStatus};
 use riff_persistence::thumbnail::{EncodedThumbnail, ThumbnailBox};
 use riff_persistence::track::CoverSource;
 use std::time::Duration;
@@ -197,6 +198,52 @@ pub trait LoudnessAnalyzer: Send + Sync {
     /// pair, not an error and not an infinite gain: the values a measurement
     /// returns are always finite and writable.
     fn measure_track(&self, path: &std::path::Path) -> Result<TrackLoudness, LibraryError>;
+}
+/// One Track's successful Fidelity analysis: the status and the full fact
+/// set one decode produced.
+///
+/// `Ok` from [`FidelityAnalyzer::analyze_track`] carries only
+/// [`FidelityStatus::Ready`](riff_persistence::fidelity::FidelityStatus::Ready)
+/// or [`FidelityStatus::Silent`](riff_persistence::fidelity::FidelityStatus::Silent);
+/// failures are [`LibraryError::Fidelity`] errors.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TrackAnalysis {
+    pub status: FidelityStatus,
+    pub facts: FidelityFacts,
+}
+
+/// A source file's identity stamp: its length in bytes and its modification
+/// time in UTC epoch nanoseconds. The Fidelity Passport stores the stamp
+/// beside each analysis so a file replaced behind the same path is detected.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SourceStamp {
+    /// Size of the source file in bytes.
+    pub len: u64,
+    /// Modification time in UTC epoch nanoseconds.
+    pub mtime_nanos: i64,
+}
+
+/// Trait for Fidelity analyzers (implemented by infrastructure over the
+/// decoder stack, the `ebur128` meter, and a streamed `realfft` STFT).
+///
+/// The analyzer decodes the file exactly once, never writes a file or tag,
+/// and never touches the Application Store.
+pub trait FidelityAnalyzer: Send + Sync {
+    /// Decode and measure one audio file for its Fidelity Passport.
+    ///
+    /// Returns `Ready` or `Silent` on success; a decode or read failure is a
+    /// [`LibraryError::Fidelity`] carrying the path and reason.
+    fn analyze_track(&self, path: &std::path::Path) -> Result<TrackAnalysis, LibraryError>;
+}
+
+/// Trait for Fidelity source-stamp readers (implemented by infrastructure over
+/// filesystem metadata).
+pub trait FidelitySourceStamps: Send + Sync {
+    /// Read the file length and nanosecond modification time of `path`.
+    ///
+    /// A metadata failure is a [`LibraryError::Fidelity`] carrying the path
+    /// and reason.
+    fn stamp(&self, path: &std::path::Path) -> Result<SourceStamp, LibraryError>;
 }
 
 /// One Track's acoustic fingerprint: the raw sub-fingerprint sequence the

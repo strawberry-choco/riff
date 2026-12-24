@@ -3426,6 +3426,7 @@ dependencies = [
  "lofty",
  "notify",
  "notify-debouncer-full",
+ "realfft",
  "riff-library",
  "riff-persistence",
  "riff-playback",

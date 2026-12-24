@@ -4,10 +4,12 @@
 
 pub mod audio_output;
 pub mod decoder;
+pub mod fidelity_analyzer;
 pub mod fingerprinter;
 pub mod loudness_analyzer;
 
 pub use audio_output::CpalAudioOutput;
 pub use decoder::SymphoniaDecoder;
+pub use fidelity_analyzer::SymphoniaFidelityAnalyzer;
 pub use fingerprinter::{CURRENT_ALGORITHM_VERSION, ChromaprintFingerprinter};
 pub use loudness_analyzer::Ebur128LoudnessAnalyzer;

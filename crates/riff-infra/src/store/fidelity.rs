@@ -1,0 +1,297 @@
+//! The Fidelity Passport store's `SQLite` adapter: migration 27's
+//! `track_fidelity` table served through [`FidelityStore`].
+//!
+//! Each Track has at most one Passport row, keyed by its path with
+//! `ON DELETE CASCADE`, so removing a Track or clearing the Library removes
+//! its Passport with it. The row stores either the full measured fact set
+//! (`ready`/`silent`) or a failure reason with every fact column `NULL`
+//! (`failed`); optional numbers stay `NULL` rather than becoming zero.
+//!
+//! Every write goes through [`SqliteStore::mutate`] with
+//! [`SessionGeneration::Fidelity`]: one immediate durable transaction for
+//! the whole batch, one fidelity-generation bump on commit, and one
+//! [`StoreChanged::Fidelity`](riff_persistence::store::StoreChanged::Fidelity)
+//! notice beside it — never a Library bump or notice.
+
+use riff_persistence::errors::StoreError;
+use riff_persistence::fidelity::{
+    AudioCodec, FidelityFacts, FidelityStatus, IntegrityOutcome, TrackFidelity,
+};
+use riff_persistence::store::{FidelityStore, StoreGeneration};
+use riff_persistence::track::TrackId;
+use rusqlite::types::Type;
+use rusqlite::{Connection, OptionalExtension, Row, params};
+
+use super::sqlite::{SessionGeneration, SqliteStore, store_refusal};
+
+/// The full `track_fidelity` projection, in schema column order.
+const SELECT_BY_PATH_SQL: &str = "SELECT path, analysis_version, source_len,
+        source_mtime_nanos, status, error, codec, codec_lossless, sample_rate,
+        channels, bit_depth, bitrate_bps, loudness_lufs, true_peak_dbtp,
+        sample_peak_dbfs, loudness_range_lu, plr_lu, clipped_samples, clipped_runs,
+        bandwidth_hz, edge_db_per_octave, dead_zone_share, effective_bit_depth,
+        expected_frames, decoded_frames, integrity, computed_at_nanos
+ FROM track_fidelity WHERE path = ?1";
+
+const UPSERT_SQL: &str = "INSERT INTO track_fidelity (
+        path, analysis_version, source_len, source_mtime_nanos,
+        status, error, codec, codec_lossless, sample_rate, channels,
+        bit_depth, bitrate_bps, loudness_lufs, true_peak_dbtp, sample_peak_dbfs,
+        loudness_range_lu, plr_lu, clipped_samples, clipped_runs, bandwidth_hz,
+        edge_db_per_octave, dead_zone_share, effective_bit_depth, expected_frames,
+        decoded_frames, integrity, computed_at_nanos)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
+        ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27)
+     ON CONFLICT(path) DO UPDATE SET
+        analysis_version = excluded.analysis_version,
+        source_len = excluded.source_len,
+        source_mtime_nanos = excluded.source_mtime_nanos,
+        status = excluded.status,
+        error = excluded.error,
+        codec = excluded.codec,
+        codec_lossless = excluded.codec_lossless,
+        sample_rate = excluded.sample_rate,
+        channels = excluded.channels,
+        bit_depth = excluded.bit_depth,
+        bitrate_bps = excluded.bitrate_bps,
+        loudness_lufs = excluded.loudness_lufs,
+        true_peak_dbtp = excluded.true_peak_dbtp,
+        sample_peak_dbfs = excluded.sample_peak_dbfs,
+        loudness_range_lu = excluded.loudness_range_lu,
+        plr_lu = excluded.plr_lu,
+        clipped_samples = excluded.clipped_samples,
+        clipped_runs = excluded.clipped_runs,
+        bandwidth_hz = excluded.bandwidth_hz,
+        edge_db_per_octave = excluded.edge_db_per_octave,
+        dead_zone_share = excluded.dead_zone_share,
+        effective_bit_depth = excluded.effective_bit_depth,
+        expected_frames = excluded.expected_frames,
+        decoded_frames = excluded.decoded_frames,
+        integrity = excluded.integrity,
+        computed_at_nanos = excluded.computed_at_nanos";
+
+impl FidelityStore for SqliteStore {
+    fn upsert_fidelity_batch(&self, rows: &[TrackFidelity]) -> Result<(), StoreError> {
+        if rows.is_empty() {
+            return Ok(());
+        }
+        self.mutate(
+            SessionGeneration::Fidelity,
+            Result::is_ok,
+            "failed to upsert fidelity batch",
+            |conn| upsert_fidelity_batch_in_tx(conn, rows),
+        )
+    }
+
+    fn track_fidelity(&self, id: &TrackId) -> Result<Option<TrackFidelity>, StoreError> {
+        self.with_connection(|conn| {
+            conn.prepare_cached(SELECT_BY_PATH_SQL)?
+                .query_row([&id.0], decode_row)
+                .optional()
+        })
+    }
+
+    fn fidelity_generation(&self) -> StoreGeneration {
+        self.fidelity_generation_handle()
+    }
+}
+
+/// Write every row of one batch inside the caller's transaction. An
+/// inconsistent row refuses the whole batch before any write lands.
+fn upsert_fidelity_batch_in_tx(conn: &Connection, rows: &[TrackFidelity]) -> rusqlite::Result<()> {
+    let mut stmt = conn.prepare_cached(UPSERT_SQL)?;
+    for row in rows {
+        validate_row(row)?;
+        let facts = row.facts.as_ref();
+        let codec = facts.map(|facts| facts.codec.stored_name().to_owned());
+        let codec_lossless = facts.map(|facts| i64::from(facts.codec.is_lossless()));
+        let sample_rate = facts.map(|facts| i64::from(facts.sample_rate));
+        let channels = facts.map(|facts| i64::from(facts.channels));
+        let bit_depth = facts.and_then(|facts| facts.bit_depth).map(i64::from);
+        let bitrate_bps = facts
+            .and_then(|facts| facts.bitrate_bps)
+            .map(|value| int_param(value, "bitrate_bps"))
+            .transpose()?;
+        let clipped_samples = facts
+            .map(|facts| int_param(facts.clipped_samples, "clipped_samples"))
+            .transpose()?;
+        let clipped_runs = facts
+            .map(|facts| int_param(facts.clipped_runs, "clipped_runs"))
+            .transpose()?;
+        let effective_bit_depth = facts
+            .and_then(|facts| facts.effective_bit_depth)
+            .map(i64::from);
+        let expected_frames = facts
+            .and_then(|facts| facts.expected_frames)
+            .map(|value| int_param(value, "expected_frames"))
+            .transpose()?;
+        let decoded_frames = facts
+            .map(|facts| int_param(facts.decoded_frames, "decoded_frames"))
+            .transpose()?;
+        let integrity = facts.map(|facts| facts.integrity.as_str());
+
+        stmt.execute(params![
+            row.path.0,
+            i64::from(row.analysis_version),
+            int_param(row.source_len, "source_len")?,
+            row.source_mtime_nanos,
+            row.status.as_str(),
+            row.error.as_deref(),
+            codec.as_deref(),
+            codec_lossless,
+            sample_rate,
+            channels,
+            bit_depth,
+            bitrate_bps,
+            facts.and_then(|facts| facts.loudness_lufs),
+            facts.and_then(|facts| facts.true_peak_dbtp),
+            facts.and_then(|facts| facts.sample_peak_dbfs),
+            facts.and_then(|facts| facts.loudness_range_lu),
+            facts.and_then(|facts| facts.plr_lu),
+            clipped_samples,
+            clipped_runs,
+            facts.and_then(|facts| facts.bandwidth_hz),
+            facts.and_then(|facts| facts.edge_db_per_octave),
+            facts.and_then(|facts| facts.dead_zone_share),
+            effective_bit_depth,
+            expected_frames,
+            decoded_frames,
+            integrity,
+            row.computed_at_nanos,
+        ])?;
+    }
+    Ok(())
+}
+
+/// Enforce the row-shape contract before any column is written: `facts` is
+/// present exactly for `Ready`/`Silent` (with no error), and `Failed` carries
+/// a reason and no facts.
+fn validate_row(row: &TrackFidelity) -> rusqlite::Result<()> {
+    match (row.status, row.facts.is_some(), row.error.is_some()) {
+        (FidelityStatus::Failed, false, true)
+        | (FidelityStatus::Ready | FidelityStatus::Silent, true, false) => Ok(()),
+        _ => Err(store_refusal(format!(
+            "fidelity row for {} must carry facts and no error for Ready/Silent, \
+             or an error and no facts for Failed",
+            row.path.0
+        ))),
+    }
+}
+
+/// Decode one row selected with [`SELECT_BY_PATH_SQL`].
+fn decode_row(row: &Row<'_>) -> rusqlite::Result<TrackFidelity> {
+    let path: String = row.get(0)?;
+    let analysis_version = u32_column(row, 1, "analysis_version")?;
+    let source_len = u64_column(row, 2, "source_len")?;
+    let source_mtime_nanos: i64 = row.get(3)?;
+    let status_raw: String = row.get(4)?;
+    let status = FidelityStatus::from_stored(&status_raw)
+        .ok_or_else(|| invalid_column(4, "track_fidelity.status", Type::Text))?;
+    let error: Option<String> = row.get(5)?;
+    let facts = match status {
+        FidelityStatus::Failed => None,
+        FidelityStatus::Ready | FidelityStatus::Silent => Some(decode_facts(row)?),
+    };
+    let computed_at_nanos: i64 = row.get(26)?;
+    Ok(TrackFidelity {
+        path: TrackId(path),
+        analysis_version,
+        source_len,
+        source_mtime_nanos,
+        status,
+        error,
+        facts,
+        computed_at_nanos,
+    })
+}
+
+/// Decode columns 7 through 25 of a `Ready`/`Silent` row into its facts.
+fn decode_facts(row: &Row<'_>) -> rusqlite::Result<FidelityFacts> {
+    let codec_name: Option<String> = row.get(6)?;
+    let codec_name =
+        codec_name.ok_or_else(|| invalid_column(6, "track_fidelity.codec", Type::Text))?;
+    let lossless = row.get::<_, Option<i64>>(7)?.unwrap_or(0) != 0;
+    let codec = AudioCodec::from_stored(&codec_name, lossless);
+    let integrity_raw: Option<String> = row.get(25)?;
+    let integrity = integrity_raw
+        .as_deref()
+        .and_then(IntegrityOutcome::from_stored)
+        .ok_or_else(|| invalid_column(25, "track_fidelity.integrity", Type::Text))?;
+    Ok(FidelityFacts {
+        codec,
+        sample_rate: u32_column(row, 8, "sample_rate")?,
+        channels: u16_column(row, 9, "channels")?,
+        bit_depth: optional_u16_column(row, 10, "bit_depth")?,
+        bitrate_bps: optional_u64_column(row, 11, "bitrate_bps")?,
+        loudness_lufs: row.get(12)?,
+        true_peak_dbtp: row.get(13)?,
+        sample_peak_dbfs: row.get(14)?,
+        loudness_range_lu: row.get(15)?,
+        plr_lu: row.get(16)?,
+        clipped_samples: u64_column(row, 17, "clipped_samples")?,
+        clipped_runs: u64_column(row, 18, "clipped_runs")?,
+        bandwidth_hz: row.get(19)?,
+        edge_db_per_octave: row.get(20)?,
+        dead_zone_share: row.get(21)?,
+        effective_bit_depth: optional_u16_column(row, 22, "effective_bit_depth")?,
+        expected_frames: optional_u64_column(row, 23, "expected_frames")?,
+        decoded_frames: u64_column(row, 24, "decoded_frames")?,
+        integrity,
+    })
+}
+
+fn invalid_column(index: usize, column: &str, ty: Type) -> rusqlite::Error {
+    rusqlite::Error::InvalidColumnType(index, column.to_owned(), ty)
+}
+
+fn int_param(value: u64, column: &'static str) -> rusqlite::Result<i64> {
+    i64::try_from(value).map_err(|_| {
+        store_refusal(format!(
+            "track_fidelity.{column} value {value} exceeds SQLite INTEGER range"
+        ))
+    })
+}
+
+fn u64_column(row: &Row<'_>, index: usize, column: &'static str) -> rusqlite::Result<u64> {
+    let raw: i64 = row.get(index)?;
+    u64::try_from(raw)
+        .map_err(|_| invalid_column(index, &format!("track_fidelity.{column}"), Type::Integer))
+}
+
+fn optional_u64_column(
+    row: &Row<'_>,
+    index: usize,
+    column: &'static str,
+) -> rusqlite::Result<Option<u64>> {
+    let raw: Option<i64> = row.get(index)?;
+    raw.map(|value| {
+        u64::try_from(value)
+            .map_err(|_| invalid_column(index, &format!("track_fidelity.{column}"), Type::Integer))
+    })
+    .transpose()
+}
+
+fn u32_column(row: &Row<'_>, index: usize, column: &'static str) -> rusqlite::Result<u32> {
+    let raw: i64 = row.get(index)?;
+    u32::try_from(raw)
+        .map_err(|_| invalid_column(index, &format!("track_fidelity.{column}"), Type::Integer))
+}
+
+fn u16_column(row: &Row<'_>, index: usize, column: &'static str) -> rusqlite::Result<u16> {
+    let raw: i64 = row.get(index)?;
+    u16::try_from(raw)
+        .map_err(|_| invalid_column(index, &format!("track_fidelity.{column}"), Type::Integer))
+}
+
+fn optional_u16_column(
+    row: &Row<'_>,
+    index: usize,
+    column: &'static str,
+) -> rusqlite::Result<Option<u16>> {
+    let raw: Option<i64> = row.get(index)?;
+    raw.map(|value| {
+        u16::try_from(value)
+            .map_err(|_| invalid_column(index, &format!("track_fidelity.{column}"), Type::Integer))
+    })
+    .transpose()
+}

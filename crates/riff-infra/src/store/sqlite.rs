@@ -17,11 +17,11 @@ use riff_persistence::field_catalog::ValueType;
 use riff_persistence::fingerprint::{StoreMaintenance, VacuumBytes};
 use riff_persistence::playlist::{Playlist, PlaylistId};
 use riff_persistence::store::{
-    CustomSmartPlaylist, DEFAULT_LEFT_TOOL_ACTIVE, DEFAULT_LEFT_TOOL_ORDER, FullScanSummary,
-    LOST_GEMS_THRESHOLD, LibraryCounts, LibraryMutationStore, LibraryQueryStore, Page,
-    PlaylistEntry, PlaylistStore, RuleTree, ScalarSettings, Settings, SettingsStore,
-    SmartPlaylistTree, SortDirection, StoreChanged, StoreGeneration, StoreMigrations,
-    TrackListOrder, WatchState,
+    CustomSmartPlaylist, DEFAULT_LEFT_TOOL_ACTIVE, DEFAULT_LEFT_TOOL_ORDER,
+    DEFAULT_RIGHT_TOOL_ACTIVE, FullScanSummary, LOST_GEMS_THRESHOLD, LibraryCounts,
+    LibraryMutationStore, LibraryQueryStore, Page, PlaylistEntry, PlaylistStore, RuleTree,
+    ScalarSettings, Settings, SettingsStore, SmartPlaylistTree, SortDirection, StoreChanged,
+    StoreGeneration, StoreMigrations, TrackListOrder, WatchState,
 };
 use riff_persistence::sync::MutexExt;
 use riff_persistence::track::{
@@ -113,7 +113,7 @@ impl OpenFailure {
 /// The shared `SQLite` connection backing the `Application Store`.
 ///
 /// A cheaply clonable handle: every clone shares the one mutex-guarded
-/// connection and all three session generations, so any clone can serve any
+/// connection and all four session generations, so any clone can serve any
 /// of the store ports.
 #[derive(Clone)]
 pub struct SqliteStore {
@@ -121,6 +121,7 @@ pub struct SqliteStore {
     library_generation: StoreGeneration,
     playlist_generation: StoreGeneration,
     fingerprint_generation: StoreGeneration,
+    fidelity_generation: StoreGeneration,
     /// Sender for `BackendEvents`-side change notifications. Writes are
     /// best-effort (`send()` — dropped receivers are fine) and happen
     /// exactly beside the corresponding generation bump.
@@ -351,6 +352,24 @@ impl SqliteStore {
         }
     }
 
+    /// The session fidelity generation handle this store's Passport writes
+    /// bump. Shared across clones like the Library, Playlist, and Fingerprint
+    /// counters.
+    pub(crate) fn fidelity_generation_handle(&self) -> StoreGeneration {
+        self.fidelity_generation.clone()
+    }
+
+    /// Record whether a fidelity batch committed by bumping the session
+    /// fidelity generation and pushing [`StoreChanged::Fidelity`] beside the
+    /// bump. Library mutations never reach here, and fidelity writes never
+    /// touch the Library generation or its notice.
+    fn bump_fidelity_generation_on_commit(&self, committed: bool) {
+        if committed {
+            let generation = self.fidelity_generation.bump();
+            let _ = self.changes.send(StoreChanged::Fidelity(generation));
+        }
+    }
+
     /// Record whether a Library mutation committed by bumping the session
     /// Library generation exactly on commit (ADR 0002), then push a
     /// [`StoreChanged::Library`] beside the bump. The emit happens inside
@@ -395,6 +414,7 @@ impl SqliteStore {
             library_generation: StoreGeneration::new(),
             playlist_generation: StoreGeneration::new(),
             fingerprint_generation: StoreGeneration::new(),
+            fidelity_generation: StoreGeneration::new(),
             changes,
         })
     }
@@ -1159,11 +1179,12 @@ fn op_error(context: &str, e: impl std::fmt::Display) -> StoreError {
 /// Which session generation a committed store mutation moves, and which
 /// [`StoreChanged`] notice rides out beside that bump (ADR 0002).
 ///
-/// The store's three counters are independent on purpose — a playlist entry
-/// edit must never invalidate a Library projection, and a fingerprint batch
-/// must never invalidate Library listings — so the target is named by each
-/// mutation instead of being derived from it.
-/// [`None`](Self::None) is the durable write no Session Projection keys on.
+/// The store's four counters are independent on purpose — a playlist entry
+/// edit must never invalidate a Library projection, a fingerprint batch
+/// must never invalidate Library listings, and a fidelity write must move
+/// neither — so the target is named by each mutation instead of being
+/// derived from it. [`None`](Self::None) is the durable write no Session
+/// Projection keys on.
 #[derive(Clone, Copy)]
 pub(crate) enum SessionGeneration {
     /// The session Library generation
@@ -1179,7 +1200,11 @@ pub(crate) enum SessionGeneration {
     /// projection reads this counter directly beside the Library generation;
     /// no change notice carries it.
     Fingerprints,
-    /// None of the three counters: the write commits durably and nothing
+    /// The session fidelity generation
+    /// ([`FidelityStore::fidelity_generation`](riff_persistence::store::FidelityStore::fidelity_generation)),
+    /// whose notice is [`StoreChanged::Fidelity`].
+    Fidelity,
+    /// None of the four counters: the write commits durably and nothing
     /// refetches for it — the Settings block and the metadata version stamp.
     None,
 }
@@ -1204,7 +1229,7 @@ impl SqliteStore {
     /// [`SessionGeneration::None`] and an always-false predicate — so the
     /// exception is stated rather than implied by a line that is not there.
     pub(crate) fn mutate<T>(
-        &mut self,
+        &self,
         generation: SessionGeneration,
         committed: impl FnOnce(&Result<T, StoreError>) -> bool,
         context: &'static str,
@@ -1222,6 +1247,9 @@ impl SqliteStore {
             }
             SessionGeneration::Fingerprints => {
                 self.bump_fingerprint_generation_on_commit(committed(&written));
+            }
+            SessionGeneration::Fidelity => {
+                self.bump_fidelity_generation_on_commit(committed(&written));
             }
             SessionGeneration::None => {}
         }
@@ -4052,7 +4080,8 @@ impl SettingsStore for SqliteStore {
                             replaygain_pass_track, replaygain_pass_album,
                             replaygain_mode, reduce_motion, system_notifications,
                             window_x, window_y, window_width, window_height, window_maximized,
-                            left_tool_order, left_tool_active, left_tool_open, properties_open
+                            left_tool_order, left_tool_active, left_tool_open, properties_open,
+                            right_tool_active
                      FROM app_settings WHERE id = 1",
                     [],
                     |row| {
@@ -4091,6 +4120,9 @@ impl SettingsStore for SqliteStore {
                                 .unwrap_or_else(|| DEFAULT_LEFT_TOOL_ACTIVE.to_owned()),
                             left_tool_open: row.get::<_, Option<i64>>(23)?.unwrap_or(1) != 0,
                             properties_open: row.get::<_, Option<i64>>(24)?.unwrap_or(0) != 0,
+                            right_tool_active: row
+                                .get::<_, Option<String>>(25)?
+                                .unwrap_or_else(|| DEFAULT_RIGHT_TOOL_ACTIVE.to_owned()),
                         })
                     },
                 )
@@ -4151,7 +4183,8 @@ impl SettingsStore for SqliteStore {
                          window_width = ?19, window_height = ?20,
                          window_maximized = ?21,
                          left_tool_order = ?22, left_tool_active = ?23,
-                         left_tool_open = ?24, properties_open = ?25
+                         left_tool_open = ?24, properties_open = ?25,
+                         right_tool_active = ?26
                      WHERE id = 1",
                     rusqlite::params![
                         scalars.volume,
@@ -4179,6 +4212,7 @@ impl SettingsStore for SqliteStore {
                         scalars.left_tool_active.as_str(),
                         i64::from(scalars.left_tool_open),
                         i64::from(scalars.properties_open),
+                        scalars.right_tool_active.as_str(),
                     ],
                 )
                 .map(|_| ())

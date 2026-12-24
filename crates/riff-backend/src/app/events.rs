@@ -124,6 +124,7 @@ impl BackendEvents {
                     self.last_library_generation = generation;
                     latest_library_gen = Some(generation);
                 }
+                StoreChanged::Fidelity(_) => {}
             }
         }
         if let Some(latest) = latest_library_gen {

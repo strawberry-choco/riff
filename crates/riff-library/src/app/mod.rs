@@ -5,6 +5,7 @@ pub mod cover_service;
 pub mod decode_lane;
 pub mod duplicate_detection;
 pub mod errors;
+pub mod fidelity;
 pub mod fingerprint_pass;
 pub mod playlist_manager;
 pub mod projection;

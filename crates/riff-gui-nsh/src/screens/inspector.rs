@@ -33,7 +33,8 @@
 
 use nsh_core::prelude::*;
 use riff_backend::app::state::{BrowserSelection, ViewMode};
-use riff_backend::app::views::SessionViews;
+use riff_backend::app::store::{AudioCodec, FidelityFacts, FidelityStatus, IntegrityOutcome};
+use riff_backend::app::views::{SessionViews, TrackFidelityRead};
 use riff_backend::domain::{Track, TrackId};
 use std::time::SystemTime;
 
@@ -63,6 +64,8 @@ struct Readout {
     art: Option<TrackId>,
     /// The tag section's rows; empty for the kinds that carry no tags.
     tags: Vec<TagRow>,
+    /// The Fidelity section's rows; present on a Track readout only.
+    fidelity: Option<Vec<FidelityRow>>,
     /// The detail rows: label over value.
     details: Vec<(&'static str, String)>,
     /// The target the tag section's pencil opens the editor on: the track on
@@ -156,6 +159,18 @@ const NO_VALUE: &str = "(none)";
 /// the rest. A gloss, not a dump: four values is two wrapped lines of the
 /// bubble, which is as tall as a hint on a readout should get.
 const DETAIL_VALUES: usize = 4;
+
+/// One row of the Fidelity section: the muted label over a body value.
+/// `muted` marks a state word or missing fact (painted `ink_3`); every fact
+/// reads `ink`. The tooltip carries the full value, except on a failed
+/// analysis where it carries the stored error.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FidelityRow {
+    label: &'static str,
+    value: String,
+    muted: bool,
+    tooltip: String,
+}
 
 /// One row of the tag section: the field's label and its display state.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -526,12 +541,14 @@ fn resolve(model: Stored<UiModel>, state: UiState) -> Option<Readout> {
     let nav = state.nav.get();
     let _ = state.list_revision.get();
     let _ = state.library_revision.get();
+    let _ = state.fidelity_revision.get();
     model.with(|m| {
         let views = &mut m.rt.session_views;
         if let Some(id) = selection
             && let Some(track) = views.selected_track(&id)
         {
-            return Some(track_readout(&track));
+            let fidelity = views.track_fidelity(&track.id);
+            return Some(track_readout(&track, fidelity));
         }
         match nav.browser_path.last()? {
             BrowserSelection::Album { artist, title } => album_readout(views, artist, title),
@@ -551,6 +568,7 @@ fn readout_view(model: Stored<UiModel>, state: UiState, readout: Readout) -> imp
         subtitle,
         art,
         tags,
+        fidelity,
         details,
         edit,
     } = readout;
@@ -582,6 +600,9 @@ fn readout_view(model: Stored<UiModel>, state: UiState, readout: Readout) -> imp
         );
     if show_tags {
         body = body.child(tag_section(model, state, edit, tags));
+    }
+    if let Some(fidelity) = fidelity {
+        body = body.child(fidelity_section(palette, fidelity));
     }
     body.child(details_view(palette, details))
 }
@@ -710,6 +731,267 @@ fn bubble(
         )
 }
 
+/// The Fidelity section: the measured rows, a failed analysis's status, or
+/// the unanalyzed scanned facts, under the muted `FIDELITY` header. Present
+/// on a Track readout only, between `TAGS` and `DETAILS`.
+fn fidelity_section(
+    palette: Signal<crate::theme::Palette>,
+    rows: Vec<FidelityRow>,
+) -> impl IntoElement {
+    view()
+        .flex_col()
+        .gap(px(tokens::SPACE_MD))
+        .test_id("inspector-fidelity")
+        .child(
+            text("FIDELITY")
+                .role_label()
+                .text_color(move || palette.get().ink_3),
+        )
+        .children(rows.into_iter().map(move |row| fidelity_row(palette, row)))
+}
+
+/// One Fidelity row, using the detail row's visuals: the muted label over
+/// the body value, truncating with the full value in a tooltip. A state word
+/// or missing fact is `ink_3`; a fact is `ink`.
+fn fidelity_row(palette: Signal<crate::theme::Palette>, row: FidelityRow) -> impl IntoElement {
+    let FidelityRow {
+        label,
+        value,
+        muted,
+        tooltip,
+    } = row;
+    let shown = value;
+    view()
+        .flex_col()
+        .gap(px(tokens::SPACE_XS))
+        .test_id("inspector-fidelity-row")
+        .child(
+            text(label)
+                .role_label()
+                .text_color(move || palette.get().ink_3)
+                .test_id("inspector-fidelity-label"),
+        )
+        .child(
+            text(move || shown.clone())
+                .role_body()
+                .truncate()
+                .text_color(move || {
+                    let palette = palette.get();
+                    if muted { palette.ink_3 } else { palette.ink }
+                })
+                .test_id("inspector-fidelity-value")
+                .tooltip(bubble(palette, "inspector-fidelity-tooltip", tooltip).into_element()),
+        )
+}
+
+/// The Fidelity section's rows for one Track, from the current Passport when
+/// the read seam supplies one and from the scanned Track facts otherwise.
+fn fidelity_rows(read: Option<TrackFidelityRead>, track: &Track) -> Vec<FidelityRow> {
+    let Some(TrackFidelityRead { row }) = read else {
+        return unanalyzed_rows(track);
+    };
+    match (row.status, row.facts) {
+        (FidelityStatus::Ready, Some(facts)) => ready_rows(&facts),
+        (FidelityStatus::Silent, Some(facts)) => silent_rows(&facts),
+        _ => failed_rows(row.error.as_deref()),
+    }
+}
+
+/// A Ready Track's rows: format, loudness, dynamics, bandwidth, integrity.
+fn ready_rows(facts: &FidelityFacts) -> Vec<FidelityRow> {
+    vec![
+        format_row(facts),
+        loudness_row(facts),
+        dynamics_row(facts),
+        bandwidth_row(facts),
+        integrity_row(facts.integrity),
+    ]
+}
+
+/// A Silent Track's rows: format and integrity only, never numeric signals.
+fn silent_rows(facts: &FidelityFacts) -> Vec<FidelityRow> {
+    vec![format_row(facts), integrity_row(facts.integrity)]
+}
+
+/// A Failed Track's single row, carrying the stored error in its tooltip.
+fn failed_rows(error: Option<&str>) -> Vec<FidelityRow> {
+    let detail = error
+        .filter(|reason| !reason.is_empty())
+        .unwrap_or("Analysis failed")
+        .to_owned();
+    vec![FidelityRow {
+        label: "Status",
+        value: "Could not analyze".to_owned(),
+        muted: true,
+        tooltip: detail,
+    }]
+}
+
+/// An unanalyzed Track's scanned format facts, or `Not analyzed` when the
+/// scan recorded neither sample rate nor channels. Never a zero or a dash.
+fn unanalyzed_rows(track: &Track) -> Vec<FidelityRow> {
+    let mut parts = Vec::new();
+    if let Some(rate) = track.sample_rate.filter(|rate| *rate > 0) {
+        parts.push(format_sample_rate(rate));
+    }
+    if let Some(channels) = track.channels.filter(|channels| *channels > 0) {
+        parts.push(channel_word(channels));
+    }
+    let known = !parts.is_empty();
+    if known {
+        parts.push("not analyzed".to_owned());
+    }
+    let value = if known {
+        parts.join(" \u{b7} ")
+    } else {
+        "Not analyzed".to_owned()
+    };
+    vec![FidelityRow {
+        label: "Format",
+        value: value.clone(),
+        muted: !known,
+        tooltip: value,
+    }]
+}
+
+/// A Passport's format line: codec, declared bit depth when present, lossy
+/// bitrate when present, sample rate, and channels, omitting absent parts.
+fn format_row(facts: &FidelityFacts) -> FidelityRow {
+    let value = format_facts(facts);
+    FidelityRow {
+        label: "Format",
+        value: value.clone(),
+        muted: false,
+        tooltip: value,
+    }
+}
+
+fn format_facts(facts: &FidelityFacts) -> String {
+    let mut parts = Vec::with_capacity(4);
+    parts.push(codec_label(&facts.codec).to_owned());
+    if let Some(bits) = facts.bit_depth {
+        parts.push(format!("{bits}-bit"));
+    }
+    if !facts.codec.is_lossless()
+        && let Some(bps) = facts.bitrate_bps
+    {
+        parts.push(format_bitrate(bps));
+    }
+    if facts.sample_rate > 0 {
+        parts.push(format_sample_rate(facts.sample_rate));
+    }
+    if facts.channels > 0 {
+        parts.push(channel_word(facts.channels));
+    }
+    parts.join(" \u{b7} ")
+}
+
+fn codec_label(codec: &AudioCodec) -> &str {
+    match codec {
+        AudioCodec::Flac => "FLAC",
+        AudioCodec::Pcm => "PCM",
+        AudioCodec::Alac => "ALAC",
+        AudioCodec::Mp3 => "MP3",
+        AudioCodec::Aac => "AAC",
+        AudioCodec::Vorbis => "Vorbis",
+        AudioCodec::Opus => "Opus",
+        AudioCodec::Other { name, .. } => name,
+    }
+}
+
+fn format_bitrate(bps: u64) -> String {
+    let kbps = bps / 1000;
+    let remainder = bps % 1000;
+    if remainder == 0 {
+        format!("{kbps} kbps")
+    } else {
+        let tenths = (remainder + 50) / 100;
+        if tenths == 10 {
+            format!("{} kbps", kbps + 1)
+        } else {
+            format!("{kbps}.{tenths} kbps")
+        }
+    }
+}
+
+fn format_sample_rate(rate: u32) -> String {
+    if rate % 1000 == 0 {
+        format!("{} kHz", rate / 1000)
+    } else {
+        format!("{:.1} kHz", f64::from(rate) / 1000.0)
+    }
+}
+
+fn channel_word(channels: u16) -> String {
+    match channels {
+        1 => "mono".to_owned(),
+        2 => "stereo".to_owned(),
+        channels => format!("{channels} channels"),
+    }
+}
+
+fn loudness_row(facts: &FidelityFacts) -> FidelityRow {
+    let lufs = facts.loudness_lufs.map(|value| format!("{value:.1} LUFS"));
+    let peak = facts.true_peak_dbtp.map(|value| format!("{value:.1} dBTP"));
+    let (value, muted) = join_measured(lufs, peak);
+    FidelityRow {
+        label: "Loudness",
+        value: value.clone(),
+        muted,
+        tooltip: value,
+    }
+}
+
+fn dynamics_row(facts: &FidelityFacts) -> FidelityRow {
+    let range = facts
+        .loudness_range_lu
+        .map(|value| format!("LRA {value:.1} LU"));
+    let plr = facts.plr_lu.map(|value| format!("PLR {value:.1} LU"));
+    let (value, muted) = join_measured(range, plr);
+    FidelityRow {
+        label: "Dynamics",
+        value: value.clone(),
+        muted,
+        tooltip: value,
+    }
+}
+
+fn join_measured(first: Option<String>, second: Option<String>) -> (String, bool) {
+    let muted = first.is_none() && second.is_none();
+    let first = first.unwrap_or_else(|| "Not measured".to_owned());
+    let second = second.unwrap_or_else(|| "Not measured".to_owned());
+    (format!("{first} \u{b7} {second}"), muted)
+}
+
+fn bandwidth_row(facts: &FidelityFacts) -> FidelityRow {
+    let measured = facts
+        .bandwidth_hz
+        .map(|hz| format!("{:.1} kHz", hz / 1000.0));
+    let muted = measured.is_none();
+    let value = measured.unwrap_or_else(|| "Not measured".to_owned());
+    FidelityRow {
+        label: "Bandwidth",
+        value: value.clone(),
+        muted,
+        tooltip: value,
+    }
+}
+
+fn integrity_row(outcome: IntegrityOutcome) -> FidelityRow {
+    let (value, muted) = match outcome {
+        IntegrityOutcome::Verified => ("Checksum verified", false),
+        IntegrityOutcome::Mismatch => ("Checksum mismatch", false),
+        IntegrityOutcome::NoChecksum => ("No checksum", false),
+        IntegrityOutcome::NotApplicable => ("Not applicable", true),
+    };
+    FidelityRow {
+        label: "Integrity",
+        value: value.to_owned(),
+        muted,
+        tooltip: value.to_owned(),
+    }
+}
+
 /// The details list: the readout's own rows under the muted `DETAILS` header.
 fn details_view(
     palette: Signal<crate::theme::Palette>,
@@ -760,7 +1042,7 @@ fn detail_row(
 /// does not already headline (Title and Artist stay out: they are the cover's
 /// headline and subtitle, and repeating them here would read the same fact
 /// twice).
-fn track_readout(track: &Track) -> Readout {
+fn track_readout(track: &Track, fidelity: Option<TrackFidelityRead>) -> Readout {
     let draft = TagDraft::of_track(track);
     let field = |index: usize| {
         let value = draft.field(index);
@@ -782,6 +1064,7 @@ fn track_readout(track: &Track) -> Readout {
             tag_field("Year", field(5)),
             tag_field("Track number", field(6)),
         ],
+        fidelity: Some(fidelity_rows(fidelity, track)),
         details: vec![
             ("Plays", track.play_count.to_string()),
             ("Last played", last_played_line(track.last_played)),
@@ -823,6 +1106,7 @@ fn album_readout(views: &mut SessionViews, artist: &str, title: &str) -> Option<
         ),
         art: tracks.first().map(|track| track.id.clone()),
         tags: album_tag_rows(&tracks),
+        fidelity: None,
         details: vec![
             ("Artist", artist.to_owned()),
             ("Tracks", tracks_line),
@@ -873,6 +1157,7 @@ fn artist_readout(views: &mut SessionViews, name: &str) -> Option<Readout> {
             .first()
             .and_then(|album| album.tracks.first().cloned()),
         tags: Vec::new(),
+        fidelity: None,
         details: vec![
             ("Albums", album_word(count)),
             ("Tracks", tracks.to_string()),
@@ -895,6 +1180,7 @@ fn genre_readout(views: &mut SessionViews, genre: &str) -> Option<Readout> {
         subtitle: track_word(tracks),
         art: None,
         tags: Vec::new(),
+        fidelity: None,
         details: vec![("Tracks", tracks.to_string())],
         edit: None,
     })

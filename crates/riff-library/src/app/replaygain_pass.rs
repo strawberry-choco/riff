@@ -28,7 +28,6 @@
 //! - Measurement always wins over manual edits: the next measurement simply
 //!   overwrites, which is why no flag tracks "manually edited".
 
-use crate::app::decode_lane::DecodeLane;
 use crate::app::replaygain::{AlbumAggregate, MeasuredMember, album_aggregate};
 use crate::app::store::{LibraryMutationStore, LibraryQueryStore};
 use crate::app::traits::{LoudnessAnalyzer, ReplayGainTags, ReplayGainWriter, TrackLoudness};
@@ -101,7 +100,6 @@ pub struct ReplayGainPass {
     writer: Box<dyn ReplayGainWriter + Send>,
     queries: Box<dyn LibraryQueryStore + Send>,
     mutations: Box<dyn LibraryMutationStore + Send>,
-    decode_lane: DecodeLane,
 }
 
 /// The measured facts of one Track this pass, kept so an Album's aggregate
@@ -118,14 +116,12 @@ impl ReplayGainPass {
         writer: Box<dyn ReplayGainWriter + Send>,
         queries: Box<dyn LibraryQueryStore + Send>,
         mutations: Box<dyn LibraryMutationStore + Send>,
-        decode_lane: DecodeLane,
     ) -> Self {
         Self {
             analyzer,
             writer,
             queries,
             mutations,
-            decode_lane,
         }
     }
 
@@ -138,11 +134,6 @@ impl ReplayGainPass {
         cancel: &AtomicBool,
         mut progress: impl FnMut(usize, usize),
     ) -> PassReport {
-        // Only one library-wide decode runs at a time: the Fingerprint Pass
-        // shares this lane, so a pass waits its turn and releases the lane
-        // when it returns (completed, failed, or cancelled).
-        let decode_lane = self.decode_lane.clone();
-        let _decode_guard = decode_lane.acquire();
         let mut report = PassReport::default();
         match command {
             PassCommand::Track(id) => self.run_track_target(id, cancel, &mut progress, &mut report),
@@ -902,7 +893,6 @@ mod tests {
             Box::new(writer.clone()),
             Box::new(library.stub()),
             Box::new(mutations.clone()),
-            DecodeLane::new(),
         );
         Wired {
             pass,
@@ -1114,7 +1104,6 @@ mod tests {
             Box::new(writer.clone()),
             Box::new(library.stub()),
             Box::new(mutations.clone()),
-            DecodeLane::new(),
         );
         (pass, analyzer, writer, mutations)
     }
@@ -1923,7 +1912,6 @@ mod tests {
             Box::new(writer.clone()),
             Box::new(library.stub()),
             Box::new(mutations.clone()),
-            DecodeLane::new(),
         );
         Wired {
             pass,

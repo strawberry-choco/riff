@@ -34,11 +34,11 @@ use symphonia::core::codecs::audio::well_known::{
     CODEC_ID_TRUEHD, CODEC_ID_TTA, CODEC_ID_VORBIS, CODEC_ID_WAVPACK,
 };
 use symphonia::core::codecs::audio::{
-    AudioCodecId, AudioDecoderOptions, CODEC_ID_NULL_AUDIO, FinalizeResult,
+    AudioCodecId, AudioDecoder, AudioDecoderOptions, CODEC_ID_NULL_AUDIO, FinalizeResult,
 };
 use symphonia::core::codecs::registry::CodecRegistry;
-use symphonia::core::formats::FormatOptions;
 use symphonia::core::formats::probe::Hint;
+use symphonia::core::formats::{FormatOptions, FormatReader};
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
 use symphonia::default::get_probe;
@@ -51,7 +51,7 @@ pub const STFT_HOP_SIZE: usize = 2048;
 pub const STFT_HALF_SPECTRUM_BINS: usize = STFT_FRAME_SIZE / 2 + 1;
 
 /// Frames whose RMS is below this level are not measured by the STFT.
-const RMS_FLOOR_DBFS: f64 = -90.0;
+pub(crate) const RMS_FLOOR_DBFS: f64 = -90.0;
 /// Bandwidth is the highest bin within this many dB of the averaged peak.
 const BANDWIDTH_DROP_DB: f64 = 60.0;
 /// Edge steepness measures the fall from this relative level...
@@ -75,7 +75,7 @@ const LRA_MIN_SECONDS: u64 = 4;
 /// every frame and every Track. The caller applies the Hann window before
 /// calling [`StftForward::transform`].
 pub struct StftForward {
-    plan: Arc<dyn RealToComplex<f64>>,
+    pub(crate) plan: Arc<dyn RealToComplex<f64>>,
 }
 
 impl StftForward {
@@ -178,12 +178,7 @@ struct StftAccumulator<'a> {
 impl<'a> StftAccumulator<'a> {
     #[allow(clippy::cast_precision_loss)]
     fn new(forward: &'a StftForward, channels: usize, sample_rate: u32) -> Self {
-        let window = (0..STFT_FRAME_SIZE)
-            .map(|n| {
-                let angle = 2.0 * std::f64::consts::PI * n as f64 / STFT_FRAME_SIZE as f64;
-                0.5 - 0.5 * angle.cos()
-            })
-            .collect();
+        let window = hann_window();
         Self {
             forward,
             sample_rate,
@@ -338,19 +333,114 @@ impl<'a> StftAccumulator<'a> {
     }
 }
 
-fn fidelity_error(path: &Path, reason: impl std::fmt::Display) -> LibraryError {
+/// The 4096-point Hann analysis window shared by the analyzer and inspector.
+#[allow(clippy::cast_precision_loss)]
+pub(crate) fn hann_window() -> Vec<f64> {
+    (0..STFT_FRAME_SIZE)
+        .map(|n| {
+            let angle = 2.0 * std::f64::consts::PI * n as f64 / STFT_FRAME_SIZE as f64;
+            0.5 - 0.5 * angle.cos()
+        })
+        .collect()
+}
+
+pub(crate) fn fidelity_error(path: &Path, reason: impl std::fmt::Display) -> LibraryError {
     LibraryError::Fidelity(format!("{}: {reason}", path.display()))
 }
 
-#[allow(clippy::too_many_lines)]
-fn analyze_track_inner(stft: &StftForward, path: &Path) -> Result<TrackAnalysis, LibraryError> {
+/// The codec and stream facts known before decoding the first packet.
+#[derive(Debug, Clone)]
+pub(crate) struct DecodeFormat {
+    pub codec: AudioCodec,
+    pub sample_rate: u32,
+    pub channels: u16,
+    pub channels_usize: usize,
+    pub declared_bits: Option<u16>,
+    pub had_verification_check: bool,
+    pub expected_frames: Option<u64>,
+    pub lossless: bool,
+}
+
+/// The settled outcome of decoding every packet once.
+pub(crate) struct DecodeOutcome {
+    pub decoded_frames: u64,
+    pub finalize: FinalizeResult,
+}
+
+/// One opened Fidelity audio stream: the probed format reader and its
+/// decoder, configured with the analyzer's decode path.
+pub(crate) struct FidelityStream {
+    format: Box<dyn FormatReader>,
+    decoder: Box<dyn AudioDecoder>,
+    track_id: u32,
+    info: DecodeFormat,
+}
+
+impl FidelityStream {
+    pub(crate) fn info(&self) -> &DecodeFormat {
+        &self.info
+    }
+
+    /// Decode every packet of the selected audio track once, handing each
+    /// non-empty decoded chunk to `on_chunk` as interleaved `f32` samples.
+    pub(crate) fn decode<F>(
+        &mut self,
+        path: &Path,
+        mut on_chunk: F,
+    ) -> Result<DecodeOutcome, LibraryError>
+    where
+        F: FnMut(&GenericAudioBufferRef<'_>, &[f32], usize) -> Result<(), LibraryError>,
+    {
+        let mut scratch: Vec<f32> = Vec::new();
+        let mut decoded_frames = 0_u64;
+        loop {
+            let packet = match self.format.next_packet() {
+                Ok(Some(packet)) => packet,
+                Ok(None) => break,
+                Err(e) => return Err(fidelity_error(path, format!("packet read failed: {e}"))),
+            };
+            if packet.track_id != self.track_id {
+                continue;
+            }
+            let buffer = self
+                .decoder
+                .decode(&packet)
+                .map_err(|e| fidelity_error(path, format!("decode failed: {e}")))?;
+            let frames = buffer.frames();
+            if frames == 0 {
+                continue;
+            }
+            let frames_u64 = u64::try_from(frames)
+                .map_err(|_| fidelity_error(path, "frame count out of range"))?;
+            decoded_frames = decoded_frames.saturating_add(frames_u64);
+            if buffer.spec().channels().count() != self.info.channels_usize {
+                return Err(fidelity_error(
+                    path,
+                    "decoded channel count differs from the track layout",
+                ));
+            }
+            scratch.clear();
+            buffer.copy_to_vec_interleaved::<f32>(&mut scratch);
+            on_chunk(&buffer, &scratch, frames)?;
+        }
+        let finalize = self.decoder.finalize();
+        Ok(DecodeOutcome {
+            decoded_frames,
+            finalize,
+        })
+    }
+}
+
+/// Open one Track through the analyzer's decode path: probe the container,
+/// select the audio track, and create its decoder with verification enabled.
+pub(crate) fn open_fidelity_stream(path: &Path) -> Result<FidelityStream, LibraryError> {
     let file =
         std::fs::File::open(path).map_err(|e| fidelity_error(path, format!("open failed: {e}")))?;
     let mss = MediaSourceStream::new(
         Box::new(file),
         symphonia::core::io::MediaSourceStreamOptions::default(),
     );
-    let mut format = get_probe()
+    let format = get_probe()
         .probe(
             &Hint::new(),
             mss,
@@ -380,7 +470,7 @@ fn analyze_track_inner(stft: &StftForward, path: &Path) -> Result<TrackAnalysis,
     symphonia::default::register_enabled_codecs(&mut registry);
     registry.register_audio_decoder::<symphonia_adapter_libopus::OpusDecoder>();
     let decoder_options = AudioDecoderOptions::default().verify(true);
-    let mut decoder = registry
+    let decoder = registry
         .make_audio_decoder(&probed_params, &decoder_options)
         .map_err(|e| fidelity_error(path, format!("decoder creation failed: {e}")))?;
 
@@ -400,7 +490,7 @@ fn analyze_track_inner(stft: &StftForward, path: &Path) -> Result<TrackAnalysis,
         .ok_or_else(|| fidelity_error(path, "unknown channel layout"))?;
     let channels = u16::try_from(channels_usize)
         .map_err(|_| fidelity_error(path, "channel count out of range"))?;
-    let meter_channels = u32::try_from(channels_usize)
+    u32::try_from(channels_usize)
         .map_err(|_| fidelity_error(path, "channel count out of range"))?;
     let declared_bits = params
         .bits_per_sample
@@ -408,58 +498,56 @@ fn analyze_track_inner(stft: &StftForward, path: &Path) -> Result<TrackAnalysis,
         .filter(|&bits| bits > 0);
     let lossless = codec.is_lossless();
     let had_verification_check = params.verification_check.is_some();
-    let bitrate_bps = average_bitrate_bps(path, expected_frames, sample_rate, &codec)?;
+
+    Ok(FidelityStream {
+        format,
+        decoder,
+        track_id,
+        info: DecodeFormat {
+            codec,
+            sample_rate,
+            channels,
+            channels_usize,
+            declared_bits,
+            had_verification_check,
+            expected_frames,
+            lossless,
+        },
+    })
+}
+
+#[allow(clippy::too_many_lines)]
+fn analyze_track_inner(stft: &StftForward, path: &Path) -> Result<TrackAnalysis, LibraryError> {
+    let mut stream = open_fidelity_stream(path)?;
+    let format = stream.info().clone();
+    let bitrate_bps = average_bitrate_bps(
+        path,
+        format.expected_frames,
+        format.sample_rate,
+        &format.codec,
+    )?;
 
     let mut meter = EbuR128::new(
-        meter_channels,
-        sample_rate,
+        u32::from(format.channels),
+        format.sample_rate,
         Mode::I | Mode::LRA | Mode::TRUE_PEAK,
     )
     .map_err(|e| fidelity_error(path, format!("meter init failed: {e}")))?;
-    let mut stft_acc = StftAccumulator::new(stft, channels_usize, sample_rate);
+    let mut stft_acc = StftAccumulator::new(stft, format.channels_usize, format.sample_rate);
 
-    let mut scratch: Vec<f32> = Vec::new();
-    let mut decoded_frames = 0_u64;
     let mut clipped_samples = 0_u64;
     let mut clipped_runs = 0_u64;
-    let mut clip_runs = vec![0_u32; channels_usize];
+    let mut clip_runs = vec![0_u32; format.channels_usize];
     let mut integer_or = 0_u64;
     let mut has_integer_path = false;
 
-    loop {
-        let packet = match format.next_packet() {
-            Ok(Some(packet)) => packet,
-            Ok(None) => break,
-            Err(e) => return Err(fidelity_error(path, format!("packet read failed: {e}"))),
-        };
-        if packet.track_id != track_id {
-            continue;
-        }
-        let buffer = decoder
-            .decode(&packet)
-            .map_err(|e| fidelity_error(path, format!("decode failed: {e}")))?;
-        let frames = buffer.frames();
-        if frames == 0 {
-            continue;
-        }
-        let frames_u64 =
-            u64::try_from(frames).map_err(|_| fidelity_error(path, "frame count out of range"))?;
-        decoded_frames = decoded_frames.saturating_add(frames_u64);
-
-        if buffer.spec().channels().count() != channels_usize {
-            return Err(fidelity_error(
-                path,
-                "decoded channel count differs from the track layout",
-            ));
-        }
-        scratch.clear();
-        buffer.copy_to_vec_interleaved::<f32>(&mut scratch);
+    let outcome = stream.decode(path, |buffer, scratch, frames| {
         meter
-            .add_frames_f32(&scratch)
+            .add_frames_f32(scratch)
             .map_err(|e| fidelity_error(path, format!("metering failed: {e}")))?;
 
-        if lossless {
-            for frame in scratch.chunks_exact(channels_usize) {
+        if format.lossless {
+            for frame in scratch.chunks_exact(format.channels_usize) {
                 for (channel, &sample) in frame.iter().enumerate() {
                     if sample.abs() >= CLIP_THRESHOLD {
                         clipped_samples = clipped_samples.saturating_add(1);
@@ -473,24 +561,30 @@ fn analyze_track_inner(stft: &StftForward, path: &Path) -> Result<TrackAnalysis,
                     }
                 }
             }
-            if let Some(bits) = declared_bits
-                && accumulate_integer_or(&buffer, bits, &mut integer_or)
+            if let Some(bits) = format.declared_bits
+                && accumulate_integer_or(buffer, bits, &mut integer_or)
             {
                 has_integer_path = true;
             }
         }
 
         stft_acc
-            .feed_interleaved(&scratch, frames)
+            .feed_interleaved(scratch, frames)
             .map_err(|reason| fidelity_error(path, reason))?;
-    }
-
-    let finalize: FinalizeResult = decoder.finalize();
-    let integrity = integrity_outcome(&codec, had_verification_check, finalize);
+        Ok(())
+    })?;
+    let decoded_frames = outcome.decoded_frames;
+    let codec = format.codec;
+    let sample_rate = format.sample_rate;
+    let channels = format.channels;
+    let declared_bits = format.declared_bits;
+    let lossless = format.lossless;
+    let expected_frames = format.expected_frames;
+    let integrity = integrity_outcome(&codec, format.had_verification_check, outcome.finalize);
 
     let mut true_peak_linear = 0.0_f64;
     let mut sample_peak_linear = 0.0_f64;
-    for channel in 0..meter_channels {
+    for channel in 0..u32::from(channels) {
         let true_peak = meter
             .true_peak(channel)
             .map_err(|e| fidelity_error(path, format!("true peak failed: {e}")))?;

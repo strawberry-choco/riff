@@ -15,6 +15,7 @@
 pub mod adapter_tests;
 pub mod duplicate_detection_fixtures_tests;
 pub mod fidelity_analyzer_tests;
+pub mod fidelity_inspector_tests;
 pub mod fidelity_store_tests;
 pub mod fingerprint_adapter_tests;
 pub mod fingerprint_gate0_tests;

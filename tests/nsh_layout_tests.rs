@@ -123,6 +123,7 @@ fn probe_runtime(ports: ProbePorts) -> ProbeRuntime {
         tag_edits: Box::new(crate::mocks::FakeTagEdits::default()),
         passes: Box::new(passes.clone()),
         fingerprints: Box::new(RecordingFingerprints::default()),
+        fidelity_inspect: Arc::new(crate::mocks::NoopFidelityInspect),
         covers: Box::new(covers.clone()),
         thumbnail_cache: Arc::new(StubThumbnailCache),
     };

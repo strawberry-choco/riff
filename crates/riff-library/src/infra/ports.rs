@@ -4,6 +4,7 @@
 //! notify watcher) live in `riff-infra` and implement these traits.
 
 use crate::app::errors::LibraryError;
+use crate::domain::TrackId;
 use riff_persistence::fidelity::{FidelityFacts, FidelityStatus};
 use riff_persistence::thumbnail::{EncodedThumbnail, ThumbnailBox};
 use riff_persistence::track::CoverSource;
@@ -244,6 +245,46 @@ pub trait FidelitySourceStamps: Send + Sync {
     /// A metadata failure is a [`LibraryError::Fidelity`] carrying the path
     /// and reason.
     fn stamp(&self, path: &std::path::Path) -> Result<SourceStamp, LibraryError>;
+}
+
+/// One Track's bounded spectrogram grid for the Fidelity pane.
+///
+/// `values` is row-major, low frequency to high frequency, one byte per cell:
+/// `0` is the floor at -90 dBFS and `255` is full scale (0 dBFS). The grid is
+/// at most 1024 time columns by 256 frequency rows and
+/// `values.len() == width * height`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Spectrogram {
+    pub width: u16,
+    pub height: u16,
+    pub values: Vec<u8>,
+    /// Nyquist frequency of the decoded audio, in hertz.
+    pub max_frequency_hz: u32,
+    /// Decoded duration of the audio, in seconds.
+    pub duration_secs: f32,
+}
+
+/// One Track's in-memory Fidelity inspector data: the spectrogram grid and
+/// the 120-bin short-term loudness histogram.
+///
+/// The histogram has 0.5 LU bins from -60 to 0 LUFS; values below -60 LUFS
+/// land in bin 0 and the 0 LUFS end (and above) lands in the last bin.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TrackInspection {
+    pub track_id: TrackId,
+    pub spectrogram: Spectrogram,
+    pub loudness_histogram: Vec<u16>,
+}
+
+/// Trait for Fidelity inspectors (implemented by infrastructure over the
+/// decoder stack, the analyzer's decode path, and a streamed `realfft` STFT).
+///
+/// The inspector decodes the file once, never writes the store or a file, and
+/// returns a zeroed grid and histogram for a silent Track. A decode failure is
+/// a [`LibraryError::Fidelity`] carrying the path and reason.
+pub trait FidelityInspector: Send + Sync {
+    /// Decode and inspect one Track's audio for the Fidelity pane.
+    fn inspect_track(&self, id: &TrackId) -> Result<TrackInspection, LibraryError>;
 }
 
 /// One Track's acoustic fingerprint: the raw sub-fingerprint sequence the

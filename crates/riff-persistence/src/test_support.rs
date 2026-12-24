@@ -23,7 +23,7 @@ use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
 use crate::errors::StoreError;
-use crate::fidelity::TrackFidelity;
+use crate::fidelity::{FidelityStatus, TrackFidelity};
 use crate::fingerprint::{
     DuplicateEdge, FingerprintMetadata, FingerprintMutationStore, FingerprintQueryStore,
     FingerprintRecord, FingerprintStatus, FingerprintWrite, StoreMaintenance, StoredFingerprint,
@@ -31,9 +31,9 @@ use crate::fingerprint::{
 };
 use crate::playlist::{Playlist, PlaylistId};
 use crate::store::{
-    CustomSmartPlaylist, FidelityStore, FullScanSummary, LibraryCounts, LibraryMutationStore,
-    LibraryQueryStore, Page, PlaylistEntry, PlaylistStore, RuleTree, SmartPlaylistTree,
-    SortDirection, StoreGeneration, TrackListOrder,
+    CustomSmartPlaylist, FidelityCoverage, FidelityStore, FullScanSummary, LibraryCounts,
+    LibraryMutationStore, LibraryQueryStore, Page, PlaylistEntry, PlaylistStore, RuleTree,
+    SmartPlaylistTree, SortDirection, StoreGeneration, TrackListOrder,
 };
 use crate::thumbnail::{EncodedThumbnail, ThumbnailBox, ThumbnailCache};
 use crate::track::{
@@ -752,6 +752,26 @@ impl FidelityStore for StubFidelityStore {
 
     fn track_fidelity(&self, id: &TrackId) -> Answer<Option<TrackFidelity>> {
         Ok(self.rows.lock().unwrap().get(id).cloned())
+    }
+
+    fn fidelity_coverage(&self, analysis_version: u32) -> Answer<FidelityCoverage> {
+        let rows = self.rows.lock().unwrap();
+        let mut coverage = FidelityCoverage {
+            total: rows.len(),
+            ..FidelityCoverage::default()
+        };
+        for row in rows.values() {
+            if row.analysis_version != analysis_version {
+                continue;
+            }
+            match row.status {
+                FidelityStatus::Ready => coverage.ready += 1,
+                FidelityStatus::Silent => coverage.silent += 1,
+                FidelityStatus::Failed => coverage.failed += 1,
+            }
+        }
+        coverage.unanalyzed = coverage.total - coverage.ready - coverage.silent - coverage.failed;
+        Ok(coverage)
     }
 
     fn fidelity_generation(&self) -> StoreGeneration {

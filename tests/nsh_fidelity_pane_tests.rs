@@ -23,8 +23,8 @@ use riff_backend::app::fidelity_inspect_service::FidelityInspectResult;
 use riff_backend::app::preferences::Preferences;
 use riff_backend::app::state::{LibrarySession, PlaybackSession};
 use riff_backend::app::store::{
-    AudioCodec, FidelityFacts, FidelityStatus, FidelityStore, IntegrityOutcome, StoreChanged,
-    StoreGeneration, TrackFidelity,
+    AudioCodec, FidelityCoverage, FidelityFacts, FidelityStatus, FidelityStore, IntegrityOutcome,
+    StoreChanged, StoreGeneration, TrackFidelity,
 };
 use riff_backend::app::traits::{Spectrogram, TrackInspection};
 use riff_backend::app::transport::ChannelTransport;
@@ -90,6 +90,26 @@ impl FidelityStore for SharedFidelityStore {
 
     fn track_fidelity(&self, id: &TrackId) -> Result<Option<TrackFidelity>, StoreError> {
         Ok(self.rows.lock_or_recover().get(id).cloned())
+    }
+
+    fn fidelity_coverage(&self, analysis_version: u32) -> Result<FidelityCoverage, StoreError> {
+        let rows = self.rows.lock_or_recover();
+        let mut coverage = FidelityCoverage {
+            total: rows.len(),
+            ..FidelityCoverage::default()
+        };
+        for row in rows.values() {
+            if row.analysis_version != analysis_version {
+                continue;
+            }
+            match row.status {
+                FidelityStatus::Ready => coverage.ready += 1,
+                FidelityStatus::Silent => coverage.silent += 1,
+                FidelityStatus::Failed => coverage.failed += 1,
+            }
+        }
+        coverage.unanalyzed = coverage.total - coverage.ready - coverage.silent - coverage.failed;
+        Ok(coverage)
     }
 
     fn fidelity_generation(&self) -> StoreGeneration {

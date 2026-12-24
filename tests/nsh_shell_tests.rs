@@ -25,10 +25,14 @@ use nsh_core::{Checked, Command, MountItem, NodeId};
 use nsh_engine::{EngineConfig, Root};
 use nsh_testing::{Headless, Screen};
 use riff_backend::app::StubThumbnailCache;
+use riff_backend::app::errors::StoreError;
 use riff_backend::app::events::BackendEvents;
 use riff_backend::app::preferences::{Preferences, WindowGeometry};
 use riff_backend::app::state::PlaybackSession;
-use riff_backend::app::store::{CustomSmartPlaylist, StoreChanged};
+use riff_backend::app::store::{
+    CustomSmartPlaylist, FidelityCoverage, FidelityStore, StoreChanged, StoreGeneration,
+    TrackFidelity,
+};
 use riff_backend::app::transport::ChannelTransport;
 use riff_backend::app::views::SessionViews;
 use riff_backend::composition::AppRuntime;
@@ -9973,4 +9977,189 @@ fn search_on_the_landed_library_listing_keeps_an_open_tag_draft_unasked() {
         "Ctrl+K keeps the same landed-listing path without a discard band"
     );
     app.wait_for("text:Neon One").unwrap();
+}
+
+// --- Fidelity coverage in Settings ----------------------------------------
+
+/// The in-memory Fidelity store the coverage probe reads: one coverage value
+/// and a shared generation, so a probe button can model a committed fidelity
+/// batch or a Library mutation moving the generation independently.
+#[derive(Clone, Default)]
+struct CoverageFidelityStore {
+    coverage: Arc<Mutex<FidelityCoverage>>,
+    generation: StoreGeneration,
+}
+
+impl CoverageFidelityStore {
+    fn set_coverage(&self, coverage: FidelityCoverage) {
+        *self.coverage.lock_or_recover() = coverage;
+    }
+
+    fn revision(&self) -> u64 {
+        self.generation.current()
+    }
+}
+
+impl FidelityStore for CoverageFidelityStore {
+    fn upsert_fidelity_batch(&self, rows: &[TrackFidelity]) -> Result<(), StoreError> {
+        if !rows.is_empty() {
+            self.generation.bump();
+        }
+        Ok(())
+    }
+
+    fn track_fidelity(&self, _id: &TrackId) -> Result<Option<TrackFidelity>, StoreError> {
+        Ok(None)
+    }
+
+    fn fidelity_coverage(&self, _analysis_version: u32) -> Result<FidelityCoverage, StoreError> {
+        Ok(*self.coverage.lock_or_recover())
+    }
+
+    fn fidelity_generation(&self) -> StoreGeneration {
+        self.generation.clone()
+    }
+}
+
+/// Settings → Advanced's Fidelity pass card over a mock runtime whose
+/// coverage and generations the probe buttons move.
+#[component]
+fn FidelityCoverageProbeApp() -> impl IntoElement {
+    let playback = Arc::new(Mutex::new(PlaybackSession::default()));
+    let (cmd_tx, cmd_rx) = unbounded::<PlaybackCommand>();
+    spawn_command_applier(cmd_rx, Arc::clone(&playback), Vec::new());
+    let backend_events = Arc::new(Mutex::new(BackendEvents::default()));
+    let (_change_tx, change_rx) = unbounded::<StoreChanged>();
+    backend_events
+        .lock_or_recover()
+        .subscribe_to_backend_changes(change_rx);
+    let (_notice_tx, notice_rx) = unbounded::<String>();
+    backend_events
+        .lock_or_recover()
+        .subscribe_playback_notices(notice_rx);
+
+    let library = Arc::new(Mutex::new(
+        riff_backend::app::state::LibrarySession::default(),
+    ));
+    let settings_store = MockSettingsStore::default();
+    let preferences = Preferences::hydrate(
+        &playback,
+        &library,
+        &settings_store,
+        &ChannelTransport::new(unbounded().0),
+    );
+    let query = MockLibraryQueryStore::default();
+    let library_generation = query.generation.clone();
+    let fidelity_store = CoverageFidelityStore::default();
+    let fidelity_generation = fidelity_store.generation.clone();
+    let views = SessionViews::new(
+        Box::new(query),
+        Box::new(MockPlaylistStore::default()),
+        Box::new(riff_persistence::test_support::StubFingerprintQueryStore::empty()),
+        Box::new(fidelity_store.clone()),
+    );
+
+    let runtime = AppRuntime {
+        playback,
+        library,
+        backend_events,
+        ui_transport: Box::new(ChannelTransport::new(cmd_tx)),
+        tray_transport: ChannelTransport::new(unbounded().0),
+        preferences,
+        scans: Box::new(MockScans::default()),
+        quit_flag: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        settings: Box::new(settings_store),
+        playlists: Box::new(MockPlaylistStore::default()),
+        library_mutations: Box::new(MockLibraryMutationStore::new()),
+        session_views: views,
+        tag_edits: Box::new(FakeTagEdits::new()),
+        passes: Box::new(RecordingPasses::default()),
+        fingerprints: Box::new(RecordingFingerprints::default()),
+        fidelity: Arc::new(crate::mocks::RecordingFidelity::default()),
+        fidelity_inspect: Arc::new(crate::mocks::NoopFidelityInspect),
+        covers: Box::new(RecordingCovers::new()),
+        thumbnail_cache: Arc::new(StubThumbnailCache),
+    };
+
+    let model = stored(UiModel::new(runtime, None));
+    install(model);
+    let state = model.with(|m| m.signals());
+    let fidelity_button = fidelity_store.clone();
+    let library_button = fidelity_store;
+    view()
+        .flex_1()
+        .flex_col()
+        .child(riff_gui_nsh::shell::install(model))
+        .child(
+            button()
+                .test_id("probe-fidelity-coverage")
+                .on_press(move || {
+                    fidelity_button.set_coverage(FidelityCoverage {
+                        total: 1_250,
+                        ready: 1_200,
+                        silent: 4,
+                        failed: 3,
+                        unanalyzed: 43,
+                    });
+                    fidelity_generation.bump();
+                    state.fidelity_revision.set(fidelity_button.revision());
+                })
+                .child(text("fidelity coverage")),
+        )
+        .child(
+            button()
+                .test_id("probe-library-coverage")
+                .on_press(move || {
+                    library_button.set_coverage(FidelityCoverage {
+                        total: 1_251,
+                        ready: 1_200,
+                        silent: 4,
+                        failed: 3,
+                        unanalyzed: 44,
+                    });
+                    library_generation.bump();
+                    state.library_revision.set(library_generation.current());
+                })
+                .child(text("library coverage")),
+        )
+}
+
+fn coverage_probe_desktop() -> EngineConfig {
+    let mut config = EngineConfig::new(Root::of::<FidelityCoverageProbeApp>());
+    config.environment.os = nsh_core::platform::Os::Windows;
+    config.viewport = size(px(1280.0), px(1600.0));
+    config
+}
+
+fn wait_for_coverage(app: &mut Headless, expected: &str) {
+    let expected = expected.to_owned();
+    let what = format!("the Fidelity coverage line reads {expected:?}");
+    app.wait_until(&what, Duration::from_secs(5), move |screen| {
+        title_in(screen, "id:settings-fidelity-coverage") == expected
+    })
+    .unwrap_or_else(|error| panic!("{error}"));
+}
+
+#[test]
+fn fidelity_pass_card_shows_the_description_and_refreshes_its_coverage() {
+    let mut app = Headless::start(coverage_probe_desktop()).unwrap();
+    app.wait_for("id:rail-tab-settings").unwrap();
+    app.press("id:rail-tab-settings").unwrap();
+    app.wait_for("id:settings-page-advanced").unwrap();
+    app.press("id:settings-page-advanced").unwrap();
+    app.wait_for("id:settings-advanced").unwrap();
+    app.wait_for("id:settings-advanced-fidelity").unwrap();
+    app.wait_for(
+        "text:/Measure the library's audio and record what it contains\\. \
+         Never changes your files\\./",
+    )
+    .expect("the Fidelity pass description is shown");
+
+    wait_for_coverage(&mut app, "No tracks in the library");
+
+    app.press("id:probe-fidelity-coverage").unwrap();
+    wait_for_coverage(&mut app, "1,204 of 1,250 tracks analyzed \u{b7} 3 failed");
+
+    app.press("id:probe-library-coverage").unwrap();
+    wait_for_coverage(&mut app, "1,204 of 1,251 tracks analyzed \u{b7} 3 failed");
 }

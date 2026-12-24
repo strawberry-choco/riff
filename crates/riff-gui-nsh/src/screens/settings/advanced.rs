@@ -4,6 +4,7 @@
 use nsh_core::prelude::*;
 use riff_backend::app::MutexExt;
 use riff_backend::app::replaygain_pass::PassCommand;
+use riff_backend::app::store::FidelityCoverage;
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
@@ -21,6 +22,7 @@ pub fn page(model: Stored<UiModel>, state: UiState) -> AnyElement {
         .child(interface_card(model, state))
         .child(cache_card(model, state))
         .child(pass_card(model, state))
+        .child(fidelity_pass_card(model, state))
         .child(status_line(
             state.palette,
             state.settings_status.get(),
@@ -230,6 +232,74 @@ fn pass_card(model: Stored<UiModel>, state: UiState) -> AnyElement {
         ],
     )
     .into_element()
+}
+
+/// The library-wide Fidelity Pass: what it measures and how much of the
+/// Library is measured. The pass controls arrive with the library-wide pass
+/// slice.
+fn fidelity_pass_card(model: Stored<UiModel>, state: UiState) -> AnyElement {
+    let palette = state.palette;
+    let coverage = move || {
+        let _ = state.fidelity_revision.get();
+        let _ = state.library_revision.get();
+        model.with(|m| m.rt.session_views.fidelity_coverage())
+    };
+    section(
+        state,
+        "settings-advanced-fidelity",
+        "Fidelity pass",
+        [
+            view()
+                .py(px(tokens::SPACE_SM))
+                .child(
+                    text(
+                        "Measure the library's audio and record what it contains. \
+                         Never changes your files.",
+                    )
+                    .role_label()
+                    .text_color(move || palette.get().ink_3),
+                )
+                .into_element(),
+            dynamic(move || {
+                let line = fidelity_coverage_line(&coverage());
+                text(line)
+                    .role_label()
+                    .text_color(move || palette.get().ink_3)
+                    .test_id("settings-fidelity-coverage")
+                    .into_element()
+            })
+            .into_element(),
+        ],
+    )
+    .into_element()
+}
+
+/// The Fidelity coverage line: `No tracks in the library` when empty,
+/// otherwise analyzed (`ready + silent`) of total with failed separate.
+fn fidelity_coverage_line(coverage: &FidelityCoverage) -> String {
+    if coverage.total == 0 {
+        return "No tracks in the library".to_owned();
+    }
+    format!(
+        "{} of {} tracks analyzed \u{b7} {} failed",
+        format_count(coverage.ready + coverage.silent),
+        format_count(coverage.total),
+        format_count(coverage.failed)
+    )
+}
+
+/// Group a count's digits in thousands with commas.
+fn format_count(value: usize) -> String {
+    let digits = value.to_string();
+    let len = digits.len();
+    let mut out = String::with_capacity(len + len / 3);
+    for (index, ch) in digits.chars().enumerate() {
+        if index > 0 && (len - index).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
 }
 
 fn start_pass(model: Stored<UiModel>, state: UiState) {

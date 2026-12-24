@@ -1764,6 +1764,19 @@ pub trait LibraryQueryStore {
     fn library_generation(&self) -> StoreGeneration;
 }
 
+/// How much of the Library has a current-version Fidelity Passport, broken
+/// down by outcome. `total = ready + silent + failed + unanalyzed`; every
+/// Track with no row at the requested `analysis_version` counts as
+/// `unanalyzed`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct FidelityCoverage {
+    pub total: usize,
+    pub ready: usize,
+    pub silent: usize,
+    pub failed: usize,
+    pub unanalyzed: usize,
+}
+
 /// The Fidelity Passport store port: a Track's measured report, keyed by its
 /// path, with its own session generation.
 ///
@@ -1796,6 +1809,15 @@ pub trait FidelityStore: Send + Sync {
     /// Returns [`StoreError::InvalidOperation`] when the read fails or the
     /// stored row cannot be decoded.
     fn track_fidelity(&self, id: &TrackId) -> Result<Option<TrackFidelity>, StoreError>;
+
+    /// How many Library Tracks carry a Passport at `analysis_version`,
+    /// counted once per Track. Rows at any other version count as
+    /// unanalyzed, and an empty Library answers all zeros.
+    ///
+    /// # Errors
+    /// Returns [`StoreError::InvalidOperation`] when the aggregate read
+    /// fails.
+    fn fidelity_coverage(&self, analysis_version: u32) -> Result<FidelityCoverage, StoreError>;
 
     /// The session fidelity generation bumped after each committed fidelity
     /// batch. Clones share the implementor's own counter.

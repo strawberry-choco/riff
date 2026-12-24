@@ -46,13 +46,6 @@ pub trait FidelityService: Send + Sync {
 
     /// The running pass's `(done, total)` work progress. `(0, 0)` while idle.
     fn poll_progress(&self) -> (usize, usize);
-
-    /// Whether the report returned by the last `poll` came from a
-    /// library-wide command. `None` lets a caller infer from its own pending
-    /// targeted queue.
-    fn last_poll_was_library_wide(&self) -> Option<bool> {
-        None
-    }
 }
 
 /// The Fidelity Pass service's ports: the analyzer, the source-stamp reader,
@@ -70,22 +63,14 @@ pub struct FidelityServicePorts {
     pub decode_lane: DecodeLane,
 }
 
-/// One settled worker outcome, tagged with the command shape the front end
-/// needs to route it to the Fidelity pane or the Settings surface.
-struct FidelityOutcome {
-    report: FidelityReport,
-    library_wide: bool,
-}
-
 /// The [`FidelityService`] front end over the channels the worker reads.
 pub struct FidelityPassService {
     request_tx: Sender<FidelityCommand>,
-    outcome_rx: Receiver<FidelityOutcome>,
+    outcome_rx: Receiver<FidelityReport>,
     cancel: Arc<AtomicBool>,
     outstanding: Arc<AtomicUsize>,
     library_wide_active: Arc<AtomicBool>,
     progress: Arc<Mutex<(usize, usize)>>,
-    last_library_wide: Arc<Mutex<Option<bool>>>,
 }
 
 impl FidelityService for FidelityPassService {
@@ -95,8 +80,9 @@ impl FidelityService for FidelityPassService {
             return;
         }
         let previous = self.outstanding.fetch_add(1, Ordering::SeqCst);
-        if previous == 0 {
-            // A cancel raised while idle must not eat the next command.
+        if previous == 0 || library_wide {
+            // A cancel raised while idle, or one meant to stop an earlier
+            // targeted command, must not eat this accepted library-wide pass.
             self.cancel.store(false, Ordering::Relaxed);
         }
         if self.request_tx.send(command).is_err() {
@@ -116,17 +102,11 @@ impl FidelityService for FidelityPassService {
     }
 
     fn poll(&self) -> Option<FidelityReport> {
-        let outcome = self.outcome_rx.try_recv().ok()?;
-        *self.last_library_wide.lock_or_recover() = Some(outcome.library_wide);
-        Some(outcome.report)
+        self.outcome_rx.try_recv().ok()
     }
 
     fn poll_progress(&self) -> (usize, usize) {
         *self.progress.lock_or_recover()
-    }
-
-    fn last_poll_was_library_wide(&self) -> Option<bool> {
-        *self.last_library_wide.lock_or_recover()
     }
 }
 
@@ -163,7 +143,6 @@ impl FidelityPassService {
                 outstanding: Arc::clone(&outstanding),
                 library_wide_active: Arc::clone(&library_wide_active),
                 progress: Arc::clone(&progress),
-                last_library_wide: Arc::new(Mutex::new(None)),
             },
             FidelityPassWorker {
                 request_rx,
@@ -183,7 +162,7 @@ impl FidelityPassService {
 /// The blocking half: drains one command at a time to completion.
 pub struct FidelityPassWorker {
     request_rx: Receiver<FidelityCommand>,
-    outcome_tx: Sender<FidelityOutcome>,
+    outcome_tx: Sender<FidelityReport>,
     cancel: Arc<AtomicBool>,
     outstanding: Arc<AtomicUsize>,
     library_wide_active: Arc<AtomicBool>,
@@ -218,18 +197,16 @@ impl FidelityPassWorker {
                     *self.progress.lock_or_recover() = (0, 0);
                     let report = if library_wide {
                         let lane = self.decode_lane.clone();
-                        match lane.acquire_interruptible(&self.stop, &self.cancel) {
-                            Ok(guard) => {
-                                let report =
-                                    self.pass.run(&command, &self.cancel, |done, total| {
-                                        *self.progress.lock_or_recover() = (done, total);
-                                    });
-                                drop(guard);
-                                report
-                            }
+                        match lane.run_interruptible(&self.stop, &self.cancel, || {
+                            self.pass.run(&command, &self.cancel, |done, total| {
+                                *self.progress.lock_or_recover() = (done, total);
+                            })
+                        }) {
+                            Ok(report) => report,
                             Err(LaneAbort::Cancelled) => {
                                 self.cancel.store(false, Ordering::Relaxed);
                                 FidelityReport {
+                                    library_wide: true,
                                     cancelled: true,
                                     ..FidelityReport::default()
                                 }
@@ -248,10 +225,7 @@ impl FidelityPassWorker {
                         self.cancel.store(false, Ordering::Relaxed);
                     }
                     self.finish_command(library_wide);
-                    let _ = self.outcome_tx.send(FidelityOutcome {
-                        report,
-                        library_wide,
-                    });
+                    let _ = self.outcome_tx.send(report);
                 }
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => break,
@@ -273,17 +247,14 @@ mod tests {
     use riff_library::app::traits::{
         LoudnessAnalyzer, ReplayGainWriter, SourceStamp, TrackAnalysis, TrackLoudness,
     };
-    use riff_persistence::errors::StoreError;
-    use riff_persistence::fidelity::{
-        AudioCodec, FidelityFacts, FidelityStatus, IntegrityOutcome, TrackFidelity,
-    };
+    use riff_persistence::fidelity::{AudioCodec, FidelityFacts, FidelityStatus, IntegrityOutcome};
     use riff_persistence::store::{
-        FidelityCoverage, FidelityStamp, LibraryMutationStore, LibraryQueryStore, StoreChanged,
-        StoreGeneration,
+        FidelityStamp, LibraryMutationStore, LibraryQueryStore, StoreChanged,
     };
-    use riff_persistence::test_support::{StubLibraryMutationStore, StubLibraryQueryStore};
+    use riff_persistence::test_support::{
+        StubFidelityStore, StubLibraryMutationStore, StubLibraryQueryStore,
+    };
     use riff_persistence::track::{Track, TrackId, TrackMetadata};
-    use std::collections::HashMap;
     use std::path::{Path, PathBuf};
     use std::sync::Mutex;
     use std::thread::{self, JoinHandle};
@@ -402,77 +373,6 @@ mod tests {
         }
     }
 
-    #[derive(Clone, Default)]
-    struct RecordingStore {
-        rows: Arc<Mutex<HashMap<String, TrackFidelity>>>,
-    }
-
-    impl RecordingStore {
-        fn row(&self, path: &str) -> Option<TrackFidelity> {
-            self.rows.lock().unwrap().get(path).cloned()
-        }
-    }
-
-    impl FidelityStore for RecordingStore {
-        fn upsert_fidelity_batch(&self, rows: &[TrackFidelity]) -> Result<(), StoreError> {
-            let mut stored = self.rows.lock().unwrap();
-            for row in rows {
-                stored.insert(row.path.0.clone(), row.clone());
-            }
-            Ok(())
-        }
-
-        fn track_fidelity(&self, id: &TrackId) -> Result<Option<TrackFidelity>, StoreError> {
-            Ok(self.rows.lock().unwrap().get(&id.0).cloned())
-        }
-
-        fn fidelity_coverage(&self, analysis_version: u32) -> Result<FidelityCoverage, StoreError> {
-            let rows = self.rows.lock().unwrap();
-            let mut coverage = FidelityCoverage {
-                total: rows.len(),
-                ..FidelityCoverage::default()
-            };
-            for row in rows.values() {
-                if row.analysis_version != analysis_version {
-                    continue;
-                }
-                match row.status {
-                    FidelityStatus::Ready => coverage.ready += 1,
-                    FidelityStatus::Silent => coverage.silent += 1,
-                    FidelityStatus::Failed => coverage.failed += 1,
-                }
-            }
-            coverage.unanalyzed =
-                coverage.total - coverage.ready - coverage.silent - coverage.failed;
-            Ok(coverage)
-        }
-
-        fn fidelity_stamps(
-            &self,
-            analysis_version: u32,
-        ) -> Result<HashMap<TrackId, FidelityStamp>, StoreError> {
-            let rows = self.rows.lock().unwrap();
-            Ok(rows
-                .values()
-                .filter(|row| row.analysis_version == analysis_version)
-                .map(|row| {
-                    (
-                        row.path.clone(),
-                        FidelityStamp {
-                            analysis_version: row.analysis_version,
-                            source_len: row.source_len,
-                            source_mtime_nanos: row.source_mtime_nanos,
-                        },
-                    )
-                })
-                .collect())
-        }
-
-        fn fidelity_generation(&self) -> StoreGeneration {
-            StoreGeneration::new()
-        }
-    }
-
     fn library_of(ids: &[&str]) -> StubLibraryQueryStore {
         let ids: Vec<String> = ids.iter().map(|id| (*id).to_string()).collect();
         StubLibraryQueryStore::new(move |id| {
@@ -497,7 +397,7 @@ mod tests {
 
     struct Harness {
         service: Arc<FidelityPassService>,
-        store: RecordingStore,
+        store: StubFidelityStore,
         stop: Arc<AtomicBool>,
         handle: Option<JoinHandle<()>>,
     }
@@ -530,7 +430,7 @@ mod tests {
         let stop = Arc::new(AtomicBool::new(false));
         let cancel = Arc::new(AtomicBool::new(false));
         let progress = Arc::new(Mutex::new((0, 0)));
-        let store = RecordingStore::default();
+        let store = StubFidelityStore::default();
         let (service, worker) = FidelityPassService::new(
             FidelityServicePorts {
                 analyzer,
@@ -613,6 +513,7 @@ mod tests {
         assert_eq!(report.analyzed, 1);
         assert_eq!(report.failed, 0);
         assert_eq!(report.first_failure, None);
+        assert!(!report.library_wide, "a targeted command reports targeted");
         assert!(!harness.service.is_running(), "idle after the command");
         assert_eq!(
             calls.lock().unwrap().as_slice(),
@@ -787,10 +688,6 @@ mod tests {
             "music/a.flac"
         );
         assert_eq!(harness.service.poll_progress(), (0, 3));
-        assert!(
-            harness.service.last_poll_was_library_wide().is_none(),
-            "no report polled yet"
-        );
 
         release_tx.send(()).expect("release first analysis");
         assert_eq!(
@@ -816,11 +713,7 @@ mod tests {
         assert_eq!(report.failed, 0);
         assert!(!report.cancelled);
         assert_eq!(harness.service.poll_progress(), (3, 3));
-        assert_eq!(
-            harness.service.last_poll_was_library_wide(),
-            Some(true),
-            "the settled report is tagged library-wide"
-        );
+        assert!(report.library_wide, "the settled report is library-wide");
         assert!(!harness.service.is_running(), "idle after settling");
     }
 
@@ -921,11 +814,62 @@ mod tests {
         release_tx.send(()).expect("release targeted analysis");
         let targeted = wait_report(&harness.service);
         assert_eq!(targeted.analyzed, 1);
+        assert!(!targeted.library_wide, "the targeted report is targeted");
         assert_eq!(
-            harness.service.last_poll_was_library_wide(),
-            Some(false),
-            "the targeted report is tagged targeted"
+            calls.lock().unwrap().as_slice(),
+            ["music/a.flac", "music/b.flac"]
         );
+    }
+
+    #[test]
+    fn a_stale_cancel_does_not_eat_a_library_pass_submitted_after_a_targeted_command() {
+        let (analyzer, calls, entered_rx, release_tx) = GatedAnalyzer::new();
+        let queries = library_of(&["music/a.flac", "music/b.flac"]);
+        let all = vec![
+            TrackId("music/a.flac".to_string()),
+            TrackId("music/b.flac".to_string()),
+        ];
+        let harness = wire_with(
+            Box::new(analyzer),
+            queries.with_all_track_ids(move || all.clone()),
+            DecodeLane::new(),
+        );
+
+        submit(&harness, "music/a.flac");
+        assert_eq!(
+            entered_rx
+                .recv_timeout(Duration::from_secs(5))
+                .expect("targeted analysis starts"),
+            "music/a.flac"
+        );
+        // Cancel while the targeted command is in flight, then submit the
+        // library-wide command: the accepted pass must clear that stale
+        // cancel rather than abort at the lane.
+        harness.service.cancel();
+        submit_wide(&harness.service, false);
+        release_tx.send(()).expect("release targeted analysis");
+
+        let targeted = wait_report(&harness.service);
+        assert_eq!(targeted.analyzed, 1);
+        assert!(!targeted.library_wide, "the first report is targeted");
+        assert_eq!(
+            entered_rx
+                .recv_timeout(Duration::from_secs(5))
+                .expect("library pass starts after the targeted command"),
+            "music/b.flac",
+            "the analyzed Track is fresh inside the library pass"
+        );
+        release_tx.send(()).expect("release library analysis");
+
+        let wide = wait_report(&harness.service);
+        assert!(wide.library_wide);
+        assert!(
+            !wide.cancelled,
+            "a stale cancel must not abort the accepted library pass"
+        );
+        assert_eq!(wide.analyzed, 1, "the library pass analyzed real work");
+        assert_eq!(wide.skipped, 1);
+        assert_eq!(wide.failed, 0);
         assert_eq!(
             calls.lock().unwrap().as_slice(),
             ["music/a.flac", "music/b.flac"]

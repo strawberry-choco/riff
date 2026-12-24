@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -17,14 +18,12 @@ use nsh_engine::{EngineConfig, Root};
 use nsh_testing::Headless;
 use riff_backend::app::FidelityCommand;
 use riff_backend::app::StubThumbnailCache;
-use riff_backend::app::errors::StoreError;
 use riff_backend::app::events::BackendEvents;
 use riff_backend::app::fidelity_inspect_service::FidelityInspectResult;
 use riff_backend::app::preferences::Preferences;
 use riff_backend::app::state::{LibrarySession, PlaybackSession};
 use riff_backend::app::store::{
-    AudioCodec, FidelityCoverage, FidelityFacts, FidelityStamp, FidelityStatus, FidelityStore,
-    IntegrityOutcome, StoreChanged, StoreGeneration, TrackFidelity,
+    AudioCodec, FidelityFacts, FidelityStatus, IntegrityOutcome, StoreChanged, TrackFidelity,
 };
 use riff_backend::app::traits::{Spectrogram, TrackInspection};
 use riff_backend::app::transport::ChannelTransport;
@@ -54,89 +53,6 @@ const ARTIST: &str = "Probe Artist";
 const FOOTER: &str = "Measurements describe this file's audio. riff never changes your files.";
 const CAPTION: &str =
     "3 s short-term loudness, 100 ms grid; values below -60 LUFS in the first bin";
-
-/// The in-memory row map the pane reads through its FidelityStore port.
-#[derive(Clone, Default)]
-struct SharedFidelityStore {
-    rows: Arc<Mutex<HashMap<TrackId, TrackFidelity>>>,
-    generation: StoreGeneration,
-}
-
-impl SharedFidelityStore {
-    fn store(&self, row: TrackFidelity) {
-        self.rows.lock_or_recover().insert(row.path.clone(), row);
-        self.generation.bump();
-    }
-
-    fn revision(&self) -> u64 {
-        self.generation.current()
-    }
-}
-
-impl FidelityStore for SharedFidelityStore {
-    fn upsert_fidelity_batch(&self, rows: &[TrackFidelity]) -> Result<(), StoreError> {
-        if rows.is_empty() {
-            return Ok(());
-        }
-        {
-            let mut stored = self.rows.lock_or_recover();
-            for row in rows {
-                stored.insert(row.path.clone(), row.clone());
-            }
-        }
-        self.generation.bump();
-        Ok(())
-    }
-
-    fn track_fidelity(&self, id: &TrackId) -> Result<Option<TrackFidelity>, StoreError> {
-        Ok(self.rows.lock_or_recover().get(id).cloned())
-    }
-
-    fn fidelity_coverage(&self, analysis_version: u32) -> Result<FidelityCoverage, StoreError> {
-        let rows = self.rows.lock_or_recover();
-        let mut coverage = FidelityCoverage {
-            total: rows.len(),
-            ..FidelityCoverage::default()
-        };
-        for row in rows.values() {
-            if row.analysis_version != analysis_version {
-                continue;
-            }
-            match row.status {
-                FidelityStatus::Ready => coverage.ready += 1,
-                FidelityStatus::Silent => coverage.silent += 1,
-                FidelityStatus::Failed => coverage.failed += 1,
-            }
-        }
-        coverage.unanalyzed = coverage.total - coverage.ready - coverage.silent - coverage.failed;
-        Ok(coverage)
-    }
-
-    fn fidelity_stamps(
-        &self,
-        analysis_version: u32,
-    ) -> Result<HashMap<TrackId, FidelityStamp>, StoreError> {
-        let rows = self.rows.lock_or_recover();
-        Ok(rows
-            .values()
-            .filter(|row| row.analysis_version == analysis_version)
-            .map(|row| {
-                (
-                    row.path.clone(),
-                    FidelityStamp {
-                        analysis_version: row.analysis_version,
-                        source_len: row.source_len,
-                        source_mtime_nanos: row.source_mtime_nanos,
-                    },
-                )
-            })
-            .collect())
-    }
-
-    fn fidelity_generation(&self) -> StoreGeneration {
-        self.generation.clone()
-    }
-}
 
 fn probe_track(name: &str, id: &str, number: u32) -> Track {
     Track::fresh_scan(
@@ -205,8 +121,15 @@ fn row(
         status,
         error: error.map(str::to_owned),
         facts,
-        computed_at_nanos: 1,
+        computed_at_nanos: next_computed_at(),
     }
+}
+
+/// Each seeded row is newer than every row seeded before it, so a row written
+/// after a targeted submission carries a timestamp newer than its baseline.
+fn next_computed_at() -> i64 {
+    static NEXT: AtomicI64 = AtomicI64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
 fn ready_lossless(id: &str) -> TrackFidelity {
@@ -394,7 +317,7 @@ fn FidelityPaneProbeApp() -> impl IntoElement {
         &ChannelTransport::new(unbounded::<PlaybackCommand>().0),
     );
 
-    let store = SharedFidelityStore::default();
+    let store = riff_persistence::test_support::StubFidelityStore::default();
     let query = MockLibraryQueryStore {
         library: HashMap::from([
             (alpha.id.clone(), alpha.clone()),
@@ -658,7 +581,7 @@ fn probe_button(id: &'static str, on_press: impl Fn() + 'static) -> impl IntoEle
 
 fn seed_button(
     state: UiState,
-    store: SharedFidelityStore,
+    store: riff_persistence::test_support::StubFidelityStore,
     test_id: &'static str,
     id: TrackId,
     build: fn(&str) -> TrackFidelity,

@@ -712,13 +712,58 @@ impl FingerprintQueryStore for StubFingerprintQueryStore {
     }
 }
 
+/// The coverage of a Passport row map at one analysis version: rows at every
+/// other version count as unanalyzed, and `total` counts every stored row.
+pub fn fidelity_coverage_of<S: std::hash::BuildHasher>(
+    rows: &HashMap<TrackId, TrackFidelity, S>,
+    analysis_version: u32,
+) -> FidelityCoverage {
+    let mut coverage = FidelityCoverage {
+        total: rows.len(),
+        ..FidelityCoverage::default()
+    };
+    for row in rows.values() {
+        if row.analysis_version != analysis_version {
+            continue;
+        }
+        match row.status {
+            FidelityStatus::Ready => coverage.ready += 1,
+            FidelityStatus::Silent => coverage.silent += 1,
+            FidelityStatus::Failed => coverage.failed += 1,
+        }
+    }
+    coverage.unanalyzed = coverage.total - coverage.ready - coverage.silent - coverage.failed;
+    coverage
+}
+
+/// The fresh stamps of a Passport row map at one analysis version, keyed by
+/// Track path; rows at every other version are excluded.
+pub fn fidelity_stamps_of<S: std::hash::BuildHasher>(
+    rows: &HashMap<TrackId, TrackFidelity, S>,
+    analysis_version: u32,
+) -> HashMap<TrackId, FidelityStamp> {
+    rows.values()
+        .filter(|row| row.analysis_version == analysis_version)
+        .map(|row| {
+            (
+                row.path.clone(),
+                FidelityStamp {
+                    analysis_version: row.analysis_version,
+                    source_len: row.source_len,
+                    source_mtime_nanos: row.source_mtime_nanos,
+                },
+            )
+        })
+        .collect()
+}
+
 /// A [`FidelityStore`] backed by an in-memory Passport row map and a fresh
 /// shared fidelity generation. Suites that only wire `SessionViews` use the
 /// empty stub; `with_row` seeds a stored Passport, and `upsert_fidelity_batch`
 /// replaces rows and bumps the generation exactly as a committed batch does.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct StubFidelityStore {
-    rows: Mutex<HashMap<TrackId, TrackFidelity>>,
+    rows: Arc<Mutex<HashMap<TrackId, TrackFidelity>>>,
     generation: StoreGeneration,
 }
 
@@ -733,6 +778,27 @@ impl StubFidelityStore {
     pub fn with_row(self, row: TrackFidelity) -> Self {
         self.rows.lock().unwrap().insert(row.path.clone(), row);
         self
+    }
+
+    /// Seed one row and bump the generation exactly as a committed batch
+    /// does, for probes that show a row landing.
+    pub fn store(&self, row: TrackFidelity) {
+        self.rows.lock().unwrap().insert(row.path.clone(), row);
+        self.generation.bump();
+    }
+
+    /// The current generation, for a probe moving a revision signal.
+    pub fn revision(&self) -> u64 {
+        self.generation.current()
+    }
+
+    /// The stored row for a Track path, if any.
+    pub fn row(&self, path: &str) -> Option<TrackFidelity> {
+        self.rows
+            .lock()
+            .unwrap()
+            .get(&TrackId(path.to_string()))
+            .cloned()
     }
 }
 
@@ -755,41 +821,17 @@ impl FidelityStore for StubFidelityStore {
     }
 
     fn fidelity_coverage(&self, analysis_version: u32) -> Answer<FidelityCoverage> {
-        let rows = self.rows.lock().unwrap();
-        let mut coverage = FidelityCoverage {
-            total: rows.len(),
-            ..FidelityCoverage::default()
-        };
-        for row in rows.values() {
-            if row.analysis_version != analysis_version {
-                continue;
-            }
-            match row.status {
-                FidelityStatus::Ready => coverage.ready += 1,
-                FidelityStatus::Silent => coverage.silent += 1,
-                FidelityStatus::Failed => coverage.failed += 1,
-            }
-        }
-        coverage.unanalyzed = coverage.total - coverage.ready - coverage.silent - coverage.failed;
-        Ok(coverage)
+        Ok(fidelity_coverage_of(
+            &self.rows.lock().unwrap(),
+            analysis_version,
+        ))
     }
 
     fn fidelity_stamps(&self, analysis_version: u32) -> Answer<HashMap<TrackId, FidelityStamp>> {
-        let rows = self.rows.lock().unwrap();
-        Ok(rows
-            .values()
-            .filter(|row| row.analysis_version == analysis_version)
-            .map(|row| {
-                (
-                    row.path.clone(),
-                    FidelityStamp {
-                        analysis_version: row.analysis_version,
-                        source_len: row.source_len,
-                        source_mtime_nanos: row.source_mtime_nanos,
-                    },
-                )
-            })
-            .collect())
+        Ok(fidelity_stamps_of(
+            &self.rows.lock().unwrap(),
+            analysis_version,
+        ))
     }
 
     fn fidelity_generation(&self) -> StoreGeneration {

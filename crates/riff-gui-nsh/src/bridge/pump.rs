@@ -1252,11 +1252,7 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
     }
     let mut targeted_fidelity_reports = Vec::new();
     while let Some(report) = rt.fidelity.poll() {
-        let library_wide = rt
-            .fidelity
-            .last_poll_was_library_wide()
-            .unwrap_or_else(|| !fidelity_pending.has_pending_reports());
-        if !library_wide {
+        if !report.library_wide {
             targeted_fidelity_reports.push(report);
             continue;
         }

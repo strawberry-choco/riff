@@ -59,6 +59,26 @@ impl DecodeLane {
         }
     }
 
+    /// Take the lane interruptibly, run `work` under it, and release it when
+    /// `work` returns. The guard is dropped before this returns, including on
+    /// a panic inside `work`, so a panicking pass never wedges the lane.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LaneAbort`] when the wait ends because `stop` or `cancel`
+    /// was raised, without running `work`.
+    pub fn run_interruptible<T>(
+        &self,
+        stop: &AtomicBool,
+        cancel: &AtomicBool,
+        work: impl FnOnce() -> T,
+    ) -> Result<T, LaneAbort> {
+        let guard = self.acquire_interruptible(stop, cancel)?;
+        let result = work();
+        drop(guard);
+        Ok(result)
+    }
+
     /// Wait for the lane, checking `stop` and `cancel` on every 10 ms retry.
     ///
     /// Returns [`LaneAbort`] as soon as either flag is raised, so a cancelled

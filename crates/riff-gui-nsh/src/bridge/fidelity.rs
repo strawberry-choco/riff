@@ -162,6 +162,11 @@ pub(crate) struct FidelityVisuals {
 struct PendingAnalysis {
     track_id: TrackId,
     since_revision: u64,
+    /// The Track's `computed_at_nanos` at submission, when a current row
+    /// existed. A row only lands for this command when it is newer than this
+    /// baseline, so an unrelated revision bump over an old row cannot settle
+    /// a still-queued targeted command.
+    baseline_computed_at: Option<i64>,
     /// Whether a newer `fidelity_revision` carrying this Track's row has been
     /// observed for this command.
     row_landed: bool,
@@ -184,10 +189,11 @@ pub(crate) struct FidelityAnalysisQueue {
 }
 
 impl FidelityAnalysisQueue {
-    fn push(&mut self, track_id: TrackId, since_revision: u64) {
+    fn push(&mut self, track_id: TrackId, since_revision: u64, baseline_computed_at: Option<i64>) {
         self.reports.push_back(PendingAnalysis {
             track_id,
             since_revision,
+            baseline_computed_at,
             row_landed: false,
         });
     }
@@ -203,23 +209,31 @@ impl FidelityAnalysisQueue {
     }
 
     /// Attribute a row landing at `revision` to the oldest command that wrote
-    /// a row and has not seen that landing yet. `row_exists` reports whether
-    /// that command's row is currently visible in the read seam.
+    /// a row and has not seen that landing yet. `row_computed_at` reports the
+    /// current row's `computed_at_nanos` in the read seam, if it exists; a row
+    /// must be newer than the command's submission baseline to count.
     fn take_row_landing(
         &mut self,
         revision: u64,
-        row_exists: impl Fn(&TrackId) -> bool,
+        row_computed_at: impl Fn(&TrackId) -> Option<i64>,
     ) -> Option<TrackId> {
+        let landed_after_baseline = |entry: &PendingAnalysis| {
+            row_computed_at(&entry.track_id).is_some_and(|at| {
+                entry
+                    .baseline_computed_at
+                    .is_none_or(|baseline| at > baseline)
+            })
+        };
         if let Some(front) = self.awaiting_rows.front()
             && revision > front.since_revision
-            && row_exists(&front.track_id)
+            && landed_after_baseline(front)
         {
             let landed = self.awaiting_rows.pop_front()?;
             self.rebase(revision);
             return Some(landed.track_id);
         }
         let landed = self.reports.iter_mut().find(|entry| {
-            !entry.row_landed && revision > entry.since_revision && row_exists(&entry.track_id)
+            !entry.row_landed && revision > entry.since_revision && landed_after_baseline(entry)
         })?;
         landed.row_landed = true;
         let track_id = landed.track_id.clone();
@@ -230,12 +244,6 @@ impl FidelityAnalysisQueue {
     /// Pop the command the next polled worker report belongs to.
     fn pop_report(&mut self) -> Option<PendingAnalysis> {
         self.reports.pop_front()
-    }
-
-    /// Whether any submitted targeted command is still awaiting its worker
-    /// report or its committed row.
-    pub(crate) fn has_pending_reports(&self) -> bool {
-        !self.reports.is_empty() || !self.awaiting_rows.is_empty()
     }
 
     /// Remember a command whose report arrived with a committed row whose
@@ -378,7 +386,12 @@ pub(crate) fn submit_analysis(model: Stored<UiModel>, state: UiState, track_id: 
         since_revision,
     });
     model.with(|m| {
-        m.fidelity_pending.push(track_id.clone(), since_revision);
+        let baseline_computed_at =
+            m.rt.session_views
+                .track_fidelity(&track_id)
+                .map(|read| read.row.computed_at_nanos);
+        m.fidelity_pending
+            .push(track_id.clone(), since_revision, baseline_computed_at);
         m.rt.fidelity.submit(FidelityCommand::Track(track_id));
     });
 }
@@ -493,7 +506,9 @@ pub(crate) fn tick(
     //    earlier Track never clears or fails a later Track still analyzing.
     let revision = state.fidelity_revision.get_untracked();
     if let Some(landed_track) = pending.take_row_landing(revision, |track_id| {
-        rt.session_views.track_fidelity(track_id).is_some()
+        rt.session_views
+            .track_fidelity(track_id)
+            .map(|read| read.row.computed_at_nanos)
     }) && matches!(
         &analysis,
         FidelityAnalysisView::Pending { track_id, .. } if track_id == &landed_track
@@ -617,8 +632,8 @@ mod tests {
         let mut queue = FidelityAnalysisQueue::default();
         let alpha = TrackId("a".to_owned());
         let beta = TrackId("b".to_owned());
-        queue.push(alpha.clone(), 0);
-        queue.push(beta.clone(), 0);
+        queue.push(alpha.clone(), 0, None);
+        queue.push(beta.clone(), 0, None);
         assert_eq!(
             queue.pop_report().map(|entry| entry.track_id),
             Some(alpha.clone())
@@ -635,21 +650,21 @@ mod tests {
         let mut queue = FidelityAnalysisQueue::default();
         let alpha = TrackId("a".to_owned());
         let beta = TrackId("b".to_owned());
-        queue.push(alpha.clone(), 0);
-        queue.push(beta.clone(), 0);
-        let both_exist = |id: &TrackId| *id == alpha || *id == beta;
+        queue.push(alpha.clone(), 0, None);
+        queue.push(beta.clone(), 0, None);
+        let both_rows = |id: &TrackId| (id == &alpha || id == &beta).then_some(0);
         assert_eq!(
-            queue.take_row_landing(1, both_exist),
+            queue.take_row_landing(1, both_rows),
             Some(alpha.clone()),
             "Alpha's row landing is not attributed to Beta"
         );
         assert_eq!(
-            queue.take_row_landing(1, both_exist),
+            queue.take_row_landing(1, both_rows),
             None,
             "one revision bump settles one row"
         );
         assert_eq!(
-            queue.take_row_landing(2, both_exist),
+            queue.take_row_landing(2, both_rows),
             Some(beta.clone()),
             "Beta's own row landing settles Beta"
         );
@@ -665,18 +680,39 @@ mod tests {
     }
 
     #[test]
+    fn an_old_row_plus_a_revision_bump_does_not_land_while_a_newer_row_does() {
+        let mut queue = FidelityAnalysisQueue::default();
+        let alpha = TrackId("a".to_owned());
+        queue.push(alpha.clone(), 0, Some(100));
+        // A library-wide pass bumps the shared revision while the old row is
+        // still current: it must not settle the queued targeted command.
+        assert_eq!(
+            queue.take_row_landing(1, |id| (id == &alpha).then_some(100)),
+            None,
+            "an unchanged row is not this command's landing"
+        );
+        assert_eq!(
+            queue.take_row_landing(2, |id| (id == &alpha).then_some(200)),
+            Some(alpha.clone()),
+            "a row written after submission lands the command"
+        );
+        assert_eq!(queue.pop_report().map(|entry| entry.track_id), Some(alpha));
+        assert!(queue.is_empty());
+    }
+
+    #[test]
     fn a_report_that_wrote_a_row_keeps_that_row_for_the_next_revision_bump() {
         let mut queue = FidelityAnalysisQueue::default();
         let alpha = TrackId("a".to_owned());
         let beta = TrackId("b".to_owned());
-        queue.push(alpha.clone(), 0);
-        queue.push(beta.clone(), 0);
+        queue.push(alpha.clone(), 0, None);
+        queue.push(beta.clone(), 0, None);
         let entry = queue.pop_report().expect("Alpha's report");
         queue.await_row(entry);
-        let both_exist = |id: &TrackId| *id == alpha || *id == beta;
-        assert_eq!(queue.take_row_landing(1, both_exist), Some(alpha.clone()));
-        assert_eq!(queue.take_row_landing(1, both_exist), None);
-        assert_eq!(queue.take_row_landing(2, both_exist), Some(beta.clone()));
+        let both_rows = |id: &TrackId| (id == &alpha || id == &beta).then_some(0);
+        assert_eq!(queue.take_row_landing(1, both_rows), Some(alpha.clone()));
+        assert_eq!(queue.take_row_landing(1, both_rows), None);
+        assert_eq!(queue.take_row_landing(2, both_rows), Some(beta.clone()));
         assert_eq!(
             queue.pop_report().map(|entry| entry.track_id),
             Some(beta.clone())

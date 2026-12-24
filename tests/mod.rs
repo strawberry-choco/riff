@@ -2792,25 +2792,26 @@ pub mod mocks {
     #[derive(Default, Clone)]
     pub struct RecordingFidelity {
         pub submitted: Arc<Mutex<Vec<riff_backend::app::fidelity_pass::FidelityCommand>>>,
-        outcomes: Arc<Mutex<VecDeque<(riff_backend::app::fidelity_pass::FidelityReport, bool)>>>,
+        outcomes: Arc<Mutex<VecDeque<riff_backend::app::fidelity_pass::FidelityReport>>>,
         running: Arc<AtomicBool>,
         progress: Arc<Mutex<(usize, usize)>>,
         cancelled: Arc<AtomicUsize>,
-        last_library_wide: Arc<AtomicBool>,
     }
 
     impl RecordingFidelity {
         /// Serve one settled targeted report from the next `poll`.
-        pub fn serve_report(&self, report: riff_backend::app::fidelity_pass::FidelityReport) {
-            lock_cell(&self.outcomes).push_back((report, false));
+        pub fn serve_report(&self, mut report: riff_backend::app::fidelity_pass::FidelityReport) {
+            report.library_wide = false;
+            lock_cell(&self.outcomes).push_back(report);
         }
 
         /// Serve one settled library-wide report from the next `poll`.
         pub fn serve_library_report(
             &self,
-            report: riff_backend::app::fidelity_pass::FidelityReport,
+            mut report: riff_backend::app::fidelity_pass::FidelityReport,
         ) {
-            lock_cell(&self.outcomes).push_back((report, true));
+            report.library_wide = true;
+            lock_cell(&self.outcomes).push_back(report);
         }
 
         /// Model a command in flight: `is_running` answers `running`.
@@ -2840,15 +2841,10 @@ pub mod mocks {
             self.running.load(Ordering::SeqCst)
         }
         fn poll(&self) -> Option<riff_backend::app::fidelity_pass::FidelityReport> {
-            let (report, library_wide) = lock_cell(&self.outcomes).pop_front()?;
-            self.last_library_wide.store(library_wide, Ordering::SeqCst);
-            Some(report)
+            lock_cell(&self.outcomes).pop_front()
         }
         fn poll_progress(&self) -> (usize, usize) {
             *lock_cell(&self.progress)
-        }
-        fn last_poll_was_library_wide(&self) -> Option<bool> {
-            Some(self.last_library_wide.load(Ordering::SeqCst))
         }
     }
 

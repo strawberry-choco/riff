@@ -19,7 +19,7 @@
 //! rule set over the ports it consumes.
 
 use crate::app::fidelity::FIDELITY_ANALYSIS_VERSION;
-use crate::app::traits::{FidelityAnalyzer, FidelitySourceStamps, SourceStamp};
+use crate::app::traits::{FidelityAnalyzer, FidelitySourceStamps, SourceStamp, TrackAnalysis};
 use riff_persistence::fidelity::{FidelityStatus, TrackFidelity};
 use riff_persistence::store::{FidelityStore, LibraryQueryStore};
 use riff_persistence::track::TrackId;
@@ -46,6 +46,8 @@ pub enum FidelityCommand {
 /// The settled outcome of one Fidelity Pass command.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FidelityReport {
+    /// Whether the command was a library-wide pass.
+    pub library_wide: bool,
     /// Tracks whose analysis produced a stored `Ready` or `Silent` row.
     pub analyzed: usize,
     /// Fresh Tracks skipped by a library-wide pass.
@@ -103,7 +105,10 @@ impl FidelityPass {
         cancel: &AtomicBool,
         mut progress: impl FnMut(usize, usize),
     ) -> FidelityReport {
-        let mut report = FidelityReport::default();
+        let mut report = FidelityReport {
+            library_wide: matches!(command, FidelityCommand::LibraryWide { .. }),
+            ..FidelityReport::default()
+        };
         match command {
             FidelityCommand::Track(id) => self.run_track(id, &mut report),
             FidelityCommand::LibraryWide { force } => {
@@ -186,7 +191,11 @@ impl FidelityPass {
             }
             let row = match self.source_stamps.stamp(Path::new(&id.0)) {
                 Ok(stamp) => self.build_row(&id, stamp, report),
-                Err(error) => failed_row(&id, 0, 0, error.to_string(), report),
+                Err(error) => {
+                    let reason = error.to_string();
+                    report.record_failure(reason.clone());
+                    failed_row(&id, 0, 0, reason)
+                }
             };
             batch.push(row);
             done += 1;
@@ -218,26 +227,12 @@ impl FidelityPass {
         report: &mut FidelityReport,
     ) -> TrackFidelity {
         match self.analyzer.analyze_track(Path::new(&id.0)) {
-            Ok(analysis) => {
-                debug_assert!(
-                    matches!(
-                        analysis.status,
-                        FidelityStatus::Ready | FidelityStatus::Silent
-                    ),
-                    "the analyzer returns only Ready or Silent"
-                );
-                TrackFidelity {
-                    path: id.clone(),
-                    analysis_version: FIDELITY_ANALYSIS_VERSION,
-                    source_len: stamp.len,
-                    source_mtime_nanos: stamp.mtime_nanos,
-                    status: analysis.status,
-                    error: None,
-                    facts: Some(analysis.facts),
-                    computed_at_nanos: now_nanos(),
-                }
+            Ok(analysis) => ready_row(id, stamp, analysis),
+            Err(error) => {
+                let reason = error.to_string();
+                report.record_failure(reason.clone());
+                failed_row(id, stamp.len, stamp.mtime_nanos, reason)
             }
-            Err(error) => failed_row(id, stamp.len, stamp.mtime_nanos, error.to_string(), report),
         }
     }
 
@@ -290,23 +285,7 @@ impl FidelityPass {
         };
         match self.analyzer.analyze_track(path) {
             Ok(analysis) => {
-                debug_assert!(
-                    matches!(
-                        analysis.status,
-                        FidelityStatus::Ready | FidelityStatus::Silent
-                    ),
-                    "the analyzer returns only Ready or Silent"
-                );
-                let row = TrackFidelity {
-                    path: id.clone(),
-                    analysis_version: FIDELITY_ANALYSIS_VERSION,
-                    source_len: stamp.len,
-                    source_mtime_nanos: stamp.mtime_nanos,
-                    status: analysis.status,
-                    error: None,
-                    facts: Some(analysis.facts),
-                    computed_at_nanos: now_nanos(),
-                };
+                let row = ready_row(id, stamp, analysis);
                 match self
                     .fidelity_store
                     .upsert_fidelity_batch(std::slice::from_ref(&row))
@@ -332,16 +311,7 @@ impl FidelityPass {
         reason: String,
         report: &mut FidelityReport,
     ) {
-        let row = TrackFidelity {
-            path: id.clone(),
-            analysis_version: FIDELITY_ANALYSIS_VERSION,
-            source_len,
-            source_mtime_nanos,
-            status: FidelityStatus::Failed,
-            error: Some(reason.clone()),
-            facts: None,
-            computed_at_nanos: now_nanos(),
-        };
+        let row = failed_row(id, source_len, source_mtime_nanos, reason.clone());
         match self
             .fidelity_store
             .upsert_fidelity_batch(std::slice::from_ref(&row))
@@ -355,15 +325,35 @@ impl FidelityPass {
     }
 }
 
-/// Build one `Failed` row with no facts and record the first failure reason.
+/// Build one `Ready` or `Silent` row with the analysis facts and stamp.
+fn ready_row(id: &TrackId, stamp: SourceStamp, analysis: TrackAnalysis) -> TrackFidelity {
+    debug_assert!(
+        matches!(
+            analysis.status,
+            FidelityStatus::Ready | FidelityStatus::Silent
+        ),
+        "the analyzer returns only Ready or Silent"
+    );
+    TrackFidelity {
+        path: id.clone(),
+        analysis_version: FIDELITY_ANALYSIS_VERSION,
+        source_len: stamp.len,
+        source_mtime_nanos: stamp.mtime_nanos,
+        status: analysis.status,
+        error: None,
+        facts: Some(analysis.facts),
+        computed_at_nanos: now_nanos(),
+    }
+}
+
+/// Build one `Failed` row with no facts and the failure reason. The caller
+/// records the reason on its report.
 fn failed_row(
     id: &TrackId,
     source_len: u64,
     source_mtime_nanos: i64,
     reason: String,
-    report: &mut FidelityReport,
 ) -> TrackFidelity {
-    report.record_failure(reason.clone());
     TrackFidelity {
         path: id.clone(),
         analysis_version: FIDELITY_ANALYSIS_VERSION,
@@ -394,7 +384,9 @@ mod tests {
     use riff_persistence::errors::StoreError;
     use riff_persistence::fidelity::{AudioCodec, FidelityFacts, IntegrityOutcome, TrackFidelity};
     use riff_persistence::store::{FidelityCoverage, FidelityStamp, StoreGeneration};
-    use riff_persistence::test_support::StubLibraryQueryStore;
+    use riff_persistence::test_support::{
+        StubLibraryQueryStore, fidelity_coverage_of, fidelity_stamps_of,
+    };
     use riff_persistence::track::{Track, TrackMetadata};
     use std::collections::HashMap;
     use std::path::{Path, PathBuf};
@@ -480,7 +472,7 @@ mod tests {
 
     #[derive(Clone, Default)]
     struct FakeStore {
-        rows: Arc<Mutex<HashMap<String, TrackFidelity>>>,
+        rows: Arc<Mutex<HashMap<TrackId, TrackFidelity>>>,
         batches: Arc<Mutex<Vec<Vec<TrackFidelity>>>>,
         fail: Option<String>,
         fail_on_attempt: Option<usize>,
@@ -503,7 +495,11 @@ mod tests {
         }
 
         fn row(&self, path: &str) -> Option<TrackFidelity> {
-            self.rows.lock().unwrap().get(path).cloned()
+            self.rows
+                .lock()
+                .unwrap()
+                .get(&TrackId(path.to_string()))
+                .cloned()
         }
 
         fn batches(&self) -> Vec<Vec<TrackFidelity>> {
@@ -511,7 +507,7 @@ mod tests {
         }
 
         fn seed(&self, row: TrackFidelity) {
-            self.rows.lock().unwrap().insert(row.path.0.clone(), row);
+            self.rows.lock().unwrap().insert(row.path.clone(), row);
         }
     }
 
@@ -536,55 +532,30 @@ mod tests {
             self.batches.lock().unwrap().push(rows.to_vec());
             let mut stored = self.rows.lock().unwrap();
             for row in rows {
-                stored.insert(row.path.0.clone(), row.clone());
+                stored.insert(row.path.clone(), row.clone());
             }
             Ok(())
         }
 
         fn track_fidelity(&self, id: &TrackId) -> Result<Option<TrackFidelity>, StoreError> {
-            Ok(self.rows.lock().unwrap().get(&id.0).cloned())
+            Ok(self.rows.lock().unwrap().get(id).cloned())
         }
 
         fn fidelity_coverage(&self, analysis_version: u32) -> Result<FidelityCoverage, StoreError> {
-            let rows = self.rows.lock().unwrap();
-            let mut coverage = FidelityCoverage {
-                total: rows.len(),
-                ..FidelityCoverage::default()
-            };
-            for row in rows.values() {
-                if row.analysis_version != analysis_version {
-                    continue;
-                }
-                match row.status {
-                    FidelityStatus::Ready => coverage.ready += 1,
-                    FidelityStatus::Silent => coverage.silent += 1,
-                    FidelityStatus::Failed => coverage.failed += 1,
-                }
-            }
-            coverage.unanalyzed =
-                coverage.total - coverage.ready - coverage.silent - coverage.failed;
-            Ok(coverage)
+            Ok(fidelity_coverage_of(
+                &self.rows.lock().unwrap(),
+                analysis_version,
+            ))
         }
 
         fn fidelity_stamps(
             &self,
             analysis_version: u32,
         ) -> Result<HashMap<TrackId, FidelityStamp>, StoreError> {
-            let rows = self.rows.lock().unwrap();
-            Ok(rows
-                .values()
-                .filter(|row| row.analysis_version == analysis_version)
-                .map(|row| {
-                    (
-                        row.path.clone(),
-                        FidelityStamp {
-                            analysis_version: row.analysis_version,
-                            source_len: row.source_len,
-                            source_mtime_nanos: row.source_mtime_nanos,
-                        },
-                    )
-                })
-                .collect())
+            Ok(fidelity_stamps_of(
+                &self.rows.lock().unwrap(),
+                analysis_version,
+            ))
         }
 
         fn fidelity_generation(&self) -> StoreGeneration {
@@ -759,11 +730,7 @@ mod tests {
             computed_at_nanos: 42,
         };
         let store = FakeStore::default();
-        store
-            .rows
-            .lock()
-            .unwrap()
-            .insert("music/a.flac".to_string(), existing);
+        store.seed(existing);
         let (analyzer, calls) = FakeAnalyzer::always(Ok(analysis(FidelityStatus::Ready)));
         let (stamps, _stamp_calls) = FakeStamps::ok(1_234, 5_678);
         let pass = wired(

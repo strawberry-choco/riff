@@ -461,21 +461,9 @@ pub(crate) fn right_pane_header(
         .gap(px(tokens::SPACE_MD))
         .px(px(tokens::SPACE_LG))
         .h(px(tokens::PROPERTIES_HEADER_H))
-        .test_id("inspector-header")
-        .child(dynamic(move || {
-            let label = if supports_right_pane(state) {
-                resolve(model, state).map_or("PROPERTIES", |readout| readout.kind.label())
-            } else {
-                "PROPERTIES"
-            };
-            text(label)
-                .flex_1()
-                .role_label()
-                .text_color(move || palette.get().ink_3)
-                .test_id("inspector-kind")
-                .into_element()
-        }))
-        .child(close_control(model, state))
+        .test_id(test_id)
+        .child(kind)
+        .child(right_pane_close(model, state, close_test_id, close_label))
 }
 
 /// The right-pane header's close: 24 px square around the 14 px glyph.

@@ -456,7 +456,11 @@ fn file_row(source_len: u64, duration: Option<f32>) -> FidelityRow {
     }
 }
 
-fn measured_row(label: &'static str, value: Option<String>, definition: &'static str) -> PaneRow {
+fn measured_row(
+    label: &'static str,
+    value: Option<String>,
+    definition: &'static str,
+) -> FidelityRow {
     match value {
         Some(value) => FidelityRow {
             label,

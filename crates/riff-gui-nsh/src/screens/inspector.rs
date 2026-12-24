@@ -33,7 +33,7 @@
 
 use nsh_core::prelude::*;
 use riff_backend::app::state::{BrowserSelection, ViewMode};
-use riff_backend::app::store::{AudioCodec, FidelityFacts, FidelityStatus, IntegrityOutcome};
+use riff_backend::app::store::{FidelityFacts, FidelityStatus, IntegrityOutcome};
 use riff_backend::app::views::{SessionViews, TrackFidelityRead};
 use riff_backend::domain::{Track, TrackId};
 use std::time::SystemTime;
@@ -42,6 +42,10 @@ use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
 use crate::components::cover;
 use crate::model::{LeftTab, RightTab, TagDraft, TagEditTarget, album_word, track_word};
+use crate::screens::fidelity_shared::{
+    self, FidelityRow, FidelityRowIds, channel_word, format_facts, format_sample_rate,
+    integrity_words,
+};
 use crate::shell::{Focus, Slot, ring_when, tab_ring};
 use crate::theme::icons::{Icon, icon};
 use crate::theme::motion::MotionWash;
@@ -160,18 +164,6 @@ const NO_VALUE: &str = "(none)";
 /// the rest. A gloss, not a dump: four values is two wrapped lines of the
 /// bubble, which is as tall as a hint on a readout should get.
 const DETAIL_VALUES: usize = 4;
-
-/// One row of the Fidelity section: the muted label over a body value.
-/// `muted` marks a state word or missing fact (painted `ink_3`); every fact
-/// reads `ink`. The tooltip carries the full value, except on a failed
-/// analysis where it carries the stored error.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct FidelityRow {
-    label: &'static str,
-    value: String,
-    muted: bool,
-    tooltip: String,
-}
 
 /// The pressable Fidelity block's readout: the Track the explicit open
 /// targets and the section's rows.
@@ -429,6 +421,40 @@ fn column(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
 /// Height is fixed so readout and placeholder never shift the body.
 fn header(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
     let palette = state.palette;
+    let kind = dynamic(move || {
+        let label = if supports_right_pane(state) {
+            resolve(model, state).map_or("PROPERTIES", |readout| readout.kind.label())
+        } else {
+            "PROPERTIES"
+        };
+        text(label)
+            .flex_1()
+            .role_label()
+            .text_color(move || palette.get().ink_3)
+            .test_id("inspector-kind")
+            .into_element()
+    });
+    right_pane_header(
+        model,
+        state,
+        "inspector-header",
+        kind,
+        "inspector-close",
+        "Close Properties",
+    )
+}
+
+/// The fixed-height right-pane header shared by Properties and Fidelity: the
+/// muted kind label at the left and the pane's close control at the right.
+/// The height matches so switching tabs never shifts the body.
+pub(crate) fn right_pane_header(
+    model: Stored<UiModel>,
+    state: UiState,
+    test_id: &'static str,
+    kind: impl IntoElement,
+    close_test_id: &'static str,
+    close_label: &'static str,
+) -> impl IntoElement {
     view()
         .flex_row()
         .items_center()
@@ -452,15 +478,19 @@ fn header(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
         .child(close_control(model, state))
 }
 
-/// The header's close: the panel's one control, 24 px square around the
-/// 14 px glyph.
-fn close_control(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
+/// The right-pane header's close: 24 px square around the 14 px glyph.
+fn right_pane_close(
+    model: Stored<UiModel>,
+    state: UiState,
+    test_id: &'static str,
+    label: &'static str,
+) -> impl IntoElement {
     let palette = state.palette;
     tab_ring(
         view()
             .on_press(move || close(model, state))
-            .test_id("inspector-close")
-            .label("Close Properties")
+            .test_id(test_id)
+            .label(label)
             .w(px(tokens::INSPECTOR_CLOSE))
             .h(px(tokens::INSPECTOR_CLOSE))
             .items_center()
@@ -792,44 +822,21 @@ fn fidelity_section(
                     .role_label()
                     .text_color(move || palette.get().ink_3),
             )
-            .children(rows.into_iter().map(move |row| fidelity_row(palette, row))),
+            .children(
+                rows.into_iter()
+                    .map(move |row| fidelity_shared::row(palette, row, INSPECTOR_ROW_IDS)),
+            ),
         palette,
     )
 }
 
-/// One Fidelity row, using the detail row's visuals: the muted label over
-/// the body value, truncating with the full value in a tooltip. A state word
-/// or missing fact is `ink_3`; a fact is `ink`.
-fn fidelity_row(palette: Signal<crate::theme::Palette>, row: FidelityRow) -> impl IntoElement {
-    let FidelityRow {
-        label,
-        value,
-        muted,
-        tooltip,
-    } = row;
-    let shown = value;
-    view()
-        .flex_col()
-        .gap(px(tokens::SPACE_XS))
-        .test_id("inspector-fidelity-row")
-        .child(
-            text(label)
-                .role_label()
-                .text_color(move || palette.get().ink_3)
-                .test_id("inspector-fidelity-label"),
-        )
-        .child(
-            text(move || shown.clone())
-                .role_body()
-                .truncate()
-                .text_color(move || {
-                    let palette = palette.get();
-                    if muted { palette.ink_3 } else { palette.ink }
-                })
-                .test_id("inspector-fidelity-value")
-                .tooltip(bubble(palette, "inspector-fidelity-tooltip", tooltip).into_element()),
-        )
-}
+/// The test ids the Properties Fidelity rows carry.
+const INSPECTOR_ROW_IDS: FidelityRowIds = FidelityRowIds {
+    row: "inspector-fidelity-row",
+    label: "inspector-fidelity-label",
+    value: "inspector-fidelity-value",
+    tooltip: "inspector-fidelity-tooltip",
+};
 
 /// The Fidelity section's rows for one Track, from the current Passport when
 /// the read seam supplies one and from the scanned Track facts otherwise.
@@ -913,70 +920,6 @@ fn format_row(facts: &FidelityFacts) -> FidelityRow {
     }
 }
 
-pub(crate) fn format_facts(facts: &FidelityFacts) -> String {
-    let mut parts = Vec::with_capacity(4);
-    parts.push(codec_label(&facts.codec).to_owned());
-    if let Some(bits) = facts.bit_depth {
-        parts.push(format!("{bits}-bit"));
-    }
-    if !facts.codec.is_lossless()
-        && let Some(bps) = facts.bitrate_bps
-    {
-        parts.push(format_bitrate(bps));
-    }
-    if facts.sample_rate > 0 {
-        parts.push(format_sample_rate(facts.sample_rate));
-    }
-    if facts.channels > 0 {
-        parts.push(channel_word(facts.channels));
-    }
-    parts.join(" \u{b7} ")
-}
-
-fn codec_label(codec: &AudioCodec) -> &str {
-    match codec {
-        AudioCodec::Flac => "FLAC",
-        AudioCodec::Pcm => "PCM",
-        AudioCodec::Alac => "ALAC",
-        AudioCodec::Mp3 => "MP3",
-        AudioCodec::Aac => "AAC",
-        AudioCodec::Vorbis => "Vorbis",
-        AudioCodec::Opus => "Opus",
-        AudioCodec::Other { name, .. } => name,
-    }
-}
-
-fn format_bitrate(bps: u64) -> String {
-    let kbps = bps / 1000;
-    let remainder = bps % 1000;
-    if remainder == 0 {
-        format!("{kbps} kbps")
-    } else {
-        let tenths = (remainder + 50) / 100;
-        if tenths == 10 {
-            format!("{} kbps", kbps + 1)
-        } else {
-            format!("{kbps}.{tenths} kbps")
-        }
-    }
-}
-
-pub(crate) fn format_sample_rate(rate: u32) -> String {
-    if rate.is_multiple_of(1000) {
-        format!("{} kHz", rate / 1000)
-    } else {
-        format!("{:.1} kHz", f64::from(rate) / 1000.0)
-    }
-}
-
-fn channel_word(channels: u16) -> String {
-    match channels {
-        1 => "mono".to_owned(),
-        2 => "stereo".to_owned(),
-        channels => format!("{channels} channels"),
-    }
-}
-
 fn loudness_row(facts: &FidelityFacts) -> FidelityRow {
     let lufs = facts.loudness_lufs.map(|value| format!("{value:.1} LUFS"));
     let peak = facts.true_peak_dbtp.map(|value| format!("{value:.1} dBTP"));
@@ -1031,17 +974,6 @@ fn integrity_row(outcome: IntegrityOutcome) -> FidelityRow {
         value: value.to_owned(),
         muted,
         tooltip: value.to_owned(),
-    }
-}
-
-/// The Integrity row's wording and muted state, shared by the Properties
-/// readout and the Fidelity pane so both surfaces say the same words.
-pub(crate) fn integrity_words(outcome: IntegrityOutcome) -> (&'static str, bool) {
-    match outcome {
-        IntegrityOutcome::Verified => ("Checksum verified", false),
-        IntegrityOutcome::Mismatch => ("Checksum mismatch", false),
-        IntegrityOutcome::NoChecksum => ("No checksum", false),
-        IntegrityOutcome::NotApplicable => ("Not applicable", true),
     }
 }
 

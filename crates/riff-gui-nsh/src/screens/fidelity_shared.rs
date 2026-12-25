@@ -10,6 +10,12 @@ use crate::theme::Palette;
 use crate::theme::tokens;
 use crate::theme::type_roles::TypeRole;
 
+/// The exact no-certificate note under `No flags found` in the Fidelity pane
+/// and in the Properties `Flags` row's tooltip. Evidence is never a clean
+/// bill: a clean spectrum says nothing about the file's provenance.
+pub(crate) const NO_FLAGS_NOTE: &str =
+    "A clean spectrum is not a certificate of lossless provenance.";
+
 /// One Fidelity row: the muted label over a body value. `muted` marks a state
 /// word or missing fact (painted `ink_3`); every fact reads `ink`. The tooltip
 /// carries the short definition or the full value.

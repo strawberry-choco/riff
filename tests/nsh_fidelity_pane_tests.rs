@@ -216,6 +216,29 @@ fn failed_row(id: &str) -> TrackFidelity {
     )
 }
 
+/// Two findings at once: clipped samples and a checksum mismatch, the first
+/// two rules' order. The findings block reads one line per finding.
+fn ready_clipped_mismatch(id: &str) -> TrackFidelity {
+    let mut facts = base_facts(
+        AudioCodec::Flac,
+        48_000,
+        1,
+        Some(16),
+        None,
+        IntegrityOutcome::Mismatch,
+    );
+    facts.clipped_samples = 12;
+    facts.clipped_runs = 2;
+    row(
+        id,
+        FIDELITY_ANALYSIS_VERSION,
+        4096,
+        FidelityStatus::Ready,
+        Some(facts),
+        None,
+    )
+}
+
 fn stale_row(id: &str) -> TrackFidelity {
     let mut row = ready_lossless(id);
     row.analysis_version = FIDELITY_ANALYSIS_VERSION - 1;
@@ -454,6 +477,13 @@ fn FidelityPaneProbeApp() -> impl IntoElement {
             "probe-seed-failed-alpha",
             alpha_id.clone(),
             failed_row,
+        ))
+        .child(seed_button(
+            state,
+            store.clone(),
+            "probe-seed-clipped-mismatch-alpha",
+            alpha_id.clone(),
+            ready_clipped_mismatch,
         ))
         .child(seed_button(
             state,
@@ -871,6 +901,123 @@ fn failed_row_shows_the_stored_reason_without_rows_or_automatic_retry() {
     app.wait(Duration::from_millis(120)).unwrap();
     read_log(&mut app, "probe-read-submitted", "submitted:none");
     read_log(&mut app, "probe-read-requests", "requests:none");
+}
+
+#[test]
+fn findings_block_sits_between_identity_and_rows_and_keeps_rows_visible() {
+    let mut app = start_probe();
+    app.press("id:probe-seed-ready-alpha").unwrap();
+    app.press("id:probe-select-alpha").unwrap();
+    open_fidelity(&mut app);
+    app.wait_for("id:fidelity-report").unwrap();
+
+    // The one finding the fixture's facts support, in the shared formatter's
+    // exact wording — the Properties Flags row's sentence.
+    wait_text(
+        &mut app,
+        "id:fidelity-flag-line",
+        "Clipped: 12 samples in 2 runs.",
+    );
+
+    // The block sits between the Track identity and the measured rows, and
+    // the findings never replace the rows: all ten stay visible.
+    let identity = bounds_of(&app, app.screen().id("id:fidelity-identity").unwrap());
+    let flags = bounds_of(&app, app.screen().id("id:fidelity-flags").unwrap());
+    let rows = bounds_of(&app, app.screen().id("id:fidelity-rows").unwrap());
+    assert!(
+        identity.3 <= flags.1 && flags.3 <= rows.1,
+        "identity {identity:?}, flags {flags:?}, rows {rows:?}"
+    );
+    assert_eq!(
+        row_count(&app),
+        10,
+        "the measured rows behind the finding stay visible"
+    );
+    assert_eq!(
+        app.screen().count("id:fidelity-flags-none").unwrap_or(0),
+        0,
+        "a finding replaces the no-flags note"
+    );
+}
+
+#[test]
+fn no_findings_read_no_flags_found_with_the_no_certificate_note() {
+    let mut app = start_probe();
+    app.press("id:probe-seed-silent-alpha").unwrap();
+    app.press("id:probe-select-alpha").unwrap();
+    open_fidelity(&mut app);
+    app.wait_for("id:fidelity-report").unwrap();
+
+    wait_text(&mut app, "id:fidelity-flags-none", "No flags found");
+    wait_text(
+        &mut app,
+        "id:fidelity-flags-note",
+        "A clean spectrum is not a certificate of lossless provenance.",
+    );
+    assert_eq!(
+        app.screen().count("id:fidelity-flag-line").unwrap_or(0),
+        0,
+        "a clean read invents no finding line"
+    );
+    // The silent report's three measured rows stay visible under the block.
+    assert_eq!(row_count(&app), 3);
+    wait_label(&mut app, 0, "Format");
+    wait_label(&mut app, 2, "File size and duration");
+}
+
+#[test]
+fn multiple_findings_read_one_line_each_from_the_shared_formatter() {
+    let mut app = start_probe();
+    app.press("id:probe-seed-clipped-mismatch-alpha").unwrap();
+    app.press("id:probe-select-alpha").unwrap();
+    open_fidelity(&mut app);
+    app.wait_for("id:fidelity-report").unwrap();
+
+    assert_eq!(
+        app.screen().count("id:fidelity-flag-line").unwrap(),
+        2,
+        "one line per finding"
+    );
+    wait_text(
+        &mut app,
+        "id:fidelity-flag-line >> nth=0",
+        "Clipped: 12 samples in 2 runs.",
+    );
+    wait_text(
+        &mut app,
+        "id:fidelity-flag-line >> nth=1",
+        "FLAC checksum mismatch. The audio does not match the checksum the encoder wrote.",
+    );
+    // The measured rows behind the findings stay visible, Integrity included:
+    // the block adds interpretation without hiding evidence.
+    assert_eq!(row_count(&app), 10);
+    wait_label(&mut app, 8, "Integrity");
+    wait_value(&mut app, 8, "Checksum mismatch");
+}
+
+#[test]
+fn failed_analysis_shows_the_formatter_sentence_alongside_the_stored_reason() {
+    let mut app = start_probe();
+    app.press("id:probe-seed-failed-alpha").unwrap();
+    app.press("id:probe-select-alpha").unwrap();
+    open_fidelity(&mut app);
+    app.wait_for("id:fidelity-report").unwrap();
+
+    // The shared formatter's sentence is the findings block's one line; the
+    // failed state block keeps its stored reason under it; neither invents
+    // measured rows.
+    wait_text(
+        &mut app,
+        "id:fidelity-flag-line",
+        "Could not analyze this file. decode failed: unsupported header",
+    );
+    app.wait_for("id:fidelity-failed").unwrap();
+    wait_text(
+        &mut app,
+        "id:fidelity-failed-reason",
+        "decode failed: unsupported header",
+    );
+    assert_eq!(row_count(&app), 0, "Failed shows no measured rows");
 }
 
 #[test]

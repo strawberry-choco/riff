@@ -10025,6 +10025,15 @@ impl FidelityStore for CoverageFidelityStore {
         Ok(HashMap::new())
     }
 
+    fn flagged_page(
+        &self,
+        _analysis_version: u32,
+        _offset: usize,
+        _limit: usize,
+    ) -> Result<Vec<Track>, StoreError> {
+        Ok(Vec::new())
+    }
+
     fn fidelity_generation(&self) -> StoreGeneration {
         self.generation.clone()
     }

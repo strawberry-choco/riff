@@ -10650,6 +10650,7 @@ mod fidelity_reads_tests {
     use riff_persistence::fidelity::{
         AudioCodec, FidelityFacts, FidelityStatus, IntegrityOutcome, TrackFidelity,
     };
+    use riff_persistence::track::Track;
     use std::collections::HashMap;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -10728,6 +10729,15 @@ mod fidelity_reads_tests {
             analysis_version: u32,
         ) -> Result<HashMap<TrackId, FidelityStamp>, StoreError> {
             self.inner.fidelity_stamps(analysis_version)
+        }
+
+        fn flagged_page(
+            &self,
+            analysis_version: u32,
+            offset: usize,
+            limit: usize,
+        ) -> Result<Vec<Track>, StoreError> {
+            self.inner.flagged_page(analysis_version, offset, limit)
         }
 
         fn fidelity_generation(&self) -> StoreGeneration {

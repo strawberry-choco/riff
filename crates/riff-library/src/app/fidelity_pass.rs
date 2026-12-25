@@ -411,7 +411,7 @@ mod tests {
     use riff_persistence::fidelity::{AudioCodec, FidelityFacts, IntegrityOutcome, TrackFidelity};
     use riff_persistence::store::{FidelityCoverage, FidelityStamp, StoreGeneration};
     use riff_persistence::test_support::{
-        StubLibraryQueryStore, fidelity_coverage_of, fidelity_stamps_of,
+        StubLibraryQueryStore, fidelity_coverage_of, fidelity_stamps_of, minimal_flagged_track,
     };
     use riff_persistence::track::{Track, TrackMetadata};
     use std::collections::HashMap;
@@ -582,6 +582,25 @@ mod tests {
                 &self.rows.lock().unwrap(),
                 analysis_version,
             ))
+        }
+
+        fn flagged_page(
+            &self,
+            analysis_version: u32,
+            offset: usize,
+            limit: usize,
+        ) -> Result<Vec<Track>, StoreError> {
+            let rows = self.rows.lock().unwrap();
+            let mut flagged: Vec<Track> = rows
+                .values()
+                .filter(|row| row.analysis_version == analysis_version)
+                .filter(|row| row.finding_mask != 0 || row.status == FidelityStatus::Failed)
+                .map(|row| minimal_flagged_track(&row.path))
+                .collect();
+            flagged.sort_by(|a, b| a.id.0.cmp(&b.id.0));
+            let start = offset.min(flagged.len());
+            let end = start.saturating_add(limit).min(flagged.len());
+            Ok(flagged[start..end].to_vec())
         }
 
         fn fidelity_generation(&self) -> StoreGeneration {

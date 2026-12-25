@@ -1637,6 +1637,8 @@ macro_rules! track_columns_lit {
     };
 }
 
+pub(crate) use track_columns_lit;
+
 /// The track columns every read selects, in [`track_from_row`] order.
 const TRACK_COLUMNS: &str = track_columns_lit!();
 
@@ -1816,7 +1818,7 @@ fn narrow_f32(value: f64) -> f32 {
 }
 
 /// Reconstruct a domain Track from a row selecting [`TRACK_COLUMNS`].
-fn track_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Track> {
+pub(crate) fn track_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Track> {
     let path: String = row.get(0)?;
     Ok(Track {
         id: TrackId(path.clone()),

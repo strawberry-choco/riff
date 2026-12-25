@@ -1,0 +1,1000 @@
+{
+  "schema_version": 1,
+  "corpus": "riff-fidelity-gate0",
+  "license": "CC0-1.0 (original synthetic audio, self-generated; see README.md)",
+  "source": "generate_corpus.py (numpy synthesis + real ffmpeg encoder output)",
+  "generator": "generate_corpus.py",
+  "encoder_versions": {
+    "ffmpeg": "3.0.1",
+    "libavutil": "55.17.103",
+    "libavcodec": "57.24.102",
+    "libavformat": "57.25.100",
+    "libswresample": "2.0.101",
+    "flac": "ffmpeg native FLAC encoder (libavcodec 57.24.102)",
+    "libmp3lame": "LAME 3.99r5 (LAME3.99r5 tag, as printed in the ffmpeg binary)",
+    "aac": "ffmpeg native AAC encoder (libavcodec 57.24.102)",
+    "libvorbis": "Xiph.Org libVorbis 1.3.5 (Xiph.Org libVorbis I 20150105)",
+    "libopus": "libopus 1.1.2",
+    "alac": "ffmpeg native ALAC encoder (libavcodec 57.24.102)"
+  },
+  "total_size_bytes": 17005196,
+  "files": [
+    {
+      "id": "genuine_fullband_stereo_44k16",
+      "path": "audio/genuine_fullband_stereo_44k16.flac",
+      "class": "genuine_lossless",
+      "label": "genuine",
+      "format": "flac",
+      "codec": "flac",
+      "encoding": "FLAC lossless, 16-bit stereo, 44.1 kHz",
+      "source_encoding": null,
+      "source_codec": null,
+      "source_bitrate_kbps": null,
+      "sample_rate_hz": 44100,
+      "channels": 2,
+      "bit_depth": 16,
+      "duration_seconds": 4.0,
+      "size_bytes": 638670,
+      "sha256": "bfb3f66170caa73b288cc11f31423a51193acd261acdae6214f521e0d869804d",
+      "tags": [
+        "genuine",
+        "full_band",
+        "stereo",
+        "44k16"
+      ],
+      "description": "Full-band 44.1 kHz 16-bit stereo synthetic mix with content to Nyquist.",
+      "expected": {
+        "analysis": "ready",
+        "codec": "flac",
+        "lossless": true,
+        "integrity": "verified",
+        "expected_frames_greater_than_decoded_frames": false,
+        "error": false,
+        "required_findings": [],
+        "allowed_findings": []
+      }
+    },
+    {
+      "id": "genuine_fullband_mono_44k16",
+      "path": "audio/genuine_fullband_mono_44k16.flac",
+      "class": "genuine_lossless",
+      "label": "genuine",
+      "format": "flac",
+      "codec": "flac",
+      "encoding": "FLAC lossless, 16-bit mono, 44.1 kHz",
+      "source_encoding": null,
+      "source_codec": null,
+      "source_bitrate_kbps": null,
+      "sample_rate_hz": 44100,
+      "channels": 1,
+      "bit_depth": 16,
+      "duration_seconds": 3.0,
+      "size_bytes": 245929,
+      "sha256": "bf1518d235a2abdf4827038439f5f249e32a6e4f3cfbf3f2c5a55940d415f064",
+      "tags": [
+        "genuine",
+        "full_band",
+        "mono",
+        "44k16"
+      ],
+      "description": "Mono full-band 44.1 kHz 16-bit synthetic mix; the mono channel of the full-band performance.",
+      "expected": {
+        "analysis": "ready",
+        "codec": "flac",
+        "lossless": true,
+        "integrity": "verified",
+        "expected_frames_greater_than_decoded_frames": false,
+        "error": false,
+        "required_findings": [],
+        "allowed_findings": []
+      }
+    },
+    {
+      "id": "genuine_rolloff_14k",
+      "path": "audio/genuine_rolloff_14k.flac",
+      "class": "genuine_lossless",
+      "label": "genuine",
+      "format": "flac",
+      "codec": "flac",
+      "encoding": "FLAC lossless, 16-bit stereo, 44.1 kHz (gentle 24 dB/oct roll-off from 14 kHz)",
+      "source_encoding": null,
+      "source_codec": null,
+      "source_bitrate_kbps": null,
+      "sample_rate_hz": 44100,
+      "channels": 2,
+      "bit_depth": 16,
+      "duration_seconds": 4.0,
+      "size_bytes": 611473,
+      "sha256": "7f23736d6eb1ae86457b5ff030ec16687f4422d87df6aeb9ebd48b01f9c2c906",
+      "tags": [
+        "genuine",
+        "gentle_rolloff_14k",
+        "stereo",
+        "44k16"
+      ],
+      "description": "The full-band performance with a gentle 24 dB/octave low-pass starting at 14 kHz; a soft master, not a brickwall.",
+      "expected": {
+        "analysis": "ready",
+        "codec": "flac",
+        "lossless": true,
+        "integrity": "verified",
+        "expected_frames_greater_than_decoded_frames": false,
+        "error": false,
+        "required_findings": [],
+        "allowed_findings": []
+      }
+    },
+    {
+      "id": "genuine_brickwall_18k",
+      "path": "audio/genuine_brickwall_18k.flac",
+      "class": "genuine_lossless",
+      "label": "genuine",
+      "format": "flac",
+      "codec": "flac",
+      "encoding": "FLAC lossless, 16-bit stereo, 44.1 kHz (deliberate 18 kHz brickwall)",
+      "source_encoding": null,
+      "source_codec": null,
+      "source_bitrate_kbps": null,
+      "sample_rate_hz": 44100,
+      "channels": 2,
+      "bit_depth": 16,
+      "duration_seconds": 4.0,
+      "size_bytes": 608231,
+      "sha256": "6a8279d34a676f50bacf460ea8cd37557f8498e722e322ead00b0fbcad9ffba1",
+      "tags": [
+        "genuine",
+        "brickwall_18k",
+        "stereo",
+        "44k16"
+      ],
+      "description": "The full-band performance with a deliberate hard brickwall low-pass at 18 kHz: genuine lossless with a transcode-like spectrum.",
+      "expected": {
+        "analysis": "ready",
+        "codec": "flac",
+        "lossless": true,
+        "integrity": "verified",
+        "expected_frames_greater_than_decoded_frames": false,
+        "error": false,
+        "required_findings": [],
+        "allowed_findings": [
+          "PossibleTranscode"
+        ]
+      }
+    },
+    {
+      "id": "genuine_brickwall_20k",
+      "path": "audio/genuine_brickwall_20k.flac",
+      "class": "genuine_lossless",
+      "label": "genuine",
+      "format": "flac",
+      "codec": "flac",
+      "encoding": "FLAC lossless, 16-bit stereo, 44.1 kHz (deliberate 20 kHz brickwall)",
+      "source_encoding": null,
+      "source_codec": null,
+      "source_bitrate_kbps": null,
+      "sample_rate_hz": 44100,
+      "channels": 2,
+      "bit_depth": 16,
+      "duration_seconds": 4.0,
+      "size_bytes": 632969,
+      "sha256": "905d0379fc4773a6ab0e10db8de8da95d7db5eafe39ce5d74ca83cbd62964891",
+      "tags": [
+        "genuine",
+        "brickwall_20k",
+        "stereo",
+        "44k16"
+      ],
+      "description": "The full-band performance with a deliberate hard brickwall low-pass at 20 kHz: genuine lossless inside the ambiguity band.",
+      "expected": {
+        "analysis": "ready",
+        "codec": "flac",
+        "lossless": true,
+        "integrity": "verified",
+        "expected_frames_greater_than_decoded_frames": false,
+        "error": false,
+        "required_findings": [],
+        "allowed_findings": []
+      }
+    },
+    {
+      "id": "genuine_hires_96k24",
+      "path": "audio/genuine_hires_96k24.flac",
+      "class": "genuine_lossless",
+      "label": "genuine",
+      "format": "flac",
+      "codec": "flac",
+      "encoding": "FLAC lossless, 24-bit stereo, 96 kHz (content above 24 kHz)",
+      "source_encoding": null,
+      "source_codec": null,
+      "source_bitrate_kbps": null,
+      "sample_rate_hz": 96000,
+      "channels": 2,
+      "bit_depth": 24,
+      "duration_seconds": 4.0,
+      "size_bytes": 2138218,
+      "sha256": "0a19deb4dac9716c365cd28e898ff865a8b6961bb5b7967c1844066642070011",
+      "tags": [
+        "genuine",
+        "hires",
+        "content_above_24k",
+        "stereo",
+        "96k24"
+      ],
+      "description": "Genuine 96 kHz 24-bit render with real ultrasonic content up to near 48 kHz.",
+      "expected": {
+        "analysis": "ready",
+        "codec": "flac",
+        "lossless": true,
+        "integrity": "verified",
+        "expected_frames_greater_than_decoded_frames": false,
+        "error": false,
+        "required_findings": [],
+        "allowed_findings": []
+      }
+    },
+    {
+      "id": "genuine_dark_acoustic_44k16",
+      "path": "audio/genuine_dark_acoustic_44k16.flac",
+      "class": "genuine_lossless",
+      "label": "genuine",
+      "format": "flac",
+      "codec": "flac",
+      "encoding": "FLAC lossless, 16-bit stereo, 44.1 kHz (dark acoustic/tape-like, 36 dB/oct roll-off from 6 kHz)",
+      "source_encoding": null,
+      "source_codec": null,
+      "source_bitrate_kbps": null,
+      "sample_rate_hz": 44100,
+      "channels": 2,
+      "bit_depth": 16,
+      "duration_seconds": 4.0,
+      "size_bytes": 455518,
+      "sha256": "3eb14694ea18a0aa7508f33fba51f9bcb16d171c0ab5ef04faef71c865ab082f",
+      "tags": [
+        "genuine",
+        "dark_acoustic",
+        "tape_like",
+        "stereo",
+        "44k16"
+      ],
+      "description": "Dark acoustic/tape-like genuine master: a warm low-pass with a 36 dB/octave slope from 6 kHz, not a hard brickwall.",
+      "expected": {
+        "analysis": "ready",
+        "codec": "flac",
+        "lossless": true,
+        "integrity": "verified",
+        "expected_frames_greater_than_decoded_frames": false,
+        "error": false,
+        "required_findings": [],
+        "allowed_findings": []
+      }
+    },
+    {
+      "id": "transcode_mp3_cbr128",
+      "path": "audio/transcode_mp3_cbr128.flac",
+      "class": "transcode_lossless_container",
+      "label": "transcode",
+      "format": "flac",
+      "codec": "flac",
+      "encoding": "FLAC lossless 16-bit stereo 44.1 kHz (decoded from MP3 CBR 128 kbps)",
+      "source_encoding": "MP3 CBR 128 kbps (libmp3lame 3.99r5)",
+      "source_codec": "mp3",
+      "source_bitrate_kbps": 128,
+      "sample_rate_hz": 44100,
+      "channels": 2,
+      "bit_depth": 16,
+      "duration_seconds": 4.0,
+      "size_bytes": 579926,
+      "sha256": "ce097edd5436152d3b169b412bc648c5267c8fb13a686f693d865caf113b3371",
+      "tags": [
+        "transcode",
+        "mp3",
+        "cbr_128",
+        "flac_container"
+      ],
+      "description": "Lossless container holding decoded MP3 CBR 128 kbps: a transcode from real encoder output, not a lossless source.",
+      "expected": {
+        "analysis": "ready",
+        "codec": "flac",
+        "lossless": true,
+        "integrity": "verified",
+        "expected_frames_greater_than_decoded_frames": false,
+        "error": false,
+        "required_findings": [
+          "PossibleTranscode"
+        ],
+        "allowed_findings": []
+      }
+    },
+    {
+      "id": "transcode_mp3_cbr192",
+      "path": "audio/transcode_mp3_cbr192.flac",
+      "class": "transcode_lossless_container",
+      "label": "transcode",
+      "format": "flac",
+      "codec": "flac",
+      "encoding": "FLAC lossless 16-bit stereo 44.1 kHz (decoded from MP3 CBR 192 kbps)",
+      "source_encoding": "MP3 CBR 192 kbps (libmp3lame 3.99r5)",
+      "source_codec": "mp3",
+      "source_bitrate_kbps": 192,
+      "sample_rate_hz": 44100,
+      "channels": 2,
+      "bit_depth": 16,
+      "duration_seconds": 4.0,
+      "size_bytes": 619266,
+      "sha256": "7b7083a321b8ac38a07f484be02f0a43cf70ce3163d9246cf35487dd7bad847a",
+      "tags": [
+        "transcode",
+        "mp3",
+        "cbr_192",
+        "flac_container"
+      ],
+      "description": "Lossless container holding decoded MP3 CBR 192 kbps: a transcode from real encoder output, not a lossless source.",
+      "expected": {
+        "analysis": "ready",
+        "codec": "flac",
+        "lossless": true,
+        "integrity": "verified",
+        "expected_frames_greater_than_decoded_frames": false,
+        "error": false,
+        "required_findings": [
+          "PossibleTranscode"
+        ],
+        "allowed_findings": []
+      }
+    },
+    {
+      "id": "transcode_mp3_cbr256",
+      "path": "audio/transcode_mp3_cbr256.flac",
+      "class": "transcode_lossless_container",
+      "label": "transcode",
+      "format": "flac",
+      "codec": "flac",
+      "encoding": "FLAC lossless 16-bit stereo 44.1 kHz (decoded from MP3 CBR 256 kbps)",
+      "source_encoding": "MP3 CBR 256 kbps (libmp3lame 3.99r5)",
+      "source_codec": "mp3",
+      "source_bitrate_kbps": 256,
+      "sample_rate_hz": 44100,
+      "channels": 2,
+      "bit_depth": 16,
+      "duration_seconds": 4.0,
+      "size_bytes": 628932,
+      "sha256": "e21b52ea3c2016568beb60ea8d27e11c8e013f0de1ed491e299b1cfa6fb76287",
+      "tags": [
+        "transcode",
+        "mp3",
+        "cbr_256",
+        "flac_container"
+      ],
+      "description": "Lossless container holding decoded MP3 CBR 256 kbps: a transcode from real encoder output, not a lossless source.",
+      "expected": {
+        "analysis": "ready",
+        "codec": "flac",
+        "lossless": true,
+        "integrity": "verified",
+        "expected_frames_greater_than_decoded_frames": false,
+        "error": false,
+        "required_findings": [],
+        "allowed_findings": [
+          "PossibleTranscode"
+        ]
+      }
+    },
+    {
+      "id": "transcode_mp3_cbr320",
+      "path": "audio/transcode_mp3_cbr320.wav",
+      "class": "transcode_lossless_container",
+      "label": "transcode",
+      "format": "wav",
+      "codec": "pcm",
+      "encoding": "PCM 16-bit stereo WAV 44.1 kHz (decoded from MP3 CBR 320 kbps)",
+      "source_encoding": "MP3 CBR 320 kbps (libmp3lame 3.99r5)",
+      "source_codec": "mp3",
+      "source_bitrate_kbps": 320,
+      "sample_rate_hz": 44100,
+      "channels": 2,
+      "bit_depth": 16,
+      "duration_seconds": 4.0,
+      "size_bytes": 709864,
+      "sha256": "239623baf1a7f9ceefb4b2aa60137a8391c1d080f434abbdf1b7c7db064cff05",
+      "tags": [
+        "transcode",
+        "mp3",
+        "cbr_320",
+        "wav_container"
+      ],
+      "description": "Lossless container holding decoded MP3 CBR 320 kbps: a transcode from real encoder output, not a lossless source.",
+      "expected": {
+        "analysis": "ready",
+        "codec": "pcm",
+        "lossless": true,
+        "integrity": "not_applicable",
+        "expected_frames_greater_than_decoded_frames": false,
+        "error": false,
+        "required_findings": [],
+        "allowed_findings": [
+          "PossibleTranscode"
+        ]
+      }
+    },
+    {
+      "id": "transcode_mp3_vbr_v2",
+      "path": "audio/transcode_mp3_vbr_v2.flac",
+      "class": "transcode_lossless_container",
+      "label": "transcode",
+      "format": "flac",
+      "codec": "flac",
+      "encoding": "FLAC lossless 16-bit stereo 44.1 kHz (decoded from MP3 VBR V2)",
+      "source_encoding": "MP3 VBR V2 (-q:a 2, libmp3lame 3.99r5)",
+      "source_codec": "mp3",
+      "source_bitrate_kbps": null,
+      "sample_rate_hz": 44100,
+      "channels": 2,
+      "bit_depth": 16,
+      "duration_seconds": 4.0,
+      "size_bytes": 621594,
+      "sha256": "56a145c3c04e32b5a8bdef6cf937e30622741cebb0b46f4b90a60609fc17c3c5",
+      "tags": [
+        "transcode",
+        "mp3",
+        "vbr_v2",
+        "flac_container"
+      ],
+      "description": "Lossless container holding decoded MP3 VBR V2: a transcode from real encoder output, not a lossless source.",
+      "expected": {
+        "analysis": "ready",
+        "codec": "flac",
+        "lossless": true,
+        "integrity": "verified",
+        "expected_frames_greater_than_decoded_frames": false,
+        "error": false,
+        "required_findings": [
+          "PossibleTranscode"
+        ],
+        "allowed_findings": []
+      }
+    },
+    {
+      "id": "transcode_mp3_vbr_v0",
+      "path": "audio/transcode_mp3_vbr_v0.flac",
+      "class": "transcode_lossless_container",
+      "label": "transcode",
+      "format": "flac",
+      "codec": "flac",
+      "encoding": "FLAC lossless 16-bit stereo 44.1 kHz (decoded from MP3 VBR V0)",
+      "source_encoding": "MP3 VBR V0 (-q:a 0, libmp3lame 3.99r5)",
+      "source_codec": "mp3",
+      "source_bitrate_kbps": null,
+      "sample_rate_hz": 44100,
+      "channels": 2,
+      "bit_depth": 16,
+      "duration_seconds": 4.0,
+      "size_bytes": 643821,
+      "sha256": "355188b6dd8e70544ed09b24d0ad7ed7678ba9b91e5f1687dbdc0984dbe09580",
+      "tags": [
+        "transcode",
+        "mp3",
+        "vbr_v0",
+        "flac_container"
+      ],
+      "description": "Lossless container holding decoded MP3 VBR V0: a transcode from real encoder output, not a lossless source.",
+      "expected": {
+        "analysis": "ready",
+        "codec": "flac",
+        "lossless": true,
+        "integrity": "verified",
+        "expected_frames_greater_than_decoded_frames": false,
+        "error": false,
+        "required_findings": [],
+        "allowed_findings": [
+          "PossibleTranscode"
+        ]
+      }
+    },
+    {
+      "id": "transcode_aac_128",
+      "path": "audio/transcode_aac_128.flac",
+      "class": "transcode_lossless_container",
+      "label": "transcode",
+      "format": "flac",
+      "codec": "flac",
+      "encoding": "FLAC lossless 16-bit stereo 44.1 kHz (decoded from AAC 128 kbps)",
+      "source_encoding": "AAC 128 kbps (ffmpeg native AAC encoder 57.24.102)",
+      "source_codec": "aac",
+      "source_bitrate_kbps": 128,
+      "sample_rate_hz": 44100,
+      "channels": 2,
+      "bit_depth": 16,
+      "duration_seconds": 4.0,
+      "size_bytes": 591605,
+      "sha256": "63286ec08e93d26c53776b0a378f9a7f347c8f3a5135b5f3bc1429999c7b2cb3",
+      "tags": [
+        "transcode",
+        "aac",
+        "cbr_128",
+        "flac_container"
+      ],
+      "description": "Lossless container holding decoded AAC 128 kbps: a transcode from real encoder output, not a lossless source.",
+      "expected": {
+        "analysis": "ready",
+        "codec": "flac",
+        "lossless": true,
+        "integrity": "verified",
+        "expected_frames_greater_than_decoded_frames": false,
+        "error": false,
+        "required_findings": [
+          "PossibleTranscode"
+        ],
+        "allowed_findings": []
+      }
+    },
+    {
+      "id": "transcode_aac_256",
+      "path": "audio/transcode_aac_256.flac",
+      "class": "transcode_lossless_container",
+      "label": "transcode",
+      "format": "flac",
+      "codec": "flac",
+      "encoding": "FLAC lossless 16-bit stereo 44.1 kHz (decoded from AAC 256 kbps)",
+      "source_encoding": "AAC 256 kbps (ffmpeg native AAC encoder 57.24.102)",
+      "source_codec": "aac",
+      "source_bitrate_kbps": 256,
+      "sample_rate_hz": 44100,
+      "channels": 2,
+      "bit_depth": 16,
+      "duration_seconds": 4.0,
+      "size_bytes": 640650,
+      "sha256": "3d079585b37eff151037c0de49b9fa9850989d27c0b461a0777a2046a4f4ef04",
+      "tags": [
+        "transcode",
+        "aac",
+        "cbr_256",
+        "flac_container"
+      ],
+      "description": "Lossless container holding decoded AAC 256 kbps: a transcode from real encoder output, not a lossless source.",
+      "expected": {
+        "analysis": "ready",
+        "codec": "flac",
+        "lossless": true,
+        "integrity": "verified",
+        "expected_frames_greater_than_decoded_frames": false,
+        "error": false,
+        "required_findings": [],
+        "allowed_findings": [
+          "PossibleTranscode"
+        ]
+      }
+    },
+    {
+      "id": "transcode_vorbis_q5",
+      "path": "audio/transcode_vorbis_q5.flac",
+      "class": "transcode_lossless_container",
+      "label": "transcode",
+      "format": "flac",
+      "codec": "flac",
+      "encoding": "FLAC lossless 16-bit stereo 44.1 kHz (decoded from Vorbis q5)",
+      "source_encoding": "Vorbis q5 (libvorbis 1.3.5)",
+      "source_codec": "vorbis",
+      "source_bitrate_kbps": null,
+      "sample_rate_hz": 44100,
+      "channels": 2,
+      "bit_depth": 16,
+      "duration_seconds": 4.0,
+      "size_bytes": 630373,
+      "sha256": "8b22c94b72625d6ad24ba9a2ebced8969d6ddf0c02a7851e4a9f0f4cc941893a",
+      "tags": [
+        "transcode",
+        "vorbis",
+        "q5",
+        "flac_container"
+      ],
+      "description": "Lossless container holding decoded Vorbis q5: a transcode from real encoder output, not a lossless source.",
+      "expected": {
+        "analysis": "ready",
+        "codec": "flac",
+        "lossless": true,
+        "integrity": "verified",
+        "expected_frames_greater_than_decoded_frames": false,
+        "error": false,
+        "required_findings": [],
+        "allowed_findings": [
+          "PossibleTranscode"
+        ]
+      }
+    },
+    {
+      "id": "transcode_opus_128",
+      "path": "audio/transcode_opus_128.wav",
+      "class": "transcode_lossless_container",
+      "label": "transcode",
+      "format": "wav",
+      "codec": "pcm",
+      "encoding": "PCM 16-bit stereo WAV 48 kHz (decoded from Opus 128 kbps)",
+      "source_encoding": "Opus 128 kbps (libopus 1.1.2)",
+      "source_codec": "opus",
+      "source_bitrate_kbps": 128,
+      "sample_rate_hz": 48000,
+      "channels": 2,
+      "bit_depth": 16,
+      "duration_seconds": 4.0,
+      "size_bytes": 769292,
+      "sha256": "19329d913c53acd98a43d3c20738a1949778f24612fb4db500c3ec5d163eb8be",
+      "tags": [
+        "transcode",
+        "opus",
+        "cbr_128",
+        "wav_container",
+        "48khz"
+      ],
+      "description": "Lossless container holding decoded Opus 128 kbps: a transcode from real encoder output, not a lossless source.",
+      "expected": {
+        "analysis": "ready",
+        "codec": "pcm",
+        "lossless": true,
+        "integrity": "not_applicable",
+        "expected_frames_greater_than_decoded_frames": false,
+        "error": false,
+        "required_findings": [],
+        "allowed_findings": [
+          "PossibleTranscode"
+        ]
+      }
+    },
+    {
+      "id": "fake_hires_44k16_to_96k",
+      "path": "audio/fake_hires_44k16_to_96k.flac",
+      "class": "fake_hires",
+      "label": "upscale",
+      "format": "flac",
+      "codec": "flac",
+      "encoding": "FLAC lossless, 16-bit stereo, 96 kHz (44.1 kHz 16-bit source resampled to 96 kHz)",
+      "source_encoding": "44.1 kHz 16-bit full-band source band-limited FFT-resampled to 96 kHz in generate_corpus.py",
+      "source_codec": null,
+      "source_bitrate_kbps": null,
+      "sample_rate_hz": 96000,
+      "channels": 2,
+      "bit_depth": 16,
+      "duration_seconds": 4.0,
+      "size_bytes": 820671,
+      "sha256": "81f16dac8fd789928c6889dcdd56cdeed78765c99891f6e813e7df293a023c2f",
+      "tags": [
+        "fake_hires",
+        "upscale",
+        "96k16",
+        "from_44k16"
+      ],
+      "description": "44.1 kHz 16-bit full-band content resampled to 96 kHz: sample-rate upscale with no new ultrasonic content.",
+      "expected": {
+        "analysis": "ready",
+        "codec": "flac",
+        "lossless": true,
+        "integrity": "verified",
+        "expected_frames_greater_than_decoded_frames": false,
+        "error": false,
+        "required_findings": [
+          "PossibleUpscale"
+        ],
+        "allowed_findings": []
+      }
+    },
+    {
+      "id": "fake_hires_48k24_to_96k",
+      "path": "audio/fake_hires_48k24_to_96k.flac",
+      "class": "fake_hires",
+      "label": "upscale",
+      "format": "flac",
+      "codec": "flac",
+      "encoding": "FLAC lossless, 24-bit stereo, 96 kHz (48 kHz 24-bit source resampled to 96 kHz)",
+      "source_encoding": "48 kHz 24-bit source band-limited FFT-resampled to 96 kHz in generate_corpus.py",
+      "source_codec": null,
+      "source_bitrate_kbps": null,
+      "sample_rate_hz": 96000,
+      "channels": 2,
+      "bit_depth": 24,
+      "duration_seconds": 4.0,
+      "size_bytes": 1611132,
+      "sha256": "eaaf2a1436ddbde445af71ac41d2f89db2ddcada8fca4ce909f8c25359471ec0",
+      "tags": [
+        "fake_hires",
+        "upscale",
+        "96k24",
+        "from_48k24"
+      ],
+      "description": "48 kHz 24-bit content resampled to 96 kHz: sample-rate upscale that keeps real 24-bit samples but adds no content above the 48 kHz Nyquist.",
+      "expected": {
+        "analysis": "ready",
+        "codec": "flac",
+        "lossless": true,
+        "integrity": "verified",
+        "expected_frames_greater_than_decoded_frames": false,
+        "error": false,
+        "required_findings": [
+          "PossibleUpscale"
+        ],
+        "allowed_findings": []
+      }
+    },
+    {
+      "id": "padded_bit_depth_16_to_24",
+      "path": "audio/padded_bit_depth_16_to_24.flac",
+      "class": "padded_bit_depth",
+      "label": "padded_bit_depth",
+      "format": "flac",
+      "codec": "flac",
+      "encoding": "FLAC lossless, 24-bit stereo, 44.1 kHz (16-bit samples zero-padded to 24-bit)",
+      "source_encoding": "44.1 kHz 16-bit samples shifted left by 8 bits into 24-bit PCM",
+      "source_codec": null,
+      "source_bitrate_kbps": null,
+      "sample_rate_hz": 44100,
+      "channels": 2,
+      "bit_depth": 24,
+      "duration_seconds": 4.0,
+      "size_bytes": 660792,
+      "sha256": "495c0e762e0fe94a05c23dc96a3fe7bb43a32153617477114c67cf14f27027c6",
+      "tags": [
+        "padded_bit_depth",
+        "44k24",
+        "from_16"
+      ],
+      "description": "A 16-bit 44.1 kHz source stored in a 24-bit FLAC container with the low 8 bits zero: declared depth 24, effective depth 16.",
+      "expected": {
+        "analysis": "ready",
+        "codec": "flac",
+        "lossless": true,
+        "integrity": "verified",
+        "expected_frames_greater_than_decoded_frames": false,
+        "error": false,
+        "required_findings": [
+          "PossibleInflatedBitDepth"
+        ],
+        "allowed_findings": []
+      }
+    },
+    {
+      "id": "clipped",
+      "path": "audio/clipped.flac",
+      "class": "clipped",
+      "label": "clipped",
+      "format": "flac",
+      "codec": "flac",
+      "encoding": "FLAC lossless, 16-bit stereo, 44.1 kHz (hard-clipped)",
+      "source_encoding": null,
+      "source_codec": null,
+      "source_bitrate_kbps": null,
+      "sample_rate_hz": 44100,
+      "channels": 2,
+      "bit_depth": 16,
+      "duration_seconds": 3.0,
+      "size_bytes": 536439,
+      "sha256": "1c1364cae4dfeb8f3509135dd6db451d7a34055696a44b754606d2cb4f13bb91",
+      "tags": [
+        "signal_failure",
+        "clipped",
+        "lossless"
+      ],
+      "description": "Overdriven full-band lossless audio with hard flat tops at full scale: many clipped samples and runs.",
+      "expected": {
+        "analysis": "ready",
+        "codec": "flac",
+        "lossless": true,
+        "integrity": "verified",
+        "expected_frames_greater_than_decoded_frames": false,
+        "error": false,
+        "required_findings": [
+          "Clipped"
+        ],
+        "allowed_findings": []
+      }
+    },
+    {
+      "id": "silent",
+      "path": "audio/silent.flac",
+      "class": "silent",
+      "label": "silent",
+      "format": "flac",
+      "codec": "flac",
+      "encoding": "FLAC lossless, 16-bit stereo, 44.1 kHz (all-zero PCM)",
+      "source_encoding": null,
+      "source_codec": null,
+      "source_bitrate_kbps": null,
+      "sample_rate_hz": 44100,
+      "channels": 2,
+      "bit_depth": 16,
+      "duration_seconds": 2.0,
+      "size_bytes": 8538,
+      "sha256": "e8f7c38bb01a86c5326ce06e2e5d57c722361b2fc53ae108536a8f75eadaf2ea",
+      "tags": [
+        "signal_failure",
+        "silent",
+        "lossless"
+      ],
+      "description": "Two seconds of all-zero lossless PCM: analysis succeeds as Silent with unset signal facts and zero clipping.",
+      "expected": {
+        "analysis": "silent",
+        "codec": "flac",
+        "lossless": true,
+        "integrity": "verified",
+        "expected_frames_greater_than_decoded_frames": false,
+        "error": false,
+        "required_findings": [],
+        "allowed_findings": []
+      }
+    },
+    {
+      "id": "short",
+      "path": "audio/short.flac",
+      "class": "short",
+      "label": "short",
+      "format": "flac",
+      "codec": "flac",
+      "encoding": "FLAC lossless, 16-bit stereo, 44.1 kHz (0.4 s clip)",
+      "source_encoding": null,
+      "source_codec": null,
+      "source_bitrate_kbps": null,
+      "sample_rate_hz": 44100,
+      "channels": 2,
+      "bit_depth": 16,
+      "duration_seconds": 0.4,
+      "size_bytes": 72866,
+      "sha256": "c8cb0a7f3f88013bed8812e3b30451ecdc5f54579673ce6c4faab0107c4be3f6",
+      "tags": [
+        "signal_failure",
+        "short",
+        "lossless"
+      ],
+      "description": "A 0.4-second full-band lossless clip: analysis must complete without panic and leave undefined LRA as None.",
+      "expected": {
+        "analysis": "ready",
+        "codec": "flac",
+        "lossless": true,
+        "integrity": "verified",
+        "expected_frames_greater_than_decoded_frames": false,
+        "error": false,
+        "required_findings": [],
+        "allowed_findings": []
+      }
+    },
+    {
+      "id": "truncated",
+      "path": "audio/truncated.flac",
+      "class": "truncated",
+      "label": "truncated",
+      "format": "flac",
+      "codec": "flac",
+      "encoding": "FLAC lossless, 16-bit stereo, 44.1 kHz (complete middle frames removed, STREAMINFO total 4.0 s, MD5 patched to decoded audio)",
+      "source_encoding": null,
+      "source_codec": null,
+      "source_bitrate_kbps": null,
+      "sample_rate_hz": 44100,
+      "channels": 2,
+      "bit_depth": 16,
+      "duration_seconds": 4.0,
+      "size_bytes": 408629,
+      "sha256": "1b4e5f63c2770f9dab0d5bac58c55ccdd0ffcaca0d3bdecc19df5c9ae49e8dd8",
+      "tags": [
+        "signal_failure",
+        "truncated",
+        "lossless"
+      ],
+      "description": "A real 4.0-second FLAC stream with a contiguous run of complete middle frames removed and STREAMINFO MD5 patched to the remaining decoded audio: decodes without error with expected_frames > decoded_frames.",
+      "expected": {
+        "analysis": "ready",
+        "codec": "flac",
+        "lossless": true,
+        "integrity": "verified",
+        "expected_frames_greater_than_decoded_frames": true,
+        "error": false,
+        "required_findings": [
+          "Truncated"
+        ],
+        "allowed_findings": []
+      }
+    },
+    {
+      "id": "corrupt_md5",
+      "path": "audio/corrupt_md5.flac",
+      "class": "corrupt_md5",
+      "label": "corrupt",
+      "format": "flac",
+      "codec": "flac",
+      "encoding": "FLAC lossless, 16-bit stereo, 44.1 kHz (valid frames, corrupted STREAMINFO MD5)",
+      "source_encoding": null,
+      "source_codec": null,
+      "source_bitrate_kbps": null,
+      "sample_rate_hz": 44100,
+      "channels": 2,
+      "bit_depth": 16,
+      "duration_seconds": 3.0,
+      "size_bytes": 480002,
+      "sha256": "9d43420f884cc71193a3e2cc7485a80cb8335c73ec7413b6c462480e66c217b3",
+      "tags": [
+        "signal_failure",
+        "corrupt_md5",
+        "lossless"
+      ],
+      "description": "A real FLAC file whose STREAMINFO MD5 byte was flipped while every frame stayed valid: decodes to Ready with IntegrityOutcome::Mismatch.",
+      "expected": {
+        "analysis": "ready",
+        "codec": "flac",
+        "lossless": true,
+        "integrity": "mismatch",
+        "expected_frames_greater_than_decoded_frames": false,
+        "error": false,
+        "required_findings": [
+          "IntegrityMismatch"
+        ],
+        "allowed_findings": []
+      }
+    },
+    {
+      "id": "corrupt",
+      "path": "audio/corrupt.flac",
+      "class": "corrupt_file",
+      "label": "corrupt",
+      "format": "flac",
+      "codec": null,
+      "encoding": "not audio (deterministic garbage bytes)",
+      "source_encoding": null,
+      "source_codec": null,
+      "source_bitrate_kbps": null,
+      "sample_rate_hz": null,
+      "channels": null,
+      "bit_depth": null,
+      "duration_seconds": null,
+      "size_bytes": 518,
+      "sha256": "3fd95f1b5235457c1cbd0298d6a9dcaea389985b3ac0996d094ac750609c7dac",
+      "tags": [
+        "signal_failure",
+        "corrupt_file"
+      ],
+      "description": "Deterministic non-audio bytes with a .flac extension: probing/decoding must fail with a typed Fidelity error and no panic.",
+      "expected": {
+        "analysis": "error",
+        "codec": null,
+        "lossless": null,
+        "integrity": null,
+        "expected_frames_greater_than_decoded_frames": false,
+        "error": true,
+        "required_findings": [
+          "Unreadable"
+        ],
+        "allowed_findings": []
+      }
+    },
+    {
+      "id": "alac",
+      "path": "audio/alac.m4a",
+      "class": "alac",
+      "label": "alac",
+      "format": "m4a",
+      "codec": "alac",
+      "encoding": "ALAC lossless, 16-bit stereo, 44.1 kHz in M4A (MP4)",
+      "source_encoding": null,
+      "source_codec": null,
+      "source_bitrate_kbps": null,
+      "sample_rate_hz": 44100,
+      "channels": 2,
+      "bit_depth": 16,
+      "duration_seconds": 4.0,
+      "size_bytes": 639278,
+      "sha256": "7c4fff4557c3822b2d6560a21d3a73929cafde16337a6e2a6462e2c236b1b191",
+      "tags": [
+        "container_codec_proof",
+        "alac",
+        "m4a"
+      ],
+      "description": "The ALAC .m4a container and codec proof: settles whether the analyzer decodes it and reports AudioCodec::Alac or lands as Failed.",
+      "expected": {
+        "analysis": "probe_alac",
+        "codec": "alac",
+        "lossless": true,
+        "integrity": "not_applicable",
+        "expected_frames_greater_than_decoded_frames": false,
+        "error": false,
+        "required_findings": [],
+        "allowed_findings": [
+          "Unreadable"
+        ]
+      }
+    }
+  ]
+}

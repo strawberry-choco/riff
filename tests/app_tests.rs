@@ -11257,3 +11257,193 @@ mod fidelity_reads_tests {
         );
     }
 }
+
+/// Ticket 02: the flagged review list read through the real [`SessionViews`]
+/// seam — rows from the Fidelity port's `flagged_page`, the count from the
+/// coverage's `flagged` total (the same answer the header and the
+/// Library-pane row draw), both at the current analysis version, both
+/// refetched when a committed Passport batch moves the fidelity generation.
+mod flagged_reads_tests {
+    use super::*;
+    use crate::mocks::{MockLibraryQueryStore, MockPlaylistStore};
+    use riff_backend::app::views::SessionViews;
+    use riff_library::app::fidelity::FIDELITY_ANALYSIS_VERSION;
+    use riff_persistence::fidelity::{
+        AudioCodec, FidelityFacts, FidelityStatus, IntegrityOutcome, TrackFidelity,
+    };
+    use riff_persistence::test_support::{StubFidelityStore, StubFingerprintQueryStore};
+
+    /// Wire a seam whose Fidelity port is `store` itself, returning the
+    /// retained stub so a test can commit rows — bumping the fidelity
+    /// generation exactly as a committed batch does — between reads.
+    fn wire_flagged(store: StubFidelityStore) -> (SessionViews, StubFidelityStore) {
+        let views = SessionViews::new(
+            Box::new(MockLibraryQueryStore::default()),
+            Box::new(MockPlaylistStore::default()),
+            Box::new(StubFingerprintQueryStore::empty()),
+            Box::new(store.clone()),
+        );
+        (views, store)
+    }
+
+    /// The minimal current-version facts block: measured, nothing fired.
+    fn measured_facts() -> FidelityFacts {
+        FidelityFacts {
+            codec: AudioCodec::Flac,
+            sample_rate: 44_100,
+            channels: 2,
+            bit_depth: Some(16),
+            bitrate_bps: None,
+            loudness_lufs: None,
+            true_peak_dbtp: None,
+            sample_peak_dbfs: None,
+            loudness_range_lu: None,
+            plr_lu: None,
+            clipped_samples: 0,
+            clipped_runs: 0,
+            bandwidth_hz: None,
+            edge_db_per_octave: None,
+            dead_zone_share: None,
+            effective_bit_depth: None,
+            expected_frames: None,
+            decoded_frames: 441_000,
+            integrity: IntegrityOutcome::NoChecksum,
+        }
+    }
+
+    /// A ready row carrying one finding (Clipped, bit 0): flagged.
+    fn flagged_ready(path: &str, analysis_version: u32) -> TrackFidelity {
+        TrackFidelity {
+            path: TrackId(path.to_string()),
+            analysis_version,
+            source_len: 10_000_000,
+            source_mtime_nanos: 1,
+            status: FidelityStatus::Ready,
+            error: None,
+            finding_mask: 1,
+            facts: Some(measured_facts()),
+            computed_at_nanos: 1,
+        }
+    }
+
+    /// A ready row with no findings: analyzed, never flagged.
+    fn plain_ready(path: &str, analysis_version: u32) -> TrackFidelity {
+        TrackFidelity {
+            path: TrackId(path.to_string()),
+            analysis_version,
+            source_len: 10_000_000,
+            source_mtime_nanos: 1,
+            status: FidelityStatus::Ready,
+            error: None,
+            finding_mask: 0,
+            facts: Some(measured_facts()),
+            computed_at_nanos: 1,
+        }
+    }
+
+    /// A silent row with no findings: analyzed, never flagged.
+    fn silent_row(path: &str, analysis_version: u32) -> TrackFidelity {
+        TrackFidelity {
+            path: TrackId(path.to_string()),
+            analysis_version,
+            source_len: 10_000_000,
+            source_mtime_nanos: 1,
+            status: FidelityStatus::Silent,
+            error: None,
+            finding_mask: 0,
+            facts: Some(measured_facts()),
+            computed_at_nanos: 1,
+        }
+    }
+
+    /// A failed analysis: counts in both `failed` and `flagged`.
+    fn failed_row(path: &str, analysis_version: u32) -> TrackFidelity {
+        TrackFidelity {
+            path: TrackId(path.to_string()),
+            analysis_version,
+            source_len: 0,
+            source_mtime_nanos: 0,
+            status: FidelityStatus::Failed,
+            error: Some("decode boom".to_string()),
+            finding_mask: 1 << 6, // Unreadable (bit 6).
+            facts: None,
+            computed_at_nanos: 2,
+        }
+    }
+
+    #[test]
+    fn flagged_rows_and_the_count_agree_on_the_flagged_predicate() {
+        let (mut views, _store) = wire_flagged(
+            StubFidelityStore::empty()
+                .with_row(flagged_ready("f:\\b", FIDELITY_ANALYSIS_VERSION))
+                .with_row(flagged_ready("f:\\a", FIDELITY_ANALYSIS_VERSION))
+                .with_row(plain_ready("f:\\c", FIDELITY_ANALYSIS_VERSION))
+                .with_row(silent_row("f:\\s", FIDELITY_ANALYSIS_VERSION))
+                .with_row(failed_row("f:\\d", FIDELITY_ANALYSIS_VERSION))
+                .with_row(flagged_ready("f:\\e", FIDELITY_ANALYSIS_VERSION + 1)),
+        );
+
+        let coverage = views.flagged_coverage();
+        assert_eq!(
+            coverage.flagged, 3,
+            "a and b carry findings, d failed (counts in both); c plain, s silent, and e stale never count"
+        );
+
+        let served: Vec<String> = (0..coverage.flagged)
+            .map(|index| {
+                views
+                    .flagged_window(index)
+                    .expect("a row inside the coverage total")
+                    .id
+                    .0
+                    .clone()
+            })
+            .collect();
+        assert_eq!(
+            served,
+            vec![
+                "f:\\a".to_string(),
+                "f:\\b".to_string(),
+                "f:\\d".to_string()
+            ],
+            "the rows are the stub's flagged set, in path order"
+        );
+        assert!(
+            views.flagged_window(coverage.flagged).is_none(),
+            "the listing ends exactly at the coverage's flagged total — rows and count read the same predicate and version"
+        );
+    }
+
+    #[test]
+    fn a_fidelity_bump_refetches_the_flagged_rows_and_the_count() {
+        let (mut views, store) = wire_flagged(StubFidelityStore::empty());
+        store.store(flagged_ready("f:\\old", FIDELITY_ANALYSIS_VERSION));
+
+        assert_eq!(views.flagged_coverage().flagged, 1);
+        assert_eq!(
+            views.flagged_window(0).expect("the flagged row").id.0,
+            "f:\\old"
+        );
+
+        // Re-analysis without findings: the row drops out of the coverage
+        // and the listing on the fidelity generation.
+        store.store(plain_ready("f:\\old", FIDELITY_ANALYSIS_VERSION));
+        assert_eq!(
+            views.flagged_coverage().flagged,
+            0,
+            "the re-analyzed row left the coverage"
+        );
+        assert!(
+            views.flagged_window(0).is_none(),
+            "the re-analyzed row left the listing"
+        );
+
+        // A newly flagged row lands on the same generation move.
+        store.store(flagged_ready("f:\\new", FIDELITY_ANALYSIS_VERSION));
+        assert_eq!(views.flagged_coverage().flagged, 1);
+        assert_eq!(
+            views.flagged_window(0).expect("the new flagged row").id.0,
+            "f:\\new"
+        );
+    }
+}

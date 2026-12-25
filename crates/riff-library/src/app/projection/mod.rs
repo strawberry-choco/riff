@@ -19,6 +19,7 @@ mod browsing;
 mod counts;
 mod custom_list;
 mod duplicates;
+mod flagged_list;
 mod folders;
 mod genres;
 mod hits;
@@ -33,6 +34,7 @@ pub use duplicates::{
     DEFAULT_ALGORITHM_VERSION, DuplicateCoverage, DuplicateGroupView, DuplicateProjection,
     DuplicateScope, DuplicateSnapshot,
 };
+pub use flagged_list::{FlaggedListProjection, FlaggedProjectionKey};
 pub use folders::FolderProjection;
 pub use genres::GenreProjection;
 pub use hits::HitProjection;

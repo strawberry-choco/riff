@@ -29,8 +29,9 @@ pub use riff_library::app::{
     projection::{
         BrowsingProjection, CustomListDegraded, CustomListKey, CustomPlaylistProjection,
         DuplicateCoverage, DuplicateGroupView, DuplicateProjection, DuplicateScope,
-        DuplicateSnapshot, FolderProjection, GenreProjection, HitListProjection, HitProjection,
-        PlaylistProjection, SmartPlaylistsProjection, TrackListProjection, WindowedListProjection,
+        DuplicateSnapshot, FlaggedListProjection, FlaggedProjectionKey, FolderProjection,
+        GenreProjection, HitListProjection, HitProjection, PlaylistProjection,
+        SmartPlaylistsProjection, TrackListProjection, WindowedListProjection,
     },
     replaygain_pass::{PassCommand, PassReport, ReplayGainPass},
     scan::build_tracks,

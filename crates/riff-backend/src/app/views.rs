@@ -48,13 +48,15 @@
 use crate::app::projection::{BrowseList, BrowseProjectionKey};
 use crate::app::projection::{
     BrowsingProjection, CustomListDegraded, CustomPlaylistProjection, DuplicateProjection,
-    FolderProjection, GenreProjection, HitProjection, PlaylistProjection, ProjectionKey,
-    SmartPlaylistsProjection, TrackListProjection, WindowedListProjection,
+    FlaggedListProjection, FlaggedProjectionKey, FolderProjection, GenreProjection, HitProjection,
+    PlaylistProjection, ProjectionKey, SmartPlaylistsProjection, TrackListProjection,
+    WindowedListProjection,
 };
 // The playlist and duplicate view shapes are part of the seam's public
 // surface: the projection module itself is private, so UI code imports these
 // from here.
 use crate::app::MutexExt;
+use crate::app::errors::StoreError;
 pub use crate::app::projection::{
     DuplicateCoverage, DuplicateGroupView, DuplicateScope, PlaylistEntryRow, PlaylistView,
 };
@@ -242,6 +244,15 @@ pub struct SessionViews {
     fidelity_queries: Box<dyn FidelityStore>,
     fidelity_cache: FidelityReadCache,
     tracks: TrackListProjection,
+    /// The flagged review list's projection (ticket 02): the shared
+    /// bounded-window cache over the flagged page read, stamped on the
+    /// Fidelity generation with the Library generation's epoch riding in
+    /// its key.
+    flagged: FlaggedListProjection,
+    /// The Library generation handle the flagged projection's key derives
+    /// from at every read. The epoch is observed inside
+    /// [`FlaggedProjectionKey::at`], so no epoch value is read here.
+    library_generation: StoreGeneration,
     /// The two query-keyed hit-list projections (Albums and Artists roots
     /// under a query): bounded windows keyed by the query text, so a
     /// keystroke retarget drops stale rows even at an unchanged generation.
@@ -389,6 +400,7 @@ impl SessionViews {
         let playlist_generation = playlist_queries.playlist_generation();
         let fingerprint_generation = fingerprint_queries.fingerprint_generation();
         let fidelity_generation = fidelity_queries.fidelity_generation();
+        let flagged = FlaggedListProjection::observing(fidelity_generation.clone());
         let fidelity_cache = FidelityReadCache::new(fidelity_generation, generation.clone());
         let tracks = TrackListProjection::new(
             generation.clone(),
@@ -456,6 +468,8 @@ impl SessionViews {
             fidelity_queries,
             fidelity_cache,
             tracks,
+            flagged,
+            library_generation: generation,
             hit_albums,
             hit_artists,
             artists_pages,
@@ -1578,22 +1592,110 @@ impl SessionViews {
     /// without stamping the cache so the next call retries.
     #[must_use]
     pub fn fidelity_coverage(&self) -> FidelityCoverage {
-        let stamp = self.fidelity_cache.observe();
-        if let Some(cached) = self.fidelity_cache.coverage(stamp) {
-            return cached;
-        }
-        match self
-            .fidelity_queries
-            .fidelity_coverage(FIDELITY_ANALYSIS_VERSION)
-        {
-            Ok(coverage) => {
-                self.fidelity_cache.store_coverage(stamp, coverage);
-                coverage
-            }
+        self.fidelity_coverage_at(self.fidelity_cache.observe())
+    }
+
+    /// [`Self::fidelity_coverage`] at the stamp `at` observed: the one read
+    /// body behind the coverage surface, so every consumer of the Fidelity
+    /// read cache observes the pair of generations exactly once per read.
+    fn fidelity_coverage_at(&self, stamp: FidelityReadStamp) -> FidelityCoverage {
+        match fresh_coverage(&self.fidelity_cache, self.fidelity_queries.as_ref(), stamp) {
+            Ok(coverage) => coverage,
             Err(error) => {
                 tracing::warn!("Failed to load fidelity coverage from the store: {error}");
                 self.fidelity_cache.last_coverage().unwrap_or_default()
             }
         }
+    }
+
+    // --- Flagged Tracks review list (ticket 02) ------------------------------
+    //
+    // The flagged review list is a paged listing like every other one, but
+    // its two reads are hand-written rather than `paged_listing!`-generated:
+    // the macro routes pages through `self.queries` (the Library query
+    // port), and the flagged pages live behind the Fidelity store port.
+    //
+    // One decision the other listings do not face: the count. The spec pins
+    // the count to `FidelityCoverage.flagged` — the same answer the header
+    // and the Library-pane row draw — so the listing's total is the
+    // coverage's own `flagged` field, read through the same
+    // two-generation-cached coverage read, never a second store count whose
+    // predicate could drift from the header's.
+
+    /// The Library-pane flagged row's count and the review screen's coverage
+    /// header: how much of the Library has a current-version Fidelity
+    /// Passport. The flagged total this listing is sized with — rows and
+    /// count read the same analysis version and the same flagged predicate,
+    /// so they cannot disagree.
+    ///
+    /// Delegates to the one coverage read ([`Self::fidelity_coverage`]):
+    /// the `FidelityReadCache` behind it is the both-generations cache this
+    /// count uses — no second cache, no second store query path.
+    #[must_use]
+    pub fn flagged_coverage(&self) -> FidelityCoverage {
+        self.fidelity_coverage()
+    }
+
+    /// Row `index` of the flagged review list — the Track a surface is
+    /// about to draw. `None` when the listing has no row at that index.
+    ///
+    /// The rows come from the Fidelity store port's `flagged_page` (current
+    /// version, the flagged predicate, `path ASC`), through the shared
+    /// bounded-window projection: the first window fetch loads at most one
+    /// window, a row inside the window in hand costs no store read, and a
+    /// failed fetch keeps the previous window — the degrade fallback the
+    /// other listings take, so the screen keeps its last good rows rather
+    /// than blanking. The listing total the projection holds is fed from
+    /// the same cached coverage value [`Self::flagged_coverage`] serves, so
+    /// one coverage read per pair of generations sizes the listing.
+    pub fn flagged_window(&mut self, index: usize) -> Option<Arc<Track>> {
+        let key = FlaggedProjectionKey::at(&self.library_generation);
+        let result = self.flagged.row(key.clone(), index, &mut |offset, limit| {
+            self.fidelity_queries
+                .flagged_page(FIDELITY_ANALYSIS_VERSION, offset, limit)
+        });
+        let total = self.flagged.count(key, &mut || {
+            fresh_coverage(
+                &self.fidelity_cache,
+                self.fidelity_queries.as_ref(),
+                self.fidelity_cache.observe(),
+            )
+            .map(|coverage| coverage.flagged)
+        });
+        // The count arm logs through the one degrade policy; its fallback
+        // is the projection's own last good total, so a failed coverage
+        // read never blanks a count that rows on screen are sized against.
+        let _ = degrade(
+            total,
+            || "Failed to size the flagged review list from the coverage read".to_string(),
+            || self.flagged.cached_count().unwrap_or(0),
+        );
+        degrade(
+            result,
+            || "Failed to refresh the flagged review list from the store".to_string(),
+            || self.flagged.cached_row(index),
+        )
+    }
+}
+
+/// The coverage read at `stamp`, fresh-only: serve the cache, otherwise
+/// query the store and stamp it. `Err` on a failed query **without**
+/// stamping, so a count level fed from this read keeps its previous answer
+/// (fetch-first-swap-later) and the next read retries — the last-good
+/// fallback is the caller's degrade, never a value stamped as fresh.
+fn fresh_coverage(
+    cache: &FidelityReadCache,
+    store: &dyn FidelityStore,
+    stamp: FidelityReadStamp,
+) -> Result<FidelityCoverage, StoreError> {
+    if let Some(cached) = cache.coverage(stamp) {
+        return Ok(cached);
+    }
+    match store.fidelity_coverage(FIDELITY_ANALYSIS_VERSION) {
+        Ok(coverage) => {
+            cache.store_coverage(stamp, coverage);
+            Ok(coverage)
+        }
+        Err(error) => Err(error),
     }
 }

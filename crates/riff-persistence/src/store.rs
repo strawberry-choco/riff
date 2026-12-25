@@ -1854,6 +1854,24 @@ pub trait FidelityStore: Send + Sync {
         analysis_version: u32,
     ) -> Result<HashMap<TrackId, FidelityStamp>, StoreError>;
 
+    /// One window of the flagged review list at `analysis_version`: rows
+    /// joined from `tracks` and `track_fidelity` at the requested version,
+    /// filtered by the flagged predicate — a non-zero finding mask or a
+    /// failed analysis, the same predicate [`FidelityCoverage::flagged`]
+    /// counts — so the header count and the served rows cannot disagree.
+    /// Ordered by `tracks.path` ascending, honoring `offset` and `limit`.
+    /// Tracks with no row at the version, and rows at any other version,
+    /// are never served.
+    ///
+    /// # Errors
+    /// Returns [`StoreError::InvalidOperation`] when the read fails.
+    fn flagged_page(
+        &self,
+        analysis_version: u32,
+        offset: usize,
+        limit: usize,
+    ) -> Result<Vec<Track>, StoreError>;
+
     /// The session fidelity generation bumped after each committed fidelity
     /// batch. Clones share the implementor's own counter.
     #[must_use]

@@ -37,7 +37,7 @@ use crate::store::{
 };
 use crate::thumbnail::{EncodedThumbnail, ThumbnailBox, ThumbnailCache};
 use crate::track::{
-    Album, Artist, GenreCount, METADATA_VERSION, SmartPlaylistKind, Track, TrackId,
+    Album, Artist, GenreCount, METADATA_VERSION, SmartPlaylistKind, Track, TrackId, TrackMetadata,
 };
 
 type Answer<T> = Result<T, StoreError>;
@@ -762,6 +762,22 @@ pub fn fidelity_stamps_of<S: std::hash::BuildHasher>(
         .collect()
 }
 
+/// The minimal Track a stub flagged page serves: the stub stores only
+/// Passport rows, no Track metadata, so a page row is the Track shape a scan
+/// of that path would produce — default metadata, no audio format facts.
+#[must_use]
+pub fn minimal_flagged_track(path: &TrackId) -> Track {
+    Track::fresh_scan(
+        path.clone(),
+        PathBuf::from(path.0.as_str()),
+        TrackMetadata::default(),
+        None,
+        None,
+        None,
+        None,
+    )
+}
+
 /// A [`FidelityStore`] backed by an in-memory Passport row map and a fresh
 /// shared fidelity generation. Suites that only wire `SessionViews` use the
 /// empty stub; `with_row` seeds a stored Passport, and `upsert_fidelity_batch`
@@ -839,6 +855,24 @@ impl FidelityStore for StubFidelityStore {
         ))
     }
 
+    fn flagged_page(
+        &self,
+        analysis_version: u32,
+        offset: usize,
+        limit: usize,
+    ) -> Answer<Vec<Track>> {
+        let rows = self.rows.lock().unwrap();
+        let mut flagged: Vec<Track> = rows
+            .values()
+            .filter(|row| row.analysis_version == analysis_version)
+            .filter(|row| row.finding_mask != 0 || row.status == FidelityStatus::Failed)
+            .map(|row| minimal_flagged_track(&row.path))
+            .collect();
+        flagged.sort_by(|a, b| a.id.0.cmp(&b.id.0));
+        let start = offset.min(flagged.len());
+        let end = start.saturating_add(limit).min(flagged.len());
+        Ok(flagged[start..end].to_vec())
+    }
     fn fidelity_generation(&self) -> StoreGeneration {
         self.generation.clone()
     }

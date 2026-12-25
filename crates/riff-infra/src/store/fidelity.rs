@@ -18,12 +18,14 @@ use riff_persistence::fidelity::{
     AudioCodec, FidelityFacts, FidelityStatus, IntegrityOutcome, TrackFidelity,
 };
 use riff_persistence::store::{FidelityCoverage, FidelityStamp, FidelityStore, StoreGeneration};
-use riff_persistence::track::TrackId;
+use riff_persistence::track::{Track, TrackId};
 use rusqlite::types::Type;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use std::collections::HashMap;
 
-use super::sqlite::{SessionGeneration, SqliteStore, store_refusal};
+use super::sqlite::{
+    SessionGeneration, SqliteStore, store_refusal, track_columns_lit, track_from_row,
+};
 
 /// The full `track_fidelity` projection, in schema column order.
 const SELECT_BY_PATH_SQL: &str = "SELECT path, analysis_version, source_len,
@@ -52,6 +54,27 @@ const COVERAGE_SQL: &str = "SELECT
 const STAMPS_SQL: &str = "SELECT path, analysis_version, source_len,
         source_mtime_nanos
  FROM track_fidelity WHERE analysis_version = ?1";
+/// One page of the flagged review list: the track rows whose Passport at
+/// `?1` is flagged. The flagged predicate is spelled character-for-character
+/// like [`COVERAGE_SQL`]'s flagged aggregate, so the count and the rows can
+/// never disagree; [`track_columns_lit!`] is spliced unqualified because the
+/// outer `FROM` names only `tracks t` — a JOIN would leave both tables'
+/// `path` column ambiguous, so the flagged predicate lives in a correlated
+/// `EXISTS` subquery over the Passport instead. [`track_from_row`] reads the
+/// spliced columns positionally.
+const FLAGGED_PAGE_SQL: &str = concat!(
+    "SELECT ",
+    track_columns_lit!(),
+    " FROM tracks t
+     WHERE EXISTS (
+          SELECT 1 FROM track_fidelity f
+          WHERE f.path = t.path
+            AND f.analysis_version = ?1
+            AND (f.finding_mask != 0 OR f.status = 'failed')
+        )
+     ORDER BY t.path ASC
+     LIMIT ?2 OFFSET ?3"
+);
 
 const UPSERT_SQL: &str = "INSERT INTO track_fidelity (
         path, analysis_version, source_len, source_mtime_nanos,
@@ -159,6 +182,25 @@ impl FidelityStore for SqliteStore {
         })
     }
 
+    fn flagged_page(
+        &self,
+        analysis_version: u32,
+        offset: usize,
+        limit: usize,
+    ) -> Result<Vec<Track>, StoreError> {
+        self.with_connection(|conn| {
+            let mut stmt = conn.prepare_cached(FLAGGED_PAGE_SQL)?;
+            let rows = stmt.query_map(
+                params![
+                    i64::from(analysis_version),
+                    i64::try_from(limit).unwrap_or(i64::MAX),
+                    i64::try_from(offset).unwrap_or(i64::MAX),
+                ],
+                track_from_row,
+            )?;
+            rows.collect()
+        })
+    }
     fn fidelity_generation(&self) -> StoreGeneration {
         self.fidelity_generation_handle()
     }

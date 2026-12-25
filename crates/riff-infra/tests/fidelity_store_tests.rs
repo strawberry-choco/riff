@@ -1191,6 +1191,223 @@ fn coverage_counts_current_version_rows_once_and_derives_unanalyzed() {
 }
 
 #[test]
+fn flagged_page_serves_flagged_rows_in_path_order_honoring_offset_and_limit() {
+    let (_dir, _path, mut store, _changes) = open_store();
+    // Insert order scrambles byte order: digits sort before uppercase, and
+    // uppercase before lowercase, matching the SQLite BINARY collation the
+    // flat listing tests pin.
+    let paths = [
+        "m:\\flagged\\apple.flac",
+        "m:\\flagged\\failed.flac",
+        "m:\\flagged\\1nine.flac",
+        "m:\\flagged\\Zed.flac",
+        "m:\\flagged\\plain.flac",
+        "m:\\flagged\\silent.flac",
+        "m:\\flagged\\stale-plus.flac",
+        "m:\\flagged\\stale-minus.flac",
+        "m:\\flagged\\missing.flac",
+    ];
+    seed_tracks(&mut store, &paths);
+    let rows = [
+        // A flagged Ready row: its full facts carry clipping evidence.
+        masked(ready_row(paths[0], full_facts())),
+        failed_row(paths[1], "decode failed", 0, 0),
+        masked(ready_row(paths[2], full_facts())),
+        masked(ready_row(paths[3], full_facts())),
+        // A Ready row with finding-bearing facts but a zero stored mask: the
+        // flagged predicate reads the stored mask, not a re-derivation.
+        ready_row(paths[4], full_facts()),
+        silent_row(paths[5]),
+        TrackFidelity {
+            analysis_version: FIDELITY_ANALYSIS_VERSION + 1,
+            ..masked(ready_row(paths[6], full_facts()))
+        },
+        TrackFidelity {
+            analysis_version: FIDELITY_ANALYSIS_VERSION - 1,
+            ..masked(ready_row(paths[7], full_facts()))
+        },
+    ];
+    store
+        .upsert_fidelity_batch(&rows)
+        .expect("seeding passports works");
+
+    // digits < uppercase < lowercase: byte order, not insert order.
+    let expected = [paths[2], paths[3], paths[0], paths[1]];
+    let page = store
+        .flagged_page(FIDELITY_ANALYSIS_VERSION, 0, 100)
+        .expect("page read works");
+    let page_paths: Vec<&str> = page.iter().map(|track| track.id.0.as_str()).collect();
+    assert_eq!(
+        page_paths, expected,
+        "only flagged rows at the requested version, in path order: the \
+         plain Ready row, the Silent row, the stale-version rows on both \
+         sides, and the rowless Track are out"
+    );
+    for track in &page {
+        assert_eq!(
+            track.metadata.title.as_deref(),
+            Some(track.id.0.as_str()),
+            "rows map the tracks columns: the seeded title is the path"
+        );
+    }
+
+    let middle = store
+        .flagged_page(FIDELITY_ANALYSIS_VERSION, 1, 2)
+        .expect("window read works");
+    let middle_paths: Vec<&str> = middle.iter().map(|track| track.id.0.as_str()).collect();
+    assert_eq!(
+        middle_paths,
+        &expected[1..3],
+        "offset and limit bound the window"
+    );
+    assert!(
+        store
+            .flagged_page(FIDELITY_ANALYSIS_VERSION, expected.len(), 10)
+            .expect("offset == len reads an empty page")
+            .is_empty(),
+        "an offset at the end of the flagged set is an empty page"
+    );
+    assert!(
+        store
+            .flagged_page(FIDELITY_ANALYSIS_VERSION, expected.len() + 5, 10)
+            .expect("offset past the end reads an empty page")
+            .is_empty(),
+        "an offset past the end of the flagged set is an empty page"
+    );
+    assert!(
+        store
+            .flagged_page(FIDELITY_ANALYSIS_VERSION, 0, 0)
+            .expect("limit 0 reads an empty page")
+            .is_empty(),
+        "a zero limit is an empty page"
+    );
+    assert_eq!(
+        store
+            .flagged_page(FIDELITY_ANALYSIS_VERSION, 3, 100)
+            .expect("a limit larger than the result returns the rest")
+            .len(),
+        1,
+        "a limit larger than the remaining result returns what is left"
+    );
+}
+
+#[test]
+fn flagged_page_walk_matches_the_coverage_flagged_count() {
+    let (_dir, _path, mut store, _changes) = open_store();
+    let paths = [
+        "m:\\walk\\ready-flagged.flac",
+        "m:\\walk\\ready-plain.flac",
+        "m:\\walk\\silent.flac",
+        "m:\\walk\\failed.flac",
+        "m:\\walk\\missing.flac",
+        "m:\\walk\\stale.flac",
+    ];
+    seed_tracks(&mut store, &paths);
+    let rows = [
+        masked(ready_row(paths[0], full_facts())),
+        ready_row(paths[1], full_facts()),
+        silent_row(paths[2]),
+        failed_row(paths[3], "decode failed", 0, 0),
+        TrackFidelity {
+            analysis_version: FIDELITY_ANALYSIS_VERSION + 1,
+            ..masked(ready_row(paths[5], full_facts()))
+        },
+    ];
+    store
+        .upsert_fidelity_batch(&rows)
+        .expect("seeding passports works");
+
+    let coverage = store
+        .fidelity_coverage(FIDELITY_ANALYSIS_VERSION)
+        .expect("coverage read works");
+    assert_eq!(
+        coverage.flagged, 2,
+        "the masked Ready row and the Failed row are flagged"
+    );
+
+    let whole = store
+        .flagged_page(FIDELITY_ANALYSIS_VERSION, 0, 100)
+        .expect("page read works");
+    assert_eq!(
+        whole.len(),
+        coverage.flagged,
+        "one page over everything agrees with the coverage count"
+    );
+
+    let mut walked = Vec::new();
+    let mut offset = 0;
+    loop {
+        let page = store
+            .flagged_page(FIDELITY_ANALYSIS_VERSION, offset, 2)
+            .expect("window read works");
+        let exhausted = page.len() < 2;
+        walked.extend(page);
+        if exhausted {
+            break;
+        }
+        offset += 2;
+    }
+    let walked_paths: Vec<&str> = walked.iter().map(|track| track.id.0.as_str()).collect();
+    let whole_paths: Vec<&str> = whole.iter().map(|track| track.id.0.as_str()).collect();
+    assert_eq!(
+        walked_paths, whole_paths,
+        "pages walked to exhaustion rebuild the same rows in the same order"
+    );
+}
+
+#[test]
+fn removing_a_track_removes_it_from_the_flagged_page() {
+    let (_dir, _path, mut store, _changes) = open_store();
+    let root_a = "m:\\flagged-cascade\\a";
+    let paths = [
+        "m:\\flagged-cascade\\a\\one.flac",
+        "m:\\flagged-cascade\\a\\two.flac",
+        "m:\\flagged-cascade\\b\\three.flac",
+    ];
+    seed_tracks(&mut store, &paths);
+    let rows = [
+        masked(ready_row(paths[0], full_facts())),
+        failed_row(paths[1], "decode failed", 0, 0),
+        masked(ready_row(paths[2], full_facts())),
+    ];
+    store
+        .upsert_fidelity_batch(&rows)
+        .expect("seeding passports works");
+    assert_eq!(
+        store
+            .flagged_page(FIDELITY_ANALYSIS_VERSION, 0, 100)
+            .expect("page read works")
+            .len(),
+        3
+    );
+
+    let removed = store
+        .remove_library_path(Path::new(root_a))
+        .expect("removing the library path works");
+    assert_eq!(removed, 2);
+    let page_paths: Vec<String> = store
+        .flagged_page(FIDELITY_ANALYSIS_VERSION, 0, 100)
+        .expect("page read works")
+        .into_iter()
+        .map(|track| track.id.0)
+        .collect();
+    assert_eq!(
+        page_paths,
+        [paths[2].to_string()],
+        "the removed root's flagged rows cascade away; the sibling root stays"
+    );
+
+    store.clear_library().expect("clearing the library works");
+    assert!(
+        store
+            .flagged_page(FIDELITY_ANALYSIS_VERSION, 0, 100)
+            .expect("page read works")
+            .is_empty(),
+        "Clear Library empties the flagged page by cascade"
+    );
+}
+
+#[test]
 fn stamps_return_only_current_version_rows_by_track_id() {
     let (_dir, _path, mut store, _changes) = open_store();
     let paths = [

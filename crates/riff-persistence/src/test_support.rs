@@ -19,6 +19,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
@@ -782,10 +783,20 @@ pub fn minimal_flagged_track(path: &TrackId) -> Track {
 /// shared fidelity generation. Suites that only wire `SessionViews` use the
 /// empty stub; `with_row` seeds a stored Passport, and `upsert_fidelity_batch`
 /// replaces rows and bumps the generation exactly as a committed batch does.
+///
+/// The failure knobs stand a suite's reads up: a shell probe can fail the
+/// flagged page (the projection keeps its last good window) or every read
+/// (a fresh view holds the loading block), then recover, exactly as a
+/// store that stops answering mid-session does.
 #[derive(Clone, Default)]
 pub struct StubFidelityStore {
     rows: Arc<Mutex<HashMap<TrackId, TrackFidelity>>>,
     generation: StoreGeneration,
+    /// When set, every read this port serves fails. `flagged_page_failing`
+    /// gates the page read alone, so a probe can fail one listing's rows
+    /// while its coverage count keeps answering.
+    all_reads_failing: Arc<AtomicBool>,
+    flagged_page_failing: Arc<AtomicBool>,
 }
 
 impl StubFidelityStore {
@@ -821,11 +832,26 @@ impl StubFidelityStore {
             .get(&TrackId(path.to_string()))
             .cloned()
     }
+
+    /// Fail or recover every read this port serves.
+    pub fn set_all_reads_failing(&self, failing: bool) {
+        self.all_reads_failing.store(failing, Ordering::Relaxed);
+    }
+
+    /// Fail or recover the flagged page read alone.
+    pub fn set_flagged_page_failing(&self, failing: bool) {
+        self.flagged_page_failing.store(failing, Ordering::Relaxed);
+    }
+
+    /// Bump the fidelity generation, as a committed batch does.
+    pub fn bump(&self) {
+        self.generation.bump();
+    }
 }
 
 impl FidelityStore for StubFidelityStore {
     fn upsert_fidelity_batch(&self, rows: &[TrackFidelity]) -> Answer<()> {
-        if rows.is_empty() {
+        if rows.is_empty() || self.all_reads_failing.load(Ordering::Relaxed) {
             return Ok(());
         }
         let mut stored = self.rows.lock().unwrap();
@@ -838,10 +864,16 @@ impl FidelityStore for StubFidelityStore {
     }
 
     fn track_fidelity(&self, id: &TrackId) -> Answer<Option<TrackFidelity>> {
+        if self.all_reads_failing.load(Ordering::Relaxed) {
+            return Err(StoreError::InvalidOperation("store boom".to_string()));
+        }
         Ok(self.rows.lock().unwrap().get(id).cloned())
     }
 
     fn fidelity_coverage(&self, analysis_version: u32) -> Answer<FidelityCoverage> {
+        if self.all_reads_failing.load(Ordering::Relaxed) {
+            return Err(StoreError::InvalidOperation("store boom".to_string()));
+        }
         Ok(fidelity_coverage_of(
             &self.rows.lock().unwrap(),
             analysis_version,
@@ -849,6 +881,9 @@ impl FidelityStore for StubFidelityStore {
     }
 
     fn fidelity_stamps(&self, analysis_version: u32) -> Answer<HashMap<TrackId, FidelityStamp>> {
+        if self.all_reads_failing.load(Ordering::Relaxed) {
+            return Err(StoreError::InvalidOperation("store boom".to_string()));
+        }
         Ok(fidelity_stamps_of(
             &self.rows.lock().unwrap(),
             analysis_version,
@@ -861,6 +896,13 @@ impl FidelityStore for StubFidelityStore {
         offset: usize,
         limit: usize,
     ) -> Answer<Vec<Track>> {
+        if self.all_reads_failing.load(Ordering::Relaxed)
+            || self.flagged_page_failing.load(Ordering::Relaxed)
+        {
+            return Err(StoreError::InvalidOperation(
+                "flagged page boom".to_string(),
+            ));
+        }
         let rows = self.rows.lock().unwrap();
         let mut flagged: Vec<Track> = rows
             .values()

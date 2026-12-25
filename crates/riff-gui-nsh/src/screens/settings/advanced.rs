@@ -381,8 +381,10 @@ fn fidelity_coverage_line(coverage: &FidelityCoverage) -> String {
     )
 }
 
-/// Group a count's digits in thousands with commas.
-fn format_count(value: usize) -> String {
+/// Group a count's digits in thousands with commas. The Flagged review's
+/// coverage line shares it, so the four totals read like the Settings
+/// card's.
+pub(crate) fn format_count(value: usize) -> String {
     let digits = value.to_string();
     let len = digits.len();
     let mut out = String::with_capacity(len + len / 3);

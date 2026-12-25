@@ -29,6 +29,7 @@ pub mod nsh_duplicate_tests;
 pub mod nsh_fidelity_entry_points_tests;
 pub mod nsh_fidelity_pane_tests;
 pub mod nsh_fidelity_properties_tests;
+pub mod nsh_flagged_tests;
 pub mod nsh_flow_tests;
 pub mod nsh_layout_tests;
 pub mod nsh_perf_fixture;

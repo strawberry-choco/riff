@@ -11,7 +11,7 @@
 use riff_backend::app::state::{BrowseMode, ViewMode};
 
 use crate::bridge::state::UiState;
-use crate::model::{LeftTab, OpenedList, RightTab, stage_plan_parts};
+use crate::model::{LeftTab, NavView, OpenedList, RightTab, stage_plan_parts};
 
 use super::sidebar;
 
@@ -150,6 +150,7 @@ pub(crate) fn shape(state: &UiState) -> Shape {
     let nav = state.nav.get();
     let flags = state.settings.get().flags;
     let tab = state.left_tab.get();
+    let toast = !state.toasts.get().is_empty();
     // The active tab owns the stage family: Settings, Now Playing and the
     // smart-list editor take the stage without rows, so a list left open
     // behind them must not publish rows the cursor can land on. The
@@ -161,6 +162,26 @@ pub(crate) fn shape(state: &UiState) -> Shape {
             LeftTab::Library => match nav.browse_mode {
                 BrowseMode::Folders => vec![state.folder_targets.get().len()],
                 BrowseMode::Library => {
+                    // The Flagged review is the Library tab's single-column
+                    // listing while it stands: its rows keep the track
+                    // verbs, so they answer the cursor like the flat
+                    // listing's. An open Flagged view that Advanced mode
+                    // turned off fell back to the browse stage and reads it
+                    // through `stage_of` below.
+                    if matches!(nav.open, Some(OpenedList::Flagged)) {
+                        return Shape {
+                            chrome: chrome_slots(
+                                flags.advanced_mode,
+                                nav.view_mode == ViewMode::NowPlaying,
+                                toast,
+                            ),
+                            rail_tabs: state.left_tool_order.get().len(),
+                            sidebar_rows: sidebar::pane_row_count(state),
+                            right_rail_tabs: RightTab::ALL.len(),
+                            stage: vec![state.flagged.get().coverage.flagged],
+                            queue_rows: queue_rows(state, &nav),
+                        };
+                    }
                     let plan =
                         stage_plan_parts(nav.browse_mode, nav.library_section, &nav.browser_path);
                     plan.iter()
@@ -206,7 +227,6 @@ pub(crate) fn shape(state: &UiState) -> Shape {
             LeftTab::Settings => Vec::new(),
         }
     };
-    let toast = !state.toasts.get().is_empty();
     Shape {
         chrome: chrome_slots(
             flags.advanced_mode,
@@ -217,17 +237,20 @@ pub(crate) fn shape(state: &UiState) -> Shape {
         sidebar_rows: sidebar::pane_row_count(state),
         right_rail_tabs: RightTab::ALL.len(),
         stage: stage_rows,
-        // The queue segment is live while its rows are drawn: the floating
-        // panel on every screen but Now Playing, and that screen's inline
-        // block always. The pinned current row exists only while something
-        // plays, so with no current track the segment starts at the first
-        // upcoming row.
-        queue_rows: if nav.view_mode == ViewMode::NowPlaying || state.queue_open.get() {
-            let playback = state.playback.get();
-            usize::from(playback.current.is_some()) + playback.up_next.len()
-        } else {
-            0
-        },
+        queue_rows: queue_rows(state, &nav),
+    }
+}
+
+/// The queue segment's live row count: the floating panel on every screen
+/// but Now Playing, and that screen's inline block always. The pinned
+/// current row exists only while something plays, so with no current track
+/// the segment starts at the first upcoming row.
+fn queue_rows(state: &UiState, nav: &NavView) -> usize {
+    if nav.view_mode == ViewMode::NowPlaying || state.queue_open.get() {
+        let playback = state.playback.get();
+        usize::from(playback.current.is_some()) + playback.up_next.len()
+    } else {
+        0
     }
 }
 

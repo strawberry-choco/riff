@@ -699,8 +699,9 @@ fn write_playlist_open(
 /// Write the open list onto the stage: the Library view in Library browse
 /// mode with no drill-down, the list open over it (or no list, which the
 /// Playlists stage renders as its empty state), mirrored to the nav signal
-/// and the pump's open slot.
-fn write_open(model: Stored<UiModel>, state: UiState, open: Option<OpenedList>) {
+/// and the pump's open slot. The sidebar's Flagged row opens its review
+/// through the same write.
+pub(crate) fn write_open(model: Stored<UiModel>, state: UiState, open: Option<OpenedList>) {
     let nav_signal = state.nav;
     let mut nav = nav_signal.get_untracked();
     nav = model.with(|m| {

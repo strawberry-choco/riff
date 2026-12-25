@@ -138,6 +138,10 @@ pub(crate) enum RowVerb {
 /// selection write that drills the next column and asks the cursor to follow
 /// it — while the Tracks column keeps the track verbs. The opened lists own
 /// their own verbs, one arm each.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one dispatch over the stage families; the arms are the verb map"
+)]
 pub(crate) fn row(
     model: Stored<UiModel>,
     state: UiState,
@@ -164,6 +168,9 @@ pub(crate) fn row(
     let nav = state.nav.get_untracked();
     // The opened lists are single-column stages: a focused entry resolves
     // through the list's own read and takes its own verbs, one arm each.
+    // The Flagged review is a shared-Track listing like them: its focused
+    // row resolves through the flagged read and keeps the standard track
+    // verbs through the normal track-row path.
     if column == 0 {
         match nav.open.as_ref() {
             Some(crate::model::OpenedList::Playlist(id)) => {
@@ -176,6 +183,12 @@ pub(crate) fn row(
             }
             Some(crate::model::OpenedList::CustomList(id)) => {
                 crate::screens::smart_playlists::custom_entry_verb(model, state, id, row, verb);
+                return;
+            }
+            Some(crate::model::OpenedList::Flagged) => {
+                if let Some(track) = model.with(|m| m.rt.session_views.flagged_window(row)) {
+                    track_verb(model, &track, verb);
+                }
                 return;
             }
             None => {}

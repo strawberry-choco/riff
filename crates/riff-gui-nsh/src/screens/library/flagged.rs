@@ -1,0 +1,208 @@
+//! The Flagged Tracks review: the read-only listing of every analyzed Track
+//! that carries a Finding or a failed analysis, opened from the
+//! Advanced-mode Library-pane row (`OpenedList::Flagged`,
+//! `ShellBranch::Flagged`).
+//!
+//! The shape is the Duplicates screen's: a header over the shared virtual
+//! Track rows, the rows read through the read seam's bounded-window
+//! projection ([`SessionViews::flagged_window`]) in the store's canonical
+//! path order, a `FlaggedView` signal the pump and the screen's own refresh
+//! effect both serve, and empty states chosen from the coverage. What it
+//! deliberately does not have: every destructive surface. The view offers
+//! no delete, rename, move or tag action — the rows' Track menu is the
+//! app's normal one — and no score, badge or severity colour anywhere:
+//! findings are facts, so the header and the empty states are ink and
+//! muted ink only.
+
+use nsh_core::prelude::*;
+use riff_backend::app::store::FidelityCoverage;
+
+use crate::bridge::UiModel;
+use crate::bridge::state::UiState;
+use crate::components::empty_state;
+use crate::components::loading;
+use crate::components::track_row::{RowMode, TrackRowView, row_of};
+use crate::shell::Focus;
+use crate::theme::icons::Icon;
+use crate::theme::tokens;
+use crate::theme::type_roles::TypeRole;
+
+/// The coverage line: the four counts as separate totals, thousands grouped
+/// with commas — `3 flagged · 1,204 analyzed · 3 failed · 43 not analyzed`.
+/// Flagged is its own total, never "flagged of analyzed": a failed Track
+/// counts in both `flagged` and `failed`, and `analyzed` is `ready +
+/// silent`, so no two of these numbers imply each other.
+#[must_use]
+pub fn coverage_line(coverage: &FidelityCoverage) -> String {
+    format!(
+        "{} flagged \u{b7} {} analyzed \u{b7} {} failed \u{b7} {} not analyzed",
+        crate::screens::settings::advanced::format_count(coverage.flagged),
+        crate::screens::settings::advanced::format_count(coverage.ready + coverage.silent),
+        crate::screens::settings::advanced::format_count(coverage.failed),
+        crate::screens::settings::advanced::format_count(coverage.unanalyzed),
+    )
+}
+
+/// The stage: the coverage header over the listing, beside the inspector.
+/// The screen's own refresh effect rides the two generation signals and the
+/// pump's revision bump — opening, a tab return, a committed Passport batch
+/// and a Library mutation each re-read the header through the same cached
+/// coverage read the pump serves, and the equality absorbs the no-op
+/// re-serves.
+pub fn screen(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl IntoElement {
+    let palette = state.palette;
+    let list = element_ref();
+    let viewport_height = signal(0.0_f32);
+    crate::shell::reveal_focused_row(
+        focus,
+        list,
+        || 0,
+        move || state.flagged.get().coverage.flagged,
+    );
+    {
+        effect(move || {
+            let _ = state.library_revision.get();
+            let _ = state.fidelity_revision.get();
+            let _ = state.flagged_revision.get();
+            let view = model.with(|m| crate::model::refresh_flagged_view(&mut m.rt.session_views));
+            if state.flagged.get_untracked() != view {
+                state.flagged.set(view);
+            }
+        });
+    }
+    let revision = state.flagged_revision;
+    let empty = loading::or_empty(
+        palette,
+        viewport_height,
+        move || !state.flagged.get().loaded,
+        move || empty_block(model, state),
+    );
+    let listing = virtual_list(
+        move || {
+            let _ = revision.get();
+            state.flagged.get().coverage.flagged
+        },
+        move |at| {
+            // The index is read INSIDE the bindings (P0 correction 12): a
+            // cell's row must follow the cell, not the build's copy. The
+            // revision rides the copied handle beside the read (a read
+            // inside the borrow subscribes nothing), so a pump or effect
+            // refresh re-resolves every visible row — the clamp when rows
+            // leave is the count dropping, and a row past it answers blank
+            // for one frame.
+            let index = at.index();
+            let revision = revision;
+            let facts = move || {
+                let _ = revision.get();
+                let track = model.with(|m| m.rt.session_views.flagged_window(index));
+                track.map_or_else(
+                    || TrackRowView::blank(index),
+                    |track| TrackRowView::of(&track, index),
+                )
+            };
+            row_of(model, state, RowMode::Library, 0, facts, focus)
+        },
+    )
+    .estimated_item_size(px(tokens::ROW_H))
+    .flex_1()
+    .element_ref(&list)
+    .test_id("flagged-tracks")
+    .on_layout(move |bounds: &Bounds<Points>| {
+        viewport_height.set(bounds.size.height.0);
+    })
+    .empty(empty);
+    let header = view()
+        .flex_col()
+        .gap(px(tokens::SPACE_XS))
+        .pb(px(tokens::SPACE_SM))
+        .child(
+            text("Flagged Tracks")
+                .role_headline()
+                .text_color(move || palette.get().ink)
+                .test_id("flagged-title"),
+        )
+        .child(
+            text(move || coverage_line(&state.flagged.get().coverage))
+                .role_label()
+                .text_color(move || palette.get().ink_3)
+                .test_id("flagged-coverage"),
+        );
+    // The stage shell with the header strip above the listing, under this
+    // screen's own stage id (the track stages share `library-stage`; the
+    // Duplicates stage carries its own the same way).
+    let column = view()
+        .flex_1()
+        .flex_col()
+        .p(px(tokens::SPACE_LG))
+        .child(header)
+        .child(listing);
+    crate::screens::library::browse::stage_frame(palette, "flagged-stage", column)
+}
+
+/// The loaded empty state: what the coverage says the space is. An empty
+/// Library is the standard empty-Library copy; nothing analyzed never
+/// claims a clean result; a clean result names the part not analyzed. A
+/// flagged count with no rows on screen is a failed read's degrade — the
+/// last good page stays, so no state is invented for it.
+fn empty_block(model: Stored<UiModel>, state: UiState) -> AnyElement {
+    let palette = state.palette;
+    let projection = state.flagged.get();
+    let coverage = projection.coverage;
+    if state.sidebar.get().tracks == 0 {
+        // The standard empty-Library state — the flat stage's own copy,
+        // first-run action pair included: the Library-pane row stays
+        // visible and opens the same state the All Tracks listing shows.
+        return crate::screens::library::search::empty_state_for_with_action_glyph(
+            palette,
+            Icon::ListMusic,
+            move || state.search.get(),
+            ("No tracks yet", crate::screens::library::ADD_FOLDER_HINT),
+            ("No matching tracks", "Nothing in your library matches"),
+            move || crate::screens::library::empty_actions(model, state),
+        )
+        .into_element();
+    }
+    let analyzed = coverage.ready + coverage.silent + coverage.failed;
+    if analyzed == 0 {
+        // Nothing was measured: do not claim there are no flags.
+        return empty_state::state_with_action(
+            palette,
+            "No Tracks analyzed yet",
+            || "Run a Fidelity pass in Settings, Advanced.".to_owned(),
+            move || {
+                crate::screens::settings::action_row(
+                    state,
+                    "flagged-open-settings",
+                    "Open Settings",
+                    move || {
+                        crate::shell::tool_tabs::open_settings(
+                            model,
+                            state,
+                            Some(crate::model::SettingsPage::Advanced),
+                        );
+                    },
+                )
+                .into_element()
+            },
+        )
+        .into_element();
+    }
+    if coverage.flagged == 0 {
+        let hint = if coverage.unanalyzed > 0 {
+            "No flags found. A clean spectrum is not a certificate of lossless provenance. Some Tracks have not been analyzed yet."
+        } else {
+            "No flags found. A clean spectrum is not a certificate of lossless provenance."
+        };
+        return empty_state::state_with_glyph(
+            palette,
+            Icon::TriangleAlert,
+            "No flagged Tracks",
+            || hint.to_owned(),
+        )
+        .into_element();
+    }
+    // Rows are expected but none are in hand: the read behind the count
+    // failed and the projection kept its last good window. The header
+    // already says what the coverage is; the listing answers nothing here.
+    view().into_element()
+}

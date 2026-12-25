@@ -21,9 +21,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::model::{
-    AppearanceMode, CustomListRow, DuplicateView, LeftTab, LibraryMemory, LibraryPathView, NavView,
-    PlaybackView, PlaylistDetail, RightTab, SettingsPage, SettingsSnapshot, SidebarView,
-    SmartListDetail, SmartListSelection, StageKind, StageRows, TagDraft, TagEditTarget,
+    AppearanceMode, CustomListRow, DuplicateView, FlaggedView, LeftTab, LibraryMemory,
+    LibraryPathView, NavView, PlaybackView, PlaylistDetail, RightTab, SettingsPage,
+    SettingsSnapshot, SidebarView, SmartListDetail, SmartListSelection, StageKind, StageRows,
+    TagDraft, TagEditTarget,
 };
 use crate::screens::smart_playlists::rules::{RuleProblem, SmartDraft};
 use crate::theme::Palette;
@@ -467,6 +468,14 @@ pub struct UiState {
     /// The Duplicate Tracks projection (groups + coverage) for the active
     /// scope, as the pump or an immediate refresh last read it.
     pub duplicates: Signal<DuplicateView>,
+    /// The Flagged Tracks review's projection: the four coverage counters
+    /// and whether the coverage read has landed. The rows are the listing's
+    /// own dynamic reads ([`crate::screens::library::flagged`]), so the
+    /// signal holds only the header's facts.
+    pub flagged: Signal<FlaggedView>,
+    /// Bumped when a refresh re-read the flagged coverage, so a rebuild
+    /// re-serves a signal the equality would otherwise absorb.
+    pub flagged_revision: Signal<u64>,
     /// The `ReplayGain` pass's force switch (session state, like the egui
     /// Settings surface's).
     pub pass_force: Signal<bool>,
@@ -578,6 +587,8 @@ impl UiState {
             duplicate_return_tab: signal(LeftTab::default()),
             settings_return_tab: signal(LeftTab::default()),
             duplicates: signal(DuplicateView::default()),
+            flagged: signal(FlaggedView::default()),
+            flagged_revision: signal(0),
             pass_force: signal(false),
         }
     }

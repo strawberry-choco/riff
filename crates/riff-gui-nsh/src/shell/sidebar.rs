@@ -39,6 +39,9 @@ pub(crate) enum SidebarTarget {
     Section(LibrarySection),
     /// The Folders row: the browse mode it switches to.
     Folders,
+    /// The Flagged Tracks row (Advanced mode): the review it opens over the
+    /// Library view.
+    Flagged,
     /// A SMART LISTS row: the built-in list it opens.
     SmartList(SmartPlaylistKind),
     /// A saved custom smart list row.
@@ -114,8 +117,9 @@ fn smart_count(view: &SidebarView, kind: SmartPlaylistKind) -> usize {
 }
 
 /// The LIBRARY pane's rows: All Tracks, Artists, Albums, Genres and Folders,
-/// with their live counts and no section heading.
-pub(crate) fn library_rows(view: &SidebarView) -> Vec<NavRow> {
+/// with their live counts and no section heading — and, in Advanced mode,
+/// the Flagged Tracks review after them, carrying its live flagged count.
+pub(crate) fn library_rows(view: &SidebarView, advanced: bool) -> Vec<NavRow> {
     let mut rows: Vec<NavRow> = LIBRARY_ROWS
         .iter()
         .map(|(section, label, glyph)| NavRow {
@@ -131,6 +135,14 @@ pub(crate) fn library_rows(view: &SidebarView) -> Vec<NavRow> {
         glyph: Some(Icon::Folder),
         count: Some(view.folder_roots),
     });
+    if advanced {
+        rows.push(NavRow {
+            target: SidebarTarget::Flagged,
+            label: "Flagged Tracks".to_owned(),
+            glyph: Some(Icon::TriangleAlert),
+            count: Some(view.flagged),
+        });
+    }
     rows
 }
 
@@ -182,7 +194,7 @@ pub(crate) fn rows_for(
     custom: &[CustomListRow],
 ) -> Vec<NavRow> {
     match tab {
-        LeftTab::Library => library_rows(view),
+        LeftTab::Library => library_rows(view, advanced),
         LeftTab::SmartLists => smart_list_rows(view, advanced, custom),
         LeftTab::Playlists => playlist_rows(view),
         LeftTab::Duplicates => Vec::new(),
@@ -682,6 +694,9 @@ fn is_active(state: UiState, target: &SidebarTarget) -> bool {
                 && nav.browse_mode == BrowseMode::Folders
                 && nav.open.is_none()
         }
+        SidebarTarget::Flagged => {
+            nav.view_mode == ViewMode::Library && matches!(nav.open, Some(OpenedList::Flagged))
+        }
         SidebarTarget::SmartList(kind) => {
             nav.view_mode == ViewMode::Library
                 && matches!(&nav.open, Some(OpenedList::SmartList(open)) if open == kind)
@@ -754,6 +769,9 @@ pub(crate) fn apply(model: Stored<UiModel>, target: SidebarTarget) {
             });
             crate::screens::library::search::clear(model, state);
         }
+        SidebarTarget::Flagged => {
+            open_flagged_review(model, state);
+        }
         SidebarTarget::SmartList(kind) => {
             crate::shell::tool_tabs::select_smart_list(
                 model,
@@ -814,6 +832,37 @@ fn select_library_target(
     }
 }
 
+/// Open the Flagged Tracks review from its Library-pane row: the row names
+/// the surface that takes the stage back, so the Library tab becomes active
+/// (remembering the browse view it leaves) and the review opens over the
+/// Library view — the `write_open` pattern with the review in the open slot.
+/// Unlike a section write, the open list stands: the review is the stage
+/// until another row or Escape replaces it.
+fn open_flagged_review(model: Stored<UiModel>, state: UiState) {
+    let previous = state.left_tab.get_untracked();
+    if previous == LeftTab::Library {
+        crate::shell::tool_tabs::remember_library_view(state);
+    }
+    if previous == LeftTab::Settings {
+        crate::screens::settings::entered(state);
+    }
+    crate::screens::library::search::clear(model, state);
+    crate::shell::tool_tabs::write_open(model, state, Some(OpenedList::Flagged));
+    state.left_tab.set(LeftTab::Library);
+    // The review is not a browse view: the tab's memory keeps whatever the
+    // Library stage last showed (an all-tracks default when none stands).
+    if switched_from(previous) {
+        crate::shell::tool_tabs::persist_layout(model, state);
+    }
+}
+
+/// Whether the tab switched and the layout must persist — the one-line test
+/// the selection writes share, named so the flagged arm reads like the
+/// others' `switched` locals.
+fn switched_from(previous: LeftTab) -> bool {
+    previous != LeftTab::Library
+}
+
 /// The shared "land on the Library view" reset, the egui frame's
 /// `land_on_library`: the Library view in Library browse mode, drill-down
 /// path and search filter cleared. `keep_search` is the search retarget's
@@ -868,6 +917,7 @@ mod tests {
     #[test]
     fn pane_rows_carry_each_tabs_counts() {
         let view = SidebarView {
+            flagged: 0,
             tracks: 50_000,
             artists: 120,
             albums: 300,
@@ -882,11 +932,28 @@ mod tests {
             .into(),
             last_scan: None,
         };
-        let library = library_rows(&view);
-        assert_eq!(library.len(), 5);
+        let library = library_rows(&view, false);
+        assert_eq!(library.len(), 5, "Simple mode keeps the five browse rows");
         assert_eq!(library[0].count, Some(50_000));
         assert_eq!(library[3].count, Some(9));
         assert_eq!(library[4].count, Some(2));
+        let advanced = library_rows(
+            &SidebarView {
+                flagged: 3,
+                ..view.clone()
+            },
+            true,
+        );
+        assert_eq!(advanced.len(), 6, "Advanced mode adds the flagged row");
+        assert_eq!(
+            advanced[5],
+            NavRow {
+                target: SidebarTarget::Flagged,
+                label: "Flagged Tracks".to_owned(),
+                glyph: Some(Icon::TriangleAlert),
+                count: Some(3),
+            }
+        );
         let smart = smart_list_rows(&view, true, &[]);
         assert_eq!(smart.len(), 6);
         assert_eq!(

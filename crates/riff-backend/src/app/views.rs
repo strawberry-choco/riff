@@ -113,6 +113,9 @@ pub struct SidebarCounts {
     pub albums: usize,
     /// Distinct non-empty per-track genres.
     pub genres: usize,
+    /// The flagged review list's total — `FidelityCoverage.flagged`, the
+    /// count the Advanced-mode Library-pane row paints.
+    pub flagged: usize,
     /// Registered library root paths, as passed by the caller.
     pub folder_roots: usize,
     /// Each smart playlist's unbounded total, in `SmartPlaylistKind::ALL`
@@ -1367,11 +1370,13 @@ impl SessionViews {
             .iter()
             .map(|playlist| (playlist.id.clone(), playlist.tracks.len()))
             .collect();
+        let flagged = self.flagged_coverage().flagged;
         SidebarCounts {
             tracks: library.tracks,
             artists: library.artists,
             albums: library.albums,
             genres: library.genres,
+            flagged,
             folder_roots,
             smart_lists,
             playlists,
@@ -1634,6 +1639,28 @@ impl SessionViews {
     #[must_use]
     pub fn flagged_coverage(&self) -> FidelityCoverage {
         self.fidelity_coverage()
+    }
+
+    /// The flagged coverage read with its failure left visible: `Some` when
+    /// the store answered (fresh or the both-generations cache's last good
+    /// answer), `None` when the store failed and nothing was ever cached.
+    /// The review screen's loading gate — a failed first read must stay the
+    /// loading block, not paint the default coverage as an empty-library
+    /// answer — and no second query path: the same cached read
+    /// [`Self::flagged_coverage`] serves.
+    #[must_use]
+    pub fn try_flagged_coverage(&self) -> Option<FidelityCoverage> {
+        match fresh_coverage(
+            &self.fidelity_cache,
+            self.fidelity_queries.as_ref(),
+            self.fidelity_cache.observe(),
+        ) {
+            Ok(coverage) => Some(coverage),
+            Err(error) => {
+                tracing::warn!("Failed to load fidelity coverage from the store: {error}");
+                self.fidelity_cache.last_coverage()
+            }
+        }
     }
 
     /// Row `index` of the flagged review list — the Track a surface is

@@ -10,6 +10,7 @@ use crate::bridge::state::UiState;
 use crate::theme::tokens;
 
 pub mod browse;
+pub mod flagged;
 pub mod folders;
 pub mod list;
 pub mod search;

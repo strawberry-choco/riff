@@ -14,6 +14,7 @@ use riff_backend::app::state::{
     BrowseMode, BrowserSelection, LibrarySection, LibrarySession, PlaybackState, RepeatMode,
     ReplayGainMode, ScanPrefs, TrackSort, UiFlags, ViewMode,
 };
+use riff_backend::app::store::FidelityCoverage;
 use riff_backend::app::store::SortDirection;
 use riff_backend::app::traits::{ReplayGainTags, TagEdit};
 use riff_backend::app::views::{DuplicateCoverage, DuplicateGroupView, SessionViews};
@@ -102,6 +103,10 @@ pub struct SidebarView {
     pub albums: usize,
     pub genres: usize,
     pub folder_roots: usize,
+    /// The flagged review list's total — `FidelityCoverage.flagged`, the
+    /// count the Advanced-mode Library-pane row paints. A committed Fidelity
+    /// Passport batch and a Library mutation both move it.
+    pub flagged: usize,
     /// Each built-in smart list's total, in `SmartPlaylistKind::ALL` order —
     /// `SessionViews::sidebar_counts`'s own shape.
     pub smart_lists: Arc<[(SmartPlaylistKind, usize)]>,
@@ -414,10 +419,11 @@ pub struct NavView {
 }
 
 /// What a selection opened over the Library view: a user playlist, a built-in
-/// smart list, or a saved custom smart playlist.
+/// smart list, a saved custom smart playlist, or the Flagged Tracks review
+/// over the Library's own listing.
 ///
 /// The shell renders exactly one of them, and every reader used to re-derive
-/// which of three parallel slots had won; the enum is that rule, and a writer
+/// which of the parallel slots had won; the enum is that rule, and a writer
 /// can no longer leave two open at once.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OpenedList {
@@ -427,6 +433,10 @@ pub enum OpenedList {
     SmartList(SmartPlaylistKind),
     /// A saved custom smart playlist.
     CustomList(PlaylistId),
+    /// The Flagged Tracks review, in Advanced mode: the Library view with
+    /// the review screen over it. No playlist detail rides it — the three
+    /// detail signals clear like a closed list.
+    Flagged,
 }
 
 impl OpenedList {
@@ -435,7 +445,7 @@ impl OpenedList {
     pub fn as_playlist(&self) -> Option<&PlaylistId> {
         match self {
             Self::Playlist(id) => Some(id),
-            Self::SmartList(_) | Self::CustomList(_) => None,
+            Self::SmartList(_) | Self::CustomList(_) | Self::Flagged => None,
         }
     }
 
@@ -444,7 +454,7 @@ impl OpenedList {
     pub fn as_smart_list(&self) -> Option<SmartPlaylistKind> {
         match self {
             Self::SmartList(kind) => Some(*kind),
-            Self::Playlist(_) | Self::CustomList(_) => None,
+            Self::Playlist(_) | Self::CustomList(_) | Self::Flagged => None,
         }
     }
 
@@ -453,8 +463,14 @@ impl OpenedList {
     pub fn as_custom_list(&self) -> Option<&PlaylistId> {
         match self {
             Self::CustomList(id) => Some(id),
-            Self::Playlist(_) | Self::SmartList(_) => None,
+            Self::Playlist(_) | Self::SmartList(_) | Self::Flagged => None,
         }
+    }
+
+    /// Whether this opens the Flagged Tracks review.
+    #[must_use]
+    pub fn is_flagged(&self) -> bool {
+        matches!(self, Self::Flagged)
     }
 }
 
@@ -941,6 +957,34 @@ impl Default for DuplicateView {
             groups: Arc::from([]),
             coverage: DuplicateCoverage::default(),
         }
+    }
+}
+
+/// The Flagged Tracks review's header facts as the last read left them: the
+/// four coverage counters and whether that read has landed. The rows are
+/// the listing's own dynamic reads through the flagged projection — a
+/// signal of row handles would only duplicate what the projection already
+/// caches — so this view carries the header alone. `loaded` gates the
+/// loading block: a failed first read keeps the spinner, never a
+/// default-coverage empty state.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct FlaggedView {
+    pub coverage: FidelityCoverage,
+    pub loaded: bool,
+}
+
+/// Refresh the Flagged review's header facts through the read seam: the
+/// coverage when the store answered (fresh or its last good cache),
+/// `loaded = false` when nothing was ever cached, so the screen's loading
+/// block holds until a real read lands. Shared by the pump (the view's own
+/// freshness) and the screen's mount refresh (the first paint's read).
+pub(crate) fn refresh_flagged_view(views: &mut SessionViews) -> FlaggedView {
+    match views.try_flagged_coverage() {
+        Some(coverage) => FlaggedView {
+            coverage,
+            loaded: true,
+        },
+        None => FlaggedView::default(),
     }
 }
 

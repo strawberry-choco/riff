@@ -83,6 +83,7 @@ struct TickOutcome {
     list_revision: Option<u64>,
     columns: Option<Arc<[StageRows]>>,
     stage_plan: Option<Arc<[StageKind]>>,
+    flagged_view: Option<crate::model::FlaggedView>,
     folder_roots: Option<Arc<[PathBuf]>>,
     custom_lists: Option<Arc<[crate::model::CustomListRow]>>,
     #[allow(clippy::option_option)]
@@ -194,6 +195,9 @@ pub(crate) struct PumpCache {
     duplicate_groups: Option<Arc<[DuplicateGroupView]>>,
     duplicate_coverage: DuplicateCoverage,
     duplicate_scope: Option<DuplicateScope>,
+    /// The Flagged review's header facts the last tick read.
+    flagged_coverage: riff_backend::app::store::FidelityCoverage,
+    flagged_loaded: bool,
     /// The tag edit batch the last tick drained.
     pub(crate) tag: TagBatch,
 }
@@ -234,6 +238,8 @@ impl PumpCache {
             duplicate_groups: None,
             duplicate_coverage: DuplicateCoverage::default(),
             duplicate_scope: None,
+            flagged_coverage: riff_backend::app::store::FidelityCoverage::default(),
+            flagged_loaded: false,
             tag: TagBatch::default(),
         }
     }
@@ -354,6 +360,13 @@ pub fn install(model: Stored<UiModel>) {
         crate::bridge::toasts::sweep(sigs, nsh_core::time::now());
         let duplicates_active = sigs.left_tab.get_untracked() == LeftTab::Duplicates;
         let duplicate_scope = sigs.duplicate_scope.get_untracked();
+        let flagged_active = sigs
+            .nav
+            .get_untracked()
+            .open
+            .as_ref()
+            .is_some_and(crate::model::OpenedList::is_flagged)
+            && sigs.left_tab.get_untracked() == LeftTab::Library;
         let settings_library = sigs.left_tab.get_untracked() == LeftTab::Settings
             && sigs.nav.get_untracked().view_mode == ViewMode::Settings
             && sigs.settings_page.get_untracked() == crate::model::SettingsPage::Library;
@@ -375,6 +388,7 @@ pub fn install(model: Stored<UiModel>) {
                     scope: duplicate_scope,
                     read: duplicates_active || settings_library,
                 },
+                flagged_view: flagged_active,
             })
         });
         // Every write below is outside the borrow: `set` notifies bindings
@@ -493,6 +507,11 @@ pub fn install(model: Stored<UiModel>) {
             if clamped != selected {
                 sigs.duplicate_selected.set(clamped);
             }
+        }
+        if let Some(view) = outcome.flagged_view {
+            sigs.flagged.set(view);
+            sigs.flagged_revision
+                .update(|rev| *rev = rev.wrapping_add(1));
         }
         if let Some(status) = outcome.tag_status {
             sigs.tag_status.set(Some(status));
@@ -621,6 +640,9 @@ struct TickInputs<'a> {
     album_rows_out: &'a mut Vec<Arc<riff_backend::domain::Track>>,
     open: Option<&'a crate::model::OpenedList>,
     duplicate: DuplicateRead,
+    /// Whether a surface that shows the Flagged review is visible; only
+    /// that surface pays for the coverage read.
+    flagged_view: bool,
 }
 
 /// One tick: read the backend, decide what moved, return the writes.
@@ -638,6 +660,7 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
         album_rows_out,
         open,
         duplicate,
+        flagged_view,
     } = inputs;
     let mut outcome = TickOutcome {
         playback: None,
@@ -673,6 +696,7 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
         fidelity_progress: None,
         fidelity_status: None,
         duplicates: None,
+        flagged_view: None,
         tag_status: None,
         tag_close: None,
         track_sort: None,
@@ -701,6 +725,12 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
                 if generation > cache.fidelity_generation {
                     cache.fidelity_generation = generation;
                     outcome.fidelity_revision = Some(generation);
+                    // The sidebar's Flagged Tracks row carries the live
+                    // flagged count, a Fidelity answer: a committed
+                    // Passport batch rebuilds the sidebar too. A same-value
+                    // rewrite is absorbed by the signal's equality, so the
+                    // cost is one cached coverage read per commit.
+                    sidebar_dirty = true;
                 }
             }
         }
@@ -972,6 +1002,7 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
             artists: counts.artists,
             albums: counts.albums,
             genres: counts.genres,
+            flagged: counts.flagged,
             folder_roots,
             smart_lists: Arc::clone(&counts.smart_lists),
             playlists: rows,
@@ -1243,6 +1274,18 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
             cache.duplicate_coverage = coverage;
             cache.duplicate_scope = Some(scope);
             outcome.duplicates = Some(DuplicateView { groups, coverage });
+        }
+    }
+    // The Flagged review's header facts: only a surface that shows them
+    // pays for the read. Like the duplicate read, the equality is the
+    // counters'; the screen's revision bump is what makes a same-value
+    // re-read visible to a binding that must rebuild anyway.
+    if flagged_view {
+        let view = crate::model::refresh_flagged_view(&mut rt.session_views);
+        if cache.flagged_coverage != view.coverage || cache.flagged_loaded != view.loaded {
+            cache.flagged_coverage = view.coverage;
+            cache.flagged_loaded = view.loaded;
+            outcome.flagged_view = Some(view);
         }
     }
     let fidelity_progress = rt.fidelity.poll_progress();

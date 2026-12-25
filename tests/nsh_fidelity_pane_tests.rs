@@ -54,7 +54,7 @@ const FOOTER: &str = "Measurements describe this file's audio. riff never change
 const CAPTION: &str =
     "3 s short-term loudness, 100 ms grid; values below -60 LUFS in the first bin";
 
-fn probe_track(name: &str, id: &str, number: u32) -> Track {
+pub(crate) fn probe_track(name: &str, id: &str, number: u32) -> Track {
     Track::fresh_scan(
         TrackId(id.to_owned()),
         PathBuf::from(id),
@@ -74,7 +74,7 @@ fn probe_track(name: &str, id: &str, number: u32) -> Track {
     )
 }
 
-fn base_facts(
+pub(crate) fn base_facts(
     codec: AudioCodec,
     sample_rate: u32,
     channels: u16,
@@ -105,7 +105,7 @@ fn base_facts(
     }
 }
 
-fn row(
+pub(crate) fn row(
     id: &str,
     version: u32,
     source_len: u64,
@@ -131,12 +131,12 @@ fn row(
 
 /// Each seeded row is newer than every row seeded before it, so a row written
 /// after a targeted submission carries a timestamp newer than its baseline.
-fn next_computed_at() -> i64 {
+pub(crate) fn next_computed_at() -> i64 {
     static NEXT: AtomicI64 = AtomicI64::new(1);
     NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
-fn ready_lossless(id: &str) -> TrackFidelity {
+pub(crate) fn ready_lossless(id: &str) -> TrackFidelity {
     let mut facts = base_facts(
         AudioCodec::Flac,
         96_000,
@@ -163,7 +163,7 @@ fn ready_lossless(id: &str) -> TrackFidelity {
     )
 }
 
-fn ready_lossy(id: &str) -> TrackFidelity {
+pub(crate) fn ready_lossy(id: &str) -> TrackFidelity {
     let mut facts = base_facts(
         AudioCodec::Mp3,
         44_100,
@@ -186,7 +186,7 @@ fn ready_lossy(id: &str) -> TrackFidelity {
     )
 }
 
-fn silent_row(id: &str) -> TrackFidelity {
+pub(crate) fn silent_row(id: &str) -> TrackFidelity {
     let facts = base_facts(
         AudioCodec::Flac,
         44_100,
@@ -205,7 +205,7 @@ fn silent_row(id: &str) -> TrackFidelity {
     )
 }
 
-fn failed_row(id: &str) -> TrackFidelity {
+pub(crate) fn failed_row(id: &str) -> TrackFidelity {
     row(
         id,
         FIDELITY_ANALYSIS_VERSION,
@@ -218,7 +218,7 @@ fn failed_row(id: &str) -> TrackFidelity {
 
 /// Two findings at once: clipped samples and a checksum mismatch, the first
 /// two rules' order. The findings block reads one line per finding.
-fn ready_clipped_mismatch(id: &str) -> TrackFidelity {
+pub(crate) fn ready_clipped_mismatch(id: &str) -> TrackFidelity {
     let mut facts = base_facts(
         AudioCodec::Flac,
         48_000,
@@ -239,7 +239,7 @@ fn ready_clipped_mismatch(id: &str) -> TrackFidelity {
     )
 }
 
-fn stale_row(id: &str) -> TrackFidelity {
+pub(crate) fn stale_row(id: &str) -> TrackFidelity {
     let mut row = ready_lossless(id);
     row.analysis_version = FIDELITY_ANALYSIS_VERSION - 1;
     row

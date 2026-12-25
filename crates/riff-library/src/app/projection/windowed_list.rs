@@ -42,18 +42,19 @@ use std::sync::Arc;
 /// fetches this many rows per window, so browse and hit lists parity with
 /// All Tracks by construction.
 ///
-/// Private to this module with the alignment that uses it: the Session
-/// Views seam names row indices, never offsets, so no caller can be off by
-/// a window.
-const WINDOW_SIZE: usize = 50;
+/// `pub(crate)` because the flagged sibling shares it (the ONE house for
+/// the window size), with the alignment that uses it staying here: the
+/// Session Views seam names row indices, never offsets, so no caller can be
+/// off by a window.
+pub(crate) const WINDOW_SIZE: usize = 50;
 
 /// Cached-window bound before FIFO eviction kicks in. Generous for one
 /// screen of scrolling; keeps memory bounded regardless of library size.
 ///
 /// The ONE house for the window-cache bound: every bounded-window projection
 /// in the seam shares these two constants, so all paged reads parity with
-/// All Tracks by construction.
-const MAX_CACHED_WINDOWS: usize = 8;
+/// All Tracks by construction. `pub(crate)` for the flagged sibling.
+pub(crate) const MAX_CACHED_WINDOWS: usize = 8;
 
 /// The query signature a track-list projection was created (or retargeted)
 /// for. A key change invalidates cached rows even at an unchanged

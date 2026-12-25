@@ -639,23 +639,75 @@ fn band_limited_noise(sample_rate: u32, seconds: f64) -> Vec<f32> {
         .collect()
 }
 
+/// A mono 0.5-amplitude 1 kHz sine at `sample_rate`: known loudness
+/// (-3.0103 LUFS at full scale plus 20*log10(0.5)) and known peaks. Returns
+/// (loudness, true peak, sample peak) in dB.
+fn assert_rate_sweep_sine(
+    analyzer: &SymphoniaFidelityAnalyzer,
+    dir: &Path,
+    sample_rate: u32,
+) -> (f64, f64, f64) {
+    let expected_peak = 20.0 * 0.5_f64.log10();
+    let expected_loudness = -3.0103 + expected_peak;
+    let path = dir.join(format!("sine_{sample_rate}.wav"));
+    let sine = sine_i16(sample_rate, 1, 3.0, 1_000.0, 0.5);
+    write_pcm16(&path, sample_rate, 1, &sine);
+
+    let analysis = analyzer
+        .analyze_track(&path)
+        .expect("analyze rate-sweep sine");
+    assert_eq!(analysis.status, FidelityStatus::Ready);
+    let f = &analysis.facts;
+    let loudness = f.loudness_lufs.expect("sine loudness");
+    let true_peak = f.true_peak_dbtp.expect("sine true peak");
+    let sample_peak = f.sample_peak_dbfs.expect("sine sample peak");
+    let plr = f.plr_lu.expect("sine PLR");
+    assert_eq!(f.clipped_samples, 0, "sr {sample_rate}: sine never clips");
+    assert!(
+        (loudness - expected_loudness).abs() < 0.15,
+        "sr {sample_rate}: sine loudness {loudness} vs expected {expected_loudness} LUFS"
+    );
+    assert!(
+        (sample_peak - expected_peak).abs() < 0.02,
+        "sr {sample_rate}: sine sample peak {sample_peak} vs expected {expected_peak} dBFS"
+    );
+    assert!(
+        (true_peak - expected_peak).abs() < 0.15,
+        "sr {sample_rate}: sine true peak {true_peak} vs expected {expected_peak} dBTP"
+    );
+    assert!(
+        (plr - (true_peak - loudness)).abs() < 1e-9,
+        "sr {sample_rate}: PLR is true peak minus integrated loudness"
+    );
+    (loudness, true_peak, sample_peak)
+}
+
+/// The sample-rate sweep: the same band-limited noise and a known 1 kHz sine
+/// at 44.1, 48, 88.2, 96 and 192 kHz. The preset noise pins the spectral facts
+/// (bandwidth, edge steepness, dead-zone share); the sine pins integrated
+/// loudness, true peak, sample peak, and PLR, all of which must agree across
+/// rates.
 #[test]
 fn test_band_limited_signals_agree_across_sample_rates() {
     // 8th-order Butterworth at 1 kHz: -60 dB at fc * 10^(60/(20*8)) = 2371 Hz,
     // and 40 dB of falloff over log2(10^(4/16)) octaves is 48.16 dB/octave.
     let expected_bandwidth = 1_000.0 * 10f64.powf(6.0 / 16.0);
     let expected_edge = 40.0 / (10f64.powf(4.0 / 16.0)).log2();
+    let analyzer = analyzer();
 
     let mut bandwidths = Vec::new();
     let mut edges = Vec::new();
     let mut dead_zones = Vec::new();
+    let mut loudnesses = Vec::new();
+    let mut true_peaks = Vec::new();
+    let mut sample_peaks = Vec::new();
     for sample_rate in [44_100u32, 48_000, 88_200, 96_000, 192_000] {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(format!("band_limited_{sample_rate}.wav"));
         let samples = band_limited_noise(sample_rate, 4.0);
         write_wav_f32(&path, sample_rate, 1, &samples);
 
-        let analysis = analyzer()
+        let analysis = analyzer
             .analyze_track(&path)
             .expect("analyze band-limited signal");
         assert_eq!(analysis.status, FidelityStatus::Ready);
@@ -680,6 +732,12 @@ fn test_band_limited_signals_agree_across_sample_rates() {
         bandwidths.push(bandwidth);
         edges.push(edge);
         dead_zones.push(dead_zone);
+
+        let (loudness, true_peak, sample_peak) =
+            assert_rate_sweep_sine(&analyzer, dir.path(), sample_rate);
+        loudnesses.push(loudness);
+        true_peaks.push(true_peak);
+        sample_peaks.push(sample_peak);
     }
 
     let spread = |values: &[f64]| {
@@ -701,4 +759,193 @@ fn test_band_limited_signals_agree_across_sample_rates() {
         dz_max - dz_min < 0.05,
         "dead-zone shares must agree across sample rates: {dead_zones:?}"
     );
+
+    // The sine's loudness and peaks must agree across rates as well (dB
+    // values are already logarithmic, so the spread is max - min).
+    let db_spread = |values: &[f64]| {
+        let min = values.iter().copied().fold(f64::INFINITY, f64::min);
+        let max = values.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        max - min
+    };
+    assert!(
+        db_spread(&loudnesses) < 0.1,
+        "integrated loudness must agree across sample rates: {loudnesses:?}"
+    );
+    assert!(
+        db_spread(&true_peaks) < 0.1,
+        "true peaks must agree across sample rates: {true_peaks:?}"
+    );
+    assert!(
+        db_spread(&sample_peaks) < 0.02,
+        "sample peaks must agree across sample rates: {sample_peaks:?}"
+    );
+}
+
+/// Mono 1 kHz sines below full scale: integrated loudness and both peaks
+/// scale with 20*log10(amplitude), anchored at the full-scale case the
+/// `test_full_scale_sine_measures_expected_loudness_and_peaks` test pins
+/// (-3.01 LUFS, 0 dBFS, 0 dBTP). The intersample case where true peak exceeds
+/// sample peak and 0 dBTP is pinned by the existing fs/4 tests above.
+#[test]
+fn test_sine_amplitude_sweep_scales_loudness_true_peak_and_sample_peak() {
+    let dir = tempfile::tempdir().unwrap();
+    let analyzer = analyzer();
+    for amplitude in [0.5_f64, 0.25, 0.125, 0.0625] {
+        let path = dir.path().join(format!("sine_{amplitude}.wav"));
+        let samples = sine_i16(44_100, 1, 3.0, 1_000.0, amplitude);
+        write_pcm16(&path, 44_100, 1, &samples);
+
+        let analysis = analyzer.analyze_track(&path).expect("analyze sine");
+        assert_eq!(analysis.status, FidelityStatus::Ready);
+        let f = &analysis.facts;
+        let offset_db = 20.0 * amplitude.log10();
+        let expected_loudness = -3.0103 + offset_db;
+        let loudness = f.loudness_lufs.expect("integrated loudness");
+        assert!(
+            (loudness - expected_loudness).abs() < 0.1,
+            "amplitude {amplitude}: loudness {loudness} vs expected {expected_loudness} LUFS"
+        );
+        let sample_peak = f.sample_peak_dbfs.expect("sample peak");
+        assert!(
+            (sample_peak - offset_db).abs() < 0.02,
+            "amplitude {amplitude}: sample peak {sample_peak} vs expected {offset_db} dBFS"
+        );
+        let true_peak = f.true_peak_dbtp.expect("true peak");
+        assert!(
+            (true_peak - offset_db).abs() < 0.15,
+            "amplitude {amplitude}: true peak {true_peak} vs expected {offset_db} dBTP"
+        );
+        assert_eq!(
+            f.clipped_samples, 0,
+            "amplitude {amplitude} is below full scale"
+        );
+    }
+}
+
+/// (case name, 48 kHz stereo `(seconds, level_dbfs)` segments, expected value).
+type EbuCase = (&'static str, &'static [(f64, f64)], f64);
+
+/// Write concatenated `(seconds, level_dbfs)` EBU Tech 3341/3342 stereo
+/// segments (in-phase 1 kHz sines, per-channel peak levels in dBFS) as one
+/// 48 kHz 16-bit PCM WAV under the temporary directory.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn write_ebu_segments(path: &Path, segments: &[(f64, f64)]) {
+    let frames: usize = segments
+        .iter()
+        .map(|&(seconds, _)| (seconds * 48_000.0).round() as usize)
+        .sum();
+    let mut samples = Vec::with_capacity(frames * 2);
+    for &(seconds, level_dbfs) in segments {
+        let amplitude = 10f64.powf(level_dbfs / 20.0);
+        samples.extend(sine_i16(48_000, 2, seconds, 1_000.0, amplitude));
+    }
+    write_pcm16(path, 48_000, 2, &samples);
+}
+
+fn measure_ebu_segments(
+    analyzer: &SymphoniaFidelityAnalyzer,
+    dir: &Path,
+    name: &str,
+    segments: &[(f64, f64)],
+) -> FidelityFacts {
+    let path = dir.join(name);
+    write_ebu_segments(&path, segments);
+    let analysis = analyzer
+        .analyze_track(&path)
+        .unwrap_or_else(|error| panic!("{name}: analyze failed: {error}"));
+    assert_eq!(analysis.status, FidelityStatus::Ready, "{name}");
+    assert_eq!(analysis.facts.sample_rate, 48_000, "{name}");
+    assert_eq!(analysis.facts.channels, 2, "{name}");
+    analysis.facts
+}
+
+/// EBU Tech 3341 Table 1 cases 1, 2, and 5: the calibration levels and the
+/// ungated energy-weighted mix. Case 1 is 20 s at -23 dBFS -> -23.0 ±0.1
+/// LUFS; case 2 is 20 s at -33 dBFS -> -33.0 ±0.1 LUFS; case 5 is 20 s at
+/// -26, 20.1 s at -20, 20 s at -26 -> -23.0 ±0.1 LUFS.
+#[test]
+fn test_ebu_tech_3341_integrated_loudness_matches_stated_tolerances() {
+    let dir = tempfile::tempdir().unwrap();
+    let analyzer = analyzer();
+    let cases: [EbuCase; 3] = [
+        ("case_1.wav", &[(20.0, -23.0)], -23.0),
+        ("case_2.wav", &[(20.0, -33.0)], -33.0),
+        (
+            "case_5.wav",
+            &[(20.0, -26.0), (20.1, -20.0), (20.0, -26.0)],
+            -23.0,
+        ),
+    ];
+    for (name, segments, expected) in cases {
+        let facts = measure_ebu_segments(&analyzer, dir.path(), name, segments);
+        let loudness = facts.loudness_lufs.expect("integrated loudness");
+        assert!(
+            (loudness - expected).abs() <= 0.1,
+            "EBU Tech 3341 {name}: I = {loudness} LUFS, expected {expected} ±0.1 LUFS"
+        );
+    }
+}
+
+/// EBU Tech 3341 Table 1 cases 3 and 4: the relative gate (-10 LU) and the
+/// absolute gate (-70 LUFS). Case 3 is 10 s at -36, 60 s at -23, 10 s at -36
+/// -> -23.0 ±0.1 LUFS; case 4 adds 10 s at -72 at both ends -> -23.0 ±0.1
+/// LUFS. In both cases the quiet segments must not move integrated loudness.
+#[test]
+fn test_ebu_tech_3341_absolute_and_relative_gates_exclude_quiet_segments() {
+    let dir = tempfile::tempdir().unwrap();
+    let analyzer = analyzer();
+    let cases: [(&str, &[(f64, f64)]); 2] = [
+        ("case_3.wav", &[(10.0, -36.0), (60.0, -23.0), (10.0, -36.0)]),
+        (
+            "case_4.wav",
+            &[
+                (10.0, -72.0),
+                (10.0, -36.0),
+                (60.0, -23.0),
+                (10.0, -36.0),
+                (10.0, -72.0),
+            ],
+        ),
+    ];
+    for (name, segments) in cases {
+        let facts = measure_ebu_segments(&analyzer, dir.path(), name, segments);
+        let loudness = facts.loudness_lufs.expect("integrated loudness");
+        assert!(
+            (loudness - (-23.0)).abs() <= 0.1,
+            "EBU Tech 3341 {name}: gated I = {loudness} LUFS, expected -23.0 ±0.1 LUFS"
+        );
+    }
+}
+
+/// EBU Tech 3342 Table 1 cases 1-4: 20 s stereo tone segments whose level
+/// steps give LRA 10, 5, 20, and 15 LU (±1 LU). The authentic-programme cases
+/// 5 and 6 cannot be synthesized and are not redistributed.
+#[test]
+fn test_ebu_tech_3342_loudness_range_matches_stated_tolerances() {
+    let dir = tempfile::tempdir().unwrap();
+    let analyzer = analyzer();
+    let cases: [EbuCase; 4] = [
+        ("case_1.wav", &[(20.0, -20.0), (20.0, -30.0)], 10.0),
+        ("case_2.wav", &[(20.0, -20.0), (20.0, -15.0)], 5.0),
+        ("case_3.wav", &[(20.0, -40.0), (20.0, -20.0)], 20.0),
+        (
+            "case_4.wav",
+            &[
+                (20.0, -50.0),
+                (20.0, -35.0),
+                (20.0, -20.0),
+                (20.0, -35.0),
+                (20.0, -50.0),
+            ],
+            15.0,
+        ),
+    ];
+    for (name, segments, expected) in cases {
+        let facts = measure_ebu_segments(&analyzer, dir.path(), name, segments);
+        let lra = facts.loudness_range_lu.expect("loudness range");
+        assert!(
+            (lra - expected).abs() <= 1.0,
+            "EBU Tech 3342 {name}: LRA = {lra} LU, expected {expected} ±1 LU"
+        );
+    }
 }

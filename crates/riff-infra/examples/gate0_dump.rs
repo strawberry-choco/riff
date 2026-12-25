@@ -88,7 +88,7 @@ fn dump() {
                     "findings": findings(&input)
                         .iter()
                         .map(|finding| json!({
-                            "kind": finding_kind(finding),
+                            "kind": finding.kind(),
                             "sentence": finding_sentence(finding, facts.sample_rate),
                         }))
                         .collect::<Vec<_>>(),
@@ -110,7 +110,7 @@ fn dump() {
                     "findings": findings(&input)
                         .iter()
                         .map(|finding| json!({
-                            "kind": finding_kind(finding),
+                            "kind": finding.kind(),
                             "sentence": finding_sentence(finding, 0),
                         }))
                         .collect::<Vec<_>>(),
@@ -119,19 +119,6 @@ fn dump() {
             }
         };
         println!("{row}");
-    }
-}
-
-fn finding_kind(finding: &riff_library::app::fidelity::Finding) -> &'static str {
-    use riff_library::app::fidelity::Finding;
-    match finding {
-        Finding::Clipped { .. } => "Clipped",
-        Finding::IntegrityMismatch => "IntegrityMismatch",
-        Finding::Truncated { .. } => "Truncated",
-        Finding::PossibleTranscode { .. } => "PossibleTranscode",
-        Finding::PossibleUpscale { .. } => "PossibleUpscale",
-        Finding::PossibleInflatedBitDepth { .. } => "PossibleInflatedBitDepth",
-        Finding::Unreadable { .. } => "Unreadable",
     }
 }
 

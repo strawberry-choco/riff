@@ -80,6 +80,7 @@ notify-debouncer-full = "0.7"
 [dev-dependencies]
 tempfile = "3.8"
 crossbeam-channel = "0.5"
+# Example-only: the Gate 0 dump example reads and emits JSONL.
 serde_json = "1"
 # Test-only SQLite authorizer (`Connection::authorizer`) lets the store tests
 # pin that metadata/coverage queries never read the fingerprint BLOB column.

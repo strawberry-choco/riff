@@ -3,10 +3,12 @@
 //! fixed Properties header height, the muted `FIDELITY` label at the left,
 //! the 24 px close control at the right, and the scrolling body.
 //!
-//! The report body shows one Track's identity, measured rows with short
-//! definition tooltips, a still monochrome spectrogram with kHz/time axes and
-//! a level legend, the 120-bar short-term loudness distribution with its
-//! caption, and the footer. A Track with no current Passport follows the
+//! The report body shows one Track's identity, the findings block with one
+//! line per finding from the shared sentence formatter (the Properties
+//! `Flags` row's wording, so the surfaces cannot drift), measured rows with
+//! short definition tooltips, a still monochrome spectrogram with kHz/time
+//! axes and a level legend, the 120-bar short-term loudness distribution with
+//! its caption, and the footer. A Track with no current Passport follows the
 //! selection with `Not analyzed` and never submits analysis on its own; the
 //! explicit-open seam ([`inspect_track`] and [`analyze_track`]) selects the
 //! Track, activates the Fidelity tab, unfolds the pane and triggers analysis
@@ -16,6 +18,7 @@ use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
 use riff_backend::app::store::{FidelityFacts, FidelityStatus, TrackFidelity};
 use riff_backend::app::views::TrackFidelityRead;
+use riff_backend::app::{Finding, finding_sentence};
 use riff_backend::domain::TrackId;
 
 use crate::bridge::UiModel;
@@ -25,7 +28,7 @@ use crate::bridge::fidelity::{
 use crate::bridge::state::{FidelityAnalysisView, FidelityInspectView, UiState};
 use crate::components::{button, empty_state, time};
 use crate::model::RightTab;
-use crate::screens::fidelity_shared::{self, FidelityRow, FidelityRowIds};
+use crate::screens::fidelity_shared::{self, FidelityRow, FidelityRowIds, NO_FLAGS_NOTE};
 use crate::theme::Palette;
 use crate::theme::icons::Icon;
 use crate::theme::palette::{SPECTROGRAM_LEGEND_STOPS, spectrogram_ink};
@@ -171,6 +174,15 @@ fn body(model: Stored<UiModel>, state: UiState) -> AnyElement {
         _ => None,
     };
     let duration = scene.as_ref().map(|scene| scene.duration_secs);
+    // The findings the shared rules derive for the selected Track, when the
+    // read seam serves a current Passport: one line per finding between the
+    // identity block and the measured rows, never over them. The sentences
+    // format once per render from the borrowed findings; the rate converts
+    // truncation frame counts, and only a facts-carrying row can hold them.
+    let flags = read.as_ref().map(|read| {
+        let sample_rate_hz = read.row.facts.as_ref().map_or(0, |facts| facts.sample_rate);
+        flags_block(palette, &read.findings, sample_rate_hz).into_element()
+    });
     let content: AnyElement = if analyzing {
         analyzing_block(palette).into_element()
     } else if let Some(TrackFidelityRead { row, .. }) = read {
@@ -200,14 +212,18 @@ fn body(model: Stored<UiModel>, state: UiState) -> AnyElement {
                 let reason = error
                     .filter(|reason| !reason.is_empty())
                     .unwrap_or_else(|| "Analysis failed".to_owned());
-                failed_block(palette, reason).into_element()
+                unanalyzed_or_failed_block(palette, Some(reason)).into_element()
             }
-            _ => failed_block(palette, "Analysis did not return facts".to_owned()).into_element(),
+            _ => unanalyzed_or_failed_block(
+                palette,
+                Some("Analysis did not return facts".to_owned()),
+            )
+            .into_element(),
         }
     } else if let Some(reason) = analysis_failure {
-        failed_block(palette, reason).into_element()
+        unanalyzed_or_failed_block(palette, Some(reason)).into_element()
     } else {
-        unanalyzed_block(palette).into_element()
+        unanalyzed_or_failed_block(palette, None).into_element()
     };
 
     scroll()
@@ -217,6 +233,7 @@ fn body(model: Stored<UiModel>, state: UiState) -> AnyElement {
         .gap(px(tokens::SPACE_LG))
         .test_id("fidelity-report")
         .child(identity(palette, title, artist))
+        .children(flags)
         .child(content)
         .child(footer(palette))
         .into_element()
@@ -810,39 +827,91 @@ fn analyzing_block(palette: Signal<Palette>) -> impl IntoElement {
         )
 }
 
-fn unanalyzed_block(palette: Signal<Palette>) -> impl IntoElement {
-    view()
-        .flex_col()
-        .gap(px(tokens::SPACE_XS))
-        .test_id("fidelity-unanalyzed")
-        .child(
-            text("Not analyzed")
-                .role_body()
-                .text_color(move || palette.get().ink_2),
-        )
-        .child(
-            text("No Fidelity Passport has been recorded for this track.")
-                .role_label()
-                .text_color(move || palette.get().ink_3),
-        )
+/// The findings block between the identity block and the measured rows: one
+/// line per finding through the one shared sentence formatter, or the
+/// `No flags found` note. Facts in ink, never amber or a status colour; no
+/// action button, no cutoff marker on the spectrogram. A stored Failed row
+/// carries its one `Unreadable` finding, so the sentence is the pane's
+/// evidence voice under the failed state block.
+fn flags_block(
+    palette: Signal<Palette>,
+    findings: &[Finding],
+    sample_rate_hz: u32,
+) -> impl IntoElement {
+    if findings.is_empty() {
+        view()
+            .flex_col()
+            .gap(px(tokens::SPACE_XS))
+            .test_id("fidelity-flags")
+            .child(
+                text("No flags found")
+                    .role_body()
+                    .text_color(move || palette.get().ink_2)
+                    .test_id("fidelity-flags-none"),
+            )
+            .child(
+                text(NO_FLAGS_NOTE)
+                    .role_label()
+                    .text_color(move || palette.get().ink_3)
+                    .test_id("fidelity-flags-note"),
+            )
+    } else {
+        view()
+            .flex_col()
+            .gap(px(tokens::SPACE_XS))
+            .test_id("fidelity-flags")
+            .children(
+                findings
+                    .iter()
+                    .map(|finding| {
+                        text(finding_sentence(finding, sample_rate_hz))
+                            .role_body()
+                            .text_color(move || palette.get().ink)
+                            .test_id("fidelity-flag-line")
+                    })
+                    .collect::<Vec<_>>(),
+            )
+    }
 }
 
-fn failed_block(palette: Signal<Palette>, reason: String) -> impl IntoElement {
-    view()
-        .flex_col()
-        .gap(px(tokens::SPACE_XS))
-        .test_id("fidelity-failed")
-        .child(
-            text("Could not analyze")
-                .role_body()
-                .text_color(move || palette.get().ink_2),
-        )
-        .child(
-            text(move || reason.clone())
-                .role_label()
-                .text_color(move || palette.get().ink_3)
-                .test_id("fidelity-failed-reason"),
-        )
+/// The unanalyzed block, or the failed block with its reason: the sentence
+/// the shared formatter spells (`Could not analyze this file. <reason>`) is
+/// the Flags row's tooltip wording, so the surfaces cannot drift.
+fn unanalyzed_or_failed_block(
+    palette: Signal<Palette>,
+    reason: Option<String>,
+) -> impl IntoElement {
+    match reason {
+        None => view()
+            .flex_col()
+            .gap(px(tokens::SPACE_XS))
+            .test_id("fidelity-unanalyzed")
+            .child(
+                text("Not analyzed")
+                    .role_body()
+                    .text_color(move || palette.get().ink_2),
+            )
+            .child(
+                text("No Fidelity Passport has been recorded for this track.")
+                    .role_label()
+                    .text_color(move || palette.get().ink_3),
+            ),
+        Some(reason) => view()
+            .flex_col()
+            .gap(px(tokens::SPACE_XS))
+            .test_id("fidelity-failed")
+            .child(
+                text("Could not analyze")
+                    .role_body()
+                    .text_color(move || palette.get().ink_2),
+            )
+            .child(
+                text(move || reason.clone())
+                    .role_label()
+                    .text_color(move || palette.get().ink_3)
+                    .test_id("fidelity-failed-reason"),
+            ),
+    }
 }
 
 fn footer(palette: Signal<Palette>) -> impl IntoElement {

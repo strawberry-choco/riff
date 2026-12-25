@@ -188,6 +188,22 @@ fn silent(id: &TrackId) -> TrackFidelity {
     )
 }
 
+/// Two findings at once: clipped samples and a checksum mismatch. The Flags
+/// row reads `2 flags` with both sentences in its tooltip.
+fn ready_clipped_mismatch(id: &TrackId) -> TrackFidelity {
+    let mut facts = facts(
+        AudioCodec::Flac,
+        48_000,
+        1,
+        Some(16),
+        None,
+        IntegrityOutcome::Mismatch,
+    );
+    facts.clipped_samples = 12;
+    facts.clipped_runs = 2;
+    row(id, FidelityStatus::Ready, Some(facts), None)
+}
+
 fn failed(id: &TrackId) -> TrackFidelity {
     row(
         id,
@@ -383,6 +399,13 @@ fn FidelityProbeApp() -> impl IntoElement {
         .child(seed_row_button(
             state,
             store.clone(),
+            "probe-row-clipped-mismatch",
+            row_id.clone(),
+            ready_clipped_mismatch,
+        ))
+        .child(seed_row_button(
+            state,
+            store.clone(),
             "probe-row-silent",
             row_id.clone(),
             silent,
@@ -443,6 +466,30 @@ fn row_count(app: &Headless) -> usize {
     app.screen().count("id:inspector-fidelity-row").unwrap()
 }
 
+/// The laid-out text under one node by selector: a tooltip is a container
+/// view, so its copy lives on the text view inside it, joined in layout
+/// order when the bubble holds more than one line.
+fn node_text(app: &Headless, selector: &str) -> String {
+    let id = app.screen().id(selector).expect("the node lays out");
+    let nodes = app.screen().layout_nodes();
+    let mut text = String::new();
+    let mut frontier = vec![id];
+    while let Some(current) = frontier.pop() {
+        for node in &nodes {
+            if node.parent == current {
+                frontier.push(node.id);
+                if let Some(inner) = &node.text {
+                    if !text.is_empty() {
+                        text.push('\n');
+                    }
+                    text.push_str(inner.text.text.trim());
+                }
+            }
+        }
+    }
+    text
+}
+
 fn has_label(app: &Headless, label: &str) -> bool {
     app.screen()
         .matches(&format!("id:inspector-fidelity >> text:{label}"))
@@ -469,7 +516,7 @@ fn unanalyzed_track_shows_scanned_format_facts_between_tags_and_details() {
     assert_eq!(row_count(&app), 1);
     wait_label(&mut app, 0, "Format");
     wait_value(&mut app, 0, "44.1 kHz \u{b7} stereo \u{b7} not analyzed");
-    for absent in ["Loudness", "Dynamics", "Bandwidth", "Integrity"] {
+    for absent in ["Loudness", "Dynamics", "Bandwidth", "Integrity", "Flags"] {
         assert!(
             !has_label(&app, absent),
             "{absent} is absent when unanalyzed"
@@ -491,6 +538,7 @@ fn unanalyzed_track_without_scanned_facts_reads_not_analyzed() {
     assert_eq!(row_count(&app), 1);
     wait_label(&mut app, 0, "Format");
     wait_value(&mut app, 0, "Not analyzed");
+    assert!(!has_label(&app, "Flags"), "unanalyzed has no Flags row");
 }
 
 #[test]
@@ -500,7 +548,11 @@ fn ready_lossless_row_renders_every_signal_and_integrity_fact() {
     app.press("id:probe-row-ready-lossless").unwrap();
     app.wait_for("id:inspector-fidelity").unwrap();
 
-    assert_eq!(row_count(&app), 5);
+    assert_eq!(
+        row_count(&app),
+        6,
+        "the five measured rows plus the Flags row"
+    );
     wait_label(&mut app, 0, "Format");
     wait_value(
         &mut app,
@@ -515,6 +567,18 @@ fn ready_lossless_row_renders_every_signal_and_integrity_fact() {
     wait_value(&mut app, 3, "21.4 kHz");
     wait_label(&mut app, 4, "Integrity");
     wait_value(&mut app, 4, "Checksum verified");
+    wait_label(&mut app, 5, "Flags");
+    wait_value(&mut app, 5, "None");
+
+    // A clean read is not a certificate: the tooltip carries the no-certificate note.
+    app.hover("id:inspector-fidelity-row >> nth=5 >> text:None")
+        .unwrap();
+    app.wait_for("id:inspector-fidelity-tooltip").unwrap();
+    assert_eq!(
+        node_text(&app, "id:inspector-fidelity-tooltip"),
+        "A clean spectrum is not a certificate of lossless provenance."
+    );
+    app.press("id:probe-select-scanned").unwrap();
 }
 
 #[test]
@@ -524,7 +588,11 @@ fn ready_lossy_row_omits_lossless_parts_and_reads_not_measured_and_not_applicabl
     app.press("id:probe-row-ready-lossy").unwrap();
     app.wait_for("id:inspector-fidelity").unwrap();
 
-    assert_eq!(row_count(&app), 5);
+    assert_eq!(
+        row_count(&app),
+        6,
+        "the five measured rows plus the Flags row"
+    );
     wait_value(
         &mut app,
         0,
@@ -534,6 +602,8 @@ fn ready_lossy_row_omits_lossless_parts_and_reads_not_measured_and_not_applicabl
     wait_value(&mut app, 2, "LRA 4.2 LU \u{b7} Not measured");
     wait_value(&mut app, 3, "Not measured");
     wait_value(&mut app, 4, "Not applicable");
+    wait_label(&mut app, 5, "Flags");
+    wait_value(&mut app, 5, "None");
 }
 
 #[test]
@@ -546,6 +616,34 @@ fn ready_mismatch_reads_checksum_mismatch_with_a_mono_channel_word() {
     wait_value(&mut app, 0, "FLAC \u{b7} 16-bit \u{b7} 48 kHz \u{b7} mono");
     wait_label(&mut app, 4, "Integrity");
     wait_value(&mut app, 4, "Checksum mismatch");
+    // The mismatch is a fact in ink, never amber or a status colour, and it
+    // never replaces the Integrity row: both the fact and the sentence show.
+    wait_label(&mut app, 5, "Flags");
+    wait_value(
+        &mut app,
+        5,
+        "FLAC checksum mismatch. The audio does not match the checksum the encoder wrote.",
+    );
+}
+
+#[test]
+fn multiple_findings_read_two_flags_with_every_sentence_in_the_tooltip() {
+    let mut app = start_probe();
+    app.press("id:probe-select-scanned").unwrap();
+    app.press("id:probe-row-clipped-mismatch").unwrap();
+    app.wait_for("id:inspector-fidelity").unwrap();
+
+    assert_eq!(row_count(&app), 6);
+    wait_label(&mut app, 5, "Flags");
+    wait_value(&mut app, 5, "2 flags");
+
+    app.hover("id:inspector-fidelity-row >> nth=5 >> text:2 flags")
+        .unwrap();
+    app.wait_for("id:inspector-fidelity-tooltip").unwrap();
+    assert_eq!(
+        node_text(&app, "id:inspector-fidelity-tooltip"),
+        "Clipped: 12 samples in 2 runs.\nFLAC checksum mismatch. The audio does not match the checksum the encoder wrote."
+    );
 }
 
 #[test]
@@ -555,7 +653,11 @@ fn silent_row_keeps_format_and_integrity_and_drops_numeric_rows() {
     app.press("id:probe-row-silent").unwrap();
     app.wait_for("id:inspector-fidelity").unwrap();
 
-    assert_eq!(row_count(&app), 2);
+    assert_eq!(
+        row_count(&app),
+        3,
+        "Format and Integrity plus the Flags row"
+    );
     wait_label(&mut app, 0, "Format");
     wait_value(
         &mut app,
@@ -564,6 +666,8 @@ fn silent_row_keeps_format_and_integrity_and_drops_numeric_rows() {
     );
     wait_label(&mut app, 1, "Integrity");
     wait_value(&mut app, 1, "No checksum");
+    wait_label(&mut app, 2, "Flags");
+    wait_value(&mut app, 2, "None");
     for absent in ["Loudness", "Dynamics", "Bandwidth"] {
         assert!(!has_label(&app, absent), "silent row omits {absent}");
     }
@@ -576,10 +680,21 @@ fn failed_row_shows_could_not_analyze_with_the_stored_error_in_a_tooltip() {
     app.press("id:probe-row-failed").unwrap();
     app.wait_for("id:inspector-fidelity").unwrap();
 
-    assert_eq!(row_count(&app), 1);
+    assert_eq!(
+        row_count(&app),
+        1,
+        "the Status row carries the Flags wording; a second row would say it twice"
+    );
     wait_label(&mut app, 0, "Status");
     wait_value(&mut app, 0, "Could not analyze");
-    for absent in ["Format", "Loudness", "Dynamics", "Bandwidth", "Integrity"] {
+    for absent in [
+        "Format",
+        "Loudness",
+        "Dynamics",
+        "Bandwidth",
+        "Integrity",
+        "Flags",
+    ] {
         assert!(!has_label(&app, absent), "failed row omits {absent}");
     }
 
@@ -645,7 +760,9 @@ fn moving_the_fidelity_revision_repaints_the_section() {
     wait_value(&mut app, 1, "No checksum");
     assert_eq!(
         row_count(&app),
-        2,
-        "the repaint replaces the Ready rows with the Silent shape"
+        3,
+        "the repaint replaces the Ready rows with the Silent shape plus Flags"
     );
+    wait_label(&mut app, 2, "Flags");
+    wait_value(&mut app, 2, "None");
 }

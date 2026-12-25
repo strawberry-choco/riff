@@ -33,8 +33,9 @@
 
 use nsh_core::prelude::*;
 use riff_backend::app::state::{BrowserSelection, ViewMode};
-use riff_backend::app::store::{FidelityFacts, FidelityStatus, IntegrityOutcome};
+use riff_backend::app::store::{FidelityFacts, FidelityStatus, IntegrityOutcome, TrackFidelity};
 use riff_backend::app::views::{SessionViews, TrackFidelityRead};
+use riff_backend::app::{Finding, finding_sentence};
 use riff_backend::domain::{Track, TrackId};
 use std::time::SystemTime;
 
@@ -43,8 +44,8 @@ use crate::bridge::state::UiState;
 use crate::components::cover;
 use crate::model::{LeftTab, RightTab, TagDraft, TagEditTarget, album_word, track_word};
 use crate::screens::fidelity_shared::{
-    self, FidelityRow, FidelityRowIds, channel_word, format_facts, format_sample_rate,
-    integrity_words,
+    self, FidelityRow, FidelityRowIds, NO_FLAGS_NOTE, channel_word, format_facts,
+    format_sample_rate, integrity_words,
 };
 use crate::shell::{Focus, Slot, ring_when, tab_ring};
 use crate::theme::icons::{Icon, icon};
@@ -828,15 +829,21 @@ const INSPECTOR_ROW_IDS: FidelityRowIds = FidelityRowIds {
 
 /// The Fidelity section's rows for one Track, from the current Passport when
 /// the read seam supplies one and from the scanned Track facts otherwise.
+/// The `Flags` row carries the shared formatter's sentences, so the
+/// Properties wording cannot drift from the Fidelity pane's.
 fn fidelity_rows(read: Option<TrackFidelityRead>, track: &Track) -> Vec<FidelityRow> {
-    let Some(TrackFidelityRead { row, .. }) = read else {
+    let Some(TrackFidelityRead { row, findings }) = read else {
         return unanalyzed_rows(track);
     };
-    match (row.status, row.facts) {
-        (FidelityStatus::Ready, Some(facts)) => ready_rows(&facts),
-        (FidelityStatus::Silent, Some(facts)) => silent_rows(&facts),
+    let mut rows = match (row.status, &row.facts) {
+        (FidelityStatus::Ready, Some(facts)) => ready_rows(facts),
+        (FidelityStatus::Silent, Some(facts)) => silent_rows(facts),
         _ => failed_rows(row.error.as_deref()),
+    };
+    if let Some(flags) = flags_row(&row, &findings) {
+        rows.push(flags);
     }
+    rows
 }
 
 /// A Ready Track's rows: format, loudness, dynamics, bandwidth, integrity.
@@ -855,7 +862,9 @@ fn silent_rows(facts: &FidelityFacts) -> Vec<FidelityRow> {
     vec![format_row(facts), integrity_row(facts.integrity)]
 }
 
-/// A Failed Track's single row, carrying the stored error in its tooltip.
+/// A Failed Track's single row: `Could not analyze` over the stored error's
+/// tooltip. The Flags row collapses into it — one sentence says the same
+/// thing twice — so Failed shows exactly one row.
 fn failed_rows(error: Option<&str>) -> Vec<FidelityRow> {
     let detail = error
         .filter(|reason| !reason.is_empty())
@@ -867,6 +876,48 @@ fn failed_rows(error: Option<&str>) -> Vec<FidelityRow> {
         muted: true,
         tooltip: detail,
     }]
+}
+
+/// The `Flags` row from the read's derived findings, `None` only for an
+/// unanalyzed Track. Facts in ink: the row and every tooltip sentence are
+/// never amber or a status colour. The sentences come from the one shared
+/// formatter, so the Properties wording matches the Fidelity pane's.
+fn flags_row(row: &TrackFidelity, findings: &[Finding]) -> Option<FidelityRow> {
+    // Only a facts-carrying Ready or Silent row grows a Flags row: a Failed
+    // row's one sentence is the Status row's wording already, and an
+    // unanalyzed Track has no row at all.
+    let sample_rate_hz = row
+        .facts
+        .as_ref()
+        .filter(|_| matches!(row.status, FidelityStatus::Ready | FidelityStatus::Silent))
+        .map(|facts| facts.sample_rate)?;
+    match findings {
+        [] => Some(FidelityRow {
+            label: "Flags",
+            value: "None".to_owned(),
+            muted: false,
+            tooltip: NO_FLAGS_NOTE.to_owned(),
+        }),
+        [single] => Some(FidelityRow {
+            label: "Flags",
+            value: finding_sentence(single, sample_rate_hz),
+            muted: false,
+            tooltip: finding_sentence(single, sample_rate_hz),
+        }),
+        many => {
+            let tooltip = many
+                .iter()
+                .map(|finding| finding_sentence(finding, sample_rate_hz))
+                .collect::<Vec<_>>()
+                .join("\n");
+            Some(FidelityRow {
+                label: "Flags",
+                value: format!("{} flags", many.len()),
+                muted: false,
+                tooltip,
+            })
+        }
+    }
 }
 
 /// An unanalyzed Track's scanned format facts, or `Not analyzed` when the

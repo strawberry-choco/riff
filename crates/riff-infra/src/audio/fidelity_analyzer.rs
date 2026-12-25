@@ -516,7 +516,200 @@ pub(crate) fn open_fidelity_stream(path: &Path) -> Result<FidelityStream, Librar
     })
 }
 
-#[allow(clippy::too_many_lines)]
+/// Every measurement fed by the decode callback, settled into Passport facts.
+///
+/// The decode path feeds this one decoded chunk at a time. The same raw
+/// interleaved PCM can be fed in any chunk size (see the block-size test) and
+/// must settle to the same facts: buffers are fixed-size and every accumulator
+/// carries its state across chunks.
+struct FidelityMeasurements<'a> {
+    meter: EbuR128,
+    stft: StftAccumulator<'a>,
+    lossless: bool,
+    channels: usize,
+    declared_bits: Option<u16>,
+    clipped_samples: u64,
+    clipped_runs: u64,
+    clip_runs: Vec<u32>,
+    integer_or: u64,
+    has_integer_path: bool,
+}
+
+impl<'a> FidelityMeasurements<'a> {
+    fn new(stft: &'a StftForward, format: &DecodeFormat, meter: EbuR128) -> Self {
+        Self {
+            meter,
+            stft: StftAccumulator::new(stft, format.channels_usize, format.sample_rate),
+            lossless: format.lossless,
+            channels: format.channels_usize,
+            declared_bits: format.declared_bits,
+            clipped_samples: 0,
+            clipped_runs: 0,
+            clip_runs: vec![0_u32; format.channels_usize],
+            integer_or: 0,
+            has_integer_path: false,
+        }
+    }
+
+    /// Feed one decoded chunk: `samples` holds `frames * channels` interleaved
+    /// `f32` samples and `buffer` is the decoder's integer buffer when the
+    /// decoder produced one.
+    fn feed(
+        &mut self,
+        buffer: Option<&GenericAudioBufferRef<'_>>,
+        samples: &[f32],
+        frames: usize,
+    ) -> Result<(), String> {
+        self.meter
+            .add_frames_f32(samples)
+            .map_err(|e| format!("metering failed: {e}"))?;
+
+        if self.lossless {
+            for frame in samples.chunks_exact(self.channels) {
+                for (channel, &sample) in frame.iter().enumerate() {
+                    if sample.abs() >= CLIP_THRESHOLD {
+                        self.clipped_samples = self.clipped_samples.saturating_add(1);
+                        let run = &mut self.clip_runs[channel];
+                        *run = run.saturating_add(1);
+                        if *run == CLIP_RUN_MIN {
+                            self.clipped_runs = self.clipped_runs.saturating_add(1);
+                        }
+                    } else {
+                        self.clip_runs[channel] = 0;
+                    }
+                }
+            }
+            if let (Some(bits), Some(buffer)) = (self.declared_bits, buffer)
+                && accumulate_integer_or(buffer, bits, &mut self.integer_or)
+            {
+                self.has_integer_path = true;
+            }
+        }
+
+        self.stft.feed_interleaved(samples, frames)
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn finish(
+        self,
+        format: DecodeFormat,
+        decoded_frames: u64,
+        bitrate_bps: Option<u64>,
+        integrity: IntegrityOutcome,
+    ) -> Result<TrackAnalysis, String> {
+        let Self {
+            meter,
+            stft,
+            clipped_samples,
+            clipped_runs,
+            integer_or,
+            has_integer_path,
+            ..
+        } = self;
+        let codec = format.codec;
+        let sample_rate = format.sample_rate;
+        let channels = format.channels;
+        let declared_bits = format.declared_bits;
+        let lossless = format.lossless;
+        let expected_frames = format.expected_frames;
+
+        let mut true_peak_linear = 0.0_f64;
+        let mut sample_peak_linear = 0.0_f64;
+        for channel in 0..u32::from(channels) {
+            let true_peak = meter
+                .true_peak(channel)
+                .map_err(|e| format!("true peak failed: {e}"))?;
+            let sample_peak = meter
+                .sample_peak(channel)
+                .map_err(|e| format!("sample peak failed: {e}"))?;
+            true_peak_linear = true_peak_linear.max(true_peak);
+            sample_peak_linear = sample_peak_linear.max(sample_peak);
+        }
+
+        let silent = decoded_frames == 0 || sample_peak_linear <= 0.0;
+        if silent {
+            return Ok(TrackAnalysis {
+                status: FidelityStatus::Silent,
+                facts: FidelityFacts {
+                    codec,
+                    sample_rate,
+                    channels,
+                    bit_depth: declared_bits,
+                    bitrate_bps,
+                    loudness_lufs: None,
+                    true_peak_dbtp: None,
+                    sample_peak_dbfs: None,
+                    loudness_range_lu: None,
+                    plr_lu: None,
+                    clipped_samples: 0,
+                    clipped_runs: 0,
+                    bandwidth_hz: None,
+                    edge_db_per_octave: None,
+                    dead_zone_share: None,
+                    effective_bit_depth: None,
+                    expected_frames,
+                    decoded_frames,
+                    integrity,
+                },
+            });
+        }
+
+        let loudness_lufs = meter
+            .loudness_global()
+            .ok()
+            .filter(|value| value.is_finite());
+        let lra_min_frames = u64::from(sample_rate).saturating_mul(LRA_MIN_SECONDS);
+        let loudness_range_lu = if decoded_frames >= lra_min_frames {
+            meter
+                .loudness_range()
+                .ok()
+                .filter(|value| value.is_finite())
+        } else {
+            None
+        };
+        let true_peak_dbtp = linear_to_db(true_peak_linear);
+        let sample_peak_dbfs = linear_to_db(sample_peak_linear);
+        let plr_lu = match (true_peak_dbtp, loudness_lufs) {
+            (Some(true_peak), Some(loudness)) => Some(true_peak - loudness),
+            _ => None,
+        };
+        let stft_metrics = stft.finish();
+        let effective_bit_depth = if lossless && has_integer_path && integer_or != 0 {
+            declared_bits.map(|bits| {
+                let trailing = u16::try_from(integer_or.trailing_zeros()).unwrap_or(u16::MAX);
+                bits.saturating_sub(trailing)
+            })
+        } else {
+            None
+        };
+
+        Ok(TrackAnalysis {
+            status: FidelityStatus::Ready,
+            facts: FidelityFacts {
+                codec,
+                sample_rate,
+                channels,
+                bit_depth: declared_bits,
+                bitrate_bps,
+                loudness_lufs,
+                true_peak_dbtp,
+                sample_peak_dbfs,
+                loudness_range_lu,
+                plr_lu,
+                clipped_samples,
+                clipped_runs,
+                bandwidth_hz: stft_metrics.bandwidth_hz,
+                edge_db_per_octave: stft_metrics.edge_db_per_octave,
+                dead_zone_share: stft_metrics.dead_zone_share,
+                effective_bit_depth,
+                expected_frames,
+                decoded_frames,
+                integrity,
+            },
+        })
+    }
+}
+
 fn analyze_track_inner(stft: &StftForward, path: &Path) -> Result<TrackAnalysis, LibraryError> {
     let mut stream = open_fidelity_stream(path)?;
     let format = stream.info().clone();
@@ -527,155 +720,29 @@ fn analyze_track_inner(stft: &StftForward, path: &Path) -> Result<TrackAnalysis,
         &format.codec,
     )?;
 
-    let mut meter = EbuR128::new(
+    let meter = EbuR128::new(
         u32::from(format.channels),
         format.sample_rate,
         Mode::I | Mode::LRA | Mode::TRUE_PEAK,
     )
     .map_err(|e| fidelity_error(path, format!("meter init failed: {e}")))?;
-    let mut stft_acc = StftAccumulator::new(stft, format.channels_usize, format.sample_rate);
-
-    let mut clipped_samples = 0_u64;
-    let mut clipped_runs = 0_u64;
-    let mut clip_runs = vec![0_u32; format.channels_usize];
-    let mut integer_or = 0_u64;
-    let mut has_integer_path = false;
+    let mut measurements = FidelityMeasurements::new(stft, &format, meter);
 
     let outcome = stream.decode(path, |buffer, scratch, frames| {
-        meter
-            .add_frames_f32(scratch)
-            .map_err(|e| fidelity_error(path, format!("metering failed: {e}")))?;
-
-        if format.lossless {
-            for frame in scratch.chunks_exact(format.channels_usize) {
-                for (channel, &sample) in frame.iter().enumerate() {
-                    if sample.abs() >= CLIP_THRESHOLD {
-                        clipped_samples = clipped_samples.saturating_add(1);
-                        let run = &mut clip_runs[channel];
-                        *run = run.saturating_add(1);
-                        if *run == CLIP_RUN_MIN {
-                            clipped_runs = clipped_runs.saturating_add(1);
-                        }
-                    } else {
-                        clip_runs[channel] = 0;
-                    }
-                }
-            }
-            if let Some(bits) = format.declared_bits
-                && accumulate_integer_or(buffer, bits, &mut integer_or)
-            {
-                has_integer_path = true;
-            }
-        }
-
-        stft_acc
-            .feed_interleaved(scratch, frames)
+        measurements
+            .feed(Some(buffer), scratch, frames)
             .map_err(|reason| fidelity_error(path, reason))?;
         Ok(())
     })?;
     let decoded_frames = outcome.decoded_frames;
-    let codec = format.codec;
-    let sample_rate = format.sample_rate;
-    let channels = format.channels;
-    let declared_bits = format.declared_bits;
-    let lossless = format.lossless;
-    let expected_frames = format.expected_frames;
-    let integrity = integrity_outcome(&codec, format.had_verification_check, outcome.finalize);
-
-    let mut true_peak_linear = 0.0_f64;
-    let mut sample_peak_linear = 0.0_f64;
-    for channel in 0..u32::from(channels) {
-        let true_peak = meter
-            .true_peak(channel)
-            .map_err(|e| fidelity_error(path, format!("true peak failed: {e}")))?;
-        let sample_peak = meter
-            .sample_peak(channel)
-            .map_err(|e| fidelity_error(path, format!("sample peak failed: {e}")))?;
-        true_peak_linear = true_peak_linear.max(true_peak);
-        sample_peak_linear = sample_peak_linear.max(sample_peak);
-    }
-
-    let silent = decoded_frames == 0 || sample_peak_linear <= 0.0;
-    if silent {
-        return Ok(TrackAnalysis {
-            status: FidelityStatus::Silent,
-            facts: FidelityFacts {
-                codec,
-                sample_rate,
-                channels,
-                bit_depth: declared_bits,
-                bitrate_bps,
-                loudness_lufs: None,
-                true_peak_dbtp: None,
-                sample_peak_dbfs: None,
-                loudness_range_lu: None,
-                plr_lu: None,
-                clipped_samples: 0,
-                clipped_runs: 0,
-                bandwidth_hz: None,
-                edge_db_per_octave: None,
-                dead_zone_share: None,
-                effective_bit_depth: None,
-                expected_frames,
-                decoded_frames,
-                integrity,
-            },
-        });
-    }
-
-    let loudness_lufs = meter
-        .loudness_global()
-        .ok()
-        .filter(|value| value.is_finite());
-    let lra_min_frames = u64::from(sample_rate).saturating_mul(LRA_MIN_SECONDS);
-    let loudness_range_lu = if decoded_frames >= lra_min_frames {
-        meter
-            .loudness_range()
-            .ok()
-            .filter(|value| value.is_finite())
-    } else {
-        None
-    };
-    let true_peak_dbtp = linear_to_db(true_peak_linear);
-    let sample_peak_dbfs = linear_to_db(sample_peak_linear);
-    let plr_lu = match (true_peak_dbtp, loudness_lufs) {
-        (Some(true_peak), Some(loudness)) => Some(true_peak - loudness),
-        _ => None,
-    };
-    let stft_metrics = stft_acc.finish();
-    let effective_bit_depth = if lossless && has_integer_path && integer_or != 0 {
-        declared_bits.map(|bits| {
-            let trailing = u16::try_from(integer_or.trailing_zeros()).unwrap_or(u16::MAX);
-            bits.saturating_sub(trailing)
-        })
-    } else {
-        None
-    };
-
-    Ok(TrackAnalysis {
-        status: FidelityStatus::Ready,
-        facts: FidelityFacts {
-            codec,
-            sample_rate,
-            channels,
-            bit_depth: declared_bits,
-            bitrate_bps,
-            loudness_lufs,
-            true_peak_dbtp,
-            sample_peak_dbfs,
-            loudness_range_lu,
-            plr_lu,
-            clipped_samples,
-            clipped_runs,
-            bandwidth_hz: stft_metrics.bandwidth_hz,
-            edge_db_per_octave: stft_metrics.edge_db_per_octave,
-            dead_zone_share: stft_metrics.dead_zone_share,
-            effective_bit_depth,
-            expected_frames,
-            decoded_frames,
-            integrity,
-        },
-    })
+    let integrity = integrity_outcome(
+        &format.codec,
+        format.had_verification_check,
+        outcome.finalize,
+    );
+    measurements
+        .finish(format, decoded_frames, bitrate_bps, integrity)
+        .map_err(|reason| fidelity_error(path, reason))
 }
 
 fn linear_to_db(linear: f64) -> Option<f64> {
@@ -825,7 +892,214 @@ fn accumulate_integer_or(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use symphonia::core::audio::{AudioBuffer, AudioSpec};
     use symphonia::core::codecs::audio::well_known::{CODEC_ID_ADPCM_MS, CODEC_ID_PCM_S16LE};
+
+    const BLOCK_RATE: u32 = 48_000;
+    const BLOCK_CHANNELS: usize = 2;
+    const BLOCK_FRAMES: usize = 48_000 * 5;
+
+    fn block_size_format() -> DecodeFormat {
+        DecodeFormat {
+            codec: AudioCodec::Pcm,
+            sample_rate: BLOCK_RATE,
+            channels: u16::try_from(BLOCK_CHANNELS).expect("block channels fit u16"),
+            channels_usize: BLOCK_CHANNELS,
+            declared_bits: Some(24),
+            had_verification_check: false,
+            expected_frames: Some(u64::try_from(BLOCK_FRAMES).expect("frames fit u64")),
+            lossless: true,
+        }
+    }
+
+    /// A deterministic stereo signal carrying every measurement path:
+    ///
+    /// - a 1 kHz tone stepping from 0.4 to 0.2 amplitude at the midpoint, so
+    ///   loudness, LRA, and PLR have distinct values;
+    /// - a 4 kHz tone at -26 dB in both halves (bandwidth and a finite edge);
+    /// - a 6 kHz tone at about -64 dB in the second half only: above the
+    ///   per-frame dead-zone threshold (-75 dB) but below the averaged
+    ///   bandwidth threshold (-60 dB), so roughly half the frames hot;
+    /// - a 5-sample left clipping run, a 3-sample right clipping run, and one
+    ///   isolated clipped left sample;
+    /// - 16-bit values placed in the top 16 bits of an S32 buffer declared as
+    ///   24-bit, so the effective depth reads 16 bits.
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_precision_loss,
+        clippy::cast_sign_loss
+    )]
+    fn block_size_pcm() -> (Vec<f32>, Vec<i32>) {
+        let mut left = Vec::with_capacity(BLOCK_FRAMES);
+        let mut right = Vec::with_capacity(BLOCK_FRAMES);
+        for frame in 0..BLOCK_FRAMES {
+            let t = frame as f64 / f64::from(BLOCK_RATE);
+            let first_half = frame < BLOCK_FRAMES / 2;
+            let base_level = if first_half { 0.4 } else { 0.2 };
+            let fourth = if first_half { 0.02 } else { 0.0 };
+            let sixth = if first_half { 0.0 } else { 0.000_12 };
+            let value = base_level * (2.0 * std::f64::consts::PI * 1_000.0 * t).sin()
+                + fourth * (2.0 * std::f64::consts::PI * 4_000.0 * t).sin()
+                + sixth * (2.0 * std::f64::consts::PI * 6_000.0 * t).sin();
+            let sample = (value * 32_767.0).round().clamp(-32_768.0, 32_767.0) as i16;
+            left.push(sample);
+            right.push(sample);
+        }
+        // An odd magnitude leaves the integer OR with exactly eight trailing
+        // zeros at 24-bit normalization.
+        left[10] = 1;
+        for sample in &mut left[50_000..50_005] {
+            *sample = 32_767;
+        }
+        for sample in &mut right[60_000..60_003] {
+            *sample = 32_767;
+        }
+        left[70_000] = 32_767;
+
+        let mut f32_samples = Vec::with_capacity(BLOCK_FRAMES * BLOCK_CHANNELS);
+        let mut integers = Vec::with_capacity(BLOCK_FRAMES * BLOCK_CHANNELS);
+        for frame in 0..BLOCK_FRAMES {
+            for sample in [left[frame], right[frame]] {
+                f32_samples.push(f32::from(sample) / 32_768.0);
+                integers.push(i32::from(sample) << 16);
+            }
+        }
+        (f32_samples, integers)
+    }
+
+    fn run_block_chunks(
+        stft: &StftForward,
+        format: &DecodeFormat,
+        f32_samples: &[f32],
+        integers: &[i32],
+        chunk_size: usize,
+    ) -> TrackAnalysis {
+        let meter = EbuR128::new(
+            u32::from(format.channels),
+            format.sample_rate,
+            Mode::I | Mode::LRA | Mode::TRUE_PEAK,
+        )
+        .expect("meter init");
+        let mut measurements = FidelityMeasurements::new(stft, format, meter);
+        let spec = AudioSpec::new(format.sample_rate, Channels::Discrete(format.channels));
+        let mut int_buffer = AudioBuffer::<i32>::new(spec, chunk_size);
+        let total_frames = integers.len() / format.channels_usize;
+        for chunk_start in (0..total_frames).step_by(chunk_size) {
+            let frames = chunk_size.min(total_frames - chunk_start);
+            let start_sample = chunk_start * format.channels_usize;
+            let end_sample = start_sample + frames * format.channels_usize;
+            int_buffer.clear();
+            int_buffer
+                .render_with(Some(frames), |frame, planes| {
+                    let base = start_sample + frame * format.channels_usize;
+                    for (channel, plane) in planes.iter_mut().enumerate() {
+                        plane[frame] = integers[base + channel];
+                    }
+                    Ok(())
+                })
+                .expect("render integer chunk");
+            let generic = GenericAudioBufferRef::S32(&int_buffer);
+            measurements
+                .feed(
+                    Some(&generic),
+                    &f32_samples[start_sample..end_sample],
+                    frames,
+                )
+                .expect("feed chunk");
+        }
+        let decoded_frames = u64::try_from(total_frames).expect("frame count fits u64");
+        measurements
+            .finish(
+                format.clone(),
+                decoded_frames,
+                None,
+                IntegrityOutcome::NotApplicable,
+            )
+            .expect("finish measurement")
+    }
+
+    fn assert_fact_close(reference: Option<f64>, actual: Option<f64>, tolerance: f64, label: &str) {
+        let reference = reference.unwrap_or_else(|| panic!("{label}: reference is unset"));
+        let actual = actual.unwrap_or_else(|| panic!("{label}: chunked value is unset"));
+        assert!(
+            (reference - actual).abs() <= tolerance,
+            "{label}: chunked value {actual} differs from whole-buffer {reference} by more than {tolerance}"
+        );
+    }
+
+    #[test]
+    fn test_measurements_are_independent_of_decoded_chunk_size() {
+        let stft = StftForward::new();
+        let format = block_size_format();
+        let (f32_samples, integers) = block_size_pcm();
+
+        let reference = run_block_chunks(&stft, &format, &f32_samples, &integers, BLOCK_FRAMES);
+        assert_eq!(reference.status, FidelityStatus::Ready);
+        let f = &reference.facts;
+        assert_eq!(
+            f.decoded_frames,
+            u64::try_from(BLOCK_FRAMES).expect("frames fit u64")
+        );
+        assert!(f.loudness_lufs.is_some(), "loudness must be measured");
+        assert!(f.true_peak_dbtp.is_some(), "true peak must be measured");
+        assert!(f.sample_peak_dbfs.is_some(), "sample peak must be measured");
+        assert!(
+            f.loudness_range_lu.is_some(),
+            "loudness range must be measured"
+        );
+        assert!(f.bandwidth_hz.is_some(), "bandwidth must be measured");
+        assert!(
+            f.edge_db_per_octave.is_some(),
+            "edge steepness must be measured"
+        );
+        assert!(
+            f.dead_zone_share.is_some(),
+            "dead-zone share must be measured"
+        );
+        assert_eq!(f.clipped_samples, 9, "5 + 3 + 1 clipped samples");
+        assert_eq!(f.clipped_runs, 2, "one clipping run per channel");
+        assert_eq!(
+            f.effective_bit_depth,
+            Some(16),
+            "16-bit data in a 24-bit container reads 16 effective bits"
+        );
+        let dead_zone = f.dead_zone_share.expect("dead-zone share");
+        assert!(
+            (0.3..0.7).contains(&dead_zone),
+            "the second-half 6 kHz tone should put about half the frames in the dead zone, got {dead_zone}"
+        );
+
+        for chunk_size in [1_usize, 37, 1024, 4096] {
+            let chunked = run_block_chunks(&stft, &format, &f32_samples, &integers, chunk_size);
+            assert_eq!(chunked.status, reference.status);
+            let c = &chunked.facts;
+            assert_fact_close(f.loudness_lufs, c.loudness_lufs, 1e-4, "loudness");
+            assert_fact_close(f.true_peak_dbtp, c.true_peak_dbtp, 1e-4, "true peak");
+            assert_fact_close(f.sample_peak_dbfs, c.sample_peak_dbfs, 1e-6, "sample peak");
+            assert_fact_close(f.loudness_range_lu, c.loudness_range_lu, 1e-4, "LRA");
+            assert_fact_close(f.plr_lu, c.plr_lu, 1e-4, "PLR");
+            assert_fact_close(f.bandwidth_hz, c.bandwidth_hz, 1e-6, "bandwidth");
+            assert_fact_close(f.edge_db_per_octave, c.edge_db_per_octave, 1e-6, "edge");
+            assert_fact_close(
+                f.dead_zone_share,
+                c.dead_zone_share,
+                1e-6,
+                "dead-zone share",
+            );
+            assert_eq!(
+                c.clipped_samples, f.clipped_samples,
+                "chunk {chunk_size}: clipped samples"
+            );
+            assert_eq!(
+                c.clipped_runs, f.clipped_runs,
+                "chunk {chunk_size}: clipped runs"
+            );
+            assert_eq!(
+                c.effective_bit_depth, f.effective_bit_depth,
+                "chunk {chunk_size}: effective bit depth"
+            );
+        }
+    }
 
     #[test]
     fn test_codec_mapping_covers_known_ids_and_other_class() {

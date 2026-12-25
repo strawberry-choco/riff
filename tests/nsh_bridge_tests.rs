@@ -208,6 +208,7 @@ pub(crate) fn BridgeProbeApp() -> impl IntoElement {
         error: Some("probe".to_owned()),
         facts: None,
         computed_at_nanos: 1,
+        finding_mask: 1 << 6,
     };
 
     let (notice_tx, notice_rx) = unbounded::<String>();

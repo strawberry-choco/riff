@@ -101,6 +101,7 @@ fn ready_row(id: &str) -> TrackFidelity {
         error: None,
         facts: Some(facts),
         computed_at_nanos: next_computed_at(),
+        finding_mask: 1, // Clipped: the fixture's facts carry clipping evidence.
     }
 }
 

@@ -141,6 +141,22 @@ fn lossy_facts(codec: AudioCodec) -> FidelityFacts {
     }
 }
 
+/// The mask the pure rules derive from a stored row's status, facts, and
+/// error — the same derivation the pass performs before upserting.
+fn expected_mask(row: &TrackFidelity) -> u64 {
+    riff_library::app::fidelity::finding_mask(&riff_library::app::fidelity::FindingInput {
+        status: row.status,
+        facts: row.facts.as_ref(),
+        error: row.error.as_deref(),
+    })
+}
+
+/// A Ready/Silent row carrying the mask its facts derive.
+fn masked(mut row: TrackFidelity) -> TrackFidelity {
+    row.finding_mask = expected_mask(&row);
+    row
+}
+
 fn ready_row(path: &str, facts: FidelityFacts) -> TrackFidelity {
     TrackFidelity {
         path: TrackId(path.to_string()),
@@ -151,6 +167,7 @@ fn ready_row(path: &str, facts: FidelityFacts) -> TrackFidelity {
         error: None,
         facts: Some(facts),
         computed_at_nanos: 1_700_000_001_000_000_000,
+        finding_mask: 0,
     }
 }
 
@@ -164,6 +181,7 @@ fn silent_row(path: &str) -> TrackFidelity {
         error: None,
         facts: Some(silent_facts()),
         computed_at_nanos: 77,
+        finding_mask: 0,
     }
 }
 
@@ -177,6 +195,7 @@ fn failed_row(path: &str, error: &str, source_len: u64, mtime: i64) -> TrackFide
         error: Some(error.to_string()),
         facts: None,
         computed_at_nanos: 99,
+        finding_mask: 1 << 6,
     }
 }
 
@@ -217,8 +236,8 @@ fn migration_027_creates_the_track_fidelity_table_and_right_tool_default() {
     let latest = migrations.last().expect("at least one migration");
     assert_eq!(
         latest,
-        &(28, "028_fidelity_pass_after_scan".to_owned()),
-        "migration 028 is the newest shipped migration"
+        &(29, "029_track_fidelity_finding_mask".to_owned()),
+        "migration 029 is the newest shipped migration"
     );
 
     let settings = store.load_settings().expect("loading settings works");
@@ -267,8 +286,9 @@ fn migration_027_creates_the_track_fidelity_table_and_right_tool_default() {
             "decoded_frames",
             "integrity",
             "computed_at_nanos",
+            "finding_mask",
         ],
-        "track_fidelity carries exactly the passport columns, no finding mask"
+        "track_fidelity carries exactly the passport columns including the finding mask"
     );
 
     let settings_columns = table_columns(&store, "app_settings");
@@ -333,8 +353,8 @@ fn migration_028_adds_fidelity_pass_after_scan_on_a_fresh_store() {
         .expect("at least one migration");
     assert_eq!(
         latest,
-        (28, "028_fidelity_pass_after_scan".to_owned()),
-        "migration 028 is the newest shipped migration"
+        (29, "029_track_fidelity_finding_mask".to_owned()),
+        "migration 029 is the newest shipped migration"
     );
 
     let settings_columns = table_columns(&store, "app_settings");
@@ -399,8 +419,8 @@ fn migration_028_upgrades_a_pre_028_store_and_the_setting_round_trips() {
     let (mut upgraded, _changes) = reopen(&db_path);
     assert_eq!(
         migration_rows(&upgraded).last(),
-        Some(&(28, "028_fidelity_pass_after_scan".to_owned())),
-        "reopening applies migration 028"
+        Some(&(29, "029_track_fidelity_finding_mask".to_owned())),
+        "reopening applies migration 029 beside the re-applied 028"
     );
     let scalars = upgraded
         .load_settings()
@@ -457,6 +477,80 @@ fn migration_028_upgrades_a_pre_028_store_and_the_setting_round_trips() {
     );
 }
 
+/// Migration 029 adds the finding mask column to `track_fidelity`: a fresh
+/// store carries it at its default and an upgraded store keeps every
+/// existing Passport with the mask defaulting to 0.
+#[test]
+fn migration_029_adds_the_finding_mask_on_a_fresh_and_a_pre_029_store() {
+    let (_dir, _path, store, _changes) = open_store();
+
+    let latest = migration_rows(&store)
+        .pop()
+        .expect("at least one migration");
+    assert_eq!(
+        latest,
+        (29, "029_track_fidelity_finding_mask".to_owned()),
+        "migration 029 is the newest shipped migration"
+    );
+    let columns = table_columns(&store, "track_fidelity");
+    assert!(
+        columns.iter().any(|column| column == "finding_mask"),
+        "migration 029 adds finding_mask"
+    );
+    drop(store);
+
+    // Upgrade: a store that stopped at schema 28 keeps its Passport; the new
+    // column arrives at 0 and a masked row round-trips through the upsert.
+    let (_dir, db_path, mut store, _changes) = open_store();
+    seed_tracks(&mut store, &["m:\\upgrade\\masked.flac"]);
+    let row = ready_row("m:\\upgrade\\masked.flac", full_facts());
+    store
+        .upsert_fidelity_batch(std::slice::from_ref(&row))
+        .expect("seeding a pre-029 passport works");
+    store
+        .with_connection(|conn| {
+            conn.execute_batch(
+                "DELETE FROM schema_migrations WHERE version = 29;
+                 ALTER TABLE track_fidelity DROP COLUMN finding_mask;",
+            )
+        })
+        .expect("rolling back to the pre-029 schema works");
+    drop(store);
+
+    let (upgraded, _changes) = reopen(&db_path);
+    assert_eq!(
+        migration_rows(&upgraded).last(),
+        Some(&(29, "029_track_fidelity_finding_mask".to_owned())),
+        "reopening applies migration 029"
+    );
+    let surviving = upgraded
+        .track_fidelity(&TrackId(row.path.0.clone()))
+        .expect("reading the passport works")
+        .expect("the passport survives the upgrade");
+    assert_eq!(
+        surviving.finding_mask, 0,
+        "the existing row arrives at the column's default"
+    );
+    assert_eq!(surviving.status, FidelityStatus::Ready);
+    assert_eq!(surviving.facts, row.facts, "facts survive untouched");
+
+    // The upgraded table stores a masked row and round-trips the mask.
+    let masked_row = masked(ready_row("m:\\upgrade\\masked.flac", full_facts()));
+    assert_ne!(masked_row.finding_mask, 0);
+    upgraded
+        .upsert_fidelity_batch(std::slice::from_ref(&masked_row))
+        .expect("the upgraded table accepts a masked passport");
+    assert_eq!(
+        upgraded
+            .track_fidelity(&TrackId(row.path.0.clone()))
+            .expect("reading the row works")
+            .expect("row exists")
+            .finding_mask,
+        masked_row.finding_mask,
+        "the finding mask round-trips through the batch upsert"
+    );
+}
+
 #[test]
 fn migration_027_upgrades_a_pre_027_store_and_preserves_existing_state() {
     let (_dir, db_path, mut store, _changes) = open_store();
@@ -475,7 +569,7 @@ fn migration_027_upgrades_a_pre_027_store_and_preserves_existing_state() {
     store
         .with_connection(|conn| {
             conn.execute_batch(
-                "DELETE FROM schema_migrations WHERE version IN (27, 28);
+                "DELETE FROM schema_migrations WHERE version IN (27, 28, 29);
                  DROP TABLE track_fidelity;
                  ALTER TABLE app_settings DROP COLUMN right_tool_active;
                  ALTER TABLE app_settings DROP COLUMN fidelity_pass_after_scan;",
@@ -493,7 +587,7 @@ fn migration_027_upgrades_a_pre_027_store_and_preserves_existing_state() {
     let latest = migrations.last().expect("migrations");
     assert_eq!(
         latest,
-        &(28, "028_fidelity_pass_after_scan".to_owned()),
+        &(29, "029_track_fidelity_finding_mask".to_owned()),
         "the upgrade lands on the newest migration"
     );
 
@@ -581,6 +675,10 @@ fn right_tool_active_round_trips_and_leaves_the_other_layout_columns_untouched()
 }
 
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one test walks the Ready, Silent and Failed row shapes with their masks"
+)]
 fn ready_silent_and_failed_passports_round_trip() {
     let (_dir, _path, mut store, _changes) = open_store();
     let paths = [
@@ -590,12 +688,20 @@ fn ready_silent_and_failed_passports_round_trip() {
     ];
     seed_tracks(&mut store, &paths);
 
-    let ready = TrackFidelity {
+    // The facts derive a non-zero mask (clipping: 12 samples over 0.999 FS),
+    // so the round-trip must carry it rather than lose it to the default 0.
+    let ready = masked(TrackFidelity {
         computed_at_nanos: 1_700_000_002_000_000_000,
         ..ready_row(paths[0], full_facts())
-    };
+    });
     let silent = silent_row(paths[1]);
     let failed = failed_row(paths[2], "decode failed: unsupported codec", 0, 0);
+    assert_ne!(ready.finding_mask, 0, "the Ready fixture derives a mask");
+    assert_eq!(
+        failed.finding_mask,
+        1 << 6,
+        "a Failed row stores the Unreadable bit (6)"
+    );
     store
         .upsert_fidelity_batch(&[ready.clone(), silent.clone(), failed.clone()])
         .expect("the batch commits");
@@ -605,6 +711,11 @@ fn ready_silent_and_failed_passports_round_trip() {
         .expect("reading ready works")
         .expect("ready exists");
     assert_eq!(read_ready, ready, "Ready rows round-trip every fact column");
+    assert_eq!(
+        read_ready.finding_mask,
+        expected_mask(&read_ready),
+        "the stored mask is the one the pure rules derive"
+    );
     assert!(read_ready.facts.is_some());
     assert!(read_ready.error.is_none());
 
@@ -615,6 +726,10 @@ fn ready_silent_and_failed_passports_round_trip() {
     assert_eq!(
         read_silent, silent,
         "Silent rows round-trip with no signal numbers"
+    );
+    assert_eq!(
+        read_silent.finding_mask, 0,
+        "the silent fixture carries no finding"
     );
     let facts = read_silent.facts.expect("Silent facts are present");
     assert_eq!(facts.loudness_lufs, None);
@@ -636,6 +751,11 @@ fn ready_silent_and_failed_passports_round_trip() {
         .expect("reading failed works")
         .expect("failed exists");
     assert_eq!(read_failed, failed);
+    assert_eq!(
+        read_failed.finding_mask,
+        1 << 6,
+        "Failed rows round-trip the Unreadable bit"
+    );
     assert!(read_failed.facts.is_none(), "Failed rows carry no facts");
     assert_eq!(
         read_failed.error.as_deref(),
@@ -819,10 +939,10 @@ fn batch_upsert_is_atomic_and_an_empty_batch_is_a_no_op() {
     assert_eq!(generation.current(), 0);
     assert!(drain_changes(&changes_rx).is_empty());
 
-    let first_a = TrackFidelity {
+    let first_a = masked(TrackFidelity {
         analysis_version: 1,
         ..ready_row(path_a, full_facts())
-    };
+    });
     store
         .upsert_fidelity_batch(std::slice::from_ref(&first_a))
         .expect("one row commits");
@@ -834,10 +954,10 @@ fn batch_upsert_is_atomic_and_an_empty_batch_is_a_no_op() {
     );
 
     // A batch whose second row has no Track rolls the whole batch back.
-    let replacement_a = TrackFidelity {
+    let replacement_a = masked(TrackFidelity {
         analysis_version: 2,
         ..ready_row(path_a, silent_facts())
-    };
+    });
     let err = store
         .upsert_fidelity_batch(&[replacement_a.clone(), ready_row(missing, full_facts())])
         .expect_err("a missing Track fails the whole batch");
@@ -1003,13 +1123,14 @@ fn coverage_counts_current_version_rows_once_and_derives_unanalyzed() {
     ];
     seed_tracks(&mut store, &paths);
     let rows = [
-        ready_row(paths[0], full_facts()),
+        // A flagged Ready row: its full facts carry clipping evidence.
+        masked(ready_row(paths[0], full_facts())),
         ready_row(paths[1], full_facts()),
         silent_row(paths[2]),
         failed_row(paths[3], "decode failed", 0, 0),
         TrackFidelity {
             analysis_version: FIDELITY_ANALYSIS_VERSION + 1,
-            ..ready_row(paths[5], full_facts())
+            ..masked(ready_row(paths[5], full_facts()))
         },
     ];
     store
@@ -1026,9 +1147,11 @@ fn coverage_counts_current_version_rows_once_and_derives_unanalyzed() {
             ready: 2,
             silent: 1,
             failed: 1,
+            flagged: 2,
             unanalyzed: 2,
         },
-        "the missing row and the stale-version row both count as unanalyzed"
+        "only the masked Ready row and the Failed row are flagged: the failed \
+         row counts in both failed and flagged, the stale-version row in neither"
     );
     assert_eq!(
         coverage.total,
@@ -1045,9 +1168,10 @@ fn coverage_counts_current_version_rows_once_and_derives_unanalyzed() {
             ready: 1,
             silent: 0,
             failed: 0,
+            flagged: 1,
             unanalyzed: 5,
         },
-        "only rows at the requested version count"
+        "only rows at the requested version count, flagged included"
     );
 
     let empty = store
@@ -1060,6 +1184,7 @@ fn coverage_counts_current_version_rows_once_and_derives_unanalyzed() {
             ready: 0,
             silent: 0,
             failed: 0,
+            flagged: 0,
             unanalyzed: 6,
         }
     );
@@ -1080,7 +1205,7 @@ fn stamps_return_only_current_version_rows_by_track_id() {
         TrackFidelity {
             source_len: 111,
             source_mtime_nanos: 222,
-            ..ready_row(paths[0], full_facts())
+            ..masked(ready_row(paths[0], full_facts()))
         },
         TrackFidelity {
             source_len: 333,
@@ -1096,7 +1221,7 @@ fn stamps_return_only_current_version_rows_by_track_id() {
             analysis_version: FIDELITY_ANALYSIS_VERSION + 1,
             source_len: 777,
             source_mtime_nanos: 888,
-            ..ready_row(paths[3], full_facts())
+            ..masked(ready_row(paths[3], full_facts()))
         },
     ];
     store
@@ -1162,7 +1287,7 @@ fn coverage_follows_cascade_removal_and_clear_library() {
     seed_tracks(&mut store, &paths);
     store
         .upsert_fidelity_batch(&[
-            ready_row(paths[0], full_facts()),
+            masked(ready_row(paths[0], full_facts())),
             silent_row(paths[1]),
             failed_row(paths[2], "decode failed", 0, 0),
         ])
@@ -1176,6 +1301,7 @@ fn coverage_follows_cascade_removal_and_clear_library() {
             ready: 1,
             silent: 1,
             failed: 1,
+            flagged: 2,
             unanalyzed: 1,
         }
     );
@@ -1195,9 +1321,10 @@ fn coverage_follows_cascade_removal_and_clear_library() {
             ready: 0,
             silent: 0,
             failed: 1,
+            flagged: 1,
             unanalyzed: 1,
         },
-        "removing a Track removes both its total and its Passport contribution"
+        "removing a Track drops its flagged contribution through the cascade"
     );
 
     assert_eq!(
@@ -1283,10 +1410,10 @@ fn fidelity_generation_and_notice_are_isolated_from_library_and_playlist_mutatio
     seed_tracks(&mut store, &[kept]);
     assert_eq!(library_gen.current(), 5);
     assert_eq!(drain_changes(&changes_rx), vec![StoreChanged::Library(5)]);
-    let second = TrackFidelity {
+    let second = masked(TrackFidelity {
         analysis_version: 2,
         ..ready_row(kept, full_facts())
-    };
+    });
     store
         .upsert_fidelity_batch(std::slice::from_ref(&second))
         .expect("second fidelity batch commits");

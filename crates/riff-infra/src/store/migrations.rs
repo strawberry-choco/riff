@@ -711,4 +711,16 @@ const MIGRATIONS: &[Migration] = &[
         sql: "ALTER TABLE app_settings
           ADD COLUMN fidelity_pass_after_scan INTEGER NOT NULL DEFAULT 0 CHECK (fidelity_pass_after_scan IN (0, 1));",
     },
+    Migration {
+        version: 29,
+        name: "029_track_fidelity_finding_mask",
+        // The finding mask every Passport carries beside its facts: the OR
+        // of the finding-kind bits the Fidelity Pass computed at write time,
+        // 0 when nothing fired. The same add-a-column precedent as
+        // migrations 018/019/021/022/026/027/028; existing rows default to
+        // 0 and become stale at the analysis-version bump, so the next
+        // library-wide pass rewrites them with their mask — there is no
+        // mask backfill that skips the analyzer.
+        sql: "ALTER TABLE track_fidelity ADD COLUMN finding_mask INTEGER NOT NULL DEFAULT 0;",
+    },
 ];

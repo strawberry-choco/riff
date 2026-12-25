@@ -365,16 +365,19 @@ fn fidelity_pass_card(model: Stored<UiModel>, state: UiState) -> AnyElement {
 }
 
 /// The Fidelity coverage line: `No tracks in the library` when empty,
-/// otherwise analyzed (`ready + silent`) of total with failed separate.
+/// otherwise analyzed (`ready + silent`) of total with failed and flagged
+/// counts beside it. A failed Track counts in both numbers: its analysis
+/// failed and the pass flagged it.
 fn fidelity_coverage_line(coverage: &FidelityCoverage) -> String {
     if coverage.total == 0 {
         return "No tracks in the library".to_owned();
     }
     format!(
-        "{} of {} tracks analyzed \u{b7} {} failed",
+        "{} of {} tracks analyzed \u{b7} {} failed \u{b7} {} flagged",
         format_count(coverage.ready + coverage.silent),
         format_count(coverage.total),
-        format_count(coverage.failed)
+        format_count(coverage.failed),
+        format_count(coverage.flagged)
     )
 }
 

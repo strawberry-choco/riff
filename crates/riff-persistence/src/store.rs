@@ -1773,12 +1773,20 @@ pub trait LibraryQueryStore {
 /// down by outcome. `total = ready + silent + failed + unanalyzed`; every
 /// Track with no row at the requested `analysis_version` counts as
 /// `unanalyzed`.
+///
+/// `flagged` is independent of that part invariant: it counts
+/// current-version rows a Fidelity Pass flagged — a non-zero finding mask or
+/// a failed analysis — so a Failed Track counts in both `failed` and
+/// `flagged`, while unanalyzed and stale-version rows never count here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct FidelityCoverage {
     pub total: usize,
     pub ready: usize,
     pub silent: usize,
     pub failed: usize,
+    /// Current-version rows with a non-zero finding mask or a failed
+    /// analysis.
+    pub flagged: usize,
     pub unanalyzed: usize,
 }
 

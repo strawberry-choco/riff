@@ -16,7 +16,7 @@ use riff_persistence::fidelity::{FidelityFacts, FidelityStatus, IntegrityOutcome
 /// The analysis version stamped on every Fidelity Passport row this build
 /// produces. A stored row at another version is treated as unanalyzed; bump
 /// this whenever a measurement rule, a finding rule, or a threshold changes.
-pub const FIDELITY_ANALYSIS_VERSION: u32 = 1;
+pub const FIDELITY_ANALYSIS_VERSION: u32 = 2;
 
 // --- Gate 0 calibrated thresholds -------------------------------------------
 //
@@ -1125,7 +1125,7 @@ mod tests {
     // --- Analysis version ---
 
     #[test]
-    fn analysis_version_stays_at_1_until_ticket_04() {
-        assert_eq!(FIDELITY_ANALYSIS_VERSION, 1);
+    fn analysis_version_is_2_with_the_finding_mask() {
+        assert_eq!(FIDELITY_ANALYSIS_VERSION, 2);
     }
 }

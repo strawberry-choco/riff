@@ -10646,7 +10646,7 @@ mod fidelity_reads_tests {
     use riff_backend::app::views::{SessionViews, TrackFidelityRead};
     use riff_backend::domain::TrackId;
     use riff_infra::store::SqliteStore;
-    use riff_library::app::fidelity::FIDELITY_ANALYSIS_VERSION;
+    use riff_library::app::fidelity::{FIDELITY_ANALYSIS_VERSION, Finding};
     use riff_persistence::fidelity::{
         AudioCodec, FidelityFacts, FidelityStatus, IntegrityOutcome, TrackFidelity,
     };
@@ -10753,6 +10753,7 @@ mod fidelity_reads_tests {
             source_mtime_nanos: 1_700_000_000_000_000_000,
             status: FidelityStatus::Ready,
             error: None,
+            finding_mask: 1, // Clipped (bit 0): the fixture's facts carry clipping evidence.
             facts: Some(FidelityFacts {
                 codec: AudioCodec::Flac,
                 sample_rate: 96_000,
@@ -10786,6 +10787,7 @@ mod fidelity_reads_tests {
             source_mtime_nanos: 1_700_000_000_000_000_000,
             status: FidelityStatus::Silent,
             error: None,
+            finding_mask: 0,
             facts: Some(FidelityFacts {
                 codec: AudioCodec::Pcm,
                 sample_rate: 44_100,
@@ -10821,6 +10823,22 @@ mod fidelity_reads_tests {
             error: Some(error.to_string()),
             facts: None,
             computed_at_nanos: 2,
+            finding_mask: 1 << 6, // Unreadable (bit 6).
+        }
+    }
+
+    /// The read the views derive for `row`: findings come from the pure
+    /// rules over the row's status, facts, and error.
+    fn read_of(row: &TrackFidelity) -> TrackFidelityRead {
+        TrackFidelityRead {
+            findings: riff_library::app::fidelity::findings(
+                &riff_library::app::fidelity::FindingInput {
+                    status: row.status,
+                    facts: row.facts.as_ref(),
+                    error: row.error.as_deref(),
+                },
+            ),
+            row: row.clone(),
         }
     }
 
@@ -10868,12 +10886,9 @@ mod fidelity_reads_tests {
         let read = views
             .track_fidelity(&current.id)
             .expect("the current-version row is served");
-        assert_eq!(read, TrackFidelityRead { row: row.clone() });
+        assert_eq!(read, read_of(&row));
         assert_eq!(reads.load(Ordering::SeqCst), 2);
-        assert_eq!(
-            views.track_fidelity(&current.id),
-            Some(TrackFidelityRead { row: row.clone() })
-        );
+        assert_eq!(views.track_fidelity(&current.id), Some(read_of(&row)));
         assert_eq!(
             reads.load(Ordering::SeqCst),
             2,
@@ -10911,15 +10926,9 @@ mod fidelity_reads_tests {
         let (fidelity, reads, fail_reads) = CountingFidelityStore::new(store.clone());
         let views = views_over(&store, fidelity);
 
-        assert_eq!(
-            views.track_fidelity(&target.id),
-            Some(TrackFidelityRead { row: row.clone() })
-        );
+        assert_eq!(views.track_fidelity(&target.id), Some(read_of(&row)));
         assert_eq!(reads.load(Ordering::SeqCst), 1);
-        assert_eq!(
-            views.track_fidelity(&target.id),
-            Some(TrackFidelityRead { row: row.clone() })
-        );
+        assert_eq!(views.track_fidelity(&target.id), Some(read_of(&row)));
         assert_eq!(reads.load(Ordering::SeqCst), 1, "same revision cached");
 
         assert!(
@@ -10930,7 +10939,7 @@ mod fidelity_reads_tests {
         );
         assert_eq!(
             views.track_fidelity(&target.id),
-            Some(TrackFidelityRead { row: row.clone() }),
+            Some(read_of(&row)),
             "the same Passport row is still current after a Library move"
         );
         assert_eq!(
@@ -10938,10 +10947,7 @@ mod fidelity_reads_tests {
             2,
             "a Library generation change refetches the read"
         );
-        assert_eq!(
-            views.track_fidelity(&target.id),
-            Some(TrackFidelityRead { row: row.clone() })
-        );
+        assert_eq!(views.track_fidelity(&target.id), Some(read_of(&row)));
         assert_eq!(reads.load(Ordering::SeqCst), 2);
 
         let replacement = failed_row(&target.id.0, FIDELITY_ANALYSIS_VERSION, "decode failed");
@@ -10950,9 +10956,7 @@ mod fidelity_reads_tests {
             .expect("replacement row commits");
         assert_eq!(
             views.track_fidelity(&target.id),
-            Some(TrackFidelityRead {
-                row: replacement.clone()
-            })
+            Some(read_of(&replacement))
         );
         assert_eq!(
             reads.load(Ordering::SeqCst),
@@ -10961,9 +10965,7 @@ mod fidelity_reads_tests {
         );
         assert_eq!(
             views.track_fidelity(&target.id),
-            Some(TrackFidelityRead {
-                row: replacement.clone()
-            })
+            Some(read_of(&replacement))
         );
         assert_eq!(reads.load(Ordering::SeqCst), 3);
 
@@ -10981,17 +10983,13 @@ mod fidelity_reads_tests {
         fail_reads.store(false, Ordering::SeqCst);
         assert_eq!(
             views.track_fidelity(&target.id),
-            Some(TrackFidelityRead {
-                row: after_error.clone()
-            }),
+            Some(read_of(&after_error)),
             "the next call retries after the failed read"
         );
         assert_eq!(reads.load(Ordering::SeqCst), 5);
         assert_eq!(
             views.track_fidelity(&target.id),
-            Some(TrackFidelityRead {
-                row: after_error.clone()
-            })
+            Some(read_of(&after_error))
         );
         assert_eq!(
             reads.load(Ordering::SeqCst),
@@ -11031,6 +11029,7 @@ mod fidelity_reads_tests {
             ready: 1,
             silent: 1,
             failed: 1,
+            flagged: 2,
             unanalyzed: 1,
         };
         assert_eq!(views.fidelity_coverage(), expected);
@@ -11069,6 +11068,7 @@ mod fidelity_reads_tests {
             ready: 2,
             silent: 2,
             failed: 0,
+            flagged: 2,
             unanalyzed: 0,
         };
         assert_eq!(
@@ -11112,6 +11112,7 @@ mod fidelity_reads_tests {
             ready: 1,
             silent: 0,
             failed: 0,
+            flagged: 1,
             unanalyzed: 1,
         };
         assert_eq!(
@@ -11149,11 +11150,75 @@ mod fidelity_reads_tests {
                 ready: 1,
                 silent: 1,
                 failed: 0,
+                flagged: 1,
                 unanalyzed: 0,
             },
             "the next call after the healed store retries the refetch"
         );
         assert_eq!(reads.load(Ordering::SeqCst), 4);
+    }
+
+    /// The read seam derives findings with the pure rules: Ready rows carry
+    /// the findings their facts support, Silent rows stay empty, Failed rows
+    /// carry exactly `Unreadable` with the stored reason, and a stale-version
+    /// row is still not served at all.
+    #[test]
+    fn track_fidelity_read_derives_findings_from_the_stored_row() {
+        let (_dir, mut store) = open_scratch();
+        let ready = probe_track("/music/fidelity/findings-ready.flac", "Ready");
+        let silent = probe_track("/music/fidelity/findings-silent.flac", "Silent");
+        let failed = probe_track("/music/fidelity/findings-failed.flac", "Failed");
+        let stale = probe_track("/music/fidelity/findings-stale.flac", "Stale");
+        store
+            .apply_scan_batch(&[ready.clone(), silent.clone(), failed.clone(), stale.clone()])
+            .expect("seed tracks");
+        let ready_stored = ready_row(&ready.id.0, FIDELITY_ANALYSIS_VERSION);
+        let silent_stored = silent_row(&silent.id.0, FIDELITY_ANALYSIS_VERSION);
+        let failed_stored = failed_row(
+            &failed.id.0,
+            FIDELITY_ANALYSIS_VERSION,
+            "decode failed: gone",
+        );
+        let stale_row = ready_row(&stale.id.0, FIDELITY_ANALYSIS_VERSION + 1);
+        store
+            .upsert_fidelity_batch(&[
+                ready_stored.clone(),
+                silent_stored.clone(),
+                failed_stored.clone(),
+                stale_row,
+            ])
+            .expect("passports commit");
+        let views = views_over(&store, CountingFidelityStore::new(store.clone()).0);
+
+        let read = views.track_fidelity(&ready.id).expect("ready row served");
+        assert_eq!(read.row, ready_stored);
+        assert_eq!(
+            read.findings,
+            vec![Finding::Clipped {
+                samples: 12,
+                runs: 2,
+            }],
+            "the Ready fixture's facts support exactly the Clipped finding"
+        );
+
+        let read = views.track_fidelity(&silent.id).expect("silent row served");
+        assert_eq!(read.row, silent_stored);
+        assert_eq!(read.findings, vec![], "a silent row carries no findings");
+
+        let read = views.track_fidelity(&failed.id).expect("failed row served");
+        assert_eq!(read.row, failed_stored);
+        assert_eq!(
+            read.findings,
+            vec![Finding::Unreadable {
+                reason: "decode failed: gone".to_owned(),
+            }],
+            "a failed row carries exactly Unreadable with the stored reason"
+        );
+
+        assert!(
+            views.track_fidelity(&stale.id).is_none(),
+            "a stale-version row is still not served, findings or otherwise"
+        );
     }
 
     #[test]

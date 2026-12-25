@@ -829,7 +829,7 @@ const INSPECTOR_ROW_IDS: FidelityRowIds = FidelityRowIds {
 /// The Fidelity section's rows for one Track, from the current Passport when
 /// the read seam supplies one and from the scanned Track facts otherwise.
 fn fidelity_rows(read: Option<TrackFidelityRead>, track: &Track) -> Vec<FidelityRow> {
-    let Some(TrackFidelityRead { row }) = read else {
+    let Some(TrackFidelityRead { row, .. }) = read else {
         return unanalyzed_rows(track);
     };
     match (row.status, row.facts) {

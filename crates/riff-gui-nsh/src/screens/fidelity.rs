@@ -93,7 +93,7 @@ pub fn inspect_track(model: Stored<UiModel>, state: UiState, track_id: TrackId) 
         state.fidelity_inspect.set(FidelityInspectView::Idle);
         return;
     }
-    let Some(TrackFidelityRead { row }) = read else {
+    let Some(TrackFidelityRead { row, .. }) = read else {
         // No current Passport, including a stale-version row: analyze, show
         // the analyzing state, and let the row landing request the inspector.
         submit_analysis(model, state, track_id);
@@ -173,7 +173,7 @@ fn body(model: Stored<UiModel>, state: UiState) -> AnyElement {
     let duration = scene.as_ref().map(|scene| scene.duration_secs);
     let content: AnyElement = if analyzing {
         analyzing_block(palette).into_element()
-    } else if let Some(TrackFidelityRead { row }) = read {
+    } else if let Some(TrackFidelityRead { row, .. }) = read {
         let TrackFidelity {
             status,
             facts,

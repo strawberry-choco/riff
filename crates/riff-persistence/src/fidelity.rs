@@ -231,4 +231,8 @@ pub struct TrackFidelity {
     pub facts: Option<FidelityFacts>,
     /// When the row was computed, in UTC epoch nanoseconds.
     pub computed_at_nanos: i64,
+    /// The OR of the finding-kind bits the row carries: bit 0 `Clipped`
+    /// through bit 5 `PossibleInflatedBitDepth`, bit 6 `Unreadable` on a
+    /// `Failed` row. `0` when nothing fired.
+    pub finding_mask: u64,
 }

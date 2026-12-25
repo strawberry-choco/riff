@@ -18,7 +18,7 @@
 //! `riff-backend`; this crate owns only the command, the report, and the
 //! rule set over the ports it consumes.
 
-use crate::app::fidelity::FIDELITY_ANALYSIS_VERSION;
+use crate::app::fidelity::{FIDELITY_ANALYSIS_VERSION, FindingInput, finding_mask};
 use crate::app::traits::{FidelityAnalyzer, FidelitySourceStamps, SourceStamp, TrackAnalysis};
 use riff_persistence::fidelity::{FidelityStatus, TrackFidelity};
 use riff_persistence::store::{FidelityStore, LibraryQueryStore};
@@ -54,6 +54,9 @@ pub struct FidelityReport {
     pub skipped: usize,
     /// Tracks whose analysis produced a stored `Failed` row.
     pub failed: usize,
+    /// Tracks whose stored row carries a non-zero finding mask or a failed
+    /// analysis, so a Failed Track counts in both `failed` and `flagged`.
+    pub flagged: usize,
     /// Whether the pass stopped at a cancellation check.
     pub cancelled: bool,
     /// The first failure's reason, for the outcome report.
@@ -249,6 +252,9 @@ impl FidelityPass {
                         FidelityStatus::Ready | FidelityStatus::Silent => report.analyzed += 1,
                         FidelityStatus::Failed => report.failed += 1,
                     }
+                    if row.finding_mask != 0 || row.status == FidelityStatus::Failed {
+                        report.flagged += 1;
+                    }
                 }
                 batch.clear();
                 true
@@ -290,7 +296,12 @@ impl FidelityPass {
                     .fidelity_store
                     .upsert_fidelity_batch(std::slice::from_ref(&row))
                 {
-                    Ok(()) => report.analyzed += 1,
+                    Ok(()) => {
+                        report.analyzed += 1;
+                        if row.finding_mask != 0 {
+                            report.flagged += 1;
+                        }
+                    }
                     Err(error) => report.record_failure(error.to_string()),
                 }
             }
@@ -318,6 +329,7 @@ impl FidelityPass {
         {
             Ok(()) => {
                 report.failed += 1;
+                report.flagged += 1;
                 report.record_failure(reason);
             }
             Err(error) => report.record_failure(error.to_string()),
@@ -325,7 +337,8 @@ impl FidelityPass {
     }
 }
 
-/// Build one `Ready` or `Silent` row with the analysis facts and stamp.
+/// Build one `Ready` or `Silent` row with the analysis facts, stamp, and the
+/// finding mask the pure rules derive from the status and facts.
 fn ready_row(id: &TrackId, stamp: SourceStamp, analysis: TrackAnalysis) -> TrackFidelity {
     debug_assert!(
         matches!(
@@ -334,6 +347,11 @@ fn ready_row(id: &TrackId, stamp: SourceStamp, analysis: TrackAnalysis) -> Track
         ),
         "the analyzer returns only Ready or Silent"
     );
+    let finding_mask = finding_mask(&FindingInput {
+        status: analysis.status,
+        facts: Some(&analysis.facts),
+        error: None,
+    });
     TrackFidelity {
         path: id.clone(),
         analysis_version: FIDELITY_ANALYSIS_VERSION,
@@ -343,17 +361,23 @@ fn ready_row(id: &TrackId, stamp: SourceStamp, analysis: TrackAnalysis) -> Track
         error: None,
         facts: Some(analysis.facts),
         computed_at_nanos: now_nanos(),
+        finding_mask,
     }
 }
 
-/// Build one `Failed` row with no facts and the failure reason. The caller
-/// records the reason on its report.
+/// Build one `Failed` row with no facts, the failure reason, and the
+/// `Unreadable` mask bit. The caller records the reason on its report.
 fn failed_row(
     id: &TrackId,
     source_len: u64,
     source_mtime_nanos: i64,
     reason: String,
 ) -> TrackFidelity {
+    let finding_mask = finding_mask(&FindingInput {
+        status: FidelityStatus::Failed,
+        facts: None,
+        error: Some(&reason),
+    });
     TrackFidelity {
         path: id.clone(),
         analysis_version: FIDELITY_ANALYSIS_VERSION,
@@ -363,6 +387,7 @@ fn failed_row(
         error: Some(reason),
         facts: None,
         computed_at_nanos: now_nanos(),
+        finding_mask,
     }
 }
 
@@ -380,6 +405,7 @@ fn now_nanos() -> i64 {
 mod tests {
     use super::*;
     use crate::app::errors::LibraryError;
+    use crate::app::fidelity::Finding;
     use crate::app::traits::{SourceStamp, TrackAnalysis};
     use riff_persistence::errors::StoreError;
     use riff_persistence::fidelity::{AudioCodec, FidelityFacts, IntegrityOutcome, TrackFidelity};
@@ -728,6 +754,7 @@ mod tests {
             error: None,
             facts: Some(facts()),
             computed_at_nanos: 42,
+            finding_mask: 0,
         };
         let store = FakeStore::default();
         store.seed(existing);
@@ -914,6 +941,7 @@ mod tests {
             error: None,
             facts: Some(facts()),
             computed_at_nanos: 1,
+            finding_mask: 0,
         }
     }
 
@@ -1192,6 +1220,10 @@ mod tests {
             error: Some("old decode error".to_string()),
             facts: None,
             computed_at_nanos: 1,
+            finding_mask: Finding::Unreadable {
+                reason: String::new(),
+            }
+            .mask_bit(),
         });
         let (analyzer, analyze_calls) = FakeAnalyzer::always(Ok(analysis(FidelityStatus::Ready)));
         let (stamps, _stamp_calls) = FakeStamps::ok(10, 20);
@@ -1286,6 +1318,189 @@ mod tests {
         assert_eq!(store.batches()[0].len(), 3);
         assert!(store.row("music/t02.flac").is_some());
         assert!(store.row("music/t03.flac").is_none());
+    }
+
+    /// Clipping evidence the default `facts()` does not carry: 412 samples in
+    /// 7 runs above the clip threshold, so `ready_row` derives a non-zero mask
+    /// (bit 0 `Clipped`) and the row is flagged.
+    fn flagged_facts() -> FidelityFacts {
+        FidelityFacts {
+            clipped_samples: 412,
+            clipped_runs: 7,
+            ..facts()
+        }
+    }
+
+    #[test]
+    fn ready_and_silent_rows_store_the_mask_the_rules_derive() {
+        let (analyzer, _calls) = FakeAnalyzer::per_path(|path| {
+            let mut result = analysis(FidelityStatus::Ready);
+            result.facts = match path.to_string_lossy().as_ref() {
+                "music/clean.flac" => facts(),
+                "music/clipped.flac" => flagged_facts(),
+                _ => unreachable!("only two paths are wired"),
+            };
+            Ok(result)
+        });
+        let (stamps, _stamp_calls) = FakeStamps::ok(10, 20);
+        let store = FakeStore::default();
+        let pass = wired(
+            analyzer,
+            stamps,
+            library_wide_of(&["music/clean.flac", "music/clipped.flac"]),
+            store.clone(),
+        );
+
+        let report = run_wide(&pass, false);
+
+        assert_eq!(report.analyzed, 2);
+        assert_eq!(report.flagged, 1, "only the clipped row is flagged");
+        let clean = store.row("music/clean.flac").expect("clean row stored");
+        assert_eq!(clean.finding_mask, 0, "no evidence, no mask bits");
+        let clipped = store.row("music/clipped.flac").expect("row stored");
+        assert_eq!(
+            clipped.finding_mask,
+            1 << 0,
+            "the mask is the Clipped bit, derived from the stored facts"
+        );
+        assert_eq!(
+            clipped.facts.as_ref().map(|facts| facts.clipped_samples),
+            Some(412),
+            "the stored facts are the mask's evidence"
+        );
+    }
+
+    #[test]
+    fn a_silent_row_stores_a_zero_mask() {
+        let (analyzer, _calls) = FakeAnalyzer::always(Ok(analysis(FidelityStatus::Silent)));
+        let (stamps, _stamp_calls) = FakeStamps::ok(10, 20);
+        let store = FakeStore::default();
+        let pass = wired(
+            analyzer,
+            stamps,
+            library_of(&["music/silent.flac"]),
+            store.clone(),
+        );
+
+        let report = run_track(&pass, "music/silent.flac");
+
+        assert_eq!(report.analyzed, 1);
+        assert_eq!(report.flagged, 0);
+        let row = store.row("music/silent.flac").expect("row stored");
+        assert_eq!(row.status, FidelityStatus::Silent);
+        assert_eq!(row.finding_mask, 0, "silence is evidence of nothing");
+    }
+
+    #[test]
+    fn a_failed_row_stores_the_unreadable_bit_and_counts_flagged() {
+        let (analyzer, _calls) = FakeAnalyzer::always(Err(LibraryError::Fidelity(
+            "music/a.flac: decode failed: bad header".to_string(),
+        )));
+        let (stamps, _stamp_calls) = FakeStamps::ok(10, 20);
+        let store = FakeStore::default();
+        let pass = wired(
+            analyzer,
+            stamps,
+            library_of(&["music/a.flac"]),
+            store.clone(),
+        );
+
+        let report = run_track(&pass, "music/a.flac");
+
+        assert_eq!(report.analyzed, 0);
+        assert_eq!(report.failed, 1);
+        assert_eq!(
+            report.flagged, 1,
+            "a Failed row counts in both failed and flagged"
+        );
+        let row = store.row("music/a.flac").expect("failed row stored");
+        assert_eq!(row.status, FidelityStatus::Failed);
+        assert_eq!(row.facts, None);
+        assert_eq!(
+            row.error.as_deref(),
+            Some("Fidelity error: music/a.flac: decode failed: bad header")
+        );
+        assert_eq!(
+            row.finding_mask,
+            1 << 6,
+            "the Unreadable bit is derived from Failed plus the reason"
+        );
+    }
+
+    #[test]
+    fn a_targeted_command_writes_the_mask_for_a_flagged_ready_row() {
+        let (analyzer, _calls) = FakeAnalyzer::always(Ok(TrackAnalysis {
+            status: FidelityStatus::Ready,
+            facts: flagged_facts(),
+        }));
+        let (stamps, _stamp_calls) = FakeStamps::ok(10, 20);
+        let store = FakeStore::default();
+        let pass = wired(
+            analyzer,
+            stamps,
+            library_of(&["music/a.flac"]),
+            store.clone(),
+        );
+
+        let report = run_track(&pass, "music/a.flac");
+
+        assert_eq!(report.analyzed, 1);
+        assert_eq!(report.flagged, 1);
+        let row = store.row("music/a.flac").expect("row stored");
+        assert_eq!(
+            row.finding_mask,
+            1 << 0,
+            "a targeted write carries the mask"
+        );
+    }
+
+    #[test]
+    fn a_version_1_passport_is_work_and_is_rewritten_at_the_new_version_with_its_mask() {
+        let store = FakeStore::default();
+        // A version-1 row at the current source stamp: coverage treats it as
+        // unanalyzed and the pass treats it as work.
+        store.seed(TrackFidelity {
+            path: TrackId("music/old.flac".to_string()),
+            analysis_version: FIDELITY_ANALYSIS_VERSION - 1,
+            source_len: 10,
+            source_mtime_nanos: 20,
+            status: FidelityStatus::Ready,
+            error: None,
+            facts: Some(flagged_facts()),
+            computed_at_nanos: 1,
+            finding_mask: 0,
+        });
+        let (analyzer, analyze_calls) = FakeAnalyzer::always(Ok(TrackAnalysis {
+            status: FidelityStatus::Ready,
+            facts: flagged_facts(),
+        }));
+        let (stamps, _stamp_calls) = FakeStamps::ok(10, 20);
+        let pass = wired(
+            analyzer,
+            stamps,
+            library_wide_of(&["music/old.flac"]),
+            store.clone(),
+        );
+
+        let report = run_wide(&pass, false);
+
+        assert_eq!(
+            report.skipped, 0,
+            "a stale-version row is work, never skipped as fresh"
+        );
+        assert_eq!(report.analyzed, 1);
+        assert_eq!(analyze_calls.lock().unwrap().len(), 1, "re-analyzed");
+        let row = store.row("music/old.flac").expect("row rewritten");
+        assert_eq!(
+            row.analysis_version, FIDELITY_ANALYSIS_VERSION,
+            "the rewrite stamps the current version"
+        );
+        assert_eq!(
+            row.finding_mask,
+            1 << 0,
+            "the rewritten row carries its mask; no analyzer-skipping backfill"
+        );
+        assert!(row.computed_at_nanos > 1, "the row was actually rewritten");
     }
 
     #[test]

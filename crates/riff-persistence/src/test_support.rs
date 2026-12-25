@@ -714,6 +714,8 @@ impl FingerprintQueryStore for StubFingerprintQueryStore {
 
 /// The coverage of a Passport row map at one analysis version: rows at every
 /// other version count as unanalyzed, and `total` counts every stored row.
+/// `flagged` counts current-version rows with a non-zero finding mask or a
+/// failed analysis, so a failed row counts in both `failed` and `flagged`.
 pub fn fidelity_coverage_of<S: std::hash::BuildHasher>(
     rows: &HashMap<TrackId, TrackFidelity, S>,
     analysis_version: u32,
@@ -730,6 +732,9 @@ pub fn fidelity_coverage_of<S: std::hash::BuildHasher>(
             FidelityStatus::Ready => coverage.ready += 1,
             FidelityStatus::Silent => coverage.silent += 1,
             FidelityStatus::Failed => coverage.failed += 1,
+        }
+        if row.finding_mask != 0 || row.status == FidelityStatus::Failed {
+            coverage.flagged += 1;
         }
     }
     coverage.unanalyzed = coverage.total - coverage.ready - coverage.silent - coverage.failed;

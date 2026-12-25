@@ -31,7 +31,7 @@ const SELECT_BY_PATH_SQL: &str = "SELECT path, analysis_version, source_len,
         channels, bit_depth, bitrate_bps, loudness_lufs, true_peak_dbtp,
         sample_peak_dbfs, loudness_range_lu, plr_lu, clipped_samples, clipped_runs,
         bandwidth_hz, edge_db_per_octave, dead_zone_share, effective_bit_depth,
-        expected_frames, decoded_frames, integrity, computed_at_nanos
+        expected_frames, decoded_frames, integrity, computed_at_nanos, finding_mask
  FROM track_fidelity WHERE path = ?1";
 
 /// One aggregate over every Library Track, left-joined to its Passport at the
@@ -41,7 +41,9 @@ const COVERAGE_SQL: &str = "SELECT
         COUNT(*),
         COALESCE(SUM(CASE WHEN f.status = 'ready' THEN 1 ELSE 0 END), 0),
         COALESCE(SUM(CASE WHEN f.status = 'silent' THEN 1 ELSE 0 END), 0),
-        COALESCE(SUM(CASE WHEN f.status = 'failed' THEN 1 ELSE 0 END), 0)
+        COALESCE(SUM(CASE WHEN f.status = 'failed' THEN 1 ELSE 0 END), 0),
+        COALESCE(SUM(
+            CASE WHEN f.finding_mask != 0 OR f.status = 'failed' THEN 1 ELSE 0 END), 0)
      FROM tracks t
      LEFT JOIN track_fidelity f
        ON f.path = t.path AND f.analysis_version = ?1";
@@ -57,9 +59,9 @@ const UPSERT_SQL: &str = "INSERT INTO track_fidelity (
         bit_depth, bitrate_bps, loudness_lufs, true_peak_dbtp, sample_peak_dbfs,
         loudness_range_lu, plr_lu, clipped_samples, clipped_runs, bandwidth_hz,
         edge_db_per_octave, dead_zone_share, effective_bit_depth, expected_frames,
-        decoded_frames, integrity, computed_at_nanos)
+        decoded_frames, integrity, computed_at_nanos, finding_mask)
      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
-        ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27)
+        ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28)
      ON CONFLICT(path) DO UPDATE SET
         analysis_version = excluded.analysis_version,
         source_len = excluded.source_len,
@@ -86,7 +88,8 @@ const UPSERT_SQL: &str = "INSERT INTO track_fidelity (
         expected_frames = excluded.expected_frames,
         decoded_frames = excluded.decoded_frames,
         integrity = excluded.integrity,
-        computed_at_nanos = excluded.computed_at_nanos";
+        computed_at_nanos = excluded.computed_at_nanos,
+        finding_mask = excluded.finding_mask";
 
 impl FidelityStore for SqliteStore {
     fn upsert_fidelity_batch(&self, rows: &[TrackFidelity]) -> Result<(), StoreError> {
@@ -117,11 +120,13 @@ impl FidelityStore for SqliteStore {
                     let ready = count_column(row, 1, "coverage.ready")?;
                     let silent = count_column(row, 2, "coverage.silent")?;
                     let failed = count_column(row, 3, "coverage.failed")?;
+                    let flagged = count_column(row, 4, "coverage.flagged")?;
                     Ok(FidelityCoverage {
                         total,
                         ready,
                         silent,
                         failed,
+                        flagged,
                         unanalyzed: total - ready - silent - failed,
                     })
                 })
@@ -221,6 +226,7 @@ fn upsert_fidelity_batch_in_tx(conn: &Connection, rows: &[TrackFidelity]) -> rus
             decoded_frames,
             integrity,
             row.computed_at_nanos,
+            int_param(row.finding_mask, "finding_mask")?,
         ])?;
     }
     Ok(())
@@ -256,6 +262,7 @@ fn decode_row(row: &Row<'_>) -> rusqlite::Result<TrackFidelity> {
         FidelityStatus::Ready | FidelityStatus::Silent => Some(decode_facts(row)?),
     };
     let computed_at_nanos: i64 = row.get(26)?;
+    let finding_mask = u64_column(row, 27, "finding_mask")?;
     Ok(TrackFidelity {
         path: TrackId(path),
         analysis_version,
@@ -265,6 +272,7 @@ fn decode_row(row: &Row<'_>) -> rusqlite::Result<TrackFidelity> {
         error,
         facts,
         computed_at_nanos,
+        finding_mask,
     })
 }
 

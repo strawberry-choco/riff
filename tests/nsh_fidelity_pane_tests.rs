@@ -122,6 +122,10 @@ fn row(
         error: error.map(str::to_owned),
         facts,
         computed_at_nanos: next_computed_at(),
+        finding_mask: match status {
+            FidelityStatus::Failed => 1 << 6, // Unreadable.
+            _ => 0,
+        },
     }
 }
 

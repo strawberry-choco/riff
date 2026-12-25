@@ -68,7 +68,7 @@ use crate::domain::{
     Album, Artist, GenreCount, MatchableField, Playlist, PlaylistId, SmartPlaylistKind, Track,
     TrackId,
 };
-use riff_library::app::fidelity::FIDELITY_ANALYSIS_VERSION;
+use riff_library::app::fidelity::{FIDELITY_ANALYSIS_VERSION, Finding, FindingInput, findings};
 use riff_library::app::projection::CountsProjection;
 use riff_persistence::fidelity::TrackFidelity;
 use riff_playback::app::projection::PlaybackProjection;
@@ -122,10 +122,13 @@ pub struct SidebarCounts {
 
 /// One Track's stored Fidelity Passport as the read seam serves it: present
 /// only when the row exists and its `analysis_version` matches
-/// [`FIDELITY_ANALYSIS_VERSION`].
+/// [`FIDELITY_ANALYSIS_VERSION`]. The findings are derived here with the
+/// pure rules from the row's status, facts, and error, so both the
+/// Properties section and the Fidelity pane read the same evidence.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TrackFidelityRead {
     pub row: TrackFidelity,
+    pub findings: Vec<Finding>,
 }
 
 /// The generation pair the Fidelity Passport read cache is keyed on.
@@ -1549,7 +1552,14 @@ impl SessionViews {
             Ok(row) => {
                 let read = row
                     .filter(|row| row.analysis_version == FIDELITY_ANALYSIS_VERSION)
-                    .map(|row| TrackFidelityRead { row });
+                    .map(|row| TrackFidelityRead {
+                        findings: findings(&FindingInput {
+                            status: row.status,
+                            facts: row.facts.as_ref(),
+                            error: row.error.as_deref(),
+                        }),
+                        row,
+                    });
                 self.fidelity_cache.store(stamp, id, read.clone());
                 read
             }

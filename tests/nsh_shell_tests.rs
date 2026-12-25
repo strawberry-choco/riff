@@ -10108,6 +10108,7 @@ fn FidelityCoverageProbeApp() -> impl IntoElement {
                         ready: 1_200,
                         silent: 4,
                         failed: 3,
+                        flagged: 3,
                         unanalyzed: 43,
                     });
                     fidelity_generation.bump();
@@ -10124,6 +10125,7 @@ fn FidelityCoverageProbeApp() -> impl IntoElement {
                         ready: 1_200,
                         silent: 4,
                         failed: 3,
+                        flagged: 3,
                         unanalyzed: 44,
                     });
                     library_generation.bump();
@@ -10167,10 +10169,16 @@ fn fidelity_pass_card_shows_the_description_and_refreshes_its_coverage() {
     wait_for_coverage(&mut app, "No tracks in the library");
 
     app.press("id:probe-fidelity-coverage").unwrap();
-    wait_for_coverage(&mut app, "1,204 of 1,250 tracks analyzed \u{b7} 3 failed");
+    wait_for_coverage(
+        &mut app,
+        "1,204 of 1,250 tracks analyzed \u{b7} 3 failed \u{b7} 3 flagged",
+    );
 
     app.press("id:probe-library-coverage").unwrap();
-    wait_for_coverage(&mut app, "1,204 of 1,251 tracks analyzed \u{b7} 3 failed");
+    wait_for_coverage(
+        &mut app,
+        "1,204 of 1,251 tracks analyzed \u{b7} 3 failed \u{b7} 3 flagged",
+    );
 }
 
 /// Settings → Advanced's Fidelity pass controls over a mock runtime whose

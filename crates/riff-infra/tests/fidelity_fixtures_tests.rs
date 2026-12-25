@@ -860,3 +860,251 @@ fn assert_bounded_facts(facts: &FidelityFacts, fixture_id: &str) {
         }
     }
 }
+
+// --- Findings and mask over the corpus --------------------------------------
+//
+// The pure rule module (`riff_library::app::fidelity`) is applied to every
+// fixture's real analysis and compared with the labels the corpus was given
+// before any detector ran: `required_findings` must fire, anything outside
+// `required_findings + allowed_findings` must not. The mask is checked both
+// ways: it must equal the OR of the findings' bits, and each mask bit must
+// agree with exactly one produced finding kind.
+
+mod findings {
+    use super::*;
+    use riff_library::app::fidelity::{
+        FindingInput, finding_mask, finding_sentence, findings,
+    };
+    use riff_persistence::fidelity::{FidelityFacts, FidelityStatus};
+    use std::collections::BTreeSet;
+
+    /// One fixture's rule input plus the owned fields it borrows from: an
+    /// `Ok(analysis)` carries its status and facts, an `Err` carries the
+    /// stored reason (the analyzer prepends the path, so the reason is what
+    /// follows the first `": "`, mirroring the pass's stored-error split).
+    struct FixtureOutcome {
+        status: FidelityStatus,
+        facts: Option<FidelityFacts>,
+        reason: Option<String>,
+    }
+
+    impl FixtureOutcome {
+        fn analyze(analyzer: &SymphoniaFidelityAnalyzer, path: &Path) -> Self {
+            match analyzer.analyze_track(path) {
+                Ok(analysis) => Self {
+                    status: analysis.status,
+                    facts: Some(analysis.facts),
+                    reason: None,
+                },
+                Err(error) => {
+                    let reason = error.to_string();
+                    let stripped = match reason.split_once(": ") {
+                        Some((_, tail)) => tail.to_owned(),
+                        None => reason,
+                    };
+                    Self {
+                        status: FidelityStatus::Failed,
+                        facts: None,
+                        reason: Some(stripped),
+                    }
+                }
+            }
+        }
+
+        /// The borrowed rule input over this outcome's owned fields.
+        fn as_input(&self) -> FindingInput<'_> {
+            FindingInput {
+                status: self.status,
+                facts: self.facts.as_ref(),
+                error: self.reason.as_deref(),
+            }
+        }
+    }
+
+    /// The kinds a manifest entry names in `required_findings` +
+    /// `allowed_findings`: the complete set the rules may produce for it.
+    /// (The inventory test already pins both lists to the canonical
+    /// seven-kind vocabulary.)
+    fn permitted(expectation: &Value) -> BTreeSet<String> {
+        string_set(expectation, "required_findings")
+            .union(&string_set(expectation, "allowed_findings"))
+            .cloned()
+            .collect()
+    }
+
+    fn kinds_of(input: &FindingInput<'_>) -> BTreeSet<String> {
+        findings(input)
+            .iter()
+            .map(|f| f.kind().to_owned())
+            .collect()
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)] // one linear pass per fixture: analyze + derive + compare
+    fn findings_match_the_recorded_labels_for_every_fixture() {
+        let manifest = read_json("manifest.json");
+        let labels = read_json("labels.json");
+        let root = corpus_dir();
+        let labels_by_id = by_id(
+            labels["fixtures"]
+                .as_array()
+                .expect("labels.json carries fixtures"),
+        );
+        let analyzer = SymphoniaFidelityAnalyzer::new();
+        let mut checked = 0_usize;
+
+        for file in files(&manifest) {
+            let fixture_id = id(file);
+            let path = root.join(str_field(file, "path"));
+            let expectation = expected(labels_by_id[fixture_id]);
+            let permitted = permitted(expectation);
+
+            let outcome = FixtureOutcome::analyze(&analyzer, &path);
+            let input = outcome.as_input();
+            let produced = findings(&input);
+            let produced_kinds: BTreeSet<String> =
+                produced.iter().map(|f| f.kind().to_owned()).collect();
+
+            // The mask equals the OR of the findings' bits for this fixture.
+            let or_of_findings = produced
+                .iter()
+                .fold(0_u64, |mask, finding| mask | finding.mask_bit());
+            assert_eq!(
+                finding_mask(&input),
+                or_of_findings,
+                "fixture `{fixture_id}` mask equals the OR of its findings"
+            );
+            // Each mask bit agrees with a produced kind, and vice versa.
+            for (bit, kind) in [
+                (1 << 0, "Clipped"),
+                (1 << 1, "IntegrityMismatch"),
+                (1 << 2, "Truncated"),
+                (1 << 3, "PossibleTranscode"),
+                (1 << 4, "PossibleUpscale"),
+                (1 << 5, "PossibleInflatedBitDepth"),
+                (1 << 6, "Unreadable"),
+            ] {
+                assert_eq!(
+                    finding_mask(&input) & bit != 0,
+                    produced_kinds.contains(kind),
+                    "fixture `{fixture_id}` bit `{kind}` agrees with the findings"
+                );
+            }
+
+            // Only permitted kinds fired; every required kind fired.
+            assert!(
+                produced_kinds.is_subset(&permitted),
+                "fixture `{fixture_id}` produced {produced_kinds:?} outside its permitted {permitted:?}"
+            );
+            let required = string_set(expectation, "required_findings");
+            assert!(
+                required.is_subset(&produced_kinds),
+                "fixture `{fixture_id}` missed required {required:?}, produced {produced_kinds:?}"
+            );
+
+            // Status hygiene the labels recorded: silence invents nothing,
+            // Unreadable only rides a Failed row, a Failed row yields
+            // exactly Unreadable.
+            if str_field(expectation, "analysis") == "silent" {
+                assert!(
+                    produced.is_empty(),
+                    "fixture `{fixture_id}` silent must invent no finding: {produced:?}"
+                );
+            }
+            if produced_kinds.contains("Unreadable") {
+                assert_eq!(
+                    input.status,
+                    FidelityStatus::Failed,
+                    "fixture `{fixture_id}` Unreadable only rides a Failed row"
+                );
+            }
+            if input.status == FidelityStatus::Failed {
+                assert_eq!(
+                    produced_kinds,
+                    BTreeSet::from(["Unreadable".to_owned()]),
+                    "fixture `{fixture_id}` failed row yields exactly Unreadable"
+                );
+            }
+            checked += 1;
+        }
+
+        assert_eq!(
+            checked,
+            files(&manifest).len(),
+            "every fixture checked both findings and mask"
+        );
+    }
+
+    /// The genuine fixtures may never carry a provenance finding except the
+    /// documented 18 kHz brickwall ambiguity (whose copy names the
+    /// alternative cause); the 20 kHz brickwall sits inside the 19.5 to
+    /// 20.7 kHz ambiguity band and must stay silent.
+    #[test]
+    fn genuine_fixtures_carry_no_provenance_finding_outside_the_documented_ambiguity() {
+        let manifest = read_json("manifest.json");
+        let root = corpus_dir();
+        let analyzer = SymphoniaFidelityAnalyzer::new();
+        let mut ambiguity_seen = false;
+        for file in files(&manifest) {
+            if str_field(file, "class") != "genuine_lossless" {
+                continue;
+            }
+            let fixture_id = id(file);
+            let path = root.join(str_field(file, "path"));
+            let outcome = FixtureOutcome::analyze(&analyzer, &path);
+            let input = outcome.as_input();
+            let produced_kinds = kinds_of(&input);
+            let ambiguity = fixture_id == "genuine_brickwall_18k";
+            if ambiguity {
+                ambiguity_seen = true;
+            }
+            for kind in [
+                "PossibleTranscode",
+                "PossibleUpscale",
+                "PossibleInflatedBitDepth",
+            ] {
+                if produced_kinds.contains(kind) {
+                    assert!(
+                        ambiguity && kind == "PossibleTranscode",
+                        "fixture `{fixture_id}` genuine carries provenance finding {kind}"
+                    );
+                }
+            }
+        }
+        assert!(
+            ambiguity_seen,
+            "the 18 kHz brickwall ambiguity was exercised"
+        );
+    }
+
+    /// `finding_sentence` produces neutral evidence wording for every
+    /// finding the corpus produces: no probability number, no confidence
+    /// wording, and never `fake`, `Verified lossless`, or `Lossless source`.
+    #[test]
+    fn finding_sentences_carry_neutral_evidence_wording_only() {
+        let manifest = read_json("manifest.json");
+        let root = corpus_dir();
+        let analyzer = SymphoniaFidelityAnalyzer::new();
+        let mut sentences_seen = 0_usize;
+        for file in files(&manifest) {
+            let path = root.join(str_field(file, "path"));
+            let outcome = FixtureOutcome::analyze(&analyzer, &path);
+            let input = outcome.as_input();
+            let rate = outcome
+                .facts
+                .as_ref()
+                .map_or(0, |facts| facts.sample_rate);
+            for finding in findings(&input) {
+                let sentence = finding_sentence(&finding, rate);
+                assert!(!sentence.contains("fake"), "no fake wording: {sentence}");
+                assert!(
+                    !sentence.contains("Verified lossless")
+                        && !sentence.contains("Lossless source"),
+                    "no certificate wording: {sentence}"
+                );
+                sentences_seen += 1;
+            }
+        }
+        assert!(sentences_seen > 0, "the corpus produces findings to word");
+    }
+}

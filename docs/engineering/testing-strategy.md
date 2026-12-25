@@ -72,6 +72,7 @@ Commands: run everything with `cargo test --all-targets`; run one crate's suite 
 - **Labels before measurement.** Every fixture's class label, known limits, and expected outcome semantics are committed as data in `labels.json` before any detector runs; labels are not moved to fit measurements.
 - **License-clean.** The audio and `generate_corpus.py` are original works authored for riff and dedicated to the public domain under CC0-1.0; no third-party recordings or samples are used.
 - **Integrity-pinned.** `manifest.json` records path/class/label/size/SHA-256 per fixture, and `fidelity_fixtures_tests.rs` pins the committed bytes, label coverage, and real-analyzer outcomes in CI because the corpus is checked in, not local-only.
+- **Findings calibrated against labels.** `fidelity_fixtures_tests.rs` also derives the Passport's `findings()` and `finding_mask()` (riff-library's pure rule module) on every fixture and compares them with the manifest's `required_findings`/`allowed_findings`: transcode, upscale, and padded-bit-depth fixtures produce their expected finding where the evidence supports it, no provenance finding fires on a genuine fixture outside its documented ambiguity, silent and short fixtures panic on nothing and invent no number, every verified/mismatch integrity matches, and the mask equals the OR of the findings' bits for all 27 fixtures. The calibration record is `.scratch/sound-quality-analyzer/gate-0.md`.
 
 ### Duplicate detection coverage
 

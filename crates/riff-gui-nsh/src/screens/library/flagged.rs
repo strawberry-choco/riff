@@ -5,10 +5,12 @@
 //!
 //! The shape is the Duplicates screen's: a header over the shared virtual
 //! Track rows, the rows read through the read seam's bounded-window
-//! projection ([`SessionViews::flagged_window`]) in the store's canonical
-//! path order, a `FlaggedView` signal the pump and the screen's own refresh
-//! effect both serve, and empty states chosen from the coverage. What it
-//! deliberately does not have: every destructive surface. The view offers
+//! projection
+//! ([`riff_backend::app::views::SessionViews::flagged_window`]) in the
+//! store's canonical path order, a `FlaggedView` signal the pump and the
+//! screen's own refresh effect both serve, and empty states chosen from
+//! the coverage. What it deliberately does not have: every destructive
+//! surface. The view offers
 //! no delete, rename, move or tag action — the rows' Track menu is the
 //! app's normal one — and no score, badge or severity colour anywhere:
 //! findings are facts, so the header and the empty states are ink and
@@ -27,6 +29,13 @@ use crate::theme::icons::Icon;
 use crate::theme::tokens;
 use crate::theme::type_roles::TypeRole;
 
+/// The coverage's analyzed total: `ready + silent`, the header line's own
+/// reading — a failed Track counts in `failed`, its own total, and never
+/// here. The header line and the empty states share this one derivation.
+fn analyzed(coverage: &FidelityCoverage) -> usize {
+    coverage.ready + coverage.silent
+}
+
 /// The coverage line: the four counts as separate totals, thousands grouped
 /// with commas — `3 flagged · 1,204 analyzed · 3 failed · 43 not analyzed`.
 /// Flagged is its own total, never "flagged of analyzed": a failed Track
@@ -37,7 +46,7 @@ pub fn coverage_line(coverage: &FidelityCoverage) -> String {
     format!(
         "{} flagged \u{b7} {} analyzed \u{b7} {} failed \u{b7} {} not analyzed",
         crate::screens::settings::advanced::format_count(coverage.flagged),
-        crate::screens::settings::advanced::format_count(coverage.ready + coverage.silent),
+        crate::screens::settings::advanced::format_count(analyzed(coverage)),
         crate::screens::settings::advanced::format_count(coverage.failed),
         crate::screens::settings::advanced::format_count(coverage.unanalyzed),
     )
@@ -74,8 +83,17 @@ pub fn screen(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl Into
     let empty = loading::or_empty(
         palette,
         viewport_height,
-        move || !state.flagged.get().loaded,
-        move || empty_block(model, state),
+        move || {
+            let view = state.flagged.get();
+            !view.loaded && !view.read_failed
+        },
+        move || {
+            if state.flagged.get().read_failed {
+                read_error_block(palette).into_element()
+            } else {
+                empty_block(model, state)
+            }
+        },
     );
     let listing = virtual_list(
         move || {
@@ -162,9 +180,8 @@ fn empty_block(model: Stored<UiModel>, state: UiState) -> AnyElement {
         )
         .into_element();
     }
-    let analyzed = coverage.ready + coverage.silent + coverage.failed;
-    if analyzed == 0 {
-        // Nothing was measured: do not claim there are no flags.
+    if analyzed(&coverage) == 0 {
+        // Nothing analyzed yet: do not claim there are no flags.
         return empty_state::state_with_action(
             palette,
             "No Tracks analyzed yet",
@@ -205,4 +222,25 @@ fn empty_block(model: Stored<UiModel>, state: UiState) -> AnyElement {
     // failed and the projection kept its last good window. The header
     // already says what the coverage is; the listing answers nothing here.
     view().into_element()
+}
+
+/// The read-error state: the coverage read failed and nothing was ever
+/// cached, so the listing has no page to keep and the header no facts. A
+/// muted-ink block in the empty slot with no control of its own; the next
+/// read that answers clears it.
+fn read_error_block(palette: Signal<crate::theme::Palette>) -> impl IntoElement {
+    view()
+        .flex_1()
+        .flex_col()
+        .test_id("flagged-read-error")
+        .child(empty_state::state_with_glyph(
+            palette,
+            Icon::TriangleAlert,
+            "The Flagged list couldn't be read",
+            || {
+                "The store didn't answer and no earlier page is kept. The listing retries on \
+                 the next Library or Fidelity change."
+                    .to_owned()
+            },
+        ))
 }

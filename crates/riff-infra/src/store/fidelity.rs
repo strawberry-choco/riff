@@ -36,45 +36,58 @@ const SELECT_BY_PATH_SQL: &str = "SELECT path, analysis_version, source_len,
         expected_frames, decoded_frames, integrity, computed_at_nanos, finding_mask
  FROM track_fidelity WHERE path = ?1";
 
+/// The flagged predicate, spelled once: a current-version Passport is
+/// flagged when it carries a Finding or its analysis failed. Both
+/// statements alias `track_fidelity` as `f`, so the coverage aggregate and
+/// the review page's `EXISTS` subquery splice this one text and the count
+/// and the rows cannot disagree.
+const FLAGGED_PREDICATE_SQL: &str = "f.finding_mask != 0 OR f.status = 'failed'";
+
 /// One aggregate over every Library Track, left-joined to its Passport at the
 /// requested version so a stale-version row counts as unanalyzed and each
-/// Track is counted once.
-const COVERAGE_SQL: &str = "SELECT
+/// Track is counted once. The flagged aggregate splices
+/// [`FLAGGED_PREDICATE_SQL`].
+fn coverage_sql() -> String {
+    format!(
+        "SELECT
         COUNT(*),
         COALESCE(SUM(CASE WHEN f.status = 'ready' THEN 1 ELSE 0 END), 0),
         COALESCE(SUM(CASE WHEN f.status = 'silent' THEN 1 ELSE 0 END), 0),
         COALESCE(SUM(CASE WHEN f.status = 'failed' THEN 1 ELSE 0 END), 0),
         COALESCE(SUM(
-            CASE WHEN f.finding_mask != 0 OR f.status = 'failed' THEN 1 ELSE 0 END), 0)
+            CASE WHEN ({FLAGGED_PREDICATE_SQL}) THEN 1 ELSE 0 END), 0)
      FROM tracks t
      LEFT JOIN track_fidelity f
-       ON f.path = t.path AND f.analysis_version = ?1";
+       ON f.path = t.path AND f.analysis_version = ?1"
+    )
+}
 
 /// Every current-version Passport's freshness stamp, without loading facts.
 const STAMPS_SQL: &str = "SELECT path, analysis_version, source_len,
         source_mtime_nanos
  FROM track_fidelity WHERE analysis_version = ?1";
 /// One page of the flagged review list: the track rows whose Passport at
-/// `?1` is flagged. The flagged predicate is spelled character-for-character
-/// like [`COVERAGE_SQL`]'s flagged aggregate, so the count and the rows can
-/// never disagree; [`track_columns_lit!`] is spliced unqualified because the
-/// outer `FROM` names only `tracks t` — a JOIN would leave both tables'
-/// `path` column ambiguous, so the flagged predicate lives in a correlated
-/// `EXISTS` subquery over the Passport instead. [`track_from_row`] reads the
-/// spliced columns positionally.
-const FLAGGED_PAGE_SQL: &str = concat!(
-    "SELECT ",
-    track_columns_lit!(),
-    " FROM tracks t
+/// `?1` is flagged. The flagged predicate is [`FLAGGED_PREDICATE_SQL`] —
+/// the one text [`coverage_sql`]'s flagged aggregate splices too — so the
+/// count and the rows can never disagree; [`track_columns_lit!`] is spliced
+/// unqualified because the outer `FROM` names only `tracks t` — a JOIN
+/// would leave both tables' `path` column ambiguous, so the flagged
+/// predicate lives in a correlated `EXISTS` subquery over the Passport
+/// instead. [`track_from_row`] reads the spliced columns positionally.
+fn flagged_page_sql() -> String {
+    format!(
+        "SELECT {} FROM tracks t
      WHERE EXISTS (
           SELECT 1 FROM track_fidelity f
           WHERE f.path = t.path
             AND f.analysis_version = ?1
-            AND (f.finding_mask != 0 OR f.status = 'failed')
+            AND ({FLAGGED_PREDICATE_SQL})
         )
      ORDER BY t.path ASC
-     LIMIT ?2 OFFSET ?3"
-);
+     LIMIT ?2 OFFSET ?3",
+        track_columns_lit!()
+    )
+}
 
 const UPSERT_SQL: &str = "INSERT INTO track_fidelity (
         path, analysis_version, source_len, source_mtime_nanos,
@@ -137,7 +150,7 @@ impl FidelityStore for SqliteStore {
 
     fn fidelity_coverage(&self, analysis_version: u32) -> Result<FidelityCoverage, StoreError> {
         self.with_connection(|conn| {
-            conn.prepare_cached(COVERAGE_SQL)?
+            conn.prepare_cached(&coverage_sql())?
                 .query_row([i64::from(analysis_version)], |row| {
                     let total = count_column(row, 0, "coverage.total")?;
                     let ready = count_column(row, 1, "coverage.ready")?;
@@ -189,7 +202,7 @@ impl FidelityStore for SqliteStore {
         limit: usize,
     ) -> Result<Vec<Track>, StoreError> {
         self.with_connection(|conn| {
-            let mut stmt = conn.prepare_cached(FLAGGED_PAGE_SQL)?;
+            let mut stmt = conn.prepare_cached(&flagged_page_sql())?;
             let rows = stmt.query_map(
                 params![
                     i64::from(analysis_version),

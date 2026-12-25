@@ -498,6 +498,17 @@ impl NavView {
             .and_then(OpenedList::as_custom_list)
             .cloned()
     }
+
+    /// Whether the Flagged Tracks review stands as the Library tab's stage:
+    /// the open slot names it and Advanced mode is on. The one gate the
+    /// branch table, the focus shape and the focused-row verbs share, so an
+    /// open review whose Advanced mode turned off reads as no open list
+    /// everywhere — the Library's own listing takes the rows back and no
+    /// verb targets a row it does not paint.
+    #[must_use]
+    pub fn flagged_open(&self, advanced: bool) -> bool {
+        self.open.as_ref().is_some_and(OpenedList::is_flagged) && advanced
+    }
 }
 
 /// Re-read the Library session's view fields into the nav mirror — the write a
@@ -961,30 +972,41 @@ impl Default for DuplicateView {
 }
 
 /// The Flagged Tracks review's header facts as the last read left them: the
-/// four coverage counters and whether that read has landed. The rows are
-/// the listing's own dynamic reads through the flagged projection — a
-/// signal of row handles would only duplicate what the projection already
-/// caches — so this view carries the header alone. `loaded` gates the
-/// loading block: a failed first read keeps the spinner, never a
-/// default-coverage empty state.
+/// four coverage counters, whether that read has landed, and whether the
+/// last attempt failed with nothing ever cached. The rows are the listing's
+/// own dynamic reads through the flagged projection — a signal of row
+/// handles would only duplicate what the projection already caches — so
+/// this view carries the header alone. Before the first read lands the
+/// view is the loading block; a failed first read is the screen's
+/// read-error state, never the spinner and never a default-coverage empty
+/// state.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct FlaggedView {
     pub coverage: FidelityCoverage,
     pub loaded: bool,
+    /// The last read failed and nothing was ever cached: the listing slot
+    /// shows the read-error state instead of the loading block.
+    pub read_failed: bool,
 }
 
 /// Refresh the Flagged review's header facts through the read seam: the
-/// coverage when the store answered (fresh or its last good cache),
-/// `loaded = false` when nothing was ever cached, so the screen's loading
-/// block holds until a real read lands. Shared by the pump (the view's own
+/// coverage when the store answered (fresh or its last good cache), or the
+/// failed state when the store did not answer and nothing was ever cached —
+/// so the screen's loading block holds only until a read lands and a failed
+/// first read shows the error state. Shared by the pump (the view's own
 /// freshness) and the screen's mount refresh (the first paint's read).
 pub(crate) fn refresh_flagged_view(views: &mut SessionViews) -> FlaggedView {
     match views.try_flagged_coverage() {
         Some(coverage) => FlaggedView {
             coverage,
             loaded: true,
+            read_failed: false,
         },
-        None => FlaggedView::default(),
+        None => FlaggedView {
+            coverage: FidelityCoverage::default(),
+            loaded: false,
+            read_failed: true,
+        },
     }
 }
 

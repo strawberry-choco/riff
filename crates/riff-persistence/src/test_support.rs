@@ -713,6 +713,15 @@ impl FingerprintQueryStore for StubFingerprintQueryStore {
     }
 }
 
+/// The flagged predicate over typed rows, the store adapter's
+/// `FLAGGED_PREDICATE_SQL` in Rust form: a Passport row is flagged when it
+/// carries a Finding or its analysis failed. The coverage stub and the stub
+/// `flagged_page` both read it, so the stub's count and rows agree the way
+/// the store's do.
+fn is_flagged(row: &TrackFidelity) -> bool {
+    row.finding_mask != 0 || row.status == FidelityStatus::Failed
+}
+
 /// The coverage of a Passport row map at one analysis version: rows at every
 /// other version count as unanalyzed, and `total` counts every stored row.
 /// `flagged` counts current-version rows with a non-zero finding mask or a
@@ -734,7 +743,7 @@ pub fn fidelity_coverage_of<S: std::hash::BuildHasher>(
             FidelityStatus::Silent => coverage.silent += 1,
             FidelityStatus::Failed => coverage.failed += 1,
         }
-        if row.finding_mask != 0 || row.status == FidelityStatus::Failed {
+        if is_flagged(row) {
             coverage.flagged += 1;
         }
     }
@@ -786,7 +795,7 @@ pub fn minimal_flagged_track(path: &TrackId) -> Track {
 ///
 /// The failure knobs stand a suite's reads up: a shell probe can fail the
 /// flagged page (the projection keeps its last good window) or every read
-/// (a fresh view holds the loading block), then recover, exactly as a
+/// (a fresh view holds the read-error state), then recover, exactly as a
 /// store that stops answering mid-session does.
 #[derive(Clone, Default)]
 pub struct StubFidelityStore {
@@ -915,7 +924,7 @@ impl FidelityStore for StubFidelityStore {
         let mut flagged: Vec<Track> = rows
             .values()
             .filter(|row| row.analysis_version == analysis_version)
-            .filter(|row| row.finding_mask != 0 || row.status == FidelityStatus::Failed)
+            .filter(|row| is_flagged(row))
             .map(|row| minimal_flagged_track(&row.path))
             .collect();
         flagged.sort_by(|a, b| a.id.0.cmp(&b.id.0));

@@ -1644,10 +1644,10 @@ impl SessionViews {
     /// The flagged coverage read with its failure left visible: `Some` when
     /// the store answered (fresh or the both-generations cache's last good
     /// answer), `None` when the store failed and nothing was ever cached.
-    /// The review screen's loading gate — a failed first read must stay the
-    /// loading block, not paint the default coverage as an empty-library
-    /// answer — and no second query path: the same cached read
-    /// [`Self::flagged_coverage`] serves.
+    /// The review screen's read-error gate — a failed first read with
+    /// nothing cached shows the error state, never the default coverage as
+    /// an empty-library answer — and no second query path: the same cached
+    /// read [`Self::flagged_coverage`] serves.
     #[must_use]
     pub fn try_flagged_coverage(&self) -> Option<FidelityCoverage> {
         match fresh_coverage(

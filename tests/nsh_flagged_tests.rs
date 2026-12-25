@@ -4,16 +4,18 @@
 //! header's four separate totals, the row set (unanalyzed and clean rows
 //! stay out, failed rows show), the four empty states, the shared row's
 //! selection, Properties, Fidelity-pane update, double-press play and Track
-//! menu with no destructive surface of the view's own, the loading block,
-//! and the read error that keeps the previous page.
+//! menu with no destructive surface of the view's own, the read-error state
+//! when a first read fails with nothing cached, and the read error that
+//! keeps the previous page.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crossbeam_channel::unbounded;
 use nsh_base::button;
 use nsh_core::prelude::*;
+use nsh_core::{MountItem, NodeId};
 use nsh_engine::{EngineConfig, Root};
 use nsh_testing::Headless;
 use riff_backend::app::StubThumbnailCache;
@@ -389,6 +391,71 @@ fn flagged_row_count(app: &Headless) -> usize {
     app.screen().count("id:track-row").unwrap_or(0)
 }
 
+/// The traversal ring's observed border per view: the last recorded top
+/// border colours, keyed by node — the shell suite's ring probe, local so
+/// this probe can assert where the cursor stands.
+struct ObservedBorders {
+    colors: [u32; 4],
+}
+
+type BorderMap = Arc<Mutex<HashMap<NodeId, ObservedBorders>>>;
+
+fn border_observer(app: &mut Headless) -> BorderMap {
+    let borders = BorderMap::default();
+    let sink = Arc::clone(&borders);
+    app.observe(move |_step, batch| {
+        let mut map = sink.lock_or_recover();
+        for item in &batch.items {
+            if let MountItem::ViewStyle { id, style } = item {
+                map.insert(
+                    *id,
+                    ObservedBorders {
+                        colors: style.borders.colors.map(|color| color.0),
+                    },
+                );
+            }
+        }
+    });
+    borders
+}
+
+fn ring_color(palette: riff_gui_nsh::theme::Palette) -> u32 {
+    nsh_core::Color::from(palette.focus_ring).0
+}
+
+fn top_border(borders: &BorderMap, id: NodeId) -> u32 {
+    borders
+        .lock_or_recover()
+        .get(&id)
+        .map_or(0, |borders| borders.colors[0])
+}
+
+/// Every test id under `root` (itself included) in the laid-out tree: the
+/// marked nodes a row's subtree mounts, read through the tree's parent
+/// links rather than the source.
+fn subtree_test_ids(screen: &nsh_testing::Screen, root: NodeId) -> BTreeSet<String> {
+    let nodes = screen.layout_nodes();
+    let parents: HashMap<NodeId, NodeId> =
+        nodes.iter().map(|node| (node.id, node.parent)).collect();
+    let mut ids = BTreeSet::new();
+    for node in &nodes {
+        let Some(test_id) = &node.test_id else {
+            continue;
+        };
+        let mut at = node.id;
+        while at != root && at != nsh_core::ROOT_ID {
+            match parents.get(&at) {
+                Some(&parent) if parent != at => at = parent,
+                _ => break,
+            }
+        }
+        if at == root {
+            ids.insert(test_id.to_string());
+        }
+    }
+    ids
+}
+
 /// Wait for the text view `selector` names to hold `expected`. Selectors do
 /// not match a view against itself after `>>`, so a text view's own copy is
 /// read from its laid-out node rather than searched inside itself.
@@ -528,6 +595,45 @@ fn advanced_off_returns_an_open_flagged_view_to_all_tracks() {
     app.wait_for("id:track-list").unwrap();
     app.wait_for_gone("id:nav-flagged-tracks", Duration::from_secs(5))
         .unwrap();
+
+    // The traversal shape agrees with the stage the fallback paints: the
+    // open Flagged slot with Advanced mode off is no flagged stage, so
+    // stepping into the stage lands the cursor on the flat listing's rows
+    // — never a flagged row the stage does not paint.
+    app.wait_for("id:track-row").unwrap();
+    // Properties opens before the walk so the Enter readout is the
+    // selection's, not the pane's own placeholder.
+    app.press("id:rail-tab-properties").unwrap();
+    app.wait_for("id:inspector").unwrap();
+    let borders = border_observer(&mut app);
+    let ring = ring_color(riff_gui_nsh::theme::Palette::dark());
+    // Twelve Downs from nothing: the eleven chrome slots (Stop is
+    // Advanced-only and no toast stands) then the left rail's first tab.
+    for _ in 0..=11 {
+        app.press_key("down").unwrap();
+    }
+    app.press_key("right").unwrap();
+    app.press_key("right").unwrap();
+    let first_row = app
+        .screen()
+        .id("id:track-list >> id:track-row >> nth=0")
+        .expect("the flat listing's first row is the cursor's landing");
+    assert_eq!(
+        top_border(&borders, first_row),
+        ring,
+        "the traversal lands on the flat listing's row, never a flagged row"
+    );
+    // Enter on the focused row keeps the flat listing's own select verb:
+    // the row's selected band paints and Properties reads the selection.
+    app.press_key("enter").unwrap();
+    app.wait_for("id:inspector >> text:Probe Alpha").unwrap();
+    assert!(
+        app.screen()
+            .view_style("id:track-list >> id:track-row >> nth=0")
+            .unwrap()
+            .is_some_and(|style| style.background_color.is_some()),
+        "Enter on the focused flat row selects it"
+    );
 
     // Re-enabling Advanced mode restores the review that stayed open:
     // same stage, same `OpenedList::Flagged`.
@@ -756,21 +862,58 @@ fn a_failing_flagged_read_keeps_the_previous_page() {
 }
 
 #[test]
-fn an_unread_view_shows_the_loading_block_until_a_read_lands() {
+fn a_failed_first_read_shows_the_error_state_not_the_loading_block() {
     let mut app = start_probe();
-    // Every Fidelity read fails from the start: no coverage ever lands, so
-    // the fresh view must paint the loading block, never an empty state
-    // that would claim a measured answer.
+    // Every Fidelity read fails from the start: no coverage ever lands, and
+    // a read was attempted and failed, so the listing slot must show the
+    // read-error state — never the loading block of a read still in flight
+    // and never an empty state that would claim a measured answer.
     app.press("id:probe-fail-all").unwrap();
     open_flagged(&mut app);
-    app.wait_for("id:loading-state").unwrap();
+    app.wait_for("id:flagged-read-error").unwrap();
+    assert!(
+        !app.screen().matches("id:loading-state").unwrap_or(false),
+        "a failed read is not the loading block"
+    );
 
-    // The reads recover: the first landed read swaps the loading block for
-    // the state the coverage calls for.
+    // The reads recover: the first landed read swaps the error state for
+    // the state the coverage calls for and the error clears.
     app.press("id:probe-unfail-all").unwrap();
     app.wait_for("text:No Tracks analyzed yet").unwrap();
-    app.wait_for_gone("id:loading-state", Duration::from_secs(5))
+    app.wait_for_gone("id:flagged-read-error", Duration::from_secs(5))
         .unwrap();
+    assert!(
+        !app.screen().matches("id:loading-state").unwrap_or(false),
+        "a landed read is not the loading block either"
+    );
+}
+
+#[test]
+fn a_read_error_clears_and_the_rows_render_once_a_read_succeeds() {
+    let mut app = start_probe();
+    app.press("id:probe-fail-all").unwrap();
+    // The Passport is stored while only the reads fail, so the first read
+    // that lands has a flagged row to answer with.
+    app.press("id:probe-seed-lossy-alpha").unwrap();
+    open_flagged(&mut app);
+    app.wait_for("id:flagged-read-error").unwrap();
+    assert_eq!(flagged_row_count(&app), 0, "no page was ever read");
+
+    app.press("id:probe-unfail-all").unwrap();
+    app.wait_for("id:flagged-tracks").unwrap();
+    app.wait_for("id:track-row").unwrap();
+    assert_eq!(flagged_row_count(&app), 1, "the flagged row renders");
+    wait_text(
+        &mut app,
+        "id:flagged-coverage",
+        "1 flagged \u{b7} 1 analyzed \u{b7} 0 failed \u{b7} 0 not analyzed",
+    );
+    assert!(
+        !app.screen()
+            .matches("id:flagged-read-error")
+            .unwrap_or(false),
+        "the landed read clears the error state"
+    );
 }
 
 #[test]
@@ -978,14 +1121,14 @@ fn the_view_offers_no_destructive_control_in_any_state() {
 
     let mut app = start_probe();
 
-    // Loading, before any read lands: nothing mounted but the spinner.
+    // A failed first read: the read-error state, nothing destructive.
     app.press("id:probe-fail-all").unwrap();
     advanced_on(&mut app);
     app.press("id:nav-flagged-tracks").unwrap();
-    app.wait_for("id:loading-state").unwrap();
+    app.wait_for("id:flagged-read-error").unwrap();
     assert!(
         !destructive(app.screen()),
-        "the loading state offers no destructive surface"
+        "the read-error state offers no destructive surface"
     );
 
     // The nothing-analyzed state: its one control points at Settings.
@@ -1031,6 +1174,53 @@ fn the_view_offers_no_destructive_control_in_any_state() {
     assert!(
         !destructive(app.screen()),
         "the empty-library state offers no destructive surface"
+    );
+}
+
+/// A flagged row is the shared Track row: the same Library-mode anatomy an
+/// All Tracks row mounts — no score, badge or status node rides it — and
+/// its empty roster of extra markers is structural, not a colour-string
+/// grep: the two rows' laid-out test-id subtrees are the same set.
+#[test]
+fn flagged_rows_are_the_shared_track_row_with_no_badge_or_status_node() {
+    let mut app = start_probe();
+    app.press("id:probe-seed-lossy-alpha").unwrap();
+    open_flagged(&mut app);
+    app.wait_for("id:flagged-tracks").unwrap();
+    app.wait_for("id:flagged-tracks >> id:track-row").unwrap();
+    let flagged_row = app
+        .screen()
+        .id("id:flagged-tracks >> id:track-row >> nth=0")
+        .unwrap();
+    let flagged = subtree_test_ids(app.screen(), flagged_row);
+    for shared in [
+        "track-row",
+        "row-favorite",
+        "row-cover",
+        "row-title",
+        "row-artist",
+        "row-album",
+        "row-playing-slot",
+        "row-duration",
+    ] {
+        assert!(
+            flagged.contains(shared),
+            "the flagged row mounts the shared row's {shared}, got {flagged:?}"
+        );
+    }
+
+    // The reference: the same row component in the All Tracks listing.
+    app.press("id:nav-all-tracks").unwrap();
+    app.wait_for("id:track-list").unwrap();
+    app.wait_for("id:track-list >> id:track-row").unwrap();
+    let flat_row = app
+        .screen()
+        .id("id:track-list >> id:track-row >> nth=0")
+        .unwrap();
+    let flat = subtree_test_ids(app.screen(), flat_row);
+    assert_eq!(
+        flagged, flat,
+        "a flagged row is the shared Track row: no extra badge, score or status node"
     );
 }
 

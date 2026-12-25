@@ -165,10 +165,11 @@ pub(crate) fn shape(state: &UiState) -> Shape {
                     // The Flagged review is the Library tab's single-column
                     // listing while it stands: its rows keep the track
                     // verbs, so they answer the cursor like the flat
-                    // listing's. An open Flagged view that Advanced mode
-                    // turned off fell back to the browse stage and reads it
-                    // through `stage_of` below.
-                    if matches!(nav.open, Some(OpenedList::Flagged)) {
+                    // listing's. The gate is the branch table's
+                    // (`NavView::flagged_open`): an open Flagged view that
+                    // Advanced mode turned off fell back to the browse
+                    // stage, and this shape reads the same plan it paints.
+                    if nav.flagged_open(flags.advanced_mode) {
                         return Shape {
                             chrome: chrome_slots(
                                 flags.advanced_mode,

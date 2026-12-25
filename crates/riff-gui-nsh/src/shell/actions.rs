@@ -170,7 +170,12 @@ pub(crate) fn row(
     // through the list's own read and takes its own verbs, one arm each.
     // The Flagged review is a shared-Track listing like them: its focused
     // row resolves through the flagged read and keeps the standard track
-    // verbs through the normal track-row path.
+    // verbs through the normal track-row path — while Advanced mode holds.
+    // The gate is the branch table's and the focus shape's
+    // (`NavView::flagged_open`), so an open review whose Advanced mode
+    // turned off is no open list here either: the browse stage's verbs
+    // below serve the stage it fell back to.
+    let advanced = state.settings.get_untracked().flags.advanced_mode;
     if column == 0 {
         match nav.open.as_ref() {
             Some(crate::model::OpenedList::Playlist(id)) => {
@@ -185,19 +190,41 @@ pub(crate) fn row(
                 crate::screens::smart_playlists::custom_entry_verb(model, state, id, row, verb);
                 return;
             }
-            Some(crate::model::OpenedList::Flagged) => {
+            Some(crate::model::OpenedList::Flagged) if nav.flagged_open(advanced) => {
                 if let Some(track) = model.with(|m| m.rt.session_views.flagged_window(row)) {
                     track_verb(model, &track, verb);
                 }
                 return;
             }
-            None => {}
+            // An open review with Advanced mode off is no open list: the
+            // browse stage's verbs below serve the stage it fell back to.
+            Some(crate::model::OpenedList::Flagged) | None => {}
         }
     }
+    // An open Flagged review whose Advanced mode turned off fell through
+    // the match above: the Library's own stage stands. The stage helpers
+    // treat any open slot as "no stage", so the fallback reads the nav with
+    // the slot ignored — the stage the branch table and the focus shape
+    // both fell back to (`NavView::flagged_open`).
+    let settled;
+    let nav = if nav
+        .open
+        .as_ref()
+        .is_some_and(crate::model::OpenedList::is_flagged)
+        && !advanced
+    {
+        settled = crate::model::NavView {
+            open: None,
+            ..nav.clone()
+        };
+        &settled
+    } else {
+        &nav
+    };
     // The folder tree is its own single-column stage: a folder row's press
     // toggles the expansion and selects the folder, a track row keeps the
     // track verbs.
-    if crate::model::stage_of(&nav) == Some(StageKind::Folders) {
+    if crate::model::stage_of(nav) == Some(StageKind::Folders) {
         let targets = state.folder_targets.get_untracked();
         match targets.get(row) {
             // Enter and Space on a folder row are the row's press:
@@ -214,7 +241,7 @@ pub(crate) fn row(
         }
         return;
     }
-    if crate::model::stage_of(&nav).is_none() {
+    if crate::model::stage_of(nav).is_none() {
         return;
     }
     let plan =
@@ -254,7 +281,7 @@ pub(crate) fn row(
             )
             .len()
         {
-            if after == nav {
+            if after == *nav {
                 // The row was already the path's selection, so no nav write
                 // will run the normalize effect; move the cursor here.
                 focus.set(Some(target));

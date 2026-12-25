@@ -195,9 +195,8 @@ pub(crate) struct PumpCache {
     duplicate_groups: Option<Arc<[DuplicateGroupView]>>,
     duplicate_coverage: DuplicateCoverage,
     duplicate_scope: Option<DuplicateScope>,
-    /// The Flagged review's header facts the last tick read.
-    flagged_coverage: riff_backend::app::store::FidelityCoverage,
-    flagged_loaded: bool,
+    /// The Flagged review's header facts the last tick read and served.
+    flagged: Option<crate::model::FlaggedView>,
     /// The tag edit batch the last tick drained.
     pub(crate) tag: TagBatch,
 }
@@ -238,8 +237,7 @@ impl PumpCache {
             duplicate_groups: None,
             duplicate_coverage: DuplicateCoverage::default(),
             duplicate_scope: None,
-            flagged_coverage: riff_backend::app::store::FidelityCoverage::default(),
-            flagged_loaded: false,
+            flagged: None,
             tag: TagBatch::default(),
         }
     }
@@ -1282,9 +1280,8 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
     // re-read visible to a binding that must rebuild anyway.
     if flagged_view {
         let view = crate::model::refresh_flagged_view(&mut rt.session_views);
-        if cache.flagged_coverage != view.coverage || cache.flagged_loaded != view.loaded {
-            cache.flagged_coverage = view.coverage;
-            cache.flagged_loaded = view.loaded;
+        if cache.flagged.as_ref() != Some(&view) {
+            cache.flagged = Some(view.clone());
             outcome.flagged_view = Some(view);
         }
     }

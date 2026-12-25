@@ -840,6 +840,7 @@ fn select_library_target(
 /// until another row or Escape replaces it.
 fn open_flagged_review(model: Stored<UiModel>, state: UiState) {
     let previous = state.left_tab.get_untracked();
+    let switched = previous != LeftTab::Library;
     if previous == LeftTab::Library {
         crate::shell::tool_tabs::remember_library_view(state);
     }
@@ -851,16 +852,9 @@ fn open_flagged_review(model: Stored<UiModel>, state: UiState) {
     state.left_tab.set(LeftTab::Library);
     // The review is not a browse view: the tab's memory keeps whatever the
     // Library stage last showed (an all-tracks default when none stands).
-    if switched_from(previous) {
+    if switched {
         crate::shell::tool_tabs::persist_layout(model, state);
     }
-}
-
-/// Whether the tab switched and the layout must persist — the one-line test
-/// the selection writes share, named so the flagged arm reads like the
-/// others' `switched` locals.
-fn switched_from(previous: LeftTab) -> bool {
-    previous != LeftTab::Library
 }
 
 /// The shared "land on the Library view" reset, the egui frame's

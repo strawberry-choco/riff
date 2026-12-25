@@ -249,7 +249,7 @@ impl ShellBranch {
             LeftTab::Library => {
                 if nav.browse_mode == BrowseMode::Folders {
                     Self::Folders
-                } else if nav.open.as_ref().is_some_and(OpenedList::is_flagged) && advanced {
+                } else if nav.flagged_open(advanced) {
                     Self::Flagged
                 } else {
                     Self::Section(nav.library_section)

@@ -62,6 +62,35 @@ fn probe_button(id: &'static str, on_press: impl Fn() + 'static) -> impl IntoEle
     button().test_id(id).on_press(on_press).child(text(id))
 }
 
+/// The Library mutation port's removal, seen the way the store adapter's
+/// cascading one lands it: the query mock drops the row (its scan batch is
+/// the Library's own truth), the stub's Passport row cascades with it, the
+/// Library generation moves, and the Library change rides the real inbox.
+fn removal_button(
+    id: &'static str,
+    query: Arc<Mutex<MockLibraryQueryStore>>,
+    store: riff_persistence::test_support::StubFidelityStore,
+    change_tx: crossbeam_channel::Sender<StoreChanged>,
+    path: &'static str,
+) -> impl IntoElement {
+    probe_button(id, move || {
+        {
+            let mut mock = query.lock_or_recover();
+            mock.flat.retain(|track| track.id.0 != path);
+            mock.library.remove(&TrackId(path.to_owned()));
+            // The store's counts derive from the tracks table: a removal
+            // takes the row out of them the way a re-scan would.
+            mock.library_counts.tracks = mock.library_counts.tracks.saturating_sub(1);
+        }
+        store.remove_row(&TrackId(path.to_owned()));
+        let mock = query.lock_or_recover();
+        mock.generation.bump();
+        let generation = mock.generation.current();
+        drop(mock);
+        let _ = change_tx.send(StoreChanged::Library(generation));
+    })
+}
+
 fn seed_button(
     state: UiState,
     store: riff_persistence::test_support::StubFidelityStore,
@@ -234,6 +263,13 @@ fn probe(library_empty: bool) -> impl IntoElement {
             TrackId(ALPHA.to_owned()),
             ready_lossless,
         ))
+        .child(seed_button(
+            state,
+            store.clone(),
+            "probe-seed-clean-beta",
+            TrackId(BETA.to_owned()),
+            ready_lossless,
+        ))
         .child(probe_button("probe-fidelity-event", {
             let store = store.clone();
             let change_tx = change_tx.clone();
@@ -275,6 +311,20 @@ fn probe(library_empty: bool) -> impl IntoElement {
                 let _ = change_tx.send(StoreChanged::Fidelity(store.revision()));
             }
         }))
+        .child(removal_button(
+            "probe-remove-alpha",
+            Arc::clone(&query),
+            store.clone(),
+            change_tx.clone(),
+            ALPHA,
+        ))
+        .child(removal_button(
+            "probe-remove-beta",
+            Arc::clone(&query),
+            store.clone(),
+            change_tx,
+            BETA,
+        ))
         .child(probe_button("probe-read-sidebar", {
             move || {
                 let view = state.sidebar.get();
@@ -478,6 +528,13 @@ fn advanced_off_returns_an_open_flagged_view_to_all_tracks() {
     app.wait_for("id:track-list").unwrap();
     app.wait_for_gone("id:nav-flagged-tracks", Duration::from_secs(5))
         .unwrap();
+
+    // Re-enabling Advanced mode restores the review that stayed open:
+    // same stage, same `OpenedList::Flagged`.
+    app.press("id:probe-advanced-on").unwrap();
+    app.wait_for("id:nav-flagged-tracks").unwrap();
+    app.wait_for("id:flagged-stage").unwrap();
+    wait_nav_contains(&mut app, "Some(Flagged)");
 }
 
 #[test]
@@ -723,11 +780,22 @@ fn reanalysis_without_findings_drops_the_row() {
     open_flagged(&mut app);
     app.wait_for("id:flagged-tracks").unwrap();
     assert_eq!(flagged_row_count(&app), 1);
+    wait_text(
+        &mut app,
+        "id:flagged-coverage",
+        "1 flagged \u{b7} 1 analyzed \u{b7} 0 failed \u{b7} 0 not analyzed",
+    );
 
     // The same Track re-analyzed with no findings leaves the list on the
-    // next fidelity generation.
+    // next fidelity generation — and the header's flagged count drops with
+    // the row, one coverage read for both.
     app.press("id:probe-seed-clean-alpha").unwrap();
     app.press("id:probe-fidelity-event").unwrap();
+    wait_text(
+        &mut app,
+        "id:flagged-coverage",
+        "0 flagged \u{b7} 1 analyzed \u{b7} 0 failed \u{b7} 0 not analyzed",
+    );
     app.wait_for("text:No flagged Tracks").unwrap();
     app.wait_until(
         "the dropped row's listing to leave",
@@ -740,6 +808,230 @@ fn reanalysis_without_findings_drops_the_row() {
         },
     )
     .unwrap_or_else(|error| panic!("{error}"));
+}
+
+/// Removing a Track moves the Library generation the real store's cascading
+/// removal bumps: the Passport row goes with the Track (migration 027's
+/// `ON DELETE CASCADE`), so the flagged row and its coverage count both
+/// leave on the Library generation. The removal is fired the way the app's
+/// mutation port lands it — a `StoreChanged::Library` through the real
+/// event inbox beside the data change — so the screen's own refresh effect
+/// serves it.
+#[test]
+fn removing_a_track_updates_the_header_and_the_list_on_the_library_generation() {
+    let mut app = start_probe();
+    app.press("id:probe-seed-failed-beta").unwrap();
+    open_flagged(&mut app);
+    app.wait_for("id:flagged-tracks").unwrap();
+    assert_eq!(flagged_row_count(&app), 1);
+    wait_text(
+        &mut app,
+        "id:flagged-coverage",
+        "1 flagged \u{b7} 0 analyzed \u{b7} 1 failed \u{b7} 0 not analyzed",
+    );
+
+    // The removal through the mutation port: the row and the flagged count
+    // leave together on the Library generation.
+    app.press("id:probe-remove-beta").unwrap();
+    wait_text(
+        &mut app,
+        "id:flagged-coverage",
+        "0 flagged \u{b7} 0 analyzed \u{b7} 0 failed \u{b7} 0 not analyzed",
+    );
+    app.wait_until(
+        "the removed row's listing to leave",
+        Duration::from_secs(5),
+        |screen| {
+            screen
+                .layout_nodes()
+                .into_iter()
+                .all(|node| node.test_id.as_deref() != Some("track-row"))
+        },
+    )
+    .unwrap_or_else(|error| panic!("{error}"));
+    // The empty copy is the nothing-analyzed one — beta was the only
+    // analyzed row, so the view never claims a clean result over a Library
+    // it has not measured: the removed Track is not silently re-counted
+    // anywhere.
+    app.wait_for("text:No Tracks analyzed yet").unwrap();
+
+    // The Library pane's flagged count answers the same move.
+    wait_sidebar(&mut app, "sidebar tracks 4 flagged 0");
+}
+
+/// Selection and scroll survive rows leaving. A selected Track removed from
+/// the Library drops from the listing on the Library generation while the
+/// selection still names it; the Properties pane answers the ghost with its
+/// placeholder (never a readout of facts the Library no longer carries), a
+/// later re-analyzed-clean row leaves without touching the pane, and no
+/// traversal on the shrunk listing panics — the projection's `Ok(None)`
+/// past-the-end answer lands as a blank frame, then the count the listing
+/// sizes itself with drops.
+#[test]
+fn selection_and_scroll_survive_rows_leaving() {
+    let mut app = start_probe();
+    app.press("id:probe-seed-lossy-alpha").unwrap();
+    app.press("id:probe-seed-failed-beta").unwrap();
+    open_flagged(&mut app);
+    app.wait_for("id:flagged-tracks").unwrap();
+    assert_eq!(flagged_row_count(&app), 2);
+
+    // Select the first of the two flagged rows: the shared Properties
+    // readout follows the selection.
+    app.press("id:rail-tab-properties").unwrap();
+    app.wait_for("id:inspector").unwrap();
+    app.press("id:track-row >> nth=0").unwrap();
+    app.wait_for("id:inspector >> text:Probe Alpha").unwrap();
+
+    // Remove that row through the Library mutation port: the listing drops
+    // to the failed beta on the Library generation while the selection
+    // still names the removed Track.
+    app.press("id:probe-remove-alpha").unwrap();
+    app.wait_until(
+        "the selected row to leave the listing",
+        Duration::from_secs(5),
+        |screen| {
+            screen
+                .layout_nodes()
+                .into_iter()
+                .filter(|node| node.test_id.as_deref() == Some("track-row"))
+                .count()
+                == 1
+        },
+    )
+    .unwrap_or_else(|error| panic!("{error}"));
+    wait_text(
+        &mut app,
+        "id:flagged-coverage",
+        "1 flagged \u{b7} 0 analyzed \u{b7} 1 failed \u{b7} 0 not analyzed",
+    );
+
+    // The Properties pane shows no ghost readout: the placeholder, never
+    // facts the Library no longer carries.
+    app.wait_for("id:inspector-placeholder").unwrap();
+    assert!(
+        !app.screen()
+            .matches("id:inspector >> text:Probe Alpha")
+            .unwrap_or(false),
+        "no readout of the removed selection"
+    );
+
+    // The row that shifted into index 0 is the beta that remains: the
+    // listing re-resolved, not a stale window.
+    app.wait_for("id:track-row >> nth=0 >> text:beta").unwrap();
+
+    // A past-the-end traversal on the shrunk listing neither panics nor
+    // resurrects a row: the engine's window request for an index past the
+    // count answers blank (`Ok(None)`), so the removed row never repaints.
+    for nth in 1..3 {
+        assert_eq!(
+            app.screen()
+                .count(&format!("id:track-row >> nth={nth}"))
+                .unwrap_or(0),
+            0,
+            "no row at index {nth} after the drop"
+        );
+    }
+
+    // Re-analyzing the remaining row clean drops it too — the selection
+    // never resurfaces, the pane stays the placeholder.
+    app.press("id:probe-seed-clean-beta").unwrap();
+    app.press("id:probe-fidelity-event").unwrap();
+    wait_text(
+        &mut app,
+        "id:flagged-coverage",
+        "0 flagged \u{b7} 1 analyzed \u{b7} 0 failed \u{b7} 0 not analyzed",
+    );
+    app.wait_for("text:No flagged Tracks").unwrap();
+    app.wait_for("id:inspector-placeholder").unwrap();
+}
+
+/// The view stays read-only in every state: while loading, in each empty
+/// state and with rows, the stage mounts none of the destructive surfaces —
+/// no delete or remove wording anywhere in the tree, no tag editor, no
+/// bulk-action controls. The rows' shared favorite toggle and the row's
+/// context menu are the app's normal chrome (the menu is asserted item by
+/// item in
+/// `the_row_menu_is_the_shared_menu_and_the_view_offers_no_actions_of_its_own`);
+/// the one control the empty states may mount is the nothing-analyzed
+/// state's Settings pointer, and the empty-Library state's first-run pair
+/// adds a folder and opens Settings — neither deletes, renames, moves nor
+/// retags anything.
+#[test]
+fn the_view_offers_no_destructive_control_in_any_state() {
+    let destructive = |screen: &nsh_testing::Screen| {
+        [
+            "text:Delete",
+            "text:Remove",
+            "text:Rename",
+            "text:Move to Trash",
+        ]
+        .into_iter()
+        .any(|needle| {
+            screen
+                .matches(&format!("id:flagged-stage >> {needle}"))
+                .unwrap_or(true)
+        }) || screen
+            .matches("id:flagged-stage >> id:tag-editor")
+            .unwrap_or(true)
+    };
+
+    let mut app = start_probe();
+
+    // Loading, before any read lands: nothing mounted but the spinner.
+    app.press("id:probe-fail-all").unwrap();
+    advanced_on(&mut app);
+    app.press("id:nav-flagged-tracks").unwrap();
+    app.wait_for("id:loading-state").unwrap();
+    assert!(
+        !destructive(app.screen()),
+        "the loading state offers no destructive surface"
+    );
+
+    // The nothing-analyzed state: its one control points at Settings.
+    app.press("id:probe-unfail-all").unwrap();
+    app.wait_for("text:No Tracks analyzed yet").unwrap();
+    assert!(
+        !destructive(app.screen()),
+        "the nothing-analyzed state offers no destructive surface"
+    );
+
+    // Rows: no bulk action of the view's own rides the loaded stage.
+    app.press("id:probe-seed-lossy-alpha").unwrap();
+    app.press("id:probe-fidelity-event").unwrap();
+    app.wait_for("id:track-row").unwrap();
+    assert_eq!(flagged_row_count(&app), 1, "the flagged row shows");
+    assert!(
+        !destructive(app.screen()),
+        "the loaded view offers no destructive surface"
+    );
+
+    // The clean and the partly-analyzed empty states: the no-flags copy and
+    // its gap line, still nothing destructive.
+    app.press("id:probe-seed-clean-alpha").unwrap();
+    app.press("id:probe-fidelity-event").unwrap();
+    app.wait_for("text:No flagged Tracks").unwrap();
+    assert!(
+        !destructive(app.screen()),
+        "the clean empty state offers no destructive surface"
+    );
+
+    // A second probe with no Tracks at all: the standard empty-Library
+    // state's first-run pair (add a folder, open Settings), nothing more.
+    let mut app = start_empty_library_probe();
+    advanced_on(&mut app);
+    app.press("id:nav-flagged-tracks").unwrap();
+    app.wait_for("text:No tracks yet").unwrap();
+    assert!(
+        app.screen()
+            .matches("id:flagged-stage >> id:empty-add-music-folder")
+            .unwrap_or(false),
+        "the empty-library state carries the shared first-run pair"
+    );
+    assert!(
+        !destructive(app.screen()),
+        "the empty-library state offers no destructive surface"
+    );
 }
 
 /// The screen's coverage line, pinned against the spec's format: flagged as

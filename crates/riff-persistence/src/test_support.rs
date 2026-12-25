@@ -833,6 +833,14 @@ impl StubFidelityStore {
             .cloned()
     }
 
+    /// Drop the stored Passport row for a Track path, as the Application
+    /// Store's cascading `remove_library_path` would. No fidelity bump: the
+    /// removal's generation move is the Library one, which the mutating
+    /// suite fires beside this call.
+    pub fn remove_row(&self, path: &TrackId) {
+        self.rows.lock().unwrap().remove(path);
+    }
+
     /// Fail or recover every read this port serves.
     pub fn set_all_reads_failing(&self, failing: bool) {
         self.all_reads_failing.store(failing, Ordering::Relaxed);

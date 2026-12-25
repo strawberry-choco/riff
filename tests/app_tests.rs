@@ -11266,6 +11266,7 @@ mod fidelity_reads_tests {
 mod flagged_reads_tests {
     use super::*;
     use crate::mocks::{MockLibraryQueryStore, MockPlaylistStore};
+    use riff_backend::app::store::StoreGeneration;
     use riff_backend::app::views::SessionViews;
     use riff_library::app::fidelity::FIDELITY_ANALYSIS_VERSION;
     use riff_persistence::fidelity::{
@@ -11275,15 +11276,23 @@ mod flagged_reads_tests {
 
     /// Wire a seam whose Fidelity port is `store` itself, returning the
     /// retained stub so a test can commit rows — bumping the fidelity
-    /// generation exactly as a committed batch does — between reads.
-    fn wire_flagged(store: StubFidelityStore) -> (SessionViews, StubFidelityStore) {
+    /// generation exactly as a committed batch does — between reads — and
+    /// the Library generation handle, so a test can move a Library mutation
+    /// through the same counter the port serves.
+    fn wire_flagged(
+        store: StubFidelityStore,
+    ) -> (SessionViews, StubFidelityStore, StoreGeneration) {
+        let library_generation = StoreGeneration::new();
         let views = SessionViews::new(
-            Box::new(MockLibraryQueryStore::default()),
+            Box::new(MockLibraryQueryStore {
+                generation: library_generation.clone(),
+                ..MockLibraryQueryStore::default()
+            }),
             Box::new(MockPlaylistStore::default()),
             Box::new(StubFingerprintQueryStore::empty()),
             Box::new(store.clone()),
         );
-        (views, store)
+        (views, store, library_generation)
     }
 
     /// The minimal current-version facts block: measured, nothing fired.
@@ -11373,7 +11382,7 @@ mod flagged_reads_tests {
 
     #[test]
     fn flagged_rows_and_the_count_agree_on_the_flagged_predicate() {
-        let (mut views, _store) = wire_flagged(
+        let (mut views, _store, _generation) = wire_flagged(
             StubFidelityStore::empty()
                 .with_row(flagged_ready("f:\\b", FIDELITY_ANALYSIS_VERSION))
                 .with_row(flagged_ready("f:\\a", FIDELITY_ANALYSIS_VERSION))
@@ -11416,7 +11425,7 @@ mod flagged_reads_tests {
 
     #[test]
     fn a_fidelity_bump_refetches_the_flagged_rows_and_the_count() {
-        let (mut views, store) = wire_flagged(StubFidelityStore::empty());
+        let (mut views, store, _generation) = wire_flagged(StubFidelityStore::empty());
         store.store(flagged_ready("f:\\old", FIDELITY_ANALYSIS_VERSION));
 
         assert_eq!(views.flagged_coverage().flagged, 1);
@@ -11444,6 +11453,57 @@ mod flagged_reads_tests {
         assert_eq!(
             views.flagged_window(0).expect("the new flagged row").id.0,
             "f:\\new"
+        );
+    }
+
+    /// A Library mutation: the cascade removed every Track under the root,
+    /// so the flagged page the Fidelity port would otherwise still serve is
+    /// gone with the rows. The stub stands in for the post-cascade store:
+    /// the flagged answer must move on the Library generation alone.
+    #[test]
+    fn a_library_bump_refetches_the_flagged_rows_and_the_count() {
+        let (mut views, store, library_generation) = wire_flagged(StubFidelityStore::empty());
+        store.store(flagged_ready("f:\\kept", FIDELITY_ANALYSIS_VERSION));
+        store.store(flagged_ready("f:\\removed", FIDELITY_ANALYSIS_VERSION));
+        assert_eq!(views.flagged_coverage().flagged, 2);
+        let served: Vec<String> = (0..2)
+            .map(|index| {
+                views
+                    .flagged_window(index)
+                    .expect("the flagged row")
+                    .id
+                    .0
+                    .clone()
+            })
+            .collect();
+        assert_eq!(
+            served,
+            vec!["f:\\kept".to_string(), "f:\\removed".to_string()]
+        );
+
+        // The removal cascades the removed Track's Passport row and moves
+        // the Library generation — the one counter the flagged projection
+        // retargets its key on. No fidelity bump: the fidelity answer is
+        // unchanged, the Library question moved.
+        store.remove_row(&TrackId("f:\\removed".to_string()));
+        library_generation.bump();
+
+        assert_eq!(
+            views.flagged_coverage().flagged,
+            1,
+            "the removed Track's flagged count left on the Library generation"
+        );
+        assert_eq!(
+            views
+                .flagged_window(0)
+                .expect("the surviving flagged row")
+                .id
+                .0,
+            "f:\\kept"
+        );
+        assert!(
+            views.flagged_window(1).is_none(),
+            "the listing ends at the new total"
         );
     }
 }

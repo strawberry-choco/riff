@@ -22,6 +22,7 @@ The suites compile and run green: `cargo test --all-targets` builds every worksp
 - `fingerprint_adapter_tests.rs` — real Gate 0 corpus files through `ChromaprintFingerprinter`: fingerprints independent of missing or wrong tags, typed `Ready` / `TooShort` / `Unreadable` outcomes, the algorithm version, and deterministic compressed round-trips.
 - `fingerprint_gate0_tests.rs` — the Gate 0 matcher, blocking, and threshold integration over the corpus: one fixed threshold reproduces all 45 pre-measurement labels (0 false positives, 0 false negatives), every labeled duplicate pair is a candidate (10/10 recall), compressed BLOBs decompress to the raw sequence, and the scratch SQLite growth measurement runs; run it alone with `cargo test -p riff-infra fingerprint_gate0_tests -- --nocapture`.
 - `duplicate_detection_fixtures_tests.rs` — pins the Gate 0 corpus's integrity and shape: every required fixture category exists, `manifest.json` matches the committed bytes' sizes and SHA-256 and the files decode, and `labels.json` covers every pair once and agrees with the duplicate groups and analysis statuses.
+- `fidelity_fixtures_tests.rs` — pins the Fidelity Gate 0 corpus at `crates/riff-infra/tests/fixtures/fidelity/`: every required fixture class exists, `manifest.json` matches the committed bytes' sizes and SHA-256, `labels.json` covers every fixture exactly once, and every fixture analyzes through the real `SymphoniaFidelityAnalyzer` (the corrupt file returns a typed error, the truncated FLAC decodes fewer frames than STREAMINFO declares, the corrupted-MD5 FLAC reports `Mismatch`, the silent and short fixtures stay unset where undefined, and the ALAC fixture analyzes without panicking).
 
 ### The workspace-root suite (cross-crate behavior lives in one place)
 
@@ -50,7 +51,7 @@ A few observations about the current coverage, stated neutrally:
 
 - The real-infrastructure tests live in `riff-infra/tests/` because that is where the adapters live; the root suite reaches real adapters only through the Composition Root test and the nsh settings round-trip tests.
 - The root suite's port-seam tests are mock-driven by design: they pin the port contracts the app layer codes against, while the `riff-infra` suite pins what the real adapters do.
-- Decoding real audio end to end is covered by the license-clean duplicate-detection Gate 0 corpus checked in at `tests/fixtures/duplicate-detection/` (CC0-1.0 synthetic audio: a reference recording in FLAC, MP3 320, MP3 128, and AAC/M4A; a different master; a live version; unrelated tracks; a too-short clip; a corrupt file — ten files, 45 pre-measurement labels; see its README), with its integrity pinned by `riff-infra/tests/duplicate_detection_fixtures_tests.rs`, real extraction pinned by `fingerprint_adapter_tests.rs`, and the fixed threshold/blocking rules pinned by `fingerprint_gate0_tests.rs`. Other media-port behavior stays covered through the mocks and the lofty round-trip tests.
+- Decoding real audio end to end is covered by two checked-in license-clean Gate 0 corpora. `tests/fixtures/duplicate-detection/` holds CC0-1.0 synthetic audio (a reference recording in FLAC, MP3 320, MP3 128, and AAC/M4A; a different master; a live version; unrelated tracks; a too-short clip; a corrupt file — ten files, 45 pre-measurement labels; see its README), with its integrity pinned by `riff-infra/tests/duplicate_detection_fixtures_tests.rs`, real extraction pinned by `fingerprint_adapter_tests.rs`, and the fixed threshold/blocking rules pinned by `fingerprint_gate0_tests.rs`. `crates/riff-infra/tests/fixtures/fidelity/` holds the Fidelity Gate 0 corpus (27 CC0-1.0 original synthetic files encoded by real ffmpeg 3.0.1 output; pre-measurement `labels.json`, manifest, generator, and README; see its README), with its integrity and analyzer outcomes pinned by `riff-infra/tests/fidelity_fixtures_tests.rs`. Other media-port behavior stays covered through the mocks and the lofty round-trip tests.
 
 Commands: run everything with `cargo test --all-targets`; run one crate's suite with `cargo test -p riff-infra`, `cargo test -p riff-gui-nsh` or `cargo test -p riff-tests`; run one module with `cargo test domain_tests`; see output with `cargo test -- --nocapture`.
 
@@ -62,6 +63,15 @@ Commands: run everything with `cargo test --all-targets`; run one crate's suite 
 - **Engine thread only.** Signals are `!Send`; every assertion reads the rendered screen, never a signal cross-thread. A pump write inside the `stored` borrow panics the engine thread and fails the suite.
 - **Images never load headless**, so cover pixels are asserted from the decode path and the live screenshot, not the headless tree.
 - **Prove the test can fail.** Each behavior test was observed failing with its production call removed or contradicted.
+
+### Fidelity fixture corpus and policy
+
+`crates/riff-infra/tests/fixtures/fidelity/` holds the Fidelity Gate 0 corpus used to calibrate findings: genuine lossless files (44.1/16 full band, mono/stereo, gentle roll-off, 18 and 20 kHz brickwalls, 96/24 content above 24 kHz, dark acoustic/tape-like), lossless-container transcodes from real MP3/AAC/Vorbis/Opus encoders, fake hi-res and padded bit-depth files, signal and failure cases (clipped, silent, short, truncated, corrupted-MD5, corrupt bytes), and an ALAC `.m4a` container/codec proof. The policy:
+
+- **Real encoder output.** Encoded fixtures come from real ffmpeg 3.0.1 encoder output (`flac`, `libmp3lame`, native `aac`, `libvorbis`, `libopus`, `alac`, `pcm_s16le`); no encoded fixture is a hand-written or synthetic WAV.
+- **Labels before measurement.** Every fixture's class label, known limits, and expected outcome semantics are committed as data in `labels.json` before any detector runs; labels are not moved to fit measurements.
+- **License-clean.** The audio and `generate_corpus.py` are original works authored for riff and dedicated to the public domain under CC0-1.0; no third-party recordings or samples are used.
+- **Integrity-pinned.** `manifest.json` records path/class/label/size/SHA-256 per fixture, and `fidelity_fixtures_tests.rs` pins the committed bytes, label coverage, and real-analyzer outcomes in CI because the corpus is checked in, not local-only.
 
 ### Duplicate detection coverage
 

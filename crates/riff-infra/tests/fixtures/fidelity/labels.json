@@ -1,0 +1,576 @@
+{
+  "schema_version": 1,
+  "corpus": "riff-fidelity-gate0",
+  "definition": "Every fixture carries exactly one pre-measurement label from its class: genuine, lossy_codec, transcode, upscale, padded_bit_depth, clipped, truncated, corrupt, silent, short, or alac. Required findings are the findings the class evidence must support; allowed findings are documented ambiguities or known limits that may fire without contradicting the label.",
+  "pre_measurement": true,
+  "label_values": [
+    "genuine",
+    "lossy_codec",
+    "transcode",
+    "upscale",
+    "padded_bit_depth",
+    "clipped",
+    "truncated",
+    "corrupt",
+    "silent",
+    "short",
+    "alac"
+  ],
+  "finding_names": [
+    "Clipped",
+    "IntegrityMismatch",
+    "Truncated",
+    "PossibleTranscode",
+    "PossibleUpscale",
+    "PossibleInflatedBitDepth",
+    "Unreadable"
+  ],
+  "fixtures": [
+    {
+      "id": "genuine_fullband_stereo_44k16",
+      "path": "audio/genuine_fullband_stereo_44k16.flac",
+      "class": "genuine_lossless",
+      "label": "genuine",
+      "description": "Full-band 44.1 kHz 16-bit stereo synthetic mix with content to Nyquist.",
+      "known_limits": [],
+      "expected": {
+        "analysis": "ready",
+        "codec": "flac",
+        "lossless": true,
+        "integrity": "verified",
+        "expected_frames_greater_than_decoded_frames": false,
+        "error": false,
+        "required_findings": [],
+        "allowed_findings": []
+      }
+    },
+    {
+      "id": "genuine_fullband_mono_44k16",
+      "path": "audio/genuine_fullband_mono_44k16.flac",
+      "class": "genuine_lossless",
+      "label": "genuine",
+      "description": "Mono full-band 44.1 kHz 16-bit synthetic mix; the mono channel of the full-band performance.",
+      "known_limits": [],
+      "expected": {
+        "analysis": "ready",
+        "codec": "flac",
+        "lossless": true,
+        "integrity": "verified",
+        "expected_frames_greater_than_decoded_frames": false,
+        "error": false,
+        "required_findings": [],
+        "allowed_findings": []
+      }
+    },
+    {
+      "id": "genuine_rolloff_14k",
+      "path": "audio/genuine_rolloff_14k.flac",
+      "class": "genuine_lossless",
+      "label": "genuine",
+      "description": "The full-band performance with a gentle 24 dB/octave low-pass starting at 14 kHz; a soft master, not a brickwall.",
+      "known_limits": [],
+      "expected": {
+        "analysis": "ready",
+        "codec": "flac",
+        "lossless": true,
+        "integrity": "verified",
+        "expected_frames_greater_than_decoded_frames": false,
+        "error": false,
+        "required_findings": [],
+        "allowed_findings": []
+      }
+    },
+    {
+      "id": "genuine_brickwall_18k",
+      "path": "audio/genuine_brickwall_18k.flac",
+      "class": "genuine_lossless",
+      "label": "genuine",
+      "description": "The full-band performance with a deliberate hard brickwall low-pass at 18 kHz: genuine lossless with a transcode-like spectrum.",
+      "known_limits": [
+        "Deliberate genuine 18 kHz hard brickwall: its spectrum can resemble a lossy transcode, so a PossibleTranscode finding on this genuine file is a documented ambiguity unless Gate 0 calibrates the rule away."
+      ],
+      "expected": {
+        "analysis": "ready",
+        "codec": "flac",
+        "lossless": true,
+        "integrity": "verified",
+        "expected_frames_greater_than_decoded_frames": false,
+        "error": false,
+        "required_findings": [],
+        "allowed_findings": [
+          "PossibleTranscode"
+        ]
+      }
+    },
+    {
+      "id": "genuine_brickwall_20k",
+      "path": "audio/genuine_brickwall_20k.flac",
+      "class": "genuine_lossless",
+      "label": "genuine",
+      "description": "The full-band performance with a deliberate hard brickwall low-pass at 20 kHz: genuine lossless inside the ambiguity band.",
+      "known_limits": [
+        "Genuine 20 kHz brickwall sits in the 19.5-20.7 kHz ambiguity band: no transcode finding may fire, and a 320 kbps MP3 is not reliably distinguishable from it."
+      ],
+      "expected": {
+        "analysis": "ready",
+        "codec": "flac",
+        "lossless": true,
+        "integrity": "verified",
+        "expected_frames_greater_than_decoded_frames": false,
+        "error": false,
+        "required_findings": [],
+        "allowed_findings": []
+      }
+    },
+    {
+      "id": "genuine_hires_96k24",
+      "path": "audio/genuine_hires_96k24.flac",
+      "class": "genuine_lossless",
+      "label": "genuine",
+      "description": "Genuine 96 kHz 24-bit render with real ultrasonic content up to near 48 kHz.",
+      "known_limits": [],
+      "expected": {
+        "analysis": "ready",
+        "codec": "flac",
+        "lossless": true,
+        "integrity": "verified",
+        "expected_frames_greater_than_decoded_frames": false,
+        "error": false,
+        "required_findings": [],
+        "allowed_findings": []
+      }
+    },
+    {
+      "id": "genuine_dark_acoustic_44k16",
+      "path": "audio/genuine_dark_acoustic_44k16.flac",
+      "class": "genuine_lossless",
+      "label": "genuine",
+      "description": "Dark acoustic/tape-like genuine master: a warm low-pass with a 36 dB/octave slope from 6 kHz, not a hard brickwall.",
+      "known_limits": [],
+      "expected": {
+        "analysis": "ready",
+        "codec": "flac",
+        "lossless": true,
+        "integrity": "verified",
+        "expected_frames_greater_than_decoded_frames": false,
+        "error": false,
+        "required_findings": [],
+        "allowed_findings": []
+      }
+    },
+    {
+      "id": "transcode_mp3_cbr128",
+      "path": "audio/transcode_mp3_cbr128.flac",
+      "class": "transcode_lossless_container",
+      "label": "transcode",
+      "description": "Lossless container holding decoded MP3 CBR 128 kbps: a transcode from real encoder output, not a lossless source.",
+      "known_limits": [],
+      "expected": {
+        "analysis": "ready",
+        "codec": "flac",
+        "lossless": true,
+        "integrity": "verified",
+        "expected_frames_greater_than_decoded_frames": false,
+        "error": false,
+        "required_findings": [
+          "PossibleTranscode"
+        ],
+        "allowed_findings": []
+      }
+    },
+    {
+      "id": "transcode_mp3_cbr192",
+      "path": "audio/transcode_mp3_cbr192.flac",
+      "class": "transcode_lossless_container",
+      "label": "transcode",
+      "description": "Lossless container holding decoded MP3 CBR 192 kbps: a transcode from real encoder output, not a lossless source.",
+      "known_limits": [],
+      "expected": {
+        "analysis": "ready",
+        "codec": "flac",
+        "lossless": true,
+        "integrity": "verified",
+        "expected_frames_greater_than_decoded_frames": false,
+        "error": false,
+        "required_findings": [
+          "PossibleTranscode"
+        ],
+        "allowed_findings": []
+      }
+    },
+    {
+      "id": "transcode_mp3_cbr256",
+      "path": "audio/transcode_mp3_cbr256.flac",
+      "class": "transcode_lossless_container",
+      "label": "transcode",
+      "description": "Lossless container holding decoded MP3 CBR 256 kbps: a transcode from real encoder output, not a lossless source.",
+      "known_limits": [
+        "High-bitrate MP3 (256 kbps CBR) may show no cutoff or cut inside the 19.5-20.7 kHz ambiguity band; a missed PossibleTranscode is a recorded limit, not a reason to tighten against genuine files."
+      ],
+      "expected": {
+        "analysis": "ready",
+        "codec": "flac",
+        "lossless": true,
+        "integrity": "verified",
+        "expected_frames_greater_than_decoded_frames": false,
+        "error": false,
+        "required_findings": [],
+        "allowed_findings": [
+          "PossibleTranscode"
+        ]
+      }
+    },
+    {
+      "id": "transcode_mp3_cbr320",
+      "path": "audio/transcode_mp3_cbr320.wav",
+      "class": "transcode_lossless_container",
+      "label": "transcode",
+      "description": "Lossless container holding decoded MP3 CBR 320 kbps: a transcode from real encoder output, not a lossless source.",
+      "known_limits": [
+        "MP3 320 kbps CBR may show no cutoff and is not reliably distinguishable from a genuine 20 kHz brickwall; no transcode finding is required."
+      ],
+      "expected": {
+        "analysis": "ready",
+        "codec": "pcm",
+        "lossless": true,
+        "integrity": "not_applicable",
+        "expected_frames_greater_than_decoded_frames": false,
+        "error": false,
+        "required_findings": [],
+        "allowed_findings": [
+          "PossibleTranscode"
+        ]
+      }
+    },
+    {
+      "id": "transcode_mp3_vbr_v2",
+      "path": "audio/transcode_mp3_vbr_v2.flac",
+      "class": "transcode_lossless_container",
+      "label": "transcode",
+      "description": "Lossless container holding decoded MP3 VBR V2: a transcode from real encoder output, not a lossless source.",
+      "known_limits": [],
+      "expected": {
+        "analysis": "ready",
+        "codec": "flac",
+        "lossless": true,
+        "integrity": "verified",
+        "expected_frames_greater_than_decoded_frames": false,
+        "error": false,
+        "required_findings": [
+          "PossibleTranscode"
+        ],
+        "allowed_findings": []
+      }
+    },
+    {
+      "id": "transcode_mp3_vbr_v0",
+      "path": "audio/transcode_mp3_vbr_v0.flac",
+      "class": "transcode_lossless_container",
+      "label": "transcode",
+      "description": "Lossless container holding decoded MP3 VBR V0: a transcode from real encoder output, not a lossless source.",
+      "known_limits": [
+        "MP3 VBR V0 may show no cutoff; a missed PossibleTranscode is a recorded limit."
+      ],
+      "expected": {
+        "analysis": "ready",
+        "codec": "flac",
+        "lossless": true,
+        "integrity": "verified",
+        "expected_frames_greater_than_decoded_frames": false,
+        "error": false,
+        "required_findings": [],
+        "allowed_findings": [
+          "PossibleTranscode"
+        ]
+      }
+    },
+    {
+      "id": "transcode_aac_128",
+      "path": "audio/transcode_aac_128.flac",
+      "class": "transcode_lossless_container",
+      "label": "transcode",
+      "description": "Lossless container holding decoded AAC 128 kbps: a transcode from real encoder output, not a lossless source.",
+      "known_limits": [],
+      "expected": {
+        "analysis": "ready",
+        "codec": "flac",
+        "lossless": true,
+        "integrity": "verified",
+        "expected_frames_greater_than_decoded_frames": false,
+        "error": false,
+        "required_findings": [
+          "PossibleTranscode"
+        ],
+        "allowed_findings": []
+      }
+    },
+    {
+      "id": "transcode_aac_256",
+      "path": "audio/transcode_aac_256.flac",
+      "class": "transcode_lossless_container",
+      "label": "transcode",
+      "description": "Lossless container holding decoded AAC 256 kbps: a transcode from real encoder output, not a lossless source.",
+      "known_limits": [
+        "AAC 256 kbps may show no cutoff; a missed PossibleTranscode is a recorded limit."
+      ],
+      "expected": {
+        "analysis": "ready",
+        "codec": "flac",
+        "lossless": true,
+        "integrity": "verified",
+        "expected_frames_greater_than_decoded_frames": false,
+        "error": false,
+        "required_findings": [],
+        "allowed_findings": [
+          "PossibleTranscode"
+        ]
+      }
+    },
+    {
+      "id": "transcode_vorbis_q5",
+      "path": "audio/transcode_vorbis_q5.flac",
+      "class": "transcode_lossless_container",
+      "label": "transcode",
+      "description": "Lossless container holding decoded Vorbis q5: a transcode from real encoder output, not a lossless source.",
+      "known_limits": [
+        "Vorbis q5 may show no cutoff; a missed PossibleTranscode is a recorded limit."
+      ],
+      "expected": {
+        "analysis": "ready",
+        "codec": "flac",
+        "lossless": true,
+        "integrity": "verified",
+        "expected_frames_greater_than_decoded_frames": false,
+        "error": false,
+        "required_findings": [],
+        "allowed_findings": [
+          "PossibleTranscode"
+        ]
+      }
+    },
+    {
+      "id": "transcode_opus_128",
+      "path": "audio/transcode_opus_128.wav",
+      "class": "transcode_lossless_container",
+      "label": "transcode",
+      "description": "Lossless container holding decoded Opus 128 kbps: a transcode from real encoder output, not a lossless source.",
+      "known_limits": [
+        "Opus 128 kbps may show no cutoff; a missed PossibleTranscode is a recorded limit. Opus decodes at 48 kHz."
+      ],
+      "expected": {
+        "analysis": "ready",
+        "codec": "pcm",
+        "lossless": true,
+        "integrity": "not_applicable",
+        "expected_frames_greater_than_decoded_frames": false,
+        "error": false,
+        "required_findings": [],
+        "allowed_findings": [
+          "PossibleTranscode"
+        ]
+      }
+    },
+    {
+      "id": "fake_hires_44k16_to_96k",
+      "path": "audio/fake_hires_44k16_to_96k.flac",
+      "class": "fake_hires",
+      "label": "upscale",
+      "description": "44.1 kHz 16-bit full-band content resampled to 96 kHz: sample-rate upscale with no new ultrasonic content.",
+      "known_limits": [],
+      "expected": {
+        "analysis": "ready",
+        "codec": "flac",
+        "lossless": true,
+        "integrity": "verified",
+        "expected_frames_greater_than_decoded_frames": false,
+        "error": false,
+        "required_findings": [
+          "PossibleUpscale"
+        ],
+        "allowed_findings": []
+      }
+    },
+    {
+      "id": "fake_hires_48k24_to_96k",
+      "path": "audio/fake_hires_48k24_to_96k.flac",
+      "class": "fake_hires",
+      "label": "upscale",
+      "description": "48 kHz 24-bit content resampled to 96 kHz: sample-rate upscale that keeps real 24-bit samples but adds no content above the 48 kHz Nyquist.",
+      "known_limits": [],
+      "expected": {
+        "analysis": "ready",
+        "codec": "flac",
+        "lossless": true,
+        "integrity": "verified",
+        "expected_frames_greater_than_decoded_frames": false,
+        "error": false,
+        "required_findings": [
+          "PossibleUpscale"
+        ],
+        "allowed_findings": []
+      }
+    },
+    {
+      "id": "padded_bit_depth_16_to_24",
+      "path": "audio/padded_bit_depth_16_to_24.flac",
+      "class": "padded_bit_depth",
+      "label": "padded_bit_depth",
+      "description": "A 16-bit 44.1 kHz source stored in a 24-bit FLAC container with the low 8 bits zero: declared depth 24, effective depth 16.",
+      "known_limits": [],
+      "expected": {
+        "analysis": "ready",
+        "codec": "flac",
+        "lossless": true,
+        "integrity": "verified",
+        "expected_frames_greater_than_decoded_frames": false,
+        "error": false,
+        "required_findings": [
+          "PossibleInflatedBitDepth"
+        ],
+        "allowed_findings": []
+      }
+    },
+    {
+      "id": "clipped",
+      "path": "audio/clipped.flac",
+      "class": "clipped",
+      "label": "clipped",
+      "description": "Overdriven full-band lossless audio with hard flat tops at full scale: many clipped samples and runs.",
+      "known_limits": [],
+      "expected": {
+        "analysis": "ready",
+        "codec": "flac",
+        "lossless": true,
+        "integrity": "verified",
+        "expected_frames_greater_than_decoded_frames": false,
+        "error": false,
+        "required_findings": [
+          "Clipped"
+        ],
+        "allowed_findings": []
+      }
+    },
+    {
+      "id": "silent",
+      "path": "audio/silent.flac",
+      "class": "silent",
+      "label": "silent",
+      "description": "Two seconds of all-zero lossless PCM: analysis succeeds as Silent with unset signal facts and zero clipping.",
+      "known_limits": [
+        "Silence has no loudness, loudness range, peaks, or spectral numbers; those facts stay None rather than zero."
+      ],
+      "expected": {
+        "analysis": "silent",
+        "codec": "flac",
+        "lossless": true,
+        "integrity": "verified",
+        "expected_frames_greater_than_decoded_frames": false,
+        "error": false,
+        "required_findings": [],
+        "allowed_findings": []
+      }
+    },
+    {
+      "id": "short",
+      "path": "audio/short.flac",
+      "class": "short",
+      "label": "short",
+      "description": "A 0.4-second full-band lossless clip: analysis must complete without panic and leave undefined LRA as None.",
+      "known_limits": [
+        "A 0.4 s clip is under 1 second; LRA is undefined and stays None, and no signal fact may be invented."
+      ],
+      "expected": {
+        "analysis": "ready",
+        "codec": "flac",
+        "lossless": true,
+        "integrity": "verified",
+        "expected_frames_greater_than_decoded_frames": false,
+        "error": false,
+        "required_findings": [],
+        "allowed_findings": []
+      }
+    },
+    {
+      "id": "truncated",
+      "path": "audio/truncated.flac",
+      "class": "truncated",
+      "label": "truncated",
+      "description": "A real 4.0-second FLAC stream with a contiguous run of complete middle frames removed and STREAMINFO MD5 patched to the remaining decoded audio: decodes without error with expected_frames > decoded_frames.",
+      "known_limits": [],
+      "expected": {
+        "analysis": "ready",
+        "codec": "flac",
+        "lossless": true,
+        "integrity": "verified",
+        "expected_frames_greater_than_decoded_frames": true,
+        "error": false,
+        "required_findings": [
+          "Truncated"
+        ],
+        "allowed_findings": []
+      }
+    },
+    {
+      "id": "corrupt_md5",
+      "path": "audio/corrupt_md5.flac",
+      "class": "corrupt_md5",
+      "label": "corrupt",
+      "description": "A real FLAC file whose STREAMINFO MD5 byte was flipped while every frame stayed valid: decodes to Ready with IntegrityOutcome::Mismatch.",
+      "known_limits": [],
+      "expected": {
+        "analysis": "ready",
+        "codec": "flac",
+        "lossless": true,
+        "integrity": "mismatch",
+        "expected_frames_greater_than_decoded_frames": false,
+        "error": false,
+        "required_findings": [
+          "IntegrityMismatch"
+        ],
+        "allowed_findings": []
+      }
+    },
+    {
+      "id": "corrupt",
+      "path": "audio/corrupt.flac",
+      "class": "corrupt_file",
+      "label": "corrupt",
+      "description": "Deterministic non-audio bytes with a .flac extension: probing/decoding must fail with a typed Fidelity error and no panic.",
+      "known_limits": [],
+      "expected": {
+        "analysis": "error",
+        "codec": null,
+        "lossless": null,
+        "integrity": null,
+        "expected_frames_greater_than_decoded_frames": false,
+        "error": true,
+        "required_findings": [
+          "Unreadable"
+        ],
+        "allowed_findings": []
+      }
+    },
+    {
+      "id": "alac",
+      "path": "audio/alac.m4a",
+      "class": "alac",
+      "label": "alac",
+      "description": "The ALAC .m4a container and codec proof: settles whether the analyzer decodes it and reports AudioCodec::Alac or lands as Failed.",
+      "known_limits": [
+        "ALAC decoder support in the Symphonia stack is proven only by this fixture; the fixture test analyzes it without panicking and the observed outcome is recorded in Gate 0 notes (01-alac-outcome.md)."
+      ],
+      "expected": {
+        "analysis": "probe_alac",
+        "codec": "alac",
+        "lossless": true,
+        "integrity": "not_applicable",
+        "expected_frames_greater_than_decoded_frames": false,
+        "error": false,
+        "required_findings": [],
+        "allowed_findings": [
+          "Unreadable"
+        ]
+      }
+    }
+  ]
+}

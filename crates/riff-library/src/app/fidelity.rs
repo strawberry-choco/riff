@@ -1107,10 +1107,7 @@ mod tests {
     }
 
     #[test]
-    #[allow(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss
-    )] // a test constant: 221.9 s * 44.1 kHz truncates to the intended count
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // a test constant: 221.9 s * 44.1 kHz truncates to the intended count
     fn durations_truncate_the_sub_second_remainder() {
         // 221.9 s reads 3:41, not 3:42.
         assert_eq!(

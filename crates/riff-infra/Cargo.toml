@@ -28,6 +28,13 @@ autotests = false
 name = "integration"
 path = "tests/mod.rs"
 
+# Cross-platform volume adapter contract tests (ticket 09). A standalone
+# target so CI can run them explicitly on the macOS leg:
+#   cargo test --locked -p riff-infra --test volume_adapter_tests
+[[test]]
+name = "volume_adapter_tests"
+path = "tests/volume_adapter_tests.rs"
+
 [dependencies]
 riff-persistence = { path = "../riff-persistence" }
 riff-library = { path = "../riff-library" }
@@ -76,6 +83,14 @@ crossbeam-channel = "0.5"
 # Filesystem watching
 notify = "9"
 notify-debouncer-full = "0.8"
+
+# Windows volume observation (GetLogicalDriveStringsW and friends); the
+# platform leaf is compiled out on other hosts.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.101", features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+] }
 
 [dev-dependencies]
 tempfile = "3.8"

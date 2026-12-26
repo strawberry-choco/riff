@@ -52,6 +52,7 @@ external_allow = [
     "symphonia-adapter-libopus",
     "tracing",
     "walkdir",
+    "windows-sys",
 ]
 
 [[layer]]

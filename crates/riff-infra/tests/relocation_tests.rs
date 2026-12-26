@@ -41,6 +41,8 @@ fn record(id: &str, label: &str, root: &str, policy: PathIdentityPolicy) -> Libr
         path_policy: policy,
         last_seen: None,
         forgotten: false,
+        marker_opt_in: false,
+        label_confirmed: false,
     }
 }
 

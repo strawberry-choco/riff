@@ -35,6 +35,7 @@ use riff_backend::app::MutexExt;
 use riff_backend::app::ScanOutcome;
 use riff_backend::app::events::{BackendEvent, NoticePayload};
 use riff_backend::app::fidelity_pass::FidelityCommand;
+use riff_backend::app::relocation_service::RelocationOutcome;
 use riff_backend::app::state::{
     LibraryStatus, PlaybackSession, PlaybackState, RepeatMode, TrackSort, ViewMode, WatchState,
 };
@@ -44,7 +45,7 @@ use riff_backend::composition::AppRuntime;
 use crate::bridge::covers::{CoverArrival, CoverCache};
 use crate::bridge::fidelity::{FidelityAnalysisQueue, FidelityVisuals};
 use crate::bridge::runtime::UiModel;
-use crate::bridge::state::{FidelityAnalysisView, FidelityInspectView, UiState};
+use crate::bridge::state::{FidelityAnalysisView, FidelityInspectView, RelocationPending, UiState};
 use crate::bridge::toasts::ToastEvent;
 use crate::model::{
     CoverViews, DuplicateView, EntityView, LeftTab, ListWindow, PlaybackView, PlaylistRow,
@@ -93,6 +94,16 @@ struct TickOutcome {
     smart_list_detail: Option<Option<crate::model::SmartListDetail>>,
     custom_list_total: Option<usize>,
     library_paths: Option<Arc<[crate::model::LibraryPathView]>>,
+    #[allow(clippy::option_option)]
+    /// Some(Some(view)) opens/replaces the relocation band, Some(None) closes it.
+    relocation_preview: Option<Option<crate::model::RelocationDraftView>>,
+    #[allow(clippy::option_option)]
+    /// Some(Some(pending)) sets the in-flight marker, Some(None) clears it.
+    relocation_pending: Option<Option<RelocationPending>>,
+    /// Clear the Locate chooser row and candidates.
+    clear_locate: bool,
+    /// A page status line written by the backend outcome (relocation).
+    settings_status: Option<String>,
     /// The settled outcomes this tick, each one toast.
     settled: Vec<ToastEvent>,
     /// The manual scan outcomes this tick, each one OS notification.
@@ -473,6 +484,19 @@ pub fn install(model: Stored<UiModel>) {
         if let Some(paths) = outcome.library_paths {
             sigs.library_paths.set(paths);
         }
+        if let Some(preview) = outcome.relocation_preview {
+            sigs.library_relocation.set(preview);
+        }
+        if let Some(pending) = outcome.relocation_pending {
+            sigs.library_relocation_pending.set(pending);
+        }
+        if outcome.clear_locate {
+            sigs.library_locate_row.set(None);
+            sigs.library_locate_candidates.set(Arc::from([]));
+        }
+        if let Some(status) = outcome.settings_status {
+            sigs.settings_status.set(Some(status));
+        }
         if let Some(status) = outcome.cache_status {
             sigs.cache_status.set(Some(status));
         }
@@ -684,6 +708,10 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
         smart_list_detail: None,
         custom_list_total: None,
         library_paths: None,
+        relocation_preview: None,
+        relocation_pending: None,
+        clear_locate: false,
+        settings_status: None,
         settled: Vec::new(),
         desktop_notifications: Vec::new(),
         cache_status: None,
@@ -804,6 +832,69 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
                 .submit(FidelityCommand::LibraryWide { force: false });
         }
     }
+    // 1c. The relocation worker's settled outcomes: a preview opens the
+    //     relocation band, a confirmation closes it with the moved-root
+    //     status, a refusal keeps the band open with the error. A failed
+    //     preview also drops its pinned Locate candidate.
+    while let Some(relocation) = rt.relocations.poll() {
+        match relocation {
+            RelocationOutcome::PreviewReady { draft } => {
+                let matches_pending = matches!(
+                    state.library_relocation_pending.get_untracked(),
+                    Some(RelocationPending::Preview { library_path_id })
+                        if library_path_id == draft.library_path_id
+                );
+                if matches_pending {
+                    outcome.relocation_preview =
+                        Some(Some(crate::model::RelocationDraftView::new(draft)));
+                    outcome.relocation_pending = Some(None);
+                    outcome.clear_locate = true;
+                }
+            }
+            RelocationOutcome::PreviewFailed {
+                library_path_id,
+                error,
+            } => {
+                {
+                    let mut library = rt.library.lock_or_recover();
+                    library
+                        .library_paths
+                        .clear_relocation_candidate(&library_path_id, rt.settings.as_mut());
+                }
+                let matches_pending = matches!(
+                    state.library_relocation_pending.get_untracked(),
+                    Some(RelocationPending::Preview { library_path_id: id })
+                        if id == library_path_id
+                );
+                if matches_pending {
+                    outcome.relocation_preview = Some(None);
+                    outcome.relocation_pending = Some(None);
+                    outcome.clear_locate = true;
+                    outcome.settings_status = Some(error.to_string());
+                }
+            }
+            RelocationOutcome::Confirmed { draft, result: _ } => {
+                outcome.relocation_preview = Some(None);
+                outcome.relocation_pending = Some(None);
+                outcome.clear_locate = true;
+                outcome.settings_status = Some(format!(
+                    "Relocated {} to {}",
+                    draft.label,
+                    draft.request.new_root.display()
+                ));
+            }
+            RelocationOutcome::ConfirmFailed { draft, error } => {
+                let pending = state.library_relocation_pending.get_untracked();
+                if matches!(pending, Some(RelocationPending::Confirm)) {
+                    outcome.relocation_preview = Some(Some(
+                        crate::model::RelocationDraftView::new(draft).with_error(error.to_string()),
+                    ));
+                    outcome.relocation_pending = Some(None);
+                }
+            }
+        }
+    }
+
     // 2. Playback: one lock, a cheap comparison, and — every tick, because
     //    it is a stamp comparison when nothing moved — the projection's
     //    `sync_playback` over the queue *by reference* (P0 correction 2; the
@@ -870,20 +961,7 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
                                     volume.identity.value
                                 )
                             });
-                        let policy = record.path_policy;
-                        let path_policy = format!(
-                            "{}, {}",
-                            if policy.case_insensitive {
-                                "case-insensitive"
-                            } else {
-                                "case-sensitive"
-                            },
-                            if policy.unicode_normalizing {
-                                "unicode-normalizing"
-                            } else {
-                                "byte-exact unicode"
-                            }
-                        );
+                        let path_policy = crate::model::policy_phrase(record.path_policy);
                         crate::model::LibraryPathView {
                             id: record.id.clone(),
                             label: record.label.clone(),
@@ -904,6 +982,7 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
                             observed_identity,
                             path_key: riff_backend::app::library_paths::path_key_for_record(record),
                             path_policy,
+                            marker_opt_in: record.marker_opt_in,
                         }
                     })
                     .collect::<Vec<_>>()

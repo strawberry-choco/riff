@@ -180,7 +180,13 @@ pub mod test_utils {
 /// the counters stay readable while and after it runs.
 pub mod mocks {
     use riff_backend::app::cover_service::{ClearCacheOutcome, Covers};
-    use riff_backend::app::state::PlaybackSession;
+    use riff_backend::app::library_paths::{
+        RelocationDraft, RelocationError, relocation_preview_job,
+    };
+    use riff_backend::app::relocation_service::{
+        RelocationOutcome, RelocationPreviewRequest, Relocations,
+    };
+    use riff_backend::app::state::{LibrarySession, PlaybackSession};
     use riff_backend::app::store::{
         CustomSmartPlaylist, LibraryMutationStore, LibraryQueryStore, PlaylistStore,
         RelocationPlan, RelocationPreview, RelocationPreviewStore, RelocationRequest,
@@ -2615,9 +2621,22 @@ pub mod mocks {
         commits: Arc<Mutex<VecDeque<Result<RelocationResult, StoreError>>>>,
         preview_requests: Arc<Mutex<Vec<RelocationRequest>>>,
         commit_plans: Arc<Mutex<Vec<RelocationPlan>>>,
+        outcomes: Arc<Mutex<VecDeque<RelocationOutcome>>>,
+        library: Option<Arc<Mutex<LibrarySession>>>,
     }
 
     impl MockRelocations {
+        /// A mock service wired to `library` so a submitted preview job is
+        /// built from the live Library Session and answered synchronously
+        /// from the mock's scripted store previews (the pump drains the
+        /// queued outcome on its next tick).
+        #[must_use]
+        pub fn for_library(library: Arc<Mutex<LibrarySession>>) -> Self {
+            Self {
+                library: Some(library),
+                ..Self::default()
+            }
+        }
         /// Queue one preview result for the next `preview_relocation`.
         pub fn serve_preview(&self, result: Result<RelocationPreview, StoreError>) {
             lock_cell(&self.previews).push_back(result);
@@ -2638,6 +2657,69 @@ pub mod mocks {
         #[must_use]
         pub fn commit_plans(&self) -> Vec<RelocationPlan> {
             lock_cell(&self.commit_plans).clone()
+        }
+    }
+
+    impl Relocations for MockRelocations {
+        fn request_preview(&self, request: RelocationPreviewRequest) {
+            let Some(library) = &self.library else {
+                lock_cell(&self.outcomes).push_back(RelocationOutcome::PreviewFailed {
+                    library_path_id: request.library_path_id,
+                    error: RelocationError::Stale("mock has no Library Session".to_owned()),
+                });
+                return;
+            };
+            let job = {
+                let session = lock_cell(library);
+                relocation_preview_job(
+                    &session.library_paths,
+                    &request.library_path_id,
+                    &request.candidate,
+                )
+            };
+            match job {
+                Ok(job) => {
+                    match <Self as RelocationPreviewStore>::preview_relocation(self, &job.request) {
+                        Ok(preview) => {
+                            lock_cell(&self.outcomes).push_back(RelocationOutcome::PreviewReady {
+                                draft: RelocationDraft {
+                                    library_path_id: job.library_path_id,
+                                    label: job.label,
+                                    request: job.request,
+                                    preview,
+                                    candidate_identity: job.candidate_identity,
+                                },
+                            })
+                        }
+                        Err(error) => {
+                            lock_cell(&self.outcomes).push_back(RelocationOutcome::PreviewFailed {
+                                library_path_id: request.library_path_id,
+                                error: RelocationError::PreviewFailed {
+                                    label: job.label,
+                                    error,
+                                },
+                            })
+                        }
+                    }
+                }
+                Err(error) => {
+                    lock_cell(&self.outcomes).push_back(RelocationOutcome::PreviewFailed {
+                        library_path_id: request.library_path_id,
+                        error,
+                    })
+                }
+            }
+        }
+
+        fn request_confirm(&self, draft: RelocationDraft) {
+            lock_cell(&self.outcomes).push_back(RelocationOutcome::ConfirmFailed {
+                draft,
+                error: RelocationError::Stale("mock confirm is not supported".to_owned()),
+            });
+        }
+
+        fn poll(&self) -> Option<RelocationOutcome> {
+            lock_cell(&self.outcomes).pop_front()
         }
     }
 

@@ -339,6 +339,27 @@ pub struct LibraryPathRecord {
     pub last_seen: Option<SystemTime>,
     /// A forgotten registration stays stored but is excluded from matching.
     pub forgotten: bool,
+    /// Whether the user opted into a collection marker file for this
+    /// removable/optical Library Path. Defaults to `false`: no file is ever
+    /// written to a volume without an explicit opt-in.
+    pub marker_opt_in: bool,
+    /// Whether the user explicitly confirmed a label-only volume identity for
+    /// this Library Path. A label-only identity never auto-matches; after an
+    /// explicit Locate/preview confirmation this flag lets the confirmed
+    /// label match the volume at its confirmed mount.
+    pub label_confirmed: bool,
+}
+
+/// A stable local id for a newly registered Library Path, derived from its
+/// raw path spelling. Shared by the app layer and the Store adapter so a new
+/// record gets the same deterministic id whichever side mints it. Legacy
+/// rows backfilled by migration 030 keep their `lp-<rowid>` ids.
+#[must_use]
+pub fn library_path_id_for(path: &std::path::Path) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    path.to_string_lossy().hash(&mut hasher);
+    format!("lp-{:016x}", hasher.finish())
 }
 
 impl LibraryPathRecord {
@@ -361,6 +382,8 @@ impl LibraryPathRecord {
             path_policy: PathIdentityPolicy::DEFAULT,
             last_seen: None,
             forgotten: false,
+            marker_opt_in: false,
+            label_confirmed: false,
         }
     }
 }
@@ -407,7 +430,7 @@ pub trait StoreMigrations {
 /// after a change cannot lose it. Implemented by infrastructure over a real
 /// `SQLite` connection; app-layer orchestration tests drive this port through
 /// mocks.
-pub trait SettingsStore {
+pub trait SettingsStore: Send {
     /// Load every persisted setting. Missing values yield their defaults:
     /// volume `None` (the caller applies its own fallback), toggles off,
     /// empty path list, no watch states.
@@ -2314,7 +2337,7 @@ pub struct RelocationResult {
 /// and collisions. [`Self::commit_relocation`] applies a confirmed
 /// [`RelocationPlan`] as one immediate durable transaction, refusing a stale
 /// plan or any live collision.
-pub trait RelocationPreviewStore {
+pub trait RelocationPreviewStore: Send {
     /// Compute the relocation map for `request` without writing to the
     /// Store or moving any session generation.
     ///

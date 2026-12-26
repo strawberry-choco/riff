@@ -85,6 +85,10 @@ pub struct ObservedVolume {
     pub read_only: bool,
     /// The path-identity policy observed for this volume.
     pub path_policy: PathIdentityPolicy,
+    /// The id read from a collection marker file (`<mount>/.riff-library`)
+    /// when one is present. Read-only observation: the observer never writes
+    /// a marker file.
+    pub marker_id: Option<String>,
 }
 
 impl ObservedVolume {
@@ -103,6 +107,7 @@ impl ObservedVolume {
             label: None,
             read_only: false,
             path_policy,
+            marker_id: None,
         }
     }
 
@@ -117,6 +122,13 @@ impl ObservedVolume {
     #[must_use]
     pub fn with_read_only(mut self) -> Self {
         self.read_only = true;
+        self
+    }
+
+    /// Attach the collection-marker id observed on the volume, when present.
+    #[must_use]
+    pub fn with_marker_id(mut self, marker_id: Option<String>) -> Self {
+        self.marker_id = marker_id;
         self
     }
 }

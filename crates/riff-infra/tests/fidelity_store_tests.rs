@@ -236,8 +236,8 @@ fn migration_027_creates_the_track_fidelity_table_and_right_tool_default() {
     let latest = migrations.last().expect("at least one migration");
     assert_eq!(
         latest,
-        &(30, "030_library_path_records_and_path_key".to_owned()),
-        "migration 030 is the newest shipped migration"
+        &(31, "031_library_path_identity_flags".to_owned()),
+        "migration 031 is the newest shipped migration"
     );
 
     let settings = store.load_settings().expect("loading settings works");
@@ -353,8 +353,8 @@ fn migration_028_adds_fidelity_pass_after_scan_on_a_fresh_store() {
         .expect("at least one migration");
     assert_eq!(
         latest,
-        (30, "030_library_path_records_and_path_key".to_owned()),
-        "migration 030 is the newest shipped migration"
+        (31, "031_library_path_identity_flags".to_owned()),
+        "migration 031 is the newest shipped migration"
     );
 
     let settings_columns = table_columns(&store, "app_settings");
@@ -419,7 +419,7 @@ fn migration_028_upgrades_a_pre_028_store_and_the_setting_round_trips() {
     let (mut upgraded, _changes) = reopen(&db_path);
     assert_eq!(
         migration_rows(&upgraded).last(),
-        Some(&(30, "030_library_path_records_and_path_key".to_owned())),
+        Some(&(31, "031_library_path_identity_flags".to_owned())),
         "reopening applies the pending migrations beside the re-applied 028"
     );
     let scalars = upgraded
@@ -489,8 +489,8 @@ fn migration_029_adds_the_finding_mask_on_a_fresh_and_a_pre_029_store() {
         .expect("at least one migration");
     assert_eq!(
         latest,
-        (30, "030_library_path_records_and_path_key".to_owned()),
-        "migration 030 is the newest shipped migration"
+        (31, "031_library_path_identity_flags".to_owned()),
+        "migration 031 is the newest shipped migration"
     );
     let columns = table_columns(&store, "track_fidelity");
     assert!(
@@ -586,7 +586,7 @@ fn migration_027_upgrades_a_pre_027_store_and_preserves_existing_state() {
     let latest = migrations.last().expect("migrations");
     assert_eq!(
         latest,
-        &(30, "030_library_path_records_and_path_key".to_owned()),
+        &(31, "031_library_path_identity_flags".to_owned()),
         "the upgrade lands on the newest migration"
     );
 

@@ -124,6 +124,19 @@ impl FakeVolumeObserver {
         }
     }
 
+    /// Set (or clear) the collection-marker id observed on the volume at
+    /// `mount_path`, when one is mounted there.
+    pub fn set_marker(&self, mount_path: &Path, marker_id: Option<String>) {
+        let mut state = self.state.lock().unwrap();
+        if let Some(volume) = state
+            .volumes
+            .iter_mut()
+            .find(|volume| volume.mount_path == mount_path)
+        {
+            volume.marker_id = marker_id;
+        }
+    }
+
     /// Replace the snapshot silently, emitting no change events. Use this to
     /// arrange an initial state before testing transitions.
     pub fn set_volumes(&self, volumes: impl IntoIterator<Item = ObservedVolume>) {
@@ -190,6 +203,16 @@ impl FakeVolumeObserver {
 }
 
 impl VolumeObserver for FakeVolumeObserver {
+    fn write_collection_marker(
+        &self,
+        mount_path: &Path,
+        marker_id: &str,
+    ) -> Result<(), crate::app::errors::LibraryError> {
+        std::fs::write(mount_path.join(".riff-library"), format!("{marker_id}\n"))
+            .map_err(|error| crate::app::errors::LibraryError::Io(error.to_string()))?;
+        self.set_marker(mount_path, Some(marker_id.to_owned()));
+        Ok(())
+    }
     fn snapshot(&self) -> VolumeSnapshot {
         VolumeSnapshot {
             volumes: self.state.lock().unwrap().volumes.clone(),

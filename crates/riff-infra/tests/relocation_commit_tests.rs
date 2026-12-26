@@ -65,6 +65,8 @@ fn record(
         path_policy: policy,
         last_seen: None,
         forgotten: false,
+        marker_opt_in: false,
+        label_confirmed: false,
     }
 }
 

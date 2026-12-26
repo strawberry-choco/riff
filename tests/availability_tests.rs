@@ -48,6 +48,8 @@ fn base_record(
         path_policy: PathIdentityPolicy::DEFAULT,
         last_seen: None,
         forgotten: false,
+        marker_opt_in: false,
+        label_confirmed: false,
     }
 }
 
@@ -170,7 +172,8 @@ fn watcher_paths() -> (LibraryPaths, MockFilesystemWatch, ScanService) {
 }
 
 fn apply_observer(paths: &mut LibraryPaths, observer: &FakeVolumeObserver) {
-    paths.apply_volume_snapshot(&observer.snapshot());
+    let mut settings = MockSettingsStore::default();
+    paths.apply_volume_snapshot(&observer.snapshot(), &mut settings);
 }
 
 // --- Pure availability decision -------------------------------------------
@@ -305,7 +308,7 @@ fn removable_identity_at_same_mount_is_available_and_elsewhere_is_pending_reloca
 #[test]
 fn removable_label_is_a_fallback_identity_source_only() {
     let old = mount("backup");
-    let record = base_record(
+    let mut record = base_record(
         "lp-label",
         LibraryPathKind::Removable,
         &old,
@@ -320,10 +323,39 @@ fn removable_label_is_a_fallback_identity_source_only() {
         Some("Backup"),
     );
     assert_eq!(
-        availability_for(&record, &snapshot(vec![label_volume])),
+        availability_for(&record, &snapshot(vec![label_volume.clone()])),
+        Availability::RelocationPending {
+            candidate_path: old.clone(),
+            identity: "Backup".to_owned()
+        },
+        "a label-only match is never automatically Available; it is offered for confirmation"
+    );
+
+    // A second drive with the same label is another candidate, never
+    // auto-matched even after the label was confirmed.
+    let other_mount = mount("backup-2");
+    let other_label = volume(
+        &other_mount,
+        VolumeKind::Removable,
+        VolumeIdentitySource::RemovableLabel,
+        "Backup",
+        Some("Backup"),
+    );
+    record.label_confirmed = true;
+    assert_eq!(
+        availability_for(&record, &snapshot(vec![label_volume.clone()])),
         Availability::Available {
             mount_path: old.clone()
-        }
+        },
+        "an explicitly confirmed sole label volume is available at its confirmed mount"
+    );
+    assert_eq!(
+        availability_for(&record, &snapshot(vec![label_volume, other_label])),
+        Availability::RelocationPending {
+            candidate_path: old.clone(),
+            identity: "Backup".to_owned()
+        },
+        "two drives sharing the label are ambiguous and stay a candidate"
     );
 
     // A volume that reports a stable id was not identified by its label, so it
@@ -332,6 +364,76 @@ fn removable_label_is_a_fallback_identity_source_only() {
     assert!(matches!(
         availability_for(&record, &snapshot(vec![stable])),
         Availability::Conflict { .. }
+    ));
+}
+
+#[test]
+fn collection_marker_requires_a_marker_and_a_stable_removable_volume_check() {
+    let old = mount("backup");
+    let moved = mount("backup-moved");
+    let mut record = removable_record("lp-marker", &old, "vol-old");
+    record.marker_opt_in = true;
+    record.identity_source = VolumeIdentitySource::CollectionMarker;
+    record.identity_value = Some("vol-old".to_owned());
+
+    let marked = |mount_path: &Path, stable_id: &str| {
+        removable_volume(mount_path, stable_id, "Backup").with_marker_id(Some("lp-marker".into()))
+    };
+
+    assert_eq!(
+        availability_for(&record, &snapshot(vec![marked(&old, "vol-old")])),
+        Availability::Available {
+            mount_path: old.clone()
+        },
+        "same mount + same stable id + matching marker is available"
+    );
+
+    let unmarked = removable_volume(&old, "vol-old", "Backup");
+    assert!(matches!(
+        availability_for(&record, &snapshot(vec![unmarked])),
+        Availability::Conflict { .. }
+    ));
+
+    // Copied marker on a different drive (different stable id) is only a
+    // candidate, even at the old mount.
+    assert_eq!(
+        availability_for(&record, &snapshot(vec![marked(&old, "vol-other")])),
+        Availability::RelocationPending {
+            candidate_path: old.clone(),
+            identity: "vol-other".to_owned()
+        },
+        "a copied marker on another stable-id drive is never silently available"
+    );
+
+    // A UUID change (partition rebuild) is a candidate for explicit review.
+    assert_eq!(
+        availability_for(&record, &snapshot(vec![marked(&moved, "vol-new")])),
+        Availability::RelocationPending {
+            candidate_path: moved.clone(),
+            identity: "vol-new".to_owned()
+        },
+        "a marker match after a UUID change requires confirmation"
+    );
+
+    // A marker on a non-removable or path-only volume is never accepted.
+    let local_marked = local_volume(&old).with_marker_id(Some("lp-marker".into()));
+    assert!(!matches!(
+        availability_for(&record, &snapshot(vec![local_marked])),
+        Availability::Available { .. } | Availability::RelocationPending { .. }
+    ));
+    let bare = ObservedVolume::new(
+        old.clone(),
+        VolumeKind::Removable,
+        VolumeIdentity::new(
+            VolumeIdentitySource::LocalPath,
+            old.to_string_lossy().into_owned(),
+        ),
+        PathIdentityPolicy::DEFAULT,
+    )
+    .with_marker_id(Some("lp-marker".into()));
+    assert!(!matches!(
+        availability_for(&record, &snapshot(vec![bare])),
+        Availability::Available { .. } | Availability::RelocationPending { .. }
     ));
 }
 
@@ -728,7 +830,7 @@ fn local_root_probe_and_watcher_follow_snapshot_and_disk_existence() {
     assert_eq!(watch.unwatched(), vec![root.clone()]);
 
     std::fs::create_dir_all(&root).unwrap();
-    paths.apply_volume_snapshot(&snapshot(Vec::new()));
+    paths.apply_volume_snapshot(&snapshot(Vec::new()), &mut MockSettingsStore::default());
     assert_eq!(
         paths.availability(&root),
         Some(Availability::Available {

@@ -602,7 +602,7 @@ fn stage_content(
                         };
                         group.tracks.get(index).map_or_else(
                             || TrackRowView::blank(index),
-                            |track| TrackRowView::of(track, index),
+                            |track| track_row::track_row_of(model, track, index),
                         )
                     };
                     track_row::row_of(model, state, RowMode::Duplicate, 0, facts, focus)

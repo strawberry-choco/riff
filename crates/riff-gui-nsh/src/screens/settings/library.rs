@@ -15,13 +15,14 @@ use riff_backend::app::MutexExt;
 use riff_backend::app::fingerprint_service::FingerprintCommand;
 use riff_backend::app::library_paths::{
     Availability, LibraryPaths, LocateOutcome, RelocationDraft, RelocationWork,
-    build_relocation_preview, confirm_block_reason, confirm_relocation,
+    confirm_block_reason,
 };
+use riff_backend::app::relocation_service::RelocationPreviewRequest;
 use riff_backend::app::store::LibraryPathKind;
 use riff_backend::app::traits::VolumeKind;
 
 use crate::bridge::UiModel;
-use crate::bridge::state::UiState;
+use crate::bridge::state::{RelocationPending, UiState};
 use crate::model::{LibraryPathView, LocateCandidateView, RelocationDraftView};
 use crate::theme::Palette;
 use crate::theme::motion::MotionWash;
@@ -75,6 +76,7 @@ pub fn page(model: Stored<UiModel>, state: UiState) -> AnyElement {
         ))
         .child(duplicates_card(model, state))
         .child(dynamic(move || clear_band(model, state)))
+        .child(dynamic(move || relocation_pending_line(state)))
         .child(dynamic(move || locate_band(model, state)))
         .child(status_line(
             state.palette,
@@ -295,7 +297,7 @@ fn active_actions(
     let clear_path = path;
     let forget_entry = entry.clone();
     let locate_entry = entry.clone();
-    let diagnostics_id = entry.id.clone();
+    let diagnostics_entry = entry.clone();
     let remove_entry = entry.clone();
     let mut actions = view()
         .flex_row()
@@ -335,7 +337,7 @@ fn active_actions(
             state,
             "library-diagnostics",
             "Diagnostics",
-            move || toggle_diagnostics(state, diagnostics_id.clone()),
+            move || toggle_diagnostics(state, &diagnostics_entry),
         ))
         .child(action_row(state, "library-remove", "Remove", move || {
             remove_path_row(model, state, remove_entry.clone());
@@ -360,7 +362,7 @@ fn active_row(
         Some(reason) => format!("{} \u{b7} watch failed: {reason}", entry.readiness),
         None => entry.readiness.clone(),
     };
-    let last_seen = last_seen_sentence(entry.last_seen);
+    let last_seen = LibraryPathView::last_seen_line(entry.last_seen, SystemTime::now());
     let suggested = LibraryPathView::kind_label(entry.suggested_kind);
     let diagnostic_entry = entry.clone();
     let locatable = matches!(
@@ -424,7 +426,9 @@ fn active_row(
             .child(view().flex_1())
             .child(active_actions(model, state, entry, locatable)),
     )
-    .child(dynamic(move || diagnostics_block(state, &diagnostic_entry)))
+    .child(dynamic(move || {
+        diagnostics_block(model, state, &diagnostic_entry)
+    }))
     .into_element()
 }
 
@@ -438,11 +442,11 @@ fn forgotten_row(
 ) -> AnyElement {
     let palette = state.palette;
     let path = entry.path.clone();
-    let last_seen = last_seen_sentence(entry.last_seen);
+    let last_seen = LibraryPathView::last_seen_line(entry.last_seen, SystemTime::now());
     let locate_entry = entry.clone();
     let remove_entry = entry.clone();
     let diagnostics_entry = entry.clone();
-    let diagnostics_id = entry.id.clone();
+    let toggle_entry = entry.clone();
 
     let mut row = view()
         .flex_col()
@@ -484,7 +488,7 @@ fn forgotten_row(
                         state,
                         "library-diagnostics",
                         "Diagnostics",
-                        move || toggle_diagnostics(state, diagnostics_id.clone()),
+                        move || toggle_diagnostics(state, &toggle_entry),
                     ))
                     .child(action_row(state, "library-remove", "Remove", move || {
                         remove_path_row(model, state, remove_entry.clone());
@@ -492,7 +496,7 @@ fn forgotten_row(
             ),
     )
     .child(dynamic(move || {
-        diagnostics_block(state, &diagnostics_entry)
+        diagnostics_block(model, state, &diagnostics_entry)
     }))
     .into_element()
 }
@@ -566,9 +570,14 @@ fn kind_control(
 }
 
 /// The inline Diagnostics block: observed volume identity, the record's
-/// identity source/value, the computed path key, the policy in words, and
-/// the advisory Path Type suggestion.
-fn diagnostics_block(state: UiState, entry: &LibraryPathView) -> AnyElement {
+/// identity source/value, the computed path key, the policy in words, the
+/// advisory Path Type suggestion, the Network identity editor for Network
+/// rows, and the Collection marker opt-in for Removable rows.
+fn diagnostics_block(
+    model: Stored<UiModel>,
+    state: UiState,
+    entry: &LibraryPathView,
+) -> AnyElement {
     if state.library_diagnostics.get().as_deref() != Some(entry.id.as_str()) {
         return view().into_element();
     }
@@ -582,7 +591,7 @@ fn diagnostics_block(state: UiState, entry: &LibraryPathView) -> AnyElement {
         None => format!("{} (none)", entry.identity_source),
     };
     let suggested = LibraryPathView::kind_label(entry.suggested_kind);
-    view()
+    let mut block = view()
         .flex_col()
         .gap(px(tokens::SPACE_XS))
         .p(px(tokens::SPACE_MD))
@@ -636,8 +645,199 @@ fn diagnostics_block(state: UiState, entry: &LibraryPathView) -> AnyElement {
                 .role_label()
                 .text_color(move || palette.get().ink_3)
                 .test_id("library-diagnostics-suggested"),
-        )
+        );
+
+    if entry.kind == LibraryPathKind::Network {
+        block = block.child(network_identity_row(model, state, entry, palette));
+    }
+    block = block.child(marker_row(model, state, entry, palette));
+    block.into_element()
+}
+
+/// The Network identity editor row in Diagnostics: a text input plus Save
+/// identity / Clear actions.
+fn network_identity_row(
+    model: Stored<UiModel>,
+    state: UiState,
+    entry: &LibraryPathView,
+    palette: Signal<Palette>,
+) -> impl IntoElement {
+    let draft = state.library_network_identity_draft;
+    let write = draft;
+    let save_path = entry.path.clone();
+    let clear_path = entry.path.clone();
+    view()
+        .flex_row()
+        .items_center()
+        .gap(px(tokens::SPACE_SM))
+        .flex_wrap()
+        .child(crate::shell::tab_ring(
+            input()
+                .value(draft)
+                .on_change(move |text: &str| write.set(text.to_owned()))
+                .placeholder("//server/music")
+                .test_id("library-network-identity-input")
+                .label("Network identity")
+                .flex_1()
+                .role_body()
+                .p(px(tokens::SPACE_SM))
+                .rounded(px(tokens::RADIUS_SM))
+                .bg(move || palette.get().surface)
+                .text_color(move || palette.get().ink),
+            palette,
+        ))
+        .child(action_row(
+            state,
+            "library-network-identity-save",
+            "Save identity",
+            move || save_network_identity(model, state, save_path.clone()),
+        ))
+        .child(action_row(
+            state,
+            "library-network-identity-clear",
+            "Clear",
+            move || clear_network_identity(model, state, clear_path.clone()),
+        ))
+}
+
+/// The Collection marker opt-in row in Diagnostics: a switch for Removable
+/// rows and an explanatory label for every other kind.
+fn marker_row(
+    model: Stored<UiModel>,
+    state: UiState,
+    entry: &LibraryPathView,
+    palette: Signal<Palette>,
+) -> AnyElement {
+    if entry.kind == LibraryPathKind::Removable {
+        let marker_path = entry.path.clone();
+        let marker_enabled = entry.marker_opt_in;
+        return view()
+            .flex_row()
+            .items_center()
+            .gap(px(tokens::SPACE_SM))
+            .child(
+                text("Collection marker")
+                    .role_label()
+                    .text_color(move || palette.get().ink_2),
+            )
+            .child(switch(
+                state,
+                Cow::Borrowed("library-marker-toggle"),
+                "Collection marker",
+                move || marker_enabled,
+                move |on| set_marker(model, state, marker_path.clone(), on),
+            ))
+            .child(
+                text("Writes .riff-library to this removable volume.")
+                    .role_label()
+                    .text_color(move || palette.get().ink_3)
+                    .test_id("library-marker-help"),
+            )
+            .into_element();
+    }
+    text("Collection marker: available for Removable Library Paths only")
+        .role_label()
+        .text_color(move || palette.get().ink_3)
+        .test_id("library-marker-disabled")
         .into_element()
+}
+
+/// The background relocation job's pending line (`Preparing preview…` /
+/// `Relocating…`) shown while the worker finishes the job.
+fn relocation_pending_line(state: UiState) -> AnyElement {
+    let Some(pending) = state.library_relocation_pending.get() else {
+        return view().into_element();
+    };
+    text(pending.message())
+        .role_label()
+        .text_color(move || state.palette.get().ink_3)
+        .test_id("library-relocation-pending")
+        .into_element()
+}
+
+/// Save the Network identity draft for a Network Library Path; an empty
+/// draft clears the configured identity back to path-only matching.
+fn save_network_identity(model: Stored<UiModel>, state: UiState, path: PathBuf) {
+    let text = state.library_network_identity_draft.get().trim().to_owned();
+    let identity = (!text.is_empty()).then_some(text);
+    let result = model.with(|m| {
+        let mut library = m.rt.library.lock_or_recover();
+        library
+            .library_paths
+            .set_network_identity(&path, identity, m.rt.settings.as_mut())
+    });
+    match result {
+        Ok(()) => state
+            .settings_status
+            .set(Some("Saved network identity".to_owned())),
+        Err(error) => state.settings_status.set(Some(error.to_string())),
+    }
+}
+
+fn clear_network_identity(model: Stored<UiModel>, state: UiState, path: PathBuf) {
+    state.library_network_identity_draft.set(String::new());
+    let result = model.with(|m| {
+        let mut library = m.rt.library.lock_or_recover();
+        library
+            .library_paths
+            .set_network_identity(&path, None, m.rt.settings.as_mut())
+    });
+    match result {
+        Ok(()) => state
+            .settings_status
+            .set(Some("Cleared network identity".to_owned())),
+        Err(error) => state.settings_status.set(Some(error.to_string())),
+    }
+}
+
+fn set_marker(model: Stored<UiModel>, state: UiState, path: PathBuf, enabled: bool) {
+    let result = if enabled {
+        let prepared = model.with(|m| {
+            let library = m.rt.library.lock_or_recover();
+            library.library_paths.prepare_marker_opt_in(&path)
+        });
+        match prepared {
+            Ok(prepared) => {
+                // The explicit opt-in file write runs outside the Library
+                // Session lock; no observer call happens on a snapshot read.
+                let observer = model.with(|m| Arc::clone(&m.rt.volume_observer));
+                match observer.write_collection_marker(&prepared.mount_path, &prepared.record_id) {
+                    Ok(()) => model.with(|m| {
+                        let mut library = m.rt.library.lock_or_recover();
+                        library.library_paths.commit_marker_opt_in(
+                            &path,
+                            &prepared,
+                            m.rt.settings.as_mut(),
+                        )
+                    }),
+                    Err(error) => Err(
+                        riff_backend::app::library_paths::LibraryPathActionError::MarkerWrite(
+                            error.to_string(),
+                        ),
+                    ),
+                }
+            }
+            Err(error) => Err(error),
+        }
+    } else {
+        model.with(|m| {
+            let mut library = m.rt.library.lock_or_recover();
+            library.library_paths.set_marker_opt_in(
+                &path,
+                false,
+                m.rt.volume_observer.as_ref(),
+                m.rt.settings.as_mut(),
+            )
+        })
+    };
+    match result {
+        Ok(()) => state.settings_status.set(Some(if enabled {
+            "Collection marker enabled".to_owned()
+        } else {
+            "Collection marker disabled".to_owned()
+        })),
+        Err(error) => state.settings_status.set(Some(error.to_string())),
+    }
 }
 
 /// The Locate candidate chooser band: the observed volumes the volume
@@ -814,11 +1014,16 @@ fn relocation_band(
     let palette = state.palette;
     let request = &draft_view.draft.request;
     let label = draft_view.label.clone();
-    let disabled = !draft_view.is_confirmable() || blocked.is_some();
-    let disabled_reason = blocked.or_else(|| {
-        (!draft_view.is_confirmable())
-            .then(|| "Resolve the collisions before confirming".to_owned())
-    });
+    let pending = state.library_relocation_pending.get().is_some();
+    let disabled = !draft_view.is_confirmable() || blocked.is_some() || pending;
+    let disabled_reason = if pending {
+        Some("Relocation in progress".to_owned())
+    } else {
+        blocked.or_else(|| {
+            (!draft_view.is_confirmable())
+                .then(|| "Resolve the collisions before confirming".to_owned())
+        })
+    };
 
     let mut band = view()
         .flex_col()
@@ -962,111 +1167,74 @@ fn relocation_collisions(draft_view: &RelocationDraftView, palette: Signal<Palet
     collisions.into_element()
 }
 
-/// Open the relocation preview for Library Path `id` at the observed
-/// candidate root. A failed preview clears any pinned selection and reports
-/// the reason through the page status line.
+/// Submit the relocation preview request for Library Path `id` at the
+/// observed candidate root to the background relocation worker. The pump
+/// polls the settled outcome: a ready preview opens the band, a failure
+/// clears the pinned selection and reports the reason through the status
+/// line.
 fn open_relocation_preview(model: Stored<UiModel>, state: UiState, id: &str, candidate: PathBuf) {
-    let result = model.with(|m| {
-        let library = m.rt.library.lock_or_recover();
-        build_relocation_preview(
-            &library.library_paths,
-            m.rt.relocations.as_ref(),
-            id,
-            &candidate,
-        )
+    model.with(|m| {
+        m.rt.relocations.request_preview(RelocationPreviewRequest {
+            library_path_id: id.to_owned(),
+            candidate,
+        });
     });
-    match result {
-        Ok(draft) => {
-            state
-                .library_relocation
-                .set(Some(RelocationDraftView::new(draft)));
-            state.library_locate_row.set(None);
-            state.library_locate_candidates.set(Arc::from([]));
-        }
-        Err(error) => {
-            model.with(|m| {
-                let mut library = m.rt.library.lock_or_recover();
-                library.library_paths.clear_relocation_candidate(id);
-            });
-            state.library_relocation.set(None);
-            state.library_locate_row.set(None);
-            state.library_locate_candidates.set(Arc::from([]));
-            state.settings_status.set(Some(error));
-        }
-    }
+    state.library_relocation.set(None);
+    state
+        .library_relocation_pending
+        .set(Some(RelocationPending::Preview {
+            library_path_id: id.to_owned(),
+        }));
+    state.library_locate_row.set(None);
+    state.library_locate_candidates.set(Arc::from([]));
 }
 
-/// Confirm the open relocation preview. Success closes the band and reports
-/// the new mount in the page status; a refusal keeps the preview open with
-/// the error visible so the listener can retry or cancel.
+/// Submit the open relocation preview's confirmation to the background
+/// worker. Success closes the band and reports the new mount in the page
+/// status; a refusal keeps the preview open with the error visible.
 fn confirm_relocation_action(model: Stored<UiModel>, state: UiState) {
     let Some(draft_view) = state.library_relocation.get() else {
         return;
     };
-    let draft = draft_view.draft.clone();
-    let result = model.with(|m| {
-        // Snapshot the playback session and release its lock before taking
-        // the Library Session lock; no code path holds both locks at once.
-        let playback = m.rt.playback.lock_or_recover().clone();
-        let snapshot = m.rt.volume_observer.snapshot();
-        let work = RelocationWork {
-            scans: m.rt.scans.as_ref(),
-            passes: m.rt.passes.as_ref(),
-            fingerprints: m.rt.fingerprints.as_ref(),
-            fidelity: m.rt.fidelity.as_ref(),
-            playback: &playback,
-        };
-        let mut library = m.rt.library.lock_or_recover();
-        confirm_relocation(
-            &mut library.library_paths,
-            m.rt.relocations.as_mut(),
-            m.rt.settings.as_mut(),
-            &draft,
-            &work,
-            &snapshot,
-        )
-    });
-    match result {
-        Ok(_) => {
-            state.library_relocation.set(None);
-            state.library_locate_row.set(None);
-            state.library_locate_candidates.set(Arc::from([]));
-            state.settings_status.set(Some(format!(
-                "Relocated {} to {}",
-                draft_view.label,
-                draft.request.new_root.display()
-            )));
-        }
-        Err(error) => {
-            state
-                .library_relocation
-                .set(Some(draft_view.with_error(error)));
-        }
+    if state.library_relocation_pending.get_untracked().is_some() {
+        return;
     }
+    model.with(|m| {
+        m.rt.relocations.request_confirm(draft_view.draft.clone());
+    });
+    state
+        .library_relocation_pending
+        .set(Some(RelocationPending::Confirm));
 }
 
 /// Cancel the open relocation preview: drop the session's pinned candidate
-/// and close the band, leaving the Store and records untouched.
+/// and close the band, leaving the Store and records untouched. A
+/// confirmation already handed to the worker is not cancelled (the Store
+/// transaction may be committing).
 fn cancel_relocation_action(model: Stored<UiModel>, state: UiState) {
+    if matches!(
+        state.library_relocation_pending.get_untracked(),
+        Some(RelocationPending::Confirm)
+    ) {
+        return;
+    }
     let Some(draft_view) = state.library_relocation.get() else {
         return;
     };
     let id = draft_view.draft.library_path_id.clone();
     model.with(|m| {
         let mut library = m.rt.library.lock_or_recover();
-        library.library_paths.clear_relocation_candidate(&id);
+        library
+            .library_paths
+            .clear_relocation_candidate(&id, m.rt.settings.as_mut());
     });
     state.library_relocation.set(None);
+    state.library_relocation_pending.set(None);
     state.library_locate_row.set(None);
     state.library_locate_candidates.set(Arc::from([]));
     state
         .settings_status
         .set(Some("Relocation canceled".to_owned()));
-}
-
-/// The last-seen sentence for a row, relative to the current time.
-fn last_seen_sentence(last_seen: Option<SystemTime>) -> String {
-    LibraryPathView::last_seen_line(last_seen, SystemTime::now())
 }
 
 /// The fallback display name for a volume that reports no label.
@@ -1097,7 +1265,7 @@ fn last_scan_row(state: UiState) -> AnyElement {
                 .text_color(move || palette.get().ink),
         )
         .child(dynamic(move || {
-            text(relative_time(
+            text(crate::model::relative_age(
                 state.sidebar.get().last_scan,
                 SystemTime::now(),
             ))
@@ -1107,12 +1275,6 @@ fn last_scan_row(state: UiState) -> AnyElement {
             .into_element()
         }))
         .into_element()
-}
-
-/// The age of a timestamp in the page's words: "just now", minutes, hours,
-/// then days. A `None` stamp is a library no scan has finished over.
-fn relative_time(then: Option<SystemTime>, now: SystemTime) -> String {
-    crate::model::relative_age(then, now)
 }
 
 /// Clear Library's confirmation band.
@@ -1234,26 +1396,45 @@ fn clear_row_transients(state: UiState, id: &str) {
     {
         state.library_relocation.set(None);
     }
+    if matches!(
+        state.library_relocation_pending.get_untracked(),
+        Some(RelocationPending::Preview { library_path_id }) if library_path_id == id
+    ) {
+        state.library_relocation_pending.set(None);
+    }
 }
 
-fn toggle_diagnostics(state: UiState, id: String) {
-    if state.library_diagnostics.get_untracked().as_deref() == Some(id.as_str()) {
+fn toggle_diagnostics(state: UiState, entry: &LibraryPathView) {
+    if state.library_diagnostics.get_untracked().as_deref() == Some(entry.id.as_str()) {
         state.library_diagnostics.set(None);
     } else {
-        state.library_diagnostics.set(Some(id));
+        if entry.kind == LibraryPathKind::Network {
+            state
+                .library_network_identity_draft
+                .set(entry.identity_value.clone().unwrap_or_default());
+        }
+        state.library_diagnostics.set(Some(entry.id.clone()));
     }
 }
 
 fn open_locate(model: Stored<UiModel>, state: UiState, entry: &LibraryPathView) {
     state.library_relocation.set(None);
+    if matches!(
+        state.library_relocation_pending.get_untracked(),
+        Some(RelocationPending::Preview { .. })
+    ) {
+        state.library_relocation_pending.set(None);
+    }
     if let Some(Availability::RelocationPending { candidate_path, .. }) = &entry.availability {
         open_relocation_preview(model, state, &entry.id, candidate_path.clone());
         return;
     }
     let candidates: Arc<[LocateCandidateView]> = model.with(|m| {
-        let snapshot = m.rt.volume_observer.snapshot();
-        snapshot
-            .volumes
+        let observed = {
+            let library = m.rt.library.lock_or_recover();
+            library.library_paths.snapshot().volumes.clone()
+        };
+        observed
             .into_iter()
             .map(|volume| {
                 let source = volume.identity.source.as_str();
@@ -1394,17 +1575,17 @@ mod tests {
     fn relative_time_reads_in_the_pages_unit_steps() {
         let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
         let at = |secs| Some(now - Duration::from_secs(secs));
-        assert_eq!(relative_time(at(59), now), "just now");
-        assert_eq!(relative_time(at(60), now), "1 minute ago");
-        assert_eq!(relative_time(at(120), now), "2 minutes ago");
-        assert_eq!(relative_time(at(3_600), now), "1 hour ago");
-        assert_eq!(relative_time(at(90_000), now), "1 day ago");
-        assert_eq!(relative_time(at(200_000), now), "2 days ago");
+        assert_eq!(crate::model::relative_age(at(59), now), "just now");
+        assert_eq!(crate::model::relative_age(at(60), now), "1 minute ago");
+        assert_eq!(crate::model::relative_age(at(120), now), "2 minutes ago");
+        assert_eq!(crate::model::relative_age(at(3_600), now), "1 hour ago");
+        assert_eq!(crate::model::relative_age(at(90_000), now), "1 day ago");
+        assert_eq!(crate::model::relative_age(at(200_000), now), "2 days ago");
         assert_eq!(
-            relative_time(Some(now + Duration::from_secs(5)), now),
+            crate::model::relative_age(Some(now + Duration::from_secs(5)), now),
             "just now",
             "a clock-skewed future stamp never reads as negative"
         );
-        assert_eq!(relative_time(None, now), "Never");
+        assert_eq!(crate::model::relative_age(None, now), "Never");
     }
 }

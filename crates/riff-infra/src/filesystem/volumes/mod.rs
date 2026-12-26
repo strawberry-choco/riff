@@ -23,12 +23,15 @@ pub mod linux;
 pub mod macos;
 pub mod windows;
 
+use std::path::Path;
 use std::sync::{Mutex, PoisonError};
 
+use riff_library::app::errors::LibraryError;
 use riff_library::domain::volume::{ObservedVolume, VolumeChangeEvent, VolumeSnapshot};
 use riff_library::infra::ports::VolumeObserver;
 
-use convert::diff_volumes;
+pub use convert::platform_default_policy;
+use convert::{COLLECTION_MARKER_FILE, diff_volumes};
 
 #[cfg(target_os = "linux")]
 use self::linux as platform;
@@ -91,6 +94,18 @@ impl VolumeObserver for SystemVolumeObserver {
             }
         };
         VolumeSnapshot { volumes }
+    }
+
+    fn write_collection_marker(
+        &self,
+        mount_path: &Path,
+        marker_id: &str,
+    ) -> Result<(), LibraryError> {
+        std::fs::write(
+            mount_path.join(COLLECTION_MARKER_FILE),
+            format!("{marker_id}\n"),
+        )
+        .map_err(|error| LibraryError::Io(error.to_string()))
     }
 
     fn poll_changes(&self) -> Vec<VolumeChangeEvent> {

@@ -775,4 +775,17 @@ const MIGRATIONS: &[Migration] = &[
         INSERT INTO store_metadata(key, value)
           VALUES ('library_path_policy_backfill_pending', '1');",
     },
+    Migration {
+        version: 31,
+        name: "031_library_path_identity_flags",
+        // The opt-in collection-marker flag (default off: no hidden file is
+        // ever written to a volume unless the listener enables the marker)
+        // and the explicit-confirmation flag a label-only removable identity
+        // earns once the user confirms its candidate. Both default 0 and are
+        // CHECK-constrained to the boolean vocabulary.
+        sql: "ALTER TABLE library_path_records
+          ADD COLUMN marker_opt_in INTEGER NOT NULL DEFAULT 0 CHECK (marker_opt_in IN (0, 1));
+        ALTER TABLE library_path_records
+          ADD COLUMN label_confirmed INTEGER NOT NULL DEFAULT 0 CHECK (label_confirmed IN (0, 1));",
+    },
 ];

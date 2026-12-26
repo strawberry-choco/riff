@@ -165,6 +165,7 @@ mod native {
     };
 
     use super::{NativeWindowsVolume, ObservedVolume, WindowsDriveType, convert_windows_volume};
+    use crate::filesystem::volumes::convert::read_collection_marker;
 
     /// The Win32 `FILE_READ_ONLY_VOLUME` volume flag.
     const FILE_READ_ONLY_VOLUME_FLAG: u32 = 0x0008_0000;
@@ -436,7 +437,11 @@ mod native {
         mount_points.extend(mounted_folder_roots(&drive_roots));
         Ok(mount_points
             .iter()
-            .map(|mount_point| convert_windows_volume(&observe_mount_point(mount_point)))
+            .map(|mount_point| {
+                let mut volume = convert_windows_volume(&observe_mount_point(mount_point));
+                volume.marker_id = read_collection_marker(&volume.mount_path);
+                volume
+            })
             .collect())
     }
 }

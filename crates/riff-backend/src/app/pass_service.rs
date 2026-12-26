@@ -86,6 +86,7 @@ pub trait Passes: Send {
 }
 
 /// The [`Passes`] front end over the channels the worker reads.
+#[derive(Clone)]
 pub struct PassService {
     request_tx: Sender<PassCommand>,
     outcome_rx: Receiver<PassReport>,

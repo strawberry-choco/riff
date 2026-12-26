@@ -45,7 +45,9 @@ table. A record carries a stable local id, user-facing label, raw
 `last_mount_path`, `path_in_volume`, `kind`
 (`local` | `removable` | `network`), `identity_source`, optional
 `identity_value`, the stored `PathIdentityPolicy`, `last_seen`, and a
-`forgotten` flag. Existing path-only rows backfill as `Local` / `LocalPath`
+`forgotten` flag; migration 31 adds the opt-in `marker_opt_in` flag and the
+explicit-confirmation `label_confirmed` flag (both default off and
+CHECK-constrained). Existing path-only rows backfill as `Local` / `LocalPath`
 records. `SettingsStore::save_library_path_records` persists the records;
 `Settings::library_paths` remains the active, non-forgotten raw path list kept
 in sync for legacy callers.
@@ -62,11 +64,33 @@ choice; classification never overrides it.
 - **Removable:** availability requires a stable volume identity matching the
   record — Windows volume GUID, macOS filesystem UUID, Linux `/dev/disk/by-uuid`,
   or a collection marker paired with a volume check when present. A removable
-  label is a fallback only when no stable identifier exists. A drive letter,
-  mount path, or `/Volumes` name alone never establishes removable identity.
+  label is a fallback only when no stable identifier exists. A label-only
+  identity never auto-matches: a matching volume is offered as a
+  `RelocationPending` candidate (and a different volume at the last mount is a
+  `Conflict`), requiring explicit preview/confirmation; after confirmation the
+  confirmed label is remembered (`label_confirmed`) and only a sole volume with
+  that label at the confirmed mount becomes available, so two drives sharing a
+  label stay an ambiguous candidate. A drive letter, mount path, or `/Volumes`
+  name alone never establishes removable identity.
 - **Network:** a configured network identity matches when one is set;
-  otherwise the path matches path-only until an identity is configured. A label
-  or basename on another host is never guessed into an identity.
+  otherwise the path matches path-only until an identity is configured. The
+  identity is set or cleared through the Library Path operation
+  (`LibraryPaths::set_network_identity`) from the Diagnostics band, persisted
+  in `identity_value`; configuring a different identity at the configured path
+  is a conflict and the same identity at another path is relocation-pending. A
+  label or basename on another host is never guessed into an identity.
+- **Collection markers:** opt-in only (`LibraryPaths::set_marker_opt_in`, the
+  Settings Diagnostics toggle). Nothing is written to a volume while merely
+  observing it. Enabling requires a mounted removable/optical volume with a
+  stable volume id; the marker file `<mount>/.riff-library` records the Library
+  Path record id, the record's `identity_value` keeps that stable id as the
+  volume check, and `identity_source` becomes `CollectionMarker`. Availability
+  accepts a marker only on a removable/optical volume carrying a real
+  `StableVolumeId`: same mount + same stored stable id is available; a marker
+  match after a UUID change or on a copied drive with another stable id is a
+  user-reviewable `RelocationPending` candidate, never silently available; a
+  marker on a non-removable, path-only, or network volume is ignored. Disabling
+  restores the stable-id identity source and leaves any existing file alone.
 
 Volume identity is a value with a required source
 (`marker` | `volume_id` | `label` | `network` | `local_path`), compared as
@@ -134,9 +158,15 @@ Readiness in Settings shows the label and a readable sentence — `Vacation Driv
 or a conflict diagnostic — never a raw internal state name. The row offers Path
 Type, Locate, Diagnostics, Forget, and Remove. Diagnostics shows the
 configured identity source/value, the observed volume identity, the policy in
-words, and the normalized path key. Watch State is kept while a volume is
-absent, but the watcher is stopped; an unavailable root never looks like an
-empty folder.
+words, the normalized path key, the Network identity editor for Network rows,
+and the Collection marker opt-in for Removable rows (explained as unavailable
+on other kinds). The relocation preview and confirmation run on a background
+worker thread, never on the UI thread; the Locate chooser reads the cached
+snapshot the Volume Poll Worker applied rather than enumerating mounted
+volumes on the UI thread. Watch State is kept while a volume is absent, but the
+watcher is stopped; an unavailable root never looks like an empty folder.
+Tracks under an unavailable Library Path show an Offline state in listings
+before any playback attempt, so the reason is clear without playing the file.
 
 ### Explicit preview and single-transaction relocation
 

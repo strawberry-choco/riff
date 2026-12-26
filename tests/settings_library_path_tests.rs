@@ -31,20 +31,25 @@ use riff_backend::app::library_paths::{Availability, LibraryPaths, LocateOutcome
 use riff_backend::app::preferences::Preferences;
 use riff_backend::app::scan_service::ScanService;
 use riff_backend::app::state::{LibrarySession, LibraryStatus, PlaybackSession, WatchState};
-use riff_backend::app::store::{LibraryCounts, Settings, StoreChanged};
+use riff_backend::app::store::{
+    LibraryCounts, LibraryMutationStore, Settings, SettingsStore, StoreChanged,
+};
 use riff_backend::app::traits::{
     LibraryPathKind, ObservedVolume, VolumeIdentity, VolumeIdentitySource, VolumeKind,
-    VolumeObserver,
+    VolumeObserver, VolumeSnapshot,
 };
 use riff_backend::app::transport::ChannelTransport;
 use riff_backend::app::views::SessionViews;
 use riff_backend::composition::AppRuntime;
 use riff_backend::domain::PlaybackCommand;
+use riff_backend::domain::{Track, TrackId, TrackMetadata};
 use riff_gui_nsh::bridge::{UiModel, install};
 use riff_gui_nsh::theme::type_roles::TypeRole;
+use riff_infra::store::SqliteStore;
 use riff_library::test_support::FakeVolumeObserver;
 use riff_persistence::path_identity::PathIdentityPolicy;
 use riff_persistence::store::LibraryPathRecord;
+use riff_persistence::store::LibraryQueryStore;
 
 use crate::mocks::{
     FakeTagEdits, MockFilesystemWatch, MockLibraryMutationStore, MockLibraryQueryStore,
@@ -72,6 +77,8 @@ fn base_record(
         path_policy: PathIdentityPolicy::DEFAULT,
         last_seen: None,
         forgotten: false,
+        marker_opt_in: false,
+        label_confirmed: false,
     }
 }
 
@@ -198,7 +205,8 @@ fn watcher_paths() -> (LibraryPaths, MockFilesystemWatch, ScanService) {
 }
 
 fn apply_observer(paths: &mut LibraryPaths, observer: &FakeVolumeObserver) {
-    paths.apply_volume_snapshot(&observer.snapshot());
+    let mut settings = MockSettingsStore::default();
+    paths.apply_volume_snapshot(&observer.snapshot(), &mut settings);
 }
 
 // --- Path Type override and automatic suggestion ---------------------------
@@ -336,7 +344,7 @@ fn network_kind_keeps_path_only_matching_until_an_identity_is_configured() {
     };
     let mut with_identity = LibraryPaths::default();
     with_identity.hydrate(&listed);
-    with_identity.apply_volume_snapshot(&observer.snapshot());
+    with_identity.apply_volume_snapshot(&observer.snapshot(), &mut MockSettingsStore::default());
     assert_eq!(
         with_identity.availability(&root),
         Some(Availability::RelocationPending {
@@ -348,7 +356,7 @@ fn network_kind_keeps_path_only_matching_until_an_identity_is_configured() {
 
 fn observe_network_moved(paths: &mut LibraryPaths, observer: &FakeVolumeObserver, moved: &Path) {
     observer.set_volumes(vec![network_volume(moved, "//server/music")]);
-    paths.apply_volume_snapshot(&observer.snapshot());
+    paths.apply_volume_snapshot(&observer.snapshot(), &mut MockSettingsStore::default());
 }
 
 #[test]
@@ -567,7 +575,7 @@ fn locate_candidate_reenables_a_forgotten_record_at_the_chosen_root() {
 
     let observer = FakeVolumeObserver::default();
     observer.mount(removable_volume(&new_root, "vol-old", "Old Archive"));
-    paths.apply_volume_snapshot(&observer.snapshot());
+    paths.apply_volume_snapshot(&observer.snapshot(), &mut MockSettingsStore::default());
     assert!(
         paths.paths().is_empty(),
         "a forgotten record stays excluded from matching until located"
@@ -621,13 +629,297 @@ fn set_relocation_candidate_pins_pending_and_clears_when_the_volume_leaves() {
         })
     );
 
-    paths.clear_relocation_candidate("lp-vac");
+    paths.clear_relocation_candidate("lp-vac", &mut MockSettingsStore::default());
     assert_eq!(
         paths.readiness(&root),
         LibraryStatus::PendingRelocation {
             candidate: mount("vacation-2")
         },
         "clearing the pin re-evaluates the observed snapshot"
+    );
+}
+
+#[test]
+fn configured_network_identity_can_be_set_and_cleared() {
+    let root = mount("nas");
+    let moved = mount("nas-moved");
+    let record = network_record("lp-nas", "Music NAS", &root, None);
+    let mut paths = LibraryPaths::default();
+    paths.hydrate(&settings(vec![record], &[]));
+    let observer = FakeVolumeObserver::default();
+    observer.mount(network_volume(&moved, "//server/music"));
+    apply_observer(&mut paths, &observer);
+    assert_eq!(paths.availability(&root), Some(Availability::Unavailable));
+
+    let mut saved = MockSettingsStore::default();
+    paths
+        .set_network_identity(&root, Some("//server/music".to_owned()), &mut saved)
+        .expect("network identity saves");
+    assert_eq!(
+        paths.records()[0].identity_value.as_deref(),
+        Some("//server/music")
+    );
+    assert_eq!(
+        saved.state.library_path_records[0]
+            .identity_value
+            .as_deref(),
+        Some("//server/music")
+    );
+    assert_eq!(
+        paths.availability(&root),
+        Some(Availability::RelocationPending {
+            candidate_path: moved.clone(),
+            identity: "//server/music".to_owned()
+        }),
+        "the configured identity finds the mounted share at another path"
+    );
+
+    // Clearing returns to path-only matching: the moved share is not guessed,
+    // a network volume at the configured root path is available regardless of
+    // identity, and a configured different identity at that path is a conflict.
+    paths
+        .set_network_identity(&root, None, &mut saved)
+        .expect("clearing saves");
+    assert_eq!(paths.records()[0].identity_value, None);
+    assert_eq!(
+        paths.records()[0].identity_source,
+        VolumeIdentitySource::NetworkIdentity
+    );
+    assert_eq!(paths.availability(&root), Some(Availability::Unavailable));
+
+    observer.set_volumes(vec![network_volume(&root, "//other/music")]);
+    apply_observer(&mut paths, &observer);
+    assert_eq!(
+        paths.availability(&root),
+        Some(Availability::Available {
+            mount_path: root.clone()
+        }),
+        "path-only Network matching remains available at the configured path"
+    );
+
+    paths
+        .set_network_identity(&root, Some("//server/music".to_owned()), &mut saved)
+        .expect("re-configuring saves");
+    assert!(matches!(
+        paths.availability(&root),
+        Some(Availability::Conflict { .. })
+    ));
+
+    let local = local_record("lp-local", "Local", &mount("local"));
+    let mut other = LibraryPaths::default();
+    other.hydrate(&settings(vec![local], &[]));
+    assert!(matches!(
+        other.set_network_identity(&mount("local"), Some("//x".to_owned()), &mut saved),
+        Err(riff_backend::app::library_paths::LibraryPathActionError::NotNetwork)
+    ));
+}
+
+#[test]
+fn collection_marker_opt_in_writes_only_when_enabled_and_pairs_with_volume_identity() {
+    let dir = tempfile::tempdir().unwrap();
+    let mount_root = dir.path().to_path_buf();
+    let record = removable_record("lp-marker", "Backup", &mount_root, "vol-marker");
+    let mut paths = LibraryPaths::default();
+    paths.hydrate(&settings(vec![record], &[]));
+    let observer = FakeVolumeObserver::default();
+    observer.mount(removable_volume(&mount_root, "vol-marker", "Backup"));
+    let mut settings_store = MockSettingsStore::default();
+    paths.apply_volume_snapshot(&observer.snapshot(), &mut settings_store);
+
+    let marker_file = mount_root.join(".riff-library");
+    assert!(
+        !marker_file.exists(),
+        "observing a removable volume writes no marker file"
+    );
+    assert!(!paths.records()[0].marker_opt_in);
+
+    paths
+        .set_marker_opt_in(&mount_root, true, &observer, &mut settings_store)
+        .expect("enabling the marker succeeds");
+    assert_eq!(
+        std::fs::read_to_string(&marker_file).unwrap().trim(),
+        "lp-marker"
+    );
+    let record = &paths.records()[0];
+    assert!(record.marker_opt_in);
+    assert_eq!(
+        record.identity_source,
+        VolumeIdentitySource::CollectionMarker
+    );
+    assert_eq!(record.identity_value.as_deref(), Some("vol-marker"));
+    assert!(settings_store.state.library_path_records[0].marker_opt_in);
+    assert_eq!(
+        paths.availability(&mount_root),
+        Some(Availability::Available {
+            mount_path: mount_root.clone()
+        }),
+        "the marker + stable volume id pair is available at the confirmed mount"
+    );
+
+    // A copied marker on another stable-id drive is only a candidate.
+    let other_mount = mount("copied");
+    observer.set_volumes(vec![
+        removable_volume(&other_mount, "vol-copied", "Copied")
+            .with_marker_id(Some("lp-marker".to_owned())),
+    ]);
+    paths.apply_volume_snapshot(&observer.snapshot(), &mut settings_store);
+    assert_eq!(
+        paths.availability(&mount_root),
+        Some(Availability::RelocationPending {
+            candidate_path: other_mount,
+            identity: "vol-copied".to_owned()
+        }),
+        "a copied marker never silently steals the Library Path"
+    );
+
+    // A UUID change on the marker volume is a user-reviewable candidate.
+    observer.set_volumes(vec![
+        removable_volume(&mount_root, "vol-new", "Backup")
+            .with_marker_id(Some("lp-marker".to_owned())),
+    ]);
+    paths.apply_volume_snapshot(&observer.snapshot(), &mut settings_store);
+    assert_eq!(
+        paths.availability(&mount_root),
+        Some(Availability::RelocationPending {
+            candidate_path: mount_root.clone(),
+            identity: "vol-new".to_owned()
+        })
+    );
+
+    // Disabling restores the stable-id identity source and leaves the file.
+    paths
+        .set_marker_opt_in(&mount_root, false, &observer, &mut settings_store)
+        .expect("disabling succeeds");
+    let record = &paths.records()[0];
+    assert!(!record.marker_opt_in);
+    assert_eq!(record.identity_source, VolumeIdentitySource::StableVolumeId);
+    assert_eq!(record.identity_value.as_deref(), Some("vol-marker"));
+    assert!(marker_file.exists());
+
+    // Non-removable records and unmounted roots are refused without writing.
+    let local_root = mount("local");
+    let local = local_record("lp-local", "Local", &local_root);
+    let mut bad = LibraryPaths::default();
+    bad.hydrate(&settings(vec![local], &[]));
+    assert!(matches!(
+        bad.set_marker_opt_in(&local_root, true, &observer, &mut settings_store),
+        Err(riff_backend::app::library_paths::LibraryPathActionError::NotRemovable)
+    ));
+    let absent_root = mount("absent");
+    let absent = removable_record("lp-absent", "Absent", &absent_root, "vol-absent");
+    let mut unavailable = LibraryPaths::default();
+    unavailable.hydrate(&settings(vec![absent], &[]));
+    assert!(matches!(
+        unavailable.set_marker_opt_in(&absent_root, true, &observer, &mut settings_store),
+        Err(riff_backend::app::library_paths::LibraryPathActionError::NotMounted)
+    ));
+}
+
+#[test]
+fn observed_policy_updates_the_record_persists_and_recomputes_track_keys() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("riff.sqlite3");
+    let (changes_tx, _changes_rx) = unbounded::<StoreChanged>();
+    let mut store = SqliteStore::open_and_migrate(&db_path, changes_tx).unwrap();
+    let root = Path::new("/Volumes/Caf\u{00e9}/Music");
+    let record = local_record("lp-policy", "Case Music", root);
+    store
+        .save_library_path_records(std::slice::from_ref(&record))
+        .unwrap();
+    let stored_path = "/volumes/cafe\u{0301}/music/Album/Track.flac";
+    let track = Track::fresh_scan(
+        TrackId(stored_path.to_string()),
+        PathBuf::from(stored_path),
+        TrackMetadata {
+            title: Some("Track".to_string()),
+            artist: Some("Artist".to_string()),
+            album: Some("Album".to_string()),
+            album_artist: Some("Artist".to_string()),
+            ..TrackMetadata::default()
+        },
+        Some(Duration::from_secs(60)),
+        Some(44_100),
+        Some(2),
+        None,
+    );
+    store.apply_scan_batch(&[track]).unwrap();
+    assert!(
+        !store
+            .folder_has_audio(Path::new("/Volumes/Caf\u{00e9}/Music"))
+            .unwrap(),
+        "under the strict stored policy the case/Unicode-different stored path is not under the root"
+    );
+
+    let loaded = store.load_settings().unwrap();
+    let mut paths = LibraryPaths::default();
+    paths.hydrate(&loaded);
+    let observed_policy = PathIdentityPolicy {
+        case_insensitive: true,
+        unicode_normalizing: true,
+    };
+    let candidate_root = Path::new("/Volumes/Caf\u{00e9}/NewMusic");
+    let volume = |mount_path: &Path| {
+        ObservedVolume::new(
+            mount_path.to_path_buf(),
+            VolumeKind::Local,
+            VolumeIdentity::new(
+                VolumeIdentitySource::LocalPath,
+                mount_path.to_string_lossy().into_owned(),
+            ),
+            observed_policy,
+        )
+    };
+    let snapshot = VolumeSnapshot {
+        volumes: vec![volume(root), volume(candidate_root)],
+    };
+    let mut store_for_snapshot = store.clone();
+    paths.apply_volume_snapshot(&snapshot, &mut store_for_snapshot);
+
+    let record = &paths.records()[0];
+    assert_eq!(
+        record.path_policy, observed_policy,
+        "the observed volume policy updates the record before availability"
+    );
+    assert_eq!(
+        store.load_settings().unwrap().library_path_records[0].path_policy,
+        observed_policy,
+        "the updated policy is persisted through the Settings store"
+    );
+    assert_eq!(
+        paths.readiness(root),
+        LibraryStatus::Idle,
+        "the updated policy settles the root available"
+    );
+    assert!(
+        store
+            .folder_has_audio(Path::new("/volumes/cafe\u{0301}/music"))
+            .unwrap(),
+        "saving the policy recomputed the case/Unicode-different track's path key"
+    );
+    assert_eq!(
+        store
+            .tracks_in_folder(Path::new("/volumes/cafe\u{0301}/music/album"))
+            .unwrap()
+            .len(),
+        1,
+        "a case/Unicode-different stored track is selected by the policy-key folder read"
+    );
+
+    let draft = riff_backend::app::library_paths::build_relocation_preview(
+        &paths,
+        &store,
+        "lp-policy",
+        candidate_root,
+    )
+    .expect("preview after the policy refresh");
+    assert_eq!(
+        draft.request.old_policy, observed_policy,
+        "the relocation preview uses the updated observed policy as its old policy"
+    );
+    assert_eq!(draft.request.new_policy, observed_policy);
+    assert_eq!(
+        draft.preview.track_count, 1,
+        "the policy-key relocation selection includes the case-different stored track"
     );
 }
 
@@ -756,7 +1048,9 @@ pub(crate) fn SettingsProbeApp() -> impl IntoElement {
         let mut lib = library.lock_or_recover();
         lib.library_paths.hydrate(&seeded);
         let snapshot = observer.snapshot();
-        lib.library_paths.apply_volume_snapshot(&snapshot);
+        let mut snapshot_settings = MockSettingsStore::default();
+        lib.library_paths
+            .apply_volume_snapshot(&snapshot, &mut snapshot_settings);
     }
 
     let mutations = MockLibraryMutationStore::new();
@@ -786,7 +1080,9 @@ pub(crate) fn SettingsProbeApp() -> impl IntoElement {
         settings: Box::new(settings_store),
         playlists: Box::new(MockPlaylistStore::default()),
         library_mutations: Box::new(mutations.clone()),
-        relocations: Box::new(crate::mocks::MockRelocations::default()),
+        relocations: Box::new(crate::mocks::MockRelocations::for_library(Arc::clone(
+            &library,
+        ))),
         session_views: views,
         tag_edits: Box::new(FakeTagEdits::default()),
         passes: Box::new(RecordingPasses::default()),
@@ -857,10 +1153,11 @@ pub(crate) fn SettingsProbeApp() -> impl IntoElement {
                                 "Vacation Drive",
                             ));
                             let snapshot = move_observer.snapshot();
+                            let mut snapshot_settings = MockSettingsStore::default();
                             move_library
                                 .lock_or_recover()
                                 .library_paths
-                                .apply_volume_snapshot(&snapshot);
+                                .apply_volume_snapshot(&snapshot, &mut snapshot_settings);
                         })
                         .child(text("move vacation")),
                 )
@@ -874,10 +1171,11 @@ pub(crate) fn SettingsProbeApp() -> impl IntoElement {
                                 "Old Archive",
                             ));
                             let snapshot = old_observer.snapshot();
+                            let mut snapshot_settings = MockSettingsStore::default();
                             old_library
                                 .lock_or_recover()
                                 .library_paths
-                                .apply_volume_snapshot(&snapshot);
+                                .apply_volume_snapshot(&snapshot, &mut snapshot_settings);
                         })
                         .child(text("mount old")),
                 ),
@@ -1238,5 +1536,218 @@ fn settings_locate_pins_relocation_pending_and_reenables_a_forgotten_record() {
     assert!(
         line.contains(&format!("lp-old:removable:{old_path}:forgotten=false")),
         "Locate re-enables the forgotten record at the chosen root: {line}"
+    );
+}
+
+// --- Network identity and collection marker controls ------------------------
+
+fn identity_marker_mount() -> PathBuf {
+    std::env::temp_dir().join("riff-marker-ui-probe")
+}
+
+#[component]
+pub(crate) fn IdentityProbeApp() -> impl IntoElement {
+    let playback = Arc::new(Mutex::new(PlaybackSession::default()));
+    let (cmd_tx, cmd_rx) = unbounded::<PlaybackCommand>();
+    spawn_command_applier(cmd_rx, Arc::clone(&playback), Vec::new());
+
+    let backend_events = Arc::new(Mutex::new(BackendEvents::default()));
+    let (_change_tx, change_rx) = unbounded::<StoreChanged>();
+    backend_events
+        .lock_or_recover()
+        .subscribe_to_backend_changes(change_rx);
+    let (_notice_tx, notice_rx) = unbounded::<String>();
+    backend_events
+        .lock_or_recover()
+        .subscribe_playback_notices(notice_rx);
+
+    let library = Arc::new(Mutex::new(LibrarySession::default()));
+    let settings_store = MockSettingsStore::default();
+    let preferences = Preferences::hydrate(
+        &playback,
+        &library,
+        &settings_store,
+        &ChannelTransport::new(unbounded().0),
+    );
+
+    let marker_mount = identity_marker_mount();
+    let _ = std::fs::remove_dir_all(&marker_mount);
+    std::fs::create_dir_all(&marker_mount).unwrap();
+    let observer = Arc::new(FakeVolumeObserver::default());
+    observer.mount(network_volume(Path::new("/mnt/nas"), "//server/music"));
+    observer.mount(removable_volume(&marker_mount, "vol-marker", "Backup"));
+    let records = vec![
+        base_record(
+            "lp-net",
+            "Studio NAS",
+            LibraryPathKind::Network,
+            Path::new("/mnt/nas"),
+            VolumeIdentitySource::NetworkIdentity,
+            None,
+        ),
+        base_record(
+            "lp-rem",
+            "Backup",
+            LibraryPathKind::Removable,
+            &marker_mount,
+            VolumeIdentitySource::StableVolumeId,
+            Some("vol-marker"),
+        ),
+    ];
+    let seeded = settings(records, &[]);
+    {
+        let mut lib = library.lock_or_recover();
+        lib.library_paths.hydrate(&seeded);
+        let snapshot = observer.snapshot();
+        let mut snapshot_settings = MockSettingsStore::default();
+        lib.library_paths
+            .apply_volume_snapshot(&snapshot, &mut snapshot_settings);
+    }
+
+    let views = SessionViews::new(
+        Box::new(MockLibraryQueryStore::default()),
+        Box::new(MockPlaylistStore::default()),
+        Box::new(riff_persistence::test_support::StubFingerprintQueryStore::empty()),
+        Box::new(riff_persistence::test_support::StubFidelityStore::empty()),
+    );
+    let runtime = AppRuntime {
+        playback,
+        library: Arc::clone(&library),
+        backend_events,
+        ui_transport: Box::new(ChannelTransport::new(cmd_tx)),
+        tray_transport: ChannelTransport::new(unbounded().0),
+        preferences,
+        scans: Box::new(MockScans::default()),
+        quit_flag: Arc::new(AtomicBool::new(false)),
+        settings: Box::new(settings_store),
+        playlists: Box::new(MockPlaylistStore::default()),
+        library_mutations: Box::new(MockLibraryMutationStore::new()),
+        relocations: Box::new(crate::mocks::MockRelocations::for_library(Arc::clone(
+            &library,
+        ))),
+        session_views: views,
+        tag_edits: Box::new(FakeTagEdits::default()),
+        passes: Box::new(RecordingPasses::default()),
+        fingerprints: Box::new(RecordingFingerprints::default()),
+        fidelity: Arc::new(crate::mocks::RecordingFidelity::default()),
+        fidelity_inspect: Arc::new(crate::mocks::NoopFidelityInspect),
+        covers: Box::new(RecordingCovers::new()),
+        thumbnail_cache: Arc::new(StubThumbnailCache),
+        volume_observer: observer,
+    };
+    let model = stored(UiModel::new(runtime, None));
+    install(model);
+
+    let line = signal(String::new());
+    let line_out = line;
+    let read_library = Arc::clone(&library);
+    view()
+        .flex_1()
+        .flex_col()
+        .child(riff_gui_nsh::shell::install(model))
+        .child(
+            button()
+                .test_id("identity-probe-read")
+                .on_press(move || {
+                    let library = read_library.lock_or_recover();
+                    let records = library
+                        .library_paths
+                        .records()
+                        .iter()
+                        .map(|record| {
+                            format!(
+                                "{}:{}:{}:{}:marker={}",
+                                record.id,
+                                record.kind.as_str(),
+                                record.identity_source.as_str(),
+                                record.identity_value.as_deref().unwrap_or("none"),
+                                record.marker_opt_in
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                        .join(";");
+                    line_out.set(records);
+                })
+                .child(text("read")),
+        )
+        .child(
+            text(move || line.get())
+                .test_id("identity-probe-line")
+                .role_label(),
+        )
+}
+
+fn identity_probe_desktop() -> EngineConfig {
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<IdentityProbeApp>());
+    config.environment.os = nsh_core::platform::Os::Windows;
+    config.viewport = size(px(1280.0), px(800.0));
+    config.clock = nsh_core::time::Clock::manual(SystemTime::now());
+    config
+}
+
+fn read_identity_probe(app: &mut Headless) -> String {
+    app.press("id:identity-probe-read").unwrap();
+    app.run_for(Duration::from_millis(40)).unwrap();
+    app.screen()
+        .layout_nodes()
+        .into_iter()
+        .find(|node| node.test_id.as_deref() == Some("identity-probe-line"))
+        .and_then(|node| node.text)
+        .map_or_else(String::new, |text| text.text.text.clone())
+}
+
+#[test]
+fn settings_network_identity_can_be_saved_and_cleared_from_diagnostics() {
+    let mut app = Headless::start(identity_probe_desktop()).unwrap();
+    app.wait_for("id:rail-tab-settings").unwrap();
+    app.press("id:rail-tab-settings").unwrap();
+    app.wait_for("id:settings-library").unwrap();
+    app.wait_for("id:library-path").unwrap();
+    assert_eq!(app.screen().count("id:library-path").unwrap(), 2);
+
+    // Network row: the Diagnostics block offers the identity input and the
+    // Save/Clear actions, and no collection-marker toggle.
+    app.press("id:library-diagnostics >> nth=0").unwrap();
+    app.wait_for("id:library-diagnostics-block").unwrap();
+    app.wait_for("id:library-network-identity-input").unwrap();
+    assert_eq!(app.screen().count("id:library-marker-toggle").unwrap(), 0);
+    assert_eq!(app.screen().count("id:library-marker-disabled").unwrap(), 1);
+    app.type_text("id:library-network-identity-input", "//server/music")
+        .unwrap();
+    app.press("id:library-network-identity-save").unwrap();
+    wait_screen_text(&mut app, "Saved network identity");
+    let line = read_identity_probe(&mut app);
+    assert!(
+        line.contains("lp-net:network:network://server/music:marker=false"),
+        "the configured network identity persists: {line}"
+    );
+
+    app.press("id:library-network-identity-clear").unwrap();
+    wait_screen_text(&mut app, "Cleared network identity");
+    let line = read_identity_probe(&mut app);
+    assert!(
+        line.contains("lp-net:network:network:none:marker=false"),
+        "clearing returns the Network row to path-only: {line}"
+    );
+
+    // Removable row: the opt-in toggle writes the marker only when pressed.
+    let marker_file = identity_marker_mount().join(".riff-library");
+    assert!(
+        !marker_file.exists(),
+        "the marker file is absent until the user opts in"
+    );
+    app.press("id:library-diagnostics >> nth=1").unwrap();
+    app.wait_for("id:library-marker-toggle").unwrap();
+    assert!(!marker_file.exists());
+    app.press("id:library-marker-toggle").unwrap();
+    wait_screen_text(&mut app, "Collection marker enabled");
+    let line = read_identity_probe(&mut app);
+    assert!(
+        line.contains("lp-rem:removable:marker:vol-marker:marker=true"),
+        "the opt-in persists the marker source with the stable id check: {line}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&marker_file).unwrap().trim(),
+        "lp-rem"
     );
 }

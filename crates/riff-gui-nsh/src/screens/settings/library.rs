@@ -13,13 +13,17 @@ use nsh_base::input;
 use nsh_core::prelude::*;
 use riff_backend::app::MutexExt;
 use riff_backend::app::fingerprint_service::FingerprintCommand;
-use riff_backend::app::library_paths::{Availability, LibraryPaths, LocateOutcome};
+use riff_backend::app::library_paths::{
+    Availability, LibraryPaths, LocateOutcome, RelocationDraft, RelocationWork,
+    build_relocation_preview, confirm_block_reason, confirm_relocation,
+};
 use riff_backend::app::store::LibraryPathKind;
 use riff_backend::app::traits::VolumeKind;
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
-use crate::model::{LibraryPathView, LocateCandidateView};
+use crate::model::{LibraryPathView, LocateCandidateView, RelocationDraftView};
+use crate::theme::Palette;
 use crate::theme::motion::MotionWash;
 use crate::theme::tokens;
 use crate::theme::type_roles::TypeRole;
@@ -639,8 +643,22 @@ fn diagnostics_block(state: UiState, entry: &LibraryPathView) -> AnyElement {
 /// The Locate candidate chooser band: the observed volumes the volume
 /// observer reports, opened from a row's Locate action and kept open until a
 /// candidate is chosen or Cancel is pressed. Choosing never rewrites stored
-/// paths (ticket 08's preview/confirm owns relocation).
+/// paths: a candidate that pins `RelocationPending` turns the band into the
+/// relocation preview, and a row already pending opens that preview directly.
 fn locate_band(model: Stored<UiModel>, state: UiState) -> AnyElement {
+    if let Some(draft_view) = state.library_relocation.get() {
+        // Read the signals that move while a scan, analysis pass, or playback
+        // operation starts or ends so the band recomputes its block reason.
+        let _activity = (
+            state.library_paths.get(),
+            state.playback.get(),
+            state.pass_progress.get(),
+            state.fingerprint_running.get(),
+            state.fidelity_progress.get(),
+        );
+        let blocked = relocation_block_reason(model, &draft_view.draft);
+        return relocation_band(model, state, &draft_view, blocked);
+    }
     let Some(id) = state.library_locate_row.get() else {
         return view().into_element();
     };
@@ -727,6 +745,323 @@ fn locate_band(model: Stored<UiModel>, state: UiState) -> AnyElement {
         )
         .children(options)
         .into_element()
+}
+
+/// The concurrent-work gate for the open relocation preview, computed from
+/// the live runtime without holding the Library Session lock.
+fn relocation_block_reason(model: Stored<UiModel>, draft: &RelocationDraft) -> Option<String> {
+    model.with(|m| {
+        let playback = m.rt.playback.lock_or_recover();
+        let work = RelocationWork {
+            scans: m.rt.scans.as_ref(),
+            passes: m.rt.passes.as_ref(),
+            fingerprints: m.rt.fingerprints.as_ref(),
+            fidelity: m.rt.fidelity.as_ref(),
+            playback: &playback,
+        };
+        confirm_block_reason(draft, &work)
+    })
+}
+
+/// The primary Confirm action of the relocation preview: dimmed and inert
+/// while collisions or concurrent work block it.
+fn relocation_confirm_button(
+    state: UiState,
+    disabled: bool,
+    on_press: impl Fn() + 'static,
+) -> impl IntoElement {
+    let palette = state.palette;
+    crate::shell::tab_ring(
+        view()
+            .on_press(on_press)
+            .test_id("library-relocation-confirm")
+            .label("Confirm relocation")
+            .disabled(disabled)
+            .flex_row()
+            .items_center()
+            .justify_center()
+            .px(px(tokens::SPACE_MD))
+            .py(px(tokens::SPACE_SM))
+            .rounded(px(tokens::RADIUS_SM))
+            .bg(move || {
+                if disabled {
+                    palette.get().surface_3
+                } else {
+                    palette.get().brand_primary
+                }
+            })
+            .child(text("Confirm relocation").role_body().text_color(move || {
+                if disabled {
+                    palette.get().ink_3
+                } else {
+                    palette.get().on_brand
+                }
+            })),
+        palette,
+    )
+}
+
+/// The open relocation preview band: old and new roots, observed volume
+/// identity, candidate path identity policy, affected table counts, missing
+/// destination note, blocking collisions, the disabled reason, any failed
+/// confirmation error, and Confirm/Cancel.
+fn relocation_band(
+    model: Stored<UiModel>,
+    state: UiState,
+    draft_view: &RelocationDraftView,
+    blocked: Option<String>,
+) -> AnyElement {
+    let palette = state.palette;
+    let request = &draft_view.draft.request;
+    let label = draft_view.label.clone();
+    let disabled = !draft_view.is_confirmable() || blocked.is_some();
+    let disabled_reason = blocked.or_else(|| {
+        (!draft_view.is_confirmable())
+            .then(|| "Resolve the collisions before confirming".to_owned())
+    });
+
+    let mut band = view()
+        .flex_col()
+        .gap(px(tokens::SPACE_SM))
+        .p(px(tokens::SPACE_LG))
+        .rounded(px(tokens::RADIUS_MD))
+        .border(px(tokens::BORDER_HAIRLINE))
+        .border_color(move || palette.get().border)
+        .bg(move || palette.get().surface)
+        .test_id("library-relocation-preview")
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(tokens::SPACE_MD))
+                .child(
+                    text(format!("Relocation preview \u{b7} {label}"))
+                        .flex_1()
+                        .role_body()
+                        .text_color(move || palette.get().ink),
+                )
+                .child(action_row(
+                    state,
+                    "library-relocation-cancel",
+                    "Cancel",
+                    move || cancel_relocation_action(model, state),
+                )),
+        )
+        .child(
+            text(format!("Old root: {}", request.old_root.display()))
+                .role_label()
+                .text_color(move || palette.get().ink_2)
+                .test_id("library-relocation-old-root"),
+        )
+        .child(
+            text(format!("New root: {}", request.new_root.display()))
+                .role_label()
+                .text_color(move || palette.get().ink_2)
+                .test_id("library-relocation-new-root"),
+        )
+        .child(
+            text(format!(
+                "Volume identity: {}",
+                draft_view.draft.candidate_identity
+            ))
+            .role_label()
+            .text_color(move || palette.get().ink_2)
+            .test_id("library-relocation-identity"),
+        )
+        .child(
+            text(format!("Path policy: {}", draft_view.policy))
+                .role_label()
+                .text_color(move || palette.get().ink_3)
+                .test_id("library-relocation-policy"),
+        );
+
+    band = band
+        .child(relocation_counts(draft_view))
+        .child(relocation_collisions(draft_view, palette));
+    if let Some(reason) = disabled_reason {
+        band = band.child(
+            text(format!("Confirm disabled: {reason}"))
+                .role_label()
+                .text_color(move || palette.get().error)
+                .test_id("library-relocation-blocked"),
+        );
+    }
+    if let Some(error) = &draft_view.error {
+        band = band.child(
+            text(format!("Relocation failed: {error}"))
+                .role_label()
+                .text_color(move || palette.get().error)
+                .test_id("library-relocation-error"),
+        );
+    }
+
+    band.child(
+        view()
+            .flex_row()
+            .items_center()
+            .gap(px(tokens::SPACE_SM))
+            .child(view().flex_1())
+            .child(relocation_confirm_button(state, disabled, move || {
+                confirm_relocation_action(model, state);
+            })),
+    )
+    .into_element()
+}
+
+/// The affected-table counts and missing-destination line in the relocation
+/// preview band.
+fn relocation_counts(draft_view: &RelocationDraftView) -> impl IntoElement {
+    let preview = &draft_view.draft.preview;
+    let mut counts = view()
+        .flex_col()
+        .gap(px(tokens::SPACE_XS))
+        .test_id("library-relocation-counts");
+    for line in [
+        format!("Tracks: {}", preview.track_count),
+        format!("Playlist entries: {}", preview.playlist_entry_count),
+        format!("Fingerprints: {}", preview.fingerprint_count),
+        format!("Fidelity: {}", preview.fidelity_count),
+        format!("Duplicate edges: {}", preview.duplicate_edge_count),
+    ] {
+        counts = counts.child(text(line).role_label());
+    }
+    let missing = draft_view.missing_files_line();
+    view()
+        .flex_col()
+        .gap(px(tokens::SPACE_XS))
+        .child(counts)
+        .child(
+            text(missing)
+                .role_label()
+                .test_id("library-relocation-missing"),
+        )
+}
+
+/// The collision list element, or an empty view when no collisions block
+/// the preview.
+fn relocation_collisions(draft_view: &RelocationDraftView, palette: Signal<Palette>) -> AnyElement {
+    if draft_view.collisions.is_empty() {
+        return view().into_element();
+    }
+    let mut collisions = view()
+        .flex_col()
+        .gap(px(tokens::SPACE_XS))
+        .test_id("library-relocation-collisions")
+        .child(
+            text(format!("Collisions ({})", draft_view.collisions.len()))
+                .role_label_strong()
+                .text_color(move || palette.get().error),
+        );
+    for line in &draft_view.collisions {
+        collisions = collisions.child(
+            text(line.clone())
+                .role_label()
+                .text_color(move || palette.get().error),
+        );
+    }
+    collisions.into_element()
+}
+
+/// Open the relocation preview for Library Path `id` at the observed
+/// candidate root. A failed preview clears any pinned selection and reports
+/// the reason through the page status line.
+fn open_relocation_preview(model: Stored<UiModel>, state: UiState, id: &str, candidate: PathBuf) {
+    let result = model.with(|m| {
+        let library = m.rt.library.lock_or_recover();
+        build_relocation_preview(
+            &library.library_paths,
+            m.rt.relocations.as_ref(),
+            id,
+            &candidate,
+        )
+    });
+    match result {
+        Ok(draft) => {
+            state
+                .library_relocation
+                .set(Some(RelocationDraftView::new(draft)));
+            state.library_locate_row.set(None);
+            state.library_locate_candidates.set(Arc::from([]));
+        }
+        Err(error) => {
+            model.with(|m| {
+                let mut library = m.rt.library.lock_or_recover();
+                library.library_paths.clear_relocation_candidate(id);
+            });
+            state.library_relocation.set(None);
+            state.library_locate_row.set(None);
+            state.library_locate_candidates.set(Arc::from([]));
+            state.settings_status.set(Some(error));
+        }
+    }
+}
+
+/// Confirm the open relocation preview. Success closes the band and reports
+/// the new mount in the page status; a refusal keeps the preview open with
+/// the error visible so the listener can retry or cancel.
+fn confirm_relocation_action(model: Stored<UiModel>, state: UiState) {
+    let Some(draft_view) = state.library_relocation.get() else {
+        return;
+    };
+    let draft = draft_view.draft.clone();
+    let result = model.with(|m| {
+        // Snapshot the playback session and release its lock before taking
+        // the Library Session lock; no code path holds both locks at once.
+        let playback = m.rt.playback.lock_or_recover().clone();
+        let snapshot = m.rt.volume_observer.snapshot();
+        let work = RelocationWork {
+            scans: m.rt.scans.as_ref(),
+            passes: m.rt.passes.as_ref(),
+            fingerprints: m.rt.fingerprints.as_ref(),
+            fidelity: m.rt.fidelity.as_ref(),
+            playback: &playback,
+        };
+        let mut library = m.rt.library.lock_or_recover();
+        confirm_relocation(
+            &mut library.library_paths,
+            m.rt.relocations.as_mut(),
+            m.rt.settings.as_mut(),
+            &draft,
+            &work,
+            &snapshot,
+        )
+    });
+    match result {
+        Ok(_) => {
+            state.library_relocation.set(None);
+            state.library_locate_row.set(None);
+            state.library_locate_candidates.set(Arc::from([]));
+            state.settings_status.set(Some(format!(
+                "Relocated {} to {}",
+                draft_view.label,
+                draft.request.new_root.display()
+            )));
+        }
+        Err(error) => {
+            state
+                .library_relocation
+                .set(Some(draft_view.with_error(error)));
+        }
+    }
+}
+
+/// Cancel the open relocation preview: drop the session's pinned candidate
+/// and close the band, leaving the Store and records untouched.
+fn cancel_relocation_action(model: Stored<UiModel>, state: UiState) {
+    let Some(draft_view) = state.library_relocation.get() else {
+        return;
+    };
+    let id = draft_view.draft.library_path_id.clone();
+    model.with(|m| {
+        let mut library = m.rt.library.lock_or_recover();
+        library.library_paths.clear_relocation_candidate(&id);
+    });
+    state.library_relocation.set(None);
+    state.library_locate_row.set(None);
+    state.library_locate_candidates.set(Arc::from([]));
+    state
+        .settings_status
+        .set(Some("Relocation canceled".to_owned()));
 }
 
 /// The last-seen sentence for a row, relative to the current time.
@@ -882,8 +1217,8 @@ fn remove_path_row(model: Stored<UiModel>, state: UiState, entry: LibraryPathVie
     clear_row_transients(state, &entry.id);
 }
 
-/// Close the page-local Diagnostics block and Locate chooser when they
-/// belonged to the row that just left the active list.
+/// Close the page-local Diagnostics block, Locate chooser, and relocation
+/// preview when they belonged to the row that just left the active list.
 fn clear_row_transients(state: UiState, id: &str) {
     if state.library_diagnostics.get_untracked().as_deref() == Some(id) {
         state.library_diagnostics.set(None);
@@ -891,6 +1226,13 @@ fn clear_row_transients(state: UiState, id: &str) {
     if state.library_locate_row.get_untracked().as_deref() == Some(id) {
         state.library_locate_row.set(None);
         state.library_locate_candidates.set(Arc::from([]));
+    }
+    if state
+        .library_relocation
+        .get_untracked()
+        .is_some_and(|draft| draft.draft.library_path_id == id)
+    {
+        state.library_relocation.set(None);
     }
 }
 
@@ -903,6 +1245,11 @@ fn toggle_diagnostics(state: UiState, id: String) {
 }
 
 fn open_locate(model: Stored<UiModel>, state: UiState, entry: &LibraryPathView) {
+    state.library_relocation.set(None);
+    if let Some(Availability::RelocationPending { candidate_path, .. }) = &entry.availability {
+        open_relocation_preview(model, state, &entry.id, candidate_path.clone());
+        return;
+    }
     let candidates: Arc<[LocateCandidateView]> = model.with(|m| {
         let snapshot = m.rt.volume_observer.snapshot();
         snapshot
@@ -953,10 +1300,12 @@ fn choose_locate_candidate(
         LocateOutcome::Reenabled { root } => {
             format!("Re-enabled {label} at {}", root.display())
         }
-        LocateOutcome::RelocationPending { candidate } => format!(
-            "Relocation pending for {label} at {} \u{2014} preview relocation before moving paths",
-            candidate.display()
-        ),
+        LocateOutcome::RelocationPending { candidate } => {
+            state.library_locate_row.set(None);
+            state.library_locate_candidates.set(Arc::from([]));
+            open_relocation_preview(model, state, &id, candidate);
+            return;
+        }
         LocateOutcome::NoMatch => format!(
             "{} does not match {label}'s volume identity",
             candidate.display()

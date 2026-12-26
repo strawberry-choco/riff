@@ -119,6 +119,7 @@ fn probe_runtime(ports: ProbePorts) -> ProbeRuntime {
         settings: Box::new(settings_store),
         playlists: Box::new(MockPlaylistStore::default()),
         library_mutations: Box::new(MockLibraryMutationStore::new()),
+        relocations: Box::new(crate::mocks::MockRelocations::default()),
         session_views: views,
         tag_edits: Box::new(crate::mocks::FakeTagEdits::default()),
         passes: Box::new(passes.clone()),

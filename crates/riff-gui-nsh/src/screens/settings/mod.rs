@@ -131,6 +131,7 @@ pub(crate) fn entered(state: UiState) {
     state
         .library_locate_candidates
         .set(std::sync::Arc::from([]));
+    state.library_relocation.set(None);
     state.library_diagnostics.set(None);
 }
 

@@ -191,6 +191,7 @@ fn FidelityEntryProbeApp() -> impl IntoElement {
         settings: Box::new(settings_store),
         playlists: Box::new(playlists),
         library_mutations: Box::new(MockLibraryMutationStore::new()),
+        relocations: Box::new(crate::mocks::MockRelocations::default()),
         session_views: views,
         tag_edits: Box::new(FakeTagEdits::new()),
         passes: Box::new(RecordingPasses::default()),

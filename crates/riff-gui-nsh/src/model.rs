@@ -10,7 +10,9 @@ use std::time::SystemTime;
 
 use nsh_core::element::ImageSrc;
 use riff_backend::app::cover_service::lru_insert;
-use riff_backend::app::library_paths::Availability;
+use riff_backend::app::library_paths::{
+    Availability, RelocationDraft, describe_relocation_collision,
+};
 use riff_backend::app::state::{
     BrowseMode, BrowserSelection, LibrarySection, LibrarySession, PlaybackState, RepeatMode,
     ReplayGainMode, ScanPrefs, TrackSort, UiFlags, ViewMode,
@@ -1349,6 +1351,82 @@ pub struct LocateCandidateView {
     pub identity: String,
     /// The one-line candidate label the chooser paints.
     pub line: String,
+}
+
+/// The open relocation preview the Library Settings band renders: the
+/// Store's read-only draft plus the display wording for its policy and
+/// collisions and the failure message of the last refused confirmation.
+/// The draft stays open until the listener confirms or cancels.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RelocationDraftView {
+    /// The Library Path's user-facing label.
+    pub label: String,
+    /// The Store draft the band previews and confirms.
+    pub draft: RelocationDraft,
+    /// The candidate volume's path identity policy in words.
+    pub policy: String,
+    /// Every blocking collision in user-facing words naming both spellings.
+    pub collisions: Vec<String>,
+    /// Why the last confirmation attempt was refused, when one was.
+    pub error: Option<String>,
+}
+
+impl RelocationDraftView {
+    /// Build the band's view over `draft`.
+    #[must_use]
+    pub fn new(draft: RelocationDraft) -> Self {
+        let policy = draft.request.new_policy;
+        let policy = format!(
+            "{}, {}",
+            if policy.case_insensitive {
+                "case-insensitive"
+            } else {
+                "case-sensitive"
+            },
+            if policy.unicode_normalizing {
+                "unicode-normalizing"
+            } else {
+                "byte-exact unicode"
+            }
+        );
+        let collisions = draft
+            .preview
+            .collisions
+            .iter()
+            .map(describe_relocation_collision)
+            .collect();
+        Self {
+            label: draft.label.clone(),
+            draft,
+            policy,
+            collisions,
+            error: None,
+        }
+    }
+
+    /// The same draft carrying `error` as the last confirmation refusal.
+    #[must_use]
+    pub fn with_error(&self, error: String) -> Self {
+        let mut next = self.clone();
+        next.error = Some(error);
+        next
+    }
+
+    /// Whether the Store preview reported no blocking collisions.
+    #[must_use]
+    pub fn is_confirmable(&self) -> bool {
+        self.draft.preview.is_confirmable()
+    }
+
+    /// The missing-files sentence: how many mapped destinations did not exist
+    /// on disk when the preview was taken.
+    #[must_use]
+    pub fn missing_files_line(&self) -> String {
+        format!(
+            "Missing files: {} destination path(s) not found on disk",
+            self.draft.preview.missing_files
+        )
+    }
 }
 
 /// How long before `now` a stamp was, in the list rows' words: `just now`,

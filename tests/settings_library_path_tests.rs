@@ -786,6 +786,7 @@ pub(crate) fn SettingsProbeApp() -> impl IntoElement {
         settings: Box::new(settings_store),
         playlists: Box::new(MockPlaylistStore::default()),
         library_mutations: Box::new(mutations.clone()),
+        relocations: Box::new(crate::mocks::MockRelocations::default()),
         session_views: views,
         tag_edits: Box::new(FakeTagEdits::default()),
         passes: Box::new(RecordingPasses::default()),
@@ -1152,8 +1153,33 @@ fn settings_locate_pins_relocation_pending_and_reenables_a_forgotten_record() {
     wait_screen_text(&mut app, "Vacation Drive \u{b7} not connected");
     assert_eq!(app.screen().count("id:library-locate").unwrap(), 4);
 
+    // While Vacation Drive is unavailable, Locate opens the observed-volume
+    // chooser; Cancel closes it without rewriting anything.
+    app.press("id:library-locate >> nth=0").unwrap();
+    app.wait_for("id:library-locate-band").unwrap();
+    wait_screen_text(&mut app, "Locate Vacation Drive");
+    wait_screen_text(
+        &mut app,
+        "Choose the observed volume for this Library Path. Locating never rewrites stored paths.",
+    );
+    assert_eq!(
+        app.screen().count("id:library-locate-candidate").unwrap(),
+        3,
+        "every observed volume is offered as a candidate"
+    );
+    wait_screen_text(
+        &mut app,
+        &format!(
+            "Backup Drive \u{b7} {} \u{b7} vol-backup (volume_id)",
+            PathBuf::from(BACKUP_MOVED).display()
+        ),
+    );
+    app.press("id:library-locate-cancel").unwrap();
+    app.wait_for_gone("id:library-locate-band", Duration::from_secs(2))
+        .unwrap();
+
     // The volume appears at a different mount: the row becomes
-    // RelocationPending and Locate opens the candidate list.
+    // RelocationPending and Locate opens the relocation preview directly.
     mount_vacation_moved(&mut app);
     let moved = PathBuf::from(VACATION_MOVED);
     wait_screen_text(
@@ -1164,47 +1190,31 @@ fn settings_locate_pins_relocation_pending_and_reenables_a_forgotten_record() {
         ),
     );
     app.press("id:library-locate >> nth=0").unwrap();
-    app.wait_for("id:library-locate-band").unwrap();
-    wait_screen_text(&mut app, "Locate Vacation Drive");
+    app.wait_for("id:library-relocation-preview").unwrap();
     wait_screen_text(
         &mut app,
-        "Choose the observed volume for this Library Path. Locating never rewrites stored paths.",
+        &format!("Old root: {}", PathBuf::from(VACATION_ROOT).display()),
     );
-    app.press("id:library-locate-cancel").unwrap();
-    app.wait_for_gone("id:library-locate-band", Duration::from_secs(2))
+    wait_screen_text(&mut app, &format!("New root: {}", moved.display()));
+    wait_screen_text(&mut app, "Volume identity: vol-vac");
+    wait_screen_text(&mut app, "Tracks: 0");
+    app.press("id:library-relocation-cancel").unwrap();
+    app.wait_for_gone("id:library-relocation-preview", Duration::from_secs(2))
         .unwrap();
-
-    app.press("id:library-locate >> nth=0").unwrap();
-    app.wait_for("id:library-locate-band").unwrap();
-    assert_eq!(
-        app.screen().count("id:library-locate-candidate").unwrap(),
-        4,
-        "every observed volume is offered as a candidate"
-    );
-    wait_screen_text(
-        &mut app,
-        &format!(
-            "Vacation Drive \u{b7} {} \u{b7} vol-vac (volume_id)",
-            moved.display()
-        ),
-    );
-    app.press("id:library-locate-candidate >> nth=3").unwrap();
-    app.wait_for_gone("id:library-locate-band", Duration::from_secs(2))
-        .unwrap();
-    wait_screen_text(
-        &mut app,
-        &format!(
-            "Relocation pending for Vacation Drive at {} \u{2014} preview relocation before moving paths",
-            moved.display()
-        ),
-    );
     let vacation_path = PathBuf::from(VACATION_ROOT).display().to_string();
     let line = read_probe(&mut app);
     assert!(
         line.contains(&format!(
             "lp-vacation:removable:{vacation_path}:forgotten=false"
         )),
-        "Locate never rewrites the stored mount path: {line}"
+        "Locate and cancel never rewrite the stored mount path: {line}"
+    );
+    wait_screen_text(
+        &mut app,
+        &format!(
+            "Vacation Drive \u{b7} connected at a different path ({})",
+            moved.display()
+        ),
     );
 
     // A forgotten record can be located and re-enabled at its chosen root.

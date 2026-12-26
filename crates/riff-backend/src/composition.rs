@@ -38,7 +38,9 @@ use riff_infra::media::{
 };
 use riff_infra::store::{SqliteStore, StorePlaybackLibrary};
 use riff_persistence::errors::StoreError;
-use riff_persistence::store::{LibraryMutationStore, PlaylistStore, ScanOptions, SettingsStore};
+use riff_persistence::store::{
+    LibraryMutationStore, PlaylistStore, RelocationPreviewStore, ScanOptions, SettingsStore,
+};
 use riff_persistence::thumbnail::ThumbnailCache;
 
 use riff_library::app::cover_service::{CoverPolicy, CoverService};
@@ -103,6 +105,8 @@ pub struct AppRuntime {
     pub playlists: Box<dyn PlaylistStore>,
     /// Library mutation section of the Application Store.
     pub library_mutations: Box<dyn LibraryMutationStore>,
+    /// The Library Path relocation preview/commit port over the same store.
+    pub relocations: Box<dyn RelocationPreviewStore>,
     /// The UI's single read seam over the Application Store (ADR 0002).
     pub session_views: SessionViews,
     /// The Tag Edit service front-end handle.
@@ -577,9 +581,10 @@ impl AppRuntime {
             scans: Box::new(scans),
             volume_observer,
             quit_flag,
-            settings: Box::new(settings_store),
+            settings: Box::new(settings_store.clone()),
             playlists: Box::new(playlist_store),
             library_mutations: Box::new(library_mutation_store),
+            relocations: Box::new(settings_store),
             session_views,
             tag_edits: Box::new(tag_edits),
             passes: Box::new(passes),

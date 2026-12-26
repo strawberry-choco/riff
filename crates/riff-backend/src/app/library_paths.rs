@@ -36,8 +36,11 @@
 //! adapter and dropping it at shutdown stay with the Composition Root, which
 //! owns the watcher's lifecycle.
 
+use crate::app::fidelity_service::FidelityService;
+use crate::app::fingerprint_service::Fingerprints;
+use crate::app::pass_service::Passes;
 use crate::app::scan_service::{ScanService, Scans};
-use crate::app::state::{LibrarySession, LibraryStatus, WatchState};
+use crate::app::state::{LibrarySession, LibraryStatus, PlaybackSession, WatchState};
 use crate::app::store::{Settings, SettingsStore};
 use crate::app::traits::{
     FilesystemWatch, LibraryPathKind, ObservedVolume, RootAvailability, VolumeIdentity,
@@ -45,7 +48,10 @@ use crate::app::traits::{
 };
 use riff_library::domain::path_identity::{is_within, path_key};
 use riff_persistence::path_identity::PathIdentityPolicy;
-use riff_persistence::store::{LibraryMutationStore, LibraryPathRecord};
+use riff_persistence::store::{
+    LibraryMutationStore, LibraryPathRecord, RelocationCollision, RelocationPlan,
+    RelocationPreview, RelocationPreviewStore, RelocationRequest, RelocationResult,
+};
 use riff_persistence::sync::MutexExt;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -1475,6 +1481,346 @@ impl LibraryPaths {
             tracing::warn!("Failed to save watch states: {e}");
         }
     }
+
+    /// Apply the session half of a committed relocation: move the root
+    /// record to the new mount and policy, move its Watch State and
+    /// Readiness slots, stop watching the old root, and re-evaluate the given
+    /// observed volume snapshot so the watcher rebinds to the new mount when
+    /// the standing choice asks for one.
+    ///
+    /// The Application Store already committed the durable half in its one
+    /// relocation transaction, so nothing here writes path rows or records.
+    /// Only the Watch State map (which may record a watcher-start `Warning`
+    /// for the new mount) is persisted through `settings`.
+    fn apply_relocation_after_commit(
+        &mut self,
+        draft: &RelocationDraft,
+        snapshot: &VolumeSnapshot,
+        settings: &mut dyn SettingsStore,
+    ) {
+        let request = &draft.request;
+        let Some(index) = self
+            .records
+            .iter()
+            .position(|record| record.id == request.library_path_id && !record.forgotten)
+        else {
+            return;
+        };
+        let old_root = self.records[index].last_mount_path.clone();
+        let watch = self
+            .watch_states
+            .remove(&old_root)
+            .or_else(|| self.watch_states.remove(&request.old_root))
+            .unwrap_or(WatchState::Disabled);
+        self.watch_states.remove(&request.old_root);
+        self.stop_watching(&old_root);
+        if old_root != request.old_root {
+            self.stop_watching(&request.old_root);
+        }
+        self.statuses.remove(&old_root);
+        self.statuses.remove(&request.old_root);
+        self.relocation_candidates.remove(&request.library_path_id);
+        {
+            let record = &mut self.records[index];
+            record.last_mount_path.clone_from(&request.new_root);
+            record.path_policy = request.new_policy;
+            record
+                .identity_value
+                .clone_from(&draft.preview.volume_identity);
+            record.last_seen = Some(SystemTime::now());
+        }
+        self.watch_states.insert(request.new_root.clone(), watch);
+        self.statuses.remove(&request.new_root);
+        self.sync_paths();
+        let observed = snapshot.clone();
+        self.apply_volume_snapshot(&observed);
+        self.save_watch_states(settings);
+        self.bump();
+    }
+}
+
+// --- Relocation preview and confirmation (ticket 08) -----------------------
+
+/// A relocation preview computed for one active Library Path and the
+/// observed volume mounted at a candidate root, ready to display and
+/// confirm.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RelocationDraft {
+    /// The durable record id of the Library Path being relocated.
+    pub library_path_id: String,
+    /// The Library Path's user-facing label, for status wording.
+    pub label: String,
+    /// The request the Store previewed.
+    pub request: RelocationRequest,
+    /// The Store's read-only preview result (rewrites, counts, collisions).
+    pub preview: RelocationPreview,
+    /// The identity value observed for the candidate volume when the preview
+    /// was built, even when the request leaves `expected_identity` unset
+    /// for a path-only Local or Network Library Path.
+    pub candidate_identity: String,
+}
+
+/// The live work the confirmation gate consults before a relocation may
+/// commit: an active scan, analysis pass, or playback queue holding an
+/// affected Track.
+pub struct RelocationWork<'a> {
+    /// The Library Scan front end.
+    pub scans: &'a dyn Scans,
+    /// The `ReplayGain` Pass front end.
+    pub passes: &'a dyn Passes,
+    /// The Fingerprint Pass front end.
+    pub fingerprints: &'a dyn Fingerprints,
+    /// The Fidelity Pass front end.
+    pub fidelity: &'a dyn FidelityService,
+    /// The playback session snapshot to inspect for affected queued Tracks.
+    pub playback: &'a PlaybackSession,
+}
+
+/// Build the relocation preview for active Library Path `id` to the observed
+/// volume at `candidate_root`.
+///
+/// The record supplies the old root and stored path identity policy; the
+/// candidate volume in the session's latest snapshot supplies the new policy,
+/// the observed identity, and the compatibility check (a path match alone
+/// never qualifies a removable volume). The Store preview is read-only.
+///
+/// # Errors
+/// Returns a user-facing message when the record is missing or forgotten, no
+/// observed volume is mounted at the candidate root, that volume does not
+/// match the Library Path's kind or identity, or the Store refuses the
+/// preview.
+pub fn build_relocation_preview(
+    paths: &LibraryPaths,
+    store: &dyn RelocationPreviewStore,
+    id: &str,
+    candidate_root: &Path,
+) -> Result<RelocationDraft, String> {
+    let record = paths
+        .records
+        .iter()
+        .find(|record| record.id == id && !record.forgotten)
+        .ok_or_else(|| format!("Library Path `{id}` is not an active registration"))?;
+    let volume = paths
+        .observed_volume_at(candidate_root, record.path_policy)
+        .ok_or_else(|| {
+            format!(
+                "No observed volume is mounted at {} for Library Path `{}`",
+                candidate_root.display(),
+                record.label
+            )
+        })?;
+    if !locatable_volume(record, volume) {
+        return Err(format!(
+            "The volume at {} does not match Library Path `{}`",
+            volume.mount_path.display(),
+            record.label
+        ));
+    }
+    let expected_identity = match record.kind {
+        LibraryPathKind::Removable => Some(volume.identity.value.clone()),
+        LibraryPathKind::Network if record.identity_value.is_some() => {
+            Some(volume.identity.value.clone())
+        }
+        LibraryPathKind::Local | LibraryPathKind::Network => None,
+    };
+    let request = RelocationRequest {
+        library_path_id: record.id.clone(),
+        old_root: record.last_mount_path.clone(),
+        new_root: volume.mount_path.clone(),
+        old_policy: record.path_policy,
+        new_policy: volume.path_policy,
+        expected_identity,
+    };
+    let preview = store
+        .preview_relocation(&request)
+        .map_err(|error| format!("Failed to preview relocation for {}: {error}", record.label))?;
+    Ok(RelocationDraft {
+        library_path_id: record.id.clone(),
+        label: record.label.clone(),
+        request,
+        preview,
+        candidate_identity: volume.identity.value.clone(),
+    })
+}
+
+/// One collision rendered in user-facing words naming both spellings and the
+/// reason it blocks confirmation.
+#[must_use]
+pub fn describe_relocation_collision(collision: &RelocationCollision) -> String {
+    match collision {
+        RelocationCollision::DestinationExists {
+            source,
+            destination,
+        } => format!(
+            "Destination already exists: {} would move to {}, which is occupied outside the relocation set",
+            source.display(),
+            destination.display()
+        ),
+        RelocationCollision::DuplicateDestination {
+            source_a,
+            source_b,
+            destination,
+        } => format!(
+            "Two sources map to the same destination: {} and {} would both become {}",
+            source_a.display(),
+            source_b.display(),
+            destination.display()
+        ),
+        RelocationCollision::RootOverlap { other_root, detail } => {
+            format!("Root overlap with {}: {detail}", other_root.display())
+        }
+        RelocationCollision::PolicyReinterpretation { path_a, path_b } => format!(
+            "Destination spellings compare equal under the new policy: {} and {}",
+            path_a.display(),
+            path_b.display()
+        ),
+    }
+}
+
+/// Why confirming `draft` is currently blocked by concurrent work, if it is.
+///
+/// A scan of the old or candidate root, any running analysis pass
+/// (`ReplayGain`, Fingerprint, or Fidelity — conservative: an unrelated
+/// pass also waits), or a playback queue that holds a Track under the old
+/// root all refuse confirmation so no writer races the relocation rewrite or
+/// keeps a stale Track identity.
+#[must_use]
+pub fn confirm_block_reason(draft: &RelocationDraft, work: &RelocationWork<'_>) -> Option<String> {
+    let request = &draft.request;
+    if work.scans.is_scanning(&request.old_root) || work.scans.is_scanning(&request.new_root) {
+        return Some("A scan is running".to_owned());
+    }
+    if work.passes.is_running() || work.fingerprints.is_running() || work.fidelity.is_running() {
+        return Some("An analysis pass is running".to_owned());
+    }
+    let root_text = request.old_root.to_string_lossy();
+    let affected = |path: &str| is_within(&root_text, path, request.old_policy);
+    if work.playback.queue.tracks.iter().any(|id| affected(&id.0))
+        || work
+            .playback
+            .queue
+            .current_track()
+            .is_some_and(|id| affected(&id.0))
+    {
+        return Some("The playback queue contains a track under this Library Path".to_owned());
+    }
+    None
+}
+
+/// Confirm `draft`, applying its relocation to the Application Store as one
+/// transaction and then moving the session's Library Path record, readiness,
+/// Watch State, and watcher to the new mount.
+///
+/// Refuses without writing anything when the preview has collisions, the
+/// concurrent-work gate is blocked, the Library Path record or pinned
+/// candidate changed since the preview, or the fresh `snapshot` no longer
+/// shows the same selected volume (identity and path policy) at the
+/// candidate root. The Store additionally re-validates the rewrite set and
+/// counts inside its commit transaction, so a catalog change after the
+/// preview also refuses and leaves every row untouched.
+///
+/// # Errors
+/// Returns a user-facing refusal or failure message; on any error the Store
+/// and the Library Path session state are unchanged.
+pub fn confirm_relocation(
+    paths: &mut LibraryPaths,
+    store: &mut dyn RelocationPreviewStore,
+    settings: &mut dyn SettingsStore,
+    draft: &RelocationDraft,
+    work: &RelocationWork<'_>,
+    snapshot: &VolumeSnapshot,
+) -> Result<RelocationResult, String> {
+    if !draft.preview.is_confirmable() {
+        return Err(format!(
+            "Relocation is blocked by {} collision(s); resolve them before confirming",
+            draft.preview.collisions.len()
+        ));
+    }
+    if let Some(reason) = confirm_block_reason(draft, work) {
+        return Err(reason);
+    }
+    let Some(record) = paths
+        .records
+        .iter()
+        .find(|record| record.id == draft.library_path_id && !record.forgotten)
+        .cloned()
+    else {
+        return Err(format!(
+            "Relocation preview is stale: Library Path `{}` is no longer active",
+            draft.library_path_id
+        ));
+    };
+    let request = &draft.request;
+    if record.path_policy != request.old_policy
+        || !paths_match(
+            &record.last_mount_path,
+            &request.old_root,
+            record.path_policy,
+        )
+    {
+        return Err(format!(
+            "Relocation preview is stale: Library Path `{}` root or path policy changed since the preview",
+            record.label
+        ));
+    }
+    let identity_matches = match (
+        record.identity_value.as_deref(),
+        request.expected_identity.as_deref(),
+    ) {
+        (Some(known), Some(expected)) => known == expected,
+        (known, None) => known == draft.preview.volume_identity.as_deref(),
+        (None, Some(_)) => true,
+    };
+    if !identity_matches {
+        return Err(format!(
+            "Relocation preview is stale: Library Path `{}` volume identity changed since the preview",
+            record.label
+        ));
+    }
+    let pinned = matches!(
+        paths.availability_by_id(&draft.library_path_id),
+        Some(Availability::RelocationPending {
+            candidate_path,
+            identity,
+        }) if paths_match(&candidate_path, &request.new_root, request.old_policy)
+            && identity == draft.candidate_identity
+    );
+    if !pinned {
+        return Err(format!(
+            "Relocation preview is stale: the selected mount {} is no longer pending for {}",
+            request.new_root.display(),
+            record.label
+        ));
+    }
+    let Some(volume) = snapshot
+        .volumes
+        .iter()
+        .find(|volume| paths_match(&volume.mount_path, &request.new_root, request.new_policy))
+    else {
+        return Err(format!(
+            "Relocation preview is stale: the selected volume is no longer mounted at {}",
+            request.new_root.display()
+        ));
+    };
+    if volume.identity.value != draft.candidate_identity {
+        return Err(format!(
+            "Relocation preview is stale: the selected volume at {} changed since the preview",
+            request.new_root.display()
+        ));
+    }
+    if volume.path_policy != request.new_policy {
+        return Err(format!(
+            "Relocation preview is stale: the selected volume's path policy at {} changed since the preview",
+            request.new_root.display()
+        ));
+    }
+
+    let plan = RelocationPlan::from_preview(&draft.preview, request.clone());
+    let result = store
+        .commit_relocation(&plan)
+        .map_err(|error| format!("Relocation failed: {error}"))?;
+    paths.apply_relocation_after_commit(draft, snapshot, settings);
+    Ok(result)
 }
 
 /// [`RootAvailability`] over the live Library Session for the scan and

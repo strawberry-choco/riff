@@ -275,6 +275,7 @@ pub(crate) fn BridgeProbeApp() -> impl IntoElement {
         settings: Box::new(MockSettingsStore::with_shared_calls(settings_log)),
         playlists: Box::new(playlist),
         library_mutations: Box::new(MockLibraryMutationStore::new()),
+        relocations: Box::new(crate::mocks::MockRelocations::default()),
         session_views: views,
         tag_edits: Box::new(FakeTagEdits::new()),
         passes: Box::new(passes),

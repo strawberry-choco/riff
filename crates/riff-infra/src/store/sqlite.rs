@@ -990,6 +990,18 @@ impl SqliteStore {
         }
     }
 
+    /// Move the three non-Library session generations a committed relocation
+    /// changes — Playlist (entry Track references), Fingerprint (path-keyed
+    /// rows), and Fidelity (path-keyed rows) — exactly once. The Library
+    /// generation and its [`StoreChanged::Library`] notice already ride on
+    /// the relocation transaction's [`Self::mutate`] call; this runs only
+    /// after that call returned `Ok`.
+    pub(crate) fn bump_relocation_generations_after_commit(&self) {
+        self.bump_playlist_generation_on_commit(true);
+        self.bump_fingerprint_generation_on_commit(true);
+        self.bump_fidelity_generation_on_commit(true);
+    }
+
     fn configure_and_migrate(
         mut conn: Connection,
         changes: Sender<StoreChanged>,

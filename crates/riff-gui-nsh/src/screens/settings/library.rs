@@ -13,7 +13,7 @@ use nsh_base::input;
 use nsh_core::prelude::*;
 use riff_backend::app::MutexExt;
 use riff_backend::app::fingerprint_service::FingerprintCommand;
-use riff_backend::app::library_paths::{Availability, LocateOutcome};
+use riff_backend::app::library_paths::{Availability, LibraryPaths, LocateOutcome};
 use riff_backend::app::store::LibraryPathKind;
 use riff_backend::app::traits::VolumeKind;
 
@@ -299,9 +299,7 @@ fn active_actions(
         .gap(px(tokens::SPACE_SM))
         .flex_wrap()
         .child(action_row(state, "library-rescan", "Rescan", move || {
-            model.with(|m| {
-                m.rt.scans.request_manual(rescan_path.clone());
-            });
+            rescan_one(model, rescan_path.clone());
         }))
         .child(action_row(
             state,
@@ -978,14 +976,40 @@ fn set_watch(model: Stored<UiModel>, path: std::path::PathBuf, watching: bool) {
     });
 }
 
+/// Whether a root can be rescanned right now: unknown availability (before
+/// the first snapshot) and an `Available` volume are eligible; `Unavailable`,
+/// `RelocationPending`, and `Conflict` roots are skipped instead of scanned.
+fn root_is_available(paths: &LibraryPaths, root: &std::path::Path) -> bool {
+    matches!(
+        paths.availability(root),
+        None | Some(Availability::Available { .. })
+    )
+}
+
+fn rescan_one(model: Stored<UiModel>, path: std::path::PathBuf) {
+    model.with(|m| {
+        let available = {
+            let library = m.rt.library.lock_or_recover();
+            root_is_available(&library.library_paths, &path)
+        };
+        if available {
+            m.rt.scans.request_manual(path);
+        }
+    });
+}
+
 fn rescan_all(model: Stored<UiModel>) {
     model.with(|m| {
-        let paths =
-            m.rt.library
-                .lock_or_recover()
+        let paths = {
+            let library = m.rt.library.lock_or_recover();
+            library
                 .library_paths
                 .paths()
-                .to_vec();
+                .iter()
+                .filter(|path| root_is_available(&library.library_paths, path))
+                .cloned()
+                .collect::<Vec<_>>()
+        };
         for path in paths {
             m.rt.scans.request_manual(path);
         }

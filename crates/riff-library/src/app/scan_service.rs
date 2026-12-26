@@ -27,7 +27,7 @@
 
 use crate::app::scan::{ReadTrack, read_track};
 use crate::app::store::{FullScanSummary, LibraryMutationStore, LibraryQueryStore};
-use crate::app::traits::MetadataReader;
+use crate::app::traits::{MetadataReader, RootAvailability};
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, unbounded};
 use riff_persistence::sync::MutexExt;
 use riff_persistence::track::{METADATA_VERSION, TrackId};
@@ -52,8 +52,9 @@ const READ_WINDOW: usize = SCAN_BATCH_SIZE * 200;
 /// The filesystem walk, injected as a plain closure so the app layer stays
 /// free of infrastructure types: the composition root binds the real scanner
 /// over the same cancel flag the service cancels through. Infallible by
-/// design — the infra scanner skips unreadable entries instead of failing,
-/// so an unavailable root simply yields nothing to commit.
+/// design — the infra scanner skips unreadable entries instead of failing.
+/// An unavailable root never reaches the walk: availability is checked before
+/// queueing-in and again by the worker.
 type Walk = Box<dyn Fn(&Path) -> Vec<PathBuf> + Send>;
 
 /// Why a scan was requested. A manual scan is one the listener asked for;
@@ -144,6 +145,12 @@ struct ScanRequest {
 pub struct ScanService {
     request_tx: Sender<ScanRequest>,
     outcome_rx: Receiver<ScanOutcome>,
+    /// The same outcome sender the worker publishes through, so a manual
+    /// request for an unavailable root can report `Failed` immediately
+    /// without queueing a scan or reserving the active slot.
+    outcome_tx: Sender<ScanOutcome>,
+    /// Whether a root may be scanned right now; consulted before queueing.
+    root_available: Arc<dyn RootAvailability>,
     /// Paths with a scan in flight — the single source of truth for
     /// [`Scans::is_scanning`], written by the front-end at request time and
     /// cleared by the worker when the scan's bookkeeping ends.
@@ -171,6 +178,7 @@ impl ScanService {
         reader: Box<dyn MetadataReader + Send>,
         queries: Box<dyn LibraryQueryStore + Send>,
         mutations: Box<dyn LibraryMutationStore + Send>,
+        root_available: Arc<dyn RootAvailability>,
         cancel_flag: Arc<AtomicBool>,
         stop: Arc<AtomicBool>,
         walk: impl Fn(&Path) -> Vec<PathBuf> + Send + 'static,
@@ -182,6 +190,8 @@ impl ScanService {
             Self {
                 request_tx,
                 outcome_rx,
+                outcome_tx: outcome_tx.clone(),
+                root_available: Arc::clone(&root_available),
                 active: Arc::clone(&active),
                 cancel: Arc::clone(&cancel_flag),
             },
@@ -193,6 +203,7 @@ impl ScanService {
                 reader,
                 queries,
                 mutations,
+                root_available,
                 walk: Box::new(walk),
                 stop,
             },
@@ -207,6 +218,20 @@ impl ScanService {
     /// dequeue time) makes `is_scanning` truthful immediately, which is what
     /// the watcher's deferral logic keys off.
     fn queue(&self, path: PathBuf, trigger: ScanTrigger) {
+        if !self.root_available.is_path_available(&path) {
+            // An automatic request (watcher follow-up) is skipped silently;
+            // a manual request gets a clear `Failed` outcome instead of a
+            // silent no-op or a successful zero-file scan.
+            if trigger == ScanTrigger::Manual {
+                let reason = format!("Library Path unavailable: {}", path.display());
+                let _ = self.outcome_tx.send(ScanOutcome::Failed {
+                    path,
+                    reason,
+                    trigger,
+                });
+            }
+            return;
+        }
         if !self.active.lock_or_recover().insert(path.clone()) {
             return;
         }
@@ -255,6 +280,10 @@ pub struct ScanWorker {
     reader: Box<dyn MetadataReader + Send>,
     queries: Box<dyn LibraryQueryStore + Send>,
     mutations: Box<dyn LibraryMutationStore + Send>,
+    /// Rechecked before walking and before every durable batch commit, so a
+    /// volume unplugged (or replaced at the same mount) mid-scan aborts
+    /// instead of committing stale paths or completing as zero files.
+    root_available: Arc<dyn RootAvailability>,
     walk: Walk,
     /// Cooperative stop request from the Composition Root; see [`Self::run`].
     stop: Arc<AtomicBool>,
@@ -367,6 +396,9 @@ impl ScanWorker {
     /// (design-handoff issue 12).
     #[allow(clippy::too_many_lines)]
     fn scan_directory(&mut self, path: &Path) -> ScanEnd {
+        if !self.root_available.is_path_available(path) {
+            return ScanEnd::Failed(format!("Library Path unavailable: {}", path.display()));
+        }
         let files = (self.walk)(path);
         let total = files.len();
         let mut errors = 0usize;
@@ -397,6 +429,7 @@ impl ScanWorker {
             reader,
             queries,
             mutations,
+            root_available,
             outcome_tx,
             cancel,
             ..
@@ -496,6 +529,16 @@ impl ScanWorker {
                         }
                     }
                     if !tracks.is_empty() {
+                        // Recheck the root's current availability before every
+                        // durable batch: a volume lost mid-scan (or replaced
+                        // at the same mount) aborts here, so no late batch can
+                        // commit against a changed mount or stale identity.
+                        if !root_available.is_path_available(path) {
+                            return ScanEnd::Failed(format!(
+                                "Library Path became unavailable during scan: {}",
+                                path.display()
+                            ));
+                        }
                         // A failed commit aborts the scan and surfaces as a
                         // `Failed` outcome — never a silent success behind a
                         // later Complete.
@@ -512,6 +555,15 @@ impl ScanWorker {
                 }
             }
 
+            // Even with nothing left to commit, never report a successful
+            // scan once the root has vanished: the last batch or an empty
+            // directory must not complete after an unplug.
+            if !root_available.is_path_available(path) {
+                return ScanEnd::Failed(format!(
+                    "Library Path became unavailable during scan: {}",
+                    path.display()
+                ));
+            }
             ScanEnd::Completed {
                 files: total,
                 errors,
@@ -524,12 +576,16 @@ impl ScanWorker {
 mod tests {
     use super::*;
     use crate::app::errors::LibraryError;
+    use crate::app::store::{
+        FullScanSummary, LibraryMutationStore, ReplayGainWrite, SmartPlaylistTree, StoreError,
+    };
     use crate::app::traits::{AudioFormatInfo, MetadataReader};
     use crate::domain::CoverSource;
+    use crate::test_support::{AlwaysAvailable, FnRootAvailability};
     use riff_persistence::test_support::StubLibraryMutationStore;
     use riff_persistence::track::{Track, TrackId, TrackMetadata};
     use std::path::PathBuf;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
@@ -595,6 +651,7 @@ mod tests {
             Box::new(MockReader),
             Box::new(stub_queries(Arc::new(Mutex::new(HashSet::new())))),
             Box::new(StubLibraryMutationStore::default()),
+            Arc::new(AlwaysAvailable),
             Arc::clone(&cancel),
             Arc::new(AtomicBool::new(false)),
             make_walk(),
@@ -611,6 +668,7 @@ mod tests {
             Box::new(MockReader),
             Box::new(stub_queries(Arc::new(Mutex::new(HashSet::new())))),
             Box::new(StubLibraryMutationStore::default()),
+            Arc::new(AlwaysAvailable),
             Arc::clone(&cancel),
             Arc::new(AtomicBool::new(false)),
             make_walk(),
@@ -630,6 +688,7 @@ mod tests {
             Box::new(MockReader),
             Box::new(stub_queries(Arc::new(Mutex::new(HashSet::new())))),
             Box::new(StubLibraryMutationStore::default()),
+            Arc::new(AlwaysAvailable),
             cancel,
             stop_worker,
             make_walk(),
@@ -673,5 +732,391 @@ mod tests {
             vec![ScanTrigger::Manual, ScanTrigger::Automatic],
             "the worker carries each request's trigger into its outcome"
         );
+        let totals: Vec<usize> = outcomes
+            .iter()
+            .filter_map(|outcome| match outcome {
+                ScanOutcome::Complete { total_files, .. } => Some(*total_files),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(totals, vec![2, 2], "a normal scan completes with its files");
+    }
+
+    fn gate_for(gate: &Arc<AtomicBool>) -> Arc<dyn RootAvailability> {
+        let gate = Arc::clone(gate);
+        Arc::new(FnRootAvailability::new(move |_path: &Path| {
+            gate.load(Ordering::SeqCst)
+        }))
+    }
+
+    #[test]
+    fn unavailable_manual_request_reports_failed_without_queueing_or_walking() {
+        let gate = Arc::new(AtomicBool::new(false));
+        let walked = Arc::new(AtomicUsize::new(0));
+        let walked_in_walk = Arc::clone(&walked);
+        let (service, _worker) = ScanService::new(
+            Box::new(MockReader),
+            Box::new(stub_queries(Arc::new(Mutex::new(HashSet::new())))),
+            Box::new(StubLibraryMutationStore::default()),
+            gate_for(&gate),
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(AtomicBool::new(false)),
+            move |_path| {
+                walked_in_walk.fetch_add(1, Ordering::SeqCst);
+                Vec::new()
+            },
+        );
+        let path = PathBuf::from("/music/offline");
+
+        service.request_manual(path.clone());
+
+        assert!(!service.is_scanning(&path), "no active scan is reserved");
+        assert_eq!(
+            service.poll(),
+            vec![ScanOutcome::Failed {
+                path: path.clone(),
+                reason: "Library Path unavailable: /music/offline".to_string(),
+                trigger: ScanTrigger::Manual,
+            }],
+            "a manual request gets a clear immediate failure"
+        );
+        assert_eq!(
+            walked.load(Ordering::SeqCst),
+            0,
+            "the walk never runs for an unavailable root"
+        );
+    }
+
+    #[test]
+    fn unavailable_automatic_request_is_skipped_silently() {
+        let gate = Arc::new(AtomicBool::new(false));
+        let walked = Arc::new(AtomicUsize::new(0));
+        let walked_in_walk = Arc::clone(&walked);
+        let (service, _worker) = ScanService::new(
+            Box::new(MockReader),
+            Box::new(stub_queries(Arc::new(Mutex::new(HashSet::new())))),
+            Box::new(StubLibraryMutationStore::default()),
+            gate_for(&gate),
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(AtomicBool::new(false)),
+            move |_path| {
+                walked_in_walk.fetch_add(1, Ordering::SeqCst);
+                Vec::new()
+            },
+        );
+        let path = PathBuf::from("/music/offline");
+
+        service.request(path.clone());
+
+        assert!(!service.is_scanning(&path));
+        assert!(
+            service.poll().is_empty(),
+            "watcher follow-ups for an unavailable root stay silent"
+        );
+        assert_eq!(walked.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn root_unavailable_before_worker_starts_fails_without_walking() {
+        let gate = Arc::new(AtomicBool::new(true));
+        let walked = Arc::new(AtomicUsize::new(0));
+        let walked_in_walk = Arc::clone(&walked);
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_worker = Arc::clone(&stop);
+        let (service, worker) = ScanService::new(
+            Box::new(MockReader),
+            Box::new(stub_queries(Arc::new(Mutex::new(HashSet::new())))),
+            Box::new(StubLibraryMutationStore::default()),
+            gate_for(&gate),
+            Arc::new(AtomicBool::new(false)),
+            stop_worker,
+            move |_path| {
+                walked_in_walk.fetch_add(1, Ordering::SeqCst);
+                vec![PathBuf::from("/music/offline/track.flac")]
+            },
+        );
+        let path = PathBuf::from("/music/offline");
+        service.request(path.clone());
+        assert!(service.is_scanning(&path));
+        gate.store(false, Ordering::SeqCst);
+        let handle = std::thread::spawn(move || worker.run());
+
+        let start = std::time::Instant::now();
+        let mut outcomes = Vec::new();
+        while start.elapsed() < Duration::from_secs(5) {
+            outcomes.extend(service.poll());
+            if outcomes
+                .iter()
+                .any(|outcome| matches!(outcome, ScanOutcome::Failed { .. }))
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        stop.store(true, Ordering::Relaxed);
+        handle.join().expect("scan worker joins");
+
+        assert_eq!(walked.load(Ordering::SeqCst), 0, "no walk starts");
+        assert_eq!(
+            outcomes,
+            vec![ScanOutcome::Failed {
+                path,
+                reason: "Library Path unavailable: /music/offline".to_string(),
+                trigger: ScanTrigger::Automatic,
+            }]
+        );
+        assert!(service.poll().is_empty());
+    }
+
+    #[test]
+    fn empty_walk_after_root_disappears_fails_not_completes() {
+        let gate = Arc::new(AtomicBool::new(true));
+        let walked = Arc::new(AtomicUsize::new(0));
+        let walked_in_walk = Arc::clone(&walked);
+        let walk_gate = Arc::clone(&gate);
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_worker = Arc::clone(&stop);
+        let (service, worker) = ScanService::new(
+            Box::new(MockReader),
+            Box::new(stub_queries(Arc::new(Mutex::new(HashSet::new())))),
+            Box::new(StubLibraryMutationStore::default()),
+            gate_for(&gate),
+            Arc::new(AtomicBool::new(false)),
+            stop_worker,
+            move |_path| {
+                walked_in_walk.fetch_add(1, Ordering::SeqCst);
+                walk_gate.store(false, Ordering::SeqCst);
+                Vec::new()
+            },
+        );
+        let path = PathBuf::from("/music/disappearing");
+        let handle = std::thread::spawn(move || worker.run());
+        service.request(path.clone());
+
+        let start = std::time::Instant::now();
+        let mut outcomes = Vec::new();
+        while start.elapsed() < Duration::from_secs(5) {
+            outcomes.extend(service.poll());
+            if outcomes
+                .iter()
+                .any(|outcome| matches!(outcome, ScanOutcome::Failed { .. }))
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        stop.store(true, Ordering::Relaxed);
+        handle.join().expect("scan worker joins");
+
+        assert_eq!(walked.load(Ordering::SeqCst), 1, "the walk ran once");
+        assert_eq!(
+            outcomes,
+            vec![ScanOutcome::Failed {
+                path,
+                reason: "Library Path became unavailable during scan: /music/disappearing"
+                    .to_string(),
+                trigger: ScanTrigger::Automatic,
+            }],
+            "an empty walk after an unplug fails instead of completing as zero files"
+        );
+    }
+
+    struct FlipReader {
+        calls: Arc<AtomicUsize>,
+        flip_at: usize,
+        gate: Arc<AtomicBool>,
+    }
+
+    impl MetadataReader for FlipReader {
+        fn read_all(
+            &self,
+            _path: &Path,
+        ) -> Result<(TrackMetadata, Duration, CoverSource, AudioFormatInfo), LibraryError> {
+            let call = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
+            if call == self.flip_at {
+                self.gate.store(false, Ordering::SeqCst);
+            }
+            Ok((
+                TrackMetadata::default(),
+                Duration::from_secs(180),
+                CoverSource::None,
+                AudioFormatInfo {
+                    sample_rate: 44_100,
+                    channels: 2,
+                },
+            ))
+        }
+
+        fn read_cover_source(&self, _path: &Path) -> Result<CoverSource, LibraryError> {
+            Ok(CoverSource::None)
+        }
+    }
+
+    /// Records every scan batch handed to `apply_scan_batch` and delegates the
+    /// other writes as no-ops, so a test can prove a late batch never lands.
+    struct RecordingScanMutations {
+        batches: Arc<Mutex<Vec<usize>>>,
+    }
+
+    impl LibraryMutationStore for RecordingScanMutations {
+        fn apply_scan_batch(&mut self, tracks: &[Track]) -> Result<usize, StoreError> {
+            self.batches.lock().unwrap().push(tracks.len());
+            Ok(tracks.len())
+        }
+
+        fn record_track_played(
+            &mut self,
+            _id: &TrackId,
+            _played_at: std::time::SystemTime,
+        ) -> Result<bool, StoreError> {
+            Ok(false)
+        }
+
+        fn set_track_favorite(
+            &mut self,
+            _id: &TrackId,
+            _favorite: bool,
+        ) -> Result<bool, StoreError> {
+            Ok(false)
+        }
+
+        fn apply_tag_refresh(
+            &mut self,
+            _track: &Track,
+            _replaygain: ReplayGainWrite,
+        ) -> Result<(), StoreError> {
+            Ok(())
+        }
+
+        fn apply_replaygain_batch(&mut self, _tracks: &[Track]) -> Result<usize, StoreError> {
+            Ok(0)
+        }
+
+        fn recompute_track_path_keys(
+            &mut self,
+            _policy: riff_persistence::path_identity::PathIdentityPolicy,
+        ) -> Result<usize, StoreError> {
+            Ok(0)
+        }
+
+        fn rebuild_track_path_keys(&mut self) -> Result<usize, StoreError> {
+            Ok(0)
+        }
+
+        fn remove_library_path(&mut self, _root: &Path) -> Result<usize, StoreError> {
+            Ok(0)
+        }
+
+        fn clear_library(&mut self) -> Result<usize, StoreError> {
+            Ok(0)
+        }
+
+        fn record_full_scan_completed(
+            &mut self,
+            _summary: FullScanSummary,
+        ) -> Result<(), StoreError> {
+            Ok(())
+        }
+
+        fn stamp_metadata_version(&mut self, _version: u32) -> Result<(), StoreError> {
+            Ok(())
+        }
+
+        fn save_smart_playlist(
+            &mut self,
+            _id: Option<&riff_persistence::playlist::PlaylistId>,
+            _name: &str,
+            _tree: &SmartPlaylistTree,
+        ) -> Result<riff_persistence::playlist::PlaylistId, StoreError> {
+            Ok(riff_persistence::playlist::PlaylistId(String::new()))
+        }
+
+        fn rename_smart_playlist(
+            &mut self,
+            _id: &riff_persistence::playlist::PlaylistId,
+            _new_name: &str,
+        ) -> Result<bool, StoreError> {
+            Ok(false)
+        }
+
+        fn delete_smart_playlist(
+            &mut self,
+            _id: &riff_persistence::playlist::PlaylistId,
+        ) -> Result<bool, StoreError> {
+            Ok(false)
+        }
+
+        fn duplicate_smart_playlist(
+            &mut self,
+            _id: &riff_persistence::playlist::PlaylistId,
+        ) -> Result<Option<riff_persistence::playlist::PlaylistId>, StoreError> {
+            Ok(None)
+        }
+    }
+
+    #[test]
+    fn root_lost_mid_scan_keeps_committed_batches_and_prevents_the_next_commit() {
+        let gate = Arc::new(AtomicBool::new(true));
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_worker = Arc::clone(&stop);
+        let batches = Arc::new(Mutex::new(Vec::new()));
+        let files: Vec<PathBuf> = (0..25)
+            .map(|index| PathBuf::from(format!("/music/mid/track_{index}.flac")))
+            .collect();
+        let (service, worker) = ScanService::new(
+            Box::new(FlipReader {
+                calls: Arc::new(AtomicUsize::new(0)),
+                flip_at: 11,
+                gate: Arc::clone(&gate),
+            }),
+            Box::new(stub_queries(Arc::new(Mutex::new(HashSet::new())))),
+            Box::new(RecordingScanMutations {
+                batches: Arc::clone(&batches),
+            }),
+            gate_for(&gate),
+            Arc::new(AtomicBool::new(false)),
+            stop_worker,
+            move |_path| files.clone(),
+        );
+        let path = PathBuf::from("/music/mid");
+        let handle = std::thread::spawn(move || worker.run());
+        service.request(path.clone());
+
+        let start = std::time::Instant::now();
+        let mut outcomes = Vec::new();
+        while start.elapsed() < Duration::from_secs(5) {
+            outcomes.extend(service.poll());
+            if outcomes
+                .iter()
+                .any(|outcome| matches!(outcome, ScanOutcome::Failed { .. }))
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        stop.store(true, Ordering::Relaxed);
+        handle.join().expect("scan worker joins");
+
+        assert_eq!(
+            *batches.lock().unwrap(),
+            vec![10],
+            "only the first batch commits; the second batch never lands"
+        );
+        assert_eq!(
+            outcomes,
+            vec![
+                ScanOutcome::Progress {
+                    path: path.clone(),
+                    files_found: 10,
+                },
+                ScanOutcome::Failed {
+                    path: path.clone(),
+                    reason: "Library Path became unavailable during scan: /music/mid".to_string(),
+                    trigger: ScanTrigger::Automatic,
+                },
+            ],
+            "the scan fails clearly after the committed batch"
+        );
+        assert!(!service.is_scanning(&path));
     }
 }

@@ -15,7 +15,7 @@
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, unbounded};
 use riff_library::app::decode_lane::{DecodeLane, LaneAbort};
 use riff_library::app::fidelity_pass::{FidelityCommand, FidelityPass, FidelityReport};
-use riff_library::app::traits::{FidelityAnalyzer, FidelitySourceStamps};
+use riff_library::app::traits::{FidelityAnalyzer, FidelitySourceStamps, RootAvailability};
 use riff_persistence::store::{FidelityStore, LibraryQueryStore};
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -61,6 +61,8 @@ pub struct FidelityServicePorts {
     pub fidelity_store: Box<dyn FidelityStore>,
     /// The lane serializing library-wide decoding.
     pub decode_lane: DecodeLane,
+    /// Whether a Track's Library Path is available for analysis right now.
+    pub root_availability: Arc<dyn RootAvailability>,
 }
 
 /// The [`FidelityService`] front end over the channels the worker reads.
@@ -125,6 +127,7 @@ impl FidelityPassService {
             queries,
             fidelity_store,
             decode_lane,
+            root_availability,
         } = ports;
         let PassWorkerLevers {
             stop,
@@ -153,7 +156,13 @@ impl FidelityPassService {
                 progress,
                 stop,
                 decode_lane,
-                pass: FidelityPass::new(analyzer, source_stamps, queries, fidelity_store),
+                pass: FidelityPass::new(
+                    analyzer,
+                    source_stamps,
+                    queries,
+                    fidelity_store,
+                    root_availability,
+                ),
             },
         )
     }
@@ -431,6 +440,7 @@ mod tests {
                 queries: Box::new(queries),
                 fidelity_store: Box::new(store.clone()),
                 decode_lane: lane,
+                root_availability: Arc::new(riff_library::test_support::AlwaysAvailable),
             },
             PassWorkerLevers::new(
                 Arc::clone(&stop),
@@ -1012,6 +1022,7 @@ mod tests {
                 queries: Box::new(library_wide_of(&["music/rg.flac"])),
                 mutations: Box::new(StubLibraryMutationStore::default()),
                 decode_lane: DecodeLane::new(),
+                root_availability: Arc::new(riff_library::test_support::AlwaysAvailable),
             },
             PassWorkerLevers::new(
                 Arc::clone(&pass_stop),

@@ -95,6 +95,7 @@ mod tests {
             Box::new(MockMetadataReader::default()),
             Box::new(queries.clone()),
             Box::new(mutations),
+            Arc::new(riff_library::test_support::AlwaysAvailable),
             cancel_flag,
             crate::inert_stop_flag(),
             move |path| scanner.scan(path, &ScanOptions::default()),
@@ -166,6 +167,7 @@ mod tests {
             Box::new(MockMetadataReader::default()),
             Box::new(MockLibraryQueryStore::default()),
             Box::new(MockLibraryMutationStore::new()),
+            Arc::new(riff_library::test_support::AlwaysAvailable),
             Arc::new(AtomicBool::new(false)),
             crate::inert_stop_flag(),
             move |_path| Vec::new(),
@@ -223,6 +225,7 @@ mod tests {
             Box::new(MockMetadataReader::default()),
             Box::new(MockLibraryQueryStore::default()),
             Box::new(MockLibraryMutationStore::new()),
+            Arc::new(riff_library::test_support::AlwaysAvailable),
             Arc::new(AtomicBool::new(false)),
             crate::inert_stop_flag(),
             move |_path| {

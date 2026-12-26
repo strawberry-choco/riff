@@ -3198,6 +3198,7 @@ mod scan_service_tests {
             Box::new(reader),
             Box::new(scratch.queries.clone()),
             Box::new(scratch.mutations.clone()),
+            Arc::new(riff_library::test_support::AlwaysAvailable),
             cancel_flag,
             inert_stop_flag(),
             move |path| scanner.scan(path, &ScanOptions::default()),
@@ -3310,6 +3311,7 @@ mod scan_service_tests {
             Box::new(FixtureReader::open()),
             Box::new(StubLibraryQueryStore::empty().with_failing_get_track("freshness probe boom")),
             Box::new(scratch.mutations.clone()),
+            Arc::new(riff_library::test_support::AlwaysAvailable),
             cancel_flag,
             inert_stop_flag(),
             move |path| scanner.scan(path, &ScanOptions::default()),
@@ -3417,6 +3419,7 @@ mod scan_service_tests {
                 StubLibraryMutationStore::default()
                     .with_failing_scan_batches("scan batch commit boom"),
             ),
+            Arc::new(riff_library::test_support::AlwaysAvailable),
             cancel_flag,
             inert_stop_flag(),
             move |path| scanner.scan(path, &ScanOptions::default()),
@@ -7055,6 +7058,7 @@ mod library_path_tests {
             Box::new(MockMetadataReader::default()),
             Box::new(MockLibraryQueryStore::default()),
             Box::new(MockLibraryMutationStore::new()),
+            Arc::new(riff_library::test_support::AlwaysAvailable),
             Arc::new(std::sync::atomic::AtomicBool::new(false)),
             crate::inert_stop_flag(),
             move |_path| Vec::new(),
@@ -9690,6 +9694,7 @@ mod replaygain_mirror_tests {
             Box::new(CannedAnalyzer),
             Box::new(queries),
             Box::new(mutations.clone()),
+            Arc::new(riff_library::test_support::AlwaysAvailable),
         );
 
         let report = pass.run(

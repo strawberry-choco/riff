@@ -11,7 +11,7 @@
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, unbounded};
 use riff_library::app::decode_lane::{DecodeLane, LaneAbort};
 use riff_library::app::replaygain_pass::{PassCommand, PassReport, ReplayGainPass};
-use riff_library::app::traits::LoudnessAnalyzer;
+use riff_library::app::traits::{LoudnessAnalyzer, RootAvailability};
 use riff_persistence::store::{LibraryMutationStore, LibraryQueryStore};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -58,6 +58,8 @@ pub struct PassServicePorts {
     pub mutations: Box<dyn LibraryMutationStore + Send>,
     /// The lane serializing library-wide decoding.
     pub decode_lane: DecodeLane,
+    /// Whether a Track's Library Path is available for analysis right now.
+    pub root_availability: Arc<dyn RootAvailability>,
 }
 
 /// The `ReplayGain` Pass front end: submit a pass command, poll its progress
@@ -128,6 +130,7 @@ impl PassService {
             queries,
             mutations,
             decode_lane,
+            root_availability,
         } = ports;
         let PassWorkerLevers {
             stop,
@@ -153,7 +156,7 @@ impl PassService {
                 progress,
                 stop,
                 decode_lane,
-                pass: ReplayGainPass::new(analyzer, queries, mutations),
+                pass: ReplayGainPass::new(analyzer, queries, mutations, root_availability),
             },
         )
     }
@@ -330,6 +333,7 @@ mod tests {
                 queries: Box::new(library_of(tracks)),
                 mutations: Box::new(StubLibraryMutationStore::default()),
                 decode_lane: DecodeLane::new(),
+                root_availability: Arc::new(riff_library::test_support::AlwaysAvailable),
             },
             PassWorkerLevers::new(
                 Arc::clone(&stop),
@@ -436,6 +440,7 @@ mod tests {
                 queries,
                 mutations: Box::new(StubLibraryMutationStore::default()),
                 decode_lane: lane,
+                root_availability: Arc::new(riff_library::test_support::AlwaysAvailable),
             },
             PassWorkerLevers::new(
                 Arc::clone(&stop),

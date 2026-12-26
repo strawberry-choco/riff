@@ -29,9 +29,10 @@
 
 use crate::app::replaygain::{AlbumAggregate, MeasuredMember, album_aggregate};
 use crate::app::store::{LibraryMutationStore, LibraryQueryStore};
-use crate::app::traits::{LoudnessAnalyzer, ReplayGainTags, TrackLoudness};
+use crate::app::traits::{LoudnessAnalyzer, ReplayGainTags, RootAvailability, TrackLoudness};
 use riff_persistence::track::{Track, TrackId};
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// How many measured Tracks share one durable store commit — the scan's
@@ -70,8 +71,9 @@ pub enum PassCommand {
 }
 
 /// How a finished or interrupted pass reports. `measured` counts the Tracks
-/// whose values landed in the Store; `skipped` counts the library-wide pass's
-/// already-measured Tracks; `failed` counts the Targets whose measurement or
+/// whose values landed in the Store; `skipped` counts Tracks excluded without
+/// an analysis failure — already-measured Tracks, and Tracks under an
+/// unavailable Library Path; `failed` counts the Targets whose measurement or
 /// Store commit did not land, with the first reason carried for the outcome
 /// report.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -98,6 +100,9 @@ pub struct ReplayGainPass {
     analyzer: Box<dyn LoudnessAnalyzer + Send>,
     queries: Box<dyn LibraryQueryStore + Send>,
     mutations: Box<dyn LibraryMutationStore + Send>,
+    /// Whether a Track's Library Path is available right now; Tracks under an
+    /// unavailable root are skipped rather than reported as analysis failures.
+    root_availability: Arc<dyn RootAvailability>,
 }
 
 /// The measured facts of one Track this pass, kept so an Album's aggregate
@@ -113,11 +118,13 @@ impl ReplayGainPass {
         analyzer: Box<dyn LoudnessAnalyzer + Send>,
         queries: Box<dyn LibraryQueryStore + Send>,
         mutations: Box<dyn LibraryMutationStore + Send>,
+        root_availability: Arc<dyn RootAvailability>,
     ) -> Self {
         Self {
             analyzer,
             queries,
             mutations,
+            root_availability,
         }
     }
 
@@ -197,6 +204,10 @@ impl ReplayGainPass {
                 return;
             }
         };
+        if !self.root_availability.is_path_available(&track.file_path) {
+            report.skipped += 1;
+            return;
+        }
         progress(0, 1);
         if cancel.load(Ordering::Relaxed) {
             report.cancelled = true;
@@ -225,15 +236,30 @@ impl ReplayGainPass {
         progress: &mut dyn FnMut(usize, usize),
         report: &mut PassReport,
     ) {
-        let members = match self.queries.album_tracks(album_artist, album_title) {
+        let all_members = match self.queries.album_tracks(album_artist, album_title) {
             Ok(members) => members,
             Err(e) => {
                 report.fail(format!("failed to resolve the Album: {e}"));
                 return;
             }
         };
-        if members.is_empty() {
+        if all_members.is_empty() {
             report.fail("Album is no longer in the library".to_string());
+            return;
+        }
+        let mut unavailable = 0usize;
+        let members: Vec<Track> = all_members
+            .into_iter()
+            .filter(|track| {
+                let available = self.root_availability.is_path_available(&track.file_path);
+                if !available {
+                    unavailable += 1;
+                }
+                available
+            })
+            .collect();
+        report.skipped += unavailable;
+        if members.is_empty() {
             return;
         }
         progress(0, members.len());
@@ -333,7 +359,12 @@ impl ReplayGainPass {
             }
             match self.queries.get_track(&id) {
                 Ok(Some(track)) => {
-                    if !force && track.metadata.replaygain_track_gain.is_some() {
+                    if !self.root_availability.is_path_available(&track.file_path) {
+                        // An unavailable Library Path is skipped, never
+                        // reported as an analysis failure; the progress total
+                        // reflects only eligible Tracks.
+                        report.skipped += 1;
+                    } else if !force && track.metadata.replaygain_track_gain.is_some() {
                         report.skipped += 1;
                     } else {
                         targets.push(track);
@@ -412,13 +443,19 @@ impl ReplayGainPass {
                 report.cancelled = true;
                 break;
             }
-            let members = match self.queries.album_tracks(&album_artist, &album_title) {
-                Ok(members) => members,
+            let members: Vec<Track> = match self.queries.album_tracks(&album_artist, &album_title) {
+                Ok(members) => members
+                    .into_iter()
+                    .filter(|member| self.root_availability.is_path_available(&member.file_path))
+                    .collect(),
                 Err(e) => {
                     report.fail(format!("failed to resolve {album_title}: {e}"));
                     continue;
                 }
             };
+            if members.is_empty() {
+                continue;
+            }
             let contributions: Vec<_> = members
                 .iter()
                 .filter_map(|member| {
@@ -446,7 +483,7 @@ impl ReplayGainPass {
             // usable value, so nothing is written for it either.
             self.write_album_pair(
                 &contributions,
-                members.iter().cloned(),
+                members.into_iter(),
                 &mut batch,
                 cancel,
                 report,
@@ -576,6 +613,7 @@ mod tests {
     use super::*;
     use crate::app::errors::LibraryError;
     use crate::app::store::{FullScanSummary, ReplayGainWrite, SmartPlaylistTree, StoreError};
+    use crate::test_support::{AlwaysAvailable, FnRootAvailability};
     use riff_persistence::playlist::PlaylistId;
     use riff_persistence::test_support::{StubLibraryMutationStore, StubLibraryQueryStore};
     use riff_persistence::track::TrackMetadata;
@@ -857,12 +895,21 @@ mod tests {
     }
 
     fn wire(library: FakeLibrary, analyzer: FakeAnalyzer) -> Wired {
+        wire_with_availability(library, analyzer, Arc::new(AlwaysAvailable))
+    }
+
+    fn wire_with_availability(
+        library: FakeLibrary,
+        analyzer: FakeAnalyzer,
+        root_availability: Arc<dyn RootAvailability>,
+    ) -> Wired {
         let analyzer = Arc::new(Mutex::new(analyzer));
         let mutations = Arc::new(Mutex::new(FakeMutations::new()));
         let pass = ReplayGainPass::new(
             Box::new(analyzer.clone()),
             Box::new(library.stub()),
             Box::new(mutations.clone()),
+            root_availability,
         );
         Wired {
             pass,
@@ -1584,6 +1631,84 @@ mod tests {
     }
 
     // --- progress -------------------------------------------------------------------
+
+    /// Tracks under an unavailable Library Path are excluded from a
+    /// library-wide pass: never measured, never reported as failures, and
+    /// absent from the progress total.
+    #[test]
+    fn library_wide_skips_unavailable_roots_without_reporting_failures() {
+        let mut library = FakeLibrary::default();
+        library.tracks.push(track("music/online.flac", None));
+        library.tracks.push(track("offline/hidden.flac", None));
+        let availability = Arc::new(FnRootAvailability::new(|path: &std::path::Path| {
+            !path.to_string_lossy().starts_with("offline/")
+        }));
+        let mut wired =
+            wire_with_availability(library, FakeAnalyzer::new(HashMap::new()), availability);
+        let mut progress = Vec::new();
+
+        let report = wired.pass.run(
+            &PassCommand::LibraryWide {
+                track_values: true,
+                album_values: false,
+                force: false,
+            },
+            &AtomicBool::new(false),
+            |done, total| progress.push((done, total)),
+        );
+
+        assert_eq!(
+            wired.analyzer.lock().unwrap().calls(),
+            vec!["music/online.flac"]
+        );
+        assert_eq!(report.measured, 1);
+        assert_eq!(report.failed, 0);
+        assert_eq!(report.first_failure, None);
+        assert_eq!(report.skipped, 1, "the unavailable Track is skipped");
+        assert_eq!(
+            progress,
+            vec![(0, 1), (1, 1)],
+            "the progress total counts only eligible Tracks"
+        );
+        let committed = wired.mutations.lock().unwrap().committed_flat();
+        assert_eq!(committed.len(), 1);
+        assert_eq!(committed[0].id.0, "music/online.flac");
+    }
+
+    #[test]
+    fn targeted_track_and_album_skip_unavailable_roots_without_failures() {
+        let (library, canned) = fixture();
+        let availability = Arc::new(FnRootAvailability::new(|_path: &std::path::Path| false));
+        let mut wired = wire_with_availability(library, FakeAnalyzer::new(canned), availability);
+
+        let track_report = wired.pass.run(
+            &PassCommand::Track(TrackId("music/a1.flac".to_string())),
+            &AtomicBool::new(false),
+            no_progress(),
+        );
+        let album_report = wired.pass.run(
+            &PassCommand::AlbumTracks {
+                album_artist: "Artist A".to_string(),
+                album_title: "Album A".to_string(),
+            },
+            &AtomicBool::new(false),
+            no_progress(),
+        );
+
+        assert_eq!(track_report.measured, 0);
+        assert_eq!(track_report.skipped, 1);
+        assert_eq!(track_report.failed, 0);
+        assert_eq!(track_report.first_failure, None);
+        assert_eq!(album_report.measured, 0);
+        assert_eq!(album_report.skipped, 3);
+        assert_eq!(album_report.failed, 0);
+        assert_eq!(album_report.first_failure, None);
+        assert!(
+            wired.analyzer.lock().unwrap().calls().is_empty(),
+            "an unavailable root is never decoded"
+        );
+        assert!(wired.mutations.lock().unwrap().committed().is_empty());
+    }
 
     /// Progress counts measurement completions against the pass's targets.
     #[test]

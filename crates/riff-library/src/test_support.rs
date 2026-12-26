@@ -200,3 +200,33 @@ impl VolumeObserver for FakeVolumeObserver {
         std::mem::take(&mut self.state.lock().unwrap().pending)
     }
 }
+
+// --- Root availability for scan and analysis tests ---------------------------
+
+pub use crate::infra::ports::AlwaysAvailable;
+use crate::infra::ports::RootAvailability;
+
+/// [`RootAvailability`] backed by a closure, for tests that flip individual
+/// roots available or unavailable while a scan or analysis pass runs.
+///
+/// Production code uses the backend's Library Path adapter or
+/// [`AlwaysAvailable`]; this closure adapter keeps the port simple and lets
+/// every suite express one root gate in a line.
+pub struct FnRootAvailability {
+    check: Box<dyn Fn(&Path) -> bool + Send + Sync>,
+}
+
+impl FnRootAvailability {
+    /// Build a root-availability check from `check`.
+    pub fn new(check: impl Fn(&Path) -> bool + Send + Sync + 'static) -> Self {
+        Self {
+            check: Box::new(check),
+        }
+    }
+}
+
+impl RootAvailability for FnRootAvailability {
+    fn is_path_available(&self, path: &Path) -> bool {
+        (self.check)(path)
+    }
+}

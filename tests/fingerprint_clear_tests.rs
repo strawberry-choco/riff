@@ -181,6 +181,7 @@ fn a_clear_during_a_pass_cancels_the_pass_then_clears_only_its_root() {
             maintenance: Box::new(store.clone()),
             algorithm_version: TEST_VERSION,
             decode_lane: DecodeLane::new(),
+            root_availability: Arc::new(riff_library::test_support::AlwaysAvailable),
         },
         PassWorkerLevers::new(Arc::clone(&stop), Arc::clone(&cancel), progress),
     );
@@ -259,6 +260,7 @@ fn clear_on_an_empty_root_reports_nothing_and_skips_maintenance() {
             }),
             algorithm_version: TEST_VERSION,
             decode_lane: DecodeLane::new(),
+            root_availability: Arc::new(riff_library::test_support::AlwaysAvailable),
         },
         PassWorkerLevers::new(Arc::clone(&stop), Arc::clone(&cancel), progress),
     );
@@ -338,6 +340,7 @@ fn clear_bumps_generation_and_reclaims_in_bounded_batches_then_checkpoints() {
             }),
             algorithm_version: TEST_VERSION,
             decode_lane: DecodeLane::new(),
+            root_availability: Arc::new(riff_library::test_support::AlwaysAvailable),
         },
         PassWorkerLevers::new(Arc::clone(&stop), Arc::clone(&cancel), progress),
     );

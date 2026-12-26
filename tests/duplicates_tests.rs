@@ -355,6 +355,7 @@ mod tests {
             CURRENT_ALGORITHM_VERSION,
             stamp,
             DecodeLane::new(),
+            std::sync::Arc::new(riff_library::test_support::AlwaysAvailable),
         );
 
         let report = pass.run(&AtomicBool::new(false), |_, _| {});

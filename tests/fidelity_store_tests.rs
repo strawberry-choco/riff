@@ -154,6 +154,7 @@ fn a_real_sqlite_library_pass_writes_rows_and_bumps_only_the_fidelity_generation
             queries: Box::new(store.clone()),
             fidelity_store: Box::new(store.clone()),
             decode_lane: DecodeLane::new(),
+            root_availability: Arc::new(riff_library::test_support::AlwaysAvailable),
         },
         PassWorkerLevers::new(Arc::clone(&stop), Arc::clone(&cancel), progress),
     );

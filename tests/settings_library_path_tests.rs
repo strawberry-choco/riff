@@ -186,6 +186,7 @@ fn watcher_paths() -> (LibraryPaths, MockFilesystemWatch, ScanService) {
         Box::new(MockMetadataReader::default()),
         Box::new(MockLibraryQueryStore::default()),
         Box::new(MockLibraryMutationStore::new()),
+        Arc::new(riff_library::test_support::AlwaysAvailable),
         Arc::new(std::sync::atomic::AtomicBool::new(false)),
         crate::inert_stop_flag(),
         move |_path| Vec::new(),

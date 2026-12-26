@@ -37,17 +37,19 @@
 //! owns the watcher's lifecycle.
 
 use crate::app::scan_service::{ScanService, Scans};
-use crate::app::state::{LibraryStatus, WatchState};
+use crate::app::state::{LibrarySession, LibraryStatus, WatchState};
 use crate::app::store::{Settings, SettingsStore};
 use crate::app::traits::{
-    FilesystemWatch, LibraryPathKind, ObservedVolume, VolumeIdentity, VolumeIdentitySource,
-    VolumeKind, VolumeSnapshot,
+    FilesystemWatch, LibraryPathKind, ObservedVolume, RootAvailability, VolumeIdentity,
+    VolumeIdentitySource, VolumeKind, VolumeSnapshot,
 };
 use riff_library::domain::path_identity::{is_within, path_key};
 use riff_persistence::path_identity::PathIdentityPolicy;
 use riff_persistence::store::{LibraryMutationStore, LibraryPathRecord};
+use riff_persistence::sync::MutexExt;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
 /// The path identity policy a Local registration starts with: the adapter's
@@ -650,6 +652,43 @@ impl LibraryPaths {
     #[must_use]
     pub fn availability_by_id(&self, id: &str) -> Option<Availability> {
         self.availabilities.get(id).cloned()
+    }
+
+    /// Whether `path` may be scanned or analysed right now.
+    ///
+    /// Paths outside every active (non-forgotten) Library Path record are
+    /// eligible: ad-hoc roots were never bound to a volume identity. A path
+    /// inside a record is eligible only when that record's latest availability
+    /// decision is [`Availability::Available`] — an `Unavailable` volume, a
+    /// `RelocationPending` root at its old mount, or a `Conflict` at the same
+    /// mount all report false. A record never evaluated yet (no snapshot has
+    /// settled it) does not block. The most specific (longest key) matching
+    /// root decides, so a nested available root is not disabled by an
+    /// unavailable outer root.
+    #[must_use]
+    pub fn is_path_available(&self, path: &Path) -> bool {
+        let candidate = path.to_string_lossy();
+        let mut matching: Option<(&LibraryPathRecord, usize)> = None;
+        for record in &self.records {
+            if record.forgotten {
+                continue;
+            }
+            let root = record.last_mount_path.to_string_lossy();
+            if !is_within(&root, &candidate, record.path_policy) {
+                continue;
+            }
+            let key_len = path_key(&root, record.path_policy).len();
+            if matching.is_none_or(|(_, best)| key_len > best) {
+                matching = Some((record, key_len));
+            }
+        }
+        let Some((record, _)) = matching else {
+            return true;
+        };
+        match self.availabilities.get(&record.id) {
+            None => true,
+            Some(availability) => matches!(availability, Availability::Available { .. }),
+        }
     }
 
     /// Whether any root is being watched — the "watch any" control's state.
@@ -1281,8 +1320,24 @@ impl LibraryPaths {
     /// registration order. Registered roots are canonical by construction, so
     /// their own second canonicalization is not repeated here.
     pub fn on_fs_events(&mut self, changed_paths: &[PathBuf]) {
+        let to_request = self.collect_fs_event_rescans(changed_paths);
+        for lib_path in to_request {
+            self.request_scan(lib_path);
+        }
+    }
+
+    /// The collect half of [`Self::on_fs_events`]: match one debounced batch
+    /// to roots, defer roots that are mid-scan, and return the roots that
+    /// should be requested now WITHOUT issuing the scan request.
+    ///
+    /// **Wiring operation.** The Composition Root's filesystem-event
+    /// forwarder calls this under the Library Session lock, drops the lock,
+    /// and only then requests the returned roots. That order matters because
+    /// the Scan Service consults [`LibraryRootAvailability`], which locks the
+    /// same session: requesting while the lock is held would deadlock.
+    pub fn collect_fs_event_rescans(&mut self, changed_paths: &[PathBuf]) -> Vec<PathBuf> {
         if self.watch.is_none() {
-            return;
+            return Vec::new();
         }
         let mut roots: Vec<PathBuf> = Vec::new();
         for changed_path in changed_paths {
@@ -1293,13 +1348,15 @@ impl LibraryPaths {
             }
         }
 
+        let mut to_request = Vec::new();
         for lib_path in roots {
             if self.is_scanning(&lib_path) {
                 self.pending_rescan.insert(lib_path);
             } else {
-                self.request_scan(lib_path);
+                to_request.push(lib_path);
             }
         }
+        to_request
     }
 
     /// Fire deferred follow-ups: a root whose changes landed mid-scan gets
@@ -1417,5 +1474,36 @@ impl LibraryPaths {
         if let Err(e) = settings.save_watch_states(&self.watch_states) {
             tracing::warn!("Failed to save watch states: {e}");
         }
+    }
+}
+
+/// [`RootAvailability`] over the live Library Session for the scan and
+/// analysis workers.
+///
+/// The workers run off the UI thread and never hold the Library Session lock
+/// while doing scan or analysis work, so this adapter locks the session only
+/// for the availability lookup itself and asks
+/// [`LibraryPaths::is_path_available`]. Callers that already hold the Library
+/// Session lock must not call it directly (the Composition Root's watcher
+/// forwarder collects scan roots under the lock and requests them after
+/// dropping it).
+pub struct LibraryRootAvailability {
+    library: Arc<Mutex<LibrarySession>>,
+}
+
+impl LibraryRootAvailability {
+    /// Build the live adapter over the shared Library Session.
+    #[must_use]
+    pub fn new(library: Arc<Mutex<LibrarySession>>) -> Self {
+        Self { library }
+    }
+}
+
+impl RootAvailability for LibraryRootAvailability {
+    fn is_path_available(&self, path: &Path) -> bool {
+        self.library
+            .lock_or_recover()
+            .library_paths
+            .is_path_available(path)
     }
 }

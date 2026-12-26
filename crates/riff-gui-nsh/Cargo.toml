@@ -24,6 +24,11 @@ homepage.workspace = true
 description = "The riff desktop music player's nsh frontend: an offline-first app for playing a local music library."
 publish = false
 
+# `cargo run` from the workspace root resolves this package's binary instead of
+# asking for `--bin` — `riff-arch` is the other workspace binary. Cargo has no
+# workspace-level `default-run`; the key is per package.
+default-run = "riff"
+
 [lib]
 name = "riff_gui_nsh"
 path = "src/lib.rs"

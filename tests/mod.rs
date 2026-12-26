@@ -21,6 +21,7 @@
 //! ```
 
 pub mod app_tests;
+pub mod availability_tests;
 pub mod domain_tests;
 pub mod duplicates_tests;
 pub mod fidelity_store_tests;

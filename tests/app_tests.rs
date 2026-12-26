@@ -7506,8 +7506,8 @@ mod library_path_tests {
         );
         assert_eq!(
             paths.readiness(&missing),
-            LibraryStatus::Unavailable,
-            "a root that left disk while the app was closed is reported, not dropped"
+            LibraryStatus::Offline,
+            "a root that left disk while the app was closed is reported offline, not dropped"
         );
         assert_eq!(paths.watch_state(&present), WatchState::Enabled);
         assert_eq!(

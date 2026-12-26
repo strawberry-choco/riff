@@ -11,6 +11,20 @@ pub enum LibraryStatus {
     },
     Scanned(usize),
     Unavailable,
+    /// The Library Path's volume is not currently connected (probe-driven
+    /// availability: the root is registered but unreachable).
+    Offline,
+    /// The Library Path's volume is connected at a different mount path and
+    /// awaits an explicit relocation preview/commit.
+    PendingRelocation {
+        candidate: PathBuf,
+    },
+    /// A different volume occupies the Library Path's last mount path.
+    Conflict {
+        detail: String,
+    },
+    /// A scan or operation failed with this diagnostic.
+    Failed(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

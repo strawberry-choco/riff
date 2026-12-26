@@ -21,9 +21,15 @@
 //!
 //! The live half lives here: the watch adapter and the scan front end it
 //! requests rescans through are installed as ONE value, and the
-//! deferred-rescan ledger sits beside the Watch States it qualifies. The
-//! actually-watched roots are not stored a second time — a root is watched
-//! exactly when its Watch State is `Enabled`, so the two cannot drift.
+//! deferred-rescan ledger sits beside the Watch States it qualifies.
+//! Availability is decided by the pure [`availability_for`] /
+//! [`evaluate_availability`] pair against a volume snapshot, never by the UI:
+//! [`LibraryPaths::hydrate`] and [`LibraryPaths::apply_volume_snapshot`] feed
+//! the decision into readiness, `last_seen`, and the live watchers. The
+//! standing Watch State choice (`watch_states`) and the roots the watcher is
+//! actually following (`active_watches`) are separate facts: an unavailable
+//! volume keeps its `Enabled` choice while its watcher is stopped, so a
+//! volume that returns resumes being followed without a second user toggle.
 //! [`LibraryPaths::install_watcher`] and [`LibraryPaths::clear_watcher`] are
 //! wiring operations for the Composition Root and for tests that install a
 //! recording adapter; the frontend never calls them. Constructing the real
@@ -33,7 +39,10 @@
 use crate::app::scan_service::{ScanService, Scans};
 use crate::app::state::{LibraryStatus, WatchState};
 use crate::app::store::{Settings, SettingsStore};
-use crate::app::traits::FilesystemWatch;
+use crate::app::traits::{
+    FilesystemWatch, LibraryPathKind, ObservedVolume, VolumeIdentity, VolumeIdentitySource,
+    VolumeKind, VolumeSnapshot,
+};
 use riff_library::domain::path_identity::{is_within, path_key};
 use riff_persistence::path_identity::PathIdentityPolicy;
 use riff_persistence::store::{LibraryMutationStore, LibraryPathRecord};
@@ -88,6 +97,300 @@ fn record_matches_root(record: &LibraryPathRecord, root: &Path) -> bool {
     path_key(&record_text, record.path_policy) == path_key(&root_text, record.path_policy)
 }
 
+// --- Availability: the pure decision ---------------------------------------
+
+/// The availability of one Library Path against one observed volume snapshot.
+///
+/// This is a pure decision: computing it never writes the Application Store,
+/// starts a watcher, scans, or renders. [`LibraryPaths`] applies the result.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Availability {
+    /// The Library Path's root is reachable at `mount_path` (the observed
+    /// mount spelling, or the record's own path when it exists on disk).
+    Available {
+        /// The mounted path the root is reachable at.
+        mount_path: PathBuf,
+    },
+    /// No volume currently establishes the root's availability.
+    Unavailable,
+    /// The same volume identity is observed at a different mount path; an
+    /// explicit relocation is required before the root is usable again.
+    RelocationPending {
+        /// Where the identified volume is currently mounted.
+        candidate_path: PathBuf,
+        /// The matched volume identity value.
+        identity: String,
+    },
+    /// A different volume occupies the root's last mount path, so the path
+    /// cannot be trusted even if it exists.
+    Conflict {
+        /// Human-readable diagnostic naming the conflicting volume.
+        detail: String,
+    },
+}
+
+/// Whether `mount_path` is the record's last mount path under the record's
+/// path identity policy (raw equality fast path, then policy keys).
+fn same_mount(record: &LibraryPathRecord, mount_path: &Path) -> bool {
+    if record.last_mount_path == mount_path {
+        return true;
+    }
+    path_key(
+        &record.last_mount_path.to_string_lossy(),
+        record.path_policy,
+    ) == path_key(&mount_path.to_string_lossy(), record.path_policy)
+}
+
+/// The identity a removable record can be matched by, when it has one.
+///
+/// A removable root needs a stable volume id, collection marker, or label
+/// fallback; a path-only (or network/local) identity never matches a
+/// removable volume.
+fn removable_record_identity(record: &LibraryPathRecord) -> Option<VolumeIdentity> {
+    let value = record.identity_value.as_deref()?.trim();
+    if value.is_empty() {
+        return None;
+    }
+    if !matches!(
+        record.identity_source,
+        VolumeIdentitySource::StableVolumeId
+            | VolumeIdentitySource::CollectionMarker
+            | VolumeIdentitySource::RemovableLabel
+    ) {
+        return None;
+    }
+    Some(VolumeIdentity::new(
+        record.identity_source,
+        value.to_owned(),
+    ))
+}
+
+/// A short user-facing description of an observed volume: its label when
+/// reported, otherwise its identity value.
+fn describe_volume(volume: &ObservedVolume) -> String {
+    volume
+        .label
+        .as_deref()
+        .filter(|label| !label.trim().is_empty())
+        .map_or_else(|| volume.identity.value.clone(), str::to_owned)
+}
+
+/// The `Conflict` outcome for a volume occupying a root's last mount path.
+fn conflict_at(volume: &ObservedVolume) -> Availability {
+    Availability::Conflict {
+        detail: format!(
+            "different volume at {} ({})",
+            volume.mount_path.display(),
+            describe_volume(volume)
+        ),
+    }
+}
+
+/// Local roots establish availability by path: an observed volume at the same
+/// mount, or the configured path existing on disk.
+fn local_availability(record: &LibraryPathRecord, snapshot: &VolumeSnapshot) -> Availability {
+    if let Some(observed) = snapshot
+        .volumes
+        .iter()
+        .find(|volume| same_mount(record, &volume.mount_path))
+    {
+        return Availability::Available {
+            mount_path: observed.mount_path.clone(),
+        };
+    }
+    if record.last_mount_path.exists() {
+        return Availability::Available {
+            mount_path: record.last_mount_path.clone(),
+        };
+    }
+    Availability::Unavailable
+}
+
+/// Removable roots require volume identity: the same identity at the same
+/// mount is available, at a different mount is relocation-pending, and a
+/// different volume at the last mount is a conflict. A path match alone never
+/// establishes removable availability.
+fn removable_availability(record: &LibraryPathRecord, snapshot: &VolumeSnapshot) -> Availability {
+    let Some(identity) = removable_record_identity(record) else {
+        return Availability::Unavailable;
+    };
+    let mut moved: Option<&ObservedVolume> = None;
+    for volume in &snapshot.volumes {
+        if volume.identity != identity {
+            continue;
+        }
+        if same_mount(record, &volume.mount_path) {
+            return Availability::Available {
+                mount_path: volume.mount_path.clone(),
+            };
+        }
+        if moved.is_none() {
+            moved = Some(volume);
+        }
+    }
+    if let Some(volume) = moved {
+        return Availability::RelocationPending {
+            candidate_path: volume.mount_path.clone(),
+            identity: identity.value,
+        };
+    }
+    if let Some(conflict) = snapshot
+        .volumes
+        .iter()
+        .find(|volume| same_mount(record, &volume.mount_path))
+    {
+        return conflict_at(conflict);
+    }
+    Availability::Unavailable
+}
+
+/// Whether an observed volume is a network volume for path-only network
+/// matching.
+fn is_network_volume(volume: &ObservedVolume) -> bool {
+    volume.kind == VolumeKind::Network
+        || volume.identity.source == VolumeIdentitySource::NetworkIdentity
+}
+
+/// Network roots match a configured network identity when one is set, else
+/// path-only against a network volume at the configured path. A different
+/// volume at the configured path is a conflict; a matching identity at a
+/// different path is relocation-pending.
+fn network_availability(record: &LibraryPathRecord, snapshot: &VolumeSnapshot) -> Availability {
+    let configured = if record.identity_source == VolumeIdentitySource::NetworkIdentity {
+        record
+            .identity_value
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+    } else {
+        None
+    };
+    if let Some(value) = configured {
+        let identity = VolumeIdentity::new(VolumeIdentitySource::NetworkIdentity, value.to_owned());
+        let mut moved: Option<&ObservedVolume> = None;
+        for volume in &snapshot.volumes {
+            if volume.identity != identity {
+                continue;
+            }
+            if same_mount(record, &volume.mount_path) {
+                return Availability::Available {
+                    mount_path: volume.mount_path.clone(),
+                };
+            }
+            if moved.is_none() {
+                moved = Some(volume);
+            }
+        }
+        if let Some(volume) = moved {
+            return Availability::RelocationPending {
+                candidate_path: volume.mount_path.clone(),
+                identity: value.to_owned(),
+            };
+        }
+        if let Some(conflict) = snapshot
+            .volumes
+            .iter()
+            .find(|volume| same_mount(record, &volume.mount_path))
+        {
+            return conflict_at(conflict);
+        }
+        return Availability::Unavailable;
+    }
+    if let Some(observed) = snapshot
+        .volumes
+        .iter()
+        .find(|volume| is_network_volume(volume) && same_mount(record, &volume.mount_path))
+    {
+        return Availability::Available {
+            mount_path: observed.mount_path.clone(),
+        };
+    }
+    if let Some(conflict) = snapshot
+        .volumes
+        .iter()
+        .find(|volume| same_mount(record, &volume.mount_path))
+    {
+        return conflict_at(conflict);
+    }
+    Availability::Unavailable
+}
+
+/// Decide one Library Path's availability against one volume snapshot.
+///
+/// Pure: it reads only the record and snapshot (plus `path.exists()` for a
+/// Local root's on-disk fallback), and never writes the Store, starts a
+/// watcher, or renders anything. Forgotten records are excluded from matching
+/// and report [`Availability::Unavailable`].
+///
+/// Rules:
+/// - **Local**: an observed volume at the same mount path (using the record's
+///   path identity policy) establishes availability, as does the root path
+///   existing on disk.
+/// - **Removable**: only volume identity establishes availability. A record
+///   without a known removable identity is `Unavailable`. The same identity
+///   at the same mount is `Available`; at a different mount it is
+///   `RelocationPending`; a different volume at the last mount is `Conflict`.
+///   A path match alone is never availability.
+/// - **Network**: a configured network identity matches the observed volume's
+///   identity; without one, a network volume at the configured path is
+///   enough. The matching identity at another path is `RelocationPending`,
+///   and a different volume at the configured path is `Conflict`.
+#[must_use]
+pub fn availability_for(record: &LibraryPathRecord, snapshot: &VolumeSnapshot) -> Availability {
+    if record.forgotten {
+        return Availability::Unavailable;
+    }
+    match record.kind {
+        LibraryPathKind::Local => local_availability(record, snapshot),
+        LibraryPathKind::Removable => removable_availability(record, snapshot),
+        LibraryPathKind::Network => network_availability(record, snapshot),
+    }
+}
+
+/// Evaluate every active (non-forgotten) Library Path record against
+/// `snapshot`, returning `(record id, availability)` in registration order.
+/// Forgotten records are excluded from matching.
+#[must_use]
+pub fn evaluate_availability(
+    records: &[LibraryPathRecord],
+    snapshot: &VolumeSnapshot,
+) -> Vec<(String, Availability)> {
+    records
+        .iter()
+        .filter(|record| !record.forgotten)
+        .map(|record| (record.id.clone(), availability_for(record, snapshot)))
+        .collect()
+}
+
+/// Map an availability decision to the Readiness the Settings view shows.
+///
+/// An `Available` root keeps a live `Scanning`/`Scanned` verdict — a probe
+/// must not erase a scan that just finished — and otherwise lands `Idle`. A
+/// root whose volume is gone lands `Offline`, a moved volume
+/// `PendingRelocation`, and an occupied old mount `Conflict`.
+fn readiness_for_availability(
+    current: Option<&LibraryStatus>,
+    availability: &Availability,
+) -> LibraryStatus {
+    match availability {
+        Availability::Available { .. } => match current {
+            Some(status @ (LibraryStatus::Scanning { .. } | LibraryStatus::Scanned(_))) => {
+                status.clone()
+            }
+            _ => LibraryStatus::Idle,
+        },
+        Availability::Unavailable => LibraryStatus::Offline,
+        Availability::RelocationPending { candidate_path, .. } => {
+            LibraryStatus::PendingRelocation {
+                candidate: candidate_path.clone(),
+            }
+        }
+        Availability::Conflict { detail } => LibraryStatus::Conflict {
+            detail: detail.clone(),
+        },
+    }
+}
+
 /// The registered roots and their session-held facts.
 #[derive(Default)]
 pub struct LibraryPaths {
@@ -98,10 +401,18 @@ pub struct LibraryPaths {
     /// legacy path-keyed view of `records`, kept in sync on every mutation so
     /// `paths()` and every path-keyed read keep their signatures.
     paths: Vec<PathBuf>,
-    /// Per-root Readiness as the scan worker last reported it. A slot this
-    /// module exposes, not a value it computes.
+    /// Per-root Readiness: the scan worker's verdict, overlaid by the latest
+    /// availability decision. A slot this module exposes.
     statuses: HashMap<PathBuf, LibraryStatus>,
+    /// The standing Watch State choice per root. An unavailable volume keeps
+    /// its choice (`Enabled`/`Warning`) even though its watcher is stopped.
     watch_states: HashMap<PathBuf, WatchState>,
+    /// The latest availability decision per active (non-forgotten) record id.
+    availabilities: HashMap<String, Availability>,
+    /// Roots the live watcher is actually following right now. Kept separate
+    /// from `watch_states` so an unavailable root keeps its standing choice
+    /// without the module mistaking it for a running watch.
+    active_watches: HashSet<PathBuf>,
     /// The installed watch pair: `None` until the Composition Root installs
     /// it, and `None` again after shutdown clears it.
     watch: Option<LiveWatch>,
@@ -169,6 +480,25 @@ impl LibraryPaths {
         self.statuses.get(root).cloned().unwrap_or_default()
     }
 
+    /// The latest availability decision for `root`'s Library Path, when a
+    /// volume snapshot (or launch hydration) has evaluated it. Forgotten
+    /// records report `None`.
+    #[must_use]
+    pub fn availability(&self, root: &Path) -> Option<Availability> {
+        let record = self
+            .records
+            .iter()
+            .find(|record| !record.forgotten && record_matches_root(record, root))?;
+        self.availabilities.get(&record.id).cloned()
+    }
+
+    /// The latest availability decision for the record with `id`, when one
+    /// has been evaluated. Forgotten records have no entry.
+    #[must_use]
+    pub fn availability_by_id(&self, id: &str) -> Option<Availability> {
+        self.availabilities.get(id).cloned()
+    }
+
     /// Whether any root is being watched — the "watch any" control's state.
     #[must_use]
     pub fn watches_any(&self) -> bool {
@@ -202,6 +532,7 @@ impl LibraryPaths {
     /// filesystem-event forwarder. The frontend must never call it.
     pub fn clear_watcher(&mut self) {
         self.watch = None;
+        self.active_watches.clear();
     }
 
     // --- Mutations: the only way in ----------------------------------------
@@ -286,6 +617,7 @@ impl LibraryPaths {
         let mut stored_path = None;
         if let Some(index) = matched {
             let record = self.records.remove(index);
+            self.availabilities.remove(&record.id);
             if record.last_mount_path != root {
                 stored_path = Some(record.last_mount_path);
             }
@@ -337,6 +669,69 @@ impl LibraryPaths {
         self.statuses.insert(root.to_path_buf(), status);
     }
 
+    /// Apply one observed volume snapshot to every active Library Path.
+    ///
+    /// This is the probe-driven edge of the fact-set: availability, readiness,
+    /// `last_seen`, and the live watchers follow the pure
+    /// [`evaluate_availability`] decision without a manual rescan and without
+    /// writing the Application Store. An available root with a standing
+    /// `Enabled` (or retried `Warning`) Watch State is watched if it is not
+    /// already; a root whose volume left is unwatched while its Watch State
+    /// choice, record, and Store rows stand. `Enabled` roots on unavailable
+    /// volumes are never asked to start, so they do not degrade to `Warning`
+    /// and a volume that returns later starts following again. Forgotten
+    /// records are excluded from matching and are not watched.
+    pub fn apply_volume_snapshot(&mut self, snapshot: &VolumeSnapshot) {
+        let decisions = evaluate_availability(&self.records, snapshot);
+        let now = SystemTime::now();
+        let mut availabilities = HashMap::with_capacity(decisions.len());
+        let mut roots = Vec::with_capacity(decisions.len());
+        for (id, availability) in decisions {
+            let Some(record) = self.records.iter_mut().find(|record| record.id == id) else {
+                continue;
+            };
+            if matches!(availability, Availability::Available { .. }) {
+                record.last_seen = Some(now);
+            }
+            let root = record.last_mount_path.clone();
+            availabilities.insert(id, availability.clone());
+            roots.push((root, availability));
+        }
+        self.availabilities = availabilities;
+
+        let mut available_roots = HashSet::new();
+        let mut to_start = Vec::new();
+        for (root, availability) in &roots {
+            let current = self.statuses.get(root);
+            let status = readiness_for_availability(current, availability);
+            self.statuses.insert(root.clone(), status);
+            if matches!(availability, Availability::Available { .. }) {
+                available_roots.insert(root.clone());
+                if matches!(
+                    self.watch_states.get(root),
+                    Some(WatchState::Enabled | WatchState::Warning(_))
+                ) && !self.active_watches.contains(root)
+                {
+                    to_start.push(root.clone());
+                }
+            }
+        }
+
+        let no_longer_available: Vec<PathBuf> = self
+            .active_watches
+            .iter()
+            .filter(|root| !available_roots.contains(*root))
+            .cloned()
+            .collect();
+        for root in no_longer_available {
+            self.stop_watching(&root);
+        }
+        for root in to_start {
+            let verdict = self.drive_watch(&root, true);
+            self.watch_states.insert(root, verdict);
+        }
+    }
+
     /// Clear Library: the collection data is gone, so no root may keep
     /// claiming it is indexed. The roots themselves and their Watch States are
     /// Settings, and stand.
@@ -347,19 +742,26 @@ impl LibraryPaths {
     }
 
     /// The restore edge, and the mirror of [`Self::retire`]: seed the
-    /// fact-set from the Settings loaded at launch. Roots present on disk
-    /// start `Idle`, ones that left disk while the app was closed are
-    /// reported `Unavailable`, and every registered root's recorded Watch
-    /// State is **asked for again** rather than copied in.
+    /// fact-set from the Settings loaded at launch. Availability is evaluated
+    /// against an empty snapshot, so a Local root present on disk starts
+    /// `Idle`, a root that left disk is reported `Offline`, and removable or
+    /// network roots start `Offline` until the Composition Root applies the
+    /// first observed volume snapshot. Every registered root's recorded Watch
+    /// State is **asked for again** rather than copied in — only for roots
+    /// currently available.
     ///
     /// The recorded Watch State is the user's standing choice, not a
-    /// diagnostic to replay: `Enabled` starts the root's watcher, and
-    /// `Warning` is retried, because a Warning is a verdict about a
-    /// condition that may have been fixed while the app was closed. Either
-    /// way the session lands the verdict THIS attempt produced, so the
-    /// Settings View is never reporting a stale one. `Disabled` starts
-    /// nothing and is not even asked to drop anything — at launch no
-    /// watcher is running yet.
+    /// diagnostic to replay: on an available root `Enabled` starts the
+    /// root's watcher and `Warning` is retried, because a Warning is a
+    /// verdict about a condition that may have been fixed while the app was
+    /// closed. Either way the session lands the verdict THIS attempt
+    /// produced, so the Settings View is never reporting a stale one. On an
+    /// unavailable root the standing choice (`Enabled`) is kept but no watch
+    /// is started — the root would otherwise fail on a missing mount and
+    /// degrade to `Warning`; when the volume returns,
+    /// [`Self::apply_volume_snapshot`] starts the watcher. `Disabled` starts
+    /// nothing and is not even asked to drop anything — at launch no watcher
+    /// is running yet.
     ///
     /// Nothing is written back. The Application Store's row is the recorded
     /// choice; the fresh verdict is live session state, and re-recording a
@@ -389,23 +791,34 @@ impl LibraryPaths {
         }
         self.records = records;
         self.sync_paths();
-        for path in &self.paths {
-            let status = if path.exists() {
-                LibraryStatus::Idle
-            } else {
-                LibraryStatus::Unavailable
+        self.statuses.clear();
+        self.watch_states.clear();
+        self.availabilities.clear();
+        self.active_watches.clear();
+        self.pending_rescan.clear();
+
+        let decisions = evaluate_availability(&self.records, &VolumeSnapshot::default());
+        for (id, availability) in decisions {
+            let Some(root) = self
+                .records
+                .iter()
+                .find(|record| record.id == id)
+                .map(|record| record.last_mount_path.clone())
+            else {
+                continue;
             };
-            self.statuses.insert(path.clone(), status);
-        }
-        for index in 0..self.paths.len() {
-            let root = self.paths[index].clone();
+            self.availabilities.insert(id, availability.clone());
+            let status = readiness_for_availability(None, &availability);
+            self.statuses.insert(root.clone(), status);
             let recorded = loaded.watch_states.get(&root);
             let wants_watching =
                 matches!(recorded, Some(WatchState::Enabled | WatchState::Warning(_)));
-            let state = if wants_watching {
+            let state = if !wants_watching {
+                WatchState::Disabled
+            } else if matches!(availability, Availability::Available { .. }) {
                 self.drive_watch(&root, true)
             } else {
-                WatchState::Disabled
+                WatchState::Enabled
             };
             self.watch_states.insert(root, state);
         }
@@ -471,15 +884,31 @@ impl LibraryPaths {
     }
 
     /// Ask the installed watcher for one root and turn its answer into a
-    /// Watch State.
+    /// Watch State. A known-unavailable root records the standing `Enabled`
+    /// choice without asking the watcher to start: watching a missing mount
+    /// would only produce a stale `Warning`, and
+    /// [`Self::apply_volume_snapshot`] starts the watch once the volume is
+    /// back.
     fn drive_watch(&mut self, root: &Path, watching: bool) -> WatchState {
         if !watching {
             self.stop_watching(root);
             return WatchState::Disabled;
         }
+        if let Some(availability) = self.availability(root)
+            && !matches!(availability, Availability::Available { .. })
+        {
+            self.stop_watching(root);
+            return WatchState::Enabled;
+        }
         match self.start_watching(root) {
-            Ok(()) => WatchState::Enabled,
-            Err(reason) => WatchState::Warning(reason),
+            Ok(()) => {
+                self.active_watches.insert(root.to_path_buf());
+                WatchState::Enabled
+            }
+            Err(reason) => {
+                self.active_watches.remove(root);
+                WatchState::Warning(reason)
+            }
         }
     }
 
@@ -496,7 +925,9 @@ impl LibraryPaths {
     }
 
     fn stop_watching(&mut self, root: &Path) {
-        if let Some(watch) = self.watch.as_mut()
+        let was_active = self.active_watches.remove(root);
+        if was_active
+            && let Some(watch) = self.watch.as_mut()
             && let Some(watcher) = watch.watcher.as_mut()
         {
             let _ = watcher.unwatch(root);
@@ -513,6 +944,11 @@ impl LibraryPaths {
             .find(|root| {
                 let root = root.as_path();
                 if !matches!(self.watch_states.get(root), Some(WatchState::Enabled)) {
+                    return false;
+                }
+                if let Some(availability) = self.availability(root)
+                    && !matches!(availability, Availability::Available { .. })
+                {
                     return false;
                 }
                 let policy = self

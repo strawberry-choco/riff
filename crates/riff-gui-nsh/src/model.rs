@@ -1245,6 +1245,12 @@ impl LibraryPathView {
             LibraryStatus::Scanning { files_found } => format!("Scanning ({files_found})"),
             LibraryStatus::Scanned(count) => format!("Scanned ({count})"),
             LibraryStatus::Unavailable => "Folder unavailable".to_owned(),
+            LibraryStatus::Offline => "Not connected".to_owned(),
+            LibraryStatus::PendingRelocation { candidate } => {
+                format!("Connected at a different path ({})", candidate.display())
+            }
+            LibraryStatus::Conflict { detail } => detail.clone(),
+            LibraryStatus::Failed(reason) => format!("Failed: {reason}"),
         }
     }
 }
@@ -2293,6 +2299,42 @@ mod tests {
             "the typed title travels"
         );
         assert_eq!(edit.artist, None, "the shared artist stays out");
+    }
+
+    #[test]
+    fn library_path_readiness_wording_names_each_availability_state() {
+        use riff_backend::app::state::LibraryStatus;
+
+        assert_eq!(
+            LibraryPathView::readiness_of(&LibraryStatus::Idle),
+            "Registered"
+        );
+        assert_eq!(
+            LibraryPathView::readiness_of(&LibraryStatus::Unavailable),
+            "Folder unavailable"
+        );
+        assert_eq!(
+            LibraryPathView::readiness_of(&LibraryStatus::Offline),
+            "Not connected"
+        );
+        let candidate = std::path::PathBuf::from("/mnt/vacation-2");
+        assert_eq!(
+            LibraryPathView::readiness_of(&LibraryStatus::PendingRelocation {
+                candidate: candidate.clone()
+            }),
+            format!("Connected at a different path ({})", candidate.display())
+        );
+        let detail = "different volume at /mnt/vacation (Other Drive)".to_owned();
+        assert_eq!(
+            LibraryPathView::readiness_of(&LibraryStatus::Conflict {
+                detail: detail.clone()
+            }),
+            detail
+        );
+        assert_eq!(
+            LibraryPathView::readiness_of(&LibraryStatus::Failed("disk error".to_owned())),
+            "Failed: disk error"
+        );
     }
 
     #[test]

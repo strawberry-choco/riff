@@ -57,7 +57,7 @@ A stage override that temporarily replaces the active Tool tab's view with the c
 _Avoid_: now-playing page, player view
 
 **Application Store**:
-The single source of truth for everything riff knows about a collection — the Library, descriptive metadata, derived data (ReplayGain values, Fidelity Passports, fingerprints, duplicate edges), play history, playlists, and settings — in one SQLite file (`riff.sqlite3`). File tags are an import source and an explicit export target (ADR 0024).
+The single source of truth for everything riff knows about a collection — the Library, descriptive metadata, derived data (ReplayGain values, Fidelity Passports, fingerprints, duplicate edges), play history, playlists, and settings — in one SQLite file (`riff.sqlite3`). File tags are an import source and an explicit export target (ADR 0024). Removable drives, local folders and mounted network shares are all Library Paths in this one Store; there is no drive-local database or cache (ADR 0025).
 _Avoid_: database file, cache store
 
 **Drift**:
@@ -173,16 +173,60 @@ The module that owns the Settings round-trip — hydrating Settings into the ses
 _Avoid_: settings sync, persist helper
 
 **Library Path**:
-A root folder the Library is discovered from, registered by the user. It is one fact-set, not a string: the path, its Readiness, its Watch State, its running filesystem watcher, and its rows in the Application Store. One operation owns each transition: retiring a Library Path retires all five, and restoring one takes them back — the restored Watch State is acted on rather than copied in, so Enabled starts its watcher, Disabled starts nothing, and a Warning is retried so the verdict is the current one. The App Runtime restores them at launch, so a Library Path the user enabled watching on is watched before any frame is drawn.
+A root folder the Library is discovered from, registered by the user and persisted as a record: stable local id, display label, last mount path, path inside the volume, Path Type (Local, Removable or Network), volume identity source and value, Path Identity Policy, last-seen time, and forgotten flag, with its Readiness, Watch State, live filesystem watcher, and rows in the Application Store. It is one lifecycle for all three kinds, not three implementations: registration, availability, Watch State, watcher start/stop, restart hydration and retirement are owned by the same operations. Removing a Library Path deletes its record and catalog rows; forgetting one keeps its rows for Locate. Restored Watch Settings are acted on rather than copied in, so Enabled starts its watcher, Disabled starts nothing, and a Warning is retried — a Library Path the user enabled watching on is watched before any frame is drawn.
 _Avoid_: root, directory, watched folder
+
+**Path Type**:
+The persisted Library Path kind — Local, Removable or Network — with an advisory automatic suggestion shown in Settings. The listener's choice decides identity and availability matching: Local by path, Removable by stable volume identity, Network by configured identity or path-only until one is configured. Changing Path Type never rewrites stored Track paths.
+_Avoid_: volume type, drive type, mount type
+
+**Volume Identity / Volume Identity Source**:
+The `(source, value)` fact that recognizes a volume again at a different mount path. The source is required: stable volume id (Windows volume GUID, macOS filesystem UUID, Linux by-uuid), optional collection marker paired with a volume check, removable label only as a fallback when no stable identifier exists, configured network identity, or local path for a Local Library Path. Equality is on `(source, value)`; a drive letter, `/Volumes` name or mount path alone never establishes removable identity.
+_Avoid_: drive-letter identity, volume label, mount name
+
+**Path Identity Policy**:
+The stored comparison rules for a Library Path's volume: separator normalization (`\` to `/`, repeated separators collapsed, trailing separator stripped except a lone `/` or drive root like `c:/`), then optional case folding on case-insensitive volumes and optional Unicode canonical (NFC) equivalence on normalizing volumes. The raw stored spelling stays the authority for display and Store reads and is never rewritten by comparison.
+_Avoid_: case-insensitive path, normalized path, canonical path
+
+**Path Key**:
+The derived, indexed comparison key stored beside every Track's raw path (`tracks.path_key`) and owned by the Application Store. Root lookup, folder and subtree reads, fingerprint clear, Library Path removal, collision checks and relocation selection test membership on it at component boundaries (so `m:/music2` is never inside `m:/music`), never by byte prefix or raw `PathBuf` equality. A policy change recomputes the affected keys; the key is never a second Track identity or display text.
+_Avoid_: normalized path, canonical path, path id
+
+**Volume Observer**:
+The `VolumeObserver` port in `riff-library`, implemented per platform by `SystemVolumeObserver` in `riff-infra`: it reports mounted volumes — mount path, volume kind, Volume Identity, label, read-only state and Path Identity Policy — and neutral Mounted / Unmounted / Replaced change events. It reports facts only and never decides availability, writes the Store, starts a scan or renders UI. The Composition Root polls it; tests use a fake snapshot.
+_Avoid_: volume scanner, drive detector, mount watcher
 
 **Watch State**:
 The persisted watcher choice for a Library Path: Disabled, Enabled, or Warning carrying a diagnostic message. A Warning is a recorded failed attempt, retried at every launch, so it never outlives the condition that caused it.
 _Avoid_: watcher status
 
 **Readiness**:
-The per-Library-Path health shown as a status dot in Settings: whether the path is present on disk and indexed into the Library; independent of its Watch State.
+The per-Library-Path health shown in Settings as a status dot and a sentence, independent of its Watch State. The availability decision is Available, Unavailable, RelocationPending or Conflict, and the Settings row joins the label to readable wording — e.g. `Vacation Drive · not connected`, `… · connected at a different path (N:\music)`, `… · conflict: …`, or a scan failure reason — never a raw internal state name; a forgotten row reads `Forgotten`. Diagnostics can show the observed Volume Identity, Path Identity Policy and Path Key.
 _Avoid_: watch status, Ready state
+
+**Relocation**:
+The explicit, previewed rewrite of a Library Path's stored paths when its volume returns at a different mount path. The preview is read-only and names the old and new roots, observed Volume Identity, policy, affected Track/Playlist/Fingerprint/Fidelity/duplicate-edge counts, missing destination files and every blocking collision (destination exists, duplicate destination, root overlap, policy reinterpretation). Confirmation revalidates the preview and runs one atomic Application Store transaction that rewrites every path-keyed row, the Library Path record and its Watch State, preserving play history, Favorites, ReplayGain, playlist positions, Fingerprints, Fidelity facts and duplicate relationships; the watcher is rebound only after commit. Confirmation is refused while a scan, analysis pass or playback queue holds an affected Track. Cancel or failure writes nothing; relocation never runs automatically. Missing Thumbnails are rebuildable display cache, not collection facts.
+_Avoid_: automatic remap, path migration, move library, drive sync
+
+**Forget**:
+The Library Path action that marks a record forgotten: it leaves the active registration list, automatic matching, availability and watcher lifecycle while keeping the record and its catalog rows so a later Locate can re-enable it. It is not Remove.
+_Avoid_: remove, delete path, hide library
+
+**Remove Library Path**:
+The Library Path retirement action: it deletes the record and its catalog rows from the Application Store (Tracks, albums, artists, play history, analysis), never the files on disk; Playlist entries referencing removed Tracks stay dangling under the existing contract and resolve again if the path is re-added.
+_Avoid_: forget, unregister, clear
+
+**Locate**:
+The explicit Settings action on an unavailable, conflicting, forgotten or relocation-pending Library Path that lets the listener choose an observed volume or root. Choosing a volume at a different mount pins the candidate as relocation-pending and opens the preview rather than rewriting paths; choosing the root re-enables a forgotten record or re-applies availability at the same mount.
+_Avoid_: auto-relocate, find path, fix path
+
+**Diagnostics**:
+The read-only inline Settings readout on a Library Path row: the record's configured identity source and value, the observed Volume Identity at the mount, the Path Identity Policy in words, and the normalized Path Key, so a mismatch can be investigated without reading the database.
+_Avoid_: debug panel, logs, inspector
+
+**RootAvailability**:
+The port the scan and analysis workers consult before touching a Library Path (`is_path_available`). Unavailable, relocation-pending and conflicting roots are skipped — an automatic rescan is skipped silently, a manual scan reports the root unavailable rather than succeeding with zero files, and ReplayGain, Fingerprint and Fidelity passes skip its Tracks instead of reporting analysis failures — while the cataloged Tracks stay visible. Playing a Track under an unavailable root fails cleanly with a playback error notice and leaves play history and Favorite state intact. The adapter reads the live Library Session only for the lookup; callers never hold that lock while acquiring it.
+_Avoid_: scan gate, availability cache, root lock
 
 **Session Projection**:
 A bounded in-memory view of Application Store query results used while rendering the UI; it is never authoritative. A listing is read as two of its own — a row by its index, and the listing's total — and the projection owns what makes those two cheap: the window a row is fetched in, the refetch, and the reuse of rows it already holds.

@@ -29,10 +29,10 @@ A **local-first collection manager for hoarders**, not another player with a lib
 ## Operating Context
 
 - Personal project, single machine, single user, no monetisation. Builds come from source or GitHub Releases: unsigned pre-1.0 builds, so SmartScreen or Gatekeeper warns on first launch (see README for install steps).
-- Collection envelope: ~100k–1M tracks, 5–20 TB; internal drives, external/removable drives and a NAS share; some volumes are offline when riff runs. Windows, macOS and Linux are all first-class.
+- Collection envelope: ~100k–1M tracks, 5–20 TB; internal drives, external/removable drives and a NAS share; some volumes are offline when riff runs. Windows, macOS and Linux are all first-class. Removable drives and mounted network shares are Library Paths in the one Application Store: an absent volume keeps its Tracks cataloged, a drive returning at a new mount path is relinked only through an explicit, previewed relocation, and no drive-local database or cache exists.
 - Files are read-only by default. A file's tags are imported into the Store when it is first cataloged; after that, external tag edits are drift for review, and writing tags back to files is an explicit export. **Clear Library removes Store facts that may exist nowhere else — keep the Store backed up.**
 - A full local player remains part of riff for day-to-day listening; manager surfaces lead and player features are not a priority.
-- No network calls in v1: no streaming, no online lookups, no telemetry. The online tagging tool (MusicBrainz/Discogs lookups) is on the future list; streaming is not in the plan for now. Removable-drive support is a later roadmap item: a drive-local DB holding caches only, with the main Store authoritative.
+- No network calls in v1: no streaming, no online lookups, no telemetry. The online tagging tool (MusicBrainz/Discogs lookups) is on the future list; streaming is not in the plan for now.
 - Screenshots and docs in the repo use a demo library whose artists and albums are invented for testing.
 
 ## Capabilities and Constraints
@@ -40,7 +40,7 @@ A **local-first collection manager for hoarders**, not another player with a lib
 In the product today:
 
 - **Formats**: MP3, FLAC, AAC (M4A, including ALAC decode), Opus, OGG Vorbis, WAV. Decode only — no encoding, ripping or conversion.
-- **Library**: multiple Library Paths (internal, external, mounted network share), recursive scanning, folder watching, artist → album → track / genre / folder browsing, library search, library counts and status. A path pointing at an ejected drive or unmounted share stays listed rather than being silently dropped.
+- **Library**: multiple Library Paths (internal, external, mounted network share), recursive scanning, folder watching, artist → album → track / genre / folder browsing, library search, library counts and status. Local, removable-drive and network roots share one lifecycle; an ejected drive or unmounted share stays listed with its Tracks cataloged, and a removable drive returning at a new mount path is relinked only through an explicit, previewed relocation. No drive-local database or cache exists.
 - **Persistence**: the SQLite Application Store (`riff.sqlite3`); Tracks keyed by full file path; scan batches commit durably; the library is browsable on the first frame.
 - **Verification**: Fidelity Pass / Fidelity Passport and the Flagged Tracks review list (clipping, truncation, checksum mismatch, possible transcode/upscale/inflated bit depth — evidence-backed findings, never a `fake` verdict); acoustic Duplicate Tracks via fingerprints and verified Duplicate Groups.
 - **Playback (full player)**: gapless across an album, opt-in ReplayGain 2 (never 1.0), shuffle, repeat, an explicit queue, Now Playing, playlists, smart playlists and discovery lists; tray on macOS/Windows, Linux window-only.
@@ -54,11 +54,11 @@ Committed direction (not built yet):
 - **Collection audit**: collection-wide problem lists over the Fidelity Passport and Duplicate Groups.
 - **Cleanup (phase B)**: duplicate resolution, tag repair, renames/moves — explicit, previewed, reversible.
 - **Daily collection cockpit (phase C)**: manager-first surfaces.
-- **Later**: removable-drive support (digiKam-style one DB on the drive itself, caches only; main Store authoritative); online tagging tool (explicit MusicBrainz/Discogs lookups, results stored locally); streaming (not in the plan now).
+- **Later**: online tagging tool (explicit MusicBrainz/Discogs lookups, results stored locally); streaming (not in the plan now).
 
 Out of scope for v1:
 
-- Streaming; the online tagging tool; multi-user, server or mobile deployments; institutional preservation compliance workflows; new player-feature investment (equalizer, lyrics, etc.); monetisation, marketing and GTM.
+- Streaming; the online tagging tool; multi-user, server or mobile deployments; institutional preservation compliance workflows; new player-feature investment (equalizer, lyrics, etc.); drive-local databases or caches on removable media; monetisation, marketing and GTM.
 - Permanently out: accounts, telemetry, phone-home; DRM; CD ripping or conversion.
 
 Technical constraints that shape design work:
@@ -79,7 +79,7 @@ Technical constraints that shape design work:
 - `docs/product/market-hoarders-archivers.md` — STORM survey of the market for large local audio collections (2026-12-26): segments, players, toolchain, self-hosted servers, archival institutions, trends, white space, and implications.
 - `docs/product/features.md` — canonical feature catalog, current statuses and the direction.
 - `docs/product/personas.md`, `docs/product/overview.md`, `docs/product/roadmap.md` — users, framing and the ordered work plan.
-- 22 ADRs in `docs/adr/` recording decisions with their rejected alternatives, including ADR 0024 (Store-first).
+- 23 ADRs in `docs/adr/` recording decisions with their rejected alternatives, including ADR 0024 (Store-first) and ADR 0025 (removable-drive Library Paths and relocation).
 - No real-customer testimonials, no press, no pricing, no download figures. Future work must not invent any of these.
 
 ## Product Principles

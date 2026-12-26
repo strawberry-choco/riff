@@ -21,9 +21,9 @@ Because user metadata can exist only in the Store, backing up, exporting and res
 ## Scale and topology
 
 - ~100k–1M tracks and 5–20 TB, across internal drives, external/removable drives and a NAS.
-- Some volumes are offline when riff runs; their cataloged Tracks stay visible as offline / last-seen rather than disappearing.
+- Some volumes are offline when riff runs; their cataloged Tracks stay visible as offline / last-seen rather than disappearing, and a play attempt on an unavailable Track fails cleanly without removing its history or Favorite state.
 - One machine, one user. Windows, macOS and Linux are all first-class from day one.
-- Removable-drive support is planned for later: like digiKam, one DB stored on the removable drive itself — caches only — while the main Store stays authoritative.
+- Local, removable-drive and mounted network Library Paths share one lifecycle with different identity rules: local by path, removable by stable volume identity, network by configured identity or path-only. A removable drive that returns at a different mount path stays relocation-pending until the listener confirms an explicit, previewed relocation, which rewrites stored paths in one Application Store transaction. There is no drive-local database or cache.
 
 ## Design philosophy
 

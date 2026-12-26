@@ -22,10 +22,11 @@ A Track's identity (`TrackId`) is its full file path as a string. The Applicatio
 - Automatic deduplication: the same file path cannot appear twice in the Library.
 - Cross-root deduplication: the same file scanned through overlapping Library Paths is one Track.
 - No extra identity infrastructure; paths map directly to the user's files.
+- A removable drive that returns at a different mount point is relinked by an explicit, previewed relocation that rewrites the stored paths in one Application Store transaction, preserving catalog facts.
 
 **Negative**:
 - Moving or renaming a file makes the old Track row stale; a rescan catalogs it as a new Track.
-- A drive-letter or mount-point change (for example after reconnecting an external drive) changes every path under it; offline volumes are cataloged by path, and future removable-drive support (a drive-local cache DB, main Store authoritative) must account for this.
+- A drive-letter or mount-point change (for example after reconnecting an external drive) changes every path under it. Offline volumes stay cataloged by their full stored path; a removable drive that returns at a different mount point is relinked only through an explicit, previewed relocation, never automatically and never through a drive-local database or cache (ADR 0025).
 - The identity is fragile to path changes — accepted for simplicity.
 
 ## Related Documents

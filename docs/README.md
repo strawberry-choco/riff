@@ -60,6 +60,7 @@ What riff is, what it does, and how to use it.
 - [ADR 0022: The nsh UI stack replaces egui, behind a second binary until parity](adr/0022-nsh-ui-stack-replaces-egui.md) — the presentation rewrite landed as the `riff` binary; seven exact pins at 0.6.1, a trimmed platform feature list, MSRV 1.97, and the coexistence amendments to ADR 0004. N15 deleted the three egui crates.
 - [ADR 0023: Acoustic duplicate detection via chromaprint-next and a first-party matcher](adr/0023-acoustic-duplicate-detection.md) — `chromaprint-next` 0.1.0 behind `AudioFingerprinter` with its LGPL compliance plan, the Gate 0 threshold and transient blocking, migration 25's derived fingerprint tables and generation, per-path clear with incremental auto-vacuum, and the rejected alternatives.
 - [ADR 0024: The Application Store is the source of truth; file tags are import and export](adr/0024-application-store-is-the-source-of-truth.md) — the Store is authoritative for descriptive metadata and derived data; files are read-only unless the user explicitly requests an export; external tag changes surface as drift for review.
+- [ADR 0025: Removable drives are Library Paths with explicitly confirmed path relocation](adr/0025-removable-drives-library-paths-and-path-relocation.md) — one Local/Removable/Network Library Path lifecycle, record-backed identity and path policy, derived indexed path keys, cross-platform volume observation, pure availability states, and one atomic confirmed relocation; no drive-local database or cache.
 
 The numbering skips 0008: no ADR 0008 was ever written, so a missing `0008` is expected rather than a lost file.
 
@@ -70,8 +71,9 @@ How riff is built and how it works at runtime.
 - [Architecture](technical/architecture.md) — the workspace crate split, the dependency chain, each crate's membership criterion, boundary rules, validation checklist, and anti-patterns.
 - [Design tokens](engineering/coding-standards.md#design-tokens) — where a design value lives (`riff-gui-nsh`'s `theme/` module), what view code may read and derive, and the per-crate source sweeps that enforce it.
 - [Threading model](technical/threading-model.md) — the threads (all workers spawned by the Composition Root), the crossbeam channels between them, shared state, and real-time constraints.
-- [Data flow](technical/data-flow.md) — step-by-step sequences for the primary flows: play a track, scan a library, resolve cover art, read paged listings, run a Fingerprint Pass and review Duplicate Tracks, and clear analysis data for a Library Path.
-- [Data model](technical/data-model.md) — the domain entities, `AppState`, the Application Store ports, and the port traits.
+- [Data flow](technical/data-flow.md) — step-by-step sequences for the primary flows: play a track, scan a library, resolve cover art, read paged listings, run a Fingerprint Pass and review Duplicate Tracks, clear analysis data for a Library Path, and relocate a removable Library Path.
+- [Data model](technical/data-model.md) — the domain entities, `AppState`, the Application Store ports, the Library Path records, path identity and volume types, relocation DTOs, and the port traits.
+- [Volume adapter smoke path](technical/volume-adapter-smoke.md) — how the cross-platform volume observer is contract-tested and manually smoke-tested with one real removable volume per platform.
 
 ### Engineering
 

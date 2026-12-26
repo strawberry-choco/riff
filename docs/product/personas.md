@@ -28,7 +28,7 @@ Alex keeps a large, long-lived collection: roughly 300,000 tracks, about 8 TB, s
 
 **How riff helps**
 
-The Application Store is the record: descriptive metadata and all derived data live in the local SQLite database, and audio files stay read-only unless Alex explicitly asks for a write. Library Paths on offline volumes stay in the catalog. Fidelity Passports and Flagged Tracks report evidence instead of verdicts; Duplicate Groups find recordings by their audio; the full player stays for listening. Store-first guardrails, backup/export, collection-wide audit and explicit cleanup are the work of v1 and the phases after it.
+The Application Store is the record: descriptive metadata and all derived data live in the local SQLite database, and audio files stay read-only unless Alex explicitly asks for a write. Library Paths on offline volumes stay in the catalog, and a removable drive that returns at a different mount path is relinked only through an explicit, previewed relocation. Fidelity Passports and Flagged Tracks report evidence instead of verdicts; Duplicate Groups find recordings by their audio; the full player stays for listening. Store-first guardrails, backup/export, collection-wide audit and explicit cleanup are the work of v1 and the phases after it.
 
 ## The Collector / Audiophile
 
@@ -60,7 +60,7 @@ Priya treats her collection as a preservation project: lossless files, metadata 
 
 - A durable, inspectable record of the collection — metadata, analysis and history — that can be backed up and exported.
 - Actions explicit, previewed and reversible; nothing changes files without a request.
-- Offline volumes and removable media handled honestly, including drive-local caches for removable drives later.
+- Offline volumes and removable media handled honestly: absent volumes stay cataloged, and a removable drive that returns at a different mount path is relinked only through an explicit, previewed relocation.
 - Long-lived formats and deterministic behavior.
 
 **Frustrations**
@@ -71,7 +71,7 @@ Priya treats her collection as a preservation project: lossless files, metadata 
 
 **How riff helps**
 
-The Store is the source of truth (ADR 0024) and can be backed up, exported and restored; tag edits go to the Store and reach files only through an explicit export; scans report external tag changes as drift for review instead of overwriting; the audit and cleanup phases are explicit and reversible. A later removable-drive feature will place one DB on the removable drive itself — caches only, with the main Store authoritative.
+The Store is the source of truth (ADR 0024) and can be backed up, exported and restored; tag edits go to the Store and reach files only through an explicit export; scans report external tag changes as drift for review instead of overwriting; the audit and cleanup phases are explicit and reversible. A removable drive is a Library Path in the same Store: an absent volume keeps its cataloged Tracks and history, and relinking to a different mount path is explicit and previewed. No second database or cache lives on the drive.
 
 ## Priority when personas conflict
 

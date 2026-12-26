@@ -10,18 +10,54 @@
 //! leaves the file exactly as it was; a genuinely **corrupt** store is renamed
 //! aside and rebuilt fresh. Both surface as clear [`StoreError`]s rather than
 //! silent fallbacks.
+//!
+//! # Derived path key and Library Path policy
+//!
+//! Every stored Track carries a derived `path_key` column beside its raw
+//! `path`: the normalized comparison key produced by
+//! [`riff_library::domain::path_identity::path_key`] under the Library Path
+//! record whose policy covers that Track (or the platform default when no
+//! record covers it). The key is an index, never authoritative display or
+//! identity text — reads return the raw spelled `path`.
+//!
+//! - **Writes.** The scan-batch upsert computes the key in Rust from the
+//!   Track's raw path and the policy resolved for it, and binds it beside the
+//!   raw path.
+//! - **Policy changes.** [`SettingsStore::save_library_path_records`]
+//!   compares the previous records with the new ones. For every record whose
+//!   path, policy, or forgotten flag changed (added, removed, re-policied,
+//!   forgotten, or re-enabled), it selects the affected Tracks through the
+//!   indexed key range under the policy that was in effect before the save,
+//!   then recomputes their keys under the policy now in effect. The same
+//!   transaction writes the records and keeps the legacy `library_paths`
+//!   table in sync with the active (non-forgotten) records.
+//! - **Upgrades and rebuilds.** Migration 030 leaves pre-existing Track keys
+//!   empty because SQLite cannot run the Rust normalization; opening the
+//!   store detects any empty key and runs the rebuild path. The explicit
+//!   rebuild and bulk recompute methods expose the same path for tests and
+//!   policy changes.
+//! - **Reads.** Folder probes, direct listings, subtree listings, fingerprint
+//!   clears, and `remove_library_path` all select through the indexed
+//!   `path_key` component-boundary predicate
+//!   ([`PATH_KEY_MEMBERSHIP_SQL`]), resolving the policy from the Library
+//!   Path records with `policy_for_path`. Relocation selection for ticket 06
+//!   uses [`SqliteStore::track_ids_under_root_policy`] (or the same
+//!   `pub(crate)` membership helpers), never a full table scan.
 
 use crossbeam_channel::Sender;
+use riff_library::domain::path_identity::{key_is_within, key_prefix_range, path_key};
 use riff_persistence::errors::StoreError;
 use riff_persistence::field_catalog::ValueType;
 use riff_persistence::fingerprint::{StoreMaintenance, VacuumBytes};
+use riff_persistence::path_identity::PathIdentityPolicy;
 use riff_persistence::playlist::{Playlist, PlaylistId};
 use riff_persistence::store::{
     CustomSmartPlaylist, DEFAULT_LEFT_TOOL_ACTIVE, DEFAULT_LEFT_TOOL_ORDER,
     DEFAULT_RIGHT_TOOL_ACTIVE, FullScanSummary, LOST_GEMS_THRESHOLD, LibraryCounts,
-    LibraryMutationStore, LibraryQueryStore, Page, PlaylistEntry, PlaylistStore, ReplayGainWrite,
-    RuleTree, ScalarSettings, Settings, SettingsStore, SmartPlaylistTree, SortDirection,
-    StoreChanged, StoreGeneration, StoreMigrations, TrackListOrder, WatchState,
+    LibraryMutationStore, LibraryPathKind, LibraryPathRecord, LibraryQueryStore, Page,
+    PlaylistEntry, PlaylistStore, ReplayGainWrite, RuleTree, ScalarSettings, Settings,
+    SettingsStore, SmartPlaylistTree, SortDirection, StoreChanged, StoreGeneration,
+    StoreMigrations, TrackListOrder, VolumeIdentitySource, WatchState,
 };
 use riff_persistence::sync::MutexExt;
 use riff_persistence::track::{
@@ -50,6 +86,232 @@ pub fn default_store_path() -> Result<std::path::PathBuf, StoreError> {
                 "no data-local directory is available on this platform".to_string(),
             )
         })
+}
+
+/// The path identity policy a Local Volume is assumed to have when no volume
+/// observation has supplied one yet. Windows and macOS volumes are
+/// case-insensitive by default (macOS volumes are also normalization-
+/// insensitive); other platforms compare exact bytes.
+///
+/// This is the adapter's platform fact, deliberately absent from the pure
+/// path identity domain module: the stored record remains the authority
+/// once its observed policy is written.
+#[must_use]
+pub fn platform_default_policy() -> PathIdentityPolicy {
+    #[cfg(target_os = "windows")]
+    {
+        PathIdentityPolicy {
+            case_insensitive: true,
+            unicode_normalizing: false,
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        PathIdentityPolicy {
+            case_insensitive: true,
+            unicode_normalizing: true,
+        }
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        PathIdentityPolicy::DEFAULT
+    }
+}
+
+/// The comparison key for a raw path under `policy`. Internal helper so the
+/// adapter (and ticket 06's relocation selection) computes keys through one
+/// entry point.
+pub(crate) fn path_key_for(raw: &str, policy: PathIdentityPolicy) -> String {
+    path_key(raw, policy)
+}
+
+/// Indexed component-boundary membership over the derived `path_key` column.
+///
+/// `?1` is the root key itself (matches the root row), `?2`/`?3` are
+/// [`key_prefix_range`]'s inclusive lower and exclusive upper bounds for the
+/// root's descendants. The range alone excludes the root row a non-`/`
+/// root key needs; the equality adds it back. Both branches are served by
+/// `idx_tracks_path_key`.
+pub(crate) const PATH_KEY_MEMBERSHIP_SQL: &str =
+    "(path_key = ?1 OR (path_key >= ?2 AND path_key < ?3))";
+
+/// Bind [`PATH_KEY_MEMBERSHIP_SQL`]'s three parameters for `root_raw` under
+/// an explicit `policy`.
+pub(crate) fn membership_params_for_policy(
+    root_raw: &str,
+    policy: PathIdentityPolicy,
+) -> [String; 3] {
+    let root_key = path_key_for(root_raw, policy);
+    let (lower, upper) = key_prefix_range(&root_key);
+    [root_key, lower, upper]
+}
+
+/// Turn a stored `policy_bits` integer into the two policy bits.
+fn policy_bits_from_i64(bits: i64) -> u8 {
+    u8::try_from(bits.clamp(0, i64::from(u8::MAX))).unwrap_or(0)
+}
+
+/// One active Library Path record projected to what policy resolution needs:
+/// its key under its own policy, and that policy.
+pub(crate) struct PolicyRecord {
+    pub(crate) root_key: String,
+    pub(crate) policy: PathIdentityPolicy,
+}
+
+/// Load the active (non-forgotten) Library Path policies in registration
+/// order. Used by every path-key computation to resolve the policy covering
+/// a raw path.
+pub(crate) fn load_policy_records(conn: &Connection) -> rusqlite::Result<Vec<PolicyRecord>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT last_mount_path, policy_bits FROM library_path_records
+         WHERE forgotten = 0
+         ORDER BY position, rowid",
+    )?;
+    let rows = stmt.query_map([], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+    })?;
+    let mut records = Vec::new();
+    for row in rows {
+        let (path, bits) = row?;
+        let policy = PathIdentityPolicy::from_bits(policy_bits_from_i64(bits));
+        let root_key = path_key_for(&path, policy);
+        records.push(PolicyRecord { root_key, policy });
+    }
+    Ok(records)
+}
+
+/// The policy covering `raw`: the longest matching active record key wins;
+/// paths outside every registered root use the platform default.
+pub(crate) fn policy_from_records(records: &[PolicyRecord], raw: &str) -> PathIdentityPolicy {
+    let mut best: Option<PathIdentityPolicy> = None;
+    let mut best_len = 0usize;
+    for record in records {
+        let candidate = path_key_for(raw, record.policy);
+        if key_is_within(&record.root_key, &candidate) && record.root_key.len() >= best_len {
+            best_len = record.root_key.len();
+            best = Some(record.policy);
+        }
+    }
+    best.unwrap_or_else(platform_default_policy)
+}
+
+/// Resolve the path identity policy covering `raw` from the store's Library
+/// Path records.
+pub(crate) fn policy_for_path(
+    conn: &Connection,
+    raw: &str,
+) -> rusqlite::Result<PathIdentityPolicy> {
+    let records = load_policy_records(conn)?;
+    Ok(policy_from_records(&records, raw))
+}
+
+/// The policy covering `raw` from an in-memory record set — the same longest
+/// matching root rule as [`policy_for_path`], used while a save compares the
+/// old and new record sets inside its transaction.
+fn policy_for_path_in_records(records: &[LibraryPathRecord], raw: &str) -> PathIdentityPolicy {
+    let projected: Vec<PolicyRecord> = records
+        .iter()
+        .filter(|record| !record.forgotten)
+        .map(|record| {
+            let path_text = record.last_mount_path.to_string_lossy();
+            PolicyRecord {
+                root_key: path_key_for(&path_text, record.path_policy),
+                policy: record.path_policy,
+            }
+        })
+        .collect();
+    policy_from_records(&projected, raw)
+}
+
+/// The membership parameters for `folder`, resolving its policy from the
+/// store's Library Path records first.
+pub(crate) fn folder_membership_params(
+    conn: &Connection,
+    folder_text: &str,
+) -> rusqlite::Result<[String; 3]> {
+    let policy = policy_for_path(conn, folder_text)?;
+    Ok(membership_params_for_policy(folder_text, policy))
+}
+
+/// The columns every Library Path record read selects, in
+/// [`library_path_record_from_row`] order.
+const LIBRARY_PATH_RECORD_COLUMNS: &str = "id, label, last_mount_path, path_in_volume, \
+    kind, identity_source, identity_value, policy_bits, last_seen_nanos, forgotten";
+
+/// Read every Library Path record row in registration (`position`) order.
+pub(crate) fn load_library_path_records(
+    conn: &Connection,
+) -> rusqlite::Result<Vec<LibraryPathRecord>> {
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT {LIBRARY_PATH_RECORD_COLUMNS} FROM library_path_records
+         ORDER BY position, rowid"
+    ))?;
+    let rows = stmt.query_map([], library_path_record_from_row)?;
+    rows.collect()
+}
+
+/// A legacy path row without a record (for example a row written by an older
+/// build between migration and record save) loads as a Local record with the
+/// platform default policy and the path as its label, mirroring migration
+/// 030's backfill.
+fn backfill_orphan_library_paths(
+    conn: &Connection,
+    records: &mut Vec<LibraryPathRecord>,
+) -> rusqlite::Result<()> {
+    let raw_path_rows: Vec<(i64, String)> = {
+        let mut stmt = conn.prepare("SELECT rowid, path FROM library_paths ORDER BY rowid")?;
+        let rows = stmt.query_map([], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+        })?;
+        rows.collect::<rusqlite::Result<_>>()?
+    };
+    for (rowid, raw_path) in raw_path_rows {
+        if records
+            .iter()
+            .any(|record| record.last_mount_path.to_string_lossy() == raw_path)
+        {
+            continue;
+        }
+        let mut id = format!("lp-{rowid}");
+        let mut suffix = 1_u32;
+        while records.iter().any(|record| record.id == id) {
+            id = format!("lp-{rowid}-{suffix}");
+            suffix += 1;
+        }
+        records.push(LibraryPathRecord {
+            id,
+            label: raw_path.clone(),
+            last_mount_path: PathBuf::from(raw_path),
+            path_in_volume: String::new(),
+            kind: LibraryPathKind::Local,
+            identity_source: VolumeIdentitySource::LocalPath,
+            identity_value: None,
+            path_policy: platform_default_policy(),
+            last_seen: None,
+            forgotten: false,
+        });
+    }
+    Ok(())
+}
+
+fn library_path_record_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<LibraryPathRecord> {
+    let kind_text: String = row.get(4)?;
+    let source_text: String = row.get(5)?;
+    let last_seen_nanos: Option<i64> = row.get(8)?;
+    let forgotten: i64 = row.get(9)?;
+    Ok(LibraryPathRecord {
+        id: row.get(0)?,
+        label: row.get(1)?,
+        last_mount_path: PathBuf::from(row.get::<_, String>(2)?),
+        path_in_volume: row.get(3)?,
+        kind: LibraryPathKind::from_str(&kind_text).unwrap_or(LibraryPathKind::Local),
+        identity_source: VolumeIdentitySource::from_str(&source_text)
+            .unwrap_or(VolumeIdentitySource::LocalPath),
+        identity_value: row.get(6)?,
+        path_policy: PathIdentityPolicy::from_bits(policy_bits_from_i64(row.get(7)?)),
+        last_seen: last_seen_nanos.map(system_time_from_nanos),
+        forgotten: forgotten != 0,
+    })
 }
 
 /// A Unix-nanosecond timestamp used to suffix corrupted store files that are
@@ -322,6 +584,338 @@ impl SqliteStore {
         f(&mut conn).map_err(|e| op_error("store query failed", e))
     }
 
+    /// Stored Track paths whose derived `path_key` lies under `root` under
+    /// an explicit `policy`, selected through `idx_tracks_path_key` and
+    /// ordered by raw path. This is the indexed selection ticket 06's
+    /// relocation preview uses for its affected-Track set; it never scans the
+    /// whole `tracks` table.
+    ///
+    /// # Errors
+    /// Returns a [`StoreError`] when the query fails.
+    pub fn track_ids_under_root_policy(
+        &self,
+        root: &std::path::Path,
+        policy: PathIdentityPolicy,
+    ) -> Result<Vec<TrackId>, StoreError> {
+        let root_text = root.to_string_lossy().into_owned();
+        let params = membership_params_for_policy(&root_text, policy);
+        self.with_connection(|conn| {
+            let mut stmt = conn.prepare_cached(&format!(
+                "SELECT path FROM tracks WHERE {PATH_KEY_MEMBERSHIP_SQL} ORDER BY path"
+            ))?;
+            let rows = stmt
+                .query_map(rusqlite::params![params[0], params[1], params[2]], |row| {
+                    Ok(TrackId(row.get::<_, String>(0)?))
+                })?;
+            rows.collect()
+        })
+        .map_err(|e| op_error("failed to select tracks under a root", e))
+    }
+
+    /// Rebuild every stored Track's derived `path_key` from its raw path,
+    /// resolving each Track's policy from the Library Path records (or the
+    /// platform default outside every record). Public adapter entry point for
+    /// tests and policy-changing callers; the same operation is on the
+    /// [`LibraryMutationStore`] port.
+    ///
+    /// # Errors
+    /// Returns a [`StoreError`] when the rebuild transaction fails.
+    pub fn rebuild_track_path_keys(&mut self) -> Result<usize, StoreError> {
+        <Self as LibraryMutationStore>::rebuild_track_path_keys(self)
+    }
+
+    /// Recompute every stored Track's derived `path_key` under one explicit
+    /// `policy`. Public adapter entry point for tests and policy-changing
+    /// callers; the same operation is on the [`LibraryMutationStore`] port.
+    ///
+    /// # Errors
+    /// Returns a [`StoreError`] when the recompute transaction fails.
+    pub fn recompute_track_path_keys(
+        &mut self,
+        policy: PathIdentityPolicy,
+    ) -> Result<usize, StoreError> {
+        <Self as LibraryMutationStore>::recompute_track_path_keys(self, policy)
+    }
+
+    /// Stamp the platform default policy onto the Local records migration 030
+    /// backfilled from path-only rows, then clear the pending marker. The
+    /// marker is written by the migration because checksummed SQL cannot know
+    /// the platform; the update runs once per upgrade.
+    fn finish_library_path_backfill(conn: &Connection) -> Result<(), StoreError> {
+        in_tx(conn, |conn| {
+            let pending: Option<String> = conn
+                .query_row(
+                    "SELECT value FROM store_metadata WHERE key = ?1",
+                    ["library_path_policy_backfill_pending"],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if pending.is_some() {
+                let bits = platform_default_policy().bits();
+                conn.execute(
+                    "UPDATE library_path_records
+                     SET policy_bits = ?1
+                     WHERE kind = 'local' AND identity_source = 'local_path' AND policy_bits = 0",
+                    [i64::from(bits)],
+                )?;
+                conn.execute(
+                    "DELETE FROM store_metadata WHERE key = ?1",
+                    ["library_path_policy_backfill_pending"],
+                )?;
+            }
+            Ok(())
+        })
+        .map_err(|e| op_error("failed to finish the Library Path policy backfill", e))
+    }
+
+    /// Rebuild every Track's derived key when the stored keys are absent
+    /// (a store upgraded through migration 030, or a row inserted before the
+    /// key existed). One indexed existence probe on the normal open.
+    fn rebuild_path_keys_if_needed(conn: &Connection) -> Result<(), StoreError> {
+        let empty: i64 = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM tracks WHERE path_key = '')",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(|e| op_error("failed to check track path keys", e))?;
+        if empty != 0 {
+            in_tx(conn, Self::rebuild_track_path_keys_in_tx)
+                .map_err(|e| op_error("failed to rebuild track path keys", e))?;
+        }
+        Ok(())
+    }
+
+    /// Rebuild every Track's `path_key` from its raw path under the policy
+    /// resolved for it from the Library Path records (or the platform default
+    /// outside every record). Returns the number of rows whose key changed.
+    pub(crate) fn rebuild_track_path_keys_in_tx(conn: &Connection) -> rusqlite::Result<usize> {
+        let records = load_library_path_records(conn)?;
+        let rows: Vec<(i64, String, String)> = {
+            let mut stmt =
+                conn.prepare_cached("SELECT rowid, path, path_key FROM tracks ORDER BY rowid")?;
+            let mapped = stmt.query_map([], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            })?;
+            mapped.collect::<rusqlite::Result<_>>()?
+        };
+        let mut update = conn.prepare_cached("UPDATE tracks SET path_key = ?1 WHERE rowid = ?2")?;
+        let mut updated = 0;
+        for (rowid, path, current_key) in rows {
+            let policy = policy_for_path_in_records(&records, &path);
+            let new_key = path_key_for(&path, policy);
+            if new_key != current_key {
+                update.execute(rusqlite::params![new_key, rowid])?;
+                updated += 1;
+            }
+        }
+        Ok(updated)
+    }
+
+    /// Recompute every Track's `path_key` from its raw path under one explicit
+    /// `policy`. Returns the number of rows whose key changed.
+    fn recompute_track_path_keys_in_tx(
+        conn: &Connection,
+        policy: PathIdentityPolicy,
+    ) -> rusqlite::Result<usize> {
+        let rows: Vec<(i64, String, String)> = {
+            let mut stmt =
+                conn.prepare_cached("SELECT rowid, path, path_key FROM tracks ORDER BY rowid")?;
+            let mapped = stmt.query_map([], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            })?;
+            mapped.collect::<rusqlite::Result<_>>()?
+        };
+        let mut update = conn.prepare_cached("UPDATE tracks SET path_key = ?1 WHERE rowid = ?2")?;
+        let mut updated = 0;
+        for (rowid, path, current_key) in rows {
+            let new_key = path_key_for(&path, policy);
+            if new_key != current_key {
+                update.execute(rusqlite::params![new_key, rowid])?;
+                updated += 1;
+            }
+        }
+        Ok(updated)
+    }
+
+    /// The Track keys affected by a Library Path record save: for every
+    /// record added, removed, re-rooted, re-policied, or forgotten/re-enabled,
+    /// select the Tracks under its old root with the policy that was in
+    /// effect before the save (indexed on the stored keys), then write each
+    /// Track's key under the policy now in effect. Returns rows changed.
+    fn recompute_track_path_keys_for_records(
+        conn: &Connection,
+        old: &[LibraryPathRecord],
+        new: &[LibraryPathRecord],
+    ) -> rusqlite::Result<usize> {
+        let old_by_id: HashMap<&str, &LibraryPathRecord> = old
+            .iter()
+            .map(|record| (record.id.as_str(), record))
+            .collect();
+        let new_by_id: HashMap<&str, &LibraryPathRecord> = new
+            .iter()
+            .map(|record| (record.id.as_str(), record))
+            .collect();
+        let mut affected: Vec<String> = Vec::new();
+        let mut push_affected = |raw: &std::path::Path| {
+            let text = raw.to_string_lossy().into_owned();
+            if !text.is_empty() && !affected.contains(&text) {
+                affected.push(text);
+            }
+        };
+        for new_record in new {
+            match old_by_id.get(new_record.id.as_str()) {
+                Some(old_record) => {
+                    let path_changed = old_record.last_mount_path != new_record.last_mount_path;
+                    let policy_changed = old_record.path_policy != new_record.path_policy;
+                    let forgotten_changed = old_record.forgotten != new_record.forgotten;
+                    if path_changed || policy_changed || forgotten_changed {
+                        if path_changed {
+                            push_affected(&old_record.last_mount_path);
+                        }
+                        push_affected(&new_record.last_mount_path);
+                    }
+                }
+                None => push_affected(&new_record.last_mount_path),
+            }
+        }
+        for old_record in old {
+            if !new_by_id.contains_key(old_record.id.as_str()) {
+                push_affected(&old_record.last_mount_path);
+            }
+        }
+        if affected.is_empty() {
+            return Ok(0);
+        }
+        let mut updated = 0;
+        {
+            let mut select = conn.prepare_cached(&format!(
+                "SELECT rowid, path, path_key FROM tracks WHERE {PATH_KEY_MEMBERSHIP_SQL}"
+            ))?;
+            let mut update =
+                conn.prepare_cached("UPDATE tracks SET path_key = ?1 WHERE rowid = ?2")?;
+            for root_raw in affected {
+                let old_policy = policy_for_path_in_records(old, &root_raw);
+                let params = membership_params_for_policy(&root_raw, old_policy);
+                let rows: Vec<(i64, String, String)> = select
+                    .query_map(rusqlite::params![params[0], params[1], params[2]], |row| {
+                        Ok((
+                            row.get::<_, i64>(0)?,
+                            row.get::<_, String>(1)?,
+                            row.get::<_, String>(2)?,
+                        ))
+                    })?
+                    .collect::<rusqlite::Result<_>>()?;
+                for (rowid, path, current_key) in rows {
+                    let new_policy = policy_for_path_in_records(new, &path);
+                    let new_key = path_key_for(&path, new_policy);
+                    if new_key != current_key {
+                        update.execute(rusqlite::params![new_key, rowid])?;
+                        updated += 1;
+                    }
+                }
+            }
+        }
+        Ok(updated)
+    }
+
+    /// A deterministic stable local id for a record saved without one, keyed
+    /// by its raw mount path. Existing ids are never regenerated.
+    fn fresh_record_id(raw: &str) -> String {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        raw.hash(&mut hasher);
+        format!("lp-{:016x}", hasher.finish())
+    }
+
+    /// Fill in missing ids for records about to be written: an unchanged raw
+    /// path keeps its old id; otherwise a deterministic id is derived from
+    /// the path and disambiguated against the batch's other ids.
+    fn prepare_library_path_records(
+        old: &[LibraryPathRecord],
+        records: &[LibraryPathRecord],
+    ) -> Vec<LibraryPathRecord> {
+        let mut prepared = records.to_vec();
+        let mut used: HashSet<String> = HashSet::new();
+        for record in &prepared {
+            if !record.id.is_empty() {
+                used.insert(record.id.clone());
+            }
+        }
+        for record in &mut prepared {
+            if !record.id.is_empty() {
+                continue;
+            }
+            if let Some(previous) = old
+                .iter()
+                .find(|existing| {
+                    !existing.id.is_empty() && existing.last_mount_path == record.last_mount_path
+                })
+                .map(|existing| existing.id.clone())
+            {
+                record.id = previous;
+            }
+            if record.id.is_empty() {
+                record.id = Self::fresh_record_id(&record.last_mount_path.to_string_lossy());
+            }
+            let base = record.id.clone();
+            let mut suffix = 1_u32;
+            while used.contains(&record.id) {
+                record.id = format!("{base}-{suffix}");
+                suffix += 1;
+            }
+            used.insert(record.id.clone());
+        }
+        prepared
+    }
+
+    /// Replace the Library Path record table and its legacy path table in the
+    /// open transaction, then recompute affected Track keys. Returns the
+    /// number of Track keys changed.
+    fn write_library_path_records_in_tx(
+        conn: &Connection,
+        old: &[LibraryPathRecord],
+        prepared: &[LibraryPathRecord],
+    ) -> rusqlite::Result<usize> {
+        conn.execute("DELETE FROM library_path_records", [])?;
+        conn.execute("DELETE FROM library_paths", [])?;
+        let mut insert_record = conn.prepare_cached(
+            "INSERT INTO library_path_records(
+                id, label, last_mount_path, path_in_volume, kind, identity_source,
+                identity_value, policy_bits, last_seen_nanos, forgotten, position
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+        )?;
+        let mut insert_path = conn.prepare_cached("INSERT INTO library_paths(path) VALUES (?1)")?;
+        for (index, record) in prepared.iter().enumerate() {
+            let path_text = record.last_mount_path.to_string_lossy().into_owned();
+            insert_record.execute(rusqlite::params![
+                record.id,
+                record.label,
+                path_text,
+                record.path_in_volume,
+                record.kind.as_str(),
+                record.identity_source.as_str(),
+                record.identity_value,
+                i64::from(record.path_policy.bits()),
+                record.last_seen.map(nanos_from_system_time),
+                i64::from(record.forgotten),
+                i64::try_from(index).unwrap_or(i64::MAX),
+            ])?;
+            if !record.forgotten {
+                insert_path.execute([&path_text])?;
+            }
+        }
+        Self::recompute_track_path_keys_for_records(conn, old, prepared)
+    }
+
     /// Record whether a playlist mutation committed by bumping the session
     /// playlist generation exactly on commit (ADR 0002). The bump itself is
     /// the mutation's whole observable — the session projections read the
@@ -402,6 +996,13 @@ impl SqliteStore {
         }
         Self::configure_connection(&mut conn).map_err(OpenFailure::Corruption)?;
         Self::run_migrations(&conn)?;
+        // Migration 030 leaves the platform default policy for backfilled
+        // Local rows and the rebuilt Track keys to this adapter step, because
+        // migration SQL is checksummed and cannot know the platform or run the
+        // Rust path normalization. Both steps are idempotent and run before
+        // any session projection is wired.
+        Self::finish_library_path_backfill(&conn).map_err(OpenFailure::Maintenance)?;
+        Self::rebuild_path_keys_if_needed(&conn).map_err(OpenFailure::Maintenance)?;
         // One-time conversion for stores created before incremental
         // auto-vacuum: after migration 25 and before the store is returned
         // (and so before Session Projections are wired). `VACUUM` cannot run
@@ -1014,37 +1615,90 @@ impl LibraryMutationStore for SqliteStore {
         )
     }
 
+    /// Rebuild every Track's derived key from its raw path under the policy
+    /// resolved from the Library Path records. Internal index maintenance:
+    /// no session generation moves.
+    fn rebuild_track_path_keys(&mut self) -> Result<usize, StoreError> {
+        self.mutate(
+            SessionGeneration::None,
+            |_| false,
+            "failed to rebuild track path keys",
+            Self::rebuild_track_path_keys_in_tx,
+        )
+    }
+
+    /// Recompute every Track's derived key under one explicit policy.
+    /// Internal index maintenance: no session generation moves.
+    fn recompute_track_path_keys(
+        &mut self,
+        policy: PathIdentityPolicy,
+    ) -> Result<usize, StoreError> {
+        self.mutate(
+            SessionGeneration::None,
+            |_| false,
+            "failed to recompute track path keys",
+            |conn| Self::recompute_track_path_keys_in_tx(conn, policy),
+        )
+    }
+
     /// One immediate durable transaction removing exactly the root's tracks,
-    /// their orphaned parents, and the root's own library-path record.
-    /// Playlist entries are deliberately untouched — dangling references are
-    /// valid product behavior.
+    /// their orphaned parents, the root's own Library Path record, and its
+    /// legacy `library_paths` row. Playlist entries are deliberately untouched
+    /// — dangling references are valid product behavior.
     ///
-    /// Which stored paths belong to the root is the module's one folder-prefix
-    /// rule, [`FOLDER_PREFIX_SQL`] bound through [`folder_prefix_params`] —
-    /// the same membership the folder reads (`folder_has_audio`,
-    /// `folder_track_count`, `tracks_in_folder`, ...) answer. Folding the
-    /// delete onto it is what keeps the two in agreement: a trailing-separator
-    /// (`m:\one\`), bare (`m:\`), or metacharacter-bearing (`%`, `_`, `#`) root
-    /// spelling removes the subtree the reads report, while a root that is a
-    /// sibling's byte-prefix (`m:\music` vs `m:\music2\...`) never does.
+    /// Which stored paths belong to the root is the one policy-key membership
+    /// rule the folder reads (`folder_has_audio`, `folder_track_count`,
+    /// `tracks_in_folder`, ...) answer: [`PATH_KEY_MEMBERSHIP_SQL`] over the
+    /// indexed derived `path_key`, with the policy resolved for `root` from
+    /// the Library Path records. The delete therefore removes exactly the rows
+    /// the reads report: a case- or Unicode-different stored spelling is
+    /// selected under the root's policy, a trailing-separator or bare root
+    /// spelling trims normally, a metacharacter-bearing (`%`, `_`, `#`) name
+    /// is literal, while a sibling sharing a byte prefix (`m:\music` vs
+    /// `m:\music2\...`) never matches. The record and legacy path row for the
+    /// root are matched by raw spelling or policy key, because the caller may
+    /// spell the same root with different case or separators.
     fn remove_library_path(&mut self, root: &std::path::Path) -> Result<usize, StoreError> {
         let root_text = root.to_string_lossy().into_owned();
-        let params = folder_prefix_params(&root_text);
         self.mutate(
             SessionGeneration::Library,
             Result::is_ok,
             "failed to remove library path",
             |conn| {
-                conn.execute(
-                    &format!("DELETE FROM tracks WHERE {FOLDER_PREFIX_SQL}"),
+                let policy = policy_for_path(conn, &root_text)?;
+                let params = membership_params_for_policy(&root_text, policy);
+                let count = conn.execute(
+                    &format!("DELETE FROM tracks WHERE {PATH_KEY_MEMBERSHIP_SQL}"),
                     rusqlite::params![params[0], params[1], params[2]],
-                )
-                .and_then(|count| {
-                    Self::delete_orphaned_parents(conn)?;
-                    Self::reload_genre_counts(conn)?;
-                    conn.execute("DELETE FROM library_paths WHERE path = ?1", [&root_text])?;
-                    Ok(count)
-                })
+                )?;
+                Self::delete_orphaned_parents(conn)?;
+                Self::reload_genre_counts(conn)?;
+
+                // The record and legacy path rows may carry a different raw
+                // spelling of the same root (case, separators, trailing slash);
+                // match both the raw spelling and policy-key equality.
+                let records = load_library_path_records(conn)?;
+                for record in records {
+                    let record_text = record.last_mount_path.to_string_lossy();
+                    let same_key = path_key_for(&record_text, record.path_policy)
+                        == path_key_for(&root_text, record.path_policy);
+                    if record_text == root_text || same_key {
+                        conn.execute(
+                            "DELETE FROM library_path_records WHERE id = ?1",
+                            [&record.id],
+                        )?;
+                    }
+                }
+                let mut stored_paths_stmt = conn.prepare("SELECT path FROM library_paths")?;
+                let stored_paths: Vec<String> = stored_paths_stmt
+                    .query_map([], |row| row.get::<_, String>(0))?
+                    .collect::<rusqlite::Result<_>>()?;
+                for stored in stored_paths {
+                    if stored == root_text || path_key_for(&stored, policy) == params[0] {
+                        conn.execute("DELETE FROM library_paths WHERE path = ?1", [&stored])?;
+                    }
+                }
+                Ok(count)
             },
         )
     }
@@ -1382,6 +2036,7 @@ impl SqliteStore {
              ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         )?;
         let mut upsert_track = conn.prepare_cached(SCAN_TRACK_UPSERT_SQL)?;
+        let policy_records = load_policy_records(conn)?;
         // A scan batch is ordered by path, so consecutive tracks share their
         // album and artist. Inserting each parent once per distinct key in
         // the batch removes most redundant INSERT OR IGNORE statements while
@@ -1441,6 +2096,8 @@ impl SqliteStore {
             }
             let search_text = track.metadata.search_text();
             let duration_nanos = track.duration.map(duration_to_nanos);
+            let path_policy = policy_from_records(&policy_records, &track.id.0);
+            let track_path_key = path_key_for(&track.id.0, path_policy);
             upsert_track.execute(rusqlite::params![
                 track.id.0,
                 track.metadata.title,
@@ -1468,6 +2125,7 @@ impl SqliteStore {
                 // it shifts — a wrong index compiles and passes clippy.
                 track.metadata.replaygain_album_gain.map(f64::from),
                 track.metadata.replaygain_album_peak.map(f64::from),
+                track_path_key,
             ])?;
             written += 1;
         }
@@ -1704,7 +2362,7 @@ const TRACK_BY_PATH_SQL: &str = concat!(
 /// `ReplayGain` columns are excluded too, so a rescan never rewrites a
 /// stored measurement with whatever the file's tags say.
 const SCAN_TRACK_UPSERT_SQL: &str = "INSERT INTO tracks(
-    path, title, artist, album, album_artist,
+    path, path_key, title, artist, album, album_artist,
     track_number, disc_number, genre, year, composer, comment,
     replaygain_track_gain, replaygain_track_peak,
     duration_nanos, sample_rate, channels,
@@ -1712,7 +2370,7 @@ const SCAN_TRACK_UPSERT_SQL: &str = "INSERT INTO tracks(
     search_text, album_artist_key, album_title_key,
     replaygain_album_gain, replaygain_album_peak
  ) VALUES (
-    ?1, ?2, ?3, ?4, ?5,
+    ?1, ?23, ?2, ?3, ?4, ?5,
     ?6, ?7, ?8, ?9, ?10, ?11,
     ?12, ?13,
     ?14, ?15, ?16,
@@ -1721,6 +2379,7 @@ const SCAN_TRACK_UPSERT_SQL: &str = "INSERT INTO tracks(
     ?21, ?22
  )
  ON CONFLICT(path) DO UPDATE SET
+    path_key = ?23,
     title = ?2, artist = ?3, album = ?4, album_artist = ?5,
     track_number = ?6, disc_number = ?7, genre = ?8, year = ?9,
     composer = ?10, comment = ?11,
@@ -1740,33 +2399,6 @@ const REPLAYGAIN_UPDATE_SQL: &str = "UPDATE tracks SET
 /// extra columns after them (e.g. the playlist-entries LEFT JOIN) index
 /// past this.
 const TRACK_COLUMN_COUNT: usize = 23;
-
-/// Escape SQL-LIKE wildcards and the escape character itself so a path
-/// component matches literally under `LIKE ... ESCAPE '#'`: `%` and `_`
-/// lose their wildcard meaning and a literal `#` cannot start an escape
-/// sequence.
-fn escape_like_pattern(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
-        match c {
-            '#' => out.push_str("##"),
-            '%' => out.push_str("#%"),
-            '_' => out.push_str("#_"),
-            _ => out.push(c),
-        }
-    }
-    out
-}
-
-/// Component-wise folder prefix matching over stored track paths: the path
-/// equals `?1` (the folder itself) or continues it with a path separator.
-/// `?2`/`?3` carry the escaped folder followed by `/` resp. `\`; the ESCAPE
-/// clause keeps `%`, `_`, and `#` in names literal. Combined with
-/// `case_sensitive_like` this reproduces the former `Path::starts_with`
-/// checks exactly — including the sibling-prefix trap (`a` never matches
-/// `ab\...`).
-pub(crate) const FOLDER_PREFIX_SQL: &str =
-    "(path = ?1 OR path LIKE ?2 ESCAPE '#' OR path LIKE ?3 ESCAPE '#')";
 
 /// A track carries a genre: the column is not `NULL` and not the empty
 /// string. Every genre read filters on this one predicate — a missing genre
@@ -1821,48 +2453,23 @@ const ARTIST_HIT_SQL: &str = concat!(
     "))"
 );
 
-/// The path separators that cut a component boundary, matching how
-/// `Path::components` splits on each platform.
+/// The path separators that cut a component boundary in a raw stored path,
+/// matching how `Path::components` splits on each platform. Used only to
+/// recover the raw spelling of a child component after membership and depth
+/// were decided on the normalized `path_key`.
 #[cfg(windows)]
 const FOLDER_SEPARATORS: &[char] = &['\\', '/'];
 #[cfg(not(windows))]
 const FOLDER_SEPARATORS: &[char] = &['/'];
 
-/// The folder text with trailing separators removed, except that a lone
-/// separator stays as-is: `/` is root, not empty. Path parsing ignores
-/// trailing separators ("dir\" ≡ "dir") for `starts_with`, so every query
-/// and slice bound must use this trimmed form.
-fn trim_folder_text(folder_text: &str) -> &str {
-    let mut trimmed = folder_text;
-    while trimmed.len() > 1 {
-        match trimmed.strip_suffix(['\\', '/']) {
-            Some(stripped) => trimmed = stripped,
-            None => break,
-        }
-    }
-    trimmed
-}
-
-/// Bind `[FOLDER_PREFIX_SQL]`'s three parameters for `folder`.
-pub(crate) fn folder_prefix_params(folder_text: &str) -> [String; 3] {
-    let trimmed = trim_folder_text(folder_text);
-    let escaped = escape_like_pattern(trimmed);
-    // A bare root ("/", "\\", "//") already ends in its separator, so the
-    // continuation must not append another one: `/` + `/tmp/x` is
-    // `/tmp/x`, not `//tmp/x`. `Path::starts_with` agrees — every absolute
-    // path starts_with(`/`).
-    if !trimmed.is_empty() && trimmed.chars().all(|c| c == '\\' || c == '/') {
-        [
-            trimmed.to_string(),
-            format!("{escaped}%"),
-            format!("{escaped}%"),
-        ]
+/// The key prefix every descendant key extends: a root key that already ends
+/// in `/` (lone root `/`, drive root `c:/`) is its own prefix; any other root
+/// key gains the component separator.
+fn descendant_prefix(root_key: &str) -> String {
+    if root_key.ends_with('/') {
+        root_key.to_string()
     } else {
-        [
-            trimmed.to_string(),
-            format!("{escaped}/%"),
-            format!("{escaped}\\%"),
-        ]
+        format!("{root_key}/")
     }
 }
 
@@ -2721,13 +3328,16 @@ impl LibraryQueryStore for SqliteStore {
         })
     }
 
-    /// Escaped prefix existence check over stored track paths.
+    /// Indexed existence check over the derived comparison keys: the folder
+    /// key itself or any key extending it at a component boundary, under the
+    /// policy resolved for `folder` from the Library Path records.
     fn folder_has_audio(&self, folder: &std::path::Path) -> Result<bool, StoreError> {
-        let params = folder_prefix_params(&folder.to_string_lossy());
+        let folder_text = folder.to_string_lossy().into_owned();
         self.with_connection(|conn| {
+            let params = folder_membership_params(conn, &folder_text)?;
             let exists: i64 = conn
                 .prepare_cached(&format!(
-                    "SELECT EXISTS(SELECT 1 FROM tracks WHERE {FOLDER_PREFIX_SQL})"
+                    "SELECT EXISTS(SELECT 1 FROM tracks WHERE {PATH_KEY_MEMBERSHIP_SQL})"
                 ))?
                 .query_row(rusqlite::params![params[0], params[1], params[2]], |row| {
                     row.get(0)
@@ -2737,21 +3347,22 @@ impl LibraryQueryStore for SqliteStore {
         .map_err(|e| op_error("folder probe failed", e))
     }
 
-    /// Escaped prefix match combined with the flat search's literal
-    /// substring semantics over the derived lowercased search text.
+    /// Indexed component-boundary membership combined with the flat search's
+    /// literal substring semantics over the derived lowercased search text.
     fn folder_has_search_match(
         &self,
         folder: &std::path::Path,
         query: &str,
     ) -> Result<bool, StoreError> {
         let needle = query.to_lowercase();
-        let params = folder_prefix_params(&folder.to_string_lossy());
+        let folder_text = folder.to_string_lossy().into_owned();
         self.with_connection(|conn| {
+            let params = folder_membership_params(conn, &folder_text)?;
             let exists: i64 = conn
                 .prepare_cached(&format!(
                     "SELECT EXISTS(
                         SELECT 1 FROM tracks
-                        WHERE {FOLDER_PREFIX_SQL} AND instr(search_text, ?4) > 0
+                        WHERE {PATH_KEY_MEMBERSHIP_SQL} AND instr(search_text, ?4) > 0
                      )"
                 ))?
                 .query_row(
@@ -2763,16 +3374,18 @@ impl LibraryQueryStore for SqliteStore {
         .map_err(|e| op_error("folder search failed", e))
     }
 
-    /// How many tracks live under `folder` (component-wise path prefix,
-    /// exactly like [`Self::track_ids_in_folder_tree`]'s membership) — the
-    /// per-music-folder count the Settings Library pane shows. One scalar
-    /// `COUNT` over the escaped prefix match; a sibling sharing a
-    /// byte-prefix (`a` vs `ab`) never matches.
+    /// How many tracks live under `folder` (component-wise membership over
+    /// the indexed policy key, exactly like
+    /// [`Self::track_ids_in_folder_tree`]) — the per-music-folder count the
+    /// Settings Library pane shows. One scalar `COUNT` over the indexed
+    /// membership predicate; a sibling sharing a byte-prefix (`a` vs `ab`)
+    /// never matches.
     fn folder_track_count(&self, folder: &std::path::Path) -> Result<usize, StoreError> {
+        let folder_text = folder.to_string_lossy().into_owned();
         self.with_connection(|conn| {
-            let params = folder_prefix_params(&folder.to_string_lossy());
+            let params = folder_membership_params(conn, &folder_text)?;
             conn.query_row(
-                &format!("SELECT COUNT(*) FROM tracks WHERE {FOLDER_PREFIX_SQL}"),
+                &format!("SELECT COUNT(*) FROM tracks WHERE {PATH_KEY_MEMBERSHIP_SQL}"),
                 rusqlite::params![params[0], params[1], params[2]],
                 |row| {
                     Ok(usize::try_from(row.get::<_, i64>(0)?)
@@ -2833,23 +3446,29 @@ impl LibraryQueryStore for SqliteStore {
         Ok(paths.into_iter().map(TrackId).collect())
     }
 
-    /// Tracks whose parent is exactly `folder`. Within one parent directory,
-    /// filename byte order equals full-path byte order, so the SQL ordering
-    /// reproduces the former number-then-filename sort exactly.
+    /// Tracks whose parent is exactly `folder`. Membership and direct-child
+    /// depth are decided on the normalized `path_key` (the candidate must be
+    /// a strict descendant of the folder key and its remainder must hold no
+    /// further separator), while the returned Track rows keep their raw
+    /// stored paths. Within one parent directory, filename byte order equals
+    /// full-path byte order, so the SQL ordering reproduces the former
+    /// number-then-filename sort exactly.
     fn tracks_in_folder(&self, folder: &std::path::Path) -> Result<Vec<Track>, StoreError> {
         let folder_text = folder.to_string_lossy().into_owned();
-        let params = folder_prefix_params(&folder_text);
         self.with_connection(|conn| {
+            let params = folder_membership_params(conn, &folder_text)?;
+            let prefix_chars =
+                i64::try_from(descendant_prefix(&params[0]).chars().count()).unwrap_or(i64::MAX);
+            let remainder_start = prefix_chars.saturating_add(1);
             let mut stmt = conn.prepare_cached(&format!(
                 "SELECT {TRACK_COLUMNS} FROM tracks
-                 WHERE {FOLDER_PREFIX_SQL}
-                   AND length(path) > length(?1) + 1
-                   AND instr(substr(path, length(?1) + 2), '\\') = 0
-                   AND instr(substr(path, length(?1) + 2), '/') = 0
+                 WHERE {PATH_KEY_MEMBERSHIP_SQL}
+                   AND path_key != ?1
+                   AND instr(substr(path_key, ?4), '/') = 0
                  ORDER BY {ALBUM_TRACK_ORDER_SQL}"
             ))?;
             let rows = stmt.query_map(
-                rusqlite::params![params[0], params[1], params[2]],
+                rusqlite::params![params[0], params[1], params[2], remainder_start],
                 track_from_row,
             )?;
             rows.collect()
@@ -2857,49 +3476,65 @@ impl LibraryQueryStore for SqliteStore {
         .map_err(|e| op_error("failed to list folder", e))
     }
 
-    /// Direct child directories with audio. The escaped prefix query yields
-    /// every stored path two-or-more levels below `folder`; grouping into
-    /// first components happens in Rust so the child set, its dedupe, and
-    /// its `PathBuf` ordering replicate the former tree walk exactly. A
-    /// first component counts as a directory only when something lives
-    /// deeper beneath it — the structural stand-in for the former
-    /// `is_dir()` stat, which excluded files sitting directly in `folder`.
+    /// Direct child directories with audio. Membership and depth run on the
+    /// normalized `path_key`; the raw stored path is then sliced at the same
+    /// component depth so the child name keeps its original spelling (on a
+    /// case-insensitive or normalizing volume the key may be folded, but the
+    /// displayed child directory must not be). A first component counts as a
+    /// directory only when something lives deeper beneath it — the structural
+    /// stand-in for the former `is_dir()` stat, which excluded files sitting
+    /// directly in `folder`.
     fn subdirs_with_audio(&self, folder: &std::path::Path) -> Result<Vec<PathBuf>, StoreError> {
-        let paths = self.folder_paths_under(folder)?;
-        // The SQL prefix match guarantees every returned row starts with the
-        // trimmed folder text, so the remainder is a byte slice — no per-row
-        // PathBuf and no `strip_prefix`. The slice origin is the same
-        // trimmed prefix the SQL binds (all trailing separators removed, a
-        // lone root separator kept): a probe like `/music//` must not cut
-        // into the first child component. The slice is still guard-checked
-        // so a non-UTF-8 folder probe (where the lossy conversion can change
-        // lengths) skips instead of panicking. Any remaining leading
-        // separator is trimmed from the remainder. The separator set matches
-        // how `Path::components` splits on each platform: on Windows both
-        // separators split, elsewhere only `/`, so a backslash in a Unix
-        // filename stays part of the component. The separator byte is
-        // ASCII, so the child slice is char-boundary safe.
-        let folder_text = folder.to_string_lossy();
-        let prefix_len = trim_folder_text(&folder_text).len();
-        let mut children: Vec<String> = Vec::new();
-        for path in paths {
-            let Some(rest) = path.get(prefix_len..) else {
-                continue;
-            };
-            let rest = rest.trim_start_matches(FOLDER_SEPARATORS);
-            let Some(end) = rest.find(FOLDER_SEPARATORS) else {
-                // The row is the folder itself or a file directly in it:
-                // no second component, so it is not a child directory.
-                continue;
-            };
-            children.push(rest[..end].to_owned());
-        }
-        children.sort();
-        children.dedup();
-        Ok(children
-            .into_iter()
-            .map(|child| folder.join(child))
-            .collect())
+        let folder_text = folder.to_string_lossy().into_owned();
+        self.with_connection(|conn| {
+            let params = folder_membership_params(conn, &folder_text)?;
+            let root_key = params[0].clone();
+            let prefix = descendant_prefix(&root_key);
+            // Number of components the folder itself contributes; the child
+            // directory is the component at this index in the raw path and
+            // the first component of the key remainder.
+            let root_depth = root_key.split('/').filter(|part| !part.is_empty()).count();
+            let mut stmt = conn.prepare_cached(&format!(
+                "SELECT path, path_key FROM tracks WHERE {PATH_KEY_MEMBERSHIP_SQL}"
+            ))?;
+            let rows = stmt
+                .query_map(rusqlite::params![params[0], params[1], params[2]], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                })?;
+            let mut children: Vec<String> = Vec::new();
+            for row in rows {
+                let (path, key) = row?;
+                let Some(rest) = key.strip_prefix(&prefix) else {
+                    continue;
+                };
+                let Some(end) = rest.find('/') else {
+                    // The row is the folder itself or a file directly in it:
+                    // no deeper component, so it is not a child directory.
+                    continue;
+                };
+                let key_child = &rest[..end];
+                if key_child.is_empty() {
+                    continue;
+                }
+                // Recover the raw spelling of the child from the stored path;
+                // fall back to the normalized component when the raw path
+                // does not line up (e.g. a non-UTF-8 lossy round-trip).
+                let raw_child = path
+                    .split(FOLDER_SEPARATORS)
+                    .filter(|part| !part.is_empty())
+                    .nth(root_depth)
+                    .filter(|part| !part.is_empty())
+                    .unwrap_or(key_child);
+                children.push(raw_child.to_owned());
+            }
+            children.sort();
+            children.dedup();
+            Ok(children
+                .into_iter()
+                .map(|child| folder.join(child))
+                .collect())
+        })
+        .map_err(|e| op_error("failed to list folder subdirectories", e))
     }
 
     /// Most Played: the play-count filter and primary ordering run in SQL;
@@ -3255,15 +3890,19 @@ impl SqliteStore {
         rows.collect()
     }
 
-    /// Every stored track path under `folder` via [`FOLDER_PREFIX_SQL`] —
-    /// including the folder's own exact path when one exists, mirroring
-    /// `Path::starts_with`. Callers that must not see it skip it while
-    /// grouping (`subdirs_with_audio` drops empty remainders).
+    /// Every raw stored track path whose derived key lies under `folder` via
+    /// the indexed [`PATH_KEY_MEMBERSHIP_SQL`] predicate — including the
+    /// folder's own exact key when a row carries it, mirroring the former
+    /// `Path::starts_with` membership. The values returned are the raw stored
+    /// `path` spellings (never the folded key). Callers that must not see the
+    /// folder row skip it while grouping (`subdirs_with_audio` drops empty
+    /// remainders).
     fn folder_paths_under(&self, folder: &std::path::Path) -> Result<Vec<String>, StoreError> {
-        let params = folder_prefix_params(&folder.to_string_lossy());
+        let folder_text = folder.to_string_lossy().into_owned();
         self.with_connection(|conn| {
+            let params = folder_membership_params(conn, &folder_text)?;
             let mut stmt = conn.prepare_cached(&format!(
-                "SELECT path FROM tracks WHERE {FOLDER_PREFIX_SQL}"
+                "SELECT path FROM tracks WHERE {PATH_KEY_MEMBERSHIP_SQL}"
             ))?;
             let rows = stmt
                 .query_map(rusqlite::params![params[0], params[1], params[2]], |row| {
@@ -4189,11 +4828,18 @@ impl SettingsStore for SqliteStore {
             })
             .map_err(|e| op_error("failed to load settings", e))?;
 
-        let library_paths = self.with_connection(|conn| {
-            let mut stmt = conn.prepare("SELECT path FROM library_paths")?;
-            let rows = stmt.query_map([], |row| Ok(PathBuf::from(row.get::<_, String>(0)?)))?;
-            rows.collect()
+        let library_path_records = self.with_connection(|conn| {
+            let mut records = load_library_path_records(conn)?;
+            backfill_orphan_library_paths(conn, &mut records)?;
+            Ok(records)
         })?;
+        // The active (non-forgotten) raw last-mount paths in registration
+        // order: the legacy view stays in sync with the records.
+        let library_paths: Vec<PathBuf> = library_path_records
+            .iter()
+            .filter(|record| !record.forgotten)
+            .map(|record| record.last_mount_path.clone())
+            .collect();
 
         let watch_states = self.with_connection(|conn| {
             let mut stmt = conn.prepare("SELECT path, state, warning_message FROM watch_states")?;
@@ -4217,6 +4863,7 @@ impl SettingsStore for SqliteStore {
 
         Ok(Settings {
             scalars,
+            library_path_records,
             library_paths,
             watch_states,
         })
@@ -4282,20 +4929,57 @@ impl SettingsStore for SqliteStore {
         )
     }
 
-    /// Replace the library-path list in one small durable transaction.
+    /// Replace the library-path list in one small durable transaction, as
+    /// Local Library Path records. A path that already has a record keeps its
+    /// id, label, kind, identity, policy, and last-seen facts; a new path
+    /// becomes a Local record with the platform default policy. Records for
+    /// paths no longer in the list are deleted; the legacy `library_paths`
+    /// table stays in sync with the active records.
     fn save_library_paths(&mut self, paths: &[std::path::PathBuf]) -> Result<(), StoreError> {
         self.mutate(
             SessionGeneration::None,
             |_| false,
             "failed to save library paths",
             |conn| {
-                conn.execute("DELETE FROM library_paths", [])?;
-                for p in paths {
-                    conn.execute(
-                        "INSERT INTO library_paths(path) VALUES (?1)",
-                        [p.to_string_lossy().as_ref()],
-                    )?;
+                let old = load_library_path_records(conn)?;
+                let mut records = Vec::with_capacity(paths.len());
+                for path in paths {
+                    if let Some(existing) =
+                        old.iter().find(|record| &record.last_mount_path == path)
+                    {
+                        let mut record = existing.clone();
+                        record.forgotten = false;
+                        records.push(record);
+                    } else {
+                        let mut record = LibraryPathRecord::local(path.clone());
+                        record.path_policy = platform_default_policy();
+                        records.push(record);
+                    }
                 }
+                let prepared = Self::prepare_library_path_records(&old, &records);
+                Self::write_library_path_records_in_tx(conn, &old, &prepared)?;
+                Ok(())
+            },
+        )
+    }
+
+    /// Replace the whole Library Path record list in one small durable
+    /// transaction. Missing ids are filled deterministically, the legacy
+    /// `library_paths` table is rewritten from the active (non-forgotten)
+    /// records in registration order, and Track keys under any root whose
+    /// record path, policy, or forgotten state changed are recomputed.
+    fn save_library_path_records(
+        &mut self,
+        records: &[LibraryPathRecord],
+    ) -> Result<(), StoreError> {
+        self.mutate(
+            SessionGeneration::None,
+            |_| false,
+            "failed to save library path records",
+            |conn| {
+                let old = load_library_path_records(conn)?;
+                let prepared = Self::prepare_library_path_records(&old, records);
+                Self::write_library_path_records_in_tx(conn, &old, &prepared)?;
                 Ok(())
             },
         )

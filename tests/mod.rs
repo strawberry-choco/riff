@@ -693,6 +693,7 @@ pub mod mocks {
             Self {
                 state: Settings {
                     scalars: riff_backend::app::state::ScalarSettings::default(),
+                    library_path_records: Vec::new(),
                     library_paths: Vec::new(),
                     watch_states: std::collections::HashMap::new(),
                 },
@@ -763,6 +764,23 @@ pub mod mocks {
                 return Err(StoreError::InvalidOperation("mock settings failure".into()));
             }
             self.state.library_paths = paths.to_vec();
+            self.record(SettingsCall::LibraryPaths);
+            Ok(())
+        }
+
+        fn save_library_path_records(
+            &mut self,
+            records: &[riff_backend::app::store::LibraryPathRecord],
+        ) -> Result<(), StoreError> {
+            if self.fail {
+                return Err(StoreError::InvalidOperation("mock settings failure".into()));
+            }
+            self.state.library_path_records = records.to_vec();
+            self.state.library_paths = records
+                .iter()
+                .filter(|record| !record.forgotten)
+                .map(|record| record.last_mount_path.clone())
+                .collect();
             self.record(SettingsCall::LibraryPaths);
             Ok(())
         }
@@ -981,6 +999,17 @@ pub mod mocks {
         fn apply_replaygain_batch(&mut self, tracks: &[Track]) -> Result<usize, StoreError> {
             self.measured.lock().unwrap().extend(tracks.iter().cloned());
             Ok(tracks.len())
+        }
+
+        fn recompute_track_path_keys(
+            &mut self,
+            _policy: riff_persistence::path_identity::PathIdentityPolicy,
+        ) -> Result<usize, StoreError> {
+            Ok(0)
+        }
+
+        fn rebuild_track_path_keys(&mut self) -> Result<usize, StoreError> {
+            Ok(0)
         }
 
         fn remove_library_path(&mut self, root: &Path) -> Result<usize, StoreError> {

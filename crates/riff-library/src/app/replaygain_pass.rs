@@ -731,6 +731,17 @@ mod tests {
             Ok(tracks.len())
         }
 
+        fn recompute_track_path_keys(
+            &mut self,
+            policy: riff_persistence::path_identity::PathIdentityPolicy,
+        ) -> Result<usize, StoreError> {
+            self.noop.recompute_track_path_keys(policy)
+        }
+
+        fn rebuild_track_path_keys(&mut self) -> Result<usize, StoreError> {
+            self.noop.rebuild_track_path_keys()
+        }
+
         fn remove_library_path(&mut self, root: &std::path::Path) -> Result<usize, StoreError> {
             self.noop.remove_library_path(root)
         }

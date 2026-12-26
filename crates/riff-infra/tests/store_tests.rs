@@ -40,12 +40,13 @@ fn test_store_fresh_start_creates_file_and_applies_initial_migration_once() {
     //   + v26 (the tool-tab layout columns)
     //   + v27 (the fidelity passport table and right-tab active scalar)
     //   + v28 (the fidelity after-scan preference)
-    //   + v29 (the fidelity finding mask).
+    //   + v29 (the fidelity finding mask)
+    //   + v30 (the Library Path record table and derived Track path key).
     assert_eq!(
         applied.iter().map(|(v, _)| *v).collect::<Vec<_>>(),
         vec![
             1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
-            25, 26, 27, 28, 29
+            25, 26, 27, 28, 29, 30
         ]
     );
 }
@@ -98,12 +99,12 @@ fn test_store_double_apply_is_idempotent() {
             mapped.collect()
         })
         .expect("reading schema_migrations must work");
-    assert_eq!(rows.len(), 29, "no duplicate migration rows allowed");
+    assert_eq!(rows.len(), 30, "no duplicate migration rows allowed");
     assert_eq!(
         rows.iter().map(|(v, _)| *v).collect::<Vec<_>>(),
         vec![
             1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
-            25, 26, 27, 28, 29
+            25, 26, 27, 28, 29, 30
         ]
     );
 
@@ -376,7 +377,7 @@ fn test_store_checksum_tamper_is_fatal() {
             )
             .expect("the tampered bookkeeping row must still be there");
     assert_eq!(
-        tampered, 29,
+        tampered, 30,
         "the store's own migration rows are untouched: nothing re-applied, nothing replaced"
     );
 }
@@ -882,8 +883,8 @@ fn test_store_migration_026_adds_the_tool_layout_columns() {
             })
             .expect("counting migration rows must work");
         assert_eq!(
-            count, 29,
-            "migration 026 is re-recorded beside 027, 028 and 029, not duplicated"
+            count, 30,
+            "migration 026 is re-recorded beside 027, 028, 029 and 030, not duplicated"
         );
 
         // Both boolean columns are constrained to 0/1.
@@ -957,7 +958,7 @@ fn test_store_migration_026_adds_the_tool_layout_columns() {
                 })
             })
             .expect("reading the latest version must work");
-        assert_eq!(latest, 29, "029 is the latest recorded migration");
+        assert_eq!(latest, 30, "030 is the latest recorded migration");
     }
 }
 
@@ -12267,7 +12268,7 @@ fn opening_a_pre_25_store_converts_to_incremental_auto_vacuum_once() {
         .expect("reading schema_migrations");
     assert_eq!(
         versions.last(),
-        Some(&29),
+        Some(&30),
         "the latest migration applies before the conversion in the same open"
     );
     let library_paths: Vec<String> = store
@@ -12581,4 +12582,786 @@ fn clear_under_and_bounded_incremental_vacuum_reclaim_disk_after_checkpoint() {
             .expect("reopened cleared metadata")
             .is_empty()
     );
+}
+
+// --- Application Store: Library Path records and the indexed path key ------
+mod library_path_record_and_path_key_tests {
+    use super::*;
+    use riff_library::domain::path_identity::{key_prefix_range, path_key};
+    use riff_persistence::fingerprint::{FingerprintMutationStore, FingerprintQueryStore};
+    use riff_persistence::path_identity::PathIdentityPolicy;
+    use riff_persistence::store::{
+        LibraryMutationStore, LibraryPathKind, LibraryPathRecord, LibraryQueryStore, SettingsStore,
+        VolumeIdentitySource,
+    };
+    use std::time::{Duration, Instant};
+
+    fn record(
+        id: &str,
+        label: &str,
+        path: &str,
+        kind: LibraryPathKind,
+        source: VolumeIdentitySource,
+        policy: PathIdentityPolicy,
+    ) -> LibraryPathRecord {
+        LibraryPathRecord {
+            id: id.to_string(),
+            label: label.to_string(),
+            last_mount_path: PathBuf::from(path),
+            path_in_volume: String::new(),
+            kind,
+            identity_source: source,
+            identity_value: None,
+            path_policy: policy,
+            last_seen: None,
+            forgotten: false,
+        }
+    }
+
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one test walks record round-trip, re-open, legacy save preservation, and replacement"
+    )]
+    fn library_path_records_round_trip_and_legacy_save_preserves_them() {
+        let (_dir, db_path, mut store, _changes_rx) = open_store_with_path();
+        let seen = std::time::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        let mut local = record(
+            "lp-local",
+            "Music",
+            "/music",
+            LibraryPathKind::Local,
+            VolumeIdentitySource::LocalPath,
+            PathIdentityPolicy::DEFAULT,
+        );
+        local.last_seen = Some(seen);
+        let mut removable = record(
+            "lp-usb",
+            "Vacation Drive",
+            "/Volumes/Vacation/",
+            LibraryPathKind::Removable,
+            VolumeIdentitySource::StableVolumeId,
+            PathIdentityPolicy {
+                case_insensitive: true,
+                unicode_normalizing: true,
+            },
+        );
+        removable.path_in_volume = "Music".to_string();
+        removable.identity_value = Some("vol-uuid-123".to_string());
+        removable.last_seen = Some(seen + Duration::from_secs(30));
+        let mut network = record(
+            "lp-net",
+            "Studio NAS",
+            "/network/studio",
+            LibraryPathKind::Network,
+            VolumeIdentitySource::NetworkIdentity,
+            PathIdentityPolicy::DEFAULT,
+        );
+        network.path_in_volume = "share".to_string();
+        network.identity_value = Some("nas://studio".to_string());
+        let mut forgotten = record(
+            "lp-old",
+            "Old Drive",
+            "/Volumes/Old",
+            LibraryPathKind::Removable,
+            VolumeIdentitySource::RemovableLabel,
+            PathIdentityPolicy::DEFAULT,
+        );
+        forgotten.identity_value = Some("OLD".to_string());
+        forgotten.last_seen = Some(seen);
+        forgotten.forgotten = true;
+
+        let records = vec![local.clone(), removable.clone(), network.clone(), forgotten];
+        store
+            .save_library_path_records(&records)
+            .expect("records save");
+
+        let loaded = store.load_settings().expect("settings load");
+        assert_eq!(
+            loaded.library_path_records, records,
+            "every record field round-trips in registration order"
+        );
+        assert_eq!(
+            loaded.library_paths,
+            vec![
+                PathBuf::from("/music"),
+                PathBuf::from("/Volumes/Vacation/"),
+                PathBuf::from("/network/studio"),
+            ],
+            "library_paths stays the active non-forgotten paths in registration order"
+        );
+        let raw_path_rows: Vec<String> = store
+            .with_connection(|conn| {
+                let mut stmt = conn.prepare("SELECT path FROM library_paths ORDER BY rowid")?;
+                let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+                rows.collect()
+            })
+            .expect("reading the legacy path table works");
+        assert_eq!(
+            raw_path_rows,
+            vec!["/music", "/Volumes/Vacation/", "/network/studio"],
+            "the legacy path table is kept in sync with the active records"
+        );
+        drop(store);
+
+        let (reopen_tx, _reopen_rx) = crossbeam_channel::unbounded::<StoreChanged>();
+        let mut reopened = SqliteStore::open_and_migrate(&db_path, reopen_tx)
+            .expect("reopening the record store works");
+        assert_eq!(
+            reopened
+                .load_settings()
+                .expect("reopened settings")
+                .library_path_records,
+            records,
+            "records survive a reopen"
+        );
+
+        // The legacy path-only save preserves every field of the records that
+        // already exist for its paths, adds new paths as Local records, and
+        // drops records for paths no longer listed.
+        reopened
+            .save_library_paths(&[
+                PathBuf::from("/Volumes/Vacation/"),
+                PathBuf::from("/music/new"),
+                PathBuf::from("/music"),
+            ])
+            .expect("legacy save works");
+        let after = reopened.load_settings().expect("legacy save loads");
+        assert_eq!(
+            after.library_paths,
+            vec![
+                PathBuf::from("/Volumes/Vacation/"),
+                PathBuf::from("/music/new"),
+                PathBuf::from("/music"),
+            ]
+        );
+        assert_eq!(
+            after
+                .library_path_records
+                .iter()
+                .find(|record| record.id == "lp-usb"),
+            Some(&removable),
+            "existing removable record keeps id, label, kind, identity, policy, and last_seen"
+        );
+        assert_eq!(
+            after
+                .library_path_records
+                .iter()
+                .find(|record| record.id == "lp-local"),
+            Some(&local),
+            "existing local record is preserved"
+        );
+        let added = after
+            .library_path_records
+            .iter()
+            .find(|record| record.last_mount_path.as_path() == std::path::Path::new("/music/new"))
+            .expect("new path becomes a record");
+        assert!(!added.id.is_empty(), "new record gets a stable id");
+        assert_eq!(added.kind, LibraryPathKind::Local);
+        assert_eq!(added.identity_source, VolumeIdentitySource::LocalPath);
+        assert!(!added.forgotten);
+        assert!(!added.label.is_empty());
+
+        reopened
+            .save_library_paths(&[PathBuf::from("/music")])
+            .expect("legacy replace works");
+        let last = reopened.load_settings().expect("final settings");
+        assert_eq!(last.library_paths, vec![PathBuf::from("/music")]);
+        assert_eq!(last.library_path_records, vec![local]);
+    }
+
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one test rolls back migration 30, reopens, checks the schema and backfill, and reads through rebuilt keys"
+    )]
+    fn migration_030_backfills_legacy_paths_and_rebuilds_track_keys() {
+        let (_dir, db_path, mut store, _changes_rx) = open_store_with_path();
+        store
+            .save_library_paths(&[PathBuf::from("/legacy/one"), PathBuf::from("/legacy/two")])
+            .expect("legacy save works");
+        store
+            .apply_scan_batch(&[library_track(
+                "/legacy/one/Album/a.flac",
+                "A",
+                None,
+                "One",
+                None,
+            )])
+            .expect("track seeds");
+
+        // Roll the store back to the pre-030 schema, keeping the legacy
+        // `library_paths` rows and the track row.
+        store
+            .with_connection(|conn| {
+                conn.execute_batch(
+                    "DROP INDEX idx_tracks_path_key;
+                     ALTER TABLE tracks DROP COLUMN path_key;
+                     DROP TABLE library_path_records;
+                     DELETE FROM schema_migrations WHERE version = 30;",
+                )
+            })
+            .expect("rolling back migration 30 works");
+        drop(store);
+
+        let (reopen_tx, _reopen_rx) = crossbeam_channel::unbounded::<StoreChanged>();
+        let reopened = SqliteStore::open_and_migrate(&db_path, reopen_tx)
+            .expect("reopening a pre-030 store applies migration 30");
+        let expected_policy = riff_infra::store::platform_default_policy();
+        let settings = reopened.load_settings().expect("upgraded settings load");
+        assert_eq!(
+            settings.library_paths,
+            vec![PathBuf::from("/legacy/one"), PathBuf::from("/legacy/two")]
+        );
+        assert_eq!(
+            settings.library_path_records.len(),
+            2,
+            "legacy path rows backfill as Local records"
+        );
+        let expected_paths = [PathBuf::from("/legacy/one"), PathBuf::from("/legacy/two")];
+        for (index, backfilled) in settings.library_path_records.iter().enumerate() {
+            let expected_path = &expected_paths[index];
+            assert_eq!(backfilled.last_mount_path, *expected_path);
+            assert_eq!(backfilled.label, expected_path.to_string_lossy());
+            assert_eq!(backfilled.id, format!("lp-{}", index + 1));
+            assert_eq!(backfilled.kind, LibraryPathKind::Local);
+            assert_eq!(backfilled.identity_source, VolumeIdentitySource::LocalPath);
+            assert_eq!(backfilled.path_policy, expected_policy);
+            assert_eq!(backfilled.path_in_volume, "");
+            assert_eq!(backfilled.identity_value, None);
+            assert_eq!(backfilled.last_seen, None);
+            assert!(!backfilled.forgotten);
+        }
+
+        let index_exists: i64 = reopened
+            .with_connection(|conn| {
+                conn.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM sqlite_master
+                     WHERE type = 'index' AND name = 'idx_tracks_path_key')",
+                    [],
+                    |row| row.get(0),
+                )
+            })
+            .expect("checking the index works");
+        assert_eq!(index_exists, 1, "migration 30 creates idx_tracks_path_key");
+
+        let stored_key: String = reopened
+            .with_connection(|conn| {
+                conn.query_row(
+                    "SELECT path_key FROM tracks WHERE path = '/legacy/one/Album/a.flac'",
+                    [],
+                    |row| row.get(0),
+                )
+            })
+            .expect("reading the rebuilt key works");
+        assert_eq!(
+            stored_key,
+            path_key("/legacy/one/Album/a.flac", expected_policy),
+            "store open rebuilds the derived track key for pre-existing rows"
+        );
+        assert!(
+            reopened
+                .folder_has_audio(std::path::Path::new("/legacy/one"))
+                .expect("folder probe"),
+            "the rebuilt key serves folder reads"
+        );
+        assert_eq!(
+            reopened
+                .folder_track_count(std::path::Path::new("/legacy/one/Album"))
+                .expect("folder count"),
+            1
+        );
+        assert_eq!(
+            reopened
+                .track_ids_in_folder_tree(std::path::Path::new("/legacy/one"))
+                .expect("tree ids"),
+            vec![TrackId("/legacy/one/Album/a.flac".to_string())],
+            "raw stored spelling remains the returned value"
+        );
+        let track = reopened
+            .get_track(&TrackId("/legacy/one/Album/a.flac".to_string()))
+            .expect("track read")
+            .expect("track exists");
+        assert_eq!(track.id.0, "/legacy/one/Album/a.flac");
+    }
+
+    #[test]
+    fn orphan_legacy_library_paths_rows_load_as_local_records() {
+        let (_dir, store, _changes_rx) = open_store();
+        store
+            .with_connection(|conn| {
+                conn.execute(
+                    "INSERT INTO library_paths(path) VALUES ('/legacy/orphan')",
+                    [],
+                )
+            })
+            .expect("raw legacy path row inserts");
+
+        let settings = store.load_settings().expect("settings load");
+        assert_eq!(
+            settings.library_paths,
+            vec![PathBuf::from("/legacy/orphan")],
+            "a path-only row with no record still loads as an active path"
+        );
+        assert_eq!(settings.library_path_records.len(), 1);
+        let orphan = &settings.library_path_records[0];
+        assert_eq!(orphan.last_mount_path, PathBuf::from("/legacy/orphan"));
+        assert_eq!(orphan.label, "/legacy/orphan");
+        assert_eq!(orphan.kind, LibraryPathKind::Local);
+        assert_eq!(orphan.identity_source, VolumeIdentitySource::LocalPath);
+        assert_eq!(
+            orphan.path_policy,
+            riff_infra::store::platform_default_policy()
+        );
+        assert!(!orphan.id.is_empty());
+        assert!(!orphan.forgotten);
+    }
+
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one test covers case/Unicode folder reads, direct listing, subdirs, search, and removal"
+    )]
+    fn case_and_unicode_membership_uses_policy_key_and_preserves_raw_paths() {
+        let (_dir, mut store, _changes_rx) = open_store();
+        let policy = PathIdentityPolicy {
+            case_insensitive: true,
+            unicode_normalizing: true,
+        };
+        let mut root_record = record(
+            "lp-case",
+            "Vacation Music",
+            "/Volumes/Caf\u{00e9}/Music",
+            LibraryPathKind::Removable,
+            VolumeIdentitySource::StableVolumeId,
+            policy,
+        );
+        root_record.path_in_volume = "Music".to_string();
+        root_record.identity_value = Some("vol-case".to_string());
+        store
+            .save_library_path_records(std::slice::from_ref(&root_record))
+            .expect("record save");
+
+        let raw_a = "/volumes/cafe\u{0301}/music/Album/Track.flac";
+        let raw_b = "/Volumes/Cafe\u{0301}/Music/Album/second.flac";
+        let raw_sibling = "/volumes/caf\u{00e9}/music2/sibling.flac";
+        let raw_dash = "/volumes/caf\u{00e9}/music-other/sibling2.flac";
+        let raw_other = "/Other/x.flac";
+        store
+            .apply_scan_batch(&[
+                library_track(raw_a, "Track", None, "Case Album", None),
+                library_track(raw_b, "Second", None, "Case Album", None),
+                library_track(raw_sibling, "Sibling", None, "Sibling Album", None),
+                library_track(raw_dash, "Dash", None, "Dash Album", None),
+                library_track(raw_other, "Other", None, "Other Album", None),
+            ])
+            .expect("tracks seed");
+
+        let probe = std::path::PathBuf::from("/VOLUMES/CAF\u{00c9}/MUSIC");
+        assert!(
+            store.folder_has_audio(&probe).expect("probe"),
+            "different case and Unicode form resolve to the registered root"
+        );
+        assert_eq!(
+            store.folder_track_count(&probe).expect("count"),
+            2,
+            "the component-boundary key excludes both sibling spellings"
+        );
+        let mut tree: Vec<String> = store
+            .track_ids_in_folder_tree(&probe)
+            .expect("tree ids")
+            .into_iter()
+            .map(|id| id.0)
+            .collect();
+        tree.sort();
+        let mut expected = vec![raw_a.to_string(), raw_b.to_string()];
+        expected.sort();
+        assert_eq!(
+            tree, expected,
+            "membership folds case and Unicode but returns the raw stored paths"
+        );
+
+        let album_probe = std::path::PathBuf::from("/volumes/CAFE\u{0301}/Music/ALBUM");
+        let mut direct: Vec<String> = store
+            .tracks_in_folder(&album_probe)
+            .expect("direct tracks")
+            .into_iter()
+            .map(|track| track.id.0)
+            .collect();
+        direct.sort();
+        assert_eq!(
+            direct, expected,
+            "direct listing selects the same rows through the normalized key"
+        );
+        assert_eq!(
+            store.subdirs_with_audio(&probe).expect("subdirs"),
+            vec![probe.join("Album")],
+            "the child directory keeps the raw stored component spelling"
+        );
+        assert!(
+            store
+                .folder_has_search_match(&probe, "TRACK")
+                .expect("search match"),
+            "search match stays scoped to the policy-key subtree"
+        );
+        assert!(
+            !store
+                .folder_has_search_match(&probe, "sibling")
+                .expect("search match"),
+            "sibling roots are outside the subtree"
+        );
+
+        let removed = store
+            .remove_library_path(std::path::Path::new("/VOLUMES/CAFE\u{0301}/MUSIC"))
+            .expect("removal works");
+        assert_eq!(
+            removed, 2,
+            "removal deletes exactly the rows the reads report for the policy-equal root"
+        );
+        let mut expected_remaining = vec![
+            raw_sibling.to_string(),
+            raw_dash.to_string(),
+            raw_other.to_string(),
+        ];
+        expected_remaining.sort();
+        assert_eq!(
+            remaining_track_paths(&store),
+            expected_remaining,
+            "sibling roots and unrelated tracks survive with raw spellings"
+        );
+        let after = store.load_settings().expect("settings load");
+        assert!(
+            after.library_path_records.is_empty(),
+            "the root's record is deleted even when spelled with different case/Unicode"
+        );
+        assert!(after.library_paths.is_empty());
+        let raw_path_rows: Vec<String> = store
+            .with_connection(|conn| {
+                let mut stmt = conn.prepare("SELECT path FROM library_paths")?;
+                let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+                rows.collect()
+            })
+            .expect("reading legacy paths works");
+        assert!(
+            raw_path_rows.is_empty(),
+            "the root's legacy library_paths row is deleted by policy key"
+        );
+    }
+
+    #[test]
+    fn changing_a_records_policy_recomputes_affected_track_keys() {
+        let (_dir, mut store, _changes_rx) = open_store();
+        let strict = PathIdentityPolicy::DEFAULT;
+        let case_insensitive = PathIdentityPolicy {
+            case_insensitive: true,
+            unicode_normalizing: false,
+        };
+        let mut archive = record(
+            "lp-policy",
+            "Archive",
+            "/archive/Music",
+            LibraryPathKind::Local,
+            VolumeIdentitySource::LocalPath,
+            strict,
+        );
+        archive.last_seen = Some(std::time::UNIX_EPOCH + Duration::from_secs(10));
+        store
+            .save_library_path_records(std::slice::from_ref(&archive))
+            .expect("record save");
+        let track_path = "/archive/Music/Album/Track.flac";
+        store
+            .apply_scan_batch(&[library_track(track_path, "Track", None, "Album", None)])
+            .expect("track seeds");
+        let stored_key = |store: &SqliteStore| -> String {
+            store
+                .with_connection(|conn| {
+                    conn.query_row(
+                        "SELECT path_key FROM tracks WHERE path = ?1",
+                        [track_path],
+                        |row| row.get(0),
+                    )
+                })
+                .expect("reading track key works")
+        };
+        assert_eq!(stored_key(&store), path_key(track_path, strict));
+        assert!(
+            !store
+                .folder_has_audio(std::path::Path::new("/archive/music"))
+                .expect("strict probe"),
+            "a strict policy keeps a case-different probe out of the root"
+        );
+
+        archive.path_policy = case_insensitive;
+        store
+            .save_library_path_records(std::slice::from_ref(&archive))
+            .expect("policy change save");
+        assert_eq!(
+            stored_key(&store),
+            path_key(track_path, case_insensitive),
+            "save_library_path_records recomputes the keys of tracks under the changed root"
+        );
+        assert!(
+            store
+                .folder_has_audio(std::path::Path::new("/archive/music"))
+                .expect("re-policied probe"),
+            "a case-different probe now matches the recomputed key"
+        );
+        assert_eq!(
+            store
+                .folder_track_count(std::path::Path::new("/ARCHIVE/MUSIC/ALBUM"))
+                .expect("count"),
+            1
+        );
+        assert_eq!(
+            store
+                .track_ids_in_folder_tree(std::path::Path::new("/archive/music"))
+                .expect("tree ids"),
+            vec![TrackId(track_path.to_string())],
+            "the raw stored path is returned, not the key"
+        );
+
+        let recomputed = store
+            .recompute_track_path_keys(strict)
+            .expect("bulk recompute");
+        assert_eq!(
+            recomputed, 1,
+            "one track key changed under the strict policy"
+        );
+        assert_eq!(stored_key(&store), path_key(track_path, strict));
+
+        store
+            .with_connection(|conn| {
+                conn.execute(
+                    "UPDATE tracks SET path_key = '' WHERE path = ?1",
+                    [track_path],
+                )
+            })
+            .expect("clearing the key row works");
+        let rebuilt = store.rebuild_track_path_keys().expect("rebuild");
+        assert_eq!(rebuilt, 1, "the empty key row is rebuilt");
+        assert_eq!(
+            stored_key(&store),
+            path_key(track_path, case_insensitive),
+            "rebuild resolves the policy from the record again"
+        );
+        let raw = store
+            .get_track(&TrackId(track_path.to_string()))
+            .expect("track read")
+            .expect("track exists");
+        assert_eq!(
+            raw.id.0, track_path,
+            "raw path spelling was never rewritten"
+        );
+    }
+
+    #[test]
+    fn fingerprint_root_helpers_select_through_policy_key() {
+        let (_dir, mut store, _changes_rx) = open_store();
+        let case_insensitive = PathIdentityPolicy {
+            case_insensitive: true,
+            unicode_normalizing: false,
+        };
+        let mut music = record(
+            "lp-fp",
+            "Case Music",
+            "/Volumes/Case/Music",
+            LibraryPathKind::Removable,
+            VolumeIdentitySource::StableVolumeId,
+            case_insensitive,
+        );
+        music.identity_value = Some("vol-fp".to_string());
+        store
+            .save_library_path_records(&[music])
+            .expect("record save");
+        let inside = "/volumes/case/music/a.flac";
+        let sibling = "/volumes/case/music2/b.flac";
+        store
+            .apply_scan_batch(&[
+                library_track(inside, "A", None, "Case", None),
+                library_track(sibling, "B", None, "Sibling", None),
+            ])
+            .expect("tracks seed");
+        store
+            .apply_fingerprint_batch(&[
+                ready_fingerprint(inside, 1, 1, Some(1), b"aa"),
+                ready_fingerprint(sibling, 1, 1, Some(1), b"bb"),
+            ])
+            .expect("fingerprints seed");
+
+        let metadata = store
+            .fingerprint_metadata_under(std::path::Path::new("/VOLUMES/CASE/MUSIC"))
+            .expect("metadata under");
+        assert_eq!(metadata.len(), 1);
+        assert_eq!(metadata[0].path, TrackId(inside.to_string()));
+        assert_eq!(
+            store
+                .clear_under(std::path::Path::new("/Volumes/CASE/MUSIC"))
+                .expect("clear under"),
+            1,
+            "clear removes exactly the policy-matching root's rows"
+        );
+        assert!(
+            store
+                .fingerprint_metadata_under(std::path::Path::new("/volumes/case/music"))
+                .expect("cleared metadata")
+                .is_empty()
+        );
+        assert_eq!(
+            store
+                .fingerprint_metadata_under(std::path::Path::new("/volumes/case/music2"))
+                .expect("sibling metadata")
+                .len(),
+            1,
+            "the sibling root's fingerprint survives"
+        );
+    }
+
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one test seeds 100k rows and times every indexed folder operation plus the query plan"
+    )]
+    fn large_library_folder_reads_and_removal_stay_indexed_on_path_key() {
+        const TRACKS: usize = 100_000;
+        const FOLDERS: usize = 1_000;
+        const PER_FOLDER: usize = TRACKS / FOLDERS;
+        let (_dir, mut store, _changes_rx) = open_store();
+        let policy = PathIdentityPolicy::DEFAULT;
+        store
+            .save_library_path_records(&[record(
+                "lp-bench",
+                "Bench",
+                "/library",
+                LibraryPathKind::Local,
+                VolumeIdentitySource::LocalPath,
+                policy,
+            )])
+            .expect("record save");
+        let seed = Instant::now();
+        store
+            .with_connection(|conn| {
+                conn.execute_batch(
+                    "INSERT INTO artists(name, name_lower) VALUES ('Bench Artist', 'bench artist');
+                     INSERT INTO albums(album_artist, title, album_artist_lower, title_lower)
+                       VALUES ('Bench Artist', 'Bench Album', 'bench artist', 'bench album');",
+                )?;
+                conn.execute_batch("BEGIN IMMEDIATE;")?;
+                {
+                    let mut insert = conn.prepare(
+                        "INSERT INTO tracks(
+                            path, path_key, title, search_text,
+                            album_artist_key, album_title_key
+                         ) VALUES (?1, ?2, ?3, ?4, 'Bench Artist', 'Bench Album')",
+                    )?;
+                    for folder in 0..FOLDERS {
+                        for index in 0..PER_FOLDER {
+                            let path = format!("/library/{folder:04}/{index:03}.flac");
+                            let title = format!("Track {folder} {index}");
+                            insert.execute(rusqlite::params![
+                                path,
+                                path,
+                                title,
+                                title.to_lowercase()
+                            ])?;
+                        }
+                    }
+                }
+                conn.execute_batch("COMMIT;")?;
+                Ok(())
+            })
+            .expect("seeding 100k tracks works");
+        let seeded = seed.elapsed();
+        assert!(
+            seeded < Duration::from_secs(60),
+            "seeding 100k rows should stay bounded, took {seeded:?}"
+        );
+
+        let probe = std::path::Path::new("/library/0500");
+        let start = Instant::now();
+        assert!(store.folder_has_audio(probe).expect("folder probe"));
+        let elapsed = start.elapsed();
+        assert!(
+            elapsed < Duration::from_millis(250),
+            "folder_has_audio took {elapsed:?}"
+        );
+
+        let start = Instant::now();
+        assert_eq!(
+            store.folder_track_count(probe).expect("folder count"),
+            PER_FOLDER
+        );
+        let elapsed = start.elapsed();
+        assert!(
+            elapsed < Duration::from_millis(250),
+            "folder_track_count took {elapsed:?}"
+        );
+
+        let start = Instant::now();
+        let tree = store
+            .track_ids_in_folder_tree(probe)
+            .expect("subtree listing");
+        let elapsed = start.elapsed();
+        assert_eq!(tree.len(), PER_FOLDER);
+        assert!(
+            elapsed < Duration::from_millis(250),
+            "track_ids_in_folder_tree took {elapsed:?}"
+        );
+
+        let start = Instant::now();
+        let selected = store
+            .track_ids_under_root_policy(probe, policy)
+            .expect("relocation selection");
+        let elapsed = start.elapsed();
+        assert_eq!(selected.len(), PER_FOLDER);
+        assert!(
+            elapsed < Duration::from_millis(250),
+            "relocation selection took {elapsed:?}"
+        );
+
+        let root_key = path_key("/library/0500", policy);
+        let (lower, upper) = key_prefix_range(&root_key);
+        for sql in [
+            "SELECT path FROM tracks WHERE path_key = ?1 OR (path_key >= ?2 AND path_key < ?3)",
+            "SELECT COUNT(*) FROM tracks WHERE path_key = ?1 OR (path_key >= ?2 AND path_key < ?3)",
+            "DELETE FROM tracks WHERE path_key = ?1 OR (path_key >= ?2 AND path_key < ?3)",
+        ] {
+            let plan: Vec<String> = store
+                .with_connection(|conn| {
+                    let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;
+                    let rows = stmt
+                        .query_map(rusqlite::params![root_key, lower, upper], |row| {
+                            row.get::<_, String>(3)
+                        })?;
+                    rows.collect()
+                })
+                .expect("query plan reads");
+            assert!(
+                plan.iter()
+                    .any(|detail| detail.contains("idx_tracks_path_key")),
+                "membership query must use idx_tracks_path_key: {plan:?}"
+            );
+            assert!(
+                !plan.iter().any(|detail| detail.contains("SCAN tracks")),
+                "membership query must not scan tracks: {plan:?}"
+            );
+        }
+
+        let start = Instant::now();
+        let removed = store
+            .remove_library_path(std::path::Path::new("/library/0500"))
+            .expect("removal works");
+        let elapsed = start.elapsed();
+        assert_eq!(removed, PER_FOLDER);
+        assert!(
+            elapsed < Duration::from_millis(250),
+            "remove_library_path took {elapsed:?}"
+        );
+        assert!(!store.folder_has_audio(probe).expect("removed probe"));
+        let remaining: i64 = store
+            .with_connection(|conn| {
+                conn.query_row("SELECT COUNT(*) FROM tracks", [], |row| row.get(0))
+            })
+            .expect("counting remaining tracks");
+        assert_eq!(usize::try_from(remaining).unwrap(), TRACKS - PER_FOLDER);
+    }
 }

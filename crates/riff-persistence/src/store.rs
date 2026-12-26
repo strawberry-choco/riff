@@ -7,6 +7,7 @@
 
 use crate::errors::StoreError;
 use crate::fidelity::TrackFidelity;
+use crate::path_identity::PathIdentityPolicy;
 use crate::playlist::{Playlist, PlaylistId};
 use crate::rule::{RootBox, RuleBox, RuleChild, RuleValue};
 use crate::track::{Album, Artist, GenreCount, SmartPlaylistKind, Track, TrackId};
@@ -305,6 +306,65 @@ impl VolumeIdentitySource {
     }
 }
 
+/// How a Library Path is identified and what its paths mean.
+///
+/// The record is the durable registration behind a Library Path: a stable
+/// local id, its display label, the raw mount path it was last seen at, its
+/// path inside the volume, the volume kind and identity source, the path
+/// identity policy observed for the volume, the last-seen time, and whether
+/// it is forgotten. `last_mount_path` is the raw prefix authority for the
+/// Store; identity comparisons use the comparison key derived from
+/// `path_policy`, never raw equality.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LibraryPathRecord {
+    /// Stable local identifier, assigned when the record is first saved.
+    pub id: String,
+    /// User-facing display label (defaults to the last path component).
+    pub label: String,
+    /// The raw mount path the Store last saw the library root at. This is the
+    /// raw path-prefix authority for stored rows.
+    pub last_mount_path: PathBuf,
+    /// The relative path inside the volume (`""` for the volume root).
+    pub path_in_volume: String,
+    /// Whether the Library Path lives on local disk, removable media, or a
+    /// mounted network share.
+    pub kind: LibraryPathKind,
+    /// Where the volume identity comes from.
+    pub identity_source: VolumeIdentitySource,
+    /// The last-known volume identity value, when one is known.
+    pub identity_value: Option<String>,
+    /// The path identity policy observed for the volume.
+    pub path_policy: PathIdentityPolicy,
+    /// When the Library Path was last seen available.
+    pub last_seen: Option<SystemTime>,
+    /// A forgotten registration stays stored but is excluded from matching.
+    pub forgotten: bool,
+}
+
+impl LibraryPathRecord {
+    /// A local, path-only record for `path`, as a legacy path-only
+    /// registration backfills and as a first registration starts.
+    #[must_use]
+    pub fn local(path: PathBuf) -> Self {
+        let label = path.file_name().map_or_else(
+            || path.to_string_lossy().into_owned(),
+            |name| name.to_string_lossy().into_owned(),
+        );
+        Self {
+            id: String::new(),
+            label,
+            last_mount_path: path,
+            path_in_volume: String::new(),
+            kind: LibraryPathKind::Local,
+            identity_source: VolumeIdentitySource::LocalPath,
+            identity_value: None,
+            path_policy: PathIdentityPolicy::DEFAULT,
+            last_seen: None,
+            forgotten: false,
+        }
+    }
+}
+
 /// Age threshold for the Lost Gems smart playlist: tracks whose last play is
 /// older than this are considered forgotten gems worth resurfacing. Tracks
 /// that were never played qualify unconditionally ("unheard" includes
@@ -318,7 +378,11 @@ pub const LOST_GEMS_THRESHOLD: Duration = Duration::from_hours(2160);
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Settings {
     pub scalars: ScalarSettings,
-    /// Library root paths in registration order.
+    /// The durable Library Path records in registration order.
+    pub library_path_records: Vec<LibraryPathRecord>,
+    /// Library root paths in registration order: the active (non-forgotten)
+    /// `last_mount_path`s of `library_path_records`, kept in sync by the
+    /// store adapter on load and save.
     pub library_paths: Vec<PathBuf>,
     /// Per-path watch state; paths absent from this map default to
     /// [`WatchState::Disabled`].
@@ -353,7 +417,19 @@ pub trait SettingsStore {
     fn save_scalars(&mut self, scalars: &ScalarSettings) -> Result<(), StoreError>;
 
     /// Replace the library-path list as one small durable transaction.
+    ///
+    /// Legacy path-only callers: paths that already have a Library Path
+    /// record keep its id, label, kind, identity, and policy; new paths are
+    /// added as Local records; records for removed paths are deleted.
     fn save_library_paths(&mut self, paths: &[PathBuf]) -> Result<(), StoreError>;
+
+    /// Replace the whole Library Path record list as one small durable
+    /// transaction. Recomputes stored Track path keys when a record's path
+    /// identity policy changed.
+    fn save_library_path_records(
+        &mut self,
+        records: &[LibraryPathRecord],
+    ) -> Result<(), StoreError>;
 
     /// Replace the whole watch-state map as one small durable transaction.
     fn save_watch_states(
@@ -884,13 +960,28 @@ pub trait LibraryMutationStore {
     /// skipped. Returns the number of rows written.
     fn apply_replaygain_batch(&mut self, tracks: &[Track]) -> Result<usize, StoreError>;
 
+    /// Recompute the derived `path_key` of every stored Track from its raw
+    /// path under `policy` — the rebuild path for a policy change that
+    /// affects all rows. Returns the number of Track rows whose key changed.
+    fn recompute_track_path_keys(
+        &mut self,
+        policy: PathIdentityPolicy,
+    ) -> Result<usize, StoreError>;
+
+    /// Recompute the derived `path_key` of every stored Track from its raw
+    /// path, resolving each Track's policy from the Library Path records
+    /// (or the platform default for a path outside every record). Returns the
+    /// number of Track rows whose key changed.
+    fn rebuild_track_path_keys(&mut self) -> Result<usize, StoreError>;
+
     /// Remove everything belonging to the library root `root` as ONE
-    /// immediate durable transaction: exactly that root's tracks (byte-prefix
-    /// match on the track path), albums left without tracks, artists left
-    /// without albums, and the root's own `library_paths` record. Playlist
-    /// entries referencing removed tracks survive as dangling references and
-    /// stay listed until the files return. Returns the number of tracks
-    /// removed; an unknown root removes nothing.
+    /// immediate durable transaction: exactly that root's tracks (component-
+    /// boundary membership on the derived policy key, the same rule folder
+    /// reads use), albums left without tracks, artists left without albums,
+    /// the root's `library_path_records` row, and its `library_paths` row.
+    /// Playlist entries referencing removed tracks survive as dangling
+    /// references and stay listed until the files return. Returns the number
+    /// of tracks removed; an unknown root removes nothing.
     fn remove_library_path(&mut self, root: &std::path::Path) -> Result<usize, StoreError>;
 
     /// The maintenance wipe: delete the Library collection section's
@@ -1440,13 +1531,13 @@ pub trait LibraryQueryStore {
     fn album_tracks(&self, album_artist: &str, album_title: &str)
     -> Result<Vec<Track>, StoreError>;
 
-    /// Whether any stored Track lives under `folder` (component-wise path
-    /// prefix, exactly like the former in-memory `Path::starts_with` checks:
-    /// case-sensitive, and a sibling sharing a byte-prefix — `a` vs `ab` —
-    /// never matches). Backed by escaped SQL prefix matching over stored
-    /// track paths; there is no folder table. Separators are matched
-    /// literally, so callers pass consistently separated paths — what scan
-    /// joins and `Path::join` always produce.
+    /// Whether any stored Track lives under `folder` (component-boundary
+    /// membership on the derived path key under the policy resolved for
+    /// `folder` from the Library Path records — or the platform default
+    /// outside every record — so a sibling sharing a byte prefix, `a` vs
+    /// `ab`, never matches and case/Unicode rules follow the volume policy).
+    /// Backed by the indexed derived key beside each stored Track path; there
+    /// is no folder table.
     fn folder_has_audio(&self, folder: &std::path::Path) -> Result<bool, StoreError>;
 
     /// Whether any stored Track under `folder` matches the search query
@@ -1471,10 +1562,10 @@ pub trait LibraryQueryStore {
     /// first, then filename — the former in-memory direct-listing order.
     fn tracks_in_folder(&self, folder: &std::path::Path) -> Result<Vec<Track>, StoreError>;
 
-    /// How many tracks live under `folder` (component-wise path prefix, the
-    /// same membership as [`Self::track_ids_in_folder_tree`]) — the
-    /// per-music-folder count the Settings Library pane shows
-    /// (design-handoff issue 05).
+    /// How many tracks live under `folder` (component-boundary membership on
+    /// the derived policy key, the same membership as
+    /// [`Self::track_ids_in_folder_tree`]) — the per-music-folder count the
+    /// Settings Library pane shows (design-handoff issue 05).
     fn folder_track_count(&self, folder: &std::path::Path) -> Result<usize, StoreError>;
 
     /// The last completed full library scan's summary — when it finished and

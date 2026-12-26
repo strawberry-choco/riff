@@ -15,7 +15,7 @@
 //! the runtime; the frontend only diff-commits.
 //!
 //! Scalars only: Library Paths and Watch States are structural preferences
-//! with their own single mutation sites (`save_library_paths` /
+//! with their own single mutation sites (`save_library_path_records` /
 //! `save_watch_states`), not part of the scalar diff.
 //!
 //! The enum↔store-code maps (`RepeatMode` ↔ 0/1/2, the appearance mode ↔

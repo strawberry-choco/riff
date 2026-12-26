@@ -34,13 +34,69 @@ use crate::app::scan_service::{ScanService, Scans};
 use crate::app::state::{LibraryStatus, WatchState};
 use crate::app::store::{Settings, SettingsStore};
 use crate::app::traits::FilesystemWatch;
-use riff_persistence::store::LibraryMutationStore;
+use riff_library::domain::path_identity::{is_within, path_key};
+use riff_persistence::path_identity::PathIdentityPolicy;
+use riff_persistence::store::{LibraryMutationStore, LibraryPathRecord};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+/// The path identity policy a Local registration starts with: the adapter's
+/// platform default (case-insensitive on Windows and macOS, normalizing on
+/// macOS, exact bytes elsewhere). The record keeps this policy until a volume
+/// observation updates it, so registration never depends on raw path
+/// equality. This mirrors `riff_infra::store::platform_default_policy`; the
+/// backend's app layer cannot name riff-infra, so the two-rule cfg lives here
+/// beside the only app-layer caller.
+fn platform_default_policy() -> PathIdentityPolicy {
+    #[cfg(target_os = "windows")]
+    {
+        PathIdentityPolicy {
+            case_insensitive: true,
+            unicode_normalizing: false,
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        PathIdentityPolicy {
+            case_insensitive: true,
+            unicode_normalizing: true,
+        }
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        PathIdentityPolicy::DEFAULT
+    }
+}
+
+/// A stable local id for a newly registered root, derived from its spelling.
+fn record_id_for(path: &Path) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    path.to_string_lossy().hash(&mut hasher);
+    format!("lp-{:016x}", hasher.finish())
+}
+
+/// Whether `record` names `root` by raw spelling or by policy-key equality
+/// under the record's own policy.
+fn record_matches_root(record: &LibraryPathRecord, root: &Path) -> bool {
+    if record.last_mount_path == root {
+        return true;
+    }
+    let record_text = record.last_mount_path.to_string_lossy();
+    let root_text = root.to_string_lossy();
+    path_key(&record_text, record.path_policy) == path_key(&root_text, record.path_policy)
+}
 
 /// The registered roots and their session-held facts.
 #[derive(Default)]
 pub struct LibraryPaths {
+    /// The durable Library Path records, in registration order. Forgotten
+    /// records stay here (excluded from matching and from `paths()`).
+    records: Vec<LibraryPathRecord>,
+    /// The active (non-forgotten) raw mount paths in registration order — the
+    /// legacy path-keyed view of `records`, kept in sync on every mutation so
+    /// `paths()` and every path-keyed read keep their signatures.
     paths: Vec<PathBuf>,
     /// Per-root Readiness as the scan worker last reported it. A slot this
     /// module exposes, not a value it computes.
@@ -77,6 +133,24 @@ impl LibraryPaths {
     #[must_use]
     pub fn paths(&self) -> &[PathBuf] {
         &self.paths
+    }
+
+    /// The durable Library Path records, in registration order — including
+    /// forgotten records, which are excluded from `paths()` and matching.
+    #[must_use]
+    pub fn records(&self) -> &[LibraryPathRecord] {
+        &self.records
+    }
+
+    /// Rebuild the legacy active-path cache from the records: non-forgotten
+    /// records' raw last-mount paths in registration order.
+    fn sync_paths(&mut self) {
+        self.paths = self
+            .records
+            .iter()
+            .filter(|record| !record.forgotten)
+            .map(|record| record.last_mount_path.clone())
+            .collect();
     }
 
     /// The root's persisted Watch choice, defaulting to `Disabled`.
@@ -132,33 +206,70 @@ impl LibraryPaths {
 
     // --- Mutations: the only way in ----------------------------------------
 
-    /// Register a root: it enters the list with an empty Readiness slot and
-    /// the path list is committed. A store failure is logged, not fatal — the
-    /// session keeps working and the next save writes the list again.
+    /// Register a root as a Local Library Path record: it enters the list
+    /// with an empty Readiness slot, a stable local id, a label, the platform
+    /// default path identity policy, local-path identity, and the current
+    /// last-seen stamp. The record list is committed in one write; a store
+    /// failure is logged, not fatal — the session keeps working and the next
+    /// save writes the list again.
     ///
-    /// Registering starts no Library Scan and no watcher: the screen that
-    /// accepts a path requests the scan, and following a root is a separate
-    /// choice.
+    /// Deduplication uses the path identity policy key, not raw equality, so
+    /// adding `Music` beside `music` on a case-insensitive volume does not
+    /// create a second Library Path. A matching forgotten record is
+    /// re-activated rather than duplicated (the raw last-mount path is
+    /// unique). Registering starts no Library Scan and no watcher: the screen
+    /// that accepts a path requests the scan, and following a root is a
+    /// separate choice.
     pub fn register(&mut self, path: PathBuf, settings: &mut dyn SettingsStore) {
         let canonical = std::fs::canonicalize(&path).unwrap_or(path);
-        if self.paths.contains(&canonical) {
+        let policy = platform_default_policy();
+        let canonical_text = canonical.to_string_lossy();
+        if let Some(index) = self.records.iter().position(|record| {
+            path_key(
+                &record.last_mount_path.to_string_lossy(),
+                record.path_policy,
+            ) == path_key(&canonical_text, record.path_policy)
+        }) {
+            if !self.records[index].forgotten {
+                return;
+            }
+            let reactivated_path = {
+                let record = &mut self.records[index];
+                record.forgotten = false;
+                record.path_policy = policy;
+                record.last_seen = Some(SystemTime::now());
+                record.last_mount_path.clone()
+            };
+            self.sync_paths();
+            self.statuses.entry(reactivated_path).or_default();
+            if let Err(e) = settings.save_library_path_records(&self.records) {
+                tracing::warn!("Failed to save library path records: {e}");
+            }
             return;
         }
-        self.paths.push(canonical.clone());
+        let mut record = LibraryPathRecord::local(canonical.clone());
+        record.id = record_id_for(&canonical);
+        record.path_policy = policy;
+        record.last_seen = Some(SystemTime::now());
+        self.records.push(record);
+        self.sync_paths();
         self.statuses.entry(canonical).or_default();
-        if let Err(e) = settings.save_library_paths(&self.paths) {
-            tracing::warn!("Failed to save library paths: {e}");
+        if let Err(e) = settings.save_library_path_records(&self.records) {
+            tracing::warn!("Failed to save library path records: {e}");
         }
     }
 
-    /// Retire a root, and with it all five of its facts: the list entry, the
-    /// Readiness slot, the Watch State, the live watcher, and the store rows.
-    /// The other edge of that fact-set is [`Self::hydrate`].
+    /// Retire a root, and with it all five of its facts: its Library Path
+    /// record (and legacy path row), the Readiness slot, the Watch State, the
+    /// live watcher, and the store rows. The other edge of that fact-set is
+    /// [`Self::hydrate`].
     ///
-    /// The two settings writes happen in this order — paths, then Watch
-    /// States — so the state a crash can leave is "a Watch State with no
-    /// path", which the next save rewrites away, rather than "a path that lost
-    /// its Watch State".
+    /// The record is matched by raw spelling or policy key, so retiring a root
+    /// spelled with different case/separators still removes its record and
+    /// session slots. The two settings writes happen in this order — records
+    /// (whose save also syncs `library_paths`), then Watch States — so the
+    /// state a crash can leave is "a Watch State with no path", which the next
+    /// save rewrites away, rather than "a path that lost its Watch State".
     pub fn retire(
         &mut self,
         root: &Path,
@@ -168,13 +279,30 @@ impl LibraryPaths {
         if let Err(e) = mutations.remove_library_path(root) {
             tracing::error!("Failed to remove {root:?} from store: {e}");
         }
+        let matched = self
+            .records
+            .iter()
+            .position(|record| record_matches_root(record, root));
+        let mut stored_path = None;
+        if let Some(index) = matched {
+            let record = self.records.remove(index);
+            if record.last_mount_path != root {
+                stored_path = Some(record.last_mount_path);
+            }
+        }
         self.stop_watching(root);
-        self.paths.retain(|path| path != root);
         self.statuses.remove(root);
         self.watch_states.remove(root);
+        if let Some(path) = stored_path {
+            self.stop_watching(&path);
+            self.statuses.remove(&path);
+            self.watch_states.remove(&path);
+        }
+        self.sync_paths();
+        self.paths.retain(|path| path != root);
 
-        if let Err(e) = settings.save_library_paths(&self.paths) {
-            tracing::warn!("Failed to save library paths: {e}");
+        if let Err(e) = settings.save_library_path_records(&self.records) {
+            tracing::warn!("Failed to save library path records: {e}");
         }
         if let Err(e) = settings.save_watch_states(&self.watch_states) {
             tracing::warn!("Failed to save watch states: {e}");
@@ -237,16 +365,37 @@ impl LibraryPaths {
     /// choice; the fresh verdict is live session state, and re-recording a
     /// diagnostic on every launch would turn a Warning into a habit.
     pub fn hydrate(&mut self, loaded: &Settings) {
-        if !loaded.library_paths.is_empty() {
-            for path in &loaded.library_paths {
-                let status = if path.exists() {
-                    LibraryStatus::Idle
-                } else {
-                    LibraryStatus::Unavailable
-                };
-                self.statuses.insert(path.clone(), status);
+        // Records are the authority when present; legacy Settings carrying
+        // only the path list (or a test literal without records) hydrate as
+        // Local records with the platform default policy.
+        let mut records: Vec<LibraryPathRecord> = if loaded.library_path_records.is_empty() {
+            loaded
+                .library_paths
+                .iter()
+                .map(|path| {
+                    let mut record = LibraryPathRecord::local(path.clone());
+                    record.id = record_id_for(path);
+                    record.path_policy = platform_default_policy();
+                    record
+                })
+                .collect()
+        } else {
+            loaded.library_path_records.clone()
+        };
+        for record in &mut records {
+            if record.id.is_empty() {
+                record.id = record_id_for(&record.last_mount_path);
             }
-            self.paths.clone_from(&loaded.library_paths);
+        }
+        self.records = records;
+        self.sync_paths();
+        for path in &self.paths {
+            let status = if path.exists() {
+                LibraryStatus::Idle
+            } else {
+                LibraryStatus::Unavailable
+            };
+            self.statuses.insert(path.clone(), status);
         }
         for index in 0..self.paths.len() {
             let root = self.paths[index].clone();
@@ -358,12 +507,20 @@ impl LibraryPaths {
     fn find_library_path(&self, changed_path: &Path) -> Option<PathBuf> {
         let canonical =
             std::fs::canonicalize(changed_path).unwrap_or_else(|_| changed_path.to_path_buf());
+        let canonical_text = canonical.to_string_lossy();
         self.paths
             .iter()
             .find(|root| {
                 let root = root.as_path();
-                matches!(self.watch_states.get(root), Some(WatchState::Enabled))
-                    && canonical.starts_with(root)
+                if !matches!(self.watch_states.get(root), Some(WatchState::Enabled)) {
+                    return false;
+                }
+                let policy = self
+                    .records
+                    .iter()
+                    .find(|record| record.last_mount_path == root)
+                    .map_or_else(platform_default_policy, |record| record.path_policy);
+                is_within(&root.to_string_lossy(), &canonical_text, policy)
             })
             .cloned()
     }

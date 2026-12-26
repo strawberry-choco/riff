@@ -273,7 +273,18 @@ impl LeftTab {
             }
         }
         for tab in Self::ALL {
-            if !order.contains(&tab) {
+            if order.contains(&tab) {
+                continue;
+            }
+            // The new Flagged tab joins the default rail just before
+            // Settings: an older stored order that already names Settings
+            // keeps its arrangement and gains the tab in that slot instead
+            // of after Settings.
+            if tab == Self::Flagged
+                && let Some(at) = order.iter().position(|known| *known == Self::Settings)
+            {
+                order.insert(at, tab);
+            } else {
                 order.push(tab);
             }
         }
@@ -496,7 +507,6 @@ impl NavView {
             .and_then(OpenedList::as_custom_list)
             .cloned()
     }
-
 }
 
 /// Re-read the Library session's view fields into the nav mirror — the write a

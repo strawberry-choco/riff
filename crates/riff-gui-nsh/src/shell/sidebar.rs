@@ -245,6 +245,9 @@ pub fn pane(model: Stored<UiModel>, state: UiState, focus: Focus) -> AnyElement 
         LeftTab::Duplicates => {
             crate::screens::duplicate_tracks::pane(model, state, focus).into_element()
         }
+        LeftTab::Flagged => {
+            crate::screens::library::flagged::pane(model, state, focus).into_element()
+        }
         LeftTab::Settings => settings_pane(model, state, focus).into_element(),
     }
 }
@@ -883,8 +886,12 @@ mod tests {
             .into(),
             last_scan: None,
         };
-        let library = library_rows(&view, false);
-        assert_eq!(library.len(), 5, "Simple mode keeps the five browse rows");
+        let library = library_rows(&view);
+        assert_eq!(
+            library.len(),
+            5,
+            "the Library pane keeps its five browse rows"
+        );
         assert_eq!(library[0].count, Some(50_000));
         assert_eq!(library[3].count, Some(9));
         assert_eq!(library[4].count, Some(2));

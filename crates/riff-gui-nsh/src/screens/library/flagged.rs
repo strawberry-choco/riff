@@ -54,6 +54,197 @@ pub fn coverage_line(coverage: &FidelityCoverage) -> String {
     )
 }
 
+/// The Fidelity pass coverage line: `No tracks in the library` when empty,
+/// otherwise analyzed (`ready + silent`) of total with failed and flagged
+/// counts beside it. A failed Track counts in both numbers: its analysis
+/// failed and the pass flagged it.
+fn fidelity_coverage_line(coverage: &FidelityCoverage) -> String {
+    if coverage.total == 0 {
+        return "No tracks in the library".to_owned();
+    }
+    format!(
+        "{} of {} tracks analyzed \u{b7} {} failed \u{b7} {} flagged",
+        format_count(coverage.ready + coverage.silent),
+        format_count(coverage.total),
+        format_count(coverage.failed),
+        format_count(coverage.flagged)
+    )
+}
+
+/// Group a count's digits in thousands with commas.
+pub(crate) fn format_count(value: usize) -> String {
+    let digits = value.to_string();
+    let len = digits.len();
+    let mut out = String::with_capacity(len + len / 3);
+    for (index, ch) in digits.chars().enumerate() {
+        if index > 0 && (len - index).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+/// The Flagged Tracks left pane: the library-wide Fidelity pass's status and
+/// run controls moved out of Settings, so starting, cancelling and watching
+/// a pass sits beside the list it fills.
+pub(crate) fn pane(model: Stored<UiModel>, state: UiState, _focus: Focus) -> impl IntoElement {
+    let palette = state.palette;
+    crate::shell::sidebar::pane_shell(
+        palette,
+        "flagged-pane",
+        scroll()
+            .flex_1()
+            .flex_col()
+            .gap(px(tokens::SPACE_LG))
+            .test_id("left-pane-rows")
+            .child(dynamic(move || {
+                view()
+                    .w_full()
+                    .test_id("flagged-fidelity")
+                    .child(fidelity_pass_card(model, state))
+                    .into_element()
+            })),
+    )
+}
+
+/// The library-wide Fidelity Pass: what it measures, how much of the Library
+/// is measured, and its run controls. Moved from Settings → Advanced to the
+/// Flagged Tracks pane; the inner test ids stay stable for the pass itself.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one card builder holds the coverage, toggles and pass controls"
+)]
+fn fidelity_pass_card(model: Stored<UiModel>, state: UiState) -> AnyElement {
+    let palette = state.palette;
+    let coverage = move || {
+        let _ = state.fidelity_revision.get();
+        let _ = state.library_revision.get();
+        model.with(|m| m.rt.session_views.fidelity_coverage())
+    };
+    let fidelity_prefs = move || {
+        let _ = state.settings.get();
+        model.with(|m| m.rt.library.lock_or_recover().fidelity_prefs)
+    };
+    let progress = move || {
+        let (done, total) = state.fidelity_progress.get();
+        if total == 0 {
+            String::new()
+        } else {
+            format!("{done}/{total}")
+        }
+    };
+    let running = move || {
+        let _ = state.fidelity_progress.get();
+        model.with(|m| m.rt.fidelity.is_running())
+    };
+    section(
+        state,
+        "settings-advanced-fidelity",
+        "Fidelity pass",
+        [
+            view()
+                .py(px(tokens::SPACE_SM))
+                .child(
+                    text(
+                        "Measure the library's audio and record what it contains. \
+                         Never changes your files.",
+                    )
+                    .role_label()
+                    .text_color(move || palette.get().ink_3),
+                )
+                .into_element(),
+            dynamic(move || {
+                let line = fidelity_coverage_line(&coverage());
+                text(line)
+                    .role_label()
+                    .text_color(move || palette.get().ink_3)
+                    .test_id("settings-fidelity-coverage")
+                    .into_element()
+            })
+            .into_element(),
+            toggle_row(
+                state,
+                "settings-fidelity-after-scan",
+                "Analyze after every scan",
+                "Start a library-wide pass after a completed scan.",
+                move || fidelity_prefs().analyze_after_scan,
+                move |on| {
+                    model.with(|m| {
+                        m.rt.library
+                            .lock_or_recover()
+                            .fidelity_prefs
+                            .analyze_after_scan = on;
+                    });
+                },
+            )
+            .into_element(),
+            toggle_row(
+                state,
+                "settings-fidelity-force",
+                "Re-analyze analyzed tracks",
+                "Ignore stored passports and analyze everything again.",
+                move || state.fidelity_force.get(),
+                move |on| state.fidelity_force.set(on),
+            )
+            .into_element(),
+            view()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .gap(px(tokens::SPACE_MD))
+                .py(px(tokens::SPACE_SM))
+                .child(action_row(
+                    state,
+                    "settings-fidelity-start",
+                    "Start pass",
+                    move || start_fidelity_pass(model, state),
+                ))
+                .child(action_row(
+                    state,
+                    "settings-fidelity-cancel",
+                    "Cancel pass",
+                    move || model.with(|m| m.rt.fidelity.cancel()),
+                ))
+                .child(
+                    text(progress)
+                        .role_label()
+                        .text_color(move || palette.get().ink_3)
+                        .test_id("settings-fidelity-progress"),
+                )
+                .children(running().then(|| {
+                    text("Running")
+                        .role_label()
+                        .text_color(move || palette.get().brand_ink)
+                }))
+                .into_element(),
+            dynamic(move || {
+                let Some(status) = state.fidelity_status.get() else {
+                    return view().into_element();
+                };
+                view()
+                    .pb(px(tokens::SPACE_SM))
+                    .child(status_line(
+                        palette,
+                        Some(status),
+                        "settings-fidelity-status",
+                    ))
+                    .into_element()
+            })
+            .into_element(),
+        ],
+    )
+    .into_element()
+}
+
+/// Submit a library-wide Fidelity pass with the session-only force switch.
+fn start_fidelity_pass(model: Stored<UiModel>, state: UiState) {
+    let force = state.fidelity_force.get_untracked();
+    model.with(|m| {
+        m.rt.fidelity.submit(FidelityCommand::LibraryWide { force });
+    });
+}
+
 /// The stage: the coverage header over the listing, beside the inspector.
 /// The screen's own refresh effect rides the two generation signals and the
 /// pump's revision bump — opening, a tab return, a committed Passport batch
@@ -190,18 +381,9 @@ fn empty_block(model: Stored<UiModel>, state: UiState) -> AnyElement {
             "No Tracks analyzed yet",
             || "Run a Fidelity pass to analyze the library.".to_owned(),
             move || {
-                crate::screens::settings::action_row(
-                    state,
-                    "flagged-open-settings",
-                    "Open Settings",
-                    move || {
-                        crate::shell::tool_tabs::open_settings(
-                            model,
-                            state,
-                            Some(crate::model::SettingsPage::Advanced),
-                        );
-                    },
-                )
+                primary_row(state, "flagged-start-pass", "Start pass", move || {
+                    start_fidelity_pass(model, state);
+                })
                 .into_element()
             },
         )

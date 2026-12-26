@@ -14,8 +14,8 @@ use std::time::Duration;
 
 use crossbeam_channel::unbounded;
 use nsh_base::button;
-use nsh_core::prelude::*;
 use nsh_core::NodeId;
+use nsh_core::prelude::*;
 use nsh_engine::{EngineConfig, Root};
 use nsh_testing::Headless;
 use riff_backend::app::StubThumbnailCache;
@@ -519,54 +519,11 @@ fn the_flagged_tab_ignores_advanced_mode() {
     let mut app = start_probe();
     open_flagged(&mut app);
     app.press("id:probe-advanced-off").unwrap();
-    // The Library tab's own listing takes the stage back and the row
-    // leaves the pane; the open slot itself keeps the review remembered,
-    // so re-enabling Advanced mode brings it back.
-    app.wait_for("id:track-list").unwrap();
-    app.wait_for_gone("id:nav-flagged-tracks", Duration::from_secs(5))
-        .unwrap();
-
-    // The traversal shape agrees with the stage the fallback paints: the
-    // open Flagged slot with Advanced mode off is no flagged stage, so
-    // stepping into the stage lands the cursor on the flat listing's rows
-    // — never a flagged row the stage does not paint.
-    app.wait_for("id:track-row").unwrap();
-    // Properties opens before the walk so the Enter readout is the
-    // selection's, not the pane's own placeholder.
-    app.press("id:rail-tab-properties").unwrap();
-    app.wait_for("id:inspector").unwrap();
-    let borders = border_observer(&mut app);
-    let ring = ring_color(riff_gui_nsh::theme::Palette::dark());
-    // Twelve Downs from nothing: the eleven chrome slots (Stop is
-    // Advanced-only and no toast stands) then the left rail's first tab.
-    for _ in 0..=11 {
-        app.press_key("down").unwrap();
-    }
-    app.press_key("right").unwrap();
-    app.press_key("right").unwrap();
-    let first_row = app
-        .screen()
-        .id("id:track-list >> id:track-row >> nth=0")
-        .expect("the flat listing's first row is the cursor's landing");
-    assert_eq!(
-        top_border(&borders, first_row),
-        ring,
-        "the traversal lands on the flat listing's row, never a flagged row"
-    );
-    // Enter on the focused row keeps the flat listing's own select verb:
-    // the row's selected band paints and Properties reads the selection.
-    app.press_key("enter").unwrap();
-    app.wait_for("id:inspector >> text:Probe Alpha").unwrap();
-    assert!(
-        app.screen()
-            .view_style("id:track-list >> id:track-row >> nth=0")
-            .unwrap()
-            .is_some_and(|style| style.background_color.is_some()),
-        "Enter on the focused flat row selects it"
-    );
-
-    // Re-enabling Advanced mode restores the review that stayed open:
-    // same stage, same `OpenedList::Flagged`.
+    // Advanced mode gates only the two relocated Smart Lists; the Flagged
+    // tab and its stage stay put.
+    app.wait_for("id:flagged-stage").unwrap();
+    app.wait_for("id:flagged-tracks")
+        .unwrap_or_else(|error| panic!("{error}"));
     app.press("id:probe-advanced-on").unwrap();
     app.wait_for("id:flagged-stage").unwrap();
 }

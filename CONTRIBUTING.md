@@ -1,6 +1,6 @@
 # Contributing to riff
 
-Thanks for helping. riff is a lightweight, offline-first desktop music player written in Rust with the nsh UI stack, and a contribution can be any size — a bug report, a one-line fix, a test, or a feature. Bug reports and feature requests go to [the issue tracker](https://github.com/strawberry-choco/riff/issues).
+Thanks for helping. riff is a lightweight, offline-first desktop collection manager and player for large local music libraries, written in Rust with the nsh UI stack, and a contribution can be any size — a bug report, a one-line fix, a test, or a feature. Bug reports and feature requests go to [the issue tracker](https://github.com/strawberry-choco/riff/issues).
 
 This file is a starting point, not a manual. The detail lives in [`docs/`](docs/README.md), which indexes every document in the repository. Two of them matter most before you write code: [docs/engineering/contributing.md](docs/engineering/contributing.md) (how to orient yourself, the crate architecture, and the rules a change must respect) and [docs/engineering/coding-standards.md](docs/engineering/coding-standards.md) (layering rules, lint configuration, and the implementation gotchas that trip contributors up).
 
@@ -89,4 +89,4 @@ One cost of the replay is accepted knowingly: every commit receives a new SHA wh
 
 ## Scope
 
-riff is offline-only, and that is a design decision rather than a limitation to be lifted later. Features that would require a server, an account, or any network call are out of scope — including online metadata or artwork lookup, streaming, and cloud sync. [docs/product/decisions/001-offline-first.md](docs/product/decisions/001-offline-first.md) records why. If you have an idea that needs a network, open an issue and argue the design first rather than a pull request.
+riff makes no network calls in v1 and keeps everything local: no accounts, no telemetry, no cloud sync, no online metadata or artwork lookup, no streaming. The roadmap lists two future exceptions to design carefully if they are ever built — an explicit, user-triggered online tagging tool (MusicBrainz/Discogs lookups) and possibly streaming later. [docs/product/decisions/001-offline-first.md](docs/product/decisions/001-offline-first.md) records the offline-first decision. If you have an idea that needs a network, open an issue and argue the design first rather than a pull request.

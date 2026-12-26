@@ -1,28 +1,48 @@
-# riff
+# Overview
 
-riff is a lightweight, offline-first desktop music player written in Rust. It plays the audio files you already own — MP3, AAC, Opus, FLAC, OGG Vorbis, and WAV — directly from your local disks, with no account, no cloud, and no network access required. It ships as a single binary built from a Cargo workspace, runs on Linux, Windows, and macOS, and is designed to start fast, stay out of the way, and treat your file system as the source of truth.
+riff is a quiet, offline-first desktop collection manager for large local audio collections. It is built for hoarders and archivers — people who keep tens of thousands to a million tracks across internal drives, external disks and a NAS, and who need to know what they actually have, trust it, and keep it in order. It is written in Rust, runs on Linux, Windows and macOS, and renders through the nsh UI stack.
 
-## Overview
+## What riff does
 
-riff is a player for local music collections. You point it at one or more folders, such as your main music directory, an external SSD, or a mounted NAS share, and it scans them, reads the tags, resolves the cover art, and gives you a fast, searchable library. Playback runs on a dedicated audio thread with standard transport controls, a queue, shuffle and repeat, and cover art display. A system tray icon lets it keep playing while the window is hidden.
+riff points at one or more Library Paths, imports the collection into a local SQLite database — the Application Store — and works from that record. The collection-manager direction is built in three stages, in this order:
 
-Everything happens on your machine. The library, playlists, and settings live in one embedded SQLite database — the Application Store (`riff.sqlite3`) — in your local data directory. Nothing is uploaded, nothing is fetched, and nothing is sent out. If you disconnect the network cable, riff behaves exactly the same as it did before.
+1. **Catalog + audit (v1).** Index the collection into the Store, verify what is there, and surface what is wrong or uncertain: Fidelity Passports and Flagged Tracks for transcodes, upscales, inflated bit depth and measured faults; acoustic Duplicate Groups for recordings that exist more than once; gaps and suspicious tags. Search and browse the whole library at scale.
+2. **Cleanup.** Resolve duplicates, repair tags, rename and move files — each action explicit, previewed and reversible.
+3. **Daily cockpit.** Make riff the place the collection is browsed, organised and played day to day.
 
-## Design Philosophy
+The full local player stays inside riff: playback, the queue, playlists and ReplayGain remain, but manager surfaces lead and player features are not a priority.
 
-**Offline-first, by definition.** riff is not "cloud-capable but works offline" — it is offline, full stop. There is no streaming, no online metadata lookup, no telemetry, and no synchronization service. Your collection, your tags, and your cover art are the entire data model. This keeps the app simple, predictable, and private: there is no server to depend on, no API to break, and no account to leak.
+## The Store is the source of truth
 
-**Your files are the library.** riff does not import, copy, or reorganize your music. It indexes what is on disk and remembers that index in the Application Store so the next launch is instant. Remove a library path and the index entries go away; your files are never touched. Edit your tags or drop a new album into a watched folder, and riff picks the change up on the next scan.
+Everything riff knows about a collection lives in the Application Store (`riff.sqlite3`): descriptive metadata and derived data alike — ReplayGain values, Fidelity Passport findings, fingerprints, duplicate edges, play history, playlists and settings. File tags are an import source when a file is first cataloged and an explicit export target when the user asks for a write. After import, tag changes made to a file outside riff surface as **drift** for review; they are never silently re-imported. Audio files are read-only unless the user explicitly asks for a write (ADR 0024).
 
-**Lightweight by construction.** One binary, immediate-mode UI, and a workspace that keeps the core logic in pure-Rust crates. The Application Store means the library is browsable on the first frame of a launch instead of re-walking the disk on every start. Decoding streams packet by packet rather than loading whole files into memory, and cover art is decoded on a background thread, with each display size kept as a Thumbnail on disk so a relaunch does not re-decode the album.
+Because user metadata can exist only in the Store, backing up, exporting and restoring the Store is part of the safety contract: Clear Library removes data that may exist nowhere else.
 
-**Cross-platform without cutting features.** The core experience of scanning, browsing, and playing is identical everywhere. Platform integration is adapted rather than faked: macOS and Windows get a native folder picker; Linux gets a plain text path input. All three desktops get the system tray. On GNOME, the tray needs the AppIndicator extension.
+## Scale and topology
 
-## Who It's For
+- ~100k–1M tracks and 5–20 TB, across internal drives, external/removable drives and a NAS.
+- Some volumes are offline when riff runs; their cataloged Tracks stay visible as offline / last-seen rather than disappearing.
+- One machine, one user. Windows, macOS and Linux are all first-class from day one.
+- Removable-drive support is planned for later: like digiKam, one DB stored on the removable drive itself — caches only — while the main Store stays authoritative.
 
-riff is for people who have a real music collection on disk and want a fast, quiet, respectful player for it. The [personas document](./personas.md) describes the target users in detail: the collector with music spread across several drives, the minimalist who wants a small fast player with no cloud dependencies, and the archivist who needs lossless formats and metadata to be treated with care.
+## Design philosophy
 
-## What riff Is Not
+**The Store is the record; files are inputs and explicit outputs.** Anything riff knows can be backed up, exported and audited without touching an audio file.
 
-Setting expectations is as important as listing features. The complete list of what riff deliberately does not do — and why each item is deferred rather than forgotten — is in [./features.md](./features.md#deferred--future).
+**Nothing writes audio files unless asked.** Scans, measurements, analysis passes and in-app edits never touch the files as a side effect; writing tags back is an explicit export.
 
+**Evidence, not verdicts.** Fidelity findings are facts and `Possible` provenance readings — no score, no confidence colour, no `fake` label. A clean spectrum is not a certificate of lossless provenance.
+
+**The collection can be broken and the interface must not flinch.** Missing files, absent art, half-populated tags, bad encodes and offline disks are normal input; degrading gracefully is part of the feature.
+
+**Offline-first, by default.** No network calls in v1: no streaming, no online lookups, no telemetry. The online tagging tool (MusicBrainz/Discogs lookups) is on the future list; streaming is not in the plan for now.
+
+**Quiet, fast, restrained.** Launch lands on a browsable library, not a spinner, and the interface stays out of the way.
+
+## Who riff is for
+
+riff is for hoarders and archivers with large local collections; the [personas document](./personas.md) describes them. The collector/audiophile and the archivist sharpen the boundary. riff is a personal project with no business model.
+
+## What riff is not (v1)
+
+The complete list of what is deliberately deferred is in [./features.md](./features.md#deferred--future) and the work order in [./roadmap.md](./roadmap.md): no streaming, no online tagging tool yet, no multi-user/server/mobile, no institutional preservation suite, no new player-feature investment, no monetisation.

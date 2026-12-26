@@ -1,6 +1,6 @@
 # Development Setup
 
-This guide gets a new contributor from a fresh machine to a running build of riff. riff is a lightweight, offline-first desktop music player written in Rust. Its frontend renders through the nsh UI stack (ADR 0022). It is a Cargo workspace with no code-generation step and, apart from the nsh frontend's platform features (noted under [Notes](#notes)), no feature flags, so the setup is deliberately minimal: install a recent Rust toolchain, clone the repository, and run `cargo`.
+This guide gets a new contributor from a fresh machine to a running build of riff. riff is a lightweight, offline-first desktop collection manager and player written in Rust. Its frontend renders through the nsh UI stack (ADR 0022). It is a Cargo workspace with no code-generation step and, apart from the nsh frontend's platform features (noted under [Notes](#notes)), no feature flags, so the setup is deliberately minimal: install a recent Rust toolchain, clone the repository, and run `cargo`.
 
 ## Prerequisites
 

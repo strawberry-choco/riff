@@ -1,6 +1,6 @@
 # Contributing to riff
 
-Thank you for considering a contribution to riff, a lightweight, offline-first desktop music player written in Rust. This guide explains how to orient yourself in the codebase, the rules your change must respect, and the checklist to run through before opening a pull request. For the environment setup and the exact commands, see [development-setup.md](./development-setup.md); for the reasoning behind the conventions, see [coding-standards.md](./coding-standards.md).
+Thank you for considering a contribution to riff, a lightweight, offline-first desktop collection manager and player written in Rust. This guide explains how to orient yourself in the codebase, the rules your change must respect, and the checklist to run through before opening a pull request. For the environment setup and the exact commands, see [development-setup.md](./development-setup.md); for the reasoning behind the conventions, see [coding-standards.md](./coding-standards.md).
 
 ## Getting Oriented
 

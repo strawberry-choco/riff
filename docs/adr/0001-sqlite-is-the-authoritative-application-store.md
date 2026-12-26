@@ -3,7 +3,7 @@
 **Status**: Accepted
 **Date**: 2026-08-22
 
-The former design persisted a non-authoritative Library Cache and Playlists as whole-file JSON snapshots rewritten on each save, which lost all uncommitted work on corruption or exit and made frequent durable writes expensive. We will use an embedded SQLite database through `rusqlite` as the authoritative **Application Store** for the Library, user Playlists, and Settings, committing one transaction per logical change (scans may batch adjacent track changes). This supersedes [ADR 004: Library Cache as JSON File](../product/decisions/004-library-cache-as-json.md); existing Legacy JSON Files are ignored, never imported or deleted, and a fresh database is created at the existing data-local location (`riff.sqlite3`).
+riff persists its state in an embedded SQLite database through `rusqlite`: the authoritative **Application Store** for the Library, user Playlists, and Settings, committing one transaction per logical change (scans may batch adjacent track changes). Existing legacy JSON files (`library_cache.json`, `playlists.json`) are ignored, never imported or deleted, and a fresh database is created at the existing data-local location (`riff.sqlite3`).
 
 ## Considered Options
 

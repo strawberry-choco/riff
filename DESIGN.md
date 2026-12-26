@@ -1,6 +1,6 @@
 ---
 name: riff
-description: A quiet, offline music player for the collection you already own.
+description: A quiet, offline collection manager for the music you already own.
 colors:
   unlit: "#0e0d0c"
   floor: "#121110"

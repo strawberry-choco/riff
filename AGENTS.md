@@ -1,6 +1,6 @@
-# riff — Music Player (Rust)
+# riff — Collection Manager & Player (Rust)
 
-A lightweight, offline-first desktop music player. A Cargo workspace of eight members: five backend capability crates, one frontend crate on the nsh UI stack (which also owns the ported design system), an integration-test crate, and the dev-only architecture-tool crate (`tools/arch`). The `riff` binary renders through nsh (ADR 0022). See `docs/technical/architecture.md` for the split.
+A lightweight, offline-first desktop collection manager and player for large local audio libraries. A Cargo workspace of eight members: five backend capability crates, one frontend crate on the nsh UI stack (which also owns the ported design system), an integration-test crate, and the dev-only architecture-tool crate (`tools/arch`). The `riff` binary renders through nsh (ADR 0022). See `docs/technical/architecture.md` for the split.
 
 ## Quick Start
 

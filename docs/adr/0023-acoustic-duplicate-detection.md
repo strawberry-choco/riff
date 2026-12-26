@@ -61,7 +61,7 @@ LGPL-2.1-or-later requires that a distributor of a work that uses the library: i
 - **Full all-pairs matching (rejected).** 10,000 Tracks produce about 50 million pairs and 50,000 about 1.25 billion. Blocking is mandatory: the production benchmark must keep candidate pairs far below all pairs (Gate 0 budgets: < 50,000 at 10k and < 1,250,000 at 50k) and never falls back to all-pairs if a budget fails.
 - **A persisted band index in v1 (rejected).** The transient index met the fixed 50k matching budgets (50k: 23.1–25.1 s and 671–704 MiB against ≤ 90 s and ≤ 1.5 GiB; 1,377 candidates). If a later benchmark fails, a persisted band index is added only inside the Application Store and cleared by the same Library Path rule — not a separate store.
 - **Metadata-only candidate matching (same artist/album/title/approximate length) (rejected as the v1 heuristic).** It misses the cases fingerprints exist to catch — missing, wrong, or differently written tags — and was not part of this change. A metadata-only candidate list remains out of scope.
-- **One combined ReplayGain+Fingerprint pass (rejected for v1).** The passes have different outputs, settings, and file-write semantics: ReplayGain writes file tags, while fingerprints stay in the store. A combined pass would compute fingerprints for users who only asked for gain; the shared `DecodeLane` prevents decode contention without merging them.
+- **One combined ReplayGain+Fingerprint pass (rejected for v1).** The passes have different outputs and settings: both store their results in the Application Store, and a combined pass would compute fingerprints for users who only asked for gain; the shared `DecodeLane` prevents decode contention without merging them.
 
 ## Consequences
 

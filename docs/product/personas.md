@@ -1,65 +1,78 @@
 # Target Users
 
-riff is not trying to serve everyone who listens to audio. It is built for people whose music is a collection of files they own and organize themselves, and who want a player that respects that. The three personas below describe the users riff is designed around: what they are trying to do, and what frustrates them about the players they have tried. The feature set that meets them is catalogued in [./features.md](./features.md); the product framing behind these choices is in [./overview.md](./overview.md).
+riff is built for people with large local audio collections who manage their own files, and who need to know what they have, trust it, and keep it in order. The primary persona is the hoarder — the user the collection-manager direction serves first. The collector/audiophile and the archivist sharpen the boundary: their needs constrain what the hoarder's screens may do, but when they conflict, scale, audit and safety win.
 
-## The Music Listener / Collector
+The feature set that meets them is catalogued in [./features.md](./features.md); the product framing is in [./overview.md](./overview.md); the work order is in [./roadmap.md](./roadmap.md).
 
-Maya has been accumulating music for twenty years. Her collection lives in several places at once: a main library on her internal drive, a freshly ripped backlog on an external SSD, and a large archive on a NAS share mounted over the network. Formats are mixed — FLAC for serious listening, MP3 from older purchases, a growing pile of Opus files from recent downloads. She adds new albums every week, usually by copying folders in from another machine, and she occasionally deletes or reorganizes material she no longer wants.
+## The Hoarder (primary)
 
-**Goals**
-
-- See her whole collection in one place, regardless of which physical drive a file lives on.
-- Add and remove library locations visually, without editing config files or typing paths by hand.
-- Have new music appear in the player without a manual "refresh" ritual every time she copies files in.
-- Browse by artist and album when she is exploring, and by folder when she knows exactly where something is.
-- Keep listening with the window out of the way while she works.
-
-**Frustrations**
-
-- Players that assume one music folder and fall apart when the collection spans drives.
-- Having to trigger a full rescan by hand after every download, or living with stale entries for files she deleted months ago.
-- Cloud-first players that treat local files as an afterthought, or demand an account and an upload step for music she already owns.
-- Libraries that take minutes to appear after launch because the player re-walks every disk on startup.
-
-## The Minimalist
-
-Jonas wants a music player the way he wants a text editor: small, fast, and quiet. He does not have a cloud music subscription and does not want one; his music is a modest, well-ordered folder that he backs up himself. He is deeply uninterested in creating accounts, accepting telemetry, or watching a player download metadata he never asked for. Every previous player he tried either nagged him about a premium tier or came bundled with services he had to disable one by one.
+Alex keeps a large, long-lived collection: roughly 300,000 tracks, about 8 TB, spread across an internal drive, two external USB drives that are often unplugged, and a NAS share. Formats are mixed — FLAC rips, MP3 purchases, AAC downloads, a growing pile of Opus. Nothing is consistently named; duplicates exist across formats; some "lossless" files are transcodes. Alex has already lost data once and does not trust tools that touch files without asking.
 
 **Goals**
 
-- Play local files with standard controls and no ceremony.
-- A single small binary he can install, update, and remove cleanly.
-- Fast startup and low resource use on modest hardware.
-- No network activity, no accounts, no "smart" features that send data anywhere.
+- One trustworthy catalog of everything, including the contents of drives that are offline right now.
+- Know what is actually there: which files are genuine lossless, what is duplicated, where tags are missing or inconsistent.
+- Verify and audit without an app writing to a single audio file.
+- Fix problems — duplicates, tags, names, folders — only through explicit, previewed, reversible actions.
+- Keep the record safe: back up, export and restore the library database.
+- Still play the collection, with the full player riff already has.
 
 **Frustrations**
 
-- Players that are really storefronts or service clients with a playback feature attached.
-- Bloated dependency stacks and Electron-scale memory use for what should be a simple task.
-- Being unable to tell what a program is doing on the network, or being sure it is doing nothing.
-
-## The Archivist
-
-Priya's collection is a preservation project. Everything is FLAC or lossless, ripped carefully and tagged by hand: album artist on compilations, correct track numbers, genre and year filled in, front cover embedded in every file. She has strong opinions about metadata fidelity and has been let down by players that silently ignored her tags, misgrouped compilations under the wrong artist, or displayed the wrong artwork because a stray `folder.jpg` outranked the embedded image she curated.
-
-**Goals**
-
-- Lossless formats played correctly, with no unnecessary processing in the signal path.
-- Tags honored exactly as written — especially album artist for compilations and multi-artist albums.
-- Embedded cover art treated as authoritative, with sensible fallbacks for the directories where she stores artwork as files.
-- An index that reflects the collection faithfully and can be rebuilt deterministically from the files themselves.
-
-**Frustrations**
-
-- Players that group albums by track artist and scatter compilations across the library.
-- Artwork resolution that picks a random image from the folder over the embedded picture she embedded on purpose.
-- Opaque library databases that drift out of sync with the files and cannot be regenerated from scratch.
-- Players that choke on large FLAC files or read them entirely into memory.
+- Players and library managers that choke on 100k+ tracks, re-walk every disk at launch, or drop a drive's contents the moment it is unplugged.
+- Verification tools that are stale, eyeballed, or give a single "fake" verdict with no evidence.
+- Duplicate tools that compare only file bytes or metadata and miss cross-format duplicates.
+- Tag editors that silently alter files and destroy checksums or provenance.
+- Libraries that disagree with the files and cannot say which is right.
+- Subscriptions, accounts and network dependencies.
 
 **How riff helps**
 
-Two of Priya's concerns are answered by the implementation itself rather than by a feature toggle. Decoding is streaming and packet-based, so even very large lossless files play with bounded memory instead of being read whole. And cover art resolution is deterministic: embedded metadata always wins, then a case-insensitive filesystem fallback in a fixed, documented name priority order, so her curated artwork is what gets displayed. Everything else she cares about — the tag set that is read and written, album grouping by album artist, and the index that reflects the collection — is catalogued in [./features.md](./features.md).
+The Application Store is the record: descriptive metadata and all derived data live in the local SQLite database, and audio files stay read-only unless Alex explicitly asks for a write. Library Paths on offline volumes stay in the catalog. Fidelity Passports and Flagged Tracks report evidence instead of verdicts; Duplicate Groups find recordings by their audio; the full player stays for listening. Store-first guardrails, backup/export, collection-wide audit and explicit cleanup are the work of v1 and the phases after it.
 
-## Common ground
+## The Collector / Audiophile
 
-Different as they are, all three personas share the traits riff optimizes for: they own their music as files, they prefer local control to cloud convenience, and they want a player that is fast, honest about what it does, and quiet about everything else. If a prospective user's first question is "which streaming services does it support?", riff is not for them — and [./overview.md](./overview.md) says so plainly. If their first question is "will it play my FLAC files exactly as I tagged them?", it is.
+Maya keeps lossless rips and rare editions, cares about provenance — rip logs, cue sheets, checksums, pressings, bit depth — and wants bit-perfect playback. Tags must be honored exactly as written: album artist on compilations, correct track numbers, embedded art.
+
+**Goals**
+
+- Trust what a file is: lossless, the right edition, no hidden transcode or upscale.
+- Tags honored exactly as written; album grouping by album artist; embedded art authoritative.
+- Accurate playback with ReplayGain and no unnecessary processing in the signal path.
+- A record that reflects her collection faithfully and can be rebuilt or exported.
+
+**Frustrations**
+
+- Players that group albums by track artist, pick stray folder art over embedded art, or silently "correct" tags.
+- "Lossless" files that are upscaled MP3s, and tools that call them clean or fake without showing their work.
+- Apps that rewrite files behind her back.
+- Library databases that drift out of sync with the files and cannot be trusted or inspected.
+
+**How riff helps**
+
+Fidelity Passports record spectral and loudness evidence — measured faults and `Possible` provenance readings — and Flagged Tracks gives a review list without verdicts. Acoustic Duplicate Groups find different masters and transcodes of one recording; ReplayGain follows the Album/Track mode; cover art resolution prefers embedded art deterministically; the Store keeps tags and analysis together, with file writes only through explicit export.
+
+## The Archivist
+
+Priya treats her collection as a preservation project: lossless files, metadata fidelity, explicit operations and a record she can rely on for years. She plans for drives dying and formats going out of fashion, and she does not accept an opaque library that silently drifts.
+
+**Goals**
+
+- A durable, inspectable record of the collection — metadata, analysis and history — that can be backed up and exported.
+- Actions explicit, previewed and reversible; nothing changes files without a request.
+- Offline volumes and removable media handled honestly, including drive-local caches for removable drives later.
+- Long-lived formats and deterministic behavior.
+
+**Frustrations**
+
+- Apps that silently edit files, lose tag edits when a cache is cleared, or treat the database as disposable.
+- Preservation advice that stops at "keep backups" without giving her a trustworthy inventory.
+- Tools that assume one always-on disk.
+
+**How riff helps**
+
+The Store is the source of truth (ADR 0024) and can be backed up, exported and restored; tag edits go to the Store and reach files only through an explicit export; scans report external tag changes as drift for review instead of overwriting; the audit and cleanup phases are explicit and reversible. A later removable-drive feature will place one DB on the removable drive itself — caches only, with the main Store authoritative.
+
+## Priority when personas conflict
+
+The hoarder's needs come first: scale, a trustworthy audit, and never writing files unless asked. The collector and archivist constrain the details; they do not slow the hoarder's path.

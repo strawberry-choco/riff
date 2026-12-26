@@ -1,15 +1,17 @@
 <h1 align="center">riff</h1>
 
-<h3 align="center">A quiet music player for the collection you already own.</h3>
+<h3 align="center">A quiet collection manager for the music you already own.</h3>
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="Apache 2.0 license"></a>
   <a href="https://github.com/strawberry-choco/riff/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/strawberry-choco/riff/ci.yml?branch=master&label=CI" alt="Build status"></a>
 </p>
 
-riff plays the music on your disks. Point it at your folders (an internal drive, an external SSD, a share mounted from the NAS) and it builds one library out of all of them: cover art, tags, search, playlists, and standard transport controls. It runs fully offline, with no account, no upload, and no subscription.
+riff is a quiet, offline-first desktop collection manager for large local music libraries — built for hoarders and archivers. Point it at your folders (internal drives, external disks, a share mounted from the NAS) and it catalogs everything into one local library you can search, verify and play, with cover art, tags, playlists, and standard transport controls. It makes no network calls, has no account, and never uploads anything.
 
-It is for people who treat their music as a collection: those who tag their own files, keep a playlist for every mood, and would rather not create an account to play a FLAC.
+It is for people who treat their music as a collection: those with 100,000 tracks across several drives who want to know what they actually have, which files are genuine lossless, what is duplicated, and what is out of order — without an app touching their audio files unless they ask.
+
+The product direction is a collection manager for hoarders and archivers: catalog and audit first, then explicit, previewed, reversible cleanup, then the daily collection cockpit. The full player stays inside riff. Everything riff learns lives in a local SQLite database; audio files stay read-only unless you explicitly ask for a write.
 
 https://github.com/user-attachments/assets/a5ce0d1d-9e03-430f-8e3e-e789ed3ce1bf
 
@@ -90,13 +92,23 @@ tar -xzf riff-<tag>-linux-x86_64.tar.gz
 2. Let the first scan finish. A folder takes a few seconds, a large archive takes longer, and the library is usable the whole time.
 3. Press play.
 
+## Collection manager direction
+
+riff is moving from a local player to a collection manager for hoarders and archivers. The local SQLite database becomes the single source of truth for descriptive metadata and everything riff derives — ReplayGain, Fidelity Passports, fingerprints, duplicate edges, play history — and audio files stay read-only unless you explicitly ask for a write. The work order is catalog + audit, then explicit, previewed, reversible cleanup, then the daily collection cockpit, with the full player kept inside riff. See [docs/product/roadmap.md](docs/product/roadmap.md) and [docs/product/overview.md](docs/product/overview.md).
+
 ## What it's like
 
-**Your files stay your files.** riff only indexes what is on disk. It never copies, converts, renames, or reorganizes files, and removing a library folder deletes its index entries without touching the files themselves.
+**Your files stay your files.** riff reads what is on disk and keeps everything it knows in one local SQLite library database. Audio files are read-only unless you explicitly ask for a write: riff never copies, converts, renames, or reorganizes files on its own, and removing a library folder deletes its catalog entries without touching the files themselves.
 
 **Folder watching.** With folder watching on, a new album dropped into a directory appears a couple of seconds later. Deleted files leave the index too, so search never points at missing files.
 
 **Fast launch.** The library is indexed once into a local store, so riff opens to a browsable collection without walking your drives again.
+
+**Built for big collections.** riff is aimed at 100,000 to a million tracks and 5–20 TB spread across internal drives, external disks and a NAS. The v1 work hardens cataloging and analysis for that envelope and keeps drives that are offline visible in the catalog as offline / last-seen.
+
+**Check the files, not just the tags.** The Fidelity Pass decodes tracks and records a Fidelity Passport — clipping, truncation, FLAC checksum mismatches, and possible transcodes, upscales or inflated bit depth. The Flagged Tracks tab lists everything with a finding or failed analysis. Findings are evidence, not verdicts: a clean spectrum is not a certificate of lossless provenance.
+
+**Find duplicates by their audio.** Duplicate Tracks fingerprints the library and groups files whose recordings match — across formats and encodings — into verified Duplicate Groups you can inspect.
 
 **Browsing.** Artists drill into albums and tracks, Genres into artists, albums, and tracks, and Folders mirrors your disk. `Ctrl+K` focuses the search box from anywhere in the app, filtering the open view by artist, album, or track.
 
@@ -104,9 +116,9 @@ tar -xzf riff-<tag>-linux-x86_64.tar.gz
 
 **Discovery and smart lists.** riff builds discovery lists in the sidebar from your play history, and you can write your own smart playlists from rules over tags and play history. Membership is computed locally. [docs/product/features.md](docs/product/features.md) covers both in full.
 
-**Continuous playback.** Gapless playback across an album, plus optional ReplayGain so quiet and loud tracks play at the same level. A built-in ReplayGain pass can measure tracks and write the tags.
+**Continuous playback.** Gapless playback across an album, plus optional ReplayGain so quiet and loud tracks play at the same level. A built-in ReplayGain pass measures tracks and albums and stores their values in your library database; writing ReplayGain tags to files is an explicit export.
 
-**Tag editing.** Right-click a track to edit its title, artist, album, genre, year, or track number. riff writes the tag into the file and updates the library without a rescan. Editing an album's readout applies to its whole set of tracks at once.
+**Tag editing.** Right-click a track to edit its title, artist, album, genre, year, or track number. Edits are saved in your library database; nothing is written back to an audio file until you explicitly export tags. Editing an album's readout applies to its whole set of tracks at once.
 
 **Compilations.** Albums group by *album artist*, so a various-artists release stays one album instead of scattering across the library.
 
@@ -124,17 +136,17 @@ Plays MP3, FLAC, AAC (M4A), Opus, OGG Vorbis, and WAV.
 
 ## Who riff is not for
 
-- **No streaming.** No Spotify, no online catalog, no internet radio, no HTTP streams.
+- **No streaming for now.** Streaming is not part of the plan today; it may be considered later.
 - **No cloud and no sync.** Your library lives on one machine. A NAS share works because your operating system shows it as a folder.
 - **No accounts, no telemetry, no phone-home.** There are no privacy settings to turn off because none of it exists.
-- **No artwork or metadata lookup.** Tags and covers come from your files, the way you wrote them.
+- **No online lookups in v1.** Tags and covers come from your files. An explicit online tagging tool (MusicBrainz/Discogs lookups) is on the future list.
 - **No DRM files, CDs, or conversion.** riff decodes audio but cannot rip CDs, convert files, or burn discs.
 
 Features that are deferred rather than built, such as an equalizer and lyrics display, are listed under [Deferred / Future](docs/product/features.md#deferred--future) in the feature catalog.
 
 ## Your listening stays yours
 
-Your library, playlists, play history, and settings live in one file in your application-data folder. Nothing leaves your machine. Delete that file and riff rebuilds everything from your folders.
+Everything riff knows about your collection — metadata, ReplayGain, Fidelity Passports, fingerprints, duplicate edges, playlists, play history and settings — lives in one local SQLite database in your application-data folder. No telemetry, no upload, no network calls in v1. Because edits and analysis live in the database, keep it backed up: deleting it removes metadata that may not exist in your files unless you exported it.
 
 ## Platform notes
 
@@ -157,7 +169,7 @@ cargo run
 
 [CONTRIBUTING.md](CONTRIBUTING.md) has the prerequisites, the build and verify commands, and the pull request checklist. Bug reports and feature requests go to [the issue tracker](https://github.com/strawberry-choco/riff/issues). [docs/README.md](docs/README.md) indexes the product specs, the architecture reference, and the engineering conventions.
 
-riff stays offline, so features that would need a server, an account, or a network call are out of scope. [docs/product/decisions/001-offline-first.md](docs/product/decisions/001-offline-first.md) records why.
+riff makes no network calls in v1 and keeps everything local; [docs/product/decisions/001-offline-first.md](docs/product/decisions/001-offline-first.md) records the offline-first design and the one future exception on the roadmap, an explicit online tagging tool.
 
 ## License
 

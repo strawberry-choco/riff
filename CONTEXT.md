@@ -1,6 +1,6 @@
 # riff
 
-riff is an offline-first desktop music player. This context covers the language used for its indexed music collection, user-created lists, preferences, and authoritative persistent state.
+riff is an offline-first desktop collection manager and player for large local music libraries. This context covers the language used for its indexed music collection, its verification and cleanup tools, user-created lists, preferences, and authoritative persistent state.
 
 ## Language
 
@@ -57,24 +57,24 @@ A stage override that temporarily replaces the active Tool tab's view with the c
 _Avoid_: now-playing page, player view
 
 **Application Store**:
-The single authoritative persistent state of the application: the Library, Playlists, and Settings.
+The single source of truth for everything riff knows about a collection — the Library, descriptive metadata, derived data (ReplayGain values, Fidelity Passports, fingerprints, duplicate edges), play history, playlists, and settings — in one SQLite file (`riff.sqlite3`). File tags are an import source and an explicit export target (ADR 0024).
 _Avoid_: database file, cache store
 
+**Drift**:
+A difference between a Track's file tags and the Application Store caused by the file being re-tagged outside riff after its first catalog; the Library Scan surfaces it for review and never silently re-imports it (ADR 0024).
+_Avoid_: conflict, mismatch, resync
+
+**Tag Export**:
+The explicit user action that writes Store-held metadata or ReplayGain values back into audio files; it is the only path by which riff writes to audio files (ADR 0024).
+_Avoid_: write-back, save to file, sync tags
+
 **Clear Library**:
-The user action that deletes Library collection data from the Application Store while preserving Playlists and Settings.
+The user action that deletes Library collection data from the Application Store while preserving Playlists and Settings; because metadata can exist only in the Store, it removes unexported edits — Store backup/export is the safeguard (ADR 0024).
 _Avoid_: Clear Library Cache
 
 **Library**:
 The authoritative indexed collection of known Tracks, Artists, and Albums discovered from Library Paths.
 _Avoid_: Library Cache
-
-**Library Cache**:
-Retired term for the former non-authoritative JSON copy of the Library; do not use it for the current Store.
-_Avoid_ using it for the Application Store or Library
-
-**Legacy JSON Files**:
-Old `library_cache.json` and `playlists.json` artifacts left by the former persistence design; they are not authoritative.
-_Avoid_: backup, export
 
 **Track**:
 One audio file known to the Library, including its Metadata and play-history facts.
@@ -213,8 +213,8 @@ The operation that discovers audio files under a Library Path and commits them i
 _Avoid_: scanner thread, directory walker
 
 **Properties**:
-The default right-rail Tool tab and the readout in the shared 300px right Tool pane, showing the currently selected entity or Track — its art, title, secondary line, tag rows, and detail rows. The right pane is shared with Fidelity and has one open or folded state; Properties is available on every screen, starts as the active right tab with the pane folded, and the Properties rail tab, Ctrl+I or the header close control opens and folds the pane. Ctrl+I names Properties: with Properties active it toggles the pane, and with Fidelity active it activates Properties and opens the pane. Selection updates an open pane in place without ever opening a folded one, and switching right tabs never changes the left tab, stage or selection. On supported views (Library listings including Folders, Playlists, Smart Lists and the Duplicates stage) it shows the readout; on unsupported views (Settings, Now Playing and the Smart Playlist editor) and with no selection it shows the centered `Select track` placeholder. A readout displays rather than acts: it carries no action buttons and no menu of its own, because an entity's actions belong to the entity. Its two inward paths are the tag rows, which open the Inline Tag Editor, and the pressable `FIDELITY` section on a Track readout, which selects that Track, activates the Fidelity tab, unfolds the right pane and starts analysis only when no current Fidelity Passport exists. Its fixed-height header names the selection kind (or `PROPERTIES`) beside the close control. Escape folds the active right pane only when it shows a readout or report, never a placeholder-only pane. **Detail Panel** is the retired name for this surface.
-_Avoid_: Detail Panel (retired term), inspector, selection panel, readout column
+The default right-rail Tool tab and the readout in the shared 300px right Tool pane, showing the currently selected entity or Track — its art, title, secondary line, tag rows, and detail rows. The right pane is shared with Fidelity and has one open or folded state; Properties is available on every screen, starts as the active right tab with the pane folded, and the Properties rail tab, Ctrl+I or the header close control opens and folds the pane. Ctrl+I names Properties: with Properties active it toggles the pane, and with Fidelity active it activates Properties and opens the pane. Selection updates an open pane in place without ever opening a folded one, and switching right tabs never changes the left tab, stage or selection. On supported views (Library listings including Folders, Playlists, Smart Lists and the Duplicates stage) it shows the readout; on unsupported views (Settings, Now Playing and the Smart Playlist editor) and with no selection it shows the centered `Select track` placeholder. A readout displays rather than acts: it carries no action buttons and no menu of its own, because an entity's actions belong to the entity. Its two inward paths are the tag rows, which open the Inline Tag Editor, and the pressable `FIDELITY` section on a Track readout, which selects that Track, activates the Fidelity tab, unfolds the right pane and starts analysis only when no current Fidelity Passport exists. Its fixed-height header names the selection kind (or `PROPERTIES`) beside the close control. Escape folds the active right pane only when it shows a readout or report, never a placeholder-only pane.
+_Avoid_: Detail Panel, inspector, selection panel, readout column
 
 **Fidelity**:
 The second right-rail Tool tab and the report it shows in the shared 300px right Tool pane for the selected Track: Track identity, the findings block, measured rows with definition tooltips, a still monochrome ink spectrogram with frequency and time axes and a level legend, a 120-bar short-term loudness distribution, and the read-only footer. The stored analysis it reads is the Track's Fidelity Passport; a row at an older analysis version counts as unanalyzed. The findings block sits between the Track identity and the measured rows: one line per Finding (see **Finding**) in the shared formatter's words, or `No flags found` with the note `A clean spectrum is not a certificate of lossless provenance.` when nothing is flagged; the measured rows always stay visible, so a finding never replaces the numbers behind it. The pane follows the selected Track in place and never opens on selection; it shows the centered `Select track` placeholder with no Track or on an unsupported view, and a removed-Track empty state with a close action when the selected Track is removed. Its explicit opens — `Analyze Fidelity` and `Inspect Fidelity` in the Track menu, or the Properties `FIDELITY` section — select that Track, activate the Fidelity tab and unfold the right pane: `Inspect Fidelity` shows a current Fidelity Passport or starts a targeted analysis when none exists, and `Analyze Fidelity` re-analyzes unconditionally. Its states are analyzing, unanalyzed (`Not analyzed`), failed (`Could not analyze` with the stored reason, never retried automatically; the findings block spells the same failure as its one sentence) and ready (a silent Track shows format, integrity and file rows only). The pane is read-only and never changes the file; it takes over no stage and adds no stage branch. Every fact is text, the spectrogram and histogram are display-only, and no chart library is used for them.
@@ -229,7 +229,7 @@ The sixth left Tool tab and its read-only review list of every analyzed Track wi
 _Avoid_: cleanup tool, bulk fixer, flagged view (as a Section or ViewMode), amber list, advanced-only row
 
 **Inline Tag Editor**:
-The tag editing surface that lives inside the Properties pane, replacing the retired Edit Tags modal. It renders one row per editable field — Metadata or ReplayGain; editing happens in place and saving commits through the Tag Edit service. It has exactly **one entry point**: the **Track-menu host** opens it, from whichever surface the gesture came from, and the Properties pane's tag rows open the same draft through the same controller. A Track row's "Edit Tags" item is therefore not a second way in — it is that one opening, reached from a row.
+The tag editing surface that lives inside the Properties pane. It renders one row per editable field — Metadata or ReplayGain; editing happens in place and saving commits through the Tag Edit service. It has exactly **one entry point**: the **Track-menu host** opens it, from whichever surface the gesture came from, and the Properties pane's tag rows open the same draft through the same controller. A Track row's "Edit Tags" item is therefore not a second way in — it is that one opening, reached from a row.
 _Avoid_: edit dialog, tag modal, second tag editor
 
 **Track-menu host**:
@@ -245,11 +245,11 @@ Saving an edited tag row on an Album readout applies the edit to every Track of 
 _Avoid_: multi-edit, bulk write
 
 **Tag Edit**:
-The user action of editing a Track's Metadata through the Inline Tag Editor; saving commits the file tags and the Store facts as one durable change, and a failure is reported inline with the reason.
+The user action of editing a Track's Metadata through the Inline Tag Editor; saving commits the Store facts as one durable change (ADR 0024). Writing those tags into audio files is a separate, explicit Tag Export, not part of Tag Edit. A failure is reported inline with the reason.
 _Avoid_: metadata editor, tag writer
 
 **ReplayGain**:
-The loudness facts a Track carries: track gain and track peak measured from the Track's own audio, and album gain and album peak measured across every Track of its Album — the album values are one fact shared by all Tracks of the Album. Carried in the Track's file tags and mirrored in the Application Store. Which pair is applied to playback is the ReplayGain Mode's decision.
+The loudness facts of a Track and its Album: track gain and track peak measured from the Track's own audio, and album gain and album peak measured across every Track of its Album — the album values are one fact shared by all Tracks of the Album. Stored in the Application Store; writing them into file tags is an explicit Tag Export. Which pair is applied to playback is the ReplayGain Mode's decision.
 _Avoid_: volume normalization, loudness info, gain tags
 
 **ReplayGain Mode**:
@@ -257,7 +257,7 @@ The playback choice of which ReplayGain pair a Track plays under: Track mode app
 _Avoid_: smart mode, normalization mode
 
 **ReplayGain Pass**:
-One run of ReplayGain measurement. A pass is targeted — a Track-menu or Album-menu command naming its Track or Album — or library-wide: after every Library Scan finishes, or on demand from Settings, where the checkboxes choose which values the pass writes and Force makes it re-measure measured Tracks too. A library-wide pass measures unmeasured Tracks; a targeted pass measures only its target and writes only that target's values — a Track command measures track ReplayGain and never touches the Album's aggregate.
+One run of ReplayGain measurement. A pass is targeted — a Track-menu or Album-menu command naming its Track or Album — or library-wide: after every Library Scan finishes, or on demand from Settings, where the checkboxes choose which values the pass commits and Force makes it re-measure measured Tracks too. A library-wide pass measures unmeasured Tracks; a targeted pass measures only its target and commits only that target's values — a Track command measures track ReplayGain and never touches the Album's aggregate. Measurement commits to the Application Store only; writing ReplayGain values to file tags is an explicit Tag Export (ADR 0024).
 _Avoid_: ReplayGain scan, analysis run
 
 **Unmeasured**:
@@ -277,7 +277,7 @@ Two or more Tracks with different paths whose recorded audio is the same recordi
 _Avoid_: duplicate set, duplicate cluster, duplicate album, duplicate chain
 
 **Duplicate Tracks**:
-The Duplicates left Tool tab's split tool: the left pane holds the scope selector (All folders or one Library Path), the manual Fingerprint Pass control and coverage line, and the Duplicate Group rows; the stage shows the selected group's title, match-evidence line and standard Track rows. Reached from the Duplicates tab (the former title-bar Tools menu is retired); Escape returns to the previously active navigation tab without changing the pane's fold state. It shows verified groups only and offers no delete, move, ignore, or reveal action in v1. Not the **Duplicate** action, which copies a Custom Smart Playlist.
+The Duplicates left Tool tab's split tool: the left pane holds the scope selector (All folders or one Library Path), the manual Fingerprint Pass control and coverage line, and the Duplicate Group rows; the stage shows the selected group's title, match-evidence line and standard Track rows. Reached from the Duplicates tab; Escape returns to the previously active navigation tab without changing the pane's fold state. It shows verified groups only and offers no delete, move, ignore, or reveal action in v1. Not the **Duplicate** action, which copies a Custom Smart Playlist.
 _Avoid_: Duplicates view, Show Duplicates, duplicate page, duplicate checker, Tools menu
 
 **Clear analysis data**:

@@ -1,58 +1,42 @@
-# ADR-006: Local-Only Discovery and Metadata Strategy
+# 006: Local-Only Discovery and Metadata Strategy
 
-## Status
-
-Accepted
+**Status**: Accepted
+**Date**: 2026-12-26
 
 ## Context
 
-Research into music player problems identified that users want both the effortless experience of streaming AND the ownership/control of local files, but no product delivers both. Streaming services degrade over time (feature removal, rising prices, algorithmic manipulation), while local players have sustainability issues (outdated UI, plugin breakage, Windows-only).
+riff is a collection manager for large local collections. Two questions frame its metadata and discovery choices:
 
-Under riff's constraints (local-only, multi-platform), we cannot replicate online discovery or auto-tagging from external databases. However, we can address the core problems by using the advantages of local ownership while providing streaming-like polish.
+- Where does descriptive metadata live, and who is authoritative when the files and the app disagree?
+- How does a local collection provide discovery without depending on the network?
+
+The Store-first decision (ADR 0024) settles the first: the Application Store is the source of truth for descriptive metadata and all derived data; file tags are imported on first catalog and exported only when the user asks; external tag changes surface as drift for review. The second has a local answer: smart playlists built from the Library and play history.
 
 ## Decision
 
-We will build for the **"owner" persona** — someone with a local collection who wants zero-config polish, never-destructive operations, and offline discovery capabilities. This involves:
+1. **Store-first metadata.** Descriptive metadata is imported from file tags into the Application Store on first catalog and lives there from then on. Tag Edit writes the Store; writing tags back into files is an explicit export. External tag changes surface as drift for review, never silently re-imported (ADR 0024).
 
-1. **Metadata tag writing** - Users can edit tags directly in riff without external tools, using lofty's write capabilities. File tags are the source of truth; cache is derived.
+2. **Local-only discovery.** Discovery and smart playlists are computed locally from Library facts and play history — built-in lists such as Recently Added, Most Played, Never Played and Lost Gems, plus user-authored Custom Smart Playlists (ADR 0021). No recommendation service and no listening data leave the machine.
 
-2. **Offline discovery via smart playlists** - Auto-generated playlists based on metadata (Recently Added, Most Played, Never Played, Lost Gems) that require no internet connection and provide the "discovery" experience users expect from streaming.
+3. **Progressive disclosure.** The daily surface stays quiet; audit, cleanup and advanced controls remain one step away rather than cluttering browsing and playback.
 
-3. **Progressive disclosure UI** - Default to minimal controls, reveal advanced features behind explicit toggles. This addresses the core tension between simplicity and power that no player currently balances well.
+4. **All desktops first-class.** Windows, macOS and Linux are first-class from day one, including the platform-shaped folder picker and window chrome.
 
-4. **Linux first-class support** - Treat Linux as equal to Windows/macOS, providing polished experiences even where native dialogs aren't available.
+5. **Accessibility from day one.** Keyboard operability, high contrast and reduce-motion support are shipping commitments.
 
-5. **Accessibility from day one** - Address the gap in the research by supporting keyboard navigation, high contrast, screen readers, and cognitive load reduction.
-
-## Rationale
-
-- **Tag writing** eliminates the "needs external tools" problem (#24) while staying local-only. Using file tags as source of truth avoids creating another disagreeing metadata source (#30).
-
-- **Smart playlists** provide offline discovery that mimics the streaming experience without requiring internet. This directly addresses the Academic's "paradox of choice" finding and the Practitioner's desire for navigation without server dependency.
-
-- **Progressive disclosure** solves the core cross-cutting problem (#29) of no player balancing simplicity AND power. It's the streaming design principle applied to a local-only context.
-
-- **Linux first-class** addresses the High severity problem (#34) of poor Linux support across commercial players. The research specifically calls out cross-platform as eliminating 80% of competitors.
-
-- **Accessibility** addresses the gap in the research where all 35 problems ignored users with disabilities. This is a differentiator and the right thing to do.
+6. **No network in v1.** Metadata and cover art come from the files. An online tagging tool (MusicBrainz/Discogs lookups) is on the future list, not v1; streaming is not in the plan for now.
 
 ## Consequences
 
-- **Positive**: riff becomes the anti-lock-in player (open metadata, never-destructive), addresses the worst local player failure modes, and provides discovery without internet dependency.
+- Metadata edits persist in the Store and survive rescans; they survive a lost file only if the Store is backed up or the tags were exported to the files.
+- Discovery stays offline and private, limited to the facts riff already keeps.
+- The folder picker differs by platform (decision 005), while behaviour is otherwise shared.
+- Every new surface must keep the keyboard path, high contrast and reduced motion intact.
 
-- **Negative**: We cannot replicate online recommendation quality or auto-tagging from external databases. Smart playlists are limited to metadata-based similarity.
+## Related Documents
 
-- **Technical**: Tag writing requires careful error handling and background threading. Smart playlists need play count tracking in the cache. Progressive disclosure requires careful UI state management.
-
-## Implementation Notes
-
-- Tag writing must be background-threaded to avoid UI blocking
-- File tags are source of truth; cache rebuilds on conflict
-- Smart playlists update automatically when play counts change
-- Linux folder picker needs thoughtful fallback design
-- Accessibility must be implemented from the start, not bolted on later
-
-## Related Decisions
-
-- ADR-004: Library Cache as JSON (provides the persistence layer for play counts)
-- ADR-005: Track Identity is Path (ensures tag edits map to correct files)
+- [ADR 0024: The Application Store Is the Source of Truth](../../adr/0024-application-store-is-the-source-of-truth.md)
+- [ADR 0021: Smart playlist rules are collection data](../../adr/0021-smart-playlist-rules-are-collection-data.md)
+- [001: Offline-First Design](./001-offline-first.md)
+- [005: Native Folder Picker on macOS/Windows, Text Input on Linux](./005-native-picker-platform-split.md)
+- [Features](../features.md), [Roadmap](../roadmap.md)

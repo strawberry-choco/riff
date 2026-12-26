@@ -1133,6 +1133,78 @@ fn analyze_submits_unconditionally_and_shows_analyzing_until_the_new_row_lands()
 }
 
 #[test]
+fn fidelity_header_analyze_button_shows_only_for_a_selected_track_and_analyzes_it() {
+    let mut app = start_probe();
+    app.press("id:probe-seed-ready-alpha").unwrap();
+    app.press("id:probe-select-alpha").unwrap();
+    open_fidelity(&mut app);
+    app.wait_for("id:fidelity-report").unwrap();
+
+    // A resolved selected Track mounts the header action beside FIDELITY.
+    app.wait_for("id:fidelity-analyze").unwrap();
+    app.wait_for("id:fidelity-analyze >> text:Analyze").unwrap();
+    app.wait_for("label:Analyze Fidelity").unwrap();
+
+    // The press submits a targeted analysis for the selected Track
+    // unconditionally, even though a current Passport exists.
+    app.press("id:fidelity-analyze").unwrap();
+    app.wait_for("id:fidelity-analyzing").unwrap();
+    read_log(&mut app, "probe-read-submitted", "submitted:alpha.flac");
+    assert!(
+        app.screen().selected("id:rail-tab-fidelity").unwrap(),
+        "the press stays on the Fidelity tab"
+    );
+    app.press("id:probe-seed-ready-alpha").unwrap();
+    app.wait_for("id:fidelity-row").unwrap();
+
+    // Following the selection retargets the action at the new Track.
+    app.press("id:probe-select-beta").unwrap();
+    wait_text(&mut app, "id:fidelity-track-title", "Probe Beta");
+    app.press("id:fidelity-analyze").unwrap();
+    app.wait_for("id:fidelity-analyzing").unwrap();
+    read_log(
+        &mut app,
+        "probe-read-submitted",
+        "submitted:alpha.flac,beta.mp3",
+    );
+    // Alpha's queued report settles Alpha's FIFO slot; Beta's settles Beta.
+    app.press("id:probe-report-ok").unwrap();
+    app.press("id:probe-report-ok").unwrap();
+    app.wait_for("id:fidelity-unanalyzed").unwrap();
+
+    // No selection: the placeholder carries no action.
+    app.press("id:probe-select-none").unwrap();
+    app.wait_for("id:fidelity-placeholder").unwrap();
+    assert_eq!(
+        app.screen().count("id:fidelity-analyze").unwrap_or(0),
+        0,
+        "no selection shows no Analyze action"
+    );
+
+    // An entity selection is not a Track: no action.
+    app.press("id:probe-select-album").unwrap();
+    app.wait_for("id:fidelity-placeholder").unwrap();
+    assert_eq!(app.screen().count("id:fidelity-analyze").unwrap_or(0), 0);
+
+    // A selected Track on an unsupported view: no action.
+    app.press("id:probe-select-alpha").unwrap();
+    wait_text(&mut app, "id:fidelity-track-title", "Probe Alpha");
+    app.wait_for("id:fidelity-analyze").unwrap();
+    app.press("id:rail-tab-settings").unwrap();
+    app.wait_for("id:settings-library").unwrap();
+    app.wait_for("id:fidelity-placeholder").unwrap();
+    assert_eq!(app.screen().count("id:fidelity-analyze").unwrap_or(0), 0);
+    app.press("id:rail-tab-library").unwrap();
+    app.wait_for("id:track-list").unwrap();
+    app.wait_for("id:fidelity-analyze").unwrap();
+
+    // A removed Track shows the empty state with no action.
+    app.press("id:probe-select-removed").unwrap();
+    app.wait_for("id:fidelity-removed").unwrap();
+    assert_eq!(app.screen().count("id:fidelity-analyze").unwrap_or(0), 0);
+}
+
+#[test]
 fn a_worker_report_settles_analyzing_with_its_failure_reason() {
     let mut app = start_probe();
     app.press("id:probe-select-alpha").unwrap();

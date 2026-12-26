@@ -239,23 +239,73 @@ fn body(model: Stored<UiModel>, state: UiState) -> AnyElement {
         .into_element()
 }
 
-/// The fixed-height header: the muted `FIDELITY` label at the left and the
+/// The fixed-height header: the muted `FIDELITY` label at the left, the
+/// dense `Analyze` action beside it while a Track is selected, and the
 /// shared right-pane close control at the right. The height matches the
 /// Properties header so switching tabs never shifts the body.
 fn header(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
     let palette = state.palette;
+    let kind = view()
+        .flex_row()
+        .items_center()
+        .flex_1()
+        .gap(px(tokens::SPACE_MD))
+        .child(
+            text("FIDELITY")
+                .flex_1()
+                .role_label()
+                .text_color(move || palette.get().ink_3)
+                .test_id("fidelity-kind"),
+        )
+        .child(analyze_action(model, state));
     crate::screens::inspector::right_pane_header(
         model,
         state,
         "fidelity-header",
-        text("FIDELITY")
-            .flex_1()
-            .role_label()
-            .text_color(move || palette.get().ink_3)
-            .test_id("fidelity-kind"),
+        kind,
         "fidelity-close",
         "Close Fidelity",
     )
+}
+
+/// The header's `Analyze` action: submits a targeted analysis for the
+/// currently selected Track. Shown only while the pane resolves a selected
+/// Track on a supported view, so the placeholder, entity-selection,
+/// unsupported-view and removed-Track states carry no action.
+fn analyze_action(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
+    let palette = state.palette;
+    when(
+        move || selected_track_present(model, state),
+        move || {
+            button::text(
+                palette,
+                "fidelity-analyze",
+                "Analyze Fidelity",
+                "Analyze",
+                button::Weight::Secondary,
+                button::Density::Dense,
+                move || {
+                    if let Some(id) = state.selection.get_untracked() {
+                        submit_analysis(model, state, id);
+                    }
+                },
+            )
+        },
+    )
+}
+
+/// Whether the pane resolves a selected Track on a supported view right now.
+/// Reads the Library generation so a removed or added Track re-evaluates the
+/// action's visibility.
+fn selected_track_present(model: Stored<UiModel>, state: UiState) -> bool {
+    let _ = state.library_revision.get();
+    if !crate::screens::inspector::supports_right_pane(state) {
+        return false;
+    }
+    let Some(id) = state.selection.get() else {
+        return false;
+    };
+    model.with(|m| m.rt.session_views.selected_track(&id).is_some())
 }
 
 /// The placeholder body: the single centered 12 px Smoke `Select track`

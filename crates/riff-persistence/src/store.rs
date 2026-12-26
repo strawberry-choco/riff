@@ -223,6 +223,88 @@ impl Default for ScalarSettings {
     }
 }
 
+/// The kind of volume a Library Path lives on: local disk, removable media,
+/// or a mounted network share.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum LibraryPathKind {
+    /// Local disk.
+    Local,
+    /// Removable media (USB drive, memory card, optical disc).
+    Removable,
+    /// Mounted network share.
+    Network,
+}
+
+impl LibraryPathKind {
+    /// The stable persisted spelling of this kind.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Local => "local",
+            Self::Removable => "removable",
+            Self::Network => "network",
+        }
+    }
+
+    /// Parse a persisted kind spelling; unknown spellings yield `None`.
+    #[must_use]
+    #[allow(clippy::should_implement_trait)]
+    pub fn from_str(s: &str) -> Option<Self> {
+        match s {
+            "local" => Some(Self::Local),
+            "removable" => Some(Self::Removable),
+            "network" => Some(Self::Network),
+            _ => None,
+        }
+    }
+}
+
+/// Where a volume identity value comes from. The source is required: a path
+/// alone is only ever a local-volume identity, never a removable one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum VolumeIdentitySource {
+    /// A collection marker file paired with a volume check.
+    CollectionMarker,
+    /// A volume UUID / GUID or equivalent stable volume identifier.
+    StableVolumeId,
+    /// A removable or optical volume label, used only as a fallback when no
+    /// stable identifier exists.
+    RemovableLabel,
+    /// A configured network identity for a network Library Path.
+    NetworkIdentity,
+    /// A local path, for a local Library Path only.
+    LocalPath,
+}
+
+impl VolumeIdentitySource {
+    /// The stable persisted spelling of this identity source.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::CollectionMarker => "marker",
+            Self::StableVolumeId => "volume_id",
+            Self::RemovableLabel => "label",
+            Self::NetworkIdentity => "network",
+            Self::LocalPath => "local_path",
+        }
+    }
+
+    /// Parse a persisted identity-source spelling; unknown spellings yield
+    /// `None`.
+    #[must_use]
+    #[allow(clippy::should_implement_trait)]
+    pub fn from_str(s: &str) -> Option<Self> {
+        match s {
+            "marker" => Some(Self::CollectionMarker),
+            "volume_id" => Some(Self::StableVolumeId),
+            "label" => Some(Self::RemovableLabel),
+            "network" => Some(Self::NetworkIdentity),
+            "local_path" => Some(Self::LocalPath),
+            _ => None,
+        }
+    }
+}
+
 /// Age threshold for the Lost Gems smart playlist: tracks whose last play is
 /// older than this are considered forgotten gems worth resurfacing. Tracks
 /// that were never played qualify unconditionally ("unheard" includes

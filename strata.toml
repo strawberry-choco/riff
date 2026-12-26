@@ -22,7 +22,7 @@ external_allow = []
 name = "library"
 crates = ["riff-library"]
 may_depend_on = ["persistence"]
-external_allow = ["crossbeam-channel", "thiserror", "tracing"]
+external_allow = ["crossbeam-channel", "thiserror", "tracing", "unicode-normalization"]
 
 [[layer]]
 name = "playback"

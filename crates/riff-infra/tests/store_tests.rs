@@ -2446,10 +2446,10 @@ fn test_rescan_is_idempotent_and_preserves_history() {
 }
 
 #[test]
-fn test_rescan_refreshes_replaygain_pair_after_external_retag() {
+fn test_rescan_never_reimports_replaygain_tags() {
     let (_dir, mut store, _changes_rx) = open_store();
 
-    // First scan: the file carries an older measurement.
+    // First scan: a new row imports the file's four ReplayGain tags.
     let mut first = library_track(
         "m:\\music\\old.mp3",
         "Old Title",
@@ -2465,9 +2465,19 @@ fn test_rescan_refreshes_replaygain_pair_after_external_retag() {
         .apply_scan_batch(std::slice::from_ref(&first))
         .expect("initial scan applies");
 
+    let imported = store
+        .get_track(&first.id)
+        .expect("get_track works")
+        .expect("known id resolves");
+    assert_eq!(
+        imported.metadata.replaygain_track_gain,
+        Some(-6.54),
+        "a first catalog imports the file's tag"
+    );
+
     // The file is re-tagged by an external tool and the rescan re-reads it:
-    // the stored values refresh in place rather than duplicating or going
-    // stale.
+    // the descriptive metadata refreshes, but the stored analysis values are
+    // never overwritten by the file's tags.
     let mut rescanned = library_track(
         "m:\\music\\old.mp3",
         "Old Title",
@@ -2487,10 +2497,10 @@ fn test_rescan_refreshes_replaygain_pair_after_external_retag() {
         .get_track(&first.id)
         .expect("get_track works")
         .expect("known id resolves");
-    assert_eq!(got.metadata.replaygain_track_gain, Some(-9.20));
-    assert_eq!(got.metadata.replaygain_track_peak, Some(0.90));
-    assert_eq!(got.metadata.replaygain_album_gain, Some(-8.00));
-    assert_eq!(got.metadata.replaygain_album_peak, Some(0.95));
+    assert_eq!(got.metadata.replaygain_track_gain, Some(-6.54));
+    assert_eq!(got.metadata.replaygain_track_peak, Some(0.75));
+    assert_eq!(got.metadata.replaygain_album_gain, Some(-7.12));
+    assert_eq!(got.metadata.replaygain_album_peak, Some(0.81));
 
     let (tracks, albums): (i64, i64) = store
         .with_connection(|conn| {
@@ -2500,6 +2510,138 @@ fn test_rescan_refreshes_replaygain_pair_after_external_retag() {
         })
         .expect("counting rows must work");
     assert_eq!((tracks, albums), (1, 1), "rescan must not duplicate rows");
+}
+
+#[test]
+fn test_apply_replaygain_batch_writes_only_the_four_facts() {
+    let (_dir, mut store, _changes_rx) = open_store();
+
+    let seeded = library_track(
+        "m:\\music\\rg.mp3",
+        "Old",
+        Some("Artist A"),
+        "Album A",
+        None,
+    );
+    store
+        .apply_scan_batch(std::slice::from_ref(&seeded))
+        .expect("seed applies");
+    let generation = store.library_generation();
+
+    // A measured Track whose metadata differs from the stored row: only the
+    // four analysis columns may move.
+    let mut measured = library_track(
+        "m:\\music\\rg.mp3",
+        "Changed",
+        Some("Artist A"),
+        "Album A",
+        None,
+    );
+    measured.metadata.replaygain_track_gain = Some(-6.54);
+    measured.metadata.replaygain_track_peak = Some(0.98);
+    measured.metadata.replaygain_album_gain = Some(-7.12);
+    measured.metadata.replaygain_album_peak = Some(0.81);
+    assert_eq!(
+        store
+            .apply_replaygain_batch(std::slice::from_ref(&measured))
+            .expect("the batch applies"),
+        1,
+        "one known path writes one row"
+    );
+    assert_eq!(
+        generation.current(),
+        2,
+        "the batch commit bumps the Library generation"
+    );
+
+    let got = store
+        .get_track(&seeded.id)
+        .expect("get_track works")
+        .expect("known id resolves");
+    assert_eq!(got.metadata.replaygain_track_gain, Some(-6.54));
+    assert_eq!(got.metadata.replaygain_track_peak, Some(0.98));
+    assert_eq!(got.metadata.replaygain_album_gain, Some(-7.12));
+    assert_eq!(got.metadata.replaygain_album_peak, Some(0.81));
+    assert_eq!(
+        got.metadata.title.as_deref(),
+        Some("Old"),
+        "descriptive metadata is untouched by the analysis commit"
+    );
+
+    // A path the store no longer knows is skipped, not an error.
+    let unknown = library_track(
+        "m:\\music\\gone.mp3",
+        "Ghost",
+        Some("Artist A"),
+        "Album A",
+        None,
+    );
+    assert_eq!(
+        store
+            .apply_replaygain_batch(std::slice::from_ref(&unknown))
+            .expect("an unknown path is not an error"),
+        0,
+        "an unknown path writes nothing"
+    );
+}
+
+#[test]
+fn test_tag_refresh_writes_replaygain_only_when_the_edit_carries_it() {
+    let (_dir, mut store, _changes_rx) = open_store();
+
+    let mut seeded = library_track(
+        "m:\\music\\edit.mp3",
+        "Song",
+        Some("Artist A"),
+        "Album A",
+        None,
+    );
+    seeded.metadata.replaygain_track_gain = Some(-6.0);
+    seeded.metadata.replaygain_track_peak = Some(0.5);
+    seeded.metadata.replaygain_album_gain = Some(-7.0);
+    seeded.metadata.replaygain_album_peak = Some(0.6);
+    store
+        .apply_scan_batch(std::slice::from_ref(&seeded))
+        .expect("seed applies");
+
+    // A metadata-only edit carries no ReplayGain: the stored facts stand even
+    // though the Track handed to the store holds different values.
+    let mut keep = seeded.clone();
+    keep.metadata.title = Some("Renamed".to_string());
+    keep.metadata.replaygain_track_gain = Some(-1.0);
+    keep.metadata.replaygain_track_peak = Some(0.1);
+    keep.metadata.replaygain_album_gain = Some(-2.0);
+    keep.metadata.replaygain_album_peak = Some(0.2);
+    store
+        .apply_tag_refresh(&keep, ReplayGainWrite::Keep)
+        .expect("refresh applies");
+
+    let kept = store
+        .get_track(&seeded.id)
+        .expect("get_track works")
+        .expect("known id resolves");
+    assert_eq!(kept.metadata.title.as_deref(), Some("Renamed"));
+    assert_eq!(kept.metadata.replaygain_track_gain, Some(-6.0));
+    assert_eq!(kept.metadata.replaygain_track_peak, Some(0.5));
+    assert_eq!(kept.metadata.replaygain_album_gain, Some(-7.0));
+    assert_eq!(kept.metadata.replaygain_album_peak, Some(0.6));
+
+    // An edit that carries ReplayGain writes all four with the metadata.
+    let mut write = keep;
+    write.metadata.title = Some("Renamed Again".to_string());
+    store
+        .apply_tag_refresh(&write, ReplayGainWrite::Write)
+        .expect("refresh applies");
+
+    let written = store
+        .get_track(&seeded.id)
+        .expect("get_track works")
+        .expect("known id resolves");
+    assert_eq!(written.metadata.title.as_deref(), Some("Renamed Again"));
+    assert_eq!(written.metadata.replaygain_track_gain, Some(-1.0));
+    assert_eq!(written.metadata.replaygain_track_peak, Some(0.1));
+    assert_eq!(written.metadata.replaygain_album_gain, Some(-2.0));
+    assert_eq!(written.metadata.replaygain_album_peak, Some(0.2));
 }
 
 #[test]
@@ -3069,7 +3211,7 @@ fn test_tag_refresh_preserves_history_and_updates_album_derivation() {
     refreshed.metadata.year = Some(2010);
     refreshed.metadata.genre = Some("Metal".to_string());
     store
-        .apply_tag_refresh(&refreshed)
+        .apply_tag_refresh(&refreshed, ReplayGainWrite::Keep)
         .expect("refresh applies");
 
     // Durability: assert against a freshly opened store.
@@ -3148,7 +3290,9 @@ fn test_tag_refresh_moving_between_albums_cleans_orphans() {
     moved.metadata.album = Some("Y".to_string());
     moved.metadata.year = Some(1970);
     moved.metadata.genre = Some("Prog".to_string());
-    store.apply_tag_refresh(&moved).expect("refresh applies");
+    store
+        .apply_tag_refresh(&moved, ReplayGainWrite::Keep)
+        .expect("refresh applies");
 
     drop(store);
     let (changes_tx, _changes_rx) =
@@ -7090,7 +7234,10 @@ fn rescanning_and_tag_refreshing_a_favorited_track_preserve_the_flag() {
 
     // The tag-edit refresh shares the upsert; it must preserve the flag too.
     store
-        .apply_tag_refresh(&library_track(path, "Renamed", None, "Album", None))
+        .apply_tag_refresh(
+            &library_track(path, "Renamed", None, "Album", None),
+            ReplayGainWrite::Keep,
+        )
         .unwrap();
     assert!(
         store.get_track(&id).unwrap().expect("still known").favorite,
@@ -7381,7 +7528,9 @@ fn library_mutations_are_durable_and_bump_the_library_generation() {
         assert_eq!(library_gen.current(), 2, "record_track_played commit bumps");
         assert!(store.set_track_favorite(&track.id, true).unwrap());
         assert_eq!(library_gen.current(), 3, "set_track_favorite commit bumps");
-        store.apply_tag_refresh(&track).unwrap();
+        store
+            .apply_tag_refresh(&track, ReplayGainWrite::Keep)
+            .unwrap();
         assert_eq!(library_gen.current(), 4, "apply_tag_refresh commit bumps");
         store.record_full_scan_completed(summary).unwrap();
         assert_eq!(

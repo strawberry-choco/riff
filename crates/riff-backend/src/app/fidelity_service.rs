@@ -242,9 +242,7 @@ mod tests {
     use riff_library::app::decode_lane::DecodeLane;
     use riff_library::app::errors::LibraryError;
     use riff_library::app::replaygain_pass::PassCommand;
-    use riff_library::app::traits::{
-        LoudnessAnalyzer, ReplayGainWriter, SourceStamp, TrackAnalysis, TrackLoudness,
-    };
+    use riff_library::app::traits::{LoudnessAnalyzer, SourceStamp, TrackAnalysis, TrackLoudness};
     use riff_persistence::fidelity::{AudioCodec, FidelityFacts, FidelityStatus, IntegrityOutcome};
     use riff_persistence::test_support::{
         StubFidelityStore, StubLibraryMutationStore, StubLibraryQueryStore,
@@ -997,18 +995,6 @@ mod tests {
         }
     }
 
-    struct NoopReplayGainWriter;
-
-    impl ReplayGainWriter for NoopReplayGainWriter {
-        fn write_replaygain(
-            &self,
-            _path: &Path,
-            _tags: &riff_library::app::traits::ReplayGainTags,
-        ) -> Result<(), LibraryError> {
-            Ok(())
-        }
-    }
-
     #[test]
     fn fidelity_cancel_does_not_touch_the_replaygain_pass() {
         let fidelity = wire(Box::new(ImmediateAnalyzer::new().0), &[]);
@@ -1023,7 +1009,6 @@ mod tests {
                     entered: entered_tx,
                     release: release_rx,
                 }),
-                writer: Box::new(NoopReplayGainWriter),
                 queries: Box::new(library_wide_of(&["music/rg.flac"])),
                 mutations: Box::new(StubLibraryMutationStore::default()),
                 decode_lane: DecodeLane::new(),

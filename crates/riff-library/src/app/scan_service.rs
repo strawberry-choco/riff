@@ -373,12 +373,12 @@ impl ScanWorker {
 
         // Whether this store's metadata was written under the shape the binary
         // reads. A store behind the binary re-reads every known path for one
-        // scan so a tag added since its last full scan (an album's ReplayGain,
-        // say) reaches a library indexed before that column existed; the
-        // completed scan stamps the version forward, which is what bounds the
-        // re-read. Read ONCE here, never per path — the filter already costs
-        // one indexed lookup per file, and a row fetch per batch would be a
-        // regression on a large library.
+        // scan so a descriptive tag added since its last full scan (a
+        // composer, say) reaches a library indexed before that column
+        // existed; the completed scan stamps the version forward, which is
+        // what bounds the re-read. Read ONCE here, never per path — the filter
+        // already costs one indexed lookup per file, and a row fetch per batch
+        // would be a regression on a large library.
         let metadata_is_current = match self.queries.metadata_version() {
             Ok(version) => version >= METADATA_VERSION,
             Err(e) => {

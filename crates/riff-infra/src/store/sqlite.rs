@@ -19,9 +19,9 @@ use riff_persistence::playlist::{Playlist, PlaylistId};
 use riff_persistence::store::{
     CustomSmartPlaylist, DEFAULT_LEFT_TOOL_ACTIVE, DEFAULT_LEFT_TOOL_ORDER,
     DEFAULT_RIGHT_TOOL_ACTIVE, FullScanSummary, LOST_GEMS_THRESHOLD, LibraryCounts,
-    LibraryMutationStore, LibraryQueryStore, Page, PlaylistEntry, PlaylistStore, RuleTree,
-    ScalarSettings, Settings, SettingsStore, SmartPlaylistTree, SortDirection, StoreChanged,
-    StoreGeneration, StoreMigrations, TrackListOrder, WatchState,
+    LibraryMutationStore, LibraryQueryStore, Page, PlaylistEntry, PlaylistStore, ReplayGainWrite,
+    RuleTree, ScalarSettings, Settings, SettingsStore, SmartPlaylistTree, SortDirection,
+    StoreChanged, StoreGeneration, StoreMigrations, TrackListOrder, WatchState,
 };
 use riff_persistence::sync::MutexExt;
 use riff_persistence::track::{
@@ -930,8 +930,9 @@ impl LibraryMutationStore for SqliteStore {
     /// One immediate durable transaction per batch: parents are created
     /// first (album identity `(album artist, title)`, year/genre from the
     /// first-added track), then every track upserts by path with its play
-    /// history columns excluded from the update branch, so rescans refresh
-    /// metadata without ever touching history.
+    /// history and `ReplayGain` columns excluded from the update branch, so
+    /// rescans refresh file facts without ever touching history or a stored
+    /// measurement. A new row imports the file's four `ReplayGain` tags.
     fn apply_scan_batch(&mut self, tracks: &[Track]) -> Result<usize, StoreError> {
         self.mutate(
             SessionGeneration::Library,
@@ -986,13 +987,30 @@ impl LibraryMutationStore for SqliteStore {
 
     /// One immediate durable transaction for a tag edit: the metadata upsert
     /// (history columns excluded) plus the album year/genre re-derivation and
-    /// orphan cleanup commit together or not at all.
-    fn apply_tag_refresh(&mut self, track: &Track) -> Result<(), StoreError> {
+    /// orphan cleanup commit together or not at all. An edit that carries
+    /// `ReplayGain` writes the four facts in the same transaction.
+    fn apply_tag_refresh(
+        &mut self,
+        track: &Track,
+        replaygain: ReplayGainWrite,
+    ) -> Result<(), StoreError> {
         self.mutate(
             SessionGeneration::Library,
             Result::is_ok,
             "failed to apply tag refresh",
-            |conn| Self::apply_tag_refresh_in_tx(conn, track),
+            |conn| Self::apply_tag_refresh_in_tx(conn, track, replaygain),
+        )
+    }
+
+    /// One immediate durable transaction per batch for the `ReplayGain`
+    /// Pass's measured facts: the four analysis columns by path, nothing
+    /// else.
+    fn apply_replaygain_batch(&mut self, tracks: &[Track]) -> Result<usize, StoreError> {
+        self.mutate(
+            SessionGeneration::Library,
+            Result::is_ok,
+            "failed to commit the measured ReplayGain values",
+            |conn| Self::apply_replaygain_batch_in_tx(conn, tracks),
         )
     }
 
@@ -1527,11 +1545,16 @@ impl SqliteStore {
     }
 
     /// Tag-refresh body shared with the transaction wrapper above: upsert the
-    /// edited track (history columns excluded by the scan-batch upsert), then
-    /// re-derive year/genre for every affected album from its first-added
-    /// remaining track, and drop albums left empty plus artists left without
-    /// albums so a track moving between albums cannot leave phantoms behind.
-    fn apply_tag_refresh_in_tx(conn: &Connection, track: &Track) -> rusqlite::Result<()> {
+    /// edited track (history columns excluded by the scan-batch upsert), write
+    /// the four `ReplayGain` facts when the edit carries them, then re-derive
+    /// year/genre for every affected album from its first-added remaining
+    /// track, and drop albums left empty plus artists left without albums so a
+    /// track moving between albums cannot leave phantoms behind.
+    fn apply_tag_refresh_in_tx(
+        conn: &Connection,
+        track: &Track,
+        replaygain: ReplayGainWrite,
+    ) -> rusqlite::Result<()> {
         // Where the track lived before the edit, so the album it vacated is
         // re-derived (or cleaned up) too.
         let previous_keys: Option<(String, String)> = conn
@@ -1543,6 +1566,9 @@ impl SqliteStore {
             .optional()?;
 
         Self::apply_scan_batch_in_tx(conn, std::slice::from_ref(track))?;
+        if replaygain == ReplayGainWrite::Write {
+            Self::apply_replaygain_batch_in_tx(conn, std::slice::from_ref(track))?;
+        }
 
         let new_key = (
             track.metadata.display_album_artist().into_owned(),
@@ -1584,6 +1610,28 @@ impl SqliteStore {
         }
 
         Self::delete_orphaned_parents(conn)
+    }
+
+    /// The four `ReplayGain` facts of every Track, by path, in one prepared
+    /// statement. Only the analysis columns move; everything a Track carries
+    /// besides them stays as the Store holds it. Must run inside an open
+    /// transaction.
+    fn apply_replaygain_batch_in_tx(
+        conn: &Connection,
+        tracks: &[Track],
+    ) -> rusqlite::Result<usize> {
+        let mut update = conn.prepare_cached(REPLAYGAIN_UPDATE_SQL)?;
+        let mut written = 0;
+        for track in tracks {
+            written += update.execute(rusqlite::params![
+                track.metadata.replaygain_track_gain.map(f64::from),
+                track.metadata.replaygain_track_peak.map(f64::from),
+                track.metadata.replaygain_album_gain.map(f64::from),
+                track.metadata.replaygain_album_peak.map(f64::from),
+                track.id.0,
+            ])?;
+        }
+        Ok(written)
     }
 
     /// Delete albums with no remaining tracks, then artists with no remaining
@@ -1652,7 +1700,9 @@ const TRACK_BY_PATH_SQL: &str = concat!(
 
 /// Scan-batch track upsert. History columns (`play_count`, `last_played`,
 /// `date_added`, `favorite`) are excluded from the update branch so a rescan
-/// refreshes metadata without touching user history.
+/// refreshes metadata without touching user history, and the four
+/// `ReplayGain` columns are excluded too, so a rescan never rewrites a
+/// stored measurement with whatever the file's tags say.
 const SCAN_TRACK_UPSERT_SQL: &str = "INSERT INTO tracks(
     path, title, artist, album, album_artist,
     track_number, disc_number, genre, year, composer, comment,
@@ -1674,10 +1724,17 @@ const SCAN_TRACK_UPSERT_SQL: &str = "INSERT INTO tracks(
     title = ?2, artist = ?3, album = ?4, album_artist = ?5,
     track_number = ?6, disc_number = ?7, genre = ?8, year = ?9,
     composer = ?10, comment = ?11,
-    replaygain_track_gain = ?12, replaygain_track_peak = ?13,
     duration_nanos = ?14, sample_rate = ?15, channels = ?16,
-    search_text = ?18, album_artist_key = ?19, album_title_key = ?20,
-    replaygain_album_gain = ?21, replaygain_album_peak = ?22";
+    search_text = ?18, album_artist_key = ?19, album_title_key = ?20";
+
+/// The one statement that writes a Track's four `ReplayGain` facts. Shared by
+/// the Pass's batch commit and a Tag Edit that carries them, so both write the
+/// same columns the same way. All four move together: the caller passes the
+/// pairs it is not editing as the Store already holds them.
+const REPLAYGAIN_UPDATE_SQL: &str = "UPDATE tracks SET
+    replaygain_track_gain = ?1, replaygain_track_peak = ?2,
+    replaygain_album_gain = ?3, replaygain_album_peak = ?4
+ WHERE path = ?5";
 
 /// How many columns [`TRACK_COLUMNS`] expands to; result rows that append
 /// extra columns after them (e.g. the playlist-entries LEFT JOIN) index

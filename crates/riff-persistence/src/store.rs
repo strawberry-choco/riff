@@ -718,6 +718,22 @@ impl CustomSmartPlaylist {
     }
 }
 
+/// Whether one Tag Edit's Store commit also writes the Track's `ReplayGain`
+/// facts.
+///
+/// `ReplayGain` values are analysis data: they enter the Store at first
+/// catalog from the file's tags, and afterwards move only through a
+/// measurement or an edit that carries them. A metadata-only edit therefore
+/// leaves them alone, so a snapshot resolved before a concurrent measurement
+/// can never write stale facts back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReplayGainWrite {
+    /// The edit carries no `ReplayGain` facts; leave the stored ones standing.
+    Keep,
+    /// Write the edited Track's four `ReplayGain` facts with the metadata.
+    Write,
+}
+
 /// Port for writing the Library collection section of the Application Store.
 ///
 /// Implemented by infrastructure over a real `SQLite` connection. Every call
@@ -729,9 +745,14 @@ pub trait LibraryMutationStore {
     /// parents (album identity is `(album artist, title)`; year/genre derive
     /// from the first-added track), writes the derived Rust-lowercased
     /// search text, and preserves existing play history (`play_count`,
-    /// `last_played`, `date_added`) when a track already exists. Rescanning
-    /// known paths therefore changes nothing observable. Returns the number
-    /// of tracks written.
+    /// `last_played`, `date_added`) when a track already exists. Returns the
+    /// number of tracks written.
+    ///
+    /// The file's four `ReplayGain` tags import into a **new** Track's row
+    /// only: a stored analysis value is never refreshed by a rescan, so an
+    /// external re-tag cannot overwrite a measurement. `ReplayGain` moves
+    /// through [`Self::apply_replaygain_batch`] and a Tag Edit that carries
+    /// it.
     ///
     /// Also serves single-track metadata persistence (e.g. a tag edit): the
     /// same upsert semantics apply.
@@ -762,7 +783,24 @@ pub trait LibraryMutationStore {
     /// first-added remaining track and cleans up albums left empty (and
     /// artists left with no albums) when the edit moves the track to another
     /// album.
-    fn apply_tag_refresh(&mut self, track: &Track) -> Result<(), StoreError>;
+    ///
+    /// The four `ReplayGain` facts move only for [`ReplayGainWrite::Write`];
+    /// [`ReplayGainWrite::Keep`] leaves the stored ones standing.
+    fn apply_tag_refresh(
+        &mut self,
+        track: &Track,
+        replaygain: ReplayGainWrite,
+    ) -> Result<(), StoreError>;
+
+    /// Write the four `ReplayGain` facts of every Track in `tracks` as ONE
+    /// immediate durable transaction — the `ReplayGain` Pass's commit.
+    ///
+    /// Analysis facts only: descriptive metadata, play history, favorite state,
+    /// and the Album/Artist parent rows are untouched. Each Track's own four
+    /// fields are what gets written, so a caller rewriting one pair passes the
+    /// other pair as the Store holds it. Paths the Store no longer knows are
+    /// skipped. Returns the number of rows written.
+    fn apply_replaygain_batch(&mut self, tracks: &[Track]) -> Result<usize, StoreError>;
 
     /// Remove everything belonging to the library root `root` as ONE
     /// immediate durable transaction: exactly that root's tracks (byte-prefix

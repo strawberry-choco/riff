@@ -3593,13 +3593,17 @@ mod scan_service_tests {
         );
     }
 
-    /// Album gain the backfill fixture reports, standing in for the
-    /// `REPLAYGAIN_ALBUM_GAIN` a file has carried all along.
-    const BACKFILL_ALBUM_GAIN: f32 = -7.12;
+    /// Album gain the fixture's files report, standing in for the
+    /// `REPLAYGAIN_ALBUM_GAIN` tag a file carries.
+    const FILE_ALBUM_GAIN: f32 = -7.12;
 
-    /// [`MetadataReader`] that answers every read with an album gain, so a
-    /// re-read of an already-known Track is visible in the stored row.
-    struct AlbumGainReader;
+    /// [`MetadataReader`] that answers every read with an album gain (which a
+    /// re-read must not import) and a caller-chosen album title, so a re-read
+    /// of an already-known Track is visible in the stored row through the
+    /// descriptive field.
+    struct AlbumGainReader {
+        album: &'static str,
+    }
 
     impl MetadataReader for AlbumGainReader {
         fn read_all(
@@ -3615,8 +3619,8 @@ mod scan_service_tests {
                 TrackMetadata {
                     title: Some(title),
                     artist: Some("Scan Artist".to_string()),
-                    album: Some("Scan Album".to_string()),
-                    replaygain_album_gain: Some(BACKFILL_ALBUM_GAIN),
+                    album: Some(self.album.to_string()),
+                    replaygain_album_gain: Some(FILE_ALBUM_GAIN),
                     ..Default::default()
                 },
                 Duration::from_secs(90),
@@ -3639,7 +3643,7 @@ mod scan_service_tests {
 
         let mut scratch = ScratchStore::new();
         let (_dir, root) = seed_audio_dir("backfill", 2);
-        let stored_gain = |scratch: &ScratchStore, name: &str| -> Option<f32> {
+        let stored = |scratch: &ScratchStore, name: &str| -> TrackMetadata {
             let id = TrackId::from_path(&root.join(name));
             scratch
                 .queries
@@ -3647,7 +3651,9 @@ mod scan_service_tests {
                 .expect("the row resolves")
                 .expect("the row exists")
                 .metadata
-                .replaygain_album_gain
+        };
+        let stored_gain = |scratch: &ScratchStore, name: &str| -> Option<f32> {
+            stored(scratch, name).replaygain_album_gain
         };
         let wipe_gain = |scratch: &mut ScratchStore| {
             scratch
@@ -3677,14 +3683,26 @@ mod scan_service_tests {
             .expect("falling behind is a plain write");
         wipe_gain(&mut scratch);
 
-        // Lagging: the known paths are re-read and the album gain lands.
-        let service = spawn_service(AlbumGainReader, &scratch);
+        // Lagging: the known paths are re-read, so the descriptive field
+        // lands — but the file's album gain never does (a re-read imports no
+        // `ReplayGain`).
+        let service = spawn_service(
+            AlbumGainReader {
+                album: "Retagged Album",
+            },
+            &scratch,
+        );
         service.request(root.clone());
         poll_until_complete(&service, &root);
         assert_eq!(
-            stored_gain(&scratch, "song_000.mp3"),
-            Some(BACKFILL_ALBUM_GAIN),
+            stored(&scratch, "song_000.mp3").album.as_deref(),
+            Some("Retagged Album"),
             "a lagging store re-reads a path it already knows"
+        );
+        assert_eq!(
+            stored_gain(&scratch, "song_000.mp3"),
+            None,
+            "a re-read never imports the file's album gain"
         );
         assert_eq!(
             scratch.queries.metadata_version().unwrap(),
@@ -3694,7 +3712,12 @@ mod scan_service_tests {
 
         // Current: the same files are skipped again, so the cost is paid once.
         wipe_gain(&mut scratch);
-        let service = spawn_service(AlbumGainReader, &scratch);
+        let service = spawn_service(
+            AlbumGainReader {
+                album: "Second Retag",
+            },
+            &scratch,
+        );
         service.request(root.clone());
         poll_until_complete(&service, &root);
         assert_eq!(
@@ -3706,6 +3729,11 @@ mod scan_service_tests {
             stored_gain(&scratch, "song_001.mp3"),
             None,
             "every track of the lagging scan is skipped once the version is current"
+        );
+        assert_eq!(
+            stored(&scratch, "song_000.mp3").album.as_deref(),
+            Some("Retagged Album"),
+            "a current store never re-reads the descriptive field again"
         );
     }
 
@@ -4844,6 +4872,7 @@ mod audio_engine_tests {
 mod tag_edit_service_tests {
     use super::*;
     use crate::mocks::{MockLibraryMutationStore, MockLibraryQueryStore, MockMetadataWriter};
+    use riff_backend::app::store::ReplayGainWrite;
     use riff_backend::app::tag_edit_service::{
         TagEditOutcome, TagEditRequest, TagEditService, TagEdits,
     };
@@ -4928,7 +4957,7 @@ mod tag_edit_service_tests {
     }
 
     #[test]
-    fn test_replaygain_edit_writes_its_own_path_and_commits_the_values() {
+    fn test_replaygain_edit_commits_the_values_without_touching_the_file() {
         let track = stored_track();
         let h = spawn_service(
             MockMetadataWriter::recording(),
@@ -4952,19 +4981,16 @@ mod tag_edit_service_tests {
         let outcome = poll_outcome(&h.service);
         assert_eq!(outcome, Some(TagEditOutcome::Saved));
 
-        // The ReplayGain facts went through their own write path — the
-        // Metadata path saw nothing — and the committed Track carries them.
-        let rg_writes = h
-            .writer
-            .lock()
-            .unwrap()
-            .replaygain_writes
-            .lock()
-            .unwrap()
-            .clone();
-        assert_eq!(rg_writes.len(), 1, "exactly one ReplayGain file write");
-        assert_eq!(rg_writes[0].0, path);
-        assert_eq!(rg_writes[0].1.track_gain, Some(-6.54));
+        // ReplayGain is a Store fact: the metadata write path saw nothing,
+        // and the tag refresh carried the Write flag with the four values.
+        assert!(
+            h.writer.lock().unwrap().recorded().is_empty(),
+            "a ReplayGain edit never writes the file"
+        );
+        assert_eq!(
+            h.mutations.refreshed_replaygain(),
+            vec![ReplayGainWrite::Write]
+        );
         let committed = h.mutations.refreshed();
         assert_eq!(committed.len(), 1);
         assert_eq!(committed[0].metadata.replaygain_track_gain, Some(-6.54));
@@ -5001,6 +5027,11 @@ mod tag_edit_service_tests {
         // applied edit; untouched fields stay as resolved from the store.
         let refreshed = h.mutations.refreshed();
         assert_eq!(refreshed.len(), 1, "exactly one tag refresh commit");
+        assert_eq!(
+            h.mutations.refreshed_replaygain(),
+            vec![ReplayGainWrite::Keep],
+            "a metadata-only edit leaves the stored ReplayGain facts alone"
+        );
         assert_eq!(refreshed[0].metadata.title.as_deref(), Some("New Title"));
         assert_eq!(refreshed[0].metadata.artist.as_deref(), Some("Artist"));
         assert_eq!(refreshed[0].metadata.album.as_deref(), Some("Album"));
@@ -9568,16 +9599,15 @@ mod cover_thumbnail_cache_tests {
     }
 }
 
-// --- ReplayGain mirror: the two write paths agree on which fields move -------
+// --- ReplayGain commit: the two paths agree on which fields move ------------
 //
 // The `ReplayGain` facts reach the Store through two paths — the Pass's
-// per-Track commit (`write_commit`, which mirrors the written tags into the
+// per-Track commit (`queue_commit`, which applies the measured tags to the
 // Track it queues for the batch) and the Tag Edit's save (`process`, which
-// mirrors them into the Track it resolves from the Store). Both mirror the
-// same four `TrackMetadata` fields under the same rule: a `Some` field moves,
-// a `None` field never clears. Each crate spells that rule in its own private
-// function today, so this pins that the two agree before they fold into one
-// owner.
+// applies them to the Track it resolves from the Store). Both apply the same
+// four `TrackMetadata` fields under the same rule: a `Some` field moves, a
+// `None` field never clears — so this pins that the measurements and the
+// editor's manual values land the same way.
 mod replaygain_mirror_tests {
     use super::*;
     use crate::mocks::{MockLibraryMutationStore, MockLibraryQueryStore, MockMetadataWriter};
@@ -9658,7 +9688,6 @@ mod replaygain_mirror_tests {
         let mutations = MockLibraryMutationStore::new();
         let mut pass = ReplayGainPass::new(
             Box::new(CannedAnalyzer),
-            Box::new(MockMetadataWriter::recording()),
             Box::new(queries),
             Box::new(mutations.clone()),
         );
@@ -9671,10 +9700,10 @@ mod replaygain_mirror_tests {
         assert_eq!(report.measured, 1, "the pass measured and committed once");
 
         mutations
-            .batched()
+            .measured()
             .into_iter()
             .next()
-            .expect("the pass committed the mirrored Track")
+            .expect("the pass committed the measured Track")
             .metadata
     }
 
@@ -9716,19 +9745,19 @@ mod replaygain_mirror_tests {
             .refreshed()
             .into_iter()
             .next()
-            .expect("the tag edit committed the mirrored Track")
+            .expect("the tag edit committed the measured Track")
             .metadata
     }
 
     #[test]
-    fn both_write_paths_mirror_the_same_four_fields() {
+    fn both_paths_commit_the_same_four_fields() {
         let from_pass = pass_path_metadata();
         let from_tag_edit = tag_edit_path_metadata();
 
         assert_eq!(
             mirrored(&from_pass),
             mirrored(&from_tag_edit),
-            "the pass and the tag edit mirror the same four fields"
+            "the pass and the tag edit commit the same four fields"
         );
 
         // `Some` fields moved, in both paths...

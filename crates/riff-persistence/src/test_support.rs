@@ -34,7 +34,7 @@ use crate::playlist::{Playlist, PlaylistId};
 use crate::store::{
     CustomSmartPlaylist, FidelityCoverage, FidelityStamp, FidelityStore, FullScanSummary,
     LibraryCounts, LibraryMutationStore, LibraryQueryStore, Page, PlaylistEntry, PlaylistStore,
-    RuleTree, SmartPlaylistTree, SortDirection, StoreGeneration, TrackListOrder,
+    ReplayGainWrite, RuleTree, SmartPlaylistTree, SortDirection, StoreGeneration, TrackListOrder,
 };
 use crate::thumbnail::{EncodedThumbnail, ThumbnailBox, ThumbnailCache};
 use crate::track::{
@@ -477,8 +477,16 @@ impl LibraryMutationStore for StubLibraryMutationStore {
         Ok(false)
     }
 
-    fn apply_tag_refresh(&mut self, _track: &Track) -> Result<(), StoreError> {
+    fn apply_tag_refresh(
+        &mut self,
+        _track: &Track,
+        _replaygain: ReplayGainWrite,
+    ) -> Result<(), StoreError> {
         Ok(())
+    }
+
+    fn apply_replaygain_batch(&mut self, _tracks: &[Track]) -> Result<usize, StoreError> {
+        Ok(0)
     }
 
     fn remove_library_path(&mut self, _root: &std::path::Path) -> Result<usize, StoreError> {
@@ -1353,8 +1361,16 @@ impl<T: LibraryMutationStore + ?Sized> LibraryMutationStore for Arc<Mutex<T>> {
         self.lock().unwrap().set_track_favorite(id, favorite)
     }
 
-    fn apply_tag_refresh(&mut self, track: &Track) -> Result<(), StoreError> {
-        self.lock().unwrap().apply_tag_refresh(track)
+    fn apply_tag_refresh(
+        &mut self,
+        track: &Track,
+        replaygain: ReplayGainWrite,
+    ) -> Result<(), StoreError> {
+        self.lock().unwrap().apply_tag_refresh(track, replaygain)
+    }
+
+    fn apply_replaygain_batch(&mut self, tracks: &[Track]) -> Result<usize, StoreError> {
+        self.lock().unwrap().apply_replaygain_batch(tracks)
     }
 
     fn remove_library_path(&mut self, root: &std::path::Path) -> Result<usize, StoreError> {

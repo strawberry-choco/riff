@@ -713,12 +713,11 @@ fn spawn_background_services(
     let cover = thread::spawn(move || cover_worker.run());
 
     // The `ReplayGain` Pass worker: the use case over the real analyzer
-    // (decode + `ebur128`), the real tag writer, and the store, on its own
-    // thread with its own stop lever and cancel flag.
+    // (decode + `ebur128`) and the store, on its own thread with its own stop
+    // lever and cancel flag.
     let (passes, pass_worker) = PassService::new(
         PassServicePorts {
             analyzer: Box::new(Ebur128LoudnessAnalyzer::new()),
-            writer: Box::new(LoftyMetadataWriter::new()),
             queries: Box::new(library_queries.clone()),
             mutations: Box::new(library_mutations.clone()),
             decode_lane: decode_lane.clone(),

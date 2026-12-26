@@ -39,8 +39,8 @@ use symphonia::default::get_probe;
 /// `None`.
 ///
 /// The suffixed form is the contract the measuring tooling writes — riff's
-/// own writer included (`LoftyMetadataWriter::write_replaygain`) — so a file
-/// riff has measured parses back through this parser unchanged.
+/// Tag Export writer included (`LoftyMetadataWriter::write_replaygain`) — so
+/// a file riff exports to parses back through this parser unchanged.
 pub fn parse_replaygain_gain(s: &str) -> Option<f32> {
     let trimmed = s.trim();
     let bytes = trimmed.as_bytes();

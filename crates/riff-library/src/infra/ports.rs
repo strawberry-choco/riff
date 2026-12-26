@@ -45,11 +45,12 @@ pub trait MetadataReader: Send + Sync {
 /// Pure application-layer DTO: only `Some` fields are written, `None` fields
 /// leave the existing tag value untouched. Contains no infrastructure types.
 ///
-/// `ReplayGain` is deliberately not an editable field here: a gain is
-/// measured from the audio, not typed by a listener, so a Tag Edit can
-/// neither set nor clear it — the values survive a Metadata edit untouched.
-/// `ReplayGain` travels its own write path ([`ReplayGainWriter`]), driven by
-/// the `ReplayGain` Pass and the Inline Tag Editor's `ReplayGain` rows.
+/// `ReplayGain` is deliberately not an editable field here: the [`TagEdit`]
+/// DTO stays closed, and `ReplayGain` travels its own port path. Both that
+/// path's writes are Store-only — the `ReplayGain` Pass commits measured
+/// facts and the Inline Tag Editor's `ReplayGain` rows commit edited ones —
+/// while [`ReplayGainWriter`] is the explicit Tag Export's path and neither
+/// calls it.
 #[derive(Debug, Clone, Default)]
 pub struct TagEdit {
     pub title: Option<String>,
@@ -87,10 +88,10 @@ pub trait MetadataWriter: Send {
     fn write_tags(&self, path: &std::path::Path, edit: &TagEdit) -> Result<(), LibraryError>;
 }
 
-/// The `ReplayGain` facts one write carries, mirroring what the file tags
-/// hold: gains in dB, peaks as linear ratios. Only `Some` fields are
-/// written; `None` fields leave the existing tag value untouched — a write
-/// never clears a value it was not asked to set.
+/// The Store's four `ReplayGain` facts, as one write carries them: gains in
+/// dB, peaks as linear ratios. Only `Some` fields move; `None` fields leave
+/// the stored value untouched — a write never clears a value it was not
+/// asked to set.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct ReplayGainTags {
     pub track_gain: Option<f32>,
@@ -129,10 +130,9 @@ impl ReplayGainTags {
             && self.album_peak.is_none()
     }
 
-    /// Mirror these facts into a Track's stored metadata: only the fields this
+    /// Apply these facts to a Track's stored metadata: only the fields this
     /// write carries move, and a field it does not carry never clears what is
-    /// there. The Store commit of a `ReplayGain` write lands the same four
-    /// fields the file now holds, so the two stay one fact.
+    /// there. There is no file mirror — the Store commit is the write.
     pub fn apply_to(&self, metadata: &mut TrackMetadata) {
         if let Some(gain) = self.track_gain {
             metadata.replaygain_track_gain = Some(gain);
@@ -149,7 +149,8 @@ impl ReplayGainTags {
     }
 }
 
-/// Trait for `ReplayGain` tag writers (implemented by infrastructure).
+/// Trait for `ReplayGain` tag writers (implemented by infrastructure): the
+/// explicit Tag Export's path, and no pass or edit calls it.
 ///
 /// `ReplayGain` travels its own write path, never the Metadata one: the
 /// [`TagEdit`] DTO stays closed. The string contract is the reader's

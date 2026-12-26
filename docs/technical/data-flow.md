@@ -75,7 +75,9 @@ User clicks "Scan" (or "Scan All") in the settings view (riff-gui/src/ui/setting
                 logged and skipped so a scan never aborts on one bad file
              -> The chunk commits as ONE immediate durable transaction through the
                 LibraryMutationStore port (apply_scan_batch), preserving existing
-                play history for known tracks
+                play history for known tracks; a new Track also imports the file's
+                four ReplayGain tags, while a known Track never has its stored
+                ReplayGain values rewritten by a rescan
              -> On success the store bumps the session generation counters, so
                 Session Projections refetch on the next frame
              -> ScanOutcome progress is reported to the UI's outcome stream

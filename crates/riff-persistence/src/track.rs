@@ -129,7 +129,9 @@ impl SmartPlaylistKind {
 /// indexed before it existed. Bump this whenever the shape of stored
 /// metadata moves forward: an Application Store recording a lower version
 /// re-reads every known Track on its next completed scan, once, and the scan
-/// stamps the version back up.
+/// stamps the version back up. The four `ReplayGain` facts are the
+/// exception: a rescan never refreshes them, so a new analysis column is
+/// backfilled by measurement, not by this re-read.
 ///
 /// The number describes the metadata shape and the columns that hold it, not
 /// any user preference, so it lives beside the struct it versions rather than
@@ -152,21 +154,23 @@ pub struct TrackMetadata {
     pub year: Option<u32>,
     pub composer: Option<String>,
     pub comment: Option<String>,
-    /// `ReplayGain` track gain in dB (e.g. `-6.54`), from the
-    /// `REPLAYGAIN_TRACK_GAIN` tag. `None` when the file carries no tag.
+    /// `ReplayGain` track gain in dB (e.g. `-6.54`). A stored analysis fact,
+    /// imported from the `REPLAYGAIN_TRACK_GAIN` tag when the Track is first
+    /// cataloged; `None` while unmeasured.
     pub replaygain_track_gain: Option<f32>,
-    /// `ReplayGain` track peak as a linear ratio (0..1), from the
-    /// `REPLAYGAIN_TRACK_PEAK` tag. Used to cap applied gain so amplified
-    /// samples cannot clip.
+    /// `ReplayGain` track peak as a linear ratio (0..1). A stored analysis
+    /// fact, imported from the `REPLAYGAIN_TRACK_PEAK` tag at first catalog.
+    /// Used to cap applied gain so amplified samples cannot clip.
     pub replaygain_track_peak: Option<f32>,
-    /// `ReplayGain` album gain in dB (e.g. `-7.12`), from the
-    /// `REPLAYGAIN_ALBUM_GAIN` tag. `None` when the file carries no tag.
+    /// `ReplayGain` album gain in dB (e.g. `-7.12`). A stored analysis fact,
+    /// imported from the `REPLAYGAIN_ALBUM_GAIN` tag at first catalog; `None`
+    /// while unmeasured.
     ///
-    /// Every Track of an Album carries the same value, because the tag lives
-    /// on each of the Album's files rather than on the Album itself.
+    /// Every Track of an Album carries the same value: the album pair is one
+    /// fact about the Album, stored beside each of its members.
     pub replaygain_album_gain: Option<f32>,
-    /// `ReplayGain` album peak as a linear ratio (0..1), from the
-    /// `REPLAYGAIN_ALBUM_PEAK` tag. `None` when the file carries no tag.
+    /// `ReplayGain` album peak as a linear ratio (0..1). A stored analysis
+    /// fact, imported from the `REPLAYGAIN_ALBUM_PEAK` tag at first catalog.
     /// The peak counterpart of [`TrackMetadata::replaygain_album_gain`]:
     /// caps the album gain the same way the track peak caps the track gain.
     pub replaygain_album_peak: Option<f32>,

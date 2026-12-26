@@ -1,5 +1,5 @@
 //! The Tag Edit Service: persists one user Tag Edit as ONE durable change —
-//! file tags first (source of truth), then the Application Store facts — and
+//! its descriptive file tags first, then the Application Store facts — and
 //! reports a single combined outcome (ADR 0006).
 //!
 //! The module splits into two halves wired over unbounded crossbeam channels:
@@ -8,23 +8,23 @@
 //!   `Box<dyn TagEdits>`: it submits intent and polls outcomes. It never
 //!   blocks and never touches disk.
 //! - [`TagEditWorker`] is the blocking back-end that owns the entire save
-//!   flow: Lofty write via the [`MetadataWriter`]
+//!   flow: Lofty write of the descriptive edit via the [`MetadataWriter`]
 //!   port, resolving the edited Track from the Application Store through the
 //!   Library query port, applying the edit to the fresh copy, committing
 //!   through the Library mutation port's targeted tag-refresh flow (which
 //!   bumps the session generation per ADR 0002), and collapsing file-write
-//!   and store-commit into one reported [`TagEditOutcome`].
+//!   and store-commit into one reported [`TagEditOutcome`]. `ReplayGain` is a
+//!   Store fact here: it rides the same commit but never the file (ADR 0024).
 //!
 //! Threading follows the Audio Engine pattern: nothing here spawns threads.
 //! The composition root constructs both halves and runs
 //! [`TagEditWorker::run`] on its own dedicated thread; the UI keeps only the
 //! boxed front-end handle.
 
-use crate::app::store::{LibraryMutationStore, LibraryQueryStore};
-use crate::app::traits::{MetadataWriter, ReplayGainTags, ReplayGainWriter, TagEdit};
+use crate::app::store::{LibraryMutationStore, LibraryQueryStore, ReplayGainWrite};
+use crate::app::traits::{MetadataWriter, ReplayGainTags, TagEdit};
 use crate::domain::{Track, TrackId};
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, unbounded};
-use riff_library::app::errors::LibraryError;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -35,32 +35,6 @@ use crate::app::WORKER_POLL;
 /// Application Store (removed mid-edit, or the read failed): nothing is
 /// persisted. Exact wording is product behavior (spec user story 2).
 const TRACK_NO_LONGER_IN_LIBRARY: &str = "Track is no longer in the library";
-
-/// The Metadata half of the one writer adapter: forwards
-/// [`MetadataWriter::write_tags`] to the shared implementation.
-struct MetadataWriteView<W>(std::sync::Arc<W>);
-
-impl<W: MetadataWriter + ReplayGainWriter + Send + Sync> MetadataWriter for MetadataWriteView<W> {
-    fn write_tags(&self, path: &std::path::Path, edit: &TagEdit) -> Result<(), LibraryError> {
-        self.0.write_tags(path, edit)
-    }
-}
-
-/// The `ReplayGain` half of the one writer adapter: forwards
-/// [`ReplayGainWriter::write_replaygain`] to the shared implementation.
-struct ReplayGainWriteView<W>(std::sync::Arc<W>);
-
-impl<W: MetadataWriter + ReplayGainWriter + Send + Sync> ReplayGainWriter
-    for ReplayGainWriteView<W>
-{
-    fn write_replaygain(
-        &self,
-        path: &std::path::Path,
-        tags: &ReplayGainTags,
-    ) -> Result<(), LibraryError> {
-        self.0.write_replaygain(path, tags)
-    }
-}
 
 /// One requested Tag Edit: the Track's identity (its full file path), the
 /// file to write, and the edit itself. Pure application-layer DTO.
@@ -73,19 +47,21 @@ pub struct TagEditRequest {
     /// The requested edit; only `Some` fields are written.
     pub edit: TagEdit,
     /// The requested `ReplayGain` facts, when the edit carries any. These
-    /// travel their own write path — never the Metadata one (the `TagEdit`
-    /// DTO stays closed) — but ride the same service, the same file-first
-    /// ordering, and the same one durable store change.
+    /// are Store analysis facts — never written to the file (the `TagEdit`
+    /// DTO stays closed, and ADR 0024 makes a file write an explicit Tag
+    /// Export) — but they ride the same service and the same one durable
+    /// store change as the descriptive edit.
     pub replaygain: ReplayGainTags,
 }
 
 /// The single combined outcome of one submitted Tag Edit: either the whole
-/// durable change landed (file tags AND Store facts), or it failed with a
-/// human-readable reason. A successful file write with a failed store commit
-/// surfaces as [`TagEditOutcome::Failed`], never silent success.
+/// durable change landed (the descriptive file tags and the Store facts), or
+/// it failed with a human-readable reason. A successful file write with a
+/// failed store commit surfaces as [`TagEditOutcome::Failed`], never silent
+/// success.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TagEditOutcome {
-    /// The edit persisted to both the file tags and the Application Store.
+    /// The edit persisted: its descriptive file tags and the Store facts.
     Saved,
     /// Nothing durable happened (or the store commit failed); the reason is
     /// fit to show in the still-open Tag Edit dialog.
@@ -117,32 +93,18 @@ impl TagEditService {
     /// `Box<dyn TagEdits>` handle and run the worker on its own thread
     /// (`worker.run()`), exactly like the Audio Engine. `stop` is the
     /// Composition Root's shutdown request for that thread.
+    ///
+    /// `writer` serves the descriptive file write; `ReplayGain` never reaches
+    /// a file here.
     #[must_use]
-    /// `writer` serves both file-write paths a save needs — the Metadata
-    /// write and `ReplayGain`'s own — so one adapter carries the two port
-    /// objects the worker holds separately.
-    pub fn new<W: MetadataWriter + ReplayGainWriter + Send + Sync + 'static>(
-        writer: Box<W>,
+    pub fn new(
+        writer: Box<dyn MetadataWriter + Send>,
         library_queries: Box<dyn LibraryQueryStore + Send>,
         library_mutations: Box<dyn LibraryMutationStore + Send>,
         stop: Arc<AtomicBool>,
     ) -> (Self, TagEditWorker) {
         let (request_tx, request_rx) = unbounded();
         let (outcome_tx, outcome_rx) = unbounded();
-        // The two port objects are separately owned views over the one
-        // adapter the caller handed in: the worker writes Metadata through
-        // one and `ReplayGain` through the other, and neither knows about
-        // the other's path.
-        // The two port objects are shared views over the one adapter: each
-        // write path reaches only its own trait method through its view.
-        let shared: std::sync::Arc<W> = std::sync::Arc::from(writer);
-        let (metadata_writer, replaygain_writer): (
-            Box<dyn MetadataWriter + Send>,
-            Box<dyn ReplayGainWriter + Send>,
-        ) = (
-            Box::new(MetadataWriteView(std::sync::Arc::clone(&shared))),
-            Box::new(ReplayGainWriteView(shared)),
-        );
         (
             Self {
                 request_tx,
@@ -151,8 +113,7 @@ impl TagEditService {
             TagEditWorker {
                 request_rx,
                 outcome_tx,
-                writer: metadata_writer,
-                replaygain_writer,
+                writer,
                 library_queries,
                 library_mutations,
                 stop,
@@ -181,7 +142,6 @@ pub struct TagEditWorker {
     request_rx: Receiver<TagEditRequest>,
     outcome_tx: Sender<TagEditOutcome>,
     writer: Box<dyn MetadataWriter + Send>,
-    replaygain_writer: Box<dyn ReplayGainWriter + Send>,
     library_queries: Box<dyn LibraryQueryStore + Send>,
     library_mutations: Box<dyn LibraryMutationStore + Send>,
     /// Cooperative stop request from the Composition Root; see [`Self::run`].
@@ -212,29 +172,19 @@ impl TagEditWorker {
     }
 
     /// The entire save flow for one request, collapsed into one outcome:
-    /// write the file tags (source of truth), resolve the edited Track from
-    /// the Application Store, apply the edit to the fresh copy, commit the
-    /// Store facts through the targeted tag-refresh flow.
+    /// write the descriptive file tags, resolve the edited Track from the
+    /// Application Store, apply the edit to the fresh copy, commit the Store
+    /// facts through the targeted tag-refresh flow.
     fn process(&mut self, request: TagEditRequest) -> TagEditOutcome {
-        // File tags first: they are the source of truth. A failed write
-        // ends the flow here — nothing is resolved or persisted. Metadata
-        // and `ReplayGain` each write through their own path; a request
-        // that carries neither writes nothing but still resolves and
-        // re-commits the Track unchanged (an inert save, as before).
+        // Descriptive file tags first. A failed write ends the flow here —
+        // nothing is resolved or persisted. A request that carries no
+        // descriptive edit writes nothing but still resolves and re-commits
+        // the Track unchanged. `ReplayGain` is a Store fact, so it has no
+        // file write to order against.
         if !request.edit.is_empty()
             && let Err(e) = self.writer.write_tags(&request.path, &request.edit)
         {
             tracing::warn!("Tag write failed for {:?}: {e}", request.path);
-            return TagEditOutcome::Failed {
-                reason: e.to_string(),
-            };
-        }
-        if !request.replaygain.is_empty()
-            && let Err(e) = self
-                .replaygain_writer
-                .write_replaygain(&request.path, &request.replaygain)
-        {
-            tracing::warn!("ReplayGain write failed for {:?}: {e}", request.path);
             return TagEditOutcome::Failed {
                 reason: e.to_string(),
             };
@@ -255,7 +205,12 @@ impl TagEditWorker {
         // Persist the Store facts as one durable transaction. A failed
         // commit collapses the whole save into a failure — never a silent
         // success behind an Ok file write.
-        if let Err(e) = self.library_mutations.apply_tag_refresh(&track) {
+        let replaygain = if request.replaygain.is_empty() {
+            ReplayGainWrite::Keep
+        } else {
+            ReplayGainWrite::Write
+        };
+        if let Err(e) = self.library_mutations.apply_tag_refresh(&track, replaygain) {
             tracing::error!("Failed to persist tag edit for {:?}: {e}", request.path);
             return TagEditOutcome::Failed {
                 reason: e.to_string(),

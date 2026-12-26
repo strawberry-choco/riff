@@ -11,7 +11,7 @@
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, unbounded};
 use riff_library::app::decode_lane::{DecodeLane, LaneAbort};
 use riff_library::app::replaygain_pass::{PassCommand, PassReport, ReplayGainPass};
-use riff_library::app::traits::{LoudnessAnalyzer, ReplayGainWriter};
+use riff_library::app::traits::LoudnessAnalyzer;
 use riff_persistence::store::{LibraryMutationStore, LibraryQueryStore};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -47,14 +47,11 @@ impl PassWorkerLevers {
     }
 }
 
-/// The `ReplayGain` Pass service's ports: the analyzer, tag writer, Library
-/// query and mutation ports, and the decode lane shared by the library-wide
-/// passes.
+/// The `ReplayGain` Pass service's ports: the analyzer, the Library query and
+/// mutation ports, and the decode lane shared by the library-wide passes.
 pub struct PassServicePorts {
     /// Measures each Track's integrated loudness.
     pub analyzer: Box<dyn LoudnessAnalyzer + Send>,
-    /// Writes measured `ReplayGain` tags to files.
-    pub writer: Box<dyn ReplayGainWriter + Send>,
     /// Reads the Library Tracks a pass measures.
     pub queries: Box<dyn LibraryQueryStore + Send>,
     /// Commits measured Track values and pass records.
@@ -128,7 +125,6 @@ impl PassService {
     pub fn new(ports: PassServicePorts, levers: PassWorkerLevers) -> (Self, PassWorker) {
         let PassServicePorts {
             analyzer,
-            writer,
             queries,
             mutations,
             decode_lane,
@@ -157,7 +153,7 @@ impl PassService {
                 progress,
                 stop,
                 decode_lane,
-                pass: ReplayGainPass::new(analyzer, writer, queries, mutations),
+                pass: ReplayGainPass::new(analyzer, queries, mutations),
             },
         )
     }
@@ -246,7 +242,7 @@ impl PassWorker {
 mod tests {
     use super::*;
     use riff_library::app::errors::LibraryError;
-    use riff_library::app::traits::{ReplayGainTags, TrackLoudness};
+    use riff_library::app::traits::TrackLoudness;
     use riff_persistence::test_support::{StubLibraryMutationStore, StubLibraryQueryStore};
     use riff_persistence::track::{Track, TrackId, TrackMetadata};
     use std::path::{Path, PathBuf};
@@ -286,18 +282,6 @@ mod tests {
                 track_gain_db: -6.0,
                 track_peak: 0.5,
             })
-        }
-    }
-
-    struct FakeWriter;
-
-    impl ReplayGainWriter for FakeWriter {
-        fn write_replaygain(
-            &self,
-            _path: &Path,
-            _tags: &ReplayGainTags,
-        ) -> Result<(), LibraryError> {
-            Ok(())
         }
     }
 
@@ -343,7 +327,6 @@ mod tests {
         let (service, worker) = PassService::new(
             PassServicePorts {
                 analyzer: Box::new(Arc::clone(&analyzer)),
-                writer: Box::new(FakeWriter),
                 queries: Box::new(library_of(tracks)),
                 mutations: Box::new(StubLibraryMutationStore::default()),
                 decode_lane: DecodeLane::new(),
@@ -450,7 +433,6 @@ mod tests {
         let (service, worker) = PassService::new(
             PassServicePorts {
                 analyzer,
-                writer: Box::new(FakeWriter),
                 queries,
                 mutations: Box::new(StubLibraryMutationStore::default()),
                 decode_lane: lane,

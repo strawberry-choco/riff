@@ -4,12 +4,12 @@
 //! Scan completes, gated by the Settings checkboxes.
 //!
 //! The pass composes the two measurement building blocks (the
-//! [`LoudnessAnalyzer`] port and [`album_aggregate`]) with the two write
-//! ports (the [`ReplayGainWriter`] file write and the store's scan-batch
-//! commit) under one rule set, and this module — exercised entirely through
-//! fakes — is where that rule set is asserted:
+//! [`LoudnessAnalyzer`] port and [`album_aggregate`]) with the store's
+//! analysis-fact commit ([`LibraryMutationStore::apply_replaygain_batch`])
+//! under one rule set, and this module — exercised entirely through fakes —
+//! is where that rule set is asserted:
 //!
-//! - A targeted pass measures only its target and writes only that target's
+//! - A targeted pass measures only its target and commits only that target's
 //!   values: a Track command never touches the Album aggregate.
 //! - A library-wide pass measures unmeasured Tracks only, unless Force; a
 //!   Force pass re-measures measured Tracks too. Menu-style commands ignore
@@ -18,19 +18,18 @@
 //! - A library-wide pass that measured any member of an Album recomputes
 //!   that Album's aggregate from the members' values (this pass's
 //!   measurements plus already-measured members' stored facts — no
-//!   re-decode) and rewrites it on all its Tracks.
-//! - Every write is file tags first, then the Store facts, and a
-//!   file-write failure is reported and leaves the Store untouched (ADR
-//!   0014).
-//! - Commits are batched ([`PASS_BATCH_SIZE`], the scan's prior art), so an
-//!   interrupted pass keeps everything it already committed; resumption is
-//!   just running it again.
+//!   re-decode) and commits it on all its Tracks.
+//! - Every batch commits as ONE durable Store change, so an interrupted pass
+//!   keeps everything it already committed; resumption is just running it
+//!   again.
 //! - Measurement always wins over manual edits: the next measurement simply
 //!   overwrites, which is why no flag tracks "manually edited".
+//! - `ReplayGain` never reaches an audio file: the pass has no writer, and
+//!   writing the values into file tags is the explicit Tag Export (ADR 0024).
 
 use crate::app::replaygain::{AlbumAggregate, MeasuredMember, album_aggregate};
 use crate::app::store::{LibraryMutationStore, LibraryQueryStore};
-use crate::app::traits::{LoudnessAnalyzer, ReplayGainTags, ReplayGainWriter, TrackLoudness};
+use crate::app::traits::{LoudnessAnalyzer, ReplayGainTags, TrackLoudness};
 use riff_persistence::track::{Track, TrackId};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -71,10 +70,10 @@ pub enum PassCommand {
 }
 
 /// How a finished or interrupted pass reports. `measured` counts the Tracks
-/// whose values landed on both file and Store; `skipped` counts the
-/// library-wide pass's already-measured Tracks; `failed` counts the Targets
-/// whose measurement, file write, or store commit did not land, with the
-/// first reason carried for the outcome report.
+/// whose values landed in the Store; `skipped` counts the library-wide pass's
+/// already-measured Tracks; `failed` counts the Targets whose measurement or
+/// Store commit did not land, with the first reason carried for the outcome
+/// report.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PassReport {
     pub measured: usize,
@@ -97,7 +96,6 @@ impl PassReport {
 /// manual injection; the worker that drives `run` lives above this seam.
 pub struct ReplayGainPass {
     analyzer: Box<dyn LoudnessAnalyzer + Send>,
-    writer: Box<dyn ReplayGainWriter + Send>,
     queries: Box<dyn LibraryQueryStore + Send>,
     mutations: Box<dyn LibraryMutationStore + Send>,
 }
@@ -113,13 +111,11 @@ struct Measurement {
 impl ReplayGainPass {
     pub fn new(
         analyzer: Box<dyn LoudnessAnalyzer + Send>,
-        writer: Box<dyn ReplayGainWriter + Send>,
         queries: Box<dyn LibraryQueryStore + Send>,
         mutations: Box<dyn LibraryMutationStore + Send>,
     ) -> Self {
         Self {
             analyzer,
-            writer,
             queries,
             mutations,
         }
@@ -207,7 +203,7 @@ impl ReplayGainPass {
             return;
         }
         let mut batch = Vec::new();
-        if self.measure_write_commit(track, TrackValues, &mut batch, report) {
+        if self.measure_and_queue(track, TrackValues, &mut batch, report) {
             self.flush(&mut batch, report);
             progress(1, 1);
         }
@@ -217,9 +213,9 @@ impl ReplayGainPass {
     }
 
     /// An Album command. `Aggregate` measures every member once, computes
-    /// the aggregate over the measured members, and writes the album pair to
-    /// each of them; `TrackValues` writes each member's own pair as it is
-    /// measured. Either shape never writes the other kind of value.
+    /// the aggregate over the measured members, and commits the album pair to
+    /// each of them; `TrackValues` commits each member's own pair as it is
+    /// measured. Either shape never commits the other kind of value.
     fn run_album_target(
         &mut self,
         album_artist: &str,
@@ -275,7 +271,7 @@ impl ReplayGainPass {
                     let Measurement { track, loudness } = measurement;
                     let tags =
                         ReplayGainTags::track_pair(loudness.track_gain_db, loudness.track_peak);
-                    self.write_commit(track, &tags, &mut batch, report);
+                    self.queue_commit(track, &tags, &mut batch, report);
                 }
             }
             Aggregate => {
@@ -293,8 +289,8 @@ impl ReplayGainPass {
                     )
                     .is_none()
                 {
-                    // Every measurement failed (already reported); the file
-                    // writes below must not run on nothing.
+                    // Every measurement failed (already reported); the
+                    // commits below must not run on nothing.
                     return;
                 }
             }
@@ -364,7 +360,7 @@ impl ReplayGainPass {
                     if track_values {
                         let tags =
                             ReplayGainTags::track_pair(loudness.track_gain_db, loudness.track_peak);
-                        self.write_commit(track.clone(), &tags, &mut batch, report);
+                        self.queue_commit(track.clone(), &tags, &mut batch, report);
                     }
                     measurements.push(Measurement {
                         track: track.clone(),
@@ -387,8 +383,8 @@ impl ReplayGainPass {
 
     /// Every Album one of whose members this pass measured gets its
     /// aggregate recomputed — from this pass's measurements plus
-    /// already-measured members' stored facts, no re-decode — and rewritten
-    /// on all its Tracks, file first, store second.
+    /// already-measured members' stored facts, no re-decode — and committed
+    /// on all its Tracks.
     fn recompute_albums(
         &mut self,
         measurements: Vec<Measurement>,
@@ -459,11 +455,9 @@ impl ReplayGainPass {
         self.flush(&mut batch, report);
     }
 
-    /// Measure, write the file tags, and queue the Store commit — in that
-    /// order, so a file-write failure is reported and leaves the Store
-    /// untouched (no phantom values). Returns whether the measurement
-    /// landed.
-    fn measure_write_commit(
+    /// Measure the Track and queue its facts for the Store commit. Returns
+    /// whether the measurement landed.
+    fn measure_and_queue(
         &mut self,
         track: Track,
         shape: TargetShape,
@@ -478,7 +472,8 @@ impl ReplayGainPass {
                     }
                     Aggregate => unreachable!("a Track target never writes an aggregate"),
                 };
-                self.write_commit(track, &tags, batch, report)
+                self.queue_commit(track, &tags, batch, report);
+                true
             }
             Err(e) => {
                 report.fail(format!("{}: {e}", track.file_path.display()));
@@ -487,37 +482,31 @@ impl ReplayGainPass {
         }
     }
 
-    /// Write the file tags and queue the Store commit of the same facts —
-    /// file first, store second; a file-write failure leaves the Store
-    /// untouched.
-    fn write_commit(
+    /// Apply the measured facts to the Track's stored metadata and queue it
+    /// for the Store commit, flushing a full batch.
+    fn queue_commit(
         &mut self,
         track: Track,
         tags: &ReplayGainTags,
         batch: &mut Vec<Track>,
         report: &mut PassReport,
-    ) -> bool {
-        if let Err(e) = self.writer.write_replaygain(&track.file_path, tags) {
-            report.fail(format!("{}: {e}", track.file_path.display()));
-            return false;
-        }
+    ) {
         let mut updated = track;
         tags.apply_to(&mut updated.metadata);
         batch.push(updated);
         if batch.len() >= PASS_BATCH_SIZE {
             self.flush(batch, report);
         }
-        true
     }
 
-    /// Commit the queued facts as one durable store change — the scan's
-    /// batch commit, which preserves play history — and count the outcome.
+    /// Commit the queued analysis facts as one durable Store change and count
+    /// the outcome.
     fn flush(&mut self, batch: &mut Vec<Track>, report: &mut PassReport) {
         if batch.is_empty() {
             return;
         }
         let count = batch.len();
-        match self.mutations.apply_scan_batch(batch) {
+        match self.mutations.apply_replaygain_batch(batch) {
             Ok(_) => report.measured += count,
             Err(e) => {
                 // Every fact in the batch failed to land — one reason, `count`
@@ -532,8 +521,8 @@ impl ReplayGainPass {
         batch.clear();
     }
 
-    /// Aggregate `contributions` into the Album's shared pair and write it to
-    /// every member, file first then store, cancel-guarded at each member.
+    /// Aggregate `contributions` into the Album's shared pair and commit it to
+    /// every member, cancel-guarded at each member.
     ///
     /// The Album's two write shapes share this step: a targeted Album command
     /// hands it the members it just measured, and the library-wide pass's
@@ -560,7 +549,7 @@ impl ReplayGainPass {
                 report.cancelled = true;
                 break;
             }
-            self.write_commit(member, &tags, batch, report);
+            self.queue_commit(member, &tags, batch, report);
         }
         Some(aggregate)
     }
@@ -586,7 +575,7 @@ fn duration_seconds(track: &Track) -> f32 {
 mod tests {
     use super::*;
     use crate::app::errors::LibraryError;
-    use crate::app::store::{FullScanSummary, SmartPlaylistTree, StoreError};
+    use crate::app::store::{FullScanSummary, ReplayGainWrite, SmartPlaylistTree, StoreError};
     use riff_persistence::playlist::PlaylistId;
     use riff_persistence::test_support::{StubLibraryMutationStore, StubLibraryQueryStore};
     use riff_persistence::track::TrackMetadata;
@@ -681,43 +670,8 @@ mod tests {
         }
     }
 
-    /// The fake tag writer: every accepted write is recorded with the exact
-    /// tags it carried; named paths fail.
-    struct FakeWriter {
-        writes: Mutex<Vec<(String, ReplayGainTags)>>,
-        fail: HashSet<String>,
-    }
-
-    impl FakeWriter {
-        fn new() -> Self {
-            Self {
-                writes: Mutex::new(Vec::new()),
-                fail: HashSet::new(),
-            }
-        }
-
-        fn writes(&self) -> Vec<(String, ReplayGainTags)> {
-            self.writes.lock().unwrap().clone()
-        }
-    }
-
-    impl ReplayGainWriter for FakeWriter {
-        fn write_replaygain(
-            &self,
-            path: &std::path::Path,
-            tags: &ReplayGainTags,
-        ) -> Result<(), LibraryError> {
-            let key = path.to_string_lossy().to_string();
-            if self.fail.contains(&key) {
-                return Err(LibraryError::Io("permission denied".to_string()));
-            }
-            self.writes.lock().unwrap().push((key, *tags));
-            Ok(())
-        }
-    }
-
-    /// The fake store mutations: every scan-batch commit is recorded; an
-    /// armed failure fails every commit. The writes this pass never makes
+    /// The fake store mutations: every `ReplayGain` batch commit is recorded;
+    /// an armed failure fails every commit. The writes this pass never makes
     /// delegate to the shared no-op stub, so their no-op bodies are spelled
     /// once, in `riff-persistence`, instead of once per suite.
     struct FakeMutations {
@@ -746,11 +700,7 @@ mod tests {
 
     impl LibraryMutationStore for FakeMutations {
         fn apply_scan_batch(&mut self, tracks: &[Track]) -> Result<usize, StoreError> {
-            self.batches.lock().unwrap().push(tracks.to_vec());
-            if self.fail.load(Ordering::Relaxed) {
-                return Err(StoreError::InvalidOperation("store is dead".to_string()));
-            }
-            Ok(tracks.len())
+            self.noop.apply_scan_batch(tracks)
         }
 
         fn record_track_played(
@@ -765,8 +715,20 @@ mod tests {
             self.noop.set_track_favorite(id, favorite)
         }
 
-        fn apply_tag_refresh(&mut self, track: &Track) -> Result<(), StoreError> {
-            self.noop.apply_tag_refresh(track)
+        fn apply_tag_refresh(
+            &mut self,
+            track: &Track,
+            replaygain: ReplayGainWrite,
+        ) -> Result<(), StoreError> {
+            self.noop.apply_tag_refresh(track, replaygain)
+        }
+
+        fn apply_replaygain_batch(&mut self, tracks: &[Track]) -> Result<usize, StoreError> {
+            self.batches.lock().unwrap().push(tracks.to_vec());
+            if self.fail.load(Ordering::Relaxed) {
+                return Err(StoreError::InvalidOperation("store is dead".to_string()));
+            }
+            Ok(tracks.len())
         }
 
         fn remove_library_path(&mut self, root: &std::path::Path) -> Result<usize, StoreError> {
@@ -880,37 +842,22 @@ mod tests {
     struct Wired {
         pass: ReplayGainPass,
         analyzer: Arc<Mutex<FakeAnalyzer>>,
-        writer: Arc<Mutex<FakeWriter>>,
         mutations: Arc<Mutex<FakeMutations>>,
     }
 
     fn wire(library: FakeLibrary, analyzer: FakeAnalyzer) -> Wired {
         let analyzer = Arc::new(Mutex::new(analyzer));
-        let writer = Arc::new(Mutex::new(FakeWriter::new()));
         let mutations = Arc::new(Mutex::new(FakeMutations::new()));
         let pass = ReplayGainPass::new(
             Box::new(analyzer.clone()),
-            Box::new(writer.clone()),
             Box::new(library.stub()),
             Box::new(mutations.clone()),
         );
         Wired {
             pass,
             analyzer,
-            writer,
             mutations,
         }
-    }
-
-    fn album_tags_of(writes: &[(String, ReplayGainTags)], path: &str) -> Option<ReplayGainTags> {
-        // Latest write wins: a member measured this pass is written twice
-        // (its track pair, then the album-pair rewrite), and the readout
-        // that matters is the last one.
-        writes
-            .iter()
-            .rev()
-            .find(|(p, _)| p == path)
-            .map(|(_, tags)| *tags)
     }
 
     fn no_progress() -> impl FnMut(usize, usize) {
@@ -919,9 +866,9 @@ mod tests {
 
     // --- Targeted Track command ---------------------------------------------------
 
-    /// A Track command measures and writes exactly that Track's track
-    /// values; the Album aggregate is untouched — no album pair is written
-    /// anywhere, and the store commit carries only the track pair.
+    /// A Track command measures and commits exactly that Track's track
+    /// values; the Album aggregate is untouched — no album pair is committed
+    /// anywhere.
     #[test]
     fn a_track_command_measures_and_writes_exactly_that_track() {
         let (library, canned) = fixture();
@@ -940,25 +887,16 @@ mod tests {
             vec!["music/a1.flac".to_string()]
         );
 
-        let writes = wired.writer.lock().unwrap().writes();
-        assert_eq!(writes.len(), 1, "exactly one file write");
-        let (path, tags) = &writes[0];
-        assert_eq!(path, "music/a1.flac");
-        assert_eq!(tags.track_gain, Some(-6.0));
-        assert_eq!(tags.track_peak, Some(0.5));
-        assert_eq!(
-            tags.album_gain, None,
-            "a Track command never writes the Album aggregate"
-        );
-        assert_eq!(tags.album_peak, None);
-
         let committed = wired.mutations.lock().unwrap().committed_flat();
         assert_eq!(committed.len(), 1);
+        assert_eq!(committed[0].id.0, "music/a1.flac");
         assert_eq!(committed[0].metadata.replaygain_track_gain, Some(-6.0));
+        assert_eq!(committed[0].metadata.replaygain_track_peak, Some(0.5));
         assert_eq!(
             committed[0].metadata.replaygain_album_gain, None,
-            "the aggregate is untouched"
+            "a Track command never commits the Album aggregate"
         );
+        assert_eq!(committed[0].metadata.replaygain_album_peak, None);
     }
 
     /// A Track the library no longer carries is reported, not silently
@@ -980,19 +918,19 @@ mod tests {
             report.first_failure.as_deref(),
             Some("Track is no longer in the library")
         );
-        assert_eq!(
-            wired.writer.lock().unwrap().writes(),
-            [] as [(String, ReplayGainTags); 0]
+        assert!(
+            wired.mutations.lock().unwrap().committed().is_empty(),
+            "nothing is committed for an unknown Track"
         );
     }
 
     // --- Targeted Album commands ----------------------------------------------------
 
-    /// An Album aggregate command measures every member once and writes the
+    /// An Album aggregate command measures every member once and commits the
     /// album pair — the energy-weighted aggregate, the max peak — to every
-    /// member. No track pairs are written.
+    /// member. No track pairs are committed.
     #[test]
-    fn an_album_aggregate_command_writes_the_album_pair_to_every_member() {
+    fn an_album_aggregate_command_commits_the_album_pair_to_every_member() {
         let (mut library, mut canned) = fixture();
         // The worked example: a1 and a3 at −9.03 LUFS for 2 s each, a2 at
         // −15.03 LUFS for 1 s (duration lives on the store tracks) — the
@@ -1015,216 +953,30 @@ mod tests {
         assert_eq!(report.measured, 3, "every member lands the album pair");
         assert_eq!(report.failed, 0);
 
-        let writes = wired.writer.lock().unwrap().writes();
-        assert_eq!(
-            writes.len(),
-            3,
-            "every member's file carries the album pair"
-        );
-        for (path, tags) in &writes {
+        let committed = wired.mutations.lock().unwrap().committed_flat();
+        assert_eq!(committed.len(), 3, "every member commits the album pair");
+        for row in &committed {
             assert_eq!(
-                tags.track_gain, None,
-                "an aggregate command writes no track values ({path})"
+                row.metadata.replaygain_track_gain, None,
+                "an aggregate command commits no track values ({})",
+                row.id.0
             );
             assert!(
-                (tags.album_gain.unwrap() - (-8.26)).abs() < 0.01,
-                "on {path}"
+                (row.metadata.replaygain_album_gain.unwrap() - (-8.26)).abs() < 0.01,
+                "on {}",
+                row.id.0
             );
-            assert!((tags.album_peak.unwrap() - 0.5).abs() < 1e-6, "on {path}");
+            assert!(
+                (row.metadata.replaygain_album_peak.unwrap() - 0.5).abs() < 1e-6,
+                "on {}",
+                row.id.0
+            );
         }
         assert_eq!(
             wired.analyzer.lock().unwrap().calls().len(),
             3,
             "one decode per member"
         );
-    }
-
-    /// A writer that records its writes and arms a cancel flag once `after`
-    /// writes have landed, so a test can interrupt a write loop mid-flight —
-    /// after the member then in flight, never before it.
-    struct CancellingWriter {
-        writes: Mutex<Vec<String>>,
-        cancel: Arc<AtomicBool>,
-        after: usize,
-    }
-
-    impl CancellingWriter {
-        fn new(cancel: Arc<AtomicBool>, after: usize) -> Self {
-            Self {
-                writes: Mutex::new(Vec::new()),
-                cancel,
-                after,
-            }
-        }
-
-        fn paths(&self) -> Vec<String> {
-            self.writes.lock().unwrap().clone()
-        }
-    }
-
-    impl ReplayGainWriter for CancellingWriter {
-        fn write_replaygain(
-            &self,
-            path: &std::path::Path,
-            _tags: &ReplayGainTags,
-        ) -> Result<(), LibraryError> {
-            self.writes
-                .lock()
-                .unwrap()
-                .push(path.to_string_lossy().to_string());
-            if self.writes.lock().unwrap().len() >= self.after {
-                self.cancel.store(true, Ordering::Relaxed);
-            }
-            Ok(())
-        }
-    }
-
-    /// The wired pass with a cancelling writer: the album-pair write loops
-    /// can be interrupted from inside the file write, the only place a
-    /// cancellation mid-loop can come from.
-    #[allow(clippy::type_complexity)]
-    fn wire_cancelling(
-        library: FakeLibrary,
-        cancel: Arc<AtomicBool>,
-        after: usize,
-    ) -> (
-        ReplayGainPass,
-        Arc<Mutex<FakeAnalyzer>>,
-        Arc<Mutex<CancellingWriter>>,
-        Arc<Mutex<FakeMutations>>,
-    ) {
-        let analyzer = Arc::new(Mutex::new(FakeAnalyzer::new(HashMap::new())));
-        let writer = Arc::new(Mutex::new(CancellingWriter::new(
-            Arc::clone(&cancel),
-            after,
-        )));
-        let mutations = Arc::new(Mutex::new(FakeMutations::new()));
-        let pass = ReplayGainPass::new(
-            Box::new(analyzer.clone()),
-            Box::new(writer.clone()),
-            Box::new(library.stub()),
-            Box::new(mutations.clone()),
-        );
-        (pass, analyzer, writer, mutations)
-    }
-
-    /// The album-pair write reaches every member, and each member is committed
-    /// only once its own file write landed: with the middle member's file
-    /// write failing, that member is absent from the Store commit while the
-    /// other two are there. File first, store second, per member.
-    #[test]
-    fn an_album_pairs_write_commits_a_member_only_after_its_file_write_lands() {
-        let (library, canned) = fixture();
-        let mut writer = FakeWriter::new();
-        writer.fail.insert("music/a2.flac".to_string());
-        let mut wired = wire_with(library, FakeAnalyzer::new(canned), writer);
-
-        let report = wired.pass.run(
-            &PassCommand::AlbumAggregate {
-                album_artist: "Artist A".to_string(),
-                album_title: "Album A".to_string(),
-            },
-            &AtomicBool::new(false),
-            no_progress(),
-        );
-
-        assert_eq!(report.failed, 1, "the failed file write is reported");
-        assert_eq!(report.measured, 2, "the other two members land");
-        let written: Vec<String> = wired
-            .writer
-            .lock()
-            .unwrap()
-            .writes()
-            .into_iter()
-            .map(|(path, _)| path)
-            .collect();
-        assert_eq!(
-            written,
-            vec!["music/a1.flac".to_string(), "music/a3.flac".to_string()],
-            "every member whose file write landed is written"
-        );
-        let committed: Vec<String> = wired
-            .mutations
-            .lock()
-            .unwrap()
-            .committed_flat()
-            .into_iter()
-            .map(|track| track.id.0)
-            .collect();
-        assert_eq!(
-            committed,
-            vec!["music/a1.flac".to_string(), "music/a3.flac".to_string()],
-            "and only those members are committed"
-        );
-    }
-
-    /// Cancelling mid album-pair write stops after the member then in flight:
-    /// that member's file write and its Store commit both land, and no later
-    /// member is written. The measurement phase runs first and is not cut
-    /// short — cancellation is observed at the write loop, as today.
-    #[test]
-    fn cancelling_mid_album_pair_write_stops_after_the_member_in_flight() {
-        let (library, _canned) = fixture();
-        let cancel = Arc::new(AtomicBool::new(false));
-        let (mut pass, analyzer, writer, mutations) =
-            wire_cancelling(library, Arc::clone(&cancel), 1);
-
-        let report = pass.run(
-            &PassCommand::AlbumAggregate {
-                album_artist: "Artist A".to_string(),
-                album_title: "Album A".to_string(),
-            },
-            &cancel,
-            no_progress(),
-        );
-
-        assert!(report.cancelled, "the pass reports its interruption");
-        assert_eq!(
-            analyzer.lock().unwrap().calls().len(),
-            3,
-            "every member is still measured — the cut lands in the write loop"
-        );
-        assert_eq!(
-            writer.lock().unwrap().paths(),
-            vec!["music/a1.flac".to_string()],
-            "exactly the member then in flight is written; the next is not"
-        );
-        let committed = mutations.lock().unwrap().committed_flat();
-        assert_eq!(committed.len(), 1, "only the member then in flight commits");
-        assert_eq!(committed[0].id.0, "music/a1.flac");
-        assert_eq!(report.measured, 1, "and only it is counted");
-    }
-
-    /// The library-wide pass's album step honours the same granularity:
-    /// cancelling mid-recompute stops after the member then in flight, and the
-    /// remaining Albums are not visited either.
-    #[test]
-    fn cancelling_mid_recompute_write_stops_after_the_member_in_flight() {
-        let (library, _canned) = fixture();
-        let cancel = Arc::new(AtomicBool::new(false));
-        let (mut pass, _analyzer, writer, mutations) =
-            wire_cancelling(library, Arc::clone(&cancel), 1);
-
-        let report = pass.run(
-            &PassCommand::LibraryWide {
-                track_values: false,
-                album_values: true,
-                force: false,
-            },
-            &cancel,
-            no_progress(),
-        );
-
-        assert!(report.cancelled, "the pass reports its interruption");
-        assert_eq!(
-            writer.lock().unwrap().paths(),
-            vec!["music/a1.flac".to_string()],
-            "exactly the member then in flight is written"
-        );
-        let committed = mutations.lock().unwrap().committed_flat();
-        assert_eq!(committed.len(), 1, "and only it is committed");
-        assert_eq!(committed[0].id.0, "music/a1.flac");
-        assert_eq!(report.measured, 1, "and only it is counted");
     }
 
     /// A targeted Album command whose every member fails to measure writes
@@ -1252,10 +1004,6 @@ mod tests {
 
         assert_eq!(report.measured, 0, "nothing lands");
         assert_eq!(report.failed, 3, "each failed measurement is reported");
-        assert!(
-            wired.writer.lock().unwrap().writes().is_empty(),
-            "no file write runs on nothing"
-        );
         assert!(
             wired.mutations.lock().unwrap().committed().is_empty(),
             "and no Store commit happens"
@@ -1307,29 +1055,22 @@ mod tests {
         // aggregate is empty so it is skipped.
         assert_eq!(report.measured, 7, "4 track pairs + Album A's 3 members");
         assert_eq!(report.failed, 0);
-        let written: Vec<String> = wired
-            .writer
-            .lock()
-            .unwrap()
-            .writes()
-            .into_iter()
-            .map(|(path, _)| path)
-            .collect();
+        let committed = wired.mutations.lock().unwrap().committed_flat();
         assert_eq!(
-            written
+            committed
                 .iter()
-                .filter(|path| path.starts_with("music/a"))
+                .filter(|track| track.id.0.starts_with("music/a"))
                 .count(),
             6,
-            "Album A's members carry both their own pair and the album pair"
+            "Album A's members commit both their own pair and the album pair"
         );
         assert_eq!(
-            written
+            committed
                 .iter()
-                .filter(|path| path.starts_with("music/b"))
+                .filter(|track| track.id.0.starts_with("music/b"))
                 .count(),
             1,
-            "Album B's member carries only its own pair — its aggregate is empty"
+            "Album B's member commits only its own pair — its aggregate is empty"
         );
         let batches: Vec<usize> = wired
             .mutations
@@ -1346,7 +1087,7 @@ mod tests {
         );
     }
 
-    /// An Album tracks command fills in every member's own pair and writes
+    /// An Album tracks command fills in every member's own pair and commits
     /// no aggregate anywhere.
     #[test]
     fn an_album_tracks_command_fills_track_values_for_every_member() {
@@ -1363,12 +1104,25 @@ mod tests {
         );
 
         assert_eq!(report.measured, 3);
-        for (path, tags) in wired.writer.lock().unwrap().writes() {
-            assert_eq!(tags.track_gain, Some(-6.0), "on {path}");
-            assert_eq!(tags.track_peak, Some(0.5), "on {path}");
+        let committed = wired.mutations.lock().unwrap().committed_flat();
+        assert_eq!(committed.len(), 3);
+        for row in &committed {
             assert_eq!(
-                tags.album_gain, None,
-                "a tracks command writes no aggregate"
+                row.metadata.replaygain_track_gain,
+                Some(-6.0),
+                "on {}",
+                row.id.0
+            );
+            assert_eq!(
+                row.metadata.replaygain_track_peak,
+                Some(0.5),
+                "on {}",
+                row.id.0
+            );
+            assert_eq!(
+                row.metadata.replaygain_album_gain, None,
+                "a tracks command commits no aggregate ({})",
+                row.id.0
             );
         }
     }
@@ -1486,47 +1240,40 @@ mod tests {
         );
         assert_eq!(report.skipped, 1);
 
-        let writes = wired.writer.lock().unwrap().writes();
+        let committed = wired.mutations.lock().unwrap().committed_flat();
         // a2 and a3 carry both kinds; a1 — measured in an earlier pass — is
-        // rewritten with the album pair only.
-        let a1 = album_tags_of(&writes, "music/a1.flac").expect("a1's aggregate is rewritten");
-        assert!((a1.album_gain.unwrap() - (-8.26)).abs() < 0.01);
-        assert!((a1.album_peak.unwrap() - 0.5).abs() < 1e-6);
-        assert_eq!(a1.track_gain, None, "a1's track pair is not re-measured");
-        let a2_writes: Vec<&ReplayGainTags> = writes
+        // committed with the album pair only.
+        let a1_row = committed
             .iter()
-            .filter(|(p, _)| p == "music/a2.flac")
-            .map(|(_, tags)| tags)
+            .find(|t| t.id.0 == "music/a1.flac")
+            .expect("a1's aggregate is committed");
+        assert!(
+            (a1_row.metadata.replaygain_album_gain.unwrap() - (-8.26)).abs() < 0.01,
+            "a1 carries the recomputed album pair"
+        );
+        assert!((a1_row.metadata.replaygain_album_peak.unwrap() - 0.5).abs() < 1e-6);
+        assert!(
+            (a1_row.metadata.replaygain_track_gain.unwrap() - (-8.9689)).abs() < 0.001,
+            "a1's stored track pair survives the rewrite"
+        );
+        let a2_rows: Vec<&Track> = committed
+            .iter()
+            .filter(|t| t.id.0 == "music/a2.flac")
             .collect();
         assert_eq!(
-            a2_writes.len(),
+            a2_rows.len(),
             2,
             "a2's track pair, then the album-pair rewrite"
         );
         assert_eq!(
-            a2_writes[0].track_gain,
+            a2_rows[0].metadata.replaygain_track_gain,
             Some(-2.9691),
             "the track pair first"
         );
         assert!(
-            (a2_writes[1].album_gain.unwrap() - (-8.26)).abs() < 0.01,
+            (a2_rows[1].metadata.replaygain_album_gain.unwrap() - (-8.26)).abs() < 0.01,
             "then the album pair"
         );
-        assert!(album_tags_of(&writes, "music/a3.flac").is_some());
-
-        // The store carries the same aggregate on all three members.
-        let committed = wired.mutations.lock().unwrap().committed_flat();
-        for row in &committed {
-            eprintln!(
-                "DEBUG row {} track_gain {:?} album_gain {:?}",
-                row.id.0, row.metadata.replaygain_track_gain, row.metadata.replaygain_album_gain
-            );
-        }
-        let a1_row = committed
-            .iter()
-            .find(|t| t.id.0 == "music/a1.flac")
-            .unwrap();
-        assert!((a1_row.metadata.replaygain_album_gain.unwrap() - (-8.26)).abs() < 0.01);
     }
 
     /// An Album none of whose members this pass measured is left alone: no
@@ -1570,17 +1317,10 @@ mod tests {
 
         assert_eq!(report.measured, 2, "b1's track pair + Album B's aggregate");
         assert_eq!(report.skipped, 3);
-        let written_paths: Vec<String> = wired
-            .writer
-            .lock()
-            .unwrap()
-            .writes()
-            .into_iter()
-            .map(|(p, _)| p)
-            .collect();
+        let committed = wired.mutations.lock().unwrap().committed_flat();
         assert!(
-            !written_paths.iter().any(|p| p.starts_with("music/a")),
-            "Album A was not measured, so it is not rewritten"
+            !committed.iter().any(|t| t.id.0.starts_with("music/a")),
+            "Album A was not measured, so it is not committed"
         );
     }
 
@@ -1621,18 +1361,24 @@ mod tests {
         assert_eq!(report.skipped, 2, "a1 and b1 already carry a value");
         assert_eq!(report.failed, 0);
 
-        let a1 = album_tags_of(&wired.writer.lock().unwrap().writes(), "music/a1.flac")
+        let committed = wired.mutations.lock().unwrap().committed_flat();
+        let a1_row = committed
+            .iter()
+            .find(|t| t.id.0 == "music/a1.flac")
             .expect("a1 carries the Album's pair like every other member");
-        let album_gain = a1.album_gain.expect("the album pair is written");
+        let album_gain = a1_row
+            .metadata
+            .replaygain_album_gain
+            .expect("the album pair is committed");
         assert!(
             album_gain.is_finite(),
-            "the pair written to a member's file is one a player can honor, got {album_gain}"
+            "the committed pair is one a player can honor, got {album_gain}"
         );
         assert!(
             (album_gain - (-7.72)).abs() < 0.05,
             "the aggregate is the two weighted members alone, not diluted by a1, got {album_gain}"
         );
-        assert!((a1.album_peak.unwrap() - 0.5).abs() < 1e-6);
+        assert!((a1_row.metadata.replaygain_album_peak.unwrap() - 0.5).abs() < 1e-6);
     }
 
     /// Measurement always wins over manual edits: a hand-set value is simply
@@ -1682,58 +1428,18 @@ mod tests {
         );
     }
 
-    // --- Write ordering and failure isolation -----------------------------------------
-
-    /// A file-write failure is reported and the Store is left untouched: the
-    /// failed Track's facts are excluded from the commit, and the other
-    /// members still land.
-    #[test]
-    fn a_file_write_failure_is_reported_and_leaves_the_store_untouched() {
-        let (mut library, canned) = fixture();
-        library.tracks[1].metadata.replaygain_track_gain = Some(-9.0);
-        library.tracks[1].metadata.replaygain_track_peak = Some(0.4);
-        let mut analyzer = FakeAnalyzer::new(canned);
-        analyzer.fail.insert("music/a2.flac".to_string());
-        let mut writer = FakeWriter::new();
-        writer.fail.insert("music/a1.flac".to_string());
-        let mut wired = wire_with(library, analyzer, writer);
-
-        let report = wired.pass.run(
-            &PassCommand::LibraryWide {
-                track_values: true,
-                album_values: false,
-                force: false,
-            },
-            &AtomicBool::new(false),
-            no_progress(),
-        );
-
-        assert_eq!(report.measured, 2, "a3 and b1 landed");
-        assert_eq!(report.failed, 1, "a1's write failed");
-        assert_eq!(
-            report.first_failure.as_deref(),
-            Some("music/a1.flac: IO error: permission denied"),
-            "the reason reaches the outcome report"
-        );
-        let committed = wired.mutations.lock().unwrap().committed_flat();
-        assert_eq!(committed.len(), 2);
-        assert!(
-            committed.iter().any(|t| t.id.0 == "music/a3.flac")
-                && committed.iter().all(|t| t.id.0 != "music/a1.flac"),
-            "a3 landed, and there is no phantom value for a1"
-        );
-    }
+    // --- Failure isolation -------------------------------------------------------------
 
     /// A measurement failure is reported the same way: reported, skipped,
-    /// and nothing written for that Track.
+    /// and nothing committed for that Track.
     #[test]
-    fn a_measurement_failure_is_reported_and_writes_nothing_for_that_track() {
+    fn a_measurement_failure_is_reported_and_commits_nothing_for_that_track() {
         let (mut library, _canned) = fixture();
         library.tracks[2].metadata.replaygain_track_gain = Some(-9.0);
         library.tracks[2].metadata.replaygain_track_peak = Some(0.4);
         let mut analyzer = FakeAnalyzer::new(HashMap::new());
         analyzer.fail.insert("music/a2.flac".to_string());
-        let mut wired = wire_with(library, analyzer, FakeWriter::new());
+        let mut wired = wire(library, analyzer);
 
         let report = wired.pass.run(
             &PassCommand::LibraryWide {
@@ -1748,19 +1454,15 @@ mod tests {
         assert_eq!(report.measured, 2, "a1 and b1 measured; only a2 failed");
         assert_eq!(report.failed, 1);
         assert!(report.first_failure.unwrap().contains("measurement failed"));
+        let committed = wired.mutations.lock().unwrap().committed_flat();
+        assert_eq!(committed.len(), 2);
         assert!(
-            !wired
-                .writer
-                .lock()
-                .unwrap()
-                .writes()
-                .iter()
-                .any(|(p, _)| p == "music/a2.flac")
+            !committed.iter().any(|t| t.id.0 == "music/a2.flac"),
+            "the failed Track commits nothing"
         );
     }
 
-    /// A store-commit failure is reported: the file tags carry the values,
-    /// but the pass claims nothing landed.
+    /// A store-commit failure is reported: the pass claims nothing landed.
     #[test]
     fn a_store_commit_failure_is_reported() {
         let (library, canned) = fixture();
@@ -1781,11 +1483,6 @@ mod tests {
         assert_eq!(report.measured, 0);
         assert_eq!(report.failed, 1);
         assert!(report.first_failure.unwrap().contains("store is dead"));
-        assert_eq!(
-            wired.writer.lock().unwrap().writes().len(),
-            1,
-            "the file write happened first"
-        );
     }
 
     // --- Batching and interruption ------------------------------------------------------
@@ -1848,11 +1545,6 @@ mod tests {
         let batches = wired.mutations.lock().unwrap().committed();
         assert_eq!(batches.len(), 1);
         assert_eq!(batches[0].len(), 10);
-        assert_eq!(
-            wired.writer.lock().unwrap().writes().len(),
-            10,
-            "no file writes after the interruption"
-        );
     }
 
     /// Neither checkbox enabled: the pass is a no-op, not a full-library
@@ -1874,9 +1566,9 @@ mod tests {
 
         assert_eq!(report.measured, 0);
         assert_eq!(wired.analyzer.lock().unwrap().calls(), [] as [String; 0]);
-        assert_eq!(
-            wired.writer.lock().unwrap().writes(),
-            [] as [(String, ReplayGainTags); 0]
+        assert!(
+            wired.mutations.lock().unwrap().committed().is_empty(),
+            "nothing is committed"
         );
     }
 
@@ -1900,24 +1592,5 @@ mod tests {
         );
         assert_eq!(seen.first(), Some(&(0, 4)));
         assert_eq!(seen.last(), Some(&(4, 4)));
-    }
-
-    /// Wire with pre-configured fakes (failures set before the pass runs).
-    fn wire_with(library: FakeLibrary, analyzer: FakeAnalyzer, writer: FakeWriter) -> Wired {
-        let analyzer = Arc::new(Mutex::new(analyzer));
-        let writer = Arc::new(Mutex::new(writer));
-        let mutations = Arc::new(Mutex::new(FakeMutations::new()));
-        let pass = ReplayGainPass::new(
-            Box::new(analyzer.clone()),
-            Box::new(writer.clone()),
-            Box::new(library.stub()),
-            Box::new(mutations.clone()),
-        );
-        Wired {
-            pass,
-            analyzer,
-            writer,
-            mutations,
-        }
     }
 }

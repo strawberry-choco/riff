@@ -178,8 +178,9 @@ pub mod mocks {
     use riff_backend::app::cover_service::{ClearCacheOutcome, Covers};
     use riff_backend::app::state::PlaybackSession;
     use riff_backend::app::store::{
-        CustomSmartPlaylist, LibraryMutationStore, LibraryQueryStore, PlaylistStore, Settings,
-        SettingsStore, SmartPlaylistTree, SortDirection, StoreGeneration,
+        CustomSmartPlaylist, LibraryMutationStore, LibraryQueryStore, PlaylistStore,
+        ReplayGainWrite, Settings, SettingsStore, SmartPlaylistTree, SortDirection,
+        StoreGeneration,
     };
     use riff_backend::app::tag_edit_service::{TagEditOutcome, TagEditRequest, TagEdits};
     use riff_backend::app::traits::{
@@ -592,10 +593,6 @@ pub mod mocks {
         /// (the worker processes requests sequentially).
         pub fail_after_writes: Option<usize>,
         pub writes: Mutex<Vec<(PathBuf, TagEdit)>>,
-        /// The `ReplayGain` writes recorded alongside the Metadata ones, in
-        /// arrival order — the two write paths stay distinct, so their
-        /// records do too.
-        pub replaygain_writes: Mutex<Vec<(PathBuf, riff_library::app::traits::ReplayGainTags)>>,
     }
 
     impl Default for MockMetadataWriter {
@@ -612,7 +609,6 @@ pub mod mocks {
                 fail: false,
                 fail_after_writes: None,
                 writes: Mutex::new(Vec::new()),
-                replaygain_writes: Mutex::new(Vec::new()),
             }
         }
 
@@ -623,7 +619,6 @@ pub mod mocks {
                 fail: true,
                 fail_after_writes: None,
                 writes: Mutex::new(Vec::new()),
-                replaygain_writes: Mutex::new(Vec::new()),
             }
         }
 
@@ -635,7 +630,6 @@ pub mod mocks {
                 fail: false,
                 fail_after_writes: Some(n),
                 writes: Mutex::new(Vec::new()),
-                replaygain_writes: Mutex::new(Vec::new()),
             }
         }
 
@@ -659,26 +653,6 @@ pub mod mocks {
                 .lock()
                 .unwrap()
                 .push((path.to_path_buf(), edit.clone()));
-            Ok(())
-        }
-    }
-
-    impl riff_library::app::traits::ReplayGainWriter for MockMetadataWriter {
-        fn write_replaygain(
-            &self,
-            path: &Path,
-            tags: &riff_library::app::traits::ReplayGainTags,
-        ) -> Result<(), riff_library::app::errors::LibraryError> {
-            let spent = self.writes.lock().unwrap().len();
-            if self.fail || self.fail_after_writes.is_some_and(|n| spent >= n) {
-                return Err(riff_library::app::errors::LibraryError::MetadataWrite(
-                    format!("permission denied: {}", path.display()),
-                ));
-            }
-            self.replaygain_writes
-                .lock()
-                .unwrap()
-                .push((path.to_path_buf(), *tags));
             Ok(())
         }
     }
@@ -811,13 +785,15 @@ pub mod mocks {
 
     /// Recording [`LibraryMutationStore`] fake: `apply_tag_refresh` snapshots
     /// every Track it was handed (so tests can pin the refreshed metadata AND
-    /// the untouched play history) and can be switched to fail, simulating a
-    /// failed store commit. `record_track_played` snapshots every
-    /// `(id, played_at)` pair (so playback-continuation tests can pin the
-    /// committed plays) and `apply_scan_batch` records every Track it was
-    /// handed, flat, in call order (so a pass-flow test reads one mock's
-    /// vocabulary); the remaining mutations are no-ops returning benign
-    /// defaults.
+    /// the untouched play history), with the `ReplayGainWrite` flag beside it
+    /// (so a test pins whether the edit carried `ReplayGain`), and can be
+    /// switched to fail, simulating a failed store commit.
+    /// `record_track_played` snapshots every `(id, played_at)` pair (so
+    /// playback-continuation tests can pin the committed plays),
+    /// `apply_scan_batch` records every Track it was handed, flat, in call
+    /// order, and `apply_replaygain_batch` records every measured Track (so a
+    /// pass-flow test reads one mock's vocabulary); the remaining mutations
+    /// are no-ops returning benign defaults.
     ///
     /// `Clone` hands out another handle on the SAME recordings: the mock is
     /// the shared recording handle, so a component that takes ownership of
@@ -832,8 +808,14 @@ pub mod mocks {
         /// error and records nothing.
         pub fail_tag_refresh: bool,
         refreshed: Arc<Mutex<Vec<Track>>>,
+        /// The flag handed to each `apply_tag_refresh`, in the same order as
+        /// the refreshed Tracks.
+        refreshed_replaygain: Arc<Mutex<Vec<ReplayGainWrite>>>,
         /// Every Track handed to `apply_scan_batch`, flat, in call order.
         batches: Arc<Mutex<Vec<Track>>>,
+        /// Every Track handed to `apply_replaygain_batch`, flat, in call
+        /// order.
+        measured: Arc<Mutex<Vec<Track>>>,
         played: Arc<Mutex<Vec<(TrackId, std::time::SystemTime)>>>,
         favorites: Arc<Mutex<Vec<(TrackId, bool)>>>,
         /// Every root passed to `remove_library_path`, in call order.
@@ -862,7 +844,9 @@ pub mod mocks {
             Self {
                 fail_tag_refresh: false,
                 refreshed: Arc::new(Mutex::new(Vec::new())),
+                refreshed_replaygain: Arc::new(Mutex::new(Vec::new())),
                 batches: Arc::new(Mutex::new(Vec::new())),
+                measured: Arc::new(Mutex::new(Vec::new())),
                 played: Arc::new(Mutex::new(Vec::new())),
                 favorites: Arc::new(Mutex::new(Vec::new())),
                 removed: Arc::new(Mutex::new(Vec::new())),
@@ -911,6 +895,20 @@ pub mod mocks {
         #[must_use]
         pub fn refreshed(&self) -> Vec<Track> {
             self.refreshed.lock().unwrap().clone()
+        }
+
+        /// The `ReplayGainWrite` flag of every `apply_tag_refresh`, in the
+        /// same order as [`Self::refreshed`].
+        #[must_use]
+        pub fn refreshed_replaygain(&self) -> Vec<ReplayGainWrite> {
+            self.refreshed_replaygain.lock().unwrap().clone()
+        }
+
+        /// Snapshot of every Track passed to `apply_replaygain_batch`, flat,
+        /// in call order.
+        #[must_use]
+        pub fn measured(&self) -> Vec<Track> {
+            self.measured.lock().unwrap().clone()
         }
 
         /// Snapshot of every root passed to `remove_library_path`, in call
@@ -965,14 +963,24 @@ pub mod mocks {
             Ok(true)
         }
 
-        fn apply_tag_refresh(&mut self, track: &Track) -> Result<(), StoreError> {
+        fn apply_tag_refresh(
+            &mut self,
+            track: &Track,
+            replaygain: ReplayGainWrite,
+        ) -> Result<(), StoreError> {
             if self.fail_tag_refresh {
                 return Err(StoreError::InvalidOperation(
                     "mock tag refresh failure".to_string(),
                 ));
             }
             self.refreshed.lock().unwrap().push(track.clone());
+            self.refreshed_replaygain.lock().unwrap().push(replaygain);
             Ok(())
+        }
+
+        fn apply_replaygain_batch(&mut self, tracks: &[Track]) -> Result<usize, StoreError> {
+            self.measured.lock().unwrap().extend(tracks.iter().cloned());
+            Ok(tracks.len())
         }
 
         fn remove_library_path(&mut self, root: &Path) -> Result<usize, StoreError> {

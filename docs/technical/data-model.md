@@ -58,7 +58,7 @@ pub struct TrackMetadata {
 
 Tag data read from the file. Every field is optional. Helper methods provide display fallbacks: `display_title` falls back to the file stem (underscores replaced with spaces), `display_artist` to `"Unknown Artist"`, `display_album` to `"Unknown Album"`, and `display_album_artist` to the track artist. `search_text` lowercases title, artist, album, and album artist into a single searchable string.
 
-The three `ReplayGain` fields are read from the file's tags at scan time and are **not editable** — `TagEdit` carries no gain field, so the tag editor cannot write one. Track gain and track peak drive playback leveling when it is enabled; album gain is read for display only, and every track of an album carries the same value because the tag lives on each of the album's files.
+The four `ReplayGain` fields are stored facts, imported from a file's tags when the Track is first cataloged and never re-imported by a rescan. Track gain and track peak drive playback leveling when it is enabled; the album pair is shared by every Track of the Album. They are not part of `TagEdit` — the inline editor's ReplayGain rows commit them through their own Store write — and they are never written back to a file except by an explicit Tag Export.
 
 ### Album
 

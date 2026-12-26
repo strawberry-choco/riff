@@ -389,8 +389,7 @@ mod tests {
     use riff_library::app::errors::LibraryError;
     use riff_library::app::replaygain_pass::{PassCommand, PassReport};
     use riff_library::app::traits::{
-        FingerprintOutcome, LoudnessAnalyzer, ReplayGainTags, ReplayGainWriter, TrackFingerprint,
-        TrackLoudness,
+        FingerprintOutcome, LoudnessAnalyzer, TrackFingerprint, TrackLoudness,
     };
     use riff_persistence::test_support::{
         StubFingerprintMutationStore, StubFingerprintQueryStore, StubLibraryMutationStore,
@@ -657,18 +656,6 @@ mod tests {
         }
     }
 
-    struct NoopWriter;
-
-    impl ReplayGainWriter for NoopWriter {
-        fn write_replaygain(
-            &self,
-            _path: &Path,
-            _tags: &ReplayGainTags,
-        ) -> Result<(), LibraryError> {
-            Ok(())
-        }
-    }
-
     /// The `ReplayGain` Pass and the Fingerprint Pass share one decode lane:
     /// while a `ReplayGain` pass is decoding, a submitted Fingerprint Pass waits
     /// for the lane and does not decode, and runs once the lane is released.
@@ -689,7 +676,6 @@ mod tests {
         let (rg_service, rg_worker) = PassService::new(
             PassServicePorts {
                 analyzer: Box::new(analyzer),
-                writer: Box::new(NoopWriter),
                 queries: Box::new(library_of(1)),
                 mutations: Box::new(StubLibraryMutationStore::default()),
                 decode_lane: lane.clone(),

@@ -11,5 +11,6 @@ pub use crate::infra::ports::{
     FidelityInspector, FidelitySourceStamps, FilesystemWatch, FingerprintOutcome, LoudnessAnalyzer,
     MetadataReader, MetadataWriter, ReplayGainTags, ReplayGainWriter, RequestedSize, SourceStamp,
     Spectrogram, TagEdit, TrackAnalysis, TrackFingerprint, TrackInspection, TrackLoudness,
+    VolumeObserver,
 };
 pub use riff_persistence::track::CoverSource;

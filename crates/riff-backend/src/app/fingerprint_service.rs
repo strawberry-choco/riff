@@ -20,7 +20,7 @@ use riff_library::app::fingerprint_pass::{
 use riff_library::app::store::{
     FingerprintMutationStore, FingerprintQueryStore, LibraryQueryStore, StoreMaintenance,
 };
-use riff_library::app::traits::AudioFingerprinter;
+use riff_library::app::traits::{AudioFingerprinter, RootAvailability};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -129,6 +129,8 @@ pub struct FingerprintServicePorts {
     pub algorithm_version: u32,
     /// The lane serializing library-wide decoding.
     pub decode_lane: DecodeLane,
+    /// Whether a Track's Library Path is available for analysis right now.
+    pub root_availability: Arc<dyn RootAvailability>,
 }
 
 impl Fingerprints for FingerprintService {
@@ -194,6 +196,7 @@ impl FingerprintService {
             maintenance,
             algorithm_version,
             decode_lane,
+            root_availability,
         } = ports;
         let PassWorkerLevers {
             stop,
@@ -230,6 +233,7 @@ impl FingerprintService {
                     algorithm_version,
                     source_stamp,
                     decode_lane,
+                    root_availability,
                 ),
             },
         )
@@ -514,6 +518,7 @@ mod tests {
                 maintenance: Box::new(StubStoreMaintenance),
                 algorithm_version: TEST_VERSION,
                 decode_lane: DecodeLane::new(),
+                root_availability: Arc::new(riff_library::test_support::AlwaysAvailable),
             },
             PassWorkerLevers::new(
                 Arc::clone(&stop),
@@ -679,6 +684,7 @@ mod tests {
                 queries: Box::new(library_of(1)),
                 mutations: Box::new(StubLibraryMutationStore::default()),
                 decode_lane: lane.clone(),
+                root_availability: Arc::new(riff_library::test_support::AlwaysAvailable),
             },
             PassWorkerLevers::new(Arc::clone(&rg_stop), Arc::clone(&rg_cancel), rg_progress),
         );
@@ -709,6 +715,7 @@ mod tests {
                 maintenance: Box::new(StubStoreMaintenance),
                 algorithm_version: TEST_VERSION,
                 decode_lane: lane.clone(),
+                root_availability: Arc::new(riff_library::test_support::AlwaysAvailable),
             },
             PassWorkerLevers::new(
                 Arc::clone(&fp_stop),

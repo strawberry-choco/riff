@@ -42,6 +42,7 @@ impl ScanHarness {
             Box::new(LoftyMetadataReader::new()),
             Box::new(store.clone()),
             Box::new(store),
+            Arc::new(riff_library::test_support::AlwaysAvailable),
             cancel,
             stop.clone(),
             move |path| scanner.scan(path, &ScanOptions::default()),

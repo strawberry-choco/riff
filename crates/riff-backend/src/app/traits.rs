@@ -10,9 +10,9 @@
 //! re-export surface.
 
 pub use riff_library::app::traits::{
-    AudioFingerprinter, AudioFormatInfo, CoverLoader, DecodedCover, FilesystemWatch,
-    FingerprintOutcome, MetadataReader, MetadataWriter, ReplayGainTags, ReplayGainWriter,
-    RequestedSize, TagEdit, TrackFingerprint, VolumeObserver,
+    AlwaysAvailable, AudioFingerprinter, AudioFormatInfo, CoverLoader, DecodedCover,
+    FilesystemWatch, FingerprintOutcome, MetadataReader, MetadataWriter, ReplayGainTags,
+    ReplayGainWriter, RequestedSize, RootAvailability, TagEdit, TrackFingerprint, VolumeObserver,
 };
 
 pub use riff_library::domain::volume::{

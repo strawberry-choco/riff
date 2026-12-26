@@ -44,7 +44,7 @@ use riff_persistence::thumbnail::ThumbnailCache;
 use riff_library::app::cover_service::{CoverPolicy, CoverService};
 use riff_library::app::decode_lane::DecodeLane;
 use riff_library::app::scan_service::{ScanService, Scans};
-use riff_library::infra::ports::VolumeObserver;
+use riff_library::infra::ports::{RootAvailability, VolumeObserver};
 
 use riff_playback::app::playback_coordinator::PlaybackCoordinator;
 use riff_playback::app::transport::{ChannelTransport, Transport};
@@ -56,6 +56,7 @@ use crate::app::events::BackendEvents;
 use crate::app::fidelity_inspect_service::{FidelityInspectHandle, FidelityInspectService};
 use crate::app::fidelity_service::{FidelityPassService, FidelityService, FidelityServicePorts};
 use crate::app::fingerprint_service::{FingerprintService, FingerprintServicePorts, Fingerprints};
+use crate::app::library_paths::LibraryRootAvailability;
 use crate::app::pass_service::{PassService, PassServicePorts, PassWorkerLevers};
 use crate::app::preferences::Preferences;
 use crate::app::state::{LibrarySession, PlaybackSession};
@@ -354,6 +355,12 @@ impl AppRuntime {
 
         let playback = Arc::new(Mutex::new(PlaybackSession::default()));
         let library = Arc::new(Mutex::new(LibrarySession::default()));
+        // The one root-availability adapter the scan and analysis workers
+        // consult: it reads the Library Session's current availability
+        // decisions, so a volume unplugged or replaced mid-scan/pass gates
+        // the next check. Workers never hold this session lock themselves.
+        let root_availability: Arc<dyn RootAvailability> =
+            Arc::new(LibraryRootAvailability::new(Arc::clone(&library)));
         let (cmd_tx, cmd_rx) = unbounded::<riff_playback::domain::PlaybackCommand>();
         let (update_tx, update_rx) = unbounded::<riff_playback::domain::PlaybackUpdate>();
 
@@ -416,6 +423,7 @@ impl AppRuntime {
             Box::new(LoftyMetadataReader::new()),
             Box::new(library_query_store.clone()),
             Box::new(library_mutation_store.clone()),
+            Arc::clone(&root_availability),
             cancel_flag,
             scan_stop_worker,
             move |path| {
@@ -482,6 +490,7 @@ impl AppRuntime {
             library_queries: library_query_store.clone(),
             library_mutations: library_mutation_store.clone(),
             thumbnail_cache: Arc::clone(&thumbnail_cache),
+            root_availability,
             tag_edit_stop: Arc::clone(&tag_edit_stop),
             cover_stop: Arc::clone(&cover_stop),
             pass_levers,
@@ -700,19 +709,25 @@ fn spawn_fs_watcher(library: Arc<Mutex<LibrarySession>>, scans: ScanService) -> 
             }
         };
 
+    // The watcher forwarder collects under the one Library Session lock and
+    // requests the returned roots only after dropping it: the Scan Service
+    // consults the root-availability adapter, which locks the same session.
+    let request_scans = scans.clone();
     if let Some(watcher) = watcher {
         library
             .lock_or_recover()
             .library_paths
             .install_watcher(Some(watcher), scans);
     }
-
     thread::spawn(move || {
         while let Ok(changed_paths) = fs_event_rx.recv() {
-            library
+            let rescan_paths = library
                 .lock_or_recover()
                 .library_paths
-                .on_fs_events(&changed_paths);
+                .collect_fs_event_rescans(&changed_paths);
+            for path in rescan_paths {
+                request_scans.request(path);
+            }
         }
     })
 }
@@ -723,6 +738,7 @@ struct BackgroundServiceInputs {
     library_queries: SqliteStore,
     library_mutations: SqliteStore,
     thumbnail_cache: Arc<dyn ThumbnailCache>,
+    root_availability: Arc<dyn RootAvailability>,
     tag_edit_stop: Arc<AtomicBool>,
     cover_stop: Arc<AtomicBool>,
     pass_levers: PassWorkerLevers,
@@ -758,6 +774,7 @@ fn spawn_background_services(
         library_queries,
         library_mutations,
         thumbnail_cache,
+        root_availability,
         tag_edit_stop,
         cover_stop,
         pass_levers,
@@ -806,6 +823,7 @@ fn spawn_background_services(
             queries: Box::new(library_queries.clone()),
             mutations: Box::new(library_mutations.clone()),
             decode_lane: decode_lane.clone(),
+            root_availability: Arc::clone(&root_availability),
         },
         pass_levers,
     );
@@ -823,6 +841,7 @@ fn spawn_background_services(
             queries: Box::new(library_queries.clone()),
             fidelity_store: Box::new(fidelity_store),
             decode_lane: decode_lane.clone(),
+            root_availability: Arc::clone(&root_availability),
         },
         fidelity_levers,
     );
@@ -845,6 +864,7 @@ fn spawn_background_services(
             maintenance: Box::new(store_maintenance),
             algorithm_version: CURRENT_ALGORITHM_VERSION,
             decode_lane,
+            root_availability,
         },
         fingerprint_levers,
     );

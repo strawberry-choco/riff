@@ -1316,6 +1316,7 @@ fn clear_trial(
             }) as Box<dyn StoreMaintenance + Send>,
             algorithm_version: CURRENT_ALGORITHM_VERSION,
             decode_lane: DecodeLane::new(),
+            root_availability: Arc::new(riff_library::test_support::AlwaysAvailable),
         },
         PassWorkerLevers::new(Arc::clone(&stop), Arc::clone(&cancel), progress),
     );

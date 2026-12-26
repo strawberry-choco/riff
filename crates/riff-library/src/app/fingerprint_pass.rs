@@ -28,10 +28,11 @@ use crate::app::store::{
     FingerprintMetadata, FingerprintMutationStore, FingerprintQueryStore, FingerprintStatus,
     FingerprintWrite, LibraryQueryStore, StoreError,
 };
-use crate::app::traits::{AudioFingerprinter, FingerprintOutcome};
+use crate::app::traits::{AudioFingerprinter, FingerprintOutcome, RootAvailability};
 use riff_persistence::track::TrackId;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, UNIX_EPOCH};
 
@@ -255,6 +256,10 @@ pub struct FingerprintPass {
     algorithm_version: u32,
     source_stamp: SourceStampFn,
     decode_lane: DecodeLane,
+    /// Whether a Track's Library Path is available right now; Tracks under an
+    /// unavailable root are excluded from selection instead of being decoded
+    /// or reported as failures.
+    root_availability: Arc<dyn RootAvailability>,
 }
 
 impl FingerprintPass {
@@ -262,6 +267,7 @@ impl FingerprintPass {
     /// fingerprint adapter's `CURRENT_ALGORITHM_VERSION`, injected by the
     /// composition root so this crate never names the fingerprint engine;
     /// `source_stamp` reads each file's current size and modification time.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         fingerprinter: Box<dyn AudioFingerprinter + Send>,
         queries: Box<dyn LibraryQueryStore + Send>,
@@ -270,6 +276,7 @@ impl FingerprintPass {
         algorithm_version: u32,
         source_stamp: SourceStampFn,
         decode_lane: DecodeLane,
+        root_availability: Arc<dyn RootAvailability>,
     ) -> Self {
         Self {
             fingerprinter,
@@ -279,6 +286,7 @@ impl FingerprintPass {
             algorithm_version,
             source_stamp,
             decode_lane,
+            root_availability,
         }
     }
 
@@ -307,6 +315,13 @@ impl FingerprintPass {
             if cancel.load(Ordering::Relaxed) {
                 selection.cancelled = true;
                 break;
+            }
+            if !self.root_availability.is_path_available(Path::new(&id.0)) {
+                // An unavailable Library Path is skipped before any row,
+                // stamp, or decode work; it is never a failure or a
+                // `too_short`/`unreadable` classification.
+                selection.skipped += 1;
+                continue;
             }
             let row = by_path.get(id.0.as_str()).copied();
             let need = match row {
@@ -550,6 +565,7 @@ mod tests {
     use super::*;
     use crate::app::store::{DuplicateEdge, StoreGeneration};
     use crate::app::traits::TrackFingerprint;
+    use crate::test_support::{AlwaysAvailable, FnRootAvailability};
     use riff_persistence::test_support::{StubFingerprintQueryStore, StubLibraryQueryStore};
     use riff_persistence::track::{Track, TrackMetadata};
     use std::sync::{Arc, Mutex};
@@ -839,6 +855,7 @@ mod tests {
             TEST_VERSION,
             source_stamp,
             DecodeLane::new(),
+            Arc::new(AlwaysAvailable),
         );
         Wired {
             pass,
@@ -849,6 +866,56 @@ mod tests {
 
     fn no_progress() -> impl FnMut(usize, usize) {
         |_, _| {}
+    }
+
+    #[test]
+    fn selection_skips_unavailable_roots_without_failures_or_classification() {
+        let ids = ["music/online.flac", "offline/hidden.flac"];
+        let fingerprinter = FakeFingerprinter::new();
+        let mutations = SharedMutations::new();
+        let availability = Arc::new(FnRootAvailability::new(|path: &Path| {
+            !path.to_string_lossy().starts_with("offline/")
+        }));
+        let mut pass = FingerprintPass::new(
+            Box::new(fingerprinter.clone()),
+            Box::new(library_of(&ids)),
+            Box::new(StubFingerprintQueryStore::empty()),
+            Box::new(mutations.clone()),
+            TEST_VERSION,
+            uniform_stamps(&ids),
+            DecodeLane::new(),
+            availability,
+        );
+        let selection = pass
+            .select_library_wide(&AtomicBool::new(false))
+            .expect("selection reads");
+        assert_eq!(
+            selection.to_fingerprint,
+            vec![TrackId("music/online.flac".to_string())]
+        );
+        assert!(selection.to_match.is_empty());
+        assert_eq!(
+            selection.skipped, 1,
+            "unavailable root is skipped, not classified"
+        );
+
+        let report = pass.run(&AtomicBool::new(false), no_progress());
+        assert_eq!(report.failed, 0);
+        assert_eq!(report.first_failure, None);
+        assert_eq!(report.fingerprinted, 1);
+        assert_eq!(report.skipped, 1);
+        assert_eq!(
+            fingerprinter.calls(),
+            vec!["music/online.flac".to_string()],
+            "only the available Track is decoded"
+        );
+        let written: Vec<String> = mutations
+            .batches()
+            .into_iter()
+            .flatten()
+            .map(|write| write.path.0)
+            .collect();
+        assert_eq!(written, vec!["music/online.flac".to_string()]);
     }
 
     #[test]
@@ -1211,6 +1278,7 @@ mod tests {
             TEST_VERSION,
             uniform_stamps(&id_refs),
             DecodeLane::new(),
+            Arc::new(AlwaysAvailable),
         );
         let mut pass = pass;
 
@@ -1266,6 +1334,7 @@ mod tests {
             TEST_VERSION,
             uniform_stamps(&ids),
             lane.clone(),
+            Arc::new(AlwaysAvailable),
         );
         let cancel = Arc::new(AtomicBool::new(false));
 
@@ -1340,6 +1409,7 @@ mod tests {
             TEST_VERSION,
             uniform_stamps(&ids),
             DecodeLane::new(),
+            Arc::new(AlwaysAvailable),
         );
 
         let report = pass.match_pending(&AtomicBool::new(false), |_, _| {});

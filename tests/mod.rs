@@ -38,6 +38,7 @@ pub mod nsh_layout_tests;
 pub mod nsh_perf_fixture;
 pub mod nsh_shell_tests;
 pub mod repo_invariant_tests;
+pub mod scan_gating_tests;
 
 // --- Library re-exports ---------------------------------------------------
 //

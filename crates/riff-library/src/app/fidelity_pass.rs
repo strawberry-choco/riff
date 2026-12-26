@@ -1,9 +1,13 @@
 //! The Fidelity Pass: turn Tracks into stored Fidelity Passports.
 //!
-//! `FidelityCommand::Track(id)` always analyzes that Track and overwrites its
-//! row; it never skips based on freshness. `FidelityCommand::LibraryWide`
-//! plans over every Track in path order, skipping fresh Tracks and analyzing
-//! the rest in durable batches of [`FIDELITY_BATCH_SIZE`].
+//! `FidelityCommand::Track(id)` analyzes that Track and overwrites its row;
+//! it never skips based on freshness, but a Track whose Library Path is
+//! unavailable is not analyzed: no failed Passport row is written, and the
+//! report carries the unavailable reason as a skip. `FidelityCommand::LibraryWide`
+//! plans over every Track in path order, skipping fresh Tracks and Tracks
+//! under an unavailable Library Path, and analyzes the rest in durable batches
+//! of [`FIDELITY_BATCH_SIZE`]. Unavailable Tracks are never analyzed or
+//! reported as failures, and the progress total counts only eligible Tracks.
 //!
 //! A successful decode stores a `Ready` or `Silent` row at
 //! [`FIDELITY_ANALYSIS_VERSION`] with the file's source stamp and the clock
@@ -19,12 +23,15 @@
 //! rule set over the ports it consumes.
 
 use crate::app::fidelity::{FIDELITY_ANALYSIS_VERSION, FindingInput, finding_mask};
-use crate::app::traits::{FidelityAnalyzer, FidelitySourceStamps, SourceStamp, TrackAnalysis};
+use crate::app::traits::{
+    FidelityAnalyzer, FidelitySourceStamps, RootAvailability, SourceStamp, TrackAnalysis,
+};
 use riff_persistence::fidelity::{FidelityStatus, TrackFidelity};
 use riff_persistence::store::{FidelityStore, LibraryQueryStore};
 use riff_persistence::track::TrackId;
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -80,6 +87,9 @@ pub struct FidelityPass {
     source_stamps: Box<dyn FidelitySourceStamps>,
     queries: Box<dyn LibraryQueryStore + Send>,
     fidelity_store: Box<dyn FidelityStore>,
+    /// Whether a Track's Library Path is available right now; Tracks under an
+    /// unavailable root are never analyzed or written as failed Passports.
+    root_availability: Arc<dyn RootAvailability>,
 }
 
 impl FidelityPass {
@@ -90,12 +100,14 @@ impl FidelityPass {
         source_stamps: Box<dyn FidelitySourceStamps>,
         queries: Box<dyn LibraryQueryStore + Send>,
         fidelity_store: Box<dyn FidelityStore>,
+        root_availability: Arc<dyn RootAvailability>,
     ) -> Self {
         Self {
             analyzer,
             source_stamps,
             queries,
             fidelity_store,
+            root_availability,
         }
     }
 
@@ -159,6 +171,11 @@ impl FidelityPass {
             if cancel.load(Ordering::Relaxed) {
                 report.cancelled = true;
                 return;
+            }
+            if !self.root_availability.is_path_available(Path::new(&id.0)) {
+                // Tracks under an unavailable Library Path are excluded from
+                // eligibility: not analyzed, not stamped, and not failures.
+                continue;
             }
             if force {
                 work.push(id);
@@ -268,7 +285,18 @@ impl FidelityPass {
     }
 
     /// Analyze one Track, overwrite its Passport row, and count the outcome.
+    ///
+    /// A Track under an unavailable Library Path is skipped cleanly instead of
+    /// being analyzed (or written as a failed Passport): nothing is stored and
+    /// the report carries the unavailable reason on `first_failure` with
+    /// `failed == 0`, so the UI can show why without turning a disconnected
+    /// volume into an analysis failure.
     fn run_track(&self, id: &TrackId, report: &mut FidelityReport) {
+        if !self.root_availability.is_path_available(Path::new(&id.0)) {
+            report.skipped += 1;
+            report.record_failure(format!("Library Path unavailable: {}", id.0));
+            return;
+        }
         let track = match self.queries.get_track(id) {
             Ok(Some(track)) => track,
             Ok(None) => {
@@ -407,6 +435,7 @@ mod tests {
     use crate::app::errors::LibraryError;
     use crate::app::fidelity::Finding;
     use crate::app::traits::{SourceStamp, TrackAnalysis};
+    use crate::test_support::{AlwaysAvailable, FnRootAvailability};
     use riff_persistence::errors::StoreError;
     use riff_persistence::fidelity::{AudioCodec, FidelityFacts, IntegrityOutcome, TrackFidelity};
     use riff_persistence::store::{FidelityCoverage, FidelityStamp, StoreGeneration};
@@ -669,11 +698,22 @@ mod tests {
         library: StubLibraryQueryStore,
         store: FakeStore,
     ) -> FidelityPass {
+        wired_with_availability(analyzer, stamps, library, store, Arc::new(AlwaysAvailable))
+    }
+
+    fn wired_with_availability(
+        analyzer: FakeAnalyzer,
+        stamps: FakeStamps,
+        library: StubLibraryQueryStore,
+        store: FakeStore,
+        root_availability: Arc<dyn RootAvailability>,
+    ) -> FidelityPass {
         FidelityPass::new(
             Box::new(analyzer),
             Box::new(stamps),
             Box::new(library),
             Box::new(store),
+            root_availability,
         )
     }
 
@@ -691,6 +731,69 @@ mod tests {
             &AtomicBool::new(false),
             |_, _| {},
         )
+    }
+
+    #[test]
+    fn unavailable_roots_are_skipped_by_library_wide_and_targeted_commands() {
+        let (analyzer, calls) = FakeAnalyzer::always(Ok(analysis(FidelityStatus::Ready)));
+        let (stamps, stamp_calls) = FakeStamps::ok(1_234, 5_678);
+        let store = FakeStore::default();
+        let availability = Arc::new(FnRootAvailability::new(|path: &std::path::Path| {
+            !path.to_string_lossy().starts_with("offline/")
+        }));
+        let pass = wired_with_availability(
+            analyzer,
+            stamps,
+            library_wide_of(&["music/online.flac", "offline/hidden.flac"]),
+            store.clone(),
+            availability,
+        );
+
+        let report = run_wide(&pass, false);
+        assert_eq!(report.analyzed, 1);
+        assert_eq!(report.failed, 0);
+        assert_eq!(report.flagged, 0);
+        assert_eq!(report.skipped, 0);
+        assert_eq!(report.first_failure, None);
+        assert_eq!(
+            calls.lock().unwrap().as_slice(),
+            &[PathBuf::from("music/online.flac")],
+            "only the available Track is decoded"
+        );
+        assert_eq!(
+            stamp_calls.lock().unwrap().as_slice(),
+            &[PathBuf::from("music/online.flac")],
+            "the unavailable Track is never statted"
+        );
+        assert!(store.row("music/online.flac").is_some());
+        assert!(
+            store.row("offline/hidden.flac").is_none(),
+            "no Passport row is written for an unavailable root"
+        );
+
+        let targeted_store = FakeStore::default();
+        let (targeted_analyzer, targeted_calls) =
+            FakeAnalyzer::always(Ok(analysis(FidelityStatus::Ready)));
+        let availability = Arc::new(FnRootAvailability::new(|_path: &std::path::Path| false));
+        let targeted = wired_with_availability(
+            targeted_analyzer,
+            FakeStamps::ok(1, 2).0,
+            library_of(&["offline/hidden.flac"]),
+            targeted_store.clone(),
+            availability,
+        );
+        let targeted_report = run_track(&targeted, "offline/hidden.flac");
+        assert_eq!(targeted_report.analyzed, 0);
+        assert_eq!(targeted_report.failed, 0);
+        assert_eq!(targeted_report.flagged, 0);
+        assert_eq!(targeted_report.skipped, 1);
+        assert_eq!(
+            targeted_report.first_failure.as_deref(),
+            Some("Library Path unavailable: offline/hidden.flac"),
+            "the targeted report carries a clean skip reason, not an analysis failure"
+        );
+        assert!(targeted_calls.lock().unwrap().is_empty());
+        assert!(targeted_store.batches().is_empty());
     }
 
     #[test]

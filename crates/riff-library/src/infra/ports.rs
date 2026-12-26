@@ -402,6 +402,37 @@ pub trait VolumeObserver: Send + Sync {
     fn poll_changes(&self) -> Vec<VolumeChangeEvent>;
 }
 
+/// Whether a Track file or root under a registered Library Path may be
+/// scanned or analysed right now.
+///
+/// This is the narrow seam the Library Scan Worker and the analysis passes
+/// consult before touching a file: a Library Path whose volume is absent,
+/// whose volume moved (relocation pending), or whose last mount path is
+/// occupied by a different volume reports its paths unavailable. Paths under
+/// no registered Library Path are eligible (ad-hoc roots); the backend's
+/// adapter answers that by treating an unmatched path as available.
+///
+/// The check is a side-effect-free read of the current availability state.
+/// Implementations must not hold a lock that a scan or analysis worker keeps,
+/// and must not start a scan, write the Store, or render anything.
+pub trait RootAvailability: Send + Sync {
+    /// Whether `path` may be scanned or analysed right now.
+    fn is_path_available(&self, path: &std::path::Path) -> bool;
+}
+
+/// The default [`RootAvailability`]: every path is available.
+///
+/// Compositions and tests with no Library Path session to consult use this so
+/// the gating seam stays explicit without inventing a second behaviour.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct AlwaysAvailable;
+
+impl RootAvailability for AlwaysAvailable {
+    fn is_path_available(&self, _path: &std::path::Path) -> bool {
+        true
+    }
+}
+
 /// The display box the caller wants the cover to fit within.
 ///
 /// Carried on the request so the worker can hand back pixels that are already

@@ -127,6 +127,7 @@ fn probe_runtime(ports: ProbePorts) -> ProbeRuntime {
         fidelity_inspect: Arc::new(crate::mocks::NoopFidelityInspect),
         covers: Box::new(covers.clone()),
         thumbnail_cache: Arc::new(StubThumbnailCache),
+        volume_observer: Arc::new(riff_library::test_support::FakeVolumeObserver::default()),
     };
 
     let model = stored(UiModel::new(runtime, None));

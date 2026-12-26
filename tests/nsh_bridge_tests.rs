@@ -283,6 +283,7 @@ pub(crate) fn BridgeProbeApp() -> impl IntoElement {
         fidelity_inspect: Arc::new(crate::mocks::NoopFidelityInspect),
         covers: Box::new(covers),
         thumbnail_cache: Arc::new(StubThumbnailCache),
+        volume_observer: Arc::new(riff_library::test_support::FakeVolumeObserver::default()),
     };
 
     // The bridge, exactly as the app builds it: model, pump, signal handles.

@@ -242,6 +242,7 @@ fn probe_with(
         fidelity_inspect: Arc::new(crate::mocks::NoopFidelityInspect),
         covers: Box::new(RecordingCovers::new()),
         thumbnail_cache: Arc::new(StubThumbnailCache),
+        volume_observer: Arc::new(riff_library::test_support::FakeVolumeObserver::default()),
     };
 
     let model = stored(UiModel::new(runtime, None));
@@ -1595,6 +1596,7 @@ pub(crate) fn ListProbeApp() -> impl IntoElement {
         fidelity_inspect: Arc::new(crate::mocks::NoopFidelityInspect),
         covers: Box::new(SharedCovers(covers_mock.clone())),
         thumbnail_cache: Arc::new(StubThumbnailCache),
+        volume_observer: Arc::new(riff_library::test_support::FakeVolumeObserver::default()),
     };
     let requests_handle = covers_mock.clone();
 
@@ -1775,6 +1777,7 @@ pub(crate) fn ActionsProbeApp() -> impl IntoElement {
         fidelity_inspect: Arc::new(crate::mocks::NoopFidelityInspect),
         covers: Box::new(RecordingCovers::new()),
         thumbnail_cache: Arc::new(StubThumbnailCache),
+        volume_observer: Arc::new(riff_library::test_support::FakeVolumeObserver::default()),
     };
     let model = stored(UiModel::new(runtime, None));
     install(model);
@@ -1885,6 +1888,7 @@ fn row_probe_runtime() -> UiModel {
             fidelity_inspect: Arc::new(crate::mocks::NoopFidelityInspect),
             covers: Box::new(crate::mocks::RecordingCovers::new()),
             thumbnail_cache: Arc::new(StubThumbnailCache),
+            volume_observer: Arc::new(riff_library::test_support::FakeVolumeObserver::default()),
         },
         None,
     )
@@ -2811,6 +2815,7 @@ pub(crate) fn BrowseProbeApp() -> impl IntoElement {
         fidelity_inspect: Arc::new(crate::mocks::NoopFidelityInspect),
         covers: Box::new(SharedCovers(Arc::clone(&covers_mock))),
         thumbnail_cache: Arc::new(StubThumbnailCache),
+        volume_observer: Arc::new(riff_library::test_support::FakeVolumeObserver::default()),
     };
 
     let model = stored(UiModel::new(runtime, None));
@@ -5667,6 +5672,7 @@ pub(crate) fn PlaylistProbeApp() -> impl IntoElement {
         fidelity_inspect: Arc::new(crate::mocks::NoopFidelityInspect),
         covers: Box::new(RecordingCovers::new()),
         thumbnail_cache: Arc::new(StubThumbnailCache),
+        volume_observer: Arc::new(riff_library::test_support::FakeVolumeObserver::default()),
     };
 
     let model = stored(UiModel::new(runtime, None));
@@ -6990,6 +6996,7 @@ fn queue_probe(seed: QueueSeed) -> impl IntoElement {
         fidelity_inspect: Arc::new(crate::mocks::NoopFidelityInspect),
         covers: Box::new(RecordingCovers::new()),
         thumbnail_cache: Arc::new(StubThumbnailCache),
+        volume_observer: Arc::new(riff_library::test_support::FakeVolumeObserver::default()),
     };
     let model = stored(UiModel::new(runtime, None));
     install(model);
@@ -10135,6 +10142,7 @@ fn FidelityCoverageProbeApp() -> impl IntoElement {
         fidelity_inspect: Arc::new(crate::mocks::NoopFidelityInspect),
         covers: Box::new(RecordingCovers::new()),
         thumbnail_cache: Arc::new(StubThumbnailCache),
+        volume_observer: Arc::new(riff_library::test_support::FakeVolumeObserver::default()),
     };
 
     let model = stored(UiModel::new(runtime, None));
@@ -10290,6 +10298,7 @@ fn FidelityPassProbeApp() -> impl IntoElement {
         fidelity_inspect: Arc::new(crate::mocks::NoopFidelityInspect),
         covers: Box::new(RecordingCovers::new()),
         thumbnail_cache: Arc::new(StubThumbnailCache),
+        volume_observer: Arc::new(riff_library::test_support::FakeVolumeObserver::default()),
     };
 
     let model = stored(UiModel::new(runtime, None));
@@ -10682,6 +10691,7 @@ fn FidelityAfterScanProbeApp() -> impl IntoElement {
         fidelity_inspect: Arc::new(crate::mocks::NoopFidelityInspect),
         covers: Box::new(RecordingCovers::new()),
         thumbnail_cache: Arc::new(StubThumbnailCache),
+        volume_observer: Arc::new(riff_library::test_support::FakeVolumeObserver::default()),
     };
 
     let model = stored(UiModel::new(runtime, None));

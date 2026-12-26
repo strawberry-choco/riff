@@ -115,6 +115,30 @@ jobs:
         if: runner.os == 'Linux'
         run: RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --workspace --document-private-items
 
+  # The volume adapter contract. The Linux and Windows legs above compile only
+  # their own cfg leaf, so this macOS leg compiles riff-infra's macOS volume
+  # adapter and runs the neutral contract tests (Windows/macOS/Linux conversion
+  # fixtures plus the live observer port shape). The manual one-volume-per-
+  # platform smoke path is docs/technical/volume-adapter-smoke.md. No system
+  # packages are needed; the macOS runner ships the toolchain headers.
+  macos-volume-adapters:
+    name: macOS volume adapters
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Install Rust
+        uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1.17.0
+        with:
+          toolchain: 1.99.0
+
+      - name: Check riff-infra targets on macOS
+        run: cargo check --locked --all-targets -p riff-infra
+
+      - name: Run volume adapter contract tests
+        run: cargo test --locked -p riff-infra --test volume_adapter_tests
+
   # The architecture gate: one binary, `riff-arch` (workspace member
   # tools/arch), depending on both engines (ast-grep =0.51.4 and cargo-strata
   # =0.5.2 — exact pins in the root Cargo.lock, optional behind the `tool`

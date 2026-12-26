@@ -1,8 +1,7 @@
 //! Cross-platform volume observation adapter.
 //!
-//! [`SystemVolumeObserver`] implements riff-library's
-//! [`VolumeObserver`](riff_library::infra::ports::VolumeObserver) port over the
-//! current platform's mounted-volume facts. Each platform module
+//! [`SystemVolumeObserver`] implements riff-library's [`VolumeObserver`] port
+//! over the current platform's mounted-volume facts. Each platform module
 //! ([`windows`], [`macos`], [`linux`]) splits into a native observation leaf
 //! and pure conversion helpers taking plain native-shaped data, so the neutral
 //! shape and identity rules are tested on every host; only the OS leaf is

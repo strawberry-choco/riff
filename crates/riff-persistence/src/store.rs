@@ -2308,12 +2308,12 @@ pub struct RelocationResult {
     pub duplicate_edges: usize,
 }
 
-/// Port for computing a Library Path relocation preview without writing
-/// anything to the Application Store.
+/// Port for previewing and committing a Library Path relocation.
 ///
-/// The commit half of the relocation lifecycle (ticket 07) extends this port
-/// with `commit_relocation(&mut self, plan: &RelocationPlan)`, which applies
-/// a [`RelocationPlan`] as one transaction or refuses a stale plan.
+/// [`Self::preview_relocation`] is read-only and reports the map, counts,
+/// and collisions. [`Self::commit_relocation`] applies a confirmed
+/// [`RelocationPlan`] as one immediate durable transaction, refusing a stale
+/// plan or any live collision.
 pub trait RelocationPreviewStore {
     /// Compute the relocation map for `request` without writing to the
     /// Store or moving any session generation.
@@ -2327,4 +2327,25 @@ pub trait RelocationPreviewStore {
         &self,
         request: &RelocationRequest,
     ) -> Result<RelocationPreview, StoreError>;
+
+    /// Apply `plan` as one immediate durable transaction that rewrites every
+    /// path-keyed row in the relocation set together — Tracks, Playlist
+    /// entry references, Fingerprints, Fidelity rows, canonical duplicate
+    /// edge endpoints, the Library Path root record, its legacy path row,
+    /// and any root Watch State — while preserving every non-path fact.
+    ///
+    /// The Store re-runs preview selection inside the transaction and
+    /// refuses the whole plan, writing nothing, when the live rewrite list or
+    /// affected counts differ from `plan`, any collision exists, or the
+    /// Library Path record's stored root, policy, or volume identity no
+    /// longer matches the previewed request and candidate volume. A refused
+    /// or failed commit moves no session generation and sends no change
+    /// notice; a successful one moves the Library, Playlist, Fingerprint,
+    /// and Fidelity generations once each.
+    ///
+    /// # Errors
+    /// Returns [`StoreError::InvalidOperation`] when the plan is stale, a
+    /// collision exists, the Library Path record is missing, or the
+    /// transaction fails.
+    fn commit_relocation(&mut self, plan: &RelocationPlan) -> Result<RelocationResult, StoreError>;
 }

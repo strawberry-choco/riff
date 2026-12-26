@@ -2121,3 +2121,210 @@ pub enum StoreChanged {
     /// send [`StoreChanged::Library`].
     Fidelity(u64),
 }
+
+// --- Library Path relocation preview (ticket 06) --------------------------
+
+/// A request to compute the relocation map for one Library Path from its
+/// registered root to a candidate mounted root.
+///
+/// The request is data, not a policy decision: the caller supplies the old
+/// root and policy the Library Path record carries and the candidate root
+/// and path identity policy observed for the volume at the new mount.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RelocationRequest {
+    /// The stable local id of the Library Path record being relocated.
+    pub library_path_id: String,
+    /// The raw registered root (`last_mount_path`) the stored Track paths
+    /// are currently anchored at.
+    pub old_root: PathBuf,
+    /// The raw candidate mount path the Library Path would move to.
+    pub new_root: PathBuf,
+    /// The path identity policy stored on the Library Path record: the
+    /// policy the stored Track keys were derived under, and the policy used
+    /// to select the affected Tracks.
+    pub old_policy: PathIdentityPolicy,
+    /// The path identity policy observed on the candidate volume: the
+    /// policy used for destination keys and destination collision checks.
+    pub new_policy: PathIdentityPolicy,
+    /// The volume identity observed for the candidate root at preview time.
+    /// The commit revalidates it against the live record so a stale preview
+    /// cannot apply to a different volume.
+    pub expected_identity: Option<String>,
+}
+
+/// One stored Track path and the path it maps to after relocation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PathRewrite {
+    /// The raw stored Track path (and Track id) before relocation.
+    pub from: PathBuf,
+    /// The raw path the Track would carry after relocation.
+    pub to: PathBuf,
+}
+
+/// Something that blocks a relocation preview from being confirmed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RelocationCollision {
+    /// A destination path is already occupied by a Track outside the
+    /// relocation set.
+    DestinationExists {
+        /// The moving Track's raw source path.
+        source: PathBuf,
+        /// The destination path that already exists in the Store.
+        destination: PathBuf,
+    },
+    /// Two moving Tracks would land on the same destination path, or a
+    /// duplicate edge's endpoints would collapse onto one path.
+    DuplicateDestination {
+        /// The first colliding source path.
+        source_a: PathBuf,
+        /// The second colliding source path.
+        source_b: PathBuf,
+        /// The shared destination path.
+        destination: PathBuf,
+    },
+    /// The candidate root is the same as, contains, or lies inside another
+    /// active (non-forgotten) Library Path root under the comparison policy.
+    RootOverlap {
+        /// The other active Library Path's registered root.
+        other_root: PathBuf,
+        /// A human-readable description of the overlap relation.
+        detail: String,
+    },
+    /// Two moving Tracks would keep distinct destination spellings that
+    /// compare equal under the candidate policy, so the destination volume
+    /// cannot hold them as distinct paths.
+    PolicyReinterpretation {
+        /// One colliding destination path.
+        path_a: PathBuf,
+        /// The other colliding destination path.
+        path_b: PathBuf,
+    },
+}
+
+/// The read-only result of a relocation preview: the complete path map, the
+/// exact affected row counts, and every collision that blocks confirmation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RelocationPreview {
+    /// The Library Path record id the preview was computed for.
+    pub library_path_id: String,
+    /// The registered old root being relocated.
+    pub old_root: PathBuf,
+    /// The candidate new root.
+    pub new_root: PathBuf,
+    /// The volume identity the preview was computed against: the request's
+    /// `expected_identity` when supplied, otherwise the record's last-known
+    /// `identity_value`.
+    pub volume_identity: Option<String>,
+    /// The candidate policy (`request.new_policy`) used for destination
+    /// keys and collision checks.
+    pub policy: PathIdentityPolicy,
+    /// Every affected Track's source and destination path, ordered by raw
+    /// source path ascending.
+    pub rewrites: Vec<PathRewrite>,
+    /// Number of affected Track rows (`rewrites.len()`).
+    pub track_count: usize,
+    /// Number of `playlist_entries` rows referencing an affected Track.
+    pub playlist_entry_count: usize,
+    /// Number of `track_fingerprints` rows for affected Tracks.
+    pub fingerprint_count: usize,
+    /// Number of `track_fidelity` rows for affected Tracks.
+    pub fidelity_count: usize,
+    /// Number of `duplicate_edges` rows with at least one endpoint in the
+    /// relocation set, each edge counted once.
+    pub duplicate_edge_count: usize,
+    /// Number of mapped destination paths that do not currently exist on
+    /// disk (a filesystem probe run after the Store read).
+    pub missing_files: usize,
+    /// Every collision that blocks confirmation; empty when confirmable.
+    pub collisions: Vec<RelocationCollision>,
+}
+
+impl RelocationPreview {
+    /// Whether the preview carries no collisions and can be confirmed.
+    #[must_use]
+    pub fn is_confirmable(&self) -> bool {
+        self.collisions.is_empty()
+    }
+}
+
+/// The confirmed relocation map a commit applies: the original request, the
+/// exact rewrite list that was previewed, and the affected counts.
+///
+/// The commit re-runs selection inside its transaction and refuses the plan
+/// when the live selection, root, or volume identity differs from this one
+/// (a stale preview).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RelocationPlan {
+    /// The request the preview was computed for.
+    pub request: RelocationRequest,
+    /// The volume identity the preview was computed against (see
+    /// [`RelocationPreview::volume_identity`]).
+    pub volume_identity: Option<String>,
+    /// Every affected Track's source and destination path exactly as
+    /// previewed, ordered by raw source path ascending.
+    pub rewrites: Vec<PathRewrite>,
+    /// Number of affected Track rows (`rewrites.len()`).
+    pub track_count: usize,
+    /// Number of `playlist_entries` rows referencing an affected Track.
+    pub playlist_entry_count: usize,
+    /// Number of `track_fingerprints` rows for affected Tracks.
+    pub fingerprint_count: usize,
+    /// Number of `track_fidelity` rows for affected Tracks.
+    pub fidelity_count: usize,
+    /// Number of `duplicate_edges` rows with at least one affected endpoint.
+    pub duplicate_edge_count: usize,
+}
+
+impl RelocationPlan {
+    /// Build the plan for `request` from a preview, copying the rewrite
+    /// list, volume identity, and counts exactly as previewed.
+    #[must_use]
+    pub fn from_preview(preview: &RelocationPreview, request: RelocationRequest) -> Self {
+        Self {
+            request,
+            volume_identity: preview.volume_identity.clone(),
+            rewrites: preview.rewrites.clone(),
+            track_count: preview.track_count,
+            playlist_entry_count: preview.playlist_entry_count,
+            fingerprint_count: preview.fingerprint_count,
+            fidelity_count: preview.fidelity_count,
+            duplicate_edge_count: preview.duplicate_edge_count,
+        }
+    }
+}
+
+/// What a committed relocation rewrote, by table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct RelocationResult {
+    /// Number of Track rows whose stored path was rewritten.
+    pub tracks: usize,
+    /// Number of `playlist_entries` rows whose Track reference was rewritten.
+    pub playlist_entries: usize,
+    /// Number of `track_fingerprints` rows whose path was rewritten.
+    pub fingerprints: usize,
+    /// Number of `track_fidelity` rows whose path was rewritten.
+    pub fidelity: usize,
+    /// Number of `duplicate_edges` rows whose endpoint paths were rewritten.
+    pub duplicate_edges: usize,
+}
+
+/// Port for computing a Library Path relocation preview without writing
+/// anything to the Application Store.
+///
+/// The commit half of the relocation lifecycle (ticket 07) extends this port
+/// with `commit_relocation(&mut self, plan: &RelocationPlan)`, which applies
+/// a [`RelocationPlan`] as one transaction or refuses a stale plan.
+pub trait RelocationPreviewStore {
+    /// Compute the relocation map for `request` without writing to the
+    /// Store or moving any session generation.
+    ///
+    /// # Errors
+    /// Returns [`StoreError::InvalidOperation`] when the Library Path record
+    /// does not exist, the request's old root or old policy does not match
+    /// the stored record, or a stored Track selected through the policy key
+    /// cannot be mapped under the old root.
+    fn preview_relocation(
+        &self,
+        request: &RelocationRequest,
+    ) -> Result<RelocationPreview, StoreError>;
+}

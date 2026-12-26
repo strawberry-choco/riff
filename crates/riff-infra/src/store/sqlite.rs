@@ -584,6 +584,20 @@ impl SqliteStore {
         f(&mut conn).map_err(|e| op_error("store query failed", e))
     }
 
+    /// Run a read-only store operation with the connection locked for the
+    /// duration of the call (recovering from a poisoned lock). Unlike
+    /// [`Self::with_connection`], `f` returns the store's own [`StoreError`]
+    /// so a port can report a domain refusal directly. The relocation
+    /// preview selection uses this; the lock is released before any
+    /// filesystem probe.
+    pub(crate) fn with_read_connection<T>(
+        &self,
+        f: impl FnOnce(&Connection) -> Result<T, StoreError>,
+    ) -> Result<T, StoreError> {
+        let conn = self.conn.lock_or_recover();
+        f(&conn)
+    }
+
     /// Stored Track paths whose derived `path_key` lies under `root` under
     /// an explicit `policy`, selected through `idx_tracks_path_key` and
     /// ordered by raw path. This is the indexed selection ticket 06's
@@ -1844,7 +1858,7 @@ fn in_tx<T>(
 /// Wrap a failure as a [`StoreError::InvalidOperation`] carrying the failing
 /// operation's context — the one spelling of that conversion for every store
 /// method, over either a rusqlite error or an already-wrapped store error.
-fn op_error(context: &str, e: impl std::fmt::Display) -> StoreError {
+pub(crate) fn op_error(context: &str, e: impl std::fmt::Display) -> StoreError {
     StoreError::InvalidOperation(format!("{context}: {e}"))
 }
 

@@ -25,9 +25,14 @@
 //! of the Tracks under that root through the indexed key range; and every
 //! folder read, fingerprint root read/clear, `remove_library_path`, and
 //! ticket 06's relocation selection uses that same indexed key membership.
+//! `relocation` implements the read-only
+//! [`RelocationPreviewStore`](riff_persistence::store::RelocationPreviewStore)
+//! port on `SqliteStore`: selection through that indexed key, exact affected
+//! counts, destination/root collision reporting, and no writes.
 //! [`platform_default_policy`] is the adapter's platform default for a Local
 //! Library Path before a volume observation records its observed policy.
 
+mod relocation;
 mod rule_sql;
 
 pub mod fidelity;

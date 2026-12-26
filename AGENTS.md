@@ -1,6 +1,6 @@
 # riff — Music Player (Rust)
 
-A lightweight, offline-first desktop music player. A Cargo workspace of seven members: five backend capability crates, one frontend crate on the nsh UI stack (which also owns the ported design system), and an integration-test crate. The `riff` binary renders through nsh (ADR 0022). See `docs/technical/architecture.md` for the split.
+A lightweight, offline-first desktop music player. A Cargo workspace of eight members: five backend capability crates, one frontend crate on the nsh UI stack (which also owns the ported design system), an integration-test crate, and the dev-only architecture-tool crate (`tools/arch`). The `riff` binary renders through nsh (ADR 0022). See `docs/technical/architecture.md` for the split.
 
 ## Quick Start
 
@@ -8,7 +8,9 @@ A lightweight, offline-first desktop music player. A Cargo workspace of seven me
 cargo run                          # dev build of the `riff` binary (opt-level=1)
 cargo build --release              # LTO, stripped, optimized release
 cargo check --workspace            # fast type-check without codegen
-git config core.hooksPath .githooks  # wire the commit-message hook (CI is the real gate)
+cargo install --path tools/arch --locked --features tool  # optional, once: riff-arch bundles strata + ast-grep
+riff-arch check                    # optional local gate: fixtures + source rules + crate/module boundaries
+git config core.hooksPath .githooks  # wire the git hooks (CI is the real gate)
 ```
 
 No codegen step, no migrations to run by hand. The `riff` binary builds with no feature flags. The nsh platform crates carry a trimmed feature list (`shader` and `svg`), single-sourced in the root manifest (ADR 0022).
@@ -33,6 +35,7 @@ Each crate's contents and membership criterion, one line each; `docs/technical/a
 - **`riff-infra`** — an item belongs here iff it implements a port defined in another crate or wraps a native/external dependency — nothing else.
 - **`riff-backend`** — the frontend-facing event surface, the app-layer application services, and the one place that knows both ports and adapters (the Composition Root).
 - **`riff-gui-nsh`** — the frontend, on the nsh UI stack: rendering, input, platform integration, the ported design system (`src/theme/`), and the `riff` binary, a thin composition over `riff_backend::composition::AppRuntime::spawn`. Its single `riff-*` edge is `riff-backend`; it names no egui crate.
+- **`riff-arch`** (`tools/arch`) — dev-only architecture gate: one binary bundling `cargo-strata` (manifest/module boundaries from `strata.toml`) and `ast-grep` (source rules from `sgconfig.yml`). It is the only crate allowed to depend on them; no product crate depends on it. Built and run as `riff-arch check`.
 
 Domain types (`Track`, `TrackId`, `PlaybackQueue`, …) live in `riff-persistence` and `riff-playback` and import nothing from app, infra, or UI code. Each slice codes against its own port traits; `riff-infra` implements them; dependency arrows point adapters → slices.
 
@@ -54,6 +57,7 @@ Cross-thread communication: `crossbeam_channel::unbounded()` for all message pas
 
 ```bash
 cargo fmt                                  # format
+riff-arch check                            # optional architecture gate (not built by cargo test/check)
 cargo check --all-targets                  # type/borrow checking across all targets
 cargo clippy --all-targets -- -D warnings  # lint with warnings as errors
 cargo test --all-targets                   # run all unit and integration tests

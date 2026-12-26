@@ -1,0 +1,74 @@
+id: no-adapter-construction-outside-composition-root
+snapshots:
+  "fn f() { let _ = AudioFileScanner::new(); }":
+    labels:
+    - source: AudioFileScanner::new()
+      style: primary
+      start: 17
+      end: 40
+  "fn f() { let _ = ChromaprintFingerprinter::new(); }":
+    labels:
+    - source: ChromaprintFingerprinter::new()
+      style: primary
+      start: 17
+      end: 48
+  "fn f() { let _ = CpalAudioOutput::new(); }":
+    labels:
+    - source: CpalAudioOutput::new()
+      style: primary
+      start: 17
+      end: 39
+  "fn f() { let _ = Ebur128LoudnessAnalyzer::new(); }":
+    labels:
+    - source: Ebur128LoudnessAnalyzer::new()
+      style: primary
+      start: 17
+      end: 47
+  "fn f() { let _ = FileThumbnailCache::new(root); }":
+    labels:
+    - source: FileThumbnailCache::new(root)
+      style: primary
+      start: 17
+      end: 46
+  "fn f() { let _ = FilesystemWatcher::new(); }":
+    labels:
+    - source: FilesystemWatcher::new()
+      style: primary
+      start: 17
+      end: 41
+  "fn f() { let _ = ImageCoverLoader::new(); }":
+    labels:
+    - source: ImageCoverLoader::new()
+      style: primary
+      start: 17
+      end: 40
+  "fn f() { let _ = LoftyMetadataReader::new(); }":
+    labels:
+    - source: LoftyMetadataReader::new()
+      style: primary
+      start: 17
+      end: 43
+  "fn f() { let _ = SqliteStore::new(); }":
+    labels:
+    - source: SqliteStore::new()
+      style: primary
+      start: 17
+      end: 35
+  "fn f() { let _ = SqliteStore::open_and_migrate(&path, tx); }":
+    labels:
+    - source: SqliteStore::open_and_migrate(&path, tx)
+      style: primary
+      start: 17
+      end: 57
+  "fn f() { let _ = SymphoniaDecoder::new(registry); }":
+    labels:
+    - source: SymphoniaDecoder::new(registry)
+      style: primary
+      start: 17
+      end: 48
+  "fn f() { let _ = SymphoniaFidelityAnalyzer::new(); }":
+    labels:
+    - source: SymphoniaFidelityAnalyzer::new()
+      style: primary
+      start: 17
+      end: 49

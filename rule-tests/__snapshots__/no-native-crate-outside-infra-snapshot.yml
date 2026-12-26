@@ -1,0 +1,56 @@
+id: no-native-crate-outside-infra
+snapshots:
+  extern crate walkdir as wd;:
+    labels:
+    - source: extern crate walkdir as wd;
+      style: primary
+      start: 0
+      end: 27
+  "fn f() { let _ = rusqlite::Connection::open_in_memory(); }":
+    labels:
+    - source: rusqlite::Connection
+      style: primary
+      start: 17
+      end: 37
+  "use chromaprint::Config;":
+    labels:
+    - source: use chromaprint::Config;
+      style: primary
+      start: 0
+      end: 24
+  "use chromaprint_next::Fingerprinter;":
+    labels:
+    - source: use chromaprint_next::Fingerprinter;
+      style: primary
+      start: 0
+      end: 36
+  use cpal;:
+    labels:
+    - source: use cpal;
+      style: primary
+      start: 0
+      end: 9
+  "use image as img;\nfn f() { let _ = img::ImageReader; }\n":
+    labels:
+    - source: use image as img;
+      style: primary
+      start: 0
+      end: 17
+  "use lofty::prelude as lp;\nfn f() { let _ = lp::TaggedFile; }\n":
+    labels:
+    - source: use lofty::prelude as lp;
+      style: primary
+      start: 0
+      end: 25
+  "use rusqlite as r;\nfn f() { let _ = r::Connection::open_in_memory(); }\n":
+    labels:
+    - source: use rusqlite as r;
+      style: primary
+      start: 0
+      end: 18
+  "use symphonia::{core::formats::FormatReader};":
+    labels:
+    - source: use symphonia::{core::formats::FormatReader};
+      style: primary
+      start: 0
+      end: 45

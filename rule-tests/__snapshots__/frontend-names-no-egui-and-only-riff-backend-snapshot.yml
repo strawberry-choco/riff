@@ -1,0 +1,38 @@
+id: frontend-names-no-egui-and-only-riff-backend
+snapshots:
+  "fn f() { let _ = riff_persistence::TrackId; }":
+    labels:
+    - source: riff_persistence::TrackId
+      style: primary
+      start: 17
+      end: 42
+  "use eframe::Frame;":
+    labels:
+    - source: use eframe::Frame;
+      style: primary
+      start: 0
+      end: 18
+  "use egui as g;\nfn f() {}\n":
+    labels:
+    - source: use egui as g;
+      style: primary
+      start: 0
+      end: 14
+  "use egui::panels::Panel;":
+    labels:
+    - source: use egui::panels::Panel;
+      style: primary
+      start: 0
+      end: 24
+  "use riff_infra as ri;\nfn f() {}\n":
+    labels:
+    - source: use riff_infra as ri;
+      style: primary
+      start: 0
+      end: 21
+  "use riff_library::app::traits::MetadataReader;":
+    labels:
+    - source: use riff_library::app::traits::MetadataReader;
+      style: primary
+      start: 0
+      end: 46

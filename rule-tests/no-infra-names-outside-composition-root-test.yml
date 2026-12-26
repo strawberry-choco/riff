@@ -1,0 +1,24 @@
+id: no-infra-names-outside-composition-root
+valid:
+  # app layer codes against port traits and its own modules
+  - |
+    use riff_library::app::traits::MetadataReader;
+    use crate::app::state::LibrarySession;
+    fn read(reader: &dyn MetadataReader) {}
+invalid:
+  # plain import
+  - "use riff_infra::store::SqliteStore;"
+  # THE ALIAS EVASION: renamed crate root — caught at the import line
+  - |
+    use riff_infra as ri;
+    fn f() { let _ = ri::store::SqliteStore; }
+  # renamed deep import
+  - |
+    use riff_infra::store::SqliteStore as S;
+    fn f() { let _ = S; }
+  # bare crate import
+  - "use riff_infra;"
+  # extern crate
+  - "extern crate riff_infra;"
+  # qualified path without an import
+  - "fn f() { let _ = riff_infra::store::default_store_path(); }"

@@ -1,0 +1,32 @@
+id: no-direct-io-in-domain-modules
+snapshots:
+  "fn f() { let _ = std::fs::read_to_string(\"x\"); }":
+    labels:
+    - source: std::fs::read_to_string
+      style: primary
+      start: 17
+      end: 40
+  "fn f() { let _ = std::process::Command::new(\"ls\"); }":
+    labels:
+    - source: std::process::Command::new
+      style: primary
+      start: 17
+      end: 43
+  "use std::fs as fsys;\nfn f() { let _ = fsys::read(\\\"x\\\"); }\n":
+    labels:
+    - source: use std::fs as fsys;
+      style: primary
+      start: 0
+      end: 20
+  "use std::net::TcpStream;":
+    labels:
+    - source: use std::net::TcpStream;
+      style: primary
+      start: 0
+      end: 24
+  "use std::process::Command;":
+    labels:
+    - source: use std::process::Command;
+      style: primary
+      start: 0
+      end: 26

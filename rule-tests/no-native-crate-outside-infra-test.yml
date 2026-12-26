@@ -1,0 +1,36 @@
+id: no-native-crate-outside-infra
+valid:
+  # port-driven code: the slice names its own port trait and pure-Rust utilities
+  - |
+    use riff_persistence::store::LibraryQueryStore;
+    use tracing::info;
+    fn read(store: &dyn LibraryQueryStore) { info!("ok"); }
+  # riff-infra owns the native crates (not in this rule's file scope, but a
+  # valid case documents the intent)
+  - |
+    fn decode() {}
+invalid:
+  # plain qualified use
+  - "fn f() { let _ = rusqlite::Connection::open_in_memory(); }"
+  # THE ALIAS EVASION: renamed import, later use never names the crate
+  - |
+    use rusqlite as r;
+    fn f() { let _ = r::Connection::open_in_memory(); }
+  # deep import renamed
+  - |
+    use lofty::prelude as lp;
+    fn f() { let _ = lp::TaggedFile; }
+  # grouped import carrying the crate root
+  - "use symphonia::{core::formats::FormatReader};"
+  # bare crate import
+  - "use cpal;"
+  # extern crate with rename
+  - "extern crate walkdir as wd;"
+  # image crate
+  - |
+    use image as img;
+    fn f() { let _ = img::ImageReader; }
+  # fingerprint engine library name
+  - "use chromaprint::Config;"
+  # engine package name
+  - "use chromaprint_next::Fingerprinter;"

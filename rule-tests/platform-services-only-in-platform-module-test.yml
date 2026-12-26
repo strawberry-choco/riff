@@ -1,0 +1,14 @@
+id: platform-services-only-in-platform-module
+valid:
+  # importing the service names is fine outside platform/ — only the call
+  # sites are banned; screens go through the platform module's wrappers
+  - |
+    use nsh_core::element::desktop::{MenuItem, tray};
+    fn install(t: nsh_core::element::desktop::Tray) {}
+  - |
+    use crate::platform::notifications;
+    fn notify(summary: &str) { notifications::post(summary); }
+invalid:
+  - "fn f() { set_tray(tray); }"
+  - "fn f() { let paths = pick_paths(\"Choose a folder\"); }"
+  - "fn f() { drop(show_notification(n, \"\")); }"

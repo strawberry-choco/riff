@@ -30,6 +30,7 @@ members = [
     "crates/riff-backend",
     "crates/riff-gui-nsh",
     "tests",
+    "tools/arch",
 ]
 # Resolver 2, deliberately, though every member is edition 2024 and the nsh
 # plan asked for 3. Resolver 3 adds MSRV-aware resolution, which can select
@@ -56,6 +57,22 @@ homepage = "https://github.com/strawberry-choco/riff"
 documentation = "https://github.com/strawberry-choco/riff/tree/master/docs"
 
 [workspace.dependencies]
+# Architecture tooling: dependencies of the one dev-only tool crate
+# `tools/arch` (package `riff-arch`), which bundles cargo-strata's
+# manifest/module checker and ast-grep's source-rule engine. There they are
+# optional, behind the non-default `tool` feature, so ordinary workspace
+# builds (`--all-targets`, `--workspace`, tests, clippy, docs) never compile
+# them; only `cargo install --path tools/arch --features tool`, `cargo run
+# -p riff-arch --features tool`, and the CI architecture job do. No product
+# crate inherits them: strata.toml's `tooling` layer is the only layer whose
+# external_allow names them, and the tool-deps-only-in-riff-arch source rule
+# bans naming them outside tools/arch. Pinned exactly because strata.toml,
+# sgconfig.yml, rules/ and rule-tests/ are written and fixture-tested against
+# these versions; bump here and in one commit with the config changes that
+# need the newer version.
+ast-grep = "=0.50.0"
+cargo-strata = "=0.5.2"
+
 # Acoustic fingerprinting for duplicate detection (Gate 0 selected engine).
 # The package is `chromaprint-next`; its Rust library name is `chromaprint`.
 # Only `riff-infra` depends on it: `riff-library` owns matching/blocking over

@@ -1,0 +1,15 @@
+# ast-grep project configuration: riff's source-level architecture bans.
+#
+# Every rule here enforces one boundary from docs/technical/architecture.md
+# that the crate manifest cannot see: which files may name an adapter, a
+# native crate, or a platform service. Each rule carries a matching test case
+# under rule-tests/ (valid + invalid, alias-evasion included) — a rule that
+# silently stops matching fails its own test under `ast-grep test`.
+#
+# Commands:
+#   ast-grep test        # run the rule fixtures
+#   ast-grep scan        # lint the workspace (non-zero exit on any error rule)
+ruleDirs:
+  - rules
+testConfigs:
+  - testDir: rule-tests

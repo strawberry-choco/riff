@@ -1,0 +1,37 @@
+#!/bin/sh
+# pre-commit hook: the architecture gates, run before a commit is recorded.
+#
+# Local convenience, not the enforcer: CI's "architecture" job runs the same
+# checks unconditionally. Install the bundle once with:
+#   cargo install --path tools/arch --locked
+# then `riff-arch check` runs the ast-grep fixtures, the source scan, and
+# cargo-strata. The heavy dependencies are feature-gated and never compiled
+# by a commit: if riff-arch is missing, individual tool installs are honored
+# as a fallback, and a missing tool is skipped with a note instead of aborting
+# the commit, matching the commit-msg hook's convention.
+
+root=$(git rev-parse --show-toplevel)
+status=0
+
+if command -v riff-arch >/dev/null 2>&1; then
+    if ! (cd "$root" && riff-arch check); then
+        status=1
+    fi
+else
+    if command -v ast-grep >/dev/null 2>&1; then
+        if ! (cd "$root" && ast-grep test && ast-grep scan); then
+            status=1
+        fi
+    else
+        echo "pre-commit: ast-grep not installed; skipping source guards (install: cargo install --path tools/arch --locked --features tool; ci.yml job 'architecture' is the real gate)"
+    fi
+    if command -v cargo-strata >/dev/null 2>&1 || cargo strata --version >/dev/null 2>&1; then
+        if ! (cd "$root" && cargo strata check); then
+            status=1
+        fi
+    else
+        echo "pre-commit: cargo-strata not installed; skipping manifest/module boundaries (install: cargo install --path tools/arch --locked --features tool; ci.yml job 'architecture' is the real gate)"
+    fi
+fi
+
+exit "$status"

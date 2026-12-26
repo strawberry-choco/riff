@@ -1,0 +1,17 @@
+# nsh's desktop services are the only path to the tray, the native folder
+# picker and OS notifications, and they are called only from the platform
+# layer (crates/riff-gui-nsh/src/platform/). Screens and the bridge go through
+# the platform modules, never around them.
+id: platform-services-only-in-platform-module
+language: Rust
+severity: error
+message: nsh desktop services (tray, native picker, notifications) are called only from the platform layer
+files:
+  - "crates/riff-gui-nsh/src/**"
+ignores:
+  - "crates/riff-gui-nsh/src/platform/**"
+rule:
+  any:
+    - pattern: set_tray($$$A)
+    - pattern: pick_paths($$$A)
+    - pattern: show_notification($$$A)

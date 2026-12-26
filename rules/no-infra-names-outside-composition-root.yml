@@ -1,0 +1,34 @@
+# riff-backend's `app` layer must not name riff-infra (ADR 0006: background
+# workers behind app-layer service seams; the Composition Root is the one place
+# that knows both ports and adapters).
+#
+# The import root is the choke point: `use riff_infra as ri;` names
+# `riff_infra` on the import line, so the alias is caught where it is created
+# and `ri::SqliteStore::new()` cannot evade the rule. A qualified path written
+# without an import is matched too. riff-backend itself declares riff-infra in
+# its manifest, so strata cannot catch this — it is a source-level rule.
+id: no-infra-names-outside-composition-root
+language: Rust
+severity: error
+message: only the Composition Root (src/composition.rs) may name riff-infra; the app layer codes against port traits
+note: |
+  riff-backend/src/composition.rs is the one place that names both the
+  slice-defined ports and the concrete riff-infra adapters. Everything else in
+  riff-backend consumes ports; move the fact into the adapter crate.
+files:
+  - "crates/riff-backend/src/**"
+ignores:
+  # The Composition Root itself: imports and constructs every adapter.
+  - "crates/riff-backend/src/composition.rs"
+rule:
+  any:
+    # import root, any form: `use riff_infra;`, `use riff_infra as ri;`,
+    # `use riff_infra::store::SqliteStore;`, `pub use riff_infra::...;`
+    - all:
+        - kind: use_declaration
+        - regex: '^(pub(\(crate\))?\s+)?use riff_infra\b'
+    - all:
+        - kind: extern_crate_declaration
+        - regex: '^extern crate riff_infra\b'
+    # qualified use without an import
+    - pattern: riff_infra::$X

@@ -1,0 +1,52 @@
+# Native crates live in riff-infra, behind ports (docs/technical/architecture.md,
+# "Dependency Rules"). No other crate may name one.
+#
+# The ban is anchored at the import: every use of a native crate needs a `use`
+# (or `extern crate`) naming it, so matching the import root catches the
+# renamed-alias evasion too — `use rusqlite as r;` names `rusqlite` on the
+# import line even though later code says `r::query(..)`. Qualified uses
+# (`rusqlite::Connection`) are matched as well, so a crate-local `mod rusqlite`
+# shadowing trick or a fully-qualified path in code without an import still
+# lands.
+#
+# riff-infra itself is exempt: it owns every adapter.
+id: no-native-crate-outside-infra
+language: Rust
+severity: error
+message: native crates live behind ports in riff-infra — move the code there and code against the slice's port trait
+note: |
+  docs/technical/architecture.md: riff-library and riff-playback depend only on
+  riff-persistence and pure-Rust utilities; riff-backend owns the Composition
+  Root; riff-gui-nsh sees only riff-backend. A native crate named outside
+  riff-infra means a port was bypassed instead of defined.
+files:
+  - "crates/riff-library/src/**"
+  - "crates/riff-playback/src/**"
+  - "crates/riff-backend/src/**"
+  - "crates/riff-gui-nsh/src/**"
+rule:
+  any:
+    # import root, any form: `use rusqlite;`, `use rusqlite as r;`,
+    # `use rusqlite::{a, b};`, `pub use rusqlite::x;` — the regex runs on the
+    # declaration's own text, so every import shape naming the crate matches.
+    - all:
+        - kind: use_declaration
+        - regex: '^(pub(\(crate\))?\s+)?use (rusqlite|symphonia|symphonia_adapter_libopus|cpal|lofty|ebur128|realfft|image|walkdir|notify|notify_debouncer_full|directories|chromaprint|chromaprint_next|ringbuf|sha2)\b'
+    - all:
+        - kind: extern_crate_declaration
+        - regex: '^extern crate (rusqlite|symphonia|symphonia_adapter_libopus|cpal|lofty|ebur128|realfft|image|walkdir|notify|notify_debouncer_full|directories|chromaprint|chromaprint_next|ringbuf|sha2)\b'
+    # qualified use without an import (crate-local shadow, macro-generated code)
+    - pattern: rusqlite::$X
+    - pattern: symphonia::$X
+    - pattern: cpal::$X
+    - pattern: lofty::$X
+    - pattern: ebur128::$X
+    - pattern: realfft::$X
+    - pattern: image::$X
+    - pattern: walkdir::$X
+    - pattern: notify::$X
+    - pattern: directories::$X
+    - pattern: chromaprint::$X
+    - pattern: chromaprint_next::$X
+    - pattern: ringbuf::$X
+    - pattern: sha2::$X

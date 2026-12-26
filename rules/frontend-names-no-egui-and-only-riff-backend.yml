@@ -1,0 +1,35 @@
+# The frontend names no egui crate and no riff-* crate but riff-backend
+# (ADR 0022; the scaffold manifest fence checks the manifest, this rule checks
+# the source). The nsh framework is the only UI stack.
+id: frontend-names-no-egui-and-only-riff-backend
+language: Rust
+severity: error
+message: riff-gui-nsh names no egui crate and no riff-* crate except riff-backend
+files:
+  - "crates/riff-gui-nsh/src/**"
+rule:
+  any:
+    # import root, any form (`use egui;`, `use egui as g;`,
+    # `use egui::panels::*;`, `pub use eframe::...;`)
+    - all:
+        - kind: use_declaration
+        - regex: '^(pub(\(crate\))?\s+)?use (egui|eframe|egui_kittest|egui_extras)\b'
+    - all:
+        - kind: extern_crate_declaration
+        - regex: '^extern crate (egui|eframe)\b'
+    # a riff-* edge except riff-backend: every workspace riff crate enumerated
+    # (ast-grep's regex has no look-around, so the exclusion is explicit).
+    # `riff-gui-*` is folded into the riff_gui prefix.
+    - all:
+        - kind: use_declaration
+        - regex: '^(pub(\(crate\))?\s+)?use (riff_persistence|riff_library|riff_playback|riff_infra|riff_gui|riff_tests)\b'
+    - all:
+        - kind: extern_crate_declaration
+        - regex: '^extern crate (riff_persistence|riff_library|riff_playback|riff_infra|riff_gui|riff_tests)\b'
+    # qualified use without an import (crate-local shadow, macro output)
+    - pattern: egui::$X
+    - pattern: eframe::$X
+    - pattern: riff_persistence::$X
+    - pattern: riff_library::$X
+    - pattern: riff_playback::$X
+    - pattern: riff_infra::$X

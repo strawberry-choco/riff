@@ -1,0 +1,38 @@
+id: tool-deps-only-in-riff-arch
+snapshots:
+  extern crate ast_grep;:
+    labels:
+    - source: extern crate ast_grep;
+      style: primary
+      start: 0
+      end: 22
+  "fn f() { let _ = ast_grep::main_with_args(std::env::args()); }":
+    labels:
+    - source: ast_grep::main_with_args
+      style: primary
+      start: 17
+      end: 41
+  "fn f() { let _ = cargo_strata::run_with(None, None, false); }":
+    labels:
+    - source: cargo_strata::run_with
+      style: primary
+      start: 17
+      end: 39
+  "use ast_grep::main_with_args;":
+    labels:
+    - source: use ast_grep::main_with_args;
+      style: primary
+      start: 0
+      end: 29
+  "use cargo_strata as cs;\nfn f() { let _ = cs::run_with(None, None, false); }\n":
+    labels:
+    - source: use cargo_strata as cs;
+      style: primary
+      start: 0
+      end: 23
+  "use cargo_strata::{run_with};":
+    labels:
+    - source: use cargo_strata::{run_with};
+      style: primary
+      start: 0
+      end: 29

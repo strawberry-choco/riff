@@ -1,0 +1,47 @@
+# Concrete adapters are constructed only in the Composition Root
+# (crates/riff-backend/src/composition.rs) — and, for the perf harness, in
+# crates/riff-backend/examples/perf/**, which is deliberately outside this
+# rule's file scope (a benchmark is allowed to compose real adapters to
+# measure them).
+#
+# Name-based construction matching: because the import rule
+# no-infra-names-outside-composition-root already bans every `use riff_infra`
+# outside composition.rs, an alias (`use riff_infra::store::SqliteStore as S;`)
+# cannot exist in this scope — the import that binds the alias is itself the
+# violation. The constructor names here catch the remaining shapes: a path
+# spelled without importing (impossible across crates, but kept for macro
+# output), and a type named through a re-export from riff_backend's own
+# modules.
+id: no-adapter-construction-outside-composition-root
+language: Rust
+severity: error
+message: only the Composition Root may construct a concrete adapter — inject it through the port instead
+files:
+  - "crates/riff-backend/src/**"
+  - "crates/riff-gui-nsh/src/**"
+  - "crates/riff-library/src/**"
+  - "crates/riff-playback/src/**"
+ignores:
+  - "crates/riff-backend/src/composition.rs"
+  - "crates/riff-backend/examples/**"
+rule:
+  any:
+    - pattern: SqliteStore::new($$$A)
+    - pattern: SqliteStore { $$$A }
+    - pattern: SqliteStore::open_and_migrate($$$A)
+    - pattern: SymphoniaDecoder::new($$$A)
+    - pattern: SymphoniaDecoder { $$$A }
+    - pattern: CpalAudioOutput::new($$$A)
+    - pattern: CpalAudioOutput { $$$A }
+    - pattern: ChromaprintFingerprinter::new($$$A)
+    - pattern: ChromaprintFingerprinter { $$$A }
+    - pattern: SymphoniaFidelityAnalyzer::new($$$A)
+    - pattern: SymphoniaFidelityInspector::new($$$A)
+    - pattern: Ebur128LoudnessAnalyzer::new($$$A)
+    - pattern: LoftyMetadataReader::new($$$A)
+    - pattern: LoftyMetadataWriter::new($$$A)
+    - pattern: ImageCoverLoader::new($$$A)
+    - pattern: FileThumbnailCache::new($$$A)
+    - pattern: AudioFileScanner::new($$$A)
+    - pattern: FilesystemWatcher::new($$$A)
+    - pattern: FileSourceStamps::new($$$A)

@@ -23,6 +23,8 @@
 pub mod app_tests;
 pub mod domain_tests;
 pub mod duplicates_tests;
+pub mod fidelity_store_tests;
+pub mod fingerprint_clear_tests;
 pub mod integration_tests;
 pub mod nsh_bridge_tests;
 pub mod nsh_duplicate_tests;

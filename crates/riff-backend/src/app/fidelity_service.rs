@@ -239,18 +239,13 @@ mod tests {
     use super::*;
     use crate::app::pass_service::{PassService, PassServicePorts, Passes};
     use crate::app::state::LibrarySession;
-    use riff_infra::store::SqliteStore;
     use riff_library::app::decode_lane::DecodeLane;
     use riff_library::app::errors::LibraryError;
-    use riff_library::app::fidelity::FIDELITY_ANALYSIS_VERSION;
     use riff_library::app::replaygain_pass::PassCommand;
     use riff_library::app::traits::{
         LoudnessAnalyzer, ReplayGainWriter, SourceStamp, TrackAnalysis, TrackLoudness,
     };
     use riff_persistence::fidelity::{AudioCodec, FidelityFacts, FidelityStatus, IntegrityOutcome};
-    use riff_persistence::store::{
-        FidelityStamp, LibraryMutationStore, LibraryQueryStore, StoreChanged,
-    };
     use riff_persistence::test_support::{
         StubFidelityStore, StubLibraryMutationStore, StubLibraryQueryStore,
     };
@@ -1068,101 +1063,5 @@ mod tests {
 
         pass_stop.store(true, Ordering::Relaxed);
         pass_handle.join().expect("ReplayGain worker joins");
-    }
-
-    #[test]
-    fn a_real_sqlite_library_pass_writes_rows_and_bumps_only_the_fidelity_generation() {
-        let dir = tempfile::tempdir().expect("temp dir");
-        let db_path = dir.path().join("riff.sqlite3");
-        let (changes_tx, changes_rx) = unbounded();
-        let mut store = SqliteStore::open_and_migrate(&db_path, changes_tx).expect("store opens");
-        let track_id = TrackId("music/a.flac".to_string());
-        let track = Track::fresh_scan(
-            track_id.clone(),
-            PathBuf::from("music/a.flac"),
-            TrackMetadata::default(),
-            None,
-            None,
-            None,
-            None,
-        );
-        store
-            .apply_scan_batch(std::slice::from_ref(&track))
-            .expect("seed track");
-        while changes_rx.try_recv().is_ok() {}
-
-        let library_generation = store.library_generation();
-        let fidelity_generation = store.fidelity_generation();
-        let library_before = library_generation.current();
-        let fidelity_before = fidelity_generation.current();
-
-        let stop = Arc::new(AtomicBool::new(false));
-        let cancel = Arc::new(AtomicBool::new(false));
-        let progress = Arc::new(Mutex::new((0, 0)));
-        let (service, worker) = FidelityPassService::new(
-            FidelityServicePorts {
-                analyzer: Box::new(ImmediateAnalyzer::new().0),
-                source_stamps: Box::new(FixedStamps),
-                queries: Box::new(store.clone()),
-                fidelity_store: Box::new(store.clone()),
-                decode_lane: DecodeLane::new(),
-            },
-            PassWorkerLevers::new(
-                Arc::clone(&stop),
-                Arc::clone(&cancel),
-                Arc::clone(&progress),
-            ),
-        );
-        let handle = thread::spawn(move || worker.run());
-        service.submit(FidelityCommand::LibraryWide { force: false });
-        let report = wait_report(&service);
-        stop.store(true, Ordering::Relaxed);
-        handle.join().expect("worker joins");
-
-        assert_eq!(report.analyzed, 1);
-        assert_eq!(report.skipped, 0);
-        assert_eq!(report.failed, 0);
-        let row = store
-            .track_fidelity(&track_id)
-            .expect("read works")
-            .expect("row written");
-        assert_eq!(row.status, FidelityStatus::Ready);
-        assert_eq!(row.source_len, 100);
-        assert_eq!(row.source_mtime_nanos, 200);
-        let stamps = store
-            .fidelity_stamps(FIDELITY_ANALYSIS_VERSION)
-            .expect("stamps read");
-        assert_eq!(
-            stamps.get(&track_id),
-            Some(&FidelityStamp {
-                analysis_version: FIDELITY_ANALYSIS_VERSION,
-                source_len: 100,
-                source_mtime_nanos: 200,
-            })
-        );
-        assert_eq!(
-            library_generation.current(),
-            library_before,
-            "a Fidelity write never bumps the Library generation"
-        );
-        assert_eq!(
-            fidelity_generation.current(),
-            fidelity_before + 1,
-            "the committed batch bumps the Fidelity generation once"
-        );
-        let changes: Vec<StoreChanged> =
-            std::iter::from_fn(|| changes_rx.try_recv().ok()).collect();
-        assert!(
-            changes
-                .iter()
-                .any(|change| matches!(change, StoreChanged::Fidelity(_))),
-            "a Fidelity change notice lands: {changes:?}"
-        );
-        assert!(
-            !changes
-                .iter()
-                .any(|change| matches!(change, StoreChanged::Library(_))),
-            "no Library change notice lands: {changes:?}"
-        );
     }
 }

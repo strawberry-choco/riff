@@ -1,0 +1,17 @@
+id: no-direct-io-in-domain-modules
+valid:
+  # pure vocabulary and policy
+  - |
+    pub struct Track {
+        pub title: String,
+    }
+    pub fn title(track: &Track) -> &str { &track.title }
+invalid:
+  - "fn f() { let _ = std::fs::read_to_string(\"x\"); }"
+  # renamed import
+  - |
+    use std::fs as fsys;
+    fn f() { let _ = fsys::read(\"x\"); }
+  - "use std::net::TcpStream;"
+  - "use std::process::Command;"
+  - "fn f() { let _ = std::process::Command::new(\"ls\"); }"

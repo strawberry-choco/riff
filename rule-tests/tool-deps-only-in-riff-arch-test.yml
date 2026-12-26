@@ -1,0 +1,17 @@
+id: tool-deps-only-in-riff-arch
+valid:
+  # product crates name their own dependencies, never the tool crates
+  - |
+    use riff_backend::app::state::LibrarySession;
+    fn f() {}
+  - "fn f() { let _ = nsh_core::element::Root; }"
+invalid:
+  - "use ast_grep::main_with_args;"
+  # renamed tool dependency
+  - |
+    use cargo_strata as cs;
+    fn f() { let _ = cs::run_with(None, None, false); }
+  - "use cargo_strata::{run_with};"
+  - "extern crate ast_grep;"
+  - "fn f() { let _ = cargo_strata::run_with(None, None, false); }"
+  - "fn f() { let _ = ast_grep::main_with_args(std::env::args()); }"

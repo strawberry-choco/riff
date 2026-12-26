@@ -115,6 +115,38 @@ jobs:
         if: runner.os == 'Linux'
         run: RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --workspace --document-private-items
 
+  # The architecture gate: one binary, `riff-arch` (workspace member
+  # tools/arch), depending on both engines (ast-grep =0.50.0 and cargo-strata
+  # =0.5.2 — exact pins in the root Cargo.lock, optional behind the `tool`
+  # feature so no other workspace build compiles them). `riff-arch check`
+  # runs, in order:
+  #   1. ast-grep test  — the rule fixtures under rule-tests/ so a rule that
+  #      silently stops matching fails here instead of passing an empty scan;
+  #   2. ast-grep scan  — source-level boundaries no manifest or module tree
+  #      can see (only the Composition Root names riff-infra, no native crate
+  #      outside riff-infra, no direct I/O in domain modules, nsh desktop
+  #      services only from platform/, frontend names no egui and no riff-*
+  #      crate but riff-backend);
+  #   3. strata check   — strata.toml: workspace crate graph, per-crate
+  #      external dependency allowlists, domain/app/theme module boundaries.
+  architecture:
+    name: architecture boundaries
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Install Rust
+        uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1.17.0
+        with:
+          toolchain: 1.99.0
+
+      # No separate install and no build in the main check job: `riff-arch` is
+      # a workspace member, built from the same Cargo.lock only when its `tool`
+      # feature is requested, which is this job.
+      - name: Check architecture
+        run: cargo run --locked -p riff-arch --features tool --bin riff-arch -- check
+
   # the pre-merge gate for commit messages. Validates every commit between the
   # merge base and the branch head with the same validator the local hook runs,
   # so a message that passes locally can never fail here and break an

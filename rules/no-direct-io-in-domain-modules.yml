@@ -1,0 +1,38 @@
+# Domain modules are pure vocabulary and policy (module convention inside every
+# slice: domain/ = pure types and logic). They perform no I/O and spawn no
+# processes: ports own every filesystem, network and process boundary.
+id: no-direct-io-in-domain-modules
+language: Rust
+severity: error
+message: domain modules are pure — I/O and process spawning live behind ports
+note: |
+  docs/technical/architecture.md crate-definitions: the domain layer is pure
+  types and logic. Filesystem access belongs to a port trait (implemented in
+  riff-infra), reached from the app layer — never from domain code.
+files:
+  - "crates/riff-library/src/domain/**"
+  - "crates/riff-library/src/domain.rs"
+  - "crates/riff-playback/src/domain/**"
+  - "crates/riff-playback/src/domain.rs"
+  - "crates/riff-backend/src/domain/**"
+  - "crates/riff-backend/src/domain.rs"
+rule:
+  any:
+    # import roots, any import shape (`use std::fs;`, `use std::fs as f;`,
+    # `use std::fs::File;`, `pub use std::fs::read;`)
+    - all:
+        - kind: use_declaration
+        - regex: '^(pub(\(crate\))?\s+)?use std::(fs|net|process)\b'
+    - all:
+        - kind: extern_crate_declaration
+        - regex: '^extern crate (std|core)::(fs|net|process)\b'
+    # qualified calls without an import
+    - pattern: std::fs::$X
+    - pattern: std::net::$X
+    - pattern: std::process::$X
+    # construction / spawn entry points even via a partial import path
+    - pattern: std::fs::File::$X
+    - pattern: std::process::Command::$X
+    - pattern: std::net::TcpListener::$X
+    - pattern: std::net::TcpStream::$X
+    - pattern: std::net::UdpSocket::$X

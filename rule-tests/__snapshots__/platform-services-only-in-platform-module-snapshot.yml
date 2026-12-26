@@ -1,0 +1,20 @@
+id: platform-services-only-in-platform-module
+snapshots:
+  "fn f() { drop(show_notification(n, \"\")); }":
+    labels:
+    - source: show_notification(n, "")
+      style: primary
+      start: 14
+      end: 38
+  "fn f() { let paths = pick_paths(\"Choose a folder\"); }":
+    labels:
+    - source: pick_paths("Choose a folder")
+      style: primary
+      start: 21
+      end: 50
+  "fn f() { set_tray(tray); }":
+    labels:
+    - source: set_tray(tray)
+      style: primary
+      start: 9
+      end: 23

@@ -1,0 +1,25 @@
+# ast-grep and cargo-strata are dependencies of the architecture tool crate
+# only (tools/arch, package riff-arch). strata.toml labels them to the
+# `tooling` layer's external_allow list; this rule is the source-level twin
+# for a test module or a dev-dependency that would name them from a product
+# crate.
+id: tool-deps-only-in-riff-arch
+language: Rust
+severity: error
+message: ast-grep and cargo-strata are architecture-tooling dependencies; only tools/arch may name them
+files:
+  - "crates/**/src/**"
+  - "crates/**/tests/**"
+  - "crates/**/examples/**"
+  - "crates/**/benches/**"
+  - "tests/**"
+rule:
+  any:
+    - all:
+        - kind: use_declaration
+        - regex: '^(pub(\(crate\))?\s+)?use (ast_grep|cargo_strata)\b'
+    - all:
+        - kind: extern_crate_declaration
+        - regex: '^extern crate (ast_grep|cargo_strata)\b'
+    - pattern: ast_grep::$X
+    - pattern: cargo_strata::$X

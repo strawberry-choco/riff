@@ -1,0 +1,23 @@
+id: no-adapter-construction-outside-composition-root
+valid:
+  # app layer receives adapters through ports
+  - |
+    use riff_library::app::traits::MetadataReader;
+    fn build(reader: Box<dyn MetadataReader>) {}
+  # a type merely named (no construction) is fine outside the root
+  - |
+    use riff_backend::composition::AppRuntime;
+    fn take(runtime: AppRuntime) {}
+invalid:
+  - "fn f() { let _ = SqliteStore::open_and_migrate(&path, tx); }"
+  - "fn f() { let _ = SqliteStore::new(); }"
+  - "fn f() { let _ = SymphoniaDecoder::new(registry); }"
+  - "fn f() { let _ = CpalAudioOutput::new(); }"
+  - "fn f() { let _ = ChromaprintFingerprinter::new(); }"
+  - "fn f() { let _ = LoftyMetadataReader::new(); }"
+  - "fn f() { let _ = ImageCoverLoader::new(); }"
+  - "fn f() { let _ = AudioFileScanner::new(); }"
+  - "fn f() { let _ = FilesystemWatcher::new(); }"
+  - "fn f() { let _ = FileThumbnailCache::new(root); }"
+  - "fn f() { let _ = SymphoniaFidelityAnalyzer::new(); }"
+  - "fn f() { let _ = Ebur128LoudnessAnalyzer::new(); }"

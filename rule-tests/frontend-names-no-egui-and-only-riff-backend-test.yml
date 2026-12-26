@@ -1,0 +1,24 @@
+id: frontend-names-no-egui-and-only-riff-backend
+valid:
+  # the one permitted riff-* edge and the nsh framework
+  - |
+    use riff_backend::composition::AppRuntime;
+    use nsh_base::button;
+    fn f(runtime: AppRuntime) {}
+invalid:
+  # egui import, renamed
+  - |
+    use egui as g;
+    fn f() {}
+  # egui deep import
+  - "use egui::panels::Panel;"
+  # eframe
+  - "use eframe::Frame;"
+  # a riff-* edge that is not riff-backend: renamed, the use never spells
+  # the leaf — the import line is the violation
+  - |
+    use riff_infra as ri;
+    fn f() {}
+  - "use riff_library::app::traits::MetadataReader;"
+  # qualified without import
+  - "fn f() { let _ = riff_persistence::TrackId; }"

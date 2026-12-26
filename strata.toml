@@ -1,0 +1,179 @@
+# riff's executable architecture contract.
+#
+# One layer per workspace member. `may_depend_on` is the complete list of
+# workspace dependencies; `external_allow` is the complete list of normal
+# third-party dependencies. The tool reads `cargo metadata`, so it checks the
+# manifest edge even when no source file has imported the crate yet.
+#
+# `tests` is the workspace-root integration-test crate; it is the only layer
+# allowed to see every production crate.
+check_dev = true
+check_build = true
+check_optional = true
+require_layer = true
+
+[[layer]]
+name = "persistence"
+crates = ["riff-persistence"]
+may_depend_on = []
+external_allow = []
+
+[[layer]]
+name = "library"
+crates = ["riff-library"]
+may_depend_on = ["persistence"]
+external_allow = ["crossbeam-channel", "thiserror", "tracing"]
+
+[[layer]]
+name = "playback"
+crates = ["riff-playback"]
+may_depend_on = ["persistence"]
+external_allow = ["crossbeam-channel", "fastrand", "thiserror"]
+
+[[layer]]
+name = "infra"
+crates = ["riff-infra"]
+may_depend_on = ["persistence", "library", "playback"]
+external_allow = [
+    "chromaprint-next",
+    "cpal",
+    "crossbeam-channel",
+    "directories",
+    "ebur128",
+    "image",
+    "lofty",
+    "notify",
+    "notify-debouncer-full",
+    "realfft",
+    "ringbuf",
+    "rusqlite",
+    "sha2",
+    "symphonia",
+    "symphonia-adapter-libopus",
+    "tracing",
+    "walkdir",
+]
+
+[[layer]]
+name = "backend"
+crates = ["riff-backend"]
+may_depend_on = ["persistence", "library", "playback", "infra"]
+external_allow = ["crossbeam-channel", "tracing"]
+
+[[layer]]
+name = "frontend"
+crates = ["riff-gui-nsh"]
+may_depend_on = ["backend"]
+external_allow = [
+    "chrono",
+    "color-eyre",
+    "nsh-base",
+    "nsh-core",
+    "nsh-engine",
+    "nsh-platform-linux",
+    "nsh-platform-macos",
+    "nsh-platform-windows",
+    "tracing",
+    "tracing-subscriber",
+]
+
+[[layer]]
+name = "tests"
+crates = ["riff-tests"]
+may_depend_on = ["persistence", "library", "playback", "infra", "backend", "frontend"]
+external_allow = [
+    "crossbeam-channel",
+    "nsh-base",
+    "nsh-core",
+    "nsh-engine",
+    "nsh-testing",
+    "serde_json",
+    "tempfile",
+]
+
+# The dev-only architecture tool. It is the sole crate allowed to depend on
+# ast-grep and cargo-strata; every product layer's external_allow list already
+# forbids them, so labelling them here is the manifest-level enforcement.
+[[layer]]
+name = "tooling"
+crates = ["riff-arch"]
+may_depend_on = []
+external_allow = ["ast-grep", "cargo-strata"]
+
+# `check_dev = true` turns dev edges on for the crate rules below. Layers do
+# not apply to dev edges (layer_dev stays false), so these deny rules are what
+# stop a product crate from adding ast-grep/cargo-strata as an unused
+# dev-dependency (and they cover normal and build edges too).
+[[crate]]
+name = "riff-persistence"
+deny = ["ast-grep", "cargo-strata"]
+
+[[crate]]
+name = "riff-library"
+deny = ["ast-grep", "cargo-strata"]
+
+[[crate]]
+name = "riff-playback"
+deny = ["ast-grep", "cargo-strata"]
+
+[[crate]]
+name = "riff-infra"
+deny = ["ast-grep", "cargo-strata"]
+
+[[crate]]
+name = "riff-backend"
+deny = ["ast-grep", "cargo-strata"]
+
+[[crate]]
+name = "riff-gui-nsh"
+deny = ["ast-grep", "cargo-strata"]
+
+[[crate]]
+name = "riff-tests"
+deny = ["ast-grep", "cargo-strata"]
+
+# Module boundaries inside the capability crates. The `domain` module is pure
+# vocabulary and policy: it may reference only itself and its submodules. The
+# `app` module may orchestrate domain types and the port traits in
+# `infra::ports`, but never the Composition Root, `test_support`, or an adapter.
+[[crate]]
+name = "riff-library"
+
+[[crate.module]]
+path = "domain"
+depends_on = []
+
+[[crate.module]]
+path = "app"
+depends_on = ["app", "domain", "infra::ports"]
+
+[[crate]]
+name = "riff-playback"
+
+[[crate.module]]
+path = "domain"
+depends_on = []
+
+[[crate.module]]
+path = "app"
+depends_on = ["app", "domain"]
+
+[[crate]]
+name = "riff-backend"
+
+[[crate.module]]
+path = "domain"
+depends_on = []
+
+[[crate.module]]
+path = "app"
+depends_on = ["app", "domain"]
+
+# The design system is a leaf of the frontend: theme modules never reach into
+# the bridge, shell, screens or components.
+[[crate]]
+name = "riff-gui-nsh"
+
+[[crate.module]]
+path = "theme"
+depends_on = ["theme"]

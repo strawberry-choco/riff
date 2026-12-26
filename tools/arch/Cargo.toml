@@ -1,0 +1,25 @@
+[package]
+name = "riff-arch"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+description = "riff's architecture gate: cargo-strata boundaries and ast-grep source rules in one binary"
+
+[dependencies]
+# Inherited from the root [workspace.dependencies] with exact pins. Optional and
+# behind the `tool` feature: ordinary workspace builds (`--all-targets`,
+# `--workspace`, clippy, tests, docs) do not compile ast-grep or cargo-strata.
+ast-grep = { workspace = true, optional = true }
+cargo-strata = { workspace = true, optional = true }
+
+[features]
+default = []
+# The architecture gate itself. Everything that compiles or runs riff-arch
+# passes `--features tool`; nothing else in the workspace enables it.
+tool = ["dep:ast-grep", "dep:cargo-strata"]
+
+[[bin]]
+name = "riff-arch"
+path = "src/main.rs"
+required-features = ["tool"]

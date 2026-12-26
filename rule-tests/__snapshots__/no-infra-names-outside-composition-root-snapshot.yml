@@ -1,0 +1,38 @@
+id: no-infra-names-outside-composition-root
+snapshots:
+  extern crate riff_infra;:
+    labels:
+    - source: extern crate riff_infra;
+      style: primary
+      start: 0
+      end: 24
+  "fn f() { let _ = riff_infra::store::default_store_path(); }":
+    labels:
+    - source: riff_infra::store
+      style: primary
+      start: 17
+      end: 34
+  "use riff_infra as ri;\nfn f() { let _ = ri::store::SqliteStore; }\n":
+    labels:
+    - source: use riff_infra as ri;
+      style: primary
+      start: 0
+      end: 21
+  "use riff_infra::store::SqliteStore as S;\nfn f() { let _ = S; }\n":
+    labels:
+    - source: use riff_infra::store::SqliteStore as S;
+      style: primary
+      start: 0
+      end: 40
+  "use riff_infra::store::SqliteStore;":
+    labels:
+    - source: use riff_infra::store::SqliteStore;
+      style: primary
+      start: 0
+      end: 35
+  use riff_infra;:
+    labels:
+    - source: use riff_infra;
+      style: primary
+      start: 0
+      end: 15

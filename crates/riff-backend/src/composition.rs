@@ -38,9 +38,7 @@ use riff_infra::media::{
 };
 use riff_infra::store::{SqliteStore, StorePlaybackLibrary};
 use riff_persistence::errors::StoreError;
-use riff_persistence::store::{
-    LibraryMutationStore, PlaylistStore, RelocationPreviewStore, ScanOptions, SettingsStore,
-};
+use riff_persistence::store::{LibraryMutationStore, PlaylistStore, ScanOptions, SettingsStore};
 use riff_persistence::thumbnail::ThumbnailCache;
 
 use riff_library::app::cover_service::{CoverPolicy, CoverService};
@@ -61,6 +59,9 @@ use crate::app::fingerprint_service::{FingerprintService, FingerprintServicePort
 use crate::app::library_paths::LibraryRootAvailability;
 use crate::app::pass_service::{PassService, PassServicePorts, PassWorkerLevers};
 use crate::app::preferences::Preferences;
+use crate::app::relocation_service::{
+    RelocationWorkerInputs, Relocations, spawn_relocation_worker,
+};
 use crate::app::state::{LibrarySession, PlaybackSession};
 use crate::app::tag_edit_service::TagEditService;
 use crate::app::views::SessionViews;
@@ -93,9 +94,10 @@ pub struct AppRuntime {
     /// front end, installed inside `spawn`.
     pub scans: Box<dyn Scans>,
     /// The volume observation port: the host's production observer. The
-    /// runtime polls it for mount/unmount/replace changes so availability and
-    /// watchers follow without a manual rescan; Settings and Locate flows
-    /// query [`VolumeObserver::snapshot`] for the observed volumes.
+    /// runtime's volume poll worker polls it for mount/unmount/replace changes
+    /// so availability and watchers follow without a manual rescan. The UI
+    /// never calls [`VolumeObserver::snapshot`] on the UI thread; it reads the
+    /// cached snapshot the Library Path module applied.
     pub volume_observer: Arc<dyn VolumeObserver>,
     /// Set by the UI/tray to request application shutdown.
     pub quit_flag: Arc<AtomicBool>,
@@ -105,8 +107,9 @@ pub struct AppRuntime {
     pub playlists: Box<dyn PlaylistStore>,
     /// Library mutation section of the Application Store.
     pub library_mutations: Box<dyn LibraryMutationStore>,
-    /// The Library Path relocation preview/commit port over the same store.
-    pub relocations: Box<dyn RelocationPreviewStore>,
+    /// The background relocation service front end: preview and confirm jobs
+    /// run on the relocation worker thread, never on the UI thread.
+    pub relocations: Box<dyn Relocations>,
     /// The UI's single read seam over the Application Store (ADR 0002).
     pub session_views: SessionViews,
     /// The Tag Edit service front-end handle.
@@ -170,6 +173,9 @@ pub struct RuntimeLifecycle {
     /// in shutdown and it is joined before the watcher is cleared, so no
     /// snapshot lands after the watch pair is gone.
     volume_poll: WorkerCell,
+    /// The relocation worker thread cell (preview reads and commit
+    /// transactions run off the UI thread).
+    relocation: WorkerCell,
     /// The scan worker's cancel flag. Held as its own clone rather than
     /// reached through `Scans::cancel`, so shutdown does not depend on a
     /// front-end handle the UI may already have moved or dropped.
@@ -278,6 +284,7 @@ impl RuntimeLifecycle {
         self.fidelity.raise_stop();
         self.fidelity_inspect.raise_stop();
         self.volume_poll.raise_stop();
+        self.relocation.raise_stop();
 
         self.scan_cancel.store(true, Ordering::Relaxed);
         // A pass in flight aborts at its next measurement boundary, keeping
@@ -303,6 +310,7 @@ impl RuntimeLifecycle {
         self.fidelity.join("Fidelity analysis worker");
         self.fidelity_inspect.join("Fidelity inspect worker");
         self.fs_forwarder.join("filesystem-event forwarder");
+        self.relocation.join("relocation worker");
     }
 }
 
@@ -521,6 +529,16 @@ impl AppRuntime {
         // availability without a manual rescan.
         let volume_observer: Arc<dyn VolumeObserver> = Arc::new(SystemVolumeObserver::new());
 
+        // Inject the adapter's platform path-identity default before
+        // hydration, so newly registered/legacy Local Library Paths start
+        // with the platform policy the app layer no longer hard-codes.
+        {
+            let mut session = library.lock_or_recover();
+            session
+                .library_paths
+                .set_default_policy(riff_infra::filesystem::volumes::platform_default_policy());
+        }
+
         // The UI's `Box<dyn Transport>` and the tray's transport are plain
         // `ChannelTransport`s over the same command channel: every UI and tray
         // intent is one send to the engine, with no inbox lock on the path.
@@ -551,22 +569,50 @@ impl AppRuntime {
         // starts the watchers of `Enabled` roots whose volumes are present.
         {
             let snapshot = volume_observer.snapshot();
-            library
+            let records = library
                 .lock_or_recover()
                 .library_paths
-                .apply_volume_snapshot(&snapshot);
+                .apply_volume_snapshot_session(&snapshot);
+            if let Some(records) = records {
+                let mut launch_settings = settings_store.clone();
+                if let Err(error) = launch_settings.save_library_path_records(&records) {
+                    tracing::warn!("Failed to save updated Library Path policies: {error}");
+                }
+            }
         }
 
         // Volume observation poll worker: drains the observer's change events
         // and re-applies a fresh snapshot when anything changed, so readiness
-        // and watchers follow volume transitions.
+        // and watchers follow volume transitions. It also persists any
+        // observed path-policy update through the Store.
         let volume_stop = Arc::new(AtomicBool::new(false));
         let volume_stop_worker = Arc::clone(&volume_stop);
         let volume_observer_worker = Arc::clone(&volume_observer);
         let volume_library = Arc::clone(&library);
+        let volume_settings = settings_store.clone();
         let volume_poll = thread::spawn(move || {
-            run_volume_poll_thread(volume_observer_worker, volume_library, volume_stop_worker);
+            run_volume_poll_thread(
+                volume_observer_worker,
+                volume_library,
+                volume_settings,
+                volume_stop_worker,
+            );
         });
+
+        // The background relocation worker: preview reads (SQLite + metadata
+        // probes) and the relocation commit transaction run off the UI thread.
+        let relocation_fidelity: Arc<dyn FidelityService> = Arc::new(fidelity_service);
+        let (relocation_service, relocation_thread, relocation_stop) =
+            spawn_relocation_worker(RelocationWorkerInputs {
+                library: Arc::clone(&library),
+                playback: Arc::clone(&playback),
+                previews: Box::new(settings_store.clone()),
+                settings: Box::new(settings_store.clone()),
+                scans: Box::new(scans.clone()),
+                passes: Box::new(passes.clone()),
+                fingerprints: Box::new(fingerprints.clone()),
+                fidelity: Arc::clone(&relocation_fidelity),
+            });
 
         let quit_flag = Arc::new(AtomicBool::new(false));
         let lifecycle_library = Arc::clone(&library);
@@ -584,12 +630,12 @@ impl AppRuntime {
             settings: Box::new(settings_store.clone()),
             playlists: Box::new(playlist_store),
             library_mutations: Box::new(library_mutation_store),
-            relocations: Box::new(settings_store),
+            relocations: Box::new(relocation_service),
             session_views,
             tag_edits: Box::new(tag_edits),
             passes: Box::new(passes),
             fingerprints: Box::new(fingerprints),
-            fidelity: Arc::new(fidelity_service),
+            fidelity: relocation_fidelity,
             fidelity_inspect,
             covers: Box::new(covers),
             thumbnail_cache,
@@ -607,6 +653,7 @@ impl AppRuntime {
             fidelity_inspect: WorkerCell::new(Some(fidelity_inspect_stop), fidelity_inspect_thread),
             fs_forwarder: WorkerCell::new(None, fs_forwarder),
             volume_poll: WorkerCell::new(Some(volume_stop), volume_poll),
+            relocation: WorkerCell::new(Some(relocation_stop), relocation_thread),
             scan_cancel,
             pass_cancel,
             fingerprint_cancel,
@@ -632,15 +679,21 @@ const VOLUME_POLL_STOP_SLICE: Duration = Duration::from_millis(50);
 fn run_volume_poll_thread(
     observer: Arc<dyn VolumeObserver>,
     library: Arc<Mutex<LibrarySession>>,
+    mut settings: SqliteStore,
     stop: Arc<AtomicBool>,
 ) {
     while !stop.load(Ordering::Relaxed) {
         if !observer.poll_changes().is_empty() {
             let snapshot = observer.snapshot();
-            library
+            let records = library
                 .lock_or_recover()
                 .library_paths
-                .apply_volume_snapshot(&snapshot);
+                .apply_volume_snapshot_session(&snapshot);
+            if let Some(records) = records
+                && let Err(error) = settings.save_library_path_records(&records)
+            {
+                tracing::warn!("Failed to save updated Library Path policies: {error}");
+            }
         }
         let mut waited = Duration::ZERO;
         while waited < VOLUME_POLL_INTERVAL && !stop.load(Ordering::Relaxed) {

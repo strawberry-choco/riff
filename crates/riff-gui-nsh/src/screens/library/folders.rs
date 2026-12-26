@@ -27,7 +27,7 @@ use crate::bridge::UiModel;
 use crate::bridge::covers::{COVER_THUMB, cover_cache_key};
 use crate::bridge::state::{FolderTarget, UiState};
 use crate::components::empty_state;
-use crate::components::track_row::{RowMode, TrackRowView, row_of};
+use crate::components::track_row::{RowMode, row_of, track_row_of};
 use crate::model::{StageKind, stage_of};
 use crate::shell::{Dir, Focus, Slot};
 use crate::theme::icons::{Icon, icon};
@@ -505,7 +505,7 @@ fn folder_track_row(
         // collection's columns.
         RowMode::Library,
         0,
-        move || TrackRowView::of(track.as_ref(), index),
+        move || track_row_of(model, track.as_ref(), index),
         focus,
     ))
 }

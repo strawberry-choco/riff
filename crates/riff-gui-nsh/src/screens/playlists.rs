@@ -23,7 +23,9 @@ use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
 use crate::components::button::{self, Density, Weight};
 use crate::components::empty_state;
-use crate::components::track_row::{RowMode, TrackRowView, row_of_in, select_track, sequence_cell};
+use crate::components::track_row::{
+    RowMode, TrackRowView, row_of_in, select_track, sequence_cell, track_row_of,
+};
 use crate::menus::track::{self, TrackMenuSubject};
 use crate::model::{PlaylistDetail, PlaylistRowView};
 use crate::shell::actions::RowVerb;
@@ -478,7 +480,7 @@ fn resolved_row(
                 let track = row.track;
                 track.map_or_else(
                     || TrackRowView::missing(row.id),
-                    |track| TrackRowView::of(&track, index),
+                    |track| track_row_of(model, &track, index),
                 )
             },
         )

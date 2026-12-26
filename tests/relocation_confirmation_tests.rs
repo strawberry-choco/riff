@@ -33,10 +33,14 @@ use nsh_testing::Headless;
 use riff_backend::app::MutexExt;
 use riff_backend::app::events::{BackendEvent, NoticeSeverity, NoticeSource};
 use riff_backend::app::library_paths::{
-    Availability, LibraryRootAvailability, RelocationDraft, RelocationWork,
+    Availability, LibraryRootAvailability, LocateOutcome, RelocationDraft, RelocationWork,
     build_relocation_preview, confirm_block_reason, confirm_relocation,
 };
 use riff_backend::app::preferences::Preferences;
+use riff_backend::app::relocation_service::{
+    RelocationOutcome, RelocationPreviewRequest, RelocationService, RelocationWorkerInputs,
+    Relocations,
+};
 use riff_backend::app::scan_service::{ScanOutcome, ScanService, Scans};
 use riff_backend::app::state::{
     LibrarySession, LibraryStatus, PlaybackQueue, PlaybackSession, WatchState,
@@ -44,7 +48,8 @@ use riff_backend::app::state::{
 use riff_backend::app::store::{
     FidelityStore, FingerprintMutationStore, FingerprintQueryStore, LibraryMutationStore,
     LibraryPathRecord, LibraryQueryStore, PlaylistStore, RelocationCollision, RelocationPreview,
-    RelocationResult, Settings, SettingsStore, StoreChanged, TrackListOrder,
+    RelocationPreviewStore, RelocationResult, Settings, SettingsStore, StoreChanged,
+    TrackListOrder,
 };
 use riff_backend::app::traits::{
     FilesystemWatch, LibraryPathKind, MetadataReader, ObservedVolume, RootAvailability,
@@ -105,7 +110,78 @@ fn removable_record(id: &str, label: &str, root: &str, identity: &str) -> Librar
         path_policy: PathIdentityPolicy::DEFAULT,
         last_seen: None,
         forgotten: false,
+        marker_opt_in: false,
+        label_confirmed: false,
     }
+}
+
+fn local_record(id: &str, label: &str, root: &str) -> LibraryPathRecord {
+    let mut record = LibraryPathRecord::local(PathBuf::from(root));
+    record.id = id.to_owned();
+    record.label = label.to_owned();
+    record
+}
+
+fn network_record(id: &str, label: &str, root: &str, identity: &str) -> LibraryPathRecord {
+    LibraryPathRecord {
+        id: id.to_owned(),
+        label: label.to_owned(),
+        last_mount_path: PathBuf::from(root),
+        path_in_volume: String::new(),
+        kind: LibraryPathKind::Network,
+        identity_source: VolumeIdentitySource::NetworkIdentity,
+        identity_value: Some(identity.to_owned()),
+        path_policy: PathIdentityPolicy::DEFAULT,
+        last_seen: None,
+        forgotten: false,
+        marker_opt_in: false,
+        label_confirmed: false,
+    }
+}
+
+fn label_record(id: &str, label: &str, root: &str, volume_label: &str) -> LibraryPathRecord {
+    LibraryPathRecord {
+        id: id.to_owned(),
+        label: label.to_owned(),
+        last_mount_path: PathBuf::from(root),
+        path_in_volume: String::new(),
+        kind: LibraryPathKind::Removable,
+        identity_source: VolumeIdentitySource::RemovableLabel,
+        identity_value: Some(volume_label.to_owned()),
+        path_policy: PathIdentityPolicy::DEFAULT,
+        last_seen: None,
+        forgotten: false,
+        marker_opt_in: false,
+        label_confirmed: false,
+    }
+}
+
+fn local_volume(root: &str) -> ObservedVolume {
+    ObservedVolume::new(
+        PathBuf::from(root),
+        VolumeKind::Local,
+        VolumeIdentity::new(VolumeIdentitySource::LocalPath, root.to_owned()),
+        PathIdentityPolicy::DEFAULT,
+    )
+}
+
+fn network_volume(root: &str, identity: &str) -> ObservedVolume {
+    ObservedVolume::new(
+        PathBuf::from(root),
+        VolumeKind::Network,
+        VolumeIdentity::new(VolumeIdentitySource::NetworkIdentity, identity.to_owned()),
+        PathIdentityPolicy::DEFAULT,
+    )
+}
+
+fn label_volume(root: &str, label: &str) -> ObservedVolume {
+    ObservedVolume::new(
+        PathBuf::from(root),
+        VolumeKind::Removable,
+        VolumeIdentity::new(VolumeIdentitySource::RemovableLabel, label.to_owned()),
+        PathIdentityPolicy::DEFAULT,
+    )
+    .with_label(label)
 }
 
 fn removable_volume(root: &str, identity: &str, label: &str) -> ObservedVolume {
@@ -239,6 +315,7 @@ struct Pending {
 
 fn pending_with_tracks(tracks: &[(&str, &str)]) -> Pending {
     let (temp, mut store, changes) = open_store();
+    let mut snapshot_settings = store.clone();
     let record = removable_record("lp-vac", "Vacation Drive", OLD_ROOT, IDENTITY);
     store
         .save_library_path_records(std::slice::from_ref(&record))
@@ -269,7 +346,9 @@ fn pending_with_tracks(tracks: &[(&str, &str)]) -> Pending {
         };
         session.library_paths.hydrate(&loaded);
         let old_snapshot = observer.snapshot();
-        session.library_paths.apply_volume_snapshot(&old_snapshot);
+        session
+            .library_paths
+            .apply_volume_snapshot(&old_snapshot, &mut snapshot_settings);
         assert_eq!(
             session.library_paths.availability(Path::new(OLD_ROOT)),
             Some(Availability::Available {
@@ -283,7 +362,9 @@ fn pending_with_tracks(tracks: &[(&str, &str)]) -> Pending {
     {
         let mut session = library.lock_or_recover();
         let moved_snapshot = observer.snapshot();
-        session.library_paths.apply_volume_snapshot(&moved_snapshot);
+        session
+            .library_paths
+            .apply_volume_snapshot(&moved_snapshot, &mut snapshot_settings);
         assert_eq!(
             session.library_paths.availability(Path::new(OLD_ROOT)),
             Some(Availability::RelocationPending {
@@ -364,6 +445,7 @@ impl Guards {
             &work,
             &snapshot,
         )
+        .map_err(|error| error.to_string())
     }
 }
 
@@ -669,6 +751,611 @@ fn confirming_relocation_rewrites_all_paths_updates_session_and_rebinds_watcher(
         vec![PathBuf::from(OLD_ROOT)],
         "the old mount stopped being watched"
     );
+}
+
+/// A Store seeded with `record` and the two Tracks, hydrated into a Library
+/// Session with a recording watcher, moved from `old_volume` to
+/// `new_volume`; for a Local root the candidate is explicitly pinned with
+/// Locate (the path-only kind has no automatic relocation candidate).
+fn pending_full_for(
+    record: LibraryPathRecord,
+    old_volume: ObservedVolume,
+    new_volume: ObservedVolume,
+    pin_candidate: bool,
+) -> Pending {
+    let (temp, mut store, changes) = open_store();
+    let record_id = record.id.clone();
+    store
+        .save_library_path_records(std::slice::from_ref(&record))
+        .unwrap();
+    store
+        .apply_scan_batch(&[track(OLD_A, "Alpha"), track(OLD_B, "Beta")])
+        .unwrap();
+    let settings = store.clone();
+    let mut snapshot_settings = store.clone();
+    let observer = FakeVolumeObserver::default();
+    observer.mount(old_volume);
+    let watch = RecordingWatch::default();
+    let live_scans = inert_scans(&store);
+    let library = Arc::new(Mutex::new(LibrarySession::default()));
+    {
+        let mut session = library.lock_or_recover();
+        session
+            .library_paths
+            .install_watcher(Some(Box::new(watch.clone())), live_scans);
+        let loaded = Settings {
+            library_path_records: vec![record.clone()],
+            library_paths: Vec::new(),
+            watch_states: HashMap::from([(PathBuf::from(OLD_ROOT), WatchState::Enabled)]),
+            ..Default::default()
+        };
+        session.library_paths.hydrate(&loaded);
+        let old_snapshot = observer.snapshot();
+        session
+            .library_paths
+            .apply_volume_snapshot(&old_snapshot, &mut snapshot_settings);
+    }
+    observer.unmount(Path::new(OLD_ROOT)).unwrap();
+    observer.mount(new_volume);
+    {
+        let mut session = library.lock_or_recover();
+        let moved_snapshot = observer.snapshot();
+        session
+            .library_paths
+            .apply_volume_snapshot(&moved_snapshot, &mut snapshot_settings);
+        if pin_candidate {
+            let mut locate_settings = store.clone();
+            let outcome = session.library_paths.locate_candidate(
+                &record_id,
+                Path::new(NEW_ROOT),
+                &mut locate_settings,
+            );
+            assert_eq!(
+                outcome,
+                LocateOutcome::RelocationPending {
+                    candidate: PathBuf::from(NEW_ROOT)
+                }
+            );
+        }
+    }
+    Pending {
+        _temp: temp,
+        store,
+        settings,
+        changes,
+        library,
+        observer,
+        watch,
+    }
+}
+
+/// Seed the full path-keyed fact set on `pending`: play history, favorite,
+/// playlist entries, fingerprints + a duplicate edge, and a Fidelity row.
+fn seed_full_relocation_facts(pending: &mut Pending) {
+    let old_a = TrackId(OLD_A.to_string());
+    let old_b = TrackId(OLD_B.to_string());
+    let played_at = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+    pending
+        .store
+        .record_track_played(&old_a, played_at)
+        .unwrap();
+    pending.store.set_track_favorite(&old_a, true).unwrap();
+    pending
+        .store
+        .create_playlist("Road Trip", &[old_a.clone(), old_b.clone()])
+        .unwrap();
+    pending
+        .store
+        .apply_fingerprint_batch(&[ready_fingerprint(OLD_A), ready_fingerprint(OLD_B)])
+        .unwrap();
+    pending
+        .store
+        .apply_match_batch(
+            &[DuplicateEdge {
+                track_a: old_a.clone(),
+                track_b: old_b.clone(),
+                confidence: 0.9,
+                overlap_ratio: 0.8,
+            }],
+            &[old_a.clone(), old_b.clone()],
+        )
+        .unwrap();
+    let fidelity_row = TrackFidelity {
+        path: old_a,
+        analysis_version: 1,
+        source_len: 10,
+        source_mtime_nanos: 10,
+        status: FidelityStatus::Failed,
+        error: Some("fixture analysis failure".to_string()),
+        facts: None,
+        computed_at_nanos: 42,
+        finding_mask: 0,
+    };
+    pending
+        .store
+        .upsert_fidelity_batch(std::slice::from_ref(&fidelity_row))
+        .unwrap();
+}
+
+/// Assert every path-keyed row moved from `OLD_*` to `NEW_*`, preserving the
+/// non-path facts, and the root record/session moved and stayed available.
+fn assert_full_rewrite_committed(
+    pending: &mut Pending,
+    result: RelocationResult,
+    record_id: &str,
+    expected_identity: Option<&str>,
+) {
+    let old_a = TrackId(OLD_A.to_string());
+    let old_b = TrackId(OLD_B.to_string());
+    let new_a = TrackId(NEW_A.to_string());
+    let new_b = TrackId(NEW_B.to_string());
+    assert_eq!(result.tracks, 2);
+    assert_eq!(result.playlist_entries, 2);
+    assert_eq!(result.fingerprints, 2);
+    assert_eq!(result.fidelity, 1);
+    assert_eq!(result.duplicate_edges, 1);
+
+    assert!(pending.store.get_track(&old_a).unwrap().is_none());
+    assert!(pending.store.get_track(&old_b).unwrap().is_none());
+    let relocated_a = pending
+        .store
+        .get_track(&new_a)
+        .unwrap()
+        .expect("Alpha is at the new path");
+    let relocated_b = pending
+        .store
+        .get_track(&new_b)
+        .unwrap()
+        .expect("Beta is at the new path");
+    assert_eq!(relocated_a.metadata.title.as_deref(), Some("Alpha"));
+    assert_eq!(relocated_a.play_count, 1);
+    assert!(relocated_a.favorite);
+    assert_eq!(relocated_b.metadata.title.as_deref(), Some("Beta"));
+    assert_eq!(
+        pending
+            .store
+            .tracks_page(TrackListOrder::PathAsc, 0, 10)
+            .unwrap()
+            .total(),
+        2
+    );
+    assert_eq!(
+        pending
+            .store
+            .folder_track_count(Path::new(OLD_ROOT))
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        pending
+            .store
+            .folder_track_count(Path::new(NEW_ROOT))
+            .unwrap(),
+        2
+    );
+    let playlist_id = pending.store.load_playlists().unwrap()[0].id.clone();
+    let entries = pending.store.load_playlist_entries(&playlist_id).unwrap();
+    assert_eq!(
+        entries
+            .iter()
+            .map(|entry| entry.id.clone())
+            .collect::<Vec<_>>(),
+        vec![new_a.clone(), new_b.clone()],
+        "playlist entries follow the moved tracks"
+    );
+    assert_eq!(
+        pending.store.duplicate_edges().unwrap(),
+        vec![DuplicateEdge {
+            track_a: new_a.clone(),
+            track_b: new_b.clone(),
+            confidence: 0.9,
+            overlap_ratio: 0.8,
+        }]
+    );
+    assert!(pending.store.fingerprint_record(&old_a).unwrap().is_none());
+    assert!(pending.store.fingerprint_record(&new_a).unwrap().is_some());
+    assert!(pending.store.track_fidelity(&old_a).unwrap().is_none());
+    assert!(pending.store.track_fidelity(&new_a).unwrap().is_some());
+
+    let loaded = pending.store.load_settings().unwrap();
+    assert_eq!(loaded.library_path_records.len(), 1);
+    assert_eq!(
+        loaded.library_path_records[0].last_mount_path,
+        PathBuf::from(NEW_ROOT)
+    );
+    assert_eq!(
+        loaded.library_path_records[0].identity_value.as_deref(),
+        expected_identity
+    );
+    assert_eq!(loaded.library_paths, vec![PathBuf::from(NEW_ROOT)]);
+
+    let library = pending.library.lock_or_recover();
+    let record = library
+        .library_paths
+        .records()
+        .iter()
+        .find(|record| record.id == record_id)
+        .expect("record remains");
+    assert_eq!(record.last_mount_path, PathBuf::from(NEW_ROOT));
+    assert_eq!(
+        record.identity_value.as_deref(),
+        expected_identity,
+        "the session record follows the committed identity"
+    );
+    assert_eq!(
+        library.library_paths.availability(Path::new(NEW_ROOT)),
+        Some(Availability::Available {
+            mount_path: PathBuf::from(NEW_ROOT)
+        })
+    );
+    assert_eq!(
+        library.library_paths.readiness(Path::new(NEW_ROOT)),
+        LibraryStatus::Idle
+    );
+}
+
+fn confirm_full_rewrite(
+    record: LibraryPathRecord,
+    old_volume: ObservedVolume,
+    new_volume: ObservedVolume,
+    pin_candidate: bool,
+    expected_identity: Option<&str>,
+) {
+    let record_id = record.id.clone();
+    let mut pending = pending_full_for(record, old_volume, new_volume, pin_candidate);
+    seed_full_relocation_facts(&mut pending);
+    let draft = build_draft_for(&pending, &record_id);
+    assert_eq!(draft.request.old_policy, PathIdentityPolicy::DEFAULT);
+    assert_eq!(draft.request.new_policy, PathIdentityPolicy::DEFAULT);
+    assert_eq!(draft.preview.track_count, 2);
+    assert_eq!(draft.preview.playlist_entry_count, 2);
+    assert_eq!(draft.preview.fingerprint_count, 2);
+    assert_eq!(draft.preview.fidelity_count, 1);
+    assert_eq!(draft.preview.duplicate_edge_count, 1);
+    assert!(
+        draft.preview.is_confirmable(),
+        "{:?}",
+        draft.preview.collisions
+    );
+    let mut guards = Guards::default();
+    let result = guards.confirm(&mut pending, &draft).unwrap();
+    drop(guards);
+    assert_full_rewrite_committed(&mut pending, result, &record_id, expected_identity);
+}
+
+fn build_draft_for(pending: &Pending, id: &str) -> RelocationDraft {
+    let library = pending.library.lock_or_recover();
+    build_relocation_preview(
+        &library.library_paths,
+        &pending.store,
+        id,
+        Path::new(NEW_ROOT),
+    )
+    .unwrap()
+}
+
+#[test]
+fn confirming_local_relocation_rewrites_all_path_keyed_rows() {
+    let record = local_record("lp-local", "Local Music", OLD_ROOT);
+    confirm_full_rewrite(
+        record,
+        local_volume(OLD_ROOT),
+        local_volume(NEW_ROOT),
+        true,
+        None,
+    );
+}
+
+#[test]
+fn confirming_network_relocation_rewrites_all_path_keyed_rows() {
+    let record = network_record("lp-net", "Studio NAS", OLD_ROOT, "//server/music");
+    confirm_full_rewrite(
+        record,
+        network_volume(OLD_ROOT, "//server/music"),
+        network_volume(NEW_ROOT, "//server/music"),
+        false,
+        Some("//server/music"),
+    );
+}
+
+#[test]
+fn confirming_label_only_candidate_at_same_mount_confirms_identity_without_rewriting() {
+    let (_temp, mut store, _changes) = open_store();
+    let record = label_record("lp-label", "Backup", OLD_ROOT, "Backup");
+    store
+        .save_library_path_records(std::slice::from_ref(&record))
+        .unwrap();
+    store.apply_scan_batch(&[track(OLD_A, "Alpha")]).unwrap();
+    let observer = FakeVolumeObserver::default();
+    observer.mount(label_volume(OLD_ROOT, "Backup"));
+    let snapshot = observer.snapshot();
+    let library = Arc::new(Mutex::new(LibrarySession::default()));
+    let mut snapshot_settings = store.clone();
+    {
+        let mut session = library.lock_or_recover();
+        let loaded = Settings {
+            library_path_records: vec![record.clone()],
+            ..Default::default()
+        };
+        session.library_paths.hydrate(&loaded);
+        session
+            .library_paths
+            .apply_volume_snapshot(&snapshot, &mut snapshot_settings);
+        assert_eq!(
+            session.library_paths.availability(Path::new(OLD_ROOT)),
+            Some(Availability::RelocationPending {
+                candidate_path: PathBuf::from(OLD_ROOT),
+                identity: "Backup".to_owned()
+            }),
+            "a label-only match is a candidate even at the same mount"
+        );
+        let mut locate_settings = store.clone();
+        assert_eq!(
+            session.library_paths.locate_candidate(
+                "lp-label",
+                Path::new(OLD_ROOT),
+                &mut locate_settings
+            ),
+            LocateOutcome::RelocationPending {
+                candidate: PathBuf::from(OLD_ROOT)
+            }
+        );
+    }
+    let draft = {
+        let library = library.lock_or_recover();
+        build_relocation_preview(
+            &library.library_paths,
+            &store,
+            "lp-label",
+            Path::new(OLD_ROOT),
+        )
+        .unwrap()
+    };
+    assert_eq!(
+        draft.preview.track_count, 0,
+        "confirming a label at the same mount rewrites no Track rows"
+    );
+    assert_eq!(draft.preview.playlist_entry_count, 0);
+    let scans = MockScans::default();
+    let passes = RecordingPasses::default();
+    let fingerprints = RecordingFingerprints::default();
+    let fidelity = RecordingFidelity::default();
+    let playback = PlaybackSession::default();
+    let work = RelocationWork {
+        scans: &scans,
+        passes: &passes,
+        fingerprints: &fingerprints,
+        fidelity: &fidelity,
+        playback: &playback,
+    };
+    let mut confirm_settings = store.clone();
+    let result = {
+        let mut library = library.lock_or_recover();
+        confirm_relocation(
+            &mut library.library_paths,
+            &mut store,
+            &mut confirm_settings,
+            &draft,
+            &work,
+            &snapshot,
+        )
+        .unwrap()
+    };
+    assert_eq!(result.tracks, 0);
+    let loaded = store.load_settings().unwrap();
+    assert!(loaded.library_path_records[0].label_confirmed);
+    assert_eq!(
+        loaded.library_path_records[0].identity_value.as_deref(),
+        Some("Backup")
+    );
+    let library = library.lock_or_recover();
+    assert_eq!(
+        library.library_paths.availability(Path::new(OLD_ROOT)),
+        Some(Availability::Available {
+            mount_path: PathBuf::from(OLD_ROOT)
+        }),
+        "explicit confirmation makes the sole label volume available"
+    );
+    assert!(library.library_paths.records()[0].label_confirmed);
+    assert_eq!(
+        library.library_paths.readiness(Path::new(OLD_ROOT)),
+        LibraryStatus::Idle
+    );
+    drop(library);
+    let stored = store
+        .get_track(&TrackId(OLD_A.to_string()))
+        .unwrap()
+        .expect("the Track kept its path");
+    assert_eq!(stored.id, TrackId(OLD_A.to_string()));
+}
+
+#[test]
+fn confirming_marker_candidate_after_uuid_change_adopts_the_new_stable_id() {
+    let (_temp, mut store, _changes) = open_store();
+    let mut record = removable_record("lp-marker", "Backup", OLD_ROOT, "vol-old");
+    record.marker_opt_in = true;
+    record.identity_source = VolumeIdentitySource::CollectionMarker;
+    store
+        .save_library_path_records(std::slice::from_ref(&record))
+        .unwrap();
+    store.apply_scan_batch(&[track(OLD_A, "Alpha")]).unwrap();
+    let observer = FakeVolumeObserver::default();
+    observer.mount(
+        removable_volume(NEW_ROOT, "vol-new", "Backup")
+            .with_marker_id(Some("lp-marker".to_owned())),
+    );
+    let snapshot = observer.snapshot();
+    let library = Arc::new(Mutex::new(LibrarySession::default()));
+    let mut snapshot_settings = store.clone();
+    {
+        let mut session = library.lock_or_recover();
+        let loaded = Settings {
+            library_path_records: vec![record.clone()],
+            ..Default::default()
+        };
+        session.library_paths.hydrate(&loaded);
+        session
+            .library_paths
+            .apply_volume_snapshot(&snapshot, &mut snapshot_settings);
+        assert_eq!(
+            session.library_paths.availability(Path::new(OLD_ROOT)),
+            Some(Availability::RelocationPending {
+                candidate_path: PathBuf::from(NEW_ROOT),
+                identity: "vol-new".to_owned()
+            }),
+            "a marker match after a UUID change is a user-reviewable candidate"
+        );
+    }
+    let draft = {
+        let library = library.lock_or_recover();
+        build_relocation_preview(
+            &library.library_paths,
+            &store,
+            "lp-marker",
+            Path::new(NEW_ROOT),
+        )
+        .unwrap()
+    };
+    assert_eq!(draft.request.expected_identity.as_deref(), Some("vol-new"));
+    assert_eq!(draft.preview.track_count, 1);
+    let scans = MockScans::default();
+    let passes = RecordingPasses::default();
+    let fingerprints = RecordingFingerprints::default();
+    let fidelity = RecordingFidelity::default();
+    let playback = PlaybackSession::default();
+    let work = RelocationWork {
+        scans: &scans,
+        passes: &passes,
+        fingerprints: &fingerprints,
+        fidelity: &fidelity,
+        playback: &playback,
+    };
+    let mut confirm_settings = store.clone();
+    let result = {
+        let mut library = library.lock_or_recover();
+        confirm_relocation(
+            &mut library.library_paths,
+            &mut store,
+            &mut confirm_settings,
+            &draft,
+            &work,
+            &snapshot,
+        )
+        .unwrap()
+    };
+    assert_eq!(result.tracks, 1);
+    let loaded = store.load_settings().unwrap();
+    let record = &loaded.library_path_records[0];
+    assert!(record.marker_opt_in);
+    assert_eq!(
+        record.identity_source,
+        VolumeIdentitySource::CollectionMarker
+    );
+    assert_eq!(record.identity_value.as_deref(), Some("vol-new"));
+    let library = library.lock_or_recover();
+    assert_eq!(
+        library.library_paths.availability(Path::new(NEW_ROOT)),
+        Some(Availability::Available {
+            mount_path: PathBuf::from(NEW_ROOT)
+        }),
+        "after confirmation the marker pairs with the adopted stable id"
+    );
+    assert!(library.library_paths.records()[0].marker_opt_in);
+    assert_eq!(
+        library.library_paths.records()[0].identity_value.as_deref(),
+        Some("vol-new")
+    );
+}
+
+/// A real Store wrapper whose preview blocks on a gate channel, proving the
+/// relocation worker performs Store reads off the caller's thread.
+struct GatedRelocations {
+    inner: SqliteStore,
+    started: crossbeam_channel::Sender<()>,
+    release: crossbeam_channel::Receiver<()>,
+}
+
+impl RelocationPreviewStore for GatedRelocations {
+    fn preview_relocation(
+        &self,
+        request: &riff_backend::app::store::RelocationRequest,
+    ) -> Result<RelocationPreview, StoreError> {
+        let _ = self.started.send(());
+        let _ = self.release.recv();
+        self.inner.preview_relocation(request)
+    }
+
+    fn commit_relocation(
+        &mut self,
+        plan: &riff_backend::app::store::RelocationPlan,
+    ) -> Result<RelocationResult, StoreError> {
+        self.inner.commit_relocation(plan)
+    }
+}
+
+#[test]
+fn relocation_service_submits_without_blocking_and_polls_the_worker_outcome() {
+    let pending = pending_with_tracks(&[(OLD_A, "Alpha")]);
+    let (started_tx, started_rx) = crossbeam_channel::unbounded::<()>();
+    let (release_tx, release_rx) = crossbeam_channel::unbounded::<()>();
+    let playback = Arc::new(Mutex::new(PlaybackSession::default()));
+    let scans = MockScans::default();
+    let passes = RecordingPasses::default();
+    let fingerprints = RecordingFingerprints::default();
+    let fidelity = RecordingFidelity::default();
+    let (service, worker) = RelocationService::spawn(
+        RelocationWorkerInputs {
+            library: Arc::clone(&pending.library),
+            playback: Arc::clone(&playback),
+            previews: Box::new(GatedRelocations {
+                inner: pending.store.clone(),
+                started: started_tx,
+                release: release_rx,
+            }),
+            settings: Box::new(pending.settings.clone()),
+            scans: Box::new(scans),
+            passes: Box::new(passes),
+            fingerprints: Box::new(fingerprints),
+            fidelity: Arc::new(fidelity),
+        },
+        Arc::new(AtomicBool::new(false)),
+    );
+    std::thread::spawn(move || worker.run());
+
+    // Submitting returns immediately even though the Store preview blocks.
+    let submit = Instant::now();
+    service.request_preview(RelocationPreviewRequest {
+        library_path_id: "lp-vac".to_owned(),
+        candidate: PathBuf::from(NEW_ROOT),
+    });
+    assert!(
+        submit.elapsed() < Duration::from_millis(100),
+        "submitting a relocation preview must not block the caller"
+    );
+    started_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the worker reached the Store preview");
+    assert!(
+        service.poll().is_none(),
+        "no outcome is published while the worker is still reading the Store"
+    );
+    release_tx.send(()).unwrap();
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let outcome = loop {
+        if let Some(outcome) = service.poll() {
+            break outcome;
+        }
+        assert!(Instant::now() < deadline, "the worker never settled");
+        std::thread::sleep(Duration::from_millis(2));
+    };
+    match outcome {
+        RelocationOutcome::PreviewReady { draft } => {
+            assert_eq!(draft.preview.track_count, 1);
+            assert_eq!(draft.request.new_root, PathBuf::from(NEW_ROOT));
+        }
+        other => panic!("expected PreviewReady, got {other:?}"),
+    }
 }
 
 #[test]
@@ -1162,7 +1849,7 @@ fn unavailable_track_playback_fails_cleanly_without_losing_history_or_favorite()
         library.library_paths.hydrate(&loaded);
         library
             .library_paths
-            .apply_volume_snapshot(&VolumeSnapshot::default());
+            .apply_volume_snapshot(&VolumeSnapshot::default(), runtime.settings.as_mut());
     }
     let id = TrackId(track_path_text.clone());
     runtime
@@ -1351,13 +2038,31 @@ pub(crate) fn RelocationProbeApp() -> impl IntoElement {
             .install_watcher(Some(Box::new(watch.clone())), live_scans);
         lib.library_paths.hydrate(&seeded);
         let snapshot = observer.snapshot();
-        lib.library_paths.apply_volume_snapshot(&snapshot);
+        let mut snapshot_settings = MockSettingsStore::default();
+        lib.library_paths
+            .apply_volume_snapshot(&snapshot, &mut snapshot_settings);
     }
 
     let relocations = MockRelocations::default();
     let scans = MockScans::default();
     let passes = RecordingPasses::default();
+    let fingerprints = RecordingFingerprints::default();
     let fidelity = RecordingFidelity::default();
+    let (relocation_service, relocation_worker) =
+        riff_backend::app::relocation_service::RelocationService::spawn(
+            riff_backend::app::relocation_service::RelocationWorkerInputs {
+                library: Arc::clone(&library),
+                playback: Arc::clone(&playback),
+                previews: Box::new(relocations.clone()),
+                settings: Box::new(MockSettingsStore::default()),
+                scans: Box::new(scans.clone()),
+                passes: Box::new(passes.clone()),
+                fingerprints: Box::new(fingerprints.clone()),
+                fidelity: Arc::new(fidelity.clone()),
+            },
+            Arc::new(AtomicBool::new(false)),
+        );
+    std::thread::spawn(move || relocation_worker.run());
     let views = SessionViews::new(
         Box::new(MockLibraryQueryStore::default()),
         Box::new(MockPlaylistStore::default()),
@@ -1376,11 +2081,11 @@ pub(crate) fn RelocationProbeApp() -> impl IntoElement {
         settings: Box::new(settings_store),
         playlists: Box::new(MockPlaylistStore::default()),
         library_mutations: Box::new(MockLibraryMutationStore::new()),
-        relocations: Box::new(relocations.clone()),
+        relocations: Box::new(relocation_service),
         session_views: views,
         tag_edits: Box::new(crate::mocks::FakeTagEdits::default()),
         passes: Box::new(passes.clone()),
-        fingerprints: Box::new(RecordingFingerprints::default()),
+        fingerprints: Box::new(fingerprints),
         fidelity: Arc::new(fidelity.clone()),
         fidelity_inspect: Arc::new(NoopFidelityInspect),
         covers: Box::new(RecordingCovers::new()),

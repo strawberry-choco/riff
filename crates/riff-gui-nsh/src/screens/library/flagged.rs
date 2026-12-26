@@ -24,7 +24,7 @@ use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
 use crate::components::empty_state;
 use crate::components::loading;
-use crate::components::track_row::{RowMode, TrackRowView, row_of};
+use crate::components::track_row::{RowMode, TrackRowView, row_of, track_row_of};
 use crate::screens::settings::{action_row, primary_row, section, status_line, toggle_row};
 use crate::shell::Focus;
 use crate::theme::icons::Icon;
@@ -308,7 +308,7 @@ pub fn screen(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl Into
                 let track = model.with(|m| m.rt.session_views.flagged_window(index));
                 track.map_or_else(
                     || TrackRowView::blank(index),
-                    |track| TrackRowView::of(&track, index),
+                    |track| track_row_of(model, &track, index),
                 )
             };
             row_of(model, state, RowMode::Library, 0, facts, focus)

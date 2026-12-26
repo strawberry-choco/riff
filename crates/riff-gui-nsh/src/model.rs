@@ -1266,6 +1266,57 @@ pub struct LibraryPathView {
     pub path_key: String,
     /// Diagnostics: the path identity policy in words.
     pub path_policy: String,
+    /// Whether the opt-in collection marker is enabled for this Library Path.
+    pub marker_opt_in: bool,
+}
+
+/// The one wording source for a `LibraryStatus`: the bare readiness
+/// sentence (`Not connected`) and the inline state phrase after a label
+/// (`not connected`). `readiness_of` and `availability_line` both read this
+/// pair so their wording cannot drift apart.
+#[must_use]
+fn status_wording(status: &riff_backend::app::state::LibraryStatus) -> (String, String) {
+    use riff_backend::app::state::LibraryStatus;
+    match status {
+        LibraryStatus::Idle => ("Registered".to_owned(), "registered".to_owned()),
+        LibraryStatus::Scanning { files_found } => (
+            format!("Scanning ({files_found})"),
+            format!("scanning ({files_found})"),
+        ),
+        LibraryStatus::Scanned(count) => {
+            (format!("Scanned ({count})"), format!("scanned ({count})"))
+        }
+        LibraryStatus::Unavailable => (
+            "Folder unavailable".to_owned(),
+            "folder unavailable".to_owned(),
+        ),
+        LibraryStatus::Offline => ("Not connected".to_owned(), "not connected".to_owned()),
+        LibraryStatus::PendingRelocation { candidate } => (
+            format!("Connected at a different path ({})", candidate.display()),
+            format!("connected at a different path ({})", candidate.display()),
+        ),
+        LibraryStatus::Conflict { detail } => (detail.clone(), format!("conflict: {detail}")),
+        LibraryStatus::Failed(reason) => (format!("Failed: {reason}"), format!("failed: {reason}")),
+    }
+}
+
+/// The path identity policy in words: the one wording source used by
+/// Diagnostics and the relocation preview band.
+#[must_use]
+pub fn policy_phrase(policy: riff_backend::app::traits::PathIdentityPolicy) -> String {
+    format!(
+        "{}, {}",
+        if policy.case_insensitive {
+            "case-insensitive"
+        } else {
+            "case-sensitive"
+        },
+        if policy.unicode_normalizing {
+            "unicode-normalizing"
+        } else {
+            "byte-exact unicode"
+        }
+    )
 }
 
 impl LibraryPathView {
@@ -1275,19 +1326,7 @@ impl LibraryPathView {
     /// the collection is empty — so it reads "Registered", never "Ready".
     #[must_use]
     pub fn readiness_of(status: &riff_backend::app::state::LibraryStatus) -> String {
-        use riff_backend::app::state::LibraryStatus;
-        match status {
-            LibraryStatus::Idle => "Registered".to_owned(),
-            LibraryStatus::Scanning { files_found } => format!("Scanning ({files_found})"),
-            LibraryStatus::Scanned(count) => format!("Scanned ({count})"),
-            LibraryStatus::Unavailable => "Folder unavailable".to_owned(),
-            LibraryStatus::Offline => "Not connected".to_owned(),
-            LibraryStatus::PendingRelocation { candidate } => {
-                format!("Connected at a different path ({})", candidate.display())
-            }
-            LibraryStatus::Conflict { detail } => detail.clone(),
-            LibraryStatus::Failed(reason) => format!("Failed: {reason}"),
-        }
+        status_wording(status).0
     }
 
     /// The row's readiness sentence: the Library Path's label joined with
@@ -1299,24 +1338,11 @@ impl LibraryPathView {
         label: &str,
         status: &riff_backend::app::state::LibraryStatus,
     ) -> String {
-        use riff_backend::app::state::LibraryStatus;
         let label = label.trim();
         if label.is_empty() {
             return Self::readiness_of(status);
         }
-        let state = match status {
-            LibraryStatus::Idle => "registered".to_owned(),
-            LibraryStatus::Scanning { files_found } => format!("scanning ({files_found})"),
-            LibraryStatus::Scanned(count) => format!("scanned ({count})"),
-            LibraryStatus::Unavailable => "folder unavailable".to_owned(),
-            LibraryStatus::Offline => "not connected".to_owned(),
-            LibraryStatus::PendingRelocation { candidate } => {
-                format!("connected at a different path ({})", candidate.display())
-            }
-            LibraryStatus::Conflict { detail } => format!("conflict: {detail}"),
-            LibraryStatus::Failed(reason) => format!("failed: {reason}"),
-        };
-        format!("{label} \u{b7} {state}")
+        format!("{label} \u{b7} {}", status_wording(status).1)
     }
 
     /// The row's last-seen sentence: `never seen` or
@@ -1375,20 +1401,7 @@ impl RelocationDraftView {
     /// Build the band's view over `draft`.
     #[must_use]
     pub fn new(draft: RelocationDraft) -> Self {
-        let policy = draft.request.new_policy;
-        let policy = format!(
-            "{}, {}",
-            if policy.case_insensitive {
-                "case-insensitive"
-            } else {
-                "case-sensitive"
-            },
-            if policy.unicode_normalizing {
-                "unicode-normalizing"
-            } else {
-                "byte-exact unicode"
-            }
-        );
+        let policy = policy_phrase(draft.request.new_policy);
         let collisions = draft
             .preview
             .collisions

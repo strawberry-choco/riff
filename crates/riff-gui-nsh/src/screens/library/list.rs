@@ -26,7 +26,7 @@ use std::sync::Arc;
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
 use crate::components::loading;
-use crate::components::track_row::{RowMode, TrackRowView, row_of};
+use crate::components::track_row::{RowMode, TrackRowView, row_of, track_row_of};
 use crate::model::StageKind;
 use crate::screens::library::search;
 use crate::shell::Focus;
@@ -220,17 +220,17 @@ pub(crate) fn track_listing(
 /// miss reads the stage's display copy, never the flat seam.
 fn facts_of(model: Stored<UiModel>, index: usize, kind: Listing) -> TrackRowView {
     let track = model.with(|m| track_at(m, index, kind));
-    facts_from(index, track)
+    facts_from(model, index, track)
 }
 
 /// The row view out of a store row: `Option` because a listing's tail can
 /// be asked past its end while the count signal and the rows disagree for
 /// one frame — the egui flat view's `continue`.
 #[must_use]
-fn facts_from(index: usize, track: Option<Arc<Track>>) -> TrackRowView {
+fn facts_from(model: Stored<UiModel>, index: usize, track: Option<Arc<Track>>) -> TrackRowView {
     track.map_or_else(
         || TrackRowView::blank(index),
-        |track| TrackRowView::of(&track, index),
+        |track| track_row_of(model, &track, index),
     )
 }
 

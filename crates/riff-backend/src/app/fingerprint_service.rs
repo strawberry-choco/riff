@@ -101,6 +101,7 @@ pub trait Fingerprints: Send {
 }
 
 /// The [`Fingerprints`] front end over the channels the worker reads.
+#[derive(Clone)]
 pub struct FingerprintService {
     request_tx: Sender<FingerprintCommand>,
     outcome_rx: Receiver<FingerprintPassReport>,

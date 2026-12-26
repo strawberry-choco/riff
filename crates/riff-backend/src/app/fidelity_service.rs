@@ -66,6 +66,7 @@ pub struct FidelityServicePorts {
 }
 
 /// The [`FidelityService`] front end over the channels the worker reads.
+#[derive(Clone)]
 pub struct FidelityPassService {
     request_tx: Sender<FidelityCommand>,
     outcome_rx: Receiver<FidelityReport>,

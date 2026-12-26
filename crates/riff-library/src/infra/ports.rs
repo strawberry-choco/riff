@@ -400,6 +400,19 @@ pub trait VolumeObserver: Send + Sync {
     /// The volume change events observed since the previous poll, in order
     /// they occurred. Polling drains the pending events.
     fn poll_changes(&self) -> Vec<VolumeChangeEvent>;
+
+    /// Write the collection marker file for `marker_id` at the volume's
+    /// mount root. Only called after an explicit user opt-in; the observer
+    /// never writes a marker while merely observing volumes.
+    fn write_collection_marker(
+        &self,
+        _mount_path: &std::path::Path,
+        _marker_id: &str,
+    ) -> Result<(), LibraryError> {
+        Err(LibraryError::Io(
+            "collection marker writes are not supported by this observer".to_owned(),
+        ))
+    }
 }
 
 /// Whether a Track file or root under a registered Library Path may be

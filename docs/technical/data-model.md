@@ -360,6 +360,7 @@ pub struct ObservedVolume {
     pub label: Option<String>,
     pub read_only: bool,
     pub path_policy: PathIdentityPolicy,
+    pub marker_id: Option<String>,
 }
 pub struct VolumeSnapshot { pub volumes: Vec<ObservedVolume> }
 pub enum VolumeChangeEvent {
@@ -370,10 +371,13 @@ pub enum VolumeChangeEvent {
 pub trait VolumeObserver: Send + Sync {
     fn snapshot(&self) -> VolumeSnapshot;
     fn poll_changes(&self) -> Vec<VolumeChangeEvent>;
+    fn write_collection_marker(&self, mount_path: &Path, marker_id: &str) -> Result<(), LibraryError>;
 }
 ```
 
-`VolumeIdentity` equality is `(source, value)`; `is_removable` is true only for `StableVolumeId`, `RemovableLabel` and `CollectionMarker`, never for `NetworkIdentity` or `LocalPath`. `SystemVolumeObserver` (Windows volume GUID path, macOS filesystem UUID, Linux by-uuid with label fallback only when no stable identifier exists, network mounts as `NetworkIdentity`, neutral snapshot diff) implements the port; `FakeVolumeObserver` in `riff-library::test_support` supplies snapshots and events for higher-level tests. The observer reports facts only and never writes the Store or decides availability.
+`VolumeIdentity` equality is `(source, value)`; `is_removable` is true only for `StableVolumeId`, `RemovableLabel` and `CollectionMarker`, never for `NetworkIdentity` or `LocalPath`. `SystemVolumeObserver` (Windows volume GUID path, macOS filesystem UUID, Linux by-uuid with label fallback only when no stable identifier exists, network mounts as `NetworkIdentity`, neutral snapshot diff) implements the port; `FakeVolumeObserver` in `riff-library::test_support` supplies snapshots and events for higher-level tests. The observer reports facts only: it reads `<mount>/.riff-library` best-effort into `ObservedVolume::marker_id` and never writes a marker while observing; `write_collection_marker` is called only by the explicit Collection marker opt-in.
+
+`LibraryPathRecord` also carries `marker_opt_in` (default `false`, migration 031) and `label_confirmed` (default `false`, set when the user explicitly confirms a label-only candidate). A migrated `library_path_records` table keeps its shape plus those two boolean columns (both CHECK-constrained to 0/1).
 
 ### Availability and readiness (`riff-backend/src/app/library_paths.rs`)
 
@@ -386,7 +390,7 @@ pub enum Availability {
 }
 ```
 
-`availability_for(record, snapshot)` and `evaluate_availability(records, snapshot)` are pure decisions: Local by observed path/existence, Removable by matching stable identity (same mount available, different mount relocation-pending, a different volume at the last mount conflict), Network by configured `NetworkIdentity` or path-only until configured. Forgotten records are excluded. `LibraryPaths` applies decisions to readiness (`LibraryStatus`), watcher start/stop and its snapshot copy without writing the Store; `is_path_available` answers `RootAvailability` for scan/analysis workers. `Availability::RelocationPending` carries the candidate path and identity; the session also pins a Locate candidate until the observed volume leaves or preview/cancel clears it.
+`availability_for(record, snapshot)` and `evaluate_availability(records, snapshot)` are pure decisions: Local by observed path/existence; Removable by matching a stable `StableVolumeId` (same mount available, different mount relocation-pending, a different volume at the last mount conflict) or, when `marker_opt_in` is set, a collection marker whose file names the record id paired with a removable/optical volume carrying a real `StableVolumeId` (same mount + same stored stable id available, any other marker match a relocation candidate, never silently available across a UUID change or a copied marker, and never accepted on a non-removable or path-only volume); Network by configured `NetworkIdentity` (an identity at another mount is relocation-pending, a different identity at the configured path is a conflict) or path-only until configured. A label-only removable identity (`RemovableLabel`, no stable id) never auto-matches: the matching volume is surfaced as `RelocationPending` for explicit confirmation, `Conflict` wins when a different volume occupies the last mount, and only after the user confirms at the same mount (`label_confirmed`) does the sole volume with that label become available; two drives sharing the label stay ambiguous candidates. Forgotten records are excluded. `LibraryPaths` refreshes each active record's `path_policy` from the matching observed volume before deciding availability and persists a changed policy through `SettingsStore` (recomputing affected `tracks.path_key` rows); it applies decisions to readiness (`LibraryStatus`), watcher start/stop and its cached snapshot without a Store read in the UI, and `is_path_available` answers `RootAvailability` for scan/analysis workers. `Availability::RelocationPending` carries the candidate path and identity; the session also pins a Locate candidate until the observed volume leaves or preview/cancel clear it. A Track under a non-Available Library Path is shown with its Offline state in listings before any playback attempt.
 
 ### Relocation DTOs and Store operation (`riff-persistence/src/store.rs`; `riff-infra/src/store/relocation.rs`)
 
@@ -491,7 +495,7 @@ Two supporting data types cross these traits — `AudioFormatInfo` (`sample_rate
 
 The concrete implementations — `SymphoniaDecoder`, `CpalAudioOutput`, `LoftyMetadataReader`, `LoftyMetadataWriter`, `ImageCoverLoader`, `AudioFileScanner`, `FilesystemWatcher`, `ChromaprintFingerprinter`, and `SqliteStore` — all live in `riff-infra`. `CpalAudioOutput` additionally exposes the richer surface the engine port maps onto (`initialize`/`start`, which owns the device-default-rate fallback, `clear_buffer`, `set_replaygain`, `effective_sample_rate`). The shared `DecodeLane` (`riff-library/src/app/decode_lane.rs`) is not a port: the Composition Root mints one `Arc<Mutex<()>>`-backed handle and passes a clone to the ReplayGain Pass and Fingerprint Pass services so only one library-wide decode runs at a time.
 
-The Library Path and gating contracts add two more traits in `riff-library/src/infra/ports.rs`: `VolumeObserver` (`snapshot` and `poll_changes` over the neutral `domain::volume` types, implemented by `SystemVolumeObserver` and the test fake) and `RootAvailability` (`is_path_available(&Path) -> bool`, with `AlwaysAvailable` as the permissive default and `LibraryRootAvailability` in `riff-backend` reading the live Library Session). `RelocationPreviewStore` is a persistence port, not a slice-to-infrastructure port, implemented by `SqliteStore` in `riff-infra/src/store/relocation.rs`. `LibraryRootAvailability` takes the Library Session lock only for the availability lookup; workers never hold that lock across scan or analysis work.
+The Library Path and gating contracts add two more traits in `riff-library/src/infra/ports.rs`: `VolumeObserver` (`snapshot` and `poll_changes` over the neutral `domain::volume` types, plus the opt-in `write_collection_marker`, implemented by `SystemVolumeObserver` and the test fake) and `RootAvailability` (`is_path_available(&Path) -> bool`, with `AlwaysAvailable` as the permissive default and `LibraryRootAvailability` in `riff-backend` reading the live Library Session). `RelocationPreviewStore` is a persistence port, not a slice-to-infrastructure port, implemented by `SqliteStore` in `riff-infra/src/store/relocation.rs`. `LibraryRootAvailability` takes the Library Session lock only for the availability lookup; workers never hold that lock across scan or analysis work. Relocation preview and confirmation run on `RelocationWorker` (`riff-backend/src/app/relocation_service.rs`) off the UI thread: the worker builds the request/validates under the Library Session lock, drops it before the Store preview/commit, and re-locks only to apply the committed session state.
 
 ## See also
 

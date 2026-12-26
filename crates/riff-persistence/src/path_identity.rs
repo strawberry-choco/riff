@@ -18,6 +18,12 @@ pub struct PathIdentityPolicy {
     pub unicode_normalizing: bool,
 }
 
+impl Default for PathIdentityPolicy {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
 impl PathIdentityPolicy {
     /// The bit pattern reserved for callers that hold no volume observation:
     /// exact bytes, no case folding, no Unicode normalization.

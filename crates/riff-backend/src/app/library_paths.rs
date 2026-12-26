@@ -44,54 +44,158 @@ use crate::app::state::{LibrarySession, LibraryStatus, PlaybackSession, WatchSta
 use crate::app::store::{Settings, SettingsStore};
 use crate::app::traits::{
     FilesystemWatch, LibraryPathKind, ObservedVolume, RootAvailability, VolumeIdentity,
-    VolumeIdentitySource, VolumeKind, VolumeSnapshot,
+    VolumeIdentitySource, VolumeKind, VolumeObserver, VolumeSnapshot,
 };
 use riff_library::domain::path_identity::{is_within, path_key};
+use riff_persistence::errors::StoreError;
 use riff_persistence::path_identity::PathIdentityPolicy;
 use riff_persistence::store::{
     LibraryMutationStore, LibraryPathRecord, RelocationCollision, RelocationPlan,
     RelocationPreview, RelocationPreviewStore, RelocationRequest, RelocationResult,
+    library_path_id_for,
 };
 use riff_persistence::sync::MutexExt;
 use std::collections::{HashMap, HashSet};
+use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
-/// The path identity policy a Local registration starts with: the adapter's
-/// platform default (case-insensitive on Windows and macOS, normalizing on
-/// macOS, exact bytes elsewhere). The record keeps this policy until a volume
-/// observation updates it, so registration never depends on raw path
-/// equality. This mirrors `riff_infra::store::platform_default_policy`; the
-/// backend's app layer cannot name riff-infra, so the two-rule cfg lives here
-/// beside the only app-layer caller.
-fn platform_default_policy() -> PathIdentityPolicy {
-    #[cfg(target_os = "windows")]
-    {
-        PathIdentityPolicy {
-            case_insensitive: true,
-            unicode_normalizing: false,
+/// A typed failure of the explicit relocation preview/confirmation flow.
+#[derive(Debug, Clone)]
+pub enum RelocationError {
+    /// The Store refused or failed the preview or commit.
+    Store(StoreError),
+    /// The Store failed to preview a specific Library Path.
+    PreviewFailed {
+        /// User-facing label of the Library Path.
+        label: String,
+        /// Underlying store failure.
+        error: StoreError,
+    },
+    /// The addressed Library Path is missing or forgotten.
+    NotActive {
+        /// The record id that was addressed.
+        id: String,
+    },
+    /// No observed volume is mounted at the candidate root.
+    NoObservedVolume {
+        /// Candidate mount root that has no observed volume.
+        candidate: PathBuf,
+        /// The Library Path's label.
+        label: String,
+    },
+    /// The observed volume does not match the Library Path's kind or identity.
+    VolumeMismatch {
+        /// The observed mount path.
+        mount: PathBuf,
+        /// The Library Path's label.
+        label: String,
+    },
+    /// The preview carries blocking collisions.
+    NotConfirmable {
+        /// Number of blocking collisions.
+        collisions: usize,
+    },
+    /// The preview or record is stale relative to live state.
+    Stale(String),
+    /// Concurrent work blocks confirmation.
+    Blocked(String),
+}
+
+impl fmt::Display for RelocationError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Store(error) => write!(f, "{error}"),
+            Self::PreviewFailed { label, error } => {
+                write!(f, "Failed to preview relocation for {label}: {error}")
+            }
+            Self::NotActive { id } => {
+                write!(f, "Library Path `{id}` is not an active registration")
+            }
+            Self::NoObservedVolume { candidate, label } => write!(
+                f,
+                "No observed volume is mounted at {} for Library Path `{label}`",
+                candidate.display()
+            ),
+            Self::VolumeMismatch { mount, label } => write!(
+                f,
+                "The volume at {} does not match Library Path `{label}`",
+                mount.display()
+            ),
+            Self::NotConfirmable { collisions } => write!(
+                f,
+                "Relocation is blocked by {collisions} collision(s); resolve them before confirming"
+            ),
+            Self::Stale(message) | Self::Blocked(message) => f.write_str(message),
         }
-    }
-    #[cfg(target_os = "macos")]
-    {
-        PathIdentityPolicy {
-            case_insensitive: true,
-            unicode_normalizing: true,
-        }
-    }
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-    {
-        PathIdentityPolicy::DEFAULT
     }
 }
 
-/// A stable local id for a newly registered root, derived from its spelling.
-fn record_id_for(path: &Path) -> String {
-    use std::hash::{Hash, Hasher};
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    path.to_string_lossy().hash(&mut hasher);
-    format!("lp-{:016x}", hasher.finish())
+impl std::error::Error for RelocationError {}
+
+/// A typed failure of a Library Path configuration action (configured network
+/// identity or the collection-marker opt-in).
+#[derive(Debug, Clone)]
+pub enum LibraryPathActionError {
+    /// The Store failed to persist the record change.
+    Store(StoreError),
+    /// No active Library Path matched the root.
+    NotActive,
+    /// The action applies only to a Network Library Path.
+    NotNetwork,
+    /// The action applies only to a Removable (or optical) Library Path.
+    NotRemovable,
+    /// A collection marker needs a stable volume identity to pair with.
+    NoStableIdentity,
+    /// The mounted volume does not match this Library Path's stored identity.
+    IdentityMismatch,
+    /// The root is not currently mounted as the matching removable volume.
+    NotMounted,
+    /// The volume observer failed to write the marker file.
+    MarkerWrite(String),
+}
+
+impl fmt::Display for LibraryPathActionError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Store(error) => write!(f, "{error}"),
+            Self::NotActive => f.write_str("No active Library Path matches this folder"),
+            Self::NotNetwork => {
+                f.write_str("Network identity applies only to Network Library Paths")
+            }
+            Self::NotRemovable => {
+                f.write_str("Collection markers apply only to Removable Library Paths")
+            }
+            Self::NoStableIdentity => {
+                f.write_str("A collection marker requires a stable volume identity")
+            }
+            Self::IdentityMismatch => {
+                f.write_str("The mounted volume does not match this Library Path's volume identity")
+            }
+            Self::NotMounted => f.write_str(
+                "The removable volume must be mounted and available to write a collection marker",
+            ),
+            Self::MarkerWrite(reason) => {
+                write!(f, "Could not write the collection marker: {reason}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for LibraryPathActionError {}
+
+/// The marker file write a collection-marker opt-in needs: the volume mount
+/// root, the Library Path record id to write, and the stable volume id that
+/// becomes the record's volume check.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MarkerWrite {
+    /// The mounted volume root where `.riff-library` is written.
+    pub mount_path: PathBuf,
+    /// The Library Path record id written into the marker file.
+    pub record_id: String,
+    /// The observed stable volume id kept as the record's identity value.
+    pub stable_id: String,
 }
 
 /// Whether `a` and `b` name the same path under `policy` (raw equality fast
@@ -167,6 +271,184 @@ fn is_removable_identity_source(source: VolumeIdentitySource) -> bool {
     )
 }
 
+/// Whether an observed volume is removable media or an optical disc.
+fn is_removable_kind(volume: &ObservedVolume) -> bool {
+    matches!(volume.kind, VolumeKind::Removable | VolumeKind::Optical)
+}
+
+/// Whether `volume` is the collection-marker candidate for `record`: the
+/// marker file names the record id, the volume is removable/optical, and it
+/// carries a real stable volume identity (a path or bare label is never a
+/// marker volume check).
+fn marker_matches_record(record: &LibraryPathRecord, volume: &ObservedVolume) -> bool {
+    record.marker_opt_in
+        && is_removable_kind(volume)
+        && volume.identity.source == VolumeIdentitySource::StableVolumeId
+        && !volume.identity.value.trim().is_empty()
+        && volume.marker_id.as_deref() == Some(record.id.as_str())
+}
+
+/// Whether a label-only record's label matches `volume` (either the volume
+/// label or an identity value carrying the same text).
+fn label_matches_record(record: &LibraryPathRecord, volume: &ObservedVolume) -> bool {
+    let Some(label) = record
+        .identity_value
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    else {
+        return false;
+    };
+    volume
+        .label
+        .as_deref()
+        .is_some_and(|volume_label| volume_label.trim() == label)
+        || volume.identity.value.trim() == label
+}
+
+/// The shared identity-match decision: find observed volumes matching the
+/// record's identity (predicate), prefer an available same-mount match when
+/// the identity source allows automatic availability, otherwise surface the
+/// first matching volume as a relocation candidate, then a different volume at
+/// the old mount as a conflict, then unavailable. A label-only identity never
+/// takes the automatic same-mount path (`same_mount_available == false`).
+fn identity_match_availability(
+    record: &LibraryPathRecord,
+    snapshot: &VolumeSnapshot,
+    identity: &str,
+    is_match: impl Fn(&ObservedVolume) -> bool,
+    same_mount_available: bool,
+) -> Availability {
+    let mut moved: Option<&ObservedVolume> = None;
+    for volume in &snapshot.volumes {
+        if !is_match(volume) {
+            continue;
+        }
+        if same_mount_available && same_mount(record, &volume.mount_path) {
+            return Availability::Available {
+                mount_path: volume.mount_path.clone(),
+            };
+        }
+        if moved.is_none() {
+            moved = Some(volume);
+        }
+    }
+    if let Some(volume) = moved {
+        return Availability::RelocationPending {
+            candidate_path: volume.mount_path.clone(),
+            identity: identity.to_owned(),
+        };
+    }
+    if let Some(conflict) = snapshot
+        .volumes
+        .iter()
+        .find(|volume| same_mount(record, &volume.mount_path))
+    {
+        return conflict_at(conflict);
+    }
+    Availability::Unavailable
+}
+
+/// Collection-marker availability: the marker file must name this record on
+/// a removable/optical volume with a stable volume identity. Same mount plus
+/// the stored stable id is available; anything else the marker identifies is
+/// a user-reviewable relocation candidate (a UUID change or a copied marker
+/// never becomes silently available). Non-removable or path-only volumes are
+/// ignored even if they carry the marker text.
+fn marker_availability(record: &LibraryPathRecord, snapshot: &VolumeSnapshot) -> Availability {
+    let stored_id = record
+        .identity_value
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    if stored_id.is_none() {
+        return Availability::Unavailable;
+    }
+    let candidates: Vec<&ObservedVolume> = snapshot
+        .volumes
+        .iter()
+        .filter(|volume| marker_matches_record(record, volume))
+        .collect();
+    if let Some(available) = candidates.iter().find(|volume| {
+        stored_id == Some(volume.identity.value.trim()) && same_mount(record, &volume.mount_path)
+    }) {
+        return Availability::Available {
+            mount_path: available.mount_path.clone(),
+        };
+    }
+    if let Some(candidate) = candidates
+        .iter()
+        .find(|volume| same_mount(record, &volume.mount_path))
+        .or_else(|| candidates.first())
+    {
+        return Availability::RelocationPending {
+            candidate_path: candidate.mount_path.clone(),
+            identity: candidate.identity.value.clone(),
+        };
+    }
+    if let Some(conflict) = snapshot
+        .volumes
+        .iter()
+        .find(|volume| same_mount(record, &volume.mount_path))
+    {
+        return conflict_at(conflict);
+    }
+    Availability::Unavailable
+}
+
+/// The path identity policy of the observed volume that matches `record`
+/// for policy refresh, if any: Local by mount path, Removable by marker,
+/// identity, or label-at-mount, Network by configured identity or
+/// path-only network mount.
+fn observed_policy_for_record(
+    record: &LibraryPathRecord,
+    snapshot: &VolumeSnapshot,
+) -> Option<PathIdentityPolicy> {
+    let volume = match record.kind {
+        LibraryPathKind::Local => snapshot.volumes.iter().find(|volume| {
+            paths_match(
+                &record.last_mount_path,
+                &volume.mount_path,
+                record.path_policy,
+            )
+        }),
+        LibraryPathKind::Removable => {
+            if record.marker_opt_in
+                || record.identity_source == VolumeIdentitySource::CollectionMarker
+            {
+                snapshot
+                    .volumes
+                    .iter()
+                    .find(|volume| marker_matches_record(record, volume))
+            } else {
+                let identity = removable_record_identity(record)?;
+                snapshot.volumes.iter().find(|volume| {
+                    volume.identity == identity
+                        || (record.identity_source == VolumeIdentitySource::RemovableLabel
+                            && is_removable_kind(volume)
+                            && label_matches_record(record, volume)
+                            && same_mount(record, &volume.mount_path))
+                })
+            }
+        }
+        LibraryPathKind::Network => {
+            if let Some(value) = configured_network_identity(record) {
+                let identity =
+                    VolumeIdentity::new(VolumeIdentitySource::NetworkIdentity, value.to_owned());
+                snapshot
+                    .volumes
+                    .iter()
+                    .find(|volume| volume.identity == identity)
+            } else {
+                snapshot.volumes.iter().find(|volume| {
+                    is_network_volume(volume) && same_mount(record, &volume.mount_path)
+                })
+            }
+        }
+    };
+    volume.map(|volume| volume.path_policy)
+}
+
 /// The identity a removable record can be matched by, when it has one.
 ///
 /// A removable root needs a stable volume id, collection marker, or label
@@ -227,42 +509,50 @@ fn local_availability(record: &LibraryPathRecord, snapshot: &VolumeSnapshot) -> 
     Availability::Unavailable
 }
 
-/// Removable roots require volume identity: the same identity at the same
-/// mount is available, at a different mount is relocation-pending, and a
-/// different volume at the last mount is a conflict. A path match alone never
-/// establishes removable availability.
+/// Removable roots require volume identity. A stable volume id (or a
+/// collection marker paired with a stable volume check) at the same mount is
+/// available; at a different mount it is relocation-pending; a different
+/// volume at the last mount is a conflict. A label-only identity never
+/// auto-matches: it is always a user-reviewable relocation candidate until the
+/// user explicitly confirms it (and then only when it is the sole volume with
+/// that label). A path match alone never establishes removable availability.
 fn removable_availability(record: &LibraryPathRecord, snapshot: &VolumeSnapshot) -> Availability {
+    if record.marker_opt_in || record.identity_source == VolumeIdentitySource::CollectionMarker {
+        return marker_availability(record, snapshot);
+    }
     let Some(identity) = removable_record_identity(record) else {
         return Availability::Unavailable;
     };
-    let mut moved: Option<&ObservedVolume> = None;
-    for volume in &snapshot.volumes {
-        if volume.identity != identity {
-            continue;
-        }
-        if same_mount(record, &volume.mount_path) {
+    if record.identity_source == VolumeIdentitySource::RemovableLabel {
+        let matches: Vec<&ObservedVolume> = snapshot
+            .volumes
+            .iter()
+            .filter(|volume| volume.identity == identity)
+            .collect();
+        if record.label_confirmed
+            && matches.len() == 1
+            && same_mount(record, &matches[0].mount_path)
+            && matches[0].identity == identity
+        {
             return Availability::Available {
-                mount_path: volume.mount_path.clone(),
+                mount_path: matches[0].mount_path.clone(),
             };
         }
-        if moved.is_none() {
-            moved = Some(volume);
-        }
+        return identity_match_availability(
+            record,
+            snapshot,
+            &identity.value,
+            |volume| volume.identity == identity,
+            false,
+        );
     }
-    if let Some(volume) = moved {
-        return Availability::RelocationPending {
-            candidate_path: volume.mount_path.clone(),
-            identity: identity.value,
-        };
-    }
-    if let Some(conflict) = snapshot
-        .volumes
-        .iter()
-        .find(|volume| same_mount(record, &volume.mount_path))
-    {
-        return conflict_at(conflict);
-    }
-    Availability::Unavailable
+    identity_match_availability(
+        record,
+        snapshot,
+        &identity.value,
+        |volume| volume.identity == identity,
+        true,
+    )
 }
 
 /// Whether an observed volume is a network volume for path-only network
@@ -292,34 +582,13 @@ fn network_availability(record: &LibraryPathRecord, snapshot: &VolumeSnapshot) -
     let configured = configured_network_identity(record);
     if let Some(value) = configured {
         let identity = VolumeIdentity::new(VolumeIdentitySource::NetworkIdentity, value.to_owned());
-        let mut moved: Option<&ObservedVolume> = None;
-        for volume in &snapshot.volumes {
-            if volume.identity != identity {
-                continue;
-            }
-            if same_mount(record, &volume.mount_path) {
-                return Availability::Available {
-                    mount_path: volume.mount_path.clone(),
-                };
-            }
-            if moved.is_none() {
-                moved = Some(volume);
-            }
-        }
-        if let Some(volume) = moved {
-            return Availability::RelocationPending {
-                candidate_path: volume.mount_path.clone(),
-                identity: value.to_owned(),
-            };
-        }
-        if let Some(conflict) = snapshot
-            .volumes
-            .iter()
-            .find(|volume| same_mount(record, &volume.mount_path))
-        {
-            return conflict_at(conflict);
-        }
-        return Availability::Unavailable;
+        return identity_match_availability(
+            record,
+            snapshot,
+            value,
+            |volume| volume.identity == identity,
+            true,
+        );
     }
     if let Some(observed) = snapshot
         .volumes
@@ -387,10 +656,23 @@ fn path_looks_removable(path: &Path) -> bool {
 fn locatable_volume(record: &LibraryPathRecord, volume: &ObservedVolume) -> bool {
     match record.kind {
         LibraryPathKind::Local => true,
-        LibraryPathKind::Removable => removable_record_identity(record)
-            .map_or(volume.identity.is_removable(), |identity| {
-                identity == volume.identity
-            }),
+        LibraryPathKind::Removable => {
+            if record.marker_opt_in
+                || record.identity_source == VolumeIdentitySource::CollectionMarker
+            {
+                marker_matches_record(record, volume)
+            } else {
+                match removable_record_identity(record) {
+                    None => volume.identity.is_removable(),
+                    Some(identity) => {
+                        volume.identity == identity
+                            || (record.identity_source == VolumeIdentitySource::RemovableLabel
+                                && is_removable_kind(volume)
+                                && label_matches_record(record, volume))
+                    }
+                }
+            }
+        }
         LibraryPathKind::Network => match configured_network_identity(record) {
             Some(value) => {
                 volume.identity
@@ -537,6 +819,10 @@ pub struct LibraryPaths {
     /// Roots whose changes arrived while a scan was running and want exactly
     /// one follow-up rescan once it ends.
     pending_rescan: HashSet<PathBuf>,
+    /// The default path identity policy new/legacy Local records start with.
+    /// Injected by the Composition Root from the platform adapter's fact; the
+    /// app layer names no `#[cfg]` and defaults to exact-byte comparison.
+    default_policy: PathIdentityPolicy,
 }
 
 /// The installed watch pair. The adapter and the scan front end are installed
@@ -571,6 +857,28 @@ impl LibraryPaths {
         &self.records
     }
 
+    /// Inject the default path identity policy for Local registrations. The
+    /// Composition Root calls this before hydration with the adapter's
+    /// platform default; tests may set it explicitly.
+    pub fn set_default_policy(&mut self, policy: PathIdentityPolicy) {
+        self.default_policy = policy;
+    }
+
+    /// Builder form of [`Self::set_default_policy`].
+    #[must_use]
+    pub fn with_default_policy(mut self, policy: PathIdentityPolicy) -> Self {
+        self.default_policy = policy;
+        self
+    }
+
+    /// The latest observed volume snapshot this module applied. A cheap
+    /// in-memory read for callers (UI candidate lists, diagnostics) that must
+    /// not call `VolumeObserver::snapshot` on the UI thread.
+    #[must_use]
+    pub fn snapshot(&self) -> &VolumeSnapshot {
+        &self.snapshot
+    }
+
     /// The Settings-facing Library Path state's monotonic revision: bumped on
     /// every record, availability, readiness, or watch-state change so the
     /// frontend pump rebuilds its rows without waiting for a scan.
@@ -591,7 +899,7 @@ impl LibraryPaths {
             .records
             .iter()
             .find(|record| record_matches_root(record, root))
-            .map_or_else(platform_default_policy, |record| record.path_policy);
+            .map_or(self.default_policy, |record| record.path_policy);
         self.observed_volume_at(root, policy)
     }
 
@@ -751,7 +1059,7 @@ impl LibraryPaths {
     /// separate choice.
     pub fn register(&mut self, path: PathBuf, settings: &mut dyn SettingsStore) {
         let canonical = std::fs::canonicalize(&path).unwrap_or(path);
-        let policy = platform_default_policy();
+        let policy = self.default_policy;
         let canonical_text = canonical.to_string_lossy();
         if let Some(index) = self.records.iter().position(|record| {
             path_key(
@@ -778,7 +1086,7 @@ impl LibraryPaths {
             return;
         }
         let mut record = LibraryPathRecord::local(canonical.clone());
-        record.id = record_id_for(&canonical);
+        record.id = library_path_id_for(&canonical);
         record.path_policy = policy;
         record.last_seen = Some(SystemTime::now());
         self.records.push(record);
@@ -944,7 +1252,7 @@ impl LibraryPaths {
             tracing::warn!("Failed to save library path records: {e}");
         }
         let snapshot = self.snapshot.clone();
-        self.apply_volume_snapshot(&snapshot);
+        self.apply_volume_snapshot(&snapshot, settings);
     }
 
     /// Resolve an explicit Locate choice for record `id` at `candidate_root`.
@@ -986,30 +1294,49 @@ impl LibraryPaths {
         }
         let same = same_mount(&record, candidate_root);
         let mut adopted = false;
-        if record.kind == LibraryPathKind::Removable && removable_record_identity(&record).is_none()
-        {
-            // An explicit Locate choice may establish the removable identity a
-            // path-only registration lacked; this is the user's selection, not
-            // an automatic path match.
+        if record.kind == LibraryPathKind::Removable && volume.identity.is_removable() {
+            let lacks_identity = removable_record_identity(&record).is_none();
+            let label_upgrade = record.identity_source == VolumeIdentitySource::RemovableLabel
+                && volume.identity.source != VolumeIdentitySource::RemovableLabel;
             let target = &mut self.records[index];
-            target.identity_source = volume.identity.source;
-            target.identity_value = Some(volume.identity.value.clone());
-            adopted = true;
+            if lacks_identity {
+                // An explicit Locate choice may establish the removable
+                // identity a path-only registration lacked; this is the
+                // user's selection, not an automatic path match.
+                target.identity_source = volume.identity.source;
+                target.identity_value = Some(volume.identity.value.clone());
+                target.label_confirmed = false;
+                adopted = true;
+            } else if label_upgrade
+                && target.identity_value.as_deref() != Some(&volume.identity.value)
+            {
+                // The user explicitly chose a volume whose stable id now
+                // supersedes the label fallback.
+                target.identity_source = volume.identity.source;
+                target.identity_value = Some(volume.identity.value.clone());
+                target.label_confirmed = false;
+                adopted = true;
+            }
         }
         if adopted && let Err(e) = settings.save_library_path_records(&self.records) {
             tracing::warn!("Failed to save library path records: {e}");
         }
         if same {
             let snapshot = self.snapshot.clone();
-            self.apply_volume_snapshot(&snapshot);
-            return if matches!(
-                self.availability_by_id(id),
-                Some(Availability::Available { .. })
-            ) {
-                LocateOutcome::Reapplied
-            } else {
-                LocateOutcome::NoMatch
-            };
+            self.apply_volume_snapshot(&snapshot, settings);
+            match self.availability_by_id(id) {
+                Some(Availability::Available { .. }) => return LocateOutcome::Reapplied,
+                Some(Availability::RelocationPending {
+                    candidate_path,
+                    identity,
+                }) => {
+                    self.set_relocation_candidate(id, candidate_path.clone(), identity);
+                    return LocateOutcome::RelocationPending {
+                        candidate: candidate_path,
+                    };
+                }
+                _ => return LocateOutcome::NoMatch,
+            }
         }
         self.set_relocation_candidate(id, candidate_root.to_path_buf(), volume.identity.value);
         LocateOutcome::RelocationPending {
@@ -1047,7 +1374,7 @@ impl LibraryPaths {
             tracing::warn!("Failed to save library path records: {e}");
         }
         let snapshot = self.snapshot.clone();
-        self.apply_volume_snapshot(&snapshot);
+        self.apply_volume_snapshot(&snapshot, settings);
         true
     }
 
@@ -1083,12 +1410,12 @@ impl LibraryPaths {
 
     /// Clear a pinned Locate/relocation candidate (cancel or a closed preview
     /// — ticket 08) and re-evaluate availability against the latest snapshot.
-    pub fn clear_relocation_candidate(&mut self, id: &str) {
+    pub fn clear_relocation_candidate(&mut self, id: &str, settings: &mut dyn SettingsStore) {
         if self.relocation_candidates.remove(id).is_none() {
             return;
         }
         let snapshot = self.snapshot.clone();
-        self.apply_volume_snapshot(&snapshot);
+        self.apply_volume_snapshot(&snapshot, settings);
     }
 
     /// Start or stop following one root and persist the whole Watch State map
@@ -1122,20 +1449,253 @@ impl LibraryPaths {
         self.bump();
     }
 
+    /// Configure or clear a Network Library Path's explicit identity value.
+    ///
+    /// `Some(non-empty)` sets `NetworkIdentity` with that value (an identity
+    /// match across mounts instead of path-only matching); `None` (or an empty
+    /// string) returns the record to path-only Network matching while keeping
+    /// its kind `Network`. The records are persisted and availability is
+    /// re-evaluated against the latest snapshot.
+    pub fn set_network_identity(
+        &mut self,
+        root: &Path,
+        identity: Option<String>,
+        settings: &mut dyn SettingsStore,
+    ) -> Result<(), LibraryPathActionError> {
+        let Some(index) = self
+            .records
+            .iter()
+            .position(|record| !record.forgotten && record_matches_root(record, root))
+        else {
+            return Err(LibraryPathActionError::NotActive);
+        };
+        if self.records[index].kind != LibraryPathKind::Network {
+            return Err(LibraryPathActionError::NotNetwork);
+        }
+        let previous = self.records.clone();
+        let trimmed = identity
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned);
+        {
+            let record = &mut self.records[index];
+            record.identity_source = VolumeIdentitySource::NetworkIdentity;
+            record.identity_value = trimmed;
+        }
+        if let Err(error) = settings.save_library_path_records(&self.records) {
+            self.records = previous;
+            return Err(LibraryPathActionError::Store(error));
+        }
+        let snapshot = self.snapshot.clone();
+        self.apply_volume_snapshot(&snapshot, settings);
+        Ok(())
+    }
+
+    /// Validate that the active Removable Library Path at `root` can opt into
+    /// a collection marker and return the marker write to perform off the
+    /// Library Session lock. Pure over session state: no I/O, no Store write.
+    pub fn prepare_marker_opt_in(
+        &self,
+        root: &Path,
+    ) -> Result<MarkerWrite, LibraryPathActionError> {
+        let Some(record) = self
+            .records
+            .iter()
+            .find(|record| !record.forgotten && record_matches_root(record, root))
+        else {
+            return Err(LibraryPathActionError::NotActive);
+        };
+        if record.kind != LibraryPathKind::Removable {
+            return Err(LibraryPathActionError::NotRemovable);
+        }
+        let volume = self
+            .observed_volume(root)
+            .ok_or(LibraryPathActionError::NotMounted)?;
+        if !is_removable_kind(volume) {
+            return Err(LibraryPathActionError::NotMounted);
+        }
+        if volume.identity.source != VolumeIdentitySource::StableVolumeId
+            || volume.identity.value.trim().is_empty()
+        {
+            return Err(LibraryPathActionError::NoStableIdentity);
+        }
+        let has_stable_identity = record.identity_source == VolumeIdentitySource::StableVolumeId
+            && record
+                .identity_value
+                .as_deref()
+                .is_some_and(|value| !value.trim().is_empty());
+        if has_stable_identity
+            && record.identity_value.as_deref() != Some(volume.identity.value.as_str())
+        {
+            return Err(LibraryPathActionError::IdentityMismatch);
+        }
+        Ok(MarkerWrite {
+            mount_path: volume.mount_path.clone(),
+            record_id: record.id.clone(),
+            stable_id: volume.identity.value.clone(),
+        })
+    }
+
+    /// Commit an already-written collection marker (`prepared`): adopt the
+    /// stable id as the volume check (`CollectionMarker` identity source) and
+    /// persist the record. The caller wrote the marker file outside the
+    /// Library Session lock; this re-locates the active record, persists the
+    /// record change, updates the cached snapshot's marker id, and re-evaluates
+    /// availability.
+    pub fn commit_marker_opt_in(
+        &mut self,
+        root: &Path,
+        prepared: &MarkerWrite,
+        settings: &mut dyn SettingsStore,
+    ) -> Result<(), LibraryPathActionError> {
+        let Some(index) = self
+            .records
+            .iter()
+            .position(|record| !record.forgotten && record_matches_root(record, root))
+        else {
+            return Err(LibraryPathActionError::NotActive);
+        };
+        if self.records[index].kind != LibraryPathKind::Removable {
+            return Err(LibraryPathActionError::NotRemovable);
+        }
+        if self.records[index].id != prepared.record_id {
+            return Err(LibraryPathActionError::NotActive);
+        }
+        let previous = self.records.clone();
+        let policy = self.records[index].path_policy;
+        let record_id = self.records[index].id.clone();
+        {
+            let target = &mut self.records[index];
+            target.marker_opt_in = true;
+            target.identity_source = VolumeIdentitySource::CollectionMarker;
+            target.identity_value = Some(prepared.stable_id.clone());
+            target.label_confirmed = false;
+        }
+        if let Err(error) = settings.save_library_path_records(&self.records) {
+            self.records = previous;
+            return Err(LibraryPathActionError::Store(error));
+        }
+        // The cached snapshot now observes the marker just written, so the
+        // re-evaluation below sees it without calling the observer's snapshot
+        // on the UI thread.
+        if let Some(observed) = self
+            .snapshot
+            .volumes
+            .iter_mut()
+            .find(|candidate| paths_match(&candidate.mount_path, &prepared.mount_path, policy))
+        {
+            observed.marker_id = Some(record_id);
+        }
+        let snapshot = self.snapshot.clone();
+        self.apply_volume_snapshot(&snapshot, settings);
+        Ok(())
+    }
+
+    /// Enable or disable the opt-in collection marker for a Removable Library
+    /// Path.
+    ///
+    /// Enabling requires a mounted removable volume carrying a stable volume
+    /// identity; the stable id becomes the record's volume check
+    /// (`identity_value`) while `identity_source` becomes `CollectionMarker`,
+    /// and `<mount>/.riff-library` is written with the record id. Disabling
+    /// clears the opt-in and restores the stable-id identity source; the
+    /// existing marker file is left alone (riff never deletes user-visible
+    /// files on a volume). Nothing is ever written without this explicit call.
+    pub fn set_marker_opt_in(
+        &mut self,
+        root: &Path,
+        enabled: bool,
+        observer: &dyn VolumeObserver,
+        settings: &mut dyn SettingsStore,
+    ) -> Result<(), LibraryPathActionError> {
+        if enabled {
+            let prepared = self.prepare_marker_opt_in(root)?;
+            observer
+                .write_collection_marker(&prepared.mount_path, &prepared.record_id)
+                .map_err(|error| LibraryPathActionError::MarkerWrite(error.to_string()))?;
+            return self.commit_marker_opt_in(root, &prepared, settings);
+        }
+        let Some(index) = self
+            .records
+            .iter()
+            .position(|record| !record.forgotten && record_matches_root(record, root))
+        else {
+            return Err(LibraryPathActionError::NotActive);
+        };
+        if self.records[index].kind != LibraryPathKind::Removable {
+            return Err(LibraryPathActionError::NotRemovable);
+        }
+        let previous = self.records.clone();
+        {
+            let target = &mut self.records[index];
+            target.marker_opt_in = false;
+            if target.identity_source == VolumeIdentitySource::CollectionMarker {
+                target.identity_source = VolumeIdentitySource::StableVolumeId;
+            }
+        }
+        if let Err(error) = settings.save_library_path_records(&self.records) {
+            self.records = previous;
+            return Err(LibraryPathActionError::Store(error));
+        }
+        let snapshot = self.snapshot.clone();
+        self.apply_volume_snapshot(&snapshot, settings);
+        Ok(())
+    }
+
     /// Apply one observed volume snapshot to every active Library Path.
+    ///
+    /// Before deciding availability, each active record adopts the observed
+    /// volume's path identity policy when it differs, so a root recorded on
+    /// one OS is never permanently locked to that OS's case/normalization
+    /// rules; a changed policy is persisted (one record save, which also
+    /// recomputes affected `tracks.path_key` rows) through `settings` unless
+    /// the caller uses [`Self::apply_volume_snapshot_session`].
     ///
     /// This is the probe-driven edge of the fact-set: availability, readiness,
     /// `last_seen`, and the live watchers follow the pure
-    /// [`evaluate_availability`] decision without a manual rescan and without
-    /// writing the Application Store. An available root with a standing
-    /// `Enabled` (or retried `Warning`) Watch State is watched if it is not
-    /// already; a root whose volume left is unwatched while its Watch State
-    /// choice, record, and Store rows stand. `Enabled` roots on unavailable
-    /// volumes are never asked to start, so they do not degrade to `Warning`
-    /// and a volume that returns later starts following again. Forgotten
-    /// records are excluded from matching and are not watched.
-    pub fn apply_volume_snapshot(&mut self, snapshot: &VolumeSnapshot) {
+    /// [`evaluate_availability`] decision without a manual rescan. An
+    /// available root with a standing `Enabled` (or retried `Warning`) Watch
+    /// State is watched if it is not already; a root whose volume left is
+    /// unwatched while its Watch State choice, record, and Store rows stand.
+    /// `Enabled` roots on unavailable volumes are never asked to start, so
+    /// they do not degrade to `Warning` and a volume that returns later
+    /// starts following again. Forgotten records are excluded from matching
+    /// and are not watched.
+    pub fn apply_volume_snapshot(
+        &mut self,
+        snapshot: &VolumeSnapshot,
+        settings: &mut dyn SettingsStore,
+    ) {
+        if let Some(records) = self.apply_volume_snapshot_session(snapshot)
+            && let Err(error) = settings.save_library_path_records(&records)
+        {
+            tracing::warn!("Failed to save updated Library Path policies: {error}");
+        }
+    }
+
+    /// The session half of [`Self::apply_volume_snapshot`]: refresh observed
+    /// path policies and apply availability/readiness/watchers, returning the
+    /// updated record list when a policy changed and needs persisting. A
+    /// worker can call this under the session lock and save the returned
+    /// records after releasing it.
+    pub fn apply_volume_snapshot_session(
+        &mut self,
+        snapshot: &VolumeSnapshot,
+    ) -> Option<Vec<LibraryPathRecord>> {
         self.snapshot = snapshot.clone();
+        let mut policies_changed = false;
+        for record in &mut self.records {
+            if record.forgotten {
+                continue;
+            }
+            if let Some(policy) = observed_policy_for_record(record, snapshot)
+                && policy != record.path_policy
+            {
+                record.path_policy = policy;
+                policies_changed = true;
+            }
+        }
         // An explicit Locate pin stands only while the observed snapshot still
         // mounts that volume at the candidate path for an active record.
         self.relocation_candidates
@@ -1211,6 +1771,7 @@ impl LibraryPaths {
             self.watch_states.insert(root, verdict);
         }
         self.bump();
+        policies_changed.then(|| self.records.clone())
     }
 
     /// Clear Library: the collection data is gone, so no root may keep
@@ -1258,8 +1819,8 @@ impl LibraryPaths {
                 .iter()
                 .map(|path| {
                     let mut record = LibraryPathRecord::local(path.clone());
-                    record.id = record_id_for(path);
-                    record.path_policy = platform_default_policy();
+                    record.id = library_path_id_for(path);
+                    record.path_policy = self.default_policy;
                     record
                 })
                 .collect()
@@ -1268,7 +1829,7 @@ impl LibraryPaths {
         };
         for record in &mut records {
             if record.id.is_empty() {
-                record.id = record_id_for(&record.last_mount_path);
+                record.id = library_path_id_for(&record.last_mount_path);
             }
         }
         self.records = records;
@@ -1458,7 +2019,7 @@ impl LibraryPaths {
                     .records
                     .iter()
                     .find(|record| record.last_mount_path == root)
-                    .map_or_else(platform_default_policy, |record| record.path_policy);
+                    .map_or(self.default_policy, |record| record.path_policy);
                 is_within(&root.to_string_lossy(), &canonical_text, policy)
             })
             .cloned()
@@ -1486,25 +2047,22 @@ impl LibraryPaths {
     /// record to the new mount and policy, move its Watch State and
     /// Readiness slots, stop watching the old root, and re-evaluate the given
     /// observed volume snapshot so the watcher rebinds to the new mount when
-    /// the standing choice asks for one.
-    ///
-    /// The Application Store already committed the durable half in its one
-    /// relocation transaction, so nothing here writes path rows or records.
-    /// Only the Watch State map (which may record a watcher-start `Warning`
-    /// for the new mount) is persisted through `settings`.
-    fn apply_relocation_after_commit(
+    /// the standing choice asks for one. Returns the records needing a save
+    /// (when the snapshot refresh changed a policy) and the updated Watch
+    /// State map, so a worker can persist both after releasing the session
+    /// lock.
+    pub(crate) fn apply_relocation_after_commit_session(
         &mut self,
         draft: &RelocationDraft,
         snapshot: &VolumeSnapshot,
-        settings: &mut dyn SettingsStore,
-    ) {
+    ) -> (Option<Vec<LibraryPathRecord>>, HashMap<PathBuf, WatchState>) {
         let request = &draft.request;
         let Some(index) = self
             .records
             .iter()
             .position(|record| record.id == request.library_path_id && !record.forgotten)
         else {
-            return;
+            return (None, self.watch_states.clone());
         };
         let old_root = self.records[index].last_mount_path.clone();
         let watch = self
@@ -1527,15 +2085,38 @@ impl LibraryPaths {
             record
                 .identity_value
                 .clone_from(&draft.preview.volume_identity);
+            if record.identity_source == VolumeIdentitySource::RemovableLabel
+                && record.kind == LibraryPathKind::Removable
+            {
+                // Explicit confirmation of a label-only identity is what lets
+                // the confirmed label match the volume at this mount.
+                record.label_confirmed = true;
+            }
             record.last_seen = Some(SystemTime::now());
         }
         self.watch_states.insert(request.new_root.clone(), watch);
         self.statuses.remove(&request.new_root);
         self.sync_paths();
-        let observed = snapshot.clone();
-        self.apply_volume_snapshot(&observed);
-        self.save_watch_states(settings);
+        let records = self.apply_volume_snapshot_session(snapshot);
         self.bump();
+        (records, self.watch_states.clone())
+    }
+
+    fn apply_relocation_after_commit(
+        &mut self,
+        draft: &RelocationDraft,
+        snapshot: &VolumeSnapshot,
+        settings: &mut dyn SettingsStore,
+    ) {
+        let (records, watch_states) = self.apply_relocation_after_commit_session(draft, snapshot);
+        if let Some(records) = records
+            && let Err(error) = settings.save_library_path_records(&records)
+        {
+            tracing::warn!("Failed to save updated Library Path policies: {error}");
+        }
+        if let Err(error) = settings.save_watch_states(&watch_states) {
+            tracing::warn!("Failed to save watch states: {error}");
+        }
     }
 }
 
@@ -1576,6 +2157,100 @@ pub struct RelocationWork<'a> {
     pub playback: &'a PlaybackSession,
 }
 
+/// The app-layer half of a relocation preview request: everything known from
+/// the record and the cached volume snapshot, before any Store read. Built
+/// under the Library Session lock (cheap) and handed to the background
+/// relocation worker, which drops the lock before calling the Store.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RelocationPreviewJob {
+    /// The Library Path record id.
+    pub library_path_id: String,
+    /// The Library Path's user-facing label.
+    pub label: String,
+    /// The Store preview request.
+    pub request: RelocationRequest,
+    /// The candidate volume's observed identity value.
+    pub candidate_identity: String,
+}
+
+/// Build the Store preview request for active Library Path `id` to the
+/// observed volume at `candidate_root`. Pure over the session state: no Store
+/// read, no filesystem access, no lock held after return.
+///
+/// # Errors
+/// Returns [`RelocationError`] when the record is missing or forgotten, no
+/// observed volume is mounted at the candidate root, or that volume does not
+/// match the Library Path's kind or identity.
+pub fn relocation_preview_job(
+    paths: &LibraryPaths,
+    id: &str,
+    candidate_root: &Path,
+) -> Result<RelocationPreviewJob, RelocationError> {
+    let record = paths
+        .records
+        .iter()
+        .find(|record| record.id == id && !record.forgotten)
+        .ok_or_else(|| RelocationError::NotActive { id: id.to_owned() })?;
+    let volume = paths
+        .observed_volume_at(candidate_root, record.path_policy)
+        .ok_or_else(|| RelocationError::NoObservedVolume {
+            candidate: candidate_root.to_path_buf(),
+            label: record.label.clone(),
+        })?;
+    if !locatable_volume(record, volume) {
+        return Err(RelocationError::VolumeMismatch {
+            mount: volume.mount_path.clone(),
+            label: record.label.clone(),
+        });
+    }
+    let expected_identity = match record.kind {
+        LibraryPathKind::Removable => Some(volume.identity.value.clone()),
+        LibraryPathKind::Network if record.identity_value.is_some() => {
+            Some(volume.identity.value.clone())
+        }
+        LibraryPathKind::Local | LibraryPathKind::Network => None,
+    };
+    Ok(RelocationPreviewJob {
+        library_path_id: record.id.clone(),
+        label: record.label.clone(),
+        request: RelocationRequest {
+            library_path_id: record.id.clone(),
+            old_root: record.last_mount_path.clone(),
+            new_root: volume.mount_path.clone(),
+            old_policy: record.path_policy,
+            new_policy: volume.path_policy,
+            expected_identity,
+        },
+        candidate_identity: volume.identity.value.clone(),
+    })
+}
+
+/// Complete a preview job by reading the Store's read-only preview. No
+/// Library Session lock is held here.
+///
+/// # Errors
+/// Returns [`RelocationError::PreviewFailed`] when the Store refuses the
+/// preview.
+pub fn complete_relocation_preview(
+    store: &dyn RelocationPreviewStore,
+    job: &RelocationPreviewJob,
+) -> Result<RelocationDraft, RelocationError> {
+    let preview =
+        store
+            .preview_relocation(&job.request)
+            .map_err(|error| RelocationError::PreviewFailed {
+                label: job.label.clone(),
+                error,
+            })?;
+    Ok(RelocationDraft {
+        library_path_id: job.library_path_id.clone(),
+        label: job.label.clone(),
+        request: job.request.clone(),
+        preview,
+        candidate_identity: job.candidate_identity.clone(),
+    })
+}
+
 /// Build the relocation preview for active Library Path `id` to the observed
 /// volume at `candidate_root`.
 ///
@@ -1585,7 +2260,7 @@ pub struct RelocationWork<'a> {
 /// never qualifies a removable volume). The Store preview is read-only.
 ///
 /// # Errors
-/// Returns a user-facing message when the record is missing or forgotten, no
+/// Returns [`RelocationError`] when the record is missing or forgotten, no
 /// observed volume is mounted at the candidate root, that volume does not
 /// match the Library Path's kind or identity, or the Store refuses the
 /// preview.
@@ -1594,53 +2269,9 @@ pub fn build_relocation_preview(
     store: &dyn RelocationPreviewStore,
     id: &str,
     candidate_root: &Path,
-) -> Result<RelocationDraft, String> {
-    let record = paths
-        .records
-        .iter()
-        .find(|record| record.id == id && !record.forgotten)
-        .ok_or_else(|| format!("Library Path `{id}` is not an active registration"))?;
-    let volume = paths
-        .observed_volume_at(candidate_root, record.path_policy)
-        .ok_or_else(|| {
-            format!(
-                "No observed volume is mounted at {} for Library Path `{}`",
-                candidate_root.display(),
-                record.label
-            )
-        })?;
-    if !locatable_volume(record, volume) {
-        return Err(format!(
-            "The volume at {} does not match Library Path `{}`",
-            volume.mount_path.display(),
-            record.label
-        ));
-    }
-    let expected_identity = match record.kind {
-        LibraryPathKind::Removable => Some(volume.identity.value.clone()),
-        LibraryPathKind::Network if record.identity_value.is_some() => {
-            Some(volume.identity.value.clone())
-        }
-        LibraryPathKind::Local | LibraryPathKind::Network => None,
-    };
-    let request = RelocationRequest {
-        library_path_id: record.id.clone(),
-        old_root: record.last_mount_path.clone(),
-        new_root: volume.mount_path.clone(),
-        old_policy: record.path_policy,
-        new_policy: volume.path_policy,
-        expected_identity,
-    };
-    let preview = store
-        .preview_relocation(&request)
-        .map_err(|error| format!("Failed to preview relocation for {}: {error}", record.label))?;
-    Ok(RelocationDraft {
-        library_path_id: record.id.clone(),
-        label: record.label.clone(),
-        request,
-        preview,
-        candidate_identity: volume.identity.value.clone(),
-    })
+) -> Result<RelocationDraft, RelocationError> {
+    let job = relocation_preview_job(paths, id, candidate_root)?;
+    complete_relocation_preview(store, &job)
 }
 
 /// One collision rendered in user-facing words naming both spellings and the
@@ -1707,6 +2338,146 @@ pub fn confirm_block_reason(draft: &RelocationDraft, work: &RelocationWork<'_>) 
     None
 }
 
+/// Validate `draft` against the live Library Path state, the concurrent-work
+/// gate, and the fresh `snapshot`, returning the Store plan to commit.
+///
+/// Pure and cheap (reads session state and the snapshot only); a worker calls
+/// this under the Library Session lock, drops the lock, and commits the plan
+/// off the lock. Refuses without writing anything when the preview has
+/// collisions, the concurrent-work gate is blocked, the Library Path record
+/// or pinned candidate changed since the preview, or the fresh `snapshot` no
+/// longer shows the same selected volume (identity and path policy) at the
+/// candidate root.
+///
+/// # Errors
+/// Returns [`RelocationError`] naming the refusal or staleness reason.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one linear staleness validation walk naming each refusal reason"
+)]
+pub fn validate_relocation_confirmation(
+    paths: &LibraryPaths,
+    draft: &RelocationDraft,
+    work: &RelocationWork<'_>,
+    snapshot: &VolumeSnapshot,
+) -> Result<RelocationPlan, RelocationError> {
+    if !draft.preview.is_confirmable() {
+        return Err(RelocationError::NotConfirmable {
+            collisions: draft.preview.collisions.len(),
+        });
+    }
+    if let Some(reason) = confirm_block_reason(draft, work) {
+        return Err(RelocationError::Blocked(reason));
+    }
+    let Some(record) = paths
+        .records
+        .iter()
+        .find(|record| record.id == draft.library_path_id && !record.forgotten)
+        .cloned()
+    else {
+        return Err(RelocationError::Stale(format!(
+            "Relocation preview is stale: Library Path `{}` is no longer active",
+            draft.library_path_id
+        )));
+    };
+    let request = &draft.request;
+    if record.path_policy != request.old_policy
+        || !paths_match(
+            &record.last_mount_path,
+            &request.old_root,
+            record.path_policy,
+        )
+    {
+        return Err(RelocationError::Stale(format!(
+            "Relocation preview is stale: Library Path `{}` root or path policy changed since the preview",
+            record.label
+        )));
+    }
+    let marker_record =
+        record.marker_opt_in || record.identity_source == VolumeIdentitySource::CollectionMarker;
+    let identity_matches = if marker_record {
+        request
+            .expected_identity
+            .as_deref()
+            .is_none_or(|expected| expected == draft.candidate_identity)
+            && draft.preview.volume_identity.as_deref() == Some(draft.candidate_identity.as_str())
+    } else {
+        match (
+            record.identity_value.as_deref(),
+            request.expected_identity.as_deref(),
+        ) {
+            (Some(known), Some(expected)) => known == expected,
+            (known, None) => known == draft.preview.volume_identity.as_deref(),
+            (None, Some(_)) => true,
+        }
+    };
+    if !identity_matches {
+        return Err(RelocationError::Stale(format!(
+            "Relocation preview is stale: Library Path `{}` volume identity changed since the preview",
+            record.label
+        )));
+    }
+    let pinned = matches!(
+        paths.availability_by_id(&draft.library_path_id),
+        Some(Availability::RelocationPending {
+            candidate_path,
+            identity,
+        }) if paths_match(&candidate_path, &request.new_root, request.old_policy)
+            && identity == draft.candidate_identity
+    );
+    if !pinned {
+        return Err(RelocationError::Stale(format!(
+            "Relocation preview is stale: the selected mount {} is no longer pending for {}",
+            request.new_root.display(),
+            record.label
+        )));
+    }
+    let Some(volume) = snapshot
+        .volumes
+        .iter()
+        .find(|volume| paths_match(&volume.mount_path, &request.new_root, request.new_policy))
+    else {
+        return Err(RelocationError::Stale(format!(
+            "Relocation preview is stale: the selected volume is no longer mounted at {}",
+            request.new_root.display()
+        )));
+    };
+    if volume.identity.value != draft.candidate_identity {
+        return Err(RelocationError::Stale(format!(
+            "Relocation preview is stale: the selected volume at {} changed since the preview",
+            request.new_root.display()
+        )));
+    }
+    if marker_record {
+        if !marker_matches_record(&record, volume) {
+            return Err(RelocationError::Stale(format!(
+                "Relocation preview is stale: the collection marker at {} no longer matches {}",
+                request.new_root.display(),
+                record.label
+            )));
+        }
+    } else if record.kind == LibraryPathKind::Removable
+        && record.identity_source == VolumeIdentitySource::RemovableLabel
+        && !locatable_volume(&record, volume)
+    {
+        return Err(RelocationError::Stale(format!(
+            "Relocation preview is stale: the label volume at {} no longer matches {}",
+            request.new_root.display(),
+            record.label
+        )));
+    }
+    if volume.path_policy != request.new_policy {
+        return Err(RelocationError::Stale(format!(
+            "Relocation preview is stale: the selected volume's path policy at {} changed since the preview",
+            request.new_root.display()
+        )));
+    }
+    Ok(RelocationPlan::from_preview(
+        &draft.preview,
+        request.clone(),
+    ))
+}
+
 /// Confirm `draft`, applying its relocation to the Application Store as one
 /// transaction and then moving the session's Library Path record, readiness,
 /// Watch State, and watcher to the new mount.
@@ -1720,8 +2491,8 @@ pub fn confirm_block_reason(draft: &RelocationDraft, work: &RelocationWork<'_>) 
 /// preview also refuses and leaves every row untouched.
 ///
 /// # Errors
-/// Returns a user-facing refusal or failure message; on any error the Store
-/// and the Library Path session state are unchanged.
+/// Returns [`RelocationError`]; on any error the Store and the Library Path
+/// session state are unchanged.
 pub fn confirm_relocation(
     paths: &mut LibraryPaths,
     store: &mut dyn RelocationPreviewStore,
@@ -1729,96 +2500,11 @@ pub fn confirm_relocation(
     draft: &RelocationDraft,
     work: &RelocationWork<'_>,
     snapshot: &VolumeSnapshot,
-) -> Result<RelocationResult, String> {
-    if !draft.preview.is_confirmable() {
-        return Err(format!(
-            "Relocation is blocked by {} collision(s); resolve them before confirming",
-            draft.preview.collisions.len()
-        ));
-    }
-    if let Some(reason) = confirm_block_reason(draft, work) {
-        return Err(reason);
-    }
-    let Some(record) = paths
-        .records
-        .iter()
-        .find(|record| record.id == draft.library_path_id && !record.forgotten)
-        .cloned()
-    else {
-        return Err(format!(
-            "Relocation preview is stale: Library Path `{}` is no longer active",
-            draft.library_path_id
-        ));
-    };
-    let request = &draft.request;
-    if record.path_policy != request.old_policy
-        || !paths_match(
-            &record.last_mount_path,
-            &request.old_root,
-            record.path_policy,
-        )
-    {
-        return Err(format!(
-            "Relocation preview is stale: Library Path `{}` root or path policy changed since the preview",
-            record.label
-        ));
-    }
-    let identity_matches = match (
-        record.identity_value.as_deref(),
-        request.expected_identity.as_deref(),
-    ) {
-        (Some(known), Some(expected)) => known == expected,
-        (known, None) => known == draft.preview.volume_identity.as_deref(),
-        (None, Some(_)) => true,
-    };
-    if !identity_matches {
-        return Err(format!(
-            "Relocation preview is stale: Library Path `{}` volume identity changed since the preview",
-            record.label
-        ));
-    }
-    let pinned = matches!(
-        paths.availability_by_id(&draft.library_path_id),
-        Some(Availability::RelocationPending {
-            candidate_path,
-            identity,
-        }) if paths_match(&candidate_path, &request.new_root, request.old_policy)
-            && identity == draft.candidate_identity
-    );
-    if !pinned {
-        return Err(format!(
-            "Relocation preview is stale: the selected mount {} is no longer pending for {}",
-            request.new_root.display(),
-            record.label
-        ));
-    }
-    let Some(volume) = snapshot
-        .volumes
-        .iter()
-        .find(|volume| paths_match(&volume.mount_path, &request.new_root, request.new_policy))
-    else {
-        return Err(format!(
-            "Relocation preview is stale: the selected volume is no longer mounted at {}",
-            request.new_root.display()
-        ));
-    };
-    if volume.identity.value != draft.candidate_identity {
-        return Err(format!(
-            "Relocation preview is stale: the selected volume at {} changed since the preview",
-            request.new_root.display()
-        ));
-    }
-    if volume.path_policy != request.new_policy {
-        return Err(format!(
-            "Relocation preview is stale: the selected volume's path policy at {} changed since the preview",
-            request.new_root.display()
-        ));
-    }
-
-    let plan = RelocationPlan::from_preview(&draft.preview, request.clone());
+) -> Result<RelocationResult, RelocationError> {
+    let plan = validate_relocation_confirmation(paths, draft, work, snapshot)?;
     let result = store
         .commit_relocation(&plan)
-        .map_err(|error| format!("Relocation failed: {error}"))?;
+        .map_err(RelocationError::Store)?;
     paths.apply_relocation_after_commit(draft, snapshot, settings);
     Ok(result)
 }

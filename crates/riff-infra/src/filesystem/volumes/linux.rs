@@ -17,6 +17,7 @@ use riff_library::domain::volume::{
 use super::convert::{
     LINUX_DEFAULT_POLICY, is_network_filesystem, is_optical_filesystem, is_pseudo_filesystem,
     non_empty, normalize_uuid, options_read_only, policy_from_mount_options,
+    read_collection_marker,
 };
 
 /// One parsed `/proc/mounts` entry, before resolving disk identity.
@@ -294,9 +295,10 @@ pub(super) fn observe() -> std::io::Result<Vec<ObservedVolume>> {
             label,
             removable,
         };
-        let Some(volume) = convert_linux_mount(&native) else {
+        let Some(mut volume) = convert_linux_mount(&native) else {
             continue;
         };
+        volume.marker_id = read_collection_marker(&volume.mount_path);
         if let Some(existing) = volumes
             .iter_mut()
             .find(|existing| existing.mount_path == volume.mount_path)

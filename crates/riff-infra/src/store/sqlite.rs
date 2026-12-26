@@ -57,7 +57,7 @@ use riff_persistence::store::{
     LibraryMutationStore, LibraryPathKind, LibraryPathRecord, LibraryQueryStore, Page,
     PlaylistEntry, PlaylistStore, ReplayGainWrite, RuleTree, ScalarSettings, Settings,
     SettingsStore, SmartPlaylistTree, SortDirection, StoreChanged, StoreGeneration,
-    StoreMigrations, TrackListOrder, VolumeIdentitySource, WatchState,
+    StoreMigrations, TrackListOrder, VolumeIdentitySource, WatchState, library_path_id_for,
 };
 use riff_persistence::sync::MutexExt;
 use riff_persistence::track::{
@@ -71,6 +71,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use super::field_columns::{is_genre_set, picker_column};
 use super::migrations::embedded_migrations;
 use super::rule_sql::{self, Bound, Predicate};
+use crate::filesystem::volumes::platform_default_policy;
 
 /// Location of the Application Store database file: `riff.sqlite3` in the
 /// data-local directory, mirroring where the legacy JSON files lived.
@@ -86,36 +87,6 @@ pub fn default_store_path() -> Result<std::path::PathBuf, StoreError> {
                 "no data-local directory is available on this platform".to_string(),
             )
         })
-}
-
-/// The path identity policy a Local Volume is assumed to have when no volume
-/// observation has supplied one yet. Windows and macOS volumes are
-/// case-insensitive by default (macOS volumes are also normalization-
-/// insensitive); other platforms compare exact bytes.
-///
-/// This is the adapter's platform fact, deliberately absent from the pure
-/// path identity domain module: the stored record remains the authority
-/// once its observed policy is written.
-#[must_use]
-pub fn platform_default_policy() -> PathIdentityPolicy {
-    #[cfg(target_os = "windows")]
-    {
-        PathIdentityPolicy {
-            case_insensitive: true,
-            unicode_normalizing: false,
-        }
-    }
-    #[cfg(target_os = "macos")]
-    {
-        PathIdentityPolicy {
-            case_insensitive: true,
-            unicode_normalizing: true,
-        }
-    }
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-    {
-        PathIdentityPolicy::DEFAULT
-    }
 }
 
 /// The comparison key for a raw path under `policy`. Internal helper so the
@@ -236,7 +207,8 @@ pub(crate) fn folder_membership_params(
 /// The columns every Library Path record read selects, in
 /// [`library_path_record_from_row`] order.
 const LIBRARY_PATH_RECORD_COLUMNS: &str = "id, label, last_mount_path, path_in_volume, \
-    kind, identity_source, identity_value, policy_bits, last_seen_nanos, forgotten";
+    kind, identity_source, identity_value, policy_bits, last_seen_nanos, forgotten, \
+    marker_opt_in, label_confirmed";
 
 /// Read every Library Path record row in registration (`position`) order.
 pub(crate) fn load_library_path_records(
@@ -289,6 +261,8 @@ fn backfill_orphan_library_paths(
             path_policy: platform_default_policy(),
             last_seen: None,
             forgotten: false,
+            marker_opt_in: false,
+            label_confirmed: false,
         });
     }
     Ok(())
@@ -311,6 +285,8 @@ fn library_path_record_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Lib
         path_policy: PathIdentityPolicy::from_bits(policy_bits_from_i64(row.get(7)?)),
         last_seen: last_seen_nanos.map(system_time_from_nanos),
         forgotten: forgotten != 0,
+        marker_opt_in: row.get::<_, i64>(10)? != 0,
+        label_confirmed: row.get::<_, i64>(11)? != 0,
     })
 }
 
@@ -810,12 +786,11 @@ impl SqliteStore {
             return Ok(0);
         }
         let mut updated = 0;
+        let mut update = conn.prepare_cached("UPDATE tracks SET path_key = ?1 WHERE rowid = ?2")?;
         {
             let mut select = conn.prepare_cached(&format!(
                 "SELECT rowid, path, path_key FROM tracks WHERE {PATH_KEY_MEMBERSHIP_SQL}"
             ))?;
-            let mut update =
-                conn.prepare_cached("UPDATE tracks SET path_key = ?1 WHERE rowid = ?2")?;
             for root_raw in affected {
                 let old_policy = policy_for_path_in_records(old, &root_raw);
                 let params = membership_params_for_policy(&root_raw, old_policy);
@@ -838,16 +813,40 @@ impl SqliteStore {
                 }
             }
         }
+        // A policy change can relax or tighten comparison rules: a Track whose
+        // stored spelling differed from the root under the old policy may only
+        // become (or stop being) a member under the new one, so the indexed
+        // old-policy selection above cannot find it. Recompute every Track's
+        // key under the new records when any policy changed; unchanged keys
+        // are skipped, so only affected rows are written.
+        let any_policy_changed = old.iter().any(|old_record| {
+            new.iter().any(|new_record| {
+                old_record.id == new_record.id && old_record.path_policy != new_record.path_policy
+            })
+        });
+        if any_policy_changed {
+            let rows: Vec<(i64, String, String)> = {
+                let mut select = conn.prepare_cached("SELECT rowid, path, path_key FROM tracks")?;
+                select
+                    .query_map([], |row| {
+                        Ok((
+                            row.get::<_, i64>(0)?,
+                            row.get::<_, String>(1)?,
+                            row.get::<_, String>(2)?,
+                        ))
+                    })?
+                    .collect::<rusqlite::Result<_>>()?
+            };
+            for (rowid, path, current_key) in rows {
+                let new_policy = policy_for_path_in_records(new, &path);
+                let new_key = path_key_for(&path, new_policy);
+                if new_key != current_key {
+                    update.execute(rusqlite::params![new_key, rowid])?;
+                    updated += 1;
+                }
+            }
+        }
         Ok(updated)
-    }
-
-    /// A deterministic stable local id for a record saved without one, keyed
-    /// by its raw mount path. Existing ids are never regenerated.
-    fn fresh_record_id(raw: &str) -> String {
-        use std::hash::{Hash, Hasher};
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        raw.hash(&mut hasher);
-        format!("lp-{:016x}", hasher.finish())
     }
 
     /// Fill in missing ids for records about to be written: an unchanged raw
@@ -878,7 +877,7 @@ impl SqliteStore {
                 record.id = previous;
             }
             if record.id.is_empty() {
-                record.id = Self::fresh_record_id(&record.last_mount_path.to_string_lossy());
+                record.id = library_path_id_for(&record.last_mount_path);
             }
             let base = record.id.clone();
             let mut suffix = 1_u32;
@@ -904,8 +903,9 @@ impl SqliteStore {
         let mut insert_record = conn.prepare_cached(
             "INSERT INTO library_path_records(
                 id, label, last_mount_path, path_in_volume, kind, identity_source,
-                identity_value, policy_bits, last_seen_nanos, forgotten, position
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                identity_value, policy_bits, last_seen_nanos, forgotten, position,
+                marker_opt_in, label_confirmed
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
         )?;
         let mut insert_path = conn.prepare_cached("INSERT INTO library_paths(path) VALUES (?1)")?;
         for (index, record) in prepared.iter().enumerate() {
@@ -922,6 +922,8 @@ impl SqliteStore {
                 record.last_seen.map(nanos_from_system_time),
                 i64::from(record.forgotten),
                 i64::try_from(index).unwrap_or(i64::MAX),
+                i64::from(record.marker_opt_in),
+                i64::from(record.label_confirmed),
             ])?;
             if !record.forgotten {
                 insert_path.execute([&path_text])?;

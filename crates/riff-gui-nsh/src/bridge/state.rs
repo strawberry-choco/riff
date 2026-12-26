@@ -29,6 +29,31 @@ use crate::model::{
 use crate::screens::smart_playlists::rules::{RuleProblem, SmartDraft};
 use crate::theme::Palette;
 
+/// The relocation job currently in flight on the background relocation
+/// worker, so the Settings page can show `Preparing preview…`/`Relocating…`
+/// while the job runs and ignore a stale outcome for a cancelled preview.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RelocationPending {
+    /// A preview is being computed for this Library Path record.
+    Preview {
+        /// The Library Path record id the preview was requested for.
+        library_path_id: String,
+    },
+    /// A confirmation is being committed.
+    Confirm,
+}
+
+impl RelocationPending {
+    /// The user-facing pending sentence.
+    #[must_use]
+    pub fn message(&self) -> &'static str {
+        match self {
+            Self::Preview { .. } => "Preparing preview\u{2026}",
+            Self::Confirm => "Relocating\u{2026}",
+        }
+    }
+}
+
 /// The number of typed notices the signal's history keeps. The notices
 /// signal carries the recent history (the plan's `Signal<Vec<NoticePayload>>`);
 /// N5's toast surface reads the newest entries off it.
@@ -444,6 +469,10 @@ pub struct UiState {
     /// The open relocation preview, kept until the listener confirms or
     /// cancels it.
     pub library_relocation: Signal<Option<RelocationDraftView>>,
+    /// The relocation job in flight on the background worker, if any.
+    pub library_relocation_pending: Signal<Option<RelocationPending>>,
+    /// The Network identity text draft in Diagnostics.
+    pub library_network_identity_draft: Signal<String>,
     /// The Library Path row whose Diagnostics block is open.
     pub library_diagnostics: Signal<Option<String>>,
     /// The thumbnail cache clear's settled outcome, and the `ReplayGain`
@@ -585,6 +614,8 @@ impl UiState {
             library_locate_row: signal(None),
             library_locate_candidates: signal(Arc::from([])),
             library_relocation: signal(None),
+            library_relocation_pending: signal(None),
+            library_network_identity_draft: signal(String::new()),
             library_diagnostics: signal(None),
             cache_status: signal(None),
             pass_progress: signal((0, 0)),

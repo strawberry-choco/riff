@@ -68,6 +68,11 @@ pub struct TrackRowView {
     /// this `false`; the marker's proof is a synthetic row (recorded in the
     /// N6 trail). Playlists' dangling entries light it for real at N10.
     pub missing: bool,
+    /// A Track whose Library Path is not currently Available (offline volume,
+    /// relocation pending, or conflict), painted as an Offline marker before
+    /// any failed playback attempt. Resolved from the Library Session's
+    /// cached availability, never a Store read.
+    pub offline: bool,
 }
 
 impl TrackRowView {
@@ -90,6 +95,7 @@ impl TrackRowView {
             // A row that resolved to a store row is present by definition;
             // the marker is a dangling entry's, and its caller sets it.
             missing: false,
+            offline: false,
         }
     }
 
@@ -122,8 +128,22 @@ impl TrackRowView {
             file_path: String::new(),
             format: String::new(),
             missing,
+            offline: false,
         }
     }
+}
+
+/// One row's display facts with its Library Path availability resolved from
+/// the Library Session's cached availability decisions: a Track under a
+/// non-Available Library Path is marked Offline before any playback attempt.
+#[must_use]
+pub fn track_row_of(model: Stored<UiModel>, track: &Track, index: usize) -> TrackRowView {
+    let mut row = TrackRowView::of(track, index);
+    row.offline = model.with(|m| {
+        let library = m.rt.library.lock_or_recover();
+        !library.library_paths.is_path_available(&track.file_path)
+    });
+    row
 }
 
 /// The column set a listing's rows show — one anatomy, the cells the listing
@@ -597,6 +617,9 @@ fn composed_label(row: &TrackRowView, mode: RowMode, playing: bool) -> String {
     if row.missing {
         parts.push("missing".to_owned());
     }
+    if row.offline {
+        parts.push("offline".to_owned());
+    }
     parts.join(", ")
 }
 
@@ -616,24 +639,35 @@ fn tail(
     missing: impl Fn() -> TrackRowView + Clone + 'static,
     duration: impl Fn() -> TrackRowView + Clone + 'static,
 ) -> impl IntoElement {
-    let missing_margin = {
+    let marker_margin = {
         let missing = missing.clone();
         move || {
-            if missing().missing {
+            if missing().missing || missing().offline {
                 px(tokens::SPACE_SM)
             } else {
                 px(0.0)
             }
         }
     };
+    let missing_marker_facts = missing.clone();
+    let offline_marker_facts = missing;
     view()
         .flex_row()
         .items_center()
         .child(
-            view().mr(missing_margin).child(
+            view().mr(marker_margin.clone()).child(
                 when(
-                    move || missing().missing,
+                    move || missing_marker_facts().missing,
                     move || missing_marker(palette).into_element(),
+                )
+                .otherwise(|| view().into_element()),
+            ),
+        )
+        .child(
+            view().mr(marker_margin).child(
+                when(
+                    move || offline_marker_facts().offline,
+                    move || offline_marker(palette).into_element(),
                 )
                 .otherwise(|| view().into_element()),
             ),
@@ -750,6 +784,15 @@ fn missing_marker(palette: Signal<crate::theme::Palette>) -> impl IntoElement {
         .test_id("row-missing")
 }
 
+/// The offline marker: a compact label naming why a Track cannot play right
+/// now (its Library Path volume is not connected).
+fn offline_marker(palette: Signal<crate::theme::Palette>) -> impl IntoElement {
+    text("Offline")
+        .role_label()
+        .text_color(move || palette.get().ink_3)
+        .test_id("track-offline")
+}
+
 /// The playing marker: the glyph the egui row paints on the track currently
 /// loaded in the player, brand-tinted like the egui row's label. Text, for
 /// the same reason the cover placeholder is: a recycled cell rebuilds it on
@@ -795,6 +838,7 @@ mod tests {
             file_path: format!("/music/{index}.wav"),
             format: "WAV".to_owned(),
             missing: false,
+            offline: false,
         }
     }
 

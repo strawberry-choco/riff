@@ -15,6 +15,7 @@
 //! search field's real input focus (mod+k) has no headless text surface.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -1463,7 +1464,7 @@ fn the_shell_restores_the_persisted_frame_at_launch() {
 // --- The N6 list and inspector probes ---------------------------------------
 
 use riff_backend::app::traits::{DecodedCover, RequestedSize};
-use riff_gui_nsh::components::track_row::{RowMode, TrackRowView, row_of};
+use riff_gui_nsh::components::track_row::{RowMode, TrackRowView, row_of, track_row_of};
 use riff_gui_nsh::screens::library::list::{PREFETCH_LOOKAHEAD, PREFETCH_LOOKBACK};
 use riff_gui_nsh::shell::Focus;
 
@@ -1848,6 +1849,14 @@ pub(crate) fn ActionsProbeApp() -> impl IntoElement {
 /// draw a caller's own display model — only the ports a row's bindings touch
 /// (the favorite write's transport, the covers service, the tray).
 fn row_probe_runtime() -> UiModel {
+    row_probe_runtime_with(Arc::new(Mutex::new(
+        riff_backend::app::state::LibrarySession::default(),
+    )))
+}
+
+fn row_probe_runtime_with(
+    library: Arc<Mutex<riff_backend::app::state::LibrarySession>>,
+) -> UiModel {
     let playback = Arc::new(Mutex::new(PlaybackSession::default()));
     let (cmd_tx, cmd_rx) = unbounded::<PlaybackCommand>();
     spawn_command_applier(cmd_rx, Arc::clone(&playback), Vec::new());
@@ -1871,9 +1880,7 @@ fn row_probe_runtime() -> UiModel {
     UiModel::new(
         AppRuntime {
             playback,
-            library: Arc::new(Mutex::new(
-                riff_backend::app::state::LibrarySession::default(),
-            )),
+            library,
             backend_events,
             ui_transport: Box::new(ChannelTransport::new(cmd_tx)),
             tray_transport: ChannelTransport::new(unbounded().0),
@@ -1907,6 +1914,7 @@ pub(crate) fn MissingRowProbeApp() -> impl IntoElement {
     let model = stored(row_probe_runtime());
     let state = model.with(|m| m.signals());
     let facts = || TrackRowView {
+        offline: false,
         index: 0,
         id: TrackId("/music/gone.wav".to_owned()),
         title: "Ghost Track".to_owned(),
@@ -1939,6 +1947,7 @@ pub(crate) fn RowModesProbeApp() -> impl IntoElement {
     let model = stored(row_probe_runtime());
     let state = model.with(|m| m.signals());
     let facts = |index: usize| TrackRowView {
+        offline: false,
         index,
         id: TrackId(format!("/music/row-{index}.wav")),
         title: "Probe Track".to_owned(),
@@ -1977,6 +1986,134 @@ pub(crate) fn RowModesProbeApp() -> impl IntoElement {
                 .test_id("row-duplicate")
                 .child(row(RowMode::Duplicate, 0)),
         )
+}
+
+/// The runtime the offline-row probe mounts: two Local Library Paths, one
+/// with an observed volume (available) and one without (offline), so a row's
+/// offline marker is resolved from the Library Session's cached availability.
+fn offline_row_probe_model() -> Stored<UiModel> {
+    let library = Arc::new(Mutex::new(
+        riff_backend::app::state::LibrarySession::default(),
+    ));
+    {
+        let mut session = library.lock_or_recover();
+        let available =
+            riff_backend::app::store::LibraryPathRecord::local(PathBuf::from("/mnt/available"));
+        let unavailable =
+            riff_backend::app::store::LibraryPathRecord::local(PathBuf::from("/mnt/offline"));
+        session
+            .library_paths
+            .hydrate(&riff_backend::app::store::Settings {
+                library_path_records: vec![available, unavailable],
+                ..Default::default()
+            });
+        let snapshot = riff_backend::app::traits::VolumeSnapshot {
+            volumes: vec![riff_backend::app::traits::ObservedVolume::new(
+                PathBuf::from("/mnt/available"),
+                riff_backend::app::traits::VolumeKind::Local,
+                riff_backend::app::traits::VolumeIdentity::new(
+                    riff_backend::app::traits::VolumeIdentitySource::LocalPath,
+                    "/mnt/available",
+                ),
+                riff_persistence::path_identity::PathIdentityPolicy::DEFAULT,
+            )],
+        };
+        let mut settings = MockSettingsStore::default();
+        session
+            .library_paths
+            .apply_volume_snapshot(&snapshot, &mut settings);
+    }
+    stored(row_probe_runtime_with(library))
+}
+
+fn offline_probe_track(path: &str) -> Track {
+    Track::fresh_scan(
+        TrackId(path.to_owned()),
+        PathBuf::from(path),
+        riff_backend::domain::TrackMetadata {
+            title: Some("Probe Track".to_owned()),
+            artist: Some("Probe Artist".to_owned()),
+            album: Some("Probe Album".to_owned()),
+            album_artist: Some("Probe Artist".to_owned()),
+            ..Default::default()
+        },
+        Some(Duration::from_secs(60)),
+        Some(44_100),
+        Some(2),
+        None,
+    )
+}
+
+/// The offline-row probe: one Track under the available Library Path and one
+/// under the unavailable Library Path, both drawn through the shared row
+/// anatomy so the Offline marker is the row's own state.
+#[component]
+pub(crate) fn OfflineRowProbeApp() -> impl IntoElement {
+    let model = offline_row_probe_model();
+    let state = model.with(|m| m.signals());
+    let offline_facts = move || {
+        let track = offline_probe_track("/mnt/offline/song.flac");
+        track_row_of(model, &track, 0)
+    };
+    let available_facts = move || {
+        let track = offline_probe_track("/mnt/available/song.flac");
+        track_row_of(model, &track, 0)
+    };
+    view()
+        .flex_1()
+        .flex_col()
+        .p(px(8.0))
+        .child(view().test_id("offline-row").child(row_of(
+            model,
+            state,
+            RowMode::Library,
+            0,
+            offline_facts,
+            Focus::OFF,
+        )))
+        .child(view().test_id("available-row").child(row_of(
+            model,
+            state,
+            RowMode::Library,
+            0,
+            available_facts,
+            Focus::OFF,
+        )))
+}
+
+fn offline_row_desktop() -> EngineConfig {
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<OfflineRowProbeApp>());
+    config.environment.os = nsh_core::platform::Os::Windows;
+    config.viewport = size(px(1280.0), px(800.0));
+    config
+}
+
+#[test]
+fn track_under_unavailable_library_path_shows_offline_before_playback() {
+    let mut app = Headless::start(offline_row_desktop()).unwrap();
+    app.wait_for("id:offline-row").unwrap();
+    app.wait_for("id:offline-row >> id:track-offline").unwrap();
+    assert_eq!(
+        app.screen()
+            .count("id:offline-row >> id:track-offline")
+            .unwrap(),
+        1,
+        "the Track under the unavailable Library Path paints Offline"
+    );
+    assert_eq!(
+        app.screen()
+            .count("id:available-row >> id:track-offline")
+            .unwrap(),
+        0,
+        "a Track under an available Library Path paints no Offline marker"
+    );
+    assert!(
+        app.screen()
+            .texts()
+            .iter()
+            .any(|text| text.contains("Offline")),
+        "the Offline wording is visible"
+    );
 }
 
 // --- The N6 tests -----------------------------------------------------------

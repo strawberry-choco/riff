@@ -67,6 +67,8 @@ fn removable_record(id: &str, root: &str, identity: &str) -> LibraryPathRecord {
         path_policy: PathIdentityPolicy::DEFAULT,
         last_seen: None,
         forgotten: false,
+        marker_opt_in: false,
+        label_confirmed: false,
     }
 }
 
@@ -100,11 +102,12 @@ fn session_with(
 
 fn apply_snapshot(session: &Arc<Mutex<LibrarySession>>, observer: &FakeVolumeObserver) {
     let snapshot = observer.snapshot();
+    let mut settings = crate::mocks::MockSettingsStore::default();
     session
         .lock()
         .unwrap()
         .library_paths
-        .apply_volume_snapshot(&snapshot);
+        .apply_volume_snapshot(&snapshot, &mut settings);
 }
 
 fn track(path: &str, title: &str) -> Track {

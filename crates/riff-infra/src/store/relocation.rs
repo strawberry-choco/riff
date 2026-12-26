@@ -68,7 +68,7 @@ use riff_persistence::errors::StoreError;
 use riff_persistence::path_identity::PathIdentityPolicy;
 use riff_persistence::store::{
     LibraryPathRecord, PathRewrite, RelocationCollision, RelocationPlan, RelocationPreview,
-    RelocationPreviewStore, RelocationRequest, RelocationResult,
+    RelocationPreviewStore, RelocationRequest, RelocationResult, VolumeIdentitySource,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -296,15 +296,19 @@ fn commit_relocation_in_tx(
     let record_root_text = record.last_mount_path.to_string_lossy().into_owned();
     let old_root_key = path_key_for(&record_root_text, record.path_policy);
     let now = now_nanos();
+    let label_confirmed =
+        record.label_confirmed || record.identity_source == VolumeIdentitySource::RemovableLabel;
     conn.execute(
         "UPDATE library_path_records
-         SET last_mount_path = ?1, policy_bits = ?2, identity_value = ?3, last_seen_nanos = ?4
-         WHERE id = ?5",
+         SET last_mount_path = ?1, policy_bits = ?2, identity_value = ?3, last_seen_nanos = ?4,
+             label_confirmed = ?5
+         WHERE id = ?6",
         params![
             new_root_text.as_str(),
             i64::from(request.new_policy.bits()),
             plan.volume_identity.as_deref(),
             now,
+            i64::from(label_confirmed),
             request.library_path_id.as_str(),
         ],
     )?;
@@ -389,8 +393,14 @@ fn validate_relocation_plan(
                 format_identity(plan.volume_identity.as_deref())
             ));
         }
+        // A collection-marker record keeps its marker pairing as the primary
+        // identity, so a volume UUID change (partition rebuild) may update the
+        // stored stable id at confirmation. Every other removable identity
+        // must still match the stored value.
+        let marker_identity = record.identity_source == VolumeIdentitySource::CollectionMarker;
         if let Some(known) = record.identity_value.as_deref()
             && known != expected
+            && !marker_identity
         {
             return Err(format!(
                 "candidate volume identity `{expected}` at `{new_root}` does not match Library Path `{}` registered volume identity `{known}` for relocation from `{old_root}`",
@@ -726,6 +736,7 @@ pub(crate) fn preview_relocation_in_tx(
     let old_root_text = request.old_root.to_string_lossy().into_owned();
     let new_root_text = request.new_root.to_string_lossy().into_owned();
     let record_root_text = record.last_mount_path.to_string_lossy().into_owned();
+    let same_root_noop = old_root_text == new_root_text && old_policy == new_policy;
 
     if request.old_policy != old_policy {
         return Err(StoreError::InvalidOperation(format!(
@@ -744,8 +755,12 @@ pub(crate) fn preview_relocation_in_tx(
 
     // Affected Tracks: every row whose derived key lies within the old root
     // under the record's policy. Indexed through `idx_tracks_path_key`; no
-    // raw path matching participates in selection.
-    let stored_paths: Vec<String> = {
+    // raw path matching participates in selection. A same-root confirmation
+    // under the same policy (a label/marker identity confirmation) rewrites
+    // no rows at all: the plan carries an empty rewrite map and zero counts.
+    let stored_paths: Vec<String> = if same_root_noop {
+        Vec::new()
+    } else {
         let mut stmt = conn
             .prepare_cached(&format!(
                 "SELECT path FROM tracks WHERE {PATH_KEY_MEMBERSHIP_SQL} ORDER BY path"
@@ -786,10 +801,17 @@ pub(crate) fn preview_relocation_in_tx(
         .map(|(from, to)| (from.as_str(), to.as_str()))
         .collect();
 
-    let playlist_entry_count = count_playlist_entries(conn, &params)?;
-    let fingerprint_count = count_rows_in_root(conn, "track_fingerprints", &params)?;
-    let fidelity_count = count_rows_in_root(conn, "track_fidelity", &params)?;
-    let affected_edges = select_affected_edges(conn, &params)?;
+    let (playlist_entry_count, fingerprint_count, fidelity_count, affected_edges) =
+        if same_root_noop {
+            (0, 0, 0, Vec::new())
+        } else {
+            (
+                count_playlist_entries(conn, &params)?,
+                count_rows_in_root(conn, "track_fingerprints", &params)?,
+                count_rows_in_root(conn, "track_fidelity", &params)?,
+                select_affected_edges(conn, &params)?,
+            )
+        };
     let duplicate_edge_count = affected_edges.len();
 
     let mut collisions = Vec::new();

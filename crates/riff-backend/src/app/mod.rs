@@ -7,6 +7,7 @@ pub mod library_paths;
 pub mod pass_service;
 pub mod playlist_name;
 pub mod preferences;
+pub mod relocation_service;
 pub mod state;
 pub mod store;
 pub mod tag_edit_service;

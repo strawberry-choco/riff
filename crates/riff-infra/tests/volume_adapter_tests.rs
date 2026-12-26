@@ -775,3 +775,29 @@ fn smoke_system_volume_observer_prints_snapshot_and_changes() {
         std::thread::sleep(std::time::Duration::from_millis(250));
     }
 }
+
+#[test]
+fn collection_marker_file_is_read_trimmed_best_effort_and_never_created_by_reading() {
+    let dir = tempfile::tempdir().unwrap();
+    let mount = dir.path().join("volume");
+    std::fs::create_dir_all(&mount).unwrap();
+    assert_eq!(
+        riff_infra::filesystem::volumes::convert::read_collection_marker(&mount),
+        None,
+        "an absent marker file reads as no marker"
+    );
+    assert!(
+        !mount.join(".riff-library").exists(),
+        "reading never creates a marker file"
+    );
+    std::fs::write(mount.join(".riff-library"), "  lp-record-7 \n").unwrap();
+    assert_eq!(
+        riff_infra::filesystem::volumes::convert::read_collection_marker(&mount).as_deref(),
+        Some("lp-record-7"),
+        "the marker id is trimmed"
+    );
+    assert_eq!(
+        riff_infra::filesystem::volumes::convert::marker_id_from_text(Some(" \n ")),
+        None
+    );
+}

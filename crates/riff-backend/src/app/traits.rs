@@ -16,7 +16,7 @@ pub use riff_library::app::traits::{
 };
 
 pub use riff_library::domain::volume::{
-    LibraryPathKind, ObservedVolume, VolumeChangeEvent, VolumeIdentity, VolumeIdentitySource,
-    VolumeKind, VolumeSnapshot,
+    LibraryPathKind, ObservedVolume, PathIdentityPolicy, VolumeChangeEvent, VolumeIdentity,
+    VolumeIdentitySource, VolumeKind, VolumeSnapshot,
 };
 pub use riff_library::infra::ports::{FidelityInspector, Spectrogram, TrackInspection};

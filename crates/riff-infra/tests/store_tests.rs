@@ -41,12 +41,13 @@ fn test_store_fresh_start_creates_file_and_applies_initial_migration_once() {
     //   + v27 (the fidelity passport table and right-tab active scalar)
     //   + v28 (the fidelity after-scan preference)
     //   + v29 (the fidelity finding mask)
-    //   + v30 (the Library Path record table and derived Track path key).
+    //   + v30 (the Library Path record table and derived Track path key)
+    //   + v31 (the Library Path collection-marker opt-in and label-confirmation flags).
     assert_eq!(
         applied.iter().map(|(v, _)| *v).collect::<Vec<_>>(),
         vec![
             1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
-            25, 26, 27, 28, 29, 30
+            25, 26, 27, 28, 29, 30, 31
         ]
     );
 }
@@ -99,12 +100,12 @@ fn test_store_double_apply_is_idempotent() {
             mapped.collect()
         })
         .expect("reading schema_migrations must work");
-    assert_eq!(rows.len(), 30, "no duplicate migration rows allowed");
+    assert_eq!(rows.len(), 31, "no duplicate migration rows allowed");
     assert_eq!(
         rows.iter().map(|(v, _)| *v).collect::<Vec<_>>(),
         vec![
             1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
-            25, 26, 27, 28, 29, 30
+            25, 26, 27, 28, 29, 30, 31
         ]
     );
 
@@ -377,7 +378,7 @@ fn test_store_checksum_tamper_is_fatal() {
             )
             .expect("the tampered bookkeeping row must still be there");
     assert_eq!(
-        tampered, 30,
+        tampered, 31,
         "the store's own migration rows are untouched: nothing re-applied, nothing replaced"
     );
 }
@@ -883,8 +884,8 @@ fn test_store_migration_026_adds_the_tool_layout_columns() {
             })
             .expect("counting migration rows must work");
         assert_eq!(
-            count, 30,
-            "migration 026 is re-recorded beside 027, 028, 029 and 030, not duplicated"
+            count, 31,
+            "migration 026 is re-recorded beside 027, 028, 029, 030 and 031, not duplicated"
         );
 
         // Both boolean columns are constrained to 0/1.
@@ -958,7 +959,7 @@ fn test_store_migration_026_adds_the_tool_layout_columns() {
                 })
             })
             .expect("reading the latest version must work");
-        assert_eq!(latest, 30, "030 is the latest recorded migration");
+        assert_eq!(latest, 31, "031 is the latest recorded migration");
     }
 }
 
@@ -12268,7 +12269,7 @@ fn opening_a_pre_25_store_converts_to_incremental_auto_vacuum_once() {
         .expect("reading schema_migrations");
     assert_eq!(
         versions.last(),
-        Some(&30),
+        Some(&31),
         "the latest migration applies before the conversion in the same open"
     );
     let library_paths: Vec<String> = store
@@ -12615,6 +12616,8 @@ mod library_path_record_and_path_key_tests {
             path_policy: policy,
             last_seen: None,
             forgotten: false,
+            marker_opt_in: false,
+            label_confirmed: false,
         }
     }
 
@@ -12649,6 +12652,7 @@ mod library_path_record_and_path_key_tests {
         removable.path_in_volume = "Music".to_string();
         removable.identity_value = Some("vol-uuid-123".to_string());
         removable.last_seen = Some(seen + Duration::from_secs(30));
+        removable.marker_opt_in = true;
         let mut network = record(
             "lp-net",
             "Studio NAS",
@@ -12670,6 +12674,7 @@ mod library_path_record_and_path_key_tests {
         forgotten.identity_value = Some("OLD".to_string());
         forgotten.last_seen = Some(seen);
         forgotten.forgotten = true;
+        forgotten.label_confirmed = true;
 
         let records = vec![local.clone(), removable.clone(), network.clone(), forgotten];
         store
@@ -12798,7 +12803,7 @@ mod library_path_record_and_path_key_tests {
                     "DROP INDEX idx_tracks_path_key;
                      ALTER TABLE tracks DROP COLUMN path_key;
                      DROP TABLE library_path_records;
-                     DELETE FROM schema_migrations WHERE version = 30;",
+                     DELETE FROM schema_migrations WHERE version >= 30;",
                 )
             })
             .expect("rolling back migration 30 works");

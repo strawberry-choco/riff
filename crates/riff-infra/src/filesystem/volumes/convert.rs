@@ -6,7 +6,58 @@
 //! build plain native-shaped structs and delegate their decisions to these
 //! helpers so the same rules are asserted on Windows, macOS, and Linux.
 
+use std::path::Path;
+
 use riff_library::domain::volume::{ObservedVolume, PathIdentityPolicy, VolumeChangeEvent};
+
+/// The path identity policy a volume is assumed to have when no observation
+/// supplied one — the one platform adapter fact every consumer reads
+/// (`SystemVolumeObserver` defaults, `SqliteStore`'s legacy backfills, and the
+/// Composition Root's injected `LibraryPaths` default). Windows and macOS
+/// volumes are case-insensitive by default (macOS also normalization-
+/// insensitive); other platforms compare exact bytes.
+#[must_use]
+pub fn platform_default_policy() -> PathIdentityPolicy {
+    #[cfg(target_os = "windows")]
+    {
+        PathIdentityPolicy {
+            case_insensitive: true,
+            unicode_normalizing: false,
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        PathIdentityPolicy {
+            case_insensitive: true,
+            unicode_normalizing: true,
+        }
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        PathIdentityPolicy::DEFAULT
+    }
+}
+
+/// The hidden collection-marker file name at a volume root. Only an explicit
+/// opt-in writes it; the observers read it best-effort when present.
+pub const COLLECTION_MARKER_FILE: &str = ".riff-library";
+
+/// Read the collection-marker id from `<mount>/.riff-library`, when present
+/// and non-empty. Best-effort: missing or unreadable files mean no marker.
+#[must_use]
+pub fn read_collection_marker(mount_path: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(mount_path.join(COLLECTION_MARKER_FILE)).ok()?;
+    let trimmed = text.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
+}
+
+/// The id a marker file's text names, when non-empty (pure, for conversion
+/// helpers and tests).
+#[must_use]
+pub fn marker_id_from_text(text: Option<&str>) -> Option<String> {
+    let trimmed = text?.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
+}
 
 /// The path-identity policy observed for a Windows volume by default.
 ///

@@ -79,7 +79,13 @@ fn builtin_stage(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl I
                                 .and_then(|detail| detail.tracks.get(at.index()).cloned())
                                 .map_or_else(
                                     || TrackRowView::blank(at.index()),
-                                    |track| TrackRowView::of(&track, at.index()),
+                                    |track| {
+                                        crate::components::track_row::track_row_of(
+                                            model,
+                                            &track,
+                                            at.index(),
+                                        )
+                                    },
                                 )
                         };
                         // A smart list is an ordered list of chosen tracks:
@@ -286,7 +292,13 @@ fn custom_list_stage(model: Stored<UiModel>, state: UiState, focus: Focus) -> im
                             })
                             .map_or_else(
                                 || TrackRowView::blank(at.index()),
-                                |track| TrackRowView::of(&track, at.index()),
+                                |track| {
+                                    crate::components::track_row::track_row_of(
+                                        model,
+                                        &track,
+                                        at.index(),
+                                    )
+                                },
                             )
                     };
                     // A saved list is an ordered list of chosen tracks: its

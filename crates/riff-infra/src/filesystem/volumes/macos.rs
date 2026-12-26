@@ -16,7 +16,7 @@ use riff_library::domain::volume::{
 
 use super::convert::{
     MACOS_DEFAULT_POLICY, is_network_filesystem, is_optical_filesystem, non_empty, normalize_uuid,
-    options_read_only, policy_from_mount_options,
+    options_read_only, policy_from_mount_options, read_collection_marker,
 };
 
 /// One parsed `/sbin/mount` entry on macOS.
@@ -307,7 +307,9 @@ pub(super) fn observe() -> std::io::Result<Vec<ObservedVolume>> {
             optical,
             network_source,
         };
-        volumes.push(convert_macos_volume(&native));
+        let mut volume = convert_macos_volume(&native);
+        volume.marker_id = read_collection_marker(&volume.mount_path);
+        volumes.push(volume);
     }
     Ok(volumes)
 }

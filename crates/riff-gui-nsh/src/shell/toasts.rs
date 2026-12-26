@@ -173,7 +173,7 @@ fn severity_color(palette: Palette, severity: NoticeSeverity) -> Hsla {
 mod tests {
     use super::*;
 
-    /// The golden's three-severity stack relies on shape carrying severity:
+    /// The toasts' three-severity stack relies on shape carrying severity:
     /// the three non-Info severities must not share a glyph.
     #[test]
     fn success_warning_and_error_have_distinct_glyphs_and_words() {

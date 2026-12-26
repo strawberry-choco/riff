@@ -2948,9 +2948,9 @@ pub mod mocks {
     }
 
     /// [`Covers`] fake that answers every request with deterministic RGBA
-    /// pixels, so a composed golden can show a real cover through the real
-    /// arrival path (`CoverCache::settle` → `artwork::store_cover_texture` →
-    /// the next frame's `lookup_cover_texture`).
+    /// pixels, so a shell test can drive a real cover through the real
+    /// arrival path (`CoverCache::settle` → the pump's arrival drain → the
+    /// next frame's cover views).
     ///
     /// Determinism contract: the pixels are a pure function of the requested
     /// box and the identity's own bytes, so the same request renders the same

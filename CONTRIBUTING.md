@@ -19,7 +19,7 @@ On Linux, install the development headers. This is the exact list CI installs on
 sudo apt-get install pkg-config libasound2-dev libudev-dev \
   libx11-dev libxcursor-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev \
   libxcb-xfixes0-dev libxi-dev libxkbcommon-dev libxkbcommon-x11-dev \
-  libwayland-dev libssl-dev mesa-vulkan-drivers \
+  libwayland-dev libssl-dev \
   libgtk-4-dev clang libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
 ```
 

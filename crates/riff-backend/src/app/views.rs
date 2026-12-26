@@ -22,8 +22,9 @@
 //! cell in the caller's hands, and with it the window alignment, the
 //! "refetch only when the row leaves the page in hand" decision, and the
 //! page-start subtraction — an off-by-one written eight times here and
-//! re-derived in eight render sites, where only a golden image could catch
-//! it. All of that now lives behind the projection, so a caller names a row
+//! re-derived in eight render sites, where only the rendered frame could
+//! catch it. All of that now lives behind the projection, so a caller
+//! names a row
 //! index and receives that row.
 //!
 //! A count is its own honest read: it asks the listing's store page read

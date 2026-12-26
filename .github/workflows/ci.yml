@@ -22,8 +22,8 @@ jobs:
       fail-fast: false
       matrix:
         # The Linux leg names its image because the image is part of the verdict:
-        # the golden tests rasterise through the runner's Mesa/lavapipe, so an image
-        # move can cross a smoke threshold with no code change. `ubuntu-latest`
+        # an image move swaps the runner's packages (GTK, headers, toolchain) under
+        # the build with no code change. `ubuntu-latest`
         # resolves to `ubuntu-24.04` today, which makes this a no-op pin rather than
         # a migration. The image is part of the nsh verdict too: the GTK 4 bindings
         # need GTK 4.14, which ubuntu-24.04 (noble) ships, so the pin is what keeps
@@ -74,14 +74,13 @@ jobs:
       # `--locked` pins the dependency graph, which the toolchain pin alone does
       # not: Cargo.lock is committed, so without it an unsatisfiable requirement (an
       # edited manifest, a new transitive version) silently re-resolves into a build
-      # nothing else saw — `egui = "0.35"` is the live case, since the goldens are
-      # exact for one patch level and a caret range lets any 0.35.x in. With it, a
-      # stale lock is a loud failure instead of a different program.
+      # nothing else saw. With it, a stale lock is a loud failure instead of a
+      # different program.
       - name: Clippy
         run: cargo clippy --locked --all-targets -- -D warnings
 
-      # Same lock discipline as Clippy: the tests, and the golden baselines they
-      # compare against, must run against the resolved graph the repository carries.
+      # Same lock discipline as Clippy: the tests must run against the resolved
+      # graph the repository carries.
       - name: Test
         run: cargo test --locked --all-targets
 

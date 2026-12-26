@@ -924,7 +924,7 @@ mod tests {
     /// at a window's first position, at its last, and at the position one
     /// past a window's end each resolve to their own row. An alignment that
     /// is off by one, or a page-start subtraction that is, shows up here and
-    /// not six weeks later in a golden diff.
+    /// not six weeks later in the rendered UI.
     #[test]
     fn test_a_listing_boundary_resolves_to_the_right_row_at_every_edge() {
         let (mut views, _mock, _gen) = wire(MockLibraryQueryStore {
@@ -8730,8 +8730,8 @@ mod windowed_list_projection_tests {
 // these prove is what the split does and does not buy:
 //
 // * Row *i* resolves to the store's own row at *i* across window
-//   boundaries — the boundaries included, which is the off-by-one a golden
-//   image would otherwise catch six weeks later.
+//   boundaries — the boundaries included, which is the off-by-one the
+//   rendered frame would otherwise reveal six weeks later.
 // * A generation bump moves the count and the rows together, so a header
 //   never reports the new total over the old rows on the frame after a
 //   committed write.
@@ -8821,7 +8821,7 @@ mod paged_listing_real_store_tests {
     /// store's own `LIMIT`/`OFFSET` answers for a row index. Every position
     /// a window ends or begins at is asserted, so an alignment that is off by
     /// one — or a page-start subtraction that is — fails here rather than in
-    /// a golden diff.
+    /// the rendered UI.
     #[test]
     fn row_at_i_resolves_to_the_stores_own_row_at_every_window_boundary() {
         let mut real = Real::new();

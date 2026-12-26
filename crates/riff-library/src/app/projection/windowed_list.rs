@@ -22,8 +22,8 @@
 //! in every render site — the alignment, the "refetch only when the row
 //! leaves the page in hand" decision, the page-start subtraction — is now
 //! written here and nowhere else. An off-by-one in it was a rendering bug
-//! that only a golden image could catch, six weeks later, for no visible
-//! reason; it is now a seam test failure (listing-page-read 03).
+//! that only the rendered frame could catch, six weeks later, for no
+//! visible reason; it is now a seam test failure (listing-page-read 03).
 //!
 //! The concrete names the seam uses — [`TrackListProjection`] and
 //! [`HitListProjection`] — are thin aliases over the generic, instantiated

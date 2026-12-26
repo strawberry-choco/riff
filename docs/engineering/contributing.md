@@ -1,6 +1,6 @@
 # Contributing to riff
 
-Thank you for considering a contribution to riff, a lightweight, offline-first desktop music player written in Rust and egui. This guide explains how to orient yourself in the codebase, the rules your change must respect, and the checklist to run through before opening a pull request. For the environment setup and the exact commands, see [development-setup.md](./development-setup.md); for the reasoning behind the conventions, see [coding-standards.md](./coding-standards.md).
+Thank you for considering a contribution to riff, a lightweight, offline-first desktop music player written in Rust. This guide explains how to orient yourself in the codebase, the rules your change must respect, and the checklist to run through before opening a pull request. For the environment setup and the exact commands, see [development-setup.md](./development-setup.md); for the reasoning behind the conventions, see [coding-standards.md](./coding-standards.md).
 
 ## Getting Oriented
 
@@ -28,7 +28,7 @@ A typical contribution workflow looks like this:
 
 ### Adding tests
 
-Tests exist and are expected to grow with the code: adapter and store tests live in `riff-infra/tests/`, while cross-crate integration, UI, and golden-image tests live in the workspace-root `tests/` crate. Add new tests to the suite that matches the code you changed, and add a new test whenever you add or fix logic. The `tempfile` dev-dependency is available for tests that need a scratch directory on disk.
+Tests exist and are expected to grow with the code: adapter and store tests live in `riff-infra/tests/`, while cross-crate integration and UI tests live in the workspace-root `tests/` crate. Add new tests to the suite that matches the code you changed, and add a new test whenever you add or fix logic. The `tempfile` dev-dependency is available for tests that need a scratch directory on disk.
 
 ## Pull Request Checklist
 
@@ -49,7 +49,7 @@ Run through this before requesting review. Each item maps to a rule above:
 
 A few anti-patterns are specifically watched for in review:
 
-- Putting `symphonia`/`cpal` types into domain structs, or `egui` types into the application layer.
+- Putting `symphonia`/`cpal` types into domain structs, or `nsh` element types into the application layer.
 - Doing file I/O or long-running work on the UI thread; heavy work belongs on a background thread with results returned over a channel.
 - Returning errors as bare `String` values instead of the typed, per-owner error enums (`StoreError`, `LibraryError`, `PlaybackError`).
 - Acquiring a second lock while holding a session mutex; each session (`PlaybackSession`, `LibrarySession`) is behind its own non-nested lock, and a lock must never be held across a long operation.

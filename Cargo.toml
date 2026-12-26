@@ -81,9 +81,8 @@ chromaprint-next = "0.1.0"
 # two-face for exactly this reason.
 #
 # The platform feature list is IDENTICAL on all three OSes: shader for the
-# GPU path (wgpu, naga and pollster are already locked at these versions for
-# egui_kittest, so keeping it adds no package), svg for the Lucide icons N2
-# ports. A wrong svg drop is a compile_error from nsh-core's __require_svg!,
+# GPU path, svg for the Lucide icons N2 ports. A wrong svg drop is a
+# compile_error from nsh-core's __require_svg!,
 # not a silent blank icon. Everything the generated template enables beyond
 # these two is a component riff never renders or a network stack an
 # offline-first player must not carry.

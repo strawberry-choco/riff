@@ -29,13 +29,13 @@ Note that ALSA is not the only Linux dependency. `nsh-platform-linux` needs GTK 
 sudo apt-get install pkg-config libasound2-dev libudev-dev \
   libx11-dev libxcursor-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev \
   libxcb-xfixes0-dev libxi-dev libxkbcommon-dev libxkbcommon-x11-dev \
-  libwayland-dev libssl-dev mesa-vulkan-drivers \
+  libwayland-dev libssl-dev \
   libgtk-4-dev clang libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
 ```
 
 The list has one home, [`.github/actions/linux-deps/action.yml`](../../.github/actions/linux-deps/action.yml), which both workflows call. `tests/repo_invariant_tests.rs` fails if the copy above drifts from it. `libgtk-3-dev` is not required. The tray and native dialogs go through nsh, and the Linux folder picker is a text input. `libgtk-4-dev` is required because `nsh-platform-linux` builds the frontend against GTK 4.14. `clang` and the two GStreamer packages are a superset in the shared list.
 
-The exact package names vary by distribution (for example `alsa-lib-devel` on Fedora). If the build fails inside `cpal` or `alsa-sys` on Linux, missing ALSA headers are almost always the cause; if it fails inside `winit` or `x11-dl`, it is the windowing headers. Note that the audio stack lives only in `riff-infra`: the pure-Rust crates (`riff-persistence`, `riff-library`, `riff-playback`) build and their tests run without any native audio libraries.
+The exact package names vary by distribution (for example `alsa-lib-devel` on Fedora). If the build fails inside `cpal` or `alsa-sys` on Linux, missing ALSA headers are almost always the cause; if it fails inside the `gtk4` bindings, it is the GTK 4 development headers. Note that the audio stack lives only in `riff-infra`: the pure-Rust crates (`riff-persistence`, `riff-library`, `riff-playback`) build and their tests run without any native audio libraries.
 
 ## Clone and Build
 

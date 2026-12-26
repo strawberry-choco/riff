@@ -5,8 +5,9 @@
 # packaging tools (flatpak, flatpak-builder, elfutils) live in
 # `linux-package-deps` instead, so a contributor build does not need them.
 #
-# eframe 0.35 (wgpu + winit x11/wayland + clipboard) and cpal 0.18 (ALSA) need
-# these headers to COMPILE on Linux. The per-package verdict:
+# cpal 0.18 (ALSA) and the nsh Linux platform (GTK 4 headers and the X11/
+# Wayland stack it links) need these headers to COMPILE on Linux. The
+# per-package verdict:
 #
 # - libgtk-3-dev is not required. The tray and native dialogs go through nsh,
 #   and the Linux folder picker is a text input.
@@ -18,10 +19,11 @@
 # - the two GStreamer packages are kept as a superset for the same reason: the
 #   platform crate is unread, so the list errs on the side of too much.
 # - WebKitGTK is deliberately absent: the nsh `webview` feature is off.
-# - mesa-vulkan-drivers provides lavapipe, the software Vulkan adapter that
-#   egui_kittest's wgpu renderer needs to run the golden-image tests headless.
+# - mesa-vulkan-drivers is deliberately absent: it existed for egui_kittest's
+#   wgpu renderer, deleted with the egui golden suite; nothing left in the
+#   graph opens a Vulkan device in tests or CI.
 name: 'linux system dependencies'
-description: 'Install the one shared Linux apt list (the egui compile headers plus the nsh platform additions).'
+description: 'Install the one shared Linux apt list (the cpal and nsh platform compile headers).'
 runs:
   using: composite
   steps:
@@ -43,7 +45,6 @@ runs:
           libxkbcommon-x11-dev \
           libwayland-dev \
           libssl-dev \
-          mesa-vulkan-drivers \
           libgtk-4-dev \
           clang \
           libgstreamer1.0-dev \

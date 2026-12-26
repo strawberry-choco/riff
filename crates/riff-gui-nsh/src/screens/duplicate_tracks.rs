@@ -584,7 +584,7 @@ fn stage_content(
                 .test_id("duplicate-evidence"),
         )
         .child(
-            virtual_list(
+            nsh_core::element::list(
                 move || {
                     let view = state.duplicates.get();
                     let selected = selected_index(&view.groups, state.duplicate_selected.get());

@@ -64,7 +64,7 @@ fn builtin_stage(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl I
             .test_id("smart-list-stage")
             .child(dynamic(move || builtin_header(model, state)))
             .child(
-                virtual_list(
+                nsh_core::element::list(
                     move || {
                         state
                             .smart_list_detail
@@ -260,7 +260,7 @@ fn custom_list_stage(model: Stored<UiModel>, state: UiState, focus: Focus) -> im
         .child(dynamic(move || rename_band(model, state)))
         .child(dynamic(move || delete_band(model, state)))
         .child(
-            virtual_list(
+            nsh_core::element::list(
                 move || state.custom_list_total.get(),
                 move |at| {
                     let id = state.nav.get().custom_list();

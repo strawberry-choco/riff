@@ -9,7 +9,7 @@
 //! `svg()` element draws its document as canvas shapes that stay sharp at
 //! every size, and the paints that were `currentColor` take the element's
 //! text color at draw time (`ViewPaint::FillCurrentColor`,
-//! `nsh-core-0.6.1/src/svg/drawing.rs:1-10`; documented at
+//! `nsh-core-0.11.1/src/svg/drawing.rs:1-10`; documented at
 //! `element/host.rs:381-399`). Every Lucide source strokes
 //! `stroke="currentColor"`, so setting the element's text color is the tint,
 //! no rasterization or re-parsing per size involved. The sources ride in as

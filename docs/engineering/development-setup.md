@@ -79,7 +79,7 @@ A typical inner loop is `cargo check` while editing, `cargo fmt` and `cargo clip
 
 One practical note: because the workspace splits pure logic from the adapter stack, you can type-check and test the pure crates (`cargo test -p riff-playback -p riff-library -p riff-persistence`) without a C compiler or platform audio libraries — only `riff-infra` (bundled SQLite) and `riff-gui-nsh` need the native toolchain.
 
-The two build profiles and their trade-offs are described in [release-and-packaging.md](./release-and-packaging.md).
+The `dev` profile builds quickly at `opt-level = 1`; the workspace-level `release` profile uses LTO, `codegen-units = 1`, and strips the binary.
 
 ## Notes
 

@@ -316,10 +316,10 @@ impl SqliteStore {
     /// features build on this access path.
     pub fn with_connection<T>(
         &self,
-        f: impl FnOnce(&Connection) -> rusqlite::Result<T>,
+        f: impl FnOnce(&mut Connection) -> rusqlite::Result<T>,
     ) -> Result<T, StoreError> {
-        let conn = self.conn.lock_or_recover();
-        f(&conn).map_err(|e| op_error("store query failed", e))
+        let mut conn = self.conn.lock_or_recover();
+        f(&mut conn).map_err(|e| op_error("store query failed", e))
     }
 
     /// Record whether a playlist mutation committed by bumping the session
@@ -2207,7 +2207,7 @@ impl LibraryQueryStore for SqliteStore {
     /// aggregate into nothing; entries sort byte-wise, matching the former
     /// `SQLite` BINARY-collation grouping.
     fn genre_counts(&self) -> Result<Vec<GenreCount>, StoreError> {
-        self.with_connection(Self::genre_counts_on)
+        self.with_connection(|conn| Self::genre_counts_on(conn))
             .map_err(|e| op_error("failed to aggregate genres", e))
     }
 

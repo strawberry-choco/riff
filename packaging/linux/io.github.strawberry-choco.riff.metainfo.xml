@@ -1,10 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  AppStream metainfo for the Linux packages (deb, rpm, Flatpak). nsh 0.6.1
-  does not emit this file; the nsh package command for Linux writes the
-  desktop entry and icon only. When nsh is upgraded to a version that
-  generates metainfo from nsh.json's store section (0.10+), replace this file
-  with that generated output rather than maintaining two copies.
+  AppStream metainfo for the Linux packages (deb, rpm, Flatpak). nsh 0.11.1
+  can generate metainfo from nsh.json's store section, but riff keeps its
+  product metadata here rather than expanding nsh.json's store section just to
+  reproduce it.
 -->
 <component type="desktop-application">
   <id>io.github.strawberry-choco.riff</id>

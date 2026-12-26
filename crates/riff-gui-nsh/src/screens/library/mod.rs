@@ -1,5 +1,5 @@
 //! The Library stage's screens: the stage table's listings, the flat All
-//! Tracks stage ([`list`]), the browse drill-downs ([`browse`]), the
+//! Tracks stage ([`mod@list`]), the browse drill-downs ([`browse`]), the
 //! Folders tree ([`folders`]), and the search flow the titlebar field
 //! drives ([`search`]).
 

@@ -90,8 +90,7 @@ jobs:
           echo "tag ${tag} matches workspace version ${workspace_version}"
 
   # Generate the release notes' "what changed" section from the commit
-  # history — git-cliff over the tag range, with the repository's cliff.toml
-  # (see "Cutting a release" in docs/engineering/release-and-packaging.md).
+  # history — git-cliff over the tag range, with the repository's cliff.toml.
   # The commit log is the only source of the change list; there is no
   # separate changelog file to keep in sync with it.
   #
@@ -287,7 +286,7 @@ jobs:
         run: rustup target add x86_64-apple-darwin
 
       # The nsh CLI is the packaging tool from N16 on. `NSH_VERSION` pins the
-      # installer to the same 0.6.1 the crates pin. The installer writes its
+      # installer to the same 0.11.1 the crates pin. The installer writes its
       # runtimes under `NSH_INSTALL_DIR` and, on Unix, only symlinks into
       # `~/.local/bin`; neither that directory nor the Windows user PATH is
       # visible to a later step, so the bin directory is added to
@@ -295,7 +294,7 @@ jobs:
       - name: Install nsh (Unix)
         if: runner.os != 'Windows'
         env:
-          NSH_VERSION: v0.6.1
+          NSH_VERSION: v0.11.1
           NSH_INSTALL_DIR: ${{ runner.temp }}/nsh
         shell: bash
         run: |
@@ -308,7 +307,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         env:
-          NSH_VERSION: v0.6.1
+          NSH_VERSION: v0.11.1
           NSH_INSTALL_DIR: ${{ runner.temp }}\nsh
         run: |
           $ErrorActionPreference = 'Stop'

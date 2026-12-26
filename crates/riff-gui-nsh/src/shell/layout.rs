@@ -54,7 +54,6 @@ pub fn install(model: Stored<UiModel>) -> impl IntoElement {
     install_appearance(state);
     title_bar::install_chrome();
     restore_window_geometry(model);
-    watch_window_geometry(model);
     crate::platform::install(model);
     super::tool_tabs::install(model);
 
@@ -878,40 +877,37 @@ fn new_smart_list(_: Stored<UiModel>, state: UiState, _: ElementRef) {
     crate::screens::smart_playlists::editor::create_new(state);
 }
 
-/// Launch: give the window the frame the store carries. A full position
-/// and size restore as a placement (`set_placement`, which fits the frame
-/// onto the displays there are now and re-maximizes when the row says
-/// so); a size alone resizes in place; a store the frontend never saved
-/// leaves the window as `AppOptions` opened it. Nothing happens off
-/// desktops — headless there is no window to size.
-fn restore_window_geometry(model: Stored<UiModel>) {
-    let geometry = model.with(|m| m.rt.preferences.window_geometry());
-    let window = current_window();
-    if window.state().is_none() {
-        return;
-    }
-    if let Some(placement) = placement_of(geometry) {
-        window.set_placement(placement);
-    } else if let (Some(width), Some(height)) = (geometry.width, geometry.height) {
-        window.set_bounds(WindowFrame {
-            width: Some(px(width)),
-            height: Some(px(height)),
-            ..WindowFrame::default()
-        });
-    }
-}
-
-/// Running: report the window's settled frame — a move or a resize is
-/// reported once the window stops for a moment — to the `Preferences`
-/// handle. No signal write and no store write here: the next pump tick's
+/// Launch: give the window the frame the store carries once the platform
+/// reports it. A full position and size restore as a placement
+/// (`set_placement`, which fits the frame onto the displays there are now
+/// and re-maximizes when the row says so); a size alone resizes in place; a
+/// store the frontend never saved leaves the window as `AppOptions` opened
+/// it. The same effect then reports the window's frame to `Preferences`: no
+/// signal write and no store write here, because the next pump tick's
 /// diff-commit sees the row's geometry columns differ and saves, exactly
-/// like a session mutation. Off desktops `state()` is `None` and the
-/// effect waits.
-fn watch_window_geometry(model: Stored<UiModel>) {
+/// like a session mutation. Off desktops `state()` is `None` and the effect
+/// waits.
+fn restore_window_geometry(model: Stored<UiModel>) {
     let window = current_window();
+    let restored = stored(false);
     let last = stored(None::<WindowGeometry>);
     effect(move || {
         let Some(state) = window.state() else { return };
+        if !restored.replace(true) {
+            let saved = model.with(|m| m.rt.preferences.window_geometry());
+            if let Some(placement) = placement_of(saved) {
+                window.set_placement(placement);
+                return;
+            }
+            if let (Some(width), Some(height)) = (saved.width, saved.height) {
+                window.set_bounds(WindowFrame {
+                    width: Some(px(width)),
+                    height: Some(px(height)),
+                    ..WindowFrame::default()
+                });
+                return;
+            }
+        }
         let geometry = geometry_of(state.placement);
         if last.replace(Some(geometry)) != Some(geometry) {
             model.with(|m| m.rt.preferences.set_window_geometry(geometry));

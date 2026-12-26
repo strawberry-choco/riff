@@ -14,7 +14,7 @@ use crossbeam_channel::unbounded;
 use nsh_base::button;
 use nsh_core::NodeId;
 use nsh_core::prelude::*;
-use nsh_engine::{EngineConfig, Root};
+use nsh_engine::EngineConfig;
 use nsh_testing::Headless;
 use riff_backend::app::FidelityCommand;
 use riff_backend::app::StubThumbnailCache;
@@ -636,7 +636,7 @@ fn serve_button(
 }
 
 fn probe_desktop() -> EngineConfig {
-    let mut config = EngineConfig::new(Root::of::<FidelityPaneProbeApp>());
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<FidelityPaneProbeApp>());
     config.environment.os = nsh_core::platform::Os::Windows;
     // Tall enough for the full report and the probe's button column.
     config.viewport = size(px(1280.0), px(2400.0));

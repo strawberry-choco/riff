@@ -22,8 +22,8 @@ use crossbeam_channel::unbounded;
 use nsh_base::button;
 use nsh_core::prelude::*;
 use nsh_core::{Checked, Command, MountItem, NodeId};
-use nsh_engine::{EngineConfig, Root};
-use nsh_testing::{Headless, Screen};
+use nsh_engine::EngineConfig;
+use nsh_testing::{DragOptions, Headless, Screen};
 use riff_backend::app::StubThumbnailCache;
 use riff_backend::app::errors::StoreError;
 use riff_backend::app::events::BackendEvents;
@@ -64,13 +64,13 @@ const RESTORED_FRAME: WindowGeometry = WindowGeometry {
 };
 
 fn desktop() -> EngineConfig {
-    let mut config = EngineConfig::new(Root::of::<ShellProbeApp>());
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<ShellProbeApp>());
     config.environment.os = nsh_core::platform::Os::Windows;
     config
 }
 
 fn desktop_restore() -> EngineConfig {
-    let mut config = EngineConfig::new(Root::of::<ShellRestoreProbeApp>());
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<ShellRestoreProbeApp>());
     config.environment.os = nsh_core::platform::Os::Windows;
     config
 }
@@ -625,7 +625,7 @@ fn the_persisted_appearance_paints_before_the_settings_screen() {
     // The store says Light High Contrast while the OS is dark: the restored
     // mode must win over the frontend's Dark default and over the
     // environment before the first settings screen is ever opened.
-    let mut config = EngineConfig::new(Root::of::<ShellAppearanceProbeApp>());
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<ShellAppearanceProbeApp>());
     config.environment.os = nsh_core::platform::Os::Windows;
     config.environment.color_scheme = nsh_core::platform::ColorScheme::Dark;
     let mut app = Headless::start(config).unwrap();
@@ -636,7 +636,8 @@ fn the_persisted_appearance_paints_before_the_settings_screen() {
 
 #[test]
 fn system_appearance_follows_an_os_scheme_change() {
-    let mut config = EngineConfig::new(Root::of::<ShellSystemAppearanceProbeApp>());
+    let mut config =
+        EngineConfig::new(nsh_testing::windowed_root::<ShellSystemAppearanceProbeApp>());
     config.environment.os = nsh_core::platform::Os::Windows;
     config.environment.color_scheme = nsh_core::platform::ColorScheme::Light;
     let mut app = Headless::start(config).unwrap();
@@ -896,7 +897,7 @@ fn rail_tabs_remember_their_stage_selection() {
 /// shell's own window frame.
 #[test]
 fn the_persisted_tool_layout_restores_active_tab_fold_and_order() {
-    let mut config = EngineConfig::new(Root::of::<ShellToolLayoutProbeApp>());
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<ShellToolLayoutProbeApp>());
     config.environment.os = nsh_core::platform::Os::Windows;
     config.viewport = size(px(1280.0), px(800.0));
     let mut app = Headless::start(config).unwrap();
@@ -941,7 +942,9 @@ fn the_persisted_tool_layout_restores_active_tab_fold_and_order() {
 /// before the pane and stage settle, with the pane open as stored.
 #[test]
 fn the_persisted_active_smart_lists_tab_restores_its_default_list() {
-    let mut config = EngineConfig::new(Root::of::<ShellToolLayoutSmartListsProbeApp>());
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<
+        ShellToolLayoutSmartListsProbeApp,
+    >());
     config.environment.os = nsh_core::platform::Os::Windows;
     config.viewport = size(px(1280.0), px(800.0));
     let mut app = Headless::start(config).unwrap();
@@ -958,7 +961,8 @@ fn the_persisted_active_smart_lists_tab_restores_its_default_list() {
 /// and Library active, with the stored folded pane still restored.
 #[test]
 fn an_unusable_stored_tool_layout_falls_back_to_the_defaults() {
-    let mut config = EngineConfig::new(Root::of::<ShellToolLayoutFallbackProbeApp>());
+    let mut config =
+        EngineConfig::new(nsh_testing::windowed_root::<ShellToolLayoutFallbackProbeApp>());
     config.environment.os = nsh_core::platform::Os::Windows;
     config.viewport = size(px(1280.0), px(800.0));
     let mut app = Headless::start(config).unwrap();
@@ -990,7 +994,9 @@ fn an_unusable_stored_tool_layout_falls_back_to_the_defaults() {
 /// Restoring Duplicates as the active tab restores the split pane and stage.
 #[test]
 fn the_persisted_active_duplicates_tab_restores_its_stage() {
-    let mut config = EngineConfig::new(Root::of::<ShellToolLayoutDuplicatesProbeApp>());
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<
+        ShellToolLayoutDuplicatesProbeApp,
+    >());
     config.environment.os = nsh_core::platform::Os::Windows;
     config.viewport = size(px(1280.0), px(800.0));
     let mut app = Headless::start(config).unwrap();
@@ -1968,7 +1974,7 @@ pub(crate) fn RowModesProbeApp() -> impl IntoElement {
 // --- The N6 tests -----------------------------------------------------------
 
 fn list_desktop() -> EngineConfig {
-    let mut config = EngineConfig::new(Root::of::<ListProbeApp>());
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<ListProbeApp>());
     config.environment.os = nsh_core::platform::Os::Windows;
     // The N6 row's columns need a desktop stage: the default headless
     // viewport is the phone (correction 13), which leaves no width beside
@@ -1978,14 +1984,14 @@ fn list_desktop() -> EngineConfig {
 }
 
 fn missing_desktop() -> EngineConfig {
-    let mut config = EngineConfig::new(Root::of::<MissingRowProbeApp>());
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<MissingRowProbeApp>());
     config.environment.os = nsh_core::platform::Os::Windows;
     config.viewport = size(px(1280.0), px(800.0));
     config
 }
 
 fn row_modes_desktop() -> EngineConfig {
-    let mut config = EngineConfig::new(Root::of::<RowModesProbeApp>());
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<RowModesProbeApp>());
     config.environment.os = nsh_core::platform::Os::Windows;
     config.viewport = size(px(1280.0), px(800.0));
     config
@@ -2396,7 +2402,7 @@ fn n6_scroll_drive_over_the_fixture_store() {
     if std::env::var_os("RIFF_N3_STORE").is_none() {
         panic!("set RIFF_N3_STORE to the synthetic fixture store");
     }
-    let mut config = EngineConfig::new(Root::of::<DriveApp>());
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<DriveApp>());
     config.environment.os = nsh_core::platform::Os::Windows;
     config.viewport = size(px(1280.0), px(800.0));
     let mut app = Headless::start(config).unwrap();
@@ -2928,7 +2934,7 @@ pub(crate) fn BrowseProbeApp() -> impl IntoElement {
 }
 
 fn browse_desktop() -> EngineConfig {
-    let mut config = EngineConfig::new(Root::of::<BrowseProbeApp>());
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<BrowseProbeApp>());
     config.environment.os = nsh_core::platform::Os::Windows;
     config.viewport = size(px(1280.0), px(800.0));
     config
@@ -4835,7 +4841,7 @@ fn n7_stage_drive_over_the_fixture_store() {
     if std::env::var_os("RIFF_N3_STORE").is_none() {
         panic!("set RIFF_N3_STORE to the synthetic fixture store");
     }
-    let mut config = EngineConfig::new(Root::of::<DriveApp>());
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<DriveApp>());
     config.environment.os = nsh_core::platform::Os::Windows;
     config.viewport = size(px(1280.0), px(800.0));
     let mut app = Headless::start(config).unwrap();
@@ -4988,7 +4994,7 @@ fn a_double_press_plays_the_row() {
 // --- The keyboard actions (ticket 02) ---------------------------------------
 
 fn actions_desktop() -> EngineConfig {
-    let mut config = EngineConfig::new(Root::of::<ActionsProbeApp>());
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<ActionsProbeApp>());
     config.environment.os = nsh_core::platform::Os::Windows;
     config.viewport = size(px(1280.0), px(800.0));
     config
@@ -5717,7 +5723,7 @@ pub(crate) fn PlaylistProbeApp() -> impl IntoElement {
 }
 
 fn playlist_desktop() -> EngineConfig {
-    let mut config = EngineConfig::new(Root::of::<PlaylistProbeApp>());
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<PlaylistProbeApp>());
     config.environment.os = nsh_core::platform::Os::Windows;
     config.viewport = size(px(1280.0), px(800.0));
     config
@@ -6426,7 +6432,7 @@ fn the_seek_and_volume_sliders_ring_and_the_seek_arrows_nudge() {
 /// The dedicated Linux headless probe for the form Tab rings: the production
 /// shell over the shell probe's runtime, with the engine reporting Linux.
 fn linux_shell_desktop() -> EngineConfig {
-    let mut config = EngineConfig::new(Root::of::<ShellProbeApp>());
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<ShellProbeApp>());
     config.environment.os = nsh_core::platform::Os::Linux;
     config.viewport = size(px(1280.0), px(800.0));
     config
@@ -6435,7 +6441,7 @@ fn linux_shell_desktop() -> EngineConfig {
 /// The same Linux engine over the track-list probe: the tag editor's form
 /// needs a selectable track, which the shell probe's empty library lacks.
 fn linux_list_desktop() -> EngineConfig {
-    let mut config = EngineConfig::new(Root::of::<ListProbeApp>());
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<ListProbeApp>());
     config.environment.os = nsh_core::platform::Os::Linux;
     config.viewport = size(px(1280.0), px(800.0));
     config
@@ -6443,7 +6449,9 @@ fn linux_list_desktop() -> EngineConfig {
 
 /// The Linux engine over the flow probe: the smart editor's rule form.
 fn linux_flow_desktop() -> EngineConfig {
-    let mut config = EngineConfig::new(Root::of::<crate::nsh_flow_tests::FlowProbeApp>());
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<
+        crate::nsh_flow_tests::FlowProbeApp,
+    >());
     config.environment.os = nsh_core::platform::Os::Linux;
     config.viewport = size(px(1280.0), px(800.0));
     config
@@ -6457,7 +6465,9 @@ fn shell_ring_probe() -> (Headless, BorderMap) {
 }
 
 fn flow_probe_desktop() -> EngineConfig {
-    let mut config = EngineConfig::new(Root::of::<crate::nsh_flow_tests::FlowProbeApp>());
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<
+        crate::nsh_flow_tests::FlowProbeApp,
+    >());
     config.environment.os = nsh_core::platform::Os::Windows;
     config.viewport = size(px(1280.0), px(800.0));
     config
@@ -7007,21 +7017,21 @@ fn queue_probe(seed: QueueSeed) -> impl IntoElement {
 }
 
 fn queue_desktop() -> EngineConfig {
-    let mut config = EngineConfig::new(Root::of::<QueueProbeApp>());
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<QueueProbeApp>());
     config.environment.os = nsh_core::platform::Os::Windows;
     config.viewport = size(px(1280.0), px(800.0));
     config
 }
 
 fn shuffle_queue_desktop() -> EngineConfig {
-    let mut config = EngineConfig::new(Root::of::<ShuffleQueueProbeApp>());
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<ShuffleQueueProbeApp>());
     config.environment.os = nsh_core::platform::Os::Windows;
     config.viewport = size(px(1280.0), px(800.0));
     config
 }
 
 fn parked_queue_desktop() -> EngineConfig {
-    let mut config = EngineConfig::new(Root::of::<ParkedQueueProbeApp>());
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<ParkedQueueProbeApp>());
     config.environment.os = nsh_core::platform::Os::Windows;
     config.viewport = size(px(1280.0), px(800.0));
     config
@@ -7820,7 +7830,7 @@ fn f1_opens_over_now_playing_and_returns_to_it() {
 }
 
 fn browse_desktop_manual() -> EngineConfig {
-    let mut config = EngineConfig::new(Root::of::<BrowseProbeApp>());
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<BrowseProbeApp>());
     config.environment.os = nsh_core::platform::Os::Windows;
     config.viewport = size(px(1280.0), px(800.0));
     config.clock = nsh_core::time::Clock::manual(std::time::SystemTime::UNIX_EPOCH);
@@ -8136,7 +8146,7 @@ fn folding_or_closing_properties_during_a_tag_edit_cancels_the_editor() {
 /// every tab/Ctrl+I toggle commits through the frame-end Preferences diff.
 #[test]
 fn properties_open_restores_before_first_paint_and_commits_toggles() {
-    let mut config = EngineConfig::new(Root::of::<ShellPropertiesOpenProbeApp>());
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<ShellPropertiesOpenProbeApp>());
     config.environment.os = nsh_core::platform::Os::Windows;
     config.viewport = size(px(1280.0), px(800.0));
     let mut app = Headless::start(config).unwrap();
@@ -8605,7 +8615,7 @@ fn right_tab_layout_defaults_persists_and_restores_before_first_paint() {
     .expect("Ctrl+I from Fidelity activates Properties and persists");
 
     // A fresh mount restoring Fidelity open shows Fidelity before first paint.
-    let mut config = EngineConfig::new(Root::of::<ShellFidelityOpenProbeApp>());
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<ShellFidelityOpenProbeApp>());
     config.environment.os = nsh_core::platform::Os::Windows;
     config.viewport = size(px(1280.0), px(800.0));
     let mut restored = Headless::start(config).unwrap();
@@ -8629,7 +8639,7 @@ fn right_tab_layout_defaults_persists_and_restores_before_first_paint() {
         .expect("the restored layout row stays untouched");
 
     // A fresh mount restoring Fidelity folded keeps the pane closed.
-    let mut config = EngineConfig::new(Root::of::<ShellFidelityFoldedProbeApp>());
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<ShellFidelityFoldedProbeApp>());
     config.environment.os = nsh_core::platform::Os::Windows;
     config.viewport = size(px(1280.0), px(800.0));
     let mut folded = Headless::start(config).unwrap();
@@ -8640,7 +8650,8 @@ fn right_tab_layout_defaults_persists_and_restores_before_first_paint() {
     assert_eq!(folded.screen().count("id:inspector").unwrap_or(0), 0);
 
     // An unknown stored id falls back to Properties before first paint.
-    let mut config = EngineConfig::new(Root::of::<ShellUnknownRightToolProbeApp>());
+    let mut config =
+        EngineConfig::new(nsh_testing::windowed_root::<ShellUnknownRightToolProbeApp>());
     config.environment.os = nsh_core::platform::Os::Windows;
     config.viewport = size(px(1280.0), px(800.0));
     let mut fallback = Headless::start(config).unwrap();
@@ -8921,7 +8932,8 @@ fn the_empty_library_settings_action_opens_the_settings_tab_on_library() {
 /// switch exits it.
 #[test]
 fn the_persisted_active_settings_tab_restores_its_stage_and_library_page() {
-    let mut config = EngineConfig::new(Root::of::<ShellToolLayoutSettingsProbeApp>());
+    let mut config =
+        EngineConfig::new(nsh_testing::windowed_root::<ShellToolLayoutSettingsProbeApp>());
     config.environment.os = nsh_core::platform::Os::Windows;
     config.viewport = size(px(1280.0), px(800.0));
     let mut app = Headless::start(config).unwrap();
@@ -8970,7 +8982,9 @@ fn the_persisted_active_settings_tab_restores_its_stage_and_library_page() {
 /// Library page without mounting the folded pane.
 #[test]
 fn the_persisted_folded_settings_tab_still_restores_the_settings_stage() {
-    let mut config = EngineConfig::new(Root::of::<ShellToolLayoutSettingsFoldedProbeApp>());
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<
+        ShellToolLayoutSettingsFoldedProbeApp,
+    >());
     config.environment.os = nsh_core::platform::Os::Windows;
     config.viewport = size(px(1280.0), px(800.0));
     let mut app = Headless::start(config).unwrap();
@@ -9036,8 +9050,12 @@ fn gap_y(app: &Headless, order: &[&str], gap: usize) -> f32 {
 
 fn drag_and_hold_to(app: &mut Headless, test_id: &str, x: f32, y: f32) {
     let (cx, cy) = rail_center(app, test_id);
-    app.drag_and_hold(test_id, point(px(x - cx), px(y - cy)))
-        .unwrap();
+    app.drag_and_hold(
+        test_id,
+        point(px(x - cx), px(y - cy)),
+        DragOptions::default(),
+    )
+    .unwrap();
 }
 
 fn wait_rail_order(app: &mut Headless, order: &[&str]) {
@@ -9124,8 +9142,12 @@ fn short_drags_click_while_past_slop_picks_up_without_activating() {
     .unwrap();
 
     // Three points stays a click: the inactive tab switches in one action.
-    app.drag("id:rail-tab-smart-lists", point(px(0.0), px(3.0)))
-        .unwrap();
+    app.drag(
+        "id:rail-tab-smart-lists",
+        point(px(0.0), px(3.0)),
+        DragOptions::default(),
+    )
+    .unwrap();
     app.wait_for("id:smart-lists-pane")
         .expect("a sub-slop press still activates the tab");
     assert!(app.screen().selected("id:rail-tab-smart-lists").unwrap());
@@ -9136,8 +9158,12 @@ fn short_drags_click_while_past_slop_picks_up_without_activating() {
     let mut app = Headless::start(actions_desktop()).unwrap();
     app.wait_for("id:track-list").unwrap();
     app.wait_for("id:library-pane").unwrap();
-    app.drag("id:rail-tab-playlists", point(px(0.0), px(5.0)))
-        .unwrap();
+    app.drag(
+        "id:rail-tab-playlists",
+        point(px(0.0), px(5.0)),
+        DragOptions::default(),
+    )
+    .unwrap();
     assert!(
         app.screen().selected("id:rail-tab-library").unwrap(),
         "a drag past the slop never activates the tab"
@@ -9253,8 +9279,12 @@ fn short_drags_click_while_past_slop_picks_up_without_activating() {
 #[test]
 fn small_drag_on_the_active_tab_folds_and_a_drag_keeps_it_folded() {
     let mut app = actions_ready();
-    app.drag("id:rail-tab-library", point(px(0.0), px(2.0)))
-        .unwrap();
+    app.drag(
+        "id:rail-tab-library",
+        point(px(0.0), px(2.0)),
+        DragOptions::default(),
+    )
+    .unwrap();
     app.wait_for_gone("id:library-pane", Duration::from_secs(2))
         .expect("movement under the slop remains a click and folds the active tab");
     assert!(app.screen().selected("id:rail-tab-library").unwrap());
@@ -9511,6 +9541,9 @@ fn escape_and_responder_terminate_cancel_a_drag() {
             pressure: 0.0,
             tilt_x: 0.0,
             tilt_y: 0.0,
+            coalesced: Vec::new(),
+            eraser: false,
+            barrel: false,
         }],
         activated: None,
         modifiers: Default::default(),
@@ -9730,7 +9763,8 @@ fn a_committed_drag_persists_and_remounts_the_saved_order() {
     .expect("the reordered ids land in the left-tool-order scalar");
 
     // A fresh mount over a store seeded with that committed row restores it.
-    let mut config = EngineConfig::new(Root::of::<ShellReorderedToolLayoutProbeApp>());
+    let mut config =
+        EngineConfig::new(nsh_testing::windowed_root::<ShellReorderedToolLayoutProbeApp>());
     config.environment.os = nsh_core::platform::Os::Windows;
     config.viewport = size(px(1280.0), px(800.0));
     let mut remounted = Headless::start(config).unwrap();
@@ -9822,7 +9856,7 @@ fn the_shortcut_sheet_names_rail_tab_reorder_on_alt_up_down() {
 /// `No playlists yet` until the pump's sidebar rows arrive.
 #[test]
 fn the_persisted_active_playlists_tab_restores_its_first_playlist_before_first_paint() {
-    let mut config = EngineConfig::new(Root::of::<ShellToolLayoutProbeApp>());
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<ShellToolLayoutProbeApp>());
     config.environment.os = nsh_core::platform::Os::Windows;
     config.viewport = size(px(1280.0), px(800.0));
     config.clock = nsh_core::time::Clock::manual(std::time::SystemTime::now());
@@ -10149,7 +10183,7 @@ fn FidelityCoverageProbeApp() -> impl IntoElement {
 }
 
 fn coverage_probe_desktop() -> EngineConfig {
-    let mut config = EngineConfig::new(Root::of::<FidelityCoverageProbeApp>());
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<FidelityCoverageProbeApp>());
     config.environment.os = nsh_core::platform::Os::Windows;
     config.viewport = size(px(1280.0), px(1600.0));
     config
@@ -10423,7 +10457,7 @@ fn FidelityPassProbeApp() -> impl IntoElement {
 }
 
 fn fidelity_pass_probe_desktop() -> EngineConfig {
-    let mut config = EngineConfig::new(Root::of::<FidelityPassProbeApp>());
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<FidelityPassProbeApp>());
     config.environment.os = nsh_core::platform::Os::Windows;
     config.viewport = size(px(1280.0), px(2000.0));
     config
@@ -10793,7 +10827,7 @@ fn FidelityAfterScanProbeApp() -> impl IntoElement {
 }
 
 fn fidelity_after_scan_probe_desktop() -> EngineConfig {
-    let mut config = EngineConfig::new(Root::of::<FidelityAfterScanProbeApp>());
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<FidelityAfterScanProbeApp>());
     config.environment.os = nsh_core::platform::Os::Windows;
     config.viewport = size(px(1280.0), px(1600.0));
     config

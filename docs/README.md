@@ -68,7 +68,6 @@ The numbering skips 0008: no ADR 0008 was ever written, so a missing `0008` is e
 How riff is built and how it works at runtime.
 
 - [Architecture](technical/architecture.md) — the workspace crate split, the dependency chain, each crate's membership criterion, boundary rules, validation checklist, and anti-patterns.
-- [Keyboard contract](technical/keyboard-contract.md) — the one focus model, the full binding table, the Escape order, the focus-ring rule, the headless test seam and the manual Windows/macOS/Linux verification checklist.
 - [Design tokens](engineering/coding-standards.md#design-tokens) — where a design value lives (`riff-gui-nsh`'s `theme/` module), what view code may read and derive, and the per-crate source sweeps that enforce it.
 - [Threading model](technical/threading-model.md) — the threads (all workers spawned by the Composition Root), the crossbeam channels between them, shared state, and real-time constraints.
 - [Data flow](technical/data-flow.md) — step-by-step sequences for the primary flows: play a track, scan a library, resolve cover art, read paged listings, run a Fingerprint Pass and review Duplicate Tracks, and clear analysis data for a Library Path.
@@ -87,7 +86,6 @@ How to work on riff correctly.
 - [Duplicate detection Gate 0 report](engineering/fingerprint-gate0.md) — the selected engine, the fixed matcher threshold and blocking rules, per-pair corpus results, and the fixed 10k/50k matching budgets and recorded results.
 - [Fidelity findings Gate 0 report](engineering/fidelity-gate0.md) — the calibrated finding-rule thresholds, per-fixture measurements, pass-bar results, the ALAC decode outcome, and the analyzer's timing/memory numbers.
 - [Performance practice](engineering/performance-practice.md) — how mature projects run continuous performance work, what riff adopts now, and when to promote the suite into CI.
-- [Release and packaging](engineering/release-and-packaging.md) — the tag-triggered release pipeline in `.github/workflows/release.yml` (version guard, three-platform build matrix, Linux deb/rpm/Flatpak packages, pre-release publish) and how to cut a release.
 
 ### Reference
 

@@ -42,7 +42,7 @@ use riff_persistence::rule::{
 };
 use riff_persistence::store::RuleTree;
 use rusqlite::ToSql;
-use rusqlite::types::ToSqlOutput;
+use rusqlite::types::Assign;
 use std::time::SystemTime;
 
 use super::field_columns::{Fact, FieldColumn, field_column};
@@ -95,10 +95,10 @@ pub(crate) enum Bound {
 }
 
 impl ToSql for Bound {
-    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
+    fn to_sql(&self, assign: Assign<'_>) -> rusqlite::Result<()> {
         match self {
-            Bound::Text(text) => text.as_str().to_sql(),
-            Bound::Integer(number) => number.to_sql(),
+            Bound::Text(text) => text.as_str().to_sql(assign),
+            Bound::Integer(number) => number.to_sql(assign),
         }
     }
 }

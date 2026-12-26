@@ -14,7 +14,7 @@ use nsh_base::button;
 use nsh_core::element::desktop::popup_menu;
 use nsh_core::prelude::*;
 use nsh_core::{MountItem, NodeId};
-use nsh_engine::{EngineConfig, Root};
+use nsh_engine::EngineConfig;
 use nsh_testing::Headless;
 use riff_backend::app::FidelityCommand;
 use riff_backend::app::StubThumbnailCache;
@@ -333,7 +333,7 @@ fn short_path(id: &TrackId) -> String {
 }
 
 fn probe_desktop() -> EngineConfig {
-    let mut config = EngineConfig::new(Root::of::<FidelityEntryProbeApp>());
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<FidelityEntryProbeApp>());
     config.environment.os = nsh_core::platform::Os::Windows;
     config.viewport = size(px(1280.0), px(1600.0));
     config

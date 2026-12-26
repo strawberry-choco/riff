@@ -61,7 +61,11 @@ pub(crate) fn reveal(focus: Focus, rows: QueueRefs) {
         if let Some(Slot::Queue(row)) = focus.slot()
             && let Some(row_ref) = rows.get(row)
         {
-            row_ref.reveal(RevealOptions::default().animated(false));
+            row_ref.reveal(
+                RevealOptions::default()
+                    .vertical(ScrollAlignment::Nearest)
+                    .animated(false),
+            );
         }
     });
 }
@@ -416,6 +420,7 @@ pub(crate) fn up_next_row(
         row_actions(row, model, state, focus, queue_row, position)
     };
     let row = row
+        .key(format!("queue-row-{position}"))
         .child(
             text(readout)
                 .w(px(tokens::QUEUE_POSITION_W))

@@ -105,7 +105,7 @@ fn test_lofty_writer_full_edit_lands_on_disk_and_reads_back() {
     assert_eq!(metadata.track_number, Some(1));
 }
 
-// lofty 0.25.4's ADTS parser treats any false `0xFF XX` sync word with
+// lofty's ADTS parser treats any false `0xFF XX` sync word with
 // `sample_rate_idx == 15` as a hard error during its bitrate-averaging
 // walk (`lofty/src/aac/header.rs:83-89`). Files with any such byte pattern
 // in their payload fail loudly; lofty never returns `Ok` for them. The
@@ -157,7 +157,7 @@ fn build_adts_with_false_sync() -> Vec<u8> {
 
 #[test]
 fn test_metadata_reader_falls_back_to_symphonia_on_adts_with_false_sync() {
-    // lofty 0.25.4's ADTS parser treats any false `0xFF XX` sync word with
+    // lofty's ADTS parser treats any false `0xFF XX` sync word with
     // `sample_rate_idx == 15` as a hard error during its bitrate-averaging
     // walk. Files with such a byte pattern fail loudly through lofty. The
     // fallback at `LoftyMetadataReader::read_all` re-runs the probe through

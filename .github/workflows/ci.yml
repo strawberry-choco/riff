@@ -116,7 +116,7 @@ jobs:
         run: RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --workspace --document-private-items
 
   # The architecture gate: one binary, `riff-arch` (workspace member
-  # tools/arch), depending on both engines (ast-grep =0.50.0 and cargo-strata
+  # tools/arch), depending on both engines (ast-grep =0.51.4 and cargo-strata
   # =0.5.2 — exact pins in the root Cargo.lock, optional behind the `tool`
   # feature so no other workspace build compiles them). `riff-arch check`
   # runs, in order:

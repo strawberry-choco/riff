@@ -1,7 +1,6 @@
 //! The keyboard map's one source of truth: every binding riff implements,
 //! grouped by the surface it serves. The shortcut sheet renders this table,
-//! the menus take their shortcut labels from it, and
-//! `docs/technical/keyboard-contract.md` repeats it. A key is added here
+//! and the menus take their shortcut labels from it. A key is added here
 //! beside its handler — never to the sheet alone, or the reference would
 //! teach a key that does nothing.
 //!

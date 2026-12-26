@@ -151,14 +151,6 @@ pub fn form(_model: Stored<UiModel>, state: UiState) -> impl IntoElement {
 /// edit never depends on how far the fields scroll.
 pub fn footer(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
     let palette = state.palette;
-    let (save_label, save_a11y, save_id) = match state.tag_edit.get() {
-        Some(TagEditTarget::Album { .. }) => (
-            "Save album",
-            "Save tags for the whole album",
-            "tag-save-album",
-        ),
-        _ => ("Save track", "Save tags for this track", "tag-save-track"),
-    };
     let cancel_button = button::text(
         palette,
         "tag-cancel",
@@ -168,15 +160,25 @@ pub fn footer(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
         Density::Compact,
         move || cancel(model),
     );
-    let save_button = button::text(
-        palette,
-        save_id,
-        save_a11y,
-        save_label,
-        Weight::Primary,
-        Density::Compact,
-        move || save(model, state),
-    );
+    let save_button = dynamic(move || {
+        let (save_label, save_a11y, save_id) = match state.tag_edit.get() {
+            Some(TagEditTarget::Album { .. }) => (
+                "Save album",
+                "Save tags for the whole album",
+                "tag-save-album",
+            ),
+            _ => ("Save track", "Save tags for this track", "tag-save-track"),
+        };
+        button::text(
+            palette,
+            save_id,
+            save_a11y,
+            save_label,
+            Weight::Primary,
+            Density::Compact,
+            move || save(model, state),
+        )
+    });
     view()
         .flex_col()
         .gap(px(tokens::SPACE_SM))

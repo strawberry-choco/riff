@@ -368,7 +368,7 @@ fn body(model: Stored<UiModel>, state: UiState, focus: Focus, list: ElementRef) 
         .flex_col()
         .p(px(tokens::SPACE_LG))
         .child(
-            virtual_list(
+            nsh_core::element::list(
                 move || {
                     state
                         .playlist_detail

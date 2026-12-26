@@ -29,7 +29,7 @@ use std::time::Duration;
 use crossbeam_channel::{Receiver, unbounded};
 use nsh_base::button;
 use nsh_core::prelude::*;
-use nsh_engine::{EngineConfig, Root};
+use nsh_engine::EngineConfig;
 use nsh_testing::Headless;
 use riff_backend::app::StubThumbnailCache;
 use riff_backend::app::cover_service::ClearCacheOutcome;
@@ -774,8 +774,10 @@ fn state_word(state: PlaybackState) -> &'static str {
 
 /// Start the probe headless and wait for its first stopped readout.
 fn start_probe() -> Headless {
-    let mut app = Headless::start(EngineConfig::new(Root::of::<BridgeProbeApp>()))
-        .expect("headless probe starts");
+    let mut app = Headless::start(EngineConfig::new(nsh_testing::windowed_root::<
+        BridgeProbeApp,
+    >()))
+    .expect("headless probe starts");
     app.wait_for("text:/^stopped/").expect("initial readout");
     app
 }
@@ -783,7 +785,7 @@ fn start_probe() -> Headless {
 /// The probe on a manual clock, so `run_for` can skip real time and prove a
 /// toast lifetime.
 fn start_probe_manual() -> Headless {
-    let mut config = EngineConfig::new(Root::of::<BridgeProbeApp>());
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<BridgeProbeApp>());
     config.clock = nsh_core::time::Clock::manual(std::time::SystemTime::now());
     let mut app = Headless::start(config).expect("headless probe starts");
     app.wait_for("text:/^stopped/").expect("initial readout");

@@ -16,10 +16,10 @@ fn the_registry_ships_the_brand_mark() {
         .find(|file| file.uri == "asset:/@riff-gui-nsh/brand/riff-1024.png")
         .expect("the registry ships the brand mark");
     assert_eq!(mark.kind, AssetKind::Image);
+    let source = mark.source.expect("the brand mark carries a file source");
     assert!(
-        Path::new(mark.source).is_file(),
-        "the mark's source must be a file: {}",
-        mark.source
+        Path::new(source).is_file(),
+        "the mark's source must be a file: {source}"
     );
 }
 

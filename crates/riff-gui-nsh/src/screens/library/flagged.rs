@@ -288,7 +288,7 @@ pub fn screen(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl Into
             }
         },
     );
-    let listing = virtual_list(
+    let listing = nsh_core::element::list(
         move || {
             let _ = revision.get();
             state.flagged.get().coverage.flagged

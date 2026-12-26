@@ -171,7 +171,7 @@ pub(crate) fn track_listing(
     let count_stage = stage_id.clone();
     let memory_stage = stage_id;
     let remembers_scroll = memory_stage.remembers_scroll();
-    virtual_list(
+    nsh_core::element::list(
         move || state.stage_row_count(&count_stage),
         move |at| {
             // The index is read INSIDE the bindings (P0 correction 12):

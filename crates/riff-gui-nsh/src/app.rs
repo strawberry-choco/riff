@@ -21,6 +21,13 @@ use crate::theme::Palette;
 /// over it.
 #[component]
 pub fn App() -> impl IntoElement {
+    nsh_core::element::desktop::window()
+        .id("main")
+        .content(app_body)
+}
+
+#[component]
+fn AppBody() -> impl IntoElement {
     // The vendored Inter set registers before the first frame, from bytes
     // compiled in (see `theme::fonts` for why not the `asset:/` path).
     crate::theme::fonts::register_inter_fonts();

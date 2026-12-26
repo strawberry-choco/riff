@@ -16,7 +16,7 @@ use crossbeam_channel::unbounded;
 use nsh_base::button;
 use nsh_core::NodeId;
 use nsh_core::prelude::*;
-use nsh_engine::{EngineConfig, Root};
+use nsh_engine::EngineConfig;
 use nsh_testing::Headless;
 use riff_backend::app::StubThumbnailCache;
 use riff_backend::app::events::BackendEvents;
@@ -352,9 +352,9 @@ fn FlaggedEmptyLibraryProbeApp() -> impl IntoElement {
 
 fn desktop(empty: bool) -> EngineConfig {
     let mut config = if empty {
-        EngineConfig::new(Root::of::<FlaggedEmptyLibraryProbeApp>())
+        EngineConfig::new(nsh_testing::windowed_root::<FlaggedEmptyLibraryProbeApp>())
     } else {
-        EngineConfig::new(Root::of::<FlaggedProbeApp>())
+        EngineConfig::new(nsh_testing::windowed_root::<FlaggedProbeApp>())
     };
     config.environment.os = nsh_core::platform::Os::Windows;
     // Tall enough for the listing and the probe's button column.

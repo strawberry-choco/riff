@@ -9,7 +9,6 @@
 
 use std::path::{Path, PathBuf};
 
-use nsh_core::file_dialog::OpenDialog;
 use nsh_core::prelude::*;
 use riff_backend::app::MutexExt;
 use riff_backend::app::events::NoticeSeverity;
@@ -111,17 +110,14 @@ pub fn report_picker_failure(state: UiState, error: &dyn std::fmt::Display) {
 /// same path.
 pub fn pick_folders(model: Stored<UiModel>, state: UiState) {
     spawn(async move {
-        let answer = pick_paths(
-            OpenDialog::folders()
-                .multiple(true)
-                .title("Add music folders"),
-        )
-        .await;
+        let answer = file_dialog()
+            .title("Add music folders")
+            .open_folders()
+            .await;
         match answer {
-            Ok(Some(paths)) => {
+            Ok(paths) => {
                 let _ = accept_paths(model, state, &paths);
             }
-            Ok(None) => {}
             Err(e) => {
                 report_picker_failure(state, &e);
                 crate::screens::settings::open_library(model, state);

@@ -6,8 +6,9 @@
 # flatpak` in nsh 0.10+), this module installs the already-built nsh output on
 # the GNOME runtime rather than rebuilding Rust inside the sandbox: the runner
 # is linked against the host's GTK 4.14 floor and the runtime supplies GTK
-# 4.14+ from the same GNOME release. `nsh` 0.6.1, the version riff pins, has
-# no `--format flatpak`; this manifest is the equivalent for its output.
+# 4.14+ from the same GNOME release. nsh 0.11.1 can generate a Flatpak
+# manifest, but riff's committed manifest carries its app ID, permissions,
+# runtime choice and AppStream source explicitly.
 #
 # A Flathub submission must build from source inside `org.gnome.Sdk` instead of
 # installing the prebuilt output: replace the local `type: dir` source with the
@@ -17,8 +18,8 @@
 # Flatpak app IDs allow `-` only in the last component (flatpak_is_valid_name),
 # and riff's reverse-DNS application ID is io.github.strawberry-choco.riff
 # (nsh.json). The Flatpak ID therefore writes the GitHub owner with the
-# underscore Flathub's ID demangling maps back to the hyphen. nsh 0.6.1's
-# release runner takes the GTK application id, program name and notification
+# underscore Flathub's ID demangling maps back to the hyphen. nsh's release
+# runner takes the GTK application id, program name and notification
 # desktop-entry hint from nsh/app.json, so the build commands below rewrite
 # app.json, the desktop entry and the metainfo to this ID: window grouping,
 # notifications and the installed launcher must agree.
@@ -49,13 +50,13 @@ finish-args:
   # the product's workflows work; narrower portal access cannot cover arbitrary
   # mounts or inotify on them.
   - --filesystem=host
-  # nsh-platform-linux 0.6.1 sends scan notifications straight to
+  # nsh-platform-linux 0.11.1 sends scan notifications straight to
   # org.freedesktop.Notifications (nsh-platform-linux/src/notifications.rs)
   # instead of the notification portal, and registers its tray through
   # org.kde.StatusNotifierWatcher on the session bus.
   - --talk-name=org.freedesktop.Notifications
   - --talk-name=org.kde.StatusNotifierWatcher
-  # nsh 0.6.1's tray acquires `org.kde.StatusNotifierItem-<pid>-<generation>`,
+  # nsh 0.11.1's tray acquires `org.kde.StatusNotifierItem-<pid>-<generation>`,
   # which needs a wildcard because the PID is only known at run time. The
   # Flatpak docs name org.kde.* as the permission that covers that name; it is
   # broader than the tray needs and should be narrowed when nsh stops owning a

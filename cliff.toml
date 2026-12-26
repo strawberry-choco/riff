@@ -6,8 +6,7 @@
 # together.
 #
 # The only consumer is the GitHub release workflow: release.yml renders
-# each release's change section from the tag range with this config
-# (see "Cutting a release" in docs/engineering/release-and-packaging.md).
+# each release's change section from the tag range with this config.
 # There is no CHANGELOG.md, and the rendered section is not cached
 # anywhere in the repository.
 #

@@ -70,7 +70,7 @@ documentation = "https://github.com/strawberry-choco/riff/tree/master/docs"
 # sgconfig.yml, rules/ and rule-tests/ are written and fixture-tested against
 # these versions; bump here and in one commit with the config changes that
 # need the newer version.
-ast-grep = "=0.50.0"
+ast-grep = "=0.51.4"
 cargo-strata = "=0.5.2"
 
 # Acoustic fingerprinting for duplicate detection (Gate 0 selected engine).
@@ -80,9 +80,7 @@ cargo-strata = "=0.5.2"
 chromaprint-next = "0.1.0"
 
 # The nsh UI stack, pinned exactly and aligned as one set. All seven publish
-# 0.6.1 and it is the newest non-yanked version of each (P0 memo, Version
-# alignment). The plan's block pinned nsh-core at "=0.6.0" against six at
-# 0.6.1; that set is misaligned and 0.6.1 supersedes it.
+# 0.11.1 and it is the newest non-yanked version of each.
 #
 # An entry here binds only when a member inherits it. nsh-engine is inherited
 # by riff-gui-nsh at N1 for exactly that reason: the platform crates require
@@ -105,16 +103,16 @@ chromaprint-next = "0.1.0"
 # offline-first player must not carry.
 #
 # The crates.io crate named `nsh` is an unrelated shell project. Never add it.
-nsh-core = "=0.6.1"
-nsh-base = { version = "=0.6.1", default-features = false }
-nsh-engine = { version = "=0.6.1", default-features = false }
+nsh-core = "=0.11.1"
+nsh-base = { version = "=0.11.1", default-features = false }
+nsh-engine = { version = "=0.11.1", default-features = false }
 # nsh-testing's `default` is `live`, its ureq HTTP stack for fetch-driving
 # tests. riff is offline-first and its headless tests fetch nothing, so the
 # stack stays out of the graph.
-nsh-testing = { version = "=0.6.1", default-features = false }
-nsh-platform-windows = { version = "=0.6.1", default-features = false, features = ["shader", "svg"] }
-nsh-platform-linux = { version = "=0.6.1", default-features = false, features = ["shader", "svg"] }
-nsh-platform-macos = { version = "=0.6.1", default-features = false, features = ["shader", "svg"] }
+nsh-testing = { version = "=0.11.1", default-features = false }
+nsh-platform-windows = { version = "=0.11.1", default-features = false, features = ["shader", "svg"] }
+nsh-platform-linux = { version = "=0.11.1", default-features = false, features = ["shader", "svg"] }
+nsh-platform-macos = { version = "=0.11.1", default-features = false, features = ["shader", "svg"] }
 
 # Workspace-level profiles and lints apply to every member.
 [profile.release]

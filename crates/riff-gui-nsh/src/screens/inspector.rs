@@ -382,13 +382,19 @@ fn column(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                 when(
                     move || state.tag_edit.get().is_some(),
                     move || {
-                        scroll()
-                            .flex_1()
-                            .flex_col()
-                            .p(px(tokens::SPACE_LG))
-                            .gap(px(tokens::SPACE_LG))
-                            .child(tag_editor::form(model, state).into_element())
-                            .into_element()
+                        dynamic(move || {
+                            let session = state.tag_session.get();
+                            untracked(move || {
+                                scroll()
+                                    .key(format!("tag-session-{session}"))
+                                    .flex_1()
+                                    .flex_col()
+                                    .p(px(tokens::SPACE_LG))
+                                    .gap(px(tokens::SPACE_LG))
+                                    .child(tag_editor::form(model, state).into_element())
+                                    .into_element()
+                            })
+                        })
                     },
                 )
                 .otherwise(move || {

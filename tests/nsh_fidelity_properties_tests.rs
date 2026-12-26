@@ -13,7 +13,7 @@ use std::time::Duration;
 use crossbeam_channel::unbounded;
 use nsh_base::button;
 use nsh_core::prelude::*;
-use nsh_engine::{EngineConfig, Root};
+use nsh_engine::EngineConfig;
 use nsh_testing::Headless;
 use riff_backend::app::StubThumbnailCache;
 use riff_backend::app::events::BackendEvents;
@@ -438,7 +438,7 @@ fn seed_row_button(
 }
 
 fn probe_desktop() -> EngineConfig {
-    let mut config = EngineConfig::new(Root::of::<FidelityProbeApp>());
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<FidelityProbeApp>());
     config.environment.os = nsh_core::platform::Os::Windows;
     config.viewport = size(px(1280.0), px(800.0));
     config

@@ -11,7 +11,7 @@
 //! per stage build (the pump's read, generation-cached; a stage rebuild
 //! re-reads it) and never touch the store per row. Track listings render
 //! through the same warm-row-window seam as the flat list
-//! ([`super::list`]): the window's refill indexes the stage's display copy
+//! ([`mod@super::list`]): the window's refill indexes the stage's display copy
 //! the pump read — no per-row store reads either way.
 
 use std::sync::Arc;
@@ -290,7 +290,7 @@ fn entity_listing(
         let _ = state.columns.get();
         want_entity_covers(model, &state, &effect_kind, shown.get());
     });
-    virtual_list(count_rows, move |at| {
+    nsh_core::element::list(count_rows, move |at| {
         let rows = rows_for.clone();
         let kind = kind.clone();
         let facts = move || rows().get(at.index()).cloned();

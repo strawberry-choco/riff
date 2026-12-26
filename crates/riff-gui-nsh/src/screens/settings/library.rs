@@ -1,17 +1,26 @@
-//! The Library page: the registered paths with their readiness and watch
-//! states, the add path field, rescan, remove, Clear Library, and the
-//! Duplicate detection card (library-wide coverage and the manual
-//! Fingerprint Pass control).
+//! The Library page: the registered paths with their readable readiness,
+//! watch states, Path Type choice, and Forget/Locate/Diagnostics actions,
+//! the add path field, rescan, remove, Clear Library, and the Duplicate
+//! detection card (library-wide coverage and the manual Fingerprint Pass
+//! control).
+
+use std::borrow::Cow;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::SystemTime;
 
 use nsh_base::input;
 use nsh_core::prelude::*;
 use riff_backend::app::MutexExt;
 use riff_backend::app::fingerprint_service::FingerprintCommand;
-use std::borrow::Cow;
-use std::time::SystemTime;
+use riff_backend::app::library_paths::{Availability, LocateOutcome};
+use riff_backend::app::store::LibraryPathKind;
+use riff_backend::app::traits::VolumeKind;
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
+use crate::model::{LibraryPathView, LocateCandidateView};
+use crate::theme::motion::MotionWash;
 use crate::theme::tokens;
 use crate::theme::type_roles::TypeRole;
 
@@ -62,6 +71,7 @@ pub fn page(model: Stored<UiModel>, state: UiState) -> AnyElement {
         ))
         .child(duplicates_card(model, state))
         .child(dynamic(move || clear_band(model, state)))
+        .child(dynamic(move || locate_band(model, state)))
         .child(status_line(
             state.palette,
             state.settings_status.get(),
@@ -156,13 +166,18 @@ fn add_row(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
         ))
 }
 
-/// One row per registered path: path and readiness on the left, the watch
-/// switch and the two actions on the right.
+/// The active Library Path rows, followed by the Forgotten subsection when
+/// any forgotten record exists. One dynamic element rebuilds the whole list
+/// when the pump publishes a new row set.
 fn path_rows(model: Stored<UiModel>, state: UiState) -> AnyElement {
     let palette = state.palette;
     let rows = state.library_paths.get();
-    if rows.is_empty() {
-        return view()
+    let active: Vec<LibraryPathView> = rows.iter().filter(|row| !row.forgotten).cloned().collect();
+    let forgotten: Vec<LibraryPathView> =
+        rows.iter().filter(|row| row.forgotten).cloned().collect();
+
+    let active_list: AnyElement = if active.is_empty() {
+        view()
             .py(px(tokens::SPACE_SM))
             .child(
                 text("No folders registered yet.")
@@ -170,87 +185,566 @@ fn path_rows(model: Stored<UiModel>, state: UiState) -> AnyElement {
                     .text_color(move || palette.get().ink_3)
                     .test_id("library-paths-empty"),
             )
-            .into_element();
-    }
+            .into_element()
+    } else {
+        view()
+            .flex_col()
+            .test_id("library-paths")
+            .children(
+                active
+                    .iter()
+                    .enumerate()
+                    .map(|(index, entry)| active_row(model, state, entry, index)),
+            )
+            .into_element()
+    };
+
+    let forgotten_list: AnyElement = if forgotten.is_empty() {
+        view().into_element()
+    } else {
+        view()
+            .flex_col()
+            .gap(px(tokens::SPACE_SM))
+            .test_id("library-forgotten")
+            .child(
+                text("Forgotten")
+                    .role_label_strong()
+                    .text_color(move || palette.get().ink_3)
+                    .test_id("library-forgotten-heading"),
+            )
+            .child(
+                text(
+                    "Forgotten folders are excluded from matching. Their catalog rows are kept until you locate or remove them.",
+                )
+                .role_label()
+                .text_color(move || palette.get().ink_3),
+            )
+            .children(
+                forgotten
+                    .iter()
+                    .enumerate()
+                    .map(|(index, entry)| forgotten_row(model, state, entry, index)),
+            )
+            .into_element()
+    };
+
     view()
         .flex_col()
-        .test_id("library-paths")
-        .children(rows.iter().enumerate().map(|(index, row)| {
-            let path = row.path.clone();
-            let readiness = row.readiness.clone();
-            let warning = row.watch_warning.clone();
-            let watching = row.watching;
-            let watch_path = path.clone();
-            let rescan_path = path.clone();
-            let clear_path = path.clone();
-            let remove_path = path.clone();
-            let mut element = view()
+        .gap(px(tokens::SPACE_MD))
+        .child(active_list)
+        .child(forgotten_list)
+        .into_element()
+}
+
+/// The label, mount path, readiness sentence, and last-seen stamp column the
+/// active and forgotten rows share.
+fn row_identity_column(
+    state: UiState,
+    entry: &LibraryPathView,
+    path: &std::path::Path,
+    readiness: String,
+    last_seen: String,
+) -> impl IntoElement {
+    let palette = state.palette;
+    let label = entry.label.clone();
+    let mount = crate::model::display_path(path);
+    view()
+        .flex_1()
+        .flex_col()
+        .gap(px(tokens::SPACE_XS))
+        .child(
+            text(label)
+                .role_body()
+                .text_color(move || palette.get().ink)
+                .test_id("library-path-label"),
+        )
+        .child(
+            text(mount)
+                .role_label()
+                .text_color(move || palette.get().ink_2)
+                .test_id("library-path-mount"),
+        )
+        .child(
+            text(readiness)
+                .role_label()
+                .text_color(move || palette.get().ink_3)
+                .test_id("library-path-readiness"),
+        )
+        .child(
+            text(last_seen)
+                .role_label()
+                .text_color(move || palette.get().ink_3)
+                .test_id("library-path-last-seen"),
+        )
+}
+
+/// The active row's action buttons: Rescan, Clear analysis, Forget, Locate
+/// (only when the row is not available), Diagnostics, and Remove.
+fn active_actions(
+    model: Stored<UiModel>,
+    state: UiState,
+    entry: &LibraryPathView,
+    locatable: bool,
+) -> impl IntoElement {
+    let path = entry.path.clone();
+    let rescan_path = path.clone();
+    let clear_path = path;
+    let forget_entry = entry.clone();
+    let locate_entry = entry.clone();
+    let diagnostics_id = entry.id.clone();
+    let remove_entry = entry.clone();
+    let mut actions = view()
+        .flex_row()
+        .items_center()
+        .gap(px(tokens::SPACE_SM))
+        .flex_wrap()
+        .child(action_row(state, "library-rescan", "Rescan", move || {
+            model.with(|m| {
+                m.rt.scans.request_manual(rescan_path.clone());
+            });
+        }))
+        .child(action_row(
+            state,
+            "library-clear-analysis",
+            "Clear analysis data",
+            move || {
+                model.with(|m| {
+                    m.rt.fingerprints.submit(FingerprintCommand::ClearAnalysis {
+                        root: clear_path.clone(),
+                    });
+                });
+            },
+        ))
+        .child(action_row(state, "library-forget", "Forget", move || {
+            forget_path(model, state, forget_entry.clone());
+        }));
+    if locatable {
+        actions = actions.child(action_row(
+            state,
+            "library-locate",
+            "Locate\u{2026}",
+            move || {
+                open_locate(model, state, &locate_entry);
+            },
+        ));
+    }
+    actions
+        .child(action_row(
+            state,
+            "library-diagnostics",
+            "Diagnostics",
+            move || toggle_diagnostics(state, diagnostics_id.clone()),
+        ))
+        .child(action_row(state, "library-remove", "Remove", move || {
+            remove_path_row(model, state, remove_entry.clone());
+        }))
+}
+
+/// One active Library Path row: label, last mount path, readiness sentence
+/// and last-seen stamp over the Watch switch, Path Type choice with its
+/// suggestion, and the row actions. The Diagnostics block renders inline
+/// beneath the row when open.
+fn active_row(
+    model: Stored<UiModel>,
+    state: UiState,
+    entry: &LibraryPathView,
+    index: usize,
+) -> AnyElement {
+    let palette = state.palette;
+    let path = entry.path.clone();
+    let watch_path = path.clone();
+    let watching = entry.watching;
+    let readiness = match &entry.watch_warning {
+        Some(reason) => format!("{} \u{b7} watch failed: {reason}", entry.readiness),
+        None => entry.readiness.clone(),
+    };
+    let last_seen = last_seen_sentence(entry.last_seen);
+    let suggested = LibraryPathView::kind_label(entry.suggested_kind);
+    let diagnostic_entry = entry.clone();
+    let locatable = matches!(
+        entry.availability,
+        Some(
+            Availability::Unavailable
+                | Availability::Conflict { .. }
+                | Availability::RelocationPending { .. }
+        )
+    );
+
+    let mut row = view()
+        .flex_col()
+        .gap(px(tokens::SPACE_SM))
+        .py(px(tokens::SPACE_SM))
+        .test_id("library-path");
+    if index > 0 {
+        row = row
+            .border_t(px(tokens::BORDER_HAIRLINE))
+            .border_color(move || palette.get().line);
+    }
+    row.child(
+        view()
+            .flex_row()
+            .items_center()
+            .gap(px(tokens::SPACE_MD))
+            .child(row_identity_column(
+                state, entry, &path, readiness, last_seen,
+            ))
+            .child(
+                text("Watch")
+                    .role_label()
+                    .text_color(move || palette.get().ink_3),
+            )
+            .child(switch(
+                state,
+                Cow::Borrowed("library-watch"),
+                "Watch for changes",
+                move || watching,
+                move |on| set_watch(model, watch_path.clone(), on),
+            )),
+    )
+    .child(
+        view()
+            .flex_row()
+            .items_center()
+            .gap(px(tokens::SPACE_SM))
+            .flex_wrap()
+            .child(
+                text("Path Type")
+                    .role_label()
+                    .text_color(move || palette.get().ink_3),
+            )
+            .child(kind_control(model, state, entry))
+            .child(
+                text(format!("Suggested: {suggested}"))
+                    .role_label()
+                    .text_color(move || palette.get().ink_3)
+                    .test_id("library-kind-suggested"),
+            )
+            .child(view().flex_1())
+            .child(active_actions(model, state, entry, locatable)),
+    )
+    .child(dynamic(move || diagnostics_block(state, &diagnostic_entry)))
+    .into_element()
+}
+
+/// One forgotten Library Path row: label, last mount path, last-seen stamp,
+/// its state, and the Locate/Diagnostics/Remove actions.
+fn forgotten_row(
+    model: Stored<UiModel>,
+    state: UiState,
+    entry: &LibraryPathView,
+    index: usize,
+) -> AnyElement {
+    let palette = state.palette;
+    let path = entry.path.clone();
+    let last_seen = last_seen_sentence(entry.last_seen);
+    let locate_entry = entry.clone();
+    let remove_entry = entry.clone();
+    let diagnostics_entry = entry.clone();
+    let diagnostics_id = entry.id.clone();
+
+    let mut row = view()
+        .flex_col()
+        .gap(px(tokens::SPACE_SM))
+        .py(px(tokens::SPACE_SM))
+        .test_id("library-forgotten-row");
+    if index > 0 {
+        row = row
+            .border_t(px(tokens::BORDER_HAIRLINE))
+            .border_color(move || palette.get().line);
+    }
+    row.child(
+        view()
+            .flex_row()
+            .items_center()
+            .gap(px(tokens::SPACE_MD))
+            .child(row_identity_column(
+                state,
+                entry,
+                &path,
+                entry.readiness.clone(),
+                last_seen,
+            ))
+            .child(
+                view()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(tokens::SPACE_SM))
+                    .flex_wrap()
+                    .child(action_row(
+                        state,
+                        "library-locate",
+                        "Locate\u{2026}",
+                        move || {
+                            open_locate(model, state, &locate_entry);
+                        },
+                    ))
+                    .child(action_row(
+                        state,
+                        "library-diagnostics",
+                        "Diagnostics",
+                        move || toggle_diagnostics(state, diagnostics_id.clone()),
+                    ))
+                    .child(action_row(state, "library-remove", "Remove", move || {
+                        remove_path_row(model, state, remove_entry.clone());
+                    })),
+            ),
+    )
+    .child(dynamic(move || {
+        diagnostics_block(state, &diagnostics_entry)
+    }))
+    .into_element()
+}
+
+/// The three-way Path Type control: Local / Removable / Network. The selected
+/// segment marks the persisted record kind; pressing another persists the
+/// override and re-evaluates availability.
+fn kind_control(
+    model: Stored<UiModel>,
+    state: UiState,
+    entry: &LibraryPathView,
+) -> impl IntoElement {
+    let palette = state.palette;
+    let path = entry.path.clone();
+    let mut segments = view()
+        .flex_row()
+        .gap(px(tokens::SPACE_XS))
+        .p(px(tokens::SPACE_XS))
+        .rounded(px(tokens::RADIUS_SM))
+        .bg(move || palette.get().surface_2);
+    for (kind, id) in [
+        (LibraryPathKind::Local, "library-kind-local"),
+        (LibraryPathKind::Removable, "library-kind-removable"),
+        (LibraryPathKind::Network, "library-kind-network"),
+    ] {
+        let selected = entry.kind == kind;
+        let path = path.clone();
+        segments = segments.child(
+            view()
+                .on_press(move || set_kind(model, path.clone(), kind))
+                .test_id(id)
+                .label(format!("Path Type: {}", LibraryPathView::kind_label(kind)))
+                .accessibility_state(move || AccessibilityState {
+                    selected,
+                    ..AccessibilityState::default()
+                })
+                .px(px(tokens::SPACE_MD))
+                .py(px(tokens::SPACE_XS))
+                .rounded(px(tokens::RADIUS_XS))
+                .border(px(tokens::BORDER_HAIRLINE))
+                .border_color(move || {
+                    if selected {
+                        palette.get().border
+                    } else {
+                        transparent_black()
+                    }
+                })
+                .bg(move || {
+                    if selected {
+                        palette.get().surface_3
+                    } else {
+                        transparent_black()
+                    }
+                })
+                .hover_wash()
+                .hover(|s| s.bg(move || palette.get().row_hover))
+                .child(
+                    text(LibraryPathView::kind_label(kind))
+                        .role_body()
+                        .text_color(move || {
+                            if selected {
+                                palette.get().ink
+                            } else {
+                                palette.get().ink_2
+                            }
+                        }),
+                ),
+        );
+    }
+    segments
+}
+
+/// The inline Diagnostics block: observed volume identity, the record's
+/// identity source/value, the computed path key, the policy in words, and
+/// the advisory Path Type suggestion.
+fn diagnostics_block(state: UiState, entry: &LibraryPathView) -> AnyElement {
+    if state.library_diagnostics.get().as_deref() != Some(entry.id.as_str()) {
+        return view().into_element();
+    }
+    let palette = state.palette;
+    let observed = entry
+        .observed_identity
+        .clone()
+        .unwrap_or_else(|| "none observed".to_owned());
+    let identity = match &entry.identity_value {
+        Some(value) => format!("{} ({value})", entry.identity_source),
+        None => format!("{} (none)", entry.identity_source),
+    };
+    let suggested = LibraryPathView::kind_label(entry.suggested_kind);
+    view()
+        .flex_col()
+        .gap(px(tokens::SPACE_XS))
+        .p(px(tokens::SPACE_MD))
+        .rounded(px(tokens::RADIUS_SM))
+        .bg(move || palette.get().surface_2)
+        .test_id("library-diagnostics-block")
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(tokens::SPACE_SM))
+                .child(
+                    text(format!("Diagnostics \u{b7} {}", entry.label))
+                        .flex_1()
+                        .role_label_strong()
+                        .text_color(move || palette.get().ink_2),
+                )
+                .child(action_row(
+                    state,
+                    "library-diagnostics-close",
+                    "Close diagnostics",
+                    move || state.library_diagnostics.set(None),
+                )),
+        )
+        .child(
+            text(format!("Observed volume: {observed}"))
+                .role_label()
+                .text_color(move || palette.get().ink_3)
+                .test_id("library-diagnostics-observed"),
+        )
+        .child(
+            text(format!("Identity source: {identity}"))
+                .role_label()
+                .text_color(move || palette.get().ink_3)
+                .test_id("library-diagnostics-identity"),
+        )
+        .child(
+            text(format!("Path key: {}", entry.path_key))
+                .role_label()
+                .text_color(move || palette.get().ink_3)
+                .test_id("library-diagnostics-path-key"),
+        )
+        .child(
+            text(format!("Path policy: {}", entry.path_policy))
+                .role_label()
+                .text_color(move || palette.get().ink_3)
+                .test_id("library-diagnostics-path-policy"),
+        )
+        .child(
+            text(format!("Suggested Path Type: {suggested}"))
+                .role_label()
+                .text_color(move || palette.get().ink_3)
+                .test_id("library-diagnostics-suggested"),
+        )
+        .into_element()
+}
+
+/// The Locate candidate chooser band: the observed volumes the volume
+/// observer reports, opened from a row's Locate action and kept open until a
+/// candidate is chosen or Cancel is pressed. Choosing never rewrites stored
+/// paths (ticket 08's preview/confirm owns relocation).
+fn locate_band(model: Stored<UiModel>, state: UiState) -> AnyElement {
+    let Some(id) = state.library_locate_row.get() else {
+        return view().into_element();
+    };
+    let rows = state.library_paths.get();
+    let Some(entry) = rows.iter().find(|row| row.id == id).cloned() else {
+        return view().into_element();
+    };
+    let palette = state.palette;
+    let candidates = state.library_locate_candidates.get();
+    let options: Vec<AnyElement> = if candidates.is_empty() {
+        vec![
+            text("No mounted volumes found.")
+                .role_label()
+                .text_color(move || palette.get().ink_3)
+                .test_id("library-locate-empty")
+                .into_element(),
+        ]
+    } else {
+        candidates
+            .iter()
+            .map(|candidate| {
+                let candidate_path = candidate.path.clone();
+                let id = entry.id.clone();
+                let label = entry.label.clone();
+                let line = candidate.line.clone();
+                view()
+                    .on_press(move || {
+                        choose_locate_candidate(
+                            model,
+                            state,
+                            id.clone(),
+                            label.clone(),
+                            candidate_path.clone(),
+                        );
+                    })
+                    .test_id("library-locate-candidate")
+                    .label(line.clone())
+                    .px(px(tokens::SPACE_MD))
+                    .py(px(tokens::SPACE_XS))
+                    .rounded(px(tokens::RADIUS_XS))
+                    .border(px(tokens::BORDER_HAIRLINE))
+                    .border_color(move || palette.get().border)
+                    .hover_wash()
+                    .hover(|s| s.bg(move || palette.get().row_hover))
+                    .child(text(line).role_body().text_color(move || palette.get().ink))
+                    .into_element()
+            })
+            .collect()
+    };
+    view()
+        .flex_col()
+        .gap(px(tokens::SPACE_SM))
+        .p(px(tokens::SPACE_LG))
+        .rounded(px(tokens::RADIUS_MD))
+        .border(px(tokens::BORDER_HAIRLINE))
+        .border_color(move || palette.get().border)
+        .bg(move || palette.get().surface)
+        .test_id("library-locate-band")
+        .child(
+            view()
                 .flex_row()
                 .items_center()
                 .gap(px(tokens::SPACE_MD))
-                .py(px(tokens::SPACE_SM))
-                .test_id("library-path");
-            if index > 0 {
-                element = element
-                    .border_t(px(tokens::BORDER_HAIRLINE))
-                    .border_color(move || palette.get().line);
-            }
-            element
                 .child(
-                    view()
+                    text(format!("Locate {}", entry.label))
                         .flex_1()
-                        .flex_col()
-                        .gap(px(tokens::SPACE_XS))
-                        .child(
-                            text(move || crate::model::display_path(&path))
-                                .role_body()
-                                .truncate()
-                                .text_color(move || palette.get().ink),
-                        )
-                        .child(
-                            text(move || match &warning {
-                                Some(reason) => {
-                                    format!("{readiness} \u{b7} watch failed: {reason}")
-                                }
-                                None => readiness.clone(),
-                            })
-                            .role_label()
-                            .text_color(move || palette.get().ink_3),
-                        ),
+                        .role_body()
+                        .text_color(move || palette.get().ink),
                 )
-                .child(
-                    text("Watch")
-                        .role_label()
-                        .text_color(move || palette.get().ink_3),
-                )
-                .child(switch(
-                    state,
-                    Cow::Borrowed("library-watch"),
-                    "Watch for changes",
-                    move || watching,
-                    move |on| set_watch(model, watch_path.clone(), on),
-                ))
-                .child(action_row(state, "library-rescan", "Rescan", move || {
-                    model.with(|m| m.rt.scans.request_manual(rescan_path.clone()));
-                }))
                 .child(action_row(
                     state,
-                    "library-clear-analysis",
-                    "Clear analysis data",
+                    "library-locate-cancel",
+                    "Cancel",
                     move || {
-                        model.with(|m| {
-                            m.rt.fingerprints.submit(FingerprintCommand::ClearAnalysis {
-                                root: clear_path.clone(),
-                            });
-                        });
+                        state.library_locate_row.set(None);
+                        state.library_locate_candidates.set(Arc::from([]));
                     },
-                ))
-                .child(action_row(state, "library-remove", "Remove", move || {
-                    remove_path_row(model, remove_path.clone());
-                }))
-                .into_element()
-        }))
+                )),
+        )
+        .child(
+            text("Choose the observed volume for this Library Path. Locating never rewrites stored paths.")
+                .role_label()
+                .text_color(move || palette.get().ink_3),
+        )
+        .children(options)
         .into_element()
+}
+
+/// The last-seen sentence for a row, relative to the current time.
+fn last_seen_sentence(last_seen: Option<SystemTime>) -> String {
+    LibraryPathView::last_seen_line(last_seen, SystemTime::now())
+}
+
+/// The fallback display name for a volume that reports no label.
+fn volume_kind_label(kind: VolumeKind) -> &'static str {
+    match kind {
+        VolumeKind::Local => "Local",
+        VolumeKind::Removable => "Removable",
+        VolumeKind::Network => "Network",
+        VolumeKind::Optical => "Optical",
+        VolumeKind::Unknown => "Unrecognized",
+    }
 }
 
 /// When the last full scan finished, as the sidebar view carries it: the
@@ -285,24 +779,7 @@ fn last_scan_row(state: UiState) -> AnyElement {
 /// The age of a timestamp in the page's words: "just now", minutes, hours,
 /// then days. A `None` stamp is a library no scan has finished over.
 fn relative_time(then: Option<SystemTime>, now: SystemTime) -> String {
-    let Some(then) = then else {
-        return "Never".to_owned();
-    };
-    let age = now.duration_since(then).map_or(0, |age| age.as_secs());
-    match age {
-        0..60 => "just now".to_owned(),
-        60..3_600 => ago(age / 60, "minute"),
-        3_600..86_400 => ago(age / 3_600, "hour"),
-        _ => ago(age / 86_400, "day"),
-    }
-}
-
-fn ago(count: u64, unit: &str) -> String {
-    if count == 1 {
-        format!("1 {unit} ago")
-    } else {
-        format!("{count} {unit}s ago")
-    }
+    crate::model::relative_age(then, now)
 }
 
 /// Clear Library's confirmation band.
@@ -365,15 +842,131 @@ fn add_path(model: Stored<UiModel>, state: UiState) {
     }
 }
 
-fn remove_path_row(model: Stored<UiModel>, path: std::path::PathBuf) {
+/// The row actions: Path Type override, Forget, Locate, Diagnostics, Remove.
+fn set_kind(model: Stored<UiModel>, path: PathBuf, kind: LibraryPathKind) {
+    model.with(|m| {
+        let mut library = m.rt.library.lock_or_recover();
+        library
+            .library_paths
+            .set_kind(&path, kind, m.rt.settings.as_mut());
+    });
+}
+
+fn forget_path(model: Stored<UiModel>, state: UiState, entry: LibraryPathView) {
+    let forgotten = model.with(|m| {
+        let mut library = m.rt.library.lock_or_recover();
+        library
+            .library_paths
+            .forget(&entry.path, m.rt.settings.as_mut())
+    });
+    if forgotten {
+        state.settings_status.set(Some(format!(
+            "Forgot {} \u{b7} catalog rows kept",
+            entry.label
+        )));
+        clear_row_transients(state, &entry.id);
+    }
+}
+
+fn remove_path_row(model: Stored<UiModel>, state: UiState, entry: LibraryPathView) {
     model.with(|m| {
         let mut library = m.rt.library.lock_or_recover();
         library.library_paths.retire(
-            &path,
+            &entry.path,
             m.rt.settings.as_mut(),
             m.rt.library_mutations.as_mut(),
         );
     });
+    state.settings_status.set(Some(format!(
+        "Removed {} and its catalog rows",
+        entry.label
+    )));
+    clear_row_transients(state, &entry.id);
+}
+
+/// Close the page-local Diagnostics block and Locate chooser when they
+/// belonged to the row that just left the active list.
+fn clear_row_transients(state: UiState, id: &str) {
+    if state.library_diagnostics.get_untracked().as_deref() == Some(id) {
+        state.library_diagnostics.set(None);
+    }
+    if state.library_locate_row.get_untracked().as_deref() == Some(id) {
+        state.library_locate_row.set(None);
+        state.library_locate_candidates.set(Arc::from([]));
+    }
+}
+
+fn toggle_diagnostics(state: UiState, id: String) {
+    if state.library_diagnostics.get_untracked().as_deref() == Some(id.as_str()) {
+        state.library_diagnostics.set(None);
+    } else {
+        state.library_diagnostics.set(Some(id));
+    }
+}
+
+fn open_locate(model: Stored<UiModel>, state: UiState, entry: &LibraryPathView) {
+    let candidates: Arc<[LocateCandidateView]> = model.with(|m| {
+        let snapshot = m.rt.volume_observer.snapshot();
+        snapshot
+            .volumes
+            .into_iter()
+            .map(|volume| {
+                let source = volume.identity.source.as_str();
+                let value = volume.identity.value;
+                let label = volume
+                    .label
+                    .filter(|label| !label.trim().is_empty())
+                    .unwrap_or_else(|| format!("{} volume", volume_kind_label(volume.kind)));
+                let line = format!(
+                    "{label} \u{b7} {} \u{b7} {value} ({source})",
+                    volume.mount_path.display()
+                );
+                LocateCandidateView {
+                    path: volume.mount_path,
+                    label,
+                    identity: format!("{source}: {value}"),
+                    line,
+                }
+            })
+            .collect::<Vec<_>>()
+            .into()
+    });
+    state.library_locate_candidates.set(candidates);
+    state.library_locate_row.set(Some(entry.id.clone()));
+}
+
+fn choose_locate_candidate(
+    model: Stored<UiModel>,
+    state: UiState,
+    id: String,
+    label: String,
+    candidate: PathBuf,
+) {
+    let outcome = model.with(|m| {
+        let mut library = m.rt.library.lock_or_recover();
+        library
+            .library_paths
+            .locate_candidate(&id, &candidate, m.rt.settings.as_mut())
+    });
+    let message = match outcome {
+        LocateOutcome::Reapplied => {
+            format!("Located {label} at {}", candidate.display())
+        }
+        LocateOutcome::Reenabled { root } => {
+            format!("Re-enabled {label} at {}", root.display())
+        }
+        LocateOutcome::RelocationPending { candidate } => format!(
+            "Relocation pending for {label} at {} \u{2014} preview relocation before moving paths",
+            candidate.display()
+        ),
+        LocateOutcome::NoMatch => format!(
+            "{} does not match {label}'s volume identity",
+            candidate.display()
+        ),
+    };
+    state.settings_status.set(Some(message));
+    state.library_locate_row.set(None);
+    state.library_locate_candidates.set(Arc::from([]));
 }
 
 fn set_watch(model: Stored<UiModel>, path: std::path::PathBuf, watching: bool) {

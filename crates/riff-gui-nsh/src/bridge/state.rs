@@ -22,9 +22,9 @@ use std::sync::Arc;
 
 use crate::model::{
     AppearanceMode, CustomListRow, DuplicateView, FlaggedView, LeftTab, LibraryMemory,
-    LibraryPathView, NavView, PlaybackView, PlaylistDetail, RightTab, SettingsPage,
-    SettingsSnapshot, SidebarView, SmartListDetail, SmartListSelection, StageKind, StageRows,
-    TagDraft, TagEditTarget,
+    LibraryPathView, LocateCandidateView, NavView, PlaybackView, PlaylistDetail, RightTab,
+    SettingsPage, SettingsSnapshot, SidebarView, SmartListDetail, SmartListSelection, StageKind,
+    StageRows, TagDraft, TagEditTarget,
 };
 use crate::screens::smart_playlists::rules::{RuleProblem, SmartDraft};
 use crate::theme::Palette;
@@ -437,6 +437,12 @@ pub struct UiState {
     pub library_add_draft: Signal<String>,
     pub settings_status: Signal<Option<String>>,
     pub clear_confirm: Signal<bool>,
+    /// The Library Path row whose Locate candidate chooser is open, and the
+    /// observed volumes it offered when it opened.
+    pub library_locate_row: Signal<Option<String>>,
+    pub library_locate_candidates: Signal<Arc<[LocateCandidateView]>>,
+    /// The Library Path row whose Diagnostics block is open.
+    pub library_diagnostics: Signal<Option<String>>,
     /// The thumbnail cache clear's settled outcome, and the `ReplayGain`
     /// pass's progress and settled report.
     pub cache_status: Signal<Option<String>>,
@@ -573,6 +579,9 @@ impl UiState {
             library_add_draft: signal(String::new()),
             settings_status: signal(None),
             clear_confirm: signal(false),
+            library_locate_row: signal(None),
+            library_locate_candidates: signal(Arc::from([])),
+            library_diagnostics: signal(None),
             cache_status: signal(None),
             pass_progress: signal((0, 0)),
             pass_status: signal(None),

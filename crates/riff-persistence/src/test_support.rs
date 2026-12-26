@@ -489,6 +489,17 @@ impl LibraryMutationStore for StubLibraryMutationStore {
         Ok(0)
     }
 
+    fn recompute_track_path_keys(
+        &mut self,
+        _policy: crate::path_identity::PathIdentityPolicy,
+    ) -> Result<usize, StoreError> {
+        Ok(0)
+    }
+
+    fn rebuild_track_path_keys(&mut self) -> Result<usize, StoreError> {
+        Ok(0)
+    }
+
     fn remove_library_path(&mut self, _root: &std::path::Path) -> Result<usize, StoreError> {
         Ok(0)
     }
@@ -1371,6 +1382,17 @@ impl<T: LibraryMutationStore + ?Sized> LibraryMutationStore for Arc<Mutex<T>> {
 
     fn apply_replaygain_batch(&mut self, tracks: &[Track]) -> Result<usize, StoreError> {
         self.lock().unwrap().apply_replaygain_batch(tracks)
+    }
+
+    fn recompute_track_path_keys(
+        &mut self,
+        policy: crate::path_identity::PathIdentityPolicy,
+    ) -> Result<usize, StoreError> {
+        self.lock().unwrap().recompute_track_path_keys(policy)
+    }
+
+    fn rebuild_track_path_keys(&mut self) -> Result<usize, StoreError> {
+        self.lock().unwrap().rebuild_track_path_keys()
     }
 
     fn remove_library_path(&mut self, root: &std::path::Path) -> Result<usize, StoreError> {

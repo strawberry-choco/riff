@@ -723,4 +723,56 @@ const MIGRATIONS: &[Migration] = &[
         // mask backfill that skips the analyzer.
         sql: "ALTER TABLE track_fidelity ADD COLUMN finding_mask INTEGER NOT NULL DEFAULT 0;",
     },
+    Migration {
+        version: 30,
+        name: "030_library_path_records_and_path_key",
+        // The durable Library Path record beside the legacy path list, and
+        // the derived comparison key beside every stored Track path.
+        //
+        // `library_path_records` carries the stable local id, label, raw
+        // last-mount path, path inside the volume, volume kind and identity
+        // source, the observed path identity policy bits (0 = exact bytes),
+        // last-seen nanos, forgotten flag, and registration position.
+        // Existing path-only rows backfill as Local / LocalPath records in
+        // insertion order with the path as label; the adapter's store-open
+        // step then stamps the platform default policy onto those backfilled
+        // Local rows (migration SQL is checksummed and platform-neutral, so
+        // it records a pending marker instead) and rebuilds `path_key` below.
+        //
+        // `tracks.path_key` is a derived, indexed comparison key: NOT part of
+        // the Track read columns, never authoritative display text. It starts
+        // empty for pre-existing rows because SQLite cannot run the Rust
+        // path-key normalization here; the store-open step sees the empty
+        // rows and runs `rebuild_track_path_keys`. Writes through the scan
+        // batch compute the key in Rust and bind it. Every folder read,
+        // subtree read, fingerprint clear, and `remove_library_path` selects
+        // rows through `idx_tracks_path_key` with the component-boundary
+        // range predicate; `remove_library_path` also removes the root's
+        // record and its legacy `library_paths` row.
+        sql: "CREATE TABLE library_path_records (
+          id TEXT PRIMARY KEY,
+          label TEXT NOT NULL,
+          last_mount_path TEXT NOT NULL UNIQUE,
+          path_in_volume TEXT NOT NULL,
+          kind TEXT NOT NULL CHECK (kind IN ('local', 'removable', 'network')),
+          identity_source TEXT NOT NULL CHECK (identity_source IN ('marker', 'volume_id', 'label', 'network', 'local_path')),
+          identity_value TEXT,
+          policy_bits INTEGER NOT NULL DEFAULT 0,
+          last_seen_nanos INTEGER,
+          forgotten INTEGER NOT NULL DEFAULT 0 CHECK (forgotten IN (0, 1)),
+          position INTEGER NOT NULL
+        );
+        INSERT INTO library_path_records (
+          id, label, last_mount_path, path_in_volume, kind, identity_source,
+          identity_value, policy_bits, last_seen_nanos, forgotten, position
+        )
+          SELECT
+            'lp-' || rowid, path, path, '', 'local', 'local_path',
+            NULL, 0, NULL, 0, rowid
+          FROM library_paths;
+        ALTER TABLE tracks ADD COLUMN path_key TEXT NOT NULL DEFAULT '';
+        CREATE INDEX idx_tracks_path_key ON tracks(path_key);
+        INSERT INTO store_metadata(key, value)
+          VALUES ('library_path_policy_backfill_pending', '1');",
+    },
 ];

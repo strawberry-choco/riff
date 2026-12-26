@@ -16,6 +16,17 @@
 //!
 //! `migrations` owns the ordered, checksummed schema ledger that `sqlite`
 //! applies.
+//!
+//! `sqlite` also owns the derived Track `path_key` beside the raw Track path
+//! and the Library Path policy resolution that produces it. A scan-batch
+//! upsert computes and binds the key in Rust; migration 030 leaves old rows
+//! empty and store open runs the rebuild path; a Library Path record save
+//! that changes a root's path, policy, or forgotten flag recomputes the keys
+//! of the Tracks under that root through the indexed key range; and every
+//! folder read, fingerprint root read/clear, `remove_library_path`, and
+//! ticket 06's relocation selection uses that same indexed key membership.
+//! [`platform_default_policy`] is the adapter's platform default for a Local
+//! Library Path before a volume observation records its observed policy.
 
 mod rule_sql;
 
@@ -29,4 +40,4 @@ pub mod sqlite;
 
 pub use field_columns::{FIELD_COLUMNS, FieldColumn, field_column, is_genre_set, picker_column};
 pub use playback_library::StorePlaybackLibrary;
-pub use sqlite::{SqliteStore, default_store_path};
+pub use sqlite::{SqliteStore, default_store_path, platform_default_policy};

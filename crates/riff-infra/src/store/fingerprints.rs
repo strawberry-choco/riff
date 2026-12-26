@@ -20,12 +20,15 @@
 //!   edges and sets `matched = 1` on the matched Tracks inside one immediate
 //!   transaction, refusing the whole batch if a track named as matched has no
 //!   ready fingerprint.
-//! * **Clearing a root uses the one folder-prefix rule.**
-//!   [`FingerprintMutationStore::clear_under`] deletes with the same
-//!   [`FOLDER_PREFIX_SQL`] and `folder_prefix_params` membership as folder
-//!   reads and `remove_library_path`, so a sibling root
-//!   sharing a byte prefix (`music` vs `music2`) survives while nested paths
-//!   go. Edges cascade through the foreign keys.
+//! * **Clearing a root uses the one path-key membership rule.**
+//!   [`FingerprintMutationStore::clear_under`] and
+//!   [`FingerprintQueryStore::fingerprint_metadata_under`] select the root's
+//!   Tracks through the indexed `tracks.path_key` component-boundary
+//!   predicate resolved for the root (the same membership folder reads and
+//!   `remove_library_path` use), so a case- or Unicode-different stored
+//!   spelling is included, a sibling root sharing a byte prefix (`music` vs
+//!   `music2`) survives, while nested paths go. Edges cascade through the
+//!   foreign keys.
 //!
 //! Every mutation goes through [`SqliteStore::mutate`] with
 //! [`SessionGeneration::Fingerprints`]: one immediate durable transaction, one
@@ -44,7 +47,7 @@ use rusqlite::types::Type;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use super::sqlite::{
-    FOLDER_PREFIX_SQL, SessionGeneration, SqliteStore, folder_prefix_params, now_nanos,
+    PATH_KEY_MEMBERSHIP_SQL, SessionGeneration, SqliteStore, folder_membership_params, now_nanos,
     store_refusal,
 };
 
@@ -168,11 +171,15 @@ impl FingerprintQueryStore for SqliteStore {
         root: &Path,
     ) -> Result<Vec<FingerprintMetadata>, StoreError> {
         let root_text = root.to_string_lossy().into_owned();
-        let params = folder_prefix_params(&root_text);
         self.with_connection(|conn| {
+            let params = folder_membership_params(conn, &root_text)?;
+            // The root's Track paths come from the indexed `path_key`
+            // membership; `track_fingerprints` has no key column of its own
+            // and its primary key is the raw Track path.
             let mut stmt = conn.prepare(&format!(
                 "SELECT {METADATA_COLUMNS} FROM track_fingerprints \
-                 WHERE {FOLDER_PREFIX_SQL} ORDER BY path"
+                 WHERE path IN (SELECT path FROM tracks WHERE {PATH_KEY_MEMBERSHIP_SQL}) \
+                 ORDER BY path"
             ))?;
             let rows =
                 stmt.query_map(params![params[0], params[1], params[2]], metadata_from_row)?;
@@ -272,14 +279,18 @@ impl FingerprintMutationStore for SqliteStore {
 
     fn clear_under(&mut self, root: &Path) -> Result<usize, StoreError> {
         let root_text = root.to_string_lossy().into_owned();
-        let params = folder_prefix_params(&root_text);
         self.mutate(
             SessionGeneration::Fingerprints,
             |removed| matches!(removed, Ok(count) if *count > 0),
             "failed to clear fingerprint data under a library path",
             |conn| {
+                let params = folder_membership_params(conn, &root_text)?;
                 conn.execute(
-                    &format!("DELETE FROM track_fingerprints WHERE {FOLDER_PREFIX_SQL}"),
+                    &format!(
+                        "DELETE FROM track_fingerprints WHERE path IN (
+                            SELECT path FROM tracks WHERE {PATH_KEY_MEMBERSHIP_SQL}
+                         )"
+                    ),
                     params![params[0], params[1], params[2]],
                 )
             },

@@ -22,6 +22,7 @@ pub mod fingerprint_adapter_tests;
 pub mod fingerprint_gate0_tests;
 pub mod loudness_tests;
 pub mod playlist_name_uniqueness_tests;
+pub mod relocation_commit_tests;
 pub mod relocation_tests;
 pub mod replaygain_tags_tests;
 pub mod rule_tree_generator_tests;

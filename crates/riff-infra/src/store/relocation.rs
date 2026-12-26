@@ -47,6 +47,18 @@
 //! Ticket 07's commit runs [`preview_relocation_in_tx`] inside its single
 //! `BEGIN IMMEDIATE` transaction to compare against the plan and detect a
 //! stale preview, then rewrites every path-keyed row atomically.
+//!
+//! [`commit_relocation_in_tx`] handles the schema's delete-cascade-only
+//! foreign keys (`track_fingerprints` and `track_fidelity` reference
+//! `tracks(path)`, and `duplicate_edges` references `track_fingerprints(path)`)
+//! with `PRAGMA defer_foreign_keys = ON` inside the transaction plus a
+//! temporary-path staging pass: every moving row is first moved to a unique
+//! temporary path, then moved to its final destination, so nested roots and
+//! destination paths that reuse another moving source path never violate an
+//! immediate primary key. Affected `duplicate_edges` rows are captured and
+//! deleted before the move, then re-inserted with canonical
+//! `track_a < track_b` endpoints and their original confidence and overlap
+//! ratio; any collapse or canonical-pair collision refuses the whole commit.
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -55,13 +67,14 @@ use riff_library::domain::path_identity::{key_is_within, relocate_raw_path};
 use riff_persistence::errors::StoreError;
 use riff_persistence::path_identity::PathIdentityPolicy;
 use riff_persistence::store::{
-    PathRewrite, RelocationCollision, RelocationPreview, RelocationPreviewStore, RelocationRequest,
+    LibraryPathRecord, PathRewrite, RelocationCollision, RelocationPlan, RelocationPreview,
+    RelocationPreviewStore, RelocationRequest, RelocationResult,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 
 use super::sqlite::{
-    PATH_KEY_MEMBERSHIP_SQL, SqliteStore, load_library_path_records, membership_params_for_policy,
-    op_error, path_key_for,
+    PATH_KEY_MEMBERSHIP_SQL, SessionGeneration, SqliteStore, load_library_path_records,
+    membership_params_for_policy, now_nanos, op_error, path_key_for, store_refusal,
 };
 
 impl RelocationPreviewStore for SqliteStore {
@@ -78,6 +91,603 @@ impl RelocationPreviewStore for SqliteStore {
             .count();
         Ok(preview)
     }
+
+    fn commit_relocation(&mut self, plan: &RelocationPlan) -> Result<RelocationResult, StoreError> {
+        let result = self.mutate(
+            SessionGeneration::Library,
+            Result::is_ok,
+            "failed to commit relocation",
+            |conn| commit_relocation_in_tx(conn, plan),
+        )?;
+        self.bump_relocation_generations_after_commit();
+        Ok(result)
+    }
+}
+
+/// Apply a confirmed relocation plan as one immediate durable transaction on
+/// an already-open connection (called inside [`SqliteStore::mutate`]'s
+/// `BEGIN IMMEDIATE` transaction).
+///
+/// Re-runs [`preview_relocation_in_tx`] against the live Store and refuses a
+/// stale plan, a changed Library Path record or candidate volume identity,
+/// or any live collision before writing anything. The rewrite then stages
+/// every moving row through a unique temporary path under
+/// `PRAGMA defer_foreign_keys = ON`, writes final paths and recomputed
+/// `path_key` values, re-inserts duplicate edges in canonical order, and
+/// updates the Library Path root record, legacy path row, and root Watch
+/// State in the same transaction.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one linear transactional pass: validate, stage, finalize, re-insert edges, update root rows"
+)]
+fn commit_relocation_in_tx(
+    conn: &Connection,
+    plan: &RelocationPlan,
+) -> rusqlite::Result<RelocationResult> {
+    let request = &plan.request;
+    let fresh = preview_relocation_in_tx(conn, request).map_err(preview_refusal)?;
+    let records = load_library_path_records(conn)?;
+    let record = records
+        .iter()
+        .find(|record| record.id == request.library_path_id)
+        .ok_or_else(|| {
+            store_refusal(format!(
+                "Library Path `{}` was not found",
+                request.library_path_id
+            ))
+        })?;
+    validate_relocation_plan(plan, &fresh, record).map_err(store_refusal)?;
+
+    let old_root_text = request.old_root.to_string_lossy().into_owned();
+    let new_root_text = request.new_root.to_string_lossy().into_owned();
+    let membership = membership_params_for_policy(&old_root_text, request.old_policy);
+    let rewrite_pairs: Vec<(String, String)> = plan
+        .rewrites
+        .iter()
+        .map(|rewrite| {
+            (
+                rewrite.from.to_string_lossy().into_owned(),
+                rewrite.to.to_string_lossy().into_owned(),
+            )
+        })
+        .collect();
+    let rewrite_map: HashMap<&str, &str> = rewrite_pairs
+        .iter()
+        .map(|(from, to)| (from.as_str(), to.as_str()))
+        .collect();
+
+    // Defer foreign-key enforcement to COMMIT for this transaction only:
+    // the moving rows reference each other by path with ON DELETE CASCADE
+    // and no ON UPDATE action, and the temporary staging paths below are
+    // only valid in the transaction's final committed state.
+    conn.execute_batch("PRAGMA defer_foreign_keys = ON;")?;
+
+    let affected_edges = select_relocation_edge_rows(conn, &membership)?;
+    conn.execute(
+        &format!(
+            "DELETE FROM duplicate_edges
+             WHERE track_a IN (SELECT path FROM tracks WHERE {PATH_KEY_MEMBERSHIP_SQL})
+                OR track_b IN (SELECT path FROM tracks WHERE {PATH_KEY_MEMBERSHIP_SQL})"
+        ),
+        params![membership[0], membership[1], membership[2]],
+    )?;
+
+    let mut taken_markers: HashSet<String> = HashSet::with_capacity(rewrite_pairs.len() * 3);
+    for (from, to) in &rewrite_pairs {
+        taken_markers.insert(from.clone());
+        taken_markers.insert(to.clone());
+    }
+    let mut temporary_paths: Vec<String> = Vec::with_capacity(rewrite_pairs.len());
+    let mut entry_markers: Vec<String> = Vec::with_capacity(rewrite_pairs.len());
+    for (index, (from, _to)) in rewrite_pairs.iter().enumerate() {
+        let temp = allocate_relocation_marker(
+            conn,
+            "\u{1}riff-relocation-tmp",
+            index,
+            &mut taken_markers,
+            "SELECT EXISTS(SELECT 1 FROM tracks WHERE path = ?1)",
+        )?;
+        let marker = allocate_relocation_marker(
+            conn,
+            "\u{1}riff-relocation-entry",
+            index,
+            &mut taken_markers,
+            "SELECT EXISTS(SELECT 1 FROM playlist_entries WHERE track_id = ?1)",
+        )?;
+        temporary_paths.push(temp.clone());
+        entry_markers.push(marker.clone());
+
+        let tracks_changed = conn.execute(
+            "UPDATE tracks SET path = ?1 WHERE path = ?2",
+            params![temp.as_str(), from.as_str()],
+        )?;
+        if tracks_changed != 1 {
+            return Err(store_refusal(format!(
+                "relocation preview is stale: Track `{from}` was not found while committing relocation from `{old_root_text}` to `{new_root_text}`"
+            )));
+        }
+        conn.execute(
+            "UPDATE track_fingerprints SET path = ?1 WHERE path = ?2",
+            params![temp.as_str(), from.as_str()],
+        )?;
+        conn.execute(
+            "UPDATE track_fidelity SET path = ?1 WHERE path = ?2",
+            params![temp.as_str(), from.as_str()],
+        )?;
+        conn.execute(
+            "UPDATE playlist_entries SET track_id = ?1 WHERE track_id = ?2",
+            params![marker.as_str(), from.as_str()],
+        )?;
+    }
+
+    let mut result = RelocationResult::default();
+    for (index, (from, to)) in rewrite_pairs.iter().enumerate() {
+        let temp = &temporary_paths[index];
+        let marker = &entry_markers[index];
+        let new_key = path_key_for(to, request.new_policy);
+        let tracks_changed = conn.execute(
+            "UPDATE tracks SET path = ?1, path_key = ?2 WHERE path = ?3",
+            params![to.as_str(), new_key.as_str(), temp.as_str()],
+        )?;
+        if tracks_changed != 1 {
+            return Err(store_refusal(format!(
+                "Track `{from}` disappeared while committing relocation to `{to}`"
+            )));
+        }
+        result.tracks += tracks_changed;
+        result.fingerprints += conn.execute(
+            "UPDATE track_fingerprints SET path = ?1 WHERE path = ?2",
+            params![to.as_str(), temp.as_str()],
+        )?;
+        result.fidelity += conn.execute(
+            "UPDATE track_fidelity SET path = ?1 WHERE path = ?2",
+            params![to.as_str(), temp.as_str()],
+        )?;
+        result.playlist_entries += conn.execute(
+            "UPDATE playlist_entries SET track_id = ?1 WHERE track_id = ?2",
+            params![to.as_str(), marker.as_str()],
+        )?;
+    }
+
+    let mut seen_pairs: HashSet<(String, String)> = HashSet::with_capacity(affected_edges.len());
+    for (track_a, track_b, confidence, overlap_ratio) in affected_edges {
+        let new_a = rewrite_map
+            .get(track_a.as_str())
+            .copied()
+            .unwrap_or(track_a.as_str());
+        let new_b = rewrite_map
+            .get(track_b.as_str())
+            .copied()
+            .unwrap_or(track_b.as_str());
+        if new_a == new_b {
+            return Err(store_refusal(format!(
+                "duplicate edge between `{track_a}` and `{track_b}` collapses onto `{new_a}` during relocation from `{old_root_text}` to `{new_root_text}`"
+            )));
+        }
+        let (first, second) = if new_a <= new_b {
+            (new_a, new_b)
+        } else {
+            (new_b, new_a)
+        };
+        let pair = (first.to_string(), second.to_string());
+        if !seen_pairs.insert(pair) {
+            return Err(store_refusal(format!(
+                "duplicate edges collapse onto the same canonical pair `{first}` < `{second}` during relocation from `{old_root_text}` to `{new_root_text}`"
+            )));
+        }
+        let occupied: i64 = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM duplicate_edges WHERE track_a = ?1 AND track_b = ?2)",
+            params![first, second],
+            |row| row.get(0),
+        )?;
+        if occupied != 0 {
+            return Err(store_refusal(format!(
+                "duplicate edge `{first}` < `{second}` collides with an existing duplicate edge during relocation from `{old_root_text}` to `{new_root_text}`"
+            )));
+        }
+        conn.execute(
+            "INSERT INTO duplicate_edges(track_a, track_b, confidence, overlap_ratio)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![first, second, confidence, overlap_ratio],
+        )?;
+        result.duplicate_edges += 1;
+    }
+
+    let record_root_text = record.last_mount_path.to_string_lossy().into_owned();
+    let old_root_key = path_key_for(&record_root_text, record.path_policy);
+    let now = now_nanos();
+    conn.execute(
+        "UPDATE library_path_records
+         SET last_mount_path = ?1, policy_bits = ?2, identity_value = ?3, last_seen_nanos = ?4
+         WHERE id = ?5",
+        params![
+            new_root_text.as_str(),
+            i64::from(request.new_policy.bits()),
+            plan.volume_identity.as_deref(),
+            now,
+            request.library_path_id.as_str(),
+        ],
+    )?;
+    relocate_legacy_library_path(
+        conn,
+        &record_root_text,
+        &old_root_key,
+        request.old_policy,
+        &new_root_text,
+        !record.forgotten,
+    )?;
+    relocate_watch_state(
+        conn,
+        &record_root_text,
+        &old_root_key,
+        request.old_policy,
+        &new_root_text,
+    )?;
+
+    Ok(result)
+}
+
+/// Turn a preview [`StoreError`] into the transaction-error channel's
+/// refusal spelling so [`SqliteStore::mutate`] rolls back and surfaces the
+/// same message.
+fn preview_refusal(error: StoreError) -> rusqlite::Error {
+    let StoreError::InvalidOperation(message) = error;
+    store_refusal(message)
+}
+
+/// Refuse a stale or inconsistent relocation plan against the live preview
+/// and current Library Path record.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one linear staleness check naming the record, collision, identity, rewrite, and count mismatches"
+)]
+fn validate_relocation_plan(
+    plan: &RelocationPlan,
+    fresh: &RelocationPreview,
+    record: &LibraryPathRecord,
+) -> Result<(), String> {
+    let request = &plan.request;
+    let old_root = request.old_root.display();
+    let new_root = request.new_root.display();
+    if record.path_policy != request.old_policy {
+        return Err(format!(
+            "relocation preview is stale: Library Path `{}` stored policy no longer matches the request old policy for relocation from `{old_root}` to `{new_root}`",
+            record.id
+        ));
+    }
+    let record_root_text = record.last_mount_path.to_string_lossy();
+    let old_root_text = request.old_root.to_string_lossy();
+    if path_key_for(record_root_text.as_ref(), record.path_policy)
+        != path_key_for(old_root_text.as_ref(), request.old_policy)
+    {
+        return Err(format!(
+            "relocation preview is stale: Library Path `{}` registered root `{}` no longer matches request old root `{}` for relocation to `{new_root}`",
+            record.id,
+            record.last_mount_path.display(),
+            request.old_root.display()
+        ));
+    }
+    if !fresh.collisions.is_empty() {
+        return Err(format!(
+            "relocation from `{old_root}` to `{new_root}` is refused: {} collision(s) block confirmation: {}",
+            fresh.collisions.len(),
+            describe_collisions(&fresh.collisions)
+        ));
+    }
+    if fresh.volume_identity != plan.volume_identity {
+        return Err(format!(
+            "relocation preview is stale: Library Path `{}` volume identity for `{new_root}` changed from {} to {} since preview (old root `{old_root}`)",
+            record.id,
+            format_identity(plan.volume_identity.as_deref()),
+            format_identity(fresh.volume_identity.as_deref())
+        ));
+    }
+    if let Some(expected) = request.expected_identity.as_deref() {
+        if plan.volume_identity.as_deref() != Some(expected) {
+            return Err(format!(
+                "relocation preview is stale: candidate volume identity `{expected}` at `{new_root}` does not match preview volume identity {} for relocation from `{old_root}`",
+                format_identity(plan.volume_identity.as_deref())
+            ));
+        }
+        if let Some(known) = record.identity_value.as_deref()
+            && known != expected
+        {
+            return Err(format!(
+                "candidate volume identity `{expected}` at `{new_root}` does not match Library Path `{}` registered volume identity `{known}` for relocation from `{old_root}`",
+                record.id
+            ));
+        }
+    } else if record.identity_value != plan.volume_identity {
+        return Err(format!(
+            "relocation preview is stale: Library Path `{}` stored volume identity changed from {} to {} for relocation from `{old_root}` to `{new_root}`",
+            record.id,
+            format_identity(plan.volume_identity.as_deref()),
+            format_identity(record.identity_value.as_deref())
+        ));
+    }
+    if fresh.rewrites != plan.rewrites {
+        return Err(format!(
+            "relocation preview is stale for Library Path `{}` from `{old_root}` to `{new_root}`: {}",
+            record.id,
+            describe_rewrite_mismatch(&plan.rewrites, &fresh.rewrites)
+        ));
+    }
+    check_plan_count(
+        "tracks",
+        plan.track_count,
+        fresh.track_count,
+        &request.old_root,
+        &request.new_root,
+    )?;
+    check_plan_count(
+        "playlist entries",
+        plan.playlist_entry_count,
+        fresh.playlist_entry_count,
+        &request.old_root,
+        &request.new_root,
+    )?;
+    check_plan_count(
+        "fingerprints",
+        plan.fingerprint_count,
+        fresh.fingerprint_count,
+        &request.old_root,
+        &request.new_root,
+    )?;
+    check_plan_count(
+        "fidelity",
+        plan.fidelity_count,
+        fresh.fidelity_count,
+        &request.old_root,
+        &request.new_root,
+    )?;
+    check_plan_count(
+        "duplicate edges",
+        plan.duplicate_edge_count,
+        fresh.duplicate_edge_count,
+        &request.old_root,
+        &request.new_root,
+    )?;
+    Ok(())
+}
+
+fn format_identity(identity: Option<&str>) -> String {
+    identity.map_or_else(|| "none".to_string(), |value| format!("`{value}`"))
+}
+
+fn check_plan_count(
+    label: &str,
+    planned: usize,
+    live: usize,
+    old_root: &std::path::Path,
+    new_root: &std::path::Path,
+) -> Result<(), String> {
+    if planned == live {
+        return Ok(());
+    }
+    Err(format!(
+        "relocation preview is stale: {label} count changed from {planned} to {live} for relocation from `{}` to `{}`",
+        old_root.display(),
+        new_root.display()
+    ))
+}
+
+fn describe_collisions(collisions: &[RelocationCollision]) -> String {
+    collisions
+        .iter()
+        .map(describe_collision)
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+fn describe_collision(collision: &RelocationCollision) -> String {
+    match collision {
+        RelocationCollision::DestinationExists {
+            source,
+            destination,
+        } => format!(
+            "destination `{}` for `{}` already exists outside the relocation set",
+            destination.display(),
+            source.display()
+        ),
+        RelocationCollision::DuplicateDestination {
+            source_a,
+            source_b,
+            destination,
+        } => format!(
+            "`{}` and `{}` both map to `{}`",
+            source_a.display(),
+            source_b.display(),
+            destination.display()
+        ),
+        RelocationCollision::RootOverlap { other_root, detail } => format!(
+            "root overlap with Library Path root `{}`: {detail}",
+            other_root.display()
+        ),
+        RelocationCollision::PolicyReinterpretation { path_a, path_b } => format!(
+            "distinct destination spellings `{}` and `{}` compare equal under the candidate policy",
+            path_a.display(),
+            path_b.display()
+        ),
+    }
+}
+
+fn describe_rewrite_mismatch(expected: &[PathRewrite], live: &[PathRewrite]) -> String {
+    for (planned, actual) in expected.iter().zip(live) {
+        if planned == actual {
+            continue;
+        }
+        if planned.from != actual.from {
+            return format!(
+                "planned source `{}` -> `{}` but live selection maps `{}` -> `{}`",
+                planned.from.display(),
+                planned.to.display(),
+                actual.from.display(),
+                actual.to.display()
+            );
+        }
+        return format!(
+            "source `{}` now maps to `{}` instead of planned `{}`",
+            actual.from.display(),
+            actual.to.display(),
+            planned.to.display()
+        );
+    }
+    if live.len() > expected.len() {
+        let extra = &live[expected.len()];
+        format!(
+            "live selection adds source `{}` -> `{}` not in the preview",
+            extra.from.display(),
+            extra.to.display()
+        )
+    } else {
+        let missing = &expected[live.len()];
+        format!(
+            "live selection no longer includes planned source `{}` -> `{}`",
+            missing.from.display(),
+            missing.to.display()
+        )
+    }
+}
+
+fn select_relocation_edge_rows(
+    conn: &Connection,
+    params: &[String; 3],
+) -> rusqlite::Result<Vec<(String, String, f64, f64)>> {
+    let sql = format!(
+        "SELECT track_a, track_b, confidence, overlap_ratio FROM duplicate_edges
+         WHERE track_a IN (SELECT path FROM tracks WHERE {PATH_KEY_MEMBERSHIP_SQL})
+            OR track_b IN (SELECT path FROM tracks WHERE {PATH_KEY_MEMBERSHIP_SQL})
+         ORDER BY track_a, track_b"
+    );
+    let mut stmt = conn.prepare_cached(&sql)?;
+    let rows = stmt.query_map(params![params[0], params[1], params[2]], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, f64>(2)?,
+            row.get::<_, f64>(3)?,
+        ))
+    })?;
+    rows.collect()
+}
+
+fn allocate_relocation_marker(
+    conn: &Connection,
+    prefix: &str,
+    index: usize,
+    taken: &mut HashSet<String>,
+    exists_sql: &str,
+) -> rusqlite::Result<String> {
+    let mut attempt = 0usize;
+    loop {
+        let candidate = if attempt == 0 {
+            format!("{prefix}-{index}")
+        } else {
+            format!("{prefix}-{index}-{attempt}")
+        };
+        attempt += 1;
+        if taken.contains(&candidate) {
+            continue;
+        }
+        let exists: i64 = conn.query_row(exists_sql, [candidate.as_str()], |row| row.get(0))?;
+        if exists == 0 {
+            taken.insert(candidate.clone());
+            return Ok(candidate);
+        }
+    }
+}
+
+fn relocate_legacy_library_path(
+    conn: &Connection,
+    record_root_text: &str,
+    old_root_key: &str,
+    old_policy: PathIdentityPolicy,
+    new_root_text: &str,
+    active: bool,
+) -> rusqlite::Result<()> {
+    let stored_paths: Vec<String> = {
+        let mut stmt = conn.prepare_cached("SELECT path FROM library_paths ORDER BY path")?;
+        let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+        rows.collect::<rusqlite::Result<_>>()?
+    };
+    let mut matched = false;
+    for stored in &stored_paths {
+        if stored.as_str() != record_root_text && path_key_for(stored, old_policy) != old_root_key {
+            continue;
+        }
+        matched = true;
+        if stored.as_str() == new_root_text {
+            continue;
+        }
+        if stored_paths
+            .iter()
+            .any(|path| path.as_str() == new_root_text)
+        {
+            return Err(store_refusal(format!(
+                "legacy library path `{new_root_text}` already exists; cannot relocate `{stored}`"
+            )));
+        }
+        conn.execute(
+            "UPDATE library_paths SET path = ?1 WHERE path = ?2",
+            params![new_root_text, stored.as_str()],
+        )?;
+    }
+    if !matched
+        && active
+        && !stored_paths
+            .iter()
+            .any(|path| path.as_str() == new_root_text)
+    {
+        conn.execute(
+            "INSERT INTO library_paths(path) VALUES (?1)",
+            [new_root_text],
+        )?;
+    }
+    Ok(())
+}
+
+fn relocate_watch_state(
+    conn: &Connection,
+    record_root_text: &str,
+    old_root_key: &str,
+    old_policy: PathIdentityPolicy,
+    new_root_text: &str,
+) -> rusqlite::Result<()> {
+    let stored_paths: Vec<String> = {
+        let mut stmt = conn.prepare_cached("SELECT path FROM watch_states ORDER BY path")?;
+        let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+        rows.collect::<rusqlite::Result<_>>()?
+    };
+    let to_move: Vec<&String> = stored_paths
+        .iter()
+        .filter(|stored| {
+            stored.as_str() != new_root_text
+                && (stored.as_str() == record_root_text
+                    || path_key_for(stored, old_policy) == old_root_key)
+        })
+        .collect();
+    if to_move.is_empty() {
+        return Ok(());
+    }
+    if to_move.len() > 1 {
+        return Err(store_refusal(format!(
+            "multiple watch states match Library Path root `{record_root_text}`; cannot relocate them to `{new_root_text}`"
+        )));
+    }
+    if stored_paths
+        .iter()
+        .any(|stored| stored.as_str() == new_root_text)
+    {
+        return Err(store_refusal(format!(
+            "watch state for `{new_root_text}` already exists; cannot relocate watch state for `{}`",
+            to_move[0]
+        )));
+    }
+    conn.execute(
+        "UPDATE watch_states SET path = ?1 WHERE path = ?2",
+        params![new_root_text, to_move[0].as_str()],
+    )?;
+    Ok(())
 }
 
 /// Compute the relocation preview for `request` on an open connection.

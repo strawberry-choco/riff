@@ -22,9 +22,9 @@ use std::sync::Arc;
 
 use crate::model::{
     AppearanceMode, CustomListRow, DuplicateView, FlaggedView, LeftTab, LibraryMemory,
-    LibraryPathView, LocateCandidateView, NavView, PlaybackView, PlaylistDetail, RightTab,
-    SettingsPage, SettingsSnapshot, SidebarView, SmartListDetail, SmartListSelection, StageKind,
-    StageRows, TagDraft, TagEditTarget,
+    LibraryPathView, LocateCandidateView, NavView, PlaybackView, PlaylistDetail,
+    RelocationDraftView, RightTab, SettingsPage, SettingsSnapshot, SidebarView, SmartListDetail,
+    SmartListSelection, StageKind, StageRows, TagDraft, TagEditTarget,
 };
 use crate::screens::smart_playlists::rules::{RuleProblem, SmartDraft};
 use crate::theme::Palette;
@@ -441,6 +441,9 @@ pub struct UiState {
     /// observed volumes it offered when it opened.
     pub library_locate_row: Signal<Option<String>>,
     pub library_locate_candidates: Signal<Arc<[LocateCandidateView]>>,
+    /// The open relocation preview, kept until the listener confirms or
+    /// cancels it.
+    pub library_relocation: Signal<Option<RelocationDraftView>>,
     /// The Library Path row whose Diagnostics block is open.
     pub library_diagnostics: Signal<Option<String>>,
     /// The thumbnail cache clear's settled outcome, and the `ReplayGain`
@@ -581,6 +584,7 @@ impl UiState {
             clear_confirm: signal(false),
             library_locate_row: signal(None),
             library_locate_candidates: signal(Arc::from([])),
+            library_relocation: signal(None),
             library_diagnostics: signal(None),
             cache_status: signal(None),
             pass_progress: signal((0, 0)),

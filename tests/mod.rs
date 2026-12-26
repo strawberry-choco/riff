@@ -37,6 +37,7 @@ pub mod nsh_flow_tests;
 pub mod nsh_layout_tests;
 pub mod nsh_perf_fixture;
 pub mod nsh_shell_tests;
+pub mod relocation_confirmation_tests;
 pub mod repo_invariant_tests;
 pub mod scan_gating_tests;
 pub mod settings_library_path_tests;
@@ -182,8 +183,9 @@ pub mod mocks {
     use riff_backend::app::state::PlaybackSession;
     use riff_backend::app::store::{
         CustomSmartPlaylist, LibraryMutationStore, LibraryQueryStore, PlaylistStore,
-        ReplayGainWrite, Settings, SettingsStore, SmartPlaylistTree, SortDirection,
-        StoreGeneration,
+        RelocationPlan, RelocationPreview, RelocationPreviewStore, RelocationRequest,
+        RelocationResult, ReplayGainWrite, Settings, SettingsStore, SmartPlaylistTree,
+        SortDirection, StoreGeneration,
     };
     use riff_backend::app::tag_edit_service::{TagEditOutcome, TagEditRequest, TagEdits};
     use riff_backend::app::traits::{
@@ -2602,6 +2604,81 @@ pub mod mocks {
         }
     }
 
+    /// Scripted [`RelocationPreviewStore`] for UI and runtime tests: records
+    /// every preview request and commit plan, serves queued preview and
+    /// commit results, and synthesizes a confirmable empty preview and a
+    /// no-op commit when nothing is queued. `Clone` shares the same queues
+    /// and recordings.
+    #[derive(Clone, Default)]
+    pub struct MockRelocations {
+        previews: Arc<Mutex<VecDeque<Result<RelocationPreview, StoreError>>>>,
+        commits: Arc<Mutex<VecDeque<Result<RelocationResult, StoreError>>>>,
+        preview_requests: Arc<Mutex<Vec<RelocationRequest>>>,
+        commit_plans: Arc<Mutex<Vec<RelocationPlan>>>,
+    }
+
+    impl MockRelocations {
+        /// Queue one preview result for the next `preview_relocation`.
+        pub fn serve_preview(&self, result: Result<RelocationPreview, StoreError>) {
+            lock_cell(&self.previews).push_back(result);
+        }
+
+        /// Queue one commit result for the next `commit_relocation`.
+        pub fn serve_commit(&self, result: Result<RelocationResult, StoreError>) {
+            lock_cell(&self.commits).push_back(result);
+        }
+
+        /// Every preview request this mock received, in call order.
+        #[must_use]
+        pub fn preview_requests(&self) -> Vec<RelocationRequest> {
+            lock_cell(&self.preview_requests).clone()
+        }
+
+        /// Every commit plan this mock received, in call order.
+        #[must_use]
+        pub fn commit_plans(&self) -> Vec<RelocationPlan> {
+            lock_cell(&self.commit_plans).clone()
+        }
+    }
+
+    impl RelocationPreviewStore for MockRelocations {
+        fn preview_relocation(
+            &self,
+            request: &RelocationRequest,
+        ) -> Result<RelocationPreview, StoreError> {
+            lock_cell(&self.preview_requests).push(request.clone());
+            if let Some(result) = lock_cell(&self.previews).pop_front() {
+                return result;
+            }
+            Ok(RelocationPreview {
+                library_path_id: request.library_path_id.clone(),
+                old_root: request.old_root.clone(),
+                new_root: request.new_root.clone(),
+                volume_identity: request.expected_identity.clone(),
+                policy: request.new_policy,
+                rewrites: Vec::new(),
+                track_count: 0,
+                playlist_entry_count: 0,
+                fingerprint_count: 0,
+                fidelity_count: 0,
+                duplicate_edge_count: 0,
+                missing_files: 0,
+                collisions: Vec::new(),
+            })
+        }
+
+        fn commit_relocation(
+            &mut self,
+            plan: &RelocationPlan,
+        ) -> Result<RelocationResult, StoreError> {
+            lock_cell(&self.commit_plans).push(plan.clone());
+            if let Some(result) = lock_cell(&self.commits).pop_front() {
+                return result;
+            }
+            Ok(RelocationResult::default())
+        }
+    }
+
     /// Lock a mock's shared cell, tolerating poisoning: one failing test must
     /// not cascade into every later test through a poisoned mock.
     pub(crate) fn lock_cell<T>(cell: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -2671,9 +2748,15 @@ pub mod mocks {
         pub submitted: Arc<Mutex<Vec<riff_backend::app::replaygain_pass::PassCommand>>>,
         outcomes: Arc<Mutex<VecDeque<riff_backend::app::replaygain_pass::PassReport>>>,
         progress: Arc<Mutex<(usize, usize)>>,
+        running: Arc<AtomicBool>,
     }
 
     impl RecordingPasses {
+        /// Model a pass in flight: `is_running` answers `running` until set
+        /// back to `false`.
+        pub fn set_running(&self, running: bool) {
+            self.running.store(running, Ordering::SeqCst);
+        }
         /// Serve one settled report from the next `poll`.
         pub fn serve_report(&self, report: riff_backend::app::replaygain_pass::PassReport) {
             lock_cell(&self.outcomes).push_back(report);
@@ -2698,7 +2781,7 @@ pub mod mocks {
         }
         fn cancel(&self) {}
         fn is_running(&self) -> bool {
-            false
+            self.running.load(Ordering::SeqCst)
         }
         fn poll(&self) -> Option<riff_backend::app::replaygain_pass::PassReport> {
             lock_cell(&self.outcomes).pop_front()

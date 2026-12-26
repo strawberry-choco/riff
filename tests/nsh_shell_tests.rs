@@ -234,6 +234,7 @@ fn probe_with(
         settings: Box::new(settings_store),
         playlists: Box::new(playlist_store),
         library_mutations: Box::new(MockLibraryMutationStore::new()),
+        relocations: Box::new(crate::mocks::MockRelocations::default()),
         session_views: views,
         tag_edits: Box::new(FakeTagEdits::new()),
         passes: Box::new(RecordingPasses::default()),
@@ -1586,6 +1587,7 @@ pub(crate) fn ListProbeApp() -> impl IntoElement {
         settings: Box::new(settings_store),
         playlists: Box::new(crate::mocks::MockPlaylistStore::default()),
         library_mutations: Box::new(mutations),
+        relocations: Box::new(crate::mocks::MockRelocations::default()),
         session_views: views,
         tag_edits: Box::new(crate::mocks::FakeTagEdits::with_outcomes(vec![
             riff_backend::app::tag_edit_service::TagEditOutcome::Saved,
@@ -1769,6 +1771,7 @@ pub(crate) fn ActionsProbeApp() -> impl IntoElement {
         settings: Box::new(settings_store),
         playlists: Box::new(MockPlaylistStore::default()),
         library_mutations: Box::new(MockLibraryMutationStore::new()),
+        relocations: Box::new(crate::mocks::MockRelocations::default()),
         session_views: views,
         tag_edits: Box::new(FakeTagEdits::new()),
         passes: Box::new(RecordingPasses::default()),
@@ -1880,6 +1883,7 @@ fn row_probe_runtime() -> UiModel {
             settings: Box::new(crate::mocks::MockSettingsStore::default()),
             playlists: Box::new(crate::mocks::MockPlaylistStore::default()),
             library_mutations: Box::new(crate::mocks::MockLibraryMutationStore::new()),
+            relocations: Box::new(crate::mocks::MockRelocations::default()),
             session_views: views,
             tag_edits: Box::new(crate::mocks::FakeTagEdits::new()),
             passes: Box::new(crate::mocks::RecordingPasses::default()),
@@ -2587,23 +2591,22 @@ pub(crate) fn BrowseProbeApp() -> impl IntoElement {
         .lock_or_recover()
         .subscribe_playback_notices(notice_rx);
 
-    let settings_store = crate::mocks::MockSettingsStore::default();
+    let mut settings_store = crate::mocks::MockSettingsStore::default();
     let library = Arc::new(Mutex::new(LibrarySession::default()));
 
     // The synthetic folder tree: the registered root the session carries,
-    // and the children and direct tracks the mock serves per directory.
+    // and the children and direct tracks the mock serves per directory. The
+    // registration persists into the mock Settings so `Preferences::hydrate`
+    // below restores it rather than clearing the record set.
     let folder_root = std::path::PathBuf::from("/music-lib");
     let folder_artist_a = folder_root.join(ARTIST_A);
     let folder_artist_b = folder_root.join(ARTIST_B);
     let folder_album_a1 = folder_artist_a.join(ALBUM_A1);
     let folder_album_b1 = folder_artist_b.join(ALBUM_B1);
-    {
-        let mut settings_for_register = crate::mocks::MockSettingsStore::default();
-        library
-            .lock_or_recover()
-            .library_paths
-            .register(folder_root.clone(), &mut settings_for_register);
-    }
+    library
+        .lock_or_recover()
+        .library_paths
+        .register(folder_root.clone(), &mut settings_store);
 
     let album_rows_for = |artist: &str, album: &str| -> Vec<Track> {
         seed.albums
@@ -2807,6 +2810,7 @@ pub(crate) fn BrowseProbeApp() -> impl IntoElement {
         settings: Box::new(settings_store),
         playlists: Box::new(crate::mocks::MockPlaylistStore::default()),
         library_mutations: Box::new(crate::mocks::MockLibraryMutationStore::new()),
+        relocations: Box::new(crate::mocks::MockRelocations::default()),
         session_views: views,
         tag_edits: Box::new(crate::mocks::FakeTagEdits::new()),
         passes: Box::new(crate::mocks::RecordingPasses::default()),
@@ -5664,6 +5668,7 @@ pub(crate) fn PlaylistProbeApp() -> impl IntoElement {
         settings: Box::new(settings_store),
         playlists: Box::new(playlists.clone()),
         library_mutations: Box::new(MockLibraryMutationStore::new()),
+        relocations: Box::new(crate::mocks::MockRelocations::default()),
         session_views: views,
         tag_edits: Box::new(tag_edits),
         passes: Box::new(RecordingPasses::default()),
@@ -6988,6 +6993,7 @@ fn queue_probe(seed: QueueSeed) -> impl IntoElement {
         settings: Box::new(settings_store),
         playlists: Box::new(MockPlaylistStore::default()),
         library_mutations: Box::new(MockLibraryMutationStore::new()),
+        relocations: Box::new(crate::mocks::MockRelocations::default()),
         session_views: views,
         tag_edits: Box::new(FakeTagEdits::new()),
         passes: Box::new(RecordingPasses::default()),
@@ -10134,6 +10140,7 @@ fn FidelityCoverageProbeApp() -> impl IntoElement {
         settings: Box::new(settings_store),
         playlists: Box::new(MockPlaylistStore::default()),
         library_mutations: Box::new(MockLibraryMutationStore::new()),
+        relocations: Box::new(crate::mocks::MockRelocations::default()),
         session_views: views,
         tag_edits: Box::new(FakeTagEdits::new()),
         passes: Box::new(RecordingPasses::default()),
@@ -10290,6 +10297,7 @@ fn FidelityPassProbeApp() -> impl IntoElement {
         settings: Box::new(settings_store),
         playlists: Box::new(MockPlaylistStore::default()),
         library_mutations: Box::new(MockLibraryMutationStore::new()),
+        relocations: Box::new(crate::mocks::MockRelocations::default()),
         session_views: views,
         tag_edits: Box::new(FakeTagEdits::new()),
         passes: Box::new(RecordingPasses::default()),
@@ -10683,6 +10691,7 @@ fn FidelityAfterScanProbeApp() -> impl IntoElement {
         settings: Box::new(settings_store),
         playlists: Box::new(MockPlaylistStore::default()),
         library_mutations: Box::new(MockLibraryMutationStore::new()),
+        relocations: Box::new(crate::mocks::MockRelocations::default()),
         session_views: views,
         tag_edits: Box::new(FakeTagEdits::new()),
         passes: Box::new(RecordingPasses::default()),

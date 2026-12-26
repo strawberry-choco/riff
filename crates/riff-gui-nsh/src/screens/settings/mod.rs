@@ -127,6 +127,11 @@ fn page(model: Stored<UiModel>, state: UiState) -> AnyElement {
 pub(crate) fn entered(state: UiState) {
     state.clear_confirm.set(false);
     state.settings_status.set(None);
+    state.library_locate_row.set(None);
+    state
+        .library_locate_candidates
+        .set(std::sync::Arc::from([]));
+    state.library_diagnostics.set(None);
 }
 
 /// Open the Settings tab on its remembered page, its pane open and the

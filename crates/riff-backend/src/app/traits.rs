@@ -12,7 +12,11 @@
 pub use riff_library::app::traits::{
     AudioFingerprinter, AudioFormatInfo, CoverLoader, DecodedCover, FilesystemWatch,
     FingerprintOutcome, MetadataReader, MetadataWriter, ReplayGainTags, ReplayGainWriter,
-    RequestedSize, TagEdit, TrackFingerprint,
+    RequestedSize, TagEdit, TrackFingerprint, VolumeObserver,
 };
 
+pub use riff_library::domain::volume::{
+    LibraryPathKind, ObservedVolume, VolumeChangeEvent, VolumeIdentity, VolumeIdentitySource,
+    VolumeKind, VolumeSnapshot,
+};
 pub use riff_library::infra::ports::{FidelityInspector, Spectrogram, TrackInspection};

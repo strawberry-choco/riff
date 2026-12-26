@@ -13,4 +13,5 @@ pub use ports::{
     FidelityInspector, FidelitySourceStamps, FilesystemWatch, FingerprintOutcome, LoudnessAnalyzer,
     MetadataReader, MetadataWriter, ReplayGainTags, ReplayGainWriter, RequestedSize, SourceStamp,
     Spectrogram, TagEdit, TrackAnalysis, TrackFingerprint, TrackInspection, TrackLoudness,
+    VolumeObserver,
 };

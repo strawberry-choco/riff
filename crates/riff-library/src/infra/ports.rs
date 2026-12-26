@@ -5,6 +5,7 @@
 
 use crate::app::errors::LibraryError;
 use crate::domain::TrackId;
+use crate::domain::volume::{VolumeChangeEvent, VolumeSnapshot};
 use riff_persistence::fidelity::{FidelityFacts, FidelityStatus};
 use riff_persistence::thumbnail::{EncodedThumbnail, ThumbnailBox};
 use riff_persistence::track::CoverSource;
@@ -382,6 +383,23 @@ pub trait FilesystemWatch: Send {
     /// typically ignore them — unwatching an already-gone root is not a
     /// user-facing error.
     fn unwatch(&mut self, path: &std::path::Path) -> Result<(), LibraryError>;
+}
+
+/// Trait for volume observers (implemented by infrastructure).
+///
+/// Reports the mounted volumes, their identities, mount paths, kinds,
+/// read-only state, and observed path policies, plus neutral change events
+/// for the volume set. It is a fact source only: it does not decide which
+/// Library Path is available, does not touch the Application Store, and
+/// carries no UI types. The platform adapters live in `riff-infra`; the fake
+/// [`crate::test_support::FakeVolumeObserver`] serves lifecycle tests.
+pub trait VolumeObserver: Send + Sync {
+    /// The volumes mounted at the time of the call.
+    fn snapshot(&self) -> VolumeSnapshot;
+
+    /// The volume change events observed since the previous poll, in order
+    /// they occurred. Polling drains the pending events.
+    fn poll_changes(&self) -> Vec<VolumeChangeEvent>;
 }
 
 /// The display box the caller wants the cover to fit within.

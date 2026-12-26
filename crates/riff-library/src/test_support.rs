@@ -78,3 +78,125 @@ impl<T: AudioFingerprinter + ?Sized> AudioFingerprinter for Arc<Mutex<T>> {
         self.lock().unwrap().decompress_fingerprint(compressed)
     }
 }
+
+// --- Fake volume observation ------------------------------------------------
+
+use crate::domain::volume::{ObservedVolume, VolumeChangeEvent, VolumeSnapshot};
+use crate::infra::ports::VolumeObserver;
+
+#[derive(Default)]
+struct FakeVolumeState {
+    volumes: Vec<ObservedVolume>,
+    pending: Vec<VolumeChangeEvent>,
+}
+
+/// In-memory [`VolumeObserver`] for lifecycle tests: reports a volume snapshot
+/// and neutral change events without touching a real removable device or OS
+/// API.
+///
+/// The fake owns no Library Path logic and writes no Store facts. A test sets
+/// the initial snapshot with [`Self::with_volumes`] or [`Self::new`], then
+/// drives mount, unmount, and replacement transitions through
+/// [`Self::mount`], [`Self::unmount`], and [`Self::replace`]. Events queue
+/// until [`Self::poll_changes`] drains them. It is not cfg-gated: production
+/// code never constructs one, and every suite can.
+#[derive(Default)]
+pub struct FakeVolumeObserver {
+    state: Mutex<FakeVolumeState>,
+}
+
+impl FakeVolumeObserver {
+    /// A fresh observer with no mounted volumes and no pending events.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// An observer whose initial snapshot holds `volumes`, with no pending
+    /// change events: the volumes are already mounted at launch.
+    #[must_use]
+    pub fn with_volumes(volumes: impl IntoIterator<Item = ObservedVolume>) -> Self {
+        Self {
+            state: Mutex::new(FakeVolumeState {
+                volumes: volumes.into_iter().collect(),
+                pending: Vec::new(),
+            }),
+        }
+    }
+
+    /// Replace the snapshot silently, emitting no change events. Use this to
+    /// arrange an initial state before testing transitions.
+    pub fn set_volumes(&self, volumes: impl IntoIterator<Item = ObservedVolume>) {
+        self.state.lock().unwrap().volumes = volumes.into_iter().collect();
+    }
+
+    /// A volume appeared at its mount path. If a different volume already
+    /// occupies the path, it is replaced and [`VolumeChangeEvent::Replaced`]
+    /// is reported; if the same volume is already there, nothing changes.
+    pub fn mount(&self, volume: ObservedVolume) {
+        let mut state = self.state.lock().unwrap();
+        Self::place(&mut state, volume);
+    }
+
+    /// A volume at an occupied mount path was swapped for `volume`: reports
+    /// [`VolumeChangeEvent::Replaced`] when a different volume was there, or
+    /// mounts it when the path was empty.
+    pub fn replace(&self, volume: ObservedVolume) {
+        let mut state = self.state.lock().unwrap();
+        Self::place(&mut state, volume);
+    }
+
+    /// The volume at `mount_path` disappeared. Returns the removed volume, or
+    /// `None` when nothing was mounted there; reports
+    /// [`VolumeChangeEvent::Unmounted`] only when one was removed.
+    pub fn unmount(&self, mount_path: &Path) -> Option<ObservedVolume> {
+        let mut state = self.state.lock().unwrap();
+        let index = state
+            .volumes
+            .iter()
+            .position(|volume| volume.mount_path == mount_path)?;
+        let removed = state.volumes.remove(index);
+        state.pending.push(VolumeChangeEvent::Unmounted {
+            mount_path: mount_path.to_path_buf(),
+        });
+        Some(removed)
+    }
+
+    fn place(state: &mut FakeVolumeState, volume: ObservedVolume) {
+        let mount_path = volume.mount_path.clone();
+        match state
+            .volumes
+            .iter_mut()
+            .find(|existing| existing.mount_path == mount_path)
+        {
+            Some(existing) if existing.identity == volume.identity => {
+                // Same volume: refresh the reported facts, no event.
+                *existing = volume;
+            }
+            Some(existing) => {
+                *existing = volume;
+                state
+                    .pending
+                    .push(VolumeChangeEvent::Replaced { mount_path });
+            }
+            None => {
+                state.volumes.push(volume);
+                state
+                    .pending
+                    .push(VolumeChangeEvent::Mounted { mount_path });
+            }
+        }
+    }
+}
+
+impl VolumeObserver for FakeVolumeObserver {
+    fn snapshot(&self) -> VolumeSnapshot {
+        VolumeSnapshot {
+            volumes: self.state.lock().unwrap().volumes.clone(),
+        }
+    }
+
+    fn poll_changes(&self) -> Vec<VolumeChangeEvent> {
+        std::mem::take(&mut self.state.lock().unwrap().pending)
+    }
+}

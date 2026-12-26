@@ -61,8 +61,9 @@ documentation must say so where those operations are offered.
   for review instead.
 - **Store-only, no export — rejected.** Files leave the application (other players, DAPs, backups). Explicit
   export preserves portability without making the file the authority.
-- **Drive-local DB on removable media now — deferred.** A later removable-drive feature may store one DB on the
-  drive itself, caches only; the main Store remains authoritative.
+- **Drive-local DB on removable media — rejected (ADR 0025).** A removable drive is registered as a Library Path
+  in the one Application Store; riff keeps no drive-local database or cache, so the Store stays the single
+  authoritative catalog.
 
 ## Consequences
 

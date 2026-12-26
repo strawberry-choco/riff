@@ -100,6 +100,12 @@ A small set of values is shared between threads behind `Arc<Mutex<_>>`:
 
 The filesystem-event forwarder, both frontend watch handlers, and `Preferences` each take the one library lock for their watch work; no second cell guards watch state. The two session mutexes are independent: code must never hold one while acquiring the other. The audio ring buffer between the decode loop and the cpal callback is a lock-free SPSC ring (`ringbuf`) inside `CpalAudioOutput` (`riff-infra`) and is not part of the application surface.
 
+### Root availability and relocation lock discipline
+
+`LibraryRootAvailability` (`riff-backend/src/app/library_paths.rs`) is the `RootAvailability` adapter the scan and analysis workers call. It locks the Library Session only for the `LibraryPaths::is_path_available` lookup and releases it before the worker touches the filesystem, decodes, or commits; workers never carry that lock across their work. A caller that already holds the Library Session lock must not call it — the filesystem-event forwarder collects changed roots under the lock and requests scans only after dropping it.
+
+`LibraryPaths::apply_volume_snapshot` runs under the Library Session lock from the volume-observer poll worker and the launch availability pass; it only updates availability, readiness, Watch State and watcher start/stop, and writes no Store rows. Confirming a relocated Library Path runs the Store's single `commit_relocation` transaction, then updates the in-memory record, Watch State and watcher binding; a watcher-start failure after the confirmed relocation becomes a `Warning` Watch State rather than an unavailable Library Path. The Settings confirmation path snapshots the Playback Session and drops its lock before taking the Library Session lock, so the two session mutexes are never held together.
+
 ## Constraints
 
 These constraints are essential. Violating any of them causes audio glitches, deadlocks, or a frozen UI.

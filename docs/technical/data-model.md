@@ -222,8 +222,8 @@ pub struct LibrarySession {
     pub selected_track: Option<TrackId>,
     pub view_mode: ViewMode,
     pub search_query: String,
-    pub library_paths: LibraryPaths,   // the fact-set module: path, Readiness,
-                                       // Watch State, watcher, store rows
+    pub library_paths: LibraryPaths,   // record-backed fact-set: records, Readiness,
+                                       // availability, Watch State, watcher, store rows
     pub scan_status: Option<String>,
     pub browse_mode: BrowseMode,
     pub selected_folder: Option<PathBuf>,
@@ -236,7 +236,7 @@ pub struct LibrarySession {
 | `selected_track` | The track selected in the UI Properties pane (view-independent). |
 | `view_mode` | Which top-level View is showing: `Library`, `NowPlaying`, or `Settings`. |
 | `search_query` | The current search bar text. |
-| `library_paths` | The registered `LibraryPaths` value — one fact-set per root: the path, its Readiness, its Watch State, its live watcher, and its rows in the Application Store. The three collections are its private fields; the module's operations are the only way in. Readiness is written through `report_readiness` and read through `readiness`; Watch State is written only by `set_watch`, `set_watching_for_all`, and `retire`, each persisting the whole map in one write. |
+| `library_paths` | The registered `LibraryPaths` value — the record-backed fact-set per root: the durable `LibraryPathRecord`s (including forgotten records), Readiness (`LibraryStatus`), latest `Availability` decision, Watch State, live watcher, and rows in the Application Store. The records are the private source; public path-keyed reads (`paths`, `readiness`, `watch_state`, `availability`) keep their signatures over it. The snapshot the availability decision came from is kept beside the decisions for Path Type suggestions, Diagnostics and Locate. Watch State is written only by `set_watch`, `set_watching_for_all`, `forget`, `retire` and `restore_forgotten`; each structural write persists records and watch states in order. |
 | `scan_status` | A human-readable status/error line for the most recent scan or playback error (playback errors arrive as typed notices through the event inbox). |
 | `browse_mode` | Whether the Library tool pane shows the metadata hierarchy (`Library`) or the folder tree (`Folders`). |
 | `selected_folder` | The selected folder in Folders browse mode. |
@@ -245,25 +245,34 @@ pub struct LibrarySession {
 ### Supporting enums
 
 ```rust
-pub enum LibraryStatus { Idle, Scanning { files_found: usize }, Scanned(usize), Unavailable }
+pub enum LibraryStatus {
+    Idle,
+    Scanning { files_found: usize },
+    Scanned(usize),
+    Unavailable,
+    Offline,
+    PendingRelocation { candidate: PathBuf },
+    Conflict { detail: String },
+    Failed(String),
+}
 pub enum BrowseMode { Library, Folders }                 // default: Library
 pub enum ViewMode { Library, NowPlaying, Settings }
 pub enum AppearanceMode { Dark, Light, System, DarkHighContrast, LightHighContrast } // default: Dark
 pub enum WatchState { Disabled, Enabled, Warning(String) }  // default: Disabled
 ```
 
-`LibraryStatus` tracks a path through its scan lifecycle. `BrowseMode` and `ViewMode` select which UI is rendered. `WatchState` records whether folder watching is active, disabled by the user, or unavailable for a system reason (the `Warning` variant carries a human-readable reason); it persists in the Application Store's watch-state table.
+`LibraryStatus` tracks a path through its scan lifecycle and the volume-availability overlay: `Offline` is a registered root whose volume is not connected, `PendingRelocation` names the candidate mount path observed for the same volume identity, `Conflict` carries the different-volume diagnostic at the last mount path, and `Failed` carries a scan or operation failure. The Settings model renders these as readable sentences joined to the label (`Vacation Drive · not connected`, `… · connected at a different path (N:\music)`, `… · conflict: …`), never as raw variant names. `BrowseMode` and `ViewMode` select which UI is rendered. `WatchState` records whether folder watching is active, disabled by the user, or unavailable for a system reason (the `Warning` variant carries a human-readable reason); it persists in the Application Store's watch-state table and is preserved while a root is unavailable even when its watcher is stopped.
 
 ## Application Store Ports (`riff-persistence`)
 
 The Application Store is riff's single authoritative persistent state — Library collection, Playlists, and Settings in one SQLite database. The persistence contract defines one port per section, and the adapter (`SqliteStore` in `riff-infra/src/store/sqlite.rs`) implements them over one shared, mutex-guarded connection:
 
-- `SettingsStore` — load/save preferences: scalar settings, library paths, watch states.
+- `SettingsStore` — load/save preferences: scalar settings, `library_path_records`, the legacy `library_paths` view kept in sync with active records, and watch states. `save_library_path_records` recomputes affected `tracks.path_key` values when a record's path, policy, or forgotten state changed; `recompute_track_path_keys` and `rebuild_track_path_keys` expose the same recompute/rebuild for policy changes and upgrade backfill.
 - `PlaylistStore` — playlist CRUD plus `load_playlist_entries`, which returns each entry as a `PlaylistEntry { id, track, valid }` with its Library validity computed by a SQL LEFT JOIN against tracks (dangling references stay listed with `valid == false`).
-- `LibraryMutationStore` — scan batches, play-history recording, targeted tag refresh, removal by root, and Clear Library. Every committed mutation bumps the Library generation inside the store, so Session Projections refetch.
+- `LibraryMutationStore` — scan batches, play-history recording, targeted tag refresh, removal by root (`remove_library_path`, selected through the indexed policy-key membership), and Clear Library. Every committed mutation bumps the Library generation inside the store, so Session Projections refetch.
 - `LibraryQueryStore` — all library reads: single-track lookup, bounded flat/search windows, canonical `all_track_ids()` ordering (path ascending) for Queue Fill, artist/album browsing, folder queries, smart playlists (parameterized by the relocated `LOST_GEMS_THRESHOLD`), and search counts.
 - `FingerprintQueryStore` — fingerprint reads: the third session generation handle, one Track's `FingerprintRecord` or BLOB-free `FingerprintMetadata`, all or folder-scoped `FingerprintMetadata`, the matcher's keyset-paged `ready_fingerprints(algorithm_version, after, limit)` stream, and `duplicate_edges` filtered to edges whose both endpoints are `ready` and `matched = 1`.
-- `FingerprintMutationStore` — `apply_fingerprint_batch` (DELETE + INSERT of each row with `matched = 0` in one transaction), `apply_match_batch` (verified edges and `matched = 1` together in one transaction), and `clear_under(root)` (folder-prefix delete returning the removed row count).
+- `FingerprintMutationStore` — `apply_fingerprint_batch` (DELETE + INSERT of each row with `matched = 0` in one transaction), `apply_match_batch` (verified edges and `matched = 1` together in one transaction), and `clear_under(root)` (policy-key membership delete returning the removed row count).
 - `StoreMaintenance` — `incremental_vacuum_pages(pages)` returning `VacuumBytes` and `checkpoint_truncate()`; the clear workflow's bounded reclaim primitives.
 
 Views never query SQLite directly: per-frame reads go through the Session Projections — the library-side projections in `riff-library/src/app/projection/` (bounded windows for the flat list and search, browsing/folder/smart-playlist/duplicate caches) and the playback-side projection in `riff-playback/src/app/projection.rs` (current Track, Up Next window, Properties pane selection). All projections invalidate on generation bumps; the frontend reaches them through the Session Views seam in `riff-backend`, which takes the `FingerprintQueryStore` as its third port and exposes `duplicate_groups(scope)` and `duplicate_coverage(scope)`.
@@ -300,8 +309,123 @@ CREATE TABLE duplicate_edges (
 - **Re-fingerprinting is DELETE then INSERT, never UPDATE/UPSERT/`INSERT OR REPLACE`/`ON CONFLICT DO UPDATE`.** The batch commit removes any existing row for the path before inserting the new `matched = 0` row in the same transaction, so the edges scored against the old fingerprint cascade away and the Track starts pending matching. An in-place update would leave stale edges because the cascade never fires.
 - **Matching commits atomically after a clean scan.** Verified edges are buffered until the streaming scan over every current-version ready row finishes cleanly, then commit in 10-Track batches. `apply_match_batch` upserts a batch's verified edges and sets `matched = 1` on its pending paths in one transaction, refusing the batch if a named path has no ready fingerprint. An interrupted or failed match discards its buffers and leaves the pending Tracks at `matched = 0`; the next Fingerprint Pass resumes them without decoding again. The projection reads only edges whose endpoints are ready and matched, so pending rows never leak into a group. Coverage counts current-version `ready` rows and `too_short` rows in `analyzed`, so analyzed plus failed plus pending fingerprinting reconciles with the scope total.
 - **The third generation is isolated.** Every committed fingerprint mutation bumps `fingerprint_generation` exactly once and never the Library or Playlist generations, and emits no `StoreChanged` notice — a running pass's ~10-Track batches must not make Library listings and detail reads refetch. The duplicate projection observes the fingerprint generation and the Library generation for both its core metadata/edge snapshot (a Library cascade can delete fingerprint rows and edges) and its scoped groups/coverage and embedded Track rows; `SessionViews` derives all three generations from its three query ports.
-- **Clear analysis data removes only one root's derived rows.** `clear_under(root)` deletes with the same `FOLDER_PREFIX_SQL` membership as folder reads and `remove_library_path` (the root itself or any descendant, never a byte-prefix sibling such as `music2`), returns the removed fingerprint-row count, cascades incident edges through the foreign keys, and bumps the fingerprint generation only when rows were removed. The Library Path, Tracks, albums, playlists, watch state, and thumbnails are untouched; Library-side deletions (Track delete, Clear Library, removing a Library Path) cascade fingerprints and edges through the `tracks` foreign key as Library mutations and bump the Library generation, not the fingerprint generation.
+- **Clear analysis data removes only one root's derived rows.** `clear_under(root)` deletes with the same indexed policy-key membership (`tracks.path_key` component boundaries under the root's stored policy) as folder reads and `remove_library_path` (the root itself or any descendant, never a byte-prefix sibling such as `music2`, and including a stored spelling that differs only by case or Unicode form on a folding volume), returns the removed fingerprint-row count, cascades incident edges through the foreign keys, and bumps the fingerprint generation only when rows were removed. The Library Path, Tracks, albums, playlists, watch state, and thumbnails are untouched; Library-side deletions (Track delete, Clear Library, removing a Library Path) cascade fingerprints and edges through the `tracks` foreign key as Library mutations and bump the Library generation, not the fingerprint generation.
 - **Incremental auto-vacuum and bounded reclaim.** A fresh store sets `PRAGMA auto_vacuum = INCREMENTAL` before the first page is written (including before `journal_mode = WAL`). An existing store converts once during the first open after migration 25 with `PRAGMA auto_vacuum = INCREMENTAL; VACUUM;` in the store-open maintenance step — `VACUUM` cannot run in the migration runner's transaction — before Session Projections are wired; a conversion failure is a fatal maintenance error that leaves the intact file in place, while later opens see mode 2 and skip. After a clear commit that removed rows, the Fingerprint worker drives bounded `PRAGMA incremental_vacuum(256)` batches (at most 4096) until `pages_reclaimed == 0` or `remaining_free_pages == 0`, each call taking the store connection lock briefly, then `PRAGMA wal_checkpoint(TRUNCATE)` so the truncated pages shrink `riff.sqlite3` on disk; `VacuumBytes` reports pages, logical bytes, and remaining free pages.
+
+## Library Paths, Volume Observation and Relocation
+
+### Library Path records and path identity (`riff-persistence`, `riff-library`)
+
+Migration 30 (`030_library_path_records_and_path_key`) adds `library_path_records`, backfills existing `library_paths` rows as Local records, adds `tracks.path_key TEXT NOT NULL DEFAULT ''`, creates `idx_tracks_path_key`, and marks a policy backfill pending so store open stamps the platform default. The persistence contract carries:
+
+```rust
+pub struct PathIdentityPolicy { pub case_insensitive: bool, pub unicode_normalizing: bool }
+pub enum LibraryPathKind { Local, Removable, Network }
+pub enum VolumeIdentitySource { CollectionMarker, StableVolumeId, RemovableLabel, NetworkIdentity, LocalPath }
+pub struct LibraryPathRecord {
+    pub id: String,
+    pub label: String,
+    pub last_mount_path: PathBuf,
+    pub path_in_volume: String,
+    pub kind: LibraryPathKind,
+    pub identity_source: VolumeIdentitySource,
+    pub identity_value: Option<String>,
+    pub path_policy: PathIdentityPolicy,
+    pub last_seen: Option<SystemTime>,
+    pub forgotten: bool,
+}
+pub struct Settings {
+    pub scalars: ScalarSettings,
+    pub library_path_records: Vec<LibraryPathRecord>,
+    pub library_paths: Vec<PathBuf>,
+    pub watch_states: HashMap<PathBuf, WatchState>,
+}
+```
+
+`LibraryPathRecord::local(path)` builds the Local / `LocalPath` default record; `Settings::library_paths` is kept as the active (non-forgotten) raw `last_mount_path`s in registration order for legacy callers. `PathIdentityPolicy::DEFAULT` is exact bytes (no case folding, no Unicode normalization); `bits()` packs case folding into bit 0 and Unicode normalization into bit 1.
+
+`riff-library/src/domain/path_identity.rs` re-exports `PathIdentityPolicy` and owns the pure comparison functions: `path_key(raw, policy)` normalizes separators (`\` to `/`, repeated `/` collapsed, trailing `/` stripped except a lone `/` or drive root such as `c:/`), then applies Unicode full lowercase when `case_insensitive` and NFC when `unicode_normalizing`; `key_prefix_range`, `key_is_within` and `is_within` test component-boundary membership on keys (`m:/music2` is not inside `m:/music`); and `relocate_raw_path` replaces the matched policy-key root prefix while retaining the raw spelling below it. Raw Track paths stay authoritative for display and Store reads.
+
+`tracks.path_key` is a derived indexed column owned by the Store, never part of the Track read columns or a second Track identity. `SqliteStore` computes it in Rust on each scan-batch upsert under the policy of the covering Library Path record (platform default outside registered roots), and `save_library_path_records` recomputes affected keys in the same transaction as a policy, path, or forgotten-state change. Store open detects migration-030 rows with an empty `path_key` and runs `rebuild_track_path_keys`; `recompute_track_path_keys` is the explicit bulk path. Folder probes, direct/subtree listings, `clear_under`, `remove_library_path`, duplicate checks, and relocation selection all use `PATH_KEY_MEMBERSHIP_SQL` / `key_prefix_range` over `idx_tracks_path_key`, not byte-prefix or raw equality comparisons.
+
+### Volume observation (`riff-library/src/domain/volume.rs`, `infra/ports.rs`; `riff-infra/src/filesystem/volumes/`)
+
+```rust
+pub enum VolumeKind { Local, Removable, Network, Optical, Unknown }
+pub struct VolumeIdentity { pub source: VolumeIdentitySource, pub value: String }
+pub struct ObservedVolume {
+    pub mount_path: PathBuf,
+    pub kind: VolumeKind,
+    pub identity: VolumeIdentity,
+    pub label: Option<String>,
+    pub read_only: bool,
+    pub path_policy: PathIdentityPolicy,
+}
+pub struct VolumeSnapshot { pub volumes: Vec<ObservedVolume> }
+pub enum VolumeChangeEvent {
+    Mounted { mount_path: PathBuf },
+    Unmounted { mount_path: PathBuf },
+    Replaced { mount_path: PathBuf },
+}
+pub trait VolumeObserver: Send + Sync {
+    fn snapshot(&self) -> VolumeSnapshot;
+    fn poll_changes(&self) -> Vec<VolumeChangeEvent>;
+}
+```
+
+`VolumeIdentity` equality is `(source, value)`; `is_removable` is true only for `StableVolumeId`, `RemovableLabel` and `CollectionMarker`, never for `NetworkIdentity` or `LocalPath`. `SystemVolumeObserver` (Windows volume GUID path, macOS filesystem UUID, Linux by-uuid with label fallback only when no stable identifier exists, network mounts as `NetworkIdentity`, neutral snapshot diff) implements the port; `FakeVolumeObserver` in `riff-library::test_support` supplies snapshots and events for higher-level tests. The observer reports facts only and never writes the Store or decides availability.
+
+### Availability and readiness (`riff-backend/src/app/library_paths.rs`)
+
+```rust
+pub enum Availability {
+    Available { mount_path: PathBuf },
+    Unavailable,
+    RelocationPending { candidate_path: PathBuf, identity: String },
+    Conflict { detail: String },
+}
+```
+
+`availability_for(record, snapshot)` and `evaluate_availability(records, snapshot)` are pure decisions: Local by observed path/existence, Removable by matching stable identity (same mount available, different mount relocation-pending, a different volume at the last mount conflict), Network by configured `NetworkIdentity` or path-only until configured. Forgotten records are excluded. `LibraryPaths` applies decisions to readiness (`LibraryStatus`), watcher start/stop and its snapshot copy without writing the Store; `is_path_available` answers `RootAvailability` for scan/analysis workers. `Availability::RelocationPending` carries the candidate path and identity; the session also pins a Locate candidate until the observed volume leaves or preview/cancel clears it.
+
+### Relocation DTOs and Store operation (`riff-persistence/src/store.rs`; `riff-infra/src/store/relocation.rs`)
+
+```rust
+pub struct RelocationRequest {
+    pub library_path_id: String,
+    pub old_root: PathBuf,
+    pub new_root: PathBuf,
+    pub old_policy: PathIdentityPolicy,
+    pub new_policy: PathIdentityPolicy,
+    pub expected_identity: Option<String>,
+}
+pub struct PathRewrite { pub from: PathBuf, pub to: PathBuf }
+pub enum RelocationCollision {
+    DestinationExists { source: PathBuf, destination: PathBuf },
+    DuplicateDestination { source_a: PathBuf, source_b: PathBuf, destination: PathBuf },
+    RootOverlap { other_root: PathBuf, detail: String },
+    PolicyReinterpretation { path_a: PathBuf, path_b: PathBuf },
+}
+pub struct RelocationPreview {
+    pub library_path_id: String,
+    pub old_root: PathBuf,
+    pub new_root: PathBuf,
+    pub volume_identity: Option<String>,
+    pub policy: PathIdentityPolicy,
+    pub rewrites: Vec<PathRewrite>,
+    pub track_count: usize,
+    pub playlist_entry_count: usize,
+    pub fingerprint_count: usize,
+    pub fidelity_count: usize,
+    pub duplicate_edge_count: usize,
+    pub missing_files: usize,
+    pub collisions: Vec<RelocationCollision>,
+}
+pub struct RelocationPlan { /* request, volume_identity, exact rewrites, counts */ }
+pub struct RelocationResult { pub tracks: usize, pub playlist_entries: usize, pub fingerprints: usize, pub fidelity: usize, pub duplicate_edges: usize }
+```
+
+`preview_relocation` is read-only and returns the complete rewrite map, counts, filesystem `missing_files` probe and blocking collisions (`is_confirmable` is `collisions.is_empty()`). `commit_relocation` runs as one immediate transaction with `PRAGMA defer_foreign_keys = ON` and a temporary-path staging pass; it re-runs selection inside the transaction and refuses a stale plan, changed record root/policy/identity, changed candidate volume, or any collision. It rewrites `tracks`, `playlist_entries`, `track_fingerprints`, `track_fidelity`, and `duplicate_edges` (canonical endpoint order), plus the Library Path record, its legacy path row and Watch State, preserving every non-path fact and bumping the Library, Playlist, Fingerprint and Fidelity generations once. Thumbnails are not Store facts and may miss and rebuild. See ADR 0025.
 
 ## Port Traits (`riff-playback`, `riff-library`, `riff-persistence`)
 
@@ -366,6 +490,8 @@ pub trait AudioFingerprinter: Send + Sync {
 Two supporting data types cross these traits — `AudioFormatInfo` (`sample_rate`, `channels`) and `DecodedCover` (`rgba`, `width`, `height`), alongside the `RequestedSize` (`width`, `height`) box a cover is decoded to fit. The fingerprint port carries `FingerprintOutcome::{Ready(TrackFingerprint), TooShort { duration }, Unreadable { reason }}`, where `TrackFingerprint` holds the raw `u32` sub-fingerprints, the compressed BLOB bytes, the measured duration, and the algorithm version. The port never exposes an engine type: the engine stays in `riff-infra`'s adapter, and matching/blocking score the raw sequence in `riff-library`.
 
 The concrete implementations — `SymphoniaDecoder`, `CpalAudioOutput`, `LoftyMetadataReader`, `LoftyMetadataWriter`, `ImageCoverLoader`, `AudioFileScanner`, `FilesystemWatcher`, `ChromaprintFingerprinter`, and `SqliteStore` — all live in `riff-infra`. `CpalAudioOutput` additionally exposes the richer surface the engine port maps onto (`initialize`/`start`, which owns the device-default-rate fallback, `clear_buffer`, `set_replaygain`, `effective_sample_rate`). The shared `DecodeLane` (`riff-library/src/app/decode_lane.rs`) is not a port: the Composition Root mints one `Arc<Mutex<()>>`-backed handle and passes a clone to the ReplayGain Pass and Fingerprint Pass services so only one library-wide decode runs at a time.
+
+The Library Path and gating contracts add two more traits in `riff-library/src/infra/ports.rs`: `VolumeObserver` (`snapshot` and `poll_changes` over the neutral `domain::volume` types, implemented by `SystemVolumeObserver` and the test fake) and `RootAvailability` (`is_path_available(&Path) -> bool`, with `AlwaysAvailable` as the permissive default and `LibraryRootAvailability` in `riff-backend` reading the live Library Session). `RelocationPreviewStore` is a persistence port, not a slice-to-infrastructure port, implemented by `SqliteStore` in `riff-infra/src/store/relocation.rs`. `LibraryRootAvailability` takes the Library Session lock only for the availability lookup; workers never hold that lock across scan or analysis work.
 
 ## See also
 

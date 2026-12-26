@@ -6,7 +6,7 @@ riff is becoming a personal, offline-first desktop collection manager for large 
 
 ## Success criteria (6–12 months)
 
-- **Scale** — ~100k–1M tracks and 5–20 TB across internal drives, external drives and a NAS; some volumes offline. Cataloging and analyzing the collection does not crash or take days, and offline volumes keep their Tracks visible as offline / last-seen.
+- **Scale** — ~100k–1M tracks and 5–20 TB across internal drives, external drives and a NAS; some volumes offline. Cataloging and analyzing the collection does not crash or take days, and offline volumes keep their Tracks visible as offline / last-seen; a removable drive that returns at a new mount path waits for an explicit, previewed relocation.
 - **Trust** — the problem lists (fake lossless, duplicates, gaps and suspicious tags) are good enough to act on without hand re-checking.
 - **Safety** — zero audio-file writes unless explicitly asked; the Store can be backed up, restored and exported.
 - **Cleanup** — resolving duplicates, tag repairs and renames/moves are explicit, previewed and reversible.
@@ -21,7 +21,8 @@ riff is becoming a personal, offline-first desktop collection manager for large 
    - Store backup / export / restore; Clear Library warns that unexported metadata lives only in the Store.
 2. **Scale and offline volumes.**
    - Harden catalog, scan, Fidelity Pass and Fingerprint Pass to the 100k–1M-track envelope across internal, external and NAS locations.
-   - Tracks on a volume that is offline (or a removable drive that is unplugged) stay cataloged as offline / last-seen.
+   - Local, removable and network Library Paths share one lifecycle: local roots match by path, removable drives by stable volume identity, and network roots by configured identity or path. Tracks on an unavailable volume stay cataloged and visible as offline / last-seen, are skipped by scans and analysis passes, and fail playback cleanly without losing history or Favorites.
+   - A removable drive that returns at a different mount path is relocation-pending until the listener confirms an explicit preview; confirmation rewrites stored paths atomically in the Application Store. Nothing rewrites automatically, and no drive-local database or cache exists.
 3. **Collection-wide audit.**
    - Turn Fidelity Passports / Flagged Tracks and acoustic Duplicate Groups into problem lists you can trust: fake lossless, duplicates, gaps and suspicious tags.
 4. **Manager surfaces lead, full player stays.**
@@ -44,11 +45,11 @@ Make riff the place the collection is browsed, organised and played day to day: 
 
 ## Later (on the list, not v1)
 
-- **Removable-drive support** — like digiKam, store one DB on the removable drive itself, caches only; the main Store remains authoritative.
 - **Online tagging tool** — explicit, user-triggered MusicBrainz/Discogs lookups; accepted values are written into the Store. Not built now; listed.
 - **Streaming** — not part of the plan for now; may be considered later.
 
 ## Out of scope (v1)
 
 - Streaming, the online tagging tool, multi-user/server/mobile deployments, institutional preservation compliance workflows, new player-feature investment, monetisation/GTM.
+- Drive-local databases or caches on removable media; removable drives are Library Paths in the single Application Store.
 - Equalizer, lyrics display, and the other items catalogued under [Deferred / Future](./features.md#deferred--future).

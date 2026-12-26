@@ -1,6 +1,6 @@
 # Data Flow
 
-This document walks through the primary runtime flows in riff — playing a track, scanning a library, resolving cover art, reading a paged listing, answering a column action, running a Fingerprint Pass and reviewing Duplicate Tracks, and clearing analysis data for a Library Path — as step-by-step sequences. Each flow crosses several threads and crates; the filenames referenced are the real ones in the workspace. For the threads involved and the constraints that govern them, see [./threading-model.md](./threading-model.md).
+This document walks through the primary runtime flows in riff — playing a track, scanning a library, resolving cover art, reading a paged listing, answering a column action, running a Fingerprint Pass and reviewing Duplicate Tracks, clearing analysis data for a Library Path, and relinking a removable Library Path — as step-by-step sequences. Each flow crosses several threads and crates; the filenames referenced are the real ones in the workspace. For the threads involved and the constraints that govern them, see [./threading-model.md](./threading-model.md).
 
 ## Flow 1: Play a Track
 
@@ -92,6 +92,8 @@ User clicks "Scan" (or "Scan All") in the settings view (riff-gui/src/ui/setting
 
 A cancellation request sets the shared cancel flag, which the scanner checks between chunks; the service keeps every already-committed batch (an interrupted scan never rolls back committed work). If a commit fails, the outcome stream reports the failure and the path status is reset. Neither a cancellation nor a failure stamps the metadata version. The scan worker never touches the session structs: it reads the store through the query port and commits through the mutation port.
 
+Root availability gates the same flow. Before dispatching an automatic watcher rescan the service consults `RootAvailability` (a root whose Library Path is unavailable, relocation-pending or conflicting is skipped silently), and a manual scan of an unavailable root reports `Library Path unavailable: <path>` instead of walking an absent mount or succeeding with zero files. The worker rechecks the root before each durable batch, so an unplug during a scan fails at the next check rather than committing a stale partial batch. ReplayGain, Fingerprint and Fidelity passes consult the same `RootAvailability` adapter and skip unavailable roots' Tracks without reporting analysis failures; their catalog rows stay visible.
+
 Watched folders feed the same seam from the other side: the filesystem-event forwarder hands each already-debounced batch to the Library Path module (`library_paths.rs`, riff-backend), which owns the installed live watcher and the deferred-rescan ledger and requests rescans through the shared `ScanService` — a manual scan and a watch-triggered rescan are the same flow.
 
 Settings' **Clear Library** is the manual equivalent of a version-lag re-read: it drops the collection so the next scan indexes every file from scratch again. The version exists so a metadata-shape change does not require that — the user keeps their play history and favorites through the backfill.
@@ -177,6 +179,8 @@ What this costs, precisely: **one count read plus one window read per listing pe
 
 The one guarantee this does *not* give: a count and a window are two reads, so a committed write can land between them. What it does give is that both are stamped at the same generation, so a frame's header and its rows are never reading across a committed write — and, on failure, that each keeps its last good answer rather than blanking.
 
+Folder reads use the same path identity rule as every root match: `folder_has_audio`, `folder_has_search_match`, `folder_track_count`, `tracks_in_folder`, `subdirs_with_audio`, `folder_paths_under`, and `track_ids_in_folder_tree` resolve the covering Library Path record's stored policy and select through the indexed `tracks.path_key` column with component-boundary membership, not raw path prefixes. A stored Track spelling that differs from the root only by case or Unicode form on a folding volume is still in the folder, while `m:/music2` is never inside `m:/music`. A policy change recomputes affected keys before reads proceed.
+
 ## Flow 5: Answer a Column's Action
 
 Everything below happens on the UI thread after a column has painted, inside the same frame.
@@ -234,7 +238,7 @@ The listener activates the Duplicates left tab (shell/tool_tabs.rs::activate)
      scope's projection immediately via SessionViews::duplicate_groups +
      duplicate_coverage and never starts a pass
   -> The left pane renders the scope selector (All folders + one entry per
-     registered Library Path, folder-prefix membership), the pass control
+     registered Library Path, policy-key membership), the pass control
      ("Find duplicates" / "Analyze remaining" / "Cancel" + live progress), the
      coverage line and the Duplicate Group rows; the stage renders the selected
      group's title, match-evidence line and standard playable Track rows (with
@@ -320,10 +324,11 @@ The listener presses "Clear analysis data" on one Library Path row in Settings
      (moving a queued RunPass behind it), then runs the clear after any active
      pass has returned; a clear queued before a pass starts cannot be lost
   -> FingerprintPass::clear_under(root): one transaction deletes
-     track_fingerprints rows under root using FOLDER_PREFIX_SQL (the root or
-     any descendant, never a byte-prefix sibling such as music2); duplicate_edges
-     cascade through their foreign keys; the removed row count is returned and
-     the fingerprint generation bumps only when rows were removed
+     track_fingerprints rows under root using indexed policy-key membership
+     (tracks.path_key component boundaries under the root's stored policy: the
+     root or any descendant, never a byte-prefix sibling such as music2);
+     duplicate_edges cascade through their foreign keys; the removed row count
+     is returned and the fingerprint generation bumps only when rows were removed
   -> If nothing was removed, maintenance is skipped and ClearReport carries
      removed_tracks: 0
   -> Otherwise the worker loops bounded PRAGMA incremental_vacuum(256) calls
@@ -340,6 +345,81 @@ The listener presses "Clear analysis data" on one Library Path row in Settings
   -> The fingerprint generation bump drops the cleared root's groups from the
      DuplicateProjection and returns its Tracks to pending fingerprinting;
      sibling roots' fingerprint rows, edges, and groups survive untouched
+```
+
+## Flow 8: Return a Removable Volume and Relocate a Library Path
+
+A removable Library Path is registered on a stable volume identity (for example `vol-a` at `M:\music`) or on a network root with a configured or path-only identity. Its availability is recomputed from observed volume snapshots; a different mount path never rewrites stored paths by itself.
+
+```
+The volume is unplugged or a different volume takes M:\music
+  -> SystemVolumeObserver reports Unmounted { mount_path } / Replaced { mount_path }
+     as neutral VolumeChangeEvent values (Windows GUID, macOS UUID, Linux by-uuid;
+     a path alone never establishes removable identity)
+  -> The volume-observer poll worker drains poll_changes every second; when any
+     event arrives it takes a fresh snapshot and locks the Library Session to
+     call LibraryPaths::apply_volume_snapshot(snapshot)
+  -> Pure availability evaluation (availability_for / evaluate_availability):
+       - absent identity -> Availability::Unavailable; readiness becomes
+         LibraryStatus::Offline and Settings shows `Vacation Drive · not connected`
+       - different volume at the old mount -> Availability::Conflict; readiness
+         shows the conflict diagnostic
+       - same identity at a different mount -> Availability::RelocationPending
+         { candidate_path, identity }; readiness shows `connected at a different
+         path (N:\music)`
+     Watchers start or stop to follow the decision; Watch State is preserved.
+     No Store rows are deleted or rewritten, no scan starts, and the Tracks stay
+     browsable. Scans and analysis passes consult RootAvailability and skip the
+     root; playing an unavailable Track fails cleanly with a playback error
+     notice while history and Favorite state stay intact.
+
+The listener opens Locate / the relocation preview for the relocation-pending row
+  -> Settings/Library or the Locate chooser calls build_relocation_preview for
+     the active record and observed candidate volume. The record supplies old
+     root and stored policy; the observed volume supplies new policy and
+     identity. preview_relocation runs read-only over SQLite:
+       - selects affected Tracks through the indexed tracks.path_key under the
+         record's stored policy (component-boundary membership, no raw prefixes)
+       - reports the complete old->new rewrite map and exact counts for Tracks,
+         Playlist entries, Fingerprints, Fidelity rows, and duplicate edges
+       - probes whether each destination exists on disk (missing_files)
+       - reports blocking collisions: DestinationExists outside the relocation
+         set, DuplicateDestination, RootOverlap with another active Library Path
+         under either policy, or PolicyReinterpretation under the new policy
+     The preview band shows old/new roots, observed volume identity, policy in
+     words, counts, missing files and collisions. Confirm stays disabled when
+     any collision exists or while a scan, any analysis pass, or a playback
+     queue holding an affected Track is active. Cancel clears the pinned candidate
+     and writes nothing.
+
+The listener presses Confirm relocation
+  -> confirm_relocation revalidates the open draft against the live Library
+     Session record (root/policy/identity), pinned candidate and fresh volume
+     snapshot, then calls RelocationPreviewStore::commit_relocation(plan)
+  -> SqliteStore runs one immediate durable transaction with
+     PRAGMA defer_foreign_keys = ON and temporary-path staging, re-runs preview
+     selection inside the transaction, and refuses the whole plan if the rewrite
+     map/counts changed, the record or candidate identity changed, or any
+     collision exists. On success it rewrites in one transaction:
+       tracks (raw path and recomputed path_key), playlist_entries,
+       track_fingerprints, track_fidelity, duplicate_edges (canonical
+       track_a < track_b order), the Library Path record, its legacy library_paths
+       row, and its Watch State; non-path facts (play count, last played, date
+       added, Favorite, ReplayGain, Fidelity findings, playlist positions,
+       duplicate confidence/overlap) are preserved
+     Library, Playlist, Fingerprint and Fidelity generations each move once.
+     The session then updates the record root/policy, clears the pending
+     candidate, and rebinds the watcher at the new mount; a watcher start
+     failure becomes a Watch State Warning, not an unavailable Library Path.
+     Thumbnails are rebuildable disk cache and may miss; they are not Store facts.
+
+The next scan runs at the new mount
+  -> The moved Track rows now carry the new raw paths (and keys computed under
+     the new policy); the store-backed freshness filter matches them and creates
+     no duplicate Track rows. Playlists, Favorites, history, ReplayGain,
+     Fingerprints, Fidelity rows and duplicate groups all resolve at the new
+     paths. A canceled or failed relocation left every stored path, readiness
+     and watcher unchanged at the old root.
 ```
 
 ## Key Design Decisions

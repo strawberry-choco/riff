@@ -33,13 +33,14 @@ mod drag;
 pub(crate) use drag::cancel_drag;
 
 /// The left rail: a 40 px strip of `Tab`s in a `Tablist`, each tab 32 px
-/// wide inside it. The rail never scrolls: the tabs fit the 600 px window
-/// floor with room to spare, compacting their vertical padding from the
-/// preferred 8 px toward 4 px only when the window height demands it.
+/// wide inside it. Six titled tabs no longer fit the 800×600 floor's
+/// content height, so the strip scrolls itself when the height demands it,
+/// compacting the tabs' vertical padding from the preferred 8 px toward
+/// 4 px first.
 pub(crate) fn rail(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl IntoElement {
     let palette = state.palette;
     let tab_count =
-        f32::from(u8::try_from(LeftTab::ALL.len()).expect("the left rail holds five tabs"));
+        f32::from(u8::try_from(LeftTab::ALL.len()).expect("the left rail holds six tabs"));
     let label_sum: f32 = LeftTab::ALL
         .iter()
         .map(|tab| crate::theme::type_roles::label_strong_width(tab.label()).ceil())
@@ -53,50 +54,59 @@ pub(crate) fn rail(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl
         .relative()
         .w(px(tokens::TOOL_RAIL_W))
         .flex_col()
-        .items_center()
-        .py(px(tokens::TOOL_RAIL_PAD_Y))
-        .gap(px(tokens::TOOL_TAB_GAP))
         .bg(move || palette.get().surface)
         .border_r(px(tokens::BORDER_HAIRLINE))
         .border_color(move || palette.get().line)
-        .on_layout(move |frame: &Bounds<Points>| {
-            // The rail's frame is relative to the middle row, which starts
-            // under the fixed title bar; its page rectangle rejects drops
-            // outside the left rail (another rail or the stage included).
-            let page = Bounds::new(
-                point(
-                    px(frame.origin.x.0),
-                    px(tokens::TITLEBAR_H + frame.origin.y.0),
-                ),
-                frame.size,
-            );
-            if state.rail_page_bounds.get_untracked() != page {
-                state.rail_page_bounds.set(page);
-            }
-            // Every titled tab has one icon, one space-width gap and its
-            // measured label; share whatever height is left over as equal
-            // top and bottom padding, bounded by the floor-safe minimum and
-            // the preferred air.
-            let pad = ((frame.size.height.0 - fixed) / (2.0 * tab_count))
-                .floor()
-                .clamp(tokens::TOOL_TAB_PAD_MIN_Y, tokens::TOOL_TAB_PAD_Y);
-            if (tab_pad_y.get_untracked() - pad).abs() > 0.01 {
-                tab_pad_y.set(pad);
-            }
-        })
-        .test_id("left-rail")
-        .role(AccessibilityRole::Tablist)
-        .label("Library tools")
-        .child(each(
-            state.left_tool_order,
-            |tab| *tab,
-            move |tab: ReadSignal<LeftTab>, at: ReadSignal<usize>| {
-                dynamic(move || {
-                    rail_tab(model, state, focus, at.get(), tab.get(), tab_pad_y).into_element()
+        .test_id("rail-shell")
+        .child(
+            scroll()
+                .w(px(tokens::TOOL_RAIL_W))
+                .flex_1()
+                .flex_col()
+                .items_center()
+                .py(px(tokens::TOOL_RAIL_PAD_Y))
+                .gap(px(tokens::TOOL_TAB_GAP))
+                .on_layout(move |frame: &Bounds<Points>| {
+                    // The rail's frame is relative to the middle row, which
+                    // starts under the fixed title bar; its page rectangle
+                    // rejects drops outside the left rail (another rail or
+                    // the stage included).
+                    let page = Bounds::new(
+                        point(
+                            px(frame.origin.x.0),
+                            px(tokens::TITLEBAR_H + frame.origin.y.0),
+                        ),
+                        frame.size,
+                    );
+                    if state.rail_page_bounds.get_untracked() != page {
+                        state.rail_page_bounds.set(page);
+                    }
+                    // Every titled tab has one icon, one space-width gap and
+                    // its measured label; share whatever height is left over
+                    // as equal top and bottom padding, bounded by the
+                    // floor-safe minimum and the preferred air.
+                    let pad = ((frame.size.height.0 - fixed) / (2.0 * tab_count))
+                        .floor()
+                        .clamp(tokens::TOOL_TAB_PAD_MIN_Y, tokens::TOOL_TAB_PAD_Y);
+                    if (tab_pad_y.get_untracked() - pad).abs() > 0.01 {
+                        tab_pad_y.set(pad);
+                    }
                 })
-            },
-        ))
-        .child(drag::insertion_mark(state, palette))
+                .test_id("left-rail")
+                .role(AccessibilityRole::Tablist)
+                .label("Library tools")
+                .child(each(
+                    state.left_tool_order,
+                    |tab| *tab,
+                    move |tab: ReadSignal<LeftTab>, at: ReadSignal<usize>| {
+                        dynamic(move || {
+                            rail_tab(model, state, focus, at.get(), tab.get(), tab_pad_y)
+                                .into_element()
+                        })
+                    },
+                ))
+                .child(drag::insertion_mark(state, palette)),
+        )
 }
 
 /// One rail tab. Every left tab is as tall as its content: a 16 px icon over
@@ -577,6 +587,19 @@ fn restore_tab(model: Stored<UiModel>, state: UiState, tab: LeftTab) {
             nav_signal.set(nav);
             crate::screens::duplicate_tracks::refresh_projection(model, state);
         }
+        LeftTab::Flagged => {
+            let nav_signal = state.nav;
+            let mut nav = nav_signal.get_untracked();
+            nav = model.with(|m| {
+                let mut library = m.rt.library.lock_or_recover();
+                library.view_mode = ViewMode::Library;
+                m.open = None;
+                nav.open = None;
+                crate::model::mirror_view_fields(&library, &mut nav);
+                nav
+            });
+            nav_signal.set(nav);
+        }
         LeftTab::Settings => {
             let nav_signal = state.nav;
             let mut nav = nav_signal.get_untracked();
@@ -699,8 +722,7 @@ fn write_playlist_open(
 /// Write the open list onto the stage: the Library view in Library browse
 /// mode with no drill-down, the list open over it (or no list, which the
 /// Playlists stage renders as its empty state), mirrored to the nav signal
-/// and the pump's open slot. The sidebar's Flagged row opens its review
-/// through the same write.
+/// and the pump's open slot.
 pub(crate) fn write_open(model: Stored<UiModel>, state: UiState, open: Option<OpenedList>) {
     let nav_signal = state.nav;
     let mut nav = nav_signal.get_untracked();

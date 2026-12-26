@@ -7591,7 +7591,7 @@ mod preferences_tests {
             let session = library.lock_or_recover();
             assert_eq!(
                 session.ui_flags.left_tool_order,
-                "library,smart_lists,playlists,duplicates,settings"
+                "library,smart_lists,playlists,duplicates,flagged,settings"
             );
             assert_eq!(session.ui_flags.left_tool_active, "library");
             assert!(session.ui_flags.left_tool_open);

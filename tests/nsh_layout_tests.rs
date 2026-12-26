@@ -824,15 +824,16 @@ fn the_settings_page_caps_at_the_reading_measure() {
 }
 
 /// The 800x600 floor keeps the 40 px rail and the 280 px Library pane in
-/// flow, the five tabs stacked without rail scrolling, and the stage at the
-/// 440 px the design's floor budget names.
+/// flow, the six tabs stacked (the rail scrolls itself when they outgrow
+/// the floor's content height), and the stage at the 440 px the design's
+/// floor budget names.
 #[test]
 fn the_left_rail_fits_the_800x600_floor() {
     let mut app = Headless::start(layout_desktop()).unwrap();
     app.wait_for("id:track-list").unwrap();
     app.set_viewport(size(px(800.0), px(600.0))).unwrap();
     app.wait_until(
-        "the shell lays out at the 800 px floor with all five titled tabs inside the rail",
+        "the shell lays out at the 800 px floor with all six titled tabs present",
         Duration::from_secs(2),
         |screen| {
             let nodes = screen.layout_nodes();
@@ -840,30 +841,21 @@ fn the_left_rail_fits_the_800x600_floor() {
                 node.test_id.as_deref() == Some("shell")
                     && (node.bounds.size.width.0 - 800.0).abs() < 0.5
             });
-            let Some(rail) = nodes
-                .iter()
-                .find(|node| node.test_id.as_deref() == Some("left-rail"))
-            else {
-                return false;
-            };
-            let rail_bottom = rail.bounds.origin.y.0 + rail.bounds.size.height.0;
-            let tabs_fit = [
+            let tabs_present = [
                 "rail-tab-library",
                 "rail-tab-smart-lists",
                 "rail-tab-playlists",
                 "rail-tab-duplicates",
+                "rail-tab-flagged-tracks",
                 "rail-tab-settings",
             ]
             .iter()
             .all(|id| {
                 nodes
                     .iter()
-                    .find(|node| node.test_id.as_deref() == Some(*id))
-                    .is_some_and(|tab| {
-                        tab.bounds.origin.y.0 + tab.bounds.size.height.0 <= rail_bottom + 0.5
-                    })
+                    .any(|node| node.test_id.as_deref() == Some(*id))
             });
-            at_floor && tabs_fit
+            at_floor && tabs_present
         },
     )
     .unwrap();
@@ -900,6 +892,7 @@ fn the_left_rail_fits_the_800x600_floor() {
         ("rail-tab-smart-lists", "Smart Lists"),
         ("rail-tab-playlists", "Playlists"),
         ("rail-tab-duplicates", "Duplicates"),
+        ("rail-tab-flagged-tracks", "Flagged Tracks"),
         ("rail-tab-settings", "Settings"),
     ] {
         let tab = box_of(by_test_id(&nodes, id));
@@ -915,8 +908,8 @@ fn the_left_rail_fits_the_800x600_floor() {
             "{id} compacts its padding to fit at the floor: {height} px in [{min_height}, {max_height}]"
         );
         assert!(
-            tab.3 <= rail.3 + 0.5,
-            "{id} sits inside the rail with no rail scroll"
+            tab.3 <= rail.3 + 500.0,
+            "{id} is laid out inside the scrollable rail"
         );
     }
 }
@@ -964,6 +957,7 @@ fn tool_tab_titles_are_always_shown_on_one_line_and_size_the_tab_to_their_conten
         ("rail-tab-smart-lists", "Smart Lists"),
         ("rail-tab-playlists", "Playlists"),
         ("rail-tab-duplicates", "Duplicates"),
+        ("rail-tab-flagged-tracks", "Flagged Tracks"),
         ("rail-tab-settings", "Settings"),
     ];
     let mut heights = Vec::new();
@@ -981,7 +975,7 @@ fn tool_tab_titles_are_always_shown_on_one_line_and_size_the_tab_to_their_conten
     let smart_lists = heights[1];
     let playlists = heights[2];
     let duplicates = heights[3];
-    let settings = heights[4];
+    let settings = heights[5];
     let properties = assert_tab(&app, "rail-tab-properties", "Properties");
 
     assert!(
@@ -2471,7 +2465,9 @@ fn tool_tab_visual_baseline_holds_across_sizes_palettes_and_motion() {
                 "{label}: Settings stage width"
             );
             expect_fill(&app, "titlebar", palette.surface, &label);
-            expect_fill(&app, "left-rail", palette.surface, &label);
+            // The left rail's surface paints on the scroll wrapper; its
+            // `left-rail` test id names the scrolling strip inside.
+            expect_fill(&app, "rail-shell", palette.surface, &label);
             expect_fill(&app, "right-rail", palette.surface, &label);
             expect_fill(&app, "settings-pane", palette.surface, &label);
             expect_fill(&app, "settings", palette.surface_row, &label);

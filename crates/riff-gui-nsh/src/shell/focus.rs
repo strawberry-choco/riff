@@ -162,27 +162,6 @@ pub(crate) fn shape(state: &UiState) -> Shape {
             LeftTab::Library => match nav.browse_mode {
                 BrowseMode::Folders => vec![state.folder_targets.get().len()],
                 BrowseMode::Library => {
-                    // The Flagged review is the Library tab's single-column
-                    // listing while it stands: its rows keep the track
-                    // verbs, so they answer the cursor like the flat
-                    // listing's. The gate is the branch table's
-                    // (`NavView::flagged_open`): an open Flagged view that
-                    // Advanced mode turned off fell back to the browse
-                    // stage, and this shape reads the same plan it paints.
-                    if nav.flagged_open(flags.advanced_mode) {
-                        return Shape {
-                            chrome: chrome_slots(
-                                flags.advanced_mode,
-                                nav.view_mode == ViewMode::NowPlaying,
-                                toast,
-                            ),
-                            rail_tabs: state.left_tool_order.get().len(),
-                            sidebar_rows: sidebar::pane_row_count(state),
-                            right_rail_tabs: RightTab::ALL.len(),
-                            stage: vec![state.flagged.get().coverage.flagged],
-                            queue_rows: queue_rows(state, &nav),
-                        };
-                    }
                     let plan =
                         stage_plan_parts(nav.browse_mode, nav.library_section, &nav.browser_path);
                     plan.iter()
@@ -225,6 +204,7 @@ pub(crate) fn shape(state: &UiState) -> Shape {
                     ]
                 }
             }
+            LeftTab::Flagged => vec![state.flagged.get().coverage.flagged],
             LeftTab::Settings => Vec::new(),
         }
     };

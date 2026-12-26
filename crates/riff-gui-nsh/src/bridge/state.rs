@@ -468,10 +468,10 @@ pub struct UiState {
     /// The Duplicate Tracks projection (groups + coverage) for the active
     /// scope, as the pump or an immediate refresh last read it.
     pub duplicates: Signal<DuplicateView>,
-    /// The Flagged Tracks review's projection: the four coverage counters
-    /// and whether the coverage read has landed. The rows are the listing's
-    /// own dynamic reads ([`crate::screens::library::flagged`]), so the
-    /// signal holds only the header's facts.
+    /// The Flagged Tracks tab's projection: the four coverage counters and
+    /// whether the coverage read has landed. The rows are the listing's own
+    /// dynamic reads ([`crate::screens::library::flagged`]), so the signal
+    /// holds only the header's facts.
     pub flagged: Signal<FlaggedView>,
     /// Bumped when a refresh re-read the flagged coverage, so a rebuild
     /// re-serves a signal the equality would otherwise absorb.

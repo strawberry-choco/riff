@@ -17,11 +17,11 @@ One of the Library browse sections selectable from the Library tool tab's pane �
 _Avoid_: view, tab, page
 
 **Tool rail**:
-One of the two always-visible 40px vertical strips at the outer edges of the window that hold Tool tabs. The left rail holds the five collection tools — Library, Smart Lists, Playlists, Duplicates and Settings; the right rail holds the two right tabs — Properties and Fidelity — in that fixed order. Every tab shows its rotated title at all times with a height sized to that title; the active tab keeps its raised band whether its pane is open or folded. Left-rail tabs reorder by pointer drag or Alt+Up/Down and persist their order; the right rail has no reordering.
+One of the two always-visible 40px vertical strips at the outer edges of the window that hold Tool tabs. The left rail holds the six collection tools — Library, Smart Lists, Playlists, Duplicates, Flagged Tracks and Settings; the right rail holds the two right tabs — Properties and Fidelity — in that fixed order. Every tab shows its rotated title at all times with a height sized to that title; the active tab keeps its raised band whether its pane is open or folded. The left rail scrolls itself when its six titled tabs outgrow the window's height. Left-rail tabs reorder by pointer drag or Alt+Up/Down and persist their order; the right rail has no reordering.
 _Avoid_: sidebar, dock, toolbar
 
 **Tool tab**:
-One entry in a Tool rail that owns a Tool pane and, on the left rail, a stage content family. Activating an inactive left tab selects it, opens its pane if folded, and lands its remembered or default stage view in one action; activating the active tab folds or unfolds only its pane. The seven tabs are Library, Smart Lists, Playlists, Duplicates, Settings, Properties and Fidelity. The two right tabs share the one right Tool pane in fixed order: activating an inactive right tab makes it active, switches the pane's content and opens the pane if folded; activating the active right tab folds or unfolds only that shared pane. Switching right tabs never changes the left tab, stage or selection. A Tool tab is UI chrome — not a Section and not a View.
+One entry in a Tool rail that owns a Tool pane and, on the left rail, a stage content family. Activating an inactive left tab selects it, opens its pane if folded, and lands its remembered or default stage view in one action; activating the active tab folds or unfolds only its pane. The eight tabs are Library, Smart Lists, Playlists, Duplicates, Flagged Tracks, Settings, Properties and Fidelity. The two right tabs share the one right Tool pane in fixed order: activating an inactive right tab makes it active, switches the pane's content and opens the pane if folded; activating the active right tab folds or unfolds only that shared pane. Switching right tabs never changes the left tab, stage or selection. A Tool tab is UI chrome — not a Section and not a View.
 _Avoid_: section, view, page
 
 **Tool pane**:
@@ -53,7 +53,7 @@ What one entity-Column is, declared once where it renders: its **Section**, the 
 _Avoid_: column config, per-action section, drill level argument
 
 **Now Playing**:
-A stage override that temporarily replaces the active Tool tab's view with the current Track's details while keeping the active tab and both panes' open states untouched. Closing it returns to the active left tab's view (Library, Smart Lists, Playlists, Duplicates or Settings); activating a different left tab while it is open exits it to that tab's view.
+A stage override that temporarily replaces the active Tool tab's view with the current Track's details while keeping the active tab and both panes' open states untouched. Closing it returns to the active left tab's view (Library, Smart Lists, Playlists, Duplicates, Flagged Tracks or Settings); activating a different left tab while it is open exits it to that tab's view.
 _Avoid_: now-playing page, player view
 
 **Application Store**:
@@ -165,7 +165,7 @@ When playback starts on a Track while the Playback Queue is empty, the whole Lib
 _Avoid_: auto-fill, auto-populate
 
 **Settings**:
-Persisted user preferences that are not music-collection data, such as Library Paths, volume, Watch States, tool layout, and display toggles. Settings is also the fifth left Tool tab: its pane lists the five Settings pages (Library, Playback, Appearance, Advanced, About) and its stage shows the selected page, with no inner rail and no Back control.
+Persisted user preferences that are not music-collection data, such as Library Paths, volume, Watch States, tool layout, and display toggles. Settings is also the last left Tool tab: its pane lists the five Settings pages (Library, Playback, Appearance, Advanced, About) and its stage shows the selected page, with no inner rail and no Back control.
 _Avoid_: config, options
 
 **Preferences**:
@@ -225,8 +225,8 @@ An evidence-backed statement derived from a Track's Fidelity Passport — a dire
 _Avoid_: verdict, quality score, confidence rating, fake flag
 
 **Flagged Tracks**:
-The read-only review list of every analyzed Track with a Finding or a Failed analysis — the Advanced-mode Library-pane row and the stage it opens. The header shows the four coverage counts (`3 flagged · 1,204 analyzed · 3 failed · 43 not analyzed`), flagged as its own total, never `flagged of analyzed`: a failed Track counts in both flagged and failed, and analyzed is ready + silent. The list never deletes, renames, moves, or edits a file; its rows carry the shared Track row, the Properties readout and the Track menu, and no score, badge, or severity colour — findings are facts, not app failures, so the view is ink and muted ink only.
-_Avoid_: cleanup tool, bulk fixer, flagged view (as a Section or ViewMode), amber list
+The sixth left Tool tab and its read-only review list of every analyzed Track with a Finding or a Failed analysis. The tab's left pane carries the library-wide Fidelity Pass controls (coverage, after-scan preference, force toggle, start/cancel, progress and settled status) moved from Settings → Advanced; the stage's header shows the four coverage counts (`3 flagged · 1,204 analyzed · 3 failed · 43 not analyzed`), flagged as its own total, never `flagged of analyzed`: a failed Track counts in both flagged and failed, and analyzed is ready + silent. The list never deletes, renames, moves, or edits a file; its rows carry the shared Track row, the Properties readout and the Track menu, and no score, badge, or severity colour — findings are facts, not app failures, so the view is ink and muted ink only. It is never gated on Advanced mode.
+_Avoid_: cleanup tool, bulk fixer, flagged view (as a Section or ViewMode), amber list, advanced-only row
 
 **Inline Tag Editor**:
 The tag editing surface that lives inside the Properties pane, replacing the retired Edit Tags modal. It renders one row per editable field — Metadata or ReplayGain; editing happens in place and saving commits through the Tag Edit service. It has exactly **one entry point**: the **Track-menu host** opens it, from whichever surface the gesture came from, and the Properties pane's tag rows open the same draft through the same controller. A Track row's "Edit Tags" item is therefore not a second way in — it is that one opening, reached from a row.

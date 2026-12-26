@@ -1,10 +1,9 @@
-//! The Flagged Tracks review: the read-only listing of every analyzed Track
-//! that carries a Finding or a failed analysis, opened from the
-//! Advanced-mode Library-pane row (`OpenedList::Flagged`,
-//! `ShellBranch::Flagged`).
+//! The Flagged Tracks tool tab: the read-only listing of every analyzed
+//! Track that carries a Finding or a failed analysis, beside its left pane's
+//! library-wide `Fidelity pass` controls.
 //!
-//! The shape is the Duplicates screen's: a header over the shared virtual
-//! Track rows, the rows read through the read seam's bounded-window
+//! The shape is the Duplicates screen's: a controller pane over the shared
+//! virtual Track rows, the rows read through the read seam's bounded-window
 //! projection
 //! ([`riff_backend::app::views::SessionViews::flagged_window`]) in the
 //! store's canonical path order, a `FlaggedView` signal the pump and the
@@ -17,6 +16,8 @@
 //! muted ink only.
 
 use nsh_core::prelude::*;
+use riff_backend::app::MutexExt;
+use riff_backend::app::fidelity_pass::FidelityCommand;
 use riff_backend::app::store::FidelityCoverage;
 
 use crate::bridge::UiModel;
@@ -24,6 +25,7 @@ use crate::bridge::state::UiState;
 use crate::components::empty_state;
 use crate::components::loading;
 use crate::components::track_row::{RowMode, TrackRowView, row_of};
+use crate::screens::settings::{action_row, primary_row, section, status_line, toggle_row};
 use crate::shell::Focus;
 use crate::theme::icons::Icon;
 use crate::theme::tokens;
@@ -45,10 +47,10 @@ fn analyzed(coverage: &FidelityCoverage) -> usize {
 pub fn coverage_line(coverage: &FidelityCoverage) -> String {
     format!(
         "{} flagged \u{b7} {} analyzed \u{b7} {} failed \u{b7} {} not analyzed",
-        crate::screens::settings::advanced::format_count(coverage.flagged),
-        crate::screens::settings::advanced::format_count(analyzed(coverage)),
-        crate::screens::settings::advanced::format_count(coverage.failed),
-        crate::screens::settings::advanced::format_count(coverage.unanalyzed),
+        format_count(coverage.flagged),
+        format_count(analyzed(coverage)),
+        format_count(coverage.failed),
+        format_count(coverage.unanalyzed),
     )
 }
 
@@ -168,8 +170,8 @@ fn empty_block(model: Stored<UiModel>, state: UiState) -> AnyElement {
     let coverage = projection.coverage;
     if state.sidebar.get().tracks == 0 {
         // The standard empty-Library state — the flat stage's own copy,
-        // first-run action pair included: the Library-pane row stays
-        // visible and opens the same state the All Tracks listing shows.
+        // first-run action pair included: the Flagged Tracks tab opens the
+        // same state the All Tracks listing shows.
         return crate::screens::library::search::empty_state_for_with_action_glyph(
             palette,
             Icon::ListMusic,
@@ -181,11 +183,12 @@ fn empty_block(model: Stored<UiModel>, state: UiState) -> AnyElement {
         .into_element();
     }
     if analyzed(&coverage) == 0 {
-        // Nothing analyzed yet: do not claim there are no flags.
+        // Nothing analyzed yet: do not claim there are no flags. The pass
+        // controls live in this tab's pane; the action is the same submit.
         return empty_state::state_with_action(
             palette,
             "No Tracks analyzed yet",
-            || "Run a Fidelity pass in Settings, Advanced.".to_owned(),
+            || "Run a Fidelity pass to analyze the library.".to_owned(),
             move || {
                 crate::screens::settings::action_row(
                     state,

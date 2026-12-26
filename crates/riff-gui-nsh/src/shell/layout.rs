@@ -85,15 +85,7 @@ pub fn install(model: Stored<UiModel>) -> impl IntoElement {
     let nav = state.nav;
     let editing = state.smart_editing;
     let left_tab = state.left_tab;
-    let flags = state.settings;
-    let branch = computed(move || {
-        ShellBranch::of(
-            &nav.get(),
-            editing.get(),
-            left_tab.get(),
-            flags.get().flags.advanced_mode,
-        )
-    });
+    let branch = computed(move || ShellBranch::of(&nav.get(), editing.get(), left_tab.get()));
     // Now Playing's own answer to "is the queue panel wanted here": a memo on
     // the one field that decides it, so a selection or a stage switch with
     // the panel open never rebuilds — and resets — the panel's own list.
@@ -227,18 +219,13 @@ enum ShellBranch {
     PlaylistsEmpty,
     Folders,
     Section(LibrarySection),
-    /// The Flagged Tracks review, over the Library tab's own listing. The
-    /// Library arm checks it before the browse sections, so an open review
-    /// never falls through to a section stage.
+    /// The Flagged Tracks review owned by the Flagged Tracks tab.
     Flagged,
 }
 
 impl ShellBranch {
-    /// The branch the view state names. `advanced` gates the Flagged arm:
-    /// when Advanced mode turns off, an open Flagged view falls back to the
-    /// Library's own listing, the way an advanced-only surface is dismissed
-    /// — the row and its stage exist only behind the flag.
-    fn of(nav: &NavView, smart_editing: bool, left_tab: LeftTab, advanced: bool) -> Self {
+    /// The branch the view state names.
+    fn of(nav: &NavView, smart_editing: bool, left_tab: LeftTab) -> Self {
         if smart_editing {
             return Self::SmartEditor;
         }
@@ -249,8 +236,6 @@ impl ShellBranch {
             LeftTab::Library => {
                 if nav.browse_mode == BrowseMode::Folders {
                     Self::Folders
-                } else if nav.flagged_open(advanced) {
-                    Self::Flagged
                 } else {
                     Self::Section(nav.library_section)
                 }
@@ -265,6 +250,7 @@ impl ShellBranch {
                 _ => Self::PlaylistsEmpty,
             },
             LeftTab::Duplicates => Self::DuplicateTracks,
+            LeftTab::Flagged => Self::Flagged,
             LeftTab::Settings => Self::Settings,
         }
     }

@@ -103,9 +103,9 @@ pub struct SidebarView {
     pub albums: usize,
     pub genres: usize,
     pub folder_roots: usize,
-    /// The flagged review list's total — `FidelityCoverage.flagged`, the
-    /// count the Advanced-mode Library-pane row paints. A committed Fidelity
-    /// Passport batch and a Library mutation both move it.
+    /// The flagged review list's total — `FidelityCoverage.flagged`. A
+    /// committed Fidelity Passport batch and a Library mutation both move it;
+    /// the tab's stage header and row count read the same coverage.
     pub flagged: usize,
     /// Each built-in smart list's total, in `SmartPlaylistKind::ALL` order —
     /// `SessionViews::sidebar_counts`'s own shape.
@@ -150,16 +150,18 @@ pub enum LeftTab {
     SmartLists,
     Playlists,
     Duplicates,
+    Flagged,
     Settings,
 }
 
 impl LeftTab {
     /// The default tab order.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Library,
         Self::SmartLists,
         Self::Playlists,
         Self::Duplicates,
+        Self::Flagged,
         Self::Settings,
     ];
 
@@ -191,6 +193,12 @@ impl LeftTab {
                 label: "Duplicates",
                 test_id: "rail-tab-duplicates",
                 icon: Icon::Copy,
+            },
+            Self::Flagged => TabSpec {
+                id: "flagged",
+                label: "Flagged Tracks",
+                test_id: "rail-tab-flagged-tracks",
+                icon: Icon::TriangleAlert,
             },
             Self::Settings => TabSpec {
                 id: "settings",
@@ -235,6 +243,7 @@ impl LeftTab {
             "smart_lists" => Some(Self::SmartLists),
             "playlists" => Some(Self::Playlists),
             "duplicates" => Some(Self::Duplicates),
+            "flagged" => Some(Self::Flagged),
             "settings" => Some(Self::Settings),
             _ => None,
         }
@@ -419,8 +428,7 @@ pub struct NavView {
 }
 
 /// What a selection opened over the Library view: a user playlist, a built-in
-/// smart list, a saved custom smart playlist, or the Flagged Tracks review
-/// over the Library's own listing.
+/// smart list, or a saved custom smart playlist.
 ///
 /// The shell renders exactly one of them, and every reader used to re-derive
 /// which of the parallel slots had won; the enum is that rule, and a writer
@@ -433,10 +441,6 @@ pub enum OpenedList {
     SmartList(SmartPlaylistKind),
     /// A saved custom smart playlist.
     CustomList(PlaylistId),
-    /// The Flagged Tracks review, in Advanced mode: the Library view with
-    /// the review screen over it. No playlist detail rides it — the three
-    /// detail signals clear like a closed list.
-    Flagged,
 }
 
 impl OpenedList {
@@ -445,7 +449,7 @@ impl OpenedList {
     pub fn as_playlist(&self) -> Option<&PlaylistId> {
         match self {
             Self::Playlist(id) => Some(id),
-            Self::SmartList(_) | Self::CustomList(_) | Self::Flagged => None,
+            Self::SmartList(_) | Self::CustomList(_) => None,
         }
     }
 
@@ -454,7 +458,7 @@ impl OpenedList {
     pub fn as_smart_list(&self) -> Option<SmartPlaylistKind> {
         match self {
             Self::SmartList(kind) => Some(*kind),
-            Self::Playlist(_) | Self::CustomList(_) | Self::Flagged => None,
+            Self::Playlist(_) | Self::CustomList(_) => None,
         }
     }
 
@@ -463,14 +467,8 @@ impl OpenedList {
     pub fn as_custom_list(&self) -> Option<&PlaylistId> {
         match self {
             Self::CustomList(id) => Some(id),
-            Self::Playlist(_) | Self::SmartList(_) | Self::Flagged => None,
+            Self::Playlist(_) | Self::SmartList(_) => None,
         }
-    }
-
-    /// Whether this opens the Flagged Tracks review.
-    #[must_use]
-    pub fn is_flagged(&self) -> bool {
-        matches!(self, Self::Flagged)
     }
 }
 
@@ -499,16 +497,6 @@ impl NavView {
             .cloned()
     }
 
-    /// Whether the Flagged Tracks review stands as the Library tab's stage:
-    /// the open slot names it and Advanced mode is on. The one gate the
-    /// branch table, the focus shape and the focused-row verbs share, so an
-    /// open review whose Advanced mode turned off reads as no open list
-    /// everywhere — the Library's own listing takes the rows back and no
-    /// verb targets a row it does not paint.
-    #[must_use]
-    pub fn flagged_open(&self, advanced: bool) -> bool {
-        self.open.as_ref().is_some_and(OpenedList::is_flagged) && advanced
-    }
 }
 
 /// Re-read the Library session's view fields into the nav mirror — the write a
@@ -1915,13 +1903,25 @@ mod tests {
                 LeftTab::SmartLists,
                 LeftTab::Library,
                 LeftTab::Playlists,
+                LeftTab::Flagged,
+                LeftTab::Settings,
+            ]
+        );
+        assert_eq!(
+            LeftTab::normalize_order("library,smart_lists,playlists,duplicates,settings"),
+            vec![
+                LeftTab::Library,
+                LeftTab::SmartLists,
+                LeftTab::Playlists,
+                LeftTab::Duplicates,
+                LeftTab::Flagged,
                 LeftTab::Settings,
             ]
         );
         assert_eq!(LeftTab::normalize_order(""), LeftTab::ALL.to_vec());
         assert_eq!(
             LeftTab::encode_order(&LeftTab::ALL),
-            "library,smart_lists,playlists,duplicates,settings"
+            "library,smart_lists,playlists,duplicates,flagged,settings"
         );
     }
 

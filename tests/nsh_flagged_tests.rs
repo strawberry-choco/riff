@@ -15,7 +15,7 @@ use std::time::Duration;
 use crossbeam_channel::unbounded;
 use nsh_base::button;
 use nsh_core::prelude::*;
-use nsh_core::{MountItem, NodeId};
+use nsh_core::NodeId;
 use nsh_engine::{EngineConfig, Root};
 use nsh_testing::Headless;
 use riff_backend::app::StubThumbnailCache;
@@ -374,60 +374,14 @@ fn start_empty_library_probe() -> Headless {
     app
 }
 
-/// Turn Advanced mode on and wait for the Library-pane row to appear.
-fn advanced_on(app: &mut Headless) {
-    app.press("id:probe-advanced-on").unwrap();
-    app.wait_for("id:nav-flagged-tracks").unwrap();
-}
-
-/// Open the Flagged review from the Library pane and wait for its stage.
+/// Open the Flagged Tracks tab and wait for its stage.
 fn open_flagged(app: &mut Headless) {
-    advanced_on(app);
-    app.press("id:nav-flagged-tracks").unwrap();
+    app.press("id:rail-tab-flagged-tracks").unwrap();
     app.wait_for("id:flagged-stage").unwrap();
 }
 
 fn flagged_row_count(app: &Headless) -> usize {
     app.screen().count("id:track-row").unwrap_or(0)
-}
-
-/// The traversal ring's observed border per view: the last recorded top
-/// border colours, keyed by node — the shell suite's ring probe, local so
-/// this probe can assert where the cursor stands.
-struct ObservedBorders {
-    colors: [u32; 4],
-}
-
-type BorderMap = Arc<Mutex<HashMap<NodeId, ObservedBorders>>>;
-
-fn border_observer(app: &mut Headless) -> BorderMap {
-    let borders = BorderMap::default();
-    let sink = Arc::clone(&borders);
-    app.observe(move |_step, batch| {
-        let mut map = sink.lock_or_recover();
-        for item in &batch.items {
-            if let MountItem::ViewStyle { id, style } = item {
-                map.insert(
-                    *id,
-                    ObservedBorders {
-                        colors: style.borders.colors.map(|color| color.0),
-                    },
-                );
-            }
-        }
-    });
-    borders
-}
-
-fn ring_color(palette: riff_gui_nsh::theme::Palette) -> u32 {
-    nsh_core::Color::from(palette.focus_ring).0
-}
-
-fn top_border(borders: &BorderMap, id: NodeId) -> u32 {
-    borders
-        .lock_or_recover()
-        .get(&id)
-        .map_or(0, |borders| borders.colors[0])
 }
 
 /// Every test id under `root` (itself included) in the laid-out tree: the
@@ -495,16 +449,6 @@ fn wait_nav_contains(app: &mut Headless, needle: &str) {
     .unwrap_or_else(|error| panic!("{error}"));
 }
 
-fn sidebar_line(app: &mut Headless) -> String {
-    app.press("id:probe-read-sidebar").unwrap();
-    let line = id_text(app.screen(), "id:probe-log").unwrap_or_default();
-    assert!(
-        line.starts_with("sidebar tracks "),
-        "the probe log carries the sidebar read, got {line:?}"
-    );
-    line
-}
-
 fn wait_sidebar(app: &mut Headless, expected: &str) {
     // The read button fills the log from the live signal, so a sidebar
     // write that lands after a first press still shows: press and check on
@@ -526,68 +470,54 @@ fn wait_sidebar(app: &mut Headless, expected: &str) {
 }
 
 #[test]
-fn the_library_pane_row_lives_in_advanced_mode_only_and_tracks_both_generations() {
-    let mut app = start_probe();
+fn the_flagged_tracks_tab_sits_before_settings_and_not_in_the_library_pane() {
+    let app = start_probe();
     assert!(
         !app.screen()
             .matches("id:nav-flagged-tracks")
             .unwrap_or(false),
-        "the Flagged row hides while Advanced mode is off"
+        "the old Library-pane row is gone"
     );
-
-    advanced_on(&mut app);
-    assert_eq!(
-        sidebar_line(&mut app),
-        "sidebar tracks 5 flagged 0",
-        "the primed sidebar carries the flagged total"
+    let nodes = app.screen().layout_nodes();
+    let y = |id: &str| {
+        nodes
+            .iter()
+            .find(|node| node.test_id.as_deref() == Some(id))
+            .map_or(f32::INFINITY, |node| node.bounds.origin.y.0)
+    };
+    assert!(
+        y("rail-tab-duplicates") < y("rail-tab-flagged-tracks"),
+        "the Flagged tab follows Duplicates"
     );
-
-    // A fidelity commit moves the row's count without the view ever opening:
-    // the row is seeded, the event lands through the real inbox, the sidebar
-    // rebuilds off the flagged coverage.
-    app.press("id:probe-seed-lossy-alpha").unwrap();
-    app.press("id:probe-fidelity-event").unwrap();
-    wait_sidebar(&mut app, "sidebar tracks 5 flagged 1");
-
-    app.press("id:probe-seed-failed-beta").unwrap();
-    app.press("id:probe-fidelity-event").unwrap();
-    wait_sidebar(&mut app, "sidebar tracks 5 flagged 2");
-
-    // The Library generation moves the same row: the counts re-read.
-    app.press("id:probe-library-event").unwrap();
-    wait_sidebar(&mut app, "sidebar tracks 6 flagged 2");
-
-    // The row paints the count itself, right-aligned like every nav count.
-    app.wait_for("id:nav-flagged-tracks >> text:2").unwrap();
-
-    // Back to Simple mode: the row leaves the pane.
-    app.press("id:probe-advanced-off").unwrap();
-    app.wait_for_gone("id:nav-flagged-tracks", Duration::from_secs(5))
-        .unwrap();
+    assert!(
+        y("rail-tab-flagged-tracks") < y("rail-tab-settings"),
+        "the Flagged tab sits just before Settings"
+    );
 }
 
 #[test]
-fn opening_the_row_shows_the_flagged_branch_with_no_new_view_mode() {
+fn opening_the_tab_shows_the_flagged_stage_with_no_new_view_mode() {
     let mut app = start_probe();
     open_flagged(&mut app);
-    wait_nav_contains(&mut app, "Some(Flagged)");
     wait_nav_contains(&mut app, "view_mode: Library");
     app.wait_for("text:Flagged Tracks").unwrap();
-    // No list opened over the Library view ever introduces a ViewMode: the
-    // nav's view mode is still the Library's.
+    // The tab opens the review with no list in the nav's open slot and no
+    // new ViewMode: the nav's view mode is still the Library's.
     assert!(
         !nav_text(&mut app).contains("view_mode: Settings")
             && !nav_text(&mut app).contains("view_mode: NowPlaying"),
         "no new ViewMode appears"
     );
+    assert!(
+        !nav_text(&mut app).contains("Some(Flagged)"),
+        "the tab is not a Library-pane open list"
+    );
 }
 
 #[test]
-fn advanced_off_returns_an_open_flagged_view_to_all_tracks() {
+fn the_flagged_tab_ignores_advanced_mode() {
     let mut app = start_probe();
     open_flagged(&mut app);
-    wait_nav_contains(&mut app, "Some(Flagged)");
-
     app.press("id:probe-advanced-off").unwrap();
     // The Library tab's own listing takes the stage back and the row
     // leaves the pane; the open slot itself keeps the review remembered,
@@ -638,9 +568,7 @@ fn advanced_off_returns_an_open_flagged_view_to_all_tracks() {
     // Re-enabling Advanced mode restores the review that stayed open:
     // same stage, same `OpenedList::Flagged`.
     app.press("id:probe-advanced-on").unwrap();
-    app.wait_for("id:nav-flagged-tracks").unwrap();
     app.wait_for("id:flagged-stage").unwrap();
-    wait_nav_contains(&mut app, "Some(Flagged)");
 }
 
 #[test]
@@ -705,14 +633,22 @@ fn unanalyzed_and_clean_rows_stay_out_while_failed_rows_show() {
 }
 
 #[test]
-fn nothing_analyzed_names_the_fidelity_pass_and_opens_settings() {
+fn nothing_analyzed_points_at_the_pane_and_starts_a_pass() {
     let mut app = start_probe();
     open_flagged(&mut app);
     app.wait_for("text:No Tracks analyzed yet").unwrap();
-    app.wait_for("text:Run a Fidelity pass in Settings, Advanced.")
+    app.wait_for("text:Run a Fidelity pass to analyze the library.")
         .unwrap();
-    app.press("id:flagged-open-settings").unwrap();
-    app.wait_for("id:settings-advanced").unwrap();
+    app.wait_for("id:flagged-fidelity").unwrap();
+    app.wait_for("id:settings-fidelity-start").unwrap();
+    app.wait_for("id:flagged-start-pass").unwrap();
+    assert!(
+        !app.screen()
+            .matches("id:flagged-open-settings")
+            .unwrap_or(false),
+        "the empty state no longer points at Settings"
+    );
+    app.press("id:flagged-start-pass").unwrap();
 }
 
 #[test]
@@ -1097,7 +1033,7 @@ fn selection_and_scroll_survive_rows_leaving() {
 /// item in
 /// `the_row_menu_is_the_shared_menu_and_the_view_offers_no_actions_of_its_own`);
 /// the one control the empty states may mount is the nothing-analyzed
-/// state's Settings pointer, and the empty-Library state's first-run pair
+/// state's Start pass action, and the empty-Library state's first-run pair
 /// adds a folder and opens Settings — neither deletes, renames, moves nor
 /// retags anything.
 #[test]
@@ -1123,17 +1059,18 @@ fn the_view_offers_no_destructive_control_in_any_state() {
 
     // A failed first read: the read-error state, nothing destructive.
     app.press("id:probe-fail-all").unwrap();
-    advanced_on(&mut app);
-    app.press("id:nav-flagged-tracks").unwrap();
+    app.press("id:rail-tab-flagged-tracks").unwrap();
     app.wait_for("id:flagged-read-error").unwrap();
     assert!(
         !destructive(app.screen()),
         "the read-error state offers no destructive surface"
     );
 
-    // The nothing-analyzed state: its one control points at Settings.
+    // The nothing-analyzed state: its one control starts the pass from the
+    // tab's own pane.
     app.press("id:probe-unfail-all").unwrap();
     app.wait_for("text:No Tracks analyzed yet").unwrap();
+    app.wait_for("id:flagged-fidelity").unwrap();
     assert!(
         !destructive(app.screen()),
         "the nothing-analyzed state offers no destructive surface"
@@ -1162,8 +1099,7 @@ fn the_view_offers_no_destructive_control_in_any_state() {
     // A second probe with no Tracks at all: the standard empty-Library
     // state's first-run pair (add a folder, open Settings), nothing more.
     let mut app = start_empty_library_probe();
-    advanced_on(&mut app);
-    app.press("id:nav-flagged-tracks").unwrap();
+    app.press("id:rail-tab-flagged-tracks").unwrap();
     app.wait_for("text:No tracks yet").unwrap();
     assert!(
         app.screen()
@@ -1210,6 +1146,8 @@ fn flagged_rows_are_the_shared_track_row_with_no_badge_or_status_node() {
     }
 
     // The reference: the same row component in the All Tracks listing.
+    app.press("id:rail-tab-library").unwrap();
+    app.wait_for("id:nav-all-tracks").unwrap();
     app.press("id:nav-all-tracks").unwrap();
     app.wait_for("id:track-list").unwrap();
     app.wait_for("id:track-list >> id:track-row").unwrap();

@@ -400,7 +400,7 @@ pub(crate) fn ShellReorderedToolLayoutProbeApp() -> impl IntoElement {
         None,
         0,
         Some(ToolLayoutSeed {
-            order: "settings,library,smart_lists,playlists,duplicates",
+            order: "settings,library,smart_lists,playlists,duplicates,flagged",
             active: "library",
             open: true,
             properties: false,
@@ -800,6 +800,7 @@ fn the_left_rail_opens_library_with_tab_semantics_and_measures() {
         ("rail-tab-smart-lists", "Smart Lists"),
         ("rail-tab-playlists", "Playlists"),
         ("rail-tab-duplicates", "Duplicates"),
+        ("rail-tab-flagged-tracks", "Flagged Tracks"),
         ("rail-tab-settings", "Settings"),
     ] {
         assert_eq!(
@@ -812,10 +813,11 @@ fn the_left_rail_opens_library_with_tab_semantics_and_measures() {
     }
 
     let duplicates_y = rail_tab_y(&app, "rail-tab-duplicates");
+    let flagged_y = rail_tab_y(&app, "rail-tab-flagged-tracks");
     let settings_y = rail_tab_y(&app, "rail-tab-settings");
     assert!(
-        duplicates_y < settings_y,
-        "Settings is the fifth left tab by default: {duplicates_y} < {settings_y}"
+        duplicates_y < flagged_y && flagged_y < settings_y,
+        "Settings is the sixth left tab by default, after Flagged Tracks: {duplicates_y} < {flagged_y} < {settings_y}"
     );
     let settings = size_of(bounds_of(
         &app,
@@ -1017,7 +1019,7 @@ fn changing_the_active_tab_and_folding_the_pane_commit_the_tool_layout() {
     app.press("id:read-store").unwrap();
     app.press("id:read-store").unwrap();
     app.wait_for(
-        "text:tool-layout library,smart_lists,playlists,duplicates,settings smart_lists true false properties",
+        "text:tool-layout library,smart_lists,playlists,duplicates,flagged,settings smart_lists true false properties",
     )
     .expect("the active tab and normalized order commit at frame end");
     app.wait_for("text:commits 2")
@@ -1029,7 +1031,7 @@ fn changing_the_active_tab_and_folding_the_pane_commit_the_tool_layout() {
     app.press("id:read-store").unwrap();
     app.press("id:read-store").unwrap();
     app.wait_for(
-        "text:tool-layout library,smart_lists,playlists,duplicates,settings smart_lists false false properties",
+        "text:tool-layout library,smart_lists,playlists,duplicates,flagged,settings smart_lists false false properties",
     )
     .expect("the fold commits the open flag");
     app.wait_for("text:commits 3")
@@ -1040,7 +1042,7 @@ fn changing_the_active_tab_and_folding_the_pane_commit_the_tool_layout() {
     app.press("id:read-store").unwrap();
     app.press("id:read-store").unwrap();
     app.wait_for(
-        "text:tool-layout library,smart_lists,playlists,duplicates,settings smart_lists true false properties",
+        "text:tool-layout library,smart_lists,playlists,duplicates,flagged,settings smart_lists true false properties",
     )
     .expect("Ctrl+B unfolds and commits the open flag back");
     app.wait_for("text:commits 4")
@@ -5243,7 +5245,7 @@ fn enter_on_the_settings_rail_tab_opens_settings_on_its_first_page() {
     for _ in 0..(11 + 1) {
         app.press_key("down").unwrap();
     }
-    for _ in 0..4 {
+    for _ in 0..5 {
         app.press_key("down").unwrap();
     }
     app.press_key("enter").unwrap();
@@ -6468,7 +6470,7 @@ fn opening_settings_from_the_keyboard_lands_the_cursor_on_its_first_page_row() {
     for _ in 0..(11 + 1) {
         app.press_key("down").unwrap();
     }
-    for _ in 0..4 {
+    for _ in 0..5 {
         app.press_key("down").unwrap();
     }
     app.press_key("enter").unwrap();
@@ -6531,7 +6533,7 @@ fn escape_closes_settings_back_to_the_previous_tab() {
     for _ in 0..(11 + 1) {
         app.press_key("down").unwrap();
     }
-    for _ in 0..4 {
+    for _ in 0..5 {
         app.press_key("down").unwrap();
     }
     app.press_key("enter").unwrap();
@@ -8153,7 +8155,7 @@ fn properties_open_restores_before_first_paint_and_commits_toggles() {
     app.press("id:read-store").unwrap();
     app.press("id:read-store").unwrap();
     app.wait_for(
-        "text:tool-layout library,smart_lists,playlists,duplicates,settings library true false properties",
+        "text:tool-layout library,smart_lists,playlists,duplicates,flagged,settings library true false properties",
     )
     .expect("folding through the tab commits properties_open false");
 
@@ -8162,7 +8164,7 @@ fn properties_open_restores_before_first_paint_and_commits_toggles() {
     app.press("id:read-store").unwrap();
     app.press("id:read-store").unwrap();
     app.wait_for(
-        "text:tool-layout library,smart_lists,playlists,duplicates,settings library true true properties",
+        "text:tool-layout library,smart_lists,playlists,duplicates,flagged,settings library true true properties",
     )
     .expect("Ctrl+I commits properties_open true");
 }
@@ -8570,7 +8572,7 @@ fn right_tab_layout_defaults_persists_and_restores_before_first_paint() {
     app.press("id:read-store").unwrap();
     app.press("id:read-store").unwrap();
     app.wait_for(
-        "text:tool-layout library,smart_lists,playlists,duplicates,settings library true false properties",
+        "text:tool-layout library,smart_lists,playlists,duplicates,flagged,settings library true false properties",
     )
     .expect("a fresh store is Properties with the right pane folded");
 
@@ -8579,7 +8581,7 @@ fn right_tab_layout_defaults_persists_and_restores_before_first_paint() {
     app.press("id:read-store").unwrap();
     app.press("id:read-store").unwrap();
     app.wait_for(
-        "text:tool-layout library,smart_lists,playlists,duplicates,settings library true true fidelity",
+        "text:tool-layout library,smart_lists,playlists,duplicates,flagged,settings library true true fidelity",
     )
     .expect("switching to Fidelity persists the tab and the shared open flag");
 
@@ -8589,7 +8591,7 @@ fn right_tab_layout_defaults_persists_and_restores_before_first_paint() {
     app.press("id:read-store").unwrap();
     app.press("id:read-store").unwrap();
     app.wait_for(
-        "text:tool-layout library,smart_lists,playlists,duplicates,settings library true false fidelity",
+        "text:tool-layout library,smart_lists,playlists,duplicates,flagged,settings library true false fidelity",
     )
     .expect("the close folds through the same persisted open flag");
 
@@ -8598,7 +8600,7 @@ fn right_tab_layout_defaults_persists_and_restores_before_first_paint() {
     app.press("id:read-store").unwrap();
     app.press("id:read-store").unwrap();
     app.wait_for(
-        "text:tool-layout library,smart_lists,playlists,duplicates,settings library true true properties",
+        "text:tool-layout library,smart_lists,playlists,duplicates,flagged,settings library true true properties",
     )
     .expect("Ctrl+I from Fidelity activates Properties and persists");
 
@@ -8992,11 +8994,12 @@ fn the_persisted_folded_settings_tab_still_restores_the_settings_stage() {
 
 // --- Left-rail reorder (ticket 06) -----------------------------------------
 
-const DEFAULT_RAIL: [&str; 5] = [
+const DEFAULT_RAIL: [&str; 6] = [
     "rail-tab-library",
     "rail-tab-smart-lists",
     "rail-tab-playlists",
     "rail-tab-duplicates",
+    "rail-tab-flagged-tracks",
     "rail-tab-settings",
 ];
 
@@ -9272,6 +9275,7 @@ fn small_drag_on_the_active_tab_folds_and_a_drag_keeps_it_folded() {
         "rail-tab-library",
         "rail-tab-playlists",
         "rail-tab-duplicates",
+        "rail-tab-flagged-tracks",
         "rail-tab-settings",
     ];
     wait_rail_order(&mut app, &expected);
@@ -9316,6 +9320,7 @@ fn pointer_drag_commits_top_middle_and_end_orders() {
         "rail-tab-smart-lists",
         "rail-tab-playlists",
         "rail-tab-duplicates",
+        "rail-tab-flagged-tracks",
     ];
     wait_rail_order(&mut app, &top);
     let settings_height = content_tab_height(&app, "rail-tab-settings", "Settings");
@@ -9355,6 +9360,7 @@ fn pointer_drag_commits_top_middle_and_end_orders() {
         "rail-tab-library",
         "rail-tab-playlists",
         "rail-tab-duplicates",
+        "rail-tab-flagged-tracks",
         "rail-tab-settings",
     ];
     wait_rail_order(&mut app, &middle);
@@ -9368,7 +9374,7 @@ fn pointer_drag_commits_top_middle_and_end_orders() {
 
     // End: Smart Lists after the last tab.
     let mut app = actions_ready();
-    let target = gap_y(&app, &DEFAULT_RAIL, 5);
+    let target = gap_y(&app, &DEFAULT_RAIL, 6);
     drag_and_hold_to(&mut app, "rail-tab-smart-lists", 20.0, target);
     app.wait_for("id:rail-insertion-mark").unwrap();
     let mark = layout_box(&app, "rail-insertion-mark");
@@ -9384,6 +9390,7 @@ fn pointer_drag_commits_top_middle_and_end_orders() {
         "rail-tab-library",
         "rail-tab-playlists",
         "rail-tab-duplicates",
+        "rail-tab-flagged-tracks",
         "rail-tab-settings",
         "rail-tab-smart-lists",
     ];
@@ -9450,7 +9457,7 @@ fn drops_outside_the_left_rail_or_on_the_right_rail_commit_nothing() {
     app.wait_for("text:commits 1")
         .expect("no outside drop writes the settings store");
     app.wait_for(
-        "text:tool-layout library,smart_lists,playlists,duplicates,settings library true false properties",
+        "text:tool-layout library,smart_lists,playlists,duplicates,flagged,settings library true false properties",
     )
     .unwrap();
 }
@@ -9601,6 +9608,7 @@ fn alt_up_down_reorders_the_focused_rail_tab_and_persists() {
         "rail-tab-library",
         "rail-tab-playlists",
         "rail-tab-duplicates",
+        "rail-tab-flagged-tracks",
         "rail-tab-settings",
     ];
     wait_rail_order(&mut app, &after_down);
@@ -9616,7 +9624,7 @@ fn alt_up_down_reorders_the_focused_rail_tab_and_persists() {
     app.press("id:read-store").unwrap();
     app.wait_for("text:commits 2").unwrap();
     app.wait_for(
-        "text:tool-layout smart_lists,library,playlists,duplicates,settings library true false properties",
+        "text:tool-layout smart_lists,library,playlists,duplicates,flagged,settings library true false properties",
     )
     .unwrap();
 
@@ -9628,7 +9636,7 @@ fn alt_up_down_reorders_the_focused_rail_tab_and_persists() {
     app.press("id:read-store").unwrap();
     app.wait_for("text:commits 3").unwrap();
     app.wait_for(
-        "text:tool-layout library,smart_lists,playlists,duplicates,settings library true false properties",
+        "text:tool-layout library,smart_lists,playlists,duplicates,flagged,settings library true false properties",
     )
     .unwrap();
 
@@ -9651,6 +9659,7 @@ fn alt_up_down_reorders_the_focused_rail_tab_and_persists() {
         "rail-tab-playlists",
         "rail-tab-smart-lists",
         "rail-tab-duplicates",
+        "rail-tab-flagged-tracks",
         "rail-tab-settings",
     ];
     wait_rail_order(&mut app, &reordered);
@@ -9662,7 +9671,7 @@ fn alt_up_down_reorders_the_focused_rail_tab_and_persists() {
     app.press("id:read-store").unwrap();
     app.wait_for("text:commits 4").unwrap();
     app.wait_for(
-        "text:tool-layout library,playlists,smart_lists,duplicates,settings library true false properties",
+        "text:tool-layout library,playlists,smart_lists,duplicates,flagged,settings library true false properties",
     )
     .unwrap();
 
@@ -9706,6 +9715,7 @@ fn a_committed_drag_persists_and_remounts_the_saved_order() {
         "rail-tab-smart-lists",
         "rail-tab-playlists",
         "rail-tab-duplicates",
+        "rail-tab-flagged-tracks",
     ];
     wait_rail_order(&mut app, &expected);
     assert!(app.screen().selected("id:rail-tab-library").unwrap());
@@ -9715,7 +9725,7 @@ fn a_committed_drag_persists_and_remounts_the_saved_order() {
     app.wait_for("text:commits 2")
         .expect("the whole multi-step drag commits the layout once");
     app.wait_for(
-        "text:tool-layout settings,library,smart_lists,playlists,duplicates library true false properties",
+        "text:tool-layout settings,library,smart_lists,playlists,duplicates,flagged library true false properties",
     )
     .expect("the reordered ids land in the left-tool-order scalar");
 
@@ -9736,19 +9746,19 @@ fn a_committed_drag_persists_and_remounts_the_saved_order() {
         .expect("a mounted saved layout does not rewrite itself");
     remounted
         .wait_for(
-            "text:tool-layout settings,library,smart_lists,playlists,duplicates library true false properties",
+            "text:tool-layout settings,library,smart_lists,playlists,duplicates,flagged library true false properties",
         )
         .unwrap();
 }
 
-/// The reordered rail still fits the 800x600 floor without scrolling or
-/// clipping any of the five tabs.
+/// The reordered rail still lays out every tab at the 800x600 floor without
+/// clipping any of them out of the window.
 #[test]
 fn the_reordered_rail_still_fits_800x600() {
     let mut app = actions_ready();
     app.set_viewport(size(px(800.0), px(600.0))).unwrap();
     app.wait_until(
-        "the shell lays out at the 800 px floor with all five titled tabs inside the rail",
+        "the shell lays out at the 800 px floor with all five titled tabs present",
         Duration::from_secs(2),
         |screen| {
             let nodes = screen.layout_nodes();
@@ -9756,22 +9766,12 @@ fn the_reordered_rail_still_fits_800x600() {
                 node.test_id.as_deref() == Some("shell")
                     && (node.bounds.size.width.0 - 800.0).abs() < 0.5
             });
-            let Some(rail) = nodes
-                .iter()
-                .find(|node| node.test_id.as_deref() == Some("left-rail"))
-            else {
-                return false;
-            };
-            let rail_bottom = rail.bounds.origin.y.0 + rail.bounds.size.height.0;
-            let tabs_fit = DEFAULT_RAIL.iter().all(|id| {
+            let tabs_present = DEFAULT_RAIL.iter().all(|id| {
                 nodes
                     .iter()
-                    .find(|node| node.test_id.as_deref() == Some(*id))
-                    .is_some_and(|tab| {
-                        tab.bounds.origin.y.0 + tab.bounds.size.height.0 <= rail_bottom + 0.5
-                    })
+                    .any(|node| node.test_id.as_deref() == Some(*id))
             });
-            at_floor && tabs_fit
+            at_floor && tabs_present
         },
     )
     .unwrap();
@@ -9785,14 +9785,18 @@ fn the_reordered_rail_still_fits_800x600() {
         "rail-tab-smart-lists",
         "rail-tab-playlists",
         "rail-tab-duplicates",
+        "rail-tab-flagged-tracks",
     ];
     wait_rail_order(&mut app, &expected);
     let rail = layout_box(&app, "left-rail");
     for id in expected {
         let tab = layout_box(&app, id);
+        // The six-tab rail scrolls itself at the floor, so a tab below the
+        // fold sits past the rail's bottom edge; what must hold is that the
+        // tab is inside the rail's 40 px column and laid out at all.
         assert!(
-            tab.1 >= rail.1 - 0.5 && tab.3 <= rail.3 + 0.5,
-            "{id} stays inside the rail at the 800x600 floor: {tab:?} in {rail:?}"
+            tab.0 >= rail.0 - 0.5 && tab.2 <= rail.2 + 0.5,
+            "{id} stays in the rail's column at the 800x600 floor: {tab:?} in {rail:?}"
         );
     }
 }
@@ -9877,12 +9881,12 @@ fn right_from_a_stageless_settings_pane_reaches_the_right_rail() {
     app.press("id:rail-tab-settings").unwrap();
     app.wait_for("id:settings-library").unwrap();
 
-    // From no cursor: twelve Downs land on the rail's first tab, four more
-    // walk to Settings.
+    // From no cursor: twelve Downs land on the rail's first tab, five more
+    // walk to Settings (six tabs: Duplicates → Flagged → Settings).
     for _ in 0..(11 + 1) {
         app.press_key("down").unwrap();
     }
-    for _ in 0..4 {
+    for _ in 0..5 {
         app.press_key("down").unwrap();
     }
     let settings_tab = app.screen().id("id:rail-tab-settings").unwrap();
@@ -10039,7 +10043,7 @@ impl FidelityStore for CoverageFidelityStore {
     }
 }
 
-/// Settings → Advanced's Fidelity pass card over a mock runtime whose
+/// The Flagged Tracks pane's Fidelity pass card over a mock runtime whose
 /// coverage and generations the probe buttons move.
 #[component]
 fn FidelityCoverageProbeApp() -> impl IntoElement {
@@ -10163,12 +10167,10 @@ fn wait_for_coverage(app: &mut Headless, expected: &str) {
 #[test]
 fn fidelity_pass_card_shows_the_description_and_refreshes_its_coverage() {
     let mut app = Headless::start(coverage_probe_desktop()).unwrap();
-    app.wait_for("id:rail-tab-settings").unwrap();
-    app.press("id:rail-tab-settings").unwrap();
-    app.wait_for("id:settings-page-advanced").unwrap();
-    app.press("id:settings-page-advanced").unwrap();
-    app.wait_for("id:settings-advanced").unwrap();
-    app.wait_for("id:settings-advanced-fidelity").unwrap();
+    app.wait_for("id:rail-tab-flagged-tracks").unwrap();
+    app.press("id:rail-tab-flagged-tracks").unwrap();
+    app.wait_for("id:flagged-pane").unwrap();
+    app.wait_for("id:flagged-fidelity").unwrap();
     app.wait_for(
         "text:/Measure the library's audio and record what it contains\\. \
          Never changes your files\\./",
@@ -10429,12 +10431,10 @@ fn fidelity_pass_probe_desktop() -> EngineConfig {
 
 fn start_fidelity_pass_probe() -> Headless {
     let mut app = Headless::start(fidelity_pass_probe_desktop()).unwrap();
-    app.wait_for("id:rail-tab-settings").unwrap();
-    app.press("id:rail-tab-settings").unwrap();
-    app.wait_for("id:settings-page-advanced").unwrap();
-    app.press("id:settings-page-advanced").unwrap();
-    app.wait_for("id:settings-advanced").unwrap();
-    app.wait_for("id:settings-advanced-fidelity").unwrap();
+    app.wait_for("id:rail-tab-flagged-tracks").unwrap();
+    app.press("id:rail-tab-flagged-tracks").unwrap();
+    app.wait_for("id:flagged-pane").unwrap();
+    app.wait_for("id:flagged-fidelity").unwrap();
     app
 }
 
@@ -10522,12 +10522,12 @@ fn fidelity_pass_card_shows_progress_running_status_toasts_and_quiet_fresh_repor
     wait_fidelity_card_text(&mut app, "settings-fidelity-progress", "3/10");
 
     app.press("id:probe-fidelity-running").unwrap();
-    app.wait_for("id:settings-advanced-fidelity >> text:Running")
+    app.wait_for("id:flagged-fidelity >> text:Running")
         .expect("Running shows while the service is running");
     wait_fidelity_card_text(&mut app, "settings-fidelity-progress", "2/10");
     app.press("id:probe-fidelity-idle").unwrap();
     app.wait_for_gone(
-        "id:settings-advanced-fidelity >> text:Running",
+        "id:flagged-fidelity >> text:Running",
         Duration::from_secs(2),
     )
     .expect("Running clears when the service is idle");

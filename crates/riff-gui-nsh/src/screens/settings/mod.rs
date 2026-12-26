@@ -93,7 +93,7 @@ fn blurb(page: SettingsPage) -> &'static str {
         SettingsPage::Library => "The folders riff indexes, and what it reads out of them.",
         SettingsPage::Playback => "How tracks are leveled as they play.",
         SettingsPage::Appearance => "Theme and motion, applied to the whole window at once.",
-        SettingsPage::Advanced => "Background work, the thumbnail cache, and library-wide passes.",
+        SettingsPage::Advanced => "Background work, the thumbnail cache, and the ReplayGain pass.",
         SettingsPage::About => "This build of riff, and what it reads from your machine.",
     }
 }

@@ -164,10 +164,9 @@ impl UiModel {
                 state.nav.set(nav);
                 None
             }
-            // An open Flagged view is a Library-tab surface: the initial
-            // tab resolution opens no playlist detail for it, so no arm is
-            // needed here — the review's own read feeds its screen.
-            LeftTab::Library | LeftTab::Duplicates => None,
+            // Library, Duplicates and Flagged open no playlist detail at
+            // launch; their own reads feed their stages.
+            LeftTab::Library | LeftTab::Duplicates | LeftTab::Flagged => None,
         };
 
         Self {

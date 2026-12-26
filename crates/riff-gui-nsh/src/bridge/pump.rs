@@ -358,13 +358,7 @@ pub fn install(model: Stored<UiModel>) {
         crate::bridge::toasts::sweep(sigs, nsh_core::time::now());
         let duplicates_active = sigs.left_tab.get_untracked() == LeftTab::Duplicates;
         let duplicate_scope = sigs.duplicate_scope.get_untracked();
-        let flagged_active = sigs
-            .nav
-            .get_untracked()
-            .open
-            .as_ref()
-            .is_some_and(crate::model::OpenedList::is_flagged)
-            && sigs.left_tab.get_untracked() == LeftTab::Library;
+        let flagged_active = sigs.left_tab.get_untracked() == LeftTab::Flagged;
         let settings_library = sigs.left_tab.get_untracked() == LeftTab::Settings
             && sigs.nav.get_untracked().view_mode == ViewMode::Settings
             && sigs.settings_page.get_untracked() == crate::model::SettingsPage::Library;
@@ -723,11 +717,11 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
                 if generation > cache.fidelity_generation {
                     cache.fidelity_generation = generation;
                     outcome.fidelity_revision = Some(generation);
-                    // The sidebar's Flagged Tracks row carries the live
-                    // flagged count, a Fidelity answer: a committed
-                    // Passport batch rebuilds the sidebar too. A same-value
-                    // rewrite is absorbed by the signal's equality, so the
-                    // cost is one cached coverage read per commit.
+                    // The sidebar view carries the live flagged count, a
+                    // Fidelity answer: a committed Passport batch rebuilds
+                    // the sidebar too. A same-value rewrite is absorbed by
+                    // the signal's equality, so the cost is one cached
+                    // coverage read per commit.
                     sidebar_dirty = true;
                 }
             }

@@ -30,11 +30,13 @@ pub enum WatchState {
 /// format chips (design-handoff issue 12).
 pub const AUDIO_EXTENSIONS: &[&str] = &["mp3", "m4a", "aac", "opus", "ogg", "flac", "wav"];
 
-/// The default persisted left-tool order, across all five tool tabs the
-/// finished layout offers: Library, Smart Lists, Playlists, Duplicates and
-/// Settings. The frontend owns parsing, normalization and encoding; this
-/// string is what a fresh or upgraded store carries until the user reorders.
-pub const DEFAULT_LEFT_TOOL_ORDER: &str = "library,smart_lists,playlists,duplicates,settings";
+/// The default persisted left-tool order, across all six tool tabs the
+/// finished layout offers: Library, Smart Lists, Playlists, Duplicates,
+/// Flagged Tracks and Settings. The frontend owns parsing, normalization and
+/// encoding; this string is what a fresh or upgraded store carries until the
+/// user reorders.
+pub const DEFAULT_LEFT_TOOL_ORDER: &str =
+    "library,smart_lists,playlists,duplicates,flagged,settings";
 
 /// The default active left tool tab: Library.
 pub const DEFAULT_LEFT_TOOL_ACTIVE: &str = "library";
@@ -165,7 +167,7 @@ pub struct ScalarSettings {
     pub window_maximized: bool,
     /// The left tool rail's tab order, stored as a comma-separated list of
     /// stable tab ids. The frontend parses and normalizes it; this row keeps
-    /// the opaque persisted string. Defaults to the five-tab order.
+    /// the opaque persisted string. Defaults to the six-tab order.
     pub left_tool_order: String,
     /// The active left tool tab's stable id. The frontend falls back to
     /// Library when the stored id is unknown or missing.

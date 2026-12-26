@@ -36,7 +36,7 @@ use riff_backend::app::ScanOutcome;
 use riff_backend::app::events::{BackendEvent, NoticePayload};
 use riff_backend::app::fidelity_pass::FidelityCommand;
 use riff_backend::app::state::{
-    LibraryStatus, PlaybackSession, PlaybackState, RepeatMode, TrackSort, ViewMode,
+    LibraryStatus, PlaybackSession, PlaybackState, RepeatMode, TrackSort, ViewMode, WatchState,
 };
 use riff_backend::app::views::{DuplicateCoverage, DuplicateGroupView, DuplicateScope};
 use riff_backend::composition::AppRuntime;
@@ -160,6 +160,11 @@ pub(crate) struct PumpCache {
     playlist_revision: u64,
     library_generation: u64,
     fidelity_generation: u64,
+    /// The Library Paths revision the last Settings path rows were built for.
+    library_paths_revision: u64,
+    /// The active Library Path roots the last sidebar build saw, so a
+    /// registration, forgot or removal refreshes the folder tree.
+    path_roots: Option<Vec<PathBuf>>,
     notice_log: VecDeque<NoticePayload>,
     primed: bool,
     list_total: usize,
@@ -211,6 +216,8 @@ impl PumpCache {
             playlist_revision: 0,
             library_generation: 0,
             fidelity_generation: 0,
+            library_paths_revision: 0,
+            path_roots: None,
             notice_log: VecDeque::new(),
             // True so the first tick builds the sidebar once; the tick's
             // own `primed = false` makes every later tick event-gated. A
@@ -827,26 +834,77 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
     let entity_desc;
     let mut stage_query: Option<String> = None;
     let mut path_views: Option<Arc<[crate::model::LibraryPathView]>> = None;
+    let roots_moved;
     {
         let library = rt.library.lock_or_recover();
         folder_roots = library.library_paths.paths().len();
-        if sidebar_dirty {
-            use riff_backend::app::state::WatchState;
+        roots_moved = cache
+            .path_roots
+            .as_deref()
+            .is_none_or(|previous| previous != library.library_paths.paths());
+        if roots_moved {
+            cache.path_roots = Some(library.library_paths.paths().to_vec());
+        }
+        let paths_revision = library.library_paths.revision();
+        if sidebar_dirty || cache.library_paths_revision != paths_revision {
+            cache.library_paths_revision = paths_revision;
             path_views = Some(
                 library
                     .library_paths
-                    .paths()
+                    .records()
                     .iter()
-                    .map(|path| crate::model::LibraryPathView {
-                        path: path.clone(),
-                        readiness: crate::model::LibraryPathView::readiness_of(
-                            &library.library_paths.readiness(path),
-                        ),
-                        watching: library.library_paths.watch_state(path) == WatchState::Enabled,
-                        watch_warning: match library.library_paths.watch_state(path) {
-                            WatchState::Warning(reason) => Some(reason),
-                            _ => None,
-                        },
+                    .map(|record| {
+                        let path = &record.last_mount_path;
+                        let status = library.library_paths.readiness(path);
+                        let watch_state = library.library_paths.watch_state(path);
+                        let readiness = if record.forgotten {
+                            format!("{} \u{b7} Forgotten", record.label)
+                        } else {
+                            crate::model::LibraryPathView::availability_line(&record.label, &status)
+                        };
+                        let observed_identity =
+                            library.library_paths.observed_volume(path).map(|volume| {
+                                format!(
+                                    "{}: {}",
+                                    volume.identity.source.as_str(),
+                                    volume.identity.value
+                                )
+                            });
+                        let policy = record.path_policy;
+                        let path_policy = format!(
+                            "{}, {}",
+                            if policy.case_insensitive {
+                                "case-insensitive"
+                            } else {
+                                "case-sensitive"
+                            },
+                            if policy.unicode_normalizing {
+                                "unicode-normalizing"
+                            } else {
+                                "byte-exact unicode"
+                            }
+                        );
+                        crate::model::LibraryPathView {
+                            id: record.id.clone(),
+                            label: record.label.clone(),
+                            kind: record.kind,
+                            path: path.clone(),
+                            readiness,
+                            availability: library.library_paths.availability_by_id(&record.id),
+                            watching: watch_state == WatchState::Enabled,
+                            watch_warning: match watch_state {
+                                WatchState::Warning(reason) => Some(reason),
+                                _ => None,
+                            },
+                            last_seen: record.last_seen,
+                            forgotten: record.forgotten,
+                            suggested_kind: library.library_paths.suggested_kind(path),
+                            identity_source: record.identity_source.as_str().to_owned(),
+                            identity_value: record.identity_value.clone(),
+                            observed_identity,
+                            path_key: riff_backend::app::library_paths::path_key_for_record(record),
+                            path_policy,
+                        }
                     })
                     .collect::<Vec<_>>()
                     .into(),
@@ -879,6 +937,9 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
                 &library,
             ));
         }
+    }
+    if roots_moved {
+        sidebar_dirty = true;
     }
     outcome.library_paths = path_views;
 

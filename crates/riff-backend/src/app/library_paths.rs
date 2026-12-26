@@ -88,15 +88,29 @@ fn record_id_for(path: &Path) -> String {
     format!("lp-{:016x}", hasher.finish())
 }
 
+/// Whether `a` and `b` name the same path under `policy` (raw equality fast
+/// path, then policy-key equality).
+fn paths_match(a: &Path, b: &Path, policy: PathIdentityPolicy) -> bool {
+    if a == b {
+        return true;
+    }
+    path_key(&a.to_string_lossy(), policy) == path_key(&b.to_string_lossy(), policy)
+}
+
 /// Whether `record` names `root` by raw spelling or by policy-key equality
 /// under the record's own policy.
 fn record_matches_root(record: &LibraryPathRecord, root: &Path) -> bool {
-    if record.last_mount_path == root {
-        return true;
-    }
-    let record_text = record.last_mount_path.to_string_lossy();
-    let root_text = root.to_string_lossy();
-    path_key(&record_text, record.path_policy) == path_key(&root_text, record.path_policy)
+    paths_match(&record.last_mount_path, root, record.path_policy)
+}
+
+/// The normalized comparison key for `record`'s stored path under its own
+/// path identity policy — the path key Diagnostics shows.
+#[must_use]
+pub fn path_key_for_record(record: &LibraryPathRecord) -> String {
+    path_key(
+        &record.last_mount_path.to_string_lossy(),
+        record.path_policy,
+    )
 }
 
 // --- Availability: the pure decision ---------------------------------------
@@ -134,13 +148,17 @@ pub enum Availability {
 /// Whether `mount_path` is the record's last mount path under the record's
 /// path identity policy (raw equality fast path, then policy keys).
 fn same_mount(record: &LibraryPathRecord, mount_path: &Path) -> bool {
-    if record.last_mount_path == mount_path {
-        return true;
-    }
-    path_key(
-        &record.last_mount_path.to_string_lossy(),
-        record.path_policy,
-    ) == path_key(&mount_path.to_string_lossy(), record.path_policy)
+    paths_match(&record.last_mount_path, mount_path, record.path_policy)
+}
+
+/// Whether `source` can establish removable-volume identity.
+fn is_removable_identity_source(source: VolumeIdentitySource) -> bool {
+    matches!(
+        source,
+        VolumeIdentitySource::StableVolumeId
+            | VolumeIdentitySource::CollectionMarker
+            | VolumeIdentitySource::RemovableLabel
+    )
 }
 
 /// The identity a removable record can be matched by, when it has one.
@@ -153,12 +171,7 @@ fn removable_record_identity(record: &LibraryPathRecord) -> Option<VolumeIdentit
     if value.is_empty() {
         return None;
     }
-    if !matches!(
-        record.identity_source,
-        VolumeIdentitySource::StableVolumeId
-            | VolumeIdentitySource::CollectionMarker
-            | VolumeIdentitySource::RemovableLabel
-    ) {
+    if !is_removable_identity_source(record.identity_source) {
         return None;
     }
     Some(VolumeIdentity::new(
@@ -253,20 +266,24 @@ fn is_network_volume(volume: &ObservedVolume) -> bool {
         || volume.identity.source == VolumeIdentitySource::NetworkIdentity
 }
 
+/// A network record's explicitly configured identity value, when one is set.
+fn configured_network_identity(record: &LibraryPathRecord) -> Option<&str> {
+    if record.identity_source != VolumeIdentitySource::NetworkIdentity {
+        return None;
+    }
+    record
+        .identity_value
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+}
+
 /// Network roots match a configured network identity when one is set, else
 /// path-only against a network volume at the configured path. A different
 /// volume at the configured path is a conflict; a matching identity at a
 /// different path is relocation-pending.
 fn network_availability(record: &LibraryPathRecord, snapshot: &VolumeSnapshot) -> Availability {
-    let configured = if record.identity_source == VolumeIdentitySource::NetworkIdentity {
-        record
-            .identity_value
-            .as_deref()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-    } else {
-        None
-    };
+    let configured = configured_network_identity(record);
     if let Some(value) = configured {
         let identity = VolumeIdentity::new(VolumeIdentitySource::NetworkIdentity, value.to_owned());
         let mut moved: Option<&ObservedVolume> = None;
@@ -315,6 +332,88 @@ fn network_availability(record: &LibraryPathRecord, snapshot: &VolumeSnapshot) -
         return conflict_at(conflict);
     }
     Availability::Unavailable
+}
+
+/// The automatic Path Type suggestion for a Library Path at `path`: the
+/// observed volume's kind when the snapshot has one, else the mount path's
+/// shape (`/Volumes`, `/media`, `/run/media`, `/mnt`, or a non-system Windows
+/// drive suggest Removable). Advisory only — the persisted record kind stays
+/// the user's choice.
+#[must_use]
+pub fn suggest_kind(volume: Option<&ObservedVolume>, path: &Path) -> LibraryPathKind {
+    match volume.map(|volume| volume.kind) {
+        Some(VolumeKind::Removable | VolumeKind::Optical) => LibraryPathKind::Removable,
+        Some(VolumeKind::Network) => LibraryPathKind::Network,
+        Some(VolumeKind::Local) => LibraryPathKind::Local,
+        Some(VolumeKind::Unknown) | None => {
+            if path_looks_removable(path) {
+                LibraryPathKind::Removable
+            } else {
+                LibraryPathKind::Local
+            }
+        }
+    }
+}
+
+/// Whether `path`'s spelling looks like a removable mount point when no
+/// observed volume kind is available.
+fn path_looks_removable(path: &Path) -> bool {
+    let text = path.to_string_lossy().replace('\\', "/");
+    if text.starts_with("/Volumes/")
+        || text.starts_with("/media/")
+        || text.starts_with("/run/media/")
+        || text.starts_with("/mnt/")
+    {
+        return true;
+    }
+    let bytes = text.as_bytes();
+    bytes.len() >= 2
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && !bytes[0].eq_ignore_ascii_case(&b'C')
+}
+
+/// Whether an observed volume can be the explicit Locate choice for
+/// `record`: a Local record accepts any volume at the chosen root, a
+/// Removable record needs its identity (or adopts one when it had none), and
+/// a Network record matches its configured identity or a network volume when
+/// path-only.
+fn locatable_volume(record: &LibraryPathRecord, volume: &ObservedVolume) -> bool {
+    match record.kind {
+        LibraryPathKind::Local => true,
+        LibraryPathKind::Removable => removable_record_identity(record)
+            .map_or(volume.identity.is_removable(), |identity| {
+                identity == volume.identity
+            }),
+        LibraryPathKind::Network => match configured_network_identity(record) {
+            Some(value) => {
+                volume.identity
+                    == VolumeIdentity::new(VolumeIdentitySource::NetworkIdentity, value.to_owned())
+            }
+            None => is_network_volume(volume),
+        },
+    }
+}
+
+/// What an explicit Locate candidate selection did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LocateOutcome {
+    /// The candidate mounted the record's identity at its registered mount;
+    /// the snapshot was re-applied and the root is available again.
+    Reapplied,
+    /// A forgotten record was re-enabled at `root` with the chosen mount path.
+    Reenabled {
+        /// The mount path the record now names.
+        root: PathBuf,
+    },
+    /// The candidate is a different mount for the record's volume; it is
+    /// pinned as `RelocationPending` for ticket 08's preview/confirm flow.
+    RelocationPending {
+        /// The chosen candidate mount path.
+        candidate: PathBuf,
+    },
+    /// The candidate does not match the record's identity or kind.
+    NoMatch,
 }
 
 /// Decide one Library Path's availability against one volume snapshot.
@@ -411,6 +510,17 @@ pub struct LibraryPaths {
     watch_states: HashMap<PathBuf, WatchState>,
     /// The latest availability decision per active (non-forgotten) record id.
     availabilities: HashMap<String, Availability>,
+    /// The latest observed volume snapshot. Kept so Path Type suggestions,
+    /// Diagnostics, and Locate candidate checks read the same observation the
+    /// availability decision did.
+    snapshot: VolumeSnapshot,
+    /// Explicit Locate candidates pinned per active record id until the
+    /// observed volume leaves or the relocation preview/confirm flow clears
+    /// them (ticket 08).
+    relocation_candidates: HashMap<String, (PathBuf, String)>,
+    /// Monotonic revision of the Settings-facing Library Path state; the
+    /// frontend pump rebuilds its row views when it moves.
+    revision: u64,
     /// Roots the live watcher is actually following right now. Kept separate
     /// from `watch_states` so an unavailable root keeps its standing choice
     /// without the module mistaking it for a running watch.
@@ -453,6 +563,49 @@ impl LibraryPaths {
     #[must_use]
     pub fn records(&self) -> &[LibraryPathRecord] {
         &self.records
+    }
+
+    /// The Settings-facing Library Path state's monotonic revision: bumped on
+    /// every record, availability, readiness, or watch-state change so the
+    /// frontend pump rebuilds its rows without waiting for a scan.
+    #[must_use]
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    fn bump(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    /// The latest observed volume mounted at `root` under the matching
+    /// record's path identity policy, when one has been observed.
+    #[must_use]
+    pub fn observed_volume(&self, root: &Path) -> Option<&ObservedVolume> {
+        let policy = self
+            .records
+            .iter()
+            .find(|record| record_matches_root(record, root))
+            .map_or_else(platform_default_policy, |record| record.path_policy);
+        self.observed_volume_at(root, policy)
+    }
+
+    fn observed_volume_at(
+        &self,
+        root: &Path,
+        policy: PathIdentityPolicy,
+    ) -> Option<&ObservedVolume> {
+        self.snapshot
+            .volumes
+            .iter()
+            .find(|volume| paths_match(root, &volume.mount_path, policy))
+    }
+
+    /// The automatic Path Type suggestion for `root`: reads the latest
+    /// observed volume at the root and falls back to the path shape. Advisory
+    /// only; the record's persisted kind is never changed by this read.
+    #[must_use]
+    pub fn suggested_kind(&self, root: &Path) -> LibraryPathKind {
+        suggest_kind(self.observed_volume(root), root)
     }
 
     /// Rebuild the legacy active-path cache from the records: non-forgotten
@@ -615,6 +768,7 @@ impl LibraryPaths {
             if let Err(e) = settings.save_library_path_records(&self.records) {
                 tracing::warn!("Failed to save library path records: {e}");
             }
+            self.bump();
             return;
         }
         let mut record = LibraryPathRecord::local(canonical.clone());
@@ -627,6 +781,7 @@ impl LibraryPaths {
         if let Err(e) = settings.save_library_path_records(&self.records) {
             tracing::warn!("Failed to save library path records: {e}");
         }
+        self.bump();
     }
 
     /// Retire a root, and with it all five of its facts: its Library Path
@@ -657,6 +812,7 @@ impl LibraryPaths {
         if let Some(index) = matched {
             let record = self.records.remove(index);
             self.availabilities.remove(&record.id);
+            self.relocation_candidates.remove(&record.id);
             if record.last_mount_path != root {
                 stored_path = Some(record.last_mount_path);
             }
@@ -678,6 +834,255 @@ impl LibraryPaths {
         if let Err(e) = settings.save_watch_states(&self.watch_states) {
             tracing::warn!("Failed to save watch states: {e}");
         }
+        self.bump();
+    }
+
+    /// Forget the Library Path at `root`: mark its record forgotten, stop
+    /// following it, and persist the records, keeping the record and its
+    /// catalog rows for a later Locate. The root leaves `paths()` and
+    /// automatic matching, availability, and watchers; Remove (`retire`) is
+    /// the only operation that deletes rows. Returns whether an active record
+    /// was forgotten.
+    pub fn forget(&mut self, root: &Path, settings: &mut dyn SettingsStore) -> bool {
+        let Some(index) = self
+            .records
+            .iter()
+            .position(|record| !record.forgotten && record_matches_root(record, root))
+        else {
+            return false;
+        };
+        let stored_path = self.records[index].last_mount_path.clone();
+        let id = self.records[index].id.clone();
+        self.records[index].forgotten = true;
+        self.stop_watching(root);
+        if stored_path != root {
+            self.stop_watching(&stored_path);
+        }
+        self.availabilities.remove(&id);
+        self.relocation_candidates.remove(&id);
+        for path in [root, stored_path.as_path()] {
+            self.statuses.remove(path);
+            self.watch_states.remove(path);
+        }
+        self.sync_paths();
+        if let Err(e) = settings.save_library_path_records(&self.records) {
+            tracing::warn!("Failed to save library path records: {e}");
+        }
+        if let Err(e) = settings.save_watch_states(&self.watch_states) {
+            tracing::warn!("Failed to save watch states: {e}");
+        }
+        self.bump();
+        true
+    }
+
+    /// Choose the Path Type for the active Library Path at `root`, persist the
+    /// record, and re-evaluate availability against the latest observed
+    /// snapshot.
+    ///
+    /// Choosing `Removable` adopts a removable identity observed at the root
+    /// when the record has none (a path alone never identifies a removable
+    /// volume, so without one the root stays `Unavailable`); choosing
+    /// `Network` keeps path-only matching until a network identity is
+    /// explicitly configured; choosing `Local` returns to path-based
+    /// availability. The stored mount path and every catalog row are
+    /// untouched.
+    pub fn set_kind(
+        &mut self,
+        root: &Path,
+        kind: LibraryPathKind,
+        settings: &mut dyn SettingsStore,
+    ) {
+        let observed = self.observed_volume(root).cloned();
+        let Some(index) = self
+            .records
+            .iter()
+            .position(|record| !record.forgotten && record_matches_root(record, root))
+        else {
+            tracing::warn!(
+                "No active Library Path matches {}; Path Type unchanged",
+                root.display()
+            );
+            return;
+        };
+        let record = &mut self.records[index];
+        record.kind = kind;
+        match kind {
+            LibraryPathKind::Local => {
+                record.identity_source = VolumeIdentitySource::LocalPath;
+                record.identity_value = None;
+            }
+            LibraryPathKind::Network => {
+                if record.identity_source != VolumeIdentitySource::NetworkIdentity {
+                    record.identity_source = VolumeIdentitySource::NetworkIdentity;
+                    record.identity_value = None;
+                }
+            }
+            LibraryPathKind::Removable => {
+                let has_identity = is_removable_identity_source(record.identity_source)
+                    && record
+                        .identity_value
+                        .as_deref()
+                        .is_some_and(|value| !value.trim().is_empty());
+                if !has_identity {
+                    if let Some(volume) = observed.filter(|volume| volume.identity.is_removable()) {
+                        record.identity_source = volume.identity.source;
+                        record.identity_value = Some(volume.identity.value.clone());
+                    } else {
+                        record.identity_source = VolumeIdentitySource::StableVolumeId;
+                        record.identity_value = None;
+                    }
+                }
+            }
+        }
+        if let Err(e) = settings.save_library_path_records(&self.records) {
+            tracing::warn!("Failed to save library path records: {e}");
+        }
+        let snapshot = self.snapshot.clone();
+        self.apply_volume_snapshot(&snapshot);
+    }
+
+    /// Resolve an explicit Locate choice for record `id` at `candidate_root`.
+    ///
+    /// A forgotten record is re-enabled at the chosen root (its stored mount
+    /// path becomes `candidate_root`, the records are saved, and the latest
+    /// snapshot is applied). An active record whose candidate volume matches
+    /// its identity at the same mount re-applies the snapshot; at a different
+    /// mount the candidate is pinned as `RelocationPending` for ticket 08's
+    /// preview/confirm flow, never rewriting the stored path here. A
+    /// candidate that does not match leaves the record unchanged.
+    pub fn locate_candidate(
+        &mut self,
+        id: &str,
+        candidate_root: &Path,
+        settings: &mut dyn SettingsStore,
+    ) -> LocateOutcome {
+        let Some(index) = self.records.iter().position(|record| record.id == id) else {
+            return LocateOutcome::NoMatch;
+        };
+        let record = self.records[index].clone();
+        if record.forgotten {
+            return if self.restore_forgotten(id, candidate_root, settings) {
+                LocateOutcome::Reenabled {
+                    root: candidate_root.to_path_buf(),
+                }
+            } else {
+                LocateOutcome::NoMatch
+            };
+        }
+        let Some(volume) = self
+            .observed_volume_at(candidate_root, record.path_policy)
+            .cloned()
+        else {
+            return LocateOutcome::NoMatch;
+        };
+        if !locatable_volume(&record, &volume) {
+            return LocateOutcome::NoMatch;
+        }
+        let same = same_mount(&record, candidate_root);
+        let mut adopted = false;
+        if record.kind == LibraryPathKind::Removable && removable_record_identity(&record).is_none()
+        {
+            // An explicit Locate choice may establish the removable identity a
+            // path-only registration lacked; this is the user's selection, not
+            // an automatic path match.
+            let target = &mut self.records[index];
+            target.identity_source = volume.identity.source;
+            target.identity_value = Some(volume.identity.value.clone());
+            adopted = true;
+        }
+        if adopted && let Err(e) = settings.save_library_path_records(&self.records) {
+            tracing::warn!("Failed to save library path records: {e}");
+        }
+        if same {
+            let snapshot = self.snapshot.clone();
+            self.apply_volume_snapshot(&snapshot);
+            return if matches!(
+                self.availability_by_id(id),
+                Some(Availability::Available { .. })
+            ) {
+                LocateOutcome::Reapplied
+            } else {
+                LocateOutcome::NoMatch
+            };
+        }
+        self.set_relocation_candidate(id, candidate_root.to_path_buf(), volume.identity.value);
+        LocateOutcome::RelocationPending {
+            candidate: candidate_root.to_path_buf(),
+        }
+    }
+
+    /// Re-enable a forgotten record at `root`: un-forget it, adopt `root` as
+    /// its stored mount path (and the observed volume's policy, when one is
+    /// mounted there), save the records, and re-apply the latest snapshot.
+    /// Returns whether a forgotten record with `id` existed.
+    pub fn restore_forgotten(
+        &mut self,
+        id: &str,
+        root: &Path,
+        settings: &mut dyn SettingsStore,
+    ) -> bool {
+        let Some(index) = self
+            .records
+            .iter()
+            .position(|record| record.id == id && record.forgotten)
+        else {
+            return false;
+        };
+        let policy = self
+            .observed_volume_at(root, self.records[index].path_policy)
+            .map(|volume| volume.path_policy);
+        self.records[index].forgotten = false;
+        self.records[index].last_mount_path = root.to_path_buf();
+        if let Some(policy) = policy {
+            self.records[index].path_policy = policy;
+        }
+        self.sync_paths();
+        if let Err(e) = settings.save_library_path_records(&self.records) {
+            tracing::warn!("Failed to save library path records: {e}");
+        }
+        let snapshot = self.snapshot.clone();
+        self.apply_volume_snapshot(&snapshot);
+        true
+    }
+
+    /// Pin `candidate` as record `id`'s Locate selection and surface
+    /// `RelocationPending` readiness. Session state only: neither the record's
+    /// stored path nor any Track/Playlist row moves. The preview/confirm flow
+    /// (ticket 08) extends this hook and clears it with
+    /// [`Self::clear_relocation_candidate`] on cancel. A candidate whose
+    /// observed volume leaves is dropped by [`Self::apply_volume_snapshot`].
+    pub fn set_relocation_candidate(&mut self, id: &str, candidate: PathBuf, identity: String) {
+        let Some(index) = self
+            .records
+            .iter()
+            .position(|record| record.id == id && !record.forgotten)
+        else {
+            return;
+        };
+        let root = self.records[index].last_mount_path.clone();
+        self.relocation_candidates
+            .insert(id.to_owned(), (candidate.clone(), identity.clone()));
+        self.availabilities.insert(
+            id.to_owned(),
+            Availability::RelocationPending {
+                candidate_path: candidate.clone(),
+                identity,
+            },
+        );
+        self.stop_watching(&root);
+        self.statuses
+            .insert(root, LibraryStatus::PendingRelocation { candidate });
+        self.bump();
+    }
+
+    /// Clear a pinned Locate/relocation candidate (cancel or a closed preview
+    /// — ticket 08) and re-evaluate availability against the latest snapshot.
+    pub fn clear_relocation_candidate(&mut self, id: &str) {
+        if self.relocation_candidates.remove(id).is_none() {
+            return;
+        }
+        let snapshot = self.snapshot.clone();
+        self.apply_volume_snapshot(&snapshot);
     }
 
     /// Start or stop following one root and persist the whole Watch State map
@@ -687,6 +1092,7 @@ impl LibraryPaths {
         let state = self.drive_watch(root, watching);
         self.watch_states.insert(root.to_path_buf(), state);
         self.save_watch_states(settings);
+        self.bump();
     }
 
     /// Watch (or stop watching) every registered root as ONE batch with ONE
@@ -699,6 +1105,7 @@ impl LibraryPaths {
             self.watch_states.insert(root, state);
         }
         self.save_watch_states(settings);
+        self.bump();
     }
 
     /// Report a root's Readiness. This is the slot the scan worker writes
@@ -706,6 +1113,7 @@ impl LibraryPaths {
     /// session state, so nothing is persisted here.
     pub fn report_readiness(&mut self, root: &Path, status: LibraryStatus) {
         self.statuses.insert(root.to_path_buf(), status);
+        self.bump();
     }
 
     /// Apply one observed volume snapshot to every active Library Path.
@@ -721,20 +1129,47 @@ impl LibraryPaths {
     /// and a volume that returns later starts following again. Forgotten
     /// records are excluded from matching and are not watched.
     pub fn apply_volume_snapshot(&mut self, snapshot: &VolumeSnapshot) {
+        self.snapshot = snapshot.clone();
+        // An explicit Locate pin stands only while the observed snapshot still
+        // mounts that volume at the candidate path for an active record.
+        self.relocation_candidates
+            .retain(|id, (candidate, identity)| {
+                self.records
+                    .iter()
+                    .any(|record| &record.id == id && !record.forgotten)
+                    && snapshot.volumes.iter().any(|volume| {
+                        volume.identity.value == *identity && &volume.mount_path == candidate
+                    })
+            });
         let decisions = evaluate_availability(&self.records, snapshot);
         let now = SystemTime::now();
         let mut availabilities = HashMap::with_capacity(decisions.len());
         let mut roots = Vec::with_capacity(decisions.len());
-        for (id, availability) in decisions {
+        let mut stale_pins = Vec::new();
+        for (id, mut availability) in decisions {
+            let pinned = self.relocation_candidates.get(&id).cloned();
             let Some(record) = self.records.iter_mut().find(|record| record.id == id) else {
                 continue;
             };
+            if let Some((candidate, identity)) = pinned {
+                if matches!(availability, Availability::Available { .. }) {
+                    stale_pins.push(id.clone());
+                } else {
+                    availability = Availability::RelocationPending {
+                        candidate_path: candidate,
+                        identity,
+                    };
+                }
+            }
             if matches!(availability, Availability::Available { .. }) {
                 record.last_seen = Some(now);
             }
             let root = record.last_mount_path.clone();
             availabilities.insert(id, availability.clone());
             roots.push((root, availability));
+        }
+        for id in stale_pins {
+            self.relocation_candidates.remove(&id);
         }
         self.availabilities = availabilities;
 
@@ -769,6 +1204,7 @@ impl LibraryPaths {
             let verdict = self.drive_watch(&root, true);
             self.watch_states.insert(root, verdict);
         }
+        self.bump();
     }
 
     /// Clear Library: the collection data is gone, so no root may keep
@@ -778,6 +1214,7 @@ impl LibraryPaths {
         for status in self.statuses.values_mut() {
             *status = LibraryStatus::default();
         }
+        self.bump();
     }
 
     /// The restore edge, and the mirror of [`Self::retire`]: seed the
@@ -833,6 +1270,8 @@ impl LibraryPaths {
         self.statuses.clear();
         self.watch_states.clear();
         self.availabilities.clear();
+        self.relocation_candidates.clear();
+        self.snapshot = VolumeSnapshot::default();
         self.active_watches.clear();
         self.pending_rescan.clear();
 
@@ -861,6 +1300,7 @@ impl LibraryPaths {
             };
             self.watch_states.insert(root, state);
         }
+        self.bump();
     }
 
     // --- Live events: the already-debounced batch and its follow-up pump ---

@@ -4,18 +4,18 @@
 //! wide as today's reads can fill them. N13 widens [`SettingsSnapshot`] to
 //! the settings pages; the deferred fields are listed on each type.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 
 use nsh_core::element::ImageSrc;
 use riff_backend::app::cover_service::lru_insert;
+use riff_backend::app::library_paths::Availability;
 use riff_backend::app::state::{
     BrowseMode, BrowserSelection, LibrarySection, LibrarySession, PlaybackState, RepeatMode,
     ReplayGainMode, ScanPrefs, TrackSort, UiFlags, ViewMode,
 };
-use riff_backend::app::store::FidelityCoverage;
-use riff_backend::app::store::SortDirection;
+use riff_backend::app::store::{FidelityCoverage, LibraryPathKind, SortDirection};
 use riff_backend::app::traits::{ReplayGainTags, TagEdit};
 use riff_backend::app::views::{DuplicateCoverage, DuplicateGroupView, SessionViews};
 use riff_backend::domain::{Album, PlaylistId, SmartPlaylistKind, Track, TrackId};
@@ -1221,15 +1221,49 @@ fn number(value: Option<f32>) -> String {
     value.map_or_else(String::new, |v| v.to_string())
 }
 
-/// One registered library path as the Settings page shows it: the path, its
-/// readiness word, and its watch state.
+/// One registered library path as the Settings page shows it: its label and
+/// last mount path, the readable readiness state, the watch state, the Path
+/// Type choice with its automatic suggestion, the last-seen stamp, and the
+/// Diagnostics facts. The UI renders these fields and never recomputes
+/// availability.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LibraryPathView {
-    pub path: std::path::PathBuf,
+    /// The durable record id (Locate, Path Type, and Diagnostics address it).
+    pub id: String,
+    /// The user-facing label; kept visible while the root is unavailable.
+    pub label: String,
+    /// The chosen Path Type.
+    pub kind: LibraryPathKind,
+    /// The last mount path the record names.
+    pub path: PathBuf,
+    /// The readiness sentence including the label, e.g.
+    /// `Vacation Drive · not connected` or `Backup Drive · connected at a
+    /// different path (/mnt/backup-2)`; forgotten rows read
+    /// `<label> · Forgotten`.
     pub readiness: String,
+    /// The availability result the readiness came from, when evaluated.
+    pub availability: Option<Availability>,
     pub watching: bool,
     /// The watcher's refusal, when its last attempt failed.
     pub watch_warning: Option<String>,
+    /// When the root was last observed available.
+    pub last_seen: Option<SystemTime>,
+    /// Forgotten records live in the Forgotten subsection, keeping their
+    /// record and rows until Locate re-enables them or Remove deletes them.
+    pub forgotten: bool,
+    /// The automatic Path Type suggestion (advisory only).
+    pub suggested_kind: LibraryPathKind,
+    /// Diagnostics: the record's configured identity source spelling.
+    pub identity_source: String,
+    /// Diagnostics: the record's last-known or configured identity value.
+    pub identity_value: Option<String>,
+    /// Diagnostics: the observed volume's identity at the mount, when one is
+    /// mounted (`source: value`).
+    pub observed_identity: Option<String>,
+    /// Diagnostics: the normalized path key under the record's policy.
+    pub path_key: String,
+    /// Diagnostics: the path identity policy in words.
+    pub path_policy: String,
 }
 
 impl LibraryPathView {
@@ -1252,6 +1286,89 @@ impl LibraryPathView {
             LibraryStatus::Conflict { detail } => detail.clone(),
             LibraryStatus::Failed(reason) => format!("Failed: {reason}"),
         }
+    }
+
+    /// The row's readiness sentence: the Library Path's label joined with
+    /// the readiness state (`Vacation Drive · not connected`), so an
+    /// unavailable root is understandable without opening Diagnostics. An
+    /// empty label falls back to the bare [`Self::readiness_of`] wording.
+    #[must_use]
+    pub fn availability_line(
+        label: &str,
+        status: &riff_backend::app::state::LibraryStatus,
+    ) -> String {
+        use riff_backend::app::state::LibraryStatus;
+        let label = label.trim();
+        if label.is_empty() {
+            return Self::readiness_of(status);
+        }
+        let state = match status {
+            LibraryStatus::Idle => "registered".to_owned(),
+            LibraryStatus::Scanning { files_found } => format!("scanning ({files_found})"),
+            LibraryStatus::Scanned(count) => format!("scanned ({count})"),
+            LibraryStatus::Unavailable => "folder unavailable".to_owned(),
+            LibraryStatus::Offline => "not connected".to_owned(),
+            LibraryStatus::PendingRelocation { candidate } => {
+                format!("connected at a different path ({})", candidate.display())
+            }
+            LibraryStatus::Conflict { detail } => format!("conflict: {detail}"),
+            LibraryStatus::Failed(reason) => format!("failed: {reason}"),
+        };
+        format!("{label} \u{b7} {state}")
+    }
+
+    /// The row's last-seen sentence: `never seen` or
+    /// `last seen 5 minutes ago`.
+    #[must_use]
+    pub fn last_seen_line(last_seen: Option<SystemTime>, now: SystemTime) -> String {
+        match last_seen {
+            None => "never seen".to_owned(),
+            Some(_) => format!("last seen {}", relative_age(last_seen, now)),
+        }
+    }
+
+    /// The display label of a Path Type.
+    #[must_use]
+    pub fn kind_label(kind: LibraryPathKind) -> &'static str {
+        match kind {
+            LibraryPathKind::Local => "Local",
+            LibraryPathKind::Removable => "Removable",
+            LibraryPathKind::Network => "Network",
+        }
+    }
+}
+
+/// One observed volume offered by the Locate candidate chooser.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocateCandidateView {
+    /// The observed mount path the choice selects.
+    pub path: PathBuf,
+    /// The volume's label, or a generated name when it reports none.
+    pub label: String,
+    /// The observed identity (`source: value`).
+    pub identity: String,
+    /// The one-line candidate label the chooser paints.
+    pub line: String,
+}
+
+/// How long before `now` a stamp was, in the list rows' words: `just now`,
+/// `5 minutes ago`, `2 days ago`; `None` reads `Never`.
+#[must_use]
+pub fn relative_age(then: Option<SystemTime>, now: SystemTime) -> String {
+    let Some(then) = then else {
+        return "Never".to_owned();
+    };
+    let age = now.duration_since(then).map_or(0, |age| age.as_secs());
+    let (count, unit) = match age {
+        0..60 => return "just now".to_owned(),
+        60..3_600 => (age / 60, "minute"),
+        3_600..86_400 => (age / 3_600, "hour"),
+        _ => (age / 86_400, "day"),
+    };
+    if count == 1 {
+        format!("1 {unit} ago")
+    } else {
+        format!("{count} {unit}s ago")
     }
 }
 
@@ -2334,6 +2451,75 @@ mod tests {
         assert_eq!(
             LibraryPathView::readiness_of(&LibraryStatus::Failed("disk error".to_owned())),
             "Failed: disk error"
+        );
+    }
+
+    #[test]
+    fn library_path_availability_line_names_the_label_and_state() {
+        use riff_backend::app::state::LibraryStatus;
+
+        assert_eq!(
+            LibraryPathView::availability_line("Vacation Drive", &LibraryStatus::Offline),
+            "Vacation Drive \u{b7} not connected"
+        );
+        let candidate = std::path::PathBuf::from("/mnt/backup-2");
+        assert_eq!(
+            LibraryPathView::availability_line(
+                "Backup Drive",
+                &LibraryStatus::PendingRelocation {
+                    candidate: candidate.clone()
+                }
+            ),
+            format!(
+                "Backup Drive \u{b7} connected at a different path ({})",
+                candidate.display()
+            )
+        );
+        assert_eq!(
+            LibraryPathView::availability_line(
+                "Conflict Drive",
+                &LibraryStatus::Conflict {
+                    detail: "different volume at /mnt/x (Other)".to_owned()
+                }
+            ),
+            "Conflict Drive \u{b7} conflict: different volume at /mnt/x (Other)"
+        );
+        assert_eq!(
+            LibraryPathView::availability_line("Studio Drive", &LibraryStatus::Idle),
+            "Studio Drive \u{b7} registered"
+        );
+        assert_eq!(
+            LibraryPathView::availability_line(
+                "Studio Drive",
+                &LibraryStatus::Failed("disk error".to_owned())
+            ),
+            "Studio Drive \u{b7} failed: disk error"
+        );
+        assert_eq!(
+            LibraryPathView::availability_line("", &LibraryStatus::Offline),
+            "Not connected",
+            "an empty label falls back to the bare readiness wording"
+        );
+    }
+
+    #[test]
+    fn library_path_last_seen_line_reads_relative_age() {
+        use std::time::Duration;
+
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
+        assert_eq!(LibraryPathView::last_seen_line(None, now), "never seen");
+        assert_eq!(
+            LibraryPathView::last_seen_line(Some(now - Duration::from_secs(300)), now),
+            "last seen 5 minutes ago"
+        );
+        assert_eq!(
+            LibraryPathView::last_seen_line(Some(now - Duration::from_secs(60)), now),
+            "last seen 1 minute ago"
+        );
+        assert_eq!(relative_age(None, now), "Never");
+        assert_eq!(
+            relative_age(Some(now - Duration::from_secs(3_600)), now),
+            "1 hour ago"
         );
     }
 

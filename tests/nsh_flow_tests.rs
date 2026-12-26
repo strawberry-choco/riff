@@ -321,6 +321,7 @@ pub(crate) fn FlowProbeApp() -> impl IntoElement {
         fidelity_inspect: Arc::new(crate::mocks::NoopFidelityInspect),
         covers: Box::new(RecordingCovers::new()),
         thumbnail_cache: Arc::new(StubThumbnailCache),
+        volume_observer: Arc::new(riff_library::test_support::FakeVolumeObserver::default()),
     };
 
     let model = stored(UiModel::new(runtime, None));

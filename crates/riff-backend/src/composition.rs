@@ -21,6 +21,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
 use crossbeam_channel::unbounded;
 
@@ -29,7 +30,9 @@ use riff_infra::audio::{
     CURRENT_ALGORITHM_VERSION, ChromaprintFingerprinter, CpalAudioOutput, SymphoniaDecoder,
     SymphoniaFidelityAnalyzer, SymphoniaFidelityInspector,
 };
-use riff_infra::filesystem::{AudioFileScanner, FileSourceStamps, FilesystemWatcher};
+use riff_infra::filesystem::{
+    AudioFileScanner, FileSourceStamps, FilesystemWatcher, SystemVolumeObserver,
+};
 use riff_infra::media::{
     FileThumbnailCache, ImageCoverLoader, LoftyMetadataReader, LoftyMetadataWriter,
 };
@@ -41,6 +44,7 @@ use riff_persistence::thumbnail::ThumbnailCache;
 use riff_library::app::cover_service::{CoverPolicy, CoverService};
 use riff_library::app::decode_lane::DecodeLane;
 use riff_library::app::scan_service::{ScanService, Scans};
+use riff_library::infra::ports::VolumeObserver;
 
 use riff_playback::app::playback_coordinator::PlaybackCoordinator;
 use riff_playback::app::transport::{ChannelTransport, Transport};
@@ -85,6 +89,11 @@ pub struct AppRuntime {
     /// the session's Library Path module holds its own clone of the concrete
     /// front end, installed inside `spawn`.
     pub scans: Box<dyn Scans>,
+    /// The volume observation port: the host's production observer. The
+    /// runtime polls it for mount/unmount/replace changes so availability and
+    /// watchers follow without a manual rescan; Settings and Locate flows
+    /// query [`VolumeObserver::snapshot`] for the observed volumes.
+    pub volume_observer: Arc<dyn VolumeObserver>,
     /// Set by the UI/tray to request application shutdown.
     pub quit_flag: Arc<AtomicBool>,
     /// Settings section of the Application Store.
@@ -152,6 +161,10 @@ pub struct RuntimeLifecycle {
     /// The filesystem-event forwarder thread cell. No stop lever: it exits
     /// when clearing the watcher drops the event sender it is parked on.
     fs_forwarder: WorkerCell,
+    /// The volume-observer poll worker thread cell. Its stop lever is raised
+    /// in shutdown and it is joined before the watcher is cleared, so no
+    /// snapshot lands after the watch pair is gone.
+    volume_poll: WorkerCell,
     /// The scan worker's cancel flag. Held as its own clone rather than
     /// reached through `Scans::cancel`, so shutdown does not depend on a
     /// front-end handle the UI may already have moved or dropped.
@@ -239,12 +252,14 @@ impl RuntimeLifecycle {
     /// 2. Cancel the scan in flight. It aborts at its next batch boundary,
     ///    and the batches already committed stay — durability is per batch,
     ///    so an interrupted scan never rolls work back (spec user story 3).
-    /// 3. Clear the Library Path module's installed watch pair inside the one
+    /// 3. Join the volume-observer poll worker, so no later snapshot can
+    ///    restart a watcher while shutdown is tearing the watch pair down.
+    /// 4. Clear the Library Path module's installed watch pair inside the one
     ///    library-session lock. Releasing that lock drops the filesystem
     ///    watcher and therefore the event sender the forwarder is blocked on,
     ///    so that loop exits without needing a flag of its own. The clear's
     ///    lock is released before any join.
-    /// 4. Join, in dependency order: the audio engine first, because its exit
+    /// 5. Join, in dependency order: the audio engine first, because its exit
     ///    is what disconnects the coordinator's update channel.
     ///
     /// A second call is a no-op: every handle has already been taken.
@@ -257,6 +272,7 @@ impl RuntimeLifecycle {
         self.fingerprint.raise_stop();
         self.fidelity.raise_stop();
         self.fidelity_inspect.raise_stop();
+        self.volume_poll.raise_stop();
 
         self.scan_cancel.store(true, Ordering::Relaxed);
         // A pass in flight aborts at its next measurement boundary, keeping
@@ -266,6 +282,7 @@ impl RuntimeLifecycle {
         self.fingerprint_cancel.store(true, Ordering::Relaxed);
         self.fidelity_cancel.store(true, Ordering::Relaxed);
 
+        self.volume_poll.join("volume observer poll worker");
         {
             let mut library = self.library.lock_or_recover();
             library.library_paths.clear_watcher();
@@ -485,6 +502,12 @@ impl AppRuntime {
         let fidelity_inspect_thread = thread::spawn(move || fidelity_inspect_worker.run());
         let fidelity_inspect: Arc<dyn FidelityInspectService> = Arc::new(fidelity_inspect);
 
+        // The production volume observer: constructed before hydration so its
+        // change baseline is captured at launch, then polled below so a
+        // mount, unmount, or replacement re-evaluates Library Path
+        // availability without a manual rescan.
+        let volume_observer: Arc<dyn VolumeObserver> = Arc::new(SystemVolumeObserver::new());
+
         // The UI's `Box<dyn Transport>` and the tray's transport are plain
         // `ChannelTransport`s over the same command channel: every UI and tray
         // intent is one send to the engine, with no inbox lock on the path.
@@ -509,6 +532,29 @@ impl AppRuntime {
         let preferences =
             Preferences::hydrate(&playback, &library, &settings_store, ui_transport.as_ref());
 
+        // Launch availability pass: hydration evaluated the restored Library
+        // Paths against an empty snapshot (Local path existence only); the
+        // first real observation settles removable and network roots and
+        // starts the watchers of `Enabled` roots whose volumes are present.
+        {
+            let snapshot = volume_observer.snapshot();
+            library
+                .lock_or_recover()
+                .library_paths
+                .apply_volume_snapshot(&snapshot);
+        }
+
+        // Volume observation poll worker: drains the observer's change events
+        // and re-applies a fresh snapshot when anything changed, so readiness
+        // and watchers follow volume transitions.
+        let volume_stop = Arc::new(AtomicBool::new(false));
+        let volume_stop_worker = Arc::clone(&volume_stop);
+        let volume_observer_worker = Arc::clone(&volume_observer);
+        let volume_library = Arc::clone(&library);
+        let volume_poll = thread::spawn(move || {
+            run_volume_poll_thread(volume_observer_worker, volume_library, volume_stop_worker);
+        });
+
         let quit_flag = Arc::new(AtomicBool::new(false));
         let lifecycle_library = Arc::clone(&library);
 
@@ -520,6 +566,7 @@ impl AppRuntime {
             tray_transport,
             preferences,
             scans: Box::new(scans),
+            volume_observer,
             quit_flag,
             settings: Box::new(settings_store),
             playlists: Box::new(playlist_store),
@@ -545,6 +592,7 @@ impl AppRuntime {
             fidelity: WorkerCell::new(Some(fidelity_stop), fidelity_worker),
             fidelity_inspect: WorkerCell::new(Some(fidelity_inspect_stop), fidelity_inspect_thread),
             fs_forwarder: WorkerCell::new(None, fs_forwarder),
+            volume_poll: WorkerCell::new(Some(volume_stop), volume_poll),
             scan_cancel,
             pass_cancel,
             fingerprint_cancel,
@@ -553,6 +601,43 @@ impl AppRuntime {
         };
 
         Ok((runtime, lifecycle))
+    }
+}
+
+/// How often the volume poll worker drains the observer's change events.
+const VOLUME_POLL_INTERVAL: Duration = Duration::from_secs(1);
+
+/// Longest sleep slice of the volume poll worker before it re-checks its stop
+/// lever, so shutdown joins promptly instead of waiting out the poll interval.
+const VOLUME_POLL_STOP_SLICE: Duration = Duration::from_millis(50);
+
+/// Poll the volume observer for mount/unmount/replace events and apply a fresh
+/// snapshot to the library session when any arrive. The thread starts no
+/// watcher itself and writes no Store rows: it feeds the availability state
+/// machine so readiness and watcher start/stop follow volume transitions.
+fn run_volume_poll_thread(
+    observer: Arc<dyn VolumeObserver>,
+    library: Arc<Mutex<LibrarySession>>,
+    stop: Arc<AtomicBool>,
+) {
+    while !stop.load(Ordering::Relaxed) {
+        if !observer.poll_changes().is_empty() {
+            let snapshot = observer.snapshot();
+            library
+                .lock_or_recover()
+                .library_paths
+                .apply_volume_snapshot(&snapshot);
+        }
+        let mut waited = Duration::ZERO;
+        while waited < VOLUME_POLL_INTERVAL && !stop.load(Ordering::Relaxed) {
+            let remaining = VOLUME_POLL_INTERVAL.saturating_sub(waited);
+            let slice = VOLUME_POLL_STOP_SLICE.min(remaining);
+            if slice.is_zero() {
+                break;
+            }
+            thread::sleep(slice);
+            waited += slice;
+        }
     }
 }
 

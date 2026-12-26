@@ -17,6 +17,7 @@ pub mod fidelity;
 pub mod field_catalog;
 pub mod fingerprint;
 pub mod levels;
+pub mod path_identity;
 pub mod playlist;
 pub mod rule;
 pub mod store;

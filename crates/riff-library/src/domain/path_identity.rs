@@ -134,9 +134,138 @@ pub fn is_within(root_raw: &str, candidate_raw: &str, policy: PathIdentityPolicy
     key_is_within(&root_key, &candidate_key)
 }
 
+/// Replace the root prefix of `raw` with `new_root_raw` when `raw` lies
+/// within `old_root_raw` under `policy` at a component boundary.
+///
+/// Returns `None` when the policy key of `raw` is not within the policy key
+/// of `old_root_raw` (see [`key_is_within`]). Membership is decided through
+/// the policy keys — never a byte prefix or raw equality — so a stored
+/// spelling differing from the root by case or Unicode form on a folding
+/// volume is included, while a sibling such as `m:/music2` is not.
+///
+/// The returned path keeps the raw spelling of the remainder below the root
+/// (`Artist/Track.FLAC`, separators and case untouched); only the matched
+/// root prefix is replaced by `new_root_raw`. Separator runs at the new
+/// boundary collapse to one separator, using the new root's own separator
+/// style when it has one.
+///
+/// This is pure text and policy work: it reads no Store and no filesystem.
+#[must_use]
+pub fn relocate_raw_path(
+    raw: &str,
+    old_root_raw: &str,
+    new_root_raw: &str,
+    policy: PathIdentityPolicy,
+) -> Option<String> {
+    let raw_key = path_key(raw, policy);
+    let old_key = path_key(old_root_raw, policy);
+    if !key_is_within(&old_key, &raw_key) {
+        return None;
+    }
+    // A filesystem-root old root ("/") contains every absolute raw path; its
+    // remainder is the raw path with its leading separator run trimmed.
+    if old_key == "/" {
+        return Some(join_relocated(new_root_raw, raw));
+    }
+    let old_parts = RawPathParts::new(old_root_raw);
+    let raw_parts = RawPathParts::new(raw);
+    if old_parts.components.is_empty() {
+        return (raw_key == old_key).then(|| join_relocated(new_root_raw, ""));
+    }
+    if raw_parts.is_absolute != old_parts.is_absolute {
+        return None;
+    }
+    if raw_parts.components.len() < old_parts.components.len() {
+        return None;
+    }
+    let matches_prefix = raw_parts.components.iter().zip(&old_parts.components).all(
+        |(raw_component, old_component)| {
+            path_key(raw_component, policy) == path_key(old_component, policy)
+        },
+    );
+    if !matches_prefix {
+        return None;
+    }
+    let matched = old_parts.components.len();
+    if raw_parts.components.len() == matched {
+        return Some(join_relocated(new_root_raw, ""));
+    }
+    let boundary = raw_parts.spans[matched - 1].1;
+    Some(join_relocated(new_root_raw, &raw[boundary..]))
+}
+
+/// The raw components of a path (separator runs delimited) with their byte
+/// spans in the original spelling, plus whether the path starts with a
+/// separator.
+struct RawPathParts<'a> {
+    components: Vec<&'a str>,
+    spans: Vec<(usize, usize)>,
+    is_absolute: bool,
+}
+
+impl<'a> RawPathParts<'a> {
+    fn new(raw: &'a str) -> Self {
+        let mut components = Vec::new();
+        let mut spans = Vec::new();
+        let mut start: Option<usize> = None;
+        for (index, ch) in raw.char_indices() {
+            if ch == '/' || ch == '\\' {
+                if let Some(begin) = start.take() {
+                    components.push(&raw[begin..index]);
+                    spans.push((begin, index));
+                }
+            } else if start.is_none() {
+                start = Some(index);
+            }
+        }
+        if let Some(begin) = start {
+            components.push(&raw[begin..]);
+            spans.push((begin, raw.len()));
+        }
+        Self {
+            components,
+            spans,
+            is_absolute: raw.starts_with('/') || raw.starts_with('\\'),
+        }
+    }
+}
+
+/// Join `new_root_raw` and the raw remainder slice with one boundary
+/// separator, preserving the remainder's own spelling below the boundary.
+fn join_relocated(new_root_raw: &str, remainder_raw: &str) -> String {
+    let root = new_root_raw.trim_end_matches(['/', '\\']);
+    let remainder = remainder_raw.trim_start_matches(['/', '\\']);
+    if remainder.is_empty() {
+        if root.is_empty() && new_root_raw.starts_with(['/', '\\']) {
+            return new_root_raw.to_string();
+        }
+        return root.to_string();
+    }
+    let separator = if new_root_raw.ends_with(['/', '\\']) {
+        new_root_raw.chars().last().unwrap_or('/')
+    } else if root.contains('\\') && !root.contains('/') {
+        '\\'
+    } else if root.contains('/') && !root.contains('\\') {
+        '/'
+    } else {
+        remainder_raw
+            .chars()
+            .next()
+            .filter(|ch| *ch == '/' || *ch == '\\')
+            .unwrap_or('/')
+    };
+    let mut result = String::with_capacity(root.len() + remainder.len() + 1);
+    result.push_str(root);
+    result.push(separator);
+    result.push_str(remainder);
+    result
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{PathIdentityPolicy, is_within, key_is_within, key_prefix_range, path_key};
+    use super::{
+        PathIdentityPolicy, is_within, key_is_within, key_prefix_range, path_key, relocate_raw_path,
+    };
 
     const EXACT: PathIdentityPolicy = PathIdentityPolicy::DEFAULT;
     const CASE_INSENSITIVE: PathIdentityPolicy = PathIdentityPolicy {
@@ -702,6 +831,146 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one table-driven test covers every relocation case at the pure seam"
+    )]
+    fn relocate_raw_path_replaces_only_the_root_prefix_at_a_component_boundary() {
+        let cases: &[(&str, &str, &str, PathIdentityPolicy, Option<&str>)] = &[
+            (
+                "M:\\music\\Artist\\Track.flac",
+                "M:\\music",
+                "N:\\music",
+                CASE_INSENSITIVE,
+                Some("N:\\music\\Artist\\Track.flac"),
+            ),
+            (
+                "m:\\MUSIC\\Artist\\Track.FLAC",
+                "M:\\music",
+                "N:\\music",
+                CASE_INSENSITIVE,
+                Some("N:\\music\\Artist\\Track.FLAC"),
+            ),
+            (
+                "/Volumes/Old/music/Artist/File.flac",
+                "/Volumes/Old/music",
+                "/Volumes/New/music",
+                EXACT,
+                Some("/Volumes/New/music/Artist/File.flac"),
+            ),
+            // Unicode-equivalent root spelling; the raw remainder spelling survives.
+            (
+                "/Volumes/Cafe\u{0301}/music/Artist/Caf\u{00e9}.flac",
+                "/Volumes/Caf\u{00e9}/music",
+                "/Volumes/New/music",
+                NORMALIZING,
+                Some("/Volumes/New/music/Artist/Caf\u{00e9}.flac"),
+            ),
+            // The root itself and a trailing-separator spelling map to the new root.
+            (
+                "M:\\music",
+                "M:\\music",
+                "N:\\music",
+                CASE_INSENSITIVE,
+                Some("N:\\music"),
+            ),
+            (
+                "M:\\music\\",
+                "M:\\music",
+                "N:\\music",
+                CASE_INSENSITIVE,
+                Some("N:\\music"),
+            ),
+            // A sibling sharing a byte prefix is not inside the root.
+            (
+                "M:\\music2\\Track.flac",
+                "M:\\music",
+                "N:\\music",
+                CASE_INSENSITIVE,
+                None,
+            ),
+            // Case-sensitive policies keep case as part of the comparison.
+            (
+                "M:\\music\\A.flac",
+                "M:\\music",
+                "N:\\music",
+                EXACT,
+                Some("N:\\music\\A.flac"),
+            ),
+            ("m:\\music\\A.flac", "M:\\music", "N:\\music", EXACT, None),
+            (
+                "M:\\Music\\A.flac",
+                "M:\\music",
+                "N:\\music",
+                CASE_INSENSITIVE,
+                Some("N:\\music\\A.flac"),
+            ),
+            (
+                "M:\\music\\a.flac",
+                "M:\\music",
+                "N:\\music",
+                EXACT,
+                Some("N:\\music\\a.flac"),
+            ),
+            // Drive root relocation keeps one separator.
+            (
+                "M:\\Artist\\Track.flac",
+                "M:\\",
+                "N:\\",
+                CASE_INSENSITIVE,
+                Some("N:\\Artist\\Track.flac"),
+            ),
+            // Unix filesystem root.
+            (
+                "/mnt/usb/Artist/Track.flac",
+                "/",
+                "/media/new",
+                EXACT,
+                Some("/media/new/mnt/usb/Artist/Track.flac"),
+            ),
+            // Repeated separators collapse.
+            (
+                "//Volumes//Old//music//a.flac",
+                "/Volumes/Old/music",
+                "/Volumes/New/music",
+                EXACT,
+                Some("/Volumes/New/music/a.flac"),
+            ),
+            // A trailing separator on the new root does not double the boundary.
+            (
+                "/Volumes/Old/music/a.flac",
+                "/Volumes/Old/music",
+                "/Volumes/New/music/",
+                EXACT,
+                Some("/Volumes/New/music/a.flac"),
+            ),
+            // A drive-root new root with a trailing separator keeps it.
+            (
+                "M:\\music\\a.flac",
+                "M:\\music",
+                "N:\\",
+                CASE_INSENSITIVE,
+                Some("N:\\a.flac"),
+            ),
+            // Outside any old root.
+            (
+                "/Volumes/Old/music/a.flac",
+                "/Volumes/Other",
+                "/Volumes/New",
+                EXACT,
+                None,
+            ),
+        ];
+        for (raw, old_root, new_root, policy, expected) in cases {
+            assert_eq!(
+                relocate_raw_path(raw, old_root, new_root, *policy).as_deref(),
+                *expected,
+                "raw {raw:?}, old {old_root:?}, new {new_root:?}, policy {policy:?}"
+            );
         }
     }
 }

@@ -137,6 +137,15 @@ fn changing_the_locale_at_runtime_rerenders_the_probe() {
     app.press("id:switch-pl")
         .expect("the switch button presses");
     crate::wait_text(&mut app, "id:locale-version", "Wersja");
+    assert_eq!(
+        crate::text_of(&app, "id:plural-one"),
+        "1 utwór w /muzyka",
+        "the plural helper follows a runtime locale change too"
+    );
+    assert_eq!(
+        crate::text_of(&app, "id:plural-many"),
+        "5 utworów w /muzyka"
+    );
 }
 
 #[test]

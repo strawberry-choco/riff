@@ -796,7 +796,7 @@ fn failed_row_shows_the_stored_reason_without_rows_or_automatic_retry() {
     wait_text(
         &mut app,
         "id:fidelity-failed-reason",
-        "decode failed: unsupported header",
+        "Fidelity error: decode failed: unsupported header",
     );
     wait_text(&mut app, "id:fidelity-track-title", "Probe Alpha");
     assert_eq!(row_count(&app), 0, "Failed shows no measured rows");
@@ -924,7 +924,7 @@ fn failed_analysis_shows_the_formatter_sentence_alongside_the_stored_reason() {
     wait_text(
         &mut app,
         "id:fidelity-failed-reason",
-        "decode failed: unsupported header",
+        "Fidelity error: decode failed: unsupported header",
     );
     assert_eq!(row_count(&app), 0, "Failed shows no measured rows");
 }
@@ -1125,7 +1125,7 @@ fn a_worker_report_settles_analyzing_with_its_failure_reason() {
     wait_text(
         &mut app,
         "id:fidelity-failed-reason",
-        "Track is no longer in the Library",
+        "Fidelity error: Track is no longer in the Library",
     );
     assert_eq!(
         row_count(&app),
@@ -1164,7 +1164,7 @@ fn an_earlier_tracks_report_does_not_settle_or_fail_a_later_track() {
     wait_text(
         &mut app,
         "id:fidelity-failed-reason",
-        "Track is no longer in the Library",
+        "Fidelity error: Track is no longer in the Library",
     );
     assert_eq!(
         row_count(&app),

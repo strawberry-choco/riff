@@ -24,7 +24,7 @@ use crate::bridge::UiModel;
 use crate::bridge::pump::TagBatch;
 use crate::bridge::state::UiState;
 use crate::components::button::{self, Density, Weight};
-use crate::i18n::{tr_args, tr_plural};
+use crate::i18n::tr_plural;
 use crate::model::{TAG_FIELDS, TagDraft, TagEditTarget};
 use crate::theme::Palette;
 use crate::theme::icons::{Icon, icon};

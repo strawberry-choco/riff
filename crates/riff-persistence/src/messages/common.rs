@@ -31,6 +31,31 @@ key_enum! {
         /// A placeholder-only body for text that is entirely opaque detail.
         DetailOnly => "common.notice.detail_only",
 
+        /// A metadata read failure; `detail` is opaque third-party text.
+        MetadataReadError => "common.error.metadata_read",
+        /// A metadata write failure; `detail` is opaque third-party text.
+        MetadataWriteError => "common.error.metadata_write",
+        /// A cover load failure; `detail` is opaque third-party text.
+        CoverLoadError => "common.error.cover_load",
+        /// A loudness measurement failure; `detail` is opaque third-party text.
+        LoudnessError => "common.error.loudness",
+        /// A Fidelity analysis failure; `detail` is opaque third-party text.
+        FidelityError => "common.error.fidelity",
+        /// A fingerprint failure; `detail` is opaque third-party text.
+        FingerprintError => "common.error.fingerprint",
+        /// A filesystem IO failure; `detail` is opaque third-party text.
+        IoError => "common.error.io",
+        /// A decoder failure; `detail` is opaque third-party text.
+        DecodeError => "common.error.decode",
+        /// An audio output failure; `detail` is opaque third-party text.
+        AudioOutputError => "common.error.audio_output",
+        /// A track lookup that found nothing; `detail` names the track.
+        TrackNotFound => "common.error.track_not_found",
+        /// A store operation failure; `detail` is opaque third-party text.
+        InvalidOperation => "common.error.invalid_operation",
+        /// A tag edit whose track left the Library before the save landed.
+        TrackNoLongerInLibrary => "common.error.track_no_longer_in_library",
+
         /// The scan-complete toast title.
         ScanCompleteTitle => "common.scan.complete_title",
         /// The scan-complete toast body; `count` tracks were found at `path`.

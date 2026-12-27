@@ -1697,11 +1697,12 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
                 riff_backend::app::tag_edit_service::TagEditOutcome::Saved => {
                     cache.tag.saved += 1;
                 }
-                riff_backend::app::tag_edit_service::TagEditOutcome::Failed { reason } => {
-                    cache
-                        .tag
-                        .failures
-                        .push(format!("{}: {reason}", path_label(path.as_ref())));
+                riff_backend::app::tag_edit_service::TagEditOutcome::Failed { message } => {
+                    cache.tag.failures.push(format!(
+                        "{}: {}",
+                        path_label(path.as_ref()),
+                        crate::i18n::error_text(&message)
+                    ));
                 }
             }
         }

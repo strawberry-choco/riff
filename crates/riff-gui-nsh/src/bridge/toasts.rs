@@ -194,9 +194,7 @@ pub(crate) fn notice_parts_in(
 /// The one-line sentence an OS notification shows for a typed notice.
 pub fn notice_text(notice: &NoticePayload) -> String {
     match notice {
-        NoticePayload::PlaybackError { message, .. } => {
-            tr_args(message.key, &[("detail", message.detail.clone())])
-        }
+        NoticePayload::PlaybackError { message, .. } => crate::i18n::error_text(message),
         NoticePayload::Keyed { message, .. } => message_text(message),
     }
 }

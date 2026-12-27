@@ -18,7 +18,7 @@ use std::fmt::Display;
 use std::sync::LazyLock;
 
 use icu_locale_core::Locale as IcuLocale;
-use icu_plurals::{PluralCategory, PluralRules};
+use icu_plurals::{PluralCategory, PluralRules, PluralRulesOptions};
 use nsh_core::i18n::Translations;
 
 /// Every compiled dictionary file as `(locale, namespace, json)`.
@@ -203,8 +203,8 @@ fn plural_category(locale: &str, count: u64) -> PluralCategory {
 
 fn build_rules(locale: &str) -> PluralRules {
     let locale = IcuLocale::try_from_str(locale).unwrap_or_else(|_| english_locale());
-    PluralRules::try_new(locale.into(), Default::default()).unwrap_or_else(|_| {
-        PluralRules::try_new(english_locale().into(), Default::default())
+    PluralRules::try_new(locale.into(), PluralRulesOptions::default()).unwrap_or_else(|_| {
+        PluralRules::try_new(english_locale().into(), PluralRulesOptions::default())
             .expect("English plural rules are compiled into icu_plurals")
     })
 }

@@ -10,9 +10,14 @@
 # tests (crates/*/tests/** sit outside `src/**`).
 #
 # Test code inside a source file is exempt: an inline `#[cfg(test)]` module.
-# The matcher accepts every attribute shape above the module — `#[cfg(test)]`
-# alone, preceded or followed by other attributes — by looking for the
-# `#[cfg(test)]` attribute item among the module's preceding siblings.
+# Only a bare `#[cfg(test)]` attribute directly attached to the module is
+# exempt (possibly accompanied by other attributes directly above the module,
+# with nothing but attribute items between `#[cfg(test)]` and the `mod`);
+# `#[cfg(all(test, ...))]` / `#[cfg(any(test, feature = ...))]` are NOT exempt,
+# and a `#[cfg(test)]` on an earlier item in the file does not exempt a later
+# production module. `stopBy: {not: attribute_item}` stops the backward
+# sibling walk at the first non-attribute sibling, so the `#[cfg(test)]` must
+# belong to the module's own attribute list.
 id: no-raw-mutex-lock
 language: Rust
 severity: error
@@ -48,5 +53,7 @@ rule:
       follows:
         kind: attribute_item
         regex: 'cfg\s*\(\s*test\s*\)'
-        stopBy: end
+        stopBy:
+          not:
+            kind: attribute_item
       stopBy: end

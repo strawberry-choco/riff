@@ -93,7 +93,7 @@ cargo run --release -p riff-backend --example perf -- run --profile smoke  # man
 
 ## Config Files
 
-`clippy.toml` configures Clippy (msrv, tool-level options). Lint levels are set in the root `Cargo.toml` under `[workspace.lints.clippy]` (pedantic with selected allowances) and `[workspace.lints.rustdoc]` (`private_intra_doc_links` allowed), inherited by every crate via `[lints] workspace = true`. The nsh frontend's app metadata lives in `crates/riff-gui-nsh/nsh.json`, and its `nsh_base` theme file in `crates/riff-gui-nsh/theme.json` (ADR 0022). CI config is `.github/workflows/ci.yml`; no `rustfmt.toml` (defaults apply). Architecture rules live in `docs/technical/architecture.md`. Feature statuses live in `docs/product/features.md`. The full documentation index is in `docs/README.md`.
+`clippy.toml` configures Clippy (msrv, tool-level options). Lint levels are set in the root `Cargo.toml` under `[workspace.lints.clippy]` (pedantic with selected allowances) and `[workspace.lints.rustdoc]` (`private_intra_doc_links` allowed), inherited by every crate via `[lints] workspace = true` except `crates/riff-gui-nsh` and `crates/riff-infra`, which hand-mirror the table (Cargo forbids `workspace = true` alongside crate overrides); whenever `[workspace.lints]` changes, the mirrored tables in those two manifests must be updated in the same change. The nsh frontend's app metadata lives in `crates/riff-gui-nsh/nsh.json`, and its `nsh_base` theme file in `crates/riff-gui-nsh/theme.json` (ADR 0022). CI config is `.github/workflows/ci.yml`; no `rustfmt.toml` (defaults apply). Architecture rules live in `docs/technical/architecture.md`. Feature statuses live in `docs/product/features.md`. The full documentation index is in `docs/README.md`.
 
 ## Domain docs
 

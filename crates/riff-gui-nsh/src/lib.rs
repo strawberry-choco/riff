@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! The riff frontend on nsh: the `riff` binary, the workspace's one frontend
 //! since the egui crates were deleted at N15 (ADR 0022).
 
@@ -14,7 +15,6 @@
     clippy::large_types_passed_by_value,
     reason = "UiState is a Copy bundle of signal handles, not data; a reference would outlive every closure that renders from it"
 )]
-#![forbid(unsafe_code)]
 //!
 //! N2 ports the design system: [`theme`] carries the palette, tokens,
 //! fonts and icons ported from `crates/riff-gui-theme/src/theme.rs`, and
@@ -60,13 +60,18 @@ const THEME_JSON: &str = include_str!("../theme.json");
 /// default tokens instead of panicking: the file is committed beside this
 /// crate and a scaffold test parses it, so a failure here is a mistake in
 /// the committed file, not runtime input.
+///
+/// `tokens_of(None)` cannot fail in nsh 0.11.1 (it returns the default
+/// theme's tokens), so the `Err` arm here is defensive only.
 #[must_use]
 pub fn theme_tokens() -> Tokens {
     match nsh_base::tokens_of(Some(THEME_JSON)) {
         Ok(tokens) => tokens,
         Err(e) => {
             tracing::warn!("theme.json did not parse, using nsh defaults: {e}");
-            nsh_base::tokens_of(None).unwrap_or_default()
+            // `tokens_of(None)` cannot fail in nsh 0.11.1; the fallback is
+            // defensive only.
+            nsh_base::tokens_of(None).unwrap_or_else(|_| Tokens::default())
         }
     }
 }

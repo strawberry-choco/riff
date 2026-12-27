@@ -1,7 +1,8 @@
 # Integration-test crate for the riff workspace (split layout).
 #
-# NOTE: this crate deliberately does NOT inherit `[lints] workspace = true`,
-# even though every other member does. Do not "fix" the apparent omission.
+# NOTE: this crate deliberately does NOT inherit `[lints] workspace = true`
+# (most members do; riff-gui-nsh and riff-infra hand-mirror the table with
+# crate overrides). Do not "fix" the apparent omission.
 # The workspace sets clippy's pedantic group, which targets library code;
 # this crate is fixtures, mocks and helpers, where pedantic fires on
 # intended shapes (multi-arming loops, 200-line test bodies, short local

@@ -33,15 +33,18 @@ use nsh_platform_windows as platform;
 
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 fn main() -> impl std::process::Termination {
-    if let Err(e) = color_eyre::install() {
-        tracing::error!("Fatal: cannot install the color_eyre error handler: {e}");
-        std::process::exit(1);
-    }
     // One logging install: `fmt::init()` already installs the `log` bridge
     // (tracing-subscriber's default `tracing-log` feature), so nsh's `log`
     // records reach the same subscriber. A second `LogTracer::init()` panics
     // at startup.
     tracing_subscriber::fmt::init();
+    // Install the error handler after the subscriber so a failure can be
+    // logged and actually reach stderr (the install itself does not need the
+    // subscriber).
+    if let Err(e) = color_eyre::install() {
+        tracing::error!("Fatal: cannot install the color_eyre error handler: {e}");
+        std::process::exit(1);
+    }
 
     // Resolve the Application Store before anything opens it, and create its
     // directory: the app component spawns the runtime over exactly this

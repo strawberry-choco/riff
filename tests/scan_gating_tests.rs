@@ -23,6 +23,7 @@ use riff_backend::app::traits::{
     VolumeObserver,
 };
 use riff_infra::store::SqliteStore;
+use riff_library::app::cancel_token::CancelToken;
 use riff_library::app::decode_lane::DecodeLane;
 use riff_library::app::errors::LibraryError;
 use riff_library::app::fidelity_pass::{FidelityCommand, FidelityPass};
@@ -32,6 +33,7 @@ use riff_library::app::traits::{
     AudioFingerprinter, FidelityAnalyzer, FidelitySourceStamps, FingerprintOutcome,
     LoudnessAnalyzer, RootAvailability, TrackAnalysis, TrackLoudness,
 };
+use riff_library::app::work_budget::{LoadProfile, WorkBudget};
 use riff_library::test_support::{AlwaysAvailable, FakeVolumeObserver};
 use riff_persistence::path_identity::PathIdentityPolicy;
 use riff_persistence::store::{
@@ -299,7 +301,7 @@ fn unavailable_removable_root_keeps_tracks_visible_and_gates_scan_and_passes() {
     // The analysis passes skip the unavailable Track without failures.
     let (loudness, loudness_calls) = counting_loudness();
     let mut replaygain = ReplayGainPass::new(
-        Box::new(loudness),
+        Arc::new(loudness),
         Box::new(store.clone()),
         Box::new(store.clone()),
         Arc::clone(&availability),
@@ -310,8 +312,9 @@ fn unavailable_removable_root_keeps_tracks_visible_and_gates_scan_and_passes() {
             album_values: false,
             force: false,
         },
-        &AtomicBool::new(false),
-        |_, _| {},
+        &CancelToken::new(),
+        &WorkBudget::with_cores(LoadProfile::Light, 1),
+        &mut |_, _| {},
     );
     assert_eq!(replaygain_report.measured, 0);
     assert_eq!(replaygain_report.failed, 0);
@@ -347,8 +350,9 @@ fn unavailable_removable_root_keeps_tracks_visible_and_gates_scan_and_passes() {
     );
     let fidelity_targeted = fidelity.run(
         &FidelityCommand::Track(TrackId(TRACK_PATH.to_string())),
-        &AtomicBool::new(false),
-        |_, _| {},
+        &CancelToken::new(),
+        &WorkBudget::with_cores(LoadProfile::Light, 1),
+        &mut |_, _| {},
     );
     assert_eq!(fidelity_targeted.analyzed, 0);
     assert_eq!(fidelity_targeted.failed, 0);
@@ -362,8 +366,9 @@ fn unavailable_removable_root_keeps_tracks_visible_and_gates_scan_and_passes() {
     );
     let fidelity_wide = fidelity.run(
         &FidelityCommand::LibraryWide { force: false },
-        &AtomicBool::new(false),
-        |_, _| {},
+        &CancelToken::new(),
+        &WorkBudget::with_cores(LoadProfile::Light, 1),
+        &mut |_, _| {},
     );
     assert_eq!(fidelity_wide.analyzed, 0);
     assert_eq!(fidelity_wide.failed, 0);

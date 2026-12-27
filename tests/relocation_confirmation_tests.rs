@@ -2420,7 +2420,7 @@ fn settings_relocation_preview_shows_counts_collisions_and_cancel_is_inert() {
     wait_screen_text(&mut app, "Duplicate edges: 1");
     wait_screen_text(
         &mut app,
-        "Missing files: 1 destination path(s) not found on disk",
+        "Missing files: 1 destination path not found on disk",
     );
     assert_eq!(
         app.screen()

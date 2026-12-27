@@ -1,0 +1,15 @@
+{
+  "settings.about.bundled": "Wbudowane",
+  "settings.about.bundled_value": "Inter, ikony Lucide, nsh",
+  "settings.about.help": "Pomoc",
+  "settings.about.keyboard_shortcuts": "Skróty klawiszowe",
+  "settings.about.license": "Licencja",
+  "settings.about.license_name": "Apache-2.0",
+  "settings.about.local_first": "Lokalny odtwarzacz muzyki: Twoja biblioteka, playlisty i ustawienia pozostają na tym komputerze.",
+  "settings.about.offline": "riff działa offline. Nic z Twojego słuchania nie opuszcza tego komputera.",
+  "settings.about.open_license": "Otwórz licencję Apache-2.0",
+  "settings.about.privacy": "Prywatność",
+  "settings.about.shortcuts_hint": "Ta sama instrukcja otwiera się klawiszem F1 lub znakiem ? w dowolnym miejscu riff.",
+  "settings.about.this_build": "Ta kompilacja",
+  "settings.about.version": "Wersja"
+}

@@ -72,7 +72,7 @@ external_allow = ["crossbeam-channel", "tracing"]
 name = "i18n"
 crates = ["riff-i18n"]
 may_depend_on = []
-external_allow = ["nsh-core", "serde_json"]
+external_allow = ["icu_locale_core", "icu_plurals", "nsh-core", "serde_json"]
 
 [[layer]]
 name = "frontend"

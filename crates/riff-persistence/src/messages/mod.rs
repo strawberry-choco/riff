@@ -13,42 +13,118 @@
 /// Defines a namespace key enum whose variants each carry their dotted
 /// dictionary key string.
 ///
-/// The variant cannot exist without its key string, so the code-side key set
-/// is always total and duplicate-checkable.
+/// A variant marked `@plural` names a plural family: its dictionary keys are
+/// `base.zero`, `base.one`, `base.two`, `base.few`, `base.many` and
+/// `base.other`. [`Self::dictionary_keys`] expands it; [`Self::as_str`] keeps
+/// returning the base. The variant cannot exist without its key string, so
+/// the code-side key set is always total and duplicate-checkable.
 macro_rules! key_enum {
     (
         $(#[$meta:meta])*
         pub enum $name:ident {
-            $(
-                $(#[$variant_meta:meta])*
-                $variant:ident => $key:literal,
-            )*
+            $($entries:tt)*
         }
     ) => {
-        $(#[$meta])*
+        key_enum!(@collect $name [] [] [] [] $($entries)*);
+    };
+
+    // Collect a plain variant.
+    (
+        @collect $name:ident
+        [$($declared:tt)*]
+        [$($all:tt)*]
+        [$($as_arms:tt)*]
+        [$($plural_arms:tt)*]
+        $(#[$variant_meta:meta])*
+        $variant:ident => $key:literal,
+        $($rest:tt)*
+    ) => {
+        key_enum!(
+            @collect $name
+            [$($declared)* $(#[$variant_meta])* $variant,]
+            [$($all)* Self::$variant,]
+            [$($as_arms)* Self::$variant => $key,]
+            [$($plural_arms)* Self::$variant => false,]
+            $($rest)*
+        );
+    };
+
+    // Collect a plural-family variant.
+    (
+        @collect $name:ident
+        [$($declared:tt)*]
+        [$($all:tt)*]
+        [$($as_arms:tt)*]
+        [$($plural_arms:tt)*]
+        $(#[$variant_meta:meta])*
+        @plural $variant:ident => $key:literal,
+        $($rest:tt)*
+    ) => {
+        key_enum!(
+            @collect $name
+            [$($declared)* $(#[$variant_meta])* $variant,]
+            [$($all)* Self::$variant,]
+            [$($as_arms)* Self::$variant => $key,]
+            [$($plural_arms)* Self::$variant => true,]
+            $($rest)*
+        );
+    };
+
+    // Emit the enum and its methods.
+    (
+        @collect $name:ident
+        [$($declared:tt)*]
+        [$($all:tt)*]
+        [$($as_arms:tt)*]
+        [$($plural_arms:tt)*]
+    ) => {
         #[allow(
             clippy::enum_variant_names,
             reason = "key variants are grouped by namespace or page prefix at call sites"
         )]
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
         pub enum $name {
-            $(
-                $(#[$variant_meta])*
-                $variant,
-            )*
+            $($declared)*
         }
 
         impl $name {
             /// Every variant in this namespace, in declaration order.
-            pub const ALL: &'static [Self] = &[
-                $(Self::$variant,)*
-            ];
+            pub const ALL: &'static [Self] = &[$($all)*];
 
             /// The dotted dictionary key this variant names.
+            ///
+            /// For a plural family this is the base key without a category
+            /// suffix; [`Self::dictionary_keys`] expands the six entries.
             #[must_use]
             pub const fn as_str(self) -> &'static str {
                 match self {
-                    $(Self::$variant => $key,)*
+                    $($as_arms)*
+                }
+            }
+
+            /// Whether this key names a plural family.
+            #[must_use]
+            pub const fn is_plural(self) -> bool {
+                match self {
+                    $($plural_arms)*
+                }
+            }
+
+            /// Every dictionary key this variant covers, in category order.
+            ///
+            /// A plain key covers itself; a plural family covers its six
+            /// `base.<category>` entries.
+            #[must_use]
+            pub fn dictionary_keys(self) -> Vec<String> {
+                const SUFFIXES: [&str; 6] = [".zero", ".one", ".two", ".few", ".many", ".other"];
+                let base = self.as_str();
+                if self.is_plural() {
+                    SUFFIXES
+                        .iter()
+                        .map(|suffix| format!("{base}{suffix}"))
+                        .collect()
+                } else {
+                    vec![base.to_owned()]
                 }
             }
         }
@@ -84,11 +160,34 @@ impl From<SettingsKey> for Key {
 
 impl Key {
     /// The dotted dictionary key this variant names.
+    ///
+    /// For a plural family this is the base key without a category suffix.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Common(key) => key.as_str(),
             Self::Settings(key) => key.as_str(),
+        }
+    }
+
+    /// Whether this key names a plural family.
+    #[must_use]
+    pub const fn is_plural(self) -> bool {
+        match self {
+            Self::Common(key) => key.is_plural(),
+            Self::Settings(key) => key.is_plural(),
+        }
+    }
+
+    /// Every dictionary key this variant covers, in category order.
+    ///
+    /// A plain key covers itself; a plural family covers its six
+    /// `base.<category>` entries.
+    #[must_use]
+    pub fn dictionary_keys(self) -> Vec<String> {
+        match self {
+            Self::Common(key) => key.dictionary_keys(),
+            Self::Settings(key) => key.dictionary_keys(),
         }
     }
 
@@ -114,6 +213,8 @@ impl Key {
 pub struct Message {
     /// The dictionary key to render.
     pub key: Key,
+    /// The counted fact when the key is a plural family.
+    pub count: Option<u64>,
     /// Named `%{name}` arguments to substitute when rendering.
     pub args: Vec<(&'static str, String)>,
 }
@@ -124,6 +225,20 @@ impl Message {
     pub fn new(key: impl Into<Key>) -> Self {
         Self {
             key: key.into(),
+            count: None,
+            args: Vec::new(),
+        }
+    }
+
+    /// A plural-family message rendered from `count`.
+    ///
+    /// The frontend picks the active language's ICU category for `count`;
+    /// `%{count}` is supplied automatically.
+    #[must_use]
+    pub fn plural(key: impl Into<Key>, count: u64) -> Self {
+        Self {
+            key: key.into(),
+            count: Some(count),
             args: Vec::new(),
         }
     }

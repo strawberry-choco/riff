@@ -41,8 +41,7 @@ pub(crate) fn scan_outcome_event(outcome: &ScanOutcome) -> Option<ToastEvent> {
             severity: NoticeSeverity::Success,
             title: CommonKey::ScanCompleteTitle.into(),
             body: ToastBody::Message(
-                Message::new(CommonKey::ScanCompleteBody)
-                    .arg("tracks", total_files.to_string())
+                Message::plural(CommonKey::ScanCompleteBody, *total_files as u64)
                     .arg("path", path.display().to_string()),
             ),
         }),

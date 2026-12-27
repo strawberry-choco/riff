@@ -33,8 +33,8 @@ key_enum! {
 
         /// The scan-complete toast title.
         ScanCompleteTitle => "common.scan.complete_title",
-        /// The scan-complete toast body; `tracks` is counted (ticket 04).
-        ScanCompleteBody => "common.scan.complete_body",
+        /// The scan-complete toast body; `count` tracks were found at `path`.
+        @plural ScanCompleteBody => "common.scan.complete_body",
         /// The scan-failed toast title.
         ScanFailedTitle => "common.scan.failed_title",
         /// The scan-failed toast body; `reason` is opaque detail.
@@ -44,8 +44,8 @@ key_enum! {
         AnalysisClearFailed => "common.analysis.clear_failed",
         /// The clear-analysis line when the folder held nothing to clear.
         AnalysisNothingToClear => "common.analysis.nothing_to_clear",
-        /// The clear-analysis success line; `tracks` and `bytes` are counted
-        /// (ticket 04).
+        /// The clear-analysis success line; `tracks` and `bytes` are rendered
+        /// plural fragments.
         AnalysisCleared => "common.analysis.cleared",
         /// The clear-analysis toast title.
         AnalysisClearedTitle => "common.analysis.cleared_title",
@@ -59,54 +59,50 @@ key_enum! {
 
         /// The `ReplayGain` pass toast title.
         ReplayGainCompleteTitle => "common.replaygain.complete_title",
-        /// The `ReplayGain` pass toast body; `analyzed` and `skipped` are counted
-        /// (ticket 04).
+        /// The `ReplayGain` pass toast body; `analyzed` and `skipped` are
+        /// rendered plural fragments.
         ReplayGainCompleteBody => "common.replaygain.complete_body",
-        /// The `ReplayGain` pass status line; all three facts are counted
-        /// (ticket 04).
+        /// The `ReplayGain` pass status line; all three facts are rendered
+        /// plural fragments.
         ReplayGainPassStatus => "common.replaygain.pass_status",
 
         /// The Fidelity pass toast title.
         FidelityCompleteTitle => "common.fidelity.complete_title",
-        /// The Fidelity pass toast body; `analyzed` and `failed` are counted
-        /// (ticket 04).
+        /// The Fidelity pass toast body; `analyzed` and `failed` are rendered
+        /// plural fragments.
         FidelityCompleteBody => "common.fidelity.complete_body",
-        /// The Fidelity pass status line; all three facts are counted
-        /// (ticket 04).
+        /// The Fidelity pass status line; all three facts are rendered plural
+        /// fragments.
         FidelityPassStatus => "common.fidelity.pass_status",
 
         /// The fingerprint pass toast title.
         FingerprintCompleteTitle => "common.fingerprint.complete_title",
-        /// The fingerprint pass toast body; every count is counted (ticket 04).
+        /// The fingerprint pass toast body; every count is a rendered plural
+        /// fragment.
         FingerprintCompleteBody => "common.fingerprint.complete_body",
-        /// The fingerprint pass status line; the counts are counted (ticket 04).
+        /// The fingerprint pass status line; the counts are rendered plural
+        /// fragments.
         FingerprintPassStatus => "common.fingerprint.pass_status",
-        /// The fingerprint pass's pending-match suffix; `count` is counted
-        /// (ticket 04).
-        FingerprintPendingMatch => "common.fingerprint.pending_match",
+        /// The fingerprint pass's pending-match suffix; `count` is counted.
+        @plural FingerprintPendingMatch => "common.fingerprint.pending_match",
 
         /// The tag-save success toast title.
         TagsSavedTitle => "common.tags.saved_title",
         /// The tag-save failure toast title.
         TagsNotSavedTitle => "common.tags.not_saved_title",
-        /// The tag-save success body for one file.
-        TagsSavedFileOne => "common.tags.saved_file_one",
-        /// The tag-save success body; `count` is counted (ticket 04).
-        TagsSavedFiles => "common.tags.saved_files",
         /// The settled tag status line for one saved track.
         TagsSavedStatus => "common.tags.saved_status",
         /// The settled tag status line for several saved tracks; `count` is
-        /// counted (ticket 04).
-        TagsSavedTracks => "common.tags.saved_tracks",
-        /// The tag status line with failures; `saved` and `count` are counted
-        /// (ticket 04), `failures` is opaque detail.
+        /// counted.
+        @plural TagsSavedTracks => "common.tags.saved_tracks",
+        /// The tag status line with failures; `saved` and `failed` are rendered
+        /// plural fragments, `failures` is opaque detail.
         TagsSavedFailed => "common.tags.saved_failed",
-        /// The tag-save progress line; `done` and `total` are counted
-        /// (ticket 04).
-        TagsSaving => "common.tags.saving",
-        /// The tag editor's submit progress line; `count` is counted
-        /// (ticket 04).
-        TagsSavingCount => "common.tags.saving_count",
+        /// The tag-save progress line; `done` and `total` are plain arguments
+        /// around the counted `total`.
+        @plural TagsSaving => "common.tags.saving",
+        /// The tag editor's submit progress line; `count` is counted.
+        @plural TagsSavingCount => "common.tags.saving_count",
         /// A failed tag outcome whose request named no path.
         TagsUnknownFile => "common.tags.unknown_file",
 
@@ -115,16 +111,55 @@ key_enum! {
         /// The ": %{detail}" suffix appended to a failed status line.
         DetailSuffix => "common.status.detail_suffix",
 
-        /// One track, singular.
-        TrackOne => "common.count.track_one",
-        /// Tracks; `count` is counted (ticket 04).
-        TrackMany => "common.count.track_many",
+        /// A track count: `%{count} track` in the singular, plural otherwise.
+        @plural TrackCount => "common.count.track",
+        /// An album count: `%{count} album` in the singular, plural otherwise.
+        @plural AlbumCount => "common.count.album",
+        /// A file count: `%{count} file` in the singular, plural otherwise.
+        @plural FileCount => "common.count.file",
 
         /// A byte count in megabytes; `value` carries the formatted number.
         Megabytes => "common.bytes.megabytes",
         /// A byte count in kilobytes; `value` carries the formatted number.
         Kilobytes => "common.bytes.kilobytes",
-        /// A byte count below a kibibyte; `count` is counted (ticket 04).
-        Bytes => "common.bytes.bytes",
+        /// A byte count below a kibibyte; `count` is counted.
+        @plural Bytes => "common.bytes.bytes",
+
+        /// `%{count} analyzed` as a toast fragment.
+        @plural AnalyzedCount => "common.count.analyzed",
+        /// `%{count} skipped` as a toast fragment.
+        @plural SkippedCount => "common.count.skipped",
+        /// `%{count} failed` as a toast fragment.
+        @plural FailedCount => "common.count.failed",
+        /// `%{count} ready` as a toast fragment.
+        @plural ReadyCount => "common.count.ready",
+        /// `%{count} too short` as a toast fragment.
+        @plural TooShortCount => "common.count.too_short",
+        /// `%{count} unreadable` as a toast fragment.
+        @plural UnreadableCount => "common.count.unreadable",
+        /// `Saved %{count}` as a toast fragment.
+        @plural SavedCount => "common.count.saved",
+        /// `analyzed %{count}` as a pass-status fragment.
+        @plural AnalyzedBefore => "common.fragment.analyzed",
+        /// `skipped %{count}` as a pass-status fragment.
+        @plural SkippedBefore => "common.fragment.skipped",
+        /// `failed %{count}` as a pass-status fragment.
+        @plural FailedBefore => "common.fragment.failed",
+        /// `measured %{count}` as a pass-status fragment.
+        @plural MeasuredBefore => "common.fragment.measured",
+
+        /// The relative-age line for a stamp less than a minute old.
+        AgeJustNow => "common.age.just_now",
+        /// The relative-age line for a missing stamp.
+        AgeNever => "common.age.never",
+        /// Minutes ago; `count` is counted.
+        @plural AgeMinutes => "common.age.minutes",
+        /// Hours ago; `count` is counted.
+        @plural AgeHours => "common.age.hours",
+        /// Days ago; `count` is counted.
+        @plural AgeDays => "common.age.days",
+
+        /// The relocation preview's missing-files line; `count` is counted.
+        @plural MissingFiles => "common.relocation.missing_files",
     }
 }

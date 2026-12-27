@@ -1650,17 +1650,32 @@ mod tests {
     fn relative_time_reads_in_the_pages_unit_steps() {
         let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
         let at = |secs| Some(now - Duration::from_secs(secs));
-        assert_eq!(crate::model::relative_age(at(59), now), "just now");
-        assert_eq!(crate::model::relative_age(at(60), now), "1 minute ago");
-        assert_eq!(crate::model::relative_age(at(120), now), "2 minutes ago");
-        assert_eq!(crate::model::relative_age(at(3_600), now), "1 hour ago");
-        assert_eq!(crate::model::relative_age(at(90_000), now), "1 day ago");
-        assert_eq!(crate::model::relative_age(at(200_000), now), "2 days ago");
+        assert_eq!(crate::model::relative_age_in("en", at(59), now), "just now");
         assert_eq!(
-            crate::model::relative_age(Some(now + Duration::from_secs(5)), now),
+            crate::model::relative_age_in("en", at(60), now),
+            "1 minute ago"
+        );
+        assert_eq!(
+            crate::model::relative_age_in("en", at(120), now),
+            "2 minutes ago"
+        );
+        assert_eq!(
+            crate::model::relative_age_in("en", at(3_600), now),
+            "1 hour ago"
+        );
+        assert_eq!(
+            crate::model::relative_age_in("en", at(90_000), now),
+            "1 day ago"
+        );
+        assert_eq!(
+            crate::model::relative_age_in("en", at(200_000), now),
+            "2 days ago"
+        );
+        assert_eq!(
+            crate::model::relative_age_in("en", Some(now + Duration::from_secs(5)), now),
             "just now",
             "a clock-skewed future stamp never reads as negative"
         );
-        assert_eq!(crate::model::relative_age(None, now), "Never");
+        assert_eq!(crate::model::relative_age_in("en", None, now), "Never");
     }
 }

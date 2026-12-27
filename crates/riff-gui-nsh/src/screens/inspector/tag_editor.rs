@@ -24,7 +24,7 @@ use crate::bridge::UiModel;
 use crate::bridge::pump::TagBatch;
 use crate::bridge::state::UiState;
 use crate::components::button::{self, Density, Weight};
-use crate::i18n::tr_args;
+use crate::i18n::{tr_args, tr_plural};
 use crate::model::{TAG_FIELDS, TagDraft, TagEditTarget};
 use crate::theme::Palette;
 use crate::theme::icons::{Icon, icon};
@@ -434,8 +434,9 @@ fn submit(
             });
         }
     });
-    state.tag_status.set(Some(tr_args(
+    state.tag_status.set(Some(tr_plural(
         CommonKey::TagsSavingCount,
-        &[("count", count.to_string())],
+        count as u64,
+        &[],
     )));
 }

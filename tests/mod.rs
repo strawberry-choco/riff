@@ -484,9 +484,10 @@ pub(crate) fn watcher_paths() -> (LibraryPaths, mocks::MockFilesystemWatch, Scan
         Box::new(mocks::MockLibraryQueryStore::default()),
         Box::new(mocks::MockLibraryMutationStore::new()),
         Arc::new(riff_library::test_support::AlwaysAvailable),
-        Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        riff_library::app::cancel_token::CancelToken::new(),
+        riff_library::app::work_budget::WorkBudget::default(),
         inert_stop_flag(),
-        move |_path| Vec::new(),
+        move |_path, _cancel| Vec::new(),
     );
     let watch = mocks::MockFilesystemWatch::default();
     let mut paths = LibraryPaths::default();
@@ -3778,6 +3779,8 @@ impl riff_library::app::scan_service::Scans for crate::mocks::MockScans {
     }
 
     fn cancel(&self) {}
+
+    fn cancel_root(&self, _path: &std::path::Path) {}
 
     fn poll(&self) -> Vec<riff_library::app::scan_service::ScanOutcome> {
         std::mem::take(&mut *crate::mocks::lock_cell(&self.queued))

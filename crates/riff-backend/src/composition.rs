@@ -196,15 +196,13 @@ pub struct RuntimeLifecycle {
     /// holds no channel and no session lock, so it exits within one short
     /// sleep slice.
     load_monitor: WorkerCell,
-    /// The scan worker's cancel flag. Held as its own clone rather than
-    /// reached through `Scans::cancel`, so shutdown does not depend on a
-    /// front-end handle the UI may already have moved or dropped.
-    scan_cancel: Arc<AtomicBool>,
-    /// The root of the cancel-token tree: the `ReplayGain`, Fingerprint, and
-    /// Fidelity service tokens are its children, and each pass run is a child
-    /// of its service token. Cancelling it at shutdown cascades to every run,
-    /// so a pass waiting for a permit or mid-list aborts promptly before the
-    /// join below.
+    /// The root of the cancel-token tree: the scan service token and its
+    /// per-root child tokens and the `ReplayGain`, Fingerprint, and Fidelity
+    /// service tokens and their per-run children all descend from it. Held
+    /// here rather than reached through `Scans::cancel`, so shutdown does not
+    /// depend on a front-end handle the UI may already have moved or dropped,
+    /// and one cancel at shutdown cascades to every scan root and pass
+    /// promptly.
     root_cancel: CancelToken,
     /// The shared library session, held solely for shutdown's clear of the
     /// Library Path module's installed watch pair. Clearing it there drops
@@ -277,9 +275,13 @@ impl RuntimeLifecycle {
     /// 1. Raise the stop levers, so each request-channel worker returns at
     ///    its next poll. The coordinator and the forwarder hold no lever:
     ///    they exit when their upstream channel closes.
-    /// 2. Cancel the scan in flight. It aborts at its next batch boundary,
-    ///    and the batches already committed stay — durability is per batch,
-    ///    so an interrupted scan never rolls work back (spec user story 3).
+    /// 2. Cancel the root cancellation token, which cascades into the scan
+    ///    service token and every scanning root's child token and into the
+    ///    `ReplayGain`, Fingerprint, and Fidelity service tokens and their
+    ///    per-run children. In-flight roots and passes abort at their next
+    ///    boundary (including a blocked permit wait), and the batches already
+    ///    committed stay — durability is per batch, so an interrupted scan or
+    ///    pass never rolls work back (spec user story 3).
     /// 3. Join the volume-observer poll worker, so no later snapshot can
     ///    restart a watcher while shutdown is tearing the watch pair down.
     /// 4. Clear the Library Path module's installed watch pair inside the one
@@ -306,14 +308,16 @@ impl RuntimeLifecycle {
         self.relocation.raise_stop();
         self.load_monitor.raise_stop();
 
-        self.scan_cancel.store(true, Ordering::Relaxed);
-        // A pass in flight aborts at its next work-unit boundary, keeping
-        // every batch it already committed — the same durability rule as the
-        // scan's cancellation above. The root token cascades to the
-        // `ReplayGain`, Fingerprint, and Fidelity service tokens and every
-        // run child of them, so background passes, interleaved targeted
-        // commands, and any active or queued Fingerprint pass abort promptly
-        // (including a permit wait).
+        // Cancel the root token: it cascades into the scan service token and
+        // every scanning root's child token and into the `ReplayGain`,
+        // Fingerprint, and Fidelity service tokens and every run child of
+        // them. In-flight roots abort at their next boundary (including a
+        // blocked permit wait), queued roots never start, and every pass
+        // (and any interleaved targeted command, including an active or
+        // queued Fingerprint pass) aborts at its next work-unit boundary.
+        // What each already committed stays: durability is per batch, so
+        // neither an interrupted scan nor an interrupted pass rolls work
+        // back.
         self.root_cancel.cancel();
 
         self.volume_poll.join("volume observer poll worker");
@@ -461,18 +465,18 @@ impl AppRuntime {
             notice_tx,
         );
 
-        // Library Scan Service (ADR 0006 pattern): the whole Library Scan
-        // flow — walk, freshness filter, durable ~10-track batch commits,
-        // cancellation, and per-path scan state — lives behind the `Scans`
-        // seam on one serial worker thread. The walk closure binds the real
-        // infra scanner to the SAME cancel flag the service cancels through,
-        // so the app layer never names infra types.
-        let cancel_flag = Arc::new(AtomicBool::new(false));
-        // The lifecycle keeps its own clone: shutdown cancels the scan in
-        // flight through this flag rather than calling back through the
-        // `Scans` front end, which the UI holds by then.
-        let scan_cancel = Arc::clone(&cancel_flag);
-        let scanner = AudioFileScanner::new(cancel_flag.clone());
+        // Library Scan Service (ADR 0006 pattern): the Scan coordinator and
+        // its per-root jobs run the whole Library Scan flow — walk, freshness
+        // filter, durable ~10-track batch commits, per-root cancellation, and
+        // per-path scan state — behind the `Scans` seam under the shared
+        // background work budget. `root_cancel` is the Composition Root's
+        // cancellation root; the scan service token is its child and each
+        // root job gets a child of that token. The walk closure binds the
+        // real infra scanner and hands each root its own child token, so the
+        // app layer never names infra types.
+        let root_cancel = CancelToken::new();
+        let scan_cancel = root_cancel.child();
+        let scanner = AudioFileScanner::new();
         // A settings clone bound into the walk so each scan reads the
         // Library Scan options fresh — the Settings pane's toggles and
         // format chips take effect on the next scan without a restart
@@ -486,9 +490,10 @@ impl AppRuntime {
             Box::new(library_query_store.clone()),
             Box::new(library_mutation_store.clone()),
             Arc::clone(&root_availability),
-            cancel_flag,
+            scan_cancel,
+            work_budget.clone(),
             scan_stop_worker,
-            move |path| {
+            move |path, cancel| {
                 let options = scan_settings.load_settings().map_or_else(
                     |e| {
                         tracing::warn!("Failed to read the scan options from the store: {e}");
@@ -496,7 +501,7 @@ impl AppRuntime {
                     },
                     |settings| ScanOptions::from(&settings.scalars),
                 );
-                scanner.scan(path, &options)
+                scanner.scan(path, &options, cancel)
             },
         );
         let scan = thread::spawn(move || scan_worker.run());
@@ -515,9 +520,9 @@ impl AppRuntime {
         let fingerprint_progress = Arc::new(Mutex::new((0, 0)));
         let fidelity_stop = Arc::new(AtomicBool::new(false));
         let fidelity_progress = Arc::new(Mutex::new((0, 0)));
-        // The root of the cancel-token tree: shutdown cancels it to cascade
-        // through every service token and every pass run.
-        let root_cancel = CancelToken::new();
+        // Pass service tokens are children of the root token created before
+        // the scan wiring, so one cancel cascades through every scan root and
+        // every pass run.
         let pass_service_token = root_cancel.child();
         let fingerprint_service_token = root_cancel.child();
         let fidelity_service_token = root_cancel.child();
@@ -713,7 +718,6 @@ impl AppRuntime {
             volume_poll: WorkerCell::new(Some(volume_stop), volume_poll),
             relocation: WorkerCell::new(Some(relocation_stop), relocation_thread),
             load_monitor: WorkerCell::new(Some(load_monitor_stop), load_monitor_thread),
-            scan_cancel,
             root_cancel,
             library: lifecycle_library,
         };

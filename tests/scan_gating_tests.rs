@@ -260,9 +260,10 @@ fn unavailable_removable_root_keeps_tracks_visible_and_gates_scan_and_passes() {
         Box::new(store.clone()),
         Box::new(store.clone()),
         Arc::clone(&availability),
-        Arc::new(AtomicBool::new(false)),
+        riff_library::app::cancel_token::CancelToken::new(),
+        riff_library::app::work_budget::WorkBudget::default(),
         Arc::clone(&stop),
-        move |path| {
+        move |path, _cancel| {
             walk_calls_in_walk.lock().unwrap().push(path.to_path_buf());
             vec![PathBuf::from(TRACK_PATH)]
         },
@@ -410,9 +411,10 @@ fn volume_transitions_gate_scans_until_the_identified_volume_returns_to_its_moun
         Box::new(store.clone()),
         Box::new(store),
         Arc::clone(&availability),
-        Arc::new(AtomicBool::new(false)),
+        riff_library::app::cancel_token::CancelToken::new(),
+        riff_library::app::work_budget::WorkBudget::default(),
         Arc::clone(&stop),
-        move |path| {
+        move |path, _cancel| {
             walk_calls_in_walk.lock().unwrap().push(path.to_path_buf());
             Vec::new()
         },
@@ -571,9 +573,10 @@ fn scan_after_confirmed_relocation_uses_freshness_and_creates_no_duplicate_rows(
         Box::new(store.clone()),
         Box::new(store.clone()),
         Arc::new(AlwaysAvailable),
-        Arc::new(AtomicBool::new(false)),
+        riff_library::app::cancel_token::CancelToken::new(),
+        riff_library::app::work_budget::WorkBudget::default(),
         Arc::clone(&stop),
-        move |_path| vec![new_path_buf.clone()],
+        move |_path, _cancel| vec![new_path_buf.clone()],
     );
     let scan_thread = std::thread::spawn(move || worker.run());
     scans.request_manual(PathBuf::from(MOVED_ROOT));

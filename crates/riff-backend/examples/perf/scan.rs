@@ -35,17 +35,18 @@ struct ScanHarness {
 }
 
 impl ScanHarness {
-    fn start(store: SqliteStore, cancel: Arc<AtomicBool>) -> Result<Self, String> {
-        let scanner = AudioFileScanner::new(cancel.clone());
+    fn start(store: SqliteStore) -> Result<Self, String> {
+        let scanner = AudioFileScanner::new();
         let stop = Arc::new(AtomicBool::new(false));
         let (scans, worker) = ScanService::new(
             Box::new(LoftyMetadataReader::new()),
             Box::new(store.clone()),
             Box::new(store),
             Arc::new(riff_library::test_support::AlwaysAvailable),
-            cancel,
+            riff_library::app::cancel_token::CancelToken::new(),
+            riff_library::app::work_budget::WorkBudget::default(),
             stop.clone(),
-            move |path| scanner.scan(path, &ScanOptions::default()),
+            move |path, cancel| scanner.scan(path, &ScanOptions::default(), cancel),
         );
         let join = std::thread::Builder::new()
             .name("perf-scan-worker".to_string())
@@ -131,7 +132,7 @@ fn cold_trial(workspace: &Workspace, root: &Path, expected: usize) -> Result<(u6
     let dir = workspace.scratch_dir("perf-cold-")?;
     let db_path = dir.path().join("scan.sqlite3");
     let store = open_store(&db_path)?;
-    let harness = ScanHarness::start(store.clone(), Arc::new(AtomicBool::new(false)))?;
+    let harness = ScanHarness::start(store.clone())?;
     let (elapsed_ns, total_files) = timed_scan_with_total(&harness.scans, root)?;
     let stored = scan_track_total(&store)?;
     if total_files != expected {
@@ -194,7 +195,7 @@ fn seed_scan(workspace: &Workspace, root: &Path, expected: usize) -> Result<Seed
     let dir = workspace.scratch_dir("perf-seeded-scan-")?;
     let db_path = dir.path().join("scan.sqlite3");
     let store = open_store(&db_path)?;
-    let harness = ScanHarness::start(store.clone(), Arc::new(AtomicBool::new(false)))?;
+    let harness = ScanHarness::start(store.clone())?;
     let (_, total_files) = timed_scan_with_total(&harness.scans, root)?;
     let stored = scan_track_total(&store)?;
     if total_files != expected || stored != expected {
@@ -353,7 +354,8 @@ pub fn run_scan_suite(
     for case in cases {
         let measurement = match case.kind {
             CaseKind::Scan(ScanKind::WalkOnly) => {
-                let scanner = AudioFileScanner::new(Arc::new(AtomicBool::new(false)));
+                let scanner = AudioFileScanner::new();
+                let cancel = riff_library::app::cancel_token::CancelToken::new();
                 measure_case(
                     case,
                     runs,
@@ -361,7 +363,7 @@ pub fn run_scan_suite(
                     Some("files"),
                     WALK_NOTES,
                     || {
-                        let found = scanner.scan(&fixture.root, &ScanOptions::default());
+                        let found = scanner.scan(&fixture.root, &ScanOptions::default(), &cancel);
                         if found.len() == expected {
                             Ok(())
                         } else {

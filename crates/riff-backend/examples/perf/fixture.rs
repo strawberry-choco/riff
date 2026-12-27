@@ -511,9 +511,9 @@ fn seed_query_fixture(dir: &Path, count: usize) -> Result<(), String> {
 
 /// Walk a scan fixture with the production scanner, for the breakdown cases.
 pub fn walk_fixture(root: &Path, expected: usize) -> Result<Vec<PathBuf>, String> {
-    let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let scanner = AudioFileScanner::new(cancel);
-    let paths = scanner.scan(root, &ScanOptions::default());
+    let cancel = riff_library::app::cancel_token::CancelToken::new();
+    let scanner = AudioFileScanner::new();
+    let paths = scanner.scan(root, &ScanOptions::default(), &cancel);
     if paths.len() != expected {
         return Err(format!(
             "fixture walk found {} files under {}, expected {expected}",

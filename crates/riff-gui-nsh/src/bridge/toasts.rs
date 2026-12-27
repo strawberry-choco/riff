@@ -19,7 +19,7 @@ use riff_backend::app::events::{NoticePayload, NoticeSeverity, NoticeSource};
 use riff_backend::domain::messages::{CommonKey, Key, Message};
 
 use crate::bridge::state::UiState;
-use crate::i18n::{tr, tr_args};
+use crate::i18n::{tr, tr_args, tr_plural};
 use crate::theme::tokens;
 
 /// One card's data. Both text fields are rendered in the active locale at
@@ -236,7 +236,10 @@ fn notice_event(notice: &NoticePayload) -> ToastEvent {
 /// Render one typed [`Message`] in the active locale.
 #[must_use]
 pub(crate) fn message_text(message: &Message) -> String {
-    tr_args(message.key, &message.args)
+    match message.count {
+        Some(count) => tr_plural(message.key, count, &message.args),
+        None => tr_args(message.key, &message.args),
+    }
 }
 
 /// Dismiss one card by id.
@@ -370,9 +373,12 @@ impl ToastEvent {
         RenderedOutcome {
             title: crate::i18n::tr_in(locale, self.title, &[]),
             body: match &self.body {
-                ToastBody::Message(message) => {
-                    crate::i18n::tr_in(locale, message.key, &message.args)
-                }
+                ToastBody::Message(message) => match message.count {
+                    Some(count) => {
+                        crate::i18n::tr_plural_in(locale, message.key, count, &message.args)
+                    }
+                    None => crate::i18n::tr_in(locale, message.key, &message.args),
+                },
                 ToastBody::Detail(detail) => detail.clone(),
             },
         }

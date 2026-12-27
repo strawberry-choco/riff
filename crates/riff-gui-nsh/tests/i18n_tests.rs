@@ -16,7 +16,15 @@ use std::collections::BTreeSet;
 
 use riff_backend::domain::messages::{Key, SettingsKey};
 
-/// Every key the code knows, in the order `Key::all()` yields it.
+/// Every dictionary key the code knows: plain keys as themselves, plural
+/// families expanded to their six category entries, in enum order.
+fn all_dictionary_keys() -> Vec<String> {
+    Key::all()
+        .flat_map(Key::dictionary_keys)
+        .collect::<Vec<String>>()
+}
+
+/// Every typed key variant, in `Key::all()` order.
 fn all_keys() -> Vec<Key> {
     Key::all().collect()
 }
@@ -38,14 +46,19 @@ fn every_locale_has_exactly_the_known_keys() {
         !keys.is_empty(),
         "`Key::all()` yielded no keys; the dictionary sweep would pass vacuously"
     );
+    assert!(
+        keys.iter().any(|key| key.is_plural()),
+        "`Key::all()` carries no plural family; the expansion would pass vacuously"
+    );
 
     let mut expected = BTreeSet::new();
     for key in &keys {
-        assert!(
-            expected.insert(key.as_str().to_owned()),
-            "duplicate key string `{}` across `Key::all()`",
-            key.as_str()
-        );
+        for dictionary_key in key.dictionary_keys() {
+            assert!(
+                expected.insert(dictionary_key.clone()),
+                "duplicate dictionary key `{dictionary_key}` across `Key::all()`"
+            );
+        }
     }
 
     for locale in &locales {
@@ -72,9 +85,9 @@ fn every_locale_has_exactly_the_known_keys() {
 }
 
 #[test]
-fn compiled_english_translations_contain_every_key() {
+fn compiled_translations_contain_every_key_in_every_locale() {
     let translations = riff_i18n::translations();
-    let keys = all_keys();
+    let keys = all_dictionary_keys();
     assert!(!keys.is_empty(), "`Key::all()` yielded no keys");
 
     let locales = translations.locales();
@@ -83,15 +96,32 @@ fn compiled_english_translations_contain_every_key() {
         "the compiled translations must include `en`, got {locales:?}"
     );
 
-    let holes: Vec<&'static str> = keys
-        .iter()
-        .filter(|key| translations.lookup("en", key.as_str()).is_none())
-        .map(|key| key.as_str())
-        .collect();
+    let mut holes = Vec::new();
+    for locale in locales {
+        for key in &keys {
+            if translations.lookup(locale, key).is_none() {
+                holes.push(format!("{locale}: {key}"));
+            }
+        }
+    }
     assert!(
         holes.is_empty(),
-        "compiled `en` translations are missing keys: {holes:?}"
+        "compiled translations are missing keys: {holes:?}"
     );
+}
+
+#[test]
+fn english_plural_text_keeps_the_existing_wording() {
+    let cases = [
+        ("common.count.track", 1, "1 track"),
+        ("common.count.track", 5, "5 tracks"),
+        ("common.scan.complete_body", 1, "1 track in music"),
+        ("common.scan.complete_body", 12, "12 tracks in music"),
+    ];
+    for (key, count, expected) in cases {
+        let args = [("path", "music".to_owned())];
+        assert_eq!(riff_i18n::plural_in("en", key, count, &args), expected);
+    }
 }
 
 #[test]

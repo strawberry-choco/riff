@@ -35,6 +35,18 @@ pub fn tr_args(key: impl Into<Key>, args: &[(&'static str, String)]) -> String {
     nsh_core::i18n::translate(key.as_str(), None, &args)
 }
 
+/// Render a plural-family `key` in the app's active locale.
+///
+/// The count picks the ICU cardinal category (`zero`, `one`, `two`, `few`,
+/// `many`, `other`) in the active language; `%{count}` is supplied
+/// automatically alongside `args`. Reading this inside a render subscribes
+/// to the active locale like [`tr`], so a language change re-renders the
+/// text.
+#[must_use]
+pub fn tr_plural(key: impl Into<Key>, count: u64, args: &[(&'static str, String)]) -> String {
+    riff_i18n::plural(key.into().as_str(), count, args)
+}
+
 /// Render one keyed error sentence with its opaque third-party detail.
 ///
 /// The key's text supplies the wording in the active locale; `detail` is a
@@ -59,4 +71,19 @@ pub fn error_text(error: &DetailMessage) -> String {
 #[must_use]
 pub(crate) fn tr_in(locale: &str, key: impl Into<Key>, args: &[(&'static str, String)]) -> String {
     translations().translate(locale, key.into().as_str(), args)
+}
+
+/// [`tr_plural`] in an explicit locale from the compiled dictionaries.
+///
+/// Like [`tr_in`], this is a test seam for assertions with no reactive
+/// runtime.
+#[cfg(test)]
+#[must_use]
+pub(crate) fn tr_plural_in(
+    locale: &str,
+    key: impl Into<Key>,
+    count: u64,
+    args: &[(&'static str, String)],
+) -> String {
+    riff_i18n::plural_in(locale, key.into().as_str(), count, args)
 }

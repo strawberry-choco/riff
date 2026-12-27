@@ -134,6 +134,27 @@ impl TagValue {
         }
     }
 
+    /// [`Self::text`] in an explicit locale from the compiled dictionaries.
+    ///
+    /// A test seam: unit tests have no engine environment for the ambient
+    /// locale.
+    #[cfg(test)]
+    fn text_in(&self, locale: &str) -> String {
+        match self {
+            Self::Text(value) => value.clone(),
+            Self::Different { tracks, .. } => format!(
+                "Mixed across {}",
+                crate::i18n::tr_plural_in(
+                    locale,
+                    riff_backend::domain::messages::CommonKey::TrackCount,
+                    *tracks as u64,
+                    &[],
+                )
+            ),
+            Self::Missing => NO_VALUE.to_owned(),
+        }
+    }
+
     /// The tooltip's line, for the one state a row cannot state within its
     /// own width: the values the album's tracks carry. `None` for the states
     /// that need no gloss — a value is itself, and `(none)` is the absence
@@ -1345,16 +1366,19 @@ mod tests {
 
     #[test]
     fn the_tag_states_read_their_own_words() {
-        assert_eq!(TagValue::Text("Ambient".to_owned()).text(), "Ambient");
+        assert_eq!(
+            TagValue::Text("Ambient".to_owned()).text_in("en"),
+            "Ambient"
+        );
         assert_eq!(
             TagValue::Different {
                 tracks: 7,
                 values: Vec::new()
             }
-            .text(),
+            .text_in("en"),
             "Mixed across 7 tracks"
         );
-        assert_eq!(TagValue::Missing.text(), "(none)");
+        assert_eq!(TagValue::Missing.text_in("en"), "(none)");
     }
 
     /// A mixed row carries the album's count; its tooltip names the values

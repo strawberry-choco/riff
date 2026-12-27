@@ -48,7 +48,7 @@ use crate::bridge::fidelity::{FidelityAnalysisQueue, FidelityVisuals};
 use crate::bridge::runtime::UiModel;
 use crate::bridge::state::{FidelityAnalysisView, FidelityInspectView, RelocationPending, UiState};
 use crate::bridge::toasts::{ToastBody, ToastEvent};
-use crate::i18n::{tr, tr_args};
+use crate::i18n::{tr, tr_args, tr_plural};
 use crate::model::{
     CoverViews, DuplicateView, EntityView, LeftTab, ListWindow, PlaybackView, PlaylistRow,
     SettingsSnapshot, SidebarView, StageKind, StageRows, TagEditTarget, album_rows, entity_rows,
@@ -594,12 +594,15 @@ fn status_line(saved: usize, failures: &[String]) -> Message {
         return if saved == 1 {
             Message::new(CommonKey::TagsSavedStatus)
         } else {
-            Message::new(CommonKey::TagsSavedTracks).arg("count", saved.to_string())
+            Message::plural(CommonKey::TagsSavedTracks, saved as u64)
         };
     }
     Message::new(CommonKey::TagsSavedFailed)
-        .arg("saved", saved.to_string())
-        .arg("count", failures.len().to_string())
+        .arg("saved", tr_plural(CommonKey::SavedCount, saved as u64, &[]))
+        .arg(
+            "failed",
+            tr_plural(CommonKey::FailedCount, failures.len() as u64, &[]),
+        )
         .arg("failures", failures.join("; "))
 }
 
@@ -641,7 +644,7 @@ fn format_reclaimed_bytes(bytes: u64) -> String {
             )],
         )
     } else {
-        tr_args(CommonKey::Bytes, &[("count", bytes.to_string())])
+        tr_plural(CommonKey::Bytes, bytes, &[])
     }
 }
 
@@ -663,14 +666,7 @@ fn clear_report_line(
             NoticeSeverity::Info,
         );
     }
-    let tracks = if report.removed_tracks == 1 {
-        tr(CommonKey::TrackOne)
-    } else {
-        tr_args(
-            CommonKey::TrackMany,
-            &[("count", report.removed_tracks.to_string())],
-        )
-    };
+    let tracks = tr_plural(CommonKey::TrackCount, report.removed_tracks as u64, &[]);
     (
         Message::new(CommonKey::AnalysisCleared)
             .arg("tracks", tracks)
@@ -1437,16 +1433,31 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
             title: CommonKey::ReplayGainCompleteTitle.into(),
             body: ToastBody::Message(
                 Message::new(CommonKey::ReplayGainCompleteBody)
-                    .arg("analyzed", report.measured.to_string())
-                    .arg("skipped", report.skipped.to_string()),
+                    .arg(
+                        "analyzed",
+                        tr_plural(CommonKey::AnalyzedCount, report.measured as u64, &[]),
+                    )
+                    .arg(
+                        "skipped",
+                        tr_plural(CommonKey::SkippedCount, report.skipped as u64, &[]),
+                    ),
             ),
         });
         let mut line = tr_args(
             CommonKey::ReplayGainPassStatus,
             &[
-                ("measured", report.measured.to_string()),
-                ("skipped", report.skipped.to_string()),
-                ("failed", report.failed.to_string()),
+                (
+                    "measured",
+                    tr_plural(CommonKey::MeasuredBefore, report.measured as u64, &[]),
+                ),
+                (
+                    "skipped",
+                    tr_plural(CommonKey::SkippedBefore, report.skipped as u64, &[]),
+                ),
+                (
+                    "failed",
+                    tr_plural(CommonKey::FailedBefore, report.failed as u64, &[]),
+                ),
             ],
         );
         line.push_str(&status_suffix(
@@ -1520,9 +1531,18 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
         let mut line = tr_args(
             CommonKey::FidelityPassStatus,
             &[
-                ("analyzed", report.analyzed.to_string()),
-                ("skipped", report.skipped.to_string()),
-                ("failed", report.failed.to_string()),
+                (
+                    "analyzed",
+                    tr_plural(CommonKey::AnalyzedBefore, report.analyzed as u64, &[]),
+                ),
+                (
+                    "skipped",
+                    tr_plural(CommonKey::SkippedBefore, report.skipped as u64, &[]),
+                ),
+                (
+                    "failed",
+                    tr_plural(CommonKey::FailedBefore, report.failed as u64, &[]),
+                ),
             ],
         );
         line.push_str(&status_suffix(
@@ -1544,8 +1564,14 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
                 title: CommonKey::FidelityCompleteTitle.into(),
                 body: ToastBody::Message(
                     Message::new(CommonKey::FidelityCompleteBody)
-                        .arg("analyzed", report.analyzed.to_string())
-                        .arg("failed", report.failed.to_string()),
+                        .arg(
+                            "analyzed",
+                            tr_plural(CommonKey::AnalyzedCount, report.analyzed as u64, &[]),
+                        )
+                        .arg(
+                            "failed",
+                            tr_plural(CommonKey::FailedCount, report.failed as u64, &[]),
+                        ),
                 ),
             });
         }
@@ -1561,25 +1587,50 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
             title: CommonKey::FingerprintCompleteTitle.into(),
             body: ToastBody::Message(
                 Message::new(CommonKey::FingerprintCompleteBody)
-                    .arg("analyzed", report.fingerprinted.to_string())
-                    .arg("ready", report.ready.to_string())
-                    .arg("too_short", report.too_short.to_string())
-                    .arg("unreadable", report.unreadable.to_string())
-                    .arg("skipped", report.skipped.to_string()),
+                    .arg(
+                        "analyzed",
+                        tr_plural(CommonKey::AnalyzedCount, report.fingerprinted as u64, &[]),
+                    )
+                    .arg(
+                        "ready",
+                        tr_plural(CommonKey::ReadyCount, report.ready as u64, &[]),
+                    )
+                    .arg(
+                        "too_short",
+                        tr_plural(CommonKey::TooShortCount, report.too_short as u64, &[]),
+                    )
+                    .arg(
+                        "unreadable",
+                        tr_plural(CommonKey::UnreadableCount, report.unreadable as u64, &[]),
+                    )
+                    .arg(
+                        "skipped",
+                        tr_plural(CommonKey::SkippedCount, report.skipped as u64, &[]),
+                    ),
             ),
         });
         let mut line = tr_args(
             CommonKey::FingerprintPassStatus,
             &[
-                ("analyzed", report.fingerprinted.to_string()),
-                ("skipped", report.skipped.to_string()),
-                ("failed", report.failed.to_string()),
+                (
+                    "analyzed",
+                    tr_plural(CommonKey::AnalyzedBefore, report.fingerprinted as u64, &[]),
+                ),
+                (
+                    "skipped",
+                    tr_plural(CommonKey::SkippedBefore, report.skipped as u64, &[]),
+                ),
+                (
+                    "failed",
+                    tr_plural(CommonKey::FailedBefore, report.failed as u64, &[]),
+                ),
             ],
         );
         if report.match_pending > 0 {
-            line.push_str(&tr_args(
+            line.push_str(&tr_plural(
                 CommonKey::FingerprintPendingMatch,
-                &[("count", report.match_pending.to_string())],
+                report.match_pending as u64,
+                &[],
             ));
         }
         line.push_str(&status_suffix(
@@ -1664,11 +1715,7 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
             if batch.failures.is_empty() {
                 let session = batch.session;
                 outcome.tag_close = batch.target.map(|target| (session, target));
-                let body = if batch.saved == 1 {
-                    Message::new(CommonKey::TagsSavedFileOne)
-                } else {
-                    Message::new(CommonKey::TagsSavedFiles).arg("count", batch.saved.to_string())
-                };
+                let body = Message::plural(CommonKey::FileCount, batch.saved as u64);
                 outcome.settled.push(ToastEvent {
                     severity: NoticeSeverity::Success,
                     title: CommonKey::TagsSavedTitle.into(),
@@ -1685,8 +1732,9 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
             let done = cache.tag.saved + cache.tag.failures.len();
             if done != cache.tag.reported {
                 cache.tag.reported = done;
-                outcome.tag_status = Some(tr_args(
+                outcome.tag_status = Some(tr_plural(
                     CommonKey::TagsSaving,
+                    cache.tag.total as u64,
                     &[
                         ("done", done.to_string()),
                         ("total", cache.tag.total.to_string()),

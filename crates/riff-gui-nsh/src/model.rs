@@ -20,8 +20,10 @@ use riff_backend::app::state::{
 use riff_backend::app::store::{FidelityCoverage, LibraryPathKind, SortDirection};
 use riff_backend::app::traits::{ReplayGainTags, TagEdit};
 use riff_backend::app::views::{DuplicateCoverage, DuplicateGroupView, SessionViews};
+use riff_backend::domain::messages::CommonKey;
 use riff_backend::domain::{Album, PlaylistId, SmartPlaylistKind, Track, TrackId};
 
+use crate::i18n::{tr, tr_plural};
 use crate::theme::icons::Icon;
 
 /// One playback snapshot, exactly the plan's lines 200-213.
@@ -1436,9 +1438,10 @@ impl RelocationDraftView {
     /// on disk when the preview was taken.
     #[must_use]
     pub fn missing_files_line(&self) -> String {
-        format!(
-            "Missing files: {} destination path(s) not found on disk",
-            self.draft.preview.missing_files
+        tr_plural(
+            CommonKey::MissingFiles,
+            self.draft.preview.missing_files as u64,
+            &[],
         )
     }
 }
@@ -1447,20 +1450,48 @@ impl RelocationDraftView {
 /// `5 minutes ago`, `2 days ago`; `None` reads `Never`.
 #[must_use]
 pub fn relative_age(then: Option<SystemTime>, now: SystemTime) -> String {
+    match age_of(then, now) {
+        Age::Never => tr(CommonKey::AgeNever),
+        Age::JustNow => tr(CommonKey::AgeJustNow),
+        Age::Minutes(count) => tr_plural(CommonKey::AgeMinutes, count, &[]),
+        Age::Hours(count) => tr_plural(CommonKey::AgeHours, count, &[]),
+        Age::Days(count) => tr_plural(CommonKey::AgeDays, count, &[]),
+    }
+}
+
+/// [`relative_age`] in an explicit locale from the compiled dictionaries.
+///
+/// A test seam: unit tests have no engine environment for the ambient locale.
+#[cfg(test)]
+pub(crate) fn relative_age_in(locale: &str, then: Option<SystemTime>, now: SystemTime) -> String {
+    match age_of(then, now) {
+        Age::Never => crate::i18n::tr_in(locale, CommonKey::AgeNever, &[]),
+        Age::JustNow => crate::i18n::tr_in(locale, CommonKey::AgeJustNow, &[]),
+        Age::Minutes(count) => crate::i18n::tr_plural_in(locale, CommonKey::AgeMinutes, count, &[]),
+        Age::Hours(count) => crate::i18n::tr_plural_in(locale, CommonKey::AgeHours, count, &[]),
+        Age::Days(count) => crate::i18n::tr_plural_in(locale, CommonKey::AgeDays, count, &[]),
+    }
+}
+
+/// The unit an age falls into, before it is rendered.
+enum Age {
+    Never,
+    JustNow,
+    Minutes(u64),
+    Hours(u64),
+    Days(u64),
+}
+
+fn age_of(then: Option<SystemTime>, now: SystemTime) -> Age {
     let Some(then) = then else {
-        return "Never".to_owned();
+        return Age::Never;
     };
     let age = now.duration_since(then).map_or(0, |age| age.as_secs());
-    let (count, unit) = match age {
-        0..60 => return "just now".to_owned(),
-        60..3_600 => (age / 60, "minute"),
-        3_600..86_400 => (age / 3_600, "hour"),
-        _ => (age / 86_400, "day"),
-    };
-    if count == 1 {
-        format!("1 {unit} ago")
-    } else {
-        format!("{count} {unit}s ago")
+    match age {
+        0..60 => Age::JustNow,
+        60..3_600 => Age::Minutes(age / 60),
+        3_600..86_400 => Age::Hours(age / 3_600),
+        _ => Age::Days(age / 86_400),
     }
 }
 
@@ -2061,20 +2092,12 @@ fn album_view(album: &Album, cover: Option<TrackId>) -> EntityView {
 
 /// The "N albums" detail line's plural shape, the egui count line's.
 pub(crate) fn album_word(count: usize) -> String {
-    if count == 1 {
-        "1 album".to_owned()
-    } else {
-        format!("{count} albums")
-    }
+    tr_plural(CommonKey::AlbumCount, count as u64, &[])
 }
 
 /// The "N tracks" detail line's plural shape.
 pub(crate) fn track_word(count: usize) -> String {
-    if count == 1 {
-        "1 track".to_owned()
-    } else {
-        format!("{count} tracks")
-    }
+    tr_plural(CommonKey::TrackCount, count as u64, &[])
 }
 
 /// The path as a person reads it: Windows' verbatim prefixes (`\\?\` and
@@ -2599,18 +2622,21 @@ mod tests {
         use std::time::Duration;
 
         let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
-        assert_eq!(LibraryPathView::last_seen_line(None, now), "never seen");
         assert_eq!(
-            LibraryPathView::last_seen_line(Some(now - Duration::from_secs(300)), now),
-            "last seen 5 minutes ago"
+            relative_age_in("en", None, now),
+            "Never",
+            "a missing stamp reads Never"
         );
         assert_eq!(
-            LibraryPathView::last_seen_line(Some(now - Duration::from_secs(60)), now),
-            "last seen 1 minute ago"
+            relative_age_in("en", Some(now - Duration::from_secs(300)), now),
+            "5 minutes ago"
         );
-        assert_eq!(relative_age(None, now), "Never");
         assert_eq!(
-            relative_age(Some(now - Duration::from_secs(3_600)), now),
+            relative_age_in("en", Some(now - Duration::from_secs(60)), now),
+            "1 minute ago"
+        );
+        assert_eq!(
+            relative_age_in("en", Some(now - Duration::from_secs(3_600)), now),
             "1 hour ago"
         );
     }

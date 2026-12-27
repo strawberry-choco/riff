@@ -1,0 +1,34 @@
+id: no-legacy-json-stores
+snapshots:
+  'const CACHE: &str = "library_cache.json";':
+    labels:
+    - source: '"library_cache.json"'
+      style: primary
+      start: 20
+      end: 40
+  'const LISTS: &str = "playlists.json";':
+    labels:
+    - source: '"playlists.json"'
+      style: primary
+      start: 20
+      end: 36
+  ? |
+    fn f() { let _ = "/data/library/library_cache.json"; }
+  : labels:
+    - source: '"/data/library/library_cache.json"'
+      style: primary
+      start: 17
+      end: 51
+  fn f() { let _ = r"playlists.json"; }:
+    labels:
+    - source: r"playlists.json"
+      style: primary
+      start: 17
+      end: 34
+  ? |
+    fn f() { let _ = std::path::Path::new("library_cache.json"); }
+  : labels:
+    - source: '"library_cache.json"'
+      style: primary
+      start: 38
+      end: 58

@@ -202,10 +202,10 @@ pub struct RuntimeLifecycle {
     /// front-end handle the UI may already have moved or dropped.
     scan_cancel: Arc<AtomicBool>,
     /// The root of the cancel-token tree: the `ReplayGain` and Fidelity
-    /// service tokens are its children, and each pass run is a child of its
-    /// service token. Cancelling it at shutdown cascades to every run, so a
-    /// pass waiting for a permit or mid-list aborts promptly before the join
-    /// below.
+    /// service tokens and the Fidelity inspect token are its children, and
+    /// each pass run is a child of its service token. Cancelling it at
+    /// shutdown cascades to every run, so a pass or inspection waiting for a
+    /// permit or mid-list aborts promptly before the join below.
     root_cancel: CancelToken,
     /// The Fingerprint Pass worker's cancel flag, held for the same reason:
     /// shutdown aborts a pass in flight so the join below cannot outwait it.
@@ -569,11 +569,16 @@ impl AppRuntime {
 
         // The Fidelity inspect worker: one decode at a time into the bounded
         // spectrogram grid and short-term loudness histogram. Latest request
-        // wins; it takes no analysis lane and never touches the store.
+        // wins; it takes one interactive-reserve permit from the shared work
+        // budget around the inspector call, never a background permit, never
+        // touches the store, and its token is a child of the shutdown root.
         let fidelity_inspect_stop = Arc::new(AtomicBool::new(false));
+        let fidelity_inspect_token = root_cancel.child();
         let (fidelity_inspect, fidelity_inspect_worker) = FidelityInspectHandle::new(
             Arc::new(SymphoniaFidelityInspector::new()),
             Arc::clone(&fidelity_inspect_stop),
+            work_budget.clone(),
+            fidelity_inspect_token,
         );
         let fidelity_inspect_thread = thread::spawn(move || fidelity_inspect_worker.run());
         let fidelity_inspect: Arc<dyn FidelityInspectService> = Arc::new(fidelity_inspect);

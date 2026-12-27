@@ -958,10 +958,12 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
                 outcome.relocation_preview = Some(None);
                 outcome.relocation_pending = Some(None);
                 outcome.clear_locate = true;
-                outcome.settings_status = Some(format!(
-                    "Relocated {} to {}",
-                    draft.label,
-                    draft.request.new_root.display()
+                outcome.settings_status = Some(tr_args(
+                    CommonKey::Relocated,
+                    &[
+                        ("label", draft.label.clone()),
+                        ("path", draft.request.new_root.display().to_string()),
+                    ],
                 ));
             }
             RelocationOutcome::ConfirmFailed { draft, error } => {
@@ -1030,7 +1032,7 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
                         let status = library.library_paths.readiness(path);
                         let watch_state = library.library_paths.watch_state(path);
                         let readiness = if record.forgotten {
-                            format!("{} \u{b7} Forgotten", record.label)
+                            tr_args(CommonKey::PathForgotten, &[("label", record.label.clone())])
                         } else {
                             crate::model::LibraryPathView::availability_line(&record.label, &status)
                         };

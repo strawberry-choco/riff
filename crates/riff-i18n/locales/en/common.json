@@ -195,5 +195,10 @@
   "common.tags.saving_count.other": "Saving %{count}...",
   "common.tags.saving_count.two": "Saving %{count}...",
   "common.tags.saving_count.zero": "Saving %{count}...",
-  "common.tags.unknown_file": "Unknown file"
+  "common.tags.unknown_file": "Unknown file",
+  "common.bytes.gigabytes": "%{value} GB",
+  "common.path.forgotten": "%{label} · Forgotten",
+  "common.relocation.confirm_pending": "Relocating…",
+  "common.relocation.preview_pending": "Preparing preview…",
+  "common.relocation.relocated": "Relocated %{label} to %{path}"
 }

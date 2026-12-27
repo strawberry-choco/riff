@@ -12,18 +12,30 @@ use std::path::{Path, PathBuf};
 use nsh_core::prelude::*;
 use riff_backend::app::MutexExt;
 use riff_backend::app::events::NoticeSeverity;
+use riff_backend::domain::messages::{DetailMessage, MenusKey};
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
+use crate::i18n::{error_text, tr, tr_args, tr_plural};
+
+/// One typed path refusal: the keyed sentence plus the candidate's own path.
+pub(crate) type Refusal = DetailMessage;
 
 /// The shared acceptance judgment: the canonical directory, or the standard
-/// refusal sentence.
-pub fn judge(path: &Path) -> Result<PathBuf, String> {
+/// refusal sentence. The candidate path is the refusal's opaque detail —
+/// it is the user's own text, never translated.
+pub fn judge(path: &Path) -> Result<PathBuf, Refusal> {
     if !path.exists() {
-        return Err(format!("Path does not exist: {}", path.display()));
+        return Err(DetailMessage::new(
+            MenusKey::RefusalMissingPath,
+            path.display().to_string(),
+        ));
     }
     if !path.is_dir() {
-        return Err(format!("Not a directory: {}", path.display()));
+        return Err(DetailMessage::new(
+            MenusKey::RefusalNotDirectory,
+            path.display().to_string(),
+        ));
     }
     Ok(std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()))
 }
@@ -65,22 +77,27 @@ pub fn accept_paths(model: Stored<UiModel>, state: UiState, candidates: &[PathBu
             crate::bridge::toasts::push(
                 state,
                 NoticeSeverity::Success,
-                "Folder added",
-                format!("{} \u{00b7} scanning", path.display()),
+                tr(MenusKey::ToastFolderAddedTitle),
+                tr_args(
+                    MenusKey::ToastFolderAddedBody,
+                    &[("path", path.display().to_string())],
+                ),
             );
         }
-        state
-            .settings_status
-            .set(Some(format!("Added {} folder(s)", registered.len())));
+        state.settings_status.set(Some(tr_plural(
+            MenusKey::StatusFoldersAdded,
+            registered.len() as u64,
+            &[],
+        )));
     }
     for refusal in rejections {
         crate::bridge::toasts::push(
             state,
             NoticeSeverity::Warning,
-            "Folder not added",
-            refusal.clone(),
+            tr(MenusKey::ToastFolderNotAddedTitle),
+            error_text(&refusal),
         );
-        state.settings_status.set(Some(refusal));
+        state.settings_status.set(Some(error_text(&refusal)));
     }
     registered.len()
 }
@@ -89,9 +106,10 @@ pub fn accept_paths(model: Stored<UiModel>, state: UiState, candidates: &[PathBu
 /// typed-path fallback, the one body every picker failure toast carries.
 #[must_use]
 pub fn picker_failure_body(error: &dyn std::fmt::Display) -> String {
-    format!(
-        "The folder picker could not open ({error}). Type the path in Settings \u{2192} Library."
-    )
+    error_text(&DetailMessage::new(
+        MenusKey::ToastPickerFailedBody,
+        error.to_string(),
+    ))
 }
 
 /// Report a picker failure: the one Warning toast every platform error
@@ -100,7 +118,7 @@ pub fn report_picker_failure(state: UiState, error: &dyn std::fmt::Display) {
     crate::bridge::toasts::push(
         state,
         NoticeSeverity::Warning,
-        "Folder picker failed",
+        tr(MenusKey::ToastPickerFailedTitle),
         picker_failure_body(error),
     );
 }
@@ -111,7 +129,7 @@ pub fn report_picker_failure(state: UiState, error: &dyn std::fmt::Display) {
 pub fn pick_folders(model: Stored<UiModel>, state: UiState) {
     spawn(async move {
         let answer = file_dialog()
-            .title("Add music folders")
+            .title(tr(MenusKey::DialogAddFolders))
             .open_folders()
             .await;
         match answer {

@@ -10,8 +10,10 @@ use nsh_core::element::ImageSrc;
 use nsh_core::element::desktop::{MenuItem, set_tray, tray};
 use nsh_core::prelude::*;
 use riff_backend::app::MutexExt;
+use riff_backend::domain::messages::MenusKey;
 
 use crate::bridge::UiModel;
+use crate::i18n::tr;
 use crate::platform::window_state;
 use crate::theme::brand::MARK_SVG;
 
@@ -32,13 +34,13 @@ pub fn install(model: Stored<UiModel>) {
     };
     let quit = move || window_state::quit(model);
     let items = vec![
-        MenuItem::new("Show riff").on_select(show),
+        MenuItem::new(tr(MenusKey::TrayShow)).on_select(show),
         MenuItem::separator(),
-        MenuItem::new("Play/Pause").on_select(play_pause),
-        MenuItem::new("Next").on_select(next),
-        MenuItem::new("Previous").on_select(previous),
+        MenuItem::new(tr(MenusKey::TrayPlayPause)).on_select(play_pause),
+        MenuItem::new(tr(MenusKey::TrayNext)).on_select(next),
+        MenuItem::new(tr(MenusKey::TrayPrevious)).on_select(previous),
         MenuItem::separator(),
-        MenuItem::new("Quit").on_select(quit),
+        MenuItem::new(tr(MenusKey::TrayQuit)).on_select(quit),
     ];
     // The mark is inline SVG, the same source the titlebar draws. The
     // `asset:/` PNG needs an asset base that a dev `cargo run` does not

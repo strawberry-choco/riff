@@ -17,9 +17,11 @@ use nsh_core::element::desktop::MenuItem;
 use nsh_core::prelude::*;
 use riff_backend::app::MutexExt;
 use riff_backend::app::views::SessionViews;
+use riff_backend::domain::messages::MenusKey;
 use riff_backend::domain::{PlaylistId, SmartPlaylistKind, TrackId};
 
 use crate::bridge::UiModel;
+use crate::i18n::tr;
 
 /// The set of tracks one collection menu acts on, resolved at dispatch time
 /// through the read seam (the egui `entity_track_ids` walk).
@@ -195,7 +197,7 @@ pub(crate) fn add_to_playlist_items(
     track: &TrackId,
 ) -> Vec<MenuItem> {
     if choices.is_empty() {
-        return vec![MenuItem::new("No playlists yet").disabled(true)];
+        return vec![MenuItem::new(tr(MenusKey::ItemNoPlaylistsYet)).disabled(true)];
     }
     choices
         .iter()

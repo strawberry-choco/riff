@@ -133,12 +133,16 @@ macro_rules! key_enum {
 
 pub mod common;
 pub mod components;
+pub mod fidelity;
+pub mod menus;
 pub mod model;
 pub mod settings;
 pub mod shell;
 
 pub use common::CommonKey;
 pub use components::ComponentsKey;
+pub use fidelity::FidelityKey;
+pub use menus::MenusKey;
 pub use model::ModelKey;
 pub use settings::SettingsKey;
 pub use shell::ShellKey;
@@ -156,6 +160,10 @@ pub enum Key {
     Components(ComponentsKey),
     /// Keys for the shell chrome and Properties inspector.
     Shell(ShellKey),
+    /// Keys for the Fidelity surfaces.
+    Fidelity(FidelityKey),
+    /// Keys for the menus and the platform layer's copy.
+    Menus(MenusKey),
 }
 
 impl From<CommonKey> for Key {
@@ -188,6 +196,18 @@ impl From<ShellKey> for Key {
     }
 }
 
+impl From<FidelityKey> for Key {
+    fn from(key: FidelityKey) -> Self {
+        Self::Fidelity(key)
+    }
+}
+
+impl From<MenusKey> for Key {
+    fn from(key: MenusKey) -> Self {
+        Self::Menus(key)
+    }
+}
+
 impl Key {
     /// The dotted dictionary key this variant names.
     ///
@@ -200,6 +220,8 @@ impl Key {
             Self::Model(key) => key.as_str(),
             Self::Components(key) => key.as_str(),
             Self::Shell(key) => key.as_str(),
+            Self::Fidelity(key) => key.as_str(),
+            Self::Menus(key) => key.as_str(),
         }
     }
 
@@ -212,6 +234,8 @@ impl Key {
             Self::Model(key) => key.is_plural(),
             Self::Components(key) => key.is_plural(),
             Self::Shell(key) => key.is_plural(),
+            Self::Fidelity(key) => key.is_plural(),
+            Self::Menus(key) => key.is_plural(),
         }
     }
 
@@ -227,6 +251,8 @@ impl Key {
             Self::Model(key) => key.dictionary_keys(),
             Self::Components(key) => key.dictionary_keys(),
             Self::Shell(key) => key.dictionary_keys(),
+            Self::Fidelity(key) => key.dictionary_keys(),
+            Self::Menus(key) => key.dictionary_keys(),
         }
     }
 
@@ -241,6 +267,8 @@ impl Key {
             .chain(ModelKey::ALL.iter().copied().map(Self::from))
             .chain(ComponentsKey::ALL.iter().copied().map(Self::from))
             .chain(ShellKey::ALL.iter().copied().map(Self::from))
+            .chain(FidelityKey::ALL.iter().copied().map(Self::from))
+            .chain(MenusKey::ALL.iter().copied().map(Self::from))
             .collect::<Vec<_>>()
             .into_iter()
     }

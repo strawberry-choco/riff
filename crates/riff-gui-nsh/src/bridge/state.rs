@@ -15,7 +15,7 @@ use nsh_core::element::{Signal, signal};
 use nsh_core::geometry::Points;
 use riff_backend::app::events::NoticePayload;
 use riff_backend::app::state::TrackSort;
-use riff_backend::domain::messages::DetailMessage;
+use riff_backend::domain::messages::{CommonKey, DetailMessage, Message};
 use riff_backend::domain::{MatchableField, PlaylistId, Track, TrackId};
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -45,12 +45,13 @@ pub enum RelocationPending {
 }
 
 impl RelocationPending {
-    /// The user-facing pending sentence.
+    /// The pending sentence's key, rendered by the caller in the active
+    /// locale.
     #[must_use]
-    pub fn message(&self) -> &'static str {
+    pub fn message(&self) -> CommonKey {
         match self {
-            Self::Preview { .. } => "Preparing preview\u{2026}",
-            Self::Confirm => "Relocating\u{2026}",
+            Self::Preview { .. } => CommonKey::RelocationPreviewPending,
+            Self::Confirm => CommonKey::RelocationConfirmPending,
         }
     }
 }
@@ -175,8 +176,9 @@ pub enum FidelityInspectView {
     },
     Failed {
         track_id: TrackId,
-        /// The keyed sentence over the inspector's opaque detail.
-        message: DetailMessage,
+        /// The keyed sentence, with its named facts or the inspector's
+        /// opaque detail argument.
+        message: Message,
     },
 }
 

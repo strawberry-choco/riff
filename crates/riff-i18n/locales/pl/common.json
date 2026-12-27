@@ -195,5 +195,10 @@
   "common.tags.saving_count.other": "Zapisywanie %{count}...",
   "common.tags.saving_count.two": "Zapisywanie %{count}...",
   "common.tags.saving_count.zero": "Zapisywanie %{count}...",
-  "common.tags.unknown_file": "Nieznany plik"
+  "common.tags.unknown_file": "Nieznany plik",
+  "common.bytes.gigabytes": "%{value} GB",
+  "common.path.forgotten": "%{label} · Zapomniane",
+  "common.relocation.confirm_pending": "Przenoszenie…",
+  "common.relocation.preview_pending": "Przygotowywanie podglądu…",
+  "common.relocation.relocated": "Przeniesiono %{label} do %{path}"
 }

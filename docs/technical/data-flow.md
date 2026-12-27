@@ -247,9 +247,11 @@ The listener activates the Duplicates left tab (shell/tool_tabs.rs::activate)
      Fingerprints front end (the Settings -> Library Duplicate detection card
      submits the same command)
   -> The Fingerprint worker thread takes the serial command
-     -> Acquires the shared DecodeLane (a clone of the one mutex the ReplayGain
-        Pass also acquires) for the duration of the run, released when the run
-        returns however it ended
+     -> Takes a fresh child run token from the root CancelToken tree and runs
+        under the shared WorkBudget: one background permit per extracted
+        Track, released before the coordinator commits, and one background
+        permit for the whole match run, so it runs alongside the ReplayGain
+        and Fidelity Passes instead of excluding them
      -> Selection (FingerprintPass::select_library_wide): read all Track ids and
         all BLOB-free fingerprint metadata, then classify each Track against its
         current source stamp (size and mtime):
@@ -258,7 +260,9 @@ The listener activates the Duplicates left tab (shell/tool_tabs.rs::activate)
           - ready + matched = 0 at the current version and stamp -> match only;
             do not decode again
           - ready + matched = 1, or a current too_short / unreadable row -> skip
-     -> Decode phase: each selected Track goes through AudioFingerprinter
+     -> Decode phase: selected Tracks are extracted in parallel through
+        run_ordered_parallel, each Track taking one background WorkBudget
+        permit around its AudioFingerprinter call
         (ChromaprintFingerprinter in riff-infra decodes through Symphonia,
         clamps f32 samples to 16-bit PCM, streams them to the chromaprint-next
         engine at the decoder's native rate and channels, and returns the

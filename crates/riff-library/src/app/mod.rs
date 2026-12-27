@@ -10,7 +10,6 @@ pub const WORKER_POLL: Duration = Duration::from_millis(10);
 pub mod cancel_token;
 pub mod cover_resolver;
 pub mod cover_service;
-pub mod decode_lane;
 pub mod duplicate_detection;
 pub mod errors;
 pub mod fidelity;

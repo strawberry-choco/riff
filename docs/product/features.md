@@ -62,7 +62,7 @@ The evidence riff records about the files themselves, and the review surfaces bu
 | Fidelity Pass | Decode Library Tracks and record measured Fidelity Passports; coverage, after-scan preference, force re-analysis, start/cancel, progress and settled status live in the Flagged Tracks pane | implemented | Library Persistence |
 | Fidelity Passport & Findings | Per-Track evidence: measured faults (clipping, truncation, FLAC checksum mismatch) and `Possible` provenance readings (transcode, upscale, inflated bit depth); no score, confidence colour or `fake` label | implemented | Fidelity Pass |
 | Flagged Tracks | Left-rail tool tab listing every analyzed Track with a Finding or failed analysis, with the four-count coverage header; read-only review | implemented | Fidelity Pass |
-| Fingerprint Pass | Library-wide acoustic fingerprinting and matching in durable batches; resumable; shares one decode lane with the ReplayGain Pass | implemented | Library Persistence |
+| Fingerprint Pass | Library-wide acoustic fingerprinting and matching in durable batches; resumable; shares the background work budget and cancel tree with the ReplayGain and Fidelity Passes | implemented | Library Persistence |
 | Duplicate Groups / Duplicate Tracks | Verified pairwise-clique groups of Tracks with different paths whose recorded audio is the same recording; split tool with scope selector, coverage and group review | implemented | Fingerprint Pass |
 | Collection-wide audit | Problem lists across the whole collection: fake lossless, duplicates, gaps and suspicious tags | next | Fidelity Passport, Duplicate Groups |
 

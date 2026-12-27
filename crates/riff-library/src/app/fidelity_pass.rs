@@ -31,7 +31,7 @@
 //! counts match the serial shape exactly. A targeted Track command is
 //! **interactive**: it takes one permit from the fixed interactive reserve,
 //! and a running library-wide pass can yield to it at a work-unit boundary
-//! ([`Self::run_with_boundary`]) without disturbing its own progress.
+//! ([`FidelityPass::run_with_boundary`]) without disturbing its own progress.
 
 use crate::app::cancel_token::CancelToken;
 use crate::app::fidelity::{FIDELITY_ANALYSIS_VERSION, FindingInput, finding_mask};

@@ -611,6 +611,60 @@ mod composition_root_tests {
         );
     }
 
+    /// Shutting down while a scan root and every analysis pass are queued or
+    /// running raises the stop levers, cancels the one root `CancelToken` (so
+    /// pending permit waits and in-flight work abort), and joins every worker
+    /// — including the load monitor — inside the bounded shutdown budget.
+    #[test]
+    fn test_shutdown_cancels_and_joins_all_background_workers_within_budget() {
+        use riff_backend::app::FidelityCommand;
+        use riff_backend::app::fingerprint_service::FingerprintCommand;
+
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("riff.sqlite3");
+        let music = dir.path().join("music");
+        std::fs::create_dir_all(&music).unwrap();
+        for i in 0..25 {
+            write_minimal_wav(&music.join(format!("song_{i:02}.wav")));
+        }
+
+        let (mut rt, lifecycle) =
+            AppRuntime::spawn(&db_path).expect("runtime must spawn over a fresh store");
+
+        // Put real work on every background seam: a multi-batch scan root, a
+        // library-wide ReplayGain pass, a library-wide Fidelity pass, the
+        // Fingerprint Pass, and a Fidelity inspection. Shutdown must cancel
+        // the root token so any permit wait returns promptly and every worker
+        // joins inside the budget.
+        rt.scans.request(music.clone());
+        rt.passes
+            .submit(riff_backend::app::PassCommand::LibraryWide {
+                track_values: true,
+                album_values: true,
+                force: false,
+            });
+        rt.fidelity
+            .submit(FidelityCommand::LibraryWide { force: false });
+        rt.fingerprints.submit(FingerprintCommand::RunPass);
+        rt.fidelity_inspect
+            .inspect(TrackId::from_path(&music.join("song_00.wav")));
+
+        shutdown_within_budget(
+            lifecycle,
+            "a runtime with a scan and every analysis pass queued",
+        );
+
+        // The interrupted work leaves the store consistent and readable.
+        let counts = rt.session_views.sidebar_counts(1);
+        assert!(counts.tracks <= 25);
+        assert_eq!(
+            rt.session_views
+                .track_count("", riff_backend::app::state::TrackSort::default()),
+            counts.tracks,
+            "the store stays consistent after shutdown cancelled the scan and passes"
+        );
+    }
+
     /// The Settings Library pane's persisted scan options flow through the
     /// real composition into the scan pipeline (design-handoff issue 12):
     /// disabled formats are never indexed, hidden entries are skipped, and

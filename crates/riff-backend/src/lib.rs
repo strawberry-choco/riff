@@ -8,6 +8,8 @@
 //! Views, projections, Transport) so the frontend keeps one dependency.
 //! Contains no UI crate dependency and no native dependencies of its own.
 
+#![forbid(unsafe_code)]
+
 pub mod app;
 pub mod composition;
 pub mod domain;

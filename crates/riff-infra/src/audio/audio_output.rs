@@ -24,6 +24,8 @@ const WRITE_TIMEOUT: Duration = Duration::from_millis(500);
 /// to send across threads as long as it is only dropped on the creating thread.
 /// We ensure this by only using it on the dedicated audio thread.
 struct SendStream(Option<cpal::Stream>);
+// SAFETY: `SendStream` is only ever used and dropped on the dedicated audio
+// thread that created it, so sending the handle across threads is sound.
 unsafe impl Send for SendStream {}
 
 pub struct CpalAudioOutput {

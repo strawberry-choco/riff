@@ -101,5 +101,20 @@ serde_json = "1"
 # pin that metadata/coverage queries never read the fingerprint BLOB column.
 rusqlite = { version = "0.44.0", features = ["hooks"] }
 
-[lints]
-workspace = true
+# Cargo cannot combine `workspace = true` with crate-local overrides, so the
+# workspace lint table is mirrored here verbatim with one addition:
+# `undocumented_unsafe_blocks` is enabled for this adapter crate only (it is
+# the sole crate allowed to contain `unsafe`). Keep the mirrored entries in
+# sync with `[workspace.lints]` in the root manifest.
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+nursery = { level = "allow", priority = -1 }
+needless_pass_by_value = "allow"
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+must_use_candidate = "allow"
+undocumented_unsafe_blocks = "warn"
+
+[lints.rustdoc]
+private_intra_doc_links = "allow"

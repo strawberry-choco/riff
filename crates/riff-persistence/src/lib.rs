@@ -12,6 +12,8 @@
 //! (`riff_backend::domain`, `riff_backend::app::store`, ...), so the frontend
 //! and the integration tests keep their existing imports.
 
+#![forbid(unsafe_code)]
+
 pub mod errors;
 pub mod fidelity;
 pub mod field_catalog;

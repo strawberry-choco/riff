@@ -13,6 +13,7 @@
     all(target_os = "windows", not(debug_assertions)),
     windows_subsystem = "windows"
 )]
+#![forbid(unsafe_code)]
 
 #[cfg(target_os = "linux")]
 use nsh_platform_linux as platform;

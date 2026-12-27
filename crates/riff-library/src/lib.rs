@@ -14,6 +14,8 @@
 //! (`riff_backend::app::scan_service`, `riff_backend::app::playlist_manager`, ...),
 //! so the frontend and integration tests keep their existing imports.
 
+#![forbid(unsafe_code)]
+
 pub mod app;
 pub mod domain;
 pub mod infra;

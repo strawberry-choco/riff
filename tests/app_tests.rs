@@ -9863,8 +9863,10 @@ mod replaygain_mirror_tests {
         TagEditOutcome, TagEditRequest, TagEditService, TagEdits,
     };
     use riff_backend::app::traits::TagEdit;
+    use riff_library::app::cancel_token::CancelToken;
     use riff_library::app::errors::LibraryError;
     use riff_library::app::traits::{LoudnessAnalyzer, ReplayGainTags, TrackLoudness};
+    use riff_library::app::work_budget::{LoadProfile, WorkBudget};
     use std::path::Path;
     use std::sync::Arc;
     use std::sync::atomic::AtomicBool;
@@ -9934,7 +9936,7 @@ mod replaygain_mirror_tests {
         };
         let mutations = MockLibraryMutationStore::new();
         let mut pass = ReplayGainPass::new(
-            Box::new(CannedAnalyzer),
+            Arc::new(CannedAnalyzer),
             Box::new(queries),
             Box::new(mutations.clone()),
             Arc::new(riff_library::test_support::AlwaysAvailable),
@@ -9942,8 +9944,9 @@ mod replaygain_mirror_tests {
 
         let report = pass.run(
             &PassCommand::Track(track.id.clone()),
-            &AtomicBool::new(false),
-            |_, _| {},
+            &CancelToken::new(),
+            &WorkBudget::with_cores(LoadProfile::Light, 1),
+            &mut |_, _| {},
         );
         assert_eq!(report.measured, 1, "the pass measured and committed once");
 

@@ -26,15 +26,31 @@
 //!   overwrites, which is why no flag tracks "manually edited".
 //! - `ReplayGain` never reaches an audio file: the pass has no writer, and
 //!   writing the values into file tags is the explicit Tag Export (ADR 0024).
+//!
+//! Execution model: analysis is parallel and budgeted. A background command
+//! (an Album or the library-wide shape) runs its per-Track analysis through
+//! [`run_ordered_parallel`] under one background permit per Track from the
+//! shared [`WorkBudget`], while the pass itself — the coordinator — owns
+//! every Store read and commit. Workers hold no Store and no session lock;
+//! a permit is never held across a Store call. Results commit in work-list
+//! order in the existing durable batches of [`PASS_BATCH_SIZE`], so an
+//! interrupted pass keeps every batch it already committed and the stored
+//! values match the serial shape exactly. A targeted Track command is
+//! **interactive**: it takes one permit from the fixed interactive reserve
+//! instead, so it never queues behind background analysis, and a running
+//! background pass can hand the coordinator to it at a work-unit boundary
+//! ([`Self::run_with_boundary`]) without losing its own progress.
 
-use crate::app::pass_planner::{Eligibility, Flush, PassPlanner, Step, run_batches};
+use crate::app::cancel_token::CancelToken;
+use crate::app::pass_planner::{Eligibility, PassPlanner};
 use crate::app::replaygain::{AlbumAggregate, MeasuredMember, album_aggregate};
 use crate::app::store::{LibraryMutationStore, LibraryQueryStore};
 use crate::app::traits::{LoudnessAnalyzer, ReplayGainTags, RootAvailability, TrackLoudness};
+use crate::app::work_budget::{PermitError, WorkBudget};
+use crate::app::work_runner::{RunControl, WorkPause, run_ordered_parallel};
 use riff_persistence::track::{Track, TrackId};
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 /// How many measured Tracks share one durable store commit — the scan's
 /// batch size, so an interrupted pass keeps every batch it already
@@ -97,8 +113,12 @@ impl PassReport {
 
 /// The `ReplayGain` Pass use case, over the ports it consumes. Construction is
 /// manual injection; the worker that drives `run` lives above this seam.
+///
+/// The analyzer handle is `Arc`-shared and `Sync` so the parallel workers and
+/// the coordinator can call the same analyzer concurrently; the Store ports
+/// stay owned by the coordinator alone.
 pub struct ReplayGainPass {
-    analyzer: Box<dyn LoudnessAnalyzer + Send>,
+    analyzer: Arc<dyn LoudnessAnalyzer + Send + Sync>,
     queries: Box<dyn LibraryQueryStore + Send>,
     mutations: Box<dyn LibraryMutationStore + Send>,
     /// Whether a Track's Library Path is available right now; Tracks under an
@@ -116,7 +136,7 @@ struct Measurement {
 
 impl ReplayGainPass {
     pub fn new(
-        analyzer: Box<dyn LoudnessAnalyzer + Send>,
+        analyzer: Arc<dyn LoudnessAnalyzer + Send + Sync>,
         queries: Box<dyn LibraryQueryStore + Send>,
         mutations: Box<dyn LibraryMutationStore + Send>,
         root_availability: Arc<dyn RootAvailability>,
@@ -132,65 +152,125 @@ impl ReplayGainPass {
     /// Run one pass to completion (or cancellation), reporting progress as
     /// `(done, total)` measurement completions. Everything the pass already
     /// committed stays committed when it comes back cancelled or partial.
+    ///
+    /// The plain form: the whole command runs with no interactive yield —
+    /// the boundary hook sees nothing to run. The service seam drives the
+    /// yielding form through [`Self::run_with_boundary`].
     pub fn run(
         &mut self,
         command: &PassCommand,
-        cancel: &AtomicBool,
-        mut progress: impl FnMut(usize, usize),
+        cancel: &CancelToken,
+        budget: &WorkBudget,
+        progress: &mut dyn FnMut(usize, usize),
     ) -> PassReport {
-        let mut report = PassReport::default();
+        self.run_with_boundary(command, cancel, budget, progress, &mut |_, _| {})
+    }
+
+    /// Run one command with the coordinator yielding at every work-unit
+    /// boundary: before each batch commit the runner pauses background
+    /// dispatch and `on_boundary` may run one queued interactive command on
+    /// this same pass (`&mut Self`, shared analyzer, coordinator-owned Store
+    /// mutations) under its own cancel token, then resume the background run.
+    ///
+    /// `progress` reports only the background command's `(done, total)`;
+    /// an interleaved command never writes it.
+    pub fn run_with_boundary(
+        &mut self,
+        command: &PassCommand,
+        cancel: &CancelToken,
+        budget: &WorkBudget,
+        progress: &mut dyn FnMut(usize, usize),
+        on_boundary: &mut dyn FnMut(&mut Self, &WorkPause),
+    ) -> PassReport {
         match command {
-            PassCommand::Track(id) => self.run_track_target(id, cancel, &mut progress, &mut report),
+            PassCommand::Track(id) => {
+                self.run_track_interactive(id, cancel, budget, Some(progress))
+            }
             PassCommand::AlbumAggregate {
                 album_artist,
                 album_title,
             } => {
+                let mut report = PassReport::default();
                 self.run_album_target(
                     album_artist,
                     album_title,
                     Aggregate,
                     cancel,
-                    &mut progress,
+                    budget,
+                    progress,
                     &mut report,
+                    on_boundary,
                 );
+                report
             }
             PassCommand::AlbumTracks {
                 album_artist,
                 album_title,
             } => {
+                let mut report = PassReport::default();
                 self.run_album_target(
                     album_artist,
                     album_title,
                     TrackValues,
                     cancel,
-                    &mut progress,
+                    budget,
+                    progress,
                     &mut report,
+                    on_boundary,
                 );
+                report
             }
             PassCommand::LibraryWide {
                 track_values,
                 album_values,
                 force,
             } => {
-                self.run_library_wide(
+                let mut report = PassReport::default();
+                self.run_library_wide_background(
                     *track_values,
                     *album_values,
                     *force,
                     cancel,
-                    &mut progress,
+                    budget,
+                    progress,
                     &mut report,
+                    on_boundary,
                 );
+                report
             }
         }
+    }
+
+    /// The interactive targeted Track command: acquire ONE interactive
+    /// permit, measure, release the permit, then commit — a permit is never
+    /// held across a Store call, and a cancelled waiter never starts the
+    /// analyzer.
+    ///
+    /// No album aggregate is touched, and when driven by a background run's
+    /// coordinator the caller supplies a no-op progress so the background
+    /// run's cell stays its own.
+    pub fn run_track_interactive(
+        &mut self,
+        id: &TrackId,
+        cancel: &CancelToken,
+        budget: &WorkBudget,
+        progress: Option<&mut dyn FnMut(usize, usize)>,
+    ) -> PassReport {
+        let mut report = PassReport::default();
+        let mut noop_progress = |_: usize, _: usize| {};
+        let progress: &mut dyn FnMut(usize, usize) = match progress {
+            Some(p) => p,
+            None => &mut noop_progress,
+        };
+        self.run_track_interactive_inner(id, cancel, budget, progress, &mut report);
         report
     }
 
-    /// A Track command: measure exactly that Track, write exactly its track
-    /// pair. The Album aggregate is untouched.
-    fn run_track_target(
+    fn run_track_interactive_inner(
         &mut self,
         id: &TrackId,
-        cancel: &AtomicBool,
+        cancel: &CancelToken,
+        budget: &WorkBudget,
         progress: &mut dyn FnMut(usize, usize),
         report: &mut PassReport,
     ) {
@@ -210,32 +290,212 @@ impl ReplayGainPass {
             return;
         }
         progress(0, 1);
-        if cancel.load(Ordering::Relaxed) {
+        if cancel.is_cancelled() {
             report.cancelled = true;
             return;
         }
-        let mut batch = Vec::new();
-        if self.measure_and_queue(track, TrackValues, &mut batch, report) {
-            self.flush(&mut batch, report);
-            progress(1, 1);
+        let permit = match budget.acquire_interactive(cancel) {
+            Ok(permit) => permit,
+            Err(PermitError::Cancelled) => {
+                report.cancelled = true;
+                return;
+            }
+        };
+        if cancel.is_cancelled() {
+            drop(permit);
+            report.cancelled = true;
+            return;
         }
-        if cancel.load(Ordering::Relaxed) {
+        let measurement = self.analyzer.measure_track(&track.file_path);
+        drop(permit);
+        let mut batch = Vec::new();
+        match measurement {
+            Ok(loudness) => {
+                let tags = ReplayGainTags::track_pair(loudness.track_gain_db, loudness.track_peak);
+                self.queue_commit(track, &tags, &mut batch, report);
+                self.flush(&mut batch, report);
+                progress(1, 1);
+            }
+            Err(e) => {
+                report.fail(format!("{}: {e}", track.file_path.display()));
+            }
+        }
+        if cancel.is_cancelled() {
             report.cancelled = true;
         }
+    }
+
+    /// The background library-wide shape over the shared budget: parallel
+    /// analysis through [`run_ordered_parallel`], results committed in
+    /// work-list order in durable batches, with the coordinator yielding to
+    /// queued interactive commands at every work-unit boundary.
+    #[allow(clippy::too_many_arguments)]
+    fn run_library_wide_background(
+        &mut self,
+        track_values: bool,
+        album_values: bool,
+        force: bool,
+        cancel: &CancelToken,
+        budget: &WorkBudget,
+        progress: &mut dyn FnMut(usize, usize),
+        report: &mut PassReport,
+        on_boundary: &mut dyn FnMut(&mut Self, &WorkPause),
+    ) {
+        let targets = self.plan_library_wide(track_values, album_values, force, cancel, report);
+        if report.cancelled {
+            return;
+        }
+        let total = targets.len();
+        progress(0, total);
+        let analyzer = Arc::clone(&self.analyzer);
+
+        let mut state = RgRunState {
+            pass: self,
+            report,
+            track_values,
+            batch: Vec::new(),
+            measurements: Vec::new(),
+            done: 0,
+            total,
+            progress,
+            store_failed: false,
+        };
+        let run = run_ordered_parallel(
+            &targets,
+            budget,
+            cancel,
+            &mut state,
+            // Analysis only: one analyzer call per Track, no Store and no
+            // session lock. The runner holds the background permit around
+            // this call and releases it before the result is delivered.
+            |track| {
+                analyzer
+                    .measure_track(&track.file_path)
+                    .map(|loudness| (track.clone(), loudness))
+                    .map_err(|e| format!("{}: {e}", track.file_path.display()))
+            },
+            // Results arrive in work-list order: record the measurement or
+            // failure and commit settled track pairs in durable batches.
+            |state, _index, settled| {
+                match settled {
+                    Ok((track, loudness)) => {
+                        state.measurements.push(Measurement {
+                            track: track.clone(),
+                            loudness,
+                        });
+                        if state.track_values {
+                            let tags = ReplayGainTags::track_pair(
+                                loudness.track_gain_db,
+                                loudness.track_peak,
+                            );
+                            state.batch.push(ReplayGainPass::tagged(track, &tags));
+                            state.done += 1;
+                            (state.progress)(state.done, state.total);
+                            if state.batch.len() >= PASS_BATCH_SIZE
+                                && !state.pass.flush(&mut state.batch, state.report)
+                            {
+                                state.store_failed = true;
+                                return RunControl::Stop;
+                            }
+                        } else {
+                            state.done += 1;
+                            (state.progress)(state.done, state.total);
+                        }
+                    }
+                    Err(reason) => state.report.fail(reason),
+                }
+                RunControl::Continue
+            },
+            |state, pause| {
+                on_boundary(state.pass, pause);
+                RunControl::Continue
+            },
+        );
+        let RgRunState {
+            pass,
+            report,
+            mut batch,
+            measurements,
+            store_failed,
+            ..
+        } = state;
+        if run.cancelled {
+            report.cancelled = true;
+        }
+        if !store_failed {
+            // The settled partial batch commits at the end of the run —
+            // including on cancellation, where everything already analyzed
+            // and settled stays committed — matching the serial batch loop.
+            pass.flush(&mut batch, report);
+        }
+        if album_values && !measurements.is_empty() {
+            pass.recompute_albums(measurements, cancel, report);
+        }
+    }
+
+    /// Plan the library-wide work list (coordinator-owned Store reads) and
+    /// fill in the skipped and cancellation accounting on `report`.
+    fn plan_library_wide(
+        &self,
+        track_values: bool,
+        album_values: bool,
+        force: bool,
+        cancel: &CancelToken,
+        report: &mut PassReport,
+    ) -> Vec<Track> {
+        if !track_values && !album_values {
+            // A pass that writes nothing is not a pass; the Settings surface
+            // gates the button, and the use case agrees.
+            return Vec::new();
+        }
+        let planner = PassPlanner::with_token(
+            self.queries.as_ref(),
+            self.root_availability.as_ref(),
+            cancel,
+        );
+        let plan = match planner.plan(|id| match self.queries.get_track(id) {
+            Ok(Some(track)) => {
+                if !force && track.metadata.replaygain_track_gain.is_some() {
+                    Eligibility::Skipped
+                } else {
+                    Eligibility::Target(track)
+                }
+            }
+            Ok(None) => Eligibility::Ignored,
+            Err(e) => {
+                report.fail(format!("failed to resolve {}: {e}", id.0));
+                Eligibility::Ignored
+            }
+        }) {
+            Ok(plan) => plan,
+            Err(e) => {
+                report.fail(format!("failed to list the Library: {e}"));
+                return Vec::new();
+            }
+        };
+        // Unavailable Library Paths and already-measured Tracks are skipped,
+        // never reported as analysis failures; the progress total reflects
+        // only eligible Tracks.
+        report.skipped += plan.skipped();
+        report.cancelled = plan.cancelled;
+        plan.targets
     }
 
     /// An Album command. `Aggregate` measures every member once, computes
     /// the aggregate over the measured members, and commits the album pair to
     /// each of them; `TrackValues` commits each member's own pair as it is
     /// measured. Either shape never commits the other kind of value.
+    #[allow(clippy::too_many_arguments)]
     fn run_album_target(
         &mut self,
         album_artist: &str,
         album_title: &str,
         shape: TargetShape,
-        cancel: &AtomicBool,
+        cancel: &CancelToken,
+        budget: &WorkBudget,
         progress: &mut dyn FnMut(usize, usize),
         report: &mut PassReport,
+        on_boundary: &mut dyn FnMut(&mut Self, &WorkPause),
     ) {
         let all_members = match self.queries.album_tracks(album_artist, album_title) {
             Ok(members) => members,
@@ -265,33 +525,51 @@ impl ReplayGainPass {
         }
         progress(0, members.len());
 
-        let mut batch = Vec::new();
-        let mut measured = Vec::new();
-        let mut done = 0;
-        for track in &members {
-            if cancel.load(Ordering::Relaxed) {
-                report.cancelled = true;
-                break;
-            }
-            match self.analyzer.measure_track(&track.file_path) {
-                Ok(loudness) => {
-                    measured.push(Measurement {
-                        track: track.clone(),
-                        loudness,
-                    });
-                    done += 1;
-                    progress(done, members.len());
+        // Parallel measurement: one background permit per member, analysis
+        // only in the workers; the coordinator collects settled results in
+        // member order. Cancellation stops dispatch, in-flight members
+        // finish and settle, and the commit phase below applies the existing
+        // per-shape cancel rule over what settled.
+        let analyzer = Arc::clone(&self.analyzer);
+        let total = members.len();
+        let mut measured: Vec<Measurement> = Vec::new();
+        let mut done = 0usize;
+        let run = run_ordered_parallel(
+            &members,
+            budget,
+            cancel,
+            &mut (),
+            |track| {
+                analyzer
+                    .measure_track(&track.file_path)
+                    .map(|loudness| (track.clone(), loudness))
+                    .map_err(|e| format!("{}: {e}", track.file_path.display()))
+            },
+            |(), _index, settled| {
+                match settled {
+                    Ok((track, loudness)) => {
+                        measured.push(Measurement { track, loudness });
+                        done += 1;
+                        progress(done, total);
+                    }
+                    Err(reason) => report.fail(reason),
                 }
-                Err(e) => {
-                    report.fail(format!("{}: {e}", track.file_path.display()));
-                }
-            }
+                RunControl::Continue
+            },
+            |(), pause| {
+                (on_boundary)(self, pause);
+                RunControl::Continue
+            },
+        );
+        if run.cancelled {
+            report.cancelled = true;
         }
 
+        let mut batch = Vec::new();
         match shape {
             TrackValues => {
                 for measurement in measured {
-                    if cancel.load(Ordering::Relaxed) {
+                    if cancel.is_cancelled() {
                         report.cancelled = true;
                         break;
                     }
@@ -325,106 +603,6 @@ impl ReplayGainPass {
         self.flush(&mut batch, report);
     }
 
-    /// The library-wide shape: unmeasured Tracks only, unless `force`; only
-    /// the requested value kinds are written; any Album that gained a
-    /// measurement has its aggregate recomputed and rewritten on all its
-    /// Tracks.
-    fn run_library_wide(
-        &mut self,
-        track_values: bool,
-        album_values: bool,
-        force: bool,
-        cancel: &AtomicBool,
-        progress: &mut dyn FnMut(usize, usize),
-        report: &mut PassReport,
-    ) {
-        if !track_values && !album_values {
-            // A pass that writes nothing is not a pass; the Settings surface
-            // gates the button, and the use case agrees.
-            return;
-        }
-
-        let planner = PassPlanner::new(
-            self.queries.as_ref(),
-            self.root_availability.as_ref(),
-            cancel,
-        );
-        let plan = match planner.plan(|id| match self.queries.get_track(id) {
-            Ok(Some(track)) => {
-                if !force && track.metadata.replaygain_track_gain.is_some() {
-                    Eligibility::Skipped
-                } else {
-                    Eligibility::Target(track)
-                }
-            }
-            Ok(None) => Eligibility::Ignored,
-            Err(e) => {
-                report.fail(format!("failed to resolve {}: {e}", id.0));
-                Eligibility::Ignored
-            }
-        }) {
-            Ok(plan) => plan,
-            Err(e) => {
-                report.fail(format!("failed to list the Library: {e}"));
-                return;
-            }
-        };
-        // Unavailable Library Paths and already-measured Tracks are skipped,
-        // never reported as analysis failures; the progress total reflects
-        // only eligible Tracks.
-        report.skipped += plan.skipped();
-        report.cancelled = plan.cancelled;
-        let targets = plan.targets;
-
-        let mut state = LibraryWideState {
-            pass: self,
-            report,
-            track_values,
-            measurements: Vec::new(),
-        };
-        let run = run_batches(
-            &targets,
-            PASS_BATCH_SIZE,
-            cancel,
-            progress,
-            &mut state,
-            |state, track| match state.pass.analyzer.measure_track(&track.file_path) {
-                Ok(loudness) => {
-                    state.measurements.push(Measurement {
-                        track: track.clone(),
-                        loudness,
-                    });
-                    if state.track_values {
-                        let tags =
-                            ReplayGainTags::track_pair(loudness.track_gain_db, loudness.track_peak);
-                        let entry = ReplayGainPass::tagged(track.clone(), &tags);
-                        Step::Entry(entry)
-                    } else {
-                        Step::Counted
-                    }
-                }
-                Err(e) => {
-                    state
-                        .report
-                        .fail(format!("{}: {e}", track.file_path.display()));
-                    Step::Pending
-                }
-            },
-            |state, batch| {
-                state.pass.flush(batch, state.report);
-                Flush::Continue
-            },
-        );
-        if run.cancelled {
-            state.report.cancelled = true;
-        }
-        let measurements = std::mem::take(&mut state.measurements);
-
-        if album_values && !measurements.is_empty() {
-            self.recompute_albums(measurements, cancel, report);
-        }
-    }
-
     /// Every Album one of whose members this pass measured gets its
     /// aggregate recomputed — from this pass's measurements plus
     /// already-measured members' stored facts, no re-decode — and committed
@@ -432,7 +610,7 @@ impl ReplayGainPass {
     fn recompute_albums(
         &mut self,
         measurements: Vec<Measurement>,
-        cancel: &AtomicBool,
+        cancel: &CancelToken,
         report: &mut PassReport,
     ) {
         let mut measured_by_id: HashMap<String, TrackLoudness> = HashMap::new();
@@ -452,7 +630,7 @@ impl ReplayGainPass {
 
         let mut batch = Vec::new();
         for (album_artist, album_title) in affected {
-            if cancel.load(Ordering::Relaxed) {
+            if cancel.is_cancelled() {
                 report.cancelled = true;
                 break;
             }
@@ -505,33 +683,6 @@ impl ReplayGainPass {
         self.flush(&mut batch, report);
     }
 
-    /// Measure the Track and queue its facts for the Store commit. Returns
-    /// whether the measurement landed.
-    fn measure_and_queue(
-        &mut self,
-        track: Track,
-        shape: TargetShape,
-        batch: &mut Vec<Track>,
-        report: &mut PassReport,
-    ) -> bool {
-        match self.analyzer.measure_track(&track.file_path) {
-            Ok(loudness) => {
-                let tags = match shape {
-                    TrackValues => {
-                        ReplayGainTags::track_pair(loudness.track_gain_db, loudness.track_peak)
-                    }
-                    Aggregate => unreachable!("a Track target never writes an aggregate"),
-                };
-                self.queue_commit(track, &tags, batch, report);
-                true
-            }
-            Err(e) => {
-                report.fail(format!("{}: {e}", track.file_path.display()));
-                false
-            }
-        }
-    }
-
     /// Apply the measured facts to the Track's stored metadata and queue it
     /// for the Store commit, flushing a full batch.
     fn queue_commit(
@@ -557,13 +708,16 @@ impl ReplayGainPass {
 
     /// Commit the queued analysis facts as one durable Store change and count
     /// the outcome.
-    fn flush(&mut self, batch: &mut Vec<Track>, report: &mut PassReport) {
+    fn flush(&mut self, batch: &mut Vec<Track>, report: &mut PassReport) -> bool {
         if batch.is_empty() {
-            return;
+            return true;
         }
         let count = batch.len();
-        match self.mutations.apply_replaygain_batch(batch) {
-            Ok(_) => report.measured += count,
+        let landed = match self.mutations.apply_replaygain_batch(batch) {
+            Ok(_) => {
+                report.measured += count;
+                true
+            }
             Err(e) => {
                 // Every fact in the batch failed to land — one reason, `count`
                 // failures.
@@ -572,9 +726,11 @@ impl ReplayGainPass {
                         Some(format!("failed to commit the measured values: {e}"));
                 }
                 report.failed += count;
+                false
             }
-        }
+        };
         batch.clear();
+        landed
     }
 
     /// Aggregate `contributions` into the Album's shared pair and commit it to
@@ -595,13 +751,13 @@ impl ReplayGainPass {
         contributions: &[MeasuredMember],
         members: impl Iterator<Item = Track>,
         batch: &mut Vec<Track>,
-        cancel: &AtomicBool,
+        cancel: &CancelToken,
         report: &mut PassReport,
     ) -> Option<AlbumAggregate> {
         let aggregate = album_aggregate(contributions)?;
         let tags = ReplayGainTags::album_pair(aggregate.album_gain_db, aggregate.album_peak);
         for member in members {
-            if cancel.load(Ordering::Relaxed) {
+            if cancel.is_cancelled() {
                 report.cancelled = true;
                 break;
             }
@@ -627,12 +783,19 @@ fn duration_seconds(track: &Track) -> f32 {
     track.duration.map_or(0.0, |d| d.as_secs_f32())
 }
 
-/// Run state shared between the planner's step and flush closures.
-struct LibraryWideState<'a> {
+/// Run state shared by the parallel library-wide run's coordinator closures:
+/// the pass (for Store commits), the report, and the settled work-list-order
+/// batch and measurements.
+struct RgRunState<'a> {
     pass: &'a mut ReplayGainPass,
     report: &'a mut PassReport,
     track_values: bool,
+    batch: Vec<Track>,
     measurements: Vec<Measurement>,
+    done: usize,
+    total: usize,
+    progress: &'a mut dyn FnMut(usize, usize),
+    store_failed: bool,
 }
 
 #[cfg(test)]
@@ -640,11 +803,13 @@ mod tests {
     use super::*;
     use crate::app::errors::LibraryError;
     use crate::app::store::{FullScanSummary, ReplayGainWrite, SmartPlaylistTree, StoreError};
+    use crate::app::work_budget::LoadProfile;
     use crate::test_support::{AlwaysAvailable, FnRootAvailability};
     use riff_persistence::playlist::PlaylistId;
     use riff_persistence::test_support::{StubLibraryMutationStore, StubLibraryQueryStore};
     use riff_persistence::track::TrackMetadata;
     use std::collections::HashSet;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
@@ -691,14 +856,14 @@ mod tests {
     }
 
     /// The fake analyzer: canned measurements per path, call recording, and
-    /// named failures. `cancel_after` arms a cancellation flag once the
-    /// given number of measurements has run, so a test can interrupt a pass
+    /// named failures. `cancel_after` cancels a run token once the given
+    /// number of measurements has run, so a test can interrupt a pass
     /// mid-flight.
     struct FakeAnalyzer {
         canned: HashMap<String, TrackLoudness>,
         fail: HashSet<String>,
         calls: Mutex<Vec<String>>,
-        cancel_after: Option<(Arc<AtomicBool>, usize)>,
+        cancel_after: Option<(CancelToken, usize)>,
     }
 
     impl FakeAnalyzer {
@@ -723,7 +888,7 @@ mod tests {
             if let Some((cancel, after)) = &self.cancel_after
                 && self.calls.lock().unwrap().len() >= *after
             {
-                cancel.store(true, Ordering::Relaxed);
+                cancel.cancel();
             }
             if self.fail.contains(&key) {
                 return Err(LibraryError::Loudness("measurement failed".to_string()));
@@ -933,7 +1098,7 @@ mod tests {
         let analyzer = Arc::new(Mutex::new(analyzer));
         let mutations = Arc::new(Mutex::new(FakeMutations::new()));
         let pass = ReplayGainPass::new(
-            Box::new(analyzer.clone()),
+            Arc::new(analyzer.clone()),
             Box::new(library.stub()),
             Box::new(mutations.clone()),
             root_availability,
@@ -949,6 +1114,12 @@ mod tests {
         |_, _| {}
     }
 
+    /// A deterministic single-core budget: one worker and one background
+    /// permit, so the parallel pass behaves serially for exact-count tests.
+    fn serial_budget() -> WorkBudget {
+        WorkBudget::with_cores(LoadProfile::Light, 1)
+    }
+
     // --- Targeted Track command ---------------------------------------------------
 
     /// A Track command measures and commits exactly that Track's track
@@ -961,8 +1132,9 @@ mod tests {
 
         let report = wired.pass.run(
             &PassCommand::Track(TrackId("music/a1.flac".to_string())),
-            &AtomicBool::new(false),
-            no_progress(),
+            &CancelToken::new(),
+            &serial_budget(),
+            &mut no_progress(),
         );
 
         assert_eq!(report.measured, 1);
@@ -993,8 +1165,9 @@ mod tests {
 
         let report = wired.pass.run(
             &PassCommand::Track(TrackId("music/gone.flac".to_string())),
-            &AtomicBool::new(false),
-            no_progress(),
+            &CancelToken::new(),
+            &serial_budget(),
+            &mut no_progress(),
         );
 
         assert_eq!(report.measured, 0);
@@ -1031,8 +1204,9 @@ mod tests {
                 album_artist: "Artist A".to_string(),
                 album_title: "Album A".to_string(),
             },
-            &AtomicBool::new(false),
-            no_progress(),
+            &CancelToken::new(),
+            &serial_budget(),
+            &mut no_progress(),
         );
 
         assert_eq!(report.measured, 3, "every member lands the album pair");
@@ -1083,8 +1257,9 @@ mod tests {
                 album_artist: "Artist A".to_string(),
                 album_title: "Album A".to_string(),
             },
-            &AtomicBool::new(false),
-            no_progress(),
+            &CancelToken::new(),
+            &serial_budget(),
+            &mut no_progress(),
         );
 
         assert_eq!(report.measured, 0, "nothing lands");
@@ -1132,8 +1307,9 @@ mod tests {
                 album_values: true,
                 force: false,
             },
-            &AtomicBool::new(false),
-            no_progress(),
+            &CancelToken::new(),
+            &serial_budget(),
+            &mut no_progress(),
         );
 
         // Four track pairs, then Album A's three album pairs; Album B's
@@ -1184,8 +1360,9 @@ mod tests {
                 album_artist: "Artist A".to_string(),
                 album_title: "Album A".to_string(),
             },
-            &AtomicBool::new(false),
-            no_progress(),
+            &CancelToken::new(),
+            &serial_budget(),
+            &mut no_progress(),
         );
 
         assert_eq!(report.measured, 3);
@@ -1228,8 +1405,9 @@ mod tests {
                 album_values: false,
                 force: false,
             },
-            &AtomicBool::new(false),
-            no_progress(),
+            &CancelToken::new(),
+            &serial_budget(),
+            &mut no_progress(),
         );
         assert_eq!(report.measured, 3, "the three unmeasured tracks");
         assert_eq!(report.skipped, 1, "a1 is already measured");
@@ -1274,8 +1452,9 @@ mod tests {
                 album_values: false,
                 force: true,
             },
-            &AtomicBool::new(false),
-            no_progress(),
+            &CancelToken::new(),
+            &serial_budget(),
+            &mut no_progress(),
         );
         assert_eq!(
             report.measured, 4,
@@ -1315,8 +1494,9 @@ mod tests {
                 album_values: true,
                 force: false,
             },
-            &AtomicBool::new(false),
-            no_progress(),
+            &CancelToken::new(),
+            &serial_budget(),
+            &mut no_progress(),
         );
 
         assert_eq!(
@@ -1396,8 +1576,9 @@ mod tests {
                 album_values: true,
                 force: false,
             },
-            &AtomicBool::new(false),
-            no_progress(),
+            &CancelToken::new(),
+            &serial_budget(),
+            &mut no_progress(),
         );
 
         assert_eq!(report.measured, 2, "b1's track pair + Album B's aggregate");
@@ -1435,8 +1616,9 @@ mod tests {
                 album_values: true,
                 force: false,
             },
-            &AtomicBool::new(false),
-            no_progress(),
+            &CancelToken::new(),
+            &serial_budget(),
+            &mut no_progress(),
         );
 
         assert_eq!(
@@ -1484,8 +1666,9 @@ mod tests {
                 album_values: true,
                 force: true,
             },
-            &AtomicBool::new(false),
-            no_progress(),
+            &CancelToken::new(),
+            &serial_budget(),
+            &mut no_progress(),
         );
 
         assert_eq!(
@@ -1532,8 +1715,9 @@ mod tests {
                 album_values: false,
                 force: false,
             },
-            &AtomicBool::new(false),
-            no_progress(),
+            &CancelToken::new(),
+            &serial_budget(),
+            &mut no_progress(),
         );
 
         assert_eq!(report.measured, 2, "a1 and b1 measured; only a2 failed");
@@ -1561,8 +1745,9 @@ mod tests {
 
         let report = wired.pass.run(
             &PassCommand::Track(TrackId("music/a1.flac".to_string())),
-            &AtomicBool::new(false),
-            no_progress(),
+            &CancelToken::new(),
+            &serial_budget(),
+            &mut no_progress(),
         );
 
         assert_eq!(report.measured, 0);
@@ -1589,8 +1774,9 @@ mod tests {
                 album_values: false,
                 force: false,
             },
-            &AtomicBool::new(false),
-            no_progress(),
+            &CancelToken::new(),
+            &serial_budget(),
+            &mut no_progress(),
         );
 
         assert_eq!(report.measured, 25);
@@ -1610,9 +1796,9 @@ mod tests {
                 .tracks
                 .push(track(&format!("music/t{i:02}.flac"), None));
         }
-        let cancel = Arc::new(AtomicBool::new(false));
+        let cancel = CancelToken::new();
         let mut analyzer = FakeAnalyzer::new(HashMap::new());
-        analyzer.cancel_after = Some((Arc::clone(&cancel), 10));
+        analyzer.cancel_after = Some((cancel.clone(), 10));
         let mut wired = wire(library, analyzer);
 
         let report = wired.pass.run(
@@ -1622,7 +1808,8 @@ mod tests {
                 force: false,
             },
             &cancel,
-            no_progress(),
+            &serial_budget(),
+            &mut no_progress(),
         );
 
         assert!(report.cancelled, "the pass reports its interruption");
@@ -1645,8 +1832,9 @@ mod tests {
                 album_values: false,
                 force: false,
             },
-            &AtomicBool::new(false),
-            no_progress(),
+            &CancelToken::new(),
+            &serial_budget(),
+            &mut no_progress(),
         );
 
         assert_eq!(report.measured, 0);
@@ -1680,8 +1868,9 @@ mod tests {
                 album_values: false,
                 force: false,
             },
-            &AtomicBool::new(false),
-            |done, total| progress.push((done, total)),
+            &CancelToken::new(),
+            &serial_budget(),
+            &mut |done, total| progress.push((done, total)),
         );
 
         assert_eq!(
@@ -1710,16 +1899,18 @@ mod tests {
 
         let track_report = wired.pass.run(
             &PassCommand::Track(TrackId("music/a1.flac".to_string())),
-            &AtomicBool::new(false),
-            no_progress(),
+            &CancelToken::new(),
+            &serial_budget(),
+            &mut no_progress(),
         );
         let album_report = wired.pass.run(
             &PassCommand::AlbumTracks {
                 album_artist: "Artist A".to_string(),
                 album_title: "Album A".to_string(),
             },
-            &AtomicBool::new(false),
-            no_progress(),
+            &CancelToken::new(),
+            &serial_budget(),
+            &mut no_progress(),
         );
 
         assert_eq!(track_report.measured, 0);
@@ -1750,10 +1941,63 @@ mod tests {
                 album_values: false,
                 force: false,
             },
-            &AtomicBool::new(false),
-            |done, total| seen.push((done, total)),
+            &CancelToken::new(),
+            &serial_budget(),
+            &mut |done, total| seen.push((done, total)),
         );
         assert_eq!(seen.first(), Some(&(0, 4)));
         assert_eq!(seen.last(), Some(&(4, 4)));
+    }
+
+    /// A boundary hook handed the pass mid-run can run one interactive Track
+    /// command on the same pass object: the interleaved Track commits, the
+    /// background pass keeps its own counts and progress, and the permit is
+    /// held only around the analyzer call.
+    #[test]
+    fn a_boundary_hook_runs_an_interactive_track_command_mid_pass() {
+        let (library, canned) = fixture();
+        let mut wired = wire(library, FakeAnalyzer::new(canned));
+        let budget = serial_budget();
+        let mut progress = Vec::new();
+        let mut interleaved: Option<PassReport> = None;
+        let mut hook = |pass: &mut ReplayGainPass, _pause: &WorkPause| {
+            if interleaved.is_none() {
+                interleaved = Some(pass.run_track_interactive(
+                    &TrackId("music/b1.flac".to_string()),
+                    &CancelToken::new(),
+                    &budget,
+                    None,
+                ));
+            }
+        };
+        let report = wired.pass.run_with_boundary(
+            &PassCommand::LibraryWide {
+                track_values: true,
+                album_values: false,
+                force: false,
+            },
+            &CancelToken::new(),
+            &budget,
+            &mut |done, total| progress.push((done, total)),
+            &mut hook,
+        );
+
+        let interleaved = interleaved.expect("the boundary hook ran");
+        assert_eq!(interleaved.measured, 1);
+        assert!(!interleaved.cancelled);
+        assert_eq!(
+            report.measured, 4,
+            "the background pass measured every target"
+        );
+        assert_eq!(report.failed, 0);
+        assert_eq!(progress.first(), Some(&(0, 4)));
+        assert_eq!(progress.last(), Some(&(4, 4)));
+        let committed = wired.mutations.lock().unwrap().committed_flat();
+        assert_eq!(
+            committed.len(),
+            5,
+            "four background Tracks plus the interleaved Track"
+        );
+        assert!(committed.iter().any(|track| track.id.0 == "music/b1.flac"));
     }
 }

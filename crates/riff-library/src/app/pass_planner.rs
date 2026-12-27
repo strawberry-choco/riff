@@ -15,6 +15,7 @@
 //! classified Track becomes a batch entry or just a counted completion, and
 //! in whether a flush failure stops the loop.
 
+use crate::app::cancel_token::CancelToken;
 use crate::app::traits::RootAvailability;
 use riff_persistence::errors::StoreError;
 use riff_persistence::store::LibraryQueryStore;
@@ -57,13 +58,31 @@ impl<T> Plan<T> {
     }
 }
 
+/// Where the planner reads cancellation from: the shared `AtomicBool` lever
+/// the Fingerprint Pass still uses, or the [`CancelToken`] the budget-aware
+/// passes use.
+#[derive(Clone, Copy)]
+enum CancelWatch<'a> {
+    Flag(&'a AtomicBool),
+    Token(&'a CancelToken),
+}
+
+impl CancelWatch<'_> {
+    fn is_cancelled(self) -> bool {
+        match self {
+            Self::Flag(flag) => flag.load(Ordering::Relaxed),
+            Self::Token(token) => token.is_cancelled(),
+        }
+    }
+}
+
 /// Plans library-wide eligibility: enumerates `all_track_ids`, checks the
 /// cancel flag and the `RootAvailability` gate at each Track boundary, and
 /// hands the remaining Tracks to the pass's `classify` closure.
 pub struct PassPlanner<'a> {
     queries: &'a dyn LibraryQueryStore,
     availability: &'a dyn RootAvailability,
-    cancel: &'a AtomicBool,
+    cancel: CancelWatch<'a>,
     path_order: bool,
 }
 
@@ -78,7 +97,22 @@ impl<'a> PassPlanner<'a> {
         Self {
             queries,
             availability,
-            cancel,
+            cancel: CancelWatch::Flag(cancel),
+            path_order: false,
+        }
+    }
+
+    /// A planner gated by a [`CancelToken`] instead of a bare flag, in the
+    /// Store's listing order.
+    pub fn with_token(
+        queries: &'a dyn LibraryQueryStore,
+        availability: &'a dyn RootAvailability,
+        cancel: &'a CancelToken,
+    ) -> Self {
+        Self {
+            queries,
+            availability,
+            cancel: CancelWatch::Token(cancel),
             path_order: false,
         }
     }
@@ -112,7 +146,7 @@ impl<'a> PassPlanner<'a> {
             cancelled: false,
         };
         for id in ids {
-            if self.cancel.load(Ordering::Relaxed) {
+            if self.cancel.is_cancelled() {
                 plan.cancelled = true;
                 break;
             }

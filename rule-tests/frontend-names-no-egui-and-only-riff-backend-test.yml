@@ -1,8 +1,9 @@
 id: frontend-names-no-egui-and-only-riff-backend
 valid:
-  # the one permitted riff-* edge and the nsh framework
+  # the two permitted riff-* edges and the nsh framework
   - |
     use riff_backend::composition::AppRuntime;
+    use riff_i18n::translations;
     use nsh_base::button;
     fn f(runtime: AppRuntime) {}
 invalid:

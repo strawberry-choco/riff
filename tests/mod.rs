@@ -127,6 +127,16 @@ pub fn inert_stop_flag() -> Arc<AtomicBool> {
     Arc::new(AtomicBool::new(false))
 }
 
+/// A probe app's windowed root with the app's compiled translations attached,
+/// so `t!` renders the dictionary's text rather than `<locale>.<key>`. Every
+/// test root that mounts translated views goes through here.
+pub fn windowed_root<C: Component>() -> nsh_core::element::Root
+where
+    C::Props: Default,
+{
+    nsh_testing::windowed_root::<C>().translations(riff_gui_nsh::translations())
+}
+
 /// A probe button that shows its `test_id` as its label and runs `on_press`.
 pub fn probe_button(id: &'static str, on_press: impl Fn() + 'static) -> impl IntoElement {
     button().test_id(id).on_press(on_press).child(text(id))

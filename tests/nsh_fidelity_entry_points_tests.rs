@@ -291,7 +291,7 @@ fn short_path(id: &TrackId) -> String {
 }
 
 fn probe_desktop() -> EngineConfig {
-    let mut config = EngineConfig::new(nsh_testing::windowed_root::<FidelityEntryProbeApp>());
+    let mut config = EngineConfig::new(crate::windowed_root::<FidelityEntryProbeApp>());
     config.environment.os = nsh_core::platform::Os::Windows;
     config.viewport = size(px(1280.0), px(1600.0));
     config

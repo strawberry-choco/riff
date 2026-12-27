@@ -15,7 +15,8 @@ The workspace members:
 | `riff-playback` | Playback capability | The Playback Queue, the audio engine, gapless logic, the playback coordinator, the Transport trait, the playback ports, the playback session, and the Up Next read model. |
 | `riff-infra` | Adapter crate | Every port implementation and every native/external dependency, so toolchain requirements exist in exactly one place. Includes the SQLite fingerprint and Fidelity store (the `fidelity_stamps` and `fidelity_coverage` reads included), migration 25, migration 26 (the persisted tool-tab layout columns), migration 27 (the `track_fidelity` table and `right_tool_active` scalar) and migration 28 (the `fidelity_pass_after_scan` scalar), auto-vacuum maintenance, the `chromaprint-next` fingerprint adapter, and the Fidelity analyzer, inspector and source-stamp adapters. |
 | `riff-backend` | Application API | The Backend Events inbox (typed events and notices), the app-layer application services (including the Fingerprint Pass service, the targeted and library-wide Fidelity Pass service, and the Fidelity inspect service), the library session state, and the Composition Root that owns the worker threads. |
-| `riff-gui-nsh` | Frontend | The nsh UI set, the ported design system (`src/theme/`), the platform layer, and the `riff` binary entry point — a thin composition over `riff-backend`. Its only `riff-*` edge is `riff-backend`. |
+| `riff-i18n` | Translations | The compiled-in translation dictionaries (`locales/<locale>/<namespace>.json`), the locale plumbing that parses them into `nsh_core::i18n::Translations`, and the key-set accessors for tests. Its `strata.toml` layer is `i18n`; it depends on no `riff-*` crate, and only `riff-gui-nsh` may import it. |
+| `riff-gui-nsh` | Frontend | The nsh UI set, the ported design system (`src/theme/`), the platform layer, and the `riff` binary entry point — a thin composition over `riff-backend`. Its `riff-*` edges are `riff-backend` and `riff-i18n`. |
 | `riff-tests` (directory `tests/`) | Integration tests | The single workspace-root integration-test crate (cross-crate integration and the nsh bridge, shell, flow, layout and duplicate-detection UI suites). |
 | `riff-arch` (directory `tools/arch`) | Developer tooling | Dev-only architecture gate: one binary wrapping `cargo-strata` (`strata.toml` crate/module rules) and `ast-grep` (`sgconfig.yml` source rules). The only crate allowed to depend on those two tools, and only behind the non-default `tool` feature so ordinary workspace builds never compile them. |
 
@@ -34,19 +35,13 @@ riff-gui-nsh (frontend, `riff` binary)
     |        |--> riff-playback ------> riff-persistence
     |        +-----------------------> riff-persistence
     |
-    
-             | depends on
-             v
-          
-
-
     | depends on
+    +--> riff-i18n (compiled dictionaries; no riff-* edge)
     +--> nsh-core / nsh-base / nsh-engine
     +--> one nsh-platform-* crate per desktop OS
-    +--> riff-backend from N3 (no riff-* edge at N1)
 ```
 
-``riff-gui-nsh` is the only frontend. It points at `riff-backend` and the nsh framework crates, and at no egui crate (ADR 0022).
+``riff-gui-nsh` is the only frontend. It points at `riff-backend`, `riff-i18n` and the nsh framework crates, and at no egui crate (ADR 0022).
 
 Read precisely, the edges are:
 
@@ -54,7 +49,8 @@ Read precisely, the edges are:
 - `riff-library` and `riff-playback` each depend on `riff-persistence` (plus pure-Rust utilities such as `crossbeam-channel`, `thiserror`, `tracing`, `fastrand`). They are **true siblings with no edge between them** — neither can import a type from the other, and the compiler enforces it.
 - `riff-infra` depends on all three (`riff-persistence`, `riff-library`, `riff-playback`) and implements their ports. This is where `rusqlite` (bundled SQLite, a C compiler), `cpal` (platform audio libraries), `symphonia`, `ebur128`, `realfft`, `lofty`, `image`, `walkdir`, `notify`, and `chromaprint-next` live.
 - `riff-backend` depends on all four. It is the only crate that names both the slice-defined ports and the concrete `riff-infra` adapters.
-- `riff-gui-nsh` depends on `nsh-core`, `nsh-base` and `nsh-engine`, plus one `nsh-platform-*` crate per desktop OS, and on `riff-backend` for the bridge. It names no egui crate and no `riff-gui-*` crate.
+- `riff-i18n` depends on **no workspace crate** (`std`, `nsh-core` and `serde_json` only). Only `riff-gui-nsh` may depend on it; backend crates carry typed keys from `riff-persistence::messages` (re-exported at `riff_backend::domain::messages`) instead of importing the dictionaries.
+- `riff-gui-nsh` depends on `nsh-core`, `nsh-base` and `nsh-engine`, plus one `nsh-platform-*` crate per desktop OS, on `riff-backend` for the bridge, and on `riff-i18n` for the compiled dictionaries. It names no egui crate and no `riff-gui-*` crate.
 - `riff-tests` (directory `tests/`) depends on the backend crates and `riff-gui-nsh` by name so each suite reaches the type it needs directly.
 - `riff-arch` (directory `tools/arch`) is dev-only tooling: it depends on `ast-grep` and `cargo-strata` and on no workspace crate. No product crate depends on it or inherits its dependencies (`strata.toml` pins them to the `tooling` layer, and the `tool-deps-only-in-riff-arch` source rule bans naming them elsewhere).
 
@@ -112,6 +108,12 @@ It owns the Backend Events inbox (`events.rs` — the `BackendEvent` enum, notic
 
 **Library Path state, availability and relocation flow.** `app/library_paths.rs` owns the record-backed `LibraryPaths` module, the pure availability decision (`Availability::{Available, Unavailable, RelocationPending, Conflict}`, `availability_for`, `evaluate_availability`), the Locate / Path Type / Forget actions, relocation preview/confirm orchestration and its concurrent-work gate, and `LibraryRootAvailability` implementing `RootAvailability` over the live `LibrarySession`. `app/state.rs` carries the extended `LibraryStatus` states (`Offline`, `PendingRelocation`, `Conflict`, `Failed`). The Composition Root constructs `SystemVolumeObserver`, applies the launch snapshot, and spawns the volume-observer poll worker that applies changed snapshots under the library-session lock.
 
+### `riff-i18n` — translations and locale plumbing
+
+**Membership criterion**: user-facing translated text and the locale plumbing that compiles and delivers it to nsh.
+
+It is the `strata.toml` layer `i18n`, with `may_depend_on = []` and an external allowlist of `nsh-core` and `serde_json`. It owns the flat per-locale, per-namespace dictionaries under `crates/riff-i18n/locales/<locale>/<namespace>.json`, compiled into the binary with `include_str!` and parsed once into `nsh_core::i18n::Translations` (no runtime file read), the fixed `(locale, namespace, json)` table, and the locale and key-set accessors the dictionary tests use. **Only `riff-gui-nsh` may import it.** Backend crates never depend on it: they carry typed keys from `riff-persistence::messages` (re-exported at `riff_backend::domain::messages`) and hand those across crate boundaries.
+
 ### `riff-gui-nsh` — the frontend
 
 **Membership criterion**: rendering, input, and platform integration on the nsh UI stack.
@@ -126,18 +128,19 @@ The executable form of these rules lives in two files: [`strata.toml`](../../str
 
 The core rule is that **dependencies follow the chain above and nothing bypasses it**. Specific rules:
 
-- `riff-persistence` has zero dependencies — not even `serde`. It performs no I/O.
+- `riff-persistence` has zero dependencies — not even `serde`. It performs no I/O. It also carries the `std`-only typed message vocabulary (`messages::Key`, the namespace sub-enums, `messages::Message`), so every slice can name a translation key without depending on `riff-i18n`.
 - `riff-library` and `riff-playback` depend only on `riff-persistence` and pure-Rust utilities. They never name a concrete adapter, never import from each other, and never import `egui`, `rusqlite`, `symphonia`, `cpal`, `ebur128`, `realfft`, `lofty`, `image`, or the fingerprint engine (`chromaprint-next`, whose Rust library name is `chromaprint`).
 - Each slice defines the port traits for every external dependency it has, and `riff-infra` implements them. A slice never names a concrete adapter type. The fingerprint engine stays behind `AudioFingerprinter` in `riff-infra`; `riff-library` owns the blocking, matcher, and grouping over raw `u32` sequences and the compressed BLOBs, never the engine crate. The Fidelity analyzer, inspector and source-stamp reader stay behind `FidelityAnalyzer`, `FidelityInspector` and `FidelitySourceStamps`; `riff-library` owns the targeted and library-wide pass and the grid/histogram contracts without naming symphonia, `ebur128` or `realfft`.
 - `riff-infra` implements slice-defined ports; it contains no business logic (no play-order or shuffle decisions, no scan policy, no matcher thresholds).
 - `riff-backend` is the only place that names both a port and its concrete implementation (`composition.rs`). Concrete adapters are not re-exported to the frontend.
-- `riff-gui-nsh` names no egui crate and no `riff-gui-*` crate; the theme is ported, not shared. Its only permitted `riff-*` edge is `riff-backend`. A scaffold test fails the build on any other `riff-*` token, any egui token, or a `[profile.*]` table in its manifest.
+- `riff-i18n` depends on no workspace crate (`nsh-core` and `serde_json` only), and only `riff-gui-nsh` may import it. The frontend attaches its compiled dictionaries to the nsh root at startup, before the engine runs; there is no runtime file read.
+- `riff-gui-nsh` names no egui crate and no `riff-gui-*` crate; the theme is ported, not shared. Its permitted `riff-*` edges are `riff-backend` and `riff-i18n`. A scaffold test fails the build on any other `riff-*` token, any egui token, or a `[profile.*]` table in its manifest. `src/i18n.rs` renders typed keys through nsh's `t!` macro, so raw string literals cannot reach the lookup.
 
 Inside each slice, the historical layering is preserved as module convention: `domain/` (pure types and logic), `app/` (use cases, session state, projections), `infra/` (port traits the adapter crate implements). What the split added is compiler enforcement of the boundaries *between* capabilities.
 
 ### Data crossing boundaries
 
-- **Persistence contract to slices**: owned stored entities and DTOs (`Track`, `TrackId`, `Settings`, `LibraryPathRecord`, `LibraryPathKind`, `VolumeIdentitySource`, `PathIdentityPolicy`, `PlaylistEntry`, `FingerprintMetadata`, `DuplicateEdge`, `FidelityFacts`, `TrackFidelity`, and the relocation DTOs `RelocationRequest`, `PathRewrite`, `RelocationCollision`, `RelocationPreview`, `RelocationPlan`, `RelocationResult`).
+- **Persistence contract to slices**: owned stored entities and DTOs (`Track`, `TrackId`, `Settings`, `LibraryPathRecord`, `LibraryPathKind`, `VolumeIdentitySource`, `PathIdentityPolicy`, `PlaylistEntry`, `FingerprintMetadata`, `DuplicateEdge`, `FidelityFacts`, `TrackFidelity`, and the relocation DTOs `RelocationRequest`, `PathRewrite`, `RelocationCollision`, `RelocationPreview`, `RelocationPlan`, `RelocationResult`), plus the typed message vocabulary (`messages::Key` and `messages::Message`).
 - **Slices to infrastructure (volume and gating)**: `VolumeObserver::{snapshot, poll_changes}` returning neutral `VolumeSnapshot` / `VolumeChangeEvent` values (never native handles) and `RootAvailability::is_path_available(&Path)` returning whether a worker may scan or analyse that root.
 - **Slices to infrastructure**: trait method calls passing owned data or immutable references (for example `MetadataReader::read_all(&self, path: &Path)`, `AudioFingerprinter::fingerprint_track(&self, path: &Path)` returning raw sub-fingerprints and compressed bytes, `FidelityAnalyzer::analyze_track(&self, path: &Path)` returning `TrackAnalysis`, `FidelityInspector::inspect_track(&self, id: &TrackId)` returning `TrackInspection`, or `FidelitySourceStamps::stamp(&self, path: &Path)` returning `SourceStamp` — never an engine type). `ThreadQos::apply(ThreadQosClass)` requests the calling thread's OS scheduling class (`Normal` or `Background`) and returns nothing: it is advisory, never fails work, and the production `SystemThreadQos` lives in `riff-infra`. The shared `WorkBudget` carries the port (`NoopThreadQos` by default) and only dedicated background workers and the Fingerprint match phase call it.
 - **Infrastructure to slices**: results returned through trait methods. Infrastructure never holds a reference to application state.
@@ -170,7 +173,7 @@ All thread-to-thread communication uses `crossbeam_channel`. See [./threading-mo
 
 ### Unsafe code
 
-`unsafe_code` is `deny` at the workspace level (`[workspace.lints.rust]`), and the four capability crates (`riff-persistence`, `riff-library`, `riff-playback`, `riff-backend`) plus `riff-gui-nsh` also carry `#![forbid(unsafe_code)]` at their root, which `strata.toml` enforces; `riff-tests` and `tools/arch` inherit the deny only. `riff-infra` is the one crate allowed `unsafe`, because two native leaves cannot be written without it: the Win32 volume observer (`filesystem/volumes/windows.rs`, `#[cfg(target_os = "windows")] mod native`, with a module-scoped `#![allow(unsafe_code)]`) and the `perf` example's process-resource capture (`examples/perf/resources.rs`, with a file-scoped `#![allow(unsafe_code)]`). Both allows are scoped to their leaf on purpose; `unsafe-ratchet.json` pins `riff-infra`'s counted `unsafe` sites in `src/` at 10, so the Win32 leaf can neither grow nor shrink without an explicit ratchet edit. New `unsafe` belongs in neither crate unless a port cannot express the OS call.
+`unsafe_code` is `deny` at the workspace level (`[workspace.lints.rust]`), and the four capability crates (`riff-persistence`, `riff-library`, `riff-playback`, `riff-backend`) plus `riff-gui-nsh` and `riff-i18n` also carry `#![forbid(unsafe_code)]` at their root, which `strata.toml` enforces; `riff-tests` and `tools/arch` inherit the deny only. `riff-infra` is the one crate allowed `unsafe`, because two native leaves cannot be written without it: the Win32 volume observer (`filesystem/volumes/windows.rs`, `#[cfg(target_os = "windows")] mod native`, with a module-scoped `#![allow(unsafe_code)]`) and the `perf` example's process-resource capture (`examples/perf/resources.rs`, with a file-scoped `#![allow(unsafe_code)]`). Both allows are scoped to their leaf on purpose; `unsafe-ratchet.json` pins `riff-infra`'s counted `unsafe` sites in `src/` at 10, so the Win32 leaf can neither grow nor shrink without an explicit ratchet edit. New `unsafe` belongs in neither crate unless a port cannot express the OS call.
 
 ### Error propagation
 
@@ -198,7 +201,7 @@ Use this checklist when adding or reviewing a component:
 - **Native crates in a slice**: a `Cargo.toml` of `riff-library` or `riff-playback` gains `rusqlite`, `cpal`, `symphonia`, `ebur128`, `realfft`, `lofty`, `image`, or `chromaprint-next`. Move the code to `riff-infra` behind a port.
 - **Fingerprint engine in a slice**: `riff-library` names the `chromaprint` library type or engine configuration instead of scoring the raw `u32` sequence behind `AudioFingerprinter`. The engine stays in `riff-infra`'s adapter; the matcher thresholds and blocking live in `riff-library`.
 - **A slice imports the other slice**: `riff-library` code touches a `riff-playback` type (or vice versa). Move the shared type down into `riff-persistence`, or move the code into `riff-backend`.
-- **An egui dependency in the frontend**: `riff-gui-nsh` gains an `egui` or `egui_*` dependency, or a `riff-*` dependency other than `riff-backend`. The scaffold test fails the build.
+- **An egui dependency in the frontend**: `riff-gui-nsh` gains an `egui` or `egui_*` dependency, or a `riff-*` dependency other than `riff-backend` or `riff-i18n`. The scaffold test fails the build.
 - **Second composition root**: a file other than `composition.rs` calls `SymphoniaDecoder::new()` (or any concrete adapter constructor) and injects it across a boundary. Route the wiring through the Composition Root.
 - **UI thread blocking**: a `riff-gui-nsh` handler performs scanning, image decoding or audio analysis synchronously. Move it to a worker thread and use a channel.
 - **Callback spaghetti**: an audio callback calls UI methods directly. Use channels for all thread-to-thread communication; never call UI code from a non-UI thread.

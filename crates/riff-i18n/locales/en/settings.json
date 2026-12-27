@@ -1,0 +1,15 @@
+{
+  "settings.about.bundled": "Bundled",
+  "settings.about.bundled_value": "Inter, Lucide icons, nsh",
+  "settings.about.help": "Help",
+  "settings.about.keyboard_shortcuts": "Keyboard shortcuts",
+  "settings.about.license": "License",
+  "settings.about.license_name": "Apache-2.0",
+  "settings.about.local_first": "A local-first music player: your library, playlists and settings stay on this machine.",
+  "settings.about.offline": "riff works offline. Nothing about your listening leaves this computer.",
+  "settings.about.open_license": "Open the Apache-2.0 license",
+  "settings.about.privacy": "Privacy",
+  "settings.about.shortcuts_hint": "The same reference opens with F1 or ? from anywhere in riff.",
+  "settings.about.this_build": "This build",
+  "settings.about.version": "Version"
+}

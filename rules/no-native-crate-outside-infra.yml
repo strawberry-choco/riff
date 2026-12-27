@@ -17,8 +17,8 @@ message: native crates live behind ports in riff-infra — move the code there a
 note: |
   docs/technical/architecture.md: riff-library and riff-playback depend only on
   riff-persistence and pure-Rust utilities; riff-backend owns the Composition
-  Root; riff-gui-nsh sees only riff-backend. A native crate named outside
-  riff-infra means a port was bypassed instead of defined.
+  Root; riff-gui-nsh sees only riff-backend and riff-i18n. A native crate
+  named outside riff-infra means a port was bypassed instead of defined.
 files:
   - "crates/riff-library/src/**"
   - "crates/riff-playback/src/**"

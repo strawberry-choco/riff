@@ -601,7 +601,7 @@ fn serve_button(
 }
 
 fn probe_desktop() -> EngineConfig {
-    let mut config = EngineConfig::new(nsh_testing::windowed_root::<FidelityPaneProbeApp>());
+    let mut config = EngineConfig::new(crate::windowed_root::<FidelityPaneProbeApp>());
     config.environment.os = nsh_core::platform::Os::Windows;
     // Tall enough for the full report and the probe's button column.
     config.viewport = size(px(1280.0), px(2400.0));

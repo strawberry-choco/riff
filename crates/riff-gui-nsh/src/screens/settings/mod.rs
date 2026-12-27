@@ -164,10 +164,11 @@ pub fn open_library(model: Stored<UiModel>, state: UiState) {
 pub(crate) fn section(
     state: UiState,
     id: &'static str,
-    title: &'static str,
+    title: impl Into<String>,
     children: impl IntoIterator<Item = AnyElement>,
 ) -> impl IntoElement {
     let palette = state.palette;
+    let title: String = title.into();
     let mut body = view()
         .flex_col()
         .px(px(tokens::SPACE_XL))
@@ -244,10 +245,12 @@ pub(crate) fn setting_row(
 pub(crate) fn value_row(
     state: UiState,
     id: &'static str,
-    label: &'static str,
-    value: &'static str,
+    label: impl Into<String>,
+    value: impl Into<String>,
 ) -> impl IntoElement {
     let palette = state.palette;
+    let label: String = label.into();
+    let value: String = value.into();
     view()
         .flex_row()
         .items_center()
@@ -382,13 +385,14 @@ fn knob(palette: Signal<Palette>, checked: impl Fn() -> bool + Copy + 'static) -
 pub(crate) fn action_row(
     state: UiState,
     id: &'static str,
-    label: &'static str,
+    label: impl Into<String>,
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
+    let label: String = label.into();
     crate::components::button::text(
         state.palette,
         id,
-        label,
+        label.clone(),
         label,
         Weight::Secondary,
         Density::Standard,

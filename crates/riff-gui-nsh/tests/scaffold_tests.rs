@@ -58,9 +58,9 @@ fn nsh_json_agrees_with_the_bootstrap() {
 
 #[test]
 fn the_manifest_keeps_the_nsh_frontend_out_of_egui() {
-    // The one `riff-*` edge this frontend may ever name; N3 adds it with its
-    // first `use riff_backend::`, so the allowlist needs no edit then.
-    const ALLOWED_RIFF_DEPS: [&str; 1] = ["riff-backend"];
+    // The two `riff-*` edges this frontend may ever name: `riff-backend` for
+    // the bridge and `riff-i18n` for the compiled translation dictionaries.
+    const ALLOWED_RIFF_DEPS: [&str; 2] = ["riff-backend", "riff-i18n"];
 
     let mut offenders = Vec::new();
     let mut in_dependencies = false;
@@ -85,8 +85,8 @@ fn the_manifest_keeps_the_nsh_frontend_out_of_egui() {
     }
     assert!(
         offenders.is_empty(),
-        "the nsh frontend names no egui crate, no riff-* crate but riff-backend, \
-         and no profile table:\n{}",
+        "the nsh frontend names no egui crate, no riff-* crate but riff-backend \
+         and riff-i18n, and no profile table:\n{}",
         offenders.join("\n")
     );
 }

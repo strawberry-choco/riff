@@ -378,7 +378,7 @@ fn seed_row_button(
 }
 
 fn probe_desktop() -> EngineConfig {
-    let mut config = EngineConfig::new(nsh_testing::windowed_root::<FidelityProbeApp>());
+    let mut config = EngineConfig::new(crate::windowed_root::<FidelityProbeApp>());
     config.environment.os = nsh_core::platform::Os::Windows;
     config.viewport = size(px(1280.0), px(800.0));
     config

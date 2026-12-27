@@ -1021,7 +1021,7 @@ pub(crate) fn SettingsProbeApp() -> impl IntoElement {
 }
 
 fn settings_desktop() -> EngineConfig {
-    let mut config = EngineConfig::new(nsh_testing::windowed_root::<SettingsProbeApp>());
+    let mut config = EngineConfig::new(crate::windowed_root::<SettingsProbeApp>());
     config.environment.os = nsh_core::platform::Os::Windows;
     config.viewport = size(px(1280.0), px(800.0));
     config.clock = nsh_core::time::Clock::manual(SystemTime::now());
@@ -1484,7 +1484,7 @@ pub(crate) fn IdentityProbeApp() -> impl IntoElement {
 }
 
 fn identity_probe_desktop() -> EngineConfig {
-    let mut config = EngineConfig::new(nsh_testing::windowed_root::<IdentityProbeApp>());
+    let mut config = EngineConfig::new(crate::windowed_root::<IdentityProbeApp>());
     config.environment.os = nsh_core::platform::Os::Windows;
     config.viewport = size(px(1280.0), px(800.0));
     config.clock = nsh_core::time::Clock::manual(SystemTime::now());
@@ -1754,7 +1754,7 @@ pub(crate) fn ScanCancelProbeApp() -> impl IntoElement {
 }
 
 fn scan_probe_desktop() -> EngineConfig {
-    let mut config = EngineConfig::new(nsh_testing::windowed_root::<ScanCancelProbeApp>());
+    let mut config = EngineConfig::new(crate::windowed_root::<ScanCancelProbeApp>());
     config.environment.os = nsh_core::platform::Os::Windows;
     config.viewport = size(px(1280.0), px(800.0));
     config.clock = nsh_core::time::Clock::manual(SystemTime::now());

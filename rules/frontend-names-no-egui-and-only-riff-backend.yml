@@ -1,10 +1,10 @@
-# The frontend names no egui crate and no riff-* crate but riff-backend
-# (ADR 0022; the scaffold manifest fence checks the manifest, this rule checks
-# the source). The nsh framework is the only UI stack.
+# The frontend names no egui crate and no riff-* crate but riff-backend and
+# riff-i18n (ADR 0022; the scaffold manifest fence checks the manifest, this
+# rule checks the source). The nsh framework is the only UI stack.
 id: frontend-names-no-egui-and-only-riff-backend
 language: Rust
 severity: error
-message: riff-gui-nsh names no egui crate and no riff-* crate except riff-backend
+message: riff-gui-nsh names no egui crate and no riff-* crate except riff-backend and riff-i18n
 files:
   - "crates/riff-gui-nsh/src/**"
 rule:
@@ -17,8 +17,9 @@ rule:
     - all:
         - kind: extern_crate_declaration
         - regex: '^extern crate (egui|eframe)\b'
-    # a riff-* edge except riff-backend: every workspace riff crate enumerated
-    # (ast-grep's regex has no look-around, so the exclusion is explicit).
+    # a riff-* edge except riff-backend and riff-i18n: every other workspace
+    # riff crate enumerated (ast-grep's regex has no look-around, so the
+    # exclusion is explicit).
     # `riff-gui-*` is folded into the riff_gui prefix.
     - all:
         - kind: use_declaration

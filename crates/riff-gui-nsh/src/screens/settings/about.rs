@@ -2,8 +2,10 @@
 //! notices.
 
 use nsh_core::prelude::*;
+use riff_backend::domain::messages::SettingsKey;
 
 use crate::bridge::state::UiState;
+use crate::i18n::tr;
 use crate::shell::tab_ring;
 use crate::theme::motion::MotionWash;
 use crate::theme::tokens;
@@ -11,8 +13,7 @@ use crate::theme::type_roles::TypeRole;
 
 use super::{action_row, section, value_row};
 
-/// The license this build carries, and the page its name opens.
-const LICENSE: &str = "Apache-2.0";
+/// The canonical license text the license name opens.
 const LICENSE_URL: &str = "https://www.apache.org/licenses/LICENSE-2.0";
 
 /// The license row: the project's real license, with its name opening the
@@ -26,18 +27,18 @@ fn license_row(state: UiState) -> impl IntoElement {
         .py(px(tokens::SPACE_SM))
         .test_id("about-license")
         .child(
-            text("License")
+            text(tr(SettingsKey::AboutLicense))
                 .flex_1()
                 .role_body()
                 .text_color(move || palette.get().ink),
         )
         .child(tab_ring(
-            text(LICENSE)
+            text(tr(SettingsKey::AboutLicenseName))
                 .on_press(move || {
                     drop(open_url(LICENSE_URL));
                 })
                 .test_id("about-license-link")
-                .label("Open the Apache-2.0 license")
+                .label(tr(SettingsKey::AboutOpenLicense))
                 .role_body()
                 .underline()
                 .text_color(move || palette.get().brand_ink)
@@ -57,12 +58,12 @@ pub fn page(state: UiState) -> AnyElement {
         .child(section(
             state,
             "settings-about-build",
-            "This build",
+            tr(SettingsKey::AboutThisBuild),
             [
                 value_row(
                     state,
                     "about-version",
-                    "Version",
+                    tr(SettingsKey::AboutVersion),
                     env!("CARGO_PKG_VERSION"),
                 )
                 .into_element(),
@@ -70,8 +71,8 @@ pub fn page(state: UiState) -> AnyElement {
                 value_row(
                     state,
                     "about-third-party",
-                    "Bundled",
-                    "Inter, Lucide icons, nsh",
+                    tr(SettingsKey::AboutBundled),
+                    tr(SettingsKey::AboutBundledValue),
                 )
                 .into_element(),
             ],
@@ -79,19 +80,24 @@ pub fn page(state: UiState) -> AnyElement {
         .child(section(
             state,
             "settings-about-help",
-            "Help",
+            tr(SettingsKey::AboutHelp),
             [view()
                 .flex_col()
                 .gap(px(tokens::SPACE_XS))
                 .py(px(tokens::SPACE_SM))
                 .child(
-                    action_row(state, "about-shortcuts", "Keyboard shortcuts", move || {
-                        crate::shell::sheet::open(state);
-                    })
+                    action_row(
+                        state,
+                        "about-shortcuts",
+                        tr(SettingsKey::AboutKeyboardShortcuts),
+                        move || {
+                            crate::shell::sheet::open(state);
+                        },
+                    )
                     .into_element(),
                 )
                 .child(
-                    text("The same reference opens with F1 or ? from anywhere in riff.")
+                    text(tr(SettingsKey::AboutShortcutsHint))
                         .role_label()
                         .text_color(move || palette.get().ink_3),
                 )
@@ -100,19 +106,19 @@ pub fn page(state: UiState) -> AnyElement {
         .child(section(
             state,
             "settings-about-privacy",
-            "Privacy",
+            tr(SettingsKey::AboutPrivacy),
             [view()
                 .flex_col()
                 .gap(px(tokens::SPACE_XS))
                 .py(px(tokens::SPACE_SM))
                 .child(
-                    text("riff works offline. Nothing about your listening leaves this computer.")
+                    text(tr(SettingsKey::AboutOffline))
                         .role_body()
                         .text_color(move || palette.get().ink_2)
                         .test_id("about-offline"),
                 )
                 .child(
-                    text("A local-first music player: your library, playlists and settings stay on this machine.")
+                    text(tr(SettingsKey::AboutLocalFirst))
                         .role_label()
                         .text_color(move || palette.get().ink_3),
                 )

@@ -700,7 +700,7 @@ pub(crate) fn DuplicateProbeApp() -> impl IntoElement {
 }
 
 fn desktop() -> EngineConfig {
-    let mut config = EngineConfig::new(nsh_testing::windowed_root::<DuplicateProbeApp>());
+    let mut config = EngineConfig::new(crate::windowed_root::<DuplicateProbeApp>());
     config.environment.os = nsh_core::platform::Os::Windows;
     config.viewport = size(px(1280.0), px(800.0));
     config
@@ -1679,35 +1679,35 @@ fn scenario_probe(probe: ScenarioProbe) -> impl IntoElement {
 }
 
 fn empty_desktop() -> EngineConfig {
-    let mut config = EngineConfig::new(nsh_testing::windowed_root::<EmptyDupApp>());
+    let mut config = EngineConfig::new(crate::windowed_root::<EmptyDupApp>());
     config.environment.os = nsh_core::platform::Os::Windows;
     config.viewport = size(px(1280.0), px(800.0));
     config
 }
 
 fn no_folders_desktop() -> EngineConfig {
-    let mut config = EngineConfig::new(nsh_testing::windowed_root::<NoFoldersDupApp>());
+    let mut config = EngineConfig::new(crate::windowed_root::<NoFoldersDupApp>());
     config.environment.os = nsh_core::platform::Os::Windows;
     config.viewport = size(px(1280.0), px(800.0));
     config
 }
 
 fn complete_empty_desktop() -> EngineConfig {
-    let mut config = EngineConfig::new(nsh_testing::windowed_root::<CompleteEmptyDupApp>());
+    let mut config = EngineConfig::new(crate::windowed_root::<CompleteEmptyDupApp>());
     config.environment.os = nsh_core::platform::Os::Windows;
     config.viewport = size(px(1280.0), px(800.0));
     config
 }
 
 fn partial_empty_desktop() -> EngineConfig {
-    let mut config = EngineConfig::new(nsh_testing::windowed_root::<PartialEmptyDupApp>());
+    let mut config = EngineConfig::new(crate::windowed_root::<PartialEmptyDupApp>());
     config.environment.os = nsh_core::platform::Os::Windows;
     config.viewport = size(px(1280.0), px(800.0));
     config
 }
 
 fn too_short_desktop() -> EngineConfig {
-    let mut config = EngineConfig::new(nsh_testing::windowed_root::<TooShortDupApp>());
+    let mut config = EngineConfig::new(crate::windowed_root::<TooShortDupApp>());
     config.environment.os = nsh_core::platform::Os::Windows;
     config.viewport = size(px(1280.0), px(800.0));
     config

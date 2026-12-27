@@ -1,6 +1,6 @@
 # riff — Collection Manager & Player (Rust)
 
-A lightweight, offline-first desktop collection manager and player for large local audio libraries. A Cargo workspace of eight members: five backend capability crates, one frontend crate on the nsh UI stack (which also owns the ported design system), an integration-test crate, and the dev-only architecture-tool crate (`tools/arch`). The `riff` binary renders through nsh (ADR 0022). See `docs/technical/architecture.md` for the split.
+A lightweight, offline-first desktop collection manager and player for large local audio libraries. A Cargo workspace of nine members: five backend capability crates, one translations crate, one frontend crate on the nsh UI stack (which also owns the ported design system), an integration-test crate, and the dev-only architecture-tool crate (`tools/arch`). The `riff` binary renders through nsh (ADR 0022). See `docs/technical/architecture.md` for the split.
 
 ## Quick Start
 
@@ -25,6 +25,7 @@ riff-gui-nsh (frontend, `riff` binary)
     -> riff-backend (application API + Composition Root)
         -> riff-infra (adapters + native deps)
             -> riff-library / riff-playback -> riff-persistence
+    -> riff-i18n (compiled translation dictionaries; no riff-* edge)
     -> nsh-core / nsh-base / nsh-engine, one nsh-platform-* crate per OS
 ```
 
@@ -35,7 +36,8 @@ Each crate's contents and membership criterion, one line each; `docs/technical/a
 - **`riff-playback`** — the playback capability: playback use cases and the ports they consume.
 - **`riff-infra`** — an item belongs here iff it implements a port defined in another crate or wraps a native/external dependency — nothing else.
 - **`riff-backend`** — the frontend-facing event surface, the app-layer application services, and the one place that knows both ports and adapters (the Composition Root).
-- **`riff-gui-nsh`** — the frontend, on the nsh UI stack: rendering, input, platform integration, the ported design system (`src/theme/`), and the `riff` binary, a thin composition over `riff_backend::composition::AppRuntime::spawn`. Its single `riff-*` edge is `riff-backend`; it names no egui crate.
+- **`riff-i18n`** — the compiled translation dictionaries and locale plumbing handed to nsh at startup; it depends on no `riff-*` crate, and only `riff-gui-nsh` may import it.
+- **`riff-gui-nsh`** — the frontend, on the nsh UI stack: rendering, input, platform integration, the ported design system (`src/theme/`), and the `riff` binary, a thin composition over `riff_backend::composition::AppRuntime::spawn`. Its `riff-*` edges are `riff-backend` and `riff-i18n`; it names no egui crate.
 - **`riff-arch`** (`tools/arch`) — dev-only architecture gate: one binary bundling `cargo-strata` (manifest/module boundaries from `strata.toml`) and `ast-grep` (source rules from `sgconfig.yml`). It is the only crate allowed to depend on them; no product crate depends on it. Built and run as `riff-arch check`.
 
 Domain types (`Track`, `TrackId`, `PlaybackQueue`, …) live in `riff-persistence` and `riff-playback` and import nothing from app, infra, or UI code. Each slice codes against its own port traits; `riff-infra` implements them; dependency arrows point adapters → slices.

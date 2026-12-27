@@ -8124,6 +8124,200 @@ mod preferences_tests {
             LoadProfile::Balanced
         );
     }
+
+    /// A load monitor that reports zero pressure: these tests exercise the
+    /// profile publish edge, not pressure sampling.
+    struct ZeroLoadMonitor;
+
+    impl riff_library::infra::ports::LoadMonitor for ZeroLoadMonitor {
+        fn sample(&self) -> riff_library::domain::load::LoadSample {
+            riff_library::domain::load::LoadSample::ZERO
+        }
+    }
+
+    /// A coordinator over `budget` seeded at `profile` with a zero-pressure
+    /// monitor, matching the Composition Root's construction.
+    fn coordinator_over(
+        budget: &riff_library::app::work_budget::WorkBudget,
+        profile: riff_backend::app::state::LoadProfile,
+    ) -> riff_backend::app::load_coordinator::LoadCoordinator {
+        riff_backend::app::load_coordinator::LoadCoordinator::new(
+            budget.clone(),
+            Arc::new(ZeroLoadMonitor),
+            profile,
+        )
+    }
+
+    /// A successful frame-end save publishes a changed Background load
+    /// profile to the attached coordinator, so the shared budget follows the
+    /// persisted row immediately.
+    #[test]
+    fn a_successful_profile_commit_publishes_to_the_live_budget() {
+        use riff_backend::app::state::{LoadPrefs, LoadProfile};
+        use riff_library::app::work_budget::WorkBudget;
+
+        let playback = Arc::new(Mutex::new(PlaybackSession::default()));
+        let library = Arc::new(Mutex::new(LibrarySession::default()));
+        let mut store = MockSettingsStore::default();
+        let mut prefs = hydrate_from(&store, &playback, &library);
+        let budget = WorkBudget::new(LoadProfile::Balanced);
+        prefs.attach_load_coordinator(coordinator_over(&budget, LoadProfile::Balanced));
+
+        library.lock_or_recover().load_prefs = LoadPrefs {
+            profile: LoadProfile::Light,
+        };
+        let snapshot = playback.lock_or_recover().clone();
+        prefs.commit_if_changed(&snapshot, &library.lock_or_recover(), &mut store);
+
+        assert_eq!(store.calls, vec![SettingsCall::Scalars]);
+        assert_eq!(
+            store.state.scalars.load_profile, 0,
+            "Light persists as store code 0"
+        );
+        assert_eq!(
+            budget.profile(),
+            LoadProfile::Light,
+            "the successful save published the new profile to the shared budget"
+        );
+    }
+
+    /// A failed scalar save keeps the previous live profile: the coordinator
+    /// is not told about a change that never landed. The change stays
+    /// pending (the last-committed snapshot is untouched) and publishes once
+    /// a later save succeeds.
+    #[test]
+    fn a_failed_save_keeps_the_previous_live_profile_and_retries() {
+        use riff_backend::app::state::{LoadPrefs, LoadProfile};
+        use riff_library::app::work_budget::WorkBudget;
+
+        let playback = Arc::new(Mutex::new(PlaybackSession::default()));
+        let library = Arc::new(Mutex::new(LibrarySession::default()));
+        let mut store = MockSettingsStore::default();
+        let mut prefs = hydrate_from(&store, &playback, &library);
+        let budget = WorkBudget::new(LoadProfile::Balanced);
+        prefs.attach_load_coordinator(coordinator_over(&budget, LoadProfile::Balanced));
+
+        store.fail = true;
+        library.lock_or_recover().load_prefs = LoadPrefs {
+            profile: LoadProfile::Full,
+        };
+        let snapshot = playback.lock_or_recover().clone();
+        prefs.commit_if_changed(&snapshot, &library.lock_or_recover(), &mut store);
+
+        assert_eq!(
+            store.state.scalars.load_profile, 1,
+            "the failed save landed nothing"
+        );
+        assert_eq!(
+            budget.profile(),
+            LoadProfile::Balanced,
+            "a failed save must not publish the unpersisted profile"
+        );
+
+        store.fail = false;
+        prefs.commit_if_changed(&snapshot, &library.lock_or_recover(), &mut store);
+        assert_eq!(store.state.scalars.load_profile, 3, "the retry saved Full");
+        assert_eq!(
+            budget.profile(),
+            LoadProfile::Full,
+            "the retry's successful save publishes the profile"
+        );
+    }
+
+    /// Hydration lands the stored profile (an unknown code reading as
+    /// Balanced) in the session, and attaching the coordinator seeded from
+    /// that persisted code leaves the shared budget at the stored profile.
+    #[test]
+    fn hydration_and_attach_seed_the_budget_at_the_stored_profile() {
+        use riff_backend::app::state::LoadProfile;
+        use riff_library::app::work_budget::WorkBudget;
+
+        for (stored_code, expected) in [
+            (0, LoadProfile::Light),
+            (3, LoadProfile::Full),
+            (99, LoadProfile::Balanced),
+        ] {
+            let mut store = MockSettingsStore::default();
+            store.state.scalars.load_profile = stored_code;
+            let playback = Arc::new(Mutex::new(PlaybackSession::default()));
+            let library = Arc::new(Mutex::new(LibrarySession::default()));
+            let mut prefs = hydrate_from(&store, &playback, &library);
+
+            assert_eq!(library.lock_or_recover().load_prefs.profile, expected);
+            let budget = WorkBudget::new(LoadProfile::from_store_code(stored_code));
+            prefs.attach_load_coordinator(coordinator_over(&budget, expected));
+            assert_eq!(budget.profile(), expected);
+        }
+    }
+
+    /// A frame whose stored profile is unchanged publishes nothing: the
+    /// attached coordinator keeps the profile it was seeded with while the
+    /// commit carries other scalar changes.
+    #[test]
+    fn an_unchanged_profile_publishes_nothing() {
+        use riff_backend::app::state::LoadProfile;
+        use riff_library::app::work_budget::WorkBudget;
+
+        let playback = Arc::new(Mutex::new(PlaybackSession::default()));
+        let library = Arc::new(Mutex::new(LibrarySession::default()));
+        let mut store = MockSettingsStore::default();
+        let mut prefs = hydrate_from(&store, &playback, &library);
+        let budget = WorkBudget::new(LoadProfile::Balanced);
+        // Seed the coordinator at Light: if a commit republished an unchanged
+        // Balanced profile, the budget would flip to Balanced.
+        prefs.attach_load_coordinator(coordinator_over(&budget, LoadProfile::Light));
+
+        playback.lock_or_recover().replaygain_enabled = true;
+        let snapshot = playback.lock_or_recover().clone();
+        prefs.commit_if_changed(&snapshot, &library.lock_or_recover(), &mut store);
+
+        assert_eq!(
+            store.calls,
+            vec![SettingsCall::Scalars],
+            "the other scalar change saved"
+        );
+        assert_eq!(
+            budget.profile(),
+            LoadProfile::Light,
+            "an unchanged load_profile publishes nothing to the attached coordinator"
+        );
+    }
+}
+
+/// The Composition Root's Background load wiring: the persisted profile seeds
+/// the shared WorkBudget before any worker thread starts, and shutdown joins
+/// every worker including the load monitor.
+mod load_budget_composition_tests {
+    use riff_backend::app::state::LoadProfile;
+    use riff_backend::composition::AppRuntime;
+    use riff_infra::store::SqliteStore;
+    use riff_persistence::store::{ScalarSettings, SettingsStore};
+
+    #[test]
+    fn the_persisted_profile_seeds_the_shared_budget_before_workers_start() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let store_path = dir.path().join("riff.sqlite3");
+        {
+            let (changes_tx, _changes_rx) = crossbeam_channel::unbounded();
+            let mut store =
+                SqliteStore::open_and_migrate(&store_path, changes_tx).expect("the store opens");
+            store
+                .save_scalars(&ScalarSettings {
+                    load_profile: 0,
+                    ..ScalarSettings::default()
+                })
+                .expect("the Light profile saves");
+        }
+
+        let (runtime, mut lifecycle) = AppRuntime::spawn(&store_path).expect("the runtime spawns");
+        assert_eq!(
+            runtime.work_budget.profile(),
+            LoadProfile::Light,
+            "the persisted profile seeded the shared budget before any worker started"
+        );
+
+        lifecycle.shutdown();
+    }
 }
 
 // --- Paged browse seam reads (paginate-browse-columns 02-05) ---------------

@@ -9,172 +9,22 @@
 //! replacement, same-mount return, different-mount return, and network roots.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
-use riff_backend::app::library_paths::{
-    Availability, LibraryPaths, availability_for, evaluate_availability,
-};
-use riff_backend::app::scan_service::{ScanService, Scans};
+use riff_backend::app::library_paths::{Availability, availability_for, evaluate_availability};
+use riff_backend::app::scan_service::Scans;
 use riff_backend::app::state::{LibraryStatus, WatchState};
-use riff_backend::app::store::Settings;
 use riff_backend::app::traits::{
     LibraryPathKind, ObservedVolume, VolumeChangeEvent, VolumeIdentity, VolumeIdentitySource,
-    VolumeKind, VolumeObserver, VolumeSnapshot,
+    VolumeKind, VolumeObserver,
 };
 use riff_library::test_support::FakeVolumeObserver;
 use riff_persistence::path_identity::PathIdentityPolicy;
-use riff_persistence::store::LibraryPathRecord;
 
-use crate::mocks::{
-    MockFilesystemWatch, MockLibraryMutationStore, MockLibraryQueryStore, MockMetadataReader,
-    MockSettingsStore, SettingsCall,
+use crate::mocks::{MockSettingsStore, SettingsCall};
+use crate::{
+    apply_observer, base_record, local_record, local_volume, mount, network_record, network_volume,
+    removable_record, removable_volume, settings, snapshot, volume, watcher_paths,
 };
-
-fn base_record(
-    id: &str,
-    kind: LibraryPathKind,
-    mount_path: &Path,
-    identity_source: VolumeIdentitySource,
-    identity_value: Option<&str>,
-) -> LibraryPathRecord {
-    LibraryPathRecord {
-        id: id.to_string(),
-        label: format!("Library {id}"),
-        last_mount_path: mount_path.to_path_buf(),
-        path_in_volume: String::new(),
-        kind,
-        identity_source,
-        identity_value: identity_value.map(str::to_owned),
-        path_policy: PathIdentityPolicy::DEFAULT,
-        last_seen: None,
-        forgotten: false,
-        marker_opt_in: false,
-        label_confirmed: false,
-    }
-}
-
-fn local_record(id: &str, mount_path: &Path) -> LibraryPathRecord {
-    base_record(
-        id,
-        LibraryPathKind::Local,
-        mount_path,
-        VolumeIdentitySource::LocalPath,
-        None,
-    )
-}
-
-fn removable_record(id: &str, mount_path: &Path, identity: &str) -> LibraryPathRecord {
-    base_record(
-        id,
-        LibraryPathKind::Removable,
-        mount_path,
-        VolumeIdentitySource::StableVolumeId,
-        Some(identity),
-    )
-}
-
-fn network_record(id: &str, mount_path: &Path, identity: Option<&str>) -> LibraryPathRecord {
-    base_record(
-        id,
-        LibraryPathKind::Network,
-        mount_path,
-        VolumeIdentitySource::NetworkIdentity,
-        identity,
-    )
-}
-
-fn volume(
-    mount_path: &Path,
-    kind: VolumeKind,
-    source: VolumeIdentitySource,
-    identity: &str,
-    label: Option<&str>,
-) -> ObservedVolume {
-    let observed = ObservedVolume::new(
-        mount_path.to_path_buf(),
-        kind,
-        VolumeIdentity::new(source, identity),
-        PathIdentityPolicy::DEFAULT,
-    );
-    match label {
-        Some(label) => observed.with_label(label),
-        None => observed,
-    }
-}
-
-fn local_volume(mount_path: &Path) -> ObservedVolume {
-    let identity = mount_path.to_string_lossy().into_owned();
-    volume(
-        mount_path,
-        VolumeKind::Local,
-        VolumeIdentitySource::LocalPath,
-        &identity,
-        None,
-    )
-}
-
-fn removable_volume(mount_path: &Path, identity: &str, label: &str) -> ObservedVolume {
-    volume(
-        mount_path,
-        VolumeKind::Removable,
-        VolumeIdentitySource::StableVolumeId,
-        identity,
-        Some(label),
-    )
-}
-
-fn network_volume(mount_path: &Path, identity: &str) -> ObservedVolume {
-    volume(
-        mount_path,
-        VolumeKind::Network,
-        VolumeIdentitySource::NetworkIdentity,
-        identity,
-        None,
-    )
-}
-
-fn snapshot(volumes: Vec<ObservedVolume>) -> VolumeSnapshot {
-    VolumeSnapshot { volumes }
-}
-
-fn mount(name: &str) -> PathBuf {
-    Path::new("/mnt").join(name)
-}
-
-fn settings(records: Vec<LibraryPathRecord>, watches: &[(&Path, WatchState)]) -> Settings {
-    Settings {
-        library_path_records: records,
-        library_paths: Vec::new(),
-        watch_states: watches
-            .iter()
-            .map(|(path, state)| (path.to_path_buf(), state.clone()))
-            .collect(),
-        ..Default::default()
-    }
-}
-
-/// A [`LibraryPaths`] wired to the recording watch adapter and a scan front
-/// end whose active set is observable without spawning a worker thread.
-fn watcher_paths() -> (LibraryPaths, MockFilesystemWatch, ScanService) {
-    let (scans, _worker) = ScanService::new(
-        Box::new(MockMetadataReader::default()),
-        Box::new(MockLibraryQueryStore::default()),
-        Box::new(MockLibraryMutationStore::new()),
-        Arc::new(riff_library::test_support::AlwaysAvailable),
-        Arc::new(std::sync::atomic::AtomicBool::new(false)),
-        crate::inert_stop_flag(),
-        move |_path| Vec::new(),
-    );
-    let watch = MockFilesystemWatch::default();
-    let mut paths = LibraryPaths::default();
-    paths.install_watcher(Some(Box::new(watch.clone())), scans.clone());
-    (paths, watch, scans)
-}
-
-fn apply_observer(paths: &mut LibraryPaths, observer: &FakeVolumeObserver) {
-    let mut settings = MockSettingsStore::default();
-    paths.apply_volume_snapshot(&observer.snapshot(), &mut settings);
-}
 
 // --- Pure availability decision -------------------------------------------
 
@@ -183,7 +33,7 @@ fn local_availability_uses_snapshot_mount_or_disk_existence() {
     let dir = tempfile::tempdir().unwrap();
     let present = std::fs::canonicalize(dir.path()).unwrap();
     let missing = dir.path().join("missing");
-    let record = local_record("lp-local", &missing);
+    let record = local_record("lp-local", "Library lp-local", &missing);
 
     assert_eq!(
         availability_for(&record, &snapshot(Vec::new())),
@@ -199,7 +49,7 @@ fn local_availability_uses_snapshot_mount_or_disk_existence() {
         "an observed volume at the mount establishes a Local root even without a disk path"
     );
 
-    let present_record = local_record("lp-exists", &present);
+    let present_record = local_record("lp-exists", "Library lp-exists", &present);
     assert_eq!(
         availability_for(&present_record, &snapshot(Vec::new())),
         Availability::Available {
@@ -224,7 +74,7 @@ fn local_availability_uses_snapshot_mount_or_disk_existence() {
 #[test]
 fn removable_availability_requires_volume_identity_not_a_path() {
     let old = mount("vacation");
-    let mut record = removable_record("lp-vac", &old, "vol-a");
+    let mut record = removable_record("lp-vac", "Library lp-vac", &old, "vol-a");
     record.label = "Vacation Drive".to_owned();
 
     assert_eq!(
@@ -269,6 +119,7 @@ fn removable_availability_requires_volume_identity_not_a_path() {
     // A record with no known identity can never become Available or RelocationPending.
     let unknown = base_record(
         "lp-unknown",
+        "Library lp-unknown",
         LibraryPathKind::Removable,
         &old,
         VolumeIdentitySource::StableVolumeId,
@@ -285,7 +136,7 @@ fn removable_availability_requires_volume_identity_not_a_path() {
 fn removable_identity_at_same_mount_is_available_and_elsewhere_is_pending_relocation() {
     let old = mount("vacation");
     let moved = mount("vacation-2");
-    let record = removable_record("lp-vac", &old, "vol-a");
+    let record = removable_record("lp-vac", "Library lp-vac", &old, "vol-a");
 
     let same = removable_volume(&old, "vol-a", "Vacation Drive");
     assert_eq!(
@@ -310,6 +161,7 @@ fn removable_label_is_a_fallback_identity_source_only() {
     let old = mount("backup");
     let mut record = base_record(
         "lp-label",
+        "Library lp-label",
         LibraryPathKind::Removable,
         &old,
         VolumeIdentitySource::RemovableLabel,
@@ -371,7 +223,7 @@ fn removable_label_is_a_fallback_identity_source_only() {
 fn collection_marker_requires_a_marker_and_a_stable_removable_volume_check() {
     let old = mount("backup");
     let moved = mount("backup-moved");
-    let mut record = removable_record("lp-marker", &old, "vol-old");
+    let mut record = removable_record("lp-marker", "Library lp-marker", &old, "vol-old");
     record.marker_opt_in = true;
     record.identity_source = VolumeIdentitySource::CollectionMarker;
     record.identity_value = Some("vol-old".to_owned());
@@ -442,7 +294,7 @@ fn removable_path_existing_on_disk_does_not_establish_availability() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("music");
     std::fs::create_dir_all(&root).unwrap();
-    let record = removable_record("lp-vac", &root, "vol-a");
+    let record = removable_record("lp-vac", "Library lp-vac", &root, "vol-a");
 
     assert!(root.exists());
     assert_eq!(
@@ -462,7 +314,7 @@ fn removable_path_existing_on_disk_does_not_establish_availability() {
 fn mount_matching_uses_the_records_path_identity_policy() {
     let record_path = PathBuf::from("/Volumes/MyDrive");
     let observed_path = PathBuf::from("/volumes/mydrive");
-    let mut record = removable_record("lp-case", &record_path, "vol-a");
+    let mut record = removable_record("lp-case", "Library lp-case", &record_path, "vol-a");
     record.path_policy = PathIdentityPolicy {
         case_insensitive: true,
         unicode_normalizing: false,
@@ -492,7 +344,12 @@ fn mount_matching_uses_the_records_path_identity_policy() {
 fn network_availability_uses_configured_identity_or_network_path_only() {
     let configured_mount = mount("nas");
     let moved_mount = mount("nas-moved");
-    let record = network_record("lp-nas", &configured_mount, Some("//server/music"));
+    let record = network_record(
+        "lp-nas",
+        "Library lp-nas",
+        &configured_mount,
+        Some("//server/music"),
+    );
 
     assert_eq!(
         availability_for(&record, &snapshot(Vec::new())),
@@ -533,7 +390,12 @@ fn network_availability_uses_configured_identity_or_network_path_only() {
 
     // Without a configured identity, a network volume at the configured path
     // is enough (path-only behavior), but a different kind there is a conflict.
-    let path_only = network_record("lp-nas-path", &configured_mount, None);
+    let path_only = network_record(
+        "lp-nas-path",
+        "Library lp-nas-path",
+        &configured_mount,
+        None,
+    );
     let any_network = network_volume(&configured_mount, "//other/music");
     assert_eq!(
         availability_for(&path_only, &snapshot(vec![any_network])),
@@ -552,10 +414,10 @@ fn network_availability_uses_configured_identity_or_network_path_only() {
 fn evaluate_availability_excludes_forgotten_records_in_registration_order() {
     let old = mount("vacation");
     let local_root = mount("local");
-    let active_local = local_record("lp-a", &local_root);
-    let mut forgotten = removable_record("lp-f", &old, "vol-a");
+    let active_local = local_record("lp-a", "Library lp-a", &local_root);
+    let mut forgotten = removable_record("lp-f", "Library lp-f", &old, "vol-a");
     forgotten.forgotten = true;
-    let active_removable = removable_record("lp-r", &old, "vol-a");
+    let active_removable = removable_record("lp-r", "Library lp-r", &old, "vol-a");
     let observed = snapshot(vec![
         local_volume(&local_root),
         removable_volume(&old, "vol-a", "Vacation Drive"),
@@ -593,7 +455,7 @@ fn evaluate_availability_excludes_forgotten_records_in_registration_order() {
 #[test]
 fn launch_hydrates_an_absent_removable_root_as_offline_and_keeps_its_enabled_choice() {
     let old = mount("vacation");
-    let record = removable_record("lp-vac", &old, "vol-a");
+    let record = removable_record("lp-vac", "Library lp-vac", &old, "vol-a");
     let loaded = settings(vec![record], &[(&old, WatchState::Enabled)]);
     let (mut paths, watch, scans) = watcher_paths();
 
@@ -623,7 +485,7 @@ fn launch_hydrates_an_absent_removable_root_as_offline_and_keeps_its_enabled_cho
 fn volume_transitions_drive_readiness_watchers_and_availability() {
     let old = mount("vacation");
     let moved = mount("vacation-moved");
-    let record = removable_record("lp-vac", &old, "vol-a");
+    let record = removable_record("lp-vac", "Library lp-vac", &old, "vol-a");
     let loaded = settings(vec![record], &[(&old, WatchState::Enabled)]);
     let (mut paths, watch, scans) = watcher_paths();
     paths.hydrate(&loaded);
@@ -756,7 +618,7 @@ fn volume_transitions_drive_readiness_watchers_and_availability() {
 #[test]
 fn available_probe_preserves_a_live_scan_status_and_replug_resets_to_idle() {
     let old = mount("vacation");
-    let record = removable_record("lp-vac", &old, "vol-a");
+    let record = removable_record("lp-vac", "Library lp-vac", &old, "vol-a");
     let loaded = settings(vec![record], &[(&old, WatchState::Enabled)]);
     let (mut paths, watch, _scans) = watcher_paths();
     paths.hydrate(&loaded);
@@ -798,7 +660,7 @@ fn available_probe_preserves_a_live_scan_status_and_replug_resets_to_idle() {
 fn local_root_probe_and_watcher_follow_snapshot_and_disk_existence() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("music");
-    let record = local_record("lp-local", &root);
+    let record = local_record("lp-local", "Library lp-local", &root);
     let loaded = settings(vec![record], &[(&root, WatchState::Enabled)]);
     let (mut paths, watch, _scans) = watcher_paths();
     paths.hydrate(&loaded);
@@ -845,7 +707,7 @@ fn local_root_probe_and_watcher_follow_snapshot_and_disk_existence() {
 fn network_root_transitions_follow_identity_and_path_presence() {
     let root = mount("nas");
     let moved = mount("nas-moved");
-    let record = network_record("lp-nas", &root, Some("//server/music"));
+    let record = network_record("lp-nas", "Library lp-nas", &root, Some("//server/music"));
     let loaded = settings(vec![record], &[(&root, WatchState::Enabled)]);
     let (mut paths, watch, _scans) = watcher_paths();
     paths.hydrate(&loaded);
@@ -898,7 +760,7 @@ fn network_root_transitions_follow_identity_and_path_presence() {
 #[test]
 fn filesystem_events_skip_unavailable_roots_and_scan_once_available() {
     let root = mount("vacation");
-    let record = removable_record("lp-vac", &root, "vol-a");
+    let record = removable_record("lp-vac", "Library lp-vac", &root, "vol-a");
     let loaded = settings(vec![record], &[(&root, WatchState::Enabled)]);
     let (mut paths, watch, scans) = watcher_paths();
     paths.hydrate(&loaded);
@@ -925,8 +787,13 @@ fn filesystem_events_skip_unavailable_roots_and_scan_once_available() {
 fn forgotten_records_are_excluded_from_probe_transitions_and_watchers() {
     let active_root = mount("active");
     let forgotten_root = mount("forgotten");
-    let active = removable_record("lp-active", &active_root, "vol-a");
-    let mut forgotten = removable_record("lp-forgotten", &forgotten_root, "vol-b");
+    let active = removable_record("lp-active", "Library lp-active", &active_root, "vol-a");
+    let mut forgotten = removable_record(
+        "lp-forgotten",
+        "Library lp-forgotten",
+        &forgotten_root,
+        "vol-b",
+    );
     forgotten.forgotten = true;
     let loaded = settings(
         vec![active, forgotten],
@@ -981,7 +848,7 @@ fn forgotten_records_are_excluded_from_probe_transitions_and_watchers() {
 #[test]
 fn toggling_watch_on_an_unavailable_root_records_enabled_without_a_warning() {
     let root = mount("vacation");
-    let record = removable_record("lp-vac", &root, "vol-a");
+    let record = removable_record("lp-vac", "Library lp-vac", &root, "vol-a");
     let loaded = settings(vec![record], &[]);
     let (mut paths, watch, _scans) = watcher_paths();
     paths.hydrate(&loaded);

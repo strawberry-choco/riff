@@ -175,13 +175,13 @@ fn controls(model: Stored<UiModel>) -> impl IntoElement {
         .child(
             button()
                 .test_id("vol-down")
-                .on_press(move || step_volume(model, -0.1))
+                .on_press(move || crate::bridge::runtime::nudge_volume(model, -0.1))
                 .child(text("Vol −")),
         )
         .child(
             button()
                 .test_id("vol-up")
-                .on_press(move || step_volume(model, 0.1))
+                .on_press(move || crate::bridge::runtime::nudge_volume(model, 0.1))
                 .child(text("Vol +")),
         )
         .child(
@@ -195,17 +195,6 @@ fn controls(model: Stored<UiModel>) -> impl IntoElement {
                 })
                 .child(text("Mute")),
         )
-}
-
-/// Nudge the volume by `delta`, through the transport's `set_volume` (the
-/// write path the settings round-trip proves: the pump's diff-commit lands
-/// it in the store).
-fn step_volume(model: Stored<UiModel>, delta: f32) {
-    model.with(|m| {
-        let mut session = m.rt.playback.lock_or_recover();
-        let next = (session.current_volume + delta).clamp(0.0, 1.0);
-        m.rt.ui_transport.set_volume(&mut session, next);
-    });
 }
 
 /// The debug key surface: the transport intents on keystrokes, so the

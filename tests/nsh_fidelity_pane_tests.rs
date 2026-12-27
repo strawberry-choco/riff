@@ -10,27 +10,23 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use crate::{MockRuntime, mock_runtime};
 use crossbeam_channel::unbounded;
-use nsh_base::button;
-use nsh_core::NodeId;
 use nsh_core::prelude::*;
 use nsh_engine::EngineConfig;
 use nsh_testing::Headless;
 use riff_backend::app::FidelityCommand;
-use riff_backend::app::StubThumbnailCache;
 use riff_backend::app::events::BackendEvents;
 use riff_backend::app::fidelity_inspect_service::FidelityInspectResult;
 use riff_backend::app::preferences::Preferences;
 use riff_backend::app::state::{LibrarySession, PlaybackSession};
 use riff_backend::app::store::{
-    AudioCodec, FidelityFacts, FidelityStatus, IntegrityOutcome, StoreChanged, TrackFidelity,
+    AudioCodec, FidelityFacts, FidelityStatus, IntegrityOutcome, TrackFidelity,
 };
 use riff_backend::app::traits::{Spectrogram, TrackInspection};
 use riff_backend::app::transport::ChannelTransport;
 use riff_backend::app::views::SessionViews;
-use riff_backend::composition::AppRuntime;
 use riff_backend::domain::{PlaybackCommand, Track, TrackId, TrackMetadata};
-use riff_gui_nsh::bridge::state::UiState;
 use riff_gui_nsh::bridge::{UiModel, install};
 use riff_gui_nsh::theme::palette::{Palette, spectrogram_ink};
 use riff_gui_nsh::theme::tokens;
@@ -40,11 +36,11 @@ use riff_library::app::fidelity::FIDELITY_ANALYSIS_VERSION;
 
 use crate::MutexExt;
 use crate::mocks::{
-    FakeTagEdits, MockLibraryMutationStore, MockLibraryQueryStore, MockPlaylistStore, MockScans,
-    MockSettingsStore, RecordingCovers, RecordingFidelity, RecordingFingerprints, RecordingPasses,
+    FakeTagEdits, MockLibraryQueryStore, MockPlaylistStore, MockSettingsStore, RecordingFidelity,
     ScriptedFidelityInspect,
 };
 use crate::nsh_bridge_tests::spawn_command_applier;
+use crate::{bounds_of, id_text, probe_button, read_log, seed_button, text_of, wait_text};
 
 const ALPHA: &str = "/music/probe/alpha.flac";
 const BETA: &str = "/music/probe/beta.mp3";
@@ -326,14 +322,7 @@ fn FidelityPaneProbeApp() -> impl IntoElement {
     );
 
     let backend_events = Arc::new(Mutex::new(BackendEvents::default()));
-    let (_change_tx, change_rx) = unbounded::<StoreChanged>();
-    backend_events
-        .lock_or_recover()
-        .subscribe_to_backend_changes(change_rx);
-    let (_notice_tx, notice_rx) = unbounded::<String>();
-    backend_events
-        .lock_or_recover()
-        .subscribe_playback_notices(notice_rx);
+    let (_change_tx, _notice_tx) = crate::subscribe_backend_events(&backend_events);
 
     let library = Arc::new(Mutex::new(LibrarySession::default()));
     let settings_store = MockSettingsStore::default();
@@ -369,29 +358,20 @@ fn FidelityPaneProbeApp() -> impl IntoElement {
     let fidelity = RecordingFidelity::default();
     let inspect = ScriptedFidelityInspect::default();
 
-    let runtime = AppRuntime {
+    let runtime = mock_runtime(MockRuntime {
         playback,
         library,
         backend_events,
         ui_transport: Box::new(ChannelTransport::new(cmd_tx)),
-        tray_transport: ChannelTransport::new(unbounded().0),
         preferences,
-        scans: Box::new(MockScans::default()),
-        quit_flag: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         settings: Box::new(settings_store),
         playlists: Box::new(playlist_store),
-        library_mutations: Box::new(MockLibraryMutationStore::new()),
-        relocations: Box::new(crate::mocks::MockRelocations::default()),
         session_views: views,
         tag_edits: Box::new(FakeTagEdits::new()),
-        passes: Box::new(RecordingPasses::default()),
-        fingerprints: Box::new(RecordingFingerprints::default()),
         fidelity: Arc::new(fidelity.clone()),
         fidelity_inspect: Arc::new(inspect.clone()),
-        covers: Box::new(RecordingCovers::new()),
-        thumbnail_cache: Arc::new(StubThumbnailCache),
-        volume_observer: Arc::new(riff_library::test_support::FakeVolumeObserver::default()),
-    };
+        ..Default::default()
+    });
 
     let model = stored(UiModel::new(runtime, None));
     install(model);
@@ -611,23 +591,6 @@ fn short_id(id: &TrackId) -> &str {
     id.0.rsplit('/').next().unwrap_or(&id.0)
 }
 
-fn probe_button(id: &'static str, on_press: impl Fn() + 'static) -> impl IntoElement {
-    button().test_id(id).on_press(on_press).child(text(id))
-}
-
-fn seed_button(
-    state: UiState,
-    store: riff_persistence::test_support::StubFidelityStore,
-    test_id: &'static str,
-    id: TrackId,
-    build: fn(&str) -> TrackFidelity,
-) -> impl IntoElement {
-    probe_button(test_id, move || {
-        store.store(build(&id.0));
-        state.fidelity_revision.set(store.revision());
-    })
-}
-
 fn serve_button(
     inspect: &ScriptedFidelityInspect,
     test_id: &'static str,
@@ -671,29 +634,6 @@ fn wait_label(app: &mut Headless, row: usize, label: &str) {
         .unwrap_or_else(|_| panic!("expected Fidelity row {row} to be labelled {label:?}"));
 }
 
-/// Wait for the text view `selector` names to hold `expected`. Selectors do
-/// not match a view against itself after `>>`, so a text view's own copy is
-/// read from its laid-out node rather than searched inside itself.
-fn wait_text(app: &mut Headless, selector: &str, expected: &str) {
-    let selector_owned = selector.to_owned();
-    let expected_owned = expected.to_owned();
-    let what = format!("{selector} to read {expected:?}");
-    app.wait_until(&what, Duration::from_secs(5), move |screen| {
-        id_text(screen, &selector_owned).as_deref() == Some(expected_owned.as_str())
-    })
-    .unwrap_or_else(|error| panic!("{error}"));
-}
-
-fn id_text(screen: &nsh_testing::Screen, selector: &str) -> Option<String> {
-    let id = screen.id(selector).ok()?;
-    screen
-        .layout_nodes()
-        .into_iter()
-        .find(|node| node.id == id)
-        .and_then(|node| node.text)
-        .map(|text| text.text.text.clone())
-}
-
 fn row_count(app: &Headless) -> usize {
     app.screen().count("id:fidelity-row").unwrap_or(0)
 }
@@ -702,39 +642,6 @@ fn has_label(app: &Headless, label: &str) -> bool {
     app.screen()
         .matches(&format!("id:fidelity-rows >> text:{label}"))
         .unwrap_or(false)
-}
-
-fn bounds_of(app: &Headless, id: NodeId) -> (f32, f32, f32, f32) {
-    let node = app
-        .screen()
-        .layout_nodes()
-        .into_iter()
-        .find(|node| node.id == id)
-        .expect("the target lays out");
-    let origin = node.bounds.origin;
-    (
-        origin.x.0,
-        origin.y.0,
-        origin.x.0 + node.bounds.size.width.0,
-        origin.y.0 + node.bounds.size.height.0,
-    )
-}
-
-fn read_log(app: &mut Headless, button_id: &str, expected: &str) {
-    if app
-        .screen()
-        .matches(&format!("text:{expected}"))
-        .unwrap_or(false)
-    {
-        return;
-    }
-    app.press(button_id).unwrap();
-    if app.wait_for(&format!("text:{expected}")).is_err() {
-        panic!(
-            "expected probe log {expected:?}, actual {:?}",
-            text_of(app, "id:probe-log")
-        );
-    }
 }
 
 #[test]
@@ -1390,10 +1297,6 @@ fn placeholder_shows_for_no_selection_entity_selection_and_unsupported_views() {
     app.press("id:rail-tab-library").unwrap();
     app.wait_for("id:track-list").unwrap();
     app.wait_for("id:fidelity-unanalyzed").unwrap();
-}
-
-fn text_of(app: &Headless, selector: &str) -> String {
-    id_text(app.screen(), selector).unwrap_or_default()
 }
 
 #[test]

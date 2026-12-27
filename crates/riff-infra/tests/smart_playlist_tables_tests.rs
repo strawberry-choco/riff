@@ -54,25 +54,6 @@ fn query_strings(store: &SqliteStore, sql: &str) -> Vec<String> {
         .expect("querying the store must work")
 }
 
-/// `PRAGMA table_info` for one table: each column's name, declared type,
-/// `NOT NULL` flag and primary-key position, in declaration order.
-fn table_info(store: &SqliteStore, table: &str) -> Vec<(String, String, bool, i64)> {
-    store
-        .with_connection(|conn| {
-            let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
-            let rows = stmt.query_map([], |row| {
-                Ok((
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, i64>(3)? != 0,
-                    row.get::<_, i64>(5)?,
-                ))
-            })?;
-            rows.collect()
-        })
-        .expect("reading a table's column info must work")
-}
-
 /// The fully-populated `schema_migrations` inventory this build must record:
 /// every shipped version, in order and with no gaps. Migrations 021-023
 /// (system notifications, the window geometry columns, and the appearance

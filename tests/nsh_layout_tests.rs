@@ -9,14 +9,13 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
+use crate::{MockRuntime, mock_runtime};
 use crossbeam_channel::{Sender, unbounded};
 use nsh_base::button;
 use nsh_core::ViewKind;
 use nsh_core::prelude::*;
 use nsh_engine::{EngineConfig, Root};
 use nsh_testing::{Headless, LayoutNode};
-use riff_backend::app::MutexExt;
-use riff_backend::app::StubThumbnailCache;
 use riff_backend::app::cover_service::ClearCacheOutcome;
 use riff_backend::app::events::{BackendEvents, NoticePayload, NoticeSeverity, NoticeSource};
 use riff_backend::app::preferences::Preferences;
@@ -26,7 +25,6 @@ use riff_backend::app::store::StoreChanged;
 use riff_backend::app::traits::DecodedCover;
 use riff_backend::app::transport::ChannelTransport;
 use riff_backend::app::views::SessionViews;
-use riff_backend::composition::AppRuntime;
 use riff_backend::domain::{PlaybackCommand, Track, TrackId};
 use riff_gui_nsh::bridge::state::UiState;
 use riff_gui_nsh::bridge::{UiModel, install};
@@ -34,8 +32,8 @@ use riff_gui_nsh::theme::tokens;
 use riff_library::app::scan_service::{ScanOutcome, ScanTrigger, Scans};
 
 use crate::mocks::{
-    MockLibraryMutationStore, MockLibraryQueryStore, MockPlaylistStore, MockScans,
-    MockSettingsStore, RecordingCovers, RecordingFingerprints, RecordingPasses,
+    MockLibraryQueryStore, MockPlaylistStore, MockScans, MockSettingsStore, RecordingCovers,
+    RecordingPasses,
 };
 use crate::nsh_bridge_tests::{probe_tracks, spawn_command_applier};
 
@@ -83,14 +81,7 @@ fn probe_runtime(ports: ProbePorts) -> ProbeRuntime {
     spawn_command_applier(cmd_rx, Arc::clone(&playback), library_ids);
 
     let backend_events = Arc::new(Mutex::new(BackendEvents::default()));
-    let (change_tx, change_rx) = unbounded::<StoreChanged>();
-    backend_events
-        .lock_or_recover()
-        .subscribe_to_backend_changes(change_rx);
-    let (notice_tx, notice_rx) = unbounded::<String>();
-    backend_events
-        .lock_or_recover()
-        .subscribe_playback_notices(notice_rx);
+    let (change_tx, notice_tx) = crate::subscribe_backend_events(&backend_events);
 
     let library = Arc::new(Mutex::new(library));
     let settings_store = MockSettingsStore::default();
@@ -107,29 +98,19 @@ fn probe_runtime(ports: ProbePorts) -> ProbeRuntime {
         Box::new(riff_persistence::test_support::StubFidelityStore::empty()),
     );
 
-    let runtime = AppRuntime {
+    let runtime = mock_runtime(MockRuntime {
         playback,
         library,
         backend_events,
         ui_transport: Box::new(ChannelTransport::new(cmd_tx)),
-        tray_transport: ChannelTransport::new(unbounded().0),
         preferences,
         scans: Box::new(scans.clone()),
-        quit_flag: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         settings: Box::new(settings_store),
-        playlists: Box::new(MockPlaylistStore::default()),
-        library_mutations: Box::new(MockLibraryMutationStore::new()),
-        relocations: Box::new(crate::mocks::MockRelocations::default()),
         session_views: views,
-        tag_edits: Box::new(crate::mocks::FakeTagEdits::default()),
         passes: Box::new(passes.clone()),
-        fingerprints: Box::new(RecordingFingerprints::default()),
-        fidelity: Arc::new(crate::mocks::RecordingFidelity::default()),
-        fidelity_inspect: Arc::new(crate::mocks::NoopFidelityInspect),
         covers: Box::new(covers.clone()),
-        thumbnail_cache: Arc::new(StubThumbnailCache),
-        volume_observer: Arc::new(riff_library::test_support::FakeVolumeObserver::default()),
-    };
+        ..Default::default()
+    });
 
     let model = stored(UiModel::new(runtime, None));
     install(model);

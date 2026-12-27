@@ -73,8 +73,8 @@ use riff_persistence::store::{
 use rusqlite::{Connection, OptionalExtension, params};
 
 use super::sqlite::{
-    PATH_KEY_MEMBERSHIP_SQL, SessionGeneration, SqliteStore, load_library_path_records,
-    membership_params_for_policy, now_nanos, op_error, path_key_for, store_refusal,
+    RootMembership, SessionGeneration, SqliteStore, load_library_path_records, now_nanos, op_error,
+    path_key_for, store_refusal,
 };
 
 impl RelocationPreviewStore for SqliteStore {
@@ -140,7 +140,7 @@ fn commit_relocation_in_tx(
 
     let old_root_text = request.old_root.to_string_lossy().into_owned();
     let new_root_text = request.new_root.to_string_lossy().into_owned();
-    let membership = membership_params_for_policy(&old_root_text, request.old_policy);
+    let membership = RootMembership::for_policy(&old_root_text, request.old_policy);
     let rewrite_pairs: Vec<(String, String)> = plan
         .rewrites
         .iter()
@@ -166,10 +166,12 @@ fn commit_relocation_in_tx(
     conn.execute(
         &format!(
             "DELETE FROM duplicate_edges
-             WHERE track_a IN (SELECT path FROM tracks WHERE {PATH_KEY_MEMBERSHIP_SQL})
-                OR track_b IN (SELECT path FROM tracks WHERE {PATH_KEY_MEMBERSHIP_SQL})"
+             WHERE track_a IN (SELECT path FROM tracks WHERE {})
+                OR track_b IN (SELECT path FROM tracks WHERE {})",
+            RootMembership::SQL,
+            RootMembership::SQL
         ),
-        params![membership[0], membership[1], membership[2]],
+        membership.params(),
     )?;
 
     let mut taken_markers: HashSet<String> = HashSet::with_capacity(rewrite_pairs.len() * 3);
@@ -561,16 +563,18 @@ fn describe_rewrite_mismatch(expected: &[PathRewrite], live: &[PathRewrite]) -> 
 
 fn select_relocation_edge_rows(
     conn: &Connection,
-    params: &[String; 3],
+    membership: &RootMembership,
 ) -> rusqlite::Result<Vec<(String, String, f64, f64)>> {
     let sql = format!(
         "SELECT track_a, track_b, confidence, overlap_ratio FROM duplicate_edges
-         WHERE track_a IN (SELECT path FROM tracks WHERE {PATH_KEY_MEMBERSHIP_SQL})
-            OR track_b IN (SELECT path FROM tracks WHERE {PATH_KEY_MEMBERSHIP_SQL})
-         ORDER BY track_a, track_b"
+         WHERE track_a IN (SELECT path FROM tracks WHERE {})
+            OR track_b IN (SELECT path FROM tracks WHERE {})
+         ORDER BY track_a, track_b",
+        RootMembership::SQL,
+        RootMembership::SQL
     );
     let mut stmt = conn.prepare_cached(&sql)?;
-    let rows = stmt.query_map(params![params[0], params[1], params[2]], |row| {
+    let rows = stmt.query_map(membership.params(), |row| {
         Ok((
             row.get::<_, String>(0)?,
             row.get::<_, String>(1)?,
@@ -751,7 +755,7 @@ pub(crate) fn preview_relocation_in_tx(
         )));
     }
 
-    let params = membership_params_for_policy(&old_root_text, old_policy);
+    let membership = RootMembership::for_policy(&old_root_text, old_policy);
 
     // Affected Tracks: every row whose derived key lies within the old root
     // under the record's policy. Indexed through `idx_tracks_path_key`; no
@@ -763,13 +767,12 @@ pub(crate) fn preview_relocation_in_tx(
     } else {
         let mut stmt = conn
             .prepare_cached(&format!(
-                "SELECT path FROM tracks WHERE {PATH_KEY_MEMBERSHIP_SQL} ORDER BY path"
+                "SELECT path FROM tracks WHERE {} ORDER BY path",
+                RootMembership::SQL
             ))
             .map_err(|e| op_error("failed to select Tracks for relocation", e))?;
         let rows = stmt
-            .query_map(params![params[0], params[1], params[2]], |row| {
-                row.get::<_, String>(0)
-            })
+            .query_map(membership.params(), |row| row.get::<_, String>(0))
             .map_err(|e| op_error("failed to select Tracks for relocation", e))?;
         rows.collect::<rusqlite::Result<_>>()
             .map_err(|e| op_error("failed to select Tracks for relocation", e))?
@@ -806,10 +809,10 @@ pub(crate) fn preview_relocation_in_tx(
             (0, 0, 0, Vec::new())
         } else {
             (
-                count_playlist_entries(conn, &params)?,
-                count_rows_in_root(conn, "track_fingerprints", &params)?,
-                count_rows_in_root(conn, "track_fidelity", &params)?,
-                select_affected_edges(conn, &params)?,
+                count_playlist_entries(conn, &membership)?,
+                count_rows_in_root(conn, "track_fingerprints", &membership)?,
+                count_rows_in_root(conn, "track_fidelity", &membership)?,
+                select_affected_edges(conn, &membership)?,
             )
         };
     let duplicate_edge_count = affected_edges.len();
@@ -1092,50 +1095,53 @@ fn root_overlap_detail(
 fn count_rows_in_root(
     conn: &Connection,
     table: &str,
-    params: &[String; 3],
+    membership: &RootMembership,
 ) -> Result<usize, StoreError> {
     let sql = format!(
         "SELECT COUNT(*) FROM {table} WHERE path IN (
-            SELECT path FROM tracks WHERE {PATH_KEY_MEMBERSHIP_SQL}
-         )"
+            SELECT path FROM tracks WHERE {}
+         )",
+        RootMembership::SQL
     );
     let count: i64 = conn
-        .query_row(&sql, params![params[0], params[1], params[2]], |row| {
-            row.get(0)
-        })
+        .query_row(&sql, membership.params(), |row| row.get(0))
         .map_err(|e| op_error("failed to count relocation rows", e))?;
     Ok(usize::try_from(count).unwrap_or(usize::MAX))
 }
 
-fn count_playlist_entries(conn: &Connection, params: &[String; 3]) -> Result<usize, StoreError> {
+fn count_playlist_entries(
+    conn: &Connection,
+    membership: &RootMembership,
+) -> Result<usize, StoreError> {
     let sql = format!(
         "SELECT COUNT(*) FROM playlist_entries WHERE track_id IN (
-            SELECT path FROM tracks WHERE {PATH_KEY_MEMBERSHIP_SQL}
-         )"
+            SELECT path FROM tracks WHERE {}
+         )",
+        RootMembership::SQL
     );
     let count: i64 = conn
-        .query_row(&sql, params![params[0], params[1], params[2]], |row| {
-            row.get(0)
-        })
+        .query_row(&sql, membership.params(), |row| row.get(0))
         .map_err(|e| op_error("failed to count relocation playlist entries", e))?;
     Ok(usize::try_from(count).unwrap_or(usize::MAX))
 }
 
 fn select_affected_edges(
     conn: &Connection,
-    params: &[String; 3],
+    membership: &RootMembership,
 ) -> Result<Vec<(String, String)>, StoreError> {
     let sql = format!(
         "SELECT track_a, track_b FROM duplicate_edges
-         WHERE track_a IN (SELECT path FROM tracks WHERE {PATH_KEY_MEMBERSHIP_SQL})
-            OR track_b IN (SELECT path FROM tracks WHERE {PATH_KEY_MEMBERSHIP_SQL})
-         ORDER BY track_a, track_b"
+         WHERE track_a IN (SELECT path FROM tracks WHERE {})
+            OR track_b IN (SELECT path FROM tracks WHERE {})
+         ORDER BY track_a, track_b",
+        RootMembership::SQL,
+        RootMembership::SQL
     );
     let mut stmt = conn
         .prepare_cached(&sql)
         .map_err(|e| op_error("failed to select relocation duplicate edges", e))?;
     let rows = stmt
-        .query_map(params![params[0], params[1], params[2]], |row| {
+        .query_map(membership.params(), |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
         })
         .map_err(|e| op_error("failed to select relocation duplicate edges", e))?;

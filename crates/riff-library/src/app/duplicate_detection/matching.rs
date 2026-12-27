@@ -462,23 +462,12 @@ mod tests {
     use crate::app::errors::LibraryError;
     use crate::app::store::{FingerprintWrite, StoreError, StoreGeneration};
     use crate::app::traits::FingerprintOutcome;
+    use crate::test_support::sequence;
     use riff_persistence::test_support::StubFingerprintQueryStore;
     use std::path::Path;
     use std::sync::{Arc, Mutex};
 
     const VERSION: u32 = 1;
-
-    fn sequence(len: usize, seed: u64) -> Vec<u32> {
-        let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
-        (0..len)
-            .map(|_| {
-                state ^= state << 13;
-                state ^= state >> 7;
-                state ^= state << 17;
-                (state >> 32) as u32
-            })
-            .collect()
-    }
 
     /// A fingerprinter whose "compressed" form is the raw u32 sequence in
     /// little-endian bytes.

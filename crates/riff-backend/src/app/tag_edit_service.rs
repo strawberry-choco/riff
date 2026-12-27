@@ -23,11 +23,11 @@
 
 use crate::app::store::{LibraryMutationStore, LibraryQueryStore, ReplayGainWrite};
 use crate::app::traits::{MetadataWriter, ReplayGainTags, TagEdit};
+use crate::app::worker_channel::{WorkerChannel, WorkerEndpoint, Workflow, worker_channel};
 use crate::domain::{Track, TrackId};
-use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, unbounded};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 
 use crate::app::WORKER_POLL;
 
@@ -83,8 +83,7 @@ pub trait TagEdits: Send {
 /// Front-end of the Tag Edit Service: what the UI holds (boxed as
 /// `Box<dyn TagEdits>`). Pairs with a [`TagEditWorker`] over channels.
 pub struct TagEditService {
-    request_tx: Sender<TagEditRequest>,
-    outcome_rx: Receiver<TagEditOutcome>,
+    channel: WorkerChannel<TagEditRequest, TagEditOutcome>,
 }
 
 impl TagEditService {
@@ -103,16 +102,11 @@ impl TagEditService {
         library_mutations: Box<dyn LibraryMutationStore + Send>,
         stop: Arc<AtomicBool>,
     ) -> (Self, TagEditWorker) {
-        let (request_tx, request_rx) = unbounded();
-        let (outcome_tx, outcome_rx) = unbounded();
+        let (channel, endpoint) = worker_channel();
         (
-            Self {
-                request_tx,
-                outcome_rx,
-            },
+            Self { channel },
             TagEditWorker {
-                request_rx,
-                outcome_tx,
+                endpoint,
                 writer,
                 library_queries,
                 library_mutations,
@@ -124,13 +118,11 @@ impl TagEditService {
 
 impl TagEdits for TagEditService {
     fn submit(&self, request: TagEditRequest) {
-        // A send fails only when the worker half is gone (shutting down);
-        // dropping the request mirrors every other fire-and-forget sender.
-        let _ = self.request_tx.send(request);
+        self.channel.submit(request);
     }
 
     fn poll(&self) -> Option<TagEditOutcome> {
-        self.outcome_rx.try_recv().ok()
+        self.channel.poll()
     }
 }
 
@@ -139,8 +131,7 @@ impl TagEdits for TagEditService {
 /// Spawns nothing; the composition root runs it on the dedicated tag-edit
 /// thread.
 pub struct TagEditWorker {
-    request_rx: Receiver<TagEditRequest>,
-    outcome_tx: Sender<TagEditOutcome>,
+    endpoint: WorkerEndpoint<TagEditRequest, TagEditOutcome>,
     writer: Box<dyn MetadataWriter + Send>,
     library_queries: Box<dyn LibraryQueryStore + Send>,
     library_mutations: Box<dyn LibraryMutationStore + Send>,
@@ -158,77 +149,87 @@ impl TagEditWorker {
     /// state. A stop is honored between edits: the edit in flight always
     /// finishes and reports its outcome, because a half-applied durable
     /// change is exactly what this service exists to prevent.
-    pub fn run(mut self) {
-        while !self.stop.load(Ordering::Relaxed) {
-            match self.request_rx.recv_timeout(WORKER_POLL) {
-                Ok(request) => {
-                    let outcome = self.process(request);
-                    let _ = self.outcome_tx.send(outcome);
-                }
-                Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => break,
-            }
-        }
+    pub fn run(self) {
+        let Self {
+            endpoint,
+            writer,
+            library_queries,
+            mut library_mutations,
+            stop,
+        } = self;
+        endpoint.serve(&stop, WORKER_POLL, |request| {
+            Workflow::Emit(process(
+                request,
+                writer.as_ref(),
+                library_queries.as_ref(),
+                library_mutations.as_mut(),
+            ))
+        });
+    }
+}
+
+/// The entire save flow for one request, collapsed into one outcome:
+/// write the descriptive file tags, resolve the edited Track from the
+/// Application Store, apply the edit to the fresh copy, commit the Store
+/// facts through the targeted tag-refresh flow.
+fn process(
+    request: TagEditRequest,
+    writer: &dyn MetadataWriter,
+    library_queries: &dyn LibraryQueryStore,
+    library_mutations: &mut dyn LibraryMutationStore,
+) -> TagEditOutcome {
+    // Descriptive file tags first. A failed write ends the flow here —
+    // nothing is resolved or persisted. A request that carries no
+    // descriptive edit writes nothing but still resolves and re-commits
+    // the Track unchanged. `ReplayGain` is a Store fact, so it has no
+    // file write to order against.
+    if !request.edit.is_empty()
+        && let Err(e) = writer.write_tags(&request.path, &request.edit)
+    {
+        tracing::warn!("Tag write failed for {:?}: {e}", request.path);
+        return TagEditOutcome::Failed {
+            reason: e.to_string(),
+        };
     }
 
-    /// The entire save flow for one request, collapsed into one outcome:
-    /// write the descriptive file tags, resolve the edited Track from the
-    /// Application Store, apply the edit to the fresh copy, commit the Store
-    /// facts through the targeted tag-refresh flow.
-    fn process(&mut self, request: TagEditRequest) -> TagEditOutcome {
-        // Descriptive file tags first. A failed write ends the flow here —
-        // nothing is resolved or persisted. A request that carries no
-        // descriptive edit writes nothing but still resolves and re-commits
-        // the Track unchanged. `ReplayGain` is a Store fact, so it has no
-        // file write to order against.
-        if !request.edit.is_empty()
-            && let Err(e) = self.writer.write_tags(&request.path, &request.edit)
-        {
-            tracing::warn!("Tag write failed for {:?}: {e}", request.path);
-            return TagEditOutcome::Failed {
-                reason: e.to_string(),
-            };
-        }
-
-        // Resolve the edited Track from the Store — the sole authority.
-        // Unknown (removed mid-edit, or read failed): nothing to persist.
-        let Some(mut track) = self.resolve_track(&request.track_id) else {
-            return TagEditOutcome::Failed {
-                reason: TRACK_NO_LONGER_IN_LIBRARY.to_string(),
-            };
+    // Resolve the edited Track from the Store — the sole authority.
+    // Unknown (removed mid-edit, or read failed): nothing to persist.
+    let Some(mut track) = resolve_track(library_queries, &request.track_id) else {
+        return TagEditOutcome::Failed {
+            reason: TRACK_NO_LONGER_IN_LIBRARY.to_string(),
         };
+    };
 
-        // Apply the edit to the fresh copy; play history fields are untouched.
-        request.edit.apply_to(&mut track.metadata);
-        request.replaygain.apply_to(&mut track.metadata);
+    // Apply the edit to the fresh copy; play history fields are untouched.
+    request.edit.apply_to(&mut track.metadata);
+    request.replaygain.apply_to(&mut track.metadata);
 
-        // Persist the Store facts as one durable transaction. A failed
-        // commit collapses the whole save into a failure — never a silent
-        // success behind an Ok file write.
-        let replaygain = if request.replaygain.is_empty() {
-            ReplayGainWrite::Keep
-        } else {
-            ReplayGainWrite::Write
+    // Persist the Store facts as one durable transaction. A failed
+    // commit collapses the whole save into a failure — never a silent
+    // success behind an Ok file write.
+    let replaygain = if request.replaygain.is_empty() {
+        ReplayGainWrite::Keep
+    } else {
+        ReplayGainWrite::Write
+    };
+    if let Err(e) = library_mutations.apply_tag_refresh(&track, replaygain) {
+        tracing::error!("Failed to persist tag edit for {:?}: {e}", request.path);
+        return TagEditOutcome::Failed {
+            reason: e.to_string(),
         };
-        if let Err(e) = self.library_mutations.apply_tag_refresh(&track, replaygain) {
-            tracing::error!("Failed to persist tag edit for {:?}: {e}", request.path);
-            return TagEditOutcome::Failed {
-                reason: e.to_string(),
-            };
-        }
-
-        TagEditOutcome::Saved
     }
 
-    /// Point read of one Track from the store; read failures collapse to
-    /// `None`, like the UI's former `SessionViews::resolve_track`.
-    fn resolve_track(&self, id: &TrackId) -> Option<Track> {
-        match self.library_queries.get_track(id) {
-            Ok(track) => track,
-            Err(e) => {
-                tracing::warn!("Failed to resolve track {id:?} from the store: {e}");
-                None
-            }
+    TagEditOutcome::Saved
+}
+
+/// Point read of one Track from the store; read failures collapse to
+/// `None`, like the UI's former `SessionViews::resolve_track`.
+fn resolve_track(library_queries: &dyn LibraryQueryStore, id: &TrackId) -> Option<Track> {
+    match library_queries.get_track(id) {
+        Ok(track) => track,
+        Err(e) => {
+            tracing::warn!("Failed to resolve track {id:?} from the store: {e}");
+            None
         }
     }
 }

@@ -27,6 +27,7 @@
 //! - `ReplayGain` never reaches an audio file: the pass has no writer, and
 //!   writing the values into file tags is the explicit Tag Export (ADR 0024).
 
+use crate::app::pass_planner::{Eligibility, Flush, PassPlanner, Step, run_batches};
 use crate::app::replaygain::{AlbumAggregate, MeasuredMember, album_aggregate};
 use crate::app::store::{LibraryMutationStore, LibraryQueryStore};
 use crate::app::traits::{LoudnessAnalyzer, ReplayGainTags, RootAvailability, TrackLoudness};
@@ -343,69 +344,81 @@ impl ReplayGainPass {
             return;
         }
 
-        let ids = match self.queries.all_track_ids() {
-            Ok(ids) => ids,
+        let planner = PassPlanner::new(
+            self.queries.as_ref(),
+            self.root_availability.as_ref(),
+            cancel,
+        );
+        let plan = match planner.plan(|id| match self.queries.get_track(id) {
+            Ok(Some(track)) => {
+                if !force && track.metadata.replaygain_track_gain.is_some() {
+                    Eligibility::Skipped
+                } else {
+                    Eligibility::Target(track)
+                }
+            }
+            Ok(None) => Eligibility::Ignored,
+            Err(e) => {
+                report.fail(format!("failed to resolve {}: {e}", id.0));
+                Eligibility::Ignored
+            }
+        }) {
+            Ok(plan) => plan,
             Err(e) => {
                 report.fail(format!("failed to list the Library: {e}"));
                 return;
             }
         };
+        // Unavailable Library Paths and already-measured Tracks are skipped,
+        // never reported as analysis failures; the progress total reflects
+        // only eligible Tracks.
+        report.skipped += plan.skipped();
+        report.cancelled = plan.cancelled;
+        let targets = plan.targets;
 
-        let mut targets = Vec::new();
-        for id in ids {
-            if cancel.load(Ordering::Relaxed) {
-                report.cancelled = true;
-                break;
-            }
-            match self.queries.get_track(&id) {
-                Ok(Some(track)) => {
-                    if !self.root_availability.is_path_available(&track.file_path) {
-                        // An unavailable Library Path is skipped, never
-                        // reported as an analysis failure; the progress total
-                        // reflects only eligible Tracks.
-                        report.skipped += 1;
-                    } else if !force && track.metadata.replaygain_track_gain.is_some() {
-                        report.skipped += 1;
-                    } else {
-                        targets.push(track);
-                    }
-                }
-                Ok(None) => {}
-                Err(e) => {
-                    report.fail(format!("failed to resolve {}: {e}", id.0));
-                }
-            }
-        }
-
-        progress(0, targets.len());
-        let mut batch = Vec::new();
-        let mut measurements: Vec<Measurement> = Vec::new();
-        let mut done = 0;
-        for track in &targets {
-            if cancel.load(Ordering::Relaxed) {
-                report.cancelled = true;
-                break;
-            }
-            match self.analyzer.measure_track(&track.file_path) {
+        let mut state = LibraryWideState {
+            pass: self,
+            report,
+            track_values,
+            measurements: Vec::new(),
+        };
+        let run = run_batches(
+            &targets,
+            PASS_BATCH_SIZE,
+            cancel,
+            progress,
+            &mut state,
+            |state, track| match state.pass.analyzer.measure_track(&track.file_path) {
                 Ok(loudness) => {
-                    if track_values {
-                        let tags =
-                            ReplayGainTags::track_pair(loudness.track_gain_db, loudness.track_peak);
-                        self.queue_commit(track.clone(), &tags, &mut batch, report);
-                    }
-                    measurements.push(Measurement {
+                    state.measurements.push(Measurement {
                         track: track.clone(),
                         loudness,
                     });
-                    done += 1;
-                    progress(done, targets.len());
+                    if state.track_values {
+                        let tags =
+                            ReplayGainTags::track_pair(loudness.track_gain_db, loudness.track_peak);
+                        let entry = ReplayGainPass::tagged(track.clone(), &tags);
+                        Step::Entry(entry)
+                    } else {
+                        Step::Counted
+                    }
                 }
                 Err(e) => {
-                    report.fail(format!("{}: {e}", track.file_path.display()));
+                    state
+                        .report
+                        .fail(format!("{}: {e}", track.file_path.display()));
+                    Step::Pending
                 }
-            }
+            },
+            |state, batch| {
+                state.pass.flush(batch, state.report);
+                Flush::Continue
+            },
+        );
+        if run.cancelled {
+            state.report.cancelled = true;
         }
-        self.flush(&mut batch, report);
+        let measurements = std::mem::take(&mut state.measurements);
 
         if album_values && !measurements.is_empty() {
             self.recompute_albums(measurements, cancel, report);
@@ -528,12 +541,18 @@ impl ReplayGainPass {
         batch: &mut Vec<Track>,
         report: &mut PassReport,
     ) {
-        let mut updated = track;
-        tags.apply_to(&mut updated.metadata);
+        let updated = Self::tagged(track, tags);
         batch.push(updated);
         if batch.len() >= PASS_BATCH_SIZE {
             self.flush(batch, report);
         }
+    }
+
+    /// Apply measured tags to a copy of the Track for the Store commit.
+    fn tagged(track: Track, tags: &ReplayGainTags) -> Track {
+        let mut updated = track;
+        tags.apply_to(&mut updated.metadata);
+        updated
     }
 
     /// Commit the queued analysis facts as one durable Store change and count
@@ -606,6 +625,14 @@ use TargetShape::{Aggregate, TrackValues};
 /// never declared.
 fn duration_seconds(track: &Track) -> f32 {
     track.duration.map_or(0.0, |d| d.as_secs_f32())
+}
+
+/// Run state shared between the planner's step and flush closures.
+struct LibraryWideState<'a> {
+    pass: &'a mut ReplayGainPass,
+    report: &'a mut PassReport,
+    track_values: bool,
+    measurements: Vec<Measurement>,
 }
 
 #[cfg(test)]

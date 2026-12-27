@@ -7481,15 +7481,6 @@ fn a_page_read_never_mixes_generations_with_a_concurrent_writer() {
 // (`stamp_metadata_version` and the Settings setters) stay durable with both
 // generations unmoved.
 
-/// Every notice the change channel has queued so far, in arrival order.
-fn drain_changes(rx: &crossbeam_channel::Receiver<StoreChanged>) -> Vec<StoreChanged> {
-    let mut events = Vec::new();
-    while let Ok(event) = rx.try_recv() {
-        events.push(event);
-    }
-    events
-}
-
 /// The Library mutations: each one is durable across a reopen and bumps the
 /// session Library generation exactly once, with that one notice beside it.
 #[test]
@@ -10660,25 +10651,6 @@ mod smart_picker_reads {
 
 // --- Fingerprint schema (migration 25) ------------------------------------
 
-/// `PRAGMA table_info` for one table: each column's name, declared type, the
-/// `NOT NULL` flag, and primary-key position, in declaration order.
-fn table_columns(store: &SqliteStore, table: &str) -> Vec<(String, String, bool, i64)> {
-    store
-        .with_connection(|conn| {
-            let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
-            let rows = stmt.query_map([], |row| {
-                Ok((
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, i64>(3)? != 0,
-                    row.get::<_, i64>(5)?,
-                ))
-            })?;
-            rows.collect()
-        })
-        .expect("reading a table's column inventory must work")
-}
-
 /// One column's declared default from `PRAGMA table_info`, when it has one.
 fn table_column_default(store: &SqliteStore, table: &str, column: &str) -> Option<String> {
     store
@@ -10719,7 +10691,7 @@ fn migration_25_creates_the_fingerprint_and_duplicate_edge_tables_with_spec_cons
     assert_eq!(name, "025_fingerprint_schema");
 
     assert_eq!(
-        table_columns(&store, "track_fingerprints"),
+        table_info(&store, "track_fingerprints"),
         vec![
             ("path".to_string(), "TEXT".to_string(), false, 1),
             (
@@ -10760,7 +10732,7 @@ fn migration_25_creates_the_fingerprint_and_duplicate_edge_tables_with_spec_cons
         "matched defaults to 0"
     );
     assert_eq!(
-        table_columns(&store, "duplicate_edges"),
+        table_info(&store, "duplicate_edges"),
         vec![
             ("track_a".to_string(), "TEXT".to_string(), true, 1),
             ("track_b".to_string(), "TEXT".to_string(), true, 2),

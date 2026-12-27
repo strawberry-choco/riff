@@ -664,12 +664,12 @@ fn keyboard(
     });
     on_key("ctrl+up", move |_| {
         if !sheet_covers(state) {
-            nudge_volume(model, 0.05);
+            crate::bridge::runtime::nudge_volume(model, 0.05);
         }
     });
     on_key("ctrl+down", move |_| {
         if !sheet_covers(state) {
-            nudge_volume(model, -0.05);
+            crate::bridge::runtime::nudge_volume(model, -0.05);
         }
     });
     on_key("m", move |_| {
@@ -768,16 +768,6 @@ fn seek_by(model: Stored<UiModel>, state: UiState, delta: f32) {
     });
 }
 
-/// Nudge the volume by `delta`, clamped to the session's 0..=1 range, through
-/// the same `set_volume` the slider calls.
-fn nudge_volume(model: Stored<UiModel>, delta: f32) {
-    model.with(|m| {
-        let mut session = m.rt.playback.lock_or_recover();
-        let target = (session.current_volume + delta).clamp(0.0, 1.0);
-        m.rt.ui_transport.set_volume(&mut session, target);
-    });
-}
-
 /// Toggle mute through the same session lock the Mute button takes.
 fn toggle_mute(model: Stored<UiModel>) {
     model.with(|m| {
@@ -804,7 +794,7 @@ fn debug_keys(model: Stored<UiModel>, state: UiState, list: ElementRef) {
         // jump affordance, so the drive script lands the list on a deep row
         // before timing its scroll steps.
         (&["mod+alt+j"], jump_deep),
-        (&["mod+alt+n"], toggle_now_playing),
+        (&["mod+alt+n"], debug_toggle_now_playing),
         (&["mod+alt+q"], toggle_queue),
         (&["mod+alt+s"], open_settings),
         (
@@ -843,12 +833,8 @@ fn jump_deep(_: Stored<UiModel>, _: UiState, list: ElementRef) {
 }
 
 #[cfg(debug_assertions)]
-fn toggle_now_playing(model: Stored<UiModel>, state: UiState, _: ElementRef) {
-    if state.nav.get().view_mode == ViewMode::NowPlaying {
-        crate::screens::now_playing::close(model, state);
-    } else {
-        crate::screens::now_playing::open(model, state);
-    }
+fn debug_toggle_now_playing(model: Stored<UiModel>, state: UiState, _: ElementRef) {
+    actions::toggle_now_playing(model, state);
 }
 
 #[cfg(debug_assertions)]

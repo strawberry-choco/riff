@@ -24,6 +24,7 @@
 use crate::app::decode_lane::DecodeLane;
 use crate::app::duplicate_detection::matching::{MatchReport, match_pending};
 use crate::app::errors::LibraryError;
+use crate::app::pass_planner::{Eligibility, Flush, PassPlanner, Step, run_batches};
 use crate::app::store::{
     FingerprintMetadata, FingerprintMutationStore, FingerprintQueryStore, FingerprintStatus,
     FingerprintWrite, LibraryQueryStore, StoreError,
@@ -33,7 +34,7 @@ use riff_persistence::track::TrackId;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::time::{Duration, UNIX_EPOCH};
 
 /// How many fingerprint rows share one durable store commit — the scan's and
@@ -303,26 +304,18 @@ impl FingerprintPass {
         &self,
         cancel: &AtomicBool,
     ) -> Result<FingerprintSelection, StoreError> {
-        let ids = self.queries.all_track_ids()?;
         let rows = self.fingerprint_queries.all_fingerprint_metadata()?;
         let mut by_path: HashMap<&str, &FingerprintMetadata> = HashMap::with_capacity(rows.len());
         for row in &rows {
             by_path.insert(row.path.0.as_str(), row);
         }
 
-        let mut selection = FingerprintSelection::default();
-        for id in ids {
-            if cancel.load(Ordering::Relaxed) {
-                selection.cancelled = true;
-                break;
-            }
-            if !self.root_availability.is_path_available(Path::new(&id.0)) {
-                // An unavailable Library Path is skipped before any row,
-                // stamp, or decode work; it is never a failure or a
-                // `too_short`/`unreadable` classification.
-                selection.skipped += 1;
-                continue;
-            }
+        let planner = PassPlanner::new(
+            self.queries.as_ref(),
+            self.root_availability.as_ref(),
+            cancel,
+        );
+        let plan = planner.plan(|id| {
             let row = by_path.get(id.0.as_str()).copied();
             let need = match row {
                 None => TrackFingerprintNeed::Fingerprint,
@@ -335,9 +328,20 @@ impl FingerprintPass {
                 }
             };
             match need {
+                TrackFingerprintNeed::Skip => Eligibility::Skipped,
+                other => Eligibility::Target((id.clone(), other)),
+            }
+        })?;
+        let mut selection = FingerprintSelection {
+            skipped: plan.unavailable + plan.classified_skipped,
+            cancelled: plan.cancelled,
+            ..FingerprintSelection::default()
+        };
+        for (id, need) in plan.targets {
+            match need {
                 TrackFingerprintNeed::Fingerprint => selection.to_fingerprint.push(id),
                 TrackFingerprintNeed::MatchOnly => selection.to_match.push(id),
-                TrackFingerprintNeed::Skip => selection.skipped += 1,
+                TrackFingerprintNeed::Skip => {}
             }
         }
         Ok(selection)
@@ -375,37 +379,43 @@ impl FingerprintPass {
         }
 
         let total = selection.to_fingerprint.len();
-        progress(0, total);
-        let mut batch: Vec<FingerprintWrite> = Vec::with_capacity(FINGERPRINT_BATCH_SIZE);
-        let mut done = 0usize;
-        for id in &selection.to_fingerprint {
-            if cancel.load(Ordering::Relaxed) {
-                report.cancelled = true;
-                break;
-            }
-            let path = PathBuf::from(&id.0);
-            let stamp = match (self.source_stamp)(&path) {
-                Ok(stamp) => stamp,
-                Err(e) => {
-                    report.fail(format!("{}: {e}", path.display()));
-                    continue;
-                }
-            };
-            let outcome = match self.fingerprinter.fingerprint_track(&path) {
-                Ok(outcome) => outcome,
-                Err(e) => {
-                    report.fail(format!("{}: {e}", path.display()));
-                    continue;
-                }
-            };
-            batch.push(self.write_for(id, stamp, outcome));
-            done += 1;
-            progress(done, total);
-            if batch.len() >= FINGERPRINT_BATCH_SIZE {
-                self.flush(&mut batch, &mut report);
-            }
+        let mut state = DecodeState {
+            pass: self,
+            report: &mut report,
+        };
+        let run = run_batches(
+            &selection.to_fingerprint,
+            FINGERPRINT_BATCH_SIZE,
+            cancel,
+            &mut progress,
+            &mut state,
+            |state, id| {
+                let path = PathBuf::from(&id.0);
+                let stamp = match (state.pass.source_stamp)(&path) {
+                    Ok(stamp) => stamp,
+                    Err(e) => {
+                        state.report.fail(format!("{}: {e}", path.display()));
+                        return Step::Pending;
+                    }
+                };
+                let outcome = match state.pass.fingerprinter.fingerprint_track(&path) {
+                    Ok(outcome) => outcome,
+                    Err(e) => {
+                        state.report.fail(format!("{}: {e}", path.display()));
+                        return Step::Pending;
+                    }
+                };
+                Step::Entry(state.pass.write_for(id, stamp, outcome))
+            },
+            |state, batch| {
+                state.pass.flush(batch, state.report);
+                Flush::Continue
+            },
+        );
+        if run.cancelled {
+            state.report.cancelled = true;
         }
-        self.flush(&mut batch, &mut report);
+        let done = run.done;
         if report.cancelled {
             // Rows committed ready in this pass are still pending matching;
             // leave them for the next run instead of matching a partial
@@ -560,14 +570,21 @@ fn duration_nanos(duration: Duration) -> i64 {
     i64::try_from(duration.as_nanos()).unwrap_or(i64::MAX)
 }
 
+/// Run state shared between the planner's step and flush closures.
+struct DecodeState<'a> {
+    pass: &'a mut FingerprintPass,
+    report: &'a mut FingerprintPassReport,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::app::store::{DuplicateEdge, StoreGeneration};
     use crate::app::traits::TrackFingerprint;
-    use crate::test_support::{AlwaysAvailable, FnRootAvailability};
+    use crate::test_support::{AlwaysAvailable, FnRootAvailability, sequence, track};
     use riff_persistence::test_support::{StubFingerprintQueryStore, StubLibraryQueryStore};
-    use riff_persistence::track::{Track, TrackMetadata};
+    use riff_persistence::track::TrackId;
+    use std::sync::atomic::Ordering;
     use std::sync::{Arc, Mutex};
 
     const TEST_VERSION: u32 = 7;
@@ -586,18 +603,6 @@ mod tests {
             source_len: len,
             source_mtime_nanos: mtime,
         }
-    }
-
-    fn track(id: &str) -> Track {
-        Track::fresh_scan(
-            TrackId(id.to_string()),
-            PathBuf::from(id),
-            TrackMetadata::default(),
-            None,
-            None,
-            None,
-            None,
-        )
     }
 
     fn library_of(ids: &[&str]) -> StubLibraryQueryStore {
@@ -1360,18 +1365,6 @@ mod tests {
             .expect("the pass runs once the lane is released");
         handle.join().expect("worker ends");
         assert_eq!(report.fingerprinted, 1);
-    }
-
-    fn sequence(len: usize, seed: u64) -> Vec<u32> {
-        let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
-        (0..len)
-            .map(|_| {
-                state ^= state << 13;
-                state ^= state >> 7;
-                state ^= state << 17;
-                (state >> 32) as u32
-            })
-            .collect()
     }
 
     fn ready_row(path: &str, matched: bool) -> FingerprintMetadata {

@@ -14,17 +14,13 @@ target/
 # VS Code
 .vscode/
 
-.omo
 .scratch
-# The nsh CLI's generated runner workspace and package output (nsh run / nsh package).
 .nsh/
-# Local design-tool scratch: generated sample audio, mockup exports, session
-# notes. Must never be committed — it holds copyrighted audio files and notes
-# containing the author's home directory paths.
-.workbuddy/
 debug-output.txt
 
 # Execution plans and their evidence are working notes, not project history.
 docs/execution-plans/
 
 graphify-out/
+.archify
+.pi

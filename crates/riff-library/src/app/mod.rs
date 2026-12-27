@@ -15,6 +15,7 @@ pub mod errors;
 pub mod fidelity;
 pub mod fidelity_pass;
 pub mod fingerprint_pass;
+pub mod pass_planner;
 pub mod playlist_manager;
 pub mod projection;
 pub mod replaygain;

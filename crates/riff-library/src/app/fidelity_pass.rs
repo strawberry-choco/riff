@@ -23,6 +23,7 @@
 //! rule set over the ports it consumes.
 
 use crate::app::fidelity::{FIDELITY_ANALYSIS_VERSION, FindingInput, finding_mask};
+use crate::app::pass_planner::{Eligibility, Flush, PassPlanner, Step, run_batches};
 use crate::app::traits::{
     FidelityAnalyzer, FidelitySourceStamps, RootAvailability, SourceStamp, TrackAnalysis,
 };
@@ -143,14 +144,6 @@ impl FidelityPass {
         progress: &mut dyn FnMut(usize, usize),
         report: &mut FidelityReport,
     ) {
-        let mut ids = match self.queries.all_track_ids() {
-            Ok(ids) => ids,
-            Err(error) => {
-                report.record_failure(error.to_string());
-                return;
-            }
-        };
-        ids.sort_by(|a, b| a.0.cmp(&b.0));
         let stored = if force {
             HashMap::new()
         } else {
@@ -166,76 +159,82 @@ impl FidelityPass {
             }
         };
 
-        let mut work: Vec<TrackId> = Vec::new();
-        for id in ids {
-            if cancel.load(Ordering::Relaxed) {
-                report.cancelled = true;
-                return;
-            }
-            if !self.root_availability.is_path_available(Path::new(&id.0)) {
-                // Tracks under an unavailable Library Path are excluded from
-                // eligibility: not analyzed, not stamped, and not failures.
-                continue;
-            }
+        let planner = PassPlanner::new(
+            self.queries.as_ref(),
+            self.root_availability.as_ref(),
+            cancel,
+        )
+        .in_path_order();
+        let plan = match planner.plan(|id| {
             if force {
-                work.push(id);
-                continue;
+                return Eligibility::Target(id.clone());
             }
-            let Some(stored_stamp) = stored.get(&id) else {
-                work.push(id);
-                continue;
+            let Some(stored_stamp) = stored.get(id) else {
+                return Eligibility::Target(id.clone());
             };
             if stored_stamp.analysis_version != FIDELITY_ANALYSIS_VERSION {
-                work.push(id);
-                continue;
+                return Eligibility::Target(id.clone());
             }
             match self.source_stamps.stamp(Path::new(&id.0)) {
                 Ok(stamp)
                     if stamp.len == stored_stamp.source_len
                         && stamp.mtime_nanos == stored_stamp.source_mtime_nanos =>
                 {
-                    report.skipped += 1;
+                    Eligibility::Skipped
                 }
-                Ok(_) | Err(_) => work.push(id),
+                Ok(_) | Err(_) => Eligibility::Target(id.clone()),
             }
-        }
-
-        let total = work.len();
-        progress(0, total);
-        let mut batch = Vec::with_capacity(FIDELITY_BATCH_SIZE);
-        let mut done = 0usize;
-        for id in work {
-            if cancel.load(Ordering::Relaxed) {
-                report.cancelled = true;
-                break;
+        }) {
+            Ok(plan) => plan,
+            Err(error) => {
+                report.record_failure(error.to_string());
+                return;
             }
-            let row = match self.source_stamps.stamp(Path::new(&id.0)) {
-                Ok(stamp) => self.build_row(&id, stamp, report),
-                Err(error) => {
-                    let reason = error.to_string();
-                    report.record_failure(reason.clone());
-                    failed_row(&id, 0, 0, reason)
-                }
-            };
-            batch.push(row);
-            done += 1;
-            progress(done, total);
-            if batch.len() >= FIDELITY_BATCH_SIZE {
-                if cancel.load(Ordering::Relaxed) {
-                    report.cancelled = true;
-                }
-                if !self.flush(&mut batch, report) {
-                    return;
-                }
-                if report.cancelled {
-                    return;
-                }
-            }
-        }
-        if cancel.load(Ordering::Relaxed) {
+        };
+        // Tracks under an unavailable Library Path are excluded from
+        // eligibility: not analyzed, not stamped, not failures, and not
+        // counted as fresh skips.
+        report.skipped += plan.classified_skipped;
+        if plan.cancelled {
             report.cancelled = true;
+            return;
         }
-        self.flush(&mut batch, report);
+        let work = plan.targets;
+
+        let mut state = FidelityState { pass: self, report };
+        let _run = run_batches(
+            &work,
+            FIDELITY_BATCH_SIZE,
+            cancel,
+            progress,
+            &mut state,
+            |state, id| {
+                let row = match state.pass.source_stamps.stamp(Path::new(&id.0)) {
+                    Ok(stamp) => state.pass.build_row(id, stamp, state.report),
+                    Err(error) => {
+                        let reason = error.to_string();
+                        state.report.record_failure(reason.clone());
+                        failed_row(id, 0, 0, reason)
+                    }
+                };
+                Step::Entry(row)
+            },
+            |state, batch| {
+                if cancel.load(Ordering::Relaxed) {
+                    state.report.cancelled = true;
+                }
+                if !state.pass.flush(batch, state.report) {
+                    return Flush::Stop;
+                }
+                if state.report.cancelled {
+                    return Flush::Stop;
+                }
+                Flush::Continue
+            },
+        );
+        if cancel.load(Ordering::Relaxed) {
+            state.report.cancelled = true;
+        }
     }
 
     /// Analyze one work Track and build its Passport row, recording the
@@ -429,20 +428,26 @@ fn now_nanos() -> i64 {
         .unwrap_or(0)
 }
 
+/// Run state shared between the planner's step and flush closures.
+struct FidelityState<'a> {
+    pass: &'a FidelityPass,
+    report: &'a mut FidelityReport,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::app::errors::LibraryError;
     use crate::app::fidelity::Finding;
     use crate::app::traits::{SourceStamp, TrackAnalysis};
-    use crate::test_support::{AlwaysAvailable, FnRootAvailability};
+    use crate::test_support::{AlwaysAvailable, FnRootAvailability, track};
     use riff_persistence::errors::StoreError;
     use riff_persistence::fidelity::{AudioCodec, FidelityFacts, IntegrityOutcome, TrackFidelity};
     use riff_persistence::store::{FidelityCoverage, FidelityStamp, StoreGeneration};
     use riff_persistence::test_support::{
         StubLibraryQueryStore, fidelity_coverage_of, fidelity_stamps_of, minimal_flagged_track,
     };
-    use riff_persistence::track::{Track, TrackMetadata};
+    use riff_persistence::track::Track;
     use std::collections::HashMap;
     use std::path::{Path, PathBuf};
     use std::sync::{Arc, Mutex};
@@ -635,18 +640,6 @@ mod tests {
         fn fidelity_generation(&self) -> StoreGeneration {
             StoreGeneration::new()
         }
-    }
-
-    fn track(id: &str) -> Track {
-        Track::fresh_scan(
-            TrackId(id.to_string()),
-            PathBuf::from(id),
-            TrackMetadata::default(),
-            None,
-            None,
-            None,
-            None,
-        )
     }
 
     fn library_of(ids: &[&str]) -> StubLibraryQueryStore {

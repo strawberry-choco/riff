@@ -106,15 +106,78 @@ pub(crate) fn path_key_for(raw: &str, policy: PathIdentityPolicy) -> String {
 pub(crate) const PATH_KEY_MEMBERSHIP_SQL: &str =
     "(path_key = ?1 OR (path_key >= ?2 AND path_key < ?3))";
 
-/// Bind [`PATH_KEY_MEMBERSHIP_SQL`]'s three parameters for `root_raw` under
-/// an explicit `policy`.
-pub(crate) fn membership_params_for_policy(
-    root_raw: &str,
-    policy: PathIdentityPolicy,
-) -> [String; 3] {
-    let root_key = path_key_for(root_raw, policy);
-    let (lower, upper) = key_prefix_range(&root_key);
-    [root_key, lower, upper]
+/// One root's [`PATH_KEY_MEMBERSHIP_SQL`] predicate and its three bound
+/// parameters, produced and consumed together so a caller cannot pair the SQL
+/// with another root's parameters.
+#[derive(Debug, Clone)]
+pub(crate) struct RootMembership {
+    params: [String; 3],
+}
+
+impl RootMembership {
+    /// Bind the membership parameters for `root_raw` under an explicit
+    /// `policy`.
+    pub(crate) fn for_policy(root_raw: &str, policy: PathIdentityPolicy) -> Self {
+        let root_key = path_key_for(root_raw, policy);
+        let (lower, upper) = key_prefix_range(&root_key);
+        Self {
+            params: [root_key, lower, upper],
+        }
+    }
+
+    /// Resolve the policy covering `root_text` from the store's Library Path
+    /// records, then bind the membership parameters for it.
+    pub(crate) fn from_store(conn: &Connection, root_text: &str) -> rusqlite::Result<Self> {
+        let policy = policy_for_path(conn, root_text)?;
+        Ok(Self::for_policy(root_text, policy))
+    }
+
+    /// The indexed membership predicate text.
+    pub(crate) const SQL: &'static str = PATH_KEY_MEMBERSHIP_SQL;
+
+    /// The root key (`?1`).
+    pub(crate) fn root_key(&self) -> &str {
+        &self.params[0]
+    }
+
+    /// The three bound parameters in `?1`, `?2`, `?3` order.
+    pub(crate) fn params(&self) -> [&str; 3] {
+        [&self.params[0], &self.params[1], &self.params[2]]
+    }
+}
+
+/// Run one path-key rewrite pass: select every `(rowid, path, path_key)` row
+/// `select_sql` returns (bound to `select_params`), resolve the policy covering
+/// each raw path with `policy_for`, then write the recomputed key when it
+/// differs from the stored one. Returns the number of rows whose key changed.
+fn rewrite_path_keys_in_tx<P: rusqlite::Params>(
+    conn: &Connection,
+    select_sql: &str,
+    select_params: P,
+    policy_for: impl Fn(&str) -> PathIdentityPolicy,
+) -> rusqlite::Result<usize> {
+    let rows: Vec<(i64, String, String)> = {
+        let mut stmt = conn.prepare_cached(select_sql)?;
+        let mapped = stmt.query_map(select_params, |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })?;
+        mapped.collect::<rusqlite::Result<_>>()?
+    };
+    let mut update = conn.prepare_cached("UPDATE tracks SET path_key = ?1 WHERE rowid = ?2")?;
+    let mut updated = 0;
+    for (rowid, path, current_key) in rows {
+        let policy = policy_for(&path);
+        let new_key = path_key_for(&path, policy);
+        if new_key != current_key {
+            update.execute(rusqlite::params![new_key, rowid])?;
+            updated += 1;
+        }
+    }
+    Ok(updated)
 }
 
 /// Turn a stored `policy_bits` integer into the two policy bits.
@@ -192,16 +255,6 @@ fn policy_for_path_in_records(records: &[LibraryPathRecord], raw: &str) -> PathI
         })
         .collect();
     policy_from_records(&projected, raw)
-}
-
-/// The membership parameters for `folder`, resolving its policy from the
-/// store's Library Path records first.
-pub(crate) fn folder_membership_params(
-    conn: &Connection,
-    folder_text: &str,
-) -> rusqlite::Result<[String; 3]> {
-    let policy = policy_for_path(conn, folder_text)?;
-    Ok(membership_params_for_policy(folder_text, policy))
 }
 
 /// The columns every Library Path record read selects, in
@@ -588,15 +641,15 @@ impl SqliteStore {
         policy: PathIdentityPolicy,
     ) -> Result<Vec<TrackId>, StoreError> {
         let root_text = root.to_string_lossy().into_owned();
-        let params = membership_params_for_policy(&root_text, policy);
+        let membership = RootMembership::for_policy(&root_text, policy);
         self.with_connection(|conn| {
             let mut stmt = conn.prepare_cached(&format!(
-                "SELECT path FROM tracks WHERE {PATH_KEY_MEMBERSHIP_SQL} ORDER BY path"
+                "SELECT path FROM tracks WHERE {} ORDER BY path",
+                RootMembership::SQL
             ))?;
-            let rows = stmt
-                .query_map(rusqlite::params![params[0], params[1], params[2]], |row| {
-                    Ok(TrackId(row.get::<_, String>(0)?))
-                })?;
+            let rows = stmt.query_map(membership.params(), |row| {
+                Ok(TrackId(row.get::<_, String>(0)?))
+            })?;
             rows.collect()
         })
         .map_err(|e| op_error("failed to select tracks under a root", e))
@@ -681,29 +734,12 @@ impl SqliteStore {
     /// outside every record). Returns the number of rows whose key changed.
     pub(crate) fn rebuild_track_path_keys_in_tx(conn: &Connection) -> rusqlite::Result<usize> {
         let records = load_library_path_records(conn)?;
-        let rows: Vec<(i64, String, String)> = {
-            let mut stmt =
-                conn.prepare_cached("SELECT rowid, path, path_key FROM tracks ORDER BY rowid")?;
-            let mapped = stmt.query_map([], |row| {
-                Ok((
-                    row.get::<_, i64>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                ))
-            })?;
-            mapped.collect::<rusqlite::Result<_>>()?
-        };
-        let mut update = conn.prepare_cached("UPDATE tracks SET path_key = ?1 WHERE rowid = ?2")?;
-        let mut updated = 0;
-        for (rowid, path, current_key) in rows {
-            let policy = policy_for_path_in_records(&records, &path);
-            let new_key = path_key_for(&path, policy);
-            if new_key != current_key {
-                update.execute(rusqlite::params![new_key, rowid])?;
-                updated += 1;
-            }
-        }
-        Ok(updated)
+        rewrite_path_keys_in_tx(
+            conn,
+            "SELECT rowid, path, path_key FROM tracks ORDER BY rowid",
+            (),
+            |path| policy_for_path_in_records(&records, path),
+        )
     }
 
     /// Recompute every Track's `path_key` from its raw path under one explicit
@@ -712,28 +748,12 @@ impl SqliteStore {
         conn: &Connection,
         policy: PathIdentityPolicy,
     ) -> rusqlite::Result<usize> {
-        let rows: Vec<(i64, String, String)> = {
-            let mut stmt =
-                conn.prepare_cached("SELECT rowid, path, path_key FROM tracks ORDER BY rowid")?;
-            let mapped = stmt.query_map([], |row| {
-                Ok((
-                    row.get::<_, i64>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                ))
-            })?;
-            mapped.collect::<rusqlite::Result<_>>()?
-        };
-        let mut update = conn.prepare_cached("UPDATE tracks SET path_key = ?1 WHERE rowid = ?2")?;
-        let mut updated = 0;
-        for (rowid, path, current_key) in rows {
-            let new_key = path_key_for(&path, policy);
-            if new_key != current_key {
-                update.execute(rusqlite::params![new_key, rowid])?;
-                updated += 1;
-            }
-        }
-        Ok(updated)
+        rewrite_path_keys_in_tx(
+            conn,
+            "SELECT rowid, path, path_key FROM tracks ORDER BY rowid",
+            (),
+            |_| policy,
+        )
     }
 
     /// The Track keys affected by a Library Path record save: for every
@@ -786,32 +806,18 @@ impl SqliteStore {
             return Ok(0);
         }
         let mut updated = 0;
-        let mut update = conn.prepare_cached("UPDATE tracks SET path_key = ?1 WHERE rowid = ?2")?;
-        {
-            let mut select = conn.prepare_cached(&format!(
-                "SELECT rowid, path, path_key FROM tracks WHERE {PATH_KEY_MEMBERSHIP_SQL}"
-            ))?;
-            for root_raw in affected {
-                let old_policy = policy_for_path_in_records(old, &root_raw);
-                let params = membership_params_for_policy(&root_raw, old_policy);
-                let rows: Vec<(i64, String, String)> = select
-                    .query_map(rusqlite::params![params[0], params[1], params[2]], |row| {
-                        Ok((
-                            row.get::<_, i64>(0)?,
-                            row.get::<_, String>(1)?,
-                            row.get::<_, String>(2)?,
-                        ))
-                    })?
-                    .collect::<rusqlite::Result<_>>()?;
-                for (rowid, path, current_key) in rows {
-                    let new_policy = policy_for_path_in_records(new, &path);
-                    let new_key = path_key_for(&path, new_policy);
-                    if new_key != current_key {
-                        update.execute(rusqlite::params![new_key, rowid])?;
-                        updated += 1;
-                    }
-                }
-            }
+        for root_raw in affected {
+            let old_policy = policy_for_path_in_records(old, &root_raw);
+            let membership = RootMembership::for_policy(&root_raw, old_policy);
+            updated += rewrite_path_keys_in_tx(
+                conn,
+                &format!(
+                    "SELECT rowid, path, path_key FROM tracks WHERE {}",
+                    RootMembership::SQL
+                ),
+                membership.params(),
+                |path| policy_for_path_in_records(new, path),
+            )?;
         }
         // A policy change can relax or tighten comparison rules: a Track whose
         // stored spelling differed from the root under the old policy may only
@@ -825,26 +831,12 @@ impl SqliteStore {
             })
         });
         if any_policy_changed {
-            let rows: Vec<(i64, String, String)> = {
-                let mut select = conn.prepare_cached("SELECT rowid, path, path_key FROM tracks")?;
-                select
-                    .query_map([], |row| {
-                        Ok((
-                            row.get::<_, i64>(0)?,
-                            row.get::<_, String>(1)?,
-                            row.get::<_, String>(2)?,
-                        ))
-                    })?
-                    .collect::<rusqlite::Result<_>>()?
-            };
-            for (rowid, path, current_key) in rows {
-                let new_policy = policy_for_path_in_records(new, &path);
-                let new_key = path_key_for(&path, new_policy);
-                if new_key != current_key {
-                    update.execute(rusqlite::params![new_key, rowid])?;
-                    updated += 1;
-                }
-            }
+            updated += rewrite_path_keys_in_tx(
+                conn,
+                "SELECT rowid, path, path_key FROM tracks",
+                (),
+                |path| policy_for_path_in_records(new, path),
+            )?;
         }
         Ok(updated)
     }
@@ -1694,10 +1686,10 @@ impl LibraryMutationStore for SqliteStore {
             "failed to remove library path",
             |conn| {
                 let policy = policy_for_path(conn, &root_text)?;
-                let params = membership_params_for_policy(&root_text, policy);
+                let membership = RootMembership::for_policy(&root_text, policy);
                 let count = conn.execute(
-                    &format!("DELETE FROM tracks WHERE {PATH_KEY_MEMBERSHIP_SQL}"),
-                    rusqlite::params![params[0], params[1], params[2]],
+                    &format!("DELETE FROM tracks WHERE {}", RootMembership::SQL),
+                    membership.params(),
                 )?;
                 Self::delete_orphaned_parents(conn)?;
                 Self::reload_genre_counts(conn)?;
@@ -1722,7 +1714,8 @@ impl LibraryMutationStore for SqliteStore {
                     .query_map([], |row| row.get::<_, String>(0))?
                     .collect::<rusqlite::Result<_>>()?;
                 for stored in stored_paths {
-                    if stored == root_text || path_key_for(&stored, policy) == params[0] {
+                    if stored == root_text || path_key_for(&stored, policy) == membership.root_key()
+                    {
                         conn.execute("DELETE FROM library_paths WHERE path = ?1", [&stored])?;
                     }
                 }
@@ -3362,14 +3355,13 @@ impl LibraryQueryStore for SqliteStore {
     fn folder_has_audio(&self, folder: &std::path::Path) -> Result<bool, StoreError> {
         let folder_text = folder.to_string_lossy().into_owned();
         self.with_connection(|conn| {
-            let params = folder_membership_params(conn, &folder_text)?;
+            let membership = RootMembership::from_store(conn, &folder_text)?;
             let exists: i64 = conn
                 .prepare_cached(&format!(
-                    "SELECT EXISTS(SELECT 1 FROM tracks WHERE {PATH_KEY_MEMBERSHIP_SQL})"
+                    "SELECT EXISTS(SELECT 1 FROM tracks WHERE {})",
+                    RootMembership::SQL
                 ))?
-                .query_row(rusqlite::params![params[0], params[1], params[2]], |row| {
-                    row.get(0)
-                })?;
+                .query_row(membership.params(), |row| row.get(0))?;
             Ok(exists > 0)
         })
         .map_err(|e| op_error("folder probe failed", e))
@@ -3385,16 +3377,22 @@ impl LibraryQueryStore for SqliteStore {
         let needle = query.to_lowercase();
         let folder_text = folder.to_string_lossy().into_owned();
         self.with_connection(|conn| {
-            let params = folder_membership_params(conn, &folder_text)?;
+            let membership = RootMembership::from_store(conn, &folder_text)?;
             let exists: i64 = conn
                 .prepare_cached(&format!(
                     "SELECT EXISTS(
                         SELECT 1 FROM tracks
-                        WHERE {PATH_KEY_MEMBERSHIP_SQL} AND instr(search_text, ?4) > 0
-                     )"
+                        WHERE {} AND instr(search_text, ?4) > 0
+                     )",
+                    RootMembership::SQL
                 ))?
                 .query_row(
-                    rusqlite::params![params[0], params[1], params[2], needle],
+                    rusqlite::params![
+                        membership.params()[0],
+                        membership.params()[1],
+                        membership.params()[2],
+                        needle
+                    ],
                     |row| row.get(0),
                 )?;
             Ok(exists > 0)
@@ -3411,10 +3409,10 @@ impl LibraryQueryStore for SqliteStore {
     fn folder_track_count(&self, folder: &std::path::Path) -> Result<usize, StoreError> {
         let folder_text = folder.to_string_lossy().into_owned();
         self.with_connection(|conn| {
-            let params = folder_membership_params(conn, &folder_text)?;
+            let membership = RootMembership::from_store(conn, &folder_text)?;
             conn.query_row(
-                &format!("SELECT COUNT(*) FROM tracks WHERE {PATH_KEY_MEMBERSHIP_SQL}"),
-                rusqlite::params![params[0], params[1], params[2]],
+                &format!("SELECT COUNT(*) FROM tracks WHERE {}", RootMembership::SQL),
+                membership.params(),
                 |row| {
                     Ok(usize::try_from(row.get::<_, i64>(0)?)
                         .expect("a folder track count fits in usize"))
@@ -3484,19 +3482,26 @@ impl LibraryQueryStore for SqliteStore {
     fn tracks_in_folder(&self, folder: &std::path::Path) -> Result<Vec<Track>, StoreError> {
         let folder_text = folder.to_string_lossy().into_owned();
         self.with_connection(|conn| {
-            let params = folder_membership_params(conn, &folder_text)?;
+            let membership = RootMembership::from_store(conn, &folder_text)?;
             let prefix_chars =
-                i64::try_from(descendant_prefix(&params[0]).chars().count()).unwrap_or(i64::MAX);
+                i64::try_from(descendant_prefix(membership.root_key()).chars().count())
+                    .unwrap_or(i64::MAX);
             let remainder_start = prefix_chars.saturating_add(1);
             let mut stmt = conn.prepare_cached(&format!(
                 "SELECT {TRACK_COLUMNS} FROM tracks
-                 WHERE {PATH_KEY_MEMBERSHIP_SQL}
+                 WHERE {}
                    AND path_key != ?1
                    AND instr(substr(path_key, ?4), '/') = 0
-                 ORDER BY {ALBUM_TRACK_ORDER_SQL}"
+                 ORDER BY {ALBUM_TRACK_ORDER_SQL}",
+                RootMembership::SQL
             ))?;
             let rows = stmt.query_map(
-                rusqlite::params![params[0], params[1], params[2], remainder_start],
+                rusqlite::params![
+                    membership.params()[0],
+                    membership.params()[1],
+                    membership.params()[2],
+                    remainder_start
+                ],
                 track_from_row,
             )?;
             rows.collect()
@@ -3515,20 +3520,20 @@ impl LibraryQueryStore for SqliteStore {
     fn subdirs_with_audio(&self, folder: &std::path::Path) -> Result<Vec<PathBuf>, StoreError> {
         let folder_text = folder.to_string_lossy().into_owned();
         self.with_connection(|conn| {
-            let params = folder_membership_params(conn, &folder_text)?;
-            let root_key = params[0].clone();
+            let membership = RootMembership::from_store(conn, &folder_text)?;
+            let root_key = membership.root_key().to_owned();
             let prefix = descendant_prefix(&root_key);
             // Number of components the folder itself contributes; the child
             // directory is the component at this index in the raw path and
             // the first component of the key remainder.
             let root_depth = root_key.split('/').filter(|part| !part.is_empty()).count();
             let mut stmt = conn.prepare_cached(&format!(
-                "SELECT path, path_key FROM tracks WHERE {PATH_KEY_MEMBERSHIP_SQL}"
+                "SELECT path, path_key FROM tracks WHERE {}",
+                RootMembership::SQL
             ))?;
-            let rows = stmt
-                .query_map(rusqlite::params![params[0], params[1], params[2]], |row| {
-                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-                })?;
+            let rows = stmt.query_map(membership.params(), |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?;
             let mut children: Vec<String> = Vec::new();
             for row in rows {
                 let (path, key) = row?;
@@ -3928,14 +3933,12 @@ impl SqliteStore {
     fn folder_paths_under(&self, folder: &std::path::Path) -> Result<Vec<String>, StoreError> {
         let folder_text = folder.to_string_lossy().into_owned();
         self.with_connection(|conn| {
-            let params = folder_membership_params(conn, &folder_text)?;
+            let membership = RootMembership::from_store(conn, &folder_text)?;
             let mut stmt = conn.prepare_cached(&format!(
-                "SELECT path FROM tracks WHERE {PATH_KEY_MEMBERSHIP_SQL}"
+                "SELECT path FROM tracks WHERE {}",
+                RootMembership::SQL
             ))?;
-            let rows = stmt
-                .query_map(rusqlite::params![params[0], params[1], params[2]], |row| {
-                    row.get::<_, String>(0)
-                })?;
+            let rows = stmt.query_map(membership.params(), |row| row.get::<_, String>(0))?;
             rows.collect()
         })
         .map_err(|e| op_error("folder listing failed", e))
@@ -5042,5 +5045,94 @@ impl SettingsStore for SqliteStore {
                 Ok(())
             },
         )
+    }
+}
+
+#[cfg(test)]
+mod path_key_rewrite_tests {
+    use super::{RootMembership, rewrite_path_keys_in_tx};
+    use riff_persistence::path_identity::PathIdentityPolicy;
+    use rusqlite::Connection;
+
+    const CASE_INSENSITIVE: PathIdentityPolicy = PathIdentityPolicy {
+        case_insensitive: true,
+        unicode_normalizing: false,
+    };
+
+    fn miniature_tracks() -> Connection {
+        let conn = Connection::open_in_memory().expect("an in-memory sqlite");
+        conn.execute_batch(
+            "CREATE TABLE tracks (rowid INTEGER PRIMARY KEY, path TEXT, path_key TEXT);",
+        )
+        .expect("the miniature schema");
+        conn.execute_batch(
+            "INSERT INTO tracks (rowid, path, path_key) VALUES
+                (1, 'M:/Music/A.flac', 'm:/music/a.flac'),
+                (2, 'M:/Music/B.flac', 'm:/music/b.flac'),
+                (3, 'M:/Music/C.flac', 'M:/Music/C.flac'),
+                (4, 'M:/Other/D.flac', 'M:/Other/D.flac');",
+        )
+        .expect("miniature rows");
+        conn
+    }
+
+    #[test]
+    fn rewrite_counts_only_changed_rows_and_skips_unchanged_keys() {
+        let conn = miniature_tracks();
+        let changed = rewrite_path_keys_in_tx(
+            &conn,
+            "SELECT rowid, path, path_key FROM tracks ORDER BY rowid",
+            (),
+            |_| CASE_INSENSITIVE,
+        )
+        .expect("rewrite runs");
+        assert_eq!(changed, 2, "only the two unfolded keys differed");
+        let key: String = conn
+            .query_row("SELECT path_key FROM tracks WHERE rowid = 3", [], |row| {
+                row.get(0)
+            })
+            .expect("row 3 reads");
+        assert_eq!(key, "m:/music/c.flac");
+        let again = rewrite_path_keys_in_tx(
+            &conn,
+            "SELECT rowid, path, path_key FROM tracks ORDER BY rowid",
+            (),
+            |_| CASE_INSENSITIVE,
+        )
+        .expect("second rewrite runs");
+        assert_eq!(again, 0, "unchanged keys are skipped");
+    }
+
+    #[test]
+    fn rewrite_with_membership_selection_touches_only_the_root() {
+        let conn = miniature_tracks();
+        let membership = RootMembership::for_policy("m:/music", CASE_INSENSITIVE);
+        let changed = rewrite_path_keys_in_tx(
+            &conn,
+            &format!(
+                "SELECT rowid, path, path_key FROM tracks WHERE {}",
+                RootMembership::SQL
+            ),
+            membership.params(),
+            |_| PathIdentityPolicy::DEFAULT,
+        )
+        .expect("scoped rewrite runs");
+        assert_eq!(changed, 2, "the two rows under the root whose key changed");
+        let other: String = conn
+            .query_row("SELECT path_key FROM tracks WHERE rowid = 4", [], |row| {
+                row.get(0)
+            })
+            .expect("row 4 reads");
+        assert_eq!(other, "M:/Other/D.flac", "outside the root is untouched");
+    }
+
+    #[test]
+    fn membership_params_follow_the_policy() {
+        let exact = RootMembership::for_policy("M:/Music", PathIdentityPolicy::DEFAULT);
+        assert_eq!(exact.root_key(), "M:/Music");
+        let folded = RootMembership::for_policy("M:/Music", CASE_INSENSITIVE);
+        assert_eq!(folded.root_key(), "m:/music");
+        assert!(folded.params()[1] >= folded.root_key());
+        assert!(folded.root_key() < folded.params()[2]);
     }
 }

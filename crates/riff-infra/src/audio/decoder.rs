@@ -7,13 +7,97 @@ use std::time::Duration;
 use symphonia::core::audio::AudioSpec;
 use symphonia::core::audio::layouts::CHANNEL_LAYOUT_STEREO;
 use symphonia::core::codecs::CodecParameters;
-use symphonia::core::codecs::audio::{AudioDecoderOptions, CODEC_ID_NULL_AUDIO};
+use symphonia::core::codecs::audio::{
+    AudioCodecParameters, AudioDecoder, AudioDecoderOptions, CODEC_ID_NULL_AUDIO,
+};
 use symphonia::core::codecs::registry::CodecRegistry;
+use symphonia::core::errors::Error as SymphoniaError;
 use symphonia::core::formats::probe::Hint;
 use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo};
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::units::Timestamp;
 use symphonia::default::get_probe;
+
+/// The result of opening and probing one file: the container reader, the
+/// first non-null audio track selected from it, its probed codec parameters,
+/// and a decoder minted for that track.
+pub(crate) struct OpenedStream {
+    pub format: Box<dyn FormatReader>,
+    pub track_id: u32,
+    pub audio_params: AudioCodecParameters,
+    pub num_frames: Option<u64>,
+    pub decoder: Box<dyn AudioDecoder>,
+}
+
+/// Why [`open_stream`] failed, kept distinct so each caller can map the
+/// failure onto its own error surface without changing its wording.
+pub(crate) enum OpenStreamError {
+    Open(std::io::Error),
+    Probe(SymphoniaError),
+    NoAudioTrack,
+    Decoder(SymphoniaError),
+}
+
+/// How [`open_stream`] builds the decoder: the codec registry to mint it from
+/// and the decoder options (including the fidelity path's `verify(true)`).
+pub(crate) struct OpenStreamOptions<'a> {
+    pub codec_registry: &'a CodecRegistry,
+    pub decoder_options: AudioDecoderOptions,
+}
+
+/// The one open/probe/track-selection/decoder-construction path shared by the
+/// playback decoder and the fidelity analyzer: open the file, probe its
+/// container, pick the first non-null audio track, and mint a decoder for it.
+pub(crate) fn open_stream(
+    path: &Path,
+    options: OpenStreamOptions<'_>,
+) -> Result<OpenedStream, OpenStreamError> {
+    let source = std::fs::File::open(path).map_err(OpenStreamError::Open)?;
+    let mss = symphonia::core::io::MediaSourceStream::new(
+        Box::new(source),
+        symphonia::core::io::MediaSourceStreamOptions::default(),
+    );
+
+    let hint = Hint::new();
+    let format_opts = FormatOptions::default();
+    let metadata_opts = MetadataOptions::default();
+
+    // In symphonia 0.6 the probe returns the format reader directly.
+    let format: Box<dyn FormatReader> = get_probe()
+        .probe(&hint, mss, format_opts, metadata_opts)
+        .map_err(OpenStreamError::Probe)?;
+
+    let track = format
+        .tracks()
+        .iter()
+        .find(|t| {
+            matches!(
+                t.codec_params,
+                Some(CodecParameters::Audio(ref p)) if p.codec != CODEC_ID_NULL_AUDIO
+            )
+        })
+        .ok_or(OpenStreamError::NoAudioTrack)?;
+
+    let track_id = track.id;
+    let num_frames = track.num_frames;
+    let audio_params = match track.codec_params.as_ref() {
+        Some(CodecParameters::Audio(p)) => p.clone(),
+        _ => return Err(OpenStreamError::NoAudioTrack),
+    };
+
+    let decoder = options
+        .codec_registry
+        .make_audio_decoder(&audio_params, &options.decoder_options)
+        .map_err(OpenStreamError::Decoder)?;
+
+    Ok(OpenedStream {
+        format,
+        track_id,
+        audio_params,
+        num_frames,
+        decoder,
+    })
+}
 
 /// Format facts reported when a source is opened: the stream's shape plus its
 /// total duration when the container declares one.
@@ -78,41 +162,26 @@ impl SymphoniaDecoder {
     /// the first audio track.
     pub fn open(&mut self, path: &Path) -> Result<DecoderFormat, PlaybackError> {
         self.source_path = path.to_path_buf();
-        let source = std::fs::File::open(path)
-            .map_err(|e| PlaybackError::Decode(format!("Failed to open file: {e}")))?;
+        let opened = open_stream(
+            path,
+            OpenStreamOptions {
+                codec_registry: &self.codec_registry,
+                decoder_options: AudioDecoderOptions::default(),
+            },
+        )
+        .map_err(|e| match e {
+            OpenStreamError::Open(e) => PlaybackError::Decode(format!("Failed to open file: {e}")),
+            OpenStreamError::Probe(e) => PlaybackError::Decode(format!("Probe error: {e}")),
+            OpenStreamError::NoAudioTrack => {
+                PlaybackError::Decode("No audio track found".to_string())
+            }
+            OpenStreamError::Decoder(e) => {
+                PlaybackError::Decode(format!("Decoder creation failed: {e}"))
+            }
+        })?;
 
-        let mss = symphonia::core::io::MediaSourceStream::new(
-            Box::new(source),
-            symphonia::core::io::MediaSourceStreamOptions::default(),
-        );
-
-        let hint = Hint::new();
-        let format_opts = FormatOptions::default();
-        let metadata_opts = MetadataOptions::default();
-        let decoder_opts = AudioDecoderOptions::default();
-
-        // In symphonia 0.6 the probe returns the format reader directly.
-        let format: Box<dyn FormatReader> = get_probe()
-            .probe(&hint, mss, format_opts, metadata_opts)
-            .map_err(|e| PlaybackError::Decode(format!("Probe error: {e}")))?;
-
-        let tracks = format.tracks();
-
-        let track = tracks
-            .iter()
-            .find(|t| {
-                matches!(
-                    t.codec_params,
-                    Some(CodecParameters::Audio(ref p)) if p.codec != CODEC_ID_NULL_AUDIO
-                )
-            })
-            .ok_or_else(|| PlaybackError::Decode("No audio track found".to_string()))?;
-
-        let track_id = track.id;
-        let audio_params = match track.codec_params.as_ref() {
-            Some(CodecParameters::Audio(p)) => p.clone(),
-            _ => return Err(PlaybackError::Decode("No audio track found".to_string())),
-        };
+        let track_id = opened.track_id;
+        let audio_params = opened.audio_params;
         let track_channels = audio_params.channels.clone();
         let sample_rate = audio_params
             .sample_rate
@@ -121,14 +190,9 @@ impl SymphoniaDecoder {
             .as_ref()
             .map_or(2, |c| u16::try_from(c.count()).unwrap_or(u16::MAX));
 
-        let duration = track
+        let duration = opened
             .num_frames
             .map(|frames| duration_from_frames(frames, sample_rate));
-
-        let decoder = self
-            .codec_registry
-            .make_audio_decoder(&audio_params, &decoder_opts)
-            .map_err(|e| PlaybackError::Decode(format!("Decoder creation failed: {e}")))?;
 
         self.track_id = track_id;
         self.duration = duration;
@@ -139,8 +203,8 @@ impl SymphoniaDecoder {
 
         self.pending_samples.clear();
         self.scratch.clear();
-        self.decoder = Some(decoder);
-        self.format_reader = Some(format);
+        self.decoder = Some(opened.decoder);
+        self.format_reader = Some(opened.format);
 
         Ok(DecoderFormat {
             sample_rate,
@@ -310,6 +374,7 @@ impl EngineAudioDecoder for SymphoniaDecoder {
 #[cfg(test)]
 mod registry_tests {
     use super::*;
+    use symphonia::core::audio::Channels;
     use symphonia::core::codecs::audio::well_known::{
         CODEC_ID_AAC, CODEC_ID_AC3, CODEC_ID_ADPCM_G726, CODEC_ID_ADPCM_IMA_WAV, CODEC_ID_ADPCM_MS,
         CODEC_ID_ALAC, CODEC_ID_DCA, CODEC_ID_FLAC, CODEC_ID_MP1, CODEC_ID_MP2, CODEC_ID_MP3,
@@ -427,5 +492,94 @@ mod registry_tests {
                 "at least one of {extension}'s codecs must resolve: {ids:?}"
             );
         }
+    }
+
+    /// Write a tiny mono 16-bit PCM WAV file at `path`.
+    fn write_pcm16_wav(path: &Path, sample_rate: u32, samples: &[i16]) {
+        let data: Vec<u8> = samples.iter().flat_map(|s| s.to_le_bytes()).collect();
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(b"RIFF");
+        bytes.extend_from_slice(&0u32.to_le_bytes());
+        bytes.extend_from_slice(b"WAVEfmt ");
+        bytes.extend_from_slice(&16u32.to_le_bytes());
+        bytes.extend_from_slice(&1u16.to_le_bytes()); // PCM
+        bytes.extend_from_slice(&1u16.to_le_bytes()); // mono
+        bytes.extend_from_slice(&sample_rate.to_le_bytes());
+        bytes.extend_from_slice(&(sample_rate * 2).to_le_bytes());
+        bytes.extend_from_slice(&2u16.to_le_bytes());
+        bytes.extend_from_slice(&16u16.to_le_bytes());
+        bytes.extend_from_slice(b"data");
+        bytes.extend_from_slice(&u32::try_from(data.len()).unwrap().to_le_bytes());
+        bytes.extend_from_slice(&data);
+        let riff_len = u32::try_from(bytes.len() - 8).unwrap();
+        bytes[4..8].copy_from_slice(&riff_len.to_le_bytes());
+        std::fs::write(path, bytes).unwrap();
+    }
+
+    /// The shared open/probe helper selects the audio track and mints a
+    /// decoder for both its option shapes: the playback path's default options
+    /// and the fidelity path's verified decoder options.
+    #[test]
+    fn open_stream_opens_a_wav_with_both_option_shapes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("tone.wav");
+        write_pcm16_wav(&path, 44_100, &[0, 1000, -1000, 0]);
+
+        let playback = SymphoniaDecoder::new();
+        let opened = open_stream(
+            &path,
+            OpenStreamOptions {
+                codec_registry: &playback.codec_registry,
+                decoder_options: AudioDecoderOptions::default(),
+            },
+        )
+        .ok()
+        .expect("playback options open a WAV");
+        assert_eq!(opened.audio_params.sample_rate, Some(44_100));
+        assert_eq!(
+            opened.audio_params.channels.as_ref().map(Channels::count),
+            Some(1)
+        );
+        assert_eq!(opened.decoder.codec_params().sample_rate, Some(44_100));
+
+        let mut registry = CodecRegistry::new();
+        symphonia::default::register_enabled_codecs(&mut registry);
+        registry.register_audio_decoder::<symphonia_adapter_libopus::OpusDecoder>();
+        let verified = open_stream(
+            &path,
+            OpenStreamOptions {
+                codec_registry: &registry,
+                decoder_options: AudioDecoderOptions::default().verify(true),
+            },
+        )
+        .ok()
+        .expect("verified options open a WAV");
+        assert_eq!(verified.audio_params.sample_rate, Some(44_100));
+        assert_eq!(verified.decoder.codec_params().sample_rate, Some(44_100));
+    }
+
+    /// A missing file surfaces as the `Open` variant, and a non-media file as
+    /// a probe failure, so each caller can keep its own error wording.
+    #[test]
+    fn open_stream_reports_open_and_probe_failures_distinctly() {
+        let decoder = SymphoniaDecoder::new();
+        let options = || OpenStreamOptions {
+            codec_registry: &decoder.codec_registry,
+            decoder_options: AudioDecoderOptions::default(),
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("missing.wav");
+        assert!(matches!(
+            open_stream(&missing, options()),
+            Err(OpenStreamError::Open(_))
+        ));
+
+        let junk = dir.path().join("junk.wav");
+        std::fs::write(&junk, b"not a media file at all").unwrap();
+        assert!(matches!(
+            open_stream(&junk, options()),
+            Err(OpenStreamError::Probe(_))
+        ));
     }
 }

@@ -102,7 +102,7 @@ fn primary(model: Stored<UiModel>, state: UiState) {
 
 /// The now-playing zone and the expand toggle share one switch: the enlarged
 /// view when it is not up, the library when it is.
-fn toggle_now_playing(model: Stored<UiModel>, state: UiState) {
+pub(crate) fn toggle_now_playing(model: Stored<UiModel>, state: UiState) {
     if state.nav.get().view_mode == ViewMode::NowPlaying {
         crate::screens::now_playing::close(model, state);
     } else {

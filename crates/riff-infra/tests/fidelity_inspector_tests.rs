@@ -5,18 +5,16 @@
 // histogram levels come from reference calibration (a stereo full-scale
 // 1 kHz sine is 0 LUFS) rather than from the inspector itself.
 
+use super::*;
 use riff_infra::audio::SymphoniaFidelityAnalyzer;
 use riff_infra::audio::SymphoniaFidelityInspector;
 use riff_infra::audio::fidelity_inspector::{
     LOUDNESS_HISTOGRAM_BINS, MAX_SPECTROGRAM_HEIGHT, MAX_SPECTROGRAM_WIDTH,
 };
-use riff_library::app::errors::LibraryError;
 use riff_library::infra::{FidelityAnalyzer, FidelityInspector};
 use riff_persistence::track::TrackId;
 use std::f64::consts::PI;
-use std::path::{Path, PathBuf};
-
-const AUDIO_FIXTURE_DIR: &str = "../../tests/fixtures/duplicate-detection/audio";
+use std::path::Path;
 
 fn inspector() -> SymphoniaFidelityInspector {
     SymphoniaFidelityInspector::new()
@@ -24,12 +22,6 @@ fn inspector() -> SymphoniaFidelityInspector {
 
 fn track_id(path: &Path) -> TrackId {
     TrackId(path.to_string_lossy().into_owned())
-}
-
-fn fixture_audio(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join(AUDIO_FIXTURE_DIR)
-        .join(name)
 }
 
 fn write_wav_f32(path: &Path, sample_rate: u32, channels: u16, samples: &[f32]) {
@@ -96,27 +88,6 @@ fn write_sine(
 ) {
     let samples = sine_f32(sample_rate, channels, seconds, frequency, amplitude);
     write_wav_f32(path, sample_rate, channels, &samples);
-}
-
-fn assert_fidelity_error(error: &LibraryError, path: &Path) {
-    match error {
-        LibraryError::Fidelity(message) => {
-            let path_text = path.display().to_string();
-            assert!(
-                message.contains(&path_text),
-                "the error must name the path {path_text}: {message}"
-            );
-            let reason = message
-                .strip_prefix(&path_text)
-                .unwrap_or("")
-                .trim_start_matches([':', ' ']);
-            assert!(
-                !reason.is_empty(),
-                "the error must name a reason: {message}"
-            );
-        }
-        other => panic!("expected LibraryError::Fidelity, got {other:?}"),
-    }
 }
 
 #[test]

@@ -832,31 +832,6 @@ mod tests {
         (0..rows).map(projection_track).collect()
     }
 
-    /// Wire a seam to `mock`; returns the seam, the shared mock cell for
-    /// assertions and configuration (lock it to reach the mock's accessors),
-    /// and the generation handle read through the widened port from the
-    /// double the seam was wired to — the very counter the projections
-    /// observe, which stands in for the mutation adapter's bumps.
-    fn wire(
-        mock: MockLibraryQueryStore,
-    ) -> (
-        SessionViews,
-        Arc<Mutex<MockLibraryQueryStore>>,
-        StoreGeneration,
-    ) {
-        let mock = Arc::new(Mutex::new(mock));
-        // The playlist ports are wired but unused by these Library-view
-        // tests; an empty stub stands in for the Playlists section.
-        let views = SessionViews::new(
-            Box::new(Arc::clone(&mock)),
-            Box::new(crate::mocks::MockPlaylistStore::default()),
-            Box::new(riff_persistence::test_support::StubFingerprintQueryStore::empty()),
-            Box::new(riff_persistence::test_support::StubFidelityStore::empty()),
-        );
-        let generation = mock.library_generation();
-        (views, mock, generation)
-    }
-
     /// The flat track list, by row index, against the mock query port.
     ///
     /// The count read and the row read are two reads, and this pins both
@@ -8074,7 +8049,7 @@ mod browse_row_seam_tests {
     use super::*;
     use crate::domain::GenreCount;
     use crate::mocks::{FailingQuery, MockLibraryQueryStore};
-    use app::store::{LibraryQueryStore, SortDirection, StoreGeneration};
+    use app::store::SortDirection;
     use app::views::SessionViews;
 
     /// An artist fixture with a deterministic name and album key count.
@@ -8090,28 +8065,6 @@ mod browse_row_seam_tests {
         (0..rows)
             .map(|i| artist(&format!("Artist {i:03}"), i % 3))
             .collect()
-    }
-
-    /// Wire a seam to `mock`, returning the seam, the shared mock handle for
-    /// assertions, and the generation handle read through the widened port
-    /// from the double the seam was wired to (the mirror of the app tests'
-    /// `wire` helper, local to this module).
-    fn wire(
-        mock: MockLibraryQueryStore,
-    ) -> (
-        SessionViews,
-        Arc<Mutex<MockLibraryQueryStore>>,
-        StoreGeneration,
-    ) {
-        let mock = Arc::new(Mutex::new(mock));
-        let views = SessionViews::new(
-            Box::new(Arc::clone(&mock)),
-            Box::new(crate::mocks::MockPlaylistStore::default()),
-            Box::new(riff_persistence::test_support::StubFingerprintQueryStore::empty()),
-            Box::new(riff_persistence::test_support::StubFidelityStore::empty()),
-        );
-        let generation = mock.library_generation();
-        (views, mock, generation)
     }
 
     /// The mock's recorded paged-browse row reads as their

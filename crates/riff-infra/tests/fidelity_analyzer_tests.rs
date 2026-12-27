@@ -9,24 +9,16 @@
 //
 // Run: cargo test -p riff-infra --test integration fidelity_analyzer_tests
 
+use super::*;
 use riff_infra::audio::SymphoniaFidelityAnalyzer;
 use riff_infra::audio::fidelity_analyzer::{STFT_FRAME_SIZE, StftForward};
-use riff_library::app::errors::LibraryError;
 use riff_library::infra::FidelityAnalyzer;
 use riff_persistence::fidelity::{AudioCodec, FidelityFacts, FidelityStatus, IntegrityOutcome};
 use std::f64::consts::PI;
-use std::path::{Path, PathBuf};
-
-const AUDIO_FIXTURE_DIR: &str = "../../tests/fixtures/duplicate-detection/audio";
+use std::path::Path;
 
 fn analyzer() -> SymphoniaFidelityAnalyzer {
     SymphoniaFidelityAnalyzer::new()
-}
-
-fn fixture_audio(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join(AUDIO_FIXTURE_DIR)
-        .join(name)
 }
 
 fn write_wav(
@@ -110,27 +102,6 @@ fn sine_i16(
         }
     }
     samples
-}
-
-fn assert_fidelity_error(error: &LibraryError, path: &Path) {
-    match error {
-        LibraryError::Fidelity(message) => {
-            let path_text = path.display().to_string();
-            assert!(
-                message.contains(&path_text),
-                "the error must name the path {path_text}: {message}"
-            );
-            let reason = message
-                .strip_prefix(&path_text)
-                .unwrap_or("")
-                .trim_start_matches([':', ' ']);
-            assert!(
-                !reason.is_empty(),
-                "the error must name a reason: {message}"
-            );
-        }
-        other => panic!("expected LibraryError::Fidelity, got {other:?}"),
-    }
 }
 
 #[test]

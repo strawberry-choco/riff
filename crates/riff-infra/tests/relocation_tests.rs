@@ -8,7 +8,7 @@ use super::*;
 use riff_persistence::path_identity::PathIdentityPolicy;
 use riff_persistence::store::{
     LibraryPathKind, LibraryPathRecord, PathRewrite, RelocationCollision, RelocationPreviewStore,
-    RelocationRequest, VolumeIdentitySource,
+    VolumeIdentitySource,
 };
 
 const CASE_INSENSITIVE: PathIdentityPolicy = PathIdentityPolicy {
@@ -43,24 +43,6 @@ fn record(id: &str, label: &str, root: &str, policy: PathIdentityPolicy) -> Libr
         forgotten: false,
         marker_opt_in: false,
         label_confirmed: false,
-    }
-}
-
-fn request(
-    library_path_id: &str,
-    old_root: &str,
-    new_root: &str,
-    old_policy: PathIdentityPolicy,
-    new_policy: PathIdentityPolicy,
-    expected_identity: Option<&str>,
-) -> RelocationRequest {
-    RelocationRequest {
-        library_path_id: library_path_id.to_string(),
-        old_root: PathBuf::from(old_root),
-        new_root: PathBuf::from(new_root),
-        old_policy,
-        new_policy,
-        expected_identity: expected_identity.map(str::to_string),
     }
 }
 
@@ -128,22 +110,6 @@ fn seed_fidelity(store: &SqliteStore, path: &str) {
             Ok(())
         })
         .expect("fidelity seed");
-}
-
-fn dump_table(conn: &rusqlite::Connection, sql: &str) -> rusqlite::Result<Vec<String>> {
-    let mut stmt = conn.prepare(sql)?;
-    let columns = stmt.column_count();
-    let rows = stmt.query_map([], |row| {
-        let mut cells = Vec::with_capacity(columns);
-        for index in 0..columns {
-            cells.push(format!(
-                "{:?}",
-                row.get::<_, rusqlite::types::Value>(index)?
-            ));
-        }
-        Ok(cells.join("|"))
-    })?;
-    rows.collect()
 }
 
 /// Every path-keyed row the relocation could touch, rendered as text so a

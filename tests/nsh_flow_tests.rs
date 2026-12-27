@@ -7,24 +7,22 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use crate::{MockRuntime, mock_runtime};
 use crossbeam_channel::unbounded;
 use nsh_base::button;
 use nsh_core::prelude::*;
 use nsh_engine::EngineConfig;
 use nsh_testing::Headless;
 use riff_backend::app::MutexExt;
-use riff_backend::app::StubThumbnailCache;
 use riff_backend::app::events::BackendEvents;
 use riff_backend::app::preferences::Preferences;
 use riff_backend::app::state::{LibrarySession, PlaybackSession};
 use riff_backend::app::store::{
-    CustomSmartPlaylist, PlaylistEntry, PlaylistStore, SmartPlaylistTree, StoreChanged,
-    StoreGeneration,
+    CustomSmartPlaylist, PlaylistEntry, PlaylistStore, SmartPlaylistTree, StoreGeneration,
 };
 use riff_backend::app::tag_edit_service::TagEditOutcome;
 use riff_backend::app::transport::{ChannelTransport, Transport};
 use riff_backend::app::views::SessionViews;
-use riff_backend::composition::AppRuntime;
 use riff_backend::domain::Playlist;
 use riff_backend::domain::{
     Album, Combine, Comparison, MatchableField, PlaybackCommand, PlaylistId, RootBox, Rule,
@@ -34,10 +32,10 @@ use riff_gui_nsh::bridge::{UiModel, install};
 use riff_persistence::errors::StoreError;
 
 use crate::mocks::{
-    FakeTagEdits, MockLibraryMutationStore, MockLibraryQueryStore, MockScans, MockSettingsStore,
-    RecordingCovers, RecordingFingerprints, RecordingPasses,
+    FakeTagEdits, MockLibraryMutationStore, MockLibraryQueryStore, MockSettingsStore,
 };
 use crate::nsh_bridge_tests::{probe_tracks, spawn_command_applier};
+use crate::open_properties;
 
 /// A mutating playlist store: creation, rename, delete and reorder land in
 /// shared rows and bump the playlist generation, so the projection's cache
@@ -228,14 +226,7 @@ pub(crate) fn FlowProbeApp() -> impl IntoElement {
     let seed_transport = ChannelTransport::new(cmd_tx.clone());
 
     let backend_events = Arc::new(Mutex::new(BackendEvents::default()));
-    let (_change_tx, change_rx) = unbounded::<StoreChanged>();
-    backend_events
-        .lock_or_recover()
-        .subscribe_to_backend_changes(change_rx);
-    let (_notice_tx, notice_rx) = unbounded::<String>();
-    backend_events
-        .lock_or_recover()
-        .subscribe_playback_notices(notice_rx);
+    let (_change_tx, _notice_tx) = crate::subscribe_backend_events(&backend_events);
 
     let library = Arc::new(Mutex::new(LibrarySession::default()));
     let settings_store = MockSettingsStore::default();
@@ -301,29 +292,19 @@ pub(crate) fn FlowProbeApp() -> impl IntoElement {
     let smart_lists = MockLibraryMutationStore::with_smart_playlist(probe_smart_list_id());
     let smart_saves = smart_lists.smart_saves();
 
-    let runtime = AppRuntime {
+    let runtime = mock_runtime(MockRuntime {
         playback,
         library: Arc::clone(&library),
         backend_events,
         ui_transport: Box::new(ChannelTransport::new(cmd_tx)),
-        tray_transport: ChannelTransport::new(unbounded().0),
         preferences,
-        scans: Box::new(MockScans::default()),
-        quit_flag: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         settings: Box::new(settings_store),
         playlists: Box::new(playlists),
         library_mutations: Box::new(smart_lists),
-        relocations: Box::new(crate::mocks::MockRelocations::default()),
         session_views: views,
         tag_edits: Box::new(tag_edits),
-        passes: Box::new(RecordingPasses::default()),
-        fingerprints: Box::new(RecordingFingerprints::default()),
-        fidelity: Arc::new(crate::mocks::RecordingFidelity::default()),
-        fidelity_inspect: Arc::new(crate::mocks::NoopFidelityInspect),
-        covers: Box::new(RecordingCovers::new()),
-        thumbnail_cache: Arc::new(StubThumbnailCache),
-        volume_observer: Arc::new(riff_library::test_support::FakeVolumeObserver::default()),
-    };
+        ..Default::default()
+    });
 
     let model = stored(UiModel::new(runtime, None));
     install(model);
@@ -494,14 +475,6 @@ fn flow_desktop() -> EngineConfig {
     config.environment.os = nsh_core::platform::Os::Windows;
     config.viewport = size(px(1280.0), px(800.0));
     config
-}
-
-/// Open Properties through its right-rail tab when folded.
-fn open_properties(app: &mut Headless) {
-    if !app.screen().matches("id:inspector").unwrap_or(false) {
-        app.press("id:rail-tab-properties").unwrap();
-        app.wait_for("id:inspector").unwrap();
-    }
 }
 
 /// Wait for the shell's laid-out box to take the viewport's new width, so the

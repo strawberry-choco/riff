@@ -27,21 +27,18 @@ use std::path::Path;
 use std::sync::Arc;
 use symphonia::core::audio::sample::{i24, u24};
 use symphonia::core::audio::{Audio, Channels, GenericAudioBufferRef, GenericAudioSlice};
-use symphonia::core::codecs::CodecParameters;
 use symphonia::core::codecs::audio::well_known::{
     CODEC_ID_AAC, CODEC_ID_ALAC, CODEC_ID_FLAC, CODEC_ID_MONKEYS_AUDIO, CODEC_ID_MP1, CODEC_ID_MP2,
     CODEC_ID_MP3, CODEC_ID_OPUS, CODEC_ID_PCM_MULAW, CODEC_ID_PCM_S32LE, CODEC_ID_RALF,
     CODEC_ID_TRUEHD, CODEC_ID_TTA, CODEC_ID_VORBIS, CODEC_ID_WAVPACK,
 };
 use symphonia::core::codecs::audio::{
-    AudioCodecId, AudioDecoder, AudioDecoderOptions, CODEC_ID_NULL_AUDIO, FinalizeResult,
+    AudioCodecId, AudioDecoder, AudioDecoderOptions, FinalizeResult,
 };
 use symphonia::core::codecs::registry::CodecRegistry;
-use symphonia::core::formats::probe::Hint;
-use symphonia::core::formats::{FormatOptions, FormatReader};
-use symphonia::core::io::MediaSourceStream;
-use symphonia::core::meta::MetadataOptions;
-use symphonia::default::get_probe;
+use symphonia::core::formats::FormatReader;
+
+use super::decoder::{OpenStreamError, OpenStreamOptions, open_stream};
 
 /// Samples per STFT analysis frame.
 pub const STFT_FRAME_SIZE: usize = 4096;
@@ -434,45 +431,30 @@ impl FidelityStream {
 /// Open one Track through the analyzer's decode path: probe the container,
 /// select the audio track, and create its decoder with verification enabled.
 pub(crate) fn open_fidelity_stream(path: &Path) -> Result<FidelityStream, LibraryError> {
-    let file =
-        std::fs::File::open(path).map_err(|e| fidelity_error(path, format!("open failed: {e}")))?;
-    let mss = MediaSourceStream::new(
-        Box::new(file),
-        symphonia::core::io::MediaSourceStreamOptions::default(),
-    );
-    let format = get_probe()
-        .probe(
-            &Hint::new(),
-            mss,
-            FormatOptions::default(),
-            MetadataOptions::default(),
-        )
-        .map_err(|e| fidelity_error(path, format!("probe failed: {e}")))?;
-
-    let tracks = format.tracks();
-    let track = tracks
-        .iter()
-        .find(|track| {
-            matches!(
-                &track.codec_params,
-                Some(CodecParameters::Audio(params)) if params.codec != CODEC_ID_NULL_AUDIO
-            )
-        })
-        .ok_or_else(|| fidelity_error(path, "no audio track found"))?;
-    let track_id = track.id;
-    let expected_frames = track.num_frames;
-    let probed_params = match track.codec_params.as_ref() {
-        Some(CodecParameters::Audio(params)) => params.clone(),
-        _ => return Err(fidelity_error(path, "no audio track found")),
-    };
-
     let mut registry = CodecRegistry::new();
     symphonia::default::register_enabled_codecs(&mut registry);
     registry.register_audio_decoder::<symphonia_adapter_libopus::OpusDecoder>();
     let decoder_options = AudioDecoderOptions::default().verify(true);
-    let decoder = registry
-        .make_audio_decoder(&probed_params, &decoder_options)
-        .map_err(|e| fidelity_error(path, format!("decoder creation failed: {e}")))?;
+    let opened = open_stream(
+        path,
+        OpenStreamOptions {
+            codec_registry: &registry,
+            decoder_options,
+        },
+    )
+    .map_err(|e| match e {
+        OpenStreamError::Open(e) => fidelity_error(path, format!("open failed: {e}")),
+        OpenStreamError::Probe(e) => fidelity_error(path, format!("probe failed: {e}")),
+        OpenStreamError::NoAudioTrack => fidelity_error(path, "no audio track found"),
+        OpenStreamError::Decoder(e) => {
+            fidelity_error(path, format!("decoder creation failed: {e}"))
+        }
+    })?;
+
+    let track_id = opened.track_id;
+    let expected_frames = opened.num_frames;
+    let format = opened.format;
+    let decoder = opened.decoder;
 
     // The decoder may amend parameters from codec-specific headers (FLAC's
     // STREAMINFO supplies the declared bit depth and MD5 verification check).

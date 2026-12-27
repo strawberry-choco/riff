@@ -66,9 +66,176 @@ pub use riff_persistence::track::{
     Album, Artist, CoverSource, GenreCount, SmartPlaylistKind, Track, TrackId, TrackMetadata,
 };
 
+// --- Shared test helpers ----------------------------------------------------
+/// `PRAGMA table_info` for one table: each column's name, declared type,
+/// `NOT NULL` flag and primary-key position, in declaration order.
+pub fn table_info(store: &SqliteStore, table: &str) -> Vec<(String, String, bool, i64)> {
+    store
+        .with_connection(|conn| {
+            let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+            let rows = stmt.query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, i64>(3)? != 0,
+                    row.get::<_, i64>(5)?,
+                ))
+            })?;
+            rows.collect()
+        })
+        .expect("reading a table's column info must work")
+}
+
 // Standard-library names referenced unqualified in some suites.
 pub use std::collections::HashMap;
-pub use std::path::PathBuf;
+pub use std::path::{Path, PathBuf};
 pub use std::sync::Arc;
 pub use std::sync::atomic::AtomicBool;
 pub use std::time::Duration;
+
+// --- Shared test helpers ----------------------------------------------------
+
+use riff_persistence::fidelity::{AudioCodec, FidelityFacts, IntegrityOutcome};
+use riff_persistence::path_identity::PathIdentityPolicy;
+use riff_persistence::store::RelocationRequest;
+
+pub fn assert_fidelity_error(error: &LibraryError, path: &Path) {
+    match error {
+        LibraryError::Fidelity(message) => {
+            let path_text = path.display().to_string();
+            assert!(
+                message.contains(&path_text),
+                "the error must name the path {path_text}: {message}"
+            );
+            let reason = message
+                .strip_prefix(&path_text)
+                .unwrap_or("")
+                .trim_start_matches([':', ' ']);
+            assert!(
+                !reason.is_empty(),
+                "the error must name a reason: {message}"
+            );
+        }
+        other => panic!("expected LibraryError::Fidelity, got {other:?}"),
+    }
+}
+
+pub fn full_fidelity_facts() -> FidelityFacts {
+    FidelityFacts {
+        codec: AudioCodec::Flac,
+        sample_rate: 96_000,
+        channels: 2,
+        bit_depth: Some(24),
+        bitrate_bps: None,
+        loudness_lufs: Some(-14.2),
+        true_peak_dbtp: Some(-0.4),
+        sample_peak_dbfs: Some(-0.9),
+        loudness_range_lu: Some(6.1),
+        plr_lu: Some(13.8),
+        clipped_samples: 12,
+        clipped_runs: 2,
+        bandwidth_hz: Some(21_400.0),
+        edge_db_per_octave: Some(17.5),
+        dead_zone_share: Some(0.0),
+        effective_bit_depth: Some(24),
+        expected_frames: Some(288_000_000),
+        decoded_frames: 288_000_000,
+        integrity: IntegrityOutcome::Verified,
+    }
+}
+
+/// The corpus directory, addressed from this crate's manifest so the test
+/// works from any working directory.
+pub fn corpus_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/duplicate-detection")
+}
+
+pub const AUDIO_FIXTURE_DIR: &str = "../../tests/fixtures/duplicate-detection/audio";
+
+pub fn fixture_audio(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join(AUDIO_FIXTURE_DIR)
+        .join(name)
+}
+
+/// Every notice the change channel has queued so far, in arrival order.
+pub fn drain_changes(rx: &crossbeam_channel::Receiver<StoreChanged>) -> Vec<StoreChanged> {
+    let mut events = Vec::new();
+    while let Ok(event) = rx.try_recv() {
+        events.push(event);
+    }
+    events
+}
+
+/// The refusal's reason, or a panic naming what came back instead.
+///
+/// A store refusal has exactly one spelling — [`StoreError::InvalidOperation`]
+/// carrying a human-readable reason — so this also pins "not a new variant,
+/// and not a panic".
+pub fn refusal<T: std::fmt::Debug>(outcome: Result<T, StoreError>, what: &str) -> String {
+    match outcome {
+        Err(StoreError::InvalidOperation(reason)) => reason,
+        other => {
+            panic!("{what} must be refused as a `StoreError::InvalidOperation`, got {other:?}")
+        }
+    }
+}
+
+pub fn read_json(name: &str) -> serde_json::Value {
+    let path = corpus_dir().join(name);
+    let text = std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()));
+    serde_json::from_str(&text)
+        .unwrap_or_else(|e| panic!("invalid JSON in {}: {e}", path.display()))
+}
+
+pub fn files(manifest: &serde_json::Value) -> &Vec<serde_json::Value> {
+    manifest["files"]
+        .as_array()
+        .expect("manifest.json must carry a `files` array")
+}
+
+pub fn request(
+    library_path_id: &str,
+    old_root: &str,
+    new_root: &str,
+    old_policy: PathIdentityPolicy,
+    new_policy: PathIdentityPolicy,
+    expected_identity: Option<&str>,
+) -> RelocationRequest {
+    RelocationRequest {
+        library_path_id: library_path_id.to_string(),
+        old_root: PathBuf::from(old_root),
+        new_root: PathBuf::from(new_root),
+        old_policy,
+        new_policy,
+        expected_identity: expected_identity.map(str::to_string),
+    }
+}
+
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(bytes);
+    let mut out = String::with_capacity(digest.len() * 2);
+    for byte in digest {
+        use std::fmt::Write as _;
+        let _ = write!(out, "{byte:02x}");
+    }
+    out
+}
+
+pub fn dump_table(conn: &rusqlite::Connection, sql: &str) -> rusqlite::Result<Vec<String>> {
+    let mut stmt = conn.prepare(sql)?;
+    let columns = stmt.column_count();
+    let rows = stmt.query_map([], |row| {
+        let mut cells = Vec::with_capacity(columns);
+        for index in 0..columns {
+            cells.push(format!(
+                "{:?}",
+                row.get::<_, rusqlite::types::Value>(index)?
+            ));
+        }
+        Ok(cells.join("|"))
+    })?;
+    rows.collect()
+}

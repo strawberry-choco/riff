@@ -11,6 +11,7 @@
 //!
 //! The recorded numbers live in `docs/engineering/fingerprint-gate0.md`.
 
+use super::{corpus_dir, read_json};
 use crate::{CURRENT_ALGORITHM_VERSION, ChromaprintFingerprinter};
 use riff_library::app::duplicate_detection::{
     AlignmentScore, BlockingTrack, DURATION_SAFETY_MARGIN, DURATION_TOLERANCE, MAX_BAND_POSTING,
@@ -18,26 +19,13 @@ use riff_library::app::duplicate_detection::{
     block_tracks, match_at_offsets, score_offset,
 };
 use riff_library::app::traits::{AudioFingerprinter, FingerprintOutcome};
-use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 
 /// Rows inserted into the scratch database for the steady-state bytes-per-Track
 /// measurement; the corpus BLOBs are repeated across unique realistic paths.
 const SCALED_ROWS: usize = 10_000;
-
-fn corpus_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/duplicate-detection")
-}
-
-fn read_json(name: &str) -> Value {
-    let path = corpus_dir().join(name);
-    let text = std::fs::read_to_string(&path)
-        .unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()));
-    serde_json::from_str(&text)
-        .unwrap_or_else(|e| panic!("invalid JSON in {}: {e}", path.display()))
-}
 
 struct Fixture {
     id: String,

@@ -56,7 +56,7 @@ use crate::app::events::BackendEvents;
 use crate::app::fidelity_inspect_service::{FidelityInspectHandle, FidelityInspectService};
 use crate::app::fidelity_service::{FidelityPassService, FidelityService, FidelityServicePorts};
 use crate::app::fingerprint_service::{FingerprintService, FingerprintServicePorts, Fingerprints};
-use crate::app::library_paths::LibraryRootAvailability;
+use crate::app::library_paths::{LibraryRootAvailability, apply_and_persist_volume_snapshot};
 use crate::app::pass_service::{PassService, PassServicePorts, PassWorkerLevers};
 use crate::app::preferences::Preferences;
 use crate::app::relocation_service::{
@@ -569,16 +569,8 @@ impl AppRuntime {
         // starts the watchers of `Enabled` roots whose volumes are present.
         {
             let snapshot = volume_observer.snapshot();
-            let records = library
-                .lock_or_recover()
-                .library_paths
-                .apply_volume_snapshot_session(&snapshot);
-            if let Some(records) = records {
-                let mut launch_settings = settings_store.clone();
-                if let Err(error) = launch_settings.save_library_path_records(&records) {
-                    tracing::warn!("Failed to save updated Library Path policies: {error}");
-                }
-            }
+            let mut launch_settings = settings_store.clone();
+            apply_and_persist_volume_snapshot(&library, &snapshot, &mut launch_settings);
         }
 
         // Volume observation poll worker: drains the observer's change events
@@ -685,15 +677,7 @@ fn run_volume_poll_thread(
     while !stop.load(Ordering::Relaxed) {
         if !observer.poll_changes().is_empty() {
             let snapshot = observer.snapshot();
-            let records = library
-                .lock_or_recover()
-                .library_paths
-                .apply_volume_snapshot_session(&snapshot);
-            if let Some(records) = records
-                && let Err(error) = settings.save_library_path_records(&records)
-            {
-                tracing::warn!("Failed to save updated Library Path policies: {error}");
-            }
+            apply_and_persist_volume_snapshot(&library, &snapshot, &mut settings);
         }
         let mut waited = Duration::ZERO;
         while waited < VOLUME_POLL_INTERVAL && !stop.load(Ordering::Relaxed) {

@@ -15,31 +15,11 @@
 //! The fixture bytes and labels are never generated or rewritten here: a
 //! failing check means the corpus drifted and must be fixed in the corpus.
 
+use super::{corpus_dir, files, read_json, sha256_hex};
 use crate::SymphoniaDecoder;
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
-
-/// The corpus directory, addressed from this crate's manifest so the test
-/// works from any working directory.
-fn corpus_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/duplicate-detection")
-}
-
-fn read_json(name: &str) -> Value {
-    let path = corpus_dir().join(name);
-    let text = std::fs::read_to_string(&path)
-        .unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()));
-    serde_json::from_str(&text)
-        .unwrap_or_else(|e| panic!("invalid JSON in {}: {e}", path.display()))
-}
-
-fn files(manifest: &Value) -> &Vec<Value> {
-    manifest["files"]
-        .as_array()
-        .expect("manifest.json must carry a `files` array")
-}
+use std::path::Path;
 
 fn id(file: &Value) -> &str {
     file["id"].as_str().expect("fixture `id` must be a string")
@@ -69,16 +49,6 @@ fn duration_seconds(file: &Value) -> Option<f64> {
 
 fn bitrate_kbps(file: &Value) -> Option<u64> {
     file["bitrate_kbps"].as_u64()
-}
-
-fn sha256_hex(bytes: &[u8]) -> String {
-    let digest = Sha256::digest(bytes);
-    let mut out = String::with_capacity(digest.len() * 2);
-    for byte in digest {
-        use std::fmt::Write as _;
-        let _ = write!(out, "{byte:02x}");
-    }
-    out
 }
 
 #[test]

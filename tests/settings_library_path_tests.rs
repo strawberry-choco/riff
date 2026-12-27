@@ -14,10 +14,14 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
+use crate::{
+    MockRuntime, apply_observer, base_record, local_record, local_volume, mock_runtime, mount,
+    network_record, network_volume, removable_record, removable_volume, settings, wait_screen_text,
+    watcher_paths,
+};
 use crossbeam_channel::unbounded;
 use nsh_base::button;
 use nsh_core::Checked;
@@ -25,11 +29,9 @@ use nsh_core::prelude::*;
 use nsh_engine::EngineConfig;
 use nsh_testing::Headless;
 use riff_backend::app::MutexExt;
-use riff_backend::app::StubThumbnailCache;
 use riff_backend::app::events::BackendEvents;
 use riff_backend::app::library_paths::{Availability, LibraryPaths, LocateOutcome, suggest_kind};
 use riff_backend::app::preferences::Preferences;
-use riff_backend::app::scan_service::ScanService;
 use riff_backend::app::state::{LibrarySession, LibraryStatus, PlaybackSession, WatchState};
 use riff_backend::app::store::{
     LibraryCounts, LibraryMutationStore, Settings, SettingsStore, StoreChanged,
@@ -40,7 +42,6 @@ use riff_backend::app::traits::{
 };
 use riff_backend::app::transport::ChannelTransport;
 use riff_backend::app::views::SessionViews;
-use riff_backend::composition::AppRuntime;
 use riff_backend::domain::PlaybackCommand;
 use riff_backend::domain::{Track, TrackId, TrackMetadata};
 use riff_gui_nsh::bridge::{UiModel, install};
@@ -52,162 +53,9 @@ use riff_persistence::store::LibraryPathRecord;
 use riff_persistence::store::LibraryQueryStore;
 
 use crate::mocks::{
-    FakeTagEdits, MockFilesystemWatch, MockLibraryMutationStore, MockLibraryQueryStore,
-    MockMetadataReader, MockPlaylistStore, MockScans, MockSettingsStore, RecordingCovers,
-    RecordingFingerprints, RecordingPasses,
+    MockLibraryMutationStore, MockLibraryQueryStore, MockPlaylistStore, MockSettingsStore,
 };
 use crate::nsh_bridge_tests::spawn_command_applier;
-
-fn base_record(
-    id: &str,
-    label: &str,
-    kind: LibraryPathKind,
-    mount_path: &Path,
-    identity_source: VolumeIdentitySource,
-    identity_value: Option<&str>,
-) -> LibraryPathRecord {
-    LibraryPathRecord {
-        id: id.to_string(),
-        label: label.to_string(),
-        last_mount_path: mount_path.to_path_buf(),
-        path_in_volume: String::new(),
-        kind,
-        identity_source,
-        identity_value: identity_value.map(str::to_owned),
-        path_policy: PathIdentityPolicy::DEFAULT,
-        last_seen: None,
-        forgotten: false,
-        marker_opt_in: false,
-        label_confirmed: false,
-    }
-}
-
-fn local_record(id: &str, label: &str, mount_path: &Path) -> LibraryPathRecord {
-    base_record(
-        id,
-        label,
-        LibraryPathKind::Local,
-        mount_path,
-        VolumeIdentitySource::LocalPath,
-        None,
-    )
-}
-
-fn removable_record(id: &str, label: &str, mount_path: &Path, identity: &str) -> LibraryPathRecord {
-    base_record(
-        id,
-        label,
-        LibraryPathKind::Removable,
-        mount_path,
-        VolumeIdentitySource::StableVolumeId,
-        Some(identity),
-    )
-}
-
-fn network_record(
-    id: &str,
-    label: &str,
-    mount_path: &Path,
-    identity: Option<&str>,
-) -> LibraryPathRecord {
-    base_record(
-        id,
-        label,
-        LibraryPathKind::Network,
-        mount_path,
-        VolumeIdentitySource::NetworkIdentity,
-        identity,
-    )
-}
-
-fn volume(
-    mount_path: &Path,
-    kind: VolumeKind,
-    identity_source: VolumeIdentitySource,
-    identity: &str,
-    label: Option<&str>,
-) -> ObservedVolume {
-    let observed = ObservedVolume::new(
-        mount_path.to_path_buf(),
-        kind,
-        VolumeIdentity::new(identity_source, identity),
-        PathIdentityPolicy::DEFAULT,
-    );
-    match label {
-        Some(label) => observed.with_label(label),
-        None => observed,
-    }
-}
-
-fn removable_volume(mount_path: &Path, identity: &str, label: &str) -> ObservedVolume {
-    volume(
-        mount_path,
-        VolumeKind::Removable,
-        VolumeIdentitySource::StableVolumeId,
-        identity,
-        Some(label),
-    )
-}
-
-fn network_volume(mount_path: &Path, identity: &str) -> ObservedVolume {
-    volume(
-        mount_path,
-        VolumeKind::Network,
-        VolumeIdentitySource::NetworkIdentity,
-        identity,
-        None,
-    )
-}
-
-fn local_volume(mount_path: &Path) -> ObservedVolume {
-    let identity = mount_path.to_string_lossy().into_owned();
-    volume(
-        mount_path,
-        VolumeKind::Local,
-        VolumeIdentitySource::LocalPath,
-        &identity,
-        None,
-    )
-}
-
-fn mount(name: &str) -> PathBuf {
-    Path::new("/mnt").join(name)
-}
-
-fn settings(records: Vec<LibraryPathRecord>, watches: &[(&Path, WatchState)]) -> Settings {
-    Settings {
-        library_path_records: records,
-        library_paths: Vec::new(),
-        watch_states: watches
-            .iter()
-            .map(|(path, state)| (path.to_path_buf(), state.clone()))
-            .collect(),
-        ..Default::default()
-    }
-}
-
-/// A [`LibraryPaths`] wired to the recording watch adapter and a scan front
-/// end whose active set is observable without spawning a worker thread.
-fn watcher_paths() -> (LibraryPaths, MockFilesystemWatch, ScanService) {
-    let (scans, _worker) = ScanService::new(
-        Box::new(MockMetadataReader::default()),
-        Box::new(MockLibraryQueryStore::default()),
-        Box::new(MockLibraryMutationStore::new()),
-        Arc::new(riff_library::test_support::AlwaysAvailable),
-        Arc::new(std::sync::atomic::AtomicBool::new(false)),
-        crate::inert_stop_flag(),
-        move |_path| Vec::new(),
-    );
-    let watch = MockFilesystemWatch::default();
-    let mut paths = LibraryPaths::default();
-    paths.install_watcher(Some(Box::new(watch.clone())), scans.clone());
-    (paths, watch, scans)
-}
-
-fn apply_observer(paths: &mut LibraryPaths, observer: &FakeVolumeObserver) {
-    let mut settings = MockSettingsStore::default();
-    paths.apply_volume_snapshot(&observer.snapshot(), &mut settings);
-}
 
 // --- Path Type override and automatic suggestion ---------------------------
 
@@ -962,14 +810,7 @@ pub(crate) fn SettingsProbeApp() -> impl IntoElement {
     spawn_command_applier(cmd_rx, Arc::clone(&playback), Vec::new());
 
     let backend_events = Arc::new(Mutex::new(BackendEvents::default()));
-    let (_change_tx, change_rx) = unbounded::<StoreChanged>();
-    backend_events
-        .lock_or_recover()
-        .subscribe_to_backend_changes(change_rx);
-    let (_notice_tx, notice_rx) = unbounded::<String>();
-    backend_events
-        .lock_or_recover()
-        .subscribe_playback_notices(notice_rx);
+    let (_change_tx, _notice_tx) = crate::subscribe_backend_events(&backend_events);
 
     let library = Arc::new(Mutex::new(LibrarySession::default()));
     let settings_store = MockSettingsStore::default();
@@ -1068,31 +909,21 @@ pub(crate) fn SettingsProbeApp() -> impl IntoElement {
         Box::new(riff_persistence::test_support::StubFingerprintQueryStore::empty()),
         Box::new(riff_persistence::test_support::StubFidelityStore::empty()),
     );
-    let runtime = AppRuntime {
+    let runtime = mock_runtime(MockRuntime {
         playback,
         library: Arc::clone(&library),
         backend_events,
         ui_transport: Box::new(ChannelTransport::new(cmd_tx)),
-        tray_transport: ChannelTransport::new(unbounded().0),
         preferences,
-        scans: Box::new(MockScans::default()),
-        quit_flag: Arc::new(AtomicBool::new(false)),
         settings: Box::new(settings_store),
-        playlists: Box::new(MockPlaylistStore::default()),
         library_mutations: Box::new(mutations.clone()),
         relocations: Box::new(crate::mocks::MockRelocations::for_library(Arc::clone(
             &library,
         ))),
         session_views: views,
-        tag_edits: Box::new(FakeTagEdits::default()),
-        passes: Box::new(RecordingPasses::default()),
-        fingerprints: Box::new(RecordingFingerprints::default()),
-        fidelity: Arc::new(crate::mocks::RecordingFidelity::default()),
-        fidelity_inspect: Arc::new(crate::mocks::NoopFidelityInspect),
-        covers: Box::new(RecordingCovers::new()),
-        thumbnail_cache: Arc::new(StubThumbnailCache),
         volume_observer: observer.clone(),
-    };
+        ..Default::default()
+    });
     let model = stored(UiModel::new(runtime, None));
     install(model);
 
@@ -1205,15 +1036,6 @@ fn start_settings() -> Headless {
 
 fn screen_text(app: &Headless) -> String {
     app.screen().texts().join("\n")
-}
-
-fn wait_screen_text(app: &mut Headless, expected: &str) {
-    let wanted = expected.to_owned();
-    let what = format!("screen text contains {wanted:?}");
-    app.wait_until(&what, Duration::from_secs(5), move |screen| {
-        screen.texts().iter().any(|text| text.contains(&wanted))
-    })
-    .unwrap_or_else(|error| panic!("{error}"));
 }
 
 fn wait_until_count(app: &mut Headless, selector: &str, expected: usize) {
@@ -1552,14 +1374,7 @@ pub(crate) fn IdentityProbeApp() -> impl IntoElement {
     spawn_command_applier(cmd_rx, Arc::clone(&playback), Vec::new());
 
     let backend_events = Arc::new(Mutex::new(BackendEvents::default()));
-    let (_change_tx, change_rx) = unbounded::<StoreChanged>();
-    backend_events
-        .lock_or_recover()
-        .subscribe_to_backend_changes(change_rx);
-    let (_notice_tx, notice_rx) = unbounded::<String>();
-    backend_events
-        .lock_or_recover()
-        .subscribe_playback_notices(notice_rx);
+    let (_change_tx, _notice_tx) = crate::subscribe_backend_events(&backend_events);
 
     let library = Arc::new(Mutex::new(LibrarySession::default()));
     let settings_store = MockSettingsStore::default();
@@ -1610,31 +1425,20 @@ pub(crate) fn IdentityProbeApp() -> impl IntoElement {
         Box::new(riff_persistence::test_support::StubFingerprintQueryStore::empty()),
         Box::new(riff_persistence::test_support::StubFidelityStore::empty()),
     );
-    let runtime = AppRuntime {
+    let runtime = mock_runtime(MockRuntime {
         playback,
         library: Arc::clone(&library),
         backend_events,
         ui_transport: Box::new(ChannelTransport::new(cmd_tx)),
-        tray_transport: ChannelTransport::new(unbounded().0),
         preferences,
-        scans: Box::new(MockScans::default()),
-        quit_flag: Arc::new(AtomicBool::new(false)),
         settings: Box::new(settings_store),
-        playlists: Box::new(MockPlaylistStore::default()),
-        library_mutations: Box::new(MockLibraryMutationStore::new()),
         relocations: Box::new(crate::mocks::MockRelocations::for_library(Arc::clone(
             &library,
         ))),
         session_views: views,
-        tag_edits: Box::new(FakeTagEdits::default()),
-        passes: Box::new(RecordingPasses::default()),
-        fingerprints: Box::new(RecordingFingerprints::default()),
-        fidelity: Arc::new(crate::mocks::RecordingFidelity::default()),
-        fidelity_inspect: Arc::new(crate::mocks::NoopFidelityInspect),
-        covers: Box::new(RecordingCovers::new()),
-        thumbnail_cache: Arc::new(StubThumbnailCache),
         volume_observer: observer,
-    };
+        ..Default::default()
+    });
     let model = stored(UiModel::new(runtime, None));
     install(model);
 

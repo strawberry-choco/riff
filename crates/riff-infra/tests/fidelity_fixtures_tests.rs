@@ -17,12 +17,11 @@
 //! The fixture bytes and labels are never generated or rewritten here: a
 //! failing check means the corpus drifted and must be fixed in the corpus.
 
+use super::*;
 use riff_infra::audio::SymphoniaFidelityAnalyzer;
-use riff_library::app::errors::LibraryError;
 use riff_library::infra::FidelityAnalyzer;
 use riff_persistence::fidelity::{FidelityFacts, FidelityStatus};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -64,12 +63,6 @@ fn read_json(name: &str) -> Value {
         .unwrap_or_else(|e| panic!("invalid JSON in {}: {e}", path.display()))
 }
 
-fn files(manifest: &Value) -> &Vec<Value> {
-    manifest["files"]
-        .as_array()
-        .expect("manifest.json must carry a `files` array")
-}
-
 fn id(value: &Value) -> &str {
     value["id"]
         .as_str()
@@ -99,16 +92,6 @@ fn string_set(value: &Value, key: &str) -> BTreeSet<String> {
 
 fn expected(value: &Value) -> &Value {
     &value["expected"]
-}
-
-fn sha256_hex(bytes: &[u8]) -> String {
-    let digest = Sha256::digest(bytes);
-    let mut out = String::with_capacity(digest.len() * 2);
-    for byte in digest {
-        use std::fmt::Write as _;
-        let _ = write!(out, "{byte:02x}");
-    }
-    out
 }
 
 fn by_id(items: &[Value]) -> BTreeMap<&str, &Value> {
@@ -612,27 +595,6 @@ fn fidelity_corpus_labels_cover_every_fixture_once_and_match_manifest() {
                 .contains("PossibleTranscode"),
             "fixture `{fixture_id}` expects PossibleTranscode"
         );
-    }
-}
-
-fn assert_fidelity_error(error: &LibraryError, path: &Path) {
-    match error {
-        LibraryError::Fidelity(message) => {
-            let path_text = path.display().to_string();
-            assert!(
-                message.contains(&path_text),
-                "the error must name the path {path_text}: {message}"
-            );
-            let reason = message
-                .strip_prefix(&path_text)
-                .unwrap_or("")
-                .trim_start_matches([':', ' ']);
-            assert!(
-                !reason.is_empty(),
-                "the error must name a reason: {message}"
-            );
-        }
-        other => panic!("expected LibraryError::Fidelity, got {other:?}"),
     }
 }
 

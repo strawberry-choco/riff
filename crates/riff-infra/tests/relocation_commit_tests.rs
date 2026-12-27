@@ -7,9 +7,7 @@
 // failures while leaving every old path intact and moving no generation.
 
 use super::*;
-use riff_persistence::fidelity::{
-    AudioCodec, FidelityFacts, FidelityStatus, IntegrityOutcome, TrackFidelity,
-};
+use riff_persistence::fidelity::{FidelityStatus, TrackFidelity};
 use riff_persistence::path_identity::PathIdentityPolicy;
 use riff_persistence::store::{
     FidelityStore, LibraryPathKind, LibraryPathRecord, RelocationPlan, RelocationPreviewStore,
@@ -39,14 +37,6 @@ fn fresh_store() -> (
     (dir, store, changes_rx)
 }
 
-fn drain_changes(rx: &crossbeam_channel::Receiver<StoreChanged>) -> Vec<StoreChanged> {
-    let mut changes = Vec::new();
-    while let Ok(change) = rx.try_recv() {
-        changes.push(change);
-    }
-    changes
-}
-
 fn record(
     id: &str,
     label: &str,
@@ -67,24 +57,6 @@ fn record(
         forgotten: false,
         marker_opt_in: false,
         label_confirmed: false,
-    }
-}
-
-fn request(
-    library_path_id: &str,
-    old_root: &str,
-    new_root: &str,
-    old_policy: PathIdentityPolicy,
-    new_policy: PathIdentityPolicy,
-    expected_identity: Option<&str>,
-) -> RelocationRequest {
-    RelocationRequest {
-        library_path_id: library_path_id.to_string(),
-        old_root: PathBuf::from(old_root),
-        new_root: PathBuf::from(new_root),
-        old_policy,
-        new_policy,
-        expected_identity: expected_identity.map(str::to_string),
     }
 }
 
@@ -158,30 +130,6 @@ fn seed_match(store: &mut SqliteStore, edges: &[DuplicateEdge], matched_paths: &
     store.apply_match_batch(edges, &paths).expect("match seed");
 }
 
-fn full_fidelity_facts() -> FidelityFacts {
-    FidelityFacts {
-        codec: AudioCodec::Flac,
-        sample_rate: 96_000,
-        channels: 2,
-        bit_depth: Some(24),
-        bitrate_bps: None,
-        loudness_lufs: Some(-14.2),
-        true_peak_dbtp: Some(-0.4),
-        sample_peak_dbfs: Some(-0.9),
-        loudness_range_lu: Some(6.1),
-        plr_lu: Some(13.8),
-        clipped_samples: 12,
-        clipped_runs: 2,
-        bandwidth_hz: Some(21_400.0),
-        edge_db_per_octave: Some(17.5),
-        dead_zone_share: Some(0.0),
-        effective_bit_depth: Some(24),
-        expected_frames: Some(288_000_000),
-        decoded_frames: 288_000_000,
-        integrity: IntegrityOutcome::Verified,
-    }
-}
-
 fn seed_fidelity(store: &SqliteStore, path: &str) {
     let row = TrackFidelity {
         path: TrackId(path.to_string()),
@@ -208,22 +156,6 @@ fn create_playlist_with(store: &mut SqliteStore, name: &str, tracks: &[&str]) ->
         );
     }
     id
-}
-
-fn dump_table(conn: &rusqlite::Connection, sql: &str) -> rusqlite::Result<Vec<String>> {
-    let mut stmt = conn.prepare(sql)?;
-    let columns = stmt.column_count();
-    let rows = stmt.query_map([], |row| {
-        let mut cells = Vec::with_capacity(columns);
-        for index in 0..columns {
-            cells.push(format!(
-                "{:?}",
-                row.get::<_, rusqlite::types::Value>(index)?
-            ));
-        }
-        Ok(cells.join("|"))
-    })?;
-    rows.collect()
 }
 
 /// Every path-keyed and root row a relocation may touch, rendered as text so

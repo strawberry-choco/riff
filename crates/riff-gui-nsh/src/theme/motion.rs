@@ -26,10 +26,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use nsh_core::element::{Element, Interactive, Styled};
 use nsh_core::prelude::{
-    Keyframe, KeyframeTiming, Motion, MotionChannel, MotionSpec, motion, reduce_motion,
+    Keyframe, KeyframeTiming, Motion, MotionChannel, MotionSpec, Signal, motion, reduce_motion,
+    transparent_black,
 };
 
-use crate::theme::tokens;
+use crate::theme::{Palette, tokens};
 
 /// riff's own Reduce Motion preference, read by every riff-authored tween.
 /// Written by the appearance toggle and at startup (`crate::app`); the OS
@@ -95,6 +96,42 @@ pub trait MotionWash: Styled {
     #[must_use]
     fn transition_default(self) -> Self {
         ease_rest(self.transition().duration(tempo(tokens::MOTION_DEFAULT_MS)))
+    }
+
+    /// The selected-row paint rule: the base fill is `surface_3` while
+    /// `selected()` holds and transparent otherwise, washed at the pointer
+    /// tempo, with the hover refinement keeping `surface_3` while selected
+    /// and falling back to `row_hover` otherwise. `selected` is cloned into
+    /// the hover closure so a row that is selected while hovered keeps its
+    /// selected fill.
+    #[must_use]
+    fn selected_row(
+        self,
+        palette: Signal<Palette>,
+        selected: impl Fn() -> bool + Clone + 'static,
+    ) -> Self
+    where
+        Self: Interactive,
+    {
+        let hover_selected = selected.clone();
+        self.bg(move || {
+            if selected() {
+                palette.get().surface_3
+            } else {
+                transparent_black()
+            }
+        })
+        .hover_wash()
+        .hover(move |s| {
+            let selected = hover_selected.clone();
+            s.bg(move || {
+                if selected() {
+                    palette.get().surface_3
+                } else {
+                    palette.get().row_hover
+                }
+            })
+        })
     }
 }
 

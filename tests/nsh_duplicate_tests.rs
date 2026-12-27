@@ -14,13 +14,13 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
+use crate::{MockRuntime, mock_runtime};
 use crossbeam_channel::unbounded;
 use nsh_base::button;
 use nsh_core::prelude::*;
 use nsh_engine::EngineConfig;
 use nsh_testing::Headless;
 use riff_backend::app::MutexExt;
-use riff_backend::app::StubThumbnailCache;
 use riff_backend::app::errors::StoreError;
 use riff_backend::app::events::BackendEvents;
 use riff_backend::app::fingerprint_pass::FingerprintPassReport;
@@ -29,17 +29,15 @@ use riff_backend::app::preferences::Preferences;
 use riff_backend::app::state::{LibrarySession, PlaybackSession};
 use riff_backend::app::store::{
     DuplicateEdge, FingerprintMetadata, FingerprintQueryStore, FingerprintRecord,
-    FingerprintStatus, LibraryCounts, StoreChanged, StoreGeneration, StoredFingerprint,
+    FingerprintStatus, LibraryCounts, StoreGeneration, StoredFingerprint,
 };
 use riff_backend::app::transport::ChannelTransport;
 use riff_backend::app::views::SessionViews;
-use riff_backend::composition::AppRuntime;
 use riff_backend::domain::{PlaybackCommand, Track, TrackId};
 use riff_gui_nsh::bridge::{UiModel, install};
 
 use crate::mocks::{
-    FakeTagEdits, MockLibraryMutationStore, MockLibraryQueryStore, MockPlaylistStore, MockScans,
-    MockSettingsStore, RecordingCovers, RecordingPasses,
+    MockLibraryMutationStore, MockLibraryQueryStore, MockPlaylistStore, MockSettingsStore,
 };
 use crate::nsh_bridge_tests::spawn_command_applier;
 use crate::test_utils::create_test_track_with_metadata;
@@ -398,14 +396,7 @@ pub(crate) fn DuplicateProbeApp() -> impl IntoElement {
     spawn_command_applier(cmd_rx, Arc::clone(&playback), library_ids);
 
     let backend_events = Arc::new(Mutex::new(BackendEvents::default()));
-    let (_change_tx, change_rx) = unbounded::<StoreChanged>();
-    backend_events
-        .lock_or_recover()
-        .subscribe_to_backend_changes(change_rx);
-    let (_notice_tx, notice_rx) = unbounded::<String>();
-    backend_events
-        .lock_or_recover()
-        .subscribe_playback_notices(notice_rx);
+    let (_change_tx, _notice_tx) = crate::subscribe_backend_events(&backend_events);
 
     let library = Arc::new(Mutex::new(LibrarySession::default()));
     let settings_store = MockSettingsStore::default();
@@ -451,29 +442,18 @@ pub(crate) fn DuplicateProbeApp() -> impl IntoElement {
 
     let fingerprints = scenario.fingerprints.clone();
     let mutations = scenario.mutations.clone();
-    let runtime = AppRuntime {
+    let runtime = mock_runtime(MockRuntime {
         playback,
         library: Arc::clone(&library),
         backend_events,
         ui_transport: Box::new(ChannelTransport::new(cmd_tx)),
-        tray_transport: ChannelTransport::new(unbounded().0),
         preferences,
-        scans: Box::new(MockScans::default()),
-        quit_flag: Arc::new(AtomicBool::new(false)),
         settings: Box::new(settings_store),
-        playlists: Box::new(MockPlaylistStore::default()),
         library_mutations: Box::new(mutations.clone()),
-        relocations: Box::new(crate::mocks::MockRelocations::default()),
         session_views: views,
-        tag_edits: Box::new(FakeTagEdits::default()),
-        passes: Box::new(RecordingPasses::default()),
         fingerprints: Box::new(fingerprints.clone()),
-        fidelity: Arc::new(crate::mocks::RecordingFidelity::default()),
-        fidelity_inspect: Arc::new(crate::mocks::NoopFidelityInspect),
-        covers: Box::new(RecordingCovers::new()),
-        thumbnail_cache: Arc::new(StubThumbnailCache),
-        volume_observer: Arc::new(riff_library::test_support::FakeVolumeObserver::default()),
-    };
+        ..Default::default()
+    });
 
     let model = stored(UiModel::new(runtime, None));
     install(model);
@@ -1617,14 +1597,7 @@ fn scenario_probe(probe: ScenarioProbe) -> impl IntoElement {
     let (cmd_tx, cmd_rx) = unbounded::<PlaybackCommand>();
     spawn_command_applier(cmd_rx, Arc::clone(&playback), library_ids);
     let backend_events = Arc::new(Mutex::new(BackendEvents::default()));
-    let (_change_tx, change_rx) = unbounded::<StoreChanged>();
-    backend_events
-        .lock_or_recover()
-        .subscribe_to_backend_changes(change_rx);
-    let (_notice_tx, notice_rx) = unbounded::<String>();
-    backend_events
-        .lock_or_recover()
-        .subscribe_playback_notices(notice_rx);
+    let (_change_tx, _notice_tx) = crate::subscribe_backend_events(&backend_events);
     let library = Arc::new(Mutex::new(LibrarySession::default()));
     let settings_store = MockSettingsStore::default();
     let preferences = Preferences::hydrate(
@@ -1666,29 +1639,18 @@ fn scenario_probe(probe: ScenarioProbe) -> impl IntoElement {
         Box::new(fingerprint_queries),
         Box::new(riff_persistence::test_support::StubFidelityStore::empty()),
     );
-    let runtime = AppRuntime {
+    let runtime = mock_runtime(MockRuntime {
         playback,
         library: Arc::clone(&library),
         backend_events,
         ui_transport: Box::new(ChannelTransport::new(cmd_tx)),
-        tray_transport: ChannelTransport::new(unbounded().0),
         preferences,
-        scans: Box::new(MockScans::default()),
-        quit_flag: Arc::new(AtomicBool::new(false)),
         settings: Box::new(settings_store),
-        playlists: Box::new(MockPlaylistStore::default()),
         library_mutations: Box::new(scenario.mutations.clone()),
-        relocations: Box::new(crate::mocks::MockRelocations::default()),
         session_views: views,
-        tag_edits: Box::new(FakeTagEdits::default()),
-        passes: Box::new(RecordingPasses::default()),
         fingerprints: Box::new(scenario.fingerprints.clone()),
-        fidelity: Arc::new(crate::mocks::RecordingFidelity::default()),
-        fidelity_inspect: Arc::new(crate::mocks::NoopFidelityInspect),
-        covers: Box::new(RecordingCovers::new()),
-        thumbnail_cache: Arc::new(StubThumbnailCache),
-        volume_observer: Arc::new(riff_library::test_support::FakeVolumeObserver::default()),
-    };
+        ..Default::default()
+    });
     let model = stored(UiModel::new(runtime, None));
     install(model);
     let submitted_line = signal(String::new());

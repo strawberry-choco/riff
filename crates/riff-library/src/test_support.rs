@@ -79,6 +79,45 @@ impl<T: AudioFingerprinter + ?Sized> AudioFingerprinter for Arc<Mutex<T>> {
     }
 }
 
+// --- Deterministic fingerprint sequences -------------------------------------
+
+/// Deterministic pseudo-random sub-fingerprints, distinct per index, from a
+/// small xorshift generator seeded by `seed`. Shared by the duplicate
+/// detection tests and the duplicate perf example so every fixture draws the
+/// same sequence for the same `(len, seed)`.
+#[must_use]
+pub fn sequence(len: usize, seed: u64) -> Vec<u32> {
+    let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+    (0..len)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 32) as u32
+        })
+        .collect()
+}
+
+// --- Track fixture ----------------------------------------------------------
+
+use riff_persistence::track::{Track, TrackId, TrackMetadata};
+
+/// A minimal scanned [`Track`] owning its id as its path: every optional
+/// analysis field is unset. Shared by the pass test modules so every fixture
+/// draws the same track shape for the same `id`.
+#[must_use]
+pub fn track(id: &str) -> Track {
+    Track::fresh_scan(
+        TrackId(id.to_string()),
+        std::path::PathBuf::from(id),
+        TrackMetadata::default(),
+        None,
+        None,
+        None,
+        None,
+    )
+}
+
 // --- Fake volume observation ------------------------------------------------
 
 use crate::domain::volume::{ObservedVolume, VolumeChangeEvent, VolumeSnapshot};

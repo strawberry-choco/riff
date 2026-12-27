@@ -215,17 +215,6 @@ fn authored_tree() -> SmartPlaylistTree {
     ])
 }
 
-/// The refusal's reason, or a panic naming what came back instead — which is also
-/// how "the store's one error variant, and no new one" is pinned.
-fn refusal<T: std::fmt::Debug>(outcome: Result<T, StoreError>, what: &str) -> String {
-    match outcome {
-        Err(StoreError::InvalidOperation(reason)) => reason,
-        other => {
-            panic!("{what} must be refused as a `StoreError::InvalidOperation`, got {other:?}")
-        }
-    }
-}
-
 /// The smallest Track a scan batch accepts, for the tests that need a real
 /// Library row beside the rule tables.
 fn fixture_track(path: &str) -> Track {

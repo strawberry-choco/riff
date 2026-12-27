@@ -25,6 +25,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use crate::{MockRuntime, NeverRead, mock_runtime, poll_until, wait_screen_text};
 use crossbeam_channel::unbounded;
 use nsh_base::button;
 use nsh_core::prelude::*;
@@ -34,12 +35,12 @@ use riff_backend::app::MutexExt;
 use riff_backend::app::events::{BackendEvent, NoticeSeverity, NoticeSource};
 use riff_backend::app::library_paths::{
     Availability, LibraryRootAvailability, LocateOutcome, RelocationDraft, RelocationWork,
-    build_relocation_preview, confirm_block_reason, confirm_relocation,
+    build_relocation_preview, confirm_block_reason,
 };
 use riff_backend::app::preferences::Preferences;
 use riff_backend::app::relocation_service::{
     RelocationOutcome, RelocationPreviewRequest, RelocationService, RelocationWorkerInputs,
-    Relocations,
+    Relocations, confirm_relocation,
 };
 use riff_backend::app::scan_service::{ScanOutcome, ScanService, Scans};
 use riff_backend::app::state::{
@@ -52,8 +53,8 @@ use riff_backend::app::store::{
     TrackListOrder,
 };
 use riff_backend::app::traits::{
-    FilesystemWatch, LibraryPathKind, MetadataReader, ObservedVolume, RootAvailability,
-    VolumeIdentity, VolumeIdentitySource, VolumeKind, VolumeObserver, VolumeSnapshot,
+    FilesystemWatch, LibraryPathKind, ObservedVolume, RootAvailability, VolumeIdentity,
+    VolumeIdentitySource, VolumeKind, VolumeObserver, VolumeSnapshot,
 };
 use riff_backend::app::transport::ChannelTransport;
 use riff_backend::app::views::{DuplicateScope, SessionViews};
@@ -68,13 +69,14 @@ use riff_persistence::errors::StoreError;
 use riff_persistence::fidelity::{FidelityStatus, TrackFidelity};
 use riff_persistence::fingerprint::{DuplicateEdge, FingerprintStatus, FingerprintWrite};
 use riff_persistence::path_identity::PathIdentityPolicy;
-use riff_persistence::track::{METADATA_VERSION, Track, TrackId, TrackMetadata};
+use riff_persistence::track::{METADATA_VERSION, Track, TrackId};
 
 use crate::mocks::{
     MockFilesystemWatch, MockLibraryMutationStore, MockLibraryQueryStore, MockMetadataReader,
-    MockPlaylistStore, MockRelocations, MockScans, MockSettingsStore, NoopFidelityInspect,
-    RecordingCovers, RecordingFidelity, RecordingFingerprints, RecordingPasses,
+    MockPlaylistStore, MockRelocations, MockScans, MockSettingsStore, RecordingFidelity,
+    RecordingFingerprints, RecordingPasses,
 };
+use crate::track;
 
 // --- Real Store relocation flow --------------------------------------------
 
@@ -192,24 +194,6 @@ fn removable_volume(root: &str, identity: &str, label: &str) -> ObservedVolume {
         PathIdentityPolicy::DEFAULT,
     )
     .with_label(label)
-}
-
-fn track(path: &str, title: &str) -> Track {
-    Track::fresh_scan(
-        TrackId(path.to_string()),
-        PathBuf::from(path),
-        TrackMetadata {
-            title: Some(title.to_string()),
-            artist: Some("Fixture Artist".to_string()),
-            album: Some("Fixture Album".to_string()),
-            album_artist: Some("Fixture Artist".to_string()),
-            ..TrackMetadata::default()
-        },
-        Some(Duration::from_secs(180)),
-        Some(44_100),
-        Some(2),
-        Some(UNIX_EPOCH + Duration::from_secs(1_600_000_000)),
-    )
 }
 
 fn ready_fingerprint(path: &str) -> FingerprintWrite {
@@ -436,9 +420,8 @@ impl Guards {
             fidelity: &self.fidelity,
             playback: &self.playback,
         };
-        let mut library = pending.library.lock_or_recover();
         confirm_relocation(
-            &mut library.library_paths,
+            &pending.library,
             &mut pending.store,
             &mut pending.settings,
             draft,
@@ -1129,18 +1112,15 @@ fn confirming_label_only_candidate_at_same_mount_confirms_identity_without_rewri
         playback: &playback,
     };
     let mut confirm_settings = store.clone();
-    let result = {
-        let mut library = library.lock_or_recover();
-        confirm_relocation(
-            &mut library.library_paths,
-            &mut store,
-            &mut confirm_settings,
-            &draft,
-            &work,
-            &snapshot,
-        )
-        .unwrap()
-    };
+    let result = confirm_relocation(
+        &library,
+        &mut store,
+        &mut confirm_settings,
+        &draft,
+        &work,
+        &snapshot,
+    )
+    .unwrap();
     assert_eq!(result.tracks, 0);
     let loaded = store.load_settings().unwrap();
     assert!(loaded.library_path_records[0].label_confirmed);
@@ -1231,18 +1211,15 @@ fn confirming_marker_candidate_after_uuid_change_adopts_the_new_stable_id() {
         playback: &playback,
     };
     let mut confirm_settings = store.clone();
-    let result = {
-        let mut library = library.lock_or_recover();
-        confirm_relocation(
-            &mut library.library_paths,
-            &mut store,
-            &mut confirm_settings,
-            &draft,
-            &work,
-            &snapshot,
-        )
-        .unwrap()
-    };
+    let result = confirm_relocation(
+        &library,
+        &mut store,
+        &mut confirm_settings,
+        &draft,
+        &work,
+        &snapshot,
+    )
+    .unwrap();
     assert_eq!(result.tracks, 1);
     let loaded = store.load_settings().unwrap();
     let record = &loaded.library_path_records[0];
@@ -1289,6 +1266,32 @@ impl RelocationPreviewStore for GatedRelocations {
         &mut self,
         plan: &riff_backend::app::store::RelocationPlan,
     ) -> Result<RelocationResult, StoreError> {
+        self.inner.commit_relocation(plan)
+    }
+}
+
+/// A real Store wrapper whose commit transaction blocks on a gate channel,
+/// proving the relocation gate is not held across the Store commit.
+struct CommitGatedRelocations {
+    inner: SqliteStore,
+    started: crossbeam_channel::Sender<()>,
+    release: crossbeam_channel::Receiver<()>,
+}
+
+impl RelocationPreviewStore for CommitGatedRelocations {
+    fn preview_relocation(
+        &self,
+        request: &riff_backend::app::store::RelocationRequest,
+    ) -> Result<RelocationPreview, StoreError> {
+        self.inner.preview_relocation(request)
+    }
+
+    fn commit_relocation(
+        &mut self,
+        plan: &riff_backend::app::store::RelocationPlan,
+    ) -> Result<RelocationResult, StoreError> {
+        let _ = self.started.send(());
+        let _ = self.release.recv();
         self.inner.commit_relocation(plan)
     }
 }
@@ -1356,6 +1359,176 @@ fn relocation_service_submits_without_blocking_and_polls_the_worker_outcome() {
         }
         other => panic!("expected PreviewReady, got {other:?}"),
     }
+}
+
+#[test]
+fn relocation_service_block_reason_matches_the_confirm_gate_for_each_active_work_state() {
+    let pending = pending_with_tracks(&[(OLD_A, "Alpha")]);
+    let draft = build_draft(&pending);
+    let playback = Arc::new(Mutex::new(PlaybackSession::default()));
+    let scans = MockScans::default();
+    let passes = RecordingPasses::default();
+    let fingerprints = RecordingFingerprints::default();
+    let fidelity = RecordingFidelity::default();
+    let (service, worker) = RelocationService::spawn(
+        RelocationWorkerInputs {
+            library: Arc::clone(&pending.library),
+            playback: Arc::clone(&playback),
+            previews: Box::new(pending.store.clone()),
+            settings: Box::new(pending.settings.clone()),
+            scans: Box::new(scans.clone()),
+            passes: Box::new(passes.clone()),
+            fingerprints: Box::new(fingerprints.clone()),
+            fidelity: Arc::new(fidelity.clone()),
+        },
+        Arc::new(AtomicBool::new(false)),
+    );
+    std::thread::spawn(move || worker.run());
+
+    // The same work states are answered identically by the trait entry point
+    // and by `confirm_block_reason` over the same live front ends.
+    fn guards_work<'a>(
+        scans: &'a MockScans,
+        passes: &'a RecordingPasses,
+        fingerprints: &'a RecordingFingerprints,
+        fidelity: &'a RecordingFidelity,
+        playback: &'a PlaybackSession,
+    ) -> RelocationWork<'a> {
+        RelocationWork {
+            scans,
+            passes,
+            fingerprints,
+            fidelity,
+            playback,
+        }
+    }
+    assert_eq!(
+        Relocations::block_reason(&service, &draft),
+        confirm_block_reason(
+            &draft,
+            &guards_work(
+                &scans,
+                &passes,
+                &fingerprints,
+                &fidelity,
+                &PlaybackSession::default()
+            ),
+        ),
+        "idle state"
+    );
+
+    scans.set_scanning(PathBuf::from(OLD_ROOT), true);
+    assert_eq!(
+        Relocations::block_reason(&service, &draft).as_deref(),
+        Some("A scan is running")
+    );
+    assert_eq!(
+        Relocations::block_reason(&service, &draft),
+        confirm_block_reason(
+            &draft,
+            &guards_work(
+                &scans,
+                &passes,
+                &fingerprints,
+                &fidelity,
+                &PlaybackSession::default()
+            ),
+        )
+    );
+    scans.set_scanning(PathBuf::from(OLD_ROOT), false);
+
+    passes.set_running(true);
+    assert_eq!(
+        Relocations::block_reason(&service, &draft).as_deref(),
+        Some("An analysis pass is running")
+    );
+    assert_eq!(
+        Relocations::block_reason(&service, &draft),
+        confirm_block_reason(
+            &draft,
+            &guards_work(
+                &scans,
+                &passes,
+                &fingerprints,
+                &fidelity,
+                &PlaybackSession::default()
+            ),
+        )
+    );
+    passes.set_running(false);
+
+    {
+        let mut session = playback.lock_or_recover();
+        session.queue.tracks.push(TrackId(OLD_A.to_string()));
+    }
+    assert_eq!(
+        Relocations::block_reason(&service, &draft).as_deref(),
+        Some("The playback queue contains a track under this Library Path")
+    );
+    let live = playback.lock_or_recover().clone();
+    assert_eq!(
+        Relocations::block_reason(&service, &draft),
+        confirm_block_reason(
+            &draft,
+            &guards_work(&scans, &passes, &fingerprints, &fidelity, &live),
+        )
+    );
+    playback.lock_or_recover().queue.tracks.clear();
+    assert_eq!(Relocations::block_reason(&service, &draft), None);
+}
+
+#[test]
+fn relocation_service_block_reason_does_not_wait_for_the_commit_transaction() {
+    let pending = pending_with_tracks(&[(OLD_A, "Alpha")]);
+    let draft = build_draft(&pending);
+    let (started_tx, started_rx) = crossbeam_channel::unbounded::<()>();
+    let (release_tx, release_rx) = crossbeam_channel::unbounded::<()>();
+    let (service, worker) = RelocationService::spawn(
+        RelocationWorkerInputs {
+            library: Arc::clone(&pending.library),
+            playback: Arc::new(Mutex::new(PlaybackSession::default())),
+            previews: Box::new(CommitGatedRelocations {
+                inner: pending.store.clone(),
+                started: started_tx,
+                release: release_rx,
+            }),
+            settings: Box::new(pending.settings.clone()),
+            scans: Box::new(MockScans::default()),
+            passes: Box::new(RecordingPasses::default()),
+            fingerprints: Box::new(RecordingFingerprints::default()),
+            fidelity: Arc::new(RecordingFidelity::default()),
+        },
+        Arc::new(AtomicBool::new(false)),
+    );
+    std::thread::spawn(move || worker.run());
+
+    service.request_confirm(draft.clone());
+    started_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the worker reached the Store commit");
+
+    // While the commit transaction is in flight, a UI frame's block_reason
+    // call must return immediately rather than waiting on the worker.
+    let start = Instant::now();
+    assert_eq!(Relocations::block_reason(&service, &draft), None);
+    assert!(
+        start.elapsed() < Duration::from_millis(100),
+        "block_reason must not block on the in-flight relocation commit"
+    );
+
+    release_tx.send(()).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let outcome = loop {
+        if let Some(outcome) = service.poll() {
+            break outcome;
+        }
+        assert!(Instant::now() < deadline, "the worker never settled");
+        std::thread::sleep(Duration::from_millis(2));
+    };
+    assert!(
+        matches!(outcome, RelocationOutcome::Confirmed { .. }),
+        "expected Confirmed, got {outcome:?}"
+    );
 }
 
 #[test]
@@ -1682,58 +1855,6 @@ fn confirm_is_blocked_while_scan_analysis_or_affected_playback_is_active() {
     assert_eq!(result.tracks, 1);
 }
 
-/// A scan reader that records any call: freshness must skip the relocated
-/// Track so the reader is never entered.
-struct NeverRead(Arc<AtomicUsize>);
-
-impl MetadataReader for NeverRead {
-    fn read_all(
-        &self,
-        path: &Path,
-    ) -> Result<
-        (
-            TrackMetadata,
-            Duration,
-            riff_library::domain::CoverSource,
-            riff_library::app::traits::AudioFormatInfo,
-        ),
-        LibraryError,
-    > {
-        self.0.fetch_add(1, Ordering::SeqCst);
-        Err(LibraryError::MetadataRead(format!(
-            "freshness should have skipped {}",
-            path.display()
-        )))
-    }
-
-    fn read_cover_source(
-        &self,
-        _path: &Path,
-    ) -> Result<riff_library::domain::CoverSource, LibraryError> {
-        self.0.fetch_add(1, Ordering::SeqCst);
-        Err(LibraryError::MetadataRead(
-            "freshness should have skipped cover read".to_string(),
-        ))
-    }
-}
-
-fn poll_until(
-    scans: &ScanService,
-    budget: Duration,
-    pred: impl Fn(&[ScanOutcome]) -> bool,
-) -> Vec<ScanOutcome> {
-    let start = Instant::now();
-    let mut outcomes = Vec::new();
-    while start.elapsed() < budget {
-        outcomes.extend(scans.poll());
-        if pred(&outcomes) {
-            return outcomes;
-        }
-        std::thread::sleep(Duration::from_millis(2));
-    }
-    panic!("scan outcomes did not settle within {budget:?}: {outcomes:?}");
-}
-
 #[test]
 fn scan_after_confirmed_relocation_finds_the_moved_track_without_duplicates() {
     let mut pending = pending_with_tracks(&[(OLD_A, "Alpha")]);
@@ -1996,14 +2117,7 @@ pub(crate) fn RelocationProbeApp() -> impl IntoElement {
     let backend_events = Arc::new(Mutex::new(
         riff_backend::app::events::BackendEvents::default(),
     ));
-    let (_change_tx, change_rx) = unbounded::<StoreChanged>();
-    backend_events
-        .lock_or_recover()
-        .subscribe_to_backend_changes(change_rx);
-    let (_notice_tx, notice_rx) = unbounded::<String>();
-    backend_events
-        .lock_or_recover()
-        .subscribe_playback_notices(notice_rx);
+    let (_change_tx, _notice_tx) = crate::subscribe_backend_events(&backend_events);
 
     let library = Arc::new(Mutex::new(LibrarySession::default()));
     let settings_store = MockSettingsStore::default();
@@ -2069,29 +2183,22 @@ pub(crate) fn RelocationProbeApp() -> impl IntoElement {
         Box::new(riff_persistence::test_support::StubFingerprintQueryStore::empty()),
         Box::new(riff_persistence::test_support::StubFidelityStore::empty()),
     );
-    let runtime = AppRuntime {
+    let runtime = mock_runtime(MockRuntime {
         playback: Arc::clone(&playback),
         library: Arc::clone(&library),
         backend_events,
         ui_transport: Box::new(ChannelTransport::new(cmd_tx)),
-        tray_transport: ChannelTransport::new(unbounded().0),
         preferences,
         scans: Box::new(scans.clone()),
-        quit_flag: Arc::new(AtomicBool::new(false)),
         settings: Box::new(settings_store),
-        playlists: Box::new(MockPlaylistStore::default()),
-        library_mutations: Box::new(MockLibraryMutationStore::new()),
         relocations: Box::new(relocation_service),
         session_views: views,
-        tag_edits: Box::new(crate::mocks::FakeTagEdits::default()),
         passes: Box::new(passes.clone()),
         fingerprints: Box::new(fingerprints),
         fidelity: Arc::new(fidelity.clone()),
-        fidelity_inspect: Arc::new(NoopFidelityInspect),
-        covers: Box::new(RecordingCovers::new()),
-        thumbnail_cache: Arc::new(riff_backend::app::StubThumbnailCache),
         volume_observer: observer.clone(),
-    };
+        ..Default::default()
+    });
     let model = stored(UiModel::new(runtime, None));
     install(model);
 
@@ -2254,15 +2361,6 @@ fn start_probe() -> Headless {
     app
 }
 
-fn wait_for_text(app: &mut Headless, expected: &str) {
-    let wanted = expected.to_owned();
-    let what = format!("screen text contains {wanted:?}");
-    app.wait_until(&what, Duration::from_secs(5), move |screen| {
-        screen.texts().iter().any(|text| text.contains(&wanted))
-    })
-    .unwrap_or_else(|error| panic!("{error}"));
-}
-
 fn probe_text(screen: &nsh_testing::Screen) -> String {
     screen
         .layout_nodes()
@@ -2286,27 +2384,27 @@ fn open_preview(app: &mut Headless) {
 #[test]
 fn settings_relocation_preview_shows_counts_collisions_and_cancel_is_inert() {
     let mut app = start_probe();
-    wait_for_text(
+    wait_screen_text(
         &mut app,
         "Vacation Drive \u{b7} connected at a different path",
     );
-    wait_for_text(&mut app, "Local Archive \u{b7} not connected");
+    wait_screen_text(&mut app, "Local Archive \u{b7} not connected");
     assert_eq!(app.screen().count("id:library-path").unwrap(), 2);
 
     // A confirmable preview displays every preview fact and leaves Confirm
     // enabled; Cancel closes the band with the store untouched.
     app.press("id:relocation-probe-preview").unwrap();
     open_preview(&mut app);
-    wait_for_text(&mut app, "Old root: /mnt/archive-drive");
-    wait_for_text(&mut app, "New root: /mnt/archive-drive-2");
-    wait_for_text(&mut app, "Volume identity: vol-vac");
-    wait_for_text(&mut app, "Path policy: case-sensitive, byte-exact unicode");
-    wait_for_text(&mut app, "Tracks: 2");
-    wait_for_text(&mut app, "Playlist entries: 1");
-    wait_for_text(&mut app, "Fingerprints: 1");
-    wait_for_text(&mut app, "Fidelity: 1");
-    wait_for_text(&mut app, "Duplicate edges: 1");
-    wait_for_text(
+    wait_screen_text(&mut app, "Old root: /mnt/archive-drive");
+    wait_screen_text(&mut app, "New root: /mnt/archive-drive-2");
+    wait_screen_text(&mut app, "Volume identity: vol-vac");
+    wait_screen_text(&mut app, "Path policy: case-sensitive, byte-exact unicode");
+    wait_screen_text(&mut app, "Tracks: 2");
+    wait_screen_text(&mut app, "Playlist entries: 1");
+    wait_screen_text(&mut app, "Fingerprints: 1");
+    wait_screen_text(&mut app, "Fidelity: 1");
+    wait_screen_text(&mut app, "Duplicate edges: 1");
+    wait_screen_text(
         &mut app,
         "Missing files: 1 destination path(s) not found on disk",
     );
@@ -2341,11 +2439,11 @@ fn settings_relocation_preview_shows_counts_collisions_and_cancel_is_inert() {
     app.press("id:relocation-probe-collision").unwrap();
     open_preview(&mut app);
     app.wait_for("id:library-relocation-collisions").unwrap();
-    wait_for_text(
+    wait_screen_text(
         &mut app,
         "Destination already exists: /mnt/archive-drive/Artist/Song.flac would move to /mnt/archive-drive-2/Artist/Song.flac",
     );
-    wait_for_text(
+    wait_screen_text(
         &mut app,
         "Confirm disabled: Resolve the collisions before confirming",
     );
@@ -2369,7 +2467,7 @@ fn settings_relocation_preview_shows_counts_collisions_and_cancel_is_inert() {
     // into the relocation preview for that candidate.
     app.press("id:library-locate >> nth=1").unwrap();
     app.wait_for("id:library-locate-band").unwrap();
-    wait_for_text(&mut app, "Locate Local Archive");
+    wait_screen_text(&mut app, "Locate Local Archive");
     assert_eq!(
         app.screen().count("id:library-locate-candidate").unwrap(),
         2,
@@ -2377,13 +2475,13 @@ fn settings_relocation_preview_shows_counts_collisions_and_cancel_is_inert() {
     );
     app.press("id:library-locate-candidate >> nth=1").unwrap();
     app.wait_for("id:library-relocation-preview").unwrap();
-    wait_for_text(&mut app, "Old root: /mnt/local-archive");
-    wait_for_text(&mut app, "New root: /mnt/local-archive-new");
-    wait_for_text(&mut app, "Volume identity: /mnt/local-archive-new");
+    wait_screen_text(&mut app, "Old root: /mnt/local-archive");
+    wait_screen_text(&mut app, "New root: /mnt/local-archive-new");
+    wait_screen_text(&mut app, "Volume identity: /mnt/local-archive-new");
     app.press("id:library-relocation-cancel").unwrap();
     app.wait_for_gone("id:library-relocation-preview", Duration::from_secs(2))
         .unwrap();
-    wait_for_text(&mut app, "Local Archive \u{b7} not connected");
+    wait_screen_text(&mut app, "Local Archive \u{b7} not connected");
     let line = read_probe(&mut app);
     assert!(
         line.contains("lp-local:/mnt/local-archive:none"),
@@ -2395,7 +2493,7 @@ fn settings_relocation_preview_shows_counts_collisions_and_cancel_is_inert() {
 #[test]
 fn settings_relocation_confirm_updates_the_row_and_failed_commit_stays_open() {
     let mut app = start_probe();
-    wait_for_text(
+    wait_screen_text(
         &mut app,
         "Vacation Drive \u{b7} connected at a different path",
     );
@@ -2406,7 +2504,7 @@ fn settings_relocation_confirm_updates_the_row_and_failed_commit_stays_open() {
     app.press("id:relocation-probe-commit-fail").unwrap();
     app.press("id:library-relocation-confirm").unwrap();
     app.wait_for("id:library-relocation-error").unwrap();
-    wait_for_text(
+    wait_screen_text(
         &mut app,
         "Relocation failed: Invalid operation: relocation preview is stale: destination appeared after preview",
     );
@@ -2436,7 +2534,7 @@ fn settings_relocation_confirm_updates_the_row_and_failed_commit_stays_open() {
     app.press("id:library-relocation-confirm").unwrap();
     app.wait_for_gone("id:library-relocation-preview", Duration::from_secs(2))
         .unwrap();
-    wait_for_text(&mut app, "Relocated Vacation Drive to /mnt/archive-drive-2");
+    wait_screen_text(&mut app, "Relocated Vacation Drive to /mnt/archive-drive-2");
     let line = read_probe(&mut app);
     assert!(
         line.contains("records lp-probe:/mnt/archive-drive-2:vol-vac"),
@@ -2454,7 +2552,7 @@ fn settings_relocation_confirm_updates_the_row_and_failed_commit_stays_open() {
         line.contains("watched [\"/mnt/archive-drive-2\"]"),
         "the watcher bound the new mount: {line}"
     );
-    wait_for_text(&mut app, "Vacation Drive \u{b7} registered");
+    wait_screen_text(&mut app, "Vacation Drive \u{b7} registered");
     assert!(
         line.contains("commits 2"),
         "both confirms were attempted: {line}"
@@ -2464,14 +2562,14 @@ fn settings_relocation_confirm_updates_the_row_and_failed_commit_stays_open() {
 #[test]
 fn settings_relocation_confirm_is_disabled_while_work_is_active() {
     let mut app = start_probe();
-    wait_for_text(
+    wait_screen_text(
         &mut app,
         "Vacation Drive \u{b7} connected at a different path",
     );
 
     app.press("id:relocation-probe-scan-on").unwrap();
     open_preview(&mut app);
-    wait_for_text(&mut app, "Confirm disabled: A scan is running");
+    wait_screen_text(&mut app, "Confirm disabled: A scan is running");
     assert!(
         !app.screen()
             .enabled("id:library-relocation-confirm")
@@ -2484,7 +2582,7 @@ fn settings_relocation_confirm_is_disabled_while_work_is_active() {
 
     app.press("id:relocation-probe-pass-on").unwrap();
     open_preview(&mut app);
-    wait_for_text(&mut app, "Confirm disabled: An analysis pass is running");
+    wait_screen_text(&mut app, "Confirm disabled: An analysis pass is running");
     assert!(
         !app.screen()
             .enabled("id:library-relocation-confirm")
@@ -2497,7 +2595,7 @@ fn settings_relocation_confirm_is_disabled_while_work_is_active() {
 
     app.press("id:relocation-probe-playback-on").unwrap();
     open_preview(&mut app);
-    wait_for_text(
+    wait_screen_text(
         &mut app,
         "Confirm disabled: The playback queue contains a track under this Library Path",
     );

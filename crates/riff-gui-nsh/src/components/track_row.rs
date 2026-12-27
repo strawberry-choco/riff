@@ -234,7 +234,6 @@ pub fn row_of_in(
         move || selection.get().as_ref() == Some(&facts().id)
     };
     let selected_a11y = selected.clone();
-    let hover_selected = selected.clone();
     // The egui row's now-playing fact: this row IS the player's current
     // track (the indicator paints whether or not playback is running, the
     // egui `is_current`).
@@ -311,24 +310,7 @@ pub fn row_of_in(
             selected: selected_a11y(),
             ..AccessibilityState::default()
         })
-        .bg(move || {
-            if selected() {
-                palette.get().surface_3
-            } else {
-                transparent_black()
-            }
-        })
-        .hover_wash()
-        .hover(|s| {
-            let selected = hover_selected.clone();
-            s.bg(move || {
-                if selected() {
-                    palette.get().surface_3
-                } else {
-                    palette.get().row_hover
-                }
-            })
-        })
+        .selected_row(palette, selected)
         .on_press(move |event: &PressEvent| {
             let row = press_facts();
             select_track(model, row.id.clone());

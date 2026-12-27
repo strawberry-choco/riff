@@ -14,8 +14,7 @@ use nsh_core::prelude::*;
 use riff_backend::app::MutexExt;
 use riff_backend::app::fingerprint_service::FingerprintCommand;
 use riff_backend::app::library_paths::{
-    Availability, LibraryPaths, LocateOutcome, RelocationDraft, RelocationWork,
-    confirm_block_reason,
+    Availability, LibraryPaths, LocateOutcome, RelocationDraft,
 };
 use riff_backend::app::relocation_service::RelocationPreviewRequest;
 use riff_backend::app::store::LibraryPathKind;
@@ -947,20 +946,11 @@ fn locate_band(model: Stored<UiModel>, state: UiState) -> AnyElement {
         .into_element()
 }
 
-/// The concurrent-work gate for the open relocation preview, computed from
-/// the live runtime without holding the Library Session lock.
+/// The concurrent-work gate for the open relocation preview, asked of the
+/// relocation service itself so the UI and the worker read the same gate
+/// without holding the Library Session lock.
 fn relocation_block_reason(model: Stored<UiModel>, draft: &RelocationDraft) -> Option<String> {
-    model.with(|m| {
-        let playback = m.rt.playback.lock_or_recover();
-        let work = RelocationWork {
-            scans: m.rt.scans.as_ref(),
-            passes: m.rt.passes.as_ref(),
-            fingerprints: m.rt.fingerprints.as_ref(),
-            fidelity: m.rt.fidelity.as_ref(),
-            playback: &playback,
-        };
-        confirm_block_reason(draft, &work)
-    })
+    model.with(|m| m.rt.relocations.block_reason(draft))
 }
 
 /// The primary Confirm action of the relocation preview: dimmed and inert

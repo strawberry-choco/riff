@@ -5,30 +5,26 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use crate::{MockRuntime, mock_runtime};
 use crossbeam_channel::unbounded;
-use nsh_base::button;
+use nsh_core::NodeId;
 use nsh_core::element::desktop::popup_menu;
 use nsh_core::prelude::*;
-use nsh_core::{MountItem, NodeId};
 use nsh_engine::EngineConfig;
 use nsh_testing::Headless;
 use riff_backend::app::FidelityCommand;
-use riff_backend::app::StubThumbnailCache;
 use riff_backend::app::events::BackendEvents;
 use riff_backend::app::preferences::Preferences;
 use riff_backend::app::state::{LibrarySession, PlaybackSession};
 use riff_backend::app::store::{
-    AudioCodec, FidelityFacts, FidelityStatus, IntegrityOutcome, StoreChanged, TrackFidelity,
+    AudioCodec, FidelityFacts, FidelityStatus, IntegrityOutcome, TrackFidelity,
 };
 use riff_backend::app::transport::ChannelTransport;
 use riff_backend::app::views::SessionViews;
-use riff_backend::composition::AppRuntime;
 use riff_backend::domain::{PlaybackCommand, Playlist, PlaylistId, Track, TrackId, TrackMetadata};
-use riff_gui_nsh::bridge::state::UiState;
 use riff_gui_nsh::bridge::{UiModel, install};
 use riff_gui_nsh::menus::track::{TrackMenuSubject, track_menu_items};
 use riff_gui_nsh::theme::Palette;
@@ -37,13 +33,14 @@ use riff_gui_nsh::theme::type_roles::TypeRole;
 use riff_library::app::fidelity::FIDELITY_ANALYSIS_VERSION;
 
 use crate::MutexExt;
-use crate::mocks::{
-    FakeTagEdits, MockLibraryMutationStore, MockLibraryQueryStore, MockScans, MockSettingsStore,
-    NoopFidelityInspect, RecordingCovers, RecordingFidelity, RecordingFingerprints,
-    RecordingPasses,
-};
+use crate::mocks::{FakeTagEdits, MockLibraryQueryStore, MockSettingsStore, RecordingFidelity};
 use crate::nsh_bridge_tests::spawn_command_applier;
+use crate::nsh_fidelity_pane_tests::next_computed_at;
 use crate::nsh_flow_tests::FlowPlaylists;
+use crate::{
+    BorderMap, border_observer, bounds_of, id_text, open_properties, probe_button, read_log,
+    ring_color, seed_button, text_of, top_border, top_border_width, wait_text,
+};
 
 const ALPHA: &str = "/music/probe/alpha.flac";
 const BETA: &str = "/music/probe/beta.flac";
@@ -105,13 +102,6 @@ fn ready_row(id: &str) -> TrackFidelity {
     }
 }
 
-/// Each seeded row is newer than every row seeded before it, so a row written
-/// after a targeted submission carries a timestamp newer than its baseline.
-fn next_computed_at() -> i64 {
-    static NEXT: AtomicI64 = AtomicI64::new(1);
-    NEXT.fetch_add(1, Ordering::Relaxed)
-}
-
 fn stale_row(id: &str) -> TrackFidelity {
     let mut row = ready_row(id);
     row.analysis_version = FIDELITY_ANALYSIS_VERSION.saturating_sub(1);
@@ -131,14 +121,7 @@ fn FidelityEntryProbeApp() -> impl IntoElement {
     );
 
     let backend_events = Arc::new(Mutex::new(BackendEvents::default()));
-    let (_change_tx, change_rx) = unbounded::<StoreChanged>();
-    backend_events
-        .lock_or_recover()
-        .subscribe_to_backend_changes(change_rx);
-    let (_notice_tx, notice_rx) = unbounded::<String>();
-    backend_events
-        .lock_or_recover()
-        .subscribe_playback_notices(notice_rx);
+    let (_change_tx, _notice_tx) = crate::subscribe_backend_events(&backend_events);
 
     let library = Arc::new(Mutex::new(LibrarySession::default()));
     let settings_store = MockSettingsStore::default();
@@ -179,29 +162,19 @@ fn FidelityEntryProbeApp() -> impl IntoElement {
     );
     let fidelity = RecordingFidelity::default();
 
-    let runtime = AppRuntime {
+    let runtime = mock_runtime(MockRuntime {
         playback,
         library,
         backend_events,
         ui_transport: Box::new(ChannelTransport::new(cmd_tx)),
-        tray_transport: ChannelTransport::new(unbounded().0),
         preferences,
-        scans: Box::new(MockScans::default()),
-        quit_flag: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         settings: Box::new(settings_store),
         playlists: Box::new(playlists),
-        library_mutations: Box::new(MockLibraryMutationStore::new()),
-        relocations: Box::new(crate::mocks::MockRelocations::default()),
         session_views: views,
         tag_edits: Box::new(FakeTagEdits::new()),
-        passes: Box::new(RecordingPasses::default()),
-        fingerprints: Box::new(RecordingFingerprints::default()),
         fidelity: Arc::new(fidelity.clone()),
-        fidelity_inspect: Arc::new(NoopFidelityInspect),
-        covers: Box::new(RecordingCovers::new()),
-        thumbnail_cache: Arc::new(StubThumbnailCache),
-        volume_observer: Arc::new(riff_library::test_support::FakeVolumeObserver::default()),
-    };
+        ..Default::default()
+    });
 
     let model = stored(UiModel::new(runtime, None));
     install(model);
@@ -313,23 +286,6 @@ fn FidelityEntryProbeApp() -> impl IntoElement {
         )
 }
 
-fn probe_button(id: &'static str, on_press: impl Fn() + 'static) -> impl IntoElement {
-    button().test_id(id).on_press(on_press).child(text(id))
-}
-
-fn seed_button(
-    state: UiState,
-    store: riff_persistence::test_support::StubFidelityStore,
-    test_id: &'static str,
-    id: TrackId,
-    build: fn(&str) -> TrackFidelity,
-) -> impl IntoElement {
-    probe_button(test_id, move || {
-        store.store(build(&id.0));
-        state.fidelity_revision.set(store.revision());
-    })
-}
-
 fn short_path(id: &TrackId) -> String {
     id.0.rsplit('/').next().unwrap_or(&id.0).to_owned()
 }
@@ -348,47 +304,6 @@ fn start_probe() -> Headless {
     app
 }
 
-fn node_text(screen: &nsh_testing::Screen, selector: &str) -> Option<String> {
-    let id = screen.id(selector).ok()?;
-    screen
-        .layout_nodes()
-        .into_iter()
-        .find(|node| node.id == id)
-        .and_then(|node| node.text)
-        .map(|text| text.text.text.clone())
-}
-
-fn text_of(app: &Headless, selector: &str) -> String {
-    node_text(app.screen(), selector).unwrap_or_default()
-}
-
-fn wait_text(app: &mut Headless, selector: &str, expected: &str) {
-    let selector = selector.to_owned();
-    let expected = expected.to_owned();
-    let what = format!("{selector} to read {expected:?}");
-    app.wait_until(&what, Duration::from_secs(5), move |screen| {
-        node_text(screen, &selector).as_deref() == Some(expected.as_str())
-    })
-    .unwrap_or_else(|error| panic!("{error}"));
-}
-
-fn read_log(app: &mut Headless, button_id: &str, expected: &str) {
-    if app
-        .screen()
-        .matches(&format!("text:{expected}"))
-        .unwrap_or(false)
-    {
-        return;
-    }
-    app.press(button_id).unwrap();
-    if app.wait_for(&format!("text:{expected}")).is_err() {
-        panic!(
-            "expected probe log {expected:?}, actual {:?}",
-            text_of(app, "id:probe-log")
-        );
-    }
-}
-
 fn read_state(app: &mut Headless) -> String {
     let previous = text_of(app, "id:probe-state");
     let previous_seq = previous
@@ -403,7 +318,7 @@ fn read_state(app: &mut Headless) -> String {
         "the probe state refreshes",
         Duration::from_secs(5),
         move |screen| {
-            node_text(screen, "id:probe-state").is_some_and(|line| line.starts_with(&wanted_owned))
+            id_text(screen, "id:probe-state").is_some_and(|line| line.starts_with(&wanted_owned))
         },
     )
     .unwrap_or_else(|error| panic!("{error}"));
@@ -426,13 +341,6 @@ fn start_probe_and_select_alpha() -> Headless {
     let mut app = start_probe();
     app.press("id:probe-select-alpha").unwrap();
     app
-}
-
-fn open_properties(app: &mut Headless) {
-    if !app.screen().matches("id:inspector").unwrap_or(false) {
-        app.press("id:rail-tab-properties").unwrap();
-        app.wait_for("id:inspector").unwrap();
-    }
 }
 
 fn wait_analyzing(app: &mut Headless) {
@@ -675,71 +583,6 @@ fn properties_fidelity_press_opens_the_report_and_analyzes_only_without_a_curren
 }
 
 // --- Shared focus ring on the Properties `FIDELITY` block -------------------
-
-struct ObservedBorders {
-    colors: [u32; 4],
-    widths: [f32; 4],
-}
-
-type BorderMap = Arc<Mutex<HashMap<NodeId, ObservedBorders>>>;
-
-fn ring_color(palette: Palette) -> u32 {
-    nsh_core::Color::from(palette.focus_ring).0
-}
-
-fn top_border(borders: &BorderMap, id: NodeId) -> u32 {
-    borders
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .get(&id)
-        .map_or(0, |borders| borders.colors[0])
-}
-
-fn top_border_width(borders: &BorderMap, id: NodeId) -> f32 {
-    borders
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .get(&id)
-        .map_or(0.0, |borders| borders.widths[0])
-}
-
-fn border_observer(app: &mut Headless) -> BorderMap {
-    let borders = BorderMap::default();
-    let sink = Arc::clone(&borders);
-    app.observe(move |_step, batch| {
-        let mut map = sink
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        for item in &batch.items {
-            if let MountItem::ViewStyle { id, style } = item {
-                map.insert(
-                    *id,
-                    ObservedBorders {
-                        colors: style.borders.colors.map(|color| color.0),
-                        widths: style.borders.widths.to_array().map(|width| width.0),
-                    },
-                );
-            }
-        }
-    });
-    borders
-}
-
-fn bounds_of(app: &Headless, id: NodeId) -> (f32, f32, f32, f32) {
-    let node = app
-        .screen()
-        .layout_nodes()
-        .into_iter()
-        .find(|node| node.id == id)
-        .expect("the target lays out");
-    let origin = node.bounds.origin;
-    (
-        origin.x.0,
-        origin.y.0,
-        origin.x.0 + node.bounds.size.width.0,
-        origin.y.0 + node.bounds.size.height.0,
-    )
-}
 
 fn tab_until_ring(
     app: &mut Headless,

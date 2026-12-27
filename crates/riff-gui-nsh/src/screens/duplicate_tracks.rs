@@ -234,7 +234,6 @@ fn group_row(state: UiState, focus: Focus, index: usize) -> impl IntoElement {
             && !view.groups.is_empty()
     };
     let selected_a11y = selected;
-    let hover_selected = selected;
     let label = move || {
         state.duplicates.get().groups.get(index).map_or_else(
             || "Duplicate group".to_owned(),
@@ -263,24 +262,7 @@ fn group_row(state: UiState, focus: Focus, index: usize) -> impl IntoElement {
             selected: selected_a11y(),
             ..AccessibilityState::default()
         })
-        .bg(move || {
-            if selected() {
-                palette.get().surface_3
-            } else {
-                transparent_black()
-            }
-        })
-        .hover_wash()
-        .hover(|s| {
-            let selected = hover_selected;
-            s.bg(move || {
-                if selected() {
-                    palette.get().surface_3
-                } else {
-                    palette.get().row_hover
-                }
-            })
-        })
+        .selected_row(palette, selected)
         .on_press(move || {
             state.duplicate_selected.set(index);
             focus.set(Slot::Sidebar(index));

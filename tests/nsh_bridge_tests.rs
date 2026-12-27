@@ -26,22 +26,20 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use crate::{MockRuntime, mock_runtime};
 use crossbeam_channel::{Receiver, unbounded};
 use nsh_base::button;
 use nsh_core::prelude::*;
 use nsh_engine::EngineConfig;
 use nsh_testing::Headless;
-use riff_backend::app::StubThumbnailCache;
 use riff_backend::app::cover_service::ClearCacheOutcome;
 use riff_backend::app::events::BackendEvents;
 use riff_backend::app::fingerprint_service::ClearReport;
-use riff_backend::app::preferences::Preferences;
 use riff_backend::app::replaygain_pass::PassReport;
 use riff_backend::app::state::{LibrarySession, PlaybackQueue, PlaybackSession, PlaybackState};
 use riff_backend::app::store::{FidelityStore, LibraryCounts, LibraryMutationStore, StoreChanged};
 use riff_backend::app::transport::{ChannelTransport, Transport};
 use riff_backend::app::views::SessionViews;
-use riff_backend::composition::AppRuntime;
 use riff_backend::domain::{PlaybackCommand, Track, TrackId};
 use riff_gui_nsh::bridge::{UiModel, install};
 use riff_gui_nsh::screens::library::search;
@@ -51,8 +49,8 @@ use riff_persistence::fidelity::{FidelityStatus, TrackFidelity};
 
 use crate::MutexExt;
 use crate::mocks::{
-    FakeTagEdits, MockLibraryMutationStore, MockLibraryQueryStore, MockPlaylistStore, MockScans,
-    MockSettingsStore, RecordingCovers, RecordingFingerprints, RecordingPasses, SettingsCall,
+    FakeTagEdits, MockLibraryQueryStore, MockPlaylistStore, MockScans, MockSettingsStore,
+    RecordingCovers, RecordingFingerprints, RecordingPasses, SettingsCall,
 };
 use crate::test_utils::create_test_track_with_metadata;
 
@@ -184,12 +182,12 @@ pub(crate) fn BridgeProbeApp() -> impl IntoElement {
     // notices. The triggers below send on them the way the real store and
     // coordinator do.
     let backend_events = Arc::new(Mutex::new(BackendEvents::default()));
-    let (change_tx, change_rx) = unbounded::<StoreChanged>();
+    let (change_tx, notice_tx) = crate::subscribe_backend_events(&backend_events);
 
     // A scratch real store behind the Fidelity trigger: a direct
     // `upsert_fidelity_batch` commits and sends `StoreChanged::Fidelity`
     // onto the same inbox channel the pump drains. Seeding its Track sends
-    // one Library change, drained before the inbox subscribes so the
+    // one Library change, drained before the runtime is built so the
     // readout's revision starts at zero like a settled Library.
     let fidelity_dir = tempfile::tempdir().expect("fidelity scratch dir");
     let mut fidelity_store =
@@ -198,7 +196,7 @@ pub(crate) fn BridgeProbeApp() -> impl IntoElement {
     fidelity_store
         .apply_scan_batch(std::slice::from_ref(&one))
         .expect("the probe track seeds the fidelity store");
-    while change_rx.try_recv().is_ok() {}
+    let _ = backend_events.lock_or_recover().events();
     let fidelity_row = TrackFidelity {
         path: one.id.clone(),
         analysis_version: FIDELITY_ANALYSIS_VERSION,
@@ -210,13 +208,6 @@ pub(crate) fn BridgeProbeApp() -> impl IntoElement {
         computed_at_nanos: 1,
         finding_mask: 1 << 6,
     };
-
-    let (notice_tx, notice_rx) = unbounded::<String>();
-    {
-        let mut f = backend_events.lock_or_recover();
-        f.subscribe_to_backend_changes(change_rx);
-        f.subscribe_playback_notices(notice_rx);
-    }
 
     // The mock stores. The playlist generation handle is shared with the
     // component so its trigger can move it; the settings log is shared so
@@ -263,29 +254,21 @@ pub(crate) fn BridgeProbeApp() -> impl IntoElement {
     let library = Arc::new(Mutex::new(LibrarySession::default()));
     let library_for_flag = Arc::clone(&library);
 
-    let runtime = AppRuntime {
+    let runtime = mock_runtime(MockRuntime {
         playback,
         library,
         backend_events,
         ui_transport: Box::new(ChannelTransport::new(cmd_tx.clone())),
-        tray_transport: ChannelTransport::new(unbounded().0),
-        preferences: Preferences::default(),
         scans: Box::new(scans),
-        quit_flag: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         settings: Box::new(MockSettingsStore::with_shared_calls(settings_log)),
         playlists: Box::new(playlist),
-        library_mutations: Box::new(MockLibraryMutationStore::new()),
-        relocations: Box::new(crate::mocks::MockRelocations::default()),
         session_views: views,
         tag_edits: Box::new(FakeTagEdits::new()),
         passes: Box::new(passes),
         fingerprints: Box::new(fingerprints),
-        fidelity: Arc::new(crate::mocks::RecordingFidelity::default()),
-        fidelity_inspect: Arc::new(crate::mocks::NoopFidelityInspect),
         covers: Box::new(covers),
-        thumbnail_cache: Arc::new(StubThumbnailCache),
-        volume_observer: Arc::new(riff_library::test_support::FakeVolumeObserver::default()),
-    };
+        ..Default::default()
+    });
 
     // The bridge, exactly as the app builds it: model, pump, signal handles.
     let model = stored(UiModel::new(runtime, None));

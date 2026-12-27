@@ -234,6 +234,16 @@ pub(crate) fn toggle_queue_open(model: Stored<UiModel>, state: UiState) {
     }
 }
 
+/// Nudge the volume by `delta`, clamped to the session's 0..=1 range, through
+/// the transport's `set_volume`.
+pub(crate) fn nudge_volume(model: Stored<UiModel>, delta: f32) {
+    model.with(|m| {
+        let mut session = m.rt.playback.lock_or_recover();
+        let next = (session.current_volume + delta).clamp(0.0, 1.0);
+        m.rt.ui_transport.set_volume(&mut session, next);
+    });
+}
+
 /// Spawn the runtime for the app's Application Store. The store path is
 /// resolved once (`crate::store_path`); a store path resolution or
 /// open/migration failure is fatal at startup — logged, and the process

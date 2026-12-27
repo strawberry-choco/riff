@@ -13,7 +13,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, UNIX_EPOCH};
+use std::time::{Duration, UNIX_EPOCH};
 
 use riff_backend::app::library_paths::{Availability, LibraryRootAvailability};
 use riff_backend::app::scan_service::{ScanOutcome, ScanService, ScanTrigger, Scans};
@@ -30,7 +30,7 @@ use riff_library::app::fingerprint_pass::FingerprintPass;
 use riff_library::app::replaygain_pass::{PassCommand, ReplayGainPass};
 use riff_library::app::traits::{
     AudioFingerprinter, FidelityAnalyzer, FidelitySourceStamps, FingerprintOutcome,
-    LoudnessAnalyzer, MetadataReader, RootAvailability, TrackAnalysis, TrackLoudness,
+    LoudnessAnalyzer, RootAvailability, TrackAnalysis, TrackLoudness,
 };
 use riff_library::test_support::{AlwaysAvailable, FakeVolumeObserver};
 use riff_persistence::path_identity::PathIdentityPolicy;
@@ -39,9 +39,11 @@ use riff_persistence::store::{
     RelocationPreviewStore, RelocationRequest, Settings, SettingsStore, StoreChanged,
     TrackListOrder,
 };
-use riff_persistence::track::{METADATA_VERSION, Track, TrackId, TrackMetadata};
+use riff_persistence::track::{METADATA_VERSION, TrackId};
 
 use crate::mocks::MockMetadataReader;
+use crate::track;
+use crate::{NeverRead, poll_until};
 
 const OLD_ROOT: &str = r"M:\music";
 const MOVED_ROOT: &str = r"N:\music";
@@ -108,41 +110,6 @@ fn apply_snapshot(session: &Arc<Mutex<LibrarySession>>, observer: &FakeVolumeObs
         .unwrap()
         .library_paths
         .apply_volume_snapshot(&snapshot, &mut settings);
-}
-
-fn track(path: &str, title: &str) -> Track {
-    Track::fresh_scan(
-        TrackId(path.to_string()),
-        PathBuf::from(path),
-        TrackMetadata {
-            title: Some(title.to_string()),
-            artist: Some("Fixture Artist".to_string()),
-            album: Some("Fixture Album".to_string()),
-            album_artist: Some("Fixture Artist".to_string()),
-            ..TrackMetadata::default()
-        },
-        Some(Duration::from_secs(180)),
-        Some(44_100),
-        Some(2),
-        Some(UNIX_EPOCH + Duration::from_secs(1_600_000_000)),
-    )
-}
-
-fn poll_until(
-    scans: &ScanService,
-    budget: Duration,
-    pred: impl Fn(&[ScanOutcome]) -> bool,
-) -> Vec<ScanOutcome> {
-    let start = Instant::now();
-    let mut outcomes = Vec::new();
-    while start.elapsed() < budget {
-        outcomes.extend(scans.poll());
-        if pred(&outcomes) {
-            return outcomes;
-        }
-        std::thread::sleep(Duration::from_millis(2));
-    }
-    panic!("scan outcomes did not settle within {budget:?}: {outcomes:?}");
 }
 
 fn stop_and_join(stop: &AtomicBool, handle: std::thread::JoinHandle<()>) {
@@ -219,42 +186,6 @@ impl FidelitySourceStamps for FixedFidelityStamps {
             len: 100,
             mtime_nanos: 200,
         })
-    }
-}
-
-/// A scan reader that records any call: a freshness hit must skip the file
-/// entirely, so a post-relocation scan with current metadata version never
-/// reaches it.
-struct NeverRead(Arc<AtomicUsize>);
-
-impl MetadataReader for NeverRead {
-    fn read_all(
-        &self,
-        path: &Path,
-    ) -> Result<
-        (
-            TrackMetadata,
-            Duration,
-            riff_library::domain::CoverSource,
-            riff_library::app::traits::AudioFormatInfo,
-        ),
-        LibraryError,
-    > {
-        self.0.fetch_add(1, Ordering::SeqCst);
-        Err(LibraryError::MetadataRead(format!(
-            "freshness should have skipped {}",
-            path.display()
-        )))
-    }
-
-    fn read_cover_source(
-        &self,
-        _path: &Path,
-    ) -> Result<riff_library::domain::CoverSource, LibraryError> {
-        self.0.fetch_add(1, Ordering::SeqCst);
-        Err(LibraryError::MetadataRead(
-            "freshness should have skipped cover read".to_string(),
-        ))
     }
 }
 

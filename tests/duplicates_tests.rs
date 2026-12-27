@@ -22,6 +22,7 @@ mod tests {
     use riff_infra::audio::fingerprinter::CURRENT_ALGORITHM_VERSION;
     use riff_infra::store::SqliteStore;
     use riff_library::app::decode_lane::DecodeLane;
+    use riff_library::test_support::sequence;
     use riff_persistence::fingerprint::{FingerprintStatus, FingerprintWrite};
     use riff_persistence::track::{Track, TrackId, TrackMetadata};
     use serde_json::Value;
@@ -92,18 +93,6 @@ mod tests {
         store
             .apply_fingerprint_batch(&[write])
             .expect("seed fingerprint");
-    }
-
-    fn seeded_sequence(len: usize, seed: u64) -> Vec<u32> {
-        let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
-        (0..len)
-            .map(|_| {
-                state ^= state << 13;
-                state ^= state >> 7;
-                state ^= state << 17;
-                (state >> 32) as u32
-            })
-            .collect()
     }
 
     /// Commit a ready, unmatched fingerprint row with pre-built compressed
@@ -416,7 +405,7 @@ mod tests {
                     seed_fingerprint(&mut store, &fingerprinter, &corpus.join(source), &dest);
                 }
                 None => {
-                    let raw = seeded_sequence(140, 1000 + i as u64);
+                    let raw = sequence(140, 1000 + i as u64);
                     let blob = fingerprinter.compress_fingerprint(&raw).expect("compress");
                     seed_raw_blob(&mut store, &dest, blob);
                 }
@@ -714,7 +703,7 @@ mod tests {
     fn removing_a_library_path_refreshes_the_core_snapshot_across_a_rescan() {
         let (_dir, mut store) = fresh_store();
         let fingerprinter = ChromaprintFingerprinter::new();
-        let raw = seeded_sequence(140, 41);
+        let raw = sequence(140, 41);
         let blob = fingerprinter.compress_fingerprint(&raw).expect("compress");
         let root_a = PathBuf::from("C:/music/a");
         let root_b = PathBuf::from("C:/music/b");
@@ -821,7 +810,7 @@ mod tests {
     fn clear_library_refreshes_the_core_snapshot_before_a_rescan() {
         let (_dir, mut store) = fresh_store();
         let fingerprinter = ChromaprintFingerprinter::new();
-        let raw = seeded_sequence(140, 42);
+        let raw = sequence(140, 42);
         let blob = fingerprinter.compress_fingerprint(&raw).expect("compress");
         let paths = [
             PathBuf::from("C:/music/a/a1.flac"),
@@ -868,7 +857,7 @@ mod tests {
     fn cancel_before_a_later_matched_partner_keeps_the_pending_track_pending() {
         let (_dir, mut store) = fresh_store();
         let fingerprinter = ChromaprintFingerprinter::new();
-        let raw = seeded_sequence(140, 51);
+        let raw = sequence(140, 51);
         let blob = fingerprinter.compress_fingerprint(&raw).expect("compress");
         let p_path = PathBuf::from("C:/music/a_pending.flac");
         let q_path = PathBuf::from("C:/music/b_matched.flac");
@@ -1038,7 +1027,7 @@ mod tests {
         let count = riff_backend::app::duplicate_detection::MATCH_PAGE_SIZE + 5;
         let mut writes = Vec::with_capacity(count);
         let mut tracks = Vec::with_capacity(count);
-        let copy_raw = seeded_sequence(140, 7);
+        let copy_raw = sequence(140, 7);
         let copy_blob = fingerprinter
             .compress_fingerprint(&copy_raw)
             .expect("compress");
@@ -1059,7 +1048,7 @@ mod tests {
             let blob = if i == 0 || i == count - 1 {
                 copy_blob.clone()
             } else {
-                let raw = seeded_sequence(140, 100 + i as u64);
+                let raw = sequence(140, 100 + i as u64);
                 fingerprinter.compress_fingerprint(&raw).expect("compress")
             };
             writes.push(FingerprintWrite {

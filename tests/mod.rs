@@ -76,10 +76,42 @@ pub use riff_persistence::store::{
     CustomSmartPlaylist, RuleTree, ScanOptions, SmartPlaylistTree, UnreadableRule,
 };
 
+// Names the shared probe helpers in this root use.
+use nsh_base::button;
+use nsh_core::prelude::*;
+use nsh_core::{MountItem, NodeId};
+use nsh_testing::Headless;
+use riff_backend::app::store::TrackFidelity;
+use riff_gui_nsh::bridge::state::UiState;
+use riff_gui_nsh::theme::Palette;
+use std::collections::HashMap;
+
 // Standard-library names referenced unqualified in some suites.
 pub use std::path::PathBuf;
 pub use std::sync::atomic::AtomicBool;
 pub use std::sync::{Arc, Mutex};
+
+/// Subscribe a fresh [`BackendEvents`](riff_backend::app::events::BackendEvents)
+/// inbox to the store-change and playback-notice channels in one lock
+/// acquisition, returning both senders.
+///
+/// The runtime built afterwards drains what the senders push onto these two
+/// channels. Callers bind the senders to the names they use and underscore the
+/// unused ones, keeping the subscription ahead of the runtime's construction.
+#[must_use]
+pub fn subscribe_backend_events(
+    backend_events: &Arc<Mutex<riff_backend::app::events::BackendEvents>>,
+) -> (
+    crossbeam_channel::Sender<riff_backend::app::store::StoreChanged>,
+    crossbeam_channel::Sender<String>,
+) {
+    let (change_tx, change_rx) = crossbeam_channel::unbounded();
+    let (notice_tx, notice_rx) = crossbeam_channel::unbounded();
+    let mut events = backend_events.lock_or_recover();
+    events.subscribe_to_backend_changes(change_rx);
+    events.subscribe_playback_notices(notice_rx);
+    (change_tx, notice_tx)
+}
 
 /// An `Arc<AtomicBool>` stop flag no test ever sets.
 ///
@@ -92,6 +124,160 @@ pub use std::sync::{Arc, Mutex};
 #[must_use]
 pub fn inert_stop_flag() -> Arc<AtomicBool> {
     Arc::new(AtomicBool::new(false))
+}
+
+/// A probe button that shows its `test_id` as its label and runs `on_press`.
+pub fn probe_button(id: &'static str, on_press: impl Fn() + 'static) -> impl IntoElement {
+    button().test_id(id).on_press(on_press).child(text(id))
+}
+
+/// A probe button that seeds `build(&id)` into `store` and bumps the revision.
+pub fn seed_button(
+    state: UiState,
+    store: riff_persistence::test_support::StubFidelityStore,
+    test_id: &'static str,
+    id: TrackId,
+    build: impl Fn(&str) -> TrackFidelity + 'static,
+) -> impl IntoElement {
+    probe_button(test_id, move || {
+        store.store(build(&id.0));
+        state.fidelity_revision.set(store.revision());
+    })
+}
+
+/// Open the Properties pane through its right-rail tab when it is folded.
+pub fn open_properties(app: &mut Headless) {
+    if !app.screen().matches("id:inspector").unwrap_or(false) {
+        app.press("id:rail-tab-properties").unwrap();
+        app.wait_for("id:inspector").unwrap();
+    }
+}
+
+/// Wait for the text view `selector` names to hold `expected`. Selectors do
+/// not match a view against itself after `>>`, so a text view's own copy is
+/// read from its laid-out node rather than searched inside itself.
+pub fn wait_text(app: &mut Headless, selector: &str, expected: &str) {
+    let selector_owned = selector.to_owned();
+    let expected_owned = expected.to_owned();
+    let what = format!("{selector} to read {expected:?}");
+    app.wait_until(&what, std::time::Duration::from_secs(5), move |screen| {
+        id_text(screen, &selector_owned).as_deref() == Some(expected_owned.as_str())
+    })
+    .unwrap_or_else(|error| panic!("{error}"));
+}
+
+/// Wait for any on-screen text view to contain `expected`.
+pub fn wait_screen_text(app: &mut Headless, expected: &str) {
+    let wanted = expected.to_owned();
+    let what = format!("screen text contains {wanted:?}");
+    app.wait_until(&what, std::time::Duration::from_secs(5), move |screen| {
+        screen.texts().iter().any(|text| text.contains(&wanted))
+    })
+    .unwrap_or_else(|error| panic!("{error}"));
+}
+
+/// The text of the view a selector names, read from its laid-out node.
+pub fn id_text(screen: &nsh_testing::Screen, selector: &str) -> Option<String> {
+    let id = screen.id(selector).ok()?;
+    screen
+        .layout_nodes()
+        .into_iter()
+        .find(|node| node.id == id)
+        .and_then(|node| node.text)
+        .map(|text| text.text.text.clone())
+}
+
+/// The text of the view a selector names, or an empty string when absent.
+pub fn text_of(app: &Headless, selector: &str) -> String {
+    id_text(app.screen(), selector).unwrap_or_default()
+}
+
+pub fn read_log(app: &mut Headless, button_id: &str, expected: &str) {
+    if app
+        .screen()
+        .matches(&format!("text:{expected}"))
+        .unwrap_or(false)
+    {
+        return;
+    }
+    app.press(button_id).unwrap();
+    if app.wait_for(&format!("text:{expected}")).is_err() {
+        panic!(
+            "expected probe log {expected:?}, actual {:?}",
+            text_of(app, "id:probe-log")
+        );
+    }
+}
+
+/// The mount's borders, by node: the four colours as `0xRRGGBBAA` and the
+/// four widths in points.
+#[derive(Clone, Copy, Default)]
+pub struct ObservedBorders {
+    colors: [u32; 4],
+    widths: [f32; 4],
+}
+
+pub type BorderMap = Arc<Mutex<HashMap<NodeId, ObservedBorders>>>;
+
+/// The palette's focus ring, packed exactly as the mount reports borders.
+pub fn ring_color(palette: Palette) -> u32 {
+    nsh_core::Color::from(palette.focus_ring).0
+}
+
+pub fn top_border(borders: &BorderMap, id: NodeId) -> u32 {
+    borders
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(&id)
+        .map_or(0, |borders| borders.colors[0])
+}
+
+pub fn top_border_width(borders: &BorderMap, id: NodeId) -> f32 {
+    borders
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(&id)
+        .map_or(0.0, |borders| borders.widths[0])
+}
+
+/// A fresh probe app with the mount-batch border observer attached.
+pub fn border_observer(app: &mut Headless) -> BorderMap {
+    let borders = BorderMap::default();
+    let sink = Arc::clone(&borders);
+    app.observe(move |_step, batch| {
+        let mut map = sink
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for item in &batch.items {
+            if let MountItem::ViewStyle { id, style } = item {
+                map.insert(
+                    *id,
+                    ObservedBorders {
+                        colors: style.borders.colors.map(|color| color.0),
+                        widths: style.borders.widths.to_array().map(|width| width.0),
+                    },
+                );
+            }
+        }
+    });
+    borders
+}
+
+/// The laid-out box of a node as `(left, top, right, bottom)`.
+pub fn bounds_of(app: &Headless, id: NodeId) -> (f32, f32, f32, f32) {
+    let node = app
+        .screen()
+        .layout_nodes()
+        .into_iter()
+        .find(|node| node.id == id)
+        .expect("the target lays out");
+    let origin = node.bounds.origin;
+    (
+        origin.x.0,
+        origin.y.0,
+        origin.x.0 + node.bounds.size.width.0,
+        origin.y.0 + node.bounds.size.height.0,
+    )
 }
 
 /// The two halves every [`riff_library::app::traits::CoverLoader`] fake shares.
@@ -116,6 +302,221 @@ pub fn fake_encode_thumbnail(
 ) -> Result<riff_persistence::thumbnail::EncodedThumbnail, riff_library::app::errors::LibraryError>
 {
     riff_infra::media::cover_loader::encode_thumbnail(cover)
+}
+
+// --- Library-Path fixture builders ----------------------------------------
+
+use riff_backend::app::library_paths::LibraryPaths;
+use riff_backend::app::scan_service::ScanService;
+use riff_backend::app::store::Settings;
+use riff_backend::app::traits::{
+    LibraryPathKind, ObservedVolume, VolumeIdentity, VolumeIdentitySource, VolumeKind,
+    VolumeObserver, VolumeSnapshot,
+};
+use riff_library::test_support::FakeVolumeObserver;
+use riff_persistence::path_identity::PathIdentityPolicy;
+use riff_persistence::store::LibraryPathRecord;
+
+/// A Library Path record with the given id, label, kind, mount, and identity.
+pub(crate) fn base_record(
+    id: &str,
+    label: &str,
+    kind: LibraryPathKind,
+    mount_path: &std::path::Path,
+    identity_source: VolumeIdentitySource,
+    identity_value: Option<&str>,
+) -> LibraryPathRecord {
+    LibraryPathRecord {
+        id: id.to_string(),
+        label: label.to_string(),
+        last_mount_path: mount_path.to_path_buf(),
+        path_in_volume: String::new(),
+        kind,
+        identity_source,
+        identity_value: identity_value.map(str::to_owned),
+        path_policy: PathIdentityPolicy::DEFAULT,
+        last_seen: None,
+        forgotten: false,
+        marker_opt_in: false,
+        label_confirmed: false,
+    }
+}
+
+/// A Local Library Path record.
+pub(crate) fn local_record(
+    id: &str,
+    label: &str,
+    mount_path: &std::path::Path,
+) -> LibraryPathRecord {
+    base_record(
+        id,
+        label,
+        LibraryPathKind::Local,
+        mount_path,
+        VolumeIdentitySource::LocalPath,
+        None,
+    )
+}
+
+/// A Removable Library Path record identified by a stable volume id.
+pub(crate) fn removable_record(
+    id: &str,
+    label: &str,
+    mount_path: &std::path::Path,
+    identity: &str,
+) -> LibraryPathRecord {
+    base_record(
+        id,
+        label,
+        LibraryPathKind::Removable,
+        mount_path,
+        VolumeIdentitySource::StableVolumeId,
+        Some(identity),
+    )
+}
+
+/// A Network Library Path record.
+pub(crate) fn network_record(
+    id: &str,
+    label: &str,
+    mount_path: &std::path::Path,
+    identity: Option<&str>,
+) -> LibraryPathRecord {
+    base_record(
+        id,
+        label,
+        LibraryPathKind::Network,
+        mount_path,
+        VolumeIdentitySource::NetworkIdentity,
+        identity,
+    )
+}
+
+/// An observed volume with an optional label.
+pub(crate) fn volume(
+    mount_path: &std::path::Path,
+    kind: VolumeKind,
+    identity_source: VolumeIdentitySource,
+    identity: &str,
+    label: Option<&str>,
+) -> ObservedVolume {
+    let observed = ObservedVolume::new(
+        mount_path.to_path_buf(),
+        kind,
+        VolumeIdentity::new(identity_source, identity),
+        PathIdentityPolicy::DEFAULT,
+    );
+    match label {
+        Some(label) => observed.with_label(label),
+        None => observed,
+    }
+}
+
+/// An observed Local volume at `mount_path`.
+pub(crate) fn local_volume(mount_path: &std::path::Path) -> ObservedVolume {
+    let identity = mount_path.to_string_lossy().into_owned();
+    volume(
+        mount_path,
+        VolumeKind::Local,
+        VolumeIdentitySource::LocalPath,
+        &identity,
+        None,
+    )
+}
+
+/// An observed Removable volume.
+pub(crate) fn removable_volume(
+    mount_path: &std::path::Path,
+    identity: &str,
+    label: &str,
+) -> ObservedVolume {
+    volume(
+        mount_path,
+        VolumeKind::Removable,
+        VolumeIdentitySource::StableVolumeId,
+        identity,
+        Some(label),
+    )
+}
+
+/// An observed Network volume.
+pub(crate) fn network_volume(mount_path: &std::path::Path, identity: &str) -> ObservedVolume {
+    volume(
+        mount_path,
+        VolumeKind::Network,
+        VolumeIdentitySource::NetworkIdentity,
+        identity,
+        None,
+    )
+}
+
+/// A volume snapshot over `volumes`.
+pub(crate) fn snapshot(volumes: Vec<ObservedVolume>) -> VolumeSnapshot {
+    VolumeSnapshot { volumes }
+}
+
+/// A canonical mount path under `/mnt`.
+pub(crate) fn mount(name: &str) -> PathBuf {
+    std::path::Path::new("/mnt").join(name)
+}
+
+/// Settings hydrating `records` and `watches`.
+pub(crate) fn settings(
+    records: Vec<LibraryPathRecord>,
+    watches: &[(&std::path::Path, WatchState)],
+) -> Settings {
+    Settings {
+        library_path_records: records,
+        library_paths: Vec::new(),
+        watch_states: watches
+            .iter()
+            .map(|(path, state)| (path.to_path_buf(), state.clone()))
+            .collect(),
+        ..Default::default()
+    }
+}
+
+/// A [`LibraryPaths`] wired to the recording watch adapter and a scan front
+/// end whose active set is observable without spawning a worker thread.
+pub(crate) fn watcher_paths() -> (LibraryPaths, mocks::MockFilesystemWatch, ScanService) {
+    let (scans, _worker) = ScanService::new(
+        Box::new(mocks::MockMetadataReader::default()),
+        Box::new(mocks::MockLibraryQueryStore::default()),
+        Box::new(mocks::MockLibraryMutationStore::new()),
+        Arc::new(riff_library::test_support::AlwaysAvailable),
+        Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        inert_stop_flag(),
+        move |_path| Vec::new(),
+    );
+    let watch = mocks::MockFilesystemWatch::default();
+    let mut paths = LibraryPaths::default();
+    paths.install_watcher(Some(Box::new(watch.clone())), scans.clone());
+    (paths, watch, scans)
+}
+
+/// Apply the observer's snapshot to `paths` against a throwaway settings mock.
+pub(crate) fn apply_observer(paths: &mut LibraryPaths, observer: &FakeVolumeObserver) {
+    let mut settings = mocks::MockSettingsStore::default();
+    paths.apply_volume_snapshot(&observer.snapshot(), &mut settings);
+}
+
+/// A scanned Track fixture with fixed metadata, duration, format, and stamp.
+pub(crate) fn track(path: &str, title: &str) -> Track {
+    Track::fresh_scan(
+        TrackId(path.to_string()),
+        PathBuf::from(path),
+        TrackMetadata {
+            title: Some(title.to_string()),
+            artist: Some("Fixture Artist".to_string()),
+            album: Some("Fixture Album".to_string()),
+            album_artist: Some("Fixture Artist".to_string()),
+            ..TrackMetadata::default()
+        },
+        Some(std::time::Duration::from_secs(180)),
+        Some(44_100),
+        Some(2),
+        Some(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000)),
+    )
 }
 
 // Test utilities that can be used across test modules
@@ -2721,6 +3122,10 @@ pub mod mocks {
         fn poll(&self) -> Option<RelocationOutcome> {
             lock_cell(&self.outcomes).pop_front()
         }
+
+        fn block_reason(&self, _draft: &RelocationDraft) -> Option<String> {
+            None
+        }
     }
 
     impl RelocationPreviewStore for MockRelocations {
@@ -3215,6 +3620,148 @@ pub mod mocks {
     }
 }
 
+use riff_backend::app::transport::ChannelTransport;
+use riff_backend::composition::AppRuntime;
+
+/// A default-plus-overrides description of an `AppRuntime` over the test
+/// crate's mock ports. Every field mirrors [`AppRuntime`], with defaults
+/// wired to the same mock ports the runtime tests otherwise spell out by
+/// hand. Pass only the fields a test genuinely varies to
+/// [`mock_runtime`]; the rest come from here.
+///
+/// The defaults deliberately stay inert: a default runtime does nothing on
+/// its own. A test that needs scripted behaviour takes the mock handle it
+/// wants — e.g. `let scans = MockScans::default()` — and passes it in.
+pub struct MockRuntime {
+    pub playback: Arc<Mutex<PlaybackSession>>,
+    pub library: Arc<Mutex<LibrarySession>>,
+    pub backend_events: Arc<Mutex<riff_backend::app::events::BackendEvents>>,
+    pub ui_transport: Box<dyn riff_backend::app::transport::Transport>,
+    pub tray_transport: riff_backend::app::transport::ChannelTransport,
+    pub preferences: riff_backend::app::preferences::Preferences,
+    pub scans: Box<dyn riff_library::app::scan_service::Scans>,
+    pub volume_observer: Arc<dyn riff_backend::app::traits::VolumeObserver>,
+    pub quit_flag: Arc<std::sync::atomic::AtomicBool>,
+    pub settings: Box<dyn riff_backend::app::store::SettingsStore>,
+    pub playlists: Box<dyn riff_backend::app::store::PlaylistStore>,
+    pub library_mutations: Box<dyn riff_backend::app::store::LibraryMutationStore>,
+    pub relocations: Box<dyn riff_backend::app::relocation_service::Relocations>,
+    pub session_views: riff_backend::app::views::SessionViews,
+    pub tag_edits: Box<dyn riff_backend::app::tag_edit_service::TagEdits>,
+    pub passes: Box<dyn riff_backend::app::pass_service::Passes>,
+    pub fingerprints: Box<dyn riff_backend::app::fingerprint_service::Fingerprints>,
+    pub fidelity: Arc<dyn riff_backend::app::fidelity_service::FidelityService>,
+    pub fidelity_inspect:
+        Arc<dyn riff_backend::app::fidelity_inspect_service::FidelityInspectService>,
+    pub covers: Box<dyn riff_library::app::cover_service::Covers>,
+    pub thumbnail_cache: Arc<dyn riff_persistence::thumbnail::ThumbnailCache>,
+}
+
+impl Default for MockRuntime {
+    fn default() -> Self {
+        let query = crate::mocks::MockLibraryQueryStore::default();
+        let playlists = crate::mocks::MockPlaylistStore::default();
+        Self {
+            playback: Arc::new(Mutex::new(PlaybackSession::default())),
+            library: Arc::new(Mutex::new(LibrarySession::default())),
+            backend_events: Arc::new(Mutex::new(
+                riff_backend::app::events::BackendEvents::default(),
+            )),
+            ui_transport: Box::new(ChannelTransport::new(crossbeam_channel::unbounded().0)),
+            tray_transport: riff_backend::app::transport::ChannelTransport::new(
+                crossbeam_channel::unbounded().0,
+            ),
+            preferences: riff_backend::app::preferences::Preferences::default(),
+            scans: Box::new(crate::mocks::MockScans::default()),
+            volume_observer: Arc::new(riff_library::test_support::FakeVolumeObserver::default()),
+            quit_flag: Arc::new(AtomicBool::new(false)),
+            settings: Box::new(crate::mocks::MockSettingsStore::default()),
+            playlists: Box::new(playlists),
+            library_mutations: Box::new(crate::mocks::MockLibraryMutationStore::new()),
+            relocations: Box::new(crate::mocks::MockRelocations::default()),
+            session_views: riff_backend::app::views::SessionViews::new(
+                Box::new(query),
+                Box::new(crate::mocks::MockPlaylistStore::default()),
+                Box::new(riff_persistence::test_support::StubFingerprintQueryStore::empty()),
+                Box::new(riff_persistence::test_support::StubFidelityStore::empty()),
+            ),
+            tag_edits: Box::new(crate::mocks::FakeTagEdits::default()),
+            passes: Box::new(crate::mocks::RecordingPasses::default()),
+            fingerprints: Box::new(crate::mocks::RecordingFingerprints::default()),
+            fidelity: Arc::new(crate::mocks::RecordingFidelity::default()),
+            fidelity_inspect: Arc::new(crate::mocks::NoopFidelityInspect),
+            covers: Box::new(crate::mocks::RecordingCovers::new()),
+            thumbnail_cache: Arc::new(riff_backend::app::StubThumbnailCache),
+        }
+    }
+}
+
+/// Assemble an [`AppRuntime`] from a default-plus-overrides [`MockRuntime`].
+///
+/// This is the one place the test crate names `AppRuntime`'s full field set;
+/// every test site names only the ports it varies:
+///
+/// ```ignore
+/// let runtime = mock_runtime(MockRuntime {
+///     playback,
+///     library,
+///     backend_events,
+///     ui_transport: Box::new(ChannelTransport::new(cmd_tx)),
+///     settings: Box::new(settings_store),
+///     session_views: views,
+///     ..Default::default()
+/// });
+/// ```
+#[must_use]
+pub fn mock_runtime(overrides: MockRuntime) -> AppRuntime {
+    let MockRuntime {
+        playback,
+        library,
+        backend_events,
+        ui_transport,
+        tray_transport,
+        preferences,
+        scans,
+        volume_observer,
+        quit_flag,
+        settings,
+        playlists,
+        library_mutations,
+        relocations,
+        session_views,
+        tag_edits,
+        passes,
+        fingerprints,
+        fidelity,
+        fidelity_inspect,
+        covers,
+        thumbnail_cache,
+    } = overrides;
+    AppRuntime {
+        playback,
+        library,
+        backend_events,
+        ui_transport,
+        tray_transport,
+        preferences,
+        scans,
+        volume_observer,
+        quit_flag,
+        settings,
+        playlists,
+        library_mutations,
+        relocations,
+        session_views,
+        tag_edits,
+        passes,
+        fingerprints,
+        fidelity,
+        fidelity_inspect,
+        covers,
+        thumbnail_cache,
+    }
+}
+
 // --- Minimal trait impls for the no-op UI test mocks -----------------------
 
 impl riff_library::app::scan_service::Scans for crate::mocks::MockScans {
@@ -3277,6 +3824,98 @@ impl riff_library::app::cover_service::Covers for crate::mocks::StubCovers {
     fn poll_cache_clear(&self) -> Option<riff_backend::app::cover_service::ClearCacheOutcome> {
         None
     }
+}
+
+// --- Shared scan and SessionViews harness helpers -------------------------
+
+use crate::mocks::MockLibraryQueryStore;
+use riff_backend::app::scan_service::{ScanOutcome, Scans};
+use riff_backend::app::store::{LibraryQueryStore, StoreGeneration};
+use riff_backend::app::traits::MetadataReader;
+use riff_backend::app::views::SessionViews;
+use riff_library::app::errors::LibraryError;
+use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+
+/// A scan reader that records any call: a freshness hit must skip the file
+/// entirely, so a post-relocation scan with current metadata version never
+/// reaches it.
+pub struct NeverRead(pub Arc<AtomicUsize>);
+
+impl MetadataReader for NeverRead {
+    fn read_all(
+        &self,
+        path: &Path,
+    ) -> Result<
+        (
+            TrackMetadata,
+            Duration,
+            riff_library::domain::CoverSource,
+            riff_library::app::traits::AudioFormatInfo,
+        ),
+        LibraryError,
+    > {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Err(LibraryError::MetadataRead(format!(
+            "freshness should have skipped {}",
+            path.display()
+        )))
+    }
+
+    fn read_cover_source(
+        &self,
+        _path: &Path,
+    ) -> Result<riff_library::domain::CoverSource, LibraryError> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Err(LibraryError::MetadataRead(
+            "freshness should have skipped cover read".to_string(),
+        ))
+    }
+}
+
+/// Poll `scans` until `pred` accepts the collected outcomes or `budget` runs
+/// out, sleeping briefly between polls.
+pub fn poll_until(
+    scans: &ScanService,
+    budget: Duration,
+    pred: impl Fn(&[ScanOutcome]) -> bool,
+) -> Vec<ScanOutcome> {
+    let start = Instant::now();
+    let mut outcomes = Vec::new();
+    while start.elapsed() < budget {
+        outcomes.extend(scans.poll());
+        if pred(&outcomes) {
+            return outcomes;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    panic!("scan outcomes did not settle within {budget:?}: {outcomes:?}");
+}
+
+/// Wire a seam to `mock`; returns the seam, the shared mock cell for
+/// assertions and configuration (lock it to reach the mock's accessors),
+/// and the generation handle read through the widened port from the
+/// double the seam was wired to — the very counter the projections
+/// observe, which stands in for the mutation adapter's bumps.
+pub fn wire(
+    mock: MockLibraryQueryStore,
+) -> (
+    SessionViews,
+    Arc<Mutex<MockLibraryQueryStore>>,
+    StoreGeneration,
+) {
+    let mock = Arc::new(Mutex::new(mock));
+    // The playlist ports are wired but unused by these Library-view
+    // tests; an empty stub stands in for the Playlists section.
+    let views = SessionViews::new(
+        Box::new(Arc::clone(&mock)),
+        Box::new(crate::mocks::MockPlaylistStore::default()),
+        Box::new(riff_persistence::test_support::StubFingerprintQueryStore::empty()),
+        Box::new(riff_persistence::test_support::StubFidelityStore::empty()),
+    );
+    let generation = mock.library_generation();
+    (views, mock, generation)
 }
 
 // Integration test helper functions

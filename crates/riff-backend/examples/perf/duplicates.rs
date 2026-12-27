@@ -83,15 +83,7 @@ const VIEWS_NOTES: &str = "production SqliteStore fixture with 3-copy Duplicate 
 
 /// Deterministic distinct fingerprint sequence for one Track seed.
 fn sequence(seed: u64) -> Vec<u32> {
-    let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
-    (0..MATCH_HASHES)
-        .map(|_| {
-            state ^= state << 13;
-            state ^= state >> 7;
-            state ^= state << 17;
-            (state >> 32) as u32
-        })
-        .collect()
+    riff_library::test_support::sequence(MATCH_HASHES, seed)
 }
 
 /// Build the fixture store once: `count` Tracks seeded as `tracks` rows with

@@ -8,7 +8,6 @@
 //! queued behind a running one is the Settings surface's job to prevent, not
 //! this worker's to interleave.
 
-use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, unbounded};
 use riff_library::app::decode_lane::{DecodeLane, LaneAbort};
 use riff_library::app::replaygain_pass::{PassCommand, PassReport, ReplayGainPass};
 use riff_library::app::traits::{LoudnessAnalyzer, RootAvailability};
@@ -18,6 +17,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::app::MutexExt;
 use crate::app::WORKER_POLL;
+use crate::app::worker_channel::{WorkerChannel, WorkerEndpoint, Workflow, worker_channel};
 
 /// The shared control cells of one library-wide decode worker: the stop lever
 /// that ends the thread, the cancel flag that aborts the pass in flight, and
@@ -88,8 +88,7 @@ pub trait Passes: Send {
 /// The [`Passes`] front end over the channels the worker reads.
 #[derive(Clone)]
 pub struct PassService {
-    request_tx: Sender<PassCommand>,
-    outcome_rx: Receiver<PassReport>,
+    channel: WorkerChannel<PassCommand, PassReport>,
     cancel: Arc<AtomicBool>,
     running: Arc<AtomicBool>,
     progress: Arc<Mutex<(usize, usize)>>,
@@ -97,7 +96,7 @@ pub struct PassService {
 
 impl Passes for PassService {
     fn submit(&self, command: PassCommand) {
-        let _ = self.request_tx.send(command);
+        self.channel.submit(command);
     }
 
     fn cancel(&self) {
@@ -109,7 +108,7 @@ impl Passes for PassService {
     }
 
     fn poll(&self) -> Option<PassReport> {
-        self.outcome_rx.try_recv().ok()
+        self.channel.poll()
     }
 
     fn poll_progress(&self) -> (usize, usize) {
@@ -138,20 +137,17 @@ impl PassService {
             cancel,
             progress,
         } = levers;
-        let (request_tx, request_rx) = unbounded();
-        let (outcome_tx, outcome_rx) = unbounded();
+        let (channel, endpoint) = worker_channel();
         let running = Arc::new(AtomicBool::new(false));
         (
             Self {
-                request_tx,
-                outcome_rx,
+                channel,
                 cancel: Arc::clone(&cancel),
                 running: Arc::clone(&running),
                 progress: Arc::clone(&progress),
             },
             PassWorker {
-                request_rx,
-                outcome_tx,
+                endpoint,
                 cancel,
                 running,
                 progress,
@@ -177,8 +173,7 @@ fn takes_decode_lane(command: &PassCommand) -> bool {
 
 /// The blocking half: drains one pass command at a time to completion.
 pub struct PassWorker {
-    request_rx: Receiver<PassCommand>,
-    outcome_tx: Sender<PassReport>,
+    endpoint: WorkerEndpoint<PassCommand, PassReport>,
     cancel: Arc<AtomicBool>,
     running: Arc<AtomicBool>,
     progress: Arc<Mutex<(usize, usize)>>,
@@ -195,50 +190,75 @@ impl PassWorker {
     /// holds it for the whole run; a targeted Track command does not take
     /// the lane. Waiting for the lane observes stop and cancel, so a pass
     /// cancelled or stopping while it waits returns promptly.
-    pub fn run(mut self) {
-        while !self.stop.load(Ordering::Relaxed) {
-            match self.request_rx.recv_timeout(WORKER_POLL) {
-                Ok(command) => {
-                    // A stop raised while this command waited in the channel
-                    // wins: do not start a pass the shutdown is already
-                    // ending.
-                    if self.stop.load(Ordering::Relaxed) {
-                        break;
-                    }
-                    self.running.store(true, Ordering::Relaxed);
-                    *self.progress.lock_or_recover() = (0, 0);
-                    // A fresh pass starts uncancelled — a cancel that landed
-                    // between submit and start must not eat it.
-                    self.cancel.store(false, Ordering::Relaxed);
-                    let report = if takes_decode_lane(&command) {
-                        let lane = self.decode_lane.clone();
-                        match lane.run_interruptible(&self.stop, &self.cancel, || {
-                            self.pass.run(&command, &self.cancel, |done, total| {
-                                *self.progress.lock_or_recover() = (done, total);
-                            })
-                        }) {
-                            Ok(report) => report,
-                            Err(LaneAbort::Cancelled) => PassReport {
-                                cancelled: true,
-                                ..PassReport::default()
-                            },
-                            Err(LaneAbort::Stopped) => {
-                                self.running.store(false, Ordering::Relaxed);
-                                break;
-                            }
-                        }
-                    } else {
-                        self.pass.run(&command, &self.cancel, |done, total| {
-                            *self.progress.lock_or_recover() = (done, total);
-                        })
-                    };
-                    self.running.store(false, Ordering::Relaxed);
-                    let _ = self.outcome_tx.send(report);
-                }
-                Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => break,
-            }
+    pub fn run(self) {
+        let Self {
+            endpoint,
+            cancel,
+            running,
+            progress,
+            stop,
+            decode_lane,
+            pass,
+        } = self;
+        let mut core = PassWorkerCore {
+            cancel,
+            running,
+            progress,
+            stop: Arc::clone(&stop),
+            decode_lane,
+            pass,
+        };
+        endpoint.serve(&stop, WORKER_POLL, |command| core.handle(command));
+    }
+}
+
+/// The pass-serving state the worker loop drives: one command to completion
+/// and the shared control cells it updates.
+struct PassWorkerCore {
+    cancel: Arc<AtomicBool>,
+    running: Arc<AtomicBool>,
+    progress: Arc<Mutex<(usize, usize)>>,
+    stop: Arc<AtomicBool>,
+    decode_lane: DecodeLane,
+    pass: ReplayGainPass,
+}
+
+impl PassWorkerCore {
+    fn handle(&mut self, command: PassCommand) -> Workflow<PassReport> {
+        // A stop raised while this command waited in the channel wins: do
+        // not start a pass the shutdown is already ending.
+        if self.stop.load(Ordering::Relaxed) {
+            return Workflow::Stop;
         }
+        self.running.store(true, Ordering::Relaxed);
+        *self.progress.lock_or_recover() = (0, 0);
+        // A fresh pass starts uncancelled — a cancel that landed between
+        // submit and start must not eat it.
+        self.cancel.store(false, Ordering::Relaxed);
+        let report = if takes_decode_lane(&command) {
+            let lane = self.decode_lane.clone();
+            match lane.run_interruptible(&self.stop, &self.cancel, || {
+                self.pass.run(&command, &self.cancel, |done, total| {
+                    *self.progress.lock_or_recover() = (done, total);
+                })
+            }) {
+                Ok(report) => report,
+                Err(LaneAbort::Cancelled) => PassReport {
+                    cancelled: true,
+                    ..PassReport::default()
+                },
+                Err(LaneAbort::Stopped) => {
+                    self.running.store(false, Ordering::Relaxed);
+                    return Workflow::Stop;
+                }
+            }
+        } else {
+            self.pass.run(&command, &self.cancel, |done, total| {
+                *self.progress.lock_or_recover() = (done, total);
+            })
+        };
+        self.running.store(false, Ordering::Relaxed);
+        Workflow::Emit(report)
     }
 }
 

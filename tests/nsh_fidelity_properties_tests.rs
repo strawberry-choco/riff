@@ -6,38 +6,32 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use crate::{MockRuntime, mock_runtime};
 use crossbeam_channel::unbounded;
 use nsh_base::button;
 use nsh_core::prelude::*;
 use nsh_engine::EngineConfig;
 use nsh_testing::Headless;
-use riff_backend::app::StubThumbnailCache;
 use riff_backend::app::events::BackendEvents;
 use riff_backend::app::preferences::Preferences;
 use riff_backend::app::state::{BrowserSelection, LibrarySession, PlaybackSession};
 use riff_backend::app::store::{
-    AudioCodec, FidelityFacts, FidelityStatus, IntegrityOutcome, LibraryCounts, StoreChanged,
-    TrackFidelity,
+    AudioCodec, FidelityFacts, FidelityStatus, IntegrityOutcome, LibraryCounts, TrackFidelity,
 };
 use riff_backend::app::transport::ChannelTransport;
 use riff_backend::app::views::SessionViews;
-use riff_backend::composition::AppRuntime;
 use riff_backend::domain::{
     Album, Artist, GenreCount, PlaybackCommand, Track, TrackId, TrackMetadata,
 };
 use riff_gui_nsh::bridge::{UiModel, install};
 use riff_library::app::fidelity::FIDELITY_ANALYSIS_VERSION;
 
-use crate::MutexExt;
-use crate::mocks::{
-    FakeTagEdits, MockLibraryMutationStore, MockLibraryQueryStore, MockPlaylistStore, MockScans,
-    MockSettingsStore, RecordingCovers, RecordingFingerprints, RecordingPasses,
-};
+use crate::mocks::{FakeTagEdits, MockLibraryQueryStore, MockPlaylistStore, MockSettingsStore};
 use crate::nsh_bridge_tests::spawn_command_applier;
+use crate::nsh_fidelity_pane_tests::{base_facts, next_computed_at};
 
 fn probe_track(name: &str, sample_rate: Option<u32>, channels: Option<u16>) -> Track {
     Track::fresh_scan(
@@ -65,37 +59,6 @@ fn probe_tracks() -> (Track, Track) {
     )
 }
 
-fn facts(
-    codec: AudioCodec,
-    sample_rate: u32,
-    channels: u16,
-    bit_depth: Option<u16>,
-    bitrate_bps: Option<u64>,
-    integrity: IntegrityOutcome,
-) -> FidelityFacts {
-    FidelityFacts {
-        codec,
-        sample_rate,
-        channels,
-        bit_depth,
-        bitrate_bps,
-        loudness_lufs: None,
-        true_peak_dbtp: None,
-        sample_peak_dbfs: None,
-        loudness_range_lu: None,
-        plr_lu: None,
-        clipped_samples: 0,
-        clipped_runs: 0,
-        bandwidth_hz: None,
-        edge_db_per_octave: None,
-        dead_zone_share: None,
-        effective_bit_depth: None,
-        expected_frames: None,
-        decoded_frames: 0,
-        integrity,
-    }
-}
-
 fn row(
     id: &TrackId,
     status: FidelityStatus,
@@ -118,15 +81,8 @@ fn row(
     }
 }
 
-/// Each seeded row is newer than every row seeded before it, so a row written
-/// after a targeted submission carries a timestamp newer than its baseline.
-fn next_computed_at() -> i64 {
-    static NEXT: AtomicI64 = AtomicI64::new(1);
-    NEXT.fetch_add(1, Ordering::Relaxed)
-}
-
 fn ready_lossless(id: &TrackId) -> TrackFidelity {
-    let mut facts = facts(
+    let mut facts = base_facts(
         AudioCodec::Flac,
         96_000,
         2,
@@ -143,7 +99,7 @@ fn ready_lossless(id: &TrackId) -> TrackFidelity {
 }
 
 fn ready_lossy(id: &TrackId) -> TrackFidelity {
-    let mut facts = facts(
+    let mut facts = base_facts(
         AudioCodec::Mp3,
         44_100,
         2,
@@ -160,7 +116,7 @@ fn ready_mismatch(id: &TrackId) -> TrackFidelity {
     row(
         id,
         FidelityStatus::Ready,
-        Some(facts(
+        Some(base_facts(
             AudioCodec::Flac,
             48_000,
             1,
@@ -176,7 +132,7 @@ fn silent(id: &TrackId) -> TrackFidelity {
     row(
         id,
         FidelityStatus::Silent,
-        Some(facts(
+        Some(base_facts(
             AudioCodec::Flac,
             44_100,
             2,
@@ -191,7 +147,7 @@ fn silent(id: &TrackId) -> TrackFidelity {
 /// Two findings at once: clipped samples and a checksum mismatch. The Flags
 /// row reads `2 flags` with both sentences in its tooltip.
 fn ready_clipped_mismatch(id: &TrackId) -> TrackFidelity {
-    let mut facts = facts(
+    let mut facts = base_facts(
         AudioCodec::Flac,
         48_000,
         1,
@@ -225,14 +181,7 @@ fn FidelityProbeApp() -> impl IntoElement {
     spawn_command_applier(cmd_rx, Arc::clone(&playback), vec![scanned.id.clone()]);
 
     let backend_events = Arc::new(Mutex::new(BackendEvents::default()));
-    let (_change_tx, change_rx) = unbounded::<StoreChanged>();
-    backend_events
-        .lock_or_recover()
-        .subscribe_to_backend_changes(change_rx);
-    let (_notice_tx, notice_rx) = unbounded::<String>();
-    backend_events
-        .lock_or_recover()
-        .subscribe_playback_notices(notice_rx);
+    let (_change_tx, _notice_tx) = crate::subscribe_backend_events(&backend_events);
 
     let library = Arc::new(Mutex::new(LibrarySession::default()));
     let mut settings_store = MockSettingsStore::default();
@@ -283,29 +232,18 @@ fn FidelityProbeApp() -> impl IntoElement {
         Box::new(store.clone()),
     );
 
-    let runtime = AppRuntime {
+    let runtime = mock_runtime(MockRuntime {
         playback,
         library,
         backend_events,
         ui_transport: Box::new(ChannelTransport::new(cmd_tx)),
-        tray_transport: ChannelTransport::new(unbounded().0),
         preferences,
-        scans: Box::new(MockScans::default()),
-        quit_flag: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         settings: Box::new(settings_store),
         playlists: Box::new(playlist_store),
-        library_mutations: Box::new(MockLibraryMutationStore::new()),
-        relocations: Box::new(crate::mocks::MockRelocations::default()),
         session_views: views,
         tag_edits: Box::new(FakeTagEdits::new()),
-        passes: Box::new(RecordingPasses::default()),
-        fingerprints: Box::new(RecordingFingerprints::default()),
-        fidelity: Arc::new(crate::mocks::RecordingFidelity::default()),
-        fidelity_inspect: Arc::new(crate::mocks::NoopFidelityInspect),
-        covers: Box::new(RecordingCovers::new()),
-        thumbnail_cache: Arc::new(StubThumbnailCache),
-        volume_observer: Arc::new(riff_library::test_support::FakeVolumeObserver::default()),
-    };
+        ..Default::default()
+    });
 
     let model = stored(UiModel::new(runtime, None));
     install(model);

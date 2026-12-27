@@ -12,35 +12,29 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use crate::{MockRuntime, mock_runtime};
 use crossbeam_channel::unbounded;
-use nsh_base::button;
 use nsh_core::NodeId;
 use nsh_core::prelude::*;
 use nsh_engine::EngineConfig;
 use nsh_testing::Headless;
-use riff_backend::app::StubThumbnailCache;
 use riff_backend::app::events::BackendEvents;
 use riff_backend::app::preferences::Preferences;
 use riff_backend::app::state::{LibrarySession, PlaybackSession};
 use riff_backend::app::store::{StoreChanged, TrackFidelity};
 use riff_backend::app::transport::ChannelTransport;
 use riff_backend::app::views::SessionViews;
-use riff_backend::composition::AppRuntime;
 use riff_backend::domain::{PlaybackCommand, Track, TrackId};
-use riff_gui_nsh::bridge::state::UiState;
 use riff_gui_nsh::bridge::{UiModel, install};
 use riff_gui_nsh::theme::type_roles::TypeRole;
 
 use crate::MutexExt;
-use crate::mocks::{
-    FakeTagEdits, MockLibraryMutationStore, MockLibraryQueryStore, MockPlaylistStore, MockScans,
-    MockSettingsStore, NoopFidelityInspect, RecordingCovers, RecordingFidelity,
-    RecordingFingerprints, RecordingPasses,
-};
+use crate::mocks::{FakeTagEdits, MockLibraryQueryStore, MockPlaylistStore, MockSettingsStore};
 use crate::nsh_bridge_tests::spawn_command_applier;
 use crate::nsh_fidelity_pane_tests::{
     failed_row, probe_track, ready_clipped_mismatch, ready_lossless, silent_row, stale_row,
 };
+use crate::{id_text, probe_button, seed_button, wait_text};
 
 /// The probe's flagged rows carry their finding mask set beside the facts —
 /// the store's flagged predicate reads `finding_mask`, so a probe row built
@@ -59,10 +53,6 @@ const BETA: &str = "/music/probe/beta.mp3";
 const CHARLIE: &str = "/music/probe/charlie.wav";
 const DELTA: &str = "/music/probe/delta.flac";
 const ECHO: &str = "/music/probe/echo.mp3";
-
-fn probe_button(id: &'static str, on_press: impl Fn() + 'static) -> impl IntoElement {
-    button().test_id(id).on_press(on_press).child(text(id))
-}
 
 /// The Library mutation port's removal, seen the way the store adapter's
 /// cascading one lands it: the query mock drops the row (its scan batch is
@@ -93,19 +83,6 @@ fn removal_button(
     })
 }
 
-fn seed_button(
-    state: UiState,
-    store: riff_persistence::test_support::StubFidelityStore,
-    test_id: &'static str,
-    id: TrackId,
-    build: impl Fn(&str) -> TrackFidelity + 'static,
-) -> impl IntoElement {
-    probe_button(test_id, move || {
-        store.store(build(&id.0));
-        state.fidelity_revision.set(store.revision());
-    })
-}
-
 /// The probe's one body: the mock runtime (the bridge tests' composition,
 /// with a seeded `StubFidelityStore` handle and the Library query mock
 /// shared behind an `Arc`) under the real shell, plus the buttons a test
@@ -124,14 +101,7 @@ fn probe(library_empty: bool) -> impl IntoElement {
     );
 
     let backend_events = Arc::new(Mutex::new(BackendEvents::default()));
-    let (change_tx, change_rx) = unbounded::<StoreChanged>();
-    backend_events
-        .lock_or_recover()
-        .subscribe_to_backend_changes(change_rx);
-    let (_notice_tx, notice_rx) = unbounded::<String>();
-    backend_events
-        .lock_or_recover()
-        .subscribe_playback_notices(notice_rx);
+    let (change_tx, _notice_tx) = crate::subscribe_backend_events(&backend_events);
 
     let library = Arc::new(Mutex::new(LibrarySession::default()));
     let library_toggle = Arc::clone(&library);
@@ -178,29 +148,18 @@ fn probe(library_empty: bool) -> impl IntoElement {
         Box::new(riff_persistence::test_support::StubFingerprintQueryStore::empty()),
         Box::new(store.clone()),
     );
-    let runtime = AppRuntime {
+    let runtime = mock_runtime(MockRuntime {
         playback,
         library,
         backend_events,
         ui_transport: Box::new(ChannelTransport::new(cmd_tx)),
-        tray_transport: ChannelTransport::new(unbounded().0),
         preferences,
-        scans: Box::new(MockScans::default()),
-        quit_flag: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         settings: Box::new(settings_store),
         playlists: Box::new(playlist_store),
-        library_mutations: Box::new(MockLibraryMutationStore::new()),
-        relocations: Box::new(crate::mocks::MockRelocations::default()),
         session_views: views,
         tag_edits: Box::new(FakeTagEdits::new()),
-        passes: Box::new(RecordingPasses::default()),
-        fingerprints: Box::new(RecordingFingerprints::default()),
-        fidelity: Arc::new(RecordingFidelity::default()),
-        fidelity_inspect: Arc::new(NoopFidelityInspect),
-        covers: Box::new(RecordingCovers::new()),
-        thumbnail_cache: Arc::new(StubThumbnailCache),
-        volume_observer: Arc::new(riff_library::test_support::FakeVolumeObserver::default()),
-    };
+        ..Default::default()
+    });
 
     let model = stored(UiModel::new(runtime, None));
     install(model);
@@ -410,29 +369,6 @@ fn subtree_test_ids(screen: &nsh_testing::Screen, root: NodeId) -> BTreeSet<Stri
         }
     }
     ids
-}
-
-/// Wait for the text view `selector` names to hold `expected`. Selectors do
-/// not match a view against itself after `>>`, so a text view's own copy is
-/// read from its laid-out node rather than searched inside itself.
-fn wait_text(app: &mut Headless, selector: &str, expected: &str) {
-    let selector_owned = selector.to_owned();
-    let expected_owned = expected.to_owned();
-    let what = format!("{selector} to read {expected:?}");
-    app.wait_until(&what, Duration::from_secs(5), move |screen| {
-        id_text(screen, &selector_owned).as_deref() == Some(expected_owned.as_str())
-    })
-    .unwrap_or_else(|error| panic!("{error}"));
-}
-
-fn id_text(screen: &nsh_testing::Screen, selector: &str) -> Option<String> {
-    let id = screen.id(selector).ok()?;
-    screen
-        .layout_nodes()
-        .into_iter()
-        .find(|node| node.id == id)
-        .and_then(|node| node.text)
-        .map(|text| text.text.text.clone())
 }
 
 fn nav_text(app: &mut Headless) -> String {

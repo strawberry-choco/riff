@@ -12,7 +12,6 @@
 //! so only the worker thread can order a clear against an in-flight pass and
 //! no fingerprint for the cleared root commits after the clear.
 
-use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, unbounded};
 use riff_library::app::decode_lane::DecodeLane;
 use riff_library::app::fingerprint_pass::{
     FingerprintPass, FingerprintPassReport, SourceStampFn, file_source_stamp,
@@ -29,6 +28,10 @@ use std::sync::{Arc, Mutex};
 use crate::app::MutexExt;
 use crate::app::WORKER_POLL;
 use crate::app::pass_service::PassWorkerLevers;
+use crate::app::worker_channel::{
+    OutcomeReceiver, OutcomeSender, Received, WorkerChannel, WorkerEndpoint, outcome_pair,
+    worker_channel,
+};
 
 /// Pages one bounded `PRAGMA incremental_vacuum(N)` call reclaims while the
 /// worker clears analysis data: 256 pages (1 MiB at the default 4 KiB page
@@ -103,9 +106,8 @@ pub trait Fingerprints: Send {
 /// The [`Fingerprints`] front end over the channels the worker reads.
 #[derive(Clone)]
 pub struct FingerprintService {
-    request_tx: Sender<FingerprintCommand>,
-    outcome_rx: Receiver<FingerprintPassReport>,
-    clear_rx: Receiver<ClearReport>,
+    channel: WorkerChannel<FingerprintCommand, FingerprintPassReport>,
+    clear_rx: OutcomeReceiver<ClearReport>,
     cancel: Arc<AtomicBool>,
     running: Arc<AtomicBool>,
     progress: Arc<Mutex<(usize, usize)>>,
@@ -137,7 +139,7 @@ pub struct FingerprintServicePorts {
 impl Fingerprints for FingerprintService {
     fn submit(&self, command: FingerprintCommand) {
         let is_clear = matches!(command, FingerprintCommand::ClearAnalysis { .. });
-        let _ = self.request_tx.send(command);
+        self.channel.submit(command);
         if is_clear {
             // A clear queued behind or during a pass stops the pass at its
             // next safe boundary. Sending before raising the lever means the
@@ -156,11 +158,11 @@ impl Fingerprints for FingerprintService {
     }
 
     fn poll(&self) -> Option<FingerprintPassReport> {
-        self.outcome_rx.try_recv().ok()
+        self.channel.poll()
     }
 
     fn poll_clear(&self) -> Option<ClearReport> {
-        self.clear_rx.try_recv().ok()
+        self.clear_rx.poll()
     }
 
     fn poll_progress(&self) -> (usize, usize) {
@@ -204,22 +206,19 @@ impl FingerprintService {
             cancel,
             progress,
         } = levers;
-        let (request_tx, request_rx) = unbounded();
-        let (outcome_tx, outcome_rx) = unbounded();
-        let (clear_tx, clear_rx) = unbounded();
+        let (channel, endpoint) = worker_channel();
+        let (clear_tx, clear_rx) = outcome_pair();
         let running = Arc::new(AtomicBool::new(false));
         (
             Self {
-                request_tx,
-                outcome_rx,
+                channel,
                 clear_rx,
                 cancel: Arc::clone(&cancel),
                 running: Arc::clone(&running),
                 progress: Arc::clone(&progress),
             },
             FingerprintWorker {
-                request_rx,
-                outcome_tx,
+                endpoint,
                 clear_tx,
                 maintenance,
                 cancel,
@@ -243,9 +242,8 @@ impl FingerprintService {
 
 /// The blocking half: drains one command at a time to completion.
 pub struct FingerprintWorker {
-    request_rx: Receiver<FingerprintCommand>,
-    outcome_tx: Sender<FingerprintPassReport>,
-    clear_tx: Sender<ClearReport>,
+    endpoint: WorkerEndpoint<FingerprintCommand, FingerprintPassReport>,
+    clear_tx: OutcomeSender<ClearReport>,
     maintenance: Box<dyn StoreMaintenance + Send>,
     cancel: Arc<AtomicBool>,
     running: Arc<AtomicBool>,
@@ -263,19 +261,39 @@ impl FingerprintWorker {
     /// raises the shared cancel lever so the pass returns at its next Track
     /// or candidate-batch boundary. The clear then executes serially after
     /// the pass has returned, so no pass commit can land after it.
-    pub fn run(mut self) {
+    pub fn run(self) {
+        let Self {
+            endpoint,
+            clear_tx,
+            maintenance,
+            cancel,
+            running,
+            progress,
+            stop,
+            pass,
+        } = self;
+        let mut worker = FingerprintWorkerCore {
+            endpoint: endpoint.clone(),
+            clear_tx,
+            maintenance,
+            cancel,
+            running,
+            progress,
+            stop: Arc::clone(&stop),
+            pass,
+        };
         let mut pending: VecDeque<FingerprintCommand> = VecDeque::new();
-        while !self.stop.load(Ordering::Relaxed) {
+        while !worker.stop.load(Ordering::Relaxed) {
             if pending.is_empty() {
-                match self.request_rx.recv_timeout(WORKER_POLL) {
-                    Ok(command) => pending.push_back(command),
-                    Err(RecvTimeoutError::Timeout) => continue,
-                    Err(RecvTimeoutError::Disconnected) => break,
+                match endpoint.receive(WORKER_POLL) {
+                    Received::Request(command) => pending.push_back(command),
+                    Received::Idle => continue,
+                    Received::Closed => break,
                 }
             }
             // Absorb whatever else queued so a clear is visible before a
             // pass starts.
-            while let Ok(command) = self.request_rx.try_recv() {
+            while let Some(command) = endpoint.try_request() {
                 pending.push_back(command);
             }
             let clear_index = pending
@@ -286,22 +304,22 @@ impl FingerprintWorker {
             };
             // A stop raised while this command waited in the channel wins:
             // do not start work the shutdown is already ending.
-            if self.stop.load(Ordering::Relaxed) {
+            if worker.stop.load(Ordering::Relaxed) {
                 break;
             }
             match command {
                 FingerprintCommand::ClearAnalysis { root } => {
-                    self.cancel.store(false, Ordering::Relaxed);
-                    let report = self.clear_root(&root);
-                    let _ = self.clear_tx.send(report);
+                    worker.cancel.store(false, Ordering::Relaxed);
+                    let report = worker.clear_root(&root);
+                    worker.clear_tx.publish(report);
                 }
                 FingerprintCommand::RunPass => {
                     // Reset the cancel lever before the final drain: a clear
                     // submitted before this reset is already in the channel
                     // and caught by the drain, and one submitted after it
                     // raises the lever after its send so this pass sees it.
-                    self.cancel.store(false, Ordering::Relaxed);
-                    while let Ok(command) = self.request_rx.try_recv() {
+                    worker.cancel.store(false, Ordering::Relaxed);
+                    while let Some(command) = endpoint.try_request() {
                         pending.push_back(command);
                     }
                     if pending
@@ -311,18 +329,33 @@ impl FingerprintWorker {
                         pending.push_front(FingerprintCommand::RunPass);
                         continue;
                     }
-                    self.running.store(true, Ordering::Relaxed);
-                    *self.progress.lock_or_recover() = (0, 0);
-                    let report = self.pass.run(&self.cancel, |done, total| {
-                        *self.progress.lock_or_recover() = (done, total);
+                    worker.running.store(true, Ordering::Relaxed);
+                    *worker.progress.lock_or_recover() = (0, 0);
+                    let report = worker.pass.run(&worker.cancel, |done, total| {
+                        *worker.progress.lock_or_recover() = (done, total);
                     });
-                    self.running.store(false, Ordering::Relaxed);
-                    let _ = self.outcome_tx.send(report);
+                    worker.running.store(false, Ordering::Relaxed);
+                    worker.endpoint.publish(report);
                 }
             }
         }
     }
+}
 
+/// The worker state the Fingerprint queue loop serves: its endpoint, the clear
+/// result channel, the shared control cells, and the pass use case.
+struct FingerprintWorkerCore {
+    endpoint: WorkerEndpoint<FingerprintCommand, FingerprintPassReport>,
+    clear_tx: OutcomeSender<ClearReport>,
+    maintenance: Box<dyn StoreMaintenance + Send>,
+    cancel: Arc<AtomicBool>,
+    running: Arc<AtomicBool>,
+    progress: Arc<Mutex<(usize, usize)>>,
+    stop: Arc<AtomicBool>,
+    pass: FingerprintPass,
+}
+
+impl FingerprintWorkerCore {
     /// Clear one root's generated data and reclaim its freed pages.
     ///
     /// The clear transaction commits first (bumping the fingerprint

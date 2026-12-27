@@ -325,18 +325,7 @@ pub fn block_tracks(tracks: &[BlockingTrack<'_>]) -> Vec<CandidatePair> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn sequence(len: usize, seed: u64) -> Vec<u32> {
-        let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
-        (0..len)
-            .map(|_| {
-                state ^= state << 13;
-                state ^= state >> 7;
-                state ^= state << 17;
-                (state >> 32) as u32
-            })
-            .collect()
-    }
+    use crate::test_support::sequence;
 
     fn track(id: usize, raw: &[u32]) -> BlockingTrack<'_> {
         BlockingTrack {

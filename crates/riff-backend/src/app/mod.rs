@@ -13,6 +13,14 @@ pub mod store;
 pub mod tag_edit_service;
 pub mod traits;
 pub mod views;
+pub mod worker_channel;
+
+/// The shared background-worker channel framing, re-exported for the app
+/// services and the composition root.
+pub use worker_channel::{
+    OutcomeReceiver, OutcomeSender, Received, WorkerChannel, WorkerEndpoint, Workflow,
+    outcome_pair, worker_channel,
+};
 
 /// Re-export library capability from riff-library.
 pub use riff_library::app::{

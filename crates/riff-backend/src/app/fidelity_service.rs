@@ -12,7 +12,6 @@
 //! never takes a session lock, so analysis never blocks session reads or
 //! playback.
 
-use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, unbounded};
 use riff_library::app::decode_lane::{DecodeLane, LaneAbort};
 use riff_library::app::fidelity_pass::{FidelityCommand, FidelityPass, FidelityReport};
 use riff_library::app::traits::{FidelityAnalyzer, FidelitySourceStamps, RootAvailability};
@@ -24,6 +23,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use crate::app::MutexExt;
 use crate::app::WORKER_POLL;
 use crate::app::pass_service::PassWorkerLevers;
+use crate::app::worker_channel::{WorkerChannel, WorkerEndpoint, Workflow, worker_channel};
 
 /// The Fidelity Pass front end: submit a command, cancel, observe queued or
 /// running state and progress, and poll the settled report.
@@ -68,8 +68,7 @@ pub struct FidelityServicePorts {
 /// The [`FidelityService`] front end over the channels the worker reads.
 #[derive(Clone)]
 pub struct FidelityPassService {
-    request_tx: Sender<FidelityCommand>,
-    outcome_rx: Receiver<FidelityReport>,
+    channel: WorkerChannel<FidelityCommand, FidelityReport>,
     cancel: Arc<AtomicBool>,
     outstanding: Arc<AtomicUsize>,
     library_wide_active: Arc<AtomicBool>,
@@ -88,7 +87,7 @@ impl FidelityService for FidelityPassService {
             // targeted command, must not eat this accepted library-wide pass.
             self.cancel.store(false, Ordering::Relaxed);
         }
-        if self.request_tx.send(command).is_err() {
+        if !self.channel.submit_checked(command) {
             self.outstanding.fetch_sub(1, Ordering::SeqCst);
             if library_wide {
                 self.library_wide_active.store(false, Ordering::SeqCst);
@@ -105,7 +104,7 @@ impl FidelityService for FidelityPassService {
     }
 
     fn poll(&self) -> Option<FidelityReport> {
-        self.outcome_rx.try_recv().ok()
+        self.channel.poll()
     }
 
     fn poll_progress(&self) -> (usize, usize) {
@@ -135,22 +134,19 @@ impl FidelityPassService {
             cancel,
             progress,
         } = levers;
-        let (request_tx, request_rx) = unbounded();
-        let (outcome_tx, outcome_rx) = unbounded();
+        let (channel, endpoint) = worker_channel();
         let outstanding = Arc::new(AtomicUsize::new(0));
         let library_wide_active = Arc::new(AtomicBool::new(false));
         (
             Self {
-                request_tx,
-                outcome_rx,
+                channel,
                 cancel: Arc::clone(&cancel),
                 outstanding: Arc::clone(&outstanding),
                 library_wide_active: Arc::clone(&library_wide_active),
                 progress: Arc::clone(&progress),
             },
             FidelityPassWorker {
-                request_rx,
-                outcome_tx,
+                endpoint,
                 cancel,
                 outstanding,
                 library_wide_active,
@@ -171,8 +167,7 @@ impl FidelityPassService {
 
 /// The blocking half: drains one command at a time to completion.
 pub struct FidelityPassWorker {
-    request_rx: Receiver<FidelityCommand>,
-    outcome_tx: Sender<FidelityReport>,
+    endpoint: WorkerEndpoint<FidelityCommand, FidelityReport>,
     cancel: Arc<AtomicBool>,
     outstanding: Arc<AtomicUsize>,
     library_wide_active: Arc<AtomicBool>,
@@ -183,6 +178,45 @@ pub struct FidelityPassWorker {
 }
 
 impl FidelityPassWorker {
+    /// Serve commands until the stop flag is raised or the front end
+    /// disconnects. A stop raised while a command runs wins after that
+    /// command settles: the next queued command never starts.
+    pub fn run(self) {
+        let Self {
+            endpoint,
+            cancel,
+            outstanding,
+            library_wide_active,
+            progress,
+            stop,
+            decode_lane,
+            pass,
+        } = self;
+        let mut worker = FidelityWorkerCore {
+            cancel,
+            outstanding,
+            library_wide_active,
+            progress,
+            stop: Arc::clone(&stop),
+            decode_lane,
+            pass,
+        };
+        endpoint.serve(&stop, WORKER_POLL, |command| worker.handle(command));
+    }
+}
+
+/// The Fidelity pass state the shared worker loop drives.
+struct FidelityWorkerCore {
+    cancel: Arc<AtomicBool>,
+    outstanding: Arc<AtomicUsize>,
+    library_wide_active: Arc<AtomicBool>,
+    progress: Arc<Mutex<(usize, usize)>>,
+    stop: Arc<AtomicBool>,
+    decode_lane: DecodeLane,
+    pass: FidelityPass,
+}
+
+impl FidelityWorkerCore {
     /// Release one command's queue slot and its duplicate guard.
     fn finish_command(&self, library_wide: bool) {
         self.outstanding.fetch_sub(1, Ordering::SeqCst);
@@ -191,56 +225,48 @@ impl FidelityPassWorker {
         }
     }
 
-    /// Serve commands until the stop flag is raised or the front end
-    /// disconnects. A stop raised while a command runs wins after that
-    /// command settles: the next queued command never starts.
+    /// Serve one command to completion. A stop raised while the command
+    /// waited wins after that command settles: the next queued command never
+    /// starts.
     #[allow(clippy::too_many_lines)]
-    pub fn run(self) {
-        while !self.stop.load(Ordering::Relaxed) {
-            match self.request_rx.recv_timeout(WORKER_POLL) {
-                Ok(command) => {
-                    let library_wide = matches!(command, FidelityCommand::LibraryWide { .. });
-                    if self.stop.load(Ordering::Relaxed) {
-                        self.finish_command(library_wide);
-                        break;
-                    }
-                    *self.progress.lock_or_recover() = (0, 0);
-                    let report = if library_wide {
-                        let lane = self.decode_lane.clone();
-                        match lane.run_interruptible(&self.stop, &self.cancel, || {
-                            self.pass.run(&command, &self.cancel, |done, total| {
-                                *self.progress.lock_or_recover() = (done, total);
-                            })
-                        }) {
-                            Ok(report) => report,
-                            Err(LaneAbort::Cancelled) => {
-                                self.cancel.store(false, Ordering::Relaxed);
-                                FidelityReport {
-                                    library_wide: true,
-                                    cancelled: true,
-                                    ..FidelityReport::default()
-                                }
-                            }
-                            Err(LaneAbort::Stopped) => {
-                                self.finish_command(library_wide);
-                                break;
-                            }
-                        }
-                    } else {
-                        self.pass.run(&command, &self.cancel, |done, total| {
-                            *self.progress.lock_or_recover() = (done, total);
-                        })
-                    };
-                    if library_wide {
-                        self.cancel.store(false, Ordering::Relaxed);
-                    }
-                    self.finish_command(library_wide);
-                    let _ = self.outcome_tx.send(report);
-                }
-                Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => break,
-            }
+    fn handle(&mut self, command: FidelityCommand) -> Workflow<FidelityReport> {
+        let library_wide = matches!(command, FidelityCommand::LibraryWide { .. });
+        if self.stop.load(Ordering::Relaxed) {
+            self.finish_command(library_wide);
+            return Workflow::Stop;
         }
+        *self.progress.lock_or_recover() = (0, 0);
+        let report = if library_wide {
+            let lane = self.decode_lane.clone();
+            match lane.run_interruptible(&self.stop, &self.cancel, || {
+                self.pass.run(&command, &self.cancel, |done, total| {
+                    *self.progress.lock_or_recover() = (done, total);
+                })
+            }) {
+                Ok(report) => report,
+                Err(LaneAbort::Cancelled) => {
+                    self.cancel.store(false, Ordering::Relaxed);
+                    FidelityReport {
+                        library_wide: true,
+                        cancelled: true,
+                        ..FidelityReport::default()
+                    }
+                }
+                Err(LaneAbort::Stopped) => {
+                    self.finish_command(library_wide);
+                    return Workflow::Stop;
+                }
+            }
+        } else {
+            self.pass.run(&command, &self.cancel, |done, total| {
+                *self.progress.lock_or_recover() = (done, total);
+            })
+        };
+        if library_wide {
+            self.cancel.store(false, Ordering::Relaxed);
+        }
+        self.finish_command(library_wide);
+        Workflow::Emit(report)
     }
 }
 
@@ -249,6 +275,7 @@ mod tests {
     use super::*;
     use crate::app::pass_service::{PassService, PassServicePorts, Passes};
     use crate::app::state::LibrarySession;
+    use crossbeam_channel::{Receiver, Sender, unbounded};
     use riff_library::app::decode_lane::DecodeLane;
     use riff_library::app::errors::LibraryError;
     use riff_library::app::replaygain_pass::PassCommand;

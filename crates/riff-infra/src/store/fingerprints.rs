@@ -46,10 +46,7 @@ use riff_persistence::track::TrackId;
 use rusqlite::types::Type;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
-use super::sqlite::{
-    PATH_KEY_MEMBERSHIP_SQL, SessionGeneration, SqliteStore, folder_membership_params, now_nanos,
-    store_refusal,
-};
+use super::sqlite::{RootMembership, SessionGeneration, SqliteStore, now_nanos, store_refusal};
 
 /// The metadata projection of `track_fingerprints`: every column except the
 /// compressed `fingerprint` BLOB. Written as a literal macro so the full
@@ -172,17 +169,17 @@ impl FingerprintQueryStore for SqliteStore {
     ) -> Result<Vec<FingerprintMetadata>, StoreError> {
         let root_text = root.to_string_lossy().into_owned();
         self.with_connection(|conn| {
-            let params = folder_membership_params(conn, &root_text)?;
+            let membership = RootMembership::from_store(conn, &root_text)?;
             // The root's Track paths come from the indexed `path_key`
             // membership; `track_fingerprints` has no key column of its own
             // and its primary key is the raw Track path.
             let mut stmt = conn.prepare(&format!(
                 "SELECT {METADATA_COLUMNS} FROM track_fingerprints \
-                 WHERE path IN (SELECT path FROM tracks WHERE {PATH_KEY_MEMBERSHIP_SQL}) \
-                 ORDER BY path"
+                 WHERE path IN (SELECT path FROM tracks WHERE {}) \
+                 ORDER BY path",
+                RootMembership::SQL
             ))?;
-            let rows =
-                stmt.query_map(params![params[0], params[1], params[2]], metadata_from_row)?;
+            let rows = stmt.query_map(membership.params(), metadata_from_row)?;
             rows.collect()
         })
     }
@@ -284,14 +281,15 @@ impl FingerprintMutationStore for SqliteStore {
             |removed| matches!(removed, Ok(count) if *count > 0),
             "failed to clear fingerprint data under a library path",
             |conn| {
-                let params = folder_membership_params(conn, &root_text)?;
+                let membership = RootMembership::from_store(conn, &root_text)?;
                 conn.execute(
                     &format!(
                         "DELETE FROM track_fingerprints WHERE path IN (
-                            SELECT path FROM tracks WHERE {PATH_KEY_MEMBERSHIP_SQL}
-                         )"
+                            SELECT path FROM tracks WHERE {}
+                         )",
+                        RootMembership::SQL
                     ),
-                    params![params[0], params[1], params[2]],
+                    membership.params(),
                 )
             },
         )

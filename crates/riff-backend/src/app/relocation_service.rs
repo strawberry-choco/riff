@@ -15,26 +15,26 @@
 //! taken.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, unbounded};
-
-use riff_persistence::store::{RelocationPreviewStore, RelocationResult};
+use riff_persistence::store::{RelocationPlan, RelocationPreviewStore, RelocationResult};
 
 use crate::app::MutexExt;
 use crate::app::fidelity_service::FidelityService;
 use crate::app::fingerprint_service::Fingerprints;
 use crate::app::library_paths::{
     RelocationDraft, RelocationError, RelocationWork, complete_relocation_preview,
-    relocation_preview_job, validate_relocation_confirmation,
+    confirm_block_reason, relocation_preview_job, validate_relocation_confirmation,
 };
 use crate::app::pass_service::Passes;
 use crate::app::scan_service::Scans;
 use crate::app::state::{LibrarySession, PlaybackSession};
 use crate::app::store::SettingsStore;
+use crate::app::traits::VolumeSnapshot;
+use crate::app::worker_channel::{WorkerChannel, WorkerEndpoint, Workflow, worker_channel};
 
 /// How long the worker waits for a job before re-checking its stop flag, so
 /// shutdown joins promptly.
@@ -102,12 +102,53 @@ pub trait Relocations: Send + Sync {
 
     /// Take the next settled outcome, if one is ready. Non-blocking.
     fn poll(&self) -> Option<RelocationOutcome>;
+
+    /// The concurrent-work gate for `draft`: why confirming it is blocked
+    /// right now, or `None` when nothing is in flight.
+    fn block_reason(&self, draft: &RelocationDraft) -> Option<String>;
+}
+
+/// The live front ends of the other workers and the session snapshot the
+/// relocation concurrent-work gate reads. One value owned by `RelocationService`
+/// and `RelocationWorker`, so the UI and the worker ask the same gate.
+struct RelocationGate {
+    playback: Arc<Mutex<PlaybackSession>>,
+    scans: Box<dyn Scans>,
+    passes: Box<dyn Passes>,
+    fingerprints: Box<dyn Fingerprints>,
+    fidelity: Arc<dyn FidelityService>,
+}
+
+impl RelocationGate {
+    /// Clone the playback session and release its lock. Callers do this
+    /// before taking the Library Session lock, so the two session mutexes are
+    /// never held at once.
+    fn playback_snapshot(&self) -> PlaybackSession {
+        self.playback.lock_or_recover().clone()
+    }
+
+    /// The concurrent-work gate's view over the live front ends and the
+    /// already-cloned `playback` snapshot.
+    fn work<'a>(&'a self, playback: &'a PlaybackSession) -> RelocationWork<'a> {
+        RelocationWork {
+            scans: self.scans.as_ref(),
+            passes: self.passes.as_ref(),
+            fingerprints: self.fingerprints.as_ref(),
+            fidelity: self.fidelity.as_ref(),
+            playback,
+        }
+    }
+
+    fn block_reason(&self, draft: &RelocationDraft) -> Option<String> {
+        let playback = self.playback_snapshot();
+        confirm_block_reason(draft, &self.work(&playback))
+    }
 }
 
 /// The channel front end over the relocation worker.
 pub struct RelocationService {
-    request_tx: Sender<RelocationJob>,
-    outcome_rx: Receiver<RelocationOutcome>,
+    channel: WorkerChannel<RelocationJob, RelocationOutcome>,
+    gate: Arc<Mutex<RelocationGate>>,
 }
 
 impl RelocationService {
@@ -119,23 +160,24 @@ impl RelocationService {
         inputs: RelocationWorkerInputs,
         stop: Arc<AtomicBool>,
     ) -> (Self, RelocationWorker) {
-        let (request_tx, request_rx) = unbounded::<RelocationJob>();
-        let (outcome_tx, outcome_rx) = unbounded::<RelocationOutcome>();
-        let service = Self {
-            request_tx,
-            outcome_rx,
-        };
-        let worker = RelocationWorker {
-            library: inputs.library,
+        let (channel, endpoint) = worker_channel();
+        let gate = Arc::new(Mutex::new(RelocationGate {
             playback: inputs.playback,
-            previews: inputs.previews,
-            settings: inputs.settings,
             scans: inputs.scans,
             passes: inputs.passes,
             fingerprints: inputs.fingerprints,
             fidelity: inputs.fidelity,
-            request_rx,
-            outcome_tx,
+        }));
+        let service = Self {
+            channel,
+            gate: Arc::clone(&gate),
+        };
+        let worker = RelocationWorker {
+            library: inputs.library,
+            previews: inputs.previews,
+            settings: inputs.settings,
+            gate,
+            endpoint,
             stop,
         };
         (service, worker)
@@ -144,17 +186,19 @@ impl RelocationService {
 
 impl Relocations for RelocationService {
     fn request_preview(&self, request: RelocationPreviewRequest) {
-        let _ = self.request_tx.send(RelocationJob::Preview(request));
+        self.channel.submit(RelocationJob::Preview(request));
     }
 
     fn request_confirm(&self, draft: RelocationDraft) {
-        let _ = self
-            .request_tx
-            .send(RelocationJob::Confirm(Box::new(draft)));
+        self.channel.submit(RelocationJob::Confirm(Box::new(draft)));
     }
 
     fn poll(&self) -> Option<RelocationOutcome> {
-        self.outcome_rx.try_recv().ok()
+        self.channel.poll()
+    }
+
+    fn block_reason(&self, draft: &RelocationDraft) -> Option<String> {
+        self.gate.lock_or_recover().block_reason(draft)
     }
 }
 
@@ -186,40 +230,52 @@ pub struct RelocationWorkerInputs {
 /// between jobs and once the request channel disconnects.
 pub struct RelocationWorker {
     library: Arc<Mutex<LibrarySession>>,
-    playback: Arc<Mutex<PlaybackSession>>,
     previews: Box<dyn RelocationPreviewStore>,
     settings: Box<dyn SettingsStore>,
-    scans: Box<dyn Scans>,
-    passes: Box<dyn Passes>,
-    fingerprints: Box<dyn Fingerprints>,
-    fidelity: Arc<dyn FidelityService>,
-    request_rx: Receiver<RelocationJob>,
-    outcome_tx: Sender<RelocationOutcome>,
+    gate: Arc<Mutex<RelocationGate>>,
+    endpoint: WorkerEndpoint<RelocationJob, RelocationOutcome>,
     stop: Arc<AtomicBool>,
 }
 
 impl RelocationWorker {
     /// Run the worker loop until the stop lever is raised or the front-end
     /// handle (and therefore the request sender) is dropped.
-    pub fn run(mut self) {
-        loop {
-            if self.stop.load(Ordering::Relaxed) {
-                break;
-            }
-            match self.request_rx.recv_timeout(WORKER_POLL_SLICE) {
-                Ok(job) => self.handle(job),
-                Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => break,
-            }
-        }
+    pub fn run(self) {
+        let Self {
+            library,
+            previews,
+            settings,
+            gate,
+            endpoint,
+            stop,
+        } = self;
+        let mut core = RelocationCore {
+            library,
+            previews,
+            settings,
+            gate,
+        };
+        endpoint.serve(&stop, WORKER_POLL_SLICE, |job| {
+            Workflow::Emit(core.handle(job))
+        });
     }
+}
 
-    fn handle(&mut self, job: RelocationJob) {
-        let outcome = match job {
+/// The relocation work the worker loop serves: one preview or confirm job,
+/// returning the outcome to publish.
+struct RelocationCore {
+    library: Arc<Mutex<LibrarySession>>,
+    previews: Box<dyn RelocationPreviewStore>,
+    settings: Box<dyn SettingsStore>,
+    gate: Arc<Mutex<RelocationGate>>,
+}
+
+impl RelocationCore {
+    fn handle(&mut self, job: RelocationJob) -> RelocationOutcome {
+        match job {
             RelocationJob::Preview(request) => self.preview(request),
             RelocationJob::Confirm(draft) => self.confirm(*draft),
-        };
-        let _ = self.outcome_tx.send(outcome);
+        }
     }
 
     fn preview(&mut self, request: RelocationPreviewRequest) -> RelocationOutcome {
@@ -249,21 +305,15 @@ impl RelocationWorker {
     }
 
     fn confirm(&mut self, draft: RelocationDraft) -> RelocationOutcome {
-        // Clone the playback session first and release its lock, then take
-        // the Library Session lock only to validate the draft against live
-        // state and the latest applied snapshot; the two session mutexes are
-        // never held at once.
-        let playback = self.playback.lock_or_recover().clone();
+        // The gate guard covers validation only (cheap session and front-end
+        // reads). It is dropped before the Store transaction, so a UI frame
+        // calling `block_reason` never waits on the relocation commit.
         let validated = {
+            let gate = self.gate.lock_or_recover();
+            let playback = gate.playback_snapshot();
+            let work = gate.work(&playback);
             let library = self.library.lock_or_recover();
             let snapshot = library.library_paths.snapshot().clone();
-            let work = RelocationWork {
-                scans: self.scans.as_ref(),
-                passes: self.passes.as_ref(),
-                fingerprints: self.fingerprints.as_ref(),
-                fidelity: self.fidelity.as_ref(),
-                playback: &playback,
-            };
             validate_relocation_confirmation(&library.library_paths, &draft, &work, &snapshot)
                 .map(|plan| (plan, snapshot))
         };
@@ -271,34 +321,74 @@ impl RelocationWorker {
             Ok(pair) => pair,
             Err(error) => return RelocationOutcome::ConfirmFailed { draft, error },
         };
-        // The Store transaction runs with NO session lock held.
-        let result = match self.previews.commit_relocation(&plan) {
-            Ok(result) => result,
-            Err(error) => {
-                return RelocationOutcome::ConfirmFailed {
-                    draft,
-                    error: RelocationError::Store(error),
-                };
-            }
-        };
-        // Re-lock only to apply the session half, then release the lock
-        // before persisting the watch-state / policy records.
-        let (records, watch_states) = {
-            let mut library = self.library.lock_or_recover();
-            library
-                .library_paths
-                .apply_relocation_after_commit_session(&draft, &snapshot)
-        };
-        if let Some(records) = records
-            && let Err(error) = self.settings.save_library_path_records(&records)
-        {
-            tracing::warn!("Failed to save updated Library Path policies: {error}");
+        match commit_relocation_plan(
+            &self.library,
+            self.previews.as_mut(),
+            self.settings.as_mut(),
+            &draft,
+            &plan,
+            &snapshot,
+        ) {
+            Ok(result) => RelocationOutcome::Confirmed { draft, result },
+            Err(error) => RelocationOutcome::ConfirmFailed { draft, error },
         }
-        if let Err(error) = self.settings.save_watch_states(&watch_states) {
-            tracing::warn!("Failed to save watch states: {error}");
-        }
-        RelocationOutcome::Confirmed { draft, result }
     }
+}
+
+/// The one relocation confirm sequence, used by the worker and the tests:
+/// validate the draft against the live session under the Library Session
+/// lock, commit the Store transaction with that lock released, then re-lock
+/// only to apply the session half before persisting the policy records and
+/// watch states outside the lock.
+///
+/// The two session mutexes are never held at once: `work` carries an
+/// already-cloned playback snapshot, so this function takes only the Library
+/// Session lock.
+///
+/// # Errors
+/// Returns [`RelocationError`]; on any error the Store and the Library Path
+/// session state are unchanged.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the confirm sequence manages two channels' worth of handles; callers pass their own"
+)]
+pub fn confirm_relocation(
+    library: &Arc<Mutex<LibrarySession>>,
+    store: &mut dyn RelocationPreviewStore,
+    settings: &mut dyn SettingsStore,
+    draft: &RelocationDraft,
+    work: &RelocationWork<'_>,
+    snapshot: &VolumeSnapshot,
+) -> Result<RelocationResult, RelocationError> {
+    let plan = {
+        let library = library.lock_or_recover();
+        validate_relocation_confirmation(&library.library_paths, draft, work, snapshot)?
+    };
+    commit_relocation_plan(library, store, settings, draft, &plan, snapshot)
+}
+
+/// The post-validation half of a relocation confirm: commit the Store
+/// transaction with NO session lock held, re-lock only to apply the session
+/// half, then persist the watch-state / policy records outside the lock.
+fn commit_relocation_plan(
+    library: &Arc<Mutex<LibrarySession>>,
+    store: &mut dyn RelocationPreviewStore,
+    settings: &mut dyn SettingsStore,
+    draft: &RelocationDraft,
+    plan: &RelocationPlan,
+    snapshot: &VolumeSnapshot,
+) -> Result<RelocationResult, RelocationError> {
+    let result = store
+        .commit_relocation(plan)
+        .map_err(RelocationError::Store)?;
+    let (records, watch_states) = {
+        let mut library = library.lock_or_recover();
+        library
+            .library_paths
+            .apply_relocation_after_commit_session(draft, snapshot)
+    };
+    crate::app::library_paths::persist_snapshot_changes(settings, records, Some(&watch_states));
+    Ok(result)
 }
 
 /// Spawn the worker on its own thread, returning the service front end, the

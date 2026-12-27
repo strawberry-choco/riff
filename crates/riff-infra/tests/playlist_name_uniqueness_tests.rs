@@ -53,20 +53,6 @@ fn seed_smart_playlist(store: &SqliteStore, id: &str, name: &str) {
         .expect("seeding a Custom Smart Playlist row must work");
 }
 
-/// The refusal's reason, or a panic naming what came back instead.
-///
-/// A store refusal has exactly one spelling — [`StoreError::InvalidOperation`]
-/// carrying a human-readable reason — so this also pins "not a new variant,
-/// and not a panic".
-fn refusal_reason<T: std::fmt::Debug>(outcome: Result<T, StoreError>, what: &str) -> String {
-    match outcome {
-        Err(StoreError::InvalidOperation(reason)) => reason,
-        other => {
-            panic!("{what} must be refused as a `StoreError::InvalidOperation`, got {other:?}")
-        }
-    }
-}
-
 /// The names the sidebar actually holds, as one comparable set.
 fn held_names(store: &SqliteStore) -> Vec<String> {
     store
@@ -84,7 +70,7 @@ fn creating_onto_a_name_a_playlist_already_holds_is_refused() {
         .create_playlist("Night Drive", &[])
         .expect("the first row's name is free");
 
-    let reason = refusal_reason(
+    let reason = refusal(
         store.create_playlist("Night Drive", &[]).map(|_| ()),
         "creating a second row under a held name",
     );
@@ -109,7 +95,7 @@ fn renaming_onto_a_name_another_playlist_holds_is_refused() {
         .create_playlist("Wash", &[])
         .expect("a second name is free");
 
-    let reason = refusal_reason(
+    let reason = refusal(
         store.rename_playlist(&other, "Night Drive").map(|_| ()),
         "renaming onto a held name",
     );
@@ -174,7 +160,7 @@ fn creating_onto_a_custom_smart_playlist_name_is_refused() {
     // half of the sidebar arrives by seeding the table directly.
     seed_smart_playlist(&store, "sp-1", "Night Drive");
 
-    let reason = refusal_reason(
+    let reason = refusal(
         store.create_playlist("Night Drive", &[]).map(|_| ()),
         "creating a Playlist under a Custom Smart Playlist's name",
     );
@@ -196,7 +182,7 @@ fn renaming_onto_a_custom_smart_playlist_name_is_refused() {
         .create_playlist("Wash", &[])
         .expect("a free name is creatable");
 
-    let reason = refusal_reason(
+    let reason = refusal(
         store.rename_playlist(&playlist, "Night Drive").map(|_| ()),
         "renaming a Playlist onto a Custom Smart Playlist's name",
     );
@@ -229,7 +215,7 @@ fn the_case_of_a_held_name_is_invisible_to_the_rule() {
     // A Custom Smart Playlist holding the mixed-case spelling refuses the
     // Playlist write that folds DOWN onto it...
     seed_smart_playlist(&store, "sp-1", "Chill Winds");
-    let reason = refusal_reason(
+    let reason = refusal(
         store.create_playlist("chill winds", &[]).map(|_| ()),
         "creating under the lowercase of a held Custom Smart Playlist name",
     );
@@ -263,7 +249,7 @@ fn the_case_of_a_held_name_is_invisible_to_the_rule() {
 fn a_non_latin_name_folds_both_ways_where_sql_lower_cannot() {
     let (_dir, mut store, _changes_rx) = fresh_store();
     seed_smart_playlist(&store, "sp-upper", "РОК");
-    let reason = refusal_reason(
+    let reason = refusal(
         store.create_playlist("рок", &[]).map(|_| ()),
         "creating under the lowercase of a held Cyrillic name",
     );
@@ -305,7 +291,7 @@ fn the_comparison_trims_before_it_folds() {
     );
 
     // The same name with different padding AND a different case is one name.
-    let reason = refusal_reason(
+    let reason = refusal(
         store.create_playlist("  night DRIVE ", &[]).map(|_| ()),
         "creating under a padded, folded twin of a held name",
     );
@@ -314,7 +300,7 @@ fn the_comparison_trims_before_it_folds() {
         "the refusal names the value as it was written, trimmed, got {reason:?}"
     );
 
-    let reason = refusal_reason(
+    let reason = refusal(
         store.rename_playlist(&other, "Night Drive   ").map(|_| ()),
         "renaming onto a padded twin of a held name",
     );
@@ -395,7 +381,7 @@ fn a_refusal_is_one_invalid_operation_and_moves_nothing() {
         ("rename", refused_rename.map(|_| ())),
         ("rename", refused_self.map(|_| ())),
     ] {
-        refusal_reason(outcome, &format!("a {label} onto a held name"));
+        refusal(outcome, &format!("a {label} onto a held name"));
     }
     assert_eq!(
         store.playlist_generation().current(),

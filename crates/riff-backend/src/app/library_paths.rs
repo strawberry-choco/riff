@@ -51,8 +51,7 @@ use riff_persistence::errors::StoreError;
 use riff_persistence::path_identity::PathIdentityPolicy;
 use riff_persistence::store::{
     LibraryMutationStore, LibraryPathRecord, RelocationCollision, RelocationPlan,
-    RelocationPreview, RelocationPreviewStore, RelocationRequest, RelocationResult,
-    library_path_id_for,
+    RelocationPreview, RelocationPreviewStore, RelocationRequest, library_path_id_for,
 };
 use riff_persistence::sync::MutexExt;
 use std::collections::{HashMap, HashSet};
@@ -778,6 +777,49 @@ fn readiness_for_availability(
             detail: detail.clone(),
         },
     }
+}
+
+/// The one owner of the "persist what an observed-snapshot apply changed"
+/// policy: save the updated Library Path records when the apply produced any,
+/// and the Watch State map when the caller asks for it (the relocation
+/// confirm moves a Watch State as well as a record). A save failure is logged
+/// as a warning and never panics; a failing records save does not stop the
+/// watch-state save.
+#[allow(
+    clippy::implicit_hasher,
+    reason = "the SettingsStore port itself takes a std-Hasher HashMap"
+)]
+pub fn persist_snapshot_changes(
+    settings: &mut dyn SettingsStore,
+    records: Option<Vec<LibraryPathRecord>>,
+    watch_states: Option<&HashMap<PathBuf, WatchState>>,
+) {
+    if let Some(records) = records
+        && let Err(error) = settings.save_library_path_records(&records)
+    {
+        tracing::warn!("Failed to save updated Library Path policies: {error}");
+    }
+    if let Some(watch_states) = watch_states
+        && let Err(error) = settings.save_watch_states(watch_states)
+    {
+        tracing::warn!("Failed to save watch states: {error}");
+    }
+}
+
+/// Apply an observed volume snapshot to the live Library Session and persist
+/// whatever the apply changed: the session half runs under the Library
+/// Session lock, the Store saves run after the lock is released. The one
+/// entry point the launch availability pass and the volume poll worker use.
+pub fn apply_and_persist_volume_snapshot(
+    library: &Arc<Mutex<LibrarySession>>,
+    snapshot: &VolumeSnapshot,
+    settings: &mut dyn SettingsStore,
+) {
+    let records = library
+        .lock_or_recover()
+        .library_paths
+        .apply_volume_snapshot_session(snapshot);
+    persist_snapshot_changes(settings, records, None);
 }
 
 /// The registered roots and their session-held facts.
@@ -1667,11 +1709,8 @@ impl LibraryPaths {
         snapshot: &VolumeSnapshot,
         settings: &mut dyn SettingsStore,
     ) {
-        if let Some(records) = self.apply_volume_snapshot_session(snapshot)
-            && let Err(error) = settings.save_library_path_records(&records)
-        {
-            tracing::warn!("Failed to save updated Library Path policies: {error}");
-        }
+        let records = self.apply_volume_snapshot_session(snapshot);
+        persist_snapshot_changes(settings, records, None);
     }
 
     /// The session half of [`Self::apply_volume_snapshot`]: refresh observed
@@ -2101,23 +2140,6 @@ impl LibraryPaths {
         self.bump();
         (records, self.watch_states.clone())
     }
-
-    fn apply_relocation_after_commit(
-        &mut self,
-        draft: &RelocationDraft,
-        snapshot: &VolumeSnapshot,
-        settings: &mut dyn SettingsStore,
-    ) {
-        let (records, watch_states) = self.apply_relocation_after_commit_session(draft, snapshot);
-        if let Some(records) = records
-            && let Err(error) = settings.save_library_path_records(&records)
-        {
-            tracing::warn!("Failed to save updated Library Path policies: {error}");
-        }
-        if let Err(error) = settings.save_watch_states(&watch_states) {
-            tracing::warn!("Failed to save watch states: {error}");
-        }
-    }
 }
 
 // --- Relocation preview and confirmation (ticket 08) -----------------------
@@ -2478,37 +2500,6 @@ pub fn validate_relocation_confirmation(
     ))
 }
 
-/// Confirm `draft`, applying its relocation to the Application Store as one
-/// transaction and then moving the session's Library Path record, readiness,
-/// Watch State, and watcher to the new mount.
-///
-/// Refuses without writing anything when the preview has collisions, the
-/// concurrent-work gate is blocked, the Library Path record or pinned
-/// candidate changed since the preview, or the fresh `snapshot` no longer
-/// shows the same selected volume (identity and path policy) at the
-/// candidate root. The Store additionally re-validates the rewrite set and
-/// counts inside its commit transaction, so a catalog change after the
-/// preview also refuses and leaves every row untouched.
-///
-/// # Errors
-/// Returns [`RelocationError`]; on any error the Store and the Library Path
-/// session state are unchanged.
-pub fn confirm_relocation(
-    paths: &mut LibraryPaths,
-    store: &mut dyn RelocationPreviewStore,
-    settings: &mut dyn SettingsStore,
-    draft: &RelocationDraft,
-    work: &RelocationWork<'_>,
-    snapshot: &VolumeSnapshot,
-) -> Result<RelocationResult, RelocationError> {
-    let plan = validate_relocation_confirmation(paths, draft, work, snapshot)?;
-    let result = store
-        .commit_relocation(&plan)
-        .map_err(RelocationError::Store)?;
-    paths.apply_relocation_after_commit(draft, snapshot, settings);
-    Ok(result)
-}
-
 /// [`RootAvailability`] over the live Library Session for the scan and
 /// analysis workers.
 ///
@@ -2537,5 +2528,151 @@ impl RootAvailability for LibraryRootAvailability {
             .lock_or_recover()
             .library_paths
             .is_path_available(path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// A recording `SettingsStore` that can be switched to fail every save.
+    struct RecordingSettings {
+        saved_records: AtomicUsize,
+        saved_watch_states: AtomicUsize,
+        fail: bool,
+    }
+
+    impl RecordingSettings {
+        fn new(fail: bool) -> Self {
+            Self {
+                saved_records: AtomicUsize::new(0),
+                saved_watch_states: AtomicUsize::new(0),
+                fail,
+            }
+        }
+    }
+
+    impl SettingsStore for RecordingSettings {
+        fn load_settings(&self) -> Result<Settings, StoreError> {
+            Ok(Settings::default())
+        }
+
+        fn save_scalars(
+            &mut self,
+            _scalars: &crate::app::state::ScalarSettings,
+        ) -> Result<(), StoreError> {
+            Ok(())
+        }
+
+        fn save_library_paths(&mut self, _paths: &[PathBuf]) -> Result<(), StoreError> {
+            Ok(())
+        }
+
+        fn save_library_path_records(
+            &mut self,
+            _records: &[LibraryPathRecord],
+        ) -> Result<(), StoreError> {
+            self.saved_records.fetch_add(1, Ordering::Relaxed);
+            if self.fail {
+                return Err(StoreError::InvalidOperation("settings save failed".into()));
+            }
+            Ok(())
+        }
+
+        fn save_watch_states(
+            &mut self,
+            _states: &HashMap<PathBuf, WatchState>,
+        ) -> Result<(), StoreError> {
+            self.saved_watch_states.fetch_add(1, Ordering::Relaxed);
+            if self.fail {
+                return Err(StoreError::InvalidOperation("settings save failed".into()));
+            }
+            Ok(())
+        }
+    }
+
+    fn snapshot_with_policy_change(mount: &Path, policy: PathIdentityPolicy) -> VolumeSnapshot {
+        VolumeSnapshot {
+            volumes: vec![ObservedVolume::new(
+                mount.to_path_buf(),
+                VolumeKind::Local,
+                VolumeIdentity::new(
+                    VolumeIdentitySource::LocalPath,
+                    mount.to_string_lossy().into_owned(),
+                ),
+                policy,
+            )],
+        }
+    }
+
+    fn paths_with_local_record(mount: &Path) -> LibraryPaths {
+        let mut paths = LibraryPaths::default();
+        let mut record = LibraryPathRecord::local(mount.to_path_buf());
+        record.id = "lp-test".to_owned();
+        paths.hydrate(&Settings {
+            library_path_records: vec![record],
+            ..Settings::default()
+        });
+        paths
+    }
+
+    #[test]
+    fn a_policy_change_persists_once_through_the_session_helper() {
+        let mount = PathBuf::from("/mnt/policy-change");
+        let session = Arc::new(Mutex::new(LibrarySession {
+            library_paths: paths_with_local_record(&mount),
+            ..LibrarySession::default()
+        }));
+        let snapshot = snapshot_with_policy_change(
+            &mount,
+            PathIdentityPolicy {
+                case_insensitive: true,
+                unicode_normalizing: false,
+            },
+        );
+        let mut settings = RecordingSettings::new(false);
+        apply_and_persist_volume_snapshot(&session, &snapshot, &mut settings);
+        assert_eq!(settings.saved_records.load(Ordering::Relaxed), 1);
+        assert_eq!(settings.saved_watch_states.load(Ordering::Relaxed), 0);
+        // A second apply of the same snapshot is a no-op: the policy already
+        // matches, so nothing is saved again.
+        apply_and_persist_volume_snapshot(&session, &snapshot, &mut settings);
+        assert_eq!(settings.saved_records.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn a_save_failure_only_warns_and_leaves_the_session_lock_healthy() {
+        let mount = PathBuf::from("/mnt/save-failure");
+        let session = Arc::new(Mutex::new(LibrarySession {
+            library_paths: paths_with_local_record(&mount),
+            ..LibrarySession::default()
+        }));
+        let snapshot = snapshot_with_policy_change(
+            &mount,
+            PathIdentityPolicy {
+                case_insensitive: true,
+                unicode_normalizing: false,
+            },
+        );
+        let store = Mutex::new(RecordingSettings::new(true));
+        {
+            let mut settings = store.lock_or_recover();
+            apply_and_persist_volume_snapshot(&session, &snapshot, &mut *settings);
+            assert_eq!(settings.saved_records.load(Ordering::Relaxed), 1);
+        }
+        // Neither the session lock nor the settings lock was poisoned.
+        assert!(!store.is_poisoned());
+        assert!(!session.is_poisoned());
+        assert!(!session.lock_or_recover().library_paths.records.is_empty());
+    }
+
+    #[test]
+    fn persist_snapshot_changes_saves_records_and_watch_states_once_each() {
+        let mut settings = RecordingSettings::new(false);
+        let watch_states = HashMap::from([(PathBuf::from("/mnt/a"), WatchState::Enabled)]);
+        persist_snapshot_changes(&mut settings, Some(Vec::new()), Some(&watch_states));
+        assert_eq!(settings.saved_records.load(Ordering::Relaxed), 1);
+        assert_eq!(settings.saved_watch_states.load(Ordering::Relaxed), 1);
     }
 }

@@ -10,7 +10,7 @@
 //! takes no analysis lane, never touches the Application Store, and exits when
 //! its stop lever is raised.
 
-use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, bounded, unbounded};
+use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, bounded};
 use riff_library::app::errors::LibraryError;
 use riff_library::infra::ports::FidelityInspector;
 use riff_library::infra::ports::TrackInspection;
@@ -19,6 +19,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::app::MutexExt;
 use crate::app::WORKER_POLL;
+use crate::app::worker_channel::{OutcomeReceiver, OutcomeSender, outcome_pair};
 use crate::domain::TrackId;
 
 /// One completed inspection, tagged with the Track it was requested for.
@@ -48,14 +49,14 @@ pub trait FidelityInspectService: Send + Sync {
 pub struct FidelityInspectHandle {
     pending: Arc<Mutex<Option<TrackId>>>,
     wake_tx: Sender<()>,
-    results: Receiver<FidelityInspectResult>,
+    results: OutcomeReceiver<FidelityInspectResult>,
 }
 
 /// The blocking half: inspects one requested Track at a time.
 pub struct FidelityInspectWorker {
     pending: Arc<Mutex<Option<TrackId>>>,
     wake_rx: Receiver<()>,
-    results_tx: Sender<FidelityInspectResult>,
+    results_tx: OutcomeSender<FidelityInspectResult>,
     inspector: Arc<dyn FidelityInspector>,
     stop: Arc<AtomicBool>,
 }
@@ -68,7 +69,7 @@ impl FidelityInspectHandle {
     ) -> (Self, FidelityInspectWorker) {
         let pending = Arc::new(Mutex::new(None));
         let (wake_tx, wake_rx) = bounded(1);
-        let (results_tx, results) = unbounded();
+        let (results_tx, results) = outcome_pair();
         (
             Self {
                 pending: Arc::clone(&pending),
@@ -95,7 +96,7 @@ impl FidelityInspectService for FidelityInspectHandle {
     }
 
     fn poll(&self) -> Option<FidelityInspectResult> {
-        self.results.try_recv().ok()
+        self.results.poll()
     }
 }
 
@@ -121,7 +122,7 @@ impl FidelityInspectWorker {
                 break;
             }
             let result = inspector.inspect_track(&track_id);
-            let _ = results_tx.send(FidelityInspectResult { track_id, result });
+            results_tx.publish(FidelityInspectResult { track_id, result });
         }
     }
 }
@@ -129,6 +130,7 @@ impl FidelityInspectWorker {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crossbeam_channel::unbounded;
     use riff_library::infra::ports::Spectrogram;
     use std::thread::{self, JoinHandle};
     use std::time::Duration;

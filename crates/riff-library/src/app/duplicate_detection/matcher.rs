@@ -120,19 +120,7 @@ pub fn match_at_offsets(a: &[u32], b: &[u32], offsets: &[i64]) -> Option<Alignme
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Deterministic pseudo-random sub-fingerprints, distinct per index.
-    fn sequence(len: usize, seed: u64) -> Vec<u32> {
-        let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
-        (0..len)
-            .map(|_| {
-                state ^= state << 13;
-                state ^= state >> 7;
-                state ^= state << 17;
-                (state >> 32) as u32
-            })
-            .collect()
-    }
+    use crate::test_support::sequence;
 
     #[test]
     fn identical_sequences_verify_at_offset_zero() {

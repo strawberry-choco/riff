@@ -313,9 +313,9 @@ fn FlaggedEmptyLibraryProbeApp() -> impl IntoElement {
 
 fn desktop(empty: bool) -> EngineConfig {
     let mut config = if empty {
-        EngineConfig::new(nsh_testing::windowed_root::<FlaggedEmptyLibraryProbeApp>())
+        EngineConfig::new(crate::windowed_root::<FlaggedEmptyLibraryProbeApp>())
     } else {
-        EngineConfig::new(nsh_testing::windowed_root::<FlaggedProbeApp>())
+        EngineConfig::new(crate::windowed_root::<FlaggedProbeApp>())
     };
     config.environment.os = nsh_core::platform::Os::Windows;
     // Tall enough for the listing and the probe's button column.

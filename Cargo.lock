@@ -4107,8 +4107,17 @@ dependencies = [
  "nsh-platform-macos",
  "nsh-platform-windows",
  "riff-backend",
+ "riff-i18n",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "riff-i18n"
+version = "0.2.0"
+dependencies = [
+ "nsh-core",
+ "serde_json",
 ]
 
 [[package]]

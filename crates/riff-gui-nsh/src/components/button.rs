@@ -49,12 +49,14 @@ pub enum Density {
 pub fn text(
     palette: Signal<Palette>,
     id: &'static str,
-    label: &'static str,
-    text_label: &'static str,
+    label: impl Into<String>,
+    text_label: impl Into<String>,
     weight: Weight,
     density: Density,
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
+    let label: String = label.into();
+    let text_label: String = text_label.into();
     match density {
         Density::Standard => {
             standard(palette, id, label, text_label, weight, on_press).into_element()
@@ -79,8 +81,8 @@ fn ink(palette: Signal<Palette>, weight: Weight) -> impl Fn() -> Hsla + 'static 
 fn standard(
     palette: Signal<Palette>,
     id: &'static str,
-    label: &'static str,
-    text_label: &'static str,
+    label: String,
+    text_label: String,
     weight: Weight,
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
@@ -124,8 +126,8 @@ fn standard(
 fn compact(
     palette: Signal<Palette>,
     id: &'static str,
-    label: &'static str,
-    text_label: &'static str,
+    label: String,
+    text_label: String,
     weight: Weight,
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
@@ -144,8 +146,8 @@ fn compact(
 fn dense(
     palette: Signal<Palette>,
     id: &'static str,
-    label: &'static str,
-    text_label: &'static str,
+    label: String,
+    text_label: String,
     weight: Weight,
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
@@ -165,8 +167,8 @@ fn dense(
 fn quiet(
     palette: Signal<Palette>,
     id: &'static str,
-    label: &'static str,
-    text_label: &'static str,
+    label: String,
+    text_label: String,
     weight: Weight,
     horizontal: f32,
     on_press: impl Fn() + 'static,

@@ -69,9 +69,15 @@ may_depend_on = ["persistence", "library", "playback", "infra"]
 external_allow = ["crossbeam-channel", "tracing"]
 
 [[layer]]
+name = "i18n"
+crates = ["riff-i18n"]
+may_depend_on = []
+external_allow = ["nsh-core", "serde_json"]
+
+[[layer]]
 name = "frontend"
 crates = ["riff-gui-nsh"]
-may_depend_on = ["backend"]
+may_depend_on = ["backend", "i18n"]
 external_allow = [
     "chrono",
     "color-eyre",
@@ -135,6 +141,11 @@ unsafe = "ratchet"
 
 [[crate]]
 name = "riff-backend"
+deny = ["ast-grep", "cargo-strata"]
+unsafe = "forbid"
+
+[[crate]]
+name = "riff-i18n"
 deny = ["ast-grep", "cargo-strata"]
 unsafe = "forbid"
 

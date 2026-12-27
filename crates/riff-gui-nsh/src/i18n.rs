@@ -1,0 +1,36 @@
+//! Translation rendering for the frontend: typed keys in, the active locale's
+//! text out.
+//!
+//! The dictionaries and locale plumbing live in `riff-i18n`, which only this
+//! crate may import. Screens call [`tr`] (or [`tr_args`]) with a typed
+//! [`Key`](riff_backend::domain::messages::Key) from
+//! `riff_backend::domain::messages`; no raw string literal can reach the
+//! translation lookup.
+
+use std::fmt::Display;
+
+use riff_backend::domain::messages::Key;
+
+pub use riff_i18n::{locale_keys, locales, translations};
+
+/// Render `key` in the app's active locale through nsh's `t!` macro.
+///
+/// Reading this inside a render subscribes to the active locale and the
+/// translations, so a locale change re-renders the view.
+#[must_use]
+pub fn tr(key: impl Into<Key>) -> String {
+    nsh_core::t!(key.into().as_str())
+}
+
+/// Render `key` with its `%{name}` arguments through nsh's lookup.
+///
+/// Uses the same reactive locale lookup and fallback chain as [`tr`].
+#[must_use]
+pub fn tr_args(key: impl Into<Key>, args: &[(&'static str, String)]) -> String {
+    let key = key.into();
+    let args: Vec<(&str, &dyn Display)> = args
+        .iter()
+        .map(|(name, value)| (*name, value as &dyn Display))
+        .collect();
+    nsh_core::i18n::translate(key.as_str(), None, &args)
+}

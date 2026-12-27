@@ -30,6 +30,7 @@ mod app;
 pub mod bridge;
 pub mod components;
 pub use platform::dev_env;
+pub mod i18n;
 pub mod menus;
 mod model;
 pub mod platform;
@@ -38,6 +39,7 @@ pub mod shell;
 pub mod theme;
 
 pub use app::App;
+pub use i18n::translations;
 use nsh_core::prelude::*;
 
 /// The window title, and the name `nsh.json` carries. A scaffold test keeps

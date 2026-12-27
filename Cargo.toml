@@ -7,6 +7,8 @@
 #   * `riff-playback`    — playback capability slice (pure Rust)
 #   * `riff-infra`       — every port implementation + every native dependency
 #   * `riff-backend`     — application API: facade, services, Composition Root
+#   * `riff-i18n`        — compiled translation dictionaries and locale
+#                          plumbing; only the frontend may depend on it
 #   * `riff-gui-nsh`     — the frontend (nsh UI) + the `riff` binary entry
 #                          point: a thin composition over
 #                          `riff_backend::composition::AppRuntime::spawn`. It
@@ -28,6 +30,7 @@ members = [
     "crates/riff-library",
     "crates/riff-infra",
     "crates/riff-backend",
+    "crates/riff-i18n",
     "crates/riff-gui-nsh",
     "tests",
     "tools/arch",

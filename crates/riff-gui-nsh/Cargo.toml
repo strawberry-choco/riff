@@ -3,11 +3,10 @@
 # (ADR 0022).
 #
 # Membership criterion: rendering, input and platform integration on nsh.
-# It names no `riff-gui-*` crate — the theme is ported, not shared. The only
-# `riff-*` edge it may ever name is `riff-backend`, which N3 added below with
-# the first `use riff_backend::` (the bridge); the scaffold test's allowlist
-# already carried that one edge.
-# `tests/scaffold_tests.rs` fails the build if the manifest drifts.
+# It names no `riff-gui-*` crate — the theme is ported, not shared. Its two
+# `riff-*` edges are `riff-backend` (the bridge, N3) and `riff-i18n` (the
+# compiled translation dictionaries). `tests/scaffold_tests.rs` fails the
+# build if the manifest drifts.
 #
 # No `[profile.*]` table here. The workspace owns LTO, codegen-units and
 # strip; cargo ignores a member's profile table and warns about it.
@@ -65,6 +64,11 @@ nsh-engine.workspace = true
 # inbox and the Cover service through it. The same single edge `riff-gui`
 # declares — no feature set to choose between.
 riff-backend = { path = "../riff-backend" }
+
+# The compiled translation dictionaries and locale plumbing. The frontend is
+# its only consumer; strata.toml pins it to the `i18n` layer with no `riff-*`
+# dependencies.
+riff-i18n = { path = "../riff-i18n" }
 
 # Logging. riff's one convention is `tracing`
 # (docs/technical/architecture.md, Logging). nsh logs through `log`, and

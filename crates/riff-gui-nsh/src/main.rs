@@ -75,7 +75,9 @@ fn main() -> impl std::process::Termination {
 
     platform::run_app(
         platform::AppSource::Rust(
-            platform::Root::of::<riff_gui_nsh::App>().tokens(riff_gui_nsh::theme_tokens()),
+            platform::Root::of::<riff_gui_nsh::App>()
+                .tokens(riff_gui_nsh::theme_tokens())
+                .translations(riff_gui_nsh::translations()),
         ),
         platform::AppOptions {
             title: riff_gui_nsh::APP_NAME.to_owned(),

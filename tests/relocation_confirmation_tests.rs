@@ -2349,7 +2349,7 @@ pub(crate) fn RelocationProbeApp() -> impl IntoElement {
 }
 
 fn probe_desktop() -> EngineConfig {
-    let mut config = EngineConfig::new(nsh_testing::windowed_root::<RelocationProbeApp>());
+    let mut config = EngineConfig::new(crate::windowed_root::<RelocationProbeApp>());
     config.environment.os = nsh_core::platform::Os::Windows;
     config.viewport = size(px(1280.0), px(900.0));
     config.clock = nsh_core::time::Clock::manual(SystemTime::now());

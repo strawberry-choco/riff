@@ -410,7 +410,7 @@ fn toast_expiry_readout(state: UiState) -> impl IntoElement {
 }
 
 fn layout_desktop() -> EngineConfig {
-    let mut config = EngineConfig::new(nsh_testing::windowed_root::<LayoutProbeApp>());
+    let mut config = EngineConfig::new(crate::windowed_root::<LayoutProbeApp>());
     config.environment.os = nsh_core::platform::Os::Windows;
     config.viewport = size(px(1280.0), px(800.0));
     config
@@ -710,8 +710,7 @@ fn scan_desktop(root: Root) -> EngineConfig {
 }
 
 fn start_scan_probe() -> Headless {
-    let mut app =
-        Headless::start(scan_desktop(nsh_testing::windowed_root::<ScanProbeApp>())).unwrap();
+    let mut app = Headless::start(scan_desktop(crate::windowed_root::<ScanProbeApp>())).unwrap();
     app.wait_for("id:player-bar").unwrap();
     app
 }
@@ -2296,10 +2295,8 @@ fn up_next_anchors_to_the_stage_and_clamps_at_both_sizes() {
 /// though the scan itself never wrote the signal.
 #[test]
 fn a_completed_scan_refreshes_the_last_scanned_readout() {
-    let mut app = Headless::start(scan_desktop(nsh_testing::windowed_root::<
-        ScanRefreshProbeApp,
-    >()))
-    .unwrap();
+    let mut app =
+        Headless::start(scan_desktop(crate::windowed_root::<ScanRefreshProbeApp>())).unwrap();
     app.wait_for("id:player-bar").unwrap();
     app.press("id:rail-tab-settings").unwrap();
     app.wait_for("id:settings-library").unwrap();

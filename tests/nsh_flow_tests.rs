@@ -471,7 +471,7 @@ pub(crate) fn FlowProbeApp() -> impl IntoElement {
 }
 
 fn flow_desktop() -> EngineConfig {
-    let mut config = EngineConfig::new(nsh_testing::windowed_root::<FlowProbeApp>());
+    let mut config = EngineConfig::new(crate::windowed_root::<FlowProbeApp>());
     config.environment.os = nsh_core::platform::Os::Windows;
     config.viewport = size(px(1280.0), px(800.0));
     config

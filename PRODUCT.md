@@ -63,7 +63,7 @@ Out of scope for v1:
 
 Technical constraints that shape design work:
 
-- Frontend is `riff-gui-nsh` on the nsh UI stack; its only `riff-*` dependency is `riff-backend`. The design system lives in `crates/riff-gui-nsh/src/theme/` with dual-theme tokens (ADR 0004).
+- Frontend is `riff-gui-nsh` on the nsh UI stack; its `riff-*` dependencies are `riff-backend` and `riff-i18n`. The design system lives in `crates/riff-gui-nsh/src/theme/` with dual-theme tokens (ADR 0004).
 - Rust, edition 2024, `rust-version = "1.97"`; clippy warnings are errors; CI enforces fmt, clippy, tests, a link step and warning-free rustdoc.
 - Inter and Lucide are embedded in the binary, so type and icons travel with the executable.
 

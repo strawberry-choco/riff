@@ -25,16 +25,12 @@ use crate::app::store::{LibraryMutationStore, LibraryQueryStore, ReplayGainWrite
 use crate::app::traits::{MetadataWriter, ReplayGainTags, TagEdit};
 use crate::app::worker_channel::{WorkerChannel, WorkerEndpoint, Workflow, worker_channel};
 use crate::domain::{Track, TrackId};
+use riff_persistence::messages::{CommonKey, DetailMessage};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use crate::app::WORKER_POLL;
-
-/// Failure reason reported when the edited Track no longer resolves from the
-/// Application Store (removed mid-edit, or the read failed): nothing is
-/// persisted. Exact wording is product behavior (spec user story 2).
-const TRACK_NO_LONGER_IN_LIBRARY: &str = "Track is no longer in the library";
 
 /// One requested Tag Edit: the Track's identity (its full file path), the
 /// file to write, and the edit itself. Pure application-layer DTO.
@@ -56,16 +52,16 @@ pub struct TagEditRequest {
 
 /// The single combined outcome of one submitted Tag Edit: either the whole
 /// durable change landed (the descriptive file tags and the Store facts), or
-/// it failed with a human-readable reason. A successful file write with a
-/// failed store commit surfaces as [`TagEditOutcome::Failed`], never silent
-/// success.
+/// it failed with a keyed sentence over its opaque detail. A successful file
+/// write with a failed store commit surfaces as [`TagEditOutcome::Failed`],
+/// never silent success.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TagEditOutcome {
     /// The edit persisted: its descriptive file tags and the Store facts.
     Saved,
-    /// Nothing durable happened (or the store commit failed); the reason is
+    /// Nothing durable happened (or the store commit failed); the message is
     /// fit to show in the still-open Tag Edit dialog.
-    Failed { reason: String },
+    Failed { message: DetailMessage },
 }
 
 /// Seam between the UI and the background Tag Edit save flow (ADR 0006):
@@ -188,7 +184,7 @@ fn process(
     {
         tracing::warn!("Tag write failed for {:?}: {e}", request.path);
         return TagEditOutcome::Failed {
-            reason: e.to_string(),
+            message: e.to_detail(),
         };
     }
 
@@ -196,7 +192,7 @@ fn process(
     // Unknown (removed mid-edit, or read failed): nothing to persist.
     let Some(mut track) = resolve_track(library_queries, &request.track_id) else {
         return TagEditOutcome::Failed {
-            reason: TRACK_NO_LONGER_IN_LIBRARY.to_string(),
+            message: DetailMessage::new(CommonKey::TrackNoLongerInLibrary, ""),
         };
     };
 
@@ -215,7 +211,7 @@ fn process(
     if let Err(e) = library_mutations.apply_tag_refresh(&track, replaygain) {
         tracing::error!("Failed to persist tag edit for {:?}: {e}", request.path);
         return TagEditOutcome::Failed {
-            reason: e.to_string(),
+            message: e.to_detail(),
         };
     }
 

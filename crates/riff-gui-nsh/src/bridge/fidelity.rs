@@ -17,6 +17,7 @@ use riff_backend::app::store::FidelityStatus;
 use riff_backend::app::traits::{Spectrogram, TrackInspection};
 use riff_backend::composition::AppRuntime;
 use riff_backend::domain::TrackId;
+use riff_backend::domain::messages::{CommonKey, DetailMessage};
 use std::collections::VecDeque;
 use std::sync::Arc;
 
@@ -486,7 +487,7 @@ pub(crate) fn tick(
                     Err(reason) => {
                         inspect = FidelityInspectView::Failed {
                             track_id: result.track_id,
-                            reason,
+                            message: DetailMessage::new(CommonKey::FidelityError, reason),
                         };
                     }
                 }
@@ -494,7 +495,7 @@ pub(crate) fn tick(
             Err(error) => {
                 inspect = FidelityInspectView::Failed {
                     track_id: result.track_id,
-                    reason: error.to_string(),
+                    message: error.to_detail(),
                 };
             }
         }
@@ -524,10 +525,10 @@ pub(crate) fn tick(
             &analysis,
             FidelityAnalysisView::Pending { track_id, .. } if track_id == &entry.track_id
         ) {
-            if let Some(reason) = &report.first_failure {
+            if let Some(detail) = &report.first_failure {
                 analysis = FidelityAnalysisView::Failed {
                     track_id: entry.track_id.clone(),
-                    reason: reason.clone(),
+                    message: DetailMessage::new(CommonKey::FidelityError, detail.clone()),
                 };
             } else {
                 analysis = FidelityAnalysisView::Idle;

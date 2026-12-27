@@ -4865,6 +4865,7 @@ mod tag_edit_service_tests {
         TagEditOutcome, TagEditRequest, TagEditService, TagEdits,
     };
     use riff_backend::app::traits::TagEdit;
+    use riff_backend::domain::messages::{CommonKey, DetailMessage};
     use riff_library::app::traits::ReplayGainTags;
     use std::collections::HashMap;
     use std::path::PathBuf;
@@ -5043,13 +5044,15 @@ mod tag_edit_service_tests {
         });
 
         match poll_outcome(&h.service) {
-            Some(TagEditOutcome::Failed { reason }) => {
+            Some(TagEditOutcome::Failed { message }) => {
+                assert_eq!(message.key, CommonKey::MetadataWriteError.into());
                 assert!(
-                    reason.contains("permission denied"),
-                    "unexpected failure reason: {reason}"
+                    message.detail.contains("permission denied"),
+                    "unexpected failure detail: {}",
+                    message.detail
                 );
             }
-            other => panic!("expected Failed with a reason, got {other:?}"),
+            other => panic!("expected Failed with a keyed message, got {other:?}"),
         }
 
         // A failed file write must not touch the store at all: no resolve,
@@ -5086,9 +5089,9 @@ mod tag_edit_service_tests {
         assert_eq!(
             poll_outcome(&h.service),
             Some(TagEditOutcome::Failed {
-                reason: "Track is no longer in the library".to_string()
+                message: DetailMessage::new(CommonKey::TrackNoLongerInLibrary, "")
             }),
-            "exact product-wording for an unknown track"
+            "the detail-less key for an unknown track"
         );
 
         // The file write happened and the store WAS consulted, but nothing
@@ -5123,10 +5126,12 @@ mod tag_edit_service_tests {
         });
 
         match poll_outcome(&h.service) {
-            Some(TagEditOutcome::Failed { reason }) => {
+            Some(TagEditOutcome::Failed { message }) => {
+                assert_eq!(message.key, CommonKey::InvalidOperation.into());
                 assert!(
-                    reason.contains("mock tag refresh failure"),
-                    "unexpected failure reason: {reason}"
+                    message.detail.contains("mock tag refresh failure"),
+                    "unexpected failure detail: {}",
+                    message.detail
                 );
             }
             other => panic!("expected Failed despite successful file write, got {other:?}"),
@@ -6862,7 +6867,10 @@ mod playback_coordinator_tests {
         let mut h = harness(&["a.mp3"], Some(0), RepeatMode::None);
 
         h.coordinator
-            .apply_update(PlaybackUpdate::Error("boom".to_string()));
+            .apply_update(PlaybackUpdate::Error(DetailMessage::new(
+                CommonKey::DecodeError,
+                "boom",
+            )));
 
         {
             let locked = h.state.lock_or_recover();
@@ -6872,8 +6880,8 @@ mod playback_coordinator_tests {
         // as a key plus the bare detail.
         assert_eq!(
             h.notice_rx.try_recv(),
-            Ok(DetailMessage::new(CommonKey::PlaybackError, "boom")),
-            "the keyed detail reaches the notice channel"
+            Ok(DetailMessage::new(CommonKey::DecodeError, "boom")),
+            "the keyed detail reaches the notice channel unchanged"
         );
     }
 

@@ -24,6 +24,7 @@ use riff_backend::app::tag_edit_service::TagEditOutcome;
 use riff_backend::app::transport::{ChannelTransport, Transport};
 use riff_backend::app::views::SessionViews;
 use riff_backend::domain::Playlist;
+use riff_backend::domain::messages::{CommonKey, DetailMessage};
 use riff_backend::domain::{
     Album, Combine, Comparison, MatchableField, PlaybackCommand, PlaylistId, RootBox, Rule,
     RuleBox, RuleChild, RuleValue, Track, TrackId,
@@ -394,7 +395,10 @@ pub(crate) fn FlowProbeApp() -> impl IntoElement {
                         .test_id("flow-serve-tag-failed")
                         .on_press(move || {
                             failed_outcomes.serve_outcome(TagEditOutcome::Failed {
-                                reason: "the file is locked".to_owned(),
+                                message: DetailMessage::new(
+                                    CommonKey::MetadataWriteError,
+                                    "the file is locked",
+                                ),
                             });
                         })
                         .child(text("serve tag failed")),

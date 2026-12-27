@@ -15,6 +15,7 @@ use nsh_core::element::{Signal, signal};
 use nsh_core::geometry::Points;
 use riff_backend::app::events::NoticePayload;
 use riff_backend::app::state::TrackSort;
+use riff_backend::domain::messages::DetailMessage;
 use riff_backend::domain::{MatchableField, PlaylistId, Track, TrackId};
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -137,7 +138,7 @@ pub struct RailDrag {
 /// explicit open or Analyze submits a command and holds `Pending` until the
 /// current Passport row lands on `fidelity_revision` or the worker's report
 /// settles. A report that settles with no row (a missing Track or a store
-/// failure) keeps its reason in `Failed`; a stored failed row is read
+/// failure) keeps its keyed message in `Failed`; a stored failed row is read
 /// through the Passport instead.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum FidelityAnalysisView {
@@ -153,14 +154,15 @@ pub enum FidelityAnalysisView {
     },
     Failed {
         track_id: TrackId,
-        reason: String,
+        /// The keyed sentence over the report's opaque detail.
+        message: DetailMessage,
     },
 }
 
 /// How the inspector data for the Fidelity pane's visual parts stands.
 /// `Loading` holds while a request is in flight; `Ready` points at the one
 /// pair of grid and RGBA frame held in the model; `Failed` keeps the
-/// inspector's reason readable while the facts stay above it.
+/// inspector's keyed message readable while the facts stay above it.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum FidelityInspectView {
     #[default]
@@ -173,7 +175,8 @@ pub enum FidelityInspectView {
     },
     Failed {
         track_id: TrackId,
-        reason: String,
+        /// The keyed sentence over the inspector's opaque detail.
+        message: DetailMessage,
     },
 }
 

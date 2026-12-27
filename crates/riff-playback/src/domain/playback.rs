@@ -83,7 +83,8 @@ pub enum PlaybackUpdate {
     PositionChanged(PlaybackPosition),
     TrackChanged(riff_persistence::track::TrackId),
     TrackEnded,
-    Error(String),
+    /// A playback failure as its keyed sentence plus the opaque detail.
+    Error(riff_persistence::messages::DetailMessage),
 }
 
 /// Nanoseconds per second, as `u128` so intermediate products of

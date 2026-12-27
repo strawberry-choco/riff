@@ -97,10 +97,8 @@ impl PlaybackCoordinator {
                 drop(state);
                 self.handle_track_ended();
             }
-            Error(msg) => {
-                let _ = self
-                    .notice_tx
-                    .send(DetailMessage::new(CommonKey::PlaybackError, msg));
+            Error(message) => {
+                let _ = self.notice_tx.send(message);
             }
         }
     }
@@ -133,7 +131,7 @@ impl PlaybackCoordinator {
         if let Err(e) = self.mutations.record_track_played(&current_id, played_at) {
             let _ = self.notice_tx.send(DetailMessage::new(
                 CommonKey::PlaybackHistoryFailed,
-                e.to_string(),
+                e.detail().to_owned(),
             ));
         }
 

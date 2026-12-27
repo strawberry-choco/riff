@@ -20,7 +20,7 @@ use riff_backend::app::store::{FidelityFacts, FidelityStatus, TrackFidelity};
 use riff_backend::app::views::TrackFidelityRead;
 use riff_backend::app::{Finding, finding_sentence};
 use riff_backend::domain::TrackId;
-use riff_backend::domain::messages::{CommonKey, DetailMessage};
+use riff_backend::domain::messages::{CommonKey, DetailMessage, ShellKey};
 
 use crate::bridge::UiModel;
 use crate::bridge::fidelity::{
@@ -267,7 +267,7 @@ fn header(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
         "fidelity-header",
         kind,
         "fidelity-close",
-        "Close Fidelity",
+        ShellKey::InspectorCloseFidelity,
     )
 }
 
@@ -419,7 +419,7 @@ fn silent_rows(facts: &FidelityFacts, source_len: u64, duration: Option<f32>) ->
 fn format_row(facts: &FidelityFacts) -> FidelityRow {
     let value = fidelity_shared::format_facts(facts);
     FidelityRow {
-        label: "Format",
+        label: "Format".to_owned(),
         value,
         muted: false,
         tooltip: "Codec, declared bit depth, lossy bitrate, sample rate and channels.".to_owned(),
@@ -463,7 +463,7 @@ fn peak_to_loudness_row(facts: &FidelityFacts) -> FidelityRow {
 fn clipping_row(facts: &FidelityFacts) -> FidelityRow {
     if !facts.codec.is_lossless() {
         return FidelityRow {
-            label: "Clipping",
+            label: "Clipping".to_owned(),
             value: "Not applicable".to_owned(),
             muted: true,
             tooltip: "Samples at or above full scale and runs of three or more clipped samples; lossless codecs only.".to_owned(),
@@ -480,7 +480,7 @@ fn clipping_row(facts: &FidelityFacts) -> FidelityRow {
         format!("{} runs", facts.clipped_runs)
     };
     FidelityRow {
-        label: "Clipping",
+        label: "Clipping".to_owned(),
         value: format!("{samples}, {runs}"),
         muted: false,
         tooltip: "Samples at or above full scale and runs of three or more clipped samples; lossless codecs only.".to_owned(),
@@ -508,7 +508,7 @@ fn effective_bit_depth_row(facts: &FidelityFacts) -> FidelityRow {
 fn integrity_row(facts: &FidelityFacts) -> FidelityRow {
     let (value, muted) = fidelity_shared::integrity_words(facts.integrity);
     FidelityRow {
-        label: "Integrity",
+        label: "Integrity".to_owned(),
         value: value.to_owned(),
         muted,
         tooltip: "Container checksum result for the decoded audio.".to_owned(),
@@ -519,7 +519,7 @@ fn file_row(source_len: u64, duration: Option<f32>) -> FidelityRow {
     let size = format_bytes(source_len);
     let length = duration.map_or_else(|| "Not measured".to_owned(), time::total);
     FidelityRow {
-        label: "File size and duration",
+        label: "File size and duration".to_owned(),
         value: format!("{size} \u{b7} {length}"),
         muted: false,
         tooltip: "Source file size and decoded audio length.".to_owned(),
@@ -533,13 +533,13 @@ fn measured_row(
 ) -> FidelityRow {
     match value {
         Some(value) => FidelityRow {
-            label,
+            label: label.to_owned(),
             value,
             muted: false,
             tooltip: definition.to_owned(),
         },
         None => FidelityRow {
-            label,
+            label: label.to_owned(),
             value: "Not measured".to_owned(),
             muted: true,
             tooltip: definition.to_owned(),

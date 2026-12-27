@@ -10945,3 +10945,62 @@ fn unchanged_rescan_automatic_pass_updates_status_and_raises_no_toast() {
         "a fresh-only automatic pass updates the status line and raises no toast"
     );
 }
+
+/// The Polish desktop config: the shell probe mounted with a Polish OS
+/// locale and preferred-language list, so the compiled dictionaries drive
+/// every label the production shell paints.
+fn polish_desktop() -> EngineConfig {
+    let mut config = toast_desktop();
+    let locale = nsh_core::platform::Locale::parse("pl-PL").expect("the test locale parses");
+    config.environment.locale = locale;
+    config.environment.locale_settings = nsh_core::platform::LocaleSettings::of(locale);
+    config.environment.locale_settings.languages =
+        nsh_core::platform::Languages::parse(["pl-PL"]).expect("the preferred languages parse");
+    config
+}
+
+/// Wave 1's Polish surface proof: the shell, its sidebar and sort header
+/// (model + components keys) and the Properties inspector render in Polish
+/// while the stable test ids stay where English put them.
+#[test]
+fn a_polish_shell_renders_model_components_and_inspector_in_polish() {
+    let mut app = Headless::start(polish_desktop()).unwrap();
+    app.wait_for("id:player-bar").unwrap();
+
+    // Model: the left rail's tab labels and the Library rows.
+    app.wait_for("label:Biblioteka").unwrap();
+    app.wait_for("label:Inteligentne listy").unwrap();
+    app.wait_for("role:tablist[Wiersze biblioteki]").unwrap();
+    app.wait_for("role:tab[Wszystkie utwory]").unwrap();
+    app.wait_for("id:nav-all-tracks").unwrap();
+
+    // Shell: the player bar's transport and shuffle controls.
+    app.wait_for("label:Poprzedni utwór").unwrap();
+    app.wait_for("label:Przełącz odtwarzanie losowe").unwrap();
+
+    // Components: the sort header's order control.
+    app.wait_for("id:sort-header").unwrap();
+    app.wait_for("label:Sortuj utwory: Nr utworu ↑").unwrap();
+
+    // Model + shell: Settings page rows render in Polish under stable ids.
+    app.press("id:rail-tab-settings").unwrap();
+    app.wait_for("role:tablist[Strony ustawień]").unwrap();
+    app.wait_for("role:tab[Odtwarzanie]").unwrap();
+    app.wait_for("id:settings-page-library").unwrap();
+
+    // Shell: the shortcut sheet's title, groups and actions.
+    app.press("id:shortcuts-open").unwrap();
+    app.wait_for("id:shortcut-sheet").unwrap();
+    app.wait_for("text:Skróty klawiszowe").unwrap();
+    app.wait_for("text:Globalne").unwrap();
+    app.wait_for("text:Pokaż lub ukryj Właściwości").unwrap();
+    app.press_key("escape").unwrap();
+
+    // Shell + inspector: the Properties pane's header, right rail and
+    // placeholder render in Polish on the Settings stage.
+    open_properties(&mut app);
+    app.wait_for("role:tablist[Narzędzia prawe]").unwrap();
+    app.wait_for("id:inspector-kind").unwrap();
+    assert_eq!(text_of(&app, "id:inspector-kind"), "WŁAŚCIWOŚCI");
+    app.wait_for("text:Wybierz utwór").unwrap();
+}

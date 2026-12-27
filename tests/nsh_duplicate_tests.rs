@@ -630,7 +630,8 @@ pub(crate) fn DuplicateProbeApp() -> impl IntoElement {
                         .on_press(move || {
                             open_out.set(format!(
                                 "dup open {} selected {} scope {}",
-                                state.left_tab.get_untracked().label() == "Duplicates",
+                                state.left_tab.get_untracked().label()
+                                    == riff_backend::domain::messages::ModelKey::TabDuplicates,
                                 state.duplicate_selected.get_untracked(),
                                 state
                                     .duplicate_scope

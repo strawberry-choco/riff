@@ -20,10 +20,12 @@ use nsh_core::element::desktop::{MenuItem, popup_menu_at};
 use nsh_core::prelude::*;
 use riff_backend::app::MutexExt;
 use riff_backend::app::state::TrackSort;
+use riff_backend::domain::messages::ComponentsKey;
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
 use crate::components::track_row::RowMode;
+use crate::i18n::{tr, tr_args};
 use crate::model::StageKind;
 use crate::theme::icons::{Icon, icon};
 use crate::theme::motion::MotionWash;
@@ -47,39 +49,39 @@ pub(crate) const TRACK_SORTS: [TrackSort; 10] = [
 /// The label one order carries inside the menu — the egui
 /// `track_sort_item_label`'s shape, one per field.
 #[must_use]
-pub(crate) fn item_label(sort: TrackSort) -> &'static str {
+pub(crate) fn item_label(sort: TrackSort) -> ComponentsKey {
     match sort {
-        TrackSort::NumberAsc => "Track No. \u{2191}",
-        TrackSort::NumberDesc => "Track No. \u{2193}",
-        TrackSort::TitleAsc => "Title A\u{2013}Z",
-        TrackSort::TitleDesc => "Title Z\u{2013}A",
-        TrackSort::ArtistAsc => "Artist A\u{2013}Z",
-        TrackSort::ArtistDesc => "Artist Z\u{2013}A",
-        TrackSort::AlbumAsc => "Album A\u{2013}Z",
-        TrackSort::AlbumDesc => "Album Z\u{2013}A",
-        TrackSort::DurationAsc => "Time \u{2191}",
-        TrackSort::DurationDesc => "Time \u{2193}",
+        TrackSort::NumberAsc => ComponentsKey::SortTrackNumberAsc,
+        TrackSort::NumberDesc => ComponentsKey::SortTrackNumberDesc,
+        TrackSort::TitleAsc => ComponentsKey::SortTitleAsc,
+        TrackSort::TitleDesc => ComponentsKey::SortTitleDesc,
+        TrackSort::ArtistAsc => ComponentsKey::SortArtistAsc,
+        TrackSort::ArtistDesc => ComponentsKey::SortArtistDesc,
+        TrackSort::AlbumAsc => ComponentsKey::SortAlbumAsc,
+        TrackSort::AlbumDesc => ComponentsKey::SortAlbumDesc,
+        TrackSort::DurationAsc => ComponentsKey::SortDurationAsc,
+        TrackSort::DurationDesc => ComponentsKey::SortDurationDesc,
     }
 }
 
 /// The file order's short label — the egui `track_sort_button_label`, shown
 /// in the leading cell when no column of the listing can carry that order.
 #[must_use]
-fn file_order_label(sort: TrackSort) -> &'static str {
+fn file_order_label(sort: TrackSort) -> ComponentsKey {
     match sort {
-        TrackSort::NumberDesc => "# \u{2193}",
-        _ => "# \u{2191}",
+        TrackSort::NumberDesc => ComponentsKey::SortFileOrderDesc,
+        _ => ComponentsKey::SortFileOrderAsc,
     }
 }
 
 /// The order one entity column stands in, as the egui `sort_button` wrote
 /// it: the direction the rows are in, and the words the click promises.
 #[must_use]
-pub(crate) fn entity_label(desc: bool) -> (&'static str, &'static str) {
+pub(crate) fn entity_label(desc: bool) -> (ComponentsKey, ComponentsKey) {
     if desc {
-        ("Z\u{2013}A", "Sort A to Z")
+        (ComponentsKey::SortDirectionZa, ComponentsKey::SortTooltipAz)
     } else {
-        ("A\u{2013}Z", "Sort Z to A")
+        (ComponentsKey::SortDirectionAz, ComponentsKey::SortTooltipZa)
     }
 }
 
@@ -123,12 +125,12 @@ pub fn entity_sort_bar(
                     .py(px(tokens::SPACE_XS))
                     .rounded(px(tokens::RADIUS_SM))
                     .test_id("entity-sort")
-                    .label(move || entity_label(desc()).1)
+                    .label(move || tr(entity_label(desc()).1))
                     .hover_wash()
                     .hover(|s| s.bg(move || palette.get().row_hover))
                     .on_press(move || toggle_entity_sort(model, root))
                     .child(
-                        text(move || entity_label(desc()).0)
+                        text(move || tr(entity_label(desc()).0))
                             .role_label()
                             .text_color(move || palette.get().ink_3)
                             .test_id("entity-sort-label"),
@@ -205,24 +207,24 @@ impl SortField {
     }
 
     /// The word the column's header shows.
-    fn label(self) -> &'static str {
+    fn label(self) -> ComponentsKey {
         match self {
-            Self::Number => "#",
-            Self::Title => "Title",
-            Self::Artist => "Artist",
-            Self::Album => "Album",
-            Self::Duration => "Time",
+            Self::Number => ComponentsKey::SortColumnNumber,
+            Self::Title => ComponentsKey::SortColumnTitle,
+            Self::Artist => ComponentsKey::SortColumnArtist,
+            Self::Album => ComponentsKey::SortColumnAlbum,
+            Self::Duration => ComponentsKey::SortColumnTime,
         }
     }
 
     /// The field's name in the accessible label of its press target.
-    fn name(self) -> &'static str {
+    fn name(self) -> ComponentsKey {
         match self {
-            Self::Number => "track number",
-            Self::Title => "title",
-            Self::Artist => "artist",
-            Self::Album => "album",
-            Self::Duration => "time",
+            Self::Number => ComponentsKey::SortFieldTrackNumber,
+            Self::Title => ComponentsKey::SortFieldTitle,
+            Self::Artist => ComponentsKey::SortFieldArtist,
+            Self::Album => ComponentsKey::SortFieldAlbum,
+            Self::Duration => ComponentsKey::SortFieldTime,
         }
     }
 
@@ -320,7 +322,12 @@ fn order_control(model: Stored<UiModel>, state: UiState, number_column: bool) ->
             .justify_center()
             .rounded(px(tokens::RADIUS_XS))
             .test_id("track-sort")
-            .label(move || format!("Sort tracks, now {}", item_label(sort.get())))
+            .label(move || {
+                tr_args(
+                    ComponentsKey::SortAriaNow,
+                    &[("label", tr(item_label(sort.get())))],
+                )
+            })
             .hover_wash()
             .hover(|s| s.bg(move || palette.get().row_hover))
             .on_press(move |event: &PressEvent| {
@@ -328,7 +335,7 @@ fn order_control(model: Stored<UiModel>, state: UiState, number_column: bool) ->
             })
             .child(
                 when(shows_file_order, move || {
-                    text(move || file_order_label(sort.get()))
+                    text(move || tr(file_order_label(sort.get())))
                         .role_label()
                         .text_color(move || palette.get().ink_3)
                         .test_id("track-sort-label")
@@ -373,7 +380,7 @@ fn field_cell(model: Stored<UiModel>, state: UiState, field: SortField) -> impl 
             SortField::Album => "header-album",
             SortField::Duration => "header-time",
         })
-        .label(move || format!("Sort by {}", field.name()))
+        .label(move || tr_args(ComponentsKey::SortAriaBy, &[("field", tr(field.name()))]))
         .hover_wash()
         .hover(|s| s.bg(move || palette.get().row_hover))
         .on_press(move || set_sort(model, field.pressed(sort.get())))
@@ -390,10 +397,23 @@ fn field_cell(model: Stored<UiModel>, state: UiState, field: SortField) -> impl 
 
 /// The column's name, the arrow beside it while the field holds the listing.
 fn label_line(field: SortField, sort: TrackSort) -> String {
+    let label = tr(field.label());
     if field.holds(sort) {
-        format!("{} {}", field.label(), arrow(sort))
+        format!("{label} {}", arrow(sort))
     } else {
-        field.label().to_owned()
+        label
+    }
+}
+
+/// [`label_line`] in an explicit locale, for unit tests without a reactive
+/// runtime.
+#[cfg(test)]
+fn label_line_in(locale: &str, field: SortField, sort: TrackSort) -> String {
+    let label = crate::i18n::tr_in(locale, field.label(), &[]);
+    if field.holds(sort) {
+        format!("{label} {}", arrow(sort))
+    } else {
+        label
     }
 }
 
@@ -422,7 +442,7 @@ fn sort_menu_items(model: Stored<UiModel>, current: TrackSort) -> Vec<MenuItem> 
     TRACK_SORTS
         .into_iter()
         .map(|sort| {
-            MenuItem::new(item_label(sort))
+            MenuItem::new(tr(item_label(sort)))
                 .checked(sort == current)
                 .on_select(move || set_sort(model, sort))
         })
@@ -470,7 +490,7 @@ mod tests {
         // The two file orders first (the egui control's own vocabulary), then
         // each column's A–Z and Z–A, then time's two directions.
         assert_eq!(
-            TRACK_SORTS.map(item_label),
+            TRACK_SORTS.map(|sort| crate::i18n::tr_in("en", item_label(sort), &[])),
             [
                 "Track No. \u{2191}",
                 "Track No. \u{2193}",
@@ -490,8 +510,17 @@ mod tests {
     fn the_entity_toggle_names_the_standing_order_and_the_click() {
         // The egui `sort_button`: the label is the direction the rows are
         // already in, the accessible name is what the click will do.
-        assert_eq!(entity_label(false), ("A\u{2013}Z", "Sort Z to A"));
-        assert_eq!(entity_label(true), ("Z\u{2013}A", "Sort A to Z"));
+        let label = |key| crate::i18n::tr_in("en", key, &[]);
+        let (az, asc_tooltip) = entity_label(false);
+        assert_eq!(
+            (label(az).as_str(), label(asc_tooltip).as_str()),
+            ("A\u{2013}Z", "Sort Z to A")
+        );
+        let (za, desc_tooltip) = entity_label(true);
+        assert_eq!(
+            (label(za).as_str(), label(desc_tooltip).as_str()),
+            ("Z\u{2013}A", "Sort A to Z")
+        );
     }
 
     #[test]
@@ -517,18 +546,13 @@ mod tests {
     fn only_the_field_holding_the_listing_brightens_and_carries_the_arrow() {
         for (field, asc, desc) in FIELDS {
             assert!(field.holds(asc) && field.holds(desc));
-            assert_eq!(
-                label_line(field, asc),
-                format!("{} \u{2191}", field.label())
-            );
-            assert_eq!(
-                label_line(field, desc),
-                format!("{} \u{2193}", field.label())
-            );
+            let name = crate::i18n::tr_in("en", field.label(), &[]);
+            assert_eq!(label_line_in("en", field, asc), format!("{name} \u{2191}"));
+            assert_eq!(label_line_in("en", field, desc), format!("{name} \u{2193}"));
             for (other, other_asc, _) in FIELDS {
                 if other != field {
                     assert!(!field.holds(other_asc), "{field:?} does not hold {other:?}");
-                    assert_eq!(label_line(field, other_asc), field.label());
+                    assert_eq!(label_line_in("en", field, other_asc), name);
                 }
             }
         }
@@ -536,7 +560,13 @@ mod tests {
 
     #[test]
     fn the_file_order_has_a_short_label_of_its_own() {
-        assert_eq!(file_order_label(TrackSort::NumberAsc), "# \u{2191}");
-        assert_eq!(file_order_label(TrackSort::NumberDesc), "# \u{2193}");
+        assert_eq!(
+            crate::i18n::tr_in("en", file_order_label(TrackSort::NumberAsc), &[]),
+            "# \u{2191}"
+        );
+        assert_eq!(
+            crate::i18n::tr_in("en", file_order_label(TrackSort::NumberDesc), &[]),
+            "# \u{2193}"
+        );
     }
 }

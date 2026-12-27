@@ -36,16 +36,21 @@ use riff_backend::app::state::{BrowserSelection, ViewMode};
 use riff_backend::app::store::{FidelityFacts, FidelityStatus, IntegrityOutcome, TrackFidelity};
 use riff_backend::app::views::{SessionViews, TrackFidelityRead};
 use riff_backend::app::{Finding, finding_sentence};
+use riff_backend::domain::messages::{CommonKey, Key, ShellKey};
 use riff_backend::domain::{Track, TrackId};
 use std::time::SystemTime;
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
 use crate::components::cover;
-use crate::model::{LeftTab, RightTab, TagDraft, TagEditTarget, album_word, track_word};
+use crate::i18n::{tr, tr_args, tr_plural};
+use crate::model::{
+    LeftTab, RightTab, TAG_FIELDS, TagDraft, TagEditTarget, album_word, render_text_or_key,
+    track_word,
+};
 use crate::screens::fidelity_shared::{
-    self, FidelityRow, FidelityRowIds, NO_FLAGS_NOTE, channel_word, format_facts,
-    format_sample_rate, integrity_words,
+    self, FidelityRow, FidelityRowIds, channel_word, format_facts, format_sample_rate,
+    integrity_words,
 };
 use crate::shell::{Focus, Slot, ring_when, tab_ring};
 use crate::theme::icons::{Icon, icon};
@@ -73,7 +78,7 @@ struct Readout {
     /// only.
     fidelity: Option<FidelityReadout>,
     /// The detail rows: label over value.
-    details: Vec<(&'static str, String)>,
+    details: Vec<(Key, String)>,
     /// The target the tag section's pencil opens the editor on: the track on
     /// a track readout, the album on an album readout. `None` on the kinds
     /// that carry no tags of their own.
@@ -92,12 +97,12 @@ enum ReadoutKind {
 impl ReadoutKind {
     /// The header's word, in the section-label spelling the panel's own
     /// `TAGS` and `DETAILS` labels use.
-    fn label(self) -> &'static str {
+    fn label(self) -> ShellKey {
         match self {
-            Self::Track => "TRACK",
-            Self::Album => "ALBUM",
-            Self::Artist => "ARTIST",
-            Self::Genre => "GENRE",
+            Self::Track => ShellKey::InspectorKindTrack,
+            Self::Album => ShellKey::InspectorKindAlbum,
+            Self::Artist => ShellKey::InspectorKindArtist,
+            Self::Genre => ShellKey::InspectorKindGenre,
         }
     }
 }
@@ -129,8 +134,11 @@ impl TagValue {
     fn text(&self) -> String {
         match self {
             Self::Text(value) => value.clone(),
-            Self::Different { tracks, .. } => format!("Mixed across {}", track_word(*tracks)),
-            Self::Missing => NO_VALUE.to_owned(),
+            Self::Different { tracks, .. } => tr_args(
+                ShellKey::InspectorMixedAcross,
+                &[("tracks", track_word(*tracks))],
+            ),
+            Self::Missing => tr(ShellKey::InspectorNoValue),
         }
     }
 
@@ -142,16 +150,15 @@ impl TagValue {
     fn text_in(&self, locale: &str) -> String {
         match self {
             Self::Text(value) => value.clone(),
-            Self::Different { tracks, .. } => format!(
-                "Mixed across {}",
-                crate::i18n::tr_plural_in(
-                    locale,
-                    riff_backend::domain::messages::CommonKey::TrackCount,
-                    *tracks as u64,
-                    &[],
-                )
+            Self::Different { tracks, .. } => crate::i18n::tr_in(
+                locale,
+                ShellKey::InspectorMixedAcross,
+                &[(
+                    "tracks",
+                    crate::i18n::tr_plural_in(locale, CommonKey::TrackCount, *tracks as u64, &[]),
+                )],
             ),
-            Self::Missing => NO_VALUE.to_owned(),
+            Self::Missing => crate::i18n::tr_in(locale, ShellKey::InspectorNoValue, &[]),
         }
     }
 
@@ -160,6 +167,11 @@ impl TagValue {
     /// that need no gloss — a value is itself, and `(none)` is the absence
     /// of one.
     fn detail(&self) -> Option<String> {
+        self.detail_with(|count| tr_plural(ShellKey::InspectorAndMore, count, &[]))
+    }
+
+    /// [`Self::detail`] rendering the count tail through an explicit lookup.
+    fn detail_with(&self, more: impl Fn(u64) -> String) -> Option<String> {
         let Self::Different { values, .. } = self else {
             return None;
         };
@@ -171,16 +183,20 @@ impl TagValue {
         let rest = values.len().saturating_sub(DETAIL_VALUES);
         let tail;
         if rest > 0 {
-            tail = format!("and {rest} more");
+            tail = more(rest as u64);
             shown.push(&tail);
         }
         Some(shown.join(" \u{b7} "))
     }
-}
 
-/// The word a field with no value shows: the missing state's own line, and
-/// the stand-in a mixed field's tooltip lists for a track that carries none.
-const NO_VALUE: &str = "(none)";
+    /// [`Self::detail`] in an explicit locale, for unit tests.
+    #[cfg(test)]
+    fn detail_in(&self, locale: &str) -> Option<String> {
+        self.detail_with(|count| {
+            crate::i18n::tr_plural_in(locale, ShellKey::InspectorAndMore, count, &[])
+        })
+    }
+}
 
 /// How many distinct values a mixed field's tooltip names before it counts
 /// the rest. A gloss, not a dump: four values is two wrapped lines of the
@@ -198,7 +214,7 @@ struct FidelityReadout {
 /// One row of the tag section: the field's label and its display state.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct TagRow {
-    label: &'static str,
+    label: Key,
     value: TagValue,
 }
 
@@ -238,7 +254,7 @@ pub(crate) fn rail(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl
         .border_color(move || palette.get().line)
         .test_id("right-rail")
         .role(AccessibilityRole::Tablist)
-        .label("Right tools");
+        .label(tr(ShellKey::InspectorRightTools));
     for (at, tab) in RightTab::ALL.into_iter().enumerate() {
         rail = rail.child(dynamic(move || {
             right_rail_tab(model, state, focus, at, tab).into_element()
@@ -263,7 +279,7 @@ fn right_rail_tab(
         .group()
         .on_press(move || activate_right_tab(model, state, tab))
         .test_id(tab.test_id())
-        .label(tab.label())
+        .label(tr(tab.label()))
         .role(AccessibilityRole::Tab)
         .accessibility_state(move || AccessibilityState {
             selected: state.right_tab.get() == tab,
@@ -281,8 +297,13 @@ fn right_rail_tab(
                 }
             })
         });
-    let element =
-        crate::shell::tool_tabs::tool_tab_face(element, palette, tab.icon(), tab.label(), active);
+    let element = crate::shell::tool_tabs::tool_tab_face(
+        element,
+        palette,
+        tab.icon(),
+        tr(tab.label()),
+        active,
+    );
     tab_ring(
         ring_when(element, move || focus.is(Slot::RightRail(at)), palette),
         palette,
@@ -451,11 +472,13 @@ fn header(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
     let palette = state.palette;
     let kind = dynamic(move || {
         let label = if supports_right_pane(state) {
-            resolve(model, state).map_or("PROPERTIES", |readout| readout.kind.label())
+            resolve(model, state).map_or(ShellKey::InspectorProperties, |readout| {
+                readout.kind.label()
+            })
         } else {
-            "PROPERTIES"
+            ShellKey::InspectorProperties
         };
-        text(label)
+        text(tr(label))
             .flex_1()
             .role_label()
             .text_color(move || palette.get().ink_3)
@@ -468,7 +491,7 @@ fn header(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
         "inspector-header",
         kind,
         "inspector-close",
-        "Close Properties",
+        ShellKey::InspectorCloseProperties,
     )
 }
 
@@ -481,7 +504,7 @@ pub(crate) fn right_pane_header(
     test_id: &'static str,
     kind: impl IntoElement,
     close_test_id: &'static str,
-    close_label: &'static str,
+    close_label: ShellKey,
 ) -> impl IntoElement {
     view()
         .flex_row()
@@ -499,14 +522,14 @@ fn right_pane_close(
     model: Stored<UiModel>,
     state: UiState,
     test_id: &'static str,
-    label: &'static str,
+    label: ShellKey,
 ) -> impl IntoElement {
     let palette = state.palette;
     tab_ring(
         view()
             .on_press(move || close(model, state))
             .test_id(test_id)
-            .label(label)
+            .label(tr(label))
             .w(px(tokens::INSPECTOR_CLOSE))
             .h(px(tokens::INSPECTOR_CLOSE))
             .items_center()
@@ -596,7 +619,7 @@ fn close_editor_on_selection_move(model: Stored<UiModel>, state: UiState) {
 /// label, with no glyph, hint or action.
 fn placeholder(palette: Signal<crate::theme::Palette>) -> impl IntoElement {
     view().flex_1().items_center().justify_center().child(
-        text("Select track")
+        text(tr(ShellKey::InspectorSelectTrack))
             .role_label()
             .text_color(move || palette.get().ink_3)
             .test_id("inspector-placeholder"),
@@ -706,7 +729,7 @@ fn tag_section(
                 .flex_row()
                 .items_center()
                 .child(
-                    text("TAGS")
+                    text(tr(ShellKey::InspectorTags))
                         .flex_1()
                         .role_label()
                         .text_color(move || palette.get().ink_3),
@@ -739,7 +762,7 @@ fn edit_control(
                 }
             })
             .test_id("tag-edit-open")
-            .label("Edit tags")
+            .label(tr(ShellKey::InspectorEditTags))
             .p(px(tokens::SPACE_XS))
             .rounded(px(tokens::RADIUS_SM))
             .hover_wash()
@@ -767,7 +790,7 @@ fn tag_row(palette: Signal<crate::theme::Palette>, row: TagRow) -> impl IntoElem
         .flex_col()
         .gap(px(tokens::SPACE_XS))
         .child(
-            text(label)
+            text(tr(label))
                 .role_label()
                 .text_color(move || palette.get().ink_3),
         )
@@ -832,9 +855,9 @@ fn fidelity_section(
                 crate::screens::fidelity::inspect_track(model, state, track_id.clone());
             })
             .test_id("inspector-fidelity")
-            .label("FIDELITY")
+            .label(tr(ShellKey::InspectorFidelity))
             .child(
-                text("FIDELITY")
+                text(tr(ShellKey::InspectorFidelity))
                     .role_label()
                     .text_color(move || palette.get().ink_3),
             )
@@ -895,11 +918,10 @@ fn silent_rows(facts: &FidelityFacts) -> Vec<FidelityRow> {
 fn failed_rows(error: Option<&str>) -> Vec<FidelityRow> {
     let detail = error
         .filter(|reason| !reason.is_empty())
-        .unwrap_or("Analysis failed")
-        .to_owned();
+        .map_or_else(|| tr(ShellKey::InspectorAnalysisFailed), str::to_owned);
     vec![FidelityRow {
-        label: "Status",
-        value: "Could not analyze".to_owned(),
+        label: tr(ShellKey::InspectorStatus),
+        value: tr(ShellKey::InspectorCouldNotAnalyze),
         muted: true,
         tooltip: detail,
     }]
@@ -920,13 +942,13 @@ fn flags_row(row: &TrackFidelity, findings: &[Finding]) -> Option<FidelityRow> {
         .map(|facts| facts.sample_rate)?;
     match findings {
         [] => Some(FidelityRow {
-            label: "Flags",
-            value: "None".to_owned(),
+            label: tr(ShellKey::InspectorFlags),
+            value: tr(ShellKey::InspectorFlagsNone),
             muted: false,
-            tooltip: NO_FLAGS_NOTE.to_owned(),
+            tooltip: tr(ShellKey::InspectorNoFlagsNote),
         }),
         [single] => Some(FidelityRow {
-            label: "Flags",
+            label: tr(ShellKey::InspectorFlags),
             value: finding_sentence(single, sample_rate_hz),
             muted: false,
             tooltip: finding_sentence(single, sample_rate_hz),
@@ -938,8 +960,8 @@ fn flags_row(row: &TrackFidelity, findings: &[Finding]) -> Option<FidelityRow> {
                 .collect::<Vec<_>>()
                 .join("\n");
             Some(FidelityRow {
-                label: "Flags",
-                value: format!("{} flags", many.len()),
+                label: tr(ShellKey::InspectorFlags),
+                value: tr_plural(ShellKey::InspectorFlagsCount, many.len() as u64, &[]),
                 muted: false,
                 tooltip,
             })
@@ -959,15 +981,15 @@ fn unanalyzed_rows(track: &Track) -> Vec<FidelityRow> {
     }
     let known = !parts.is_empty();
     if known {
-        parts.push("not analyzed".to_owned());
+        parts.push(tr(ShellKey::InspectorNotAnalyzedInline));
     }
     let value = if known {
         parts.join(" \u{b7} ")
     } else {
-        "Not analyzed".to_owned()
+        tr(ShellKey::InspectorNotAnalyzed)
     };
     vec![FidelityRow {
-        label: "Format",
+        label: tr(ShellKey::InspectorFormat),
         value: value.clone(),
         muted: !known,
         tooltip: value,
@@ -979,7 +1001,7 @@ fn unanalyzed_rows(track: &Track) -> Vec<FidelityRow> {
 fn format_row(facts: &FidelityFacts) -> FidelityRow {
     let value = format_facts(facts);
     FidelityRow {
-        label: "Format",
+        label: tr(ShellKey::InspectorFormat),
         value: value.clone(),
         muted: false,
         tooltip: value,
@@ -987,11 +1009,15 @@ fn format_row(facts: &FidelityFacts) -> FidelityRow {
 }
 
 fn loudness_row(facts: &FidelityFacts) -> FidelityRow {
-    let lufs = facts.loudness_lufs.map(|value| format!("{value:.1} LUFS"));
-    let peak = facts.true_peak_dbtp.map(|value| format!("{value:.1} dBTP"));
+    let lufs = facts
+        .loudness_lufs
+        .map(|value| tr_args(ShellKey::InspectorLufs, &[("value", format!("{value:.1}"))]));
+    let peak = facts
+        .true_peak_dbtp
+        .map(|value| tr_args(ShellKey::InspectorDbtp, &[("value", format!("{value:.1}"))]));
     let (value, muted) = join_measured(lufs, peak);
     FidelityRow {
-        label: "Loudness",
+        label: tr(ShellKey::InspectorLoudness),
         value: value.clone(),
         muted,
         tooltip: value,
@@ -1001,11 +1027,13 @@ fn loudness_row(facts: &FidelityFacts) -> FidelityRow {
 fn dynamics_row(facts: &FidelityFacts) -> FidelityRow {
     let range = facts
         .loudness_range_lu
-        .map(|value| format!("LRA {value:.1} LU"));
-    let plr = facts.plr_lu.map(|value| format!("PLR {value:.1} LU"));
+        .map(|value| tr_args(ShellKey::InspectorLra, &[("value", format!("{value:.1}"))]));
+    let plr = facts
+        .plr_lu
+        .map(|value| tr_args(ShellKey::InspectorPlr, &[("value", format!("{value:.1}"))]));
     let (value, muted) = join_measured(range, plr);
     FidelityRow {
-        label: "Dynamics",
+        label: tr(ShellKey::InspectorDynamics),
         value: value.clone(),
         muted,
         tooltip: value,
@@ -1014,19 +1042,22 @@ fn dynamics_row(facts: &FidelityFacts) -> FidelityRow {
 
 fn join_measured(first: Option<String>, second: Option<String>) -> (String, bool) {
     let muted = first.is_none() && second.is_none();
-    let first = first.unwrap_or_else(|| "Not measured".to_owned());
-    let second = second.unwrap_or_else(|| "Not measured".to_owned());
+    let first = first.unwrap_or_else(|| tr(ShellKey::InspectorNotMeasured));
+    let second = second.unwrap_or_else(|| tr(ShellKey::InspectorNotMeasured));
     (format!("{first} \u{b7} {second}"), muted)
 }
 
 fn bandwidth_row(facts: &FidelityFacts) -> FidelityRow {
-    let measured = facts
-        .bandwidth_hz
-        .map(|hz| format!("{:.1} kHz", hz / 1000.0));
+    let measured = facts.bandwidth_hz.map(|hz| {
+        tr_args(
+            ShellKey::InspectorKhz,
+            &[("value", format!("{:.1}", hz / 1000.0))],
+        )
+    });
     let muted = measured.is_none();
-    let value = measured.unwrap_or_else(|| "Not measured".to_owned());
+    let value = measured.unwrap_or_else(|| tr(ShellKey::InspectorNotMeasured));
     FidelityRow {
-        label: "Bandwidth",
+        label: tr(ShellKey::InspectorBandwidth),
         value: value.clone(),
         muted,
         tooltip: value,
@@ -1036,7 +1067,7 @@ fn bandwidth_row(facts: &FidelityFacts) -> FidelityRow {
 fn integrity_row(outcome: IntegrityOutcome) -> FidelityRow {
     let (value, muted) = integrity_words(outcome);
     FidelityRow {
-        label: "Integrity",
+        label: tr(ShellKey::InspectorIntegrity),
         value: value.to_owned(),
         muted,
         tooltip: value.to_owned(),
@@ -1046,14 +1077,14 @@ fn integrity_row(outcome: IntegrityOutcome) -> FidelityRow {
 /// The details list: the readout's own rows under the muted `DETAILS` header.
 fn details_view(
     palette: Signal<crate::theme::Palette>,
-    rows: Vec<(&'static str, String)>,
+    rows: Vec<(Key, String)>,
 ) -> impl IntoElement {
     view()
         .flex_col()
         .gap(px(tokens::SPACE_MD))
         .test_id("inspector-details")
         .child(
-            text("DETAILS")
+            text(tr(ShellKey::InspectorDetails))
                 .role_label()
                 .text_color(move || palette.get().ink_3),
         )
@@ -1063,17 +1094,14 @@ fn details_view(
 /// One detail row: the muted label over the value. The value truncates, and
 /// the row's tooltip raises the full value, so nothing the readout carries
 /// is hidden behind the ellipsis (a long Path is the common case).
-fn detail_row(
-    palette: Signal<crate::theme::Palette>,
-    row: (&'static str, String),
-) -> impl IntoElement {
+fn detail_row(palette: Signal<crate::theme::Palette>, row: (Key, String)) -> impl IntoElement {
     let (label, value) = row;
     let tooltip_value = value.clone();
     view()
         .flex_col()
         .gap(px(tokens::SPACE_XS))
         .child(
-            text(label)
+            text(tr(label))
                 .role_label()
                 .text_color(move || palette.get().ink_3),
         )
@@ -1105,24 +1133,33 @@ fn track_readout(track: &Track, fidelity: Option<TrackFidelityRead>) -> Readout 
     };
     Readout {
         kind: ReadoutKind::Track,
-        title: track.metadata.display_title(&track.file_path),
-        subtitle: track.metadata.display_artist(),
+        title: render_text_or_key(track.metadata.display_title_or_key(&track.file_path)),
+        subtitle: render_text_or_key(track.metadata.display_artist_or_key()),
         art: Some(track.id.clone()),
         tags: vec![
-            tag_field("Album", field(2)),
-            tag_field("Album artist", field(3)),
-            tag_field("Genre", field(4)),
-            tag_field("Year", field(5)),
-            tag_field("Track number", field(6)),
+            tag_field(TAG_FIELDS[2], field(2)),
+            tag_field(TAG_FIELDS[3], field(3)),
+            tag_field(TAG_FIELDS[4], field(4)),
+            tag_field(TAG_FIELDS[5], field(5)),
+            tag_field(TAG_FIELDS[6], field(6)),
         ],
         fidelity: Some(FidelityReadout {
             track_id: track.id.clone(),
             rows: fidelity_rows(fidelity, track),
         }),
         details: vec![
-            ("Plays", track.play_count.to_string()),
-            ("Last played", last_played_line(track.last_played)),
-            ("Path", crate::model::display_path(&track.file_path)),
+            (
+                ShellKey::InspectorDetailPlays.into(),
+                track.play_count.to_string(),
+            ),
+            (
+                ShellKey::InspectorDetailLastPlayed.into(),
+                last_played_line(track.last_played),
+            ),
+            (
+                ShellKey::InspectorDetailPath.into(),
+                crate::model::display_path(&track.file_path),
+            ),
         ],
         edit: Some(TagEditTarget::Track(track.id.clone())),
     }
@@ -1162,10 +1199,10 @@ fn album_readout(views: &mut SessionViews, artist: &str, title: &str) -> Option<
         tags: album_tag_rows(&tracks),
         fidelity: None,
         details: vec![
-            ("Artist", artist.to_owned()),
-            ("Tracks", tracks_line),
+            (ShellKey::InspectorDetailArtist.into(), artist.to_owned()),
+            (ShellKey::InspectorDetailTracks.into(), tracks_line),
             (
-                "Plays",
+                ShellKey::InspectorDetailPlays.into(),
                 tracks
                     .iter()
                     .map(|track| track.play_count)
@@ -1173,11 +1210,11 @@ fn album_readout(views: &mut SessionViews, artist: &str, title: &str) -> Option<
                     .to_string(),
             ),
             (
-                "Last played",
+                ShellKey::InspectorDetailLastPlayed.into(),
                 last_played_line(tracks.iter().filter_map(|track| track.last_played).max()),
             ),
             (
-                "Path",
+                ShellKey::InspectorDetailPath.into(),
                 tracks.first().map_or_else(String::new, |track| {
                     track
                         .file_path
@@ -1213,8 +1250,8 @@ fn artist_readout(views: &mut SessionViews, name: &str) -> Option<Readout> {
         tags: Vec::new(),
         fidelity: None,
         details: vec![
-            ("Albums", album_word(count)),
-            ("Tracks", tracks.to_string()),
+            (ShellKey::InspectorDetailAlbums.into(), album_word(count)),
+            (ShellKey::InspectorDetailTracks.into(), tracks.to_string()),
         ],
         edit: None,
     })
@@ -1235,7 +1272,7 @@ fn genre_readout(views: &mut SessionViews, genre: &str) -> Option<Readout> {
         art: None,
         tags: Vec::new(),
         fidelity: None,
-        details: vec![("Tracks", tracks.to_string())],
+        details: vec![(ShellKey::InspectorDetailTracks.into(), tracks.to_string())],
         edit: None,
     })
 }
@@ -1251,41 +1288,33 @@ fn genre_readout(views: &mut SessionViews, genre: &str) -> Option<Readout> {
 fn album_tag_rows(tracks: &[Track]) -> Vec<TagRow> {
     let draft = TagDraft::of_album(tracks);
     let per_track: Vec<TagDraft> = tracks.iter().map(TagDraft::of_track).collect();
-    [
-        (0usize, "Title"),
-        (1, "Artist"),
-        (2, "Album"),
-        (3, "Album artist"),
-        (4, "Genre"),
-        (5, "Year"),
-        (6, "Track number"),
-    ]
-    .into_iter()
-    .map(|(index, label)| TagRow {
-        label,
-        value: if draft.different[index] {
-            TagValue::Different {
-                tracks: tracks.len(),
-                values: distinct_values(&per_track, index),
-            }
-        } else if draft.field(index).is_empty() {
-            TagValue::Missing
-        } else {
-            TagValue::Text(draft.field(index).to_owned())
-        },
-    })
-    .collect()
+    let missing = tr(ShellKey::InspectorNoValue);
+    (0..7)
+        .map(|index| TagRow {
+            label: TAG_FIELDS[index].into(),
+            value: if draft.different[index] {
+                TagValue::Different {
+                    tracks: tracks.len(),
+                    values: distinct_values(&per_track, index, &missing),
+                }
+            } else if draft.field(index).is_empty() {
+                TagValue::Missing
+            } else {
+                TagValue::Text(draft.field(index).to_owned())
+            },
+        })
+        .collect()
 }
 
 /// The distinct values the album's tracks hold for `index`, in track order,
-/// each written as that track's own readout writes it — [`NO_VALUE`] for a
+/// each written as that track's own readout writes it — `missing` for a
 /// track that carries none. Distinctness is over the written form, so a
 /// field half the album leaves empty lists that empty as a value of its own.
-fn distinct_values(drafts: &[TagDraft], index: usize) -> Vec<String> {
+fn distinct_values(drafts: &[TagDraft], index: usize, missing: &str) -> Vec<String> {
     let mut values: Vec<String> = Vec::new();
     for draft in drafts {
         let field = draft.field(index);
-        let written = if field.is_empty() { NO_VALUE } else { field };
+        let written = if field.is_empty() { missing } else { field };
         if !values.iter().any(|held| held == written) {
             values.push(written.to_owned());
         }
@@ -1294,9 +1323,9 @@ fn distinct_values(drafts: &[TagDraft], index: usize) -> Vec<String> {
 }
 
 /// One tag row from a single track's field: the value, or the missing state.
-fn tag_field(label: &'static str, value: Option<String>) -> TagRow {
+fn tag_field(label: impl Into<Key>, value: Option<String>) -> TagRow {
     TagRow {
-        label,
+        label: label.into(),
         value: value.map_or(TagValue::Missing, TagValue::Text),
     }
 }
@@ -1313,16 +1342,46 @@ fn album_duration(tracks: &[Track]) -> Option<std::time::Duration> {
 /// The `Last played` line: never, or the ago-words the egui footer stamps
 /// carry (the same granularity, not the same seconds).
 fn last_played_line(last_played: Option<SystemTime>) -> String {
+    last_played_line_with(last_played, tr, |key, count| tr_plural(key, count, &[]))
+}
+
+/// [`last_played_line`] rendering its words through explicit lookups.
+fn last_played_line_with(
+    last_played: Option<SystemTime>,
+    text: impl Fn(Key) -> String,
+    counted: impl Fn(Key, u64) -> String,
+) -> String {
+    let never = || text(CommonKey::AgeNever.into());
     match last_played {
-        None => "Never".to_owned(),
+        None => never(),
         Some(at) => match at.elapsed() {
-            Ok(ago) if ago.as_secs() < 60 => "Just now".to_owned(),
-            Ok(ago) if ago.as_secs() < 3600 => format!("{}m ago", ago.as_secs() / 60),
-            Ok(ago) if ago.as_secs() < 86400 => format!("{}h ago", ago.as_secs() / 3600),
-            Ok(ago) => format!("{}d ago", ago.as_secs() / 86400),
-            Err(_) => "Never".to_owned(),
+            Ok(ago) if ago.as_secs() < 60 => text(ShellKey::InspectorLastPlayedJustNow.into()),
+            Ok(ago) if ago.as_secs() < 3600 => counted(
+                ShellKey::InspectorLastPlayedMinutes.into(),
+                ago.as_secs() / 60,
+            ),
+            Ok(ago) if ago.as_secs() < 86400 => counted(
+                ShellKey::InspectorLastPlayedHours.into(),
+                ago.as_secs() / 3600,
+            ),
+            Ok(ago) => counted(
+                ShellKey::InspectorLastPlayedDays.into(),
+                ago.as_secs() / 86400,
+            ),
+            Err(_) => never(),
         },
     }
+}
+
+/// [`last_played_line`] in an explicit locale, for unit tests without a
+/// reactive runtime.
+#[cfg(test)]
+fn last_played_line_in(locale: &str, last_played: Option<SystemTime>) -> String {
+    last_played_line_with(
+        last_played,
+        |key| crate::i18n::tr_in(locale, key, &[]),
+        |key, count| crate::i18n::tr_plural_in(locale, key, count, &[]),
+    )
 }
 
 /// Ask the View half for the readout's card-box cover when the selection
@@ -1357,10 +1416,20 @@ mod tests {
 
     #[test]
     fn the_last_played_line_reads_ago_words_and_never() {
-        assert_eq!(last_played_line(None), "Never");
+        assert_eq!(last_played_line_in("en", None), "Never");
         assert_eq!(
-            last_played_line(Some(SystemTime::now() - std::time::Duration::from_secs(90))),
+            last_played_line_in(
+                "en",
+                Some(SystemTime::now() - std::time::Duration::from_secs(90))
+            ),
             "1m ago"
+        );
+        assert_eq!(
+            last_played_line_in(
+                "pl",
+                Some(SystemTime::now() - std::time::Duration::from_secs(90))
+            ),
+            "1 minutę temu"
         );
     }
 
@@ -1388,19 +1457,31 @@ mod tests {
     fn a_mixed_row_glosses_its_values_and_the_other_states_have_none() {
         let mixed = TagValue::Different {
             tracks: 3,
-            values: vec!["Ambient".to_owned(), NO_VALUE.to_owned()],
+            values: vec!["Ambient".to_owned(), "(none)".to_owned()],
         };
-        assert_eq!(mixed.detail().as_deref(), Some("Ambient \u{b7} (none)"));
-        assert_eq!(TagValue::Text("Ambient".to_owned()).detail(), None);
-        assert_eq!(TagValue::Missing.detail(), None);
+        assert_eq!(
+            mixed.detail_in("en").as_deref(),
+            Some("Ambient \u{b7} (none)")
+        );
+        assert_eq!(TagValue::Text("Ambient".to_owned()).detail_in("en"), None);
+        assert_eq!(TagValue::Missing.detail_in("en"), None);
+        assert_eq!(TagValue::Missing.text_in("pl"), "(brak)");
+        assert_eq!(
+            mixed.detail_in("pl").as_deref(),
+            Some("Ambient \u{b7} (none)")
+        );
 
         let long = TagValue::Different {
             tracks: 6,
             values: ["a", "b", "c", "d", "e", "f"].map(str::to_owned).to_vec(),
         };
         assert_eq!(
-            long.detail().as_deref(),
+            long.detail_in("en").as_deref(),
             Some("a \u{b7} b \u{b7} c \u{b7} d \u{b7} and 2 more")
+        );
+        assert_eq!(
+            long.detail_in("pl").as_deref(),
+            Some("a \u{b7} b \u{b7} c \u{b7} d \u{b7} i jeszcze 2 więcej")
         );
     }
 
@@ -1415,11 +1496,11 @@ mod tests {
         ];
         let drafts: Vec<TagDraft> = tracks.iter().map(TagDraft::of_track).collect();
         assert_eq!(
-            distinct_values(&drafts, 4),
-            vec!["Ambient".to_owned(), NO_VALUE.to_owned()]
+            distinct_values(&drafts, 4, "(none)"),
+            vec!["Ambient".to_owned(), "(none)".to_owned()]
         );
         assert_eq!(
-            distinct_values(&drafts, 0),
+            distinct_values(&drafts, 0, "(none)"),
             vec![
                 "Neon One".to_owned(),
                 "Neon Two".to_owned(),

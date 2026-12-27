@@ -17,8 +17,10 @@
 //! restored by construction.
 
 use nsh_core::prelude::*;
+use riff_backend::domain::messages::ShellKey;
 
 use crate::bridge::state::UiState;
+use crate::i18n::{tr, tr_args};
 use crate::theme::Palette;
 use crate::theme::motion::MotionWash;
 use crate::theme::tokens;
@@ -67,7 +69,7 @@ pub(crate) fn sheet(state: UiState) -> impl IntoElement {
         state.shortcut_sheet.get().then(|| {
             nsh_base::dialog()
                 .test_id("shortcut-sheet")
-                .label("Keyboard shortcuts")
+                .label(tr(ShellKey::ShortcutsTitle))
                 .animation(if crate::theme::motion::wants_reduced_motion() {
                     nsh_core::ModalAnimation::None
                 } else {
@@ -124,7 +126,7 @@ fn header(state: UiState, close: ElementRef, palette: Signal<Palette>) -> impl I
                 .items_center()
                 .gap(px(tokens::SPACE_MD))
                 .child(
-                    text("Keyboard shortcuts")
+                    text(tr(ShellKey::ShortcutsTitle))
                         .flex_1()
                         .role_headline()
                         .text_color(move || palette.get().ink),
@@ -142,14 +144,14 @@ fn header(state: UiState, close: ElementRef, palette: Signal<Palette>) -> impl I
                             let _ = dismiss(state);
                         })
                         .test_id("shortcut-sheet-close")
-                        .label("Close keyboard shortcuts")
+                        .label(tr(ShellKey::ShortcutsClose))
                         .px(px(tokens::SPACE_MD))
                         .py(px(tokens::SPACE_XS))
                         .rounded(px(tokens::RADIUS_SM))
                         .hover_wash()
                         .hover(|s| s.bg(move || palette.get().row_hover))
                         .child(
-                            text("Close")
+                            text(tr(ShellKey::ShortcutsCloseButton))
                                 .role_label_strong()
                                 .text_color(move || palette.get().ink),
                         ),
@@ -157,7 +159,7 @@ fn header(state: UiState, close: ElementRef, palette: Signal<Palette>) -> impl I
                 )),
         )
         .child(
-            text("On macOS, Ctrl is Command (\u{2318}).")
+            text(tr(ShellKey::ShortcutsMacNote))
                 .role_label()
                 .text_color(move || palette.get().ink_3),
         )
@@ -168,7 +170,7 @@ fn body(palette: Signal<Palette>) -> Vec<AnyElement> {
     let mut children = Vec::new();
     for group in Group::ALL {
         children.push(
-            text(group.label())
+            text(tr(group.label()))
                 .role_label_strong()
                 .text_color(move || palette.get().ink_2)
                 .test_id("shortcut-group")
@@ -192,7 +194,13 @@ fn row(shortcut: Shortcut, palette: Signal<Palette>) -> impl IntoElement {
         .gap(px(tokens::SPACE_LG))
         .py(px(tokens::SPACE_XS))
         .test_id("shortcut-row")
-        .label(format!("{}: {}", shortcut.keys, shortcut.action))
+        .label(tr_args(
+            ShellKey::ShortcutsRowAria,
+            &[
+                ("keys", shortcut.keys.to_owned()),
+                ("action", tr(shortcut.action)),
+            ],
+        ))
         .child(
             text(shortcut.keys)
                 .w(px(tokens::SHORTCUT_KEY_W))
@@ -200,7 +208,7 @@ fn row(shortcut: Shortcut, palette: Signal<Palette>) -> impl IntoElement {
                 .text_color(move || palette.get().ink),
         )
         .child(
-            text(shortcut.action)
+            text(tr(shortcut.action))
                 .flex_1()
                 .role_body()
                 .text_color(move || palette.get().ink_2),

@@ -17,6 +17,7 @@ use nsh_core::element::desktop::popup_menu_at;
 use nsh_core::prelude::*;
 use riff_backend::app::events::NoticeSeverity;
 use riff_backend::app::state::LibrarySection;
+use riff_backend::domain::messages::ModelKey;
 use riff_backend::domain::{PlaylistId, TrackId};
 
 use crate::bridge::UiModel;
@@ -641,14 +642,14 @@ fn rename(model: Stored<UiModel>, state: UiState) {
     let Some(detail) = state.playlist_detail.get() else {
         return;
     };
-    let name = match crate::model::judged_name(&state.playlist_draft.get(), "Enter a playlist name")
-    {
-        Ok(name) => name,
-        Err(reason) => {
-            state.playlist_error.set(Some(reason));
-            return;
-        }
-    };
+    let name =
+        match crate::model::judged_name(&state.playlist_draft.get(), ModelKey::EnterPlaylistName) {
+            Ok(name) => name,
+            Err(reason) => {
+                state.playlist_error.set(Some(reason.render()));
+                return;
+            }
+        };
     match model.with(|m| m.rt.playlists.rename_playlist(&detail.id, &name)) {
         Ok(true) => {
             state.playlist_renaming.set(false);

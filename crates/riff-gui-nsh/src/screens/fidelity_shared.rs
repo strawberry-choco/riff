@@ -21,7 +21,7 @@ pub(crate) const NO_FLAGS_NOTE: &str =
 /// carries the short definition or the full value.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FidelityRow {
-    pub label: &'static str,
+    pub label: String,
     pub value: String,
     pub muted: bool,
     pub tooltip: String,

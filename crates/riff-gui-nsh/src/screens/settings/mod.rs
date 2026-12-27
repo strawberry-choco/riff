@@ -24,6 +24,7 @@ use nsh_core::prelude::*;
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
 use crate::components::button::{Density, Weight};
+use crate::i18n::tr;
 use crate::model::{LeftTab, SettingsPage};
 use crate::theme::Palette;
 use crate::theme::icons::Icon;
@@ -75,7 +76,7 @@ fn header(state: UiState) -> impl IntoElement {
         .gap(px(tokens::SPACE_XS))
         .test_id("settings-header")
         .child(
-            text(move || state.settings_page.get().label().to_owned())
+            text(move || tr(state.settings_page.get().label()))
                 .role_headline()
                 .text_color(move || palette.get().ink)
                 .test_id("settings-title"),

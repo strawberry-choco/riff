@@ -3,7 +3,9 @@
 //! be; the empty state waits for the read to land.
 
 use nsh_core::prelude::*;
+use riff_backend::domain::messages::ComponentsKey;
 
+use crate::i18n::tr;
 use crate::theme::icons::{Icon, icon};
 use crate::theme::tokens;
 use crate::theme::type_roles::TypeRole;
@@ -20,11 +22,11 @@ pub fn state(palette: Signal<crate::theme::Palette>) -> impl IntoElement {
         .justify_center()
         .gap(px(tokens::SPACE_MD))
         .accessible(true)
-        .label("Loading")
+        .label(tr(ComponentsKey::LoadingLabel))
         .test_id("loading-state")
         .child(spinner(palette))
         .child(
-            text("Loading\u{2026}")
+            text(tr(ComponentsKey::LoadingText))
                 .role_body()
                 .text_color(move || palette.get().ink_3),
         )

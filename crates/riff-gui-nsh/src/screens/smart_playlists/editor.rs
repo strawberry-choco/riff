@@ -25,6 +25,7 @@ use nsh_base::{
 use nsh_core::prelude::*;
 use riff_backend::app::store::{SmartPlaylistTree, UnreadableRule};
 use riff_backend::domain::field_catalog::{ValueWidget, spec};
+use riff_backend::domain::messages::ModelKey;
 use riff_backend::domain::{CivilDateTime, Combine, Comparison, MatchableField, RuleValue};
 
 use crate::bridge::UiModel;
@@ -1540,10 +1541,10 @@ fn save(model: Stored<UiModel>, state: UiState) {
             .set(Some("Add a rule to save this list.".to_owned()));
         return;
     }
-    let name = match crate::model::judged_name(&state.smart_name.get(), "Enter a list name") {
+    let name = match crate::model::judged_name(&state.smart_name.get(), ModelKey::EnterListName) {
         Ok(name) => name,
         Err(reason) => {
-            state.smart_name_reason.set(Some(reason));
+            state.smart_name_reason.set(Some(reason.render()));
             return;
         }
     };

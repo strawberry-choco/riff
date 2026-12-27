@@ -14,7 +14,9 @@
 
 use std::collections::BTreeSet;
 
-use riff_backend::domain::messages::{Key, SettingsKey};
+use riff_backend::domain::messages::{
+    CommonKey, ComponentsKey, Key, ModelKey, SettingsKey, ShellKey,
+};
 
 /// Every dictionary key the code knows: plain keys as themselves, plural
 /// families expanded to their six category entries, in enum order.
@@ -122,6 +124,142 @@ fn english_plural_text_keeps_the_existing_wording() {
         let args = [("path", "music".to_owned())];
         assert_eq!(riff_i18n::plural_in("en", key, count, &args), expected);
     }
+}
+
+#[test]
+fn english_model_components_shell_text_is_unchanged() {
+    let translations = riff_i18n::translations();
+    let expected: [(Key, &str); 23] = [
+        (ModelKey::TabLibrary.into(), "Library"),
+        (ModelKey::TabSmartLists.into(), "Smart Lists"),
+        (ModelKey::TagAlbumArtist.into(), "Album artist"),
+        (ModelKey::TagDifferent.into(), "(different)"),
+        (ModelKey::SmartListRecentlyAdded.into(), "Recently Added"),
+        (ModelKey::FieldAlbumArtist.into(), "Album Artist"),
+        (ModelKey::MetadataUnknownArtist.into(), "Unknown Artist"),
+        (
+            ComponentsKey::SortTrackNumberAsc.into(),
+            "Track No. \u{2191}",
+        ),
+        (ComponentsKey::SortTitleAsc.into(), "Title A\u{2013}Z"),
+        (
+            ComponentsKey::SortAriaNow.into(),
+            "Sort tracks, now %{label}",
+        ),
+        (ComponentsKey::TrackFavorited.into(), "Favorited"),
+        (ComponentsKey::TrackMissingMarker.into(), "(missing)"),
+        (ShellKey::ShortcutsTitle.into(), "Keyboard shortcuts"),
+        (
+            ShellKey::ShortcutsMacNote.into(),
+            "On macOS, Ctrl is Command (\u{2318}).",
+        ),
+        (ShellKey::InspectorProperties.into(), "PROPERTIES"),
+        (ShellKey::InspectorKindTrack.into(), "TRACK"),
+        (ShellKey::InspectorNoValue.into(), "(none)"),
+        (ShellKey::InspectorFlagsNone.into(), "None"),
+        (ShellKey::InspectorSelectTrack.into(), "Select track"),
+        (ShellKey::ToastsSeverityWarning.into(), "Warning"),
+        (ShellKey::SidebarLibraryAllTracks.into(), "All Tracks"),
+        (ShellKey::PlayerNothingPlaying.into(), "Nothing playing"),
+        (
+            ShellKey::TitleBarSearchPlaceholder.into(),
+            "Search your library\u{2026}",
+        ),
+    ];
+    for (key, text) in expected {
+        assert_eq!(
+            translations.lookup("en", key.as_str()).as_deref(),
+            Some(text),
+            "English text for `{}` changed",
+            key.as_str()
+        );
+    }
+    let conflict = translations.translate(
+        "en",
+        ModelKey::NameBuiltinConflict.as_str(),
+        &[("name", "Most Played".to_owned())],
+    );
+    assert_eq!(
+        conflict,
+        "a Built-in Smart Playlist is already named \"Most Played\""
+    );
+}
+
+#[test]
+fn polish_translations_render_the_new_surfaces() {
+    let translations = riff_i18n::translations();
+    let expected = [
+        (ModelKey::TabLibrary.as_str(), "Biblioteka"),
+        (ModelKey::TabSmartLists.as_str(), "Inteligentne listy"),
+        (ModelKey::TagAlbumArtist.as_str(), "Wykonawca albumu"),
+        (ModelKey::SmartListRecentlyAdded.as_str(), "Ostatnio dodane"),
+        (
+            ModelKey::NameBuiltinConflict.as_str(),
+            "Wbudowana playlista inteligentna ma już nazwę „%{name}”",
+        ),
+        (
+            ComponentsKey::SortTrackNumberAsc.as_str(),
+            "Nr utworu \u{2191}",
+        ),
+        (ComponentsKey::SortTitleAsc.as_str(), "Tytuł A–Z"),
+        (ComponentsKey::TrackFavorited.as_str(), "W ulubionych"),
+        (ShellKey::ShortcutsTitle.as_str(), "Skróty klawiszowe"),
+        (ShellKey::InspectorProperties.as_str(), "WŁAŚCIWOŚCI"),
+        (ShellKey::InspectorKindTrack.as_str(), "UTWÓR"),
+        (ShellKey::InspectorNoValue.as_str(), "(brak)"),
+        (ShellKey::InspectorSelectTrack.as_str(), "Wybierz utwór"),
+        (
+            ShellKey::PlayerNothingPlaying.as_str(),
+            "Nic nie jest odtwarzane",
+        ),
+        (
+            ShellKey::SidebarLibraryAllTracks.as_str(),
+            "Wszystkie utwory",
+        ),
+    ];
+    for (key, text) in expected {
+        assert_eq!(
+            translations.lookup("pl", key).as_deref(),
+            Some(text),
+            "Polish text for `{key}`"
+        );
+    }
+
+    assert_eq!(
+        riff_i18n::plural_in("pl", ShellKey::InspectorFlagsCount.as_str(), 1, &[]),
+        "1 flaga"
+    );
+    assert_eq!(
+        riff_i18n::plural_in("pl", ShellKey::InspectorFlagsCount.as_str(), 2, &[]),
+        "2 flagi"
+    );
+    assert_eq!(
+        riff_i18n::plural_in("pl", ShellKey::InspectorFlagsCount.as_str(), 5, &[]),
+        "5 flag"
+    );
+    assert_eq!(
+        riff_i18n::plural_in("pl", ShellKey::InspectorLastPlayedMinutes.as_str(), 1, &[]),
+        "1 minutę temu"
+    );
+    assert_eq!(
+        riff_i18n::plural_in("pl", ShellKey::InspectorLastPlayedMinutes.as_str(), 5, &[]),
+        "5 minut temu"
+    );
+    assert_eq!(
+        riff_i18n::plural_in("pl", ShellKey::InspectorAndMore.as_str(), 2, &[]),
+        "i jeszcze 2 więcej"
+    );
+    assert_eq!(
+        translations.translate(
+            "pl",
+            ShellKey::InspectorMixedAcross.as_str(),
+            &[(
+                "tracks",
+                riff_i18n::plural_in("pl", CommonKey::TrackCount.as_str(), 7, &[]),
+            )],
+        ),
+        "Różne wśród 7 utworów"
+    );
 }
 
 #[test]

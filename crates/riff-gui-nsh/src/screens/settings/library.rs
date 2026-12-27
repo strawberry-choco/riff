@@ -22,6 +22,7 @@ use riff_backend::app::traits::VolumeKind;
 
 use crate::bridge::UiModel;
 use crate::bridge::state::{RelocationPending, UiState};
+use crate::i18n::tr;
 use crate::model::{LibraryPathView, LocateCandidateView, RelocationDraftView};
 use crate::theme::Palette;
 use crate::theme::motion::MotionWash;
@@ -433,7 +434,7 @@ fn active_row(
         None => entry.readiness.clone(),
     };
     let last_seen = LibraryPathView::last_seen_line(entry.last_seen, SystemTime::now());
-    let suggested = LibraryPathView::kind_label(entry.suggested_kind);
+    let suggested = tr(LibraryPathView::kind_label(entry.suggested_kind));
     let diagnostic_entry = entry.clone();
     let locatable = matches!(
         entry.availability,
@@ -598,7 +599,10 @@ fn kind_control(
             view()
                 .on_press(move || set_kind(model, path.clone(), kind))
                 .test_id(id)
-                .label(format!("Path Type: {}", LibraryPathView::kind_label(kind)))
+                .label(format!(
+                    "Path Type: {}",
+                    tr(LibraryPathView::kind_label(kind))
+                ))
                 .accessibility_state(move || AccessibilityState {
                     selected,
                     ..AccessibilityState::default()
@@ -624,7 +628,7 @@ fn kind_control(
                 .hover_wash()
                 .hover(|s| s.bg(move || palette.get().row_hover))
                 .child(
-                    text(LibraryPathView::kind_label(kind))
+                    text(tr(LibraryPathView::kind_label(kind)))
                         .role_body()
                         .text_color(move || {
                             if selected {
@@ -660,7 +664,7 @@ fn diagnostics_block(
         Some(value) => format!("{} ({value})", entry.identity_source),
         None => format!("{} (none)", entry.identity_source),
     };
-    let suggested = LibraryPathView::kind_label(entry.suggested_kind);
+    let suggested = tr(LibraryPathView::kind_label(entry.suggested_kind));
     let mut block = view()
         .flex_col()
         .gap(px(tokens::SPACE_XS))

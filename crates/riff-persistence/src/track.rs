@@ -3,6 +3,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
+use crate::messages::{Key, ModelKey, TextOrKey};
+
 /// Unique identifier for a track in the library.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct TrackId(pub String);
@@ -122,6 +124,21 @@ impl SmartPlaylistKind {
             SmartPlaylistKind::LostGems => "Lost Gems",
         }
     }
+
+    /// The translation key for the list's display name.
+    ///
+    /// The frontend renders this in the active locale; [`Self::display_name`]
+    /// stays the English word for logs and the store's name rule.
+    pub const fn display_name_key(self) -> Key {
+        Key::Model(match self {
+            SmartPlaylistKind::Favorites => ModelKey::SmartListFavorites,
+            SmartPlaylistKind::RecentlyAdded => ModelKey::SmartListRecentlyAdded,
+            SmartPlaylistKind::MostPlayed => ModelKey::SmartListMostPlayed,
+            SmartPlaylistKind::RecentlyPlayed => ModelKey::SmartListRecentlyPlayed,
+            SmartPlaylistKind::NeverPlayed => ModelKey::SmartListNeverPlayed,
+            SmartPlaylistKind::LostGems => ModelKey::SmartListLostGems,
+        })
+    }
 }
 
 /// Metadata fields are read once and then skipped by the scan's freshness
@@ -205,6 +222,47 @@ impl TrackMetadata {
             Some(album_artist) => Cow::Borrowed(album_artist),
             None => Cow::Owned(self.display_artist()),
         }
+    }
+
+    /// The display title as user data, or the keyed fallback when neither a
+    /// title tag nor a readable file stem exists.
+    ///
+    /// The frontend renders the key in the active locale; `display_title`
+    /// stays the English fallback for sorting and logs.
+    pub fn display_title_or_key(&self, fallback_path: &Path) -> TextOrKey {
+        if let Some(title) = &self.title {
+            return TextOrKey::Text(title.clone());
+        }
+        match fallback_path.file_stem().and_then(|stem| stem.to_str()) {
+            Some(stem) => TextOrKey::Text(stem.replace('_', " ")),
+            None => TextOrKey::Key(Key::Model(ModelKey::MetadataUnknown)),
+        }
+    }
+
+    /// The display artist as user data, or the keyed `Unknown Artist`
+    /// fallback when the artist tag is absent.
+    pub fn display_artist_or_key(&self) -> TextOrKey {
+        self.artist.clone().map_or(
+            TextOrKey::Key(Key::Model(ModelKey::MetadataUnknownArtist)),
+            TextOrKey::Text,
+        )
+    }
+
+    /// The display album as user data, or the keyed `Unknown Album` fallback
+    /// when the album tag is absent.
+    pub fn display_album_or_key(&self) -> TextOrKey {
+        self.album.clone().map_or(
+            TextOrKey::Key(Key::Model(ModelKey::MetadataUnknownAlbum)),
+            TextOrKey::Text,
+        )
+    }
+
+    /// The display album artist as user data, or the keyed fallback the
+    /// artist uses when both tags are absent.
+    pub fn display_album_artist_or_key(&self) -> TextOrKey {
+        self.album_artist
+            .clone()
+            .map_or_else(|| self.display_artist_or_key(), TextOrKey::Text)
     }
 
     /// The lowercased `title artist album album_artist` blob the store
@@ -311,5 +369,82 @@ mod tests {
         assert_eq!(track.sample_rate, Some(44_100));
         assert_eq!(track.channels, Some(2));
         assert_eq!(track.date_added, Some(first_add));
+    }
+
+    #[test]
+    fn keyed_display_values_use_keys_for_the_missing_fallbacks() {
+        let empty = TrackMetadata::default();
+        assert_eq!(
+            empty.display_title_or_key(Path::new("/music/a_b.flac")),
+            TextOrKey::Text("a b".to_owned())
+        );
+        assert_eq!(
+            empty.display_title_or_key(Path::new("/")),
+            TextOrKey::Key(Key::Model(ModelKey::MetadataUnknown))
+        );
+        assert_eq!(
+            empty.display_artist_or_key(),
+            TextOrKey::Key(Key::Model(ModelKey::MetadataUnknownArtist))
+        );
+        assert_eq!(
+            empty.display_album_or_key(),
+            TextOrKey::Key(Key::Model(ModelKey::MetadataUnknownAlbum))
+        );
+        assert_eq!(
+            empty.display_album_artist_or_key(),
+            TextOrKey::Key(Key::Model(ModelKey::MetadataUnknownArtist))
+        );
+
+        let filled = TrackMetadata {
+            title: Some("Neon".to_owned()),
+            artist: Some("Mara".to_owned()),
+            album: Some("Night".to_owned()),
+            album_artist: Some("Mara & Co".to_owned()),
+            ..TrackMetadata::default()
+        };
+        assert_eq!(
+            filled.display_title_or_key(Path::new("/music/a_b.flac")),
+            TextOrKey::Text("Neon".to_owned())
+        );
+        assert_eq!(
+            filled.display_artist_or_key(),
+            TextOrKey::Text("Mara".to_owned())
+        );
+        assert_eq!(
+            filled.display_album_or_key(),
+            TextOrKey::Text("Night".to_owned())
+        );
+        assert_eq!(
+            filled.display_album_artist_or_key(),
+            TextOrKey::Text("Mara & Co".to_owned())
+        );
+    }
+
+    #[test]
+    fn smart_list_display_keys_match_each_builtin_name() {
+        assert_eq!(
+            SmartPlaylistKind::Favorites.display_name_key(),
+            Key::Model(ModelKey::SmartListFavorites)
+        );
+        assert_eq!(
+            SmartPlaylistKind::RecentlyAdded.display_name_key(),
+            Key::Model(ModelKey::SmartListRecentlyAdded)
+        );
+        assert_eq!(
+            SmartPlaylistKind::MostPlayed.display_name_key(),
+            Key::Model(ModelKey::SmartListMostPlayed)
+        );
+        assert_eq!(
+            SmartPlaylistKind::RecentlyPlayed.display_name_key(),
+            Key::Model(ModelKey::SmartListRecentlyPlayed)
+        );
+        assert_eq!(
+            SmartPlaylistKind::NeverPlayed.display_name_key(),
+            Key::Model(ModelKey::SmartListNeverPlayed)
+        );
+        assert_eq!(
+            SmartPlaylistKind::LostGems.display_name_key(),
+            Key::Model(ModelKey::SmartListLostGems)
+        );
     }
 }

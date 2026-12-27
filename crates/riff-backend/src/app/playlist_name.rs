@@ -26,25 +26,61 @@
 //! [`SmartPlaylistKind`]: crate::domain::SmartPlaylistKind
 
 use crate::domain::SmartPlaylistKind;
+use crate::domain::messages::{Key, ModelKey};
+
+/// A name refused because one of the six Built-in Smart Playlists already
+/// answers to it: the typed refusal sentence and the built-in list it names.
+///
+/// The frontend renders it in the active locale from its `key` field and
+/// [`Self::name_key`]; the backend formats no English prose.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BuiltinNameConflict {
+    /// The built-in list holding the name.
+    pub kind: SmartPlaylistKind,
+    /// The refusal sentence's key; its `%{name}` argument is
+    /// [`Self::name_key`] rendered in the active locale.
+    pub key: Key,
+}
+
+impl BuiltinNameConflict {
+    /// The translation key for the built-in list's display name.
+    #[must_use]
+    pub const fn name_key(self) -> Key {
+        self.kind.display_name_key()
+    }
+}
 
 /// Why `name` may not be given to a sidebar row because one of the six
 /// Built-in Smart Playlists already answers to it, or `None` when none does.
 ///
 /// The name is trimmed and folded the way the store's cross-table rule folds
 /// it, so `"  most played "` collides with the built-in `Most Played` exactly
-/// as `"most played"` does. The refusal quotes the built-in's display name —
-/// the spelling the sidebar actually shows — rather than the candidate, so
-/// the reason reads the same whatever case the listener typed.
+/// as `"most played"` does. The refusal names the built-in list the sidebar
+/// actually shows rather than the candidate, so the reason reads the same
+/// whatever case the listener typed.
 #[must_use]
-pub fn builtin_smart_list_name_conflict(name: &str) -> Option<String> {
+pub fn builtin_smart_list_name_conflict(name: &str) -> Option<BuiltinNameConflict> {
     let wanted = name.trim().to_lowercase();
     SmartPlaylistKind::ALL
         .into_iter()
         .find(|kind| kind.display_name().to_lowercase() == wanted)
-        .map(|kind| {
-            format!(
-                "a Built-in Smart Playlist is already named {:?}",
-                kind.display_name()
-            )
+        .map(|kind| BuiltinNameConflict {
+            kind,
+            key: Key::Model(ModelKey::NameBuiltinConflict),
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_builtin_name_conflict_returns_the_key_and_the_named_list() {
+        let conflict = builtin_smart_list_name_conflict("  most played ")
+            .expect("the folded built-in name collides");
+        assert_eq!(conflict.kind, SmartPlaylistKind::MostPlayed);
+        assert_eq!(conflict.key, ModelKey::NameBuiltinConflict.into());
+        assert_eq!(conflict.name_key(), ModelKey::SmartListMostPlayed.into());
+        assert!(builtin_smart_list_name_conflict("Not a built-in").is_none());
+    }
 }

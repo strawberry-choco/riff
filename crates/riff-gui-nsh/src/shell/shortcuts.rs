@@ -12,6 +12,8 @@
 //! derived from the platform, so the sheet reads the same in tests on every
 //! engine OS; menus render the platform's own label from `keystroke`.
 
+use riff_backend::domain::messages::ShellKey;
+
 /// The sheet's six groups, in reading order.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Group {
@@ -34,15 +36,15 @@ impl Group {
         Self::Forms,
     ];
 
-    /// The heading the sheet shows.
-    pub(crate) const fn label(self) -> &'static str {
+    /// The heading key the sheet shows.
+    pub(crate) const fn label(self) -> ShellKey {
         match self {
-            Self::Global => "Global",
-            Self::Transport => "Transport",
-            Self::Navigation => "Navigation",
-            Self::Lists => "Lists",
-            Self::Queue => "Queue",
-            Self::Forms => "Forms",
+            Self::Global => ShellKey::ShortcutsGroupGlobal,
+            Self::Transport => ShellKey::ShortcutsGroupTransport,
+            Self::Navigation => ShellKey::ShortcutsGroupNavigation,
+            Self::Lists => ShellKey::ShortcutsGroupLists,
+            Self::Queue => ShellKey::ShortcutsGroupQueue,
+            Self::Forms => ShellKey::ShortcutsGroupForms,
         }
     }
 }
@@ -55,7 +57,7 @@ pub(crate) struct Shortcut {
     pub(crate) group: Group,
     pub(crate) keystroke: Option<&'static str>,
     pub(crate) keys: &'static str,
-    pub(crate) action: &'static str,
+    pub(crate) action: ShellKey,
 }
 
 impl Shortcut {
@@ -72,7 +74,7 @@ const fn key(
     group: Group,
     keystroke: &'static str,
     keys: &'static str,
-    action: &'static str,
+    action: ShellKey,
 ) -> Shortcut {
     Shortcut {
         group,
@@ -83,7 +85,7 @@ const fn key(
 }
 
 /// A row for a platform gesture or a group of keys.
-const fn gesture(group: Group, keys: &'static str, action: &'static str) -> Shortcut {
+const fn gesture(group: Group, keys: &'static str, action: ShellKey) -> Shortcut {
     Shortcut {
         group,
         keystroke: None,
@@ -100,7 +102,7 @@ pub(crate) const PLAY: Shortcut = key(
     Group::Lists,
     "ctrl+enter",
     "Ctrl+Enter",
-    "Play the focused track",
+    ShellKey::ShortcutPlayFocused,
 );
 
 /// Put the focused track next (`Shift+Enter`).
@@ -108,7 +110,7 @@ pub(crate) const PLAY_NEXT: Shortcut = key(
     Group::Lists,
     "shift+enter",
     "Shift+Enter",
-    "Play the focused track next",
+    ShellKey::ShortcutPlayFocusedNext,
 );
 
 /// Append the focused track to the queue (`Ctrl+Shift+Enter`).
@@ -116,7 +118,7 @@ pub(crate) const ADD_TO_QUEUE: Shortcut = key(
     Group::Lists,
     "ctrl+shift+enter",
     "Ctrl+Shift+Enter",
-    "Add the focused track to the queue",
+    ShellKey::ShortcutAddFocusedToQueue,
 );
 
 /// Remove the focused row (a playlist entry or an upcoming queue row).
@@ -124,19 +126,23 @@ pub(crate) const REMOVE: Shortcut = key(
     Group::Lists,
     "delete",
     "Delete",
-    "Remove the focused playlist entry or Up Next row",
+    ShellKey::ShortcutRemoveFocusedEntry,
 );
 
 /// Show or hide the Properties pane (`Ctrl+I`).
-pub(crate) const INSPECTOR: Shortcut =
-    key(Group::Global, "ctrl+i", "Ctrl+I", "Show or hide Properties");
+pub(crate) const INSPECTOR: Shortcut = key(
+    Group::Global,
+    "ctrl+i",
+    "Ctrl+I",
+    ShellKey::ShortcutToggleProperties,
+);
 
 /// Play the focused upcoming queue row now (`Enter`).
 pub(crate) const QUEUE_PLAY: Shortcut = key(
     Group::Queue,
     "enter",
     "Enter",
-    "Play the focused upcoming track now",
+    ShellKey::ShortcutPlayFocusedUpcoming,
 );
 
 /// Every row the sheet teaches and the docs repeat, in table order.
@@ -146,109 +152,134 @@ pub(crate) const ALL: &[Shortcut] = &[
         Group::Global,
         "mod+k",
         "Ctrl+K",
-        "Activate the Library tab and focus the search field",
+        ShellKey::ShortcutFocusSearch,
     ),
-    key(Group::Global, "f1", "F1", "Open keyboard shortcuts"),
-    key(Group::Global, "shift+/", "?", "Open keyboard shortcuts"),
-    key(Group::Global, "escape", "Esc", "Dismiss the topmost layer"),
+    key(Group::Global, "f1", "F1", ShellKey::ActionOpenShortcuts),
+    key(Group::Global, "shift+/", "?", ShellKey::ActionOpenShortcuts),
+    key(
+        Group::Global,
+        "escape",
+        "Esc",
+        ShellKey::ShortcutDismissLayer,
+    ),
     key(
         Group::Global,
         "ctrl+u",
         "Ctrl+U",
-        "Open Up Next and focus the queue",
+        ShellKey::ShortcutOpenUpNext,
     ),
     INSPECTOR,
     key(
         Group::Global,
         "ctrl+b",
         "Ctrl+B",
-        "Show or hide the left pane",
+        ShellKey::ShortcutToggleLeftPane,
     ),
-    key(
-        Group::Global,
-        "tab",
-        "Tab",
-        "Move to the next control and clear the cursor",
-    ),
+    key(Group::Global, "tab", "Tab", ShellKey::ShortcutNextControl),
     key(
         Group::Global,
         "shift+tab",
         "Shift+Tab",
-        "Move to the previous control and clear the cursor",
+        ShellKey::ShortcutPreviousControl,
     ),
     // Transport.
     key(
         Group::Transport,
         "space",
         "Space",
-        "Play or pause when no control holds the cursor",
+        ShellKey::ShortcutPlayPauseIdle,
     ),
-    key(Group::Transport, "ctrl+left", "Ctrl+Left", "Previous track"),
-    key(Group::Transport, "ctrl+right", "Ctrl+Right", "Next track"),
+    key(
+        Group::Transport,
+        "ctrl+left",
+        "Ctrl+Left",
+        ShellKey::ActionPreviousTrack,
+    ),
+    key(
+        Group::Transport,
+        "ctrl+right",
+        "Ctrl+Right",
+        ShellKey::ActionNextTrack,
+    ),
     key(
         Group::Transport,
         "shift+left",
         "Shift+Left",
-        "Seek back 5 seconds",
+        ShellKey::ShortcutSeekBack,
     ),
     key(
         Group::Transport,
         "shift+right",
         "Shift+Right",
-        "Seek forward 5 seconds",
+        ShellKey::ShortcutSeekForward,
     ),
-    key(Group::Transport, "ctrl+up", "Ctrl+Up", "Volume up 5%"),
-    key(Group::Transport, "ctrl+down", "Ctrl+Down", "Volume down 5%"),
-    key(Group::Transport, "m", "M", "Mute or unmute"),
+    key(
+        Group::Transport,
+        "ctrl+up",
+        "Ctrl+Up",
+        ShellKey::ShortcutVolumeUp,
+    ),
+    key(
+        Group::Transport,
+        "ctrl+down",
+        "Ctrl+Down",
+        ShellKey::ShortcutVolumeDown,
+    ),
+    key(Group::Transport, "m", "M", ShellKey::ShortcutMuteUnmute),
     // Navigation.
-    key(Group::Navigation, "up", "Up", "Move the cursor up"),
-    key(Group::Navigation, "down", "Down", "Move the cursor down"),
+    key(Group::Navigation, "up", "Up", ShellKey::ShortcutCursorUp),
+    key(
+        Group::Navigation,
+        "down",
+        "Down",
+        ShellKey::ShortcutCursorDown,
+    ),
     key(
         Group::Navigation,
         "left",
         "Left",
-        "Move left: column, parent folder, left pane, rail or chrome",
+        ShellKey::ShortcutMoveLeft,
     ),
     key(
         Group::Navigation,
         "right",
         "Right",
-        "Move right: column, first child, stage, right rail or pane",
+        ShellKey::ShortcutMoveRight,
     ),
     gesture(
         Group::Navigation,
         "Enter / Space",
-        "Activate the focused control or row",
+        ShellKey::ShortcutActivateControl,
     ),
     // Lists.
     PLAY,
     PLAY_NEXT,
     ADD_TO_QUEUE,
-    key(Group::Lists, "f", "F", "Favorite the focused track"),
+    key(Group::Lists, "f", "F", ShellKey::ShortcutFavoriteTrack),
     key(
         Group::Lists,
         "shift+f10",
         "Shift+F10",
-        "Open the focused row's menu",
+        ShellKey::ShortcutRowMenu,
     ),
     key(
         Group::Lists,
         "alt+up",
         "Alt+Up",
-        "Move the focused playlist entry or rail tab up",
+        ShellKey::ShortcutMoveEntryUp,
     ),
     key(
         Group::Lists,
         "alt+down",
         "Alt+Down",
-        "Move the focused playlist entry or rail tab down",
+        ShellKey::ShortcutMoveEntryDown,
     ),
     REMOVE,
     key(
         Group::Lists,
         "backspace",
         "Backspace",
-        "Remove the focused playlist entry or Up Next row",
+        ShellKey::ShortcutRemoveFocusedEntry,
     ),
     // Queue.
     QUEUE_PLAY,
@@ -256,48 +287,39 @@ pub(crate) const ALL: &[Shortcut] = &[
         Group::Queue,
         "space",
         "Space",
-        "Play the focused upcoming track now",
+        ShellKey::ShortcutPlayFocusedUpcoming,
     ),
     key(
         Group::Queue,
         "delete",
         "Delete",
-        "Remove the focused upcoming row (the playing row stays)",
+        ShellKey::ShortcutRemoveUpcoming,
     ),
     key(
         Group::Queue,
         "backspace",
         "Backspace",
-        "Remove the focused upcoming row (the playing row stays)",
+        ShellKey::ShortcutRemoveUpcoming,
     ),
-    gesture(
-        Group::Queue,
-        "Tab",
-        "Reach the contextual Clear upcoming control",
-    ),
+    gesture(Group::Queue, "Tab", ShellKey::ShortcutReachClearUpcoming),
     // Forms.
     gesture(
         Group::Forms,
         "Tab / Shift+Tab",
-        "Move between fields, sliders and controls, each with the focus ring",
+        ShellKey::ShortcutMoveControls,
     ),
     gesture(
         Group::Forms,
         "Enter / Space",
-        "Press the focused switch, choice or button",
+        ShellKey::ShortcutPressControl,
     ),
     key(
         Group::Forms,
         "enter",
         "Enter",
-        "Commit a smart-list editor value",
+        ShellKey::ShortcutCommitValue,
     ),
-    key(
-        Group::Forms,
-        "escape",
-        "Esc",
-        "Cancel the tag edit or editor; a dirty smart-list draft asks first",
-    ),
+    key(Group::Forms, "escape", "Esc", ShellKey::ShortcutCancelEdit),
 ];
 
 #[cfg(test)]

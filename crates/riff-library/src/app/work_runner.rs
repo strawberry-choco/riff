@@ -146,6 +146,9 @@ where
             let sender = sender.clone();
             let worker_cancel = run_cancel.clone();
             scope.spawn(move || {
+                // Dedicated background worker: request the live profile's OS
+                // scheduling class once for this thread's whole lifetime.
+                budget.apply_thread_qos();
                 worker_loop(
                     items,
                     budget,
@@ -305,6 +308,8 @@ fn worker_loop<T, R, W>(
 mod tests {
     use super::*;
     use crate::domain::load::{LoadProfile, LoadSample};
+    use crate::infra::ports::ThreadQosClass;
+    use crate::test_support::RecordingThreadQos;
     use crossbeam_channel::{Receiver, bounded, unbounded};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Condvar, Mutex};
@@ -1197,5 +1202,58 @@ mod tests {
             acquire_probe(&budget),
             "permits must be released after Stop"
         );
+    }
+
+    #[test]
+    fn runner_workers_request_the_profiles_thread_qos_class() {
+        let cases = [
+            (LoadProfile::Light, ThreadQosClass::Background),
+            (LoadProfile::Balanced, ThreadQosClass::Background),
+            (LoadProfile::High, ThreadQosClass::Background),
+            (LoadProfile::Full, ThreadQosClass::Normal),
+        ];
+        for (profile, expected) in cases {
+            let recording = Arc::new(RecordingThreadQos::new());
+            let budget = WorkBudget::with_cores(profile, 2).with_thread_qos(Arc::clone(&recording));
+            let items = vec![10u32, 20];
+            let cancel = CancelToken::new();
+            let mut results = Vec::new();
+            let outcome = run_ordered_parallel(
+                &items,
+                &budget,
+                &cancel,
+                &mut results,
+                |item: &u32| *item,
+                |state: &mut Vec<u32>, _index: usize, result: u32| {
+                    state.push(result);
+                    RunControl::Continue
+                },
+                |_state: &mut Vec<u32>, _pause: &WorkPause| RunControl::Continue,
+            );
+            assert_eq!(
+                outcome,
+                OrderedRunOutcome {
+                    cancelled: false,
+                    completed: 2,
+                }
+            );
+            assert_eq!(results, vec![10, 20]);
+
+            let calls = recording.calls();
+            assert_eq!(
+                calls.len(),
+                2,
+                "{profile:?}: each of the two scoped workers requests a class once"
+            );
+            assert!(
+                calls.iter().all(|(_, class)| *class == expected),
+                "{profile:?}: expected {expected:?}, recorded {calls:?}"
+            );
+            let coordinator = thread::current().id();
+            assert!(
+                calls.iter().all(|(worker, _)| *worker != coordinator),
+                "{profile:?}: the coordinator thread never requests a worker class"
+            );
+        }
     }
 }

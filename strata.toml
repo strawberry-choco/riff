@@ -40,6 +40,7 @@ name = "infra"
 crates = ["riff-infra"]
 may_depend_on = ["persistence", "library", "playback"]
 external_allow = [
+    "bgrt",
     "chromaprint-next",
     "cpal",
     "crossbeam-channel",

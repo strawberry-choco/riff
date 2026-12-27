@@ -586,7 +586,7 @@ mod tests {
     use crate::app::fidelity::Finding;
     use crate::app::traits::{SourceStamp, TrackAnalysis};
     use crate::app::work_budget::LoadProfile;
-    use crate::test_support::{AlwaysAvailable, FnRootAvailability, track};
+    use crate::test_support::{AlwaysAvailable, FnRootAvailability, RecordingThreadQos, track};
     use crossbeam_channel::{Receiver, Sender, unbounded};
     use riff_persistence::errors::StoreError;
     use riff_persistence::fidelity::{AudioCodec, FidelityFacts, IntegrityOutcome, TrackFidelity};
@@ -2322,6 +2322,34 @@ mod tests {
                 .windows(2)
                 .all(|pair| pair[0].1 == pair[1].1 && pair[0].0 <= pair[1].0),
             "cancelled progress stayed monotonic with a fixed total"
+        );
+    }
+
+    #[test]
+    fn a_targeted_track_never_requests_background_thread_qos() {
+        let recording = Arc::new(RecordingThreadQos::new());
+        let budget = WorkBudget::with_cores(LoadProfile::Balanced, 4)
+            .with_thread_qos(Arc::clone(&recording));
+        let (analyzer, _calls) = FakeAnalyzer::always(Ok(analysis(FidelityStatus::Ready)));
+        let pass = wired(
+            analyzer,
+            FakeStamps::ok(1, 2).0,
+            library_of(&["music/a.flac"]),
+            FakeStore::default(),
+        );
+
+        let report = pass.run(
+            &FidelityCommand::Track(TrackId("music/a.flac".to_string())),
+            &CancelToken::new(),
+            &budget,
+            &mut |_, _| {},
+        );
+
+        assert_eq!(report.analyzed, 1);
+        assert!(
+            recording.calls().is_empty(),
+            "interactive targeted work stays on the normal coordinator thread: {:?}",
+            recording.calls()
         );
     }
 }

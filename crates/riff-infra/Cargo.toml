@@ -88,6 +88,12 @@ directories = "6"
 # Threading / sync
 crossbeam-channel = "0.5"
 
+# OS thread scheduling class (background QoS) for the `ThreadQos` adapter:
+# Windows EcoQoS/background mode, macOS background QoS, Linux nice + best-effort
+# I/O priority. Default features off: only `apply` is used, no Tokio/rayon
+# runtime wrappers.
+bgrt = { version = "0.9.1", default-features = false }
+
 # Filesystem watching
 notify = "9"
 notify-debouncer-full = "0.8"

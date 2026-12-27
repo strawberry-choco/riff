@@ -37,7 +37,7 @@ use riff_infra::media::{
     FileThumbnailCache, ImageCoverLoader, LoftyMetadataReader, LoftyMetadataWriter,
 };
 use riff_infra::store::{SqliteStore, StorePlaybackLibrary};
-use riff_infra::system::SystemLoadMonitor;
+use riff_infra::system::{SystemLoadMonitor, SystemThreadQos};
 use riff_persistence::errors::StoreError;
 use riff_persistence::store::{LibraryMutationStore, PlaylistStore, ScanOptions, SettingsStore};
 use riff_persistence::thumbnail::ThumbnailCache;
@@ -389,7 +389,8 @@ impl AppRuntime {
             },
             |settings| LoadProfile::from_store_code(settings.scalars.load_profile),
         );
-        let work_budget = WorkBudget::new(hydrated_profile);
+        let work_budget =
+            WorkBudget::new(hydrated_profile).with_thread_qos(Arc::new(SystemThreadQos::new()));
         let load_coordinator = LoadCoordinator::new(
             work_budget.clone(),
             Arc::new(SystemLoadMonitor::new()),

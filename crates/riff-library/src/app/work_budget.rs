@@ -23,6 +23,7 @@ pub use crate::domain::load::{
     INTERACTIVE_PERMIT_LIMIT, LoadProfile, LoadSample, background_ceiling,
     effective_background_permits,
 };
+use crate::infra::ports::{NoopThreadQos, ThreadQos, ThreadQosClass};
 use riff_persistence::sync::MutexExt;
 use std::collections::VecDeque;
 use std::fmt;
@@ -111,10 +112,14 @@ struct BudgetInner {
 
 /// A cloneable handle to the library's shared work budget.
 ///
-/// Clones share profile, sample, cores, and both permit pools.
+/// Clones share profile, sample, cores, both permit pools, and the advisory
+/// thread-QoS adapter. The default adapter is [`NoopThreadQos`]; production
+/// composition attaches the platform adapter, and tests attach a recording
+/// fake.
 #[derive(Clone)]
 pub struct WorkBudget {
     inner: Arc<BudgetInner>,
+    thread_qos: Arc<dyn ThreadQos>,
 }
 
 impl WorkBudget {
@@ -140,7 +145,61 @@ impl WorkBudget {
                 }),
                 changed: Condvar::new(),
             }),
+            thread_qos: Arc::new(NoopThreadQos),
         }
+    }
+
+    /// Attach the advisory thread-QoS adapter used by background worker
+    /// threads. `Noop` until the Composition Root injects the platform
+    /// implementation, so tests and interactive paths never change a thread's
+    /// scheduling class.
+    #[must_use]
+    pub fn with_thread_qos<Q: ThreadQos + 'static>(mut self, qos: Arc<Q>) -> Self {
+        self.thread_qos = qos;
+        self
+    }
+
+    /// The OS scheduling class dedicated background worker threads request at
+    /// the live profile: [`ThreadQosClass::Background`] at Light, Balanced,
+    /// and High; [`ThreadQosClass::Normal`] at Full.
+    #[must_use]
+    pub fn thread_qos_class(&self) -> ThreadQosClass {
+        match self.profile() {
+            LoadProfile::Light | LoadProfile::Balanced | LoadProfile::High => {
+                ThreadQosClass::Background
+            }
+            LoadProfile::Full => ThreadQosClass::Normal,
+        }
+    }
+
+    /// Request the live profile's scheduling class for the calling thread.
+    ///
+    /// Called once at the start of each dedicated background worker thread
+    /// (the scoped runner workers and a scan root job). Advisory: failures
+    /// never fail or panic the work.
+    pub fn apply_thread_qos(&self) {
+        self.thread_qos.apply(self.thread_qos_class());
+    }
+
+    /// Run `work` on the calling thread with the live profile's scheduling
+    /// class, restoring the normal class afterwards when Background was
+    /// requested. The restore runs on unwind too.
+    ///
+    /// Used for a background-only phase on a reused coordinator thread (the
+    /// Fingerprint match run); fresh scoped workers use
+    /// [`Self::apply_thread_qos`] instead and never need a restore. On Linux,
+    /// raising a nice value back is privileged, so the restore is best-effort
+    /// there and the adapter treats the kernel's refusal as a no-op.
+    pub fn run_with_thread_qos<T>(&self, work: impl FnOnce() -> T) -> T {
+        let class = self.thread_qos_class();
+        self.thread_qos.apply(class);
+        if class == ThreadQosClass::Normal {
+            return work();
+        }
+        let _restore = ThreadQosRestore {
+            qos: self.thread_qos.as_ref(),
+        };
+        work()
     }
 
     /// Replace the live profile and wake every waiter.
@@ -291,6 +350,18 @@ impl Default for WorkBudget {
     }
 }
 
+/// Restores the normal scheduling class when a background-only scoped phase
+/// ends, including while unwinding.
+struct ThreadQosRestore<'a> {
+    qos: &'a dyn ThreadQos,
+}
+
+impl Drop for ThreadQosRestore<'_> {
+    fn drop(&mut self) {
+        self.qos.apply(ThreadQosClass::Normal);
+    }
+}
+
 /// An RAII guard holding one permit from one of the budget's pools.
 ///
 /// The permit is released when the guard is dropped, including while
@@ -317,6 +388,9 @@ fn available_cores() -> usize {
 mod tests {
     use super::{LoadProfile, LoadSample, PermitError, PoolKind, WorkBudget, WorkPermit};
     use crate::app::cancel_token::CancelToken;
+    use crate::infra::ports::ThreadQosClass;
+    use crate::test_support::RecordingThreadQos;
+    use std::sync::Arc;
     use std::sync::mpsc;
     use std::thread;
     use std::time::{Duration, Instant};
@@ -692,5 +766,72 @@ mod tests {
             "the shared pool granted the permit"
         );
         handle.join().expect("waiter ends");
+    }
+
+    #[test]
+    fn every_profile_below_full_requests_background_thread_qos() {
+        let recording = Arc::new(RecordingThreadQos::new());
+        let budget =
+            WorkBudget::with_cores(LoadProfile::Light, 2).with_thread_qos(recording.clone());
+        for profile in [LoadProfile::Light, LoadProfile::Balanced, LoadProfile::High] {
+            budget.set_profile(profile);
+            assert_eq!(
+                budget.thread_qos_class(),
+                ThreadQosClass::Background,
+                "{profile:?} is below Full"
+            );
+        }
+        budget.set_profile(LoadProfile::Full);
+        assert_eq!(
+            budget.thread_qos_class(),
+            ThreadQosClass::Normal,
+            "Full leaves workers at the normal class"
+        );
+        assert!(
+            recording.calls().is_empty(),
+            "reading the class never applies it"
+        );
+    }
+
+    #[test]
+    fn apply_thread_qos_requests_the_live_class_and_scoped_helper_restores_normal() {
+        let recording = Arc::new(RecordingThreadQos::new());
+        let budget =
+            WorkBudget::with_cores(LoadProfile::Balanced, 2).with_thread_qos(recording.clone());
+
+        budget.apply_thread_qos();
+        assert_eq!(recording.classes(), vec![ThreadQosClass::Background]);
+
+        recording.clear();
+        assert_eq!(budget.run_with_thread_qos(|| 42), 42);
+        assert_eq!(
+            recording.classes(),
+            vec![ThreadQosClass::Background, ThreadQosClass::Normal],
+            "the scoped helper restores the normal class when the phase ends"
+        );
+
+        recording.clear();
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            budget.run_with_thread_qos(|| panic!("worker panic"));
+        }));
+        assert!(panicked.is_err(), "the panic propagates");
+        assert_eq!(
+            recording.classes(),
+            vec![ThreadQosClass::Background, ThreadQosClass::Normal],
+            "the restore guard runs while unwinding"
+        );
+
+        recording.clear();
+        budget.set_profile(LoadProfile::Full);
+        budget.apply_thread_qos();
+        assert_eq!(recording.classes(), vec![ThreadQosClass::Normal]);
+
+        recording.clear();
+        assert_eq!(budget.run_with_thread_qos(|| 7), 7);
+        assert_eq!(
+            recording.classes(),
+            vec![ThreadQosClass::Normal],
+            "Full applies the normal class once and needs no restore"
+        );
     }
 }

@@ -439,8 +439,12 @@ fn spawn_job(jobs: &mut Vec<JoinHandle<()>>, ports: &Arc<ScanPorts>, request: Sc
     let job_ports = Arc::clone(ports);
     match thread::Builder::new()
         .name("library-scan-root".to_string())
-        .spawn(move || run_scan_job(&job_ports, request))
-    {
+        .spawn(move || {
+            // Dedicated background root job: request the live profile's OS
+            // scheduling class once for this thread's whole lifetime.
+            job_ports.budget.apply_thread_qos();
+            run_scan_job(&job_ports, request);
+        }) {
         Ok(handle) => jobs.push(handle),
         Err(error) => {
             tracing::error!("Failed to spawn a scan job for {:?}: {error}", path);
@@ -819,7 +823,8 @@ mod tests {
     use crate::app::work_budget::WorkBudget;
     use crate::domain::CoverSource;
     use crate::domain::load::{LoadProfile, LoadSample};
-    use crate::test_support::{AlwaysAvailable, FnRootAvailability};
+    use crate::infra::ports::ThreadQosClass;
+    use crate::test_support::{AlwaysAvailable, FnRootAvailability, RecordingThreadQos};
     use riff_persistence::test_support::StubLibraryMutationStore;
     use riff_persistence::track::{Track, TrackId, TrackMetadata};
     use std::collections::HashSet;
@@ -2217,5 +2222,54 @@ mod tests {
         );
         assert!(!service.is_scanning(&second));
         assert_eq!(walked.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn scan_root_and_read_workers_request_the_profiles_thread_qos_class() {
+        let cases = [
+            (LoadProfile::Light, ThreadQosClass::Background),
+            (LoadProfile::Full, ThreadQosClass::Normal),
+        ];
+        for (profile, expected) in cases {
+            let recording = Arc::new(RecordingThreadQos::new());
+            let budget = WorkBudget::with_cores(profile, 2).with_thread_qos(Arc::clone(&recording));
+            let stop = Arc::new(AtomicBool::new(false));
+            let stop_worker = Arc::clone(&stop);
+            let (service, worker) = ScanService::new(
+                Box::new(MockReader),
+                Box::new(stub_queries(Arc::new(Mutex::new(HashSet::new())))),
+                Box::new(StubLibraryMutationStore::default()),
+                Arc::new(AlwaysAvailable),
+                CancelToken::new(),
+                budget,
+                stop_worker,
+                |path, _cancel| vec![path.join("track_00.flac")],
+            );
+            let handle = std::thread::spawn(move || worker.run());
+            let root = PathBuf::from("/music");
+            service.request(root.clone());
+            let outcomes = collect_until(&service, |outcomes| complete_count(outcomes) == 1);
+            stop.store(true, Ordering::Relaxed);
+            handle.join().expect("scan coordinator joins");
+            assert!(
+                matches!(outcomes.last(), Some(ScanOutcome::Complete { .. })),
+                "{profile:?}: the root completes: {outcomes:?}"
+            );
+
+            let calls = recording.calls();
+            assert!(
+                calls.len() >= 2,
+                "{profile:?}: the root job thread and its metadata read worker both request a class: {calls:?}"
+            );
+            assert!(
+                calls.iter().all(|(_, class)| *class == expected),
+                "{profile:?}: expected {expected:?}, recorded {calls:?}"
+            );
+            let distinct_threads: HashSet<_> = calls.iter().map(|(id, _)| *id).collect();
+            assert!(
+                distinct_threads.len() >= 2,
+                "{profile:?}: the root job and its read worker are distinct threads: {calls:?}"
+            );
+        }
     }
 }

@@ -42,6 +42,7 @@ use riff_persistence::errors::StoreError;
 use riff_persistence::store::{LibraryMutationStore, PlaylistStore, ScanOptions, SettingsStore};
 use riff_persistence::thumbnail::ThumbnailCache;
 
+use riff_library::app::cancel_token::CancelToken;
 use riff_library::app::cover_service::{CoverPolicy, CoverService};
 use riff_library::app::decode_lane::DecodeLane;
 use riff_library::app::scan_service::{ScanService, Scans};
@@ -194,10 +195,14 @@ pub struct RuntimeLifecycle {
     /// holds no channel and no session lock, so it exits within one short
     /// sleep slice.
     load_monitor: WorkerCell,
-    /// The scan worker's cancel flag. Held as its own clone rather than
-    /// reached through `Scans::cancel`, so shutdown does not depend on a
-    /// front-end handle the UI may already have moved or dropped.
-    scan_cancel: Arc<AtomicBool>,
+    /// The Composition Root's single cancellation root. Shutdown cancels it
+    /// alongside the stop levers; the scan service token is its child and
+    /// each scanning root is a child of that service token, so one cancel
+    /// aborts every in-flight root scan at its next boundary. Held here
+    /// rather than reached through `Scans::cancel`, so shutdown does not
+    /// depend on a front-end handle the UI may already have moved or
+    /// dropped.
+    root_cancel: CancelToken,
     /// The pass worker's cancel flag, held for the same reason: shutdown
     /// aborts a pass in flight so the join below cannot outwait it.
     pass_cancel: Arc<AtomicBool>,
@@ -278,9 +283,12 @@ impl RuntimeLifecycle {
     /// 1. Raise the stop levers, so each request-channel worker returns at
     ///    its next poll. The coordinator and the forwarder hold no lever:
     ///    they exit when their upstream channel closes.
-    /// 2. Cancel the scan in flight. It aborts at its next batch boundary,
-    ///    and the batches already committed stay — durability is per batch,
-    ///    so an interrupted scan never rolls work back (spec user story 3).
+    /// 2. Cancel the root cancellation token, which cascades into the scan
+    ///    service token and every scanning root's child token. In-flight
+    ///    roots abort at their next boundary (including a blocked permit
+    ///    wait), and the batches already committed stay — durability is per
+    ///    batch, so an interrupted scan never rolls work back (spec user
+    ///    story 3).
     /// 3. Join the volume-observer poll worker, so no later snapshot can
     ///    restart a watcher while shutdown is tearing the watch pair down.
     /// 4. Clear the Library Path module's installed watch pair inside the one
@@ -307,7 +315,7 @@ impl RuntimeLifecycle {
         self.relocation.raise_stop();
         self.load_monitor.raise_stop();
 
-        self.scan_cancel.store(true, Ordering::Relaxed);
+        self.root_cancel.cancel();
         // A pass in flight aborts at its next measurement boundary, keeping
         // every batch it already committed — the same durability rule as the
         // scan's cancellation above.
@@ -460,18 +468,18 @@ impl AppRuntime {
             notice_tx,
         );
 
-        // Library Scan Service (ADR 0006 pattern): the whole Library Scan
-        // flow — walk, freshness filter, durable ~10-track batch commits,
-        // cancellation, and per-path scan state — lives behind the `Scans`
-        // seam on one serial worker thread. The walk closure binds the real
-        // infra scanner to the SAME cancel flag the service cancels through,
-        // so the app layer never names infra types.
-        let cancel_flag = Arc::new(AtomicBool::new(false));
-        // The lifecycle keeps its own clone: shutdown cancels the scan in
-        // flight through this flag rather than calling back through the
-        // `Scans` front end, which the UI holds by then.
-        let scan_cancel = Arc::clone(&cancel_flag);
-        let scanner = AudioFileScanner::new(cancel_flag.clone());
+        // Library Scan Service (ADR 0006 pattern): the Scan coordinator and
+        // its per-root jobs run the whole Library Scan flow — walk, freshness
+        // filter, durable ~10-track batch commits, per-root cancellation, and
+        // per-path scan state — behind the `Scans` seam under the shared
+        // background work budget. `root_cancel` is the Composition Root's
+        // cancellation root; the scan service token is its child and each
+        // root job gets a child of that token. The walk closure binds the
+        // real infra scanner and hands each root its own child token, so the
+        // app layer never names infra types.
+        let root_cancel = CancelToken::new();
+        let scan_cancel = root_cancel.child();
+        let scanner = AudioFileScanner::new();
         // A settings clone bound into the walk so each scan reads the
         // Library Scan options fresh — the Settings pane's toggles and
         // format chips take effect on the next scan without a restart
@@ -485,9 +493,10 @@ impl AppRuntime {
             Box::new(library_query_store.clone()),
             Box::new(library_mutation_store.clone()),
             Arc::clone(&root_availability),
-            cancel_flag,
+            scan_cancel,
+            work_budget.clone(),
             scan_stop_worker,
-            move |path| {
+            move |path, cancel| {
                 let options = scan_settings.load_settings().map_or_else(
                     |e| {
                         tracing::warn!("Failed to read the scan options from the store: {e}");
@@ -495,7 +504,7 @@ impl AppRuntime {
                     },
                     |settings| ScanOptions::from(&settings.scalars),
                 );
-                scanner.scan(path, &options)
+                scanner.scan(path, &options, cancel)
             },
         );
         let scan = thread::spawn(move || scan_worker.run());
@@ -715,7 +724,7 @@ impl AppRuntime {
             volume_poll: WorkerCell::new(Some(volume_stop), volume_poll),
             relocation: WorkerCell::new(Some(relocation_stop), relocation_thread),
             load_monitor: WorkerCell::new(Some(load_monitor_stop), load_monitor_thread),
-            scan_cancel,
+            root_cancel,
             pass_cancel,
             fingerprint_cancel,
             fidelity_cancel,

@@ -1,16 +1,21 @@
+use riff_library::app::cancel_token::CancelToken;
 use riff_persistence::store::ScanOptions;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use walkdir::WalkDir;
 
-pub struct AudioFileScanner {
-    cancel_flag: Arc<AtomicBool>,
-}
+/// Sequential filesystem walker for Library Scan.
+///
+/// There is no private worker pool: the scanner walks one root's entries in
+/// order, and cancellation arrives per scan call as that root job's
+/// [`CancelToken`]. Directory chunks and metadata reads are paced by the
+/// shared work budget in the library application layer instead.
+#[derive(Debug, Clone, Default)]
+pub struct AudioFileScanner;
 
 impl AudioFileScanner {
-    pub fn new(cancel_flag: Arc<AtomicBool>) -> Self {
-        Self { cancel_flag }
+    #[must_use]
+    pub fn new() -> Self {
+        Self
     }
 
     /// Recursively collect audio files under `path`, honoring the Library
@@ -18,7 +23,12 @@ impl AudioFileScanner {
     /// dot-entries, `formats` decides which extensions are indexed.
     /// Directory entries that cannot be read (permissions etc.) are logged
     /// and skipped, so a scan never fails outright.
-    pub fn scan(&self, path: &Path, options: &ScanOptions) -> Vec<PathBuf> {
+    ///
+    /// The handle is stateless (cancellation is per scan call), but keeping a
+    /// `&self` receiver matches the other infra adapters composed by the
+    /// Composition Root.
+    #[allow(clippy::unused_self)]
+    pub fn scan(&self, path: &Path, options: &ScanOptions, cancel: &CancelToken) -> Vec<PathBuf> {
         // A single file passed as the scan root (the picker can produce one)
         // stays a one-file scan; read_dir would otherwise report an error.
         if path.is_file() {
@@ -28,9 +38,8 @@ impl AudioFileScanner {
                 Vec::new()
             };
         }
-        // Top-level entries are the unit of parallel work. A symlink at the
-        // top level falls back to the sequential walk so link-following and
-        // loop handling stay exactly walkdir's.
+        // A symlink at the top level falls back to the sequential walk so
+        // link-following and loop handling stay exactly walkdir's.
         let read_dir = match std::fs::read_dir(path) {
             Ok(read_dir) => read_dir,
             Err(error) => {
@@ -43,6 +52,9 @@ impl AudioFileScanner {
         };
         let mut roots = Vec::new();
         for entry in read_dir {
+            if cancel.is_cancelled() {
+                return Vec::new();
+            }
             let entry = match entry {
                 Ok(entry) => entry,
                 Err(error) => {
@@ -64,7 +76,7 @@ impl AudioFileScanner {
                 }
             };
             if file_type.is_symlink() {
-                return self.scan_sequential(path, options);
+                return scan_sequential(path, options, cancel);
             }
             let name = entry.file_name();
             if options.skip_hidden_files && is_hidden_name(&name) {
@@ -75,69 +87,41 @@ impl AudioFileScanner {
                 is_dir: file_type.is_dir(),
             });
         }
-        if roots.len() < 2 {
-            return self.scan_roots_sequential(roots, options);
-        }
-        let workers = std::thread::available_parallelism()
-            .map_or(1, std::num::NonZeroUsize::get)
-            .min(8)
-            .min(roots.len());
-        let chunk_size = roots.len().div_ceil(workers);
-        let mut files = Vec::new();
-        std::thread::scope(|scope| {
-            let handles: Vec<_> = roots
-                .chunks(chunk_size)
-                .map(|chunk| {
-                    let cancel = &self.cancel_flag;
-                    scope.spawn(move || scan_root_chunk(chunk, options, cancel))
-                })
-                .collect();
-            for handle in handles {
-                match handle.join() {
-                    Ok(mut part) => files.append(&mut part),
-                    Err(panic) => std::panic::resume_unwind(panic),
-                }
-            }
-        });
-        files
+        scan_root_chunk(&roots, options, cancel)
     }
+}
 
-    fn scan_sequential(&self, path: &Path, options: &ScanOptions) -> Vec<PathBuf> {
-        let mut files = Vec::new();
-        for entry in WalkDir::new(path)
-            .follow_links(true)
-            .into_iter()
-            // The scan root is never pruned: the user picked it explicitly,
-            // so only entries inside it answer to skip-hidden (tempdir-style
-            // dot-prefixed roots would otherwise empty the walk).
-            .filter_entry(|e| e.depth() == 0 || !options.skip_hidden_files || !is_hidden(e))
-        {
-            if self.cancel_flag.load(Ordering::Relaxed) {
-                break;
-            }
-            match entry {
-                Ok(entry) => {
-                    if entry.file_type().is_file() && is_audio_path(entry.path(), options) {
-                        files.push(entry.into_path());
-                    }
+fn scan_sequential(path: &Path, options: &ScanOptions, cancel: &CancelToken) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    for entry in WalkDir::new(path)
+        .follow_links(true)
+        .into_iter()
+        // The scan root is never pruned: the user picked it explicitly,
+        // so only entries inside it answer to skip-hidden (tempdir-style
+        // dot-prefixed roots would otherwise empty the walk).
+        .filter_entry(|e| e.depth() == 0 || !options.skip_hidden_files || !is_hidden(e))
+    {
+        if cancel.is_cancelled() {
+            break;
+        }
+        match entry {
+            Ok(entry) => {
+                if entry.file_type().is_file() && is_audio_path(entry.path(), options) {
+                    files.push(entry.into_path());
                 }
-                Err(e) => {
-                    if let Some(path) = e.path() {
-                        tracing::warn!(
-                            "Permission denied or error accessing {}: {}",
-                            path.display(),
-                            e
-                        );
-                    }
+            }
+            Err(e) => {
+                if let Some(path) = e.path() {
+                    tracing::warn!(
+                        "Permission denied or error accessing {}: {}",
+                        path.display(),
+                        e
+                    );
                 }
             }
         }
-        files
     }
-
-    fn scan_roots_sequential(&self, roots: Vec<RootItem>, options: &ScanOptions) -> Vec<PathBuf> {
-        scan_root_chunk(&roots, options, &self.cancel_flag)
-    }
+    files
 }
 
 struct RootItem {
@@ -160,10 +144,14 @@ fn is_hidden_name(name: &std::ffi::OsStr) -> bool {
     name.as_encoded_bytes().starts_with(b".")
 }
 
-fn scan_root_chunk(roots: &[RootItem], options: &ScanOptions, cancel: &AtomicBool) -> Vec<PathBuf> {
+fn scan_root_chunk(
+    roots: &[RootItem],
+    options: &ScanOptions,
+    cancel: &CancelToken,
+) -> Vec<PathBuf> {
     let mut files = Vec::new();
     for root in roots {
-        if cancel.load(Ordering::Relaxed) {
+        if cancel.is_cancelled() {
             break;
         }
         if !root.is_dir {
@@ -177,7 +165,7 @@ fn scan_root_chunk(roots: &[RootItem], options: &ScanOptions, cancel: &AtomicBoo
             .into_iter()
             .filter_entry(|e| e.depth() == 0 || !options.skip_hidden_files || !is_hidden(e))
         {
-            if cancel.load(Ordering::Relaxed) {
+            if cancel.is_cancelled() {
                 return files;
             }
             match entry {

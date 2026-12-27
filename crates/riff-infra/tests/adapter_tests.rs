@@ -845,8 +845,7 @@ fn test_decode_thumbnail_reports_a_container_it_cannot_decode_as_a_cover_load_er
 
 #[test]
 fn test_audio_file_scanner_new() {
-    let cancel_flag = Arc::new(AtomicBool::new(false));
-    let _scanner = AudioFileScanner::new(cancel_flag);
+    let _scanner = AudioFileScanner::new();
     // Scanner creation test
 }
 
@@ -873,9 +872,9 @@ fn seed_scan_tree() -> tempfile::TempDir {
 }
 
 fn scanned_names(options: &ScanOptions) -> Vec<PathBuf> {
-    let cancel_flag = Arc::new(AtomicBool::new(false));
+    let cancel = riff_library::app::cancel_token::CancelToken::new();
     let dir = seed_scan_tree();
-    let mut found = AudioFileScanner::new(cancel_flag).scan(dir.path(), options);
+    let mut found = AudioFileScanner::new().scan(dir.path(), options, &cancel);
     found.sort();
     found
         .iter()

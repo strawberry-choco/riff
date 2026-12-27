@@ -682,8 +682,13 @@ mod tests {
         let missing = temp_dir.path().join("does-not-exist");
         assert!(!missing.exists());
 
-        let scanner = AudioFileScanner::new(Arc::new(AtomicBool::new(false)));
-        assert!(scanner.scan(&missing, &ScanOptions::default()).is_empty());
+        let scanner = AudioFileScanner::new();
+        let cancel = riff_library::app::cancel_token::CancelToken::new();
+        assert!(
+            scanner
+                .scan(&missing, &ScanOptions::default(), &cancel)
+                .is_empty()
+        );
     }
     // --- metadata writing with a mock MetadataWriter --------------------------------
 
@@ -3163,20 +3168,20 @@ mod scan_service_tests {
     }
 
     /// Wire a real service/worker pair over the given ports and run the
-    /// blocking worker on its own thread, exactly like the composition root
-    /// (ADR 0006). The walk closure binds a real [`AudioFileScanner`] to the
-    /// same cancel flag the service cancels through.
+    /// blocking coordinator on its own thread, exactly like the composition
+    /// root (ADR 0006). The walk closure binds a real [`AudioFileScanner`]
+    /// and receives each root's child cancel token.
     fn spawn_service(reader: impl MetadataReader + 'static, scratch: &ScratchStore) -> ScanService {
-        let cancel_flag = std::sync::Arc::new(AtomicBool::new(false));
-        let scanner = AudioFileScanner::new(cancel_flag.clone());
+        let scanner = AudioFileScanner::new();
         let (service, worker) = ScanService::new(
             Box::new(reader),
             Box::new(scratch.queries.clone()),
             Box::new(scratch.mutations.clone()),
             Arc::new(riff_library::test_support::AlwaysAvailable),
-            cancel_flag,
+            riff_library::app::cancel_token::CancelToken::new(),
+            riff_library::app::work_budget::WorkBudget::default(),
             inert_stop_flag(),
-            move |path| scanner.scan(path, &ScanOptions::default()),
+            move |path, cancel| scanner.scan(path, &ScanOptions::default(), cancel),
         );
         std::thread::spawn(move || worker.run());
         service
@@ -3280,16 +3285,16 @@ mod scan_service_tests {
         let scratch = ScratchStore::new();
         let (_dir, root) = seed_audio_dir("fail-open", 3);
 
-        let cancel_flag = std::sync::Arc::new(AtomicBool::new(false));
-        let scanner = AudioFileScanner::new(cancel_flag.clone());
+        let scanner = AudioFileScanner::new();
         let (scans, worker) = ScanService::new(
             Box::new(FixtureReader::open()),
             Box::new(StubLibraryQueryStore::empty().with_failing_get_track("freshness probe boom")),
             Box::new(scratch.mutations.clone()),
             Arc::new(riff_library::test_support::AlwaysAvailable),
-            cancel_flag,
+            riff_library::app::cancel_token::CancelToken::new(),
+            riff_library::app::work_budget::WorkBudget::default(),
             inert_stop_flag(),
-            move |path| scanner.scan(path, &ScanOptions::default()),
+            move |path, cancel| scanner.scan(path, &ScanOptions::default(), cancel),
         );
         std::thread::spawn(move || worker.run());
 
@@ -3385,8 +3390,7 @@ mod scan_service_tests {
     fn test_commit_failure_surfaces_as_failed_outcome() {
         let (_dir, root) = seed_audio_dir("broken-commit", 12);
 
-        let cancel_flag = std::sync::Arc::new(AtomicBool::new(false));
-        let scanner = AudioFileScanner::new(cancel_flag.clone());
+        let scanner = AudioFileScanner::new();
         let (scans, worker) = ScanService::new(
             Box::new(FixtureReader::open()),
             Box::new(StubLibraryQueryStore::empty().with_failing_get_track("freshness probe boom")),
@@ -3395,9 +3399,10 @@ mod scan_service_tests {
                     .with_failing_scan_batches("scan batch commit boom"),
             ),
             Arc::new(riff_library::test_support::AlwaysAvailable),
-            cancel_flag,
+            riff_library::app::cancel_token::CancelToken::new(),
+            riff_library::app::work_budget::WorkBudget::default(),
             inert_stop_flag(),
-            move |path| scanner.scan(path, &ScanOptions::default()),
+            move |path, cancel| scanner.scan(path, &ScanOptions::default(), cancel),
         );
         std::thread::spawn(move || worker.run());
 
@@ -7034,9 +7039,10 @@ mod library_path_tests {
             Box::new(MockLibraryQueryStore::default()),
             Box::new(MockLibraryMutationStore::new()),
             Arc::new(riff_library::test_support::AlwaysAvailable),
-            Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            riff_library::app::cancel_token::CancelToken::new(),
+            riff_library::app::work_budget::WorkBudget::default(),
             crate::inert_stop_flag(),
-            move |_path| Vec::new(),
+            move |_path, _cancel| Vec::new(),
         );
         let mut paths = LibraryPaths::default();
         paths.install_watcher(Some(Box::new(watch)), scans);

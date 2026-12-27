@@ -71,7 +71,6 @@ mod tests {
         use riff_infra::filesystem::AudioFileScanner;
         use riff_infra::store::SqliteStore;
         use riff_persistence::store::ScanOptions;
-        use std::sync::atomic::AtomicBool;
         use std::time::{Duration, Instant};
 
         let dir = tempfile::tempdir().unwrap();
@@ -89,16 +88,16 @@ mod tests {
             std::fs::write(root.join(format!("song_{i}.mp3")), b"dummy audio").unwrap();
         }
 
-        let cancel_flag = Arc::new(AtomicBool::new(false));
-        let scanner = AudioFileScanner::new(cancel_flag.clone());
+        let scanner = AudioFileScanner::new();
         let (scans, worker) = ScanService::new(
             Box::new(MockMetadataReader::default()),
             Box::new(queries.clone()),
             Box::new(mutations),
             Arc::new(riff_library::test_support::AlwaysAvailable),
-            cancel_flag,
+            riff_library::app::cancel_token::CancelToken::new(),
+            riff_library::app::work_budget::WorkBudget::default(),
             crate::inert_stop_flag(),
-            move |path| scanner.scan(path, &ScanOptions::default()),
+            move |path, cancel| scanner.scan(path, &ScanOptions::default(), cancel),
         );
         std::thread::spawn(move || worker.run());
 
@@ -160,7 +159,6 @@ mod tests {
         use crate::mocks::{MockLibraryMutationStore, MockLibraryQueryStore, MockMetadataReader};
         use riff_backend::app::scan_service::ScanService;
         use std::path::PathBuf;
-        use std::sync::atomic::AtomicBool;
 
         let (_watch_tx, watch_rx) = unbounded::<Vec<PathBuf>>();
         let (scans, worker) = ScanService::new(
@@ -168,9 +166,10 @@ mod tests {
             Box::new(MockLibraryQueryStore::default()),
             Box::new(MockLibraryMutationStore::new()),
             Arc::new(riff_library::test_support::AlwaysAvailable),
-            Arc::new(AtomicBool::new(false)),
+            riff_library::app::cancel_token::CancelToken::new(),
+            riff_library::app::work_budget::WorkBudget::default(),
             crate::inert_stop_flag(),
-            move |_path| Vec::new(),
+            move |_path, _cancel| Vec::new(),
         );
         std::thread::spawn(move || worker.run());
         (scans, watch_rx)
@@ -218,7 +217,6 @@ mod tests {
     ) {
         use crate::mocks::{MockLibraryMutationStore, MockLibraryQueryStore, MockMetadataReader};
         use riff_backend::app::scan_service::ScanService;
-        use std::sync::atomic::AtomicBool;
 
         let (release_tx, release_rx) = unbounded::<()>();
         let (scans, worker) = ScanService::new(
@@ -226,9 +224,10 @@ mod tests {
             Box::new(MockLibraryQueryStore::default()),
             Box::new(MockLibraryMutationStore::new()),
             Arc::new(riff_library::test_support::AlwaysAvailable),
-            Arc::new(AtomicBool::new(false)),
+            riff_library::app::cancel_token::CancelToken::new(),
+            riff_library::app::work_budget::WorkBudget::default(),
             crate::inert_stop_flag(),
-            move |_path| {
+            move |_path, _cancel| {
                 let _ = release_rx.recv();
                 Vec::new()
             },

@@ -4,6 +4,7 @@ pub mod fidelity_inspect_service;
 pub mod fidelity_service;
 pub mod fingerprint_service;
 pub mod library_paths;
+pub mod load_coordinator;
 pub mod pass_service;
 pub mod playlist_name;
 pub mod preferences;

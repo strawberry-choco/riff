@@ -1,0 +1,65 @@
+id: no-blocking-ui
+snapshots:
+  fn f() { let _ = std::fs::read_to_string("x"); }:
+    labels:
+    - source: std::fs::read_to_string
+      style: primary
+      start: 17
+      end: 40
+  'fn f(d: std::time::Duration) { std::thread::sleep(d); }':
+    labels:
+    - source: std::thread::sleep(d)
+      style: primary
+      start: 31
+      end: 52
+  'fn f(d: std::time::Duration) { thread::sleep(d); }':
+    labels:
+    - source: thread::sleep(d)
+      style: primary
+      start: 31
+      end: 47
+  ? |
+    fn f(rx: &crossbeam_channel::Receiver<i32>) {
+        let _ = rx.recv();
+    }
+  : labels:
+    - source: rx.recv()
+      style: primary
+      start: 58
+      end: 67
+  ? |
+    use std::fs as fsys;
+    fn f() { let _ = fsys::read("x"); }
+  : labels:
+    - source: use std::fs as fsys;
+      style: primary
+      start: 0
+      end: 20
+  use std::fs::File;:
+    labels:
+    - source: use std::fs::File;
+      style: primary
+      start: 0
+      end: 18
+  use std::fs;:
+    labels:
+    - source: use std::fs;
+      style: primary
+      start: 0
+      end: 12
+  ? |
+    use std::thread as t;
+    fn f(d: std::time::Duration) { t::sleep(d); }
+  : labels:
+    - source: use std::thread as t;
+      style: primary
+      start: 0
+      end: 21
+  ? |
+    use std::thread::sleep as nap;
+    fn f(d: std::time::Duration) { nap(d); }
+  : labels:
+    - source: use std::thread::sleep as nap;
+      style: primary
+      start: 0
+      end: 30

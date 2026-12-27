@@ -78,6 +78,14 @@ fn profile_label(profile: LoadProfile) -> &'static str {
 
 /// The page.
 pub fn page(model: Stored<UiModel>, state: UiState) -> AnyElement {
+    let mut folder_rows = vec![
+        add_row(model, state).into_element(),
+        dynamic(move || path_rows(model, state)).into_element(),
+    ];
+    if !state.scanning_roots.get().is_empty() {
+        folder_rows.push(cancel_scans_row(model, state).into_element());
+    }
+    folder_rows.push(last_scan_row(state).into_element());
     view()
         .flex_col()
         .gap(px(tokens::SPACE_XXL))
@@ -86,11 +94,7 @@ pub fn page(model: Stored<UiModel>, state: UiState) -> AnyElement {
             state,
             "settings-library-folders",
             "Folders",
-            [
-                add_row(model, state).into_element(),
-                dynamic(move || path_rows(model, state)).into_element(),
-                last_scan_row(state).into_element(),
-            ],
+            folder_rows,
         ))
         .child(load_card(model, state))
         .child(section(
@@ -330,8 +334,9 @@ fn row_identity_column(
         )
 }
 
-/// The active row's action buttons: Rescan, Clear analysis, Forget, Locate
-/// (only when the row is not available), Diagnostics, and Remove.
+/// The active row's action buttons: Rescan, Cancel while this root is
+/// scanning, Clear analysis, Forget, Locate (only when the row is not
+/// available), Diagnostics, and Remove.
 fn active_actions(
     model: Stored<UiModel>,
     state: UiState,
@@ -340,11 +345,17 @@ fn active_actions(
 ) -> impl IntoElement {
     let path = entry.path.clone();
     let rescan_path = path.clone();
+    let cancel_path = path.clone();
     let clear_path = path;
     let forget_entry = entry.clone();
     let locate_entry = entry.clone();
     let diagnostics_entry = entry.clone();
     let remove_entry = entry.clone();
+    let scanning = state
+        .scanning_roots
+        .get()
+        .iter()
+        .any(|root| root == &entry.path);
     let mut actions = view()
         .flex_row()
         .items_center()
@@ -352,7 +363,20 @@ fn active_actions(
         .flex_wrap()
         .child(action_row(state, "library-rescan", "Rescan", move || {
             rescan_one(model, rescan_path.clone());
-        }))
+        }));
+    if scanning {
+        actions = actions.child(action_row(
+            state,
+            "library-cancel-scan",
+            "Cancel",
+            move || {
+                model.with(|m| {
+                    m.rt.scans.cancel_root(&cancel_path);
+                });
+            },
+        ));
+    }
+    actions = actions
         .child(action_row(
             state,
             "library-clear-analysis",
@@ -1283,6 +1307,20 @@ fn volume_kind_label(kind: VolumeKind) -> &'static str {
         VolumeKind::Optical => "Optical",
         VolumeKind::Unknown => "Unrecognized",
     }
+}
+
+/// The Cancel scans row: visible only while at least one registered root is
+/// scanning, and cancels every running root. Committed scan batches stay.
+fn cancel_scans_row(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
+    setting_row(
+        state,
+        "library-cancel-scans-row",
+        "Scans in progress",
+        "Stop every running folder scan. Tracks already indexed stay in the library.",
+        action_row(state, "library-cancel-scans", "Cancel scans", move || {
+            model.with(|m| m.rt.scans.cancel());
+        }),
+    )
 }
 
 /// When the last full scan finished, as the sidebar view carries it: the

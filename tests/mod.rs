@@ -479,7 +479,7 @@ pub(crate) fn settings(
 /// A [`LibraryPaths`] wired to the recording watch adapter and a scan front
 /// end whose active set is observable without spawning a worker thread.
 pub(crate) fn watcher_paths() -> (LibraryPaths, mocks::MockFilesystemWatch, ScanService) {
-    let (scans, _worker) = ScanService::new(
+    let (scans, worker) = ScanService::new(
         Box::new(mocks::MockMetadataReader::default()),
         Box::new(mocks::MockLibraryQueryStore::default()),
         Box::new(mocks::MockLibraryMutationStore::new()),
@@ -489,6 +489,11 @@ pub(crate) fn watcher_paths() -> (LibraryPaths, mocks::MockFilesystemWatch, Scan
         inert_stop_flag(),
         move |_path, _cancel| Vec::new(),
     );
+    // Keep the worker's request receiver alive without running the worker: the
+    // front end clears its per-root reservation when the request channel
+    // closes, and these tests only observe that a watcher event reserved the
+    // root. A test that needs the scan to settle drives a real worker instead.
+    std::mem::forget(worker);
     let watch = mocks::MockFilesystemWatch::default();
     let mut paths = LibraryPaths::default();
     paths.install_watcher(Some(Box::new(watch.clone())), scans.clone());
@@ -2971,13 +2976,16 @@ pub mod mocks {
 
     /// Scripted [`Scans`] front end for UI tests that drive `RiffApp`: the
     /// test queues the outcomes the app will poll, and the mock records the
-    /// paths the app asked for. `request`/`cancel` stay fire-and-forget;
-    /// `poll` hands back the queue and empties it.
+    /// paths the app asked for, asked to cancel, and the cancel-all count.
+    /// `request`/`cancel` stay fire-and-forget; `poll` hands back the queue
+    /// and empties it.
     ///
-    /// `Clone` shares the queue and the active set, so a test keeps a handle
-    /// after boxing another clone into the app. `is_scanning` reads the
-    /// shared set: `set_scanning` models an in-flight picker or watcher scan
-    /// without a real worker.
+    /// `Clone` shares the queue, active set, and recordings, so a test keeps
+    /// a handle after boxing another clone into the app. `is_scanning` reads
+    /// the shared set: `set_scanning` models an in-flight picker or watcher
+    /// scan without a real worker. `cancel`/`cancel_root` clear the modelled
+    /// in-flight set and publish no outcome, mirroring the scan service's
+    /// cancellation contract.
     #[derive(Clone, Default)]
     pub struct MockScans {
         /// Outcomes the next `poll` returns, oldest first.
@@ -2987,6 +2995,10 @@ pub mod mocks {
         pub requested: Arc<Mutex<Vec<PathBuf>>>,
         /// The paths the service reports as in flight.
         pub scanning: Arc<Mutex<HashSet<PathBuf>>>,
+        /// How many times `cancel` (every root) was called.
+        pub cancel_all_calls: Arc<Mutex<usize>>,
+        /// Every path `cancel_root` was called with, in call order.
+        pub cancelled_roots: Arc<Mutex<Vec<PathBuf>>>,
     }
 
     impl MockScans {
@@ -3009,6 +3021,27 @@ pub mod mocks {
             } else {
                 active.remove(&path);
             }
+        }
+
+        /// The paths the service reports as in flight, sorted for deterministic
+        /// readouts.
+        #[must_use]
+        pub fn scanning_paths(&self) -> Vec<PathBuf> {
+            let mut paths: Vec<PathBuf> = lock_cell(&self.scanning).iter().cloned().collect();
+            paths.sort();
+            paths
+        }
+
+        /// How many times `cancel` (every running root) was called.
+        #[must_use]
+        pub fn cancel_all_count(&self) -> usize {
+            *lock_cell(&self.cancel_all_calls)
+        }
+
+        /// The paths `cancel_root` was called with so far, in call order.
+        #[must_use]
+        pub fn cancelled_root_paths(&self) -> Vec<PathBuf> {
+            lock_cell(&self.cancelled_roots).clone()
         }
     }
 
@@ -3778,9 +3811,15 @@ impl riff_library::app::scan_service::Scans for crate::mocks::MockScans {
         crate::mocks::lock_cell(&self.requested).push(path);
     }
 
-    fn cancel(&self) {}
+    fn cancel(&self) {
+        *crate::mocks::lock_cell(&self.cancel_all_calls) += 1;
+        crate::mocks::lock_cell(&self.scanning).clear();
+    }
 
-    fn cancel_root(&self, _path: &std::path::Path) {}
+    fn cancel_root(&self, path: &std::path::Path) {
+        crate::mocks::lock_cell(&self.cancelled_roots).push(path.to_path_buf());
+        crate::mocks::lock_cell(&self.scanning).remove(path);
+    }
 
     fn poll(&self) -> Vec<riff_library::app::scan_service::ScanOutcome> {
         std::mem::take(&mut *crate::mocks::lock_cell(&self.queued))

@@ -47,13 +47,15 @@ use riff_backend::domain::{Track, TrackId, TrackMetadata};
 use riff_gui_nsh::bridge::{UiModel, install};
 use riff_gui_nsh::theme::type_roles::TypeRole;
 use riff_infra::store::SqliteStore;
+use riff_library::app::scan_service::ScanOutcome;
 use riff_library::test_support::FakeVolumeObserver;
 use riff_persistence::path_identity::PathIdentityPolicy;
 use riff_persistence::store::LibraryPathRecord;
 use riff_persistence::store::LibraryQueryStore;
 
 use crate::mocks::{
-    MockLibraryMutationStore, MockLibraryQueryStore, MockPlaylistStore, MockSettingsStore,
+    MockLibraryMutationStore, MockLibraryQueryStore, MockPlaylistStore, MockScans,
+    MockSettingsStore,
 };
 use crate::nsh_bridge_tests::spawn_command_applier;
 
@@ -1553,5 +1555,321 @@ fn settings_network_identity_can_be_saved_and_cleared_from_diagnostics() {
     assert_eq!(
         std::fs::read_to_string(&marker_file).unwrap().trim(),
         "lp-rem"
+    );
+}
+
+// --- Scan cancellation controls --------------------------------------------
+
+const SCAN_A: &str = "/mnt/scan-a";
+const SCAN_B: &str = "/mnt/scan-b";
+const SCAN_OFF: &str = "/mnt/scan-off";
+
+fn scan_probe_button(
+    id: &'static str,
+    label: &'static str,
+    on_press: impl Fn() + 'static,
+) -> impl IntoElement {
+    button().test_id(id).on_press(on_press).child(text(label))
+}
+
+/// The mock runtime behind the Settings Library scan controls: two available
+/// roots and one unavailable root, a recording `MockScans`, and probe
+/// controls that model a scan starting, reporting progress, and reading the
+/// mock's recordings back.
+#[component]
+pub(crate) fn ScanCancelProbeApp() -> impl IntoElement {
+    let playback = Arc::new(Mutex::new(PlaybackSession::default()));
+    let (cmd_tx, cmd_rx) = unbounded::<PlaybackCommand>();
+    spawn_command_applier(cmd_rx, Arc::clone(&playback), Vec::new());
+
+    let backend_events = Arc::new(Mutex::new(BackendEvents::default()));
+    let (_change_tx, _notice_tx) = crate::subscribe_backend_events(&backend_events);
+
+    let library = Arc::new(Mutex::new(LibrarySession::default()));
+    let settings_store = MockSettingsStore::default();
+    let preferences = Preferences::hydrate(
+        &playback,
+        &library,
+        &settings_store,
+        &ChannelTransport::new(unbounded().0),
+    );
+
+    let observer = Arc::new(FakeVolumeObserver::default());
+    observer.mount(ui_removable_volume(SCAN_A, "vol-scan-a", "Scan Drive A"));
+    observer.mount(ui_removable_volume(SCAN_B, "vol-scan-b", "Scan Drive B"));
+    let now = SystemTime::now();
+    let records = vec![
+        ui_record(
+            "lp-scan-a",
+            "Scan Drive A",
+            SCAN_A,
+            "vol-scan-a",
+            false,
+            Some(now),
+        ),
+        ui_record(
+            "lp-scan-b",
+            "Scan Drive B",
+            SCAN_B,
+            "vol-scan-b",
+            false,
+            Some(now),
+        ),
+        ui_record(
+            "lp-scan-off",
+            "Scan Drive Off",
+            SCAN_OFF,
+            "vol-scan-off",
+            false,
+            Some(now),
+        ),
+    ];
+    let seeded = Settings {
+        library_path_records: records,
+        ..Default::default()
+    };
+    {
+        let mut lib = library.lock_or_recover();
+        lib.library_paths.hydrate(&seeded);
+        let snapshot = observer.snapshot();
+        let mut snapshot_settings = MockSettingsStore::default();
+        lib.library_paths
+            .apply_volume_snapshot(&snapshot, &mut snapshot_settings);
+    }
+
+    let scans = MockScans::default();
+    let start_a = scans.clone();
+    let start_b = scans.clone();
+    let progress_a = scans.clone();
+    let progress_b = scans.clone();
+    let read_scans = scans.clone();
+    let mutations = MockLibraryMutationStore::new();
+    let views = SessionViews::new(
+        Box::new(MockLibraryQueryStore {
+            library_counts: LibraryCounts {
+                tracks: 0,
+                artists: 0,
+                albums: 0,
+                genres: 0,
+            },
+            ..MockLibraryQueryStore::default()
+        }),
+        Box::new(MockPlaylistStore::default()),
+        Box::new(riff_persistence::test_support::StubFingerprintQueryStore::empty()),
+        Box::new(riff_persistence::test_support::StubFidelityStore::empty()),
+    );
+    let runtime = mock_runtime(MockRuntime {
+        playback,
+        library: Arc::clone(&library),
+        backend_events,
+        ui_transport: Box::new(ChannelTransport::new(cmd_tx)),
+        preferences,
+        settings: Box::new(settings_store),
+        library_mutations: Box::new(mutations),
+        relocations: Box::new(crate::mocks::MockRelocations::for_library(Arc::clone(
+            &library,
+        ))),
+        session_views: views,
+        volume_observer: observer,
+        scans: Box::new(scans),
+        ..Default::default()
+    });
+    let model = stored(UiModel::new(runtime, None));
+    install(model);
+
+    let line = signal(String::new());
+    let line_out = line;
+    view()
+        .flex_1()
+        .flex_col()
+        .child(riff_gui_nsh::shell::install(model))
+        .child(
+            view()
+                .flex_row()
+                .gap(px(8.0))
+                .child(scan_probe_button(
+                    "scan-probe-start-a",
+                    "start A",
+                    move || {
+                        start_a.set_scanning(SCAN_A, true);
+                    },
+                ))
+                .child(scan_probe_button(
+                    "scan-probe-start-b",
+                    "start B",
+                    move || {
+                        start_b.set_scanning(SCAN_B, true);
+                    },
+                ))
+                .child(scan_probe_button(
+                    "scan-probe-progress-a",
+                    "progress A",
+                    move || {
+                        progress_a.queue(ScanOutcome::Progress {
+                            path: PathBuf::from(SCAN_A),
+                            files_found: 12,
+                        });
+                    },
+                ))
+                .child(scan_probe_button(
+                    "scan-probe-progress-b",
+                    "progress B",
+                    move || {
+                        progress_b.queue(ScanOutcome::Progress {
+                            path: PathBuf::from(SCAN_B),
+                            files_found: 5,
+                        });
+                    },
+                ))
+                .child(scan_probe_button("scan-probe-read", "read", move || {
+                    let scanning = read_scans
+                        .scanning_paths()
+                        .iter()
+                        .map(|path| path.display().to_string())
+                        .collect::<Vec<_>>()
+                        .join(",");
+                    let cancelled = read_scans
+                        .cancelled_root_paths()
+                        .iter()
+                        .map(|path| path.display().to_string())
+                        .collect::<Vec<_>>()
+                        .join(",");
+                    let requested = read_scans
+                        .requested_paths()
+                        .iter()
+                        .map(|path| path.display().to_string())
+                        .collect::<Vec<_>>()
+                        .join(",");
+                    line_out.set(format!(
+                        "cancel_all={} scanning=[{scanning}] cancelled=[{cancelled}] requested=[{requested}]",
+                        read_scans.cancel_all_count()
+                    ));
+                })),
+        )
+        .child(
+            text(move || line.get())
+                .test_id("scan-probe-readout")
+                .role_label(),
+        )
+}
+
+fn scan_probe_desktop() -> EngineConfig {
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<ScanCancelProbeApp>());
+    config.environment.os = nsh_core::platform::Os::Windows;
+    config.viewport = size(px(1280.0), px(800.0));
+    config.clock = nsh_core::time::Clock::manual(SystemTime::now());
+    config
+}
+
+fn start_scan_cancel_probe() -> Headless {
+    let mut app = Headless::start(scan_probe_desktop()).unwrap();
+    app.wait_for("id:rail-tab-settings").unwrap();
+    app.press("id:rail-tab-settings").unwrap();
+    app.wait_for("id:settings-library").unwrap();
+    app.wait_for("id:library-path").unwrap();
+    app
+}
+
+fn read_scan_probe(app: &mut Headless) -> String {
+    app.press("id:scan-probe-read").unwrap();
+    app.run_for(Duration::from_millis(40)).unwrap();
+    app.screen()
+        .layout_nodes()
+        .into_iter()
+        .find(|node| node.test_id.as_deref() == Some("scan-probe-readout"))
+        .and_then(|node| node.text)
+        .map_or_else(String::new, |text| text.text.text.clone())
+}
+
+#[test]
+fn cancel_scans_control_appears_only_while_a_root_is_scanning_and_cancels_every_root() {
+    let mut app = start_scan_cancel_probe();
+    assert_eq!(app.screen().count("id:library-cancel-scans").unwrap(), 0);
+    assert_eq!(app.screen().count("id:library-cancel-scan").unwrap(), 0);
+
+    app.press("id:scan-probe-start-a").unwrap();
+    app.wait_for("id:library-cancel-scans").unwrap();
+    wait_until_count(&mut app, "id:library-cancel-scan", 1);
+
+    app.press("id:scan-probe-start-b").unwrap();
+    wait_until_count(&mut app, "id:library-cancel-scan", 2);
+
+    app.press("id:library-cancel-scans").unwrap();
+    app.wait_for_gone("id:library-cancel-scans", Duration::from_secs(2))
+        .unwrap();
+    wait_until_count(&mut app, "id:library-cancel-scan", 0);
+
+    let line = read_scan_probe(&mut app);
+    assert!(line.contains("cancel_all=1"), "{line}");
+    assert!(line.contains("scanning=[]"), "{line}");
+    assert!(
+        line.contains("cancelled=[]"),
+        "cancel-all does not call per-root cancel: {line}"
+    );
+}
+
+#[test]
+fn each_scanning_row_shows_a_cancel_that_cancels_only_that_root() {
+    let mut app = start_scan_cancel_probe();
+    app.press("id:scan-probe-start-a").unwrap();
+    app.press("id:scan-probe-start-b").unwrap();
+    wait_until_count(&mut app, "id:library-cancel-scan", 2);
+
+    app.press("id:library-cancel-scan >> nth=0").unwrap();
+    wait_until_count(&mut app, "id:library-cancel-scan", 1);
+    let line = read_scan_probe(&mut app);
+    assert!(line.contains("cancel_all=0"), "{line}");
+    assert!(line.contains("cancelled=[/mnt/scan-a]"), "{line}");
+    assert!(line.contains("scanning=[/mnt/scan-b]"), "{line}");
+    app.wait_for("id:library-cancel-scans").unwrap();
+
+    app.press("id:library-cancel-scan >> nth=0").unwrap();
+    app.wait_for_gone("id:library-cancel-scans", Duration::from_secs(2))
+        .unwrap();
+    wait_until_count(&mut app, "id:library-cancel-scan", 0);
+    let line = read_scan_probe(&mut app);
+    assert!(
+        line.contains("cancelled=[/mnt/scan-a,/mnt/scan-b]"),
+        "{line}"
+    );
+    assert!(line.contains("scanning=[]"), "{line}");
+}
+
+#[test]
+fn a_cancelled_root_returns_to_idle_readiness_without_a_complete_outcome() {
+    let mut app = start_scan_cancel_probe();
+    app.press("id:scan-probe-start-a").unwrap();
+    app.press("id:scan-probe-start-b").unwrap();
+    app.press("id:scan-probe-progress-a").unwrap();
+    app.press("id:scan-probe-progress-b").unwrap();
+    wait_screen_text(&mut app, "Scan Drive A \u{b7} scanning (12)");
+    wait_screen_text(&mut app, "Scan Drive B \u{b7} scanning (5)");
+
+    app.press("id:library-cancel-scan >> nth=0").unwrap();
+    wait_screen_text(&mut app, "Scan Drive A \u{b7} registered");
+    wait_screen_text(&mut app, "Scan Drive B \u{b7} scanning (5)");
+    let texts = screen_text(&app);
+    assert!(
+        !texts.contains("Scan Drive A \u{b7} scanning"),
+        "the cancelled root leaves the scanning state: {texts}"
+    );
+    assert_eq!(
+        app.screen().count("id:toast-card").unwrap(),
+        0,
+        "a cancelled root publishes no Complete outcome and raises no toast"
+    );
+    let line = read_scan_probe(&mut app);
+    assert!(line.contains("cancelled=[/mnt/scan-a]"), "{line}");
+    assert!(line.contains("scanning=[/mnt/scan-b]"), "{line}");
+}
+
+#[test]
+fn rescan_all_requests_every_available_root() {
+    let mut app = start_scan_cancel_probe();
+    app.press("id:library-rescan-all").unwrap();
+    let line = read_scan_probe(&mut app);
+    assert!(
+        line.contains("requested=[/mnt/scan-a,/mnt/scan-b]"),
+        "Rescan all still requests every available root: {line}"
     );
 }

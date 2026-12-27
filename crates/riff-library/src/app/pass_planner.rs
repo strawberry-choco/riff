@@ -58,9 +58,8 @@ impl<T> Plan<T> {
     }
 }
 
-/// Where the planner reads cancellation from: the shared `AtomicBool` lever
-/// the Fingerprint Pass still uses, or the [`CancelToken`] the budget-aware
-/// passes use.
+/// Where the planner reads cancellation from: the legacy `AtomicBool` lever
+/// callers still pass, or the [`CancelToken`] the budget-aware passes use.
 #[derive(Clone, Copy)]
 enum CancelWatch<'a> {
     Flag(&'a AtomicBool),

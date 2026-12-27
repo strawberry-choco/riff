@@ -20,21 +20,34 @@
 //! [`FINGERPRINT_BATCH_SIZE`] through
 //! [`FingerprintMutationStore::apply_fingerprint_batch`]. An interrupted pass
 //! keeps every batch it already committed; resumption is running it again.
+//!
+//! Execution model: extraction is parallel and budgeted. Selected Tracks run
+//! through [`run_ordered_parallel`] under one background permit per Track
+//! from the shared [`WorkBudget`], while the pass itself — the coordinator —
+//! owns every Store read and commit. Extraction workers touch only the shared
+//! fingerprinter and source-stamp reader; a permit is never held across a
+//! Store call. Results settle in work-list order and commit in the existing
+//! durable batches, so out-of-order completion stores the same rows and
+//! counts as the serial shape. Matching keeps the ADR 0023 streaming index
+//! and all-or-nothing edge commit unchanged; it takes one background permit
+//! for the whole match run. Cancellation is a [`CancelToken`]: dispatch stops,
+//! in-flight extraction settles in order, and every committed batch stays.
 
-use crate::app::decode_lane::DecodeLane;
+use crate::app::cancel_token::CancelToken;
 use crate::app::duplicate_detection::matching::{MatchReport, match_pending};
 use crate::app::errors::LibraryError;
-use crate::app::pass_planner::{Eligibility, Flush, PassPlanner, Step, run_batches};
+use crate::app::pass_planner::{Eligibility, PassPlanner};
 use crate::app::store::{
     FingerprintMetadata, FingerprintMutationStore, FingerprintQueryStore, FingerprintStatus,
     FingerprintWrite, LibraryQueryStore, StoreError,
 };
 use crate::app::traits::{AudioFingerprinter, FingerprintOutcome, RootAvailability};
+use crate::app::work_budget::{PermitError, WorkBudget};
+use crate::app::work_runner::{RunControl, run_ordered_parallel};
 use riff_persistence::track::TrackId;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 use std::time::{Duration, UNIX_EPOCH};
 
 /// How many fingerprint rows share one durable store commit — the scan's and
@@ -56,8 +69,13 @@ pub struct SourceStamp {
 
 /// Reads the current source stamp of one Track's file. Injected so tests can
 /// simulate a changed file without touching the filesystem; the production
-/// implementation is [`file_source_stamp`].
-pub type SourceStampFn = Box<dyn Fn(&Path) -> Result<SourceStamp, LibraryError> + Send>;
+/// implementation is [`file_source_stamp`]. `Sync` so parallel extraction
+/// workers can share the one reader.
+pub type SourceStampFn = Box<dyn Fn(&Path) -> Result<SourceStamp, LibraryError> + Send + Sync>;
+
+/// Shared handle to the source-stamp reader the parallel extraction workers
+/// clone; the pass widens the injected [`SourceStampFn`] into this.
+type SharedSourceStampFn = Arc<dyn Fn(&Path) -> Result<SourceStamp, LibraryError> + Send + Sync>;
 
 /// The production source-stamp reader: the file's size and modification time
 /// in UTC epoch nanoseconds.
@@ -250,13 +268,12 @@ pub fn coverage_from_metadata(
 /// manual injection; the worker that drives [`Self::run`] lives above this
 /// seam.
 pub struct FingerprintPass {
-    fingerprinter: Box<dyn AudioFingerprinter + Send>,
+    fingerprinter: Arc<dyn AudioFingerprinter + Send + Sync>,
     queries: Box<dyn LibraryQueryStore + Send>,
     fingerprint_queries: Box<dyn FingerprintQueryStore + Send>,
     fingerprint_mutations: Box<dyn FingerprintMutationStore + Send>,
     algorithm_version: u32,
-    source_stamp: SourceStampFn,
-    decode_lane: DecodeLane,
+    source_stamp: SharedSourceStampFn,
     /// Whether a Track's Library Path is available right now; Tracks under an
     /// unavailable root are excluded from selection instead of being decoded
     /// or reported as failures.
@@ -270,23 +287,21 @@ impl FingerprintPass {
     /// `source_stamp` reads each file's current size and modification time.
     #[allow(clippy::too_many_arguments)]
     pub fn new(
-        fingerprinter: Box<dyn AudioFingerprinter + Send>,
+        fingerprinter: Box<dyn AudioFingerprinter + Send + Sync>,
         queries: Box<dyn LibraryQueryStore + Send>,
         fingerprint_queries: Box<dyn FingerprintQueryStore + Send>,
         fingerprint_mutations: Box<dyn FingerprintMutationStore + Send>,
         algorithm_version: u32,
         source_stamp: SourceStampFn,
-        decode_lane: DecodeLane,
         root_availability: Arc<dyn RootAvailability>,
     ) -> Self {
         Self {
-            fingerprinter,
+            fingerprinter: Arc::from(fingerprinter),
             queries,
             fingerprint_queries,
             fingerprint_mutations,
             algorithm_version,
-            source_stamp,
-            decode_lane,
+            source_stamp: Arc::from(source_stamp),
             root_availability,
         }
     }
@@ -298,11 +313,11 @@ impl FingerprintPass {
     }
 
     /// Select every Track's work for one library-wide pass, checking the
-    /// cancel flag at each Track boundary. Read errors are returned; the
+    /// cancel token at each Track boundary. Read errors are returned; the
     /// caller turns them into a report failure.
     pub fn select_library_wide(
         &self,
-        cancel: &AtomicBool,
+        cancel: &CancelToken,
     ) -> Result<FingerprintSelection, StoreError> {
         let rows = self.fingerprint_queries.all_fingerprint_metadata()?;
         let mut by_path: HashMap<&str, &FingerprintMetadata> = HashMap::with_capacity(rows.len());
@@ -310,7 +325,7 @@ impl FingerprintPass {
             by_path.insert(row.path.0.as_str(), row);
         }
 
-        let planner = PassPlanner::new(
+        let planner = PassPlanner::with_token(
             self.queries.as_ref(),
             self.root_availability.as_ref(),
             cancel,
@@ -353,16 +368,13 @@ impl FingerprintPass {
     /// already committed stays committed when it comes back cancelled or
     /// partial; a cancelled decode phase leaves its ready rows pending
     /// matching for the next run.
+    #[allow(clippy::too_many_lines)]
     pub fn run(
         &mut self,
-        cancel: &AtomicBool,
+        cancel: &CancelToken,
+        budget: &WorkBudget,
         mut progress: impl FnMut(usize, usize),
     ) -> FingerprintPassReport {
-        // Only one library-wide decode runs at a time: the `ReplayGain` Pass
-        // shares this lane, so a pass waits its turn and releases the lane
-        // when it returns (completed, failed, or cancelled).
-        let decode_lane = self.decode_lane.clone();
-        let _decode_guard = decode_lane.acquire();
         let mut report = FingerprintPassReport::default();
         let selection = match self.select_library_wide(cancel) {
             Ok(selection) => selection,
@@ -379,43 +391,60 @@ impl FingerprintPass {
         }
 
         let total = selection.to_fingerprint.len();
-        let mut state = DecodeState {
-            pass: self,
-            report: &mut report,
-        };
-        let run = run_batches(
-            &selection.to_fingerprint,
-            FINGERPRINT_BATCH_SIZE,
-            cancel,
-            &mut progress,
-            &mut state,
-            |state, id| {
-                let path = PathBuf::from(&id.0);
-                let stamp = match (state.pass.source_stamp)(&path) {
-                    Ok(stamp) => stamp,
-                    Err(e) => {
-                        state.report.fail(format!("{}: {e}", path.display()));
-                        return Step::Pending;
+        progress(0, total);
+        let algorithm_version = self.algorithm_version;
+        let (decode_done, decode_cancelled);
+        {
+            let fingerprinter = Arc::clone(&self.fingerprinter);
+            let source_stamp = Arc::clone(&self.source_stamp);
+            let mut state = ExtractionState {
+                mutations: self.fingerprint_mutations.as_mut(),
+                report: &mut report,
+                batch: Vec::with_capacity(FINGERPRINT_BATCH_SIZE),
+                done: 0,
+                total,
+                progress: &mut progress,
+            };
+            let run = run_ordered_parallel(
+                &selection.to_fingerprint,
+                budget,
+                cancel,
+                &mut state,
+                // Extraction only: read the source stamp and fingerprint the
+                // file. No Store, no session lock; the runner holds the
+                // background permit around this call and releases it before
+                // the result reaches the coordinator.
+                move |id| {
+                    decode_track(&fingerprinter, source_stamp.as_ref(), algorithm_version, id)
+                },
+                // Results arrive in work-list order: count the completed
+                // decode, advance progress, and commit durable batches.
+                |state, _index, decoded| {
+                    match decoded {
+                        DecodeResult::Write(write) => {
+                            state.batch.push(write);
+                            state.done += 1;
+                            (state.progress)(state.done, state.total);
+                            if state.batch.len() >= FINGERPRINT_BATCH_SIZE {
+                                flush_batch(state.mutations, &mut state.batch, state.report);
+                            }
+                        }
+                        DecodeResult::Failed(reason) => state.report.fail(reason),
                     }
-                };
-                let outcome = match state.pass.fingerprinter.fingerprint_track(&path) {
-                    Ok(outcome) => outcome,
-                    Err(e) => {
-                        state.report.fail(format!("{}: {e}", path.display()));
-                        return Step::Pending;
-                    }
-                };
-                Step::Entry(state.pass.write_for(id, stamp, outcome))
-            },
-            |state, batch| {
-                state.pass.flush(batch, state.report);
-                Flush::Continue
-            },
-        );
-        if run.cancelled {
-            state.report.cancelled = true;
+                    RunControl::Continue
+                },
+                |_state, _pause| RunControl::Continue,
+            );
+            // The settled partial batch commits at the end of the run —
+            // including on cancellation, where everything already settled
+            // stays committed, matching the serial batch loop.
+            flush_batch(state.mutations, &mut state.batch, state.report);
+            decode_done = state.done;
+            decode_cancelled = run.cancelled;
         }
-        let done = run.done;
+        if decode_cancelled {
+            report.cancelled = true;
+        }
         if report.cancelled {
             // Rows committed ready in this pass are still pending matching;
             // leave them for the next run instead of matching a partial
@@ -423,7 +452,28 @@ impl FingerprintPass {
             report.match_pending += report.ready;
             return report;
         }
-        let decode_done = done;
+        if cancel.is_cancelled() {
+            report.cancelled = true;
+            report.match_pending += report.ready;
+            return report;
+        }
+        // Matching keeps the ADR 0023 streaming index and all-or-nothing
+        // commit; it takes ONE background permit for the whole match run,
+        // checked before and after the (cancellable) acquisition.
+        let match_permit = match budget.acquire_background(cancel) {
+            Ok(permit) => permit,
+            Err(PermitError::Cancelled) => {
+                report.cancelled = true;
+                report.match_pending += report.ready;
+                return report;
+            }
+        };
+        if cancel.is_cancelled() {
+            drop(match_permit);
+            report.cancelled = true;
+            report.match_pending += report.ready;
+            return report;
+        }
         let decode_total = total;
         let match_report = match_pending(
             self.fingerprinter.as_ref(),
@@ -435,6 +485,7 @@ impl FingerprintPass {
                 progress(decode_done + match_done, decode_total + match_total);
             },
         );
+        drop(match_permit);
         report.match_pending = match_report.pending_remaining;
         report.matched = match_report.matched;
         report.edges_committed = match_report.edges_committed;
@@ -449,23 +500,40 @@ impl FingerprintPass {
     }
 
     /// Match every current-version `ready` Track still awaiting matching,
-    /// without decoding anything, while holding the shared decode lane.
-    /// The benchmark drives this seam to measure production matching.
+    /// without decoding anything, while holding one background permit for
+    /// the whole match run. The benchmark drives this seam to measure
+    /// production matching.
     pub fn match_pending(
         &mut self,
-        cancel: &AtomicBool,
+        cancel: &CancelToken,
+        budget: &WorkBudget,
         mut progress: impl FnMut(usize, usize),
     ) -> MatchReport {
-        let decode_lane = self.decode_lane.clone();
-        let _decode_guard = decode_lane.acquire();
-        match_pending(
+        let cancelled = || MatchReport {
+            cancelled: true,
+            ..MatchReport::default()
+        };
+        if cancel.is_cancelled() {
+            return cancelled();
+        }
+        let match_permit = match budget.acquire_background(cancel) {
+            Ok(permit) => permit,
+            Err(PermitError::Cancelled) => return cancelled(),
+        };
+        if cancel.is_cancelled() {
+            drop(match_permit);
+            return cancelled();
+        }
+        let report = match_pending(
             self.fingerprinter.as_ref(),
             self.fingerprint_queries.as_ref(),
             self.fingerprint_mutations.as_mut(),
             self.algorithm_version,
             cancel,
             &mut progress,
-        )
+        );
+        drop(match_permit);
+        report
     }
 
     /// Current coverage counts over the Library: one Track-id read and one
@@ -486,83 +554,6 @@ impl FingerprintPass {
     pub fn clear_under(&mut self, root: &Path) -> Result<usize, StoreError> {
         self.fingerprint_mutations.clear_under(root)
     }
-
-    /// Map one typed fingerprint outcome and the file's stamp to the row
-    /// write the store persists.
-    fn write_for(
-        &self,
-        id: &TrackId,
-        stamp: SourceStamp,
-        outcome: FingerprintOutcome,
-    ) -> FingerprintWrite {
-        match outcome {
-            FingerprintOutcome::Ready(fp) => {
-                debug_assert_eq!(
-                    fp.algorithm_version, self.algorithm_version,
-                    "the adapter and the pass share one algorithm version"
-                );
-                FingerprintWrite {
-                    path: id.clone(),
-                    algorithm_version: self.algorithm_version,
-                    duration_nanos: Some(duration_nanos(fp.duration)),
-                    source_len: stamp.source_len,
-                    source_mtime_nanos: stamp.source_mtime_nanos,
-                    status: FingerprintStatus::Ready,
-                    fingerprint: Some(fp.compressed),
-                    error: None,
-                }
-            }
-            FingerprintOutcome::TooShort { duration } => FingerprintWrite {
-                path: id.clone(),
-                algorithm_version: self.algorithm_version,
-                duration_nanos: Some(duration_nanos(duration)),
-                source_len: stamp.source_len,
-                source_mtime_nanos: stamp.source_mtime_nanos,
-                status: FingerprintStatus::TooShort,
-                fingerprint: None,
-                error: None,
-            },
-            FingerprintOutcome::Unreadable { reason } => FingerprintWrite {
-                path: id.clone(),
-                algorithm_version: self.algorithm_version,
-                duration_nanos: None,
-                source_len: stamp.source_len,
-                source_mtime_nanos: stamp.source_mtime_nanos,
-                status: FingerprintStatus::Unreadable,
-                fingerprint: None,
-                error: Some(reason),
-            },
-        }
-    }
-
-    /// Commit the queued rows as one durable store change and count the
-    /// outcome. A failed commit counts every row in the batch as failed and
-    /// clears the batch so the pass continues with the next Track.
-    fn flush(&mut self, batch: &mut Vec<FingerprintWrite>, report: &mut FingerprintPassReport) {
-        if batch.is_empty() {
-            return;
-        }
-        let count = batch.len();
-        match self.fingerprint_mutations.apply_fingerprint_batch(batch) {
-            Ok(_) => {
-                report.fingerprinted += count;
-                for write in batch.iter() {
-                    match write.status {
-                        FingerprintStatus::Ready => report.ready += 1,
-                        FingerprintStatus::TooShort => report.too_short += 1,
-                        FingerprintStatus::Unreadable => report.unreadable += 1,
-                    }
-                }
-            }
-            Err(e) => {
-                report.failed += count;
-                if report.first_failure.is_none() {
-                    report.first_failure = Some(format!("failed to commit fingerprints: {e}"));
-                }
-            }
-        }
-        batch.clear();
-    }
 }
 
 /// Nanoseconds of one measured duration, saturated at `i64::MAX`.
@@ -570,10 +561,125 @@ fn duration_nanos(duration: Duration) -> i64 {
     i64::try_from(duration.as_nanos()).unwrap_or(i64::MAX)
 }
 
-/// Run state shared between the planner's step and flush closures.
-struct DecodeState<'a> {
-    pass: &'a mut FingerprintPass,
+/// What one extraction work item produced.
+enum DecodeResult {
+    /// A row write built from the file's stamp and the typed outcome.
+    Write(FingerprintWrite),
+    /// A source-stamp or fingerprint adapter failure, already formatted.
+    Failed(String),
+}
+
+/// One extraction work item: read the file's current stamp and fingerprint
+/// it. Runs on a worker thread with no Store and no session lock.
+fn decode_track(
+    fingerprinter: &Arc<dyn AudioFingerprinter + Send + Sync>,
+    source_stamp: &(dyn Fn(&Path) -> Result<SourceStamp, LibraryError> + Send + Sync),
+    algorithm_version: u32,
+    id: &TrackId,
+) -> DecodeResult {
+    let path = PathBuf::from(&id.0);
+    let stamp = match source_stamp(&path) {
+        Ok(stamp) => stamp,
+        Err(e) => return DecodeResult::Failed(format!("{}: {e}", path.display())),
+    };
+    let outcome = match fingerprinter.fingerprint_track(&path) {
+        Ok(outcome) => outcome,
+        Err(e) => return DecodeResult::Failed(format!("{}: {e}", path.display())),
+    };
+    DecodeResult::Write(write_for(algorithm_version, id, stamp, outcome))
+}
+
+/// Map one typed fingerprint outcome and the file's stamp to the row write
+/// the store persists.
+fn write_for(
+    algorithm_version: u32,
+    id: &TrackId,
+    stamp: SourceStamp,
+    outcome: FingerprintOutcome,
+) -> FingerprintWrite {
+    match outcome {
+        FingerprintOutcome::Ready(fp) => {
+            debug_assert_eq!(
+                fp.algorithm_version, algorithm_version,
+                "the adapter and the pass share one algorithm version"
+            );
+            FingerprintWrite {
+                path: id.clone(),
+                algorithm_version,
+                duration_nanos: Some(duration_nanos(fp.duration)),
+                source_len: stamp.source_len,
+                source_mtime_nanos: stamp.source_mtime_nanos,
+                status: FingerprintStatus::Ready,
+                fingerprint: Some(fp.compressed),
+                error: None,
+            }
+        }
+        FingerprintOutcome::TooShort { duration } => FingerprintWrite {
+            path: id.clone(),
+            algorithm_version,
+            duration_nanos: Some(duration_nanos(duration)),
+            source_len: stamp.source_len,
+            source_mtime_nanos: stamp.source_mtime_nanos,
+            status: FingerprintStatus::TooShort,
+            fingerprint: None,
+            error: None,
+        },
+        FingerprintOutcome::Unreadable { reason } => FingerprintWrite {
+            path: id.clone(),
+            algorithm_version,
+            duration_nanos: None,
+            source_len: stamp.source_len,
+            source_mtime_nanos: stamp.source_mtime_nanos,
+            status: FingerprintStatus::Unreadable,
+            fingerprint: None,
+            error: Some(reason),
+        },
+    }
+}
+
+/// Commit the queued rows as one durable store change and count the outcome.
+/// A failed commit counts every row in the batch as failed and clears the
+/// batch so the pass continues with the next Track.
+fn flush_batch(
+    mutations: &mut dyn FingerprintMutationStore,
+    batch: &mut Vec<FingerprintWrite>,
+    report: &mut FingerprintPassReport,
+) {
+    if batch.is_empty() {
+        return;
+    }
+    let count = batch.len();
+    match mutations.apply_fingerprint_batch(batch) {
+        Ok(_) => {
+            report.fingerprinted += count;
+            for write in batch.iter() {
+                match write.status {
+                    FingerprintStatus::Ready => report.ready += 1,
+                    FingerprintStatus::TooShort => report.too_short += 1,
+                    FingerprintStatus::Unreadable => report.unreadable += 1,
+                }
+            }
+        }
+        Err(e) => {
+            report.failed += count;
+            if report.first_failure.is_none() {
+                report.first_failure = Some(format!("failed to commit fingerprints: {e}"));
+            }
+        }
+    }
+    batch.clear();
+}
+
+/// Run state shared between the extraction result callback and the final
+/// flush: coordinator-owned Store mutations, the pass report, the open
+/// durable batch, and the progress callback.
+struct ExtractionState<'a> {
+    mutations: &'a mut dyn FingerprintMutationStore,
     report: &'a mut FingerprintPassReport,
+    batch: Vec<FingerprintWrite>,
+    done: usize,
+    total: usize,
+    progress: &'a mut dyn FnMut(usize, usize),
 }
 
 #[cfg(test)]
@@ -581,11 +687,12 @@ mod tests {
     use super::*;
     use crate::app::store::{DuplicateEdge, StoreGeneration};
     use crate::app::traits::TrackFingerprint;
+    use crate::app::work_budget::{LoadProfile, LoadSample};
     use crate::test_support::{AlwaysAvailable, FnRootAvailability, sequence, track};
     use riff_persistence::test_support::{StubFingerprintQueryStore, StubLibraryQueryStore};
     use riff_persistence::track::TrackId;
-    use std::sync::atomic::Ordering;
-    use std::sync::{Arc, Mutex};
+    use std::sync::{Arc, Condvar, Mutex};
+    use std::time::Instant;
 
     const TEST_VERSION: u32 = 7;
     const LEN: i64 = 100;
@@ -859,7 +966,6 @@ mod tests {
             Box::new(mutations.clone()),
             TEST_VERSION,
             source_stamp,
-            DecodeLane::new(),
             Arc::new(AlwaysAvailable),
         );
         Wired {
@@ -871,6 +977,169 @@ mod tests {
 
     fn no_progress() -> impl FnMut(usize, usize) {
         |_, _| {}
+    }
+
+    /// One background permit and one worker: deterministic serial baseline.
+    fn serial_budget() -> WorkBudget {
+        WorkBudget::with_cores(LoadProfile::Light, 1)
+    }
+
+    /// `cores` background permits and worker threads, ignoring pressure.
+    fn full_budget(cores: usize) -> WorkBudget {
+        WorkBudget::with_cores(LoadProfile::Full, cores)
+    }
+
+    /// A Light budget whose pressure is saturated, so background permits are
+    /// zero until the sample drops.
+    fn zero_permit_budget() -> WorkBudget {
+        let budget = WorkBudget::with_cores(LoadProfile::Light, 2);
+        budget.set_sample(LoadSample::new(1.0, 1.0, 1.0));
+        budget
+    }
+
+    #[derive(Default)]
+    struct GateState {
+        blocked: HashMap<String, bool>,
+        calls: Vec<String>,
+        completed: Vec<String>,
+        active: usize,
+        peak: usize,
+    }
+
+    /// A fingerprinter with per-path gates and concurrency/order probes.
+    #[derive(Clone)]
+    struct GateFingerprinter {
+        state: Arc<Mutex<GateState>>,
+        changed: Arc<Condvar>,
+    }
+
+    impl GateFingerprinter {
+        fn new(blocked: &[&str]) -> Self {
+            Self {
+                state: Arc::new(Mutex::new(GateState {
+                    blocked: blocked
+                        .iter()
+                        .map(|path| ((*path).to_string(), true))
+                        .collect(),
+                    ..GateState::default()
+                })),
+                changed: Arc::new(Condvar::new()),
+            }
+        }
+
+        fn open(&self, path: &str) {
+            self.state
+                .lock()
+                .unwrap()
+                .blocked
+                .insert(path.to_string(), false);
+            self.changed.notify_all();
+        }
+
+        fn open_all(&self) {
+            let mut state = self.state.lock().unwrap();
+            for open in state.blocked.values_mut() {
+                *open = false;
+            }
+            self.changed.notify_all();
+        }
+
+        fn wait_until(&self, mut ready: impl FnMut(&GateState) -> bool) -> bool {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let mut state = self.state.lock().unwrap();
+            while !ready(&state) {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    return false;
+                }
+                let (guard, timeout) = self
+                    .changed
+                    .wait_timeout(state, remaining.min(Duration::from_millis(50)))
+                    .unwrap();
+                state = guard;
+                if timeout.timed_out() && Instant::now() >= deadline {
+                    return false;
+                }
+            }
+            true
+        }
+
+        fn wait_active(&self, expected: usize) -> bool {
+            self.wait_until(|state| state.active == expected)
+        }
+
+        fn wait_completed(&self, path: &str) -> bool {
+            self.wait_until(|state| state.completed.iter().any(|done| done == path))
+        }
+
+        fn calls(&self) -> Vec<String> {
+            self.state.lock().unwrap().calls.clone()
+        }
+
+        fn peak(&self) -> usize {
+            self.state.lock().unwrap().peak
+        }
+    }
+
+    impl AudioFingerprinter for GateFingerprinter {
+        fn fingerprint_track(&self, path: &Path) -> Result<FingerprintOutcome, LibraryError> {
+            let key = path.to_string_lossy().into_owned();
+            let mut state = self.state.lock().unwrap();
+            state.calls.push(key.clone());
+            state.active += 1;
+            state.peak = state.peak.max(state.active);
+            self.changed.notify_all();
+            while state.blocked.get(&key).copied().unwrap_or(false) {
+                let (guard, timeout) = self
+                    .changed
+                    .wait_timeout(state, Duration::from_secs(5))
+                    .unwrap();
+                state = guard;
+                if timeout.timed_out() {
+                    break;
+                }
+            }
+            state.active -= 1;
+            state.completed.push(key.clone());
+            self.changed.notify_all();
+            drop(state);
+            Ok(FingerprintOutcome::Ready(TrackFingerprint {
+                raw: vec![1, 2, 3],
+                compressed: key.into_bytes(),
+                duration: Duration::from_secs(15),
+                algorithm_version: TEST_VERSION,
+            }))
+        }
+
+        fn compress_fingerprint(&self, raw: &[u32]) -> Result<Vec<u8>, LibraryError> {
+            Ok(raw.iter().flat_map(|value| value.to_le_bytes()).collect())
+        }
+
+        fn decompress_fingerprint(&self, compressed: &[u8]) -> Result<Vec<u32>, LibraryError> {
+            Ok(compressed
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|chunk| u32::from_le_bytes(*chunk))
+                .collect())
+        }
+    }
+
+    fn gated_pass(
+        ids: &[&str],
+        fingerprinter: GateFingerprinter,
+    ) -> (FingerprintPass, SharedMutations) {
+        let mutations = SharedMutations::new();
+        let pass = FingerprintPass::new(
+            Box::new(fingerprinter),
+            Box::new(library_of(ids)),
+            Box::new(StubFingerprintQueryStore::empty()),
+            Box::new(mutations.clone()),
+            TEST_VERSION,
+            uniform_stamps(ids),
+            Arc::new(AlwaysAvailable),
+        );
+        (pass, mutations)
     }
 
     #[test]
@@ -888,11 +1157,10 @@ mod tests {
             Box::new(mutations.clone()),
             TEST_VERSION,
             uniform_stamps(&ids),
-            DecodeLane::new(),
             availability,
         );
         let selection = pass
-            .select_library_wide(&AtomicBool::new(false))
+            .select_library_wide(&CancelToken::new())
             .expect("selection reads");
         assert_eq!(
             selection.to_fingerprint,
@@ -904,7 +1172,7 @@ mod tests {
             "unavailable root is skipped, not classified"
         );
 
-        let report = pass.run(&AtomicBool::new(false), no_progress());
+        let report = pass.run(&CancelToken::new(), &serial_budget(), no_progress());
         assert_eq!(report.failed, 0);
         assert_eq!(report.first_failure, None);
         assert_eq!(report.fingerprinted, 1);
@@ -1017,7 +1285,7 @@ mod tests {
 
         let selection = wired
             .pass
-            .select_library_wide(&AtomicBool::new(false))
+            .select_library_wide(&CancelToken::new())
             .expect("selection reads the store");
 
         assert_eq!(
@@ -1072,7 +1340,9 @@ mod tests {
             );
         let mut wired = wire(&ids, Vec::new(), uniform_stamps(&ids), fingerprinter);
 
-        let report = wired.pass.run(&AtomicBool::new(false), no_progress());
+        let report = wired
+            .pass
+            .run(&CancelToken::new(), &serial_budget(), no_progress());
 
         // Every selected path is decoded regardless of tags: the fixture
         // Tracks carry no metadata at all.
@@ -1139,7 +1409,9 @@ mod tests {
             FakeFingerprinter::new(),
         );
 
-        let report = wired.pass.run(&AtomicBool::new(false), no_progress());
+        let report = wired
+            .pass
+            .run(&CancelToken::new(), &serial_budget(), no_progress());
 
         assert_eq!(report.fingerprinted, 25);
         assert_eq!(report.ready, 25);
@@ -1155,12 +1427,12 @@ mod tests {
     fn cancel_at_a_batch_boundary_keeps_the_committed_batches() {
         let ids: Vec<String> = (0..25).map(|i| format!("music/t{i:02}.flac")).collect();
         let id_refs: Vec<&str> = ids.iter().map(String::as_str).collect();
-        let cancel = Arc::new(AtomicBool::new(false));
+        let cancel = CancelToken::new();
         let fingerprinter = FakeFingerprinter::new();
-        let flag = Arc::clone(&cancel);
+        let flag = cancel.clone();
         fingerprinter.set_hook(Box::new(move |call| {
             if call == 10 {
-                flag.store(true, Ordering::Relaxed);
+                flag.cancel();
             }
         }));
         let mut wired = wire(
@@ -1170,7 +1442,7 @@ mod tests {
             fingerprinter,
         );
 
-        let report = wired.pass.run(&cancel, no_progress());
+        let report = wired.pass.run(&cancel, &serial_budget(), no_progress());
 
         assert!(report.cancelled, "the pass reports its interruption");
         assert_eq!(report.fingerprinted, 10, "the first batch stayed committed");
@@ -1182,12 +1454,12 @@ mod tests {
     fn cancel_mid_batch_flushes_the_partial_batch_and_stops() {
         let ids: Vec<String> = (0..25).map(|i| format!("music/t{i:02}.flac")).collect();
         let id_refs: Vec<&str> = ids.iter().map(String::as_str).collect();
-        let cancel = Arc::new(AtomicBool::new(false));
+        let cancel = CancelToken::new();
         let fingerprinter = FakeFingerprinter::new();
-        let flag = Arc::clone(&cancel);
+        let flag = cancel.clone();
         fingerprinter.set_hook(Box::new(move |call| {
             if call == 3 {
-                flag.store(true, Ordering::Relaxed);
+                flag.cancel();
             }
         }));
         let mut wired = wire(
@@ -1197,7 +1469,7 @@ mod tests {
             fingerprinter,
         );
 
-        let report = wired.pass.run(&cancel, no_progress());
+        let report = wired.pass.run(&cancel, &serial_budget(), no_progress());
 
         assert!(report.cancelled);
         assert_eq!(report.fingerprinted, 3);
@@ -1233,7 +1505,9 @@ mod tests {
         ];
         let mut wired = wire(&ids, rows, uniform_stamps(&ids), FakeFingerprinter::new());
 
-        let report = wired.pass.run(&AtomicBool::new(false), no_progress());
+        let report = wired
+            .pass
+            .run(&CancelToken::new(), &serial_budget(), no_progress());
 
         assert!(wired.fingerprinter.calls().is_empty(), "nothing is decoded");
         assert_eq!(report.fingerprinted, 0);
@@ -1259,9 +1533,11 @@ mod tests {
         let mut wired = wire(&ids, Vec::new(), uniform_stamps(&ids), fingerprinter);
         let mut seen = Vec::new();
 
-        let report = wired.pass.run(&AtomicBool::new(false), |done, total| {
-            seen.push((done, total));
-        });
+        let report = wired
+            .pass
+            .run(&CancelToken::new(), &serial_budget(), |done, total| {
+                seen.push((done, total));
+            });
 
         assert_eq!(seen.first(), Some(&(0, 4)));
         assert_eq!(seen.last(), Some(&(3, 4)));
@@ -1282,12 +1558,11 @@ mod tests {
             Box::new(SharedMutations::failing()),
             TEST_VERSION,
             uniform_stamps(&id_refs),
-            DecodeLane::new(),
             Arc::new(AlwaysAvailable),
         );
         let mut pass = pass;
 
-        let report = pass.run(&AtomicBool::new(false), no_progress());
+        let report = pass.run(&CancelToken::new(), &serial_budget(), no_progress());
 
         assert_eq!(report.fingerprinted, 0);
         assert_eq!(report.ready, 0);
@@ -1307,7 +1582,9 @@ mod tests {
             Box::new(|_| Err(LibraryError::Io("file vanished".to_string())));
         let mut wired = wire(&ids, Vec::new(), source_stamp, FakeFingerprinter::new());
 
-        let report = wired.pass.run(&AtomicBool::new(false), no_progress());
+        let report = wired
+            .pass
+            .run(&CancelToken::new(), &serial_budget(), no_progress());
 
         assert_eq!(report.failed, 1);
         assert_eq!(report.fingerprinted, 0);
@@ -1321,50 +1598,153 @@ mod tests {
         );
     }
 
-    /// The Fingerprint Pass waits for the shared decode lane a `ReplayGain`
-    /// Pass holds, and releases it when its run returns (here, cancelled).
+    /// While no background permit is available, extraction waits without
+    /// decoding anything; cancelling the token returns a cancelled report
+    /// promptly and starts no work.
     #[test]
-    fn a_pass_waits_for_the_shared_decode_lane_and_releases_it_on_return() {
+    fn extraction_waits_for_a_background_permit_and_cancels_promptly() {
         use std::sync::mpsc;
         use std::thread;
 
-        let lane = DecodeLane::new();
         let ids = ["music/a.flac"];
-        let fingerprinter = FakeFingerprinter::new();
-        let pass = FingerprintPass::new(
-            Box::new(fingerprinter),
-            Box::new(library_of(&ids)),
-            Box::new(StubFingerprintQueryStore::empty()),
-            Box::new(SharedMutations::new()),
-            TEST_VERSION,
-            uniform_stamps(&ids),
-            lane.clone(),
-            Arc::new(AlwaysAvailable),
-        );
-        let cancel = Arc::new(AtomicBool::new(false));
-
+        let fingerprinter = GateFingerprinter::new(&[]);
+        let gate = fingerprinter.clone();
+        let (mut pass, mutations) = gated_pass(&ids, fingerprinter);
+        let budget = zero_permit_budget();
+        let cancel = CancelToken::new();
         let (done_tx, done_rx) = mpsc::channel();
-        let flag = Arc::clone(&cancel);
+        let flag = cancel.clone();
         let handle = thread::spawn(move || {
-            let mut pass = pass;
-            let report = pass.run(&flag, |_, _| {});
+            let report = pass.run(&flag, &budget, |_, _| {});
             done_tx.send(report).expect("report channel is open");
         });
 
-        {
-            let _held = lane.acquire();
-            // While the lane is held by another pass, the Fingerprint Pass
-            // cannot complete.
-            assert!(
-                done_rx.recv_timeout(Duration::from_millis(50)).is_err(),
-                "the Fingerprint Pass must wait for the shared decode lane"
-            );
-        }
+        assert!(
+            done_rx.recv_timeout(Duration::from_millis(50)).is_err(),
+            "zero background permits must block extraction"
+        );
+        assert!(gate.calls().is_empty(), "nothing decodes before a permit");
+        cancel.cancel();
         let report = done_rx
-            .recv_timeout(Duration::from_secs(5))
-            .expect("the pass runs once the lane is released");
+            .recv_timeout(Duration::from_secs(1))
+            .expect("cancelling the permit wait returns promptly");
         handle.join().expect("worker ends");
-        assert_eq!(report.fingerprinted, 1);
+        assert!(report.cancelled);
+        assert_eq!(report.fingerprinted, 0);
+        assert!(gate.calls().is_empty());
+        assert!(mutations.batches().is_empty());
+    }
+
+    #[test]
+    fn extraction_runs_in_parallel_up_to_the_background_limit() {
+        use std::thread;
+
+        let ids = [
+            "music/t0.flac",
+            "music/t1.flac",
+            "music/t2.flac",
+            "music/t3.flac",
+        ];
+        let fingerprinter = GateFingerprinter::new(&ids);
+        let gate = fingerprinter.clone();
+        let (mut pass, mutations) = gated_pass(&ids, fingerprinter);
+        let budget = full_budget(3);
+        let cancel = CancelToken::new();
+        let handle = thread::spawn(move || pass.run(&cancel, &budget, |_, _| {}));
+
+        assert!(
+            gate.wait_active(3),
+            "three Tracks decode under three permits"
+        );
+        assert_eq!(gate.calls().len(), 3, "the fourth waits for a permit");
+        gate.open_all();
+        let report = handle.join().expect("worker ends");
+        assert_eq!(gate.peak(), 3);
+        assert_eq!(report.fingerprinted, 4);
+        assert_eq!(report.ready, 4);
+        assert_eq!(mutations.batch_sizes(), vec![4]);
+    }
+
+    #[test]
+    fn light_profile_extraction_runs_one_track_at_a_time() {
+        use std::thread;
+
+        let ids = ["music/t0.flac", "music/t1.flac", "music/t2.flac"];
+        let fingerprinter = GateFingerprinter::new(&ids);
+        let gate = fingerprinter.clone();
+        let (mut pass, mutations) = gated_pass(&ids, fingerprinter);
+        let budget = WorkBudget::with_cores(LoadProfile::Light, 4);
+        let cancel = CancelToken::new();
+        let handle = thread::spawn(move || pass.run(&cancel, &budget, |_, _| {}));
+
+        assert!(gate.wait_active(1), "the one permit is used");
+        gate.open_all();
+        let report = handle.join().expect("worker ends");
+        assert_eq!(gate.peak(), 1, "Light allows one background permit");
+        assert_eq!(report.fingerprinted, 3);
+        assert_eq!(mutations.batch_sizes(), vec![3]);
+    }
+
+    #[test]
+    fn out_of_order_completion_commits_in_work_list_order() {
+        use std::thread;
+
+        let ids = ["music/t0.flac", "music/t1.flac"];
+        let fingerprinter = GateFingerprinter::new(&["music/t0.flac"]);
+        let gate = fingerprinter.clone();
+        let (mut pass, mutations) = gated_pass(&ids, fingerprinter);
+        let budget = full_budget(2);
+        let cancel = CancelToken::new();
+        let handle = thread::spawn(move || pass.run(&cancel, &budget, |_, _| {}));
+
+        assert!(
+            gate.wait_completed("music/t1.flac"),
+            "the later Track finishes first"
+        );
+        gate.open("music/t0.flac");
+        let report = handle.join().expect("worker ends");
+        assert!(!report.cancelled);
+        assert_eq!(report.fingerprinted, 2);
+        let batches = mutations.batches();
+        assert_eq!(batches.len(), 1);
+        let order: Vec<&str> = batches[0]
+            .iter()
+            .map(|write| write.path.0.as_str())
+            .collect();
+        assert_eq!(order, vec!["music/t0.flac", "music/t1.flac"]);
+    }
+
+    #[test]
+    fn cancellation_stops_parallel_dispatch_and_keeps_settled_results() {
+        use std::thread;
+
+        let ids = [
+            "music/t0.flac",
+            "music/t1.flac",
+            "music/t2.flac",
+            "music/t3.flac",
+            "music/t4.flac",
+        ];
+        let fingerprinter = GateFingerprinter::new(&ids);
+        let gate = fingerprinter.clone();
+        let (mut pass, mutations) = gated_pass(&ids, fingerprinter);
+        let budget = full_budget(2);
+        let cancel = CancelToken::new();
+        let flag = cancel.clone();
+        let handle = thread::spawn(move || pass.run(&flag, &budget, |_, _| {}));
+
+        assert!(gate.wait_active(2), "two Tracks are in flight");
+        cancel.cancel();
+        gate.open_all();
+        let report = handle.join().expect("worker ends");
+        assert!(report.cancelled);
+        assert_eq!(
+            gate.calls(),
+            vec!["music/t0.flac".to_string(), "music/t1.flac".to_string()],
+            "no new Track is dispatched after cancellation"
+        );
+        assert_eq!(report.fingerprinted, 2, "the settled pair stays committed");
+        assert_eq!(mutations.batch_sizes(), vec![2]);
     }
 
     fn ready_row(path: &str, matched: bool) -> FingerprintMetadata {
@@ -1374,6 +1754,27 @@ mod tests {
             matched,
             TEST_VERSION,
             default_stamp(),
+        )
+    }
+
+    fn ready_match_pass(ids: &[&str], mutations: &SharedMutations) -> FingerprintPass {
+        let raw = sequence(120, 1);
+        let blob = FakeFingerprinter::new()
+            .compress_fingerprint(&raw)
+            .expect("compress");
+        let mut store = StubFingerprintQueryStore::empty()
+            .with_metadata(ids.iter().map(|id| ready_row(id, false)).collect());
+        for id in ids {
+            store = store.with_blob(TrackId((*id).to_string()), blob.clone());
+        }
+        FingerprintPass::new(
+            Box::new(FakeFingerprinter::new()),
+            Box::new(library_of(ids)),
+            Box::new(store),
+            Box::new(mutations.clone()),
+            TEST_VERSION,
+            uniform_stamps(ids),
+            Arc::new(AlwaysAvailable),
         )
     }
 
@@ -1401,11 +1802,10 @@ mod tests {
             Box::new(mutations.clone()),
             TEST_VERSION,
             uniform_stamps(&ids),
-            DecodeLane::new(),
             Arc::new(AlwaysAvailable),
         );
 
-        let report = pass.match_pending(&AtomicBool::new(false), |_, _| {});
+        let report = pass.match_pending(&CancelToken::new(), &serial_budget(), |_, _| {});
 
         assert!(fingerprinter.calls().is_empty(), "nothing is decoded");
         assert_eq!(report.verified_pairs, 1);
@@ -1418,19 +1818,83 @@ mod tests {
     }
 
     #[test]
+    fn match_pending_seam_waits_for_a_permit_until_pressure_drops() {
+        use std::sync::mpsc;
+        use std::thread;
+
+        let ids = ["music/a.flac", "music/b.flac"];
+        let mutations = SharedMutations::new();
+        let mut pass = ready_match_pass(&ids, &mutations);
+        let budget = zero_permit_budget();
+        let worker_budget = budget.clone();
+        let cancel = CancelToken::new();
+        let flag = cancel.clone();
+        let (done_tx, done_rx) = mpsc::channel();
+        let handle = thread::spawn(move || {
+            let report = pass.match_pending(&flag, &worker_budget, |_, _| {});
+            done_tx.send(report).expect("report channel is open");
+        });
+
+        assert!(
+            done_rx.recv_timeout(Duration::from_millis(50)).is_err(),
+            "matching waits for its background permit"
+        );
+        budget.set_sample(LoadSample::ZERO);
+        let report = done_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("matching runs once a permit is available");
+        handle.join().expect("worker ends");
+        assert!(!report.cancelled);
+        assert_eq!(report.matched, 2);
+        assert_eq!(report.verified_pairs, 1);
+        assert_eq!(mutations.match_batches().len(), 1);
+    }
+
+    #[test]
+    fn match_pending_seam_returns_cancelled_promptly_while_waiting_for_a_permit() {
+        use std::sync::mpsc;
+        use std::thread;
+
+        let ids = ["music/a.flac", "music/b.flac"];
+        let mutations = SharedMutations::new();
+        let mut pass = ready_match_pass(&ids, &mutations);
+        let budget = zero_permit_budget();
+        let cancel = CancelToken::new();
+        let flag = cancel.clone();
+        let (done_tx, done_rx) = mpsc::channel();
+        let handle = thread::spawn(move || {
+            let report = pass.match_pending(&flag, &budget, |_, _| {});
+            done_tx.send(report).expect("report channel is open");
+        });
+
+        assert!(
+            done_rx.recv_timeout(Duration::from_millis(50)).is_err(),
+            "matching waits for its background permit"
+        );
+        cancel.cancel();
+        let report = done_rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("cancelling the permit wait returns promptly");
+        handle.join().expect("worker ends");
+        assert!(report.cancelled);
+        assert_eq!(report.matched, 0);
+        assert!(mutations.match_batches().is_empty());
+    }
+
+    #[test]
     fn a_cancelled_decode_phase_leaves_ready_rows_pending_matching() {
         let ids = ["music/a.flac", "music/b.flac"];
-        let cancel = Arc::new(AtomicBool::new(false));
+        let cancel = CancelToken::new();
         let fingerprinter = FakeFingerprinter::new();
-        let flag = Arc::clone(&cancel);
+        let flag = cancel.clone();
         fingerprinter.set_hook(Box::new(move |call| {
             if call == 1 {
-                flag.store(true, Ordering::Relaxed);
+                flag.cancel();
             }
         }));
         let mut wired = wire(&ids, Vec::new(), uniform_stamps(&ids), fingerprinter);
 
-        let report = wired.pass.run(&cancel, no_progress());
+        let report = wired.pass.run(&cancel, &serial_budget(), no_progress());
 
         assert!(report.cancelled);
         assert_eq!(report.fingerprinted, 1);

@@ -44,7 +44,6 @@ use riff_persistence::thumbnail::ThumbnailCache;
 
 use riff_library::app::cancel_token::CancelToken;
 use riff_library::app::cover_service::{CoverPolicy, CoverService};
-use riff_library::app::decode_lane::DecodeLane;
 use riff_library::app::scan_service::{ScanService, Scans};
 use riff_library::app::work_budget::WorkBudget;
 use riff_library::domain::load::LoadProfile;
@@ -59,14 +58,14 @@ use crate::app::MutexExt;
 use crate::app::events::BackendEvents;
 use crate::app::fidelity_inspect_service::{FidelityInspectHandle, FidelityInspectService};
 use crate::app::fidelity_service::{FidelityPassService, FidelityService, FidelityServicePorts};
-use crate::app::fingerprint_service::{FingerprintService, FingerprintServicePorts, Fingerprints};
+use crate::app::fingerprint_service::{
+    FingerprintService, FingerprintServiceLevers, FingerprintServicePorts, Fingerprints,
+};
 use crate::app::library_paths::{LibraryRootAvailability, apply_and_persist_volume_snapshot};
 use crate::app::load_coordinator::{
     LOAD_TICK_INTERVAL, LoadCoordinator, spawn_load_monitor_worker,
 };
-use crate::app::pass_service::{
-    PassService, PassServiceLevers, PassServicePorts, PassWorkerLevers,
-};
+use crate::app::pass_service::{PassService, PassServiceLevers, PassServicePorts};
 use crate::app::preferences::Preferences;
 use crate::app::relocation_service::{
     RelocationWorkerInputs, Relocations, spawn_relocation_worker,
@@ -201,15 +200,12 @@ pub struct RuntimeLifecycle {
     /// reached through `Scans::cancel`, so shutdown does not depend on a
     /// front-end handle the UI may already have moved or dropped.
     scan_cancel: Arc<AtomicBool>,
-    /// The root of the cancel-token tree: the `ReplayGain` and Fidelity
-    /// service tokens and the Fidelity inspect token are its children, and
-    /// each pass run is a child of its service token. Cancelling it at
-    /// shutdown cascades to every run, so a pass or inspection waiting for a
-    /// permit or mid-list aborts promptly before the join below.
+    /// The root of the cancel-token tree: the `ReplayGain`, Fingerprint, and
+    /// Fidelity service tokens and the Fidelity inspect token are its
+    /// children, and each pass run is a child of its service token. Cancelling
+    /// it at shutdown cascades to every run, so a pass or inspection waiting
+    /// for a permit or mid-list aborts promptly before the join below.
     root_cancel: CancelToken,
-    /// The Fingerprint Pass worker's cancel flag, held for the same reason:
-    /// shutdown aborts a pass in flight so the join below cannot outwait it.
-    fingerprint_cancel: Arc<AtomicBool>,
     /// The shared library session, held solely for shutdown's clear of the
     /// Library Path module's installed watch pair. Clearing it there drops
     /// the filesystem watcher, which drops the event sender the forwarder is
@@ -314,11 +310,11 @@ impl RuntimeLifecycle {
         // A pass in flight aborts at its next work-unit boundary, keeping
         // every batch it already committed — the same durability rule as the
         // scan's cancellation above. The root token cascades to the
-        // `ReplayGain` and Fidelity service tokens and every run child of
-        // them, so both background passes and any interleaved targeted
-        // command abort promptly (including a permit wait).
+        // `ReplayGain`, Fingerprint, and Fidelity service tokens and every
+        // run child of them, so background passes, interleaved targeted
+        // commands, and any active or queued Fingerprint pass abort promptly
+        // (including a permit wait).
         self.root_cancel.cancel();
-        self.fingerprint_cancel.store(true, Ordering::Relaxed);
 
         self.volume_poll.join("volume observer poll worker");
         {
@@ -516,7 +512,6 @@ impl AppRuntime {
         let pass_stop = Arc::new(AtomicBool::new(false));
         let pass_progress = Arc::new(Mutex::new((0, 0)));
         let fingerprint_stop = Arc::new(AtomicBool::new(false));
-        let fingerprint_cancel = Arc::new(AtomicBool::new(false));
         let fingerprint_progress = Arc::new(Mutex::new((0, 0)));
         let fidelity_stop = Arc::new(AtomicBool::new(false));
         let fidelity_progress = Arc::new(Mutex::new((0, 0)));
@@ -524,17 +519,15 @@ impl AppRuntime {
         // through every service token and every pass run.
         let root_cancel = CancelToken::new();
         let pass_service_token = root_cancel.child();
+        let fingerprint_service_token = root_cancel.child();
         let fidelity_service_token = root_cancel.child();
-        // The decode lane remains only for the Fingerprint Pass until it
-        // moves onto the shared work budget.
-        let decode_lane = DecodeLane::new();
         let thumbnail_cache: Arc<dyn ThumbnailCache> = Arc::new(FileThumbnailCache::new()?);
         let pass_levers =
             PassServiceLevers::new(Arc::clone(&pass_stop), pass_progress, pass_service_token);
-        let fingerprint_levers = PassWorkerLevers::new(
+        let fingerprint_levers = FingerprintServiceLevers::new(
             Arc::clone(&fingerprint_stop),
-            Arc::clone(&fingerprint_cancel),
             fingerprint_progress,
+            fingerprint_service_token,
         );
         let fidelity_levers = PassServiceLevers::new(
             Arc::clone(&fidelity_stop),
@@ -563,7 +556,6 @@ impl AppRuntime {
             fingerprint_levers,
             fidelity_levers,
             work_budget: work_budget.clone(),
-            decode_lane,
             fidelity_store,
         });
 
@@ -728,7 +720,6 @@ impl AppRuntime {
             load_monitor: WorkerCell::new(Some(load_monitor_stop), load_monitor_thread),
             scan_cancel,
             root_cancel,
-            fingerprint_cancel,
             library: lifecycle_library,
         };
 
@@ -853,8 +844,8 @@ fn spawn_fs_watcher(library: Arc<Mutex<LibrarySession>>, scans: ScanService) -> 
     })
 }
 
-/// The ports, stop levers, progress cells, shared work budget, and shared
-/// decode lane the background service workers are built over.
+/// The ports, stop levers, progress cells, and shared work budget the
+/// background service workers are built over.
 struct BackgroundServiceInputs {
     library_queries: SqliteStore,
     library_mutations: SqliteStore,
@@ -863,10 +854,9 @@ struct BackgroundServiceInputs {
     tag_edit_stop: Arc<AtomicBool>,
     cover_stop: Arc<AtomicBool>,
     pass_levers: PassServiceLevers,
-    fingerprint_levers: PassWorkerLevers,
+    fingerprint_levers: FingerprintServiceLevers,
     fidelity_levers: PassServiceLevers,
     work_budget: WorkBudget,
-    decode_lane: DecodeLane,
     fidelity_store: SqliteStore,
 }
 
@@ -903,7 +893,6 @@ fn spawn_background_services(
         fingerprint_levers,
         fidelity_levers,
         work_budget,
-        decode_lane,
         fidelity_store,
     } = inputs;
     // The cover worker reads the artwork policy fresh per resolution so
@@ -976,10 +965,10 @@ fn spawn_background_services(
     // The Fingerprint Pass worker: the use case over the real fingerprinter
     // (`chromaprint-next` behind `AudioFingerprinter`), the store's Library
     // and fingerprint ports, on its own thread with its own stop lever and
-    // cancel flag. It still uses the decode lane until it moves onto the
-    // shared work budget. A clone
-    // of the same store handle supplies the bounded vacuum and checkpoint
-    // maintenance the per-path clear command drives.
+    // cancel-token branch of the root token tree. Extraction and matching
+    // take background permits from the one shared work budget; the clear
+    // stays outside it. A clone of the same store handle supplies the
+    // bounded vacuum and checkpoint maintenance the per-path clear drives.
     let store_maintenance = library_mutations.clone();
     let (fingerprints, fingerprint_worker) = FingerprintService::new(
         FingerprintServicePorts {
@@ -989,7 +978,7 @@ fn spawn_background_services(
             fingerprint_mutations: Box::new(library_mutations),
             maintenance: Box::new(store_maintenance),
             algorithm_version: CURRENT_ALGORITHM_VERSION,
-            decode_lane,
+            budget: work_budget,
             root_availability,
         },
         fingerprint_levers,

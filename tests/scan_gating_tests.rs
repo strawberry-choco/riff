@@ -24,7 +24,6 @@ use riff_backend::app::traits::{
 };
 use riff_infra::store::SqliteStore;
 use riff_library::app::cancel_token::CancelToken;
-use riff_library::app::decode_lane::DecodeLane;
 use riff_library::app::errors::LibraryError;
 use riff_library::app::fidelity_pass::{FidelityCommand, FidelityPass};
 use riff_library::app::fingerprint_pass::FingerprintPass;
@@ -330,10 +329,13 @@ fn unavailable_removable_root_keeps_tracks_visible_and_gates_scan_and_passes() {
         Box::new(store.clone()),
         riff_infra::audio::fingerprinter::CURRENT_ALGORITHM_VERSION,
         Box::new(fingerprint_stamp),
-        DecodeLane::new(),
         Arc::clone(&availability),
     );
-    let fingerprint_report = fingerprints.run(&AtomicBool::new(false), |_, _| {});
+    let fingerprint_report = fingerprints.run(
+        &CancelToken::new(),
+        &WorkBudget::with_cores(LoadProfile::Light, 1),
+        |_, _| {},
+    );
     assert_eq!(fingerprint_report.fingerprinted, 0);
     assert_eq!(fingerprint_report.failed, 0);
     assert_eq!(fingerprint_report.first_failure, None);

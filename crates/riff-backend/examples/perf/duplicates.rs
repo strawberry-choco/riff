@@ -21,9 +21,8 @@ use crate::resources::peak_working_set_bytes;
 use riff_backend::app::duplicate_detection::{MATCH_PAGE_SIZE, match_pending_observed};
 use riff_backend::app::fingerprint_service::{
     CLEAR_VACUUM_BATCH_PAGES, ClearReport, FingerprintCommand, FingerprintService,
-    FingerprintServicePorts, Fingerprints,
+    FingerprintServiceLevers, FingerprintServicePorts, Fingerprints,
 };
-use riff_backend::app::pass_service::PassWorkerLevers;
 use riff_backend::app::traits::AudioFingerprinter;
 use riff_backend::app::views::{
     DuplicateCoverage, DuplicateGroupView, DuplicateScope, SessionViews,
@@ -31,7 +30,8 @@ use riff_backend::app::views::{
 use riff_infra::audio::ChromaprintFingerprinter;
 use riff_infra::audio::fingerprinter::CURRENT_ALGORITHM_VERSION;
 use riff_infra::store::SqliteStore;
-use riff_library::app::decode_lane::DecodeLane;
+use riff_library::app::cancel_token::CancelToken;
+use riff_library::app::work_budget::{LoadProfile, WorkBudget};
 use riff_persistence::errors::StoreError;
 use riff_persistence::fingerprint::{
     DuplicateEdge, FingerprintMutationStore, FingerprintQueryStore, FingerprintRecord,
@@ -268,7 +268,7 @@ fn match_trial(
         }
     };
 
-    let cancel = AtomicBool::new(false);
+    let cancel = CancelToken::new();
     let start = Instant::now();
     let report = match_pending_observed(
         &fingerprinter,
@@ -1291,7 +1291,6 @@ fn clear_trial(
 
     let metrics = Arc::new(Mutex::new(ClearMetrics::default()));
     let stop = Arc::new(AtomicBool::new(false));
-    let cancel = Arc::new(AtomicBool::new(false));
     let progress = Arc::new(Mutex::new((0, 0)));
     let (service, worker) = FingerprintService::new(
         FingerprintServicePorts {
@@ -1307,10 +1306,10 @@ fn clear_trial(
                 metrics: Arc::clone(&metrics),
             }) as Box<dyn StoreMaintenance + Send>,
             algorithm_version: CURRENT_ALGORITHM_VERSION,
-            decode_lane: DecodeLane::new(),
+            budget: WorkBudget::with_cores(LoadProfile::Light, 1),
             root_availability: Arc::new(riff_library::test_support::AlwaysAvailable),
         },
-        PassWorkerLevers::new(Arc::clone(&stop), Arc::clone(&cancel), progress),
+        FingerprintServiceLevers::new(Arc::clone(&stop), progress, CancelToken::new()),
     );
     let worker_handle = thread::spawn(move || worker.run());
     let start = Instant::now();

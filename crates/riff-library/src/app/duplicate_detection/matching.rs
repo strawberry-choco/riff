@@ -20,6 +20,7 @@
 //! selects every `matched = 0` Track again while already-matched Tracks stay
 //! indexed, so resuming still pairs against them.
 
+use crate::app::cancel_token::CancelToken;
 use crate::app::duplicate_detection::blocking::{BlockingIndex, CandidatePair};
 use crate::app::duplicate_detection::matcher::match_at_offsets;
 use crate::app::store::{
@@ -29,7 +30,6 @@ use crate::app::store::{
 use crate::app::traits::AudioFingerprinter;
 use riff_persistence::track::TrackId;
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 /// How many pending Tracks share one durable `apply_match_batch` commit after
@@ -90,7 +90,7 @@ pub fn match_pending(
     queries: &dyn FingerprintQueryStore,
     mutations: &mut dyn FingerprintMutationStore,
     algorithm_version: u32,
-    cancel: &AtomicBool,
+    cancel: &CancelToken,
     progress: &mut dyn FnMut(usize, usize),
 ) -> MatchReport {
     match_pending_observed(
@@ -112,7 +112,7 @@ pub fn match_pending_observed(
     queries: &dyn FingerprintQueryStore,
     mutations: &mut dyn FingerprintMutationStore,
     algorithm_version: u32,
-    cancel: &AtomicBool,
+    cancel: &CancelToken,
     progress: &mut dyn FnMut(usize, usize),
     on_candidate: &mut dyn FnMut(&TrackId, &TrackId),
 ) -> MatchReport {
@@ -143,7 +143,7 @@ pub fn match_pending_observed(
     };
     let mut after: Option<TrackId> = None;
     loop {
-        if cancel.load(Ordering::Relaxed) {
+        if cancel.is_cancelled() {
             report.cancelled = true;
             break;
         }
@@ -182,7 +182,7 @@ struct Matcher<'a> {
     fingerprinter: &'a dyn AudioFingerprinter,
     queries: &'a dyn FingerprintQueryStore,
     mutations: &'a mut dyn FingerprintMutationStore,
-    cancel: &'a AtomicBool,
+    cancel: &'a CancelToken,
     on_candidate: &'a mut dyn FnMut(&TrackId, &TrackId),
     index: BlockingIndex,
     paths: Vec<TrackId>,
@@ -257,7 +257,7 @@ impl Matcher<'_> {
         report: &mut MatchReport,
     ) {
         for stored in page {
-            if self.cancel.load(Ordering::Relaxed) {
+            if self.cancel.is_cancelled() {
                 report.cancelled = true;
                 break;
             }
@@ -587,7 +587,7 @@ mod tests {
             ("music/c.flac", &unrelated, false),
         ]);
         let mutations = Mutations::new();
-        let cancel = AtomicBool::new(false);
+        let cancel = CancelToken::new();
         let report = match_pending(
             &BytesFingerprinter,
             &store,
@@ -618,7 +618,7 @@ mod tests {
             &store,
             &mut mutations.clone(),
             VERSION,
-            &AtomicBool::new(false),
+            &CancelToken::new(),
             &mut |_, _| {},
         );
         assert_eq!(report.matched, 1);
@@ -639,7 +639,7 @@ mod tests {
             &store,
             &mut mutations.clone(),
             VERSION,
-            &AtomicBool::new(false),
+            &CancelToken::new(),
             &mut |_, _| {},
         );
         assert_eq!(report.matched, 1, "only the pending track is committed");
@@ -672,7 +672,7 @@ mod tests {
             &store,
             &mut mutations.clone(),
             VERSION,
-            &AtomicBool::new(false),
+            &CancelToken::new(),
             &mut |_, _| {},
         );
         assert_eq!(report.matched, 25);
@@ -705,7 +705,7 @@ mod tests {
             .collect();
         let store = query_store(&refs);
         let mutations = Mutations::new();
-        let cancel = AtomicBool::new(false);
+        let cancel = CancelToken::new();
         let report = match_pending(
             &BytesFingerprinter,
             &store,
@@ -714,7 +714,7 @@ mod tests {
             &cancel,
             &mut |done, _| {
                 if done == 10 {
-                    cancel.store(true, Ordering::Relaxed);
+                    cancel.cancel();
                 }
             },
         );
@@ -738,7 +738,7 @@ mod tests {
             &resumed_store,
             &mut mutations.clone(),
             VERSION,
-            &AtomicBool::new(false),
+            &CancelToken::new(),
             &mut |_, _| {},
         );
         assert!(!report.cancelled);
@@ -774,7 +774,7 @@ mod tests {
         ];
         let store = query_store(&rows);
         let mutations = Mutations::new();
-        let cancel = AtomicBool::new(false);
+        let cancel = CancelToken::new();
         let report = match_pending(
             &BytesFingerprinter,
             &store,
@@ -783,7 +783,7 @@ mod tests {
             &cancel,
             &mut |done, _| {
                 if done == 1 {
-                    cancel.store(true, Ordering::Relaxed);
+                    cancel.cancel();
                 }
             },
         );
@@ -807,7 +807,7 @@ mod tests {
             &store,
             &mut resumed.clone(),
             VERSION,
-            &AtomicBool::new(false),
+            &CancelToken::new(),
             &mut |_, _| {},
         );
         assert!(!report.cancelled);
@@ -846,7 +846,7 @@ mod tests {
             &store,
             &mut mutations.clone(),
             VERSION,
-            &AtomicBool::new(false),
+            &CancelToken::new(),
             &mut |_, _| {},
         );
         assert!(!report.cancelled);
@@ -878,7 +878,7 @@ mod tests {
             &clean,
             &mut resumed.clone(),
             VERSION,
-            &AtomicBool::new(false),
+            &CancelToken::new(),
             &mut |_, _| {},
         );
         assert_eq!(report.failed, 0);
@@ -900,7 +900,7 @@ mod tests {
             &store,
             &mut mutations.clone(),
             VERSION,
-            &AtomicBool::new(false),
+            &CancelToken::new(),
             &mut |_, _| {},
         );
         assert_eq!(report.matched, 0);
@@ -928,7 +928,7 @@ mod tests {
             &store,
             &mut mutations.clone(),
             VERSION,
-            &AtomicBool::new(false),
+            &CancelToken::new(),
             &mut |_, _| {},
         );
         assert_eq!(report.matched, 0);
@@ -946,7 +946,7 @@ mod tests {
             &store,
             &mut mutations.clone(),
             VERSION,
-            &AtomicBool::new(false),
+            &CancelToken::new(),
             &mut |_, _| {},
             &mut |a, b| seen.push((a.0.clone(), b.0.clone())),
         );

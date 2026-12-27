@@ -24,11 +24,12 @@ pub mod macos;
 pub mod windows;
 
 use std::path::Path;
-use std::sync::{Mutex, PoisonError};
+use std::sync::Mutex;
 
 use riff_library::app::errors::LibraryError;
 use riff_library::domain::volume::{ObservedVolume, VolumeChangeEvent, VolumeSnapshot};
 use riff_library::infra::ports::VolumeObserver;
+use riff_persistence::sync::MutexExt;
 
 pub use convert::platform_default_policy;
 use convert::{COLLECTION_MARKER_FILE, diff_volumes};
@@ -87,10 +88,7 @@ impl VolumeObserver for SystemVolumeObserver {
             Ok(volumes) => volumes,
             Err(error) => {
                 tracing::warn!(%error, "volume snapshot enumeration failed; serving the last snapshot");
-                self.last_snapshot
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .clone()
+                self.last_snapshot.lock_or_recover().clone()
             }
         };
         VolumeSnapshot { volumes }
@@ -116,10 +114,7 @@ impl VolumeObserver for SystemVolumeObserver {
                 return Vec::new();
             }
         };
-        let mut last = self
-            .last_snapshot
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let mut last = self.last_snapshot.lock_or_recover();
         let events = diff_volumes(&last, &current);
         *last = current;
         events

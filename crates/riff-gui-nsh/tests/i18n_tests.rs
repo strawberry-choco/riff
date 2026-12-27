@@ -15,7 +15,8 @@
 use std::collections::BTreeSet;
 
 use riff_backend::domain::messages::{
-    CommonKey, ComponentsKey, FidelityKey, Key, MenusKey, ModelKey, SettingsKey, ShellKey,
+    CommonKey, ComponentsKey, FidelityKey, Key, LibraryKey, MenusKey, ModelKey, SettingsKey,
+    ShellKey,
 };
 
 /// Every dictionary key the code knows: plain keys as themselves, plural
@@ -803,6 +804,570 @@ fn polish_translations_render_menus_and_fidelity() {
         ],
     );
     assert_eq!(relocated, "Przeniesiono Wakacyjny dysk do /mnt/archiwum");
+}
+
+/// Wave 3's surfaces keep the exact English text their literals had: the
+/// library, playback screens, duplicate pane and tag editor.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one table of the surface's English text pins every key in one place"
+)]
+fn english_library_text_is_unchanged() {
+    let translations = riff_i18n::translations();
+    let expected: &[(LibraryKey, &str)] = &[
+        (
+            LibraryKey::EmptyAddFolderHint,
+            "Add a music folder to start scanning your library.",
+        ),
+        (LibraryKey::NoTracksYet, "No tracks yet"),
+        (LibraryKey::NoTracksHereYet, "No tracks here yet"),
+        (LibraryKey::NoMatchingTracks, "No matching tracks"),
+        (
+            LibraryKey::NothingInLibraryMatches,
+            "Nothing in your library matches",
+        ),
+        (
+            LibraryKey::NothingInViewMatches,
+            "Nothing in this view matches",
+        ),
+        (
+            LibraryKey::NothingInGenreMatches,
+            "Nothing in this genre matches",
+        ),
+        (
+            LibraryKey::SelectionNothingToShow,
+            "This selection has nothing to show.",
+        ),
+        (LibraryKey::NothingHereYet, "Nothing here yet"),
+        (LibraryKey::NoArtistsYet, "No artists yet"),
+        (LibraryKey::NoMatchingArtists, "No matching artists"),
+        (LibraryKey::NoAlbumsYet, "No albums yet"),
+        (LibraryKey::NoMatchingAlbums, "No matching albums"),
+        (LibraryKey::NoGenresYet, "No genres yet"),
+        (
+            LibraryKey::GenresEmptyHint,
+            "Genres come from your tracks' tags, and every track needs a folder.",
+        ),
+        (LibraryKey::NoMatchingGenres, "No matching genres"),
+        (LibraryKey::NoArtistsInGenre, "No artists in this genre"),
+        (
+            LibraryKey::GenreNoArtistsHint,
+            "This genre has no artists in your library.",
+        ),
+        (LibraryKey::NoAlbumsInGenre, "No albums in this genre"),
+        (
+            LibraryKey::GenreArtistNoAlbumsHint,
+            "This artist has no albums carrying this genre.",
+        ),
+        (LibraryKey::NoFoldersYet, "No folders yet"),
+        (LibraryKey::NoFoldersInLibrary, "No folders in your library"),
+        (
+            LibraryKey::NoFoldersInLibraryHint,
+            "Add a music folder in Settings \u{2192} Library to start analyzing tracks.",
+        ),
+        (LibraryKey::AddMusicFolder, "Add music folder\u{2026}"),
+        (LibraryKey::OpenLibrarySettings, "Open Library settings"),
+        (LibraryKey::OpenSettings, "Open Settings"),
+        (
+            LibraryKey::CoverageFlaggedLine,
+            "%{flagged} \u{b7} %{analyzed} \u{b7} %{failed} \u{b7} %{not_analyzed}",
+        ),
+        (
+            LibraryKey::CoverageFidelityLine,
+            "%{analyzed} of %{total} tracks analyzed \u{b7} %{failed} \u{b7} %{flagged}",
+        ),
+        (LibraryKey::NoTracksInLibrary, "No tracks in the library"),
+        (LibraryKey::FidelityPassTitle, "Fidelity pass"),
+        (
+            LibraryKey::FidelityPassBlurb,
+            "Measure the library's audio and record what it contains. Never changes your files.",
+        ),
+        (LibraryKey::AnalyzeAfterScan, "Analyze after every scan"),
+        (
+            LibraryKey::AnalyzeAfterScanDetail,
+            "Start a library-wide pass after a completed scan.",
+        ),
+        (LibraryKey::ReanalyzeTracks, "Re-analyze analyzed tracks"),
+        (
+            LibraryKey::ReanalyzeTracksDetail,
+            "Ignore stored passports and analyze everything again.",
+        ),
+        (LibraryKey::StartPass, "Start pass"),
+        (LibraryKey::CancelPass, "Cancel pass"),
+        (LibraryKey::Running, "Running"),
+        (LibraryKey::NothingAnalyzedYet, "No Tracks analyzed yet"),
+        (
+            LibraryKey::RunFidelityPassHint,
+            "Run a Fidelity pass to analyze the library.",
+        ),
+        (LibraryKey::NoFlaggedTracks, "No flagged Tracks"),
+        (
+            LibraryKey::NoFlagsFoundHint,
+            "No flags found. A clean spectrum is not a certificate of lossless provenance.",
+        ),
+        (
+            LibraryKey::NoFlagsFoundUnanalyzedHint,
+            "No flags found. A clean spectrum is not a certificate of lossless provenance. Some Tracks have not been analyzed yet.",
+        ),
+        (
+            LibraryKey::FlaggedReadErrorTitle,
+            "The Flagged list couldn't be read",
+        ),
+        (
+            LibraryKey::FlaggedReadErrorHint,
+            "The store didn't answer and no earlier page is kept. The listing retries on the next Library or Fidelity change.",
+        ),
+        (LibraryKey::FindDuplicates, "Find duplicates"),
+        (LibraryKey::AnalyzeRemaining, "Analyze remaining"),
+        (
+            LibraryKey::CoverageDuplicateLine,
+            "Analyzed %{analyzed} of %{total} \u{b7} %{pending} \u{b7} %{failed}",
+        ),
+        (
+            LibraryKey::MatchEvidence,
+            "Match confidence %{confidence}% \u{b7} overlap %{overlap}%",
+        ),
+        (LibraryKey::DuplicateGroups, "Duplicate groups"),
+        (LibraryKey::DuplicateGroup, "Duplicate group"),
+        (
+            LibraryKey::DuplicateGroupLabel,
+            "%{title}, %{artist}, %{copies}",
+        ),
+        (LibraryKey::AllFolders, "All folders"),
+        (LibraryKey::Scope, "Scope"),
+        (LibraryKey::NoGroupSelected, "No group selected"),
+        (
+            LibraryKey::NoGroupSelectedHint,
+            "Choose a duplicate group to see its tracks.",
+        ),
+        (
+            LibraryKey::NoDuplicatesCheckedYet,
+            "No duplicates checked yet",
+        ),
+        (
+            LibraryKey::NoDuplicatesCheckedHint,
+            "Run Find duplicates to analyze your tracks for copies.",
+        ),
+        (
+            LibraryKey::NoDuplicatesInFolder,
+            "No duplicates in this folder",
+        ),
+        (
+            LibraryKey::NoDuplicatesInFolderHint,
+            "Groups spanning multiple folders appear under All folders.",
+        ),
+        (
+            LibraryKey::NoDuplicatesInAnalyzedTracks,
+            "No duplicates found in analyzed tracks",
+        ),
+        (LibraryKey::NoDuplicatesFound, "No duplicates found"),
+        (
+            LibraryKey::NoPlaylistsHint,
+            "Use New playlist in the Playlists pane to start one.",
+        ),
+        (LibraryKey::PlayPlaylist, "Play playlist"),
+        (LibraryKey::ShufflePlaylist, "Shuffle playlist"),
+        (LibraryKey::RenamePlaylist, "Rename playlist"),
+        (LibraryKey::DeletePlaylist, "Delete playlist"),
+        (LibraryKey::SaveName, "Save name"),
+        (LibraryKey::Save, "Save"),
+        (
+            LibraryKey::DeletePlaylistConfirm,
+            "Delete this playlist? Its tracks stay in your library.",
+        ),
+        (LibraryKey::KeepPlaylist, "Keep playlist"),
+        (LibraryKey::PlaylistNotFound, "Playlist not found"),
+        (
+            LibraryKey::PlaylistNotFoundHint,
+            "It may have been deleted. Pick another list from the Playlists pane.",
+        ),
+        (LibraryKey::PlaylistEmptyTitle, "This playlist is empty"),
+        (
+            LibraryKey::PlaylistEmptyHint,
+            "Right-click a track, or press Shift+F10, and choose Add to Playlist.",
+        ),
+        (LibraryKey::BrowseAllTracks, "Browse All Tracks"),
+        (LibraryKey::RemoveFromPlaylist, "Remove from playlist"),
+        (
+            LibraryKey::PlaylistNoLongerExists,
+            "That playlist no longer exists",
+        ),
+        (
+            LibraryKey::ReorderFailed,
+            "Could not reorder the playlist: %{detail}",
+        ),
+        (LibraryKey::UpNext, "Up Next"),
+        (LibraryKey::ClearUpcoming, "Clear upcoming"),
+        (LibraryKey::ClearQueue, "Clear queue"),
+        (LibraryKey::ClearQueueConfirm, "Clear queue?"),
+        (LibraryKey::Clear, "Clear"),
+        (LibraryKey::QueueEmptyTitle, "Queue is empty"),
+        (
+            LibraryKey::QueueEmptyHint,
+            "Play a track to start your queue.",
+        ),
+        (LibraryKey::Now, "NOW"),
+        (
+            LibraryKey::QueueRowAria,
+            "Single press selects. Double press plays now. Shift+F10 opens Play next.",
+        ),
+        (LibraryKey::NowPlayingTitle, "NOW PLAYING"),
+        (LibraryKey::CloseNowPlaying, "Close Now Playing"),
+        (
+            LibraryKey::NothingPlayingHint,
+            "Play a track to see it here.",
+        ),
+        (LibraryKey::TrackNumber, "Track %{number}"),
+        (LibraryKey::TagEditTitle, "EDIT TAGS"),
+        (LibraryKey::CancelTagEdit, "Cancel tag edit"),
+        (LibraryKey::SaveTrack, "Save track"),
+        (LibraryKey::SaveTrackAria, "Save tags for this track"),
+        (LibraryKey::SaveAlbum, "Save album"),
+        (LibraryKey::SaveAlbumAria, "Save tags for the whole album"),
+        (
+            LibraryKey::DiscardChangesQuestion,
+            "Discard unsaved tag changes?",
+        ),
+        (
+            LibraryKey::DiscardChangesAria,
+            "Discard unsaved tag changes",
+        ),
+        (LibraryKey::DiscardChanges, "Discard changes"),
+        (LibraryKey::KeepEditing, "Keep editing"),
+        (LibraryKey::HideMeasurements, "Hide measurements"),
+        (LibraryKey::ShowMeasurements, "Show measurements"),
+        (LibraryKey::Measurements, "Measurements"),
+        (
+            LibraryKey::AlbumNoLongerInLibrary,
+            "Album is no longer in the library",
+        ),
+        (LibraryKey::NoChanges, "No changes"),
+        (LibraryKey::EnterValueToSave, "Enter a value to save"),
+    ];
+    for &(key, text) in expected {
+        assert_eq!(
+            translations.lookup("en", key.as_str()).as_deref(),
+            Some(text),
+            "English text for `{}` changed",
+            key.as_str()
+        );
+    }
+}
+
+/// The wave's counted families and placeholders keep the exact English text
+/// their `format!` branches produced.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one table of the surface's English counts and arguments pins every branch in one place"
+)]
+fn english_library_counts_and_placeholders_are_unchanged() {
+    let translations = riff_i18n::translations();
+    assert_eq!(
+        riff_i18n::plural_in(
+            "en",
+            LibraryKey::CoverageFlagged.as_str(),
+            1204,
+            &[("value", "1,204".to_owned())]
+        ),
+        "1,204 flagged"
+    );
+    assert_eq!(
+        riff_i18n::plural_in(
+            "en",
+            LibraryKey::CoverageAnalyzed.as_str(),
+            1204,
+            &[("value", "1,204".to_owned())]
+        ),
+        "1,204 analyzed"
+    );
+    assert_eq!(
+        riff_i18n::plural_in(
+            "en",
+            LibraryKey::CoverageFailed.as_str(),
+            3,
+            &[("value", "3".to_owned())]
+        ),
+        "3 failed"
+    );
+    assert_eq!(
+        riff_i18n::plural_in(
+            "en",
+            LibraryKey::CoverageNotAnalyzed.as_str(),
+            43,
+            &[("value", "43".to_owned())]
+        ),
+        "43 not analyzed"
+    );
+    assert_eq!(
+        riff_i18n::plural_in("en", LibraryKey::DuplicatePendingCount.as_str(), 1, &[]),
+        "1 pending"
+    );
+    assert_eq!(
+        riff_i18n::plural_in("en", LibraryKey::CopyCount.as_str(), 1, &[]),
+        "1 copy"
+    );
+    assert_eq!(
+        riff_i18n::plural_in("en", LibraryKey::CopyCount.as_str(), 3, &[]),
+        "3 copies"
+    );
+    assert_eq!(
+        riff_i18n::plural_in("en", LibraryKey::PendingAnalysisTracks.as_str(), 2, &[]),
+        "2 tracks are still pending analysis."
+    );
+    assert_eq!(
+        riff_i18n::plural_in("en", LibraryKey::AllAnalyzedUnique.as_str(), 3, &[]),
+        "All 3 analyzed tracks are unique."
+    );
+    assert_eq!(
+        riff_i18n::plural_in("en", LibraryKey::FailedAnalysisCount.as_str(), 1, &[]),
+        "1 failed analysis"
+    );
+    assert_eq!(
+        riff_i18n::plural_in(
+            "en",
+            LibraryKey::AllAnalyzedUniqueFailed.as_str(),
+            3,
+            &[("failed", "1 failed analysis".to_owned())]
+        ),
+        "All 3 analyzed tracks are unique; 1 failed analysis."
+    );
+    assert_eq!(
+        riff_i18n::plural_in("en", LibraryKey::UpNextUpcoming.as_str(), 3, &[]),
+        "Up Next \u{2014} 3 upcoming"
+    );
+    assert_eq!(
+        riff_i18n::plural_in("en", LibraryKey::UpNextQueued.as_str(), 2, &[]),
+        "Up Next \u{2014} 2 queued"
+    );
+    assert_eq!(
+        riff_i18n::plural_in("en", LibraryKey::ClearUpcomingConfirm.as_str(), 7, &[]),
+        "Clear 7 upcoming?"
+    );
+    assert_eq!(
+        riff_i18n::plural_in("en", LibraryKey::MoreCount.as_str(), 4, &[]),
+        "4 more"
+    );
+
+    assert_eq!(
+        translations.translate(
+            "en",
+            LibraryKey::EmptyFilteredHint.as_str(),
+            &[
+                ("hint", "Nothing in your library matches".to_owned()),
+                ("query", "foo".to_owned()),
+            ]
+        ),
+        "Nothing in your library matches 'foo'."
+    );
+    assert_eq!(
+        translations.translate(
+            "en",
+            LibraryKey::MatchEvidence.as_str(),
+            &[
+                ("confidence", "85".to_owned()),
+                ("overlap", "75".to_owned()),
+            ]
+        ),
+        "Match confidence 85% \u{b7} overlap 75%"
+    );
+    assert_eq!(
+        translations.translate(
+            "en",
+            LibraryKey::TrackNumber.as_str(),
+            &[("number", "4".to_owned())]
+        ),
+        "Track 4"
+    );
+    assert_eq!(
+        translations.translate(
+            "en",
+            LibraryKey::ReorderFailed.as_str(),
+            &[("detail", "database is busy".to_owned())]
+        ),
+        "Could not reorder the playlist: database is busy"
+    );
+}
+
+/// Wave 3's Polish render: the library, playback, duplicate and tag-editor
+/// keys resolve real Polish text, with plural forms and placeholders intact.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one table of the surface's Polish text proves every key in one place"
+)]
+fn polish_translations_render_library_and_playback() {
+    let translations = riff_i18n::translations();
+    let expected = [
+        (LibraryKey::NoTracksYet.as_str(), "Brak utworów"),
+        (
+            LibraryKey::EmptyAddFolderHint.as_str(),
+            "Dodaj folder muzyki, aby rozpocząć skanowanie biblioteki.",
+        ),
+        (
+            LibraryKey::NoPlaylistsHint.as_str(),
+            "Użyj Nowa playlista w panelu Playlisty, aby zacząć.",
+        ),
+        (LibraryKey::FidelityPassTitle.as_str(), "Przebieg wierności"),
+        (LibraryKey::StartPass.as_str(), "Rozpocznij przebieg"),
+        (LibraryKey::FindDuplicates.as_str(), "Znajdź duplikaty"),
+        (LibraryKey::AllFolders.as_str(), "Wszystkie foldery"),
+        (LibraryKey::UpNext.as_str(), "Następne"),
+        (LibraryKey::QueueEmptyTitle.as_str(), "Kolejka jest pusta"),
+        (
+            LibraryKey::QueueEmptyHint.as_str(),
+            "Odtwórz utwór, aby rozpocząć kolejkę.",
+        ),
+        (LibraryKey::NowPlayingTitle.as_str(), "TERAZ ODTWARZANE"),
+        (
+            LibraryKey::CloseNowPlaying.as_str(),
+            "Zamknij Teraz odtwarzane",
+        ),
+        (LibraryKey::TagEditTitle.as_str(), "EDYCJA TAGÓW"),
+        (LibraryKey::SaveTrack.as_str(), "Zapisz utwór"),
+        (LibraryKey::KeepEditing.as_str(), "Kontynuuj edycję"),
+        (LibraryKey::NoChanges.as_str(), "Brak zmian"),
+        (
+            LibraryKey::PlaylistNoLongerExists.as_str(),
+            "Ta playlista już nie istnieje",
+        ),
+        (LibraryKey::DeletePlaylist.as_str(), "Usuń playlistę"),
+        (
+            LibraryKey::PlaylistEmptyHint.as_str(),
+            "Kliknij utwór prawym przyciskiem lub naciśnij Shift+F10 i wybierz Dodaj do playlisty.",
+        ),
+        (
+            LibraryKey::BrowseAllTracks.as_str(),
+            "Przeglądaj wszystkie utwory",
+        ),
+        (LibraryKey::RemoveFromPlaylist.as_str(), "Usuń z playlisty"),
+        (
+            LibraryKey::NoDuplicatesFound.as_str(),
+            "Nie znaleziono duplikatów",
+        ),
+        (
+            LibraryKey::NoGroupSelectedHint.as_str(),
+            "Wybierz grupę duplikatów, aby zobaczyć jej utwory.",
+        ),
+        (
+            LibraryKey::FlaggedReadErrorTitle.as_str(),
+            "Nie udało się wczytać listy oznaczonych",
+        ),
+    ];
+    for (key, text) in expected {
+        assert_eq!(
+            translations.lookup("pl", key).as_deref(),
+            Some(text),
+            "Polish text for `{key}`"
+        );
+    }
+
+    // Counted families pick the Polish one/few/many forms.
+    assert_eq!(
+        riff_i18n::plural_in(
+            "pl",
+            LibraryKey::CoverageFlagged.as_str(),
+            1,
+            &[("value", "1".to_owned())]
+        ),
+        "1 oznaczony"
+    );
+    assert_eq!(
+        riff_i18n::plural_in(
+            "pl",
+            LibraryKey::CoverageFlagged.as_str(),
+            2,
+            &[("value", "2".to_owned())]
+        ),
+        "2 oznaczone"
+    );
+    assert_eq!(
+        riff_i18n::plural_in(
+            "pl",
+            LibraryKey::CoverageFlagged.as_str(),
+            5,
+            &[("value", "5".to_owned())]
+        ),
+        "5 oznaczonych"
+    );
+    assert_eq!(
+        riff_i18n::plural_in("pl", LibraryKey::CopyCount.as_str(), 1, &[]),
+        "1 kopia"
+    );
+    assert_eq!(
+        riff_i18n::plural_in("pl", LibraryKey::CopyCount.as_str(), 2, &[]),
+        "2 kopie"
+    );
+    assert_eq!(
+        riff_i18n::plural_in("pl", LibraryKey::CopyCount.as_str(), 5, &[]),
+        "5 kopii"
+    );
+    assert_eq!(
+        riff_i18n::plural_in("pl", LibraryKey::UpNextUpcoming.as_str(), 2, &[]),
+        "Następne \u{2014} 2 nadchodz\u{105}ce"
+    );
+    assert_eq!(
+        riff_i18n::plural_in("pl", LibraryKey::UpNextQueued.as_str(), 5, &[]),
+        "Następne \u{2014} 5 w kolejce"
+    );
+    assert_eq!(
+        riff_i18n::plural_in("pl", LibraryKey::ClearUpcomingConfirm.as_str(), 2, &[]),
+        "Wyczy\u{15b}ci\u{107} 2 nadchodz\u{105}ce?"
+    );
+    assert_eq!(
+        riff_i18n::plural_in("pl", LibraryKey::PendingAnalysisTracks.as_str(), 2, &[]),
+        "2 utwory wci\u{105}\u{17c} czekaj\u{105} na analiz\u{119}."
+    );
+    assert_eq!(
+        riff_i18n::plural_in("pl", LibraryKey::AllAnalyzedUnique.as_str(), 1, &[]),
+        "Ca\u{142}y 1 przeanalizowany utw\u{f3}r jest unikatowy."
+    );
+    assert_eq!(
+        riff_i18n::plural_in("pl", LibraryKey::AllAnalyzedUnique.as_str(), 5, &[]),
+        "Wszystkie 5 przeanalizowanych utwor\u{f3}w s\u{105} unikatowe."
+    );
+    assert_eq!(
+        riff_i18n::plural_in(
+            "pl",
+            LibraryKey::AllAnalyzedUniqueFailed.as_str(),
+            3,
+            &[(
+                "failed",
+                riff_i18n::plural_in("pl", LibraryKey::FailedAnalysisCount.as_str(), 1, &[])
+            )]
+        ),
+        "Wszystkie 3 przeanalizowane utwory s\u{105} unikatowe; 1 nieudana analiza."
+    );
+
+    // Argument-carrying sentences keep their facts in place.
+    assert_eq!(
+        translations.translate(
+            "pl",
+            LibraryKey::EmptyFilteredHint.as_str(),
+            &[
+                ("hint", "Nic w Twojej bibliotece nie pasuje".to_owned()),
+                ("query", "noc".to_owned()),
+            ]
+        ),
+        "Nic w Twojej bibliotece nie pasuje \u{201e}noc\u{201d}."
+    );
+    assert_eq!(
+        translations.translate(
+            "pl",
+            LibraryKey::TrackNumber.as_str(),
+            &[("number", "4".to_owned())]
+        ),
+        "Utw\u{f3}r 4"
+    );
+    assert_eq!(
+        translations.translate(
+            "pl",
+            LibraryKey::ReorderFailed.as_str(),
+            &[("detail", "baza jest zaj\u{119}ta".to_owned())]
+        ),
+        "Nie uda\u{142}o si\u{119} zmieni\u{107} kolejno\u{15b}ci playlisty: baza jest zaj\u{119}ta"
+    );
 }
 
 #[test]

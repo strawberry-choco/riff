@@ -20,6 +20,7 @@ use nsh_core::prelude::*;
 use riff_backend::app::MutexExt;
 use riff_backend::app::state::{BrowseMode, BrowserSelection, LibrarySection};
 use riff_backend::domain::TrackId;
+use riff_backend::domain::messages::LibraryKey;
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
@@ -132,8 +133,14 @@ fn column(
             list::TrackListingSpec {
                 kind: Listing::Album,
                 stage_id: kind.clone(),
-                plain: ("No tracks here yet", "This selection has nothing to show."),
-                filtered: ("No matching tracks", "Nothing in this view matches"),
+                plain: (
+                    LibraryKey::NoTracksHereYet,
+                    LibraryKey::SelectionNothingToShow,
+                ),
+                filtered: (
+                    LibraryKey::NoMatchingTracks,
+                    LibraryKey::NothingInViewMatches,
+                ),
                 test_id: "entity-track-list",
                 empty_action: false,
                 glyph: Icon::Disc,
@@ -603,40 +610,55 @@ fn entity_glyph(stage: &StageKind) -> Icon {
 /// that matched nothing. Every entity stage honors the needle, the Genres
 /// root and its drills through the genre-scoped hit reads, so a filtered
 /// pair answers there too.
-fn entity_copy(stage: &StageKind) -> ((&'static str, &'static str), (&'static str, &'static str)) {
+fn entity_copy(stage: &StageKind) -> (search::CopyPair, search::CopyPair) {
     match stage {
         StageKind::ArtistsRoot => (
-            ("No artists yet", super::ADD_FOLDER_HINT),
-            ("No matching artists", "Nothing in your library matches"),
+            (LibraryKey::NoArtistsYet, super::ADD_FOLDER_HINT),
+            (
+                LibraryKey::NoMatchingArtists,
+                LibraryKey::NothingInLibraryMatches,
+            ),
         ),
         StageKind::AlbumsRoot | StageKind::ArtistAlbums { .. } => (
-            ("No albums yet", super::ADD_FOLDER_HINT),
-            ("No matching albums", "Nothing in your library matches"),
+            (LibraryKey::NoAlbumsYet, super::ADD_FOLDER_HINT),
+            (
+                LibraryKey::NoMatchingAlbums,
+                LibraryKey::NothingInLibraryMatches,
+            ),
         ),
         StageKind::GenresRoot => (
+            (LibraryKey::NoGenresYet, LibraryKey::GenresEmptyHint),
             (
-                "No genres yet",
-                "Genres come from your tracks' tags, and every track needs a folder.",
+                LibraryKey::NoMatchingGenres,
+                LibraryKey::NothingInLibraryMatches,
             ),
-            ("No matching genres", "Nothing in your library matches"),
         ),
         StageKind::GenreArtists { .. } => (
+            (LibraryKey::NoArtistsInGenre, LibraryKey::GenreNoArtistsHint),
             (
-                "No artists in this genre",
-                "This genre has no artists in your library.",
+                LibraryKey::NoMatchingArtists,
+                LibraryKey::NothingInGenreMatches,
             ),
-            ("No matching artists", "Nothing in this genre matches"),
         ),
         StageKind::GenreArtistAlbums { .. } => (
             (
-                "No albums in this genre",
-                "This artist has no albums carrying this genre.",
+                LibraryKey::NoAlbumsInGenre,
+                LibraryKey::GenreArtistNoAlbumsHint,
             ),
-            ("No matching albums", "Nothing in this genre matches"),
+            (
+                LibraryKey::NoMatchingAlbums,
+                LibraryKey::NothingInGenreMatches,
+            ),
         ),
         StageKind::Flat | StageKind::Tracks { .. } | StageKind::Folders => (
-            ("Nothing here yet", "This selection has nothing to show."),
-            ("Nothing here yet", "This selection has nothing to show."),
+            (
+                LibraryKey::NothingHereYet,
+                LibraryKey::SelectionNothingToShow,
+            ),
+            (
+                LibraryKey::NothingHereYet,
+                LibraryKey::SelectionNothingToShow,
+            ),
         ),
     }
 }

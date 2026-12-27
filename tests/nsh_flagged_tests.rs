@@ -34,7 +34,7 @@ use crate::nsh_bridge_tests::spawn_command_applier;
 use crate::nsh_fidelity_pane_tests::{
     failed_row, probe_track, ready_clipped_mismatch, ready_lossless, silent_row, stale_row,
 };
-use crate::{id_text, probe_button, seed_button, wait_text};
+use crate::{id_text, probe_button, seed_button, text_of, wait_text};
 
 /// The probe's flagged rows carry their finding mask set beside the facts —
 /// the store's flagged predicate reads `finding_mask`, so a probe row built
@@ -1057,13 +1057,12 @@ fn flagged_rows_are_the_shared_track_row_with_no_badge_or_status_node() {
     );
 }
 
-/// The screen's coverage line, pinned against the spec's format: flagged as
-/// its own total, analyzed as ready + silent, thousands grouped with commas.
-#[test]
-fn the_coverage_line_formats_the_four_counts() {
+/// The render probe for the coverage line: the helper reads the active locale
+/// through `tr`, so it renders inside an engine rather than on the test
+/// thread.
+#[component]
+fn CoverageLineProbeApp() -> impl IntoElement {
     use riff_backend::app::store::FidelityCoverage;
-    use riff_gui_nsh::screens::library::flagged::coverage_line;
-
     let coverage = FidelityCoverage {
         total: 1_250,
         ready: 1_100,
@@ -1072,13 +1071,34 @@ fn the_coverage_line_formats_the_four_counts() {
         flagged: 3,
         unanalyzed: 43,
     };
+    let zero = FidelityCoverage::default();
+    view()
+        .child(
+            text(move || riff_gui_nsh::screens::library::flagged::coverage_line(&coverage))
+                .test_id("coverage-line"),
+        )
+        .child(
+            text(move || riff_gui_nsh::screens::library::flagged::coverage_line(&zero))
+                .test_id("coverage-line-zero"),
+        )
+}
+
+/// The screen's coverage line, pinned against the spec's format: flagged as
+/// its own total, analyzed as ready + silent, thousands grouped with commas.
+#[test]
+fn the_coverage_line_formats_the_four_counts() {
+    let mut app = Headless::start(EngineConfig::new(crate::windowed_root::<
+        CoverageLineProbeApp,
+    >()))
+    .expect("the coverage probe starts");
+    app.wait_for("id:coverage-line")
+        .expect("the coverage line lays out");
     assert_eq!(
-        coverage_line(&coverage),
+        text_of(&app, "id:coverage-line"),
         "3 flagged \u{b7} 1,204 analyzed \u{b7} 3 failed \u{b7} 43 not analyzed"
     );
-    let zero = FidelityCoverage::default();
     assert_eq!(
-        coverage_line(&zero),
+        text_of(&app, "id:coverage-line-zero"),
         "0 flagged \u{b7} 0 analyzed \u{b7} 0 failed \u{b7} 0 not analyzed"
     );
 }

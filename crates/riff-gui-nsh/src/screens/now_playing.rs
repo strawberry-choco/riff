@@ -12,6 +12,7 @@
 use nsh_core::prelude::*;
 use riff_backend::app::state::ViewMode;
 use riff_backend::domain::Track;
+use riff_backend::domain::messages::{LibraryKey, ShellKey};
 use std::sync::Arc;
 
 use crate::bridge::UiModel;
@@ -19,6 +20,8 @@ use crate::bridge::covers::COVER_HERO;
 use crate::bridge::state::UiState;
 use crate::components::cover;
 use crate::components::empty_state;
+use crate::i18n::{tr, tr_args};
+use crate::model::render_text_or_key;
 use crate::shell::Focus;
 use crate::shell::player_bar::seek_slider;
 use crate::theme::icons::{Icon, icon};
@@ -52,7 +55,7 @@ pub fn screen(
                 .py(px(tokens::SPACE_MD))
                 .test_id("now-playing-header")
                 .child(
-                    text("NOW PLAYING")
+                    text(tr(LibraryKey::NowPlayingTitle))
                         .flex_1()
                         .role_label()
                         .text_color(move || palette.get().ink_3),
@@ -68,7 +71,7 @@ pub fn screen(
                         })
                         .on_press(move || close(model, state))
                         .test_id("now-playing-close")
-                        .label("Close Now Playing")
+                        .label(tr(LibraryKey::CloseNowPlaying))
                         .p(px(tokens::SPACE_SM))
                         .rounded(px(tokens::RADIUS_FULL))
                         .hover_wash()
@@ -120,9 +123,11 @@ fn body(model: Stored<UiModel>, state: UiState) -> AnyElement {
             .items_center()
             .justify_center()
             .py(px(tokens::SPACE_LG))
-            .child(empty_state::state(palette, "Nothing playing", || {
-                "Play a track to see it here.".to_owned()
-            }))
+            .child(empty_state::state(
+                palette,
+                tr(ShellKey::PlayerNothingPlaying),
+                || tr(LibraryKey::NothingPlayingHint),
+            ))
             .into_element();
     };
     let cover_id = track.id.0.clone();
@@ -148,7 +153,7 @@ fn body(model: Stored<UiModel>, state: UiState) -> AnyElement {
         .child(
             text({
                 let track = Arc::clone(&track);
-                move || track.metadata.display_title(&track.file_path)
+                move || render_text_or_key(track.metadata.display_title_or_key(&track.file_path))
             })
             .role_display()
             .number_of_lines(2u32)
@@ -156,8 +161,13 @@ fn body(model: Stored<UiModel>, state: UiState) -> AnyElement {
                 dynamic({
                     let track = Arc::clone(&track);
                     move || {
-                        title_bubble(palette, track.metadata.display_title(&track.file_path))
-                            .into_element()
+                        title_bubble(
+                            palette,
+                            render_text_or_key(
+                                track.metadata.display_title_or_key(&track.file_path),
+                            ),
+                        )
+                        .into_element()
                     }
                 })
                 .into_element(),
@@ -167,7 +177,7 @@ fn body(model: Stored<UiModel>, state: UiState) -> AnyElement {
         .child(
             text({
                 let track = Arc::clone(&track);
-                move || track.metadata.display_artist()
+                move || render_text_or_key(track.metadata.display_artist_or_key())
             })
             .role_body()
             .text_color(move || palette.get().ink_2)
@@ -240,7 +250,10 @@ fn meta_line(track: &Track) -> String {
         parts.push(genre);
     }
     if let Some(number) = track.metadata.track_number {
-        parts.push(format!("Track {number}"));
+        parts.push(tr_args(
+            LibraryKey::TrackNumber,
+            &[("number", number.to_string())],
+        ));
     }
     if let Some(duration) = track.duration {
         parts.push(crate::components::time::total(duration.as_secs_f32()));

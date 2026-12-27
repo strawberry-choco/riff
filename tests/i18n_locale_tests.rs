@@ -12,8 +12,9 @@ use nsh_core::platform::{Languages, Locale, LocaleSettings, Os};
 use nsh_core::prelude::*;
 use nsh_engine::EngineConfig;
 use nsh_testing::Headless;
-use riff_backend::domain::messages::{CommonKey, SettingsKey};
-use riff_gui_nsh::i18n::{tr, tr_plural};
+use riff_backend::app::views::DuplicateCoverage;
+use riff_backend::domain::messages::{CommonKey, DetailMessage, LibraryKey, SettingsKey};
+use riff_gui_nsh::i18n::{error_text, tr, tr_args, tr_plural};
 
 /// The locale probe: one plain sentence (the About page's version label),
 /// the counted scan body in four categories, and a button that switches the
@@ -70,6 +71,60 @@ fn LocaleProbeApp() -> impl IntoElement {
                 })
                 .child(text("switch to Polish")),
         )
+}
+
+/// Wave 3's probe: the library empty state, queue headings, duplicate
+/// coverage and evidence lines, playlist error sentence and tag-editor
+/// button, all rendered through the production `tr`/`tr_plural`/`error_text`
+/// path.
+#[component]
+fn LibraryPlaybackProbeApp() -> impl IntoElement {
+    let coverage = DuplicateCoverage {
+        total: 8,
+        analyzed: 6,
+        matched: 4,
+        pending_fingerprint: 1,
+        pending_match: 0,
+        too_short: 0,
+        failed: 1,
+    };
+    view()
+        .child(text(|| tr(LibraryKey::NoTracksYet)).test_id("lib-empty-title"))
+        .child(text(|| tr(LibraryKey::EmptyAddFolderHint)).test_id("lib-empty-hint"))
+        .child(text(|| tr_plural(LibraryKey::UpNextUpcoming, 2, &[])).test_id("queue-heading"))
+        .child(text(|| tr_plural(LibraryKey::UpNextQueued, 5, &[])).test_id("queue-queued"))
+        .child(
+            text(|| {
+                tr_args(
+                    LibraryKey::MatchEvidence,
+                    &[
+                        ("confidence", "85".to_owned()),
+                        ("overlap", "75".to_owned()),
+                    ],
+                )
+            })
+            .test_id("dup-evidence"),
+        )
+        .child(
+            text(move || riff_gui_nsh::screens::duplicate_tracks::coverage_line(&coverage))
+                .test_id("dup-coverage"),
+        )
+        .child(
+            text(|| tr_args(LibraryKey::TrackNumber, &[("number", "4".to_owned())]))
+                .test_id("track-number"),
+        )
+        .child(
+            text(|| {
+                error_text(&DetailMessage::new(
+                    LibraryKey::ReorderFailed,
+                    "baza jest zajęta",
+                ))
+            })
+            .test_id("playlist-error"),
+        )
+        .child(text(|| tr(LibraryKey::SaveTrack)).test_id("tag-save"))
+        .child(text(|| tr_plural(LibraryKey::PendingAnalysisTracks, 2, &[])).test_id("dup-pending"))
+        .child(text(|| tr(LibraryKey::NoFlaggedTracks)).test_id("flagged-empty"))
 }
 
 fn config(locale: &str, languages: &[&str]) -> EngineConfig {
@@ -145,6 +200,68 @@ fn changing_the_locale_at_runtime_rerenders_the_probe() {
     assert_eq!(
         crate::text_of(&app, "id:plural-many"),
         "5 utworów w /muzyka"
+    );
+}
+
+/// Wave 3's Polish surface proof: the library, queue, duplicate and tag
+/// keys resolve Polish text through the real engine, with placeholders and
+/// Polish plural categories intact.
+#[test]
+fn polish_library_and_playback_surfaces_render_polish_text() {
+    let mut engine = EngineConfig::new(crate::windowed_root::<LibraryPlaybackProbeApp>());
+    engine.environment.os = Os::Windows;
+    let locale = Locale::parse("pl-PL").expect("the test locale parses");
+    engine.environment.locale = locale;
+    engine.environment.locale_settings = LocaleSettings::of(locale);
+    engine.environment.locale_settings.languages =
+        Languages::parse(["pl-PL"]).expect("the preferred languages parse");
+    let mut app = Headless::start(engine).expect("the probe starts");
+    app.wait_for("id:lib-empty-title")
+        .expect("the probe's library empty title lays out");
+    assert_eq!(crate::text_of(&app, "id:lib-empty-title"), "Brak utworów");
+    assert_eq!(
+        crate::text_of(&app, "id:lib-empty-hint"),
+        "Dodaj folder muzyki, aby rozpocząć skanowanie biblioteki."
+    );
+    assert_eq!(
+        crate::text_of(&app, "id:queue-heading"),
+        "Następne — 2 nadchodzące"
+    );
+    assert_eq!(
+        crate::text_of(&app, "id:queue-queued"),
+        "Następne — 5 w kolejce"
+    );
+    assert_eq!(
+        crate::text_of(&app, "id:dup-evidence"),
+        "Pewność dopasowania 85% · pokrycie 75%"
+    );
+    assert_eq!(
+        crate::text_of(&app, "id:dup-coverage"),
+        "Przeanalizowano 6 z 8 · 1 oczekujący · 1 nieudany"
+    );
+    assert_eq!(crate::text_of(&app, "id:track-number"), "Utwór 4");
+    assert_eq!(
+        crate::text_of(&app, "id:playlist-error"),
+        "Nie udało się zmienić kolejności playlisty: baza jest zajęta"
+    );
+    assert_eq!(crate::text_of(&app, "id:tag-save"), "Zapisz utwór");
+    assert_eq!(
+        crate::text_of(&app, "id:dup-pending"),
+        "2 utwory wciąż czekają na analizę."
+    );
+    assert_eq!(
+        crate::text_of(&app, "id:flagged-empty"),
+        "Brak oznaczonych utworów"
+    );
+    let texts = app.screen().texts();
+    assert!(
+        !texts.iter().any(|text| {
+            text.contains("No tracks yet")
+                || text.contains("Up Next")
+                || text.contains("Save track")
+                || text.contains("Match confidence")
+        }),
+        "no English fixture text leaks into the Polish probe: {texts:?}"
     );
 }
 

@@ -17,7 +17,7 @@ use nsh_core::element::desktop::popup_menu_at;
 use nsh_core::prelude::*;
 use riff_backend::app::events::NoticeSeverity;
 use riff_backend::app::state::LibrarySection;
-use riff_backend::domain::messages::ModelKey;
+use riff_backend::domain::messages::{DetailMessage, LibraryKey, MenusKey, ModelKey, ShellKey};
 use riff_backend::domain::{PlaylistId, TrackId};
 
 use crate::bridge::UiModel;
@@ -27,6 +27,7 @@ use crate::components::empty_state;
 use crate::components::track_row::{
     RowMode, TrackRowView, row_of_in, select_track, sequence_cell, track_row_of,
 };
+use crate::i18n::{error_text, tr};
 use crate::menus::track::{self, TrackMenuSubject};
 use crate::model::{PlaylistDetail, PlaylistRowView};
 use crate::shell::actions::RowVerb;
@@ -82,8 +83,8 @@ pub fn empty_stage(_model: Stored<UiModel>, state: UiState) -> impl IntoElement 
             .child(empty_state::state_with_glyph(
                 palette,
                 Icon::List,
-                "No playlists yet",
-                || "Use New playlist in the Playlists pane to start one.".to_owned(),
+                tr(MenusKey::ItemNoPlaylistsYet),
+                || tr(LibraryKey::NoPlaylistsHint),
             )),
     )
 }
@@ -124,23 +125,23 @@ fn header(model: Stored<UiModel>, state: UiState) -> AnyElement {
         .child(header_action(
             palette,
             "playlist-play",
-            "Play playlist",
-            "Play",
+            tr(LibraryKey::PlayPlaylist),
+            tr(ShellKey::ActionPlay),
             empty,
             move || crate::menus::play_batch(model, valid_ids(&play_detail)),
         ))
         .child(header_action(
             palette,
             "playlist-shuffle",
-            "Shuffle playlist",
-            "Shuffle",
+            tr(LibraryKey::ShufflePlaylist),
+            tr(MenusKey::ItemShuffle),
             empty,
             move || crate::menus::shuffle_batch(model, valid_ids(&shuffle_detail)),
         ))
         .child(icon_action(
             palette,
             "playlist-rename",
-            "Rename playlist",
+            tr(LibraryKey::RenamePlaylist),
             Icon::Pencil,
             move || {
                 state.playlist_renaming.set(true);
@@ -152,7 +153,7 @@ fn header(model: Stored<UiModel>, state: UiState) -> AnyElement {
         .child(icon_action(
             palette,
             "playlist-delete",
-            "Delete playlist",
+            tr(LibraryKey::DeletePlaylist),
             Icon::Trash,
             move || {
                 state.playlist_delete_confirm.set(true);
@@ -168,11 +169,13 @@ fn header(model: Stored<UiModel>, state: UiState) -> AnyElement {
 fn header_action(
     palette: Signal<crate::theme::Palette>,
     id: &'static str,
-    label: &'static str,
-    text_label: &'static str,
+    label: impl Into<String>,
+    text_label: impl Into<String>,
     disabled: bool,
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
+    let label: String = label.into();
+    let text_label: String = text_label.into();
     tab_ring(
         view()
             .on_press(on_press)
@@ -201,10 +204,11 @@ fn header_action(
 fn icon_action(
     palette: Signal<crate::theme::Palette>,
     id: &'static str,
-    label: &'static str,
+    label: impl Into<String>,
     glyph: Icon,
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
+    let label: String = label.into();
     tab_ring(
         view()
             .on_press(on_press)
@@ -243,9 +247,9 @@ fn rename_band(model: Stored<UiModel>, state: UiState) -> AnyElement {
                 // The pencil opens this band to be typed in: the field takes
                 // the focus as it appears, so the name can be edited at once.
                 .auto_focus(true)
-                .placeholder("Playlist name")
+                .placeholder(tr(ShellKey::SidebarPlaylistName))
                 .test_id("playlist-rename-input")
-                .label("Playlist name")
+                .label(tr(ShellKey::SidebarPlaylistName))
                 .role_body()
                 .p(px(tokens::SPACE_SM))
                 .rounded(px(tokens::RADIUS_SM))
@@ -260,8 +264,8 @@ fn rename_band(model: Stored<UiModel>, state: UiState) -> AnyElement {
                 .child(button::text(
                     palette,
                     "playlist-rename-save",
-                    "Save name",
-                    "Save",
+                    tr(LibraryKey::SaveName),
+                    tr(LibraryKey::Save),
                     Weight::Secondary,
                     Density::Dense,
                     move || rename(model, state),
@@ -269,8 +273,8 @@ fn rename_band(model: Stored<UiModel>, state: UiState) -> AnyElement {
                 .child(button::text(
                     palette,
                     "playlist-rename-cancel",
-                    "Cancel",
-                    "Cancel",
+                    tr(ShellKey::SidebarCancel),
+                    tr(ShellKey::SidebarCancel),
                     Weight::Secondary,
                     Density::Dense,
                     move || {
@@ -298,7 +302,7 @@ fn delete_band(model: Stored<UiModel>, state: UiState) -> AnyElement {
         .pb(px(tokens::SPACE_MD))
         .test_id("playlist-delete-band")
         .child(
-            text("Delete this playlist? Its tracks stay in your library.")
+            text(tr(LibraryKey::DeletePlaylistConfirm))
                 .flex_1()
                 .role_body()
                 .text_color(move || palette.get().ink_2),
@@ -306,8 +310,8 @@ fn delete_band(model: Stored<UiModel>, state: UiState) -> AnyElement {
         .child(button::text(
             palette,
             "playlist-delete-confirm",
-            "Delete playlist",
-            "Delete",
+            tr(LibraryKey::DeletePlaylist),
+            tr(ShellKey::SidebarMenuDelete),
             Weight::Secondary,
             Density::Dense,
             move || delete(model, state),
@@ -315,8 +319,8 @@ fn delete_band(model: Stored<UiModel>, state: UiState) -> AnyElement {
         .child(button::text(
             palette,
             "playlist-delete-cancel",
-            "Keep playlist",
-            "Cancel",
+            tr(LibraryKey::KeepPlaylist),
+            tr(ShellKey::SidebarCancel),
             Weight::Secondary,
             Density::Dense,
             move || state.playlist_delete_confirm.set(false),
@@ -331,9 +335,11 @@ fn body(model: Stored<UiModel>, state: UiState, focus: Focus, list: ElementRef) 
         return view()
             .flex_1()
             .p(px(tokens::SPACE_LG))
-            .child(empty_state::state(palette, "Playlist not found", || {
-                "It may have been deleted. Pick another list from the Playlists pane.".to_owned()
-            }))
+            .child(empty_state::state(
+                palette,
+                tr(LibraryKey::PlaylistNotFound),
+                || tr(LibraryKey::PlaylistNotFoundHint),
+            ))
             .into_element();
     };
     if detail.rows.is_empty() {
@@ -342,16 +348,13 @@ fn body(model: Stored<UiModel>, state: UiState, focus: Focus, list: ElementRef) 
             .p(px(tokens::SPACE_LG))
             .child(empty_state::state_with_action(
                 palette,
-                "This playlist is empty",
-                || {
-                    "Right-click a track, or press Shift+F10, and choose Add to Playlist."
-                        .to_owned()
-                },
+                tr(LibraryKey::PlaylistEmptyTitle),
+                || tr(LibraryKey::PlaylistEmptyHint),
                 move || {
                     crate::screens::settings::primary_row(
                         state,
                         "playlist-browse-all",
-                        "Browse All Tracks",
+                        tr(LibraryKey::BrowseAllTracks),
                         move || {
                             sidebar::apply(
                                 model,
@@ -569,9 +572,11 @@ fn missing_row(
                 ),
         )
         .child(
-            text("(missing)")
-                .role_label()
-                .text_color(move || palette.get().ink_3),
+            text(tr(
+                riff_backend::domain::messages::ComponentsKey::TrackMissingMarker,
+            ))
+            .role_label()
+            .text_color(move || palette.get().ink_3),
         )
         .child(tab_ring(
             view()
@@ -581,7 +586,7 @@ fn missing_row(
                     }
                 })
                 .test_id("playlist-missing-remove")
-                .label("Remove from playlist")
+                .label(tr(LibraryKey::RemoveFromPlaylist))
                 .p(px(tokens::SPACE_XS))
                 .rounded(px(tokens::RADIUS_FULL))
                 .hover_wash()
@@ -658,8 +663,8 @@ fn rename(model: Stored<UiModel>, state: UiState) {
         }
         Ok(false) => state
             .playlist_error
-            .set(Some("That playlist no longer exists".to_owned())),
-        Err(e) => state.playlist_error.set(Some(e.to_string())),
+            .set(Some(tr(LibraryKey::PlaylistNoLongerExists))),
+        Err(e) => state.playlist_error.set(Some(error_text(&e.to_detail()))),
     }
 }
 
@@ -688,7 +693,7 @@ fn delete(model: Stored<UiModel>, state: UiState) {
             state.playlist_error.set(None);
             crate::shell::tool_tabs::select_playlist(model, state, next);
         }
-        Err(e) => state.playlist_error.set(Some(e.to_string())),
+        Err(e) => state.playlist_error.set(Some(error_text(&e.to_detail()))),
     }
 }
 
@@ -717,8 +722,8 @@ pub fn reorder(model: Stored<UiModel>, playlist: PlaylistId, from: usize, to: us
         crate::bridge::toasts::push(
             state,
             NoticeSeverity::Error,
-            "Playlist not updated",
-            format!("Could not reorder the playlist: {e}"),
+            tr(MenusKey::ToastPlaylistTitle),
+            error_text(&DetailMessage::new(LibraryKey::ReorderFailed, e.detail())),
         );
     }
 }

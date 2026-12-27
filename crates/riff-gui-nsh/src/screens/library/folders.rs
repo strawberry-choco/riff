@@ -22,12 +22,14 @@ use std::sync::Arc;
 use nsh_core::prelude::*;
 use riff_backend::app::MutexExt;
 use riff_backend::domain::Track;
+use riff_backend::domain::messages::LibraryKey;
 
 use crate::bridge::UiModel;
 use crate::bridge::covers::{COVER_THUMB, cover_cache_key};
 use crate::bridge::state::{FolderTarget, UiState};
 use crate::components::empty_state;
 use crate::components::track_row::{RowMode, row_of, track_row_of};
+use crate::i18n::tr;
 use crate::model::{StageKind, stage_of};
 use crate::shell::{Dir, Focus, Slot};
 use crate::theme::icons::{Icon, icon};
@@ -68,8 +70,8 @@ pub fn stage(
             empty_state::state_with_action_glyph(
                 palette,
                 Icon::Folder,
-                "No folders yet",
-                || crate::screens::library::ADD_FOLDER_HINT.to_owned(),
+                tr(LibraryKey::NoFoldersYet),
+                || tr(crate::screens::library::ADD_FOLDER_HINT),
                 move || crate::screens::library::empty_actions(model, state),
             )
             .into_element()

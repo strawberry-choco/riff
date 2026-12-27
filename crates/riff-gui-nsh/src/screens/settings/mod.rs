@@ -212,11 +212,13 @@ fn divider(palette: Signal<Palette>) -> impl IntoElement {
 pub(crate) fn setting_row(
     state: UiState,
     id: &'static str,
-    label: &'static str,
-    detail: &'static str,
+    label: impl Into<String>,
+    detail: impl Into<String>,
     control: impl IntoElement,
 ) -> impl IntoElement {
     let palette = state.palette;
+    let label: String = label.into();
+    let detail: String = detail.into();
     view()
         .flex_row()
         .items_center()
@@ -275,15 +277,17 @@ pub(crate) fn value_row(
 pub(crate) fn toggle_row(
     state: UiState,
     id: &'static str,
-    label: &'static str,
-    detail: &'static str,
+    label: impl Into<String>,
+    detail: impl Into<String>,
     checked: impl Fn() -> bool + Copy + 'static,
     on_change: impl Fn(bool) + 'static,
 ) -> impl IntoElement {
+    let label: String = label.into();
+    let detail: String = detail.into();
     setting_row(
         state,
         id,
-        label,
+        label.clone(),
         detail,
         switch(
             state,
@@ -303,11 +307,12 @@ pub(crate) fn toggle_row(
 pub(crate) fn switch(
     state: UiState,
     id: Cow<'static, str>,
-    label: &'static str,
+    label: impl Into<String>,
     checked: impl Fn() -> bool + Copy + 'static,
     on_change: impl Fn(bool) + 'static,
 ) -> impl IntoElement {
     let palette = state.palette;
+    let label: String = label.into();
     let side_slop = (tokens::POINTER_TARGET_MIN - tokens::SWITCH_W) / 2.0;
     let vertical_slop = (tokens::POINTER_TARGET_MIN - tokens::SWITCH_H) / 2.0;
     view()
@@ -405,13 +410,14 @@ pub(crate) fn action_row(
 pub(crate) fn primary_row(
     state: UiState,
     id: &'static str,
-    label: &'static str,
+    label: impl Into<String>,
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
+    let label: String = label.into();
     crate::components::button::text(
         state.palette,
         id,
-        label,
+        label.clone(),
         label,
         Weight::Primary,
         Density::Standard,
@@ -424,13 +430,14 @@ pub(crate) fn primary_row(
 pub(crate) fn danger_row(
     state: UiState,
     id: &'static str,
-    label: &'static str,
+    label: impl Into<String>,
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
+    let label: String = label.into();
     crate::components::button::text(
         state.palette,
         id,
-        label,
+        label.clone(),
         label,
         Weight::Danger,
         Density::Standard,

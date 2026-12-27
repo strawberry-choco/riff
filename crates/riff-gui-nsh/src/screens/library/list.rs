@@ -21,6 +21,7 @@
 
 use nsh_core::prelude::*;
 use riff_backend::domain::Track;
+use riff_backend::domain::messages::LibraryKey;
 use std::sync::Arc;
 
 use crate::bridge::UiModel;
@@ -75,8 +76,11 @@ pub fn stage(
         TrackListingSpec {
             kind: Listing::Flat,
             stage_id: StageKind::Flat,
-            plain: ("No tracks yet", super::ADD_FOLDER_HINT),
-            filtered: ("No matching tracks", "Nothing in your library matches"),
+            plain: (LibraryKey::NoTracksYet, super::ADD_FOLDER_HINT),
+            filtered: (
+                LibraryKey::NoMatchingTracks,
+                LibraryKey::NothingInLibraryMatches,
+            ),
             test_id: "track-list",
             empty_action: true,
             glyph: Icon::ListMusic,
@@ -102,9 +106,9 @@ pub(crate) struct TrackListingSpec {
     /// one ([`StageKind::remembers_scroll`]), which `Tracks` does not.
     pub stage_id: StageKind,
     /// The empty state's wording when no needle stands.
-    pub plain: (&'static str, &'static str),
+    pub plain: search::CopyPair,
     /// The empty state's wording when the needle matched nothing.
-    pub filtered: (&'static str, &'static str),
+    pub filtered: search::CopyPair,
     /// The virtual list's test id.
     pub test_id: &'static str,
     /// Whether the plain empty state offers the first-run pair (add a

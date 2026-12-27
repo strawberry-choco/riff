@@ -5,6 +5,7 @@
     clippy::large_types_passed_by_value,
     reason = "UiState is a Copy bundle of signal handles, not data; a reference would outlive every closure that renders from it"
 )]
+#![forbid(unsafe_code)]
 //!
 //! N2 ports the design system: [`theme`] carries the palette, tokens,
 //! fonts and icons ported from `crates/riff-gui-theme/src/theme.rs`, and

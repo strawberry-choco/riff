@@ -12,6 +12,11 @@ check_build = true
 check_optional = true
 require_layer = true
 
+# Crates with `unsafe = "ratchet"` must match their counted unsafe sites in
+# `src/` exactly. Growing the count means raising the entry in the same
+# change; removing `unsafe` means lowering it.
+unsafe_ratchet = "unsafe-ratchet.json"
+
 [[layer]]
 name = "persistence"
 crates = ["riff-persistence"]
@@ -108,26 +113,32 @@ external_allow = ["ast-grep", "cargo-strata"]
 [[crate]]
 name = "riff-persistence"
 deny = ["ast-grep", "cargo-strata"]
+unsafe = "forbid"
 
 [[crate]]
 name = "riff-library"
 deny = ["ast-grep", "cargo-strata"]
+unsafe = "forbid"
 
 [[crate]]
 name = "riff-playback"
 deny = ["ast-grep", "cargo-strata"]
+unsafe = "forbid"
 
 [[crate]]
 name = "riff-infra"
 deny = ["ast-grep", "cargo-strata"]
+unsafe = "ratchet"
 
 [[crate]]
 name = "riff-backend"
 deny = ["ast-grep", "cargo-strata"]
+unsafe = "forbid"
 
 [[crate]]
 name = "riff-gui-nsh"
 deny = ["ast-grep", "cargo-strata"]
+unsafe = "forbid"
 
 [[crate]]
 name = "riff-tests"

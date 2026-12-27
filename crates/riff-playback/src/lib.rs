@@ -14,6 +14,8 @@
 //! (`riff_backend::domain::playback::*`, `riff_backend::app::transport::*`,
 //! ...), so the frontend and integration tests keep their existing imports.
 
+#![forbid(unsafe_code)]
+
 pub mod app;
 pub mod domain;
 pub mod infra;

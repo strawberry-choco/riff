@@ -5,13 +5,14 @@
 //! - `MetadataWriter` — writing audio metadata
 //! - `CoverLoader` — loading cover art
 //! - `FilesystemWatch` — filesystem watching
+//! - `LoadMonitor` — sampling CPU, disk I/O, and memory pressure
 
 pub mod ports;
 
 pub use ports::{
     AlwaysAvailable, AudioFingerprinter, AudioFormatInfo, CoverLoader, DecodedCover,
     FidelityAnalyzer, FidelityInspector, FidelitySourceStamps, FilesystemWatch, FingerprintOutcome,
-    LoudnessAnalyzer, MetadataReader, MetadataWriter, ReplayGainTags, ReplayGainWriter,
-    RequestedSize, RootAvailability, SourceStamp, Spectrogram, TagEdit, TrackAnalysis,
-    TrackFingerprint, TrackInspection, TrackLoudness, VolumeObserver,
+    LoadMonitor, LoudnessAnalyzer, MetadataReader, MetadataWriter, ReplayGainTags,
+    ReplayGainWriter, RequestedSize, RootAvailability, SourceStamp, Spectrogram, TagEdit,
+    TrackAnalysis, TrackFingerprint, TrackInspection, TrackLoudness, VolumeObserver,
 };

@@ -5,11 +5,22 @@
 
 use crate::app::errors::LibraryError;
 use crate::domain::TrackId;
+use crate::domain::load::LoadSample;
 use crate::domain::volume::{VolumeChangeEvent, VolumeSnapshot};
 use riff_persistence::fidelity::{FidelityFacts, FidelityStatus};
 use riff_persistence::thumbnail::{EncodedThumbnail, ThumbnailBox};
 use riff_persistence::track::CoverSource;
 use std::time::Duration;
+
+/// Trait for load monitors (implemented by infrastructure).
+///
+/// One observation of CPU, disk I/O, and memory pressure, each in
+/// `0.0..=1.0`. Sampling is infallible: an unavailable metric reports zero so
+/// a monitor failure cannot freeze background work.
+pub trait LoadMonitor: Send + Sync {
+    /// Sample the current system load.
+    fn sample(&self) -> LoadSample;
+}
 
 /// Audio format information returned by decoder.
 #[derive(Debug, Clone)]

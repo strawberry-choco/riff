@@ -1,5 +1,6 @@
 //! Library domain types re-exported from riff-persistence.
 
+pub mod load;
 pub mod path_identity;
 pub use riff_persistence::path_identity::PathIdentityPolicy;
 pub use riff_persistence::playlist::{Playlist, PlaylistId};

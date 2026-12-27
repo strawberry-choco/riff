@@ -804,7 +804,7 @@ mod tests {
     use crate::app::errors::LibraryError;
     use crate::app::store::{FullScanSummary, ReplayGainWrite, SmartPlaylistTree, StoreError};
     use crate::app::work_budget::{LoadProfile, LoadSample};
-    use crate::test_support::{AlwaysAvailable, FnRootAvailability};
+    use crate::test_support::{AlwaysAvailable, FnRootAvailability, RecordingThreadQos};
     use crossbeam_channel::{Receiver, Sender, unbounded};
     use riff_persistence::playlist::PlaylistId;
     use riff_persistence::test_support::{StubLibraryMutationStore, StubLibraryQueryStore};
@@ -3055,5 +3055,28 @@ mod tests {
                 row.id.0
             );
         }
+    }
+
+    #[test]
+    fn a_targeted_track_never_requests_background_thread_qos() {
+        let recording = Arc::new(RecordingThreadQos::new());
+        let budget = WorkBudget::with_cores(LoadProfile::Balanced, 4)
+            .with_thread_qos(Arc::clone(&recording));
+        let (library, canned) = fixture();
+        let mut wired = wire(library, FakeAnalyzer::new(canned));
+
+        let report = wired.pass.run(
+            &PassCommand::Track(TrackId("music/a1.flac".to_string())),
+            &CancelToken::new(),
+            &budget,
+            &mut no_progress(),
+        );
+
+        assert_eq!(report.measured, 1);
+        assert!(
+            recording.calls().is_empty(),
+            "interactive targeted work stays on the normal coordinator thread: {:?}",
+            recording.calls()
+        );
     }
 }

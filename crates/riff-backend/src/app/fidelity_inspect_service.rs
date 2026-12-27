@@ -441,6 +441,32 @@ mod tests {
     }
 
     #[test]
+    fn test_inspector_worker_never_requests_background_thread_qos() {
+        let recording = Arc::new(riff_library::test_support::RecordingThreadQos::new());
+        let budget =
+            WorkBudget::with_cores(LoadProfile::Light, 2).with_thread_qos(Arc::clone(&recording));
+        let mut harness = Harness::with_budget(None, false, budget, CancelToken::new());
+
+        harness.service.inspect(id("inspected"));
+        assert_eq!(
+            harness
+                .entered_rx
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap(),
+            id("inspected")
+        );
+        harness.stop.store(true, Ordering::Relaxed);
+        harness.join();
+
+        assert!(harness.service.poll().is_some());
+        assert!(
+            recording.calls().is_empty(),
+            "the interactive inspector thread never receives a thread-QoS class: {:?}",
+            recording.calls()
+        );
+    }
+
+    #[test]
     fn test_cancelled_token_skips_pending_requests_without_inspecting() {
         let cancel = CancelToken::new();
         cancel.cancel();

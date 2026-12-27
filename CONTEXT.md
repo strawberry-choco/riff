@@ -313,7 +313,7 @@ A Track's audio reduced to a compact sequence of acoustic sub-fingerprints by th
 _Avoid_: acoustic hash, audio signature, sound fingerprint, tag fingerprint
 
 **Fingerprint Pass**:
-One library-wide run that turns Tracks into Fingerprints in durable batches and then matches pending Tracks into verified Duplicate Groups. It is started manually from the Duplicates pane or Settings → Library — opening either never starts it — and resumes by selecting missing rows, algorithm-version mismatches, changed source stamps, and rows awaiting matching; an interrupted or cancelled pass keeps every batch it already committed. A shared decode lane (`DecodeLane`) serializes it with the ReplayGain Pass so only one library-wide decode runs at a time.
+One library-wide run that turns Tracks into Fingerprints in durable batches and then matches pending Tracks into verified Duplicate Groups. It is started manually from the Duplicates pane or Settings → Library — opening either never starts it — and resumes by selecting missing rows, algorithm-version mismatches, changed source stamps, and rows awaiting matching; an interrupted or cancelled pass keeps every batch it already committed. It draws permits from the same shared `WorkBudget` as the ReplayGain and Fidelity Passes and cancels through the same `CancelToken` tree, so it runs alongside them without excluding them.
 _Avoid_: duplicate scan, fingerprint scan, duplicate analysis, scanning for duplicates
 
 **Duplicate Group**:

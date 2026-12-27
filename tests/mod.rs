@@ -41,6 +41,7 @@ pub mod relocation_confirmation_tests;
 pub mod repo_invariant_tests;
 pub mod scan_gating_tests;
 pub mod settings_library_path_tests;
+pub mod shared_budget_tests;
 
 // --- Library re-exports ---------------------------------------------------
 //

@@ -39,7 +39,7 @@
 //! **interactive**: it takes one permit from the fixed interactive reserve
 //! instead, so it never queues behind background analysis, and a running
 //! background pass can hand the coordinator to it at a work-unit boundary
-//! ([`Self::run_with_boundary`]) without losing its own progress.
+//! ([`ReplayGainPass::run_with_boundary`]) without losing its own progress.
 
 use crate::app::cancel_token::CancelToken;
 use crate::app::pass_planner::{Eligibility, PassPlanner};

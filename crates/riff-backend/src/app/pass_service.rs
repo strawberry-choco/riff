@@ -1612,8 +1612,7 @@ mod tests {
 
     /// `ReplayGain`, Fidelity, and Fingerprint passes share one work budget:
     /// with three background permits all three services can be inside their
-    /// work unit at the same time instead of excluding each other behind a
-    /// decode lane.
+    /// work unit at the same time without excluding each other.
     #[test]
     fn replaygain_fidelity_and_fingerprint_passes_run_concurrently_under_one_budget() {
         let budget = WorkBudget::with_cores(LoadProfile::Full, 3);

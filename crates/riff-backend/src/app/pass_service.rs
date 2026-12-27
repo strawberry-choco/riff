@@ -428,12 +428,29 @@ impl PassWorkerCore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::fidelity_service::{
+        FidelityPassService, FidelityService, FidelityServicePorts,
+    };
+    use crate::app::fingerprint_service::{
+        FingerprintCommand, FingerprintService, FingerprintServiceLevers, FingerprintServicePorts,
+        Fingerprints,
+    };
     use crossbeam_channel::{Receiver, Sender, unbounded};
     use riff_library::app::errors::LibraryError;
-    use riff_library::app::traits::TrackLoudness;
+    use riff_library::app::fidelity_pass::{FidelityCommand, FidelityReport};
+    use riff_library::app::fingerprint_pass::FingerprintPassReport;
+    use riff_library::app::traits::{
+        AudioFingerprinter, FidelityAnalyzer, FidelitySourceStamps, FingerprintOutcome,
+        SourceStamp, TrackAnalysis, TrackFingerprint, TrackLoudness,
+    };
     use riff_library::app::work_budget::LoadProfile;
     use riff_library::domain::load::LoadSample;
-    use riff_persistence::test_support::{StubLibraryMutationStore, StubLibraryQueryStore};
+    use riff_persistence::fidelity::{AudioCodec, FidelityFacts, FidelityStatus, IntegrityOutcome};
+    use riff_persistence::store::LibraryQueryStore;
+    use riff_persistence::test_support::{
+        StubFidelityStore, StubFingerprintMutationStore, StubFingerprintQueryStore,
+        StubLibraryMutationStore, StubLibraryQueryStore, StubStoreMaintenance,
+    };
     use riff_persistence::track::{Track, TrackId, TrackMetadata};
     use std::collections::HashSet;
     use std::path::{Path, PathBuf};
@@ -684,6 +701,202 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(5);
         while !service.is_running() {
             assert!(Instant::now() < deadline, "the pass never started");
+            thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    fn wait_progress(progress: &Arc<Mutex<(usize, usize)>>, expected: (usize, usize)) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let observed = *progress.lock().unwrap();
+            if observed == expected {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "progress never reached {expected:?}; last saw {observed:?}"
+            );
+            thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    /// A gated Fidelity analyzer: announces its entry and blocks until the
+    /// test releases it, so a shared-budget test can prove `ReplayGain` and
+    /// Fidelity overlap.
+    struct GatedFidelityAnalyzer {
+        entered_tx: Sender<String>,
+        release_rx: Receiver<()>,
+    }
+
+    struct FixedStamps;
+
+    impl FidelitySourceStamps for FixedStamps {
+        fn stamp(&self, _path: &Path) -> Result<SourceStamp, LibraryError> {
+            Ok(SourceStamp {
+                len: 100,
+                mtime_nanos: 200,
+            })
+        }
+    }
+
+    fn fidelity_facts() -> FidelityFacts {
+        FidelityFacts {
+            codec: AudioCodec::Flac,
+            sample_rate: 44_100,
+            channels: 2,
+            bit_depth: Some(16),
+            bitrate_bps: None,
+            loudness_lufs: Some(-14.0),
+            true_peak_dbtp: Some(-1.0),
+            sample_peak_dbfs: Some(-1.2),
+            loudness_range_lu: Some(6.0),
+            plr_lu: Some(13.0),
+            clipped_samples: 0,
+            clipped_runs: 0,
+            bandwidth_hz: Some(20_000.0),
+            edge_db_per_octave: Some(120.0),
+            dead_zone_share: Some(0.0),
+            effective_bit_depth: Some(16),
+            expected_frames: Some(441_000),
+            decoded_frames: 441_000,
+            integrity: IntegrityOutcome::Verified,
+        }
+    }
+
+    impl FidelityAnalyzer for GatedFidelityAnalyzer {
+        fn analyze_track(&self, path: &Path) -> Result<TrackAnalysis, LibraryError> {
+            let _ = self.entered_tx.send(path.to_string_lossy().into_owned());
+            let _ = self.release_rx.recv();
+            Ok(TrackAnalysis {
+                status: FidelityStatus::Ready,
+                facts: fidelity_facts(),
+            })
+        }
+    }
+
+    fn spawn_fidelity_on(
+        budget: WorkBudget,
+        analyzer: Box<dyn FidelityAnalyzer + Send + Sync>,
+        queries: Box<dyn LibraryQueryStore + Send>,
+    ) -> (FidelityPassService, Arc<AtomicBool>, thread::JoinHandle<()>) {
+        let stop = Arc::new(AtomicBool::new(false));
+        let progress = Arc::new(Mutex::new((0, 0)));
+        let (service, worker) = FidelityPassService::new(
+            FidelityServicePorts {
+                analyzer,
+                source_stamps: Box::new(FixedStamps),
+                queries,
+                fidelity_store: Box::new(StubFidelityStore::default()),
+                root_availability: Arc::new(riff_library::test_support::AlwaysAvailable),
+                work_budget: budget,
+            },
+            PassServiceLevers::new(Arc::clone(&stop), progress, CancelToken::new()),
+        );
+        let handle = thread::spawn(move || worker.run());
+        (service, stop, handle)
+    }
+
+    fn wait_fidelity_outcome(service: &FidelityPassService) -> FidelityReport {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(report) = service.poll() {
+                return report;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the Fidelity pass did not settle within the bound"
+            );
+            thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    const FINGERPRINT_VERSION: u32 = 7;
+
+    /// A gated fingerprinter: announces its entry and blocks until released,
+    /// so a shared-budget test can prove the Fingerprint Pass overlaps the
+    /// others.
+    struct GatedFingerprinter {
+        entered_tx: Sender<String>,
+        release_rx: Receiver<()>,
+    }
+
+    impl AudioFingerprinter for GatedFingerprinter {
+        fn fingerprint_track(&self, path: &Path) -> Result<FingerprintOutcome, LibraryError> {
+            let _ = self.entered_tx.send(path.to_string_lossy().into_owned());
+            let _ = self.release_rx.recv();
+            Ok(FingerprintOutcome::Ready(TrackFingerprint {
+                raw: vec![1, 2, 3],
+                compressed: vec![1, 2, 3],
+                duration: Duration::from_secs(15),
+                algorithm_version: FINGERPRINT_VERSION,
+            }))
+        }
+
+        fn compress_fingerprint(&self, raw: &[u32]) -> Result<Vec<u8>, LibraryError> {
+            Ok(raw
+                .iter()
+                .map(|value| u8::try_from(*value).unwrap_or(0))
+                .collect())
+        }
+
+        fn decompress_fingerprint(&self, compressed: &[u8]) -> Result<Vec<u32>, LibraryError> {
+            Ok(compressed.iter().map(|value| u32::from(*value)).collect())
+        }
+    }
+
+    fn spawn_fingerprint_on(
+        budget: WorkBudget,
+        fingerprinter: Box<dyn AudioFingerprinter + Send + Sync>,
+        queries: Box<dyn LibraryQueryStore + Send>,
+    ) -> (FingerprintService, Arc<AtomicBool>, thread::JoinHandle<()>) {
+        let stop = Arc::new(AtomicBool::new(false));
+        let progress = Arc::new(Mutex::new((0, 0)));
+        let (service, worker) = FingerprintService::new(
+            FingerprintServicePorts {
+                fingerprinter,
+                queries,
+                fingerprint_queries: Box::new(StubFingerprintQueryStore::empty()),
+                fingerprint_mutations: Box::new(StubFingerprintMutationStore::new()),
+                maintenance: Box::new(StubStoreMaintenance),
+                algorithm_version: FINGERPRINT_VERSION,
+                budget,
+                root_availability: Arc::new(riff_library::test_support::AlwaysAvailable),
+            },
+            FingerprintServiceLevers::new(Arc::clone(&stop), progress, CancelToken::new()),
+        );
+        let handle = thread::spawn(move || worker.run());
+        (service, stop, handle)
+    }
+
+    /// A one-track library whose path is a real file, so the Fingerprint
+    /// worker's source-stamp read succeeds while its gated fingerprinter
+    /// holds the work unit.
+    fn library_with_path(path: &str) -> StubLibraryQueryStore {
+        let id = TrackId(path.to_string());
+        let track = Track::fresh_scan(
+            id.clone(),
+            PathBuf::from(path),
+            TrackMetadata::default(),
+            None,
+            None,
+            None,
+            None,
+        );
+        let all_id = id.clone();
+        StubLibraryQueryStore::new(move |requested| (requested == &id).then(|| track.clone()))
+            .with_all_track_ids(move || vec![all_id.clone()])
+    }
+
+    fn wait_fingerprint_outcome(service: &FingerprintService) -> FingerprintPassReport {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(report) = service.poll() {
+                return report;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the Fingerprint pass did not settle within the bound"
+            );
             thread::sleep(Duration::from_millis(2));
         }
     }
@@ -1296,5 +1509,201 @@ mod tests {
         );
         assert_eq!(fresh.measured, 3);
         pass.stop();
+    }
+
+    /// With zero background permits the library-wide pass waits while a
+    /// targeted Track command on the same service still completes on the
+    /// interactive reserve and leaves the background progress cell intact;
+    /// restoring the permits resumes the background pass.
+    #[test]
+    fn a_targeted_track_command_uses_the_interactive_reserve_while_the_background_pass_waits_for_permits()
+     {
+        let budget = zero_permit_budget();
+        assert_eq!(budget.background_limit(), 0, "no background permits");
+        let stop = Arc::new(AtomicBool::new(false));
+        let progress = Arc::new(Mutex::new((0, 0)));
+        let (analyzer, calls) = counting_analyzer();
+        let (service, worker) = PassService::new(
+            PassServicePorts {
+                analyzer: Box::new(analyzer),
+                queries: Box::new(library_of(3)),
+                mutations: Box::new(StubLibraryMutationStore::default()),
+                root_availability: Arc::new(riff_library::test_support::AlwaysAvailable),
+                work_budget: budget.clone(),
+            },
+            PassServiceLevers::new(Arc::clone(&stop), Arc::clone(&progress), CancelToken::new()),
+        );
+        let handle = thread::spawn(move || worker.run());
+
+        service.submit(force_wide_command());
+        wait_until_running(&service);
+        wait_progress(&progress, (0, 3));
+        thread::sleep(Duration::from_millis(50));
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            0,
+            "the background pass waits for a permit"
+        );
+
+        service.submit(PassCommand::Track(TrackId("music/t02.flac".to_string())));
+        let targeted = wait_outcome_within(&service, Duration::from_secs(1));
+        assert_eq!(
+            targeted.measured, 1,
+            "the targeted Track command took the interactive reserve"
+        );
+        assert_eq!(targeted.failed, 0);
+        assert!(!targeted.cancelled);
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            1,
+            "the targeted analyzer ran while background permits were zero"
+        );
+        assert_eq!(
+            service.poll_progress(),
+            (0, 3),
+            "the targeted command left the background progress cell its own"
+        );
+
+        budget.set_sample(LoadSample::ZERO);
+        let wide = wait_outcome(&service);
+        assert_eq!(
+            wide.measured, 3,
+            "restoring the permits resumed the background pass"
+        );
+        assert_eq!(wide.failed, 0);
+        assert!(!wide.cancelled);
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            4,
+            "the targeted Track plus every background target"
+        );
+
+        stop.store(true, Ordering::Relaxed);
+        handle.join().expect("the worker ends cleanly");
+    }
+
+    /// A pass waiting for a zero-permit background budget returns promptly
+    /// when the service token is cancelled, doing no analysis.
+    #[test]
+    fn a_pass_waiting_for_a_zero_permit_budget_returns_promptly_on_the_service_token() {
+        let budget = zero_permit_budget();
+        let (analyzer, calls) = counting_analyzer();
+        let pass = spawn_pass_on(budget, Box::new(analyzer), Box::new(library_of(3)));
+        pass.service.submit(library_wide_command());
+        wait_until_running(&pass.service);
+        thread::sleep(Duration::from_millis(50));
+
+        let stopped_at = Instant::now();
+        pass.service_token.cancel();
+        let report = wait_outcome_within(&pass.service, Duration::from_secs(1));
+        assert!(report.cancelled);
+        assert_eq!(report.measured, 0);
+        assert!(
+            stopped_at.elapsed() < Duration::from_secs(1),
+            "the stopped wait returned promptly at zero permits"
+        );
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            0,
+            "no analysis ran without a permit"
+        );
+        pass.stop();
+    }
+
+    /// `ReplayGain`, Fidelity, and Fingerprint passes share one work budget:
+    /// with three background permits all three services can be inside their
+    /// work unit at the same time instead of excluding each other behind a
+    /// decode lane.
+    #[test]
+    fn replaygain_fidelity_and_fingerprint_passes_run_concurrently_under_one_budget() {
+        let budget = WorkBudget::with_cores(LoadProfile::Full, 3);
+        assert_eq!(
+            budget.background_limit(),
+            3,
+            "three shared background permits"
+        );
+
+        let rg_parts = gated_analyzer(&["music/t00.flac"]);
+        let rg = spawn_pass_on(
+            budget.clone(),
+            Box::new(rg_parts.analyzer),
+            Box::new(library_of(1)),
+        );
+        rg.service.submit(library_wide_command());
+        expect_entered(&rg_parts.entered_rx, "music/t00.flac");
+
+        let (fid_entered_tx, fid_entered_rx) = unbounded();
+        let (fid_release_tx, fid_release_rx) = unbounded();
+        let (fid_service, fid_stop, fid_handle) = spawn_fidelity_on(
+            budget.clone(),
+            Box::new(GatedFidelityAnalyzer {
+                entered_tx: fid_entered_tx,
+                release_rx: fid_release_rx,
+            }),
+            Box::new(library_of(1)),
+        );
+        fid_service.submit(FidelityCommand::LibraryWide { force: false });
+        expect_entered(&fid_entered_rx, "music/t00.flac");
+
+        let (fp_entered_tx, fp_entered_rx) = unbounded();
+        let (fp_release_tx, fp_release_rx) = unbounded();
+        let real_file = format!("{}/Cargo.toml", env!("CARGO_MANIFEST_DIR"));
+        let (fp_service, fp_stop, fp_handle) = spawn_fingerprint_on(
+            budget,
+            Box::new(GatedFingerprinter {
+                entered_tx: fp_entered_tx,
+                release_rx: fp_release_rx,
+            }),
+            Box::new(library_with_path(&real_file)),
+        );
+        fp_service.submit(FingerprintCommand::RunPass);
+        expect_entered(&fp_entered_rx, &real_file);
+
+        // All three analyzers are inside their work unit at the same time:
+        // each service holds one of the three shared permits.
+        assert!(
+            rg.service.poll().is_none(),
+            "the ReplayGain pass is still held in analysis"
+        );
+        assert!(
+            fid_service.poll().is_none(),
+            "the Fidelity pass is still held in analysis"
+        );
+        assert!(
+            fp_service.poll().is_none(),
+            "the Fingerprint pass is still held in extraction"
+        );
+
+        rg_parts
+            .release_tx
+            .send(())
+            .expect("release the ReplayGain analysis");
+        fid_release_tx
+            .send(())
+            .expect("release the Fidelity analysis");
+        fp_release_tx
+            .send(())
+            .expect("release the Fingerprint extraction");
+
+        let rg_report = wait_outcome(&rg.service);
+        assert_eq!(rg_report.measured, 1);
+        assert_eq!(rg_report.failed, 0);
+        assert!(!rg_report.cancelled);
+        let fid_report = wait_fidelity_outcome(&fid_service);
+        assert_eq!(fid_report.analyzed, 1);
+        assert_eq!(fid_report.failed, 0);
+        assert!(fid_report.library_wide);
+        let fp_report = wait_fingerprint_outcome(&fp_service);
+        assert_eq!(fp_report.fingerprinted, 1);
+        assert_eq!(fp_report.failed, 0);
+        assert!(!fp_report.cancelled);
+
+        rg.stop();
+        fid_stop.store(true, Ordering::Relaxed);
+        fid_handle.join().expect("the Fidelity worker ends cleanly");
+        fp_stop.store(true, Ordering::Relaxed);
+        fp_handle
+            .join()
+            .expect("the Fingerprint worker ends cleanly");
     }
 }

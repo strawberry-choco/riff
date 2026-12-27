@@ -104,7 +104,7 @@ pub fn subscribe_backend_events(
     backend_events: &Arc<Mutex<riff_backend::app::events::BackendEvents>>,
 ) -> (
     crossbeam_channel::Sender<riff_backend::app::store::StoreChanged>,
-    crossbeam_channel::Sender<String>,
+    crossbeam_channel::Sender<riff_backend::domain::messages::DetailMessage>,
 ) {
     let (change_tx, change_rx) = crossbeam_channel::unbounded();
     let (notice_tx, notice_rx) = crossbeam_channel::unbounded();

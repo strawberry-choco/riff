@@ -22,11 +22,14 @@ use nsh_core::i18n::Translations;
 /// Keep this table and the committed `locales/` tree in lockstep: the
 /// dictionary tests fail if a committed file is missing from here (or a
 /// compiled locale's keys do not match the code's key set).
-const DICTIONARY_FILES: &[(&str, &str, &str)] = &[(
-    "en",
-    "settings",
-    include_str!("../locales/en/settings.json"),
-)];
+const DICTIONARY_FILES: &[(&str, &str, &str)] = &[
+    ("en", "common", include_str!("../locales/en/common.json")),
+    (
+        "en",
+        "settings",
+        include_str!("../locales/en/settings.json"),
+    ),
+];
 
 /// Parse every compiled dictionary file and merge by locale.
 fn load_dictionaries() -> HashMap<String, HashMap<String, String>> {

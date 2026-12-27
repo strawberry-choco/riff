@@ -6734,6 +6734,7 @@ mod playback_coordinator_tests {
     use crate::mocks::MockLibraryMutationStore;
     use crossbeam_channel::{Receiver, unbounded};
     use riff_backend::app::playback_coordinator::PlaybackCoordinator;
+    use riff_backend::domain::messages::{CommonKey, DetailMessage};
 
     /// One wired coordinator plus every handle a test inspects: the shared
     /// playback session, the command receiver (what the engine would receive),
@@ -6742,7 +6743,7 @@ mod playback_coordinator_tests {
     struct Harness {
         state: Arc<Mutex<PlaybackSession>>,
         cmd_rx: Receiver<PlaybackCommand>,
-        notice_rx: Receiver<String>,
+        notice_rx: Receiver<DetailMessage>,
         mutations: MockLibraryMutationStore,
         coordinator: PlaybackCoordinator,
     }
@@ -6867,12 +6868,12 @@ mod playback_coordinator_tests {
             let locked = h.state.lock_or_recover();
             assert_eq!(locked.playback_state, PlaybackState::Stopped);
         }
-        // Instead the error surfaces as a notice over the event inbox's channel,
-        // preserving the exact user-facing string format.
+        // Instead the error surfaces as a notice over the event inbox's channel
+        // as a key plus the bare detail.
         assert_eq!(
-            h.notice_rx.try_recv().as_deref(),
-            Ok("Playback error: boom"),
-            "the exact user-facing string format is preserved"
+            h.notice_rx.try_recv(),
+            Ok(DetailMessage::new(CommonKey::PlaybackError, "boom")),
+            "the keyed detail reaches the notice channel"
         );
     }
 

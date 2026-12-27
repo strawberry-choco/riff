@@ -17,12 +17,14 @@ use nsh_base::input;
 use nsh_core::prelude::*;
 use riff_backend::app::tag_edit_service::TagEditRequest;
 use riff_backend::app::traits::{ReplayGainTags, TagEdit};
+use riff_backend::domain::messages::CommonKey;
 use riff_backend::domain::{Track, TrackId};
 
 use crate::bridge::UiModel;
 use crate::bridge::pump::TagBatch;
 use crate::bridge::state::UiState;
 use crate::components::button::{self, Density, Weight};
+use crate::i18n::tr_args;
 use crate::model::{TAG_FIELDS, TagDraft, TagEditTarget};
 use crate::theme::Palette;
 use crate::theme::icons::{Icon, icon};
@@ -432,5 +434,8 @@ fn submit(
             });
         }
     });
-    state.tag_status.set(Some(format!("Saving {count}...")));
+    state.tag_status.set(Some(tr_args(
+        CommonKey::TagsSavingCount,
+        &[("count", count.to_string())],
+    )));
 }

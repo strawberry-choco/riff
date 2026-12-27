@@ -34,3 +34,14 @@ pub fn tr_args(key: impl Into<Key>, args: &[(&'static str, String)]) -> String {
         .collect();
     nsh_core::i18n::translate(key.as_str(), None, &args)
 }
+
+/// Render `key` in an explicit locale from the compiled dictionaries.
+///
+/// Unlike [`tr`]/[`tr_args`], this never reads the engine's ambient-locale
+/// signal, so unit tests without a reactive runtime can assert the English
+/// dictionary text a key resolves to. Production call sites use [`tr`].
+#[cfg(test)]
+#[must_use]
+pub(crate) fn tr_in(locale: &str, key: impl Into<Key>, args: &[(&'static str, String)]) -> String {
+    translations().translate(locale, key.into().as_str(), args)
+}

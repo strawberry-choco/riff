@@ -399,10 +399,10 @@ impl AppRuntime {
         // `ChannelTransport`s over the same command channel; a dispatch is one
         // send. The inbox's inputs are the store's `StoreChanged` stream and
         // playback errors, which surface as typed notices (issue 01 seam fix):
-        // the coordinator sends pre-formatted messages over that channel and
+        // the coordinator sends keyed detail messages over that channel and
         // `BackendEvents` stamps them with playback source + error severity.
         let backend_events = Arc::new(Mutex::new(BackendEvents::default()));
-        let (notice_tx, notice_rx) = unbounded::<String>();
+        let (notice_tx, notice_rx) = unbounded::<riff_persistence::messages::DetailMessage>();
         {
             let mut f = backend_events.lock_or_recover();
             f.subscribe_to_backend_changes(changes_rx);

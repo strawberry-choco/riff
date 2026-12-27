@@ -16,17 +16,19 @@ use std::time::Duration;
 
 use nsh_core::time::{Instant, now};
 use riff_backend::app::events::{NoticePayload, NoticeSeverity, NoticeSource};
+use riff_backend::domain::messages::{CommonKey, Key, Message};
 
 use crate::bridge::state::UiState;
+use crate::i18n::{tr, tr_args};
 use crate::theme::tokens;
 
-/// One card's data. The body is the only per-toast allocation; titles are
-/// registry labels.
+/// One card's data. Both text fields are rendered in the active locale at
+/// push time; dedupe compares the rendered text within that locale.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Toast {
     pub id: u64,
     pub severity: NoticeSeverity,
-    pub title: &'static str,
+    pub title: String,
     pub body: String,
     /// [`None`] for an Error: it stays until dismissed.
     pub expires: Option<Instant>,
@@ -48,19 +50,19 @@ impl Toast {
     }
 }
 
-/// The source registry: a backend notice's title. Titles name the event, not
-/// the panel, and `ReplayGain` keeps its product spelling.
+/// The source registry: a backend notice's title key. Titles name the event,
+/// not the panel, and `ReplayGain` keeps its product spelling.
 #[must_use]
-pub fn source_title(source: NoticeSource) -> &'static str {
+pub fn source_title_key(source: NoticeSource) -> Key {
     match source {
-        NoticeSource::Playback => "Playback error",
-        NoticeSource::Scan => "Library scan",
-        NoticeSource::TagEdit => "Tags",
-        NoticeSource::Library => "Library",
-        NoticeSource::Settings => "Settings",
-        NoticeSource::System => "System",
-        NoticeSource::ReplayGain => "ReplayGain",
-        NoticeSource::Fingerprint => "Fingerprint",
+        NoticeSource::Playback => CommonKey::SourcePlayback.into(),
+        NoticeSource::Scan => CommonKey::SourceScan.into(),
+        NoticeSource::TagEdit => CommonKey::SourceTagEdit.into(),
+        NoticeSource::Library => CommonKey::SourceLibrary.into(),
+        NoticeSource::Settings => CommonKey::SourceSettings.into(),
+        NoticeSource::System => CommonKey::SourceSystem.into(),
+        NoticeSource::ReplayGain => CommonKey::SourceReplayGain.into(),
+        NoticeSource::Fingerprint => CommonKey::SourceFingerprint.into(),
     }
 }
 
@@ -83,10 +85,12 @@ fn expiry(severity: NoticeSeverity, at: Instant) -> Option<Instant> {
 pub fn push_into(
     toasts: &mut Vec<Toast>,
     severity: NoticeSeverity,
-    title: &'static str,
-    body: String,
+    title: impl Into<String>,
+    body: impl Into<String>,
     at: Instant,
 ) {
+    let title = title.into();
+    let body = body.into();
     if let Some(existing) = toasts
         .iter_mut()
         .find(|toast| toast.severity == severity && toast.title == title && toast.body == body)
@@ -155,32 +159,86 @@ fn set_pause_flag(toast: &mut Toast, at: Instant, change: impl FnOnce(&mut Toast
 }
 
 /// The queue's only write: push a settled event as a toast.
-pub fn push(state: UiState, severity: NoticeSeverity, title: &'static str, body: String) {
+pub fn push(
+    state: UiState,
+    severity: NoticeSeverity,
+    title: impl Into<String>,
+    body: impl Into<String>,
+) {
     let at = now();
     state.toasts.update(|toasts| {
         push_into(toasts, severity, title, body, at);
     });
 }
 
-/// One backend notice's toast fields: the registry title and the body with
-/// a redundant playback prefix stripped.
-fn notice_parts(notice: &NoticePayload) -> (NoticeSeverity, &'static str, String) {
-    let title = source_title(notice.source);
-    let body = match notice.source {
-        NoticeSource::Playback => notice
-            .message
-            .strip_prefix("Playback error: ")
-            .unwrap_or(&notice.message)
-            .to_owned(),
-        _ => notice.message.clone(),
-    };
-    (notice.severity, title, body)
+/// One typed notice's toast title and body: the source registry title and
+/// the keyed body (or opaque detail), rendered in the active locale.
+pub fn notice_parts(notice: &NoticePayload) -> (NoticeSeverity, String, String) {
+    let event = notice_event(notice);
+    let rendered = event.rendered();
+    (event.severity, rendered.title, rendered.body)
+}
+
+/// [`notice_parts`] in an explicit locale, for unit tests without a
+/// reactive runtime.
+#[cfg(test)]
+pub(crate) fn notice_parts_in(
+    locale: &str,
+    notice: &NoticePayload,
+) -> (NoticeSeverity, String, String) {
+    let event = notice_event(notice);
+    let rendered = event.rendered_in(locale);
+    (event.severity, rendered.title, rendered.body)
+}
+
+/// The one-line sentence an OS notification shows for a typed notice.
+pub fn notice_text(notice: &NoticePayload) -> String {
+    match notice {
+        NoticePayload::PlaybackError { message, .. } => {
+            tr_args(message.key, &[("detail", message.detail.clone())])
+        }
+        NoticePayload::Keyed { message, .. } => message_text(message),
+    }
 }
 
 /// Route one backend notice through the all-source registry.
 pub fn notice(state: UiState, notice: &NoticePayload) {
-    let (severity, title, body) = notice_parts(notice);
-    push(state, severity, title, body);
+    notice_event(notice).emit(state);
+}
+
+/// A typed notice as the toast/notification event shape.
+fn notice_event(notice: &NoticePayload) -> ToastEvent {
+    match notice {
+        NoticePayload::PlaybackError {
+            severity, message, ..
+        } => ToastEvent {
+            severity: *severity,
+            title: source_title_key(NoticeSource::Playback),
+            // The plain playback-error key repeats the title, so the card
+            // shows the bare detail under it; any other keyed sentence (the
+            // play-history notice) is the body in full.
+            body: if message.key == CommonKey::PlaybackError.into() {
+                ToastBody::Detail(message.detail.clone())
+            } else {
+                ToastBody::Message(Message::new(message.key).arg("detail", message.detail.clone()))
+            },
+        },
+        NoticePayload::Keyed {
+            severity,
+            source,
+            message,
+        } => ToastEvent {
+            severity: *severity,
+            title: source_title_key(*source),
+            body: ToastBody::Message(message.clone()),
+        },
+    }
+}
+
+/// Render one typed [`Message`] in the active locale.
+#[must_use]
+pub(crate) fn message_text(message: &Message) -> String {
+    tr_args(message.key, &message.args)
 }
 
 /// Dismiss one card by id.
@@ -271,23 +329,80 @@ pub fn sweep(state: UiState, at: Instant) {
     state.toasts.set(next);
 }
 
-/// One settled outcome the pump turns into a toast through the queue's one
-/// writer. The title is a registry label, so it stays static.
+/// One piece of a toast body: a keyed message or opaque third-party detail.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ToastBody {
+    /// A key plus the arguments that fill its placeholders.
+    Message(Message),
+    /// Text that is never translated (a decoder's or OS's own message).
+    Detail(String),
+}
+
+/// One settled outcome the pump turns into a toast and the platform layer
+/// turns into an OS notification. Both render from this one typed value.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ToastEvent {
     pub(crate) severity: NoticeSeverity,
-    pub(crate) title: &'static str,
+    pub(crate) title: Key,
+    pub(crate) body: ToastBody,
+}
+
+/// One typed outcome rendered for its two surfaces.
+pub(crate) struct RenderedOutcome {
+    pub(crate) title: String,
     pub(crate) body: String,
 }
 
 impl ToastEvent {
+    /// Render the title and body in the active locale.
+    pub(crate) fn rendered(&self) -> RenderedOutcome {
+        RenderedOutcome {
+            title: tr(self.title),
+            body: match &self.body {
+                ToastBody::Message(message) => message_text(message),
+                ToastBody::Detail(detail) => detail.clone(),
+            },
+        }
+    }
+
+    /// Render the title and body in an explicit locale from the compiled
+    /// dictionaries; a test seam for assertions with no reactive runtime.
+    #[cfg(test)]
+    pub(crate) fn rendered_in(&self, locale: &str) -> RenderedOutcome {
+        RenderedOutcome {
+            title: crate::i18n::tr_in(locale, self.title, &[]),
+            body: match &self.body {
+                ToastBody::Message(message) => {
+                    crate::i18n::tr_in(locale, message.key, &message.args)
+                }
+                ToastBody::Detail(detail) => detail.clone(),
+            },
+        }
+    }
+
+    /// The one-line text an OS notification shows: `title: body`.
+    pub(crate) fn notification_text(&self) -> String {
+        let rendered = self.rendered();
+        format!("{}: {}", rendered.title, rendered.body)
+    }
+
+    /// [`Self::notification_text`] in an explicit locale, for unit tests.
+    #[cfg(test)]
+    pub(crate) fn notification_text_in(&self, locale: &str) -> String {
+        let rendered = self.rendered_in(locale);
+        format!("{}: {}", rendered.title, rendered.body)
+    }
+
     pub(crate) fn emit(self, state: UiState) {
-        push(state, self.severity, self.title, self.body);
+        let rendered = self.rendered();
+        push(state, self.severity, rendered.title, rendered.body);
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use riff_backend::domain::messages::DetailMessage;
+
     use super::*;
 
     fn at(offset: u64) -> Instant {
@@ -298,17 +413,25 @@ mod tests {
     }
 
     fn notice_of(severity: NoticeSeverity, source: NoticeSource, message: &str) -> NoticePayload {
-        NoticePayload {
+        NoticePayload::Keyed {
             severity,
             source,
-            message: message.to_owned(),
+            message: Message::new(CommonKey::DetailOnly).arg("detail", message),
         }
     }
 
-    fn titles(toasts: &[Toast]) -> Vec<(&'static str, &str)> {
+    fn playback_notice(detail: &str) -> NoticePayload {
+        NoticePayload::PlaybackError {
+            severity: NoticeSeverity::Error,
+            source: NoticeSource::Playback,
+            message: DetailMessage::new(CommonKey::PlaybackError, detail),
+        }
+    }
+
+    fn titles(toasts: &[Toast]) -> Vec<(&str, &str)> {
         toasts
             .iter()
-            .map(|toast| (toast.title, toast.body.as_str()))
+            .map(|toast| (toast.title.as_str(), toast.body.as_str()))
             .collect()
     }
 
@@ -324,7 +447,10 @@ mod tests {
             (NoticeSource::ReplayGain, "ReplayGain"),
             (NoticeSource::Fingerprint, "Fingerprint"),
         ] {
-            assert_eq!(source_title(source), title);
+            assert_eq!(
+                crate::i18n::tr_in("en", source_title_key(source), &[]),
+                title
+            );
         }
     }
 
@@ -343,22 +469,33 @@ mod tests {
     }
 
     #[test]
-    fn playback_notices_strip_their_redundant_prefix() {
-        let (severity, title, body) = notice_parts(&notice_of(
-            NoticeSeverity::Error,
-            NoticeSource::Playback,
-            "Playback error: Track not found",
-        ));
+    fn playback_notice_body_is_the_bare_detail_and_its_text_is_the_keyed_sentence() {
+        let notice = playback_notice("Track not found");
+        let (severity, title, body) = notice_parts_in("en", &notice);
         assert_eq!(severity, NoticeSeverity::Error);
         assert_eq!(title, "Playback error");
         assert_eq!(body, "Track not found");
-        let (_, title, body) = notice_parts(&notice_of(
-            NoticeSeverity::Info,
-            NoticeSource::Scan,
-            "Scan finished",
-        ));
+        let event = notice_event(&notice);
+        assert_eq!(event.notification_text_in("en"), format!("{title}: {body}"));
+
+        let (_, title, body) = notice_parts_in(
+            "en",
+            &notice_of(NoticeSeverity::Info, NoticeSource::Scan, "Scan finished"),
+        );
         assert_eq!(title, "Library scan");
         assert_eq!(body, "Scan finished");
+    }
+
+    #[test]
+    fn the_play_history_notice_keeps_its_keyed_sentence() {
+        let notice = NoticePayload::PlaybackError {
+            severity: NoticeSeverity::Error,
+            source: NoticeSource::Playback,
+            message: DetailMessage::new(CommonKey::PlaybackHistoryFailed, "disk full"),
+        };
+        let (_, title, body) = notice_parts_in("en", &notice);
+        assert_eq!(title, "Playback error");
+        assert_eq!(body, "Failed to record play history: disk full");
     }
 
     #[test]
@@ -368,7 +505,7 @@ mod tests {
             &mut toasts,
             NoticeSeverity::Success,
             "Folder added",
-            "music".into(),
+            "music",
             at(0),
         );
         let first = toasts[0].clone();
@@ -376,7 +513,7 @@ mod tests {
             &mut toasts,
             NoticeSeverity::Success,
             "Folder added",
-            "music".into(),
+            "music",
             at(4),
         );
         assert_eq!(toasts.len(), 1);
@@ -391,30 +528,24 @@ mod tests {
             &mut toasts,
             NoticeSeverity::Error,
             "Playback error",
-            "a".into(),
+            "a",
             at(0),
         );
         push_into(
             &mut toasts,
             NoticeSeverity::Success,
             "Folder added",
-            "b".into(),
+            "b",
             at(0),
         );
         push_into(
             &mut toasts,
             NoticeSeverity::Warning,
             "Library scan",
-            "c".into(),
+            "c",
             at(0),
         );
-        push_into(
-            &mut toasts,
-            NoticeSeverity::Info,
-            "System",
-            "d".into(),
-            at(0),
-        );
+        push_into(&mut toasts, NoticeSeverity::Info, "System", "d", at(0));
         assert_eq!(toasts.len(), 3);
         assert_eq!(
             titles(&toasts),
@@ -434,7 +565,7 @@ mod tests {
                 &mut toasts,
                 NoticeSeverity::Error,
                 "Playback error",
-                body.into(),
+                body,
                 at(0),
             );
         }
@@ -442,7 +573,7 @@ mod tests {
             &mut toasts,
             NoticeSeverity::Success,
             "Folder added",
-            "lower".into(),
+            "lower",
             at(0),
         );
         assert_eq!(toasts.len(), 3, "a lower-severity newcomer is dropped");
@@ -456,7 +587,7 @@ mod tests {
             &mut toasts,
             NoticeSeverity::Error,
             "Playback error",
-            "d".into(),
+            "d",
             at(0),
         );
         assert_eq!(toasts.len(), 3);
@@ -475,7 +606,7 @@ mod tests {
         let mut toast = Toast {
             id: 1,
             severity: NoticeSeverity::Success,
-            title: "Folder added",
+            title: "Folder added".to_owned(),
             body: "music".into(),
             expires: Some(at(5)),
             hovered: false,
@@ -506,21 +637,21 @@ mod tests {
             &mut toasts,
             NoticeSeverity::Success,
             "Folder added",
-            "gone".into(),
+            "gone",
             at(0),
         );
         push_into(
             &mut toasts,
             NoticeSeverity::Warning,
             "Library scan",
-            "paused".into(),
+            "paused",
             at(0),
         );
         push_into(
             &mut toasts,
             NoticeSeverity::Error,
             "Playback error",
-            "sticky".into(),
+            "sticky",
             at(0),
         );
         toasts[1].hovered = true;

@@ -86,6 +86,17 @@ fn main() -> impl std::process::Termination {
             // persisted geometry.
             size: (1200, 800),
             fps: std::env::var_os("NSH_FPS").is_some(),
+            // A development build keeps the nsh engine's own data (storage,
+            // downloaded images) beside the Application Store in `.tmp`, so a
+            // debug run leaves no trace in the production locations. A release
+            // build keeps the per-id default.
+            data_dir: riff_gui_nsh::dev_env::dev_data_dir(),
+            cache: match riff_gui_nsh::dev_env::dev_data_dir() {
+                Some(dir) => {
+                    nsh_engine::CacheOptions::at(nsh_engine::CacheLocation::Dir(dir.join("cache")))
+                }
+                None => nsh_engine::CacheOptions::default(),
+            },
             // The packaged app's icon comes from `nsh package`; a source
             // `cargo run` has no executable resource or app bundle, so it
             // hands the platform the brand file itself (Linux has no runtime
@@ -94,10 +105,9 @@ fn main() -> impl std::process::Termination {
             // unset.
             #[cfg(any(target_os = "windows", target_os = "macos"))]
             icon: riff_gui_nsh::platform::window_icon(),
-            // Left to their defaults on purpose: `cache` is N6's (the cover
-            // pipeline decides where the image cache lives), `login_item` is
-            // already false, and `data_dir` stays the per-id default — N1
-            // opens no store, so no unit has claimed an override.
+            // `login_item` is already false. `data_dir` and `cache` are set
+            // above for a development build; a release build keeps the per-id
+            // default.
             ..Default::default()
         },
     )

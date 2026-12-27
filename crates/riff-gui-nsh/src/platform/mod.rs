@@ -3,6 +3,7 @@
 //! mount, on the engine thread, and none writes a bridge signal the pump owns.
 //! OS notifications are settled by the pump through [`notifications::notify`].
 
+pub mod dev_env;
 pub mod library_paths;
 pub mod notifications;
 pub mod tray;

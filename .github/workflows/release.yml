@@ -340,7 +340,7 @@ jobs:
           nfpm --version
 
       - name: Build
-        run: cargo build --locked --release --workspace --bins
+        run: cargo build --locked --release --workspace --bins --no-default-features
 
       # nsh owns the artifact shape: a directory with the executable and its
       # asset folder, a zip beside it, and (on Windows) the Inno Setup script.

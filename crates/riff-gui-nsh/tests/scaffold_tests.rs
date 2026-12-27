@@ -101,8 +101,11 @@ fn the_root_carries_the_theme_file() {
 }
 
 #[test]
-fn the_store_path_is_not_anchored_to_the_build_tree() {
-    if std::env::var_os("RIFF_N3_STORE").is_some() {
+fn the_store_path_is_not_anchored_to_the_build_tree_in_release() {
+    // A development build keeps its store under the workspace's `.tmp` on
+    // purpose (see `dev_env`), so this invariant is about the release build's
+    // path: the platform's data-local directory, never the build tree.
+    if cfg!(debug_assertions) || std::env::var_os("RIFF_N3_STORE").is_some() {
         return;
     }
     let path = riff_gui_nsh::store_path().expect("the platform exposes a data-local directory");
@@ -114,5 +117,30 @@ fn the_store_path_is_not_anchored_to_the_build_tree() {
         !path.starts_with(env!("CARGO_MANIFEST_DIR")),
         "a packaged binary must not resolve its store under the build tree: {}",
         path.display()
+    );
+}
+
+#[test]
+fn a_development_build_keeps_its_data_under_the_workspace_tmp() {
+    if std::env::var_os("RIFF_N3_STORE").is_some() {
+        return;
+    }
+    let Some(root) = riff_gui_nsh::dev_env::dev_workspace_root() else {
+        return;
+    };
+    let store = riff_gui_nsh::store_path().expect("a development build resolves its store");
+    let production = riff_backend::composition::default_store_path()
+        .expect("the platform exposes a data-local directory");
+    if riff_gui_nsh::dev_env::env_file_value(riff_gui_nsh::dev_env::DATA_DIR_KEY).is_none() {
+        assert_eq!(store, root.join(".tmp").join("riff.sqlite3"));
+    }
+    assert_ne!(
+        store, production,
+        "a development build must not open the production store"
+    );
+    assert!(
+        store.starts_with(&root),
+        "a development build keeps its store inside the workspace: {}",
+        store.display()
     );
 }

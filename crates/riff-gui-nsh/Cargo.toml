@@ -29,6 +29,16 @@ publish = false
 # workspace-level `default-run`; the key is per package.
 default-run = "riff"
 
+# The development data isolation. `dev-env` (default on) reads the workspace
+# `.env` at startup so a debug build keeps its store and caches under
+# `./.tmp` and never touches the production data in the platform's
+# data-local directory. Release builds pass `--no-default-features`, so
+# `dotenvy` leaves the dependency graph entirely; see
+# `.github/workflows/release.yml`.
+[features]
+default = ["dev-env"]
+dev-env = ["dep:dotenvy"]
+
 [lib]
 name = "riff_gui_nsh"
 path = "src/lib.rs"
@@ -65,6 +75,12 @@ riff-backend = { path = "../riff-backend" }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 color-eyre = "0.6"
+
+# `.env` loading for development builds only, behind the default `dev-env`
+# feature. `from_read_iter` is the non-modifying API: it yields the file's
+# pairs without calling `std::env::set_var`, which is `unsafe` under edition
+# 2024 in a crate that forbids unsafe code.
+dotenvy = { version = "0.15.7", optional = true }
 
 # The Smart Playlist editor's date picker hands a `chrono::NaiveDateTime` in
 # and out (`nsh_base`'s `DatePicker` value type), so the rule editor's

@@ -526,7 +526,15 @@ impl AppRuntime {
         let pass_service_token = root_cancel.child();
         let fingerprint_service_token = root_cancel.child();
         let fidelity_service_token = root_cancel.child();
-        let thumbnail_cache: Arc<dyn ThumbnailCache> = Arc::new(FileThumbnailCache::new()?);
+        // The Thumbnail cache lives beside the Application Store, so a
+        // development store under `.tmp` brings its covers with it and never
+        // reads or clears the production cache.
+        let thumbnail_cache: Arc<dyn ThumbnailCache> = Arc::new(FileThumbnailCache::with_root(
+            store_path.parent().map_or_else(
+                || std::path::PathBuf::from("covers"),
+                |dir| dir.join("covers"),
+            ),
+        ));
         let pass_levers =
             PassServiceLevers::new(Arc::clone(&pass_stop), pass_progress, pass_service_token);
         let fingerprint_levers = PassServiceLevers::new(

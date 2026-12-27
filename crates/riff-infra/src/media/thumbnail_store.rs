@@ -1,4 +1,4 @@
-//! [`ThumbnailCache`] over the filesystem, below `<data_local_dir>/covers/`.
+//! [`ThumbnailCache`] over the filesystem, below `<store dir>/covers/`.
 //!
 //! Every entry's name comes from [`thumbnail_path::cache_path`](cache_path), so a
 //! lookup is one `stat` of the cover Source and one `open` of the derived name —
@@ -23,24 +23,10 @@ pub struct FileThumbnailCache {
 }
 
 impl FileThumbnailCache {
-    /// Rooted at `covers/` beside the Application Store, matching where
-    /// `riff.sqlite3` lives (`crate::store::default_store_path`).
-    ///
-    /// Creating the handle touches nothing: the directory appears with the first
-    /// entry and goes away with [`ThumbnailCache::clear`].
-    pub fn new() -> Result<Self, StoreError> {
-        directories::ProjectDirs::from("", "", "riff")
-            .map(|dirs| Self::with_root(dirs.data_local_dir().join("covers")))
-            .ok_or_else(|| {
-                StoreError::InvalidOperation(
-                    "no data-local directory is available on this platform".to_string(),
-                )
-            })
-    }
-
-    /// The same cache below an explicit root. Every test of this adapter uses
-    /// this constructor, because [`Self::new`] resolves the user's real data
-    /// directory.
+    /// The cache below an explicit root. The Composition Root derives the root
+    /// from the Application Store's own path (`<store dir>/covers`), so the
+    /// store and its cache cannot point at different directories; tests pass a
+    /// scratch directory.
     #[must_use]
     pub fn with_root(root: PathBuf) -> Self {
         Self { root }

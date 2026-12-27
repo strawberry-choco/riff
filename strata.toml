@@ -75,6 +75,7 @@ may_depend_on = ["backend"]
 external_allow = [
     "chrono",
     "color-eyre",
+    "dotenvy",
     "nsh-base",
     "nsh-core",
     "nsh-engine",

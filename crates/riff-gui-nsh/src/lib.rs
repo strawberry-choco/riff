@@ -29,6 +29,7 @@
 mod app;
 pub mod bridge;
 pub mod components;
+pub use platform::dev_env;
 pub mod menus;
 mod model;
 pub mod platform;
@@ -78,9 +79,11 @@ pub fn theme_tokens() -> Tokens {
 
 /// The Application Store this frontend opens: `riff.sqlite3` in the
 /// platform's data-local directory, the same store the legacy JSON files
-/// lived beside. `RIFF_N3_STORE` overrides the location; the headless fixture
-/// tests and development screenshots point it at the workspace's
-/// `.scratch/nsh-n3/store/riff.sqlite3`.
+/// lived beside. A development build keeps its store under the workspace's
+/// `.tmp` instead, so a debug run never touches production data; the `.env`
+/// at the workspace root overrides that with [`dev_env::DATA_DIR_KEY`].
+/// `RIFF_N3_STORE` wins over all of it and points at the workspace's
+/// `.scratch/nsh-n3/store/riff.sqlite3` in the headless fixture tests.
 ///
 /// `main` resolves this before the window opens and creates the directory;
 /// the app component spawns the runtime over the same path.
@@ -94,6 +97,12 @@ pub fn theme_tokens() -> Tokens {
 pub fn store_path() -> Result<std::path::PathBuf, riff_backend::app::errors::StoreError> {
     if let Some(override_path) = std::env::var_os("RIFF_N3_STORE") {
         return Ok(std::path::PathBuf::from(override_path));
+    }
+    if let Some(dir) = dev_env::env_file_value(dev_env::DATA_DIR_KEY) {
+        return Ok(std::path::PathBuf::from(dir).join("riff.sqlite3"));
+    }
+    if let Some(dir) = dev_env::dev_data_dir() {
+        return Ok(dir.join("riff.sqlite3"));
     }
     riff_backend::composition::default_store_path()
 }

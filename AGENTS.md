@@ -14,7 +14,7 @@ cargo install cargo-delta --locked  # optional, once: diff-scoped clippy/test in
 git config core.hooksPath .githooks  # wire the git hooks (CI is the real gate)
 ```
 
-No codegen step, no migrations to run by hand. The `riff` binary builds with no feature flags. The nsh platform crates carry a trimmed feature list (`shader` and `svg`), single-sourced in the root manifest (ADR 0022).
+No codegen step, no migrations to run by hand. The `riff` binary builds with no feature flags to pass: its one default-on feature, `dev-env`, is what keeps a development run off the production data, and release builds pass `--no-default-features`. The nsh platform crates carry a trimmed feature list (`shader` and `svg`), single-sourced in the root manifest (ADR 0022).
 
 ## Architecture
 
@@ -82,6 +82,7 @@ cargo run --release -p riff-backend --example perf -- run --profile smoke  # man
 
 ## Important Gotchas
 
+- **Development data isolation**: a debug build of `riff` keeps the Application Store, its Thumbnail cache and the nsh engine's data under `<workspace>/.tmp` (gitignored) instead of the platform's data-local directory, so a debug run never touches production data on the same machine. The workspace `.env` (gitignored) overrides the directory with `RIFF_DATA_DIR`; the file is read as data, never applied to the process environment. Release builds pass `--no-default-features`, which drops the `dotenvy` dependency entirely. `RIFF_N3_STORE` still wins over all of it and is what the headless fixture tests use.
 - **msrv**: `rust-version = "1.97"` in every crate manifest (edition 2024), and no job enforces it. The floor is the nsh framework's, whose crates declare 1.97. The same string lives in `clippy.toml`, `docs/engineering/development-setup.md`, `CONTRIBUTING.md` and the `ci.yml` MSRV comment, and all six declarations move together. CI pins one exact toolchain (`toolchain:` in `.github/workflows/ci.yml`) and is bumped deliberately, so a Rust release cannot make CI fail on its own.
 - **nsh pinned to 0.11.1**: all seven framework crates are pinned exactly and aligned as one set. nsh makes no compatibility promise for its Rust crates, so an upgrade is its own PR that runs the full suite and the perf fixture.
 - **Release profile**: workspace-level LTO, codegen-units=1, strip=true.

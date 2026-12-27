@@ -18,6 +18,15 @@ target/
 .nsh/
 debug-output.txt
 
+# Development build data: the Application Store and its caches a debug run
+# keeps here so it never touches the production data in the platform's
+# data-local directory.
+.tmp/
+
+# Local development overrides; only a development build reads it, and the
+# repository ships none.
+.env
+
 # Execution plans and their evidence are working notes, not project history.
 docs/execution-plans/
 

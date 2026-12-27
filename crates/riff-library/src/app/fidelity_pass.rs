@@ -202,7 +202,7 @@ impl FidelityPass {
             {
                 Ok(stamps) => stamps,
                 Err(error) => {
-                    report.record_failure(error.to_string());
+                    report.record_failure(error.detail().to_owned());
                     return;
                 }
             }
@@ -236,7 +236,7 @@ impl FidelityPass {
         }) {
             Ok(plan) => plan,
             Err(error) => {
-                report.record_failure(error.to_string());
+                report.record_failure(error.detail().to_owned());
                 return;
             }
         };
@@ -280,7 +280,7 @@ impl FidelityPass {
                         analysis: analyzer.analyze_track(path),
                     },
                     Err(error) => FidelityWork::StampFailed {
-                        reason: error.to_string(),
+                        reason: error.detail().to_owned(),
                     },
                 };
                 (id.clone(), outcome)
@@ -292,7 +292,7 @@ impl FidelityPass {
                     FidelityWork::Analyzed { stamp, analysis } => match analysis {
                         Ok(analysis) => ready_row(&id, stamp, analysis),
                         Err(error) => {
-                            let reason = error.to_string();
+                            let reason = error.detail().to_owned();
                             state.report.record_failure(reason.clone());
                             failed_row(&id, stamp.len, stamp.mtime_nanos, reason)
                         }
@@ -357,7 +357,7 @@ impl FidelityPass {
                 true
             }
             Err(error) => {
-                report.record_failure(error.to_string());
+                report.record_failure(error.detail().to_owned());
                 batch.clear();
                 false
             }
@@ -405,7 +405,7 @@ impl FidelityPass {
                 return;
             }
             Err(error) => {
-                report.record_failure(error.to_string());
+                report.record_failure(error.detail().to_owned());
                 return;
             }
         };
@@ -417,7 +417,7 @@ impl FidelityPass {
         let stamp = match self.source_stamps.stamp(path) {
             Ok(stamp) => stamp,
             Err(error) => {
-                let reason = error.to_string();
+                let reason = error.detail().to_owned();
                 self.write_failed_row(id, 0, 0, reason, report);
                 return;
             }
@@ -449,11 +449,11 @@ impl FidelityPass {
                             report.flagged += 1;
                         }
                     }
-                    Err(error) => report.record_failure(error.to_string()),
+                    Err(error) => report.record_failure(error.detail().to_owned()),
                 }
             }
             Err(error) => {
-                let reason = error.to_string();
+                let reason = error.detail().to_owned();
                 self.write_failed_row(id, stamp.len, stamp.mtime_nanos, reason, report);
             }
         }
@@ -482,7 +482,7 @@ impl FidelityPass {
                 report.flagged += 1;
                 report.record_failure(reason);
             }
-            Err(error) => report.record_failure(error.to_string()),
+            Err(error) => report.record_failure(error.detail().to_owned()),
         }
     }
 }
@@ -1079,10 +1079,7 @@ mod tests {
         let row = store.row("music/a.flac").expect("failed row persisted");
         assert_eq!(row.status, FidelityStatus::Failed);
         assert_eq!(row.facts, None);
-        assert_eq!(
-            row.error.as_deref(),
-            Some("Fidelity error: music/a.flac: decode failed")
-        );
+        assert_eq!(row.error.as_deref(), Some("music/a.flac: decode failed"));
         assert_eq!(row.source_len, 4_321);
         assert_eq!(row.source_mtime_nanos, 8_765);
         assert_eq!(row.analysis_version, FIDELITY_ANALYSIS_VERSION);
@@ -1471,10 +1468,7 @@ mod tests {
         let failed = store.row("music/b.flac").unwrap();
         assert_eq!(failed.status, FidelityStatus::Failed);
         assert_eq!(failed.facts, None);
-        assert_eq!(
-            failed.error.as_deref(),
-            Some("Fidelity error: decode failed")
-        );
+        assert_eq!(failed.error.as_deref(), Some("decode failed"));
         assert_eq!(failed.source_len, 10);
         assert_eq!(failed.source_mtime_nanos, 20);
         let silent = store.row("music/c.flac").unwrap();
@@ -1696,7 +1690,7 @@ mod tests {
         assert_eq!(row.facts, None);
         assert_eq!(
             row.error.as_deref(),
-            Some("Fidelity error: music/a.flac: decode failed: bad header")
+            Some("music/a.flac: decode failed: bad header")
         );
         assert_eq!(
             row.finding_mask,

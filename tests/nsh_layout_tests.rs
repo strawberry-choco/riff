@@ -409,6 +409,24 @@ fn toast_controls(
         )
         .child(toast_readout(state))
         .child(toast_expiry_readout(state))
+        .child(error_text_readout())
+}
+
+/// Both error types rendered through the frontend's keyed renderer, with the
+/// third-party detail kept verbatim. Always present so a locale change
+/// re-renders it through the same ambient lookup the UI uses.
+fn error_text_readout() -> impl IntoElement {
+    text(move || {
+        let library =
+            riff_library::app::errors::LibraryError::MetadataRead("decoder text".to_owned());
+        let playback = riff_playback::app::errors::PlaybackError::Decode("decoder text".to_owned());
+        format!(
+            "{} | {}",
+            riff_gui_nsh::i18n::error_text(&library.to_detail()),
+            riff_gui_nsh::i18n::error_text(&playback.to_detail())
+        )
+    })
+    .test_id("error-text-readout")
 }
 
 /// The toast queue as text: severity, title and body per card.
@@ -1939,6 +1957,40 @@ fn a_notice_renders_from_keys_in_a_non_english_locale() {
         !text_of(&app, "toast-readout").contains("Failed to record play history"),
         "the English fixture string must not leak"
     );
+}
+
+/// Both a library error and a playback error render the active locale's
+/// keyed sentence with the decoder's detail left untranslated inside it.
+#[test]
+fn errors_render_from_keys_with_the_detail_untranslated_in_a_non_english_locale() {
+    use std::collections::HashMap;
+
+    let polish = HashMap::from([
+        (
+            "common.error.metadata_read".to_owned(),
+            "Błąd odczytu metadanych: %{detail}".to_owned(),
+        ),
+        (
+            "common.error.decode".to_owned(),
+            "Błąd dekodowania: %{detail}".to_owned(),
+        ),
+    ]);
+    let translations =
+        riff_gui_nsh::translations().extend(HashMap::from([("pl".to_owned(), polish)]));
+    let mut config = EngineConfig::new(
+        nsh_testing::windowed_root::<LayoutProbeApp>().translations(translations),
+    );
+    config.environment.os = nsh_core::platform::Os::Windows;
+    config.viewport = size(px(1280.0), px(800.0));
+    config.environment.locale =
+        nsh_core::platform::Locale::parse("pl").expect("a parseable locale");
+    config.environment.locale_settings.languages =
+        nsh_core::platform::Languages::parse(["pl"]).expect("one preferred language");
+
+    let mut app = Headless::start(config).unwrap();
+    app.wait_for("id:player-bar").unwrap();
+    app.wait_for("text:Błąd odczytu metadanych: decoder text | Błąd dekodowania: decoder text")
+        .expect("both keyed sentences render in Polish with the detail verbatim");
 }
 
 /// A backend playback notice becomes an Error toast and never reaches the

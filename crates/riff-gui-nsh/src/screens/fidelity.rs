@@ -20,6 +20,7 @@ use riff_backend::app::store::{FidelityFacts, FidelityStatus, TrackFidelity};
 use riff_backend::app::views::TrackFidelityRead;
 use riff_backend::app::{Finding, finding_sentence};
 use riff_backend::domain::TrackId;
+use riff_backend::domain::messages::{CommonKey, DetailMessage};
 
 use crate::bridge::UiModel;
 use crate::bridge::fidelity::{
@@ -27,6 +28,7 @@ use crate::bridge::fidelity::{
 };
 use crate::bridge::state::{FidelityAnalysisView, FidelityInspectView, UiState};
 use crate::components::{button, empty_state, time};
+use crate::i18n::error_text;
 use crate::model::RightTab;
 use crate::screens::fidelity_shared::{self, FidelityRow, FidelityRowIds, NO_FLAGS_NOTE};
 use crate::theme::Palette;
@@ -168,8 +170,8 @@ fn body(model: Stored<UiModel>, state: UiState) -> AnyElement {
         FidelityAnalysisView::Pending { track_id, .. } if track_id == &track.id
     );
     let analysis_failure = match &analysis {
-        FidelityAnalysisView::Failed { track_id, reason } if track_id == &track.id => {
-            Some(reason.clone())
+        FidelityAnalysisView::Failed { track_id, message } if track_id == &track.id => {
+            Some(error_text(message))
         }
         _ => None,
     };
@@ -209,9 +211,10 @@ fn body(model: Stored<UiModel>, state: UiState) -> AnyElement {
                     .into_element()
             }
             (FidelityStatus::Failed, _) => {
-                let reason = error
-                    .filter(|reason| !reason.is_empty())
-                    .unwrap_or_else(|| "Analysis failed".to_owned());
+                let reason = error.filter(|reason| !reason.is_empty()).map_or_else(
+                    || "Analysis failed".to_owned(),
+                    |detail| error_text(&DetailMessage::new(CommonKey::FidelityError, detail)),
+                );
                 unanalyzed_or_failed_block(palette, Some(reason)).into_element()
             }
             _ => unanalyzed_or_failed_block(
@@ -582,8 +585,8 @@ fn visuals_body(
     match inspect {
         FidelityInspectView::Failed {
             track_id: failed_id,
-            reason,
-        } if failed_id == track_id => inspector_error(palette, reason.clone()).into_element(),
+            message,
+        } if failed_id == track_id => inspector_error(palette, message.clone()).into_element(),
         FidelityInspectView::Ready { track_id: ready_id } if ready_id == track_id => match scene {
             Some(FidelitySceneView {
                 image,
@@ -627,7 +630,7 @@ fn inspector_loading(palette: Signal<Palette>) -> impl IntoElement {
         )
 }
 
-fn inspector_error(palette: Signal<Palette>, reason: String) -> impl IntoElement {
+fn inspector_error(palette: Signal<Palette>, message: DetailMessage) -> impl IntoElement {
     view()
         .flex_col()
         .gap(px(tokens::SPACE_XS))
@@ -639,7 +642,7 @@ fn inspector_error(palette: Signal<Palette>, reason: String) -> impl IntoElement
                 .text_color(move || palette.get().ink_2),
         )
         .child(
-            text(move || reason.clone())
+            text(move || error_text(&message))
                 .role_label()
                 .text_color(move || palette.get().ink_3)
                 .test_id("fidelity-inspector-error-reason"),

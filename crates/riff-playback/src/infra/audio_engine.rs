@@ -29,6 +29,7 @@
 //! stream is down, so the next command tears its own stream down again
 //! instead of trusting a stale flag and writing into a dead stream.
 
+use crate::app::errors::PlaybackError;
 use crate::app::state::{PlaybackSession, replaygain_factor};
 use crate::domain::continuation::{Continuation, Trigger};
 use crate::domain::{PlaybackCommand, PlaybackPosition, PlaybackState, PlaybackUpdate};
@@ -201,9 +202,9 @@ impl AudioEngine {
                         // Load track metadata
                         let track = self.library.get_track(&id);
                         let Ok(Some(track)) = track else {
-                            let _ = self
-                                .update_tx
-                                .send(PlaybackUpdate::Error(format!("Track not found: {}", id.0)));
+                            let _ = self.update_tx.send(PlaybackUpdate::Error(
+                                PlaybackError::TrackNotFound(id.0.clone()).to_detail(),
+                            ));
                             continue;
                         };
 
@@ -212,7 +213,7 @@ impl AudioEngine {
                         let format = match decoder.init(&track.file_path) {
                             Ok(f) => f,
                             Err(e) => {
-                                let _ = self.update_tx.send(PlaybackUpdate::Error(e.to_string()));
+                                let _ = self.update_tx.send(PlaybackUpdate::Error(e.to_detail()));
                                 continue;
                             }
                         };
@@ -227,7 +228,7 @@ impl AudioEngine {
                                 format.clone(),
                                 &mut output_started,
                             ) {
-                                let _ = self.update_tx.send(PlaybackUpdate::Error(e.to_string()));
+                                let _ = self.update_tx.send(PlaybackUpdate::Error(e.to_detail()));
                                 continue;
                             }
                             current_format = Some(format.clone());
@@ -279,7 +280,7 @@ impl AudioEngine {
                                 format.clone(),
                                 &mut output_started,
                             ) {
-                                let _ = self.update_tx.send(PlaybackUpdate::Error(e.to_string()));
+                                let _ = self.update_tx.send(PlaybackUpdate::Error(e.to_detail()));
                             } else {
                                 // Re-open the decoder and seek back to the
                                 // recorded pause position, so the pre-pause
@@ -413,7 +414,7 @@ impl AudioEngine {
                                     ) {
                                         let _ = self
                                             .update_tx
-                                            .send(PlaybackUpdate::Error(e.to_string()));
+                                            .send(PlaybackUpdate::Error(e.to_detail()));
                                     } else {
                                         let _ = self.update_tx.send(PlaybackUpdate::StateChanged(
                                             PlaybackState::Playing,

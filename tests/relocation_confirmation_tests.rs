@@ -2032,8 +2032,8 @@ fn unavailable_track_playback_fails_cleanly_without_losing_history_or_favorite()
         riff_backend::app::events::NoticePayload::PlaybackError { message, .. } => {
             assert_eq!(
                 message.key,
-                riff_backend::domain::messages::CommonKey::PlaybackError.into(),
-                "the notice names the playback-error key"
+                riff_backend::domain::messages::CommonKey::DecodeError.into(),
+                "the notice carries the decoder's own key, not a preformatted sentence"
             );
             assert!(
                 !message.detail.is_empty(),

@@ -21,19 +21,32 @@
 //! The worker that drives [`FidelityPass::run`] lives above this seam in
 //! `riff-backend`; this crate owns only the command, the report, and the
 //! rule set over the ports it consumes.
+//!
+//! Execution model: the library-wide command analyzes Tracks in parallel
+//! through [`run_ordered_parallel`] under one background [`WorkBudget`]
+//! permit per Track, while the pass — the coordinator — owns every Store
+//! read and commit. Workers hold no Store and no session lock. Results
+//! settle in path (work-list) order and commit in the existing durable
+//! batches of [`FIDELITY_BATCH_SIZE`], so the stored rows and the report
+//! counts match the serial shape exactly. A targeted Track command is
+//! **interactive**: it takes one permit from the fixed interactive reserve,
+//! and a running library-wide pass can yield to it at a work-unit boundary
+//! ([`Self::run_with_boundary`]) without disturbing its own progress.
 
+use crate::app::cancel_token::CancelToken;
 use crate::app::fidelity::{FIDELITY_ANALYSIS_VERSION, FindingInput, finding_mask};
-use crate::app::pass_planner::{Eligibility, Flush, PassPlanner, Step, run_batches};
+use crate::app::pass_planner::{Eligibility, PassPlanner};
 use crate::app::traits::{
     FidelityAnalyzer, FidelitySourceStamps, RootAvailability, SourceStamp, TrackAnalysis,
 };
+use crate::app::work_budget::{PermitError, WorkBudget};
+use crate::app::work_runner::{RunControl, WorkPause, run_ordered_parallel};
 use riff_persistence::fidelity::{FidelityStatus, TrackFidelity};
 use riff_persistence::store::{FidelityStore, LibraryQueryStore};
 use riff_persistence::track::TrackId;
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// The reason reported when the requested Track is no longer in the Library.
@@ -84,8 +97,8 @@ impl FidelityReport {
 /// Construction is manual injection; the worker that drives
 /// [`Self::run`] lives above this seam.
 pub struct FidelityPass {
-    analyzer: Box<dyn FidelityAnalyzer>,
-    source_stamps: Box<dyn FidelitySourceStamps>,
+    analyzer: Arc<dyn FidelityAnalyzer + Send + Sync>,
+    source_stamps: Arc<dyn FidelitySourceStamps + Send + Sync>,
     queries: Box<dyn LibraryQueryStore + Send>,
     fidelity_store: Box<dyn FidelityStore>,
     /// Whether a Track's Library Path is available right now; Tracks under an
@@ -95,17 +108,18 @@ pub struct FidelityPass {
 
 impl FidelityPass {
     /// Wire one targeted pass over the analyzer, the source-stamp reader, the
-    /// Library query port, and the Fidelity store.
+    /// Library query port, and the Fidelity store. The analyzer and stamp
+    /// reader are shared with the parallel workers, so both are `Sync`.
     pub fn new(
-        analyzer: Box<dyn FidelityAnalyzer>,
-        source_stamps: Box<dyn FidelitySourceStamps>,
+        analyzer: Box<dyn FidelityAnalyzer + Send + Sync>,
+        source_stamps: Box<dyn FidelitySourceStamps + Send + Sync>,
         queries: Box<dyn LibraryQueryStore + Send>,
         fidelity_store: Box<dyn FidelityStore>,
         root_availability: Arc<dyn RootAvailability>,
     ) -> Self {
         Self {
-            analyzer,
-            source_stamps,
+            analyzer: Arc::from(analyzer),
+            source_stamps: Arc::from(source_stamps),
             queries,
             fidelity_store,
             root_availability,
@@ -115,34 +129,69 @@ impl FidelityPass {
     /// Run one command to completion (or cancellation), reporting progress as
     /// `(done, total)` over the work list. A targeted command reports no
     /// progress; a library-wide pass reports its work-list progress.
+    ///
+    /// The plain form: the command runs with no interactive yield — the
+    /// boundary hook sees nothing to run. The service seam drives the
+    /// yielding form through [`Self::run_with_boundary`].
     pub fn run(
         &self,
         command: &FidelityCommand,
-        cancel: &AtomicBool,
-        mut progress: impl FnMut(usize, usize),
+        cancel: &CancelToken,
+        budget: &WorkBudget,
+        progress: &mut dyn FnMut(usize, usize),
+    ) -> FidelityReport {
+        self.run_with_boundary(command, cancel, budget, progress, &mut |_, _| {})
+    }
+
+    /// Run one command with the coordinator yielding at every work-unit
+    /// boundary: the runner pauses background dispatch and `on_boundary` may
+    /// run one queued interactive Track command on this same pass (shared
+    /// analyzer, coordinator-owned Store mutations) under its own cancel
+    /// token, then resume the library-wide run. `progress` reports only the
+    /// library-wide run; an interleaved command never writes it.
+    pub fn run_with_boundary(
+        &self,
+        command: &FidelityCommand,
+        cancel: &CancelToken,
+        budget: &WorkBudget,
+        progress: &mut dyn FnMut(usize, usize),
+        on_boundary: &mut dyn FnMut(&Self, &WorkPause),
     ) -> FidelityReport {
         let mut report = FidelityReport {
             library_wide: matches!(command, FidelityCommand::LibraryWide { .. }),
             ..FidelityReport::default()
         };
         match command {
-            FidelityCommand::Track(id) => self.run_track(id, &mut report),
+            FidelityCommand::Track(id) => {
+                self.run_track_interactive_into(id, cancel, budget, &mut report);
+            }
             FidelityCommand::LibraryWide { force } => {
-                self.run_library_wide(*force, cancel, &mut progress, &mut report);
+                self.run_library_wide_background(
+                    *force,
+                    cancel,
+                    budget,
+                    progress,
+                    &mut report,
+                    on_boundary,
+                );
             }
         }
         report
     }
 
     /// Analyze the Library in path order, skipping fresh Tracks unless
-    /// `force`, flushing in batches and keeping every committed batch on
-    /// cancellation or a store error.
-    fn run_library_wide(
+    /// `force`, on the shared budget: parallel analysis through
+    /// [`run_ordered_parallel`], coordinator-owned commits in path order in
+    /// durable batches, and an interactive yield at every work-unit boundary.
+    #[allow(clippy::too_many_lines)]
+    fn run_library_wide_background(
         &self,
         force: bool,
-        cancel: &AtomicBool,
+        cancel: &CancelToken,
+        budget: &WorkBudget,
         progress: &mut dyn FnMut(usize, usize),
         report: &mut FidelityReport,
+        on_boundary: &mut dyn FnMut(&Self, &WorkPause),
     ) {
         let stored = if force {
             HashMap::new()
@@ -159,7 +208,7 @@ impl FidelityPass {
             }
         };
 
-        let planner = PassPlanner::new(
+        let planner = PassPlanner::with_token(
             self.queries.as_ref(),
             self.root_availability.as_ref(),
             cancel,
@@ -200,58 +249,90 @@ impl FidelityPass {
             return;
         }
         let work = plan.targets;
+        let total = work.len();
+        progress(0, total);
+        let analyzer = Arc::clone(&self.analyzer);
+        let stamps = Arc::clone(&self.source_stamps);
 
-        let mut state = FidelityState { pass: self, report };
-        let _run = run_batches(
-            &work,
-            FIDELITY_BATCH_SIZE,
-            cancel,
+        let mut state = FidelityRunState {
+            pass: self,
+            report,
+            batch: Vec::new(),
+            done: 0,
+            total,
             progress,
+            store_failed: false,
+        };
+        let run = run_ordered_parallel(
+            &work,
+            budget,
+            cancel,
             &mut state,
-            |state, id| {
-                let row = match state.pass.source_stamps.stamp(Path::new(&id.0)) {
-                    Ok(stamp) => state.pass.build_row(id, stamp, state.report),
-                    Err(error) => {
-                        let reason = error.to_string();
+            // Work closure: the source-stamp read and the analyzer call for
+            // one Track, and nothing else — no Store, no session lock. The
+            // runner holds the background permit around this call and drops
+            // it before the result is delivered.
+            |id| {
+                let path = Path::new(&id.0);
+                let outcome = match stamps.stamp(path) {
+                    Ok(stamp) => FidelityWork::Analyzed {
+                        stamp,
+                        analysis: analyzer.analyze_track(path),
+                    },
+                    Err(error) => FidelityWork::StampFailed {
+                        reason: error.to_string(),
+                    },
+                };
+                (id.clone(), outcome)
+            },
+            // Results arrive in path (work-list) order: build the row, record
+            // its failure, and commit settled batches in durable order.
+            |state, _index, (id, work)| {
+                let row = match work {
+                    FidelityWork::Analyzed { stamp, analysis } => match analysis {
+                        Ok(analysis) => ready_row(&id, stamp, analysis),
+                        Err(error) => {
+                            let reason = error.to_string();
+                            state.report.record_failure(reason.clone());
+                            failed_row(&id, stamp.len, stamp.mtime_nanos, reason)
+                        }
+                    },
+                    FidelityWork::StampFailed { reason } => {
                         state.report.record_failure(reason.clone());
-                        failed_row(id, 0, 0, reason)
+                        failed_row(&id, 0, 0, reason)
                     }
                 };
-                Step::Entry(row)
+                state.batch.push(row);
+                state.done += 1;
+                (state.progress)(state.done, state.total);
+                if state.batch.len() >= FIDELITY_BATCH_SIZE
+                    && !state.pass.flush(&mut state.batch, state.report)
+                {
+                    state.store_failed = true;
+                    return RunControl::Stop;
+                }
+                RunControl::Continue
             },
-            |state, batch| {
-                if cancel.load(Ordering::Relaxed) {
-                    state.report.cancelled = true;
-                }
-                if !state.pass.flush(batch, state.report) {
-                    return Flush::Stop;
-                }
-                if state.report.cancelled {
-                    return Flush::Stop;
-                }
-                Flush::Continue
+            |state, pause| {
+                (on_boundary)(state.pass, pause);
+                RunControl::Continue
             },
         );
-        if cancel.load(Ordering::Relaxed) {
-            state.report.cancelled = true;
+        let FidelityRunState {
+            pass,
+            report,
+            mut batch,
+            store_failed,
+            ..
+        } = state;
+        if run.cancelled {
+            report.cancelled = true;
         }
-    }
-
-    /// Analyze one work Track and build its Passport row, recording the
-    /// failure reason when the analysis fails.
-    fn build_row(
-        &self,
-        id: &TrackId,
-        stamp: SourceStamp,
-        report: &mut FidelityReport,
-    ) -> TrackFidelity {
-        match self.analyzer.analyze_track(Path::new(&id.0)) {
-            Ok(analysis) => ready_row(id, stamp, analysis),
-            Err(error) => {
-                let reason = error.to_string();
-                report.record_failure(reason.clone());
-                failed_row(id, stamp.len, stamp.mtime_nanos, reason)
-            }
+        if !store_failed {
+            // The settled partial batch commits at the end of the run —
+            // including on cancellation, where every completed Track stays
+            // stored — matching the serial batch loop.
+            pass.flush(&mut batch, report);
         }
     }
 
@@ -283,14 +364,35 @@ impl FidelityPass {
         }
     }
 
-    /// Analyze one Track, overwrite its Passport row, and count the outcome.
+    /// The interactive targeted Track command: analyze one Track, overwrite
+    /// its Passport row, and count the outcome. A permit from the fixed
+    /// interactive reserve guards the analyzer call only — it is released
+    /// before any Store write, a cancelled waiter never starts the analyzer,
+    /// and a cancelled command commits no row.
     ///
     /// A Track under an unavailable Library Path is skipped cleanly instead of
     /// being analyzed (or written as a failed Passport): nothing is stored and
     /// the report carries the unavailable reason on `first_failure` with
     /// `failed == 0`, so the UI can show why without turning a disconnected
     /// volume into an analysis failure.
-    fn run_track(&self, id: &TrackId, report: &mut FidelityReport) {
+    pub fn run_track_interactive(
+        &self,
+        id: &TrackId,
+        cancel: &CancelToken,
+        budget: &WorkBudget,
+    ) -> FidelityReport {
+        let mut report = FidelityReport::default();
+        self.run_track_interactive_into(id, cancel, budget, &mut report);
+        report
+    }
+
+    fn run_track_interactive_into(
+        &self,
+        id: &TrackId,
+        cancel: &CancelToken,
+        budget: &WorkBudget,
+        report: &mut FidelityReport,
+    ) {
         if !self.root_availability.is_path_available(Path::new(&id.0)) {
             report.skipped += 1;
             report.record_failure(format!("Library Path unavailable: {}", id.0));
@@ -307,6 +409,10 @@ impl FidelityPass {
                 return;
             }
         };
+        if cancel.is_cancelled() {
+            report.cancelled = true;
+            return;
+        }
         let path = track.file_path.as_path();
         let stamp = match self.source_stamps.stamp(path) {
             Ok(stamp) => stamp,
@@ -316,7 +422,21 @@ impl FidelityPass {
                 return;
             }
         };
-        match self.analyzer.analyze_track(path) {
+        let permit = match budget.acquire_interactive(cancel) {
+            Ok(permit) => permit,
+            Err(PermitError::Cancelled) => {
+                report.cancelled = true;
+                return;
+            }
+        };
+        if cancel.is_cancelled() {
+            drop(permit);
+            report.cancelled = true;
+            return;
+        }
+        let analysis = self.analyzer.analyze_track(path);
+        drop(permit);
+        match analysis {
             Ok(analysis) => {
                 let row = ready_row(id, stamp, analysis);
                 match self
@@ -336,6 +456,9 @@ impl FidelityPass {
                 let reason = error.to_string();
                 self.write_failed_row(id, stamp.len, stamp.mtime_nanos, reason, report);
             }
+        }
+        if cancel.is_cancelled() {
+            report.cancelled = true;
         }
     }
 
@@ -428,10 +551,32 @@ fn now_nanos() -> i64 {
         .unwrap_or(0)
 }
 
-/// Run state shared between the planner's step and flush closures.
-struct FidelityState<'a> {
+/// What one parallel library-wide work item produced: the analyzer and
+/// source-stamp calls only, delivered in path order to the coordinator.
+// A winning analysis carries the full facts; the enum is transient per work
+// item, so the extra bytes cost less than boxing every result.
+#[allow(clippy::large_enum_variant)]
+enum FidelityWork {
+    /// The stamp read succeeded and the analyzer ran.
+    Analyzed {
+        stamp: SourceStamp,
+        analysis: Result<TrackAnalysis, crate::app::errors::LibraryError>,
+    },
+    /// The stamp read failed before any analyzer call.
+    StampFailed { reason: String },
+}
+
+/// Run state shared by the parallel library-wide run's coordinator closures:
+/// the pass (for Store commits), the report, and the settled work-list-order
+/// batch.
+struct FidelityRunState<'a> {
     pass: &'a FidelityPass,
     report: &'a mut FidelityReport,
+    batch: Vec<TrackFidelity>,
+    done: usize,
+    total: usize,
+    progress: &'a mut dyn FnMut(usize, usize),
+    store_failed: bool,
 }
 
 #[cfg(test)]
@@ -440,6 +585,7 @@ mod tests {
     use crate::app::errors::LibraryError;
     use crate::app::fidelity::Finding;
     use crate::app::traits::{SourceStamp, TrackAnalysis};
+    use crate::app::work_budget::LoadProfile;
     use crate::test_support::{AlwaysAvailable, FnRootAvailability, track};
     use riff_persistence::errors::StoreError;
     use riff_persistence::fidelity::{AudioCodec, FidelityFacts, IntegrityOutcome, TrackFidelity};
@@ -450,6 +596,7 @@ mod tests {
     use riff_persistence::track::Track;
     use std::collections::HashMap;
     use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
 
     type AnalyzeResult = Result<TrackAnalysis, LibraryError>;
@@ -710,19 +857,27 @@ mod tests {
         )
     }
 
+    /// A deterministic single-core budget: one worker and one background
+    /// permit, so the parallel pass behaves serially for exact-count tests.
+    fn serial_budget() -> WorkBudget {
+        WorkBudget::with_cores(LoadProfile::Light, 1)
+    }
+
     fn run_track(pass: &FidelityPass, id: &str) -> FidelityReport {
         pass.run(
             &FidelityCommand::Track(TrackId(id.to_string())),
-            &AtomicBool::new(false),
-            |_, _| {},
+            &CancelToken::new(),
+            &serial_budget(),
+            &mut |_, _| {},
         )
     }
 
     fn run_wide(pass: &FidelityPass, force: bool) -> FidelityReport {
         pass.run(
             &FidelityCommand::LibraryWide { force },
-            &AtomicBool::new(false),
-            |_, _| {},
+            &CancelToken::new(),
+            &serial_budget(),
+            &mut |_, _| {},
         )
     }
 
@@ -1074,8 +1229,9 @@ mod tests {
 
         let report = pass.run(
             &FidelityCommand::LibraryWide { force: false },
-            &AtomicBool::new(false),
-            |done, total| progress.lock().unwrap().push((done, total)),
+            &CancelToken::new(),
+            &serial_budget(),
+            &mut |done, total| progress.lock().unwrap().push((done, total)),
         );
 
         assert_eq!(report.analyzed, 0);
@@ -1154,8 +1310,9 @@ mod tests {
 
         let report = pass.run(
             &FidelityCommand::LibraryWide { force: false },
-            &AtomicBool::new(false),
-            |done, total| progress.lock().unwrap().push((done, total)),
+            &CancelToken::new(),
+            &serial_budget(),
+            &mut |done, total| progress.lock().unwrap().push((done, total)),
         );
 
         assert_eq!(report.analyzed, 4);
@@ -1393,10 +1550,12 @@ mod tests {
         assert_eq!(store.batches()[0].len(), 10);
         assert!(store.row("music/t09.flac").is_some());
         assert!(store.row("music/t10.flac").is_none());
-        assert_eq!(
-            analyze_calls.lock().unwrap().len(),
-            12,
-            "the last two were analyzed before the failing flush"
+        // Every committed Track was analyzed; the parallel dispatcher may
+        // also have claimed the trailing two before the stop landed, so the
+        // call count is bounded rather than pinned.
+        assert!(
+            analyze_calls.lock().unwrap().len() >= 10,
+            "the committed ten were analyzed"
         );
     }
 
@@ -1404,13 +1563,13 @@ mod tests {
     fn cancellation_mid_batch_flushes_the_current_batch_and_stops() {
         let ids: Vec<String> = (0..25).map(|i| format!("music/t{i:02}.flac")).collect();
         let id_refs: Vec<&str> = ids.iter().map(String::as_str).collect();
-        let cancel = Arc::new(AtomicBool::new(false));
-        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let flag = Arc::clone(&cancel);
+        let cancel = CancelToken::new();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let flag = cancel.clone();
         let counter = Arc::clone(&calls);
         let (analyzer, analyze_calls) = FakeAnalyzer::per_path(move |_| {
             if counter.fetch_add(1, Ordering::Relaxed) + 1 == 3 {
-                flag.store(true, Ordering::Relaxed);
+                flag.cancel();
             }
             Ok(analysis(FidelityStatus::Ready))
         });
@@ -1421,7 +1580,8 @@ mod tests {
         let report = pass.run(
             &FidelityCommand::LibraryWide { force: false },
             &cancel,
-            |_, _| {},
+            &serial_budget(),
+            &mut |_, _| {},
         );
 
         assert!(report.cancelled);
@@ -1622,13 +1782,13 @@ mod tests {
     fn cancellation_before_a_batch_flush_stops_without_analyzing_the_rest() {
         let ids: Vec<String> = (0..25).map(|i| format!("music/t{i:02}.flac")).collect();
         let id_refs: Vec<&str> = ids.iter().map(String::as_str).collect();
-        let cancel = Arc::new(AtomicBool::new(false));
-        let counter = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let flag = Arc::clone(&cancel);
+        let cancel = CancelToken::new();
+        let counter = Arc::new(AtomicUsize::new(0));
+        let flag = cancel.clone();
         let calls = Arc::clone(&counter);
         let (analyzer, analyze_calls) = FakeAnalyzer::per_path(move |_| {
             if calls.fetch_add(1, Ordering::Relaxed) + 1 == 10 {
-                flag.store(true, Ordering::Relaxed);
+                flag.cancel();
             }
             Ok(analysis(FidelityStatus::Ready))
         });
@@ -1639,7 +1799,8 @@ mod tests {
         let report = pass.run(
             &FidelityCommand::LibraryWide { force: false },
             &cancel,
-            |_, _| {},
+            &serial_budget(),
+            &mut |_, _| {},
         );
 
         assert!(report.cancelled);
@@ -1647,5 +1808,52 @@ mod tests {
         assert_eq!(analyze_calls.lock().unwrap().len(), 10);
         assert_eq!(store.batches().len(), 1);
         assert_eq!(store.batches()[0].len(), 10);
+    }
+
+    /// A boundary hook handed the pass mid-run can run one interactive Track
+    /// command on the same pass object: the interleaved Track's row lands,
+    /// and the library-wide pass keeps its own counts and progress.
+    #[test]
+    fn a_boundary_hook_runs_an_interactive_track_command_mid_pass() {
+        let (analyzer, _calls) = FakeAnalyzer::always(Ok(analysis(FidelityStatus::Ready)));
+        let (stamps, _stamp_calls) = FakeStamps::ok(10, 20);
+        let store = FakeStore::default();
+        let pass = wired(
+            analyzer,
+            stamps,
+            library_wide_of(&["music/a.flac", "music/b.flac", "music/c.flac"]),
+            store.clone(),
+        );
+        let budget = serial_budget();
+        let mut progress = Vec::new();
+        let mut interleaved: Option<FidelityReport> = None;
+        let mut hook = |pass: &FidelityPass, _pause: &WorkPause| {
+            if interleaved.is_none() {
+                interleaved = Some(pass.run_track_interactive(
+                    &TrackId("music/b.flac".to_string()),
+                    &CancelToken::new(),
+                    &budget,
+                ));
+            }
+        };
+        let report = pass.run_with_boundary(
+            &FidelityCommand::LibraryWide { force: false },
+            &CancelToken::new(),
+            &budget,
+            &mut |done, total| progress.push((done, total)),
+            &mut hook,
+        );
+
+        let interleaved = interleaved.expect("the boundary hook ran");
+        assert_eq!(interleaved.analyzed, 1);
+        assert!(
+            !interleaved.library_wide,
+            "the interleaved command is targeted"
+        );
+        assert_eq!(report.analyzed, 3, "the library-wide pass kept its counts");
+        assert_eq!(report.failed, 0);
+        assert_eq!(progress.first(), Some(&(0, 3)));
+        assert_eq!(progress.last(), Some(&(3, 3)));
+        assert!(store.row("music/b.flac").is_some());
     }
 }

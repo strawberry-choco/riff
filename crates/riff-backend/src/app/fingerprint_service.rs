@@ -423,15 +423,11 @@ impl FingerprintWorkerCore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::pass_service::{PassService, PassServicePorts, Passes};
     use riff_library::app::errors::LibraryError;
-    use riff_library::app::replaygain_pass::{PassCommand, PassReport};
-    use riff_library::app::traits::{
-        FingerprintOutcome, LoudnessAnalyzer, TrackFingerprint, TrackLoudness,
-    };
+    use riff_library::app::traits::{FingerprintOutcome, TrackFingerprint};
     use riff_persistence::test_support::{
-        StubFingerprintMutationStore, StubFingerprintQueryStore, StubLibraryMutationStore,
-        StubLibraryQueryStore, StubStoreMaintenance,
+        StubFingerprintMutationStore, StubFingerprintQueryStore, StubLibraryQueryStore,
+        StubStoreMaintenance,
     };
     use riff_persistence::track::{Track, TrackId, TrackMetadata};
     use std::path::Path;
@@ -586,20 +582,6 @@ mod tests {
         }
     }
 
-    fn wait_pass_outcome(service: &PassService) -> PassReport {
-        let deadline = Instant::now() + Duration::from_secs(5);
-        loop {
-            if let Some(report) = service.poll() {
-                return report;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "the ReplayGain pass never settled"
-            );
-            thread::sleep(Duration::from_millis(2));
-        }
-    }
-
     #[test]
     fn a_submitted_pass_runs_and_its_outcome_is_polled() {
         let (service, _fingerprinter, _calls, _cancel, _progress, handle, stop) = service_with(25);
@@ -675,74 +657,39 @@ mod tests {
         let _ = service;
     }
 
-    struct BlockingAnalyzer {
-        entered: Arc<Mutex<Option<std::sync::mpsc::Sender<()>>>>,
-        release: Arc<Mutex<Option<std::sync::mpsc::Receiver<()>>>>,
-    }
-
-    impl LoudnessAnalyzer for BlockingAnalyzer {
-        fn measure_track(&self, _path: &Path) -> Result<TrackLoudness, LibraryError> {
-            if let Some(tx) = self.entered.lock().unwrap().take() {
-                let _ = tx.send(());
-            }
-            if let Some(rx) = self.release.lock().unwrap().take() {
-                let _ = rx.recv();
-            }
-            Ok(TrackLoudness {
-                track_gain_db: -6.0,
-                track_peak: 0.5,
-            })
-        }
-    }
-
-    /// The `ReplayGain` Pass and the Fingerprint Pass share one decode lane:
-    /// while a `ReplayGain` pass is decoding, a submitted Fingerprint Pass waits
-    /// for the lane and does not decode, and runs once the lane is released.
+    /// Two Fingerprint services share one decode lane: while a first pass is
+    /// inside its decode, a second submitted pass waits for the lane and does
+    /// not decode until the lane is released. (`ReplayGain` and Fidelity moved
+    /// onto the shared work budget; the lane remains Fingerprint's until its
+    /// own migration.)
     #[test]
-    fn replaygain_and_fingerprint_passes_share_one_decode_lane() {
+    fn fingerprint_passes_share_one_decode_lane() {
         let lane = DecodeLane::new();
         let (entered_tx, entered_rx) = std::sync::mpsc::channel();
         let (release_tx, release_rx) = std::sync::mpsc::channel();
 
-        // The ReplayGain service and its worker, holding the shared lane.
-        let rg_stop = Arc::new(AtomicBool::new(false));
-        let rg_cancel = Arc::new(AtomicBool::new(false));
-        let rg_progress = Arc::new(Mutex::new((0, 0)));
-        let analyzer = BlockingAnalyzer {
-            entered: Arc::new(Mutex::new(Some(entered_tx))),
-            release: Arc::new(Mutex::new(Some(release_rx))),
-        };
-        let (rg_service, rg_worker) = PassService::new(
-            PassServicePorts {
-                analyzer: Box::new(analyzer),
-                queries: Box::new(library_of(1)),
-                mutations: Box::new(StubLibraryMutationStore::default()),
-                decode_lane: lane.clone(),
-                root_availability: Arc::new(riff_library::test_support::AlwaysAvailable),
-            },
-            PassWorkerLevers::new(Arc::clone(&rg_stop), Arc::clone(&rg_cancel), rg_progress),
-        );
-        let rg_handle = thread::spawn(move || rg_worker.run());
-        rg_service.submit(PassCommand::LibraryWide {
-            track_values: true,
-            album_values: false,
-            force: false,
-        });
-
-        // Wait until the ReplayGain pass is inside its decode.
-        entered_rx
-            .recv_timeout(Duration::from_secs(5))
-            .expect("the ReplayGain pass started decoding");
-
-        // The Fingerprint service, sharing the same lane.
-        let fp_stop = Arc::new(AtomicBool::new(false));
-        let fp_cancel = Arc::new(AtomicBool::new(false));
-        let fp_progress = Arc::new(Mutex::new((0, 0)));
-        let fingerprinter = Arc::new(Mutex::new(FakeFingerprinter::new()));
-        let calls = fingerprinter.lock().unwrap().calls();
-        let (service, worker) = FingerprintService::with_source_stamp(
+        // The holding service: its first fingerprint call blocks inside the
+        // decode lane until the test releases it.
+        let holder_fingerprinter = Arc::new(Mutex::new(FakeFingerprinter::new()));
+        let release = Mutex::new(Some(release_rx));
+        let entered = Mutex::new(Some(entered_tx));
+        holder_fingerprinter
+            .lock()
+            .unwrap()
+            .set_hook(Box::new(move || {
+                if let Some(tx) = entered.lock().unwrap().take() {
+                    let _ = tx.send(());
+                }
+                if let Some(rx) = release.lock().unwrap().take() {
+                    let _ = rx.recv();
+                }
+            }));
+        let holder_stop = Arc::new(AtomicBool::new(false));
+        let holder_cancel = Arc::new(AtomicBool::new(false));
+        let holder_progress = Arc::new(Mutex::new((0, 0)));
+        let (holder, holder_worker) = FingerprintService::with_source_stamp(
             FingerprintServicePorts {
-                fingerprinter: Box::new(Arc::clone(&fingerprinter)),
+                fingerprinter: Box::new(Arc::clone(&holder_fingerprinter)),
                 queries: Box::new(library_of(1)),
                 fingerprint_queries: Box::new(StubFingerprintQueryStore::empty()),
                 fingerprint_mutations: Box::new(StubFingerprintMutationStore::new()),
@@ -752,35 +699,61 @@ mod tests {
                 root_availability: Arc::new(riff_library::test_support::AlwaysAvailable),
             },
             PassWorkerLevers::new(
-                Arc::clone(&fp_stop),
-                Arc::clone(&fp_cancel),
-                Arc::clone(&fp_progress),
+                Arc::clone(&holder_stop),
+                Arc::clone(&holder_cancel),
+                holder_progress,
             ),
             fixed_stamps(),
         );
-        let fp_handle = thread::spawn(move || worker.run());
-        service.submit(FingerprintCommand::RunPass);
+        let holder_handle = thread::spawn(move || holder_worker.run());
+        holder.submit(FingerprintCommand::RunPass);
+        entered_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the holder starts decoding");
 
-        // While the ReplayGain pass holds the lane, the Fingerprint Pass
-        // waits: it has not decoded anything yet.
+        // The waiting service, sharing the same lane.
+        let waiting_fingerprinter = Arc::new(Mutex::new(FakeFingerprinter::new()));
+        let waiting_calls = waiting_fingerprinter.lock().unwrap().calls();
+        let waiting_stop = Arc::new(AtomicBool::new(false));
+        let waiting_cancel = Arc::new(AtomicBool::new(false));
+        let waiting_progress = Arc::new(Mutex::new((0, 0)));
+        let (waiting, waiting_worker) = FingerprintService::with_source_stamp(
+            FingerprintServicePorts {
+                fingerprinter: Box::new(Arc::clone(&waiting_fingerprinter)),
+                queries: Box::new(library_of(1)),
+                fingerprint_queries: Box::new(StubFingerprintQueryStore::empty()),
+                fingerprint_mutations: Box::new(StubFingerprintMutationStore::new()),
+                maintenance: Box::new(StubStoreMaintenance),
+                algorithm_version: TEST_VERSION,
+                decode_lane: lane,
+                root_availability: Arc::new(riff_library::test_support::AlwaysAvailable),
+            },
+            PassWorkerLevers::new(
+                Arc::clone(&waiting_stop),
+                Arc::clone(&waiting_cancel),
+                waiting_progress,
+            ),
+            fixed_stamps(),
+        );
+        let waiting_handle = thread::spawn(move || waiting_worker.run());
+        waiting.submit(FingerprintCommand::RunPass);
+
+        // While the holder holds the lane, the second pass waits: it has not
+        // decoded anything yet.
         thread::sleep(Duration::from_millis(100));
         assert!(
-            calls.lock().unwrap().is_empty(),
-            "the Fingerprint Pass must wait for the ReplayGain Pass's decode lane"
+            waiting_calls.lock().unwrap().is_empty(),
+            "the second Fingerprint Pass must wait for the held decode lane"
         );
 
-        release_tx.send(()).expect("release the ReplayGain decode");
-        let rg_report = wait_pass_outcome(&rg_service);
-        assert_eq!(rg_report.measured, 1);
-        let report = wait_outcome(&service);
-        assert_eq!(report.fingerprinted, 1);
-        assert_eq!(calls.lock().unwrap().len(), 1);
+        release_tx.send(()).expect("release the holder decode");
+        assert_eq!(wait_outcome(&holder).fingerprinted, 1);
+        assert_eq!(wait_outcome(&waiting).fingerprinted, 1);
+        assert_eq!(waiting_calls.lock().unwrap().len(), 1);
 
-        fp_stop.store(true, Ordering::Relaxed);
-        fp_handle.join().expect("the worker ends cleanly");
-        rg_stop.store(true, Ordering::Relaxed);
-        rg_handle
-            .join()
-            .expect("the ReplayGain worker ends cleanly");
+        waiting_stop.store(true, Ordering::Relaxed);
+        waiting_handle.join().expect("waiting worker joins");
+        holder_stop.store(true, Ordering::Relaxed);
+        holder_handle.join().expect("holder worker joins");
     }
 }

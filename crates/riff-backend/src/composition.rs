@@ -42,6 +42,7 @@ use riff_persistence::errors::StoreError;
 use riff_persistence::store::{LibraryMutationStore, PlaylistStore, ScanOptions, SettingsStore};
 use riff_persistence::thumbnail::ThumbnailCache;
 
+use riff_library::app::cancel_token::CancelToken;
 use riff_library::app::cover_service::{CoverPolicy, CoverService};
 use riff_library::app::decode_lane::DecodeLane;
 use riff_library::app::scan_service::{ScanService, Scans};
@@ -63,7 +64,9 @@ use crate::app::library_paths::{LibraryRootAvailability, apply_and_persist_volum
 use crate::app::load_coordinator::{
     LOAD_TICK_INTERVAL, LoadCoordinator, spawn_load_monitor_worker,
 };
-use crate::app::pass_service::{PassService, PassServicePorts, PassWorkerLevers};
+use crate::app::pass_service::{
+    PassService, PassServiceLevers, PassServicePorts, PassWorkerLevers,
+};
 use crate::app::preferences::Preferences;
 use crate::app::relocation_service::{
     RelocationWorkerInputs, Relocations, spawn_relocation_worker,
@@ -198,15 +201,15 @@ pub struct RuntimeLifecycle {
     /// reached through `Scans::cancel`, so shutdown does not depend on a
     /// front-end handle the UI may already have moved or dropped.
     scan_cancel: Arc<AtomicBool>,
-    /// The pass worker's cancel flag, held for the same reason: shutdown
-    /// aborts a pass in flight so the join below cannot outwait it.
-    pass_cancel: Arc<AtomicBool>,
+    /// The root of the cancel-token tree: the `ReplayGain` and Fidelity
+    /// service tokens are its children, and each pass run is a child of its
+    /// service token. Cancelling it at shutdown cascades to every run, so a
+    /// pass waiting for a permit or mid-list aborts promptly before the join
+    /// below.
+    root_cancel: CancelToken,
     /// The Fingerprint Pass worker's cancel flag, held for the same reason:
     /// shutdown aborts a pass in flight so the join below cannot outwait it.
     fingerprint_cancel: Arc<AtomicBool>,
-    /// The Fidelity worker's cancel flag, held for the same reason: shutdown
-    /// aborts a library-wide pass in flight so the join cannot outwait it.
-    fidelity_cancel: Arc<AtomicBool>,
     /// The shared library session, held solely for shutdown's clear of the
     /// Library Path module's installed watch pair. Clearing it there drops
     /// the filesystem watcher, which drops the event sender the forwarder is
@@ -308,12 +311,14 @@ impl RuntimeLifecycle {
         self.load_monitor.raise_stop();
 
         self.scan_cancel.store(true, Ordering::Relaxed);
-        // A pass in flight aborts at its next measurement boundary, keeping
+        // A pass in flight aborts at its next work-unit boundary, keeping
         // every batch it already committed — the same durability rule as the
-        // scan's cancellation above.
-        self.pass_cancel.store(true, Ordering::Relaxed);
+        // scan's cancellation above. The root token cascades to the
+        // `ReplayGain` and Fidelity service tokens and every run child of
+        // them, so both background passes and any interleaved targeted
+        // command abort promptly (including a permit wait).
+        self.root_cancel.cancel();
         self.fingerprint_cancel.store(true, Ordering::Relaxed);
-        self.fidelity_cancel.store(true, Ordering::Relaxed);
 
         self.volume_poll.join("volume observer poll worker");
         {
@@ -509,32 +514,32 @@ impl AppRuntime {
         let tag_edit_stop = Arc::new(AtomicBool::new(false));
         let cover_stop = Arc::new(AtomicBool::new(false));
         let pass_stop = Arc::new(AtomicBool::new(false));
-        let pass_cancel = Arc::new(AtomicBool::new(false));
         let pass_progress = Arc::new(Mutex::new((0, 0)));
         let fingerprint_stop = Arc::new(AtomicBool::new(false));
         let fingerprint_cancel = Arc::new(AtomicBool::new(false));
         let fingerprint_progress = Arc::new(Mutex::new((0, 0)));
         let fidelity_stop = Arc::new(AtomicBool::new(false));
-        let fidelity_cancel = Arc::new(AtomicBool::new(false));
         let fidelity_progress = Arc::new(Mutex::new((0, 0)));
-        // One decode lane shared by the ReplayGain, Fingerprint, and Fidelity
-        // Passes so only one library-wide decode runs at a time.
+        // The root of the cancel-token tree: shutdown cancels it to cascade
+        // through every service token and every pass run.
+        let root_cancel = CancelToken::new();
+        let pass_service_token = root_cancel.child();
+        let fidelity_service_token = root_cancel.child();
+        // The decode lane remains only for the Fingerprint Pass until it
+        // moves onto the shared work budget.
         let decode_lane = DecodeLane::new();
         let thumbnail_cache: Arc<dyn ThumbnailCache> = Arc::new(FileThumbnailCache::new()?);
-        let pass_levers = PassWorkerLevers::new(
-            Arc::clone(&pass_stop),
-            Arc::clone(&pass_cancel),
-            pass_progress,
-        );
+        let pass_levers =
+            PassServiceLevers::new(Arc::clone(&pass_stop), pass_progress, pass_service_token);
         let fingerprint_levers = PassWorkerLevers::new(
             Arc::clone(&fingerprint_stop),
             Arc::clone(&fingerprint_cancel),
             fingerprint_progress,
         );
-        let fidelity_levers = PassWorkerLevers::new(
+        let fidelity_levers = PassServiceLevers::new(
             Arc::clone(&fidelity_stop),
-            Arc::clone(&fidelity_cancel),
             fidelity_progress,
+            fidelity_service_token,
         );
         let (
             tag_edits,
@@ -557,6 +562,7 @@ impl AppRuntime {
             pass_levers,
             fingerprint_levers,
             fidelity_levers,
+            work_budget: work_budget.clone(),
             decode_lane,
             fidelity_store,
         });
@@ -716,9 +722,8 @@ impl AppRuntime {
             relocation: WorkerCell::new(Some(relocation_stop), relocation_thread),
             load_monitor: WorkerCell::new(Some(load_monitor_stop), load_monitor_thread),
             scan_cancel,
-            pass_cancel,
+            root_cancel,
             fingerprint_cancel,
-            fidelity_cancel,
             library: lifecycle_library,
         };
 
@@ -843,8 +848,8 @@ fn spawn_fs_watcher(library: Arc<Mutex<LibrarySession>>, scans: ScanService) -> 
     })
 }
 
-/// The ports, stop levers, progress cells, and shared decode lane the
-/// background service workers are built over.
+/// The ports, stop levers, progress cells, shared work budget, and shared
+/// decode lane the background service workers are built over.
 struct BackgroundServiceInputs {
     library_queries: SqliteStore,
     library_mutations: SqliteStore,
@@ -852,9 +857,10 @@ struct BackgroundServiceInputs {
     root_availability: Arc<dyn RootAvailability>,
     tag_edit_stop: Arc<AtomicBool>,
     cover_stop: Arc<AtomicBool>,
-    pass_levers: PassWorkerLevers,
+    pass_levers: PassServiceLevers,
     fingerprint_levers: PassWorkerLevers,
-    fidelity_levers: PassWorkerLevers,
+    fidelity_levers: PassServiceLevers,
+    work_budget: WorkBudget,
     decode_lane: DecodeLane,
     fidelity_store: SqliteStore,
 }
@@ -891,6 +897,7 @@ fn spawn_background_services(
         pass_levers,
         fingerprint_levers,
         fidelity_levers,
+        work_budget,
         decode_lane,
         fidelity_store,
     } = inputs;
@@ -926,15 +933,17 @@ fn spawn_background_services(
     let cover = thread::spawn(move || cover_worker.run());
 
     // The `ReplayGain` Pass worker: the use case over the real analyzer
-    // (decode + `ebur128`) and the store, on its own thread with its own stop
-    // lever and cancel flag.
+    // (decode + `ebur128`) and the store, on its own thread. Background
+    // commands analyze Tracks in parallel under the shared work budget and
+    // yield to targeted Track commands; the worker's run tokens are children
+    // of the root cancel token.
     let (passes, pass_worker) = PassService::new(
         PassServicePorts {
             analyzer: Box::new(Ebur128LoudnessAnalyzer::new()),
             queries: Box::new(library_queries.clone()),
             mutations: Box::new(library_mutations.clone()),
-            decode_lane: decode_lane.clone(),
             root_availability: Arc::clone(&root_availability),
+            work_budget: work_budget.clone(),
         },
         pass_levers,
     );
@@ -943,16 +952,17 @@ fn spawn_background_services(
     // The Fidelity Pass worker: the use case over the real analyzer (decode
     // + `ebur128` + streamed `realfft`), the real filesystem source-stamp
     // reader, the shared Library query handle, and the shared store handle's
-    // Fidelity port, on its own thread. A library-wide command takes the
-    // shared decode lane; a targeted Track command does not.
+    // Fidelity port, on its own thread. A library-wide command analyzes in
+    // parallel under the shared work budget and yields to targeted Track
+    // commands.
     let (fidelity_service, fidelity_worker) = FidelityPassService::new(
         FidelityServicePorts {
             analyzer: Box::new(SymphoniaFidelityAnalyzer::new()),
             source_stamps: Box::new(FileSourceStamps::new()),
             queries: Box::new(library_queries.clone()),
             fidelity_store: Box::new(fidelity_store),
-            decode_lane: decode_lane.clone(),
             root_availability: Arc::clone(&root_availability),
+            work_budget: work_budget.clone(),
         },
         fidelity_levers,
     );
@@ -961,8 +971,8 @@ fn spawn_background_services(
     // The Fingerprint Pass worker: the use case over the real fingerprinter
     // (`chromaprint-next` behind `AudioFingerprinter`), the store's Library
     // and fingerprint ports, on its own thread with its own stop lever and
-    // cancel flag, sharing the decode lane with the ReplayGain and Fidelity
-    // Passes. A clone
+    // cancel flag. It still uses the decode lane until it moves onto the
+    // shared work budget. A clone
     // of the same store handle supplies the bounded vacuum and checkpoint
     // maintenance the per-path clear command drives.
     let store_maintenance = library_mutations.clone();

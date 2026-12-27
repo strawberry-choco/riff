@@ -19,15 +19,16 @@ use crossbeam_channel::unbounded;
 use riff_backend::app::fidelity_service::{
     FidelityPassService, FidelityService, FidelityServicePorts,
 };
-use riff_backend::app::pass_service::PassWorkerLevers;
+use riff_backend::app::pass_service::PassServiceLevers;
 use riff_infra::store::SqliteStore;
-use riff_library::app::decode_lane::DecodeLane;
+use riff_library::app::cancel_token::CancelToken;
 use riff_library::app::errors::LibraryError;
 use riff_library::app::fidelity::FIDELITY_ANALYSIS_VERSION;
 use riff_library::app::fidelity_pass::{FidelityCommand, FidelityReport};
 use riff_library::app::traits::{
     FidelityAnalyzer, FidelitySourceStamps, SourceStamp, TrackAnalysis,
 };
+use riff_library::app::work_budget::{LoadProfile, WorkBudget};
 use riff_persistence::fidelity::{AudioCodec, FidelityFacts, FidelityStatus, IntegrityOutcome};
 use riff_persistence::store::{
     FidelityStamp, FidelityStore, LibraryMutationStore, LibraryQueryStore, StoreChanged,
@@ -144,7 +145,6 @@ fn a_real_sqlite_library_pass_writes_rows_and_bumps_only_the_fidelity_generation
     let fidelity_before = fidelity_generation.current();
 
     let stop = Arc::new(AtomicBool::new(false));
-    let cancel = Arc::new(AtomicBool::new(false));
     let progress = Arc::new(Mutex::new((0, 0)));
     let (analyzer, _calls) = ImmediateAnalyzer::new();
     let (service, worker) = FidelityPassService::new(
@@ -153,10 +153,10 @@ fn a_real_sqlite_library_pass_writes_rows_and_bumps_only_the_fidelity_generation
             source_stamps: Box::new(FixedStamps),
             queries: Box::new(store.clone()),
             fidelity_store: Box::new(store.clone()),
-            decode_lane: DecodeLane::new(),
             root_availability: Arc::new(riff_library::test_support::AlwaysAvailable),
+            work_budget: WorkBudget::with_cores(LoadProfile::Light, 1),
         },
-        PassWorkerLevers::new(Arc::clone(&stop), Arc::clone(&cancel), progress),
+        PassServiceLevers::new(Arc::clone(&stop), progress, CancelToken::new()),
     );
     let handle: JoinHandle<()> = thread::spawn(move || worker.run());
     service.submit(FidelityCommand::LibraryWide { force: false });

@@ -23,3 +23,6 @@ tool = ["dep:ast-grep", "dep:cargo-strata"]
 name = "riff-arch"
 path = "src/main.rs"
 required-features = ["tool"]
+
+[lints.rust]
+unsafe_code = "deny"

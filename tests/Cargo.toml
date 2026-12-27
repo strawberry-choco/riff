@@ -68,3 +68,8 @@ tempfile = "3.8"
 crossbeam-channel = "0.5"
 serde_json = "1"
 
+# No pedantic inheritance (see the header), but the crate still may not use
+# `unsafe`.
+[lints.rust]
+unsafe_code = "deny"
+

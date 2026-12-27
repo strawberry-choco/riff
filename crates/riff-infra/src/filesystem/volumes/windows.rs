@@ -153,6 +153,8 @@ fn canonical_volume_guid_path(raw: &str) -> Option<String> {
 
 #[cfg(target_os = "windows")]
 mod native {
+    #![allow(unsafe_code)]
+
     use std::ffi::OsStr;
     use std::os::windows::ffi::OsStrExt;
     use std::path::PathBuf;

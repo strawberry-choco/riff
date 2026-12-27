@@ -88,6 +88,9 @@ nsh-platform-windows.workspace = true
 # Mirrors the workspace lints (Cargo forbids mixing `workspace = true` with
 # crate overrides) plus the frontend panic lints: the GUI must not panic on a
 # recoverable error. Test code is exempted at the crate roots and test files.
+[lints.rust]
+unsafe_code = "deny"
+
 [lints.clippy]
 pedantic = { level = "warn", priority = -1 }
 nursery = { level = "allow", priority = -1 }

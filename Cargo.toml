@@ -124,6 +124,14 @@ strip = true
 [profile.dev]
 opt-level = 1
 
+[workspace.lints.rust]
+# `deny`, not `forbid`: the two native leaves that still need `unsafe`
+# (`riff-infra`'s Win32 volume observer and `riff-backend`'s perf example)
+# scope an `allow(unsafe_code)` to their own module. Every other crate root
+# carries `#![forbid(unsafe_code)]`, which strata enforces, and that `forbid`
+# cannot be overridden. See docs/technical/architecture.md.
+unsafe_code = "deny"
+
 [workspace.lints.clippy]
 pedantic = { level = "warn", priority = -1 }
 nursery = { level = "allow", priority = -1 }

@@ -117,9 +117,13 @@ rusqlite = { version = "0.44.0", features = ["hooks"] }
 
 # Cargo cannot combine `workspace = true` with crate-local overrides, so the
 # workspace lint table is mirrored here verbatim with one addition:
-# `undocumented_unsafe_blocks` is enabled for this adapter crate only (it is
-# the sole crate allowed to contain `unsafe`). Keep the mirrored entries in
-# sync with `[workspace.lints]` in the root manifest.
+# `undocumented_unsafe_blocks` is enabled for this adapter crate only (the
+# perf example's own `allow` covers that example; everywhere else in the
+# workspace `unsafe` is denied). Keep the mirrored entries in sync with
+# `[workspace.lints]` in the root manifest.
+[lints.rust]
+unsafe_code = "deny"
+
 [lints.clippy]
 pedantic = { level = "warn", priority = -1 }
 nursery = { level = "allow", priority = -1 }

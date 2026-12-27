@@ -168,6 +168,10 @@ There is no DI container. `composition.rs` performs manual constructor injection
 
 All thread-to-thread communication uses `crossbeam_channel`. See [./threading-model.md](./threading-model.md) for the full thread inventory and constraints.
 
+### Unsafe code
+
+`unsafe_code` is `deny` at the workspace level (`[workspace.lints.rust]`), and the four capability crates (`riff-persistence`, `riff-library`, `riff-playback`, `riff-backend`) plus `riff-gui-nsh` also carry `#![forbid(unsafe_code)]` at their root, which `strata.toml` enforces; `riff-tests` and `tools/arch` inherit the deny only. `riff-infra` is the one crate allowed `unsafe`, because two native leaves cannot be written without it: the Win32 volume observer (`filesystem/volumes/windows.rs`, `#[cfg(target_os = "windows")] mod native`, with a module-scoped `#![allow(unsafe_code)]`) and the `perf` example's process-resource capture (`examples/perf/resources.rs`, with a file-scoped `#![allow(unsafe_code)]`). Both allows are scoped to their leaf on purpose; `unsafe-ratchet.json` pins `riff-infra`'s counted `unsafe` sites in `src/` at 10, so the Win32 leaf can neither grow nor shrink without an explicit ratchet edit. New `unsafe` belongs in neither crate unless a port cannot express the OS call.
+
 ### Error propagation
 
 - Errors are typed per owner: `StoreError` in `riff-persistence`, `LibraryError` in `riff-library`, `PlaybackError` in `riff-playback` — each defined with `thiserror`, string-based so adapters can map into whichever port's error they answer. Fidelity decode, metadata and inspection failures are `LibraryError::Fidelity` carrying the path and reason; the targeted pass stores a `Failed` Passport row with that reason instead of propagating it to the UI.

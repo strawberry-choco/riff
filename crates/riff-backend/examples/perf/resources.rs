@@ -3,6 +3,10 @@
 //! The operating system keeps the peak counters, so each platform reads its
 //! own peak instead of sampling from a helper thread.
 
+// The platform snapshots below are raw OS counters (Win32 process times,
+// `sysconf`/`getrusage`); each `unsafe` block carries its own SAFETY note.
+#![allow(unsafe_code)]
+
 use crate::model::ProcessResources;
 use std::time::Instant;
 

@@ -19,19 +19,10 @@ const CHUNK_SLACK_SAMPLES: usize = 4096;
 /// dead (device gone) while the ring is full.
 const WRITE_TIMEOUT: Duration = Duration::from_millis(500);
 
-/// Wrapper to make `cpal::Stream` Send-safe.
-/// `cpal::Stream` is !Send on some platforms, but in practice it is safe
-/// to send across threads as long as it is only dropped on the creating thread.
-/// We ensure this by only using it on the dedicated audio thread.
-struct SendStream(Option<cpal::Stream>);
-// SAFETY: `SendStream` is only ever used and dropped on the dedicated audio
-// thread that created it, so sending the handle across threads is sound.
-unsafe impl Send for SendStream {}
-
 pub struct CpalAudioOutput {
     host: cpal::Host,
     device: Option<cpal::Device>,
-    stream: SendStream,
+    stream: Option<cpal::Stream>,
     sample_rate: u32,
     /// The sample rate the cpal stream was ACTUALLY built with (Task 4.1).
     /// On Windows WASAPI shared mode the device often locks to its default
@@ -66,7 +57,7 @@ impl CpalAudioOutput {
         Self {
             host: cpal::default_host(),
             device: None,
-            stream: SendStream(None),
+            stream: None,
             sample_rate: 44100,
             effective_sample_rate: 44100,
             channels: 2,
@@ -389,7 +380,7 @@ impl riff_playback::infra::ports::AudioOutput for CpalAudioOutput {
             .map_err(|e| PlaybackError::AudioOutput(format!("Play error: {e}")))
             .map_err(wrap_as_port_error)?;
 
-        self.stream = SendStream(Some(stream));
+        self.stream = Some(stream);
         Ok(())
     }
 
@@ -403,13 +394,13 @@ impl riff_playback::infra::ports::AudioOutput for CpalAudioOutput {
     }
 
     fn stop(&mut self) {
-        if let Some(ref stream) = self.stream.0 {
+        if let Some(ref stream) = self.stream {
             let _ = stream.pause();
         }
         // Dropping the stream joins the callback and drops the consumer half
         // parked inside its closure. Any samples left in the ring are
         // discarded when the next session's `initialize` builds a fresh ring.
-        self.stream = SendStream(None);
+        self.stream = None;
     }
 
     fn set_volume(&mut self, volume: f32) {
@@ -615,10 +606,10 @@ mod port_surface_tests {
         let mut output = CpalAudioOutput::new();
 
         AudioOutput::stop(&mut output);
-        assert!(output.stream.0.is_none(), "there is no stream to tear down");
+        assert!(output.stream.is_none(), "there is no stream to tear down");
 
         AudioOutput::stop(&mut output);
-        assert!(output.stream.0.is_none(), "and stopping again is safe");
+        assert!(output.stream.is_none(), "and stopping again is safe");
 
         // A producer half stands in for the ring a session installs.
         let (producer, _consumer) = HeapRb::<f32>::new(16).split();
@@ -671,12 +662,12 @@ mod port_surface_tests {
         // exactly it: an accepted start's stream, or nothing at all.
         if first_accepted {
             assert!(
-                output.stream.0.is_some(),
+                output.stream.is_some(),
                 "an accepted start leaves its stream held"
             );
         } else {
             assert!(
-                output.stream.0.is_none(),
+                output.stream.is_none(),
                 "a refused start leaves no stream behind"
             );
         }

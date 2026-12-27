@@ -488,7 +488,7 @@ pub(crate) fn watcher_paths() -> (LibraryPaths, mocks::MockFilesystemWatch, Scan
         riff_library::app::cancel_token::CancelToken::new(),
         riff_library::app::work_budget::WorkBudget::default(),
         inert_stop_flag(),
-        move |_path, _cancel| Vec::new(),
+        move |_path, _cancel, _budget| Vec::new(),
     );
     // Keep the worker's request receiver alive without running the worker: the
     // front end clears its per-root reservation when the request channel

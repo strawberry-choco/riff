@@ -513,7 +513,8 @@ fn seed_query_fixture(dir: &Path, count: usize) -> Result<(), String> {
 pub fn walk_fixture(root: &Path, expected: usize) -> Result<Vec<PathBuf>, String> {
     let cancel = riff_library::app::cancel_token::CancelToken::new();
     let scanner = AudioFileScanner::new();
-    let paths = scanner.scan(root, &ScanOptions::default(), &cancel);
+    let budget = riff_library::app::work_budget::WorkBudget::default();
+    let paths = scanner.scan(root, &ScanOptions::default(), &cancel, &budget);
     if paths.len() != expected {
         return Err(format!(
             "fixture walk found {} files under {}, expected {expected}",

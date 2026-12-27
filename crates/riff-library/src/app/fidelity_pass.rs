@@ -208,7 +208,7 @@ impl FidelityPass {
             }
         };
 
-        let planner = PassPlanner::with_token(
+        let planner = PassPlanner::new(
             self.queries.as_ref(),
             self.root_availability.as_ref(),
             cancel,

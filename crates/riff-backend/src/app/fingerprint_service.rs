@@ -35,6 +35,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::app::MutexExt;
 use crate::app::WORKER_POLL;
+use crate::app::pass_service::{PassRunCancel, PassServiceLevers};
 use crate::app::worker_channel::{
     OutcomeReceiver, OutcomeSender, Received, WorkerChannel, WorkerEndpoint, outcome_pair,
     worker_channel,
@@ -110,104 +111,6 @@ pub trait Fingerprints: Send {
     fn poll_progress(&self) -> (usize, usize);
 }
 
-/// The control levers of the Fingerprint Pass service: the stop lever ending
-/// the worker thread, the `(done, total)` progress cell the worker writes and
-/// the front end polls, and the service's branch of the root
-/// [`CancelToken`] tree.
-#[derive(Clone)]
-pub struct FingerprintServiceLevers {
-    pub(crate) stop: Arc<AtomicBool>,
-    pub(crate) progress: Arc<Mutex<(usize, usize)>>,
-    pub(crate) service_token: CancelToken,
-}
-
-impl FingerprintServiceLevers {
-    /// Bundle the Fingerprint worker's `stop`, `progress`, and service token
-    /// cells.
-    #[must_use]
-    pub fn new(
-        stop: Arc<AtomicBool>,
-        progress: Arc<Mutex<(usize, usize)>>,
-        service_token: CancelToken,
-    ) -> Self {
-        Self {
-            stop,
-            progress,
-            service_token,
-        }
-    }
-}
-
-/// The pass-run cancel state shared by the front end and the worker: the
-/// active run's token (if any), how many `RunPass` commands are queued but not
-/// yet picked up, and a pending-cancel mark for those queued commands.
-///
-/// Front-end `cancel()` and a clear submission cancel the active run's token,
-/// or — when no pass is running but one is queued — arm the pending mark so
-/// the queued pass starts with a fresh token already cancelled and cannot
-/// start fresh work. A cancel with nothing queued is a no-op, so a past cancel
-/// never poisons a later pass. One lock closes the race between a cancel
-/// landing and the worker picking the queued command up.
-#[derive(Clone, Default)]
-struct PassRunCancel {
-    state: Arc<Mutex<PassRunCancelState>>,
-}
-
-#[derive(Default)]
-struct PassRunCancelState {
-    active: Option<CancelToken>,
-    queued: usize,
-    pending_cancel: bool,
-}
-
-impl PassRunCancel {
-    fn new() -> Self {
-        Self::default()
-    }
-
-    /// Front end: record one `RunPass` command submitted to the channel.
-    fn pass_submitted(&self) {
-        self.state.lock_or_recover().queued += 1;
-    }
-
-    /// Front end: cancel the running pass, or arm the pending cancel for a
-    /// queued pass. No-op when no pass is running or queued.
-    fn cancel(&self) {
-        let mut state = self.state.lock_or_recover();
-        if let Some(token) = state.active.as_ref() {
-            token.cancel();
-        } else if state.queued > 0 {
-            state.pending_cancel = true;
-        }
-    }
-
-    /// Worker: begin one pass run. The run gets a fresh child of
-    /// `service_token`; a pending cancel from before pickup cancels it
-    /// immediately so it cannot start fresh work.
-    fn begin(&self, service_token: &CancelToken) -> CancelToken {
-        let mut state = self.state.lock_or_recover();
-        state.queued = state.queued.saturating_sub(1);
-        let token = service_token.child();
-        if std::mem::take(&mut state.pending_cancel) {
-            token.cancel();
-        }
-        state.active = Some(token.clone());
-        token
-    }
-
-    /// Worker: the pass run finished; later runs start fresh.
-    fn end(&self) {
-        self.state.lock_or_recover().active = None;
-    }
-
-    /// Worker: a clear ran first. The clear only cancels the pass it
-    /// interrupted; a pass still queued behind it starts fresh, matching the
-    /// historical start-of-clear reset.
-    fn clear_pending(&self) {
-        self.state.lock_or_recover().pending_cancel = false;
-    }
-}
-
 /// The [`Fingerprints`] front end over the channels the worker reads.
 #[derive(Clone)]
 pub struct FingerprintService {
@@ -244,7 +147,7 @@ impl Fingerprints for FingerprintService {
     fn submit(&self, command: FingerprintCommand) {
         let is_clear = matches!(command, FingerprintCommand::ClearAnalysis { .. });
         if !is_clear {
-            self.pass_cancel.pass_submitted();
+            self.pass_cancel.submitted();
         }
         self.channel.submit(command);
         if is_clear {
@@ -285,7 +188,7 @@ impl FingerprintService {
     /// their background permits from.
     pub fn new(
         ports: FingerprintServicePorts,
-        levers: FingerprintServiceLevers,
+        levers: PassServiceLevers,
     ) -> (Self, FingerprintWorker) {
         Self::with_source_stamp(ports, levers, Box::new(file_source_stamp))
     }
@@ -294,7 +197,7 @@ impl FingerprintService {
     /// simulate changed or vanishing files without touching the filesystem.
     fn with_source_stamp(
         ports: FingerprintServicePorts,
-        levers: FingerprintServiceLevers,
+        levers: PassServiceLevers,
         source_stamp: SourceStampFn,
     ) -> (Self, FingerprintWorker) {
         let FingerprintServicePorts {
@@ -307,11 +210,15 @@ impl FingerprintService {
             budget,
             root_availability,
         } = ports;
-        let FingerprintServiceLevers {
+        let PassServiceLevers {
             stop,
             progress,
             service_token,
         } = levers;
+        // The service token observes the worker's stop lever: a stop raised
+        // during a permit wait (extraction or matching) reads as cancellation
+        // through the run's child token, so the wait aborts promptly.
+        service_token.observe_stop(Arc::clone(&stop));
         let (channel, endpoint) = worker_channel();
         let (clear_tx, clear_rx) = outcome_pair();
         let running = Arc::new(AtomicBool::new(false));
@@ -368,9 +275,10 @@ impl FingerprintWorker {
     ///
     /// A waiting clear has priority over a pass that has not started (moving
     /// that pass behind the clear), and a clear that arrives during a pass
-    /// raises the shared cancel lever so the pass returns at its next Track
-    /// or candidate-batch boundary. The clear then executes serially after
-    /// the pass has returned, so no pass commit can land after it.
+    /// cancels the pass run's child `CancelToken` so the pass returns at its
+    /// next Track or candidate-batch boundary. The clear then executes
+    /// serially after the pass has returned, so no pass commit can land
+    /// after it.
     pub fn run(self) {
         let Self {
             endpoint,
@@ -935,7 +843,7 @@ mod tests {
                 budget,
                 root_availability: Arc::new(riff_library::test_support::AlwaysAvailable),
             },
-            FingerprintServiceLevers::new(
+            PassServiceLevers::new(
                 Arc::clone(&stop),
                 Arc::clone(&progress),
                 service_token.clone(),
@@ -1387,6 +1295,42 @@ mod tests {
         );
         assert!(mutations.match_batches().is_empty());
         wired.shutdown();
+    }
+
+    /// A stop raised on the worker lever alone (no token cancelled) aborts a
+    /// matching permit wait promptly, joins the worker, and commits nothing.
+    #[test]
+    fn matching_permit_wait_aborts_promptly_on_the_stop_lever_alone() {
+        let (wired, mutations) = pending_match_service(zero_permit_budget());
+        wired.service.submit(FingerprintCommand::RunPass);
+        wait_until_running(&wired.service);
+        thread::sleep(Duration::from_millis(50));
+        assert!(mutations.match_batches().is_empty());
+
+        let started = Instant::now();
+        let handle = wired.handle;
+        wired.stop.store(true, Ordering::Relaxed);
+        handle
+            .expect("worker handle")
+            .join()
+            .expect("the worker joins promptly after stop");
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "stop alone aborted the permit wait promptly"
+        );
+        assert!(
+            mutations.match_batches().is_empty(),
+            "no match batch was invented for the stopped wait"
+        );
+        let report = wired
+            .service
+            .poll()
+            .expect("the stopped waiting pass publishes its cancelled report");
+        assert!(
+            report.cancelled,
+            "the stopped waiting pass reports cancelled, not a fresh complete"
+        );
+        assert_eq!(report.fingerprinted, 0, "it performed no work");
     }
 
     /// Cancelling the service stop token cascades to the active run token and

@@ -787,6 +787,12 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
     let scan_outcomes = rt.scans.poll();
     let had_scan_outcomes = !scan_outcomes.is_empty();
     let mut start_fidelity_pass = false;
+    // Roots that might need their stale Scanning readiness reset, captured
+    // under the library lock and queried against the scan service only
+    // after the lock is dropped: repo standard forbids holding the session
+    // lock while acquiring another lock (ScanService::is_scanning locks the
+    // scan service's own active set).
+    let roots_to_check: Vec<PathBuf>;
     {
         let mut library = rt.library.lock_or_recover();
         for scan_outcome in scan_outcomes {
@@ -840,17 +846,29 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
         if had_scan_outcomes {
             sidebar_dirty = true;
         }
-        let roots: Vec<PathBuf> = library
+        roots_to_check = library
             .library_paths
             .records()
             .iter()
             .map(|record| record.last_mount_path.clone())
             .collect();
-        let mut scanning = Vec::new();
-        for root in roots {
-            if rt.scans.is_scanning(&root) {
-                scanning.push(root);
-            } else if matches!(
+    }
+    // Query each registered root's in-flight state outside the library lock,
+    // then re-lock once to reset any cancelled root's readiness to Idle and
+    // publish the scanning-roots set.
+    let mut scanning = Vec::new();
+    let mut idle_candidates = Vec::new();
+    for root in roots_to_check {
+        if rt.scans.is_scanning(&root) {
+            scanning.push(root);
+        } else {
+            idle_candidates.push(root);
+        }
+    }
+    if !idle_candidates.is_empty() {
+        let mut library = rt.library.lock_or_recover();
+        for root in idle_candidates {
+            if matches!(
                 library.library_paths.readiness(&root),
                 LibraryStatus::Scanning { .. }
             ) {
@@ -859,10 +877,10 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
                     .report_readiness(&root, LibraryStatus::Idle);
             }
         }
-        if scanning != cache.scanning_roots {
-            cache.scanning_roots = scanning;
-            outcome.scanning_roots = Some(Arc::from(cache.scanning_roots.clone()));
-        }
+    }
+    if scanning != cache.scanning_roots {
+        cache.scanning_roots = scanning;
+        outcome.scanning_roots = Some(Arc::from(cache.scanning_roots.clone()));
     }
     // A completed scan starts a library-wide pass only when the listener
     // opted in and no pass is already queued or running. Progress and

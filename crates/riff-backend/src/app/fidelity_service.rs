@@ -34,7 +34,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use crate::app::MutexExt;
 use crate::app::WORKER_POLL;
-use crate::app::pass_service::{BackgroundCancel, PassServiceLevers};
+use crate::app::pass_service::{PassRunCancel, PassServiceLevers};
 use crate::app::worker_channel::{
     Received, WorkerChannel, WorkerEndpoint, Workflow, worker_channel,
 };
@@ -47,8 +47,9 @@ pub trait FidelityService: Send + Sync {
     /// queue.
     fn submit(&self, command: FidelityCommand);
 
-    /// Ask the running library-wide pass to stop at its next boundary. Sets
-    /// only the Fidelity cancel flag; the `ReplayGain` pass is untouched.
+    /// Ask the running library-wide pass to stop at its next boundary.
+    /// Cancels only the Fidelity background run's child `CancelToken`; the
+    /// `ReplayGain` pass is untouched.
     fn cancel(&self);
 
     /// Whether a command is currently queued or running.
@@ -86,7 +87,7 @@ pub struct FidelityPassService {
     outstanding: Arc<AtomicUsize>,
     library_wide_active: Arc<AtomicBool>,
     progress: Arc<Mutex<(usize, usize)>>,
-    background_cancel: BackgroundCancel,
+    background_cancel: PassRunCancel,
 }
 
 impl FidelityService for FidelityPassService {
@@ -97,7 +98,7 @@ impl FidelityService for FidelityPassService {
         }
         self.outstanding.fetch_add(1, Ordering::SeqCst);
         if library_wide {
-            self.background_cancel.background_submitted();
+            self.background_cancel.submitted();
         }
         if !self.channel.submit_checked(command) {
             self.outstanding.fetch_sub(1, Ordering::SeqCst);
@@ -146,10 +147,14 @@ impl FidelityPassService {
             progress,
             service_token,
         } = levers;
+        // The service token observes the worker's stop lever: a stop raised
+        // during a permit wait reads as cancellation through the run's child
+        // token, so the wait aborts promptly instead of waiting for the join.
+        service_token.observe_stop(Arc::clone(&stop));
         let (channel, endpoint) = worker_channel();
         let outstanding = Arc::new(AtomicUsize::new(0));
         let library_wide_active = Arc::new(AtomicBool::new(false));
-        let background_cancel = BackgroundCancel::new();
+        let background_cancel = PassRunCancel::new();
         (
             Self {
                 channel,
@@ -190,7 +195,7 @@ pub struct FidelityPassWorker {
     stop: Arc<AtomicBool>,
     service_token: CancelToken,
     budget: WorkBudget,
-    background_cancel: BackgroundCancel,
+    background_cancel: PassRunCancel,
     pass: FidelityPass,
 }
 
@@ -221,6 +226,7 @@ impl FidelityPassWorker {
             background_cancel,
             pass,
             background_queue: VecDeque::new(),
+            interactive_queue: VecDeque::new(),
         };
         loop {
             if core.stop.load(Ordering::Relaxed) {
@@ -235,6 +241,9 @@ impl FidelityPassWorker {
                 Workflow::Stop => break,
             }
         }
+        // Commands the stop lever ended are never served: release their
+        // `outstanding` slots so `is_running` cannot stick true.
+        core.abandon_queued();
     }
 }
 
@@ -249,15 +258,27 @@ struct FidelityWorkerCore {
     stop: Arc<AtomicBool>,
     service_token: CancelToken,
     budget: WorkBudget,
-    background_cancel: BackgroundCancel,
+    background_cancel: PassRunCancel,
     pass: FidelityPass,
+    /// Background commands drained during a run, served in arrival order
+    /// after it finishes.
     background_queue: VecDeque<FidelityCommand>,
+    /// Targeted Track commands drained during a run but not yet served at a
+    /// boundary. Persisted so a command drained at the last boundary, or
+    /// behind another one, still runs after the library-wide pass finishes
+    /// and its `outstanding` slot is released exactly once.
+    interactive_queue: VecDeque<TrackId>,
 }
 
 impl FidelityWorkerCore {
-    /// The next command to serve: a background command drained during the
-    /// last run first (in arrival order), then the channel.
+    /// The next command to serve: leftover targeted Track commands drained
+    /// during the last run first (so every accepted targeted command runs
+    /// promptly, FIFO), then a background command drained during the last
+    /// run (in arrival order), then the channel.
     fn next_command(&mut self) -> Option<FidelityCommand> {
+        if let Some(id) = self.interactive_queue.pop_front() {
+            return Some(FidelityCommand::Track(id));
+        }
         if let Some(command) = self.background_queue.pop_front() {
             return Some(command);
         }
@@ -278,6 +299,19 @@ impl FidelityWorkerCore {
         self.outstanding.fetch_sub(1, Ordering::SeqCst);
         if library_wide {
             self.library_wide_active.store(false, Ordering::SeqCst);
+        }
+    }
+
+    /// Release `outstanding` (and the duplicate guard) for every queued
+    /// command the worker will never serve because the stop lever ended it.
+    fn abandon_queued(&mut self) {
+        let interactive: Vec<TrackId> = self.interactive_queue.drain(..).collect();
+        let background: Vec<FidelityCommand> = self.background_queue.drain(..).collect();
+        for _ in interactive {
+            self.finish_command(false);
+        }
+        for command in background {
+            self.finish_command(matches!(command, FidelityCommand::LibraryWide { .. }));
         }
     }
 
@@ -322,13 +356,17 @@ impl FidelityWorkerCore {
         let service_token = self.service_token.clone();
         let budget = self.budget.clone();
         let outstanding = Arc::clone(&self.outstanding);
-        let mut interactive_queue: VecDeque<TrackId> = VecDeque::new();
+        // The queues live on the core so commands drained during this run
+        // survive it: `next_command` serves leftover targeted commands
+        // before the next background command.
+        let interactive_queue = &mut self.interactive_queue;
+        let background_queue = &mut self.background_queue;
         let mut boundary = |pass: &FidelityPass, pause: &WorkPause| {
             while let Some(next) = endpoint.try_request() {
                 match next {
                     FidelityCommand::Track(id) => interactive_queue.push_back(id),
                     other @ FidelityCommand::LibraryWide { .. } => {
-                        self.background_queue.push_back(other);
+                        background_queue.push_back(other);
                     }
                 }
             }

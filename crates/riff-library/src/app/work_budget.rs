@@ -12,8 +12,9 @@
 //! follow arrival order, so a long pass cannot starve a scan or another pass.
 //! Lowering the effective ceiling never revokes a held permit; new
 //! acquisitions wait until enough permits are free. Every wait checks the
-//! caller's [`CancelToken`] and returns [`PermitError::Cancelled`] promptly,
-//! leaving the queue without consuming a permit.
+//! caller's [`CancelToken`] — and, where the caller has one, the stop lever
+//! — and returns [`PermitError::Cancelled`] promptly, leaving the queue
+//! without consuming a permit.
 //!
 //! Playback never receives a budget or a permit.
 
@@ -33,7 +34,8 @@ use std::thread;
 /// Why a permit acquisition ended without a permit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PermitError {
-    /// The caller's [`CancelToken`] was cancelled while waiting.
+    /// The caller's [`CancelToken`] was cancelled (or a stop lever was
+    /// raised) while waiting.
     Cancelled,
 }
 
@@ -185,11 +187,12 @@ impl WorkBudget {
     /// class, restoring the normal class afterwards when Background was
     /// requested. The restore runs on unwind too.
     ///
-    /// Used for a background-only phase on a reused coordinator thread (the
-    /// Fingerprint match run); fresh scoped workers use
-    /// [`Self::apply_thread_qos`] instead and never need a restore. On Linux,
-    /// raising a nice value back is privileged, so the restore is best-effort
-    /// there and the adapter treats the kernel's refusal as a no-op.
+    /// Scoped background workers use [`Self::apply_thread_qos`] when they
+    /// start each work unit and never need a restore; this helper remains
+    /// for a dedicated background-only phase on a thread that must return to
+    /// the normal class afterwards. On Linux, raising a nice value back is
+    /// privileged, so the restore is best-effort there and the adapter treats
+    /// the kernel's refusal as a no-op.
     pub fn run_with_thread_qos<T>(&self, work: impl FnOnce() -> T) -> T {
         let class = self.thread_qos_class();
         self.thread_qos.apply(class);
@@ -200,6 +203,24 @@ impl WorkBudget {
             qos: self.thread_qos.as_ref(),
         };
         work()
+    }
+
+    /// Re-evaluate the live profile's scheduling class for the calling
+    /// background worker thread: a fresh thread (`last == None`) always
+    /// records its starting class once, and a later call requests the class
+    /// only when it changed since `last`; returns the class now in effect.
+    ///
+    /// Background worker threads call this at thread start and when they
+    /// start each work unit so a profile change takes effect while work is
+    /// running without flooding the adapter with duplicate requests.
+    #[must_use]
+    pub fn refresh_thread_qos(&self, last: Option<ThreadQosClass>) -> ThreadQosClass {
+        let class = self.thread_qos_class();
+        if last == Some(class) {
+            return class;
+        }
+        self.thread_qos.apply(class);
+        class
     }
 
     /// Replace the live profile and wake every waiter.
@@ -252,6 +273,10 @@ impl WorkBudget {
     }
 
     /// Take one background permit, waiting in arrival order.
+    ///
+    /// Every wait checks the caller's token on each bounded wait slice, so a
+    /// cancelled token (including a service token that observes its worker's
+    /// stop lever) aborts the wait promptly.
     ///
     /// # Errors
     ///

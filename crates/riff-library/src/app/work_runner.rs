@@ -146,9 +146,9 @@ where
             let sender = sender.clone();
             let worker_cancel = run_cancel.clone();
             scope.spawn(move || {
-                // Dedicated background worker: request the live profile's OS
-                // scheduling class once for this thread's whole lifetime.
-                budget.apply_thread_qos();
+                // Dedicated background worker: re-evaluate the live profile's
+                // OS scheduling class as each work item starts, so a profile
+                // change takes effect while the run is in flight.
                 worker_loop(
                     items,
                     budget,
@@ -260,6 +260,7 @@ fn worker_loop<T, R, W>(
     W: Fn(&T) -> R + Send + Sync,
 {
     let mut claimed: Option<usize> = None;
+    let mut applied_qos: Option<crate::infra::ports::ThreadQosClass> = None;
     loop {
         if stopped.load(Ordering::Acquire) || cancel.is_cancelled() {
             break;
@@ -295,6 +296,7 @@ fn worker_loop<T, R, W>(
             thread::sleep(WORKER_POLL);
             continue;
         }
+        applied_qos = Some(budget.refresh_thread_qos(applied_qos));
         let result = work(&items[index]);
         drop(permit);
         if sender.send((index, result)).is_err() {
@@ -1240,10 +1242,9 @@ mod tests {
             assert_eq!(results, vec![10, 20]);
 
             let calls = recording.calls();
-            assert_eq!(
-                calls.len(),
-                2,
-                "{profile:?}: each of the two scoped workers requests a class once"
+            assert!(
+                !calls.is_empty(),
+                "{profile:?}: the scoped workers record their class: {calls:?}"
             );
             assert!(
                 calls.iter().all(|(_, class)| *class == expected),
@@ -1254,6 +1255,67 @@ mod tests {
                 calls.iter().all(|(worker, _)| *worker != coordinator),
                 "{profile:?}: the coordinator thread never requests a worker class"
             );
+            // Each worker records its starting class once and only requests
+            // again when the live profile's class changes: one or two items
+            // per worker is at most one call per thread.
+            let distinct_threads: std::collections::HashSet<_> =
+                calls.iter().map(|(thread, _)| *thread).collect();
+            assert_eq!(
+                calls.len(),
+                distinct_threads.len(),
+                "{profile:?}: unchanged per-item re-evaluations do not re-request: {calls:?}"
+            );
         }
+    }
+
+    /// Switching the live profile mid-run changes the class the runner's
+    /// workers request for their next work item: starting at Balanced
+    /// requests Background, then switching to Full requests Normal for the
+    /// remaining work, and each change is requested only once per thread.
+    #[test]
+    fn runner_workers_re_evaluate_thread_qos_when_the_live_profile_changes() {
+        let recording = Arc::new(RecordingThreadQos::new());
+        let budget = WorkBudget::with_cores(LoadProfile::Balanced, 1)
+            .with_thread_qos(Arc::clone(&recording));
+        let items = vec![1u32, 2, 3, 4];
+        let cancel = CancelToken::new();
+        let mut results = Vec::new();
+        let switch_budget = budget.clone();
+        let outcome = run_ordered_parallel(
+            &items,
+            &budget,
+            &cancel,
+            &mut results,
+            |item: &u32| {
+                let value = *item;
+                if value == 1 {
+                    // The first work unit runs at Background, then the
+                    // profile switches to Full while the run is in flight:
+                    // the next work unit must request Normal.
+                    switch_budget.set_profile(LoadProfile::Full);
+                }
+                value
+            },
+            |state: &mut Vec<u32>, _index: usize, result: u32| {
+                state.push(result);
+                RunControl::Continue
+            },
+            |_state: &mut Vec<u32>, _pause: &WorkPause| RunControl::Continue,
+        );
+        assert!(!outcome.cancelled);
+        assert_eq!(results.len(), 4);
+        let calls = recording.calls();
+        assert!(
+            calls
+                .iter()
+                .any(|(_, class)| *class == ThreadQosClass::Background),
+            "the thread started at Background below Full: {calls:?}"
+        );
+        assert!(
+            calls
+                .iter()
+                .any(|(_, class)| *class == ThreadQosClass::Normal),
+            "the profile change to Full reached the running worker: {calls:?}"
+        );
     }
 }

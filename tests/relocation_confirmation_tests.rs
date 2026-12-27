@@ -280,7 +280,7 @@ fn inert_scans(store: &SqliteStore) -> ScanService {
         riff_library::app::cancel_token::CancelToken::new(),
         riff_library::app::work_budget::WorkBudget::default(),
         crate::inert_stop_flag(),
-        |_, _| Vec::new(),
+        |_, _, _| Vec::new(),
     );
     scans
 }
@@ -1888,7 +1888,7 @@ fn scan_after_confirmed_relocation_finds_the_moved_track_without_duplicates() {
         riff_library::app::cancel_token::CancelToken::new(),
         riff_library::app::work_budget::WorkBudget::default(),
         Arc::clone(&stop),
-        move |_path, _cancel| vec![new_path.clone()],
+        move |_path, _cancel, _budget| vec![new_path.clone()],
     );
     let scan_thread = std::thread::spawn(move || worker.run());
     scans.request_manual(PathBuf::from(NEW_ROOT));
@@ -2142,7 +2142,7 @@ pub(crate) fn RelocationProbeApp() -> impl IntoElement {
         riff_library::app::cancel_token::CancelToken::new(),
         riff_library::app::work_budget::WorkBudget::default(),
         crate::inert_stop_flag(),
-        |_, _| Vec::new(),
+        |_, _, _| Vec::new(),
     );
     let seeded = Settings {
         library_path_records: vec![probe_record(), probe_local_record()],

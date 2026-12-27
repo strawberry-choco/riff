@@ -23,10 +23,12 @@ use std::time::Duration;
 use nsh_core::Checked;
 use nsh_core::prelude::*;
 use riff_backend::app::MutexExt;
+use riff_backend::domain::messages::ComponentsKey;
 use riff_backend::domain::{PlaylistId, Track, TrackId};
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
+use crate::i18n::tr;
 use crate::shell::{Focus, Slot};
 use crate::theme::icons::{Icon, bound_icon};
 use crate::theme::motion::MotionWash;
@@ -84,9 +86,11 @@ impl TrackRowView {
         Self {
             index,
             id: track.id.clone(),
-            title: track.metadata.display_title(&track.file_path),
-            artist: track.metadata.display_artist(),
-            album: track.metadata.display_album().into_owned(),
+            title: crate::model::render_text_or_key(
+                track.metadata.display_title_or_key(&track.file_path),
+            ),
+            artist: crate::model::render_text_or_key(track.metadata.display_artist_or_key()),
+            album: crate::model::render_text_or_key(track.metadata.display_album_or_key()),
             track_number: track.metadata.track_number,
             duration: track.duration,
             favorite: track.favorite,
@@ -570,6 +574,16 @@ where
 /// states it paints. The heart stays its own checkable stop, so a reader
 /// hears the row as one line and then the control that changes it.
 fn composed_label(row: &TrackRowView, mode: RowMode, playing: bool) -> String {
+    composed_label_with(row, mode, playing, tr)
+}
+
+/// [`composed_label`] rendering state words through an explicit lookup.
+fn composed_label_with(
+    row: &TrackRowView,
+    mode: RowMode,
+    playing: bool,
+    text: impl Fn(ComponentsKey) -> String,
+) -> String {
     let mut parts: Vec<String> = Vec::with_capacity(8);
     if !row.title.is_empty() {
         parts.push(row.title.clone());
@@ -591,18 +605,27 @@ fn composed_label(row: &TrackRowView, mode: RowMode, playing: bool) -> String {
     }
     parts.push(crate::components::time::duration(row.duration));
     if row.favorite {
-        parts.push("favorite".to_owned());
+        parts.push(text(ComponentsKey::TrackFavorite));
     }
     if playing {
-        parts.push("playing".to_owned());
+        parts.push(text(ComponentsKey::TrackPlaying));
     }
     if row.missing {
-        parts.push("missing".to_owned());
+        parts.push(text(ComponentsKey::TrackMissing));
     }
     if row.offline {
-        parts.push("offline".to_owned());
+        parts.push(text(ComponentsKey::TrackOffline));
     }
     parts.join(", ")
+}
+
+/// [`composed_label`] in an explicit locale, for unit tests without a
+/// reactive runtime.
+#[cfg(test)]
+fn composed_label_in(locale: &str, row: &TrackRowView, mode: RowMode, playing: bool) -> String {
+    composed_label_with(row, mode, playing, |key| {
+        crate::i18n::tr_in(locale, key, &[])
+    })
 }
 
 /// The row's tail: the missing marker, the playing marker, the duration.
@@ -714,11 +737,11 @@ fn favorite_cell(
         .justify_center()
         .test_id("row-favorite")
         .label(move || {
-            if label_facts().favorite {
-                "Favorited"
+            tr(if label_facts().favorite {
+                ComponentsKey::TrackFavorited
             } else {
-                "Favorite"
-            }
+                ComponentsKey::TrackFavoriteLabel
+            })
         })
         .accessibility_state(move || AccessibilityState {
             checked: Some(if state_facts().favorite {
@@ -760,7 +783,7 @@ fn favorite_cell(
 /// The missing marker: the egui playlist-entry row's `(missing)` suffix, as
 /// its own muted label.
 fn missing_marker(palette: Signal<crate::theme::Palette>) -> impl IntoElement {
-    text("(missing)")
+    text(tr(ComponentsKey::TrackMissingMarker))
         .role_label()
         .text_color(move || palette.get().ink_3)
         .test_id("row-missing")
@@ -769,7 +792,7 @@ fn missing_marker(palette: Signal<crate::theme::Palette>) -> impl IntoElement {
 /// The offline marker: a compact label naming why a Track cannot play right
 /// now (its Library Path volume is not connected).
 fn offline_marker(palette: Signal<crate::theme::Palette>) -> impl IntoElement {
-    text("Offline")
+    text(tr(ComponentsKey::TrackOfflineMarker))
         .role_label()
         .text_color(move || palette.get().ink_3)
         .test_id("track-offline")
@@ -860,16 +883,20 @@ mod tests {
         let mut row = view_at(0, None);
         row.favorite = true;
         assert_eq!(
-            composed_label(&row, RowMode::Library, true),
+            composed_label_in("en", &row, RowMode::Library, true),
             "A Track, An Artist, An Album, 3:21, favorite, playing"
+        );
+        assert_eq!(
+            composed_label_in("pl", &row, RowMode::Library, true),
+            "A Track, An Artist, An Album, 3:21, ulubiony, odtwarzany"
         );
         row.missing = true;
         assert_eq!(
-            composed_label(&row, RowMode::Library, false),
+            composed_label_in("en", &row, RowMode::Library, false),
             "A Track, An Artist, An Album, 3:21, favorite, missing"
         );
         assert_eq!(
-            composed_label(&TrackRowView::blank(0), RowMode::Library, false),
+            composed_label_in("en", &TrackRowView::blank(0), RowMode::Library, false),
             "-"
         );
     }
@@ -879,7 +906,7 @@ mod tests {
         let row = view_at(0, None);
         assert_eq!(row.format, "WAV");
         assert_eq!(
-            composed_label(&row, RowMode::Duplicate, false),
+            composed_label_in("en", &row, RowMode::Duplicate, false),
             "A Track, /music/0.wav, WAV, 3:21"
         );
         assert_eq!(RowMode::Duplicate.number(&row), "");

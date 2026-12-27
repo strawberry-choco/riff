@@ -20,10 +20,10 @@ use riff_backend::app::state::{
 use riff_backend::app::store::{FidelityCoverage, LibraryPathKind, SortDirection};
 use riff_backend::app::traits::{ReplayGainTags, TagEdit};
 use riff_backend::app::views::{DuplicateCoverage, DuplicateGroupView, SessionViews};
-use riff_backend::domain::messages::CommonKey;
+use riff_backend::domain::messages::{CommonKey, Key, ModelKey, TextOrKey};
 use riff_backend::domain::{Album, PlaylistId, SmartPlaylistKind, Track, TrackId};
 
-use crate::i18n::{tr, tr_plural};
+use crate::i18n::{tr, tr_args, tr_plural};
 use crate::theme::icons::Icon;
 
 /// One playback snapshot, exactly the plan's lines 200-213.
@@ -140,7 +140,7 @@ pub struct PlaylistRow {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TabSpec {
     pub id: &'static str,
-    pub label: &'static str,
+    pub label: ModelKey,
     pub test_id: &'static str,
     pub icon: Icon,
 }
@@ -176,37 +176,37 @@ impl LeftTab {
         match self {
             Self::Library => TabSpec {
                 id: "library",
-                label: "Library",
+                label: ModelKey::TabLibrary,
                 test_id: "rail-tab-library",
                 icon: Icon::Library,
             },
             Self::SmartLists => TabSpec {
                 id: "smart_lists",
-                label: "Smart Lists",
+                label: ModelKey::TabSmartLists,
                 test_id: "rail-tab-smart-lists",
                 icon: Icon::Sparkles,
             },
             Self::Playlists => TabSpec {
                 id: "playlists",
-                label: "Playlists",
+                label: ModelKey::TabPlaylists,
                 test_id: "rail-tab-playlists",
                 icon: Icon::List,
             },
             Self::Duplicates => TabSpec {
                 id: "duplicates",
-                label: "Duplicates",
+                label: ModelKey::TabDuplicates,
                 test_id: "rail-tab-duplicates",
                 icon: Icon::Copy,
             },
             Self::Flagged => TabSpec {
                 id: "flagged",
-                label: "Flagged Tracks",
+                label: ModelKey::TabFlagged,
                 test_id: "rail-tab-flagged-tracks",
                 icon: Icon::TriangleAlert,
             },
             Self::Settings => TabSpec {
                 id: "settings",
-                label: "Settings",
+                label: ModelKey::TabSettings,
                 test_id: "rail-tab-settings",
                 icon: Icon::Settings,
             },
@@ -219,9 +219,9 @@ impl LeftTab {
         self.spec().id
     }
 
-    /// The tab's visible and accessible name.
+    /// The tab's visible and accessible name key.
     #[must_use]
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> ModelKey {
         self.spec().label
     }
 
@@ -317,13 +317,13 @@ impl RightTab {
         match self {
             Self::Properties => TabSpec {
                 id: "properties",
-                label: "Properties",
+                label: ModelKey::TabProperties,
                 test_id: "rail-tab-properties",
                 icon: Icon::Info,
             },
             Self::Fidelity => TabSpec {
                 id: "fidelity",
-                label: "Fidelity",
+                label: ModelKey::TabFidelity,
                 test_id: "rail-tab-fidelity",
                 icon: Icon::AudioLines,
             },
@@ -336,9 +336,9 @@ impl RightTab {
         self.spec().id
     }
 
-    /// The tab's visible and accessible name.
+    /// The tab's visible and accessible name key.
     #[must_use]
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> ModelKey {
         self.spec().label
     }
 
@@ -863,22 +863,59 @@ impl PartialEq for PlaylistRowView {
     }
 }
 
-/// The name a sidebar-row draft stands for, or the sentence to show instead:
-/// the trimmed text, refused when nothing is left of it (`empty` is the
-/// surface's own wording) or when a Built-in Smart Playlist already answers to
-/// it — `riff_backend::app::playlist_name`'s reason, verbatim.
+/// Why a sidebar-row name draft was refused: an empty name (the caller's own
+/// wording key) or a Built-in Smart Playlist already holding the name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NameRefusal {
+    /// The trimmed draft was empty; the key is the surface's wording.
+    Empty(ModelKey),
+    /// A Built-in Smart Playlist already answers to the name.
+    BuiltinConflict(riff_backend::app::playlist_name::BuiltinNameConflict),
+}
+
+impl NameRefusal {
+    /// Render the refusal in the active locale.
+    #[must_use]
+    pub(crate) fn render(self) -> String {
+        match self {
+            Self::Empty(key) => tr(key),
+            Self::BuiltinConflict(conflict) => {
+                tr_args(conflict.key, &[("name", tr(conflict.name_key()))])
+            }
+        }
+    }
+
+    /// [`Self::render`] in an explicit locale, for unit tests without a
+    /// reactive runtime.
+    #[cfg(test)]
+    pub(crate) fn render_in(self, locale: &str) -> String {
+        match self {
+            Self::Empty(key) => crate::i18n::tr_in(locale, key, &[]),
+            Self::BuiltinConflict(conflict) => crate::i18n::tr_in(
+                locale,
+                conflict.key,
+                &[("name", crate::i18n::tr_in(locale, conflict.name_key(), &[]))],
+            ),
+        }
+    }
+}
+
+/// The name a sidebar-row draft stands for, or the typed refusal to show
+/// instead: the trimmed text, refused when nothing is left of it (`empty` is
+/// the surface's own wording) or when a Built-in Smart Playlist already answers
+/// to it.
 ///
 /// Every gesture that names a row asks this one function: the sidebar's inline
 /// create, the playlist header's rename, and the smart-list editor's save. The
 /// store's own cross-table half of the rule sits behind the commit calls, so a
 /// caller that asks this cannot ship half a check.
-pub(crate) fn judged_name(draft: &str, empty: &str) -> Result<String, String> {
+pub(crate) fn judged_name(draft: &str, empty: ModelKey) -> Result<String, NameRefusal> {
     let name = draft.trim().to_owned();
     if name.is_empty() {
-        return Err(empty.to_owned());
+        return Err(NameRefusal::Empty(empty));
     }
     match riff_backend::app::playlist_name::builtin_smart_list_name_conflict(&name) {
-        Some(reason) => Err(reason),
+        Some(conflict) => Err(NameRefusal::BuiltinConflict(conflict)),
         None => Ok(name),
     }
 }
@@ -937,7 +974,7 @@ pub(crate) fn playlist_detail(views: &mut SessionViews, id: &PlaylistId) -> Opti
 #[derive(Debug, Clone)]
 pub struct SmartListDetail {
     pub kind: SmartPlaylistKind,
-    pub name: String,
+    pub name: Key,
     pub tracks: Arc<[Track]>,
 }
 
@@ -1020,7 +1057,7 @@ pub(crate) fn smart_list_detail(
 ) -> SmartListDetail {
     SmartListDetail {
         kind,
-        name: kind.display_name().to_owned(),
+        name: kind.display_name_key(),
         tracks: views.smart_list(kind, crate::menus::smart_list_limit(kind)),
     }
 }
@@ -1056,18 +1093,18 @@ pub struct TagDraft {
 }
 
 /// The draft field order, the one place the eleven names live.
-pub const TAG_FIELDS: [&str; 11] = [
-    "Title",
-    "Artist",
-    "Album",
-    "Album artist",
-    "Genre",
-    "Year",
-    "Track number",
-    "Track gain",
-    "Track peak",
-    "Album gain",
-    "Album peak",
+pub const TAG_FIELDS: [ModelKey; 11] = [
+    ModelKey::TagTitle,
+    ModelKey::TagArtist,
+    ModelKey::TagAlbum,
+    ModelKey::TagAlbumArtist,
+    ModelKey::TagGenre,
+    ModelKey::TagYear,
+    ModelKey::TagTrackNumber,
+    ModelKey::TagTrackGain,
+    ModelKey::TagTrackPeak,
+    ModelKey::TagAlbumGain,
+    ModelKey::TagAlbumPeak,
 ];
 
 impl TagDraft {
@@ -1170,14 +1207,14 @@ impl TagDraft {
         }
     }
 
-    /// The placeholder a field shows: `(different)` when the album
+    /// The placeholder key a field shows: `(different)` when the album
     /// disagrees, `(none)` when the value is unset.
     #[must_use]
-    pub fn placeholder(&self, index: usize) -> &'static str {
+    pub fn placeholder(&self, index: usize) -> ModelKey {
         if self.different.get(index).copied().unwrap_or(false) {
-            "(different)"
+            ModelKey::TagDifferent
         } else {
-            "(none)"
+            ModelKey::TagNone
         }
     }
 
@@ -1279,27 +1316,59 @@ pub struct LibraryPathView {
 /// pair so their wording cannot drift apart.
 #[must_use]
 fn status_wording(status: &riff_backend::app::state::LibraryStatus) -> (String, String) {
+    status_wording_with(status, tr, tr_args, |key, count| tr_plural(key, count, &[]))
+}
+
+/// [`status_wording`] rendering the keys through explicit lookups.
+fn status_wording_with(
+    status: &riff_backend::app::state::LibraryStatus,
+    text: impl Fn(ModelKey) -> String,
+    text_args: impl Fn(ModelKey, &[(&'static str, String)]) -> String,
+    counted: impl Fn(ModelKey, u64) -> String,
+) -> (String, String) {
     use riff_backend::app::state::LibraryStatus;
     match status {
-        LibraryStatus::Idle => ("Registered".to_owned(), "registered".to_owned()),
+        LibraryStatus::Idle => (
+            text(ModelKey::StatusRegistered),
+            text(ModelKey::StatusRegisteredInline),
+        ),
         LibraryStatus::Scanning { files_found } => (
-            format!("Scanning ({files_found})"),
-            format!("scanning ({files_found})"),
+            counted(ModelKey::StatusScanning, *files_found as u64),
+            counted(ModelKey::StatusScanningInline, *files_found as u64),
         ),
-        LibraryStatus::Scanned(count) => {
-            (format!("Scanned ({count})"), format!("scanned ({count})"))
-        }
+        LibraryStatus::Scanned(count) => (
+            counted(ModelKey::StatusScanned, *count as u64),
+            counted(ModelKey::StatusScannedInline, *count as u64),
+        ),
         LibraryStatus::Unavailable => (
-            "Folder unavailable".to_owned(),
-            "folder unavailable".to_owned(),
+            text(ModelKey::StatusUnavailable),
+            text(ModelKey::StatusUnavailableInline),
         ),
-        LibraryStatus::Offline => ("Not connected".to_owned(), "not connected".to_owned()),
-        LibraryStatus::PendingRelocation { candidate } => (
-            format!("Connected at a different path ({})", candidate.display()),
-            format!("connected at a different path ({})", candidate.display()),
+        LibraryStatus::Offline => (
+            text(ModelKey::StatusOffline),
+            text(ModelKey::StatusOfflineInline),
         ),
-        LibraryStatus::Conflict { detail } => (detail.clone(), format!("conflict: {detail}")),
-        LibraryStatus::Failed(reason) => (format!("Failed: {reason}"), format!("failed: {reason}")),
+        LibraryStatus::PendingRelocation { candidate } => {
+            let args = [("path", candidate.display().to_string())];
+            (
+                text_args(ModelKey::StatusPendingRelocation, &args),
+                text_args(ModelKey::StatusPendingRelocationInline, &args),
+            )
+        }
+        LibraryStatus::Conflict { detail } => (
+            detail.clone(),
+            text_args(
+                ModelKey::StatusConflictInline,
+                &[("detail", detail.clone())],
+            ),
+        ),
+        LibraryStatus::Failed(reason) => {
+            let args = [("reason", reason.clone())];
+            (
+                text_args(ModelKey::StatusFailed, &args),
+                text_args(ModelKey::StatusFailedInline, &args),
+            )
+        }
     }
 }
 
@@ -1307,19 +1376,17 @@ fn status_wording(status: &riff_backend::app::state::LibraryStatus) -> (String, 
 /// Diagnostics and the relocation preview band.
 #[must_use]
 pub fn policy_phrase(policy: riff_backend::app::traits::PathIdentityPolicy) -> String {
-    format!(
-        "{}, {}",
-        if policy.case_insensitive {
-            "case-insensitive"
-        } else {
-            "case-sensitive"
-        },
-        if policy.unicode_normalizing {
-            "unicode-normalizing"
-        } else {
-            "byte-exact unicode"
-        }
-    )
+    let case = if policy.case_insensitive {
+        tr(ModelKey::PolicyCaseInsensitive)
+    } else {
+        tr(ModelKey::PolicyCaseSensitive)
+    };
+    let unicode = if policy.unicode_normalizing {
+        tr(ModelKey::PolicyUnicodeNormalizing)
+    } else {
+        tr(ModelKey::PolicyByteExactUnicode)
+    };
+    format!("{case}, {unicode}")
 }
 
 impl LibraryPathView {
@@ -1353,18 +1420,21 @@ impl LibraryPathView {
     #[must_use]
     pub fn last_seen_line(last_seen: Option<SystemTime>, now: SystemTime) -> String {
         match last_seen {
-            None => "never seen".to_owned(),
-            Some(_) => format!("last seen {}", relative_age(last_seen, now)),
+            None => tr(ModelKey::PathNeverSeen),
+            Some(_) => tr_args(
+                ModelKey::PathLastSeen,
+                &[("age", relative_age(last_seen, now))],
+            ),
         }
     }
 
-    /// The display label of a Path Type.
+    /// The display label key of a Path Type.
     #[must_use]
-    pub fn kind_label(kind: LibraryPathKind) -> &'static str {
+    pub fn kind_label(kind: LibraryPathKind) -> ModelKey {
         match kind {
-            LibraryPathKind::Local => "Local",
-            LibraryPathKind::Removable => "Removable",
-            LibraryPathKind::Network => "Network",
+            LibraryPathKind::Local => ModelKey::PathKindLocal,
+            LibraryPathKind::Removable => ModelKey::PathKindRemovable,
+            LibraryPathKind::Network => ModelKey::PathKindNetwork,
         }
     }
 }
@@ -1516,13 +1586,13 @@ impl SettingsPage {
     ];
 
     #[must_use]
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> ModelKey {
         match self {
-            Self::Library => "Library",
-            Self::Playback => "Playback",
-            Self::Appearance => "Appearance",
-            Self::Advanced => "Advanced",
-            Self::About => "About",
+            Self::Library => ModelKey::SettingsPageLibrary,
+            Self::Playback => ModelKey::SettingsPagePlayback,
+            Self::Appearance => ModelKey::SettingsPageAppearance,
+            Self::Advanced => ModelKey::SettingsPageAdvanced,
+            Self::About => ModelKey::SettingsPageAbout,
         }
     }
 }
@@ -1544,13 +1614,26 @@ pub const APPEARANCE_MODES: [AppearanceMode; 5] = [
 
 /// The choice's Settings label.
 #[must_use]
-pub fn appearance_label(mode: AppearanceMode) -> &'static str {
+pub fn appearance_label(mode: AppearanceMode) -> ModelKey {
     match mode {
-        AppearanceMode::Dark => "Dark",
-        AppearanceMode::Light => "Light",
-        AppearanceMode::System => "System",
-        AppearanceMode::DarkHighContrast => "Dark high contrast",
-        AppearanceMode::LightHighContrast => "Light high contrast",
+        AppearanceMode::Dark => ModelKey::AppearanceDark,
+        AppearanceMode::Light => ModelKey::AppearanceLight,
+        AppearanceMode::System => ModelKey::AppearanceSystem,
+        AppearanceMode::DarkHighContrast => ModelKey::AppearanceDarkHighContrast,
+        AppearanceMode::LightHighContrast => ModelKey::AppearanceLightHighContrast,
+    }
+}
+
+/// The stable id slug for an appearance choice, used by test ids so a
+/// translated label never moves a selector.
+#[must_use]
+pub fn appearance_id(mode: AppearanceMode) -> &'static str {
+    match mode {
+        AppearanceMode::Dark => "dark",
+        AppearanceMode::Light => "light",
+        AppearanceMode::System => "system",
+        AppearanceMode::DarkHighContrast => "dark-high-contrast",
+        AppearanceMode::LightHighContrast => "light-high-contrast",
     }
 }
 
@@ -2100,6 +2183,16 @@ pub(crate) fn track_word(count: usize) -> String {
     tr_plural(CommonKey::TrackCount, count as u64, &[])
 }
 
+/// Render a backend display value: user data verbatim, a key in the active
+/// locale.
+#[must_use]
+pub(crate) fn render_text_or_key(value: TextOrKey) -> String {
+    match value {
+        TextOrKey::Text(text) => text,
+        TextOrKey::Key(key) => tr(key),
+    }
+}
+
 /// The path as a person reads it: Windows' verbatim prefixes (`\\?\` and
 /// `\\?\UNC\`) are peeled off, because they are a filesystem detail, not
 /// part of where the file lives.
@@ -2127,11 +2220,19 @@ mod tests {
         assert_eq!(RightTab::default(), RightTab::Properties);
         assert_eq!(RightTab::ALL, [RightTab::Properties, RightTab::Fidelity]);
         assert_eq!(RightTab::Properties.id(), "properties");
-        assert_eq!(RightTab::Properties.label(), "Properties");
+        assert_eq!(RightTab::Properties.label(), ModelKey::TabProperties);
+        assert_eq!(
+            crate::i18n::tr_in("en", RightTab::Properties.label(), &[]),
+            "Properties"
+        );
         assert_eq!(RightTab::Properties.test_id(), "rail-tab-properties");
         assert_eq!(RightTab::Properties.icon(), Icon::Info);
         assert_eq!(RightTab::Fidelity.id(), "fidelity");
-        assert_eq!(RightTab::Fidelity.label(), "Fidelity");
+        assert_eq!(RightTab::Fidelity.label(), ModelKey::TabFidelity);
+        assert_eq!(
+            crate::i18n::tr_in("pl", RightTab::Fidelity.label(), &[]),
+            "Wierność"
+        );
         assert_eq!(RightTab::Fidelity.test_id(), "rail-tab-fidelity");
         assert_eq!(RightTab::Fidelity.icon(), Icon::AudioLines);
         assert_eq!(RightTab::from_id("properties"), Some(RightTab::Properties));
@@ -2472,9 +2573,14 @@ mod tests {
         assert!(draft.title.is_empty(), "the title differs");
         assert!(draft.different[0], "the title is marked");
         assert!(!draft.different[1], "the artist is shared");
-        assert_eq!(draft.placeholder(0), "(different)");
+        assert_eq!(draft.placeholder(0), ModelKey::TagDifferent);
         assert_eq!(
-            draft.placeholder(1),
+            crate::i18n::tr_in("en", draft.placeholder(0), &[]),
+            "(different)"
+        );
+        assert_eq!(draft.placeholder(1), ModelKey::TagNone);
+        assert_eq!(
+            crate::i18n::tr_in("en", draft.placeholder(1), &[]),
             "(none)",
             "the field is shared but unset"
         );
@@ -2533,39 +2639,83 @@ mod tests {
         assert_eq!(edit.artist, None, "the shared artist stays out");
     }
 
+    fn status_wording_in(
+        locale: &str,
+        status: &riff_backend::app::state::LibraryStatus,
+    ) -> (String, String) {
+        status_wording_with(
+            status,
+            |key| crate::i18n::tr_in(locale, key, &[]),
+            |key, args| crate::i18n::tr_in(locale, key, args),
+            |key, count| crate::i18n::tr_plural_in(locale, key, count, &[]),
+        )
+    }
+
+    fn readiness_in(locale: &str, status: &riff_backend::app::state::LibraryStatus) -> String {
+        status_wording_in(locale, status).0
+    }
+
+    fn availability_line_in(
+        locale: &str,
+        label: &str,
+        status: &riff_backend::app::state::LibraryStatus,
+    ) -> String {
+        let label = label.trim();
+        if label.is_empty() {
+            return readiness_in(locale, status);
+        }
+        format!("{label} \u{b7} {}", status_wording_in(locale, status).1)
+    }
+
+    fn last_seen_line_in(locale: &str, last_seen: Option<SystemTime>, now: SystemTime) -> String {
+        match last_seen {
+            None => crate::i18n::tr_in(locale, ModelKey::PathNeverSeen, &[]),
+            Some(_) => crate::i18n::tr_in(
+                locale,
+                ModelKey::PathLastSeen,
+                &[("age", relative_age_in(locale, last_seen, now))],
+            ),
+        }
+    }
+
     #[test]
     fn library_path_readiness_wording_names_each_availability_state() {
         use riff_backend::app::state::LibraryStatus;
 
+        assert_eq!(readiness_in("en", &LibraryStatus::Idle), "Registered");
+        assert_eq!(readiness_in("pl", &LibraryStatus::Idle), "Zarejestrowana");
         assert_eq!(
-            LibraryPathView::readiness_of(&LibraryStatus::Idle),
-            "Registered"
-        );
-        assert_eq!(
-            LibraryPathView::readiness_of(&LibraryStatus::Unavailable),
+            readiness_in("en", &LibraryStatus::Unavailable),
             "Folder unavailable"
         );
-        assert_eq!(
-            LibraryPathView::readiness_of(&LibraryStatus::Offline),
-            "Not connected"
-        );
+        assert_eq!(readiness_in("en", &LibraryStatus::Offline), "Not connected");
         let candidate = std::path::PathBuf::from("/mnt/vacation-2");
         assert_eq!(
-            LibraryPathView::readiness_of(&LibraryStatus::PendingRelocation {
-                candidate: candidate.clone()
-            }),
+            readiness_in(
+                "en",
+                &LibraryStatus::PendingRelocation {
+                    candidate: candidate.clone()
+                }
+            ),
             format!("Connected at a different path ({})", candidate.display())
         );
         let detail = "different volume at /mnt/vacation (Other Drive)".to_owned();
         assert_eq!(
-            LibraryPathView::readiness_of(&LibraryStatus::Conflict {
-                detail: detail.clone()
-            }),
+            readiness_in(
+                "en",
+                &LibraryStatus::Conflict {
+                    detail: detail.clone()
+                }
+            ),
             detail
         );
         assert_eq!(
-            LibraryPathView::readiness_of(&LibraryStatus::Failed("disk error".to_owned())),
+            readiness_in("en", &LibraryStatus::Failed("disk error".to_owned())),
             "Failed: disk error"
+        );
+        assert_eq!(
+            readiness_in("pl", &LibraryStatus::Failed("disk error".to_owned())),
+            "Niepowodzenie: disk error"
         );
     }
 
@@ -2574,12 +2724,13 @@ mod tests {
         use riff_backend::app::state::LibraryStatus;
 
         assert_eq!(
-            LibraryPathView::availability_line("Vacation Drive", &LibraryStatus::Offline),
+            availability_line_in("en", "Vacation Drive", &LibraryStatus::Offline),
             "Vacation Drive \u{b7} not connected"
         );
         let candidate = std::path::PathBuf::from("/mnt/backup-2");
         assert_eq!(
-            LibraryPathView::availability_line(
+            availability_line_in(
+                "en",
                 "Backup Drive",
                 &LibraryStatus::PendingRelocation {
                     candidate: candidate.clone()
@@ -2591,7 +2742,8 @@ mod tests {
             )
         );
         assert_eq!(
-            LibraryPathView::availability_line(
+            availability_line_in(
+                "en",
                 "Conflict Drive",
                 &LibraryStatus::Conflict {
                     detail: "different volume at /mnt/x (Other)".to_owned()
@@ -2600,18 +2752,19 @@ mod tests {
             "Conflict Drive \u{b7} conflict: different volume at /mnt/x (Other)"
         );
         assert_eq!(
-            LibraryPathView::availability_line("Studio Drive", &LibraryStatus::Idle),
+            availability_line_in("en", "Studio Drive", &LibraryStatus::Idle),
             "Studio Drive \u{b7} registered"
         );
         assert_eq!(
-            LibraryPathView::availability_line(
+            availability_line_in(
+                "en",
                 "Studio Drive",
                 &LibraryStatus::Failed("disk error".to_owned())
             ),
             "Studio Drive \u{b7} failed: disk error"
         );
         assert_eq!(
-            LibraryPathView::availability_line("", &LibraryStatus::Offline),
+            availability_line_in("en", "", &LibraryStatus::Offline),
             "Not connected",
             "an empty label falls back to the bare readiness wording"
         );
@@ -2638,6 +2791,36 @@ mod tests {
         assert_eq!(
             relative_age_in("en", Some(now - Duration::from_secs(3_600)), now),
             "1 hour ago"
+        );
+        assert_eq!(last_seen_line_in("en", None, now), "never seen");
+        assert_eq!(
+            last_seen_line_in("en", Some(now - Duration::from_secs(300)), now),
+            "last seen 5 minutes ago"
+        );
+        assert_eq!(
+            last_seen_line_in("pl", Some(now - Duration::from_secs(300)), now),
+            "ostatnio widziano 5 minut temu"
+        );
+    }
+
+    #[test]
+    fn name_refusals_render_in_both_locales() {
+        let empty = judged_name("   ", ModelKey::EnterPlaylistName).unwrap_err();
+        assert_eq!(empty.render_in("en"), "Enter a playlist name");
+        assert_eq!(empty.render_in("pl"), "Podaj nazwę playlisty");
+
+        let conflict = judged_name("  most played ", ModelKey::EnterListName).unwrap_err();
+        assert_eq!(
+            conflict.render_in("en"),
+            "a Built-in Smart Playlist is already named \"Most Played\""
+        );
+        assert_eq!(
+            conflict.render_in("pl"),
+            "Wbudowana playlista inteligentna ma już nazwę „Najczęściej odtwarzane”"
+        );
+        assert_eq!(
+            judged_name("  New list  ", ModelKey::EnterListName).unwrap(),
+            "New list"
         );
     }
 

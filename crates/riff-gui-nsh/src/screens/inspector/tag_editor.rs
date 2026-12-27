@@ -24,7 +24,7 @@ use crate::bridge::UiModel;
 use crate::bridge::pump::TagBatch;
 use crate::bridge::state::UiState;
 use crate::components::button::{self, Density, Weight};
-use crate::i18n::tr_plural;
+use crate::i18n::{tr, tr_plural};
 use crate::model::{TAG_FIELDS, TagDraft, TagEditTarget};
 use crate::theme::Palette;
 use crate::theme::icons::{Icon, icon};
@@ -114,7 +114,7 @@ pub fn form(_model: Stored<UiModel>, state: UiState) -> impl IntoElement {
             palette,
             index,
             draft.field(index).to_owned(),
-            draft.placeholder(index),
+            tr(draft.placeholder(index)),
             focus,
         ));
     }
@@ -129,7 +129,7 @@ pub fn form(_model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                     palette,
                     index,
                     draft.field(index).to_owned(),
-                    draft.placeholder(index),
+                    tr(draft.placeholder(index)),
                     None,
                 ));
             }
@@ -278,7 +278,7 @@ fn field(
     palette: Signal<Palette>,
     index: usize,
     value: String,
-    placeholder: &'static str,
+    placeholder: String,
     focus: Option<(ElementRef, Stored<bool>)>,
 ) -> impl IntoElement {
     let value = signal(value);
@@ -292,7 +292,7 @@ fn field(
         })
         .placeholder(placeholder)
         .test_id(&format!("tag-field-{index}"))
-        .label(TAG_FIELDS[index])
+        .label(tr(TAG_FIELDS[index]))
         .role_body()
         .p(px(tokens::SPACE_SM))
         .rounded(px(tokens::RADIUS_SM))
@@ -314,7 +314,7 @@ fn field(
         .flex_col()
         .gap(px(tokens::SPACE_XS))
         .child(
-            text(TAG_FIELDS[index])
+            text(tr(TAG_FIELDS[index]))
                 .role_label()
                 .text_color(move || palette.get().ink_3),
         )

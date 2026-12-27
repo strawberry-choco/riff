@@ -16,10 +16,12 @@ use nsh_core::desktop::{TitleBarOptions, TitleBarStyle, WindowAttributes};
 use nsh_core::element::desktop::{current_window, title_bar};
 use nsh_core::element::{ImageSrc, svg};
 use nsh_core::prelude::*;
+use riff_backend::domain::messages::ShellKey;
 
 use crate::APP_NAME;
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
+use crate::i18n::tr;
 use crate::theme::Palette;
 use crate::theme::brand::MARK_SVG;
 use crate::theme::icons::{Icon, icon};
@@ -153,7 +155,7 @@ fn shortcuts_button(
     let button = view()
         .on_press(move || actions::chrome(model, state, ChromeSlot::Shortcuts, search))
         .test_id("shortcuts-open")
-        .label("Keyboard shortcuts")
+        .label(tr(ShellKey::ShortcutsTitle))
         .p(px(tokens::SPACE_XS))
         .rounded(px(tokens::RADIUS_SM))
         .hover_wash()
@@ -240,9 +242,9 @@ fn search_field(
                         })
                         .on_focus(move || state.search_focused.set(true))
                         .on_blur(move || state.search_focused.set(false))
-                        .placeholder("Search your library…")
+                        .placeholder(tr(ShellKey::TitleBarSearchPlaceholder))
                         .test_id("search")
-                        .label("Search")
+                        .label(tr(ShellKey::TitleBarSearchLabel))
                         .role_body()
                         .w(px(tokens::SIDEBAR_W))
                         .p(px(tokens::SPACE_MD))
@@ -327,7 +329,7 @@ fn clear_search(
             refocus.update(|request| *request = request.wrapping_add(1));
         })
         .test_id("search-clear")
-        .label("Clear search")
+        .label(tr(ShellKey::TitleBarClearSearch))
         .flex_shrink_0()
         .p(px(tokens::SPACE_XS))
         .rounded(px(tokens::RADIUS_XS))

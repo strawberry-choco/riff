@@ -28,12 +28,26 @@ use nsh_core::i18n::Translations;
 /// compiled locale's keys do not match the code's key set).
 const DICTIONARY_FILES: &[(&str, &str, &str)] = &[
     ("en", "common", include_str!("../locales/en/common.json")),
+    ("en", "model", include_str!("../locales/en/model.json")),
+    (
+        "en",
+        "components",
+        include_str!("../locales/en/components.json"),
+    ),
+    ("en", "shell", include_str!("../locales/en/shell.json")),
     (
         "en",
         "settings",
         include_str!("../locales/en/settings.json"),
     ),
     ("pl", "common", include_str!("../locales/pl/common.json")),
+    ("pl", "model", include_str!("../locales/pl/model.json")),
+    (
+        "pl",
+        "components",
+        include_str!("../locales/pl/components.json"),
+    ),
+    ("pl", "shell", include_str!("../locales/pl/shell.json")),
     (
         "pl",
         "settings",

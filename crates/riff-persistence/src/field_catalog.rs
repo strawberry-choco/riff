@@ -13,6 +13,7 @@
 //!
 //! `riff-backend` re-exports this module at `riff_backend::domain`.
 
+use crate::messages::{Key, ModelKey};
 use crate::rule::Comparison;
 use crate::rule::MatchableField;
 use std::path::Path;
@@ -106,6 +107,7 @@ impl ValueWidget {
 pub struct FieldSpec {
     field: MatchableField,
     display_name: &'static str,
+    display_key: ModelKey,
     value_type: ValueType,
     comparisons: &'static [Comparison],
     pickable: bool,
@@ -124,6 +126,15 @@ impl FieldSpec {
     #[must_use]
     pub const fn display_name(&self) -> &'static str {
         self.display_name
+    }
+
+    /// The translation key for the word the editor shows.
+    ///
+    /// The frontend renders this in the active locale; [`Self::display_name`]
+    /// stays the English word for logs, tests and the store.
+    #[must_use]
+    pub const fn display_name_key(&self) -> Key {
+        Key::Model(self.display_key)
     }
 
     /// What kind of value the field holds.
@@ -224,6 +235,7 @@ impl FieldSpec {
     const fn row(
         field: MatchableField,
         display_name: &'static str,
+        display_key: ModelKey,
         value_type: ValueType,
         comparisons: &'static [Comparison],
         pickable: bool,
@@ -231,6 +243,7 @@ impl FieldSpec {
         Self {
             field,
             display_name,
+            display_key,
             value_type,
             comparisons,
             pickable,
@@ -280,6 +293,7 @@ static FIELDS: [FieldSpec; 16] = [
     FieldSpec::row(
         MatchableField::Genre,
         "Genre",
+        ModelKey::FieldGenre,
         ValueType::Text,
         TEXT_COMPARISONS,
         true,
@@ -287,6 +301,7 @@ static FIELDS: [FieldSpec; 16] = [
     FieldSpec::row(
         MatchableField::Artist,
         "Artist",
+        ModelKey::FieldArtist,
         ValueType::Text,
         TEXT_COMPARISONS,
         true,
@@ -294,6 +309,7 @@ static FIELDS: [FieldSpec; 16] = [
     FieldSpec::row(
         MatchableField::AlbumArtist,
         "Album Artist",
+        ModelKey::FieldAlbumArtist,
         ValueType::Text,
         TEXT_COMPARISONS,
         true,
@@ -301,6 +317,7 @@ static FIELDS: [FieldSpec; 16] = [
     FieldSpec::row(
         MatchableField::Album,
         "Album",
+        ModelKey::FieldAlbum,
         ValueType::Text,
         TEXT_COMPARISONS,
         true,
@@ -308,6 +325,7 @@ static FIELDS: [FieldSpec; 16] = [
     FieldSpec::row(
         MatchableField::Title,
         "Title",
+        ModelKey::FieldTitle,
         ValueType::Text,
         TEXT_COMPARISONS,
         false,
@@ -315,6 +333,7 @@ static FIELDS: [FieldSpec; 16] = [
     FieldSpec::row(
         MatchableField::Composer,
         "Composer",
+        ModelKey::FieldComposer,
         ValueType::Text,
         TEXT_COMPARISONS,
         false,
@@ -322,6 +341,7 @@ static FIELDS: [FieldSpec; 16] = [
     FieldSpec::row(
         MatchableField::Comment,
         "Comment",
+        ModelKey::FieldComment,
         ValueType::Text,
         TEXT_COMPARISONS,
         false,
@@ -329,6 +349,7 @@ static FIELDS: [FieldSpec; 16] = [
     FieldSpec::row(
         MatchableField::Year,
         "Year",
+        ModelKey::FieldYear,
         ValueType::Number,
         NUMBER_COMPARISONS,
         false,
@@ -336,6 +357,7 @@ static FIELDS: [FieldSpec; 16] = [
     FieldSpec::row(
         MatchableField::Duration,
         "Duration",
+        ModelKey::FieldDuration,
         ValueType::Duration,
         NUMBER_COMPARISONS,
         false,
@@ -343,6 +365,7 @@ static FIELDS: [FieldSpec; 16] = [
     FieldSpec::row(
         MatchableField::PlayCount,
         "Plays",
+        ModelKey::FieldPlays,
         ValueType::Number,
         COUNT_COMPARISONS,
         false,
@@ -350,6 +373,7 @@ static FIELDS: [FieldSpec; 16] = [
     FieldSpec::row(
         MatchableField::LastPlayed,
         "Last played",
+        ModelKey::FieldLastPlayed,
         ValueType::Date,
         DATE_COMPARISONS,
         false,
@@ -357,6 +381,7 @@ static FIELDS: [FieldSpec; 16] = [
     FieldSpec::row(
         MatchableField::DateAdded,
         "Date added",
+        ModelKey::FieldDateAdded,
         ValueType::Date,
         DATE_COMPARISONS,
         false,
@@ -364,6 +389,7 @@ static FIELDS: [FieldSpec; 16] = [
     FieldSpec::row(
         MatchableField::Favorite,
         "Favorite",
+        ModelKey::FieldFavorite,
         ValueType::YesNo,
         YES_NO_COMPARISONS,
         false,
@@ -371,6 +397,7 @@ static FIELDS: [FieldSpec; 16] = [
     FieldSpec::row(
         MatchableField::SampleRate,
         "Sample rate",
+        ModelKey::FieldSampleRate,
         ValueType::Number,
         NUMBER_COMPARISONS,
         true,
@@ -378,6 +405,7 @@ static FIELDS: [FieldSpec; 16] = [
     FieldSpec::row(
         MatchableField::Channels,
         "Channels",
+        ModelKey::FieldChannels,
         ValueType::Number,
         NUMBER_COMPARISONS,
         true,
@@ -385,6 +413,7 @@ static FIELDS: [FieldSpec; 16] = [
     FieldSpec::row(
         MatchableField::Lossless,
         "Lossless",
+        ModelKey::FieldLossless,
         ValueType::YesNo,
         YES_NO_COMPARISONS,
         false,
@@ -398,6 +427,7 @@ static FIELDS: [FieldSpec; 16] = [
 const UNANSWERED: FieldSpec = FieldSpec::row(
     MatchableField::Lossless,
     "unanswered",
+    ModelKey::FieldUnanswered,
     ValueType::Text,
     &[],
     false,
@@ -455,4 +485,34 @@ pub fn path_is_lossless(path: &Path) -> bool {
     path.extension()
         .and_then(|extension| extension.to_str())
         .is_some_and(extension_is_lossless)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn every_field_carries_a_unique_translation_key() {
+        let mut keys = BTreeSet::new();
+        for field in MatchableField::ALL {
+            let spec = spec(field);
+            let key = spec.display_name_key();
+            assert!(
+                keys.insert(key),
+                "duplicate key for {field:?}: {}",
+                key.as_str()
+            );
+            assert_ne!(key, Key::Model(ModelKey::FieldUnanswered));
+        }
+        assert_eq!(keys.len(), MatchableField::ALL.len());
+        assert_eq!(
+            spec(MatchableField::AlbumArtist).display_name_key(),
+            Key::Model(ModelKey::FieldAlbumArtist)
+        );
+        assert_eq!(
+            spec(MatchableField::PlayCount).display_name_key(),
+            Key::Model(ModelKey::FieldPlays)
+        );
+    }
 }

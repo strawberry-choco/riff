@@ -13,6 +13,9 @@
 //! and the integration tests keep their existing imports.
 
 #![forbid(unsafe_code)]
+// The `key_enum!` table expands one recursion step per variant; the Shell
+// namespace alone carries two hundred keys.
+#![recursion_limit = "1024"]
 
 pub mod errors;
 pub mod fidelity;

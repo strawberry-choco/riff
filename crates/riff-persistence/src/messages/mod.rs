@@ -132,10 +132,16 @@ macro_rules! key_enum {
 }
 
 pub mod common;
+pub mod components;
+pub mod model;
 pub mod settings;
+pub mod shell;
 
 pub use common::CommonKey;
+pub use components::ComponentsKey;
+pub use model::ModelKey;
 pub use settings::SettingsKey;
+pub use shell::ShellKey;
 
 /// Every translation key in every namespace.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -144,6 +150,12 @@ pub enum Key {
     Common(CommonKey),
     /// Keys for the Settings screen and its pages.
     Settings(SettingsKey),
+    /// Keys for the view vocabulary: tabs, tag fields, status wording.
+    Model(ModelKey),
+    /// Keys for the shared frontend components.
+    Components(ComponentsKey),
+    /// Keys for the shell chrome and Properties inspector.
+    Shell(ShellKey),
 }
 
 impl From<CommonKey> for Key {
@@ -158,6 +170,24 @@ impl From<SettingsKey> for Key {
     }
 }
 
+impl From<ModelKey> for Key {
+    fn from(key: ModelKey) -> Self {
+        Self::Model(key)
+    }
+}
+
+impl From<ComponentsKey> for Key {
+    fn from(key: ComponentsKey) -> Self {
+        Self::Components(key)
+    }
+}
+
+impl From<ShellKey> for Key {
+    fn from(key: ShellKey) -> Self {
+        Self::Shell(key)
+    }
+}
+
 impl Key {
     /// The dotted dictionary key this variant names.
     ///
@@ -167,6 +197,9 @@ impl Key {
         match self {
             Self::Common(key) => key.as_str(),
             Self::Settings(key) => key.as_str(),
+            Self::Model(key) => key.as_str(),
+            Self::Components(key) => key.as_str(),
+            Self::Shell(key) => key.as_str(),
         }
     }
 
@@ -176,6 +209,9 @@ impl Key {
         match self {
             Self::Common(key) => key.is_plural(),
             Self::Settings(key) => key.is_plural(),
+            Self::Model(key) => key.is_plural(),
+            Self::Components(key) => key.is_plural(),
+            Self::Shell(key) => key.is_plural(),
         }
     }
 
@@ -188,6 +224,9 @@ impl Key {
         match self {
             Self::Common(key) => key.dictionary_keys(),
             Self::Settings(key) => key.dictionary_keys(),
+            Self::Model(key) => key.dictionary_keys(),
+            Self::Components(key) => key.dictionary_keys(),
+            Self::Shell(key) => key.dictionary_keys(),
         }
     }
 
@@ -199,9 +238,24 @@ impl Key {
             .copied()
             .map(Self::from)
             .chain(SettingsKey::ALL.iter().copied().map(Self::from))
+            .chain(ModelKey::ALL.iter().copied().map(Self::from))
+            .chain(ComponentsKey::ALL.iter().copied().map(Self::from))
+            .chain(ShellKey::ALL.iter().copied().map(Self::from))
             .collect::<Vec<_>>()
             .into_iter()
     }
+}
+
+/// A piece of UI text that is either user data or a translation key.
+///
+/// Backend domain types hand this across the boundary when a value may fall
+/// back to a keyed word (`Unknown Artist`) instead of user data.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TextOrKey {
+    /// Data shown verbatim.
+    Text(String),
+    /// A key the frontend renders in the active locale.
+    Key(Key),
 }
 
 /// A message carrying a typed [`Key`] plus the facts that fill its

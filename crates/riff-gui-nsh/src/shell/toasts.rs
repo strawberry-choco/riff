@@ -12,9 +12,11 @@ use nsh_core::EllipsizeMode;
 use nsh_core::prelude::*;
 use riff_backend::app::events::NoticeSeverity;
 use riff_backend::app::state::ViewMode;
+use riff_backend::domain::messages::ShellKey;
 
 use crate::bridge::state::UiState;
 use crate::bridge::toasts::Toast;
+use crate::i18n::tr;
 use crate::theme::Palette;
 use crate::theme::icons::{Icon, icon};
 use crate::theme::motion::{MotionArrival, MotionWash, toast_entrance};
@@ -74,7 +76,7 @@ fn toast_card(state: UiState, focus: Focus, toast: ReadSignal<Toast>) -> AnyElem
         .justify_center()
         .rounded(px(tokens::RADIUS_SM))
         .on_press(move || crate::bridge::toasts::dismiss(state, id))
-        .label("Dismiss")
+        .label(tr(ShellKey::ToastsDismiss))
         .test_id("toast-dismiss")
         .hover_wash()
         .hover(move |s| s.bg(move || palette.get().surface_3))
@@ -104,7 +106,7 @@ fn toast_card(state: UiState, focus: Focus, toast: ReadSignal<Toast>) -> AnyElem
             let toast = toast.get();
             format!(
                 "{}, {}, {}",
-                severity_word(toast.severity),
+                tr(severity_word(toast.severity)),
                 toast.title,
                 toast.body
             )
@@ -142,12 +144,12 @@ fn toast_card(state: UiState, focus: Focus, toast: ReadSignal<Toast>) -> AnyElem
     card.arriving(toast_entrance()).into_element()
 }
 
-fn severity_word(severity: NoticeSeverity) -> &'static str {
+fn severity_word(severity: NoticeSeverity) -> ShellKey {
     match severity {
-        NoticeSeverity::Success => "Success",
-        NoticeSeverity::Info => "Info",
-        NoticeSeverity::Warning => "Warning",
-        NoticeSeverity::Error => "Error",
+        NoticeSeverity::Success => ShellKey::ToastsSeveritySuccess,
+        NoticeSeverity::Info => ShellKey::ToastsSeverityInfo,
+        NoticeSeverity::Warning => ShellKey::ToastsSeverityWarning,
+        NoticeSeverity::Error => ShellKey::ToastsSeverityError,
     }
 }
 
@@ -188,8 +190,17 @@ mod tests {
             severity_icon(NoticeSeverity::Warning),
             severity_icon(NoticeSeverity::Error)
         );
-        assert_eq!(severity_word(NoticeSeverity::Success), "Success");
-        assert_eq!(severity_word(NoticeSeverity::Warning), "Warning");
-        assert_eq!(severity_word(NoticeSeverity::Error), "Error");
+        assert_eq!(
+            crate::i18n::tr_in("en", severity_word(NoticeSeverity::Success), &[]),
+            "Success"
+        );
+        assert_eq!(
+            crate::i18n::tr_in("en", severity_word(NoticeSeverity::Warning), &[]),
+            "Warning"
+        );
+        assert_eq!(
+            crate::i18n::tr_in("en", severity_word(NoticeSeverity::Error), &[]),
+            "Error"
+        );
     }
 }

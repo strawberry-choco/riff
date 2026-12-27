@@ -16,10 +16,10 @@ use crate::theme::type_roles::TypeRole;
 /// surface with its own identity passes one to [`state_with_glyph`].
 pub fn state(
     palette: Signal<crate::theme::Palette>,
-    title: &'static str,
+    title: impl Into<String>,
     hint: impl Fn() -> String + Clone + 'static,
 ) -> impl IntoElement {
-    block(palette, Icon::Music, title, hint, None)
+    block(palette, Icon::Music, title.into(), hint, None)
 }
 
 /// [`state`] with the surface's own glyph: a folder, a list, a disc, a
@@ -27,10 +27,10 @@ pub fn state(
 pub fn state_with_glyph(
     palette: Signal<crate::theme::Palette>,
     glyph: Icon,
-    title: &'static str,
+    title: impl Into<String>,
     hint: impl Fn() -> String + Clone + 'static,
 ) -> impl IntoElement {
-    block(palette, glyph, title, hint, None)
+    block(palette, glyph, title.into(), hint, None)
 }
 
 /// The empty state with one action under the hint, a first-run surface's
@@ -38,11 +38,11 @@ pub fn state_with_glyph(
 /// agree.
 pub fn state_with_action(
     palette: Signal<crate::theme::Palette>,
-    title: &'static str,
+    title: impl Into<String>,
     hint: impl Fn() -> String + Clone + 'static,
     action: impl Fn() -> AnyElement + 'static,
 ) -> impl IntoElement {
-    block(palette, Icon::Music, title, hint, Some(action()))
+    block(palette, Icon::Music, title.into(), hint, Some(action()))
 }
 
 /// [`state_with_action`] with the surface's own glyph. The action is one
@@ -50,11 +50,11 @@ pub fn state_with_action(
 pub fn state_with_action_glyph(
     palette: Signal<crate::theme::Palette>,
     glyph: Icon,
-    title: &'static str,
+    title: impl Into<String>,
     hint: impl Fn() -> String + Clone + 'static,
     action: impl Fn() -> AnyElement + 'static,
 ) -> impl IntoElement {
-    block(palette, glyph, title, hint, Some(action()))
+    block(palette, glyph, title.into(), hint, Some(action()))
 }
 
 /// [`state_with_glyph`] with the action optional at build time, for the
@@ -64,17 +64,17 @@ pub fn state_with_action_glyph(
 pub(crate) fn state_with_optional_action(
     palette: Signal<crate::theme::Palette>,
     glyph: Icon,
-    title: &'static str,
+    title: impl Into<String>,
     hint: impl Fn() -> String + Clone + 'static,
     action: Option<AnyElement>,
 ) -> impl IntoElement {
-    block(palette, glyph, title, hint, action)
+    block(palette, glyph, title.into(), hint, action)
 }
 
 fn block(
     palette: Signal<crate::theme::Palette>,
     glyph: Icon,
-    title: &'static str,
+    title: String,
     hint: impl Fn() -> String + Clone + 'static,
     action: Option<AnyElement>,
 ) -> impl IntoElement {

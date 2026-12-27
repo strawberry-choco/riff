@@ -7,7 +7,10 @@ use riff_backend::app::MutexExt;
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
-use crate::model::{APPEARANCE_MODES, AppearanceMode, appearance_label, appearance_palette};
+use crate::i18n::tr;
+use crate::model::{
+    APPEARANCE_MODES, AppearanceMode, appearance_id, appearance_label, appearance_palette,
+};
 use crate::shell::tab_ring;
 use crate::theme::motion::MotionWash;
 use crate::theme::tokens;
@@ -62,11 +65,8 @@ fn theme_row(model: Stored<UiModel>, state: UiState, mode: AppearanceMode) -> An
     tab_ring(
         view()
             .on_press(move || choose(model, state, mode))
-            .test_id(&format!(
-                "settings-appearance-{}",
-                appearance_label(mode).to_lowercase().replace(' ', "-")
-            ))
-            .label(appearance_label(mode))
+            .test_id(&format!("settings-appearance-{}", appearance_id(mode)))
+            .label(tr(appearance_label(mode)))
             .accessibility_state(move || AccessibilityState {
                 selected: selected(),
                 ..AccessibilityState::default()
@@ -111,7 +111,7 @@ fn theme_row(model: Stored<UiModel>, state: UiState, mode: AppearanceMode) -> An
                     ),
             )
             .child(
-                text(appearance_label(mode))
+                text(tr(appearance_label(mode)))
                     .role_body()
                     .text_color(move || palette.get().ink),
             ),

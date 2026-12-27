@@ -17,10 +17,12 @@ use nsh_core::prelude::*;
 use riff_backend::app::MutexExt;
 use riff_backend::app::preferences::WindowGeometry;
 use riff_backend::app::state::{BrowseMode, LibrarySection, ViewMode};
+use riff_backend::domain::messages::ShellKey;
 use riff_backend::domain::{PlaylistId, SmartPlaylistKind};
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
+use crate::i18n::tr;
 #[cfg(debug_assertions)]
 use crate::model::SettingsPage;
 use crate::model::{LeftTab, NavView, OpenedList, StageKind};
@@ -133,7 +135,7 @@ pub fn install(model: Stored<UiModel>) -> impl IntoElement {
                 .w(px(tokens::FOCUS_ANCHOR))
                 .h(px(tokens::FOCUS_ANCHOR))
                 .test_id("focus-anchor")
-                .label("Keyboard focus")
+                .label(tr(ShellKey::LayoutKeyboardFocus))
                 .pointer_events(PointerEvents::BoxNone),
             palette,
         ))

@@ -16,9 +16,11 @@
 use nsh_core::prelude::*;
 use riff_backend::app::MutexExt;
 use riff_backend::app::state::{BrowseMode, ViewMode};
+use riff_backend::domain::messages::ShellKey;
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
+use crate::i18n::tr;
 use crate::model::{LeftTab, LibraryMemory, OpenedList, SmartListSelection};
 use crate::theme::Palette;
 use crate::theme::icons::{Icon, icon};
@@ -46,7 +48,7 @@ pub(crate) fn rail(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl
     let tab_count = LeftTab::ALL.len() as f32;
     let label_sum: f32 = LeftTab::ALL
         .iter()
-        .map(|tab| crate::theme::type_roles::label_strong_width(tab.label()).ceil())
+        .map(|tab| crate::theme::type_roles::label_strong_width(&tr(tab.label())).ceil())
         .sum();
     let fixed = 2.0 * tokens::TOOL_RAIL_PAD_Y
         + (tab_count - 1.0) * tokens::TOOL_TAB_GAP
@@ -97,7 +99,7 @@ pub(crate) fn rail(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl
                 })
                 .test_id("left-rail")
                 .role(AccessibilityRole::Tablist)
-                .label("Library tools")
+                .label(tr(ShellKey::ToolTabsLibraryTools))
                 .child(each(
                     state.left_tool_order,
                     |tab| *tab,
@@ -172,7 +174,7 @@ fn rail_tab(
             })
         })
         .test_id(tab.test_id())
-        .label(tab.label())
+        .label(tr(tab.label()))
         .role(AccessibilityRole::Tab)
         .accessibility_state(move || AccessibilityState {
             selected: selected(),
@@ -195,7 +197,7 @@ fn rail_tab(
             element,
             palette,
             tab.icon(),
-            tab.label(),
+            tr(tab.label()),
             true,
             || false,
             move || tab_pad_y.get(),
@@ -206,7 +208,7 @@ fn rail_tab(
             element,
             palette,
             tab.icon(),
-            tab.label(),
+            tr(tab.label()),
             false,
             picked,
             move || tab_pad_y.get(),
@@ -236,12 +238,12 @@ fn rail_tab_face(
     tab: View,
     palette: Signal<Palette>,
     glyph: Icon,
-    label: &'static str,
+    label: String,
     active: bool,
     picked: impl Fn() -> bool + Copy + 'static,
     pad_y: impl Fn() -> f32 + Copy + 'static,
 ) -> View {
-    let label_w = crate::theme::type_roles::label_strong_width(label).ceil();
+    let label_w = crate::theme::type_roles::label_strong_width(&label).ceil();
     tab.h(move || px(pad_y() * 2.0 + tokens::ICON_INLINE + tokens::TOOL_TAB_ICON_GAP + label_w))
         .flex_col()
         .items_center()
@@ -290,7 +292,7 @@ pub(crate) fn tool_tab_face(
     tab: View,
     palette: Signal<Palette>,
     glyph: Icon,
-    label: &'static str,
+    label: String,
     active: bool,
 ) -> View {
     let face = rail_tab_face(

@@ -15,12 +15,14 @@ use nsh_core::prelude::*;
 use riff_backend::app::MutexExt;
 use riff_backend::app::state::{RepeatMode, ViewMode};
 use riff_backend::domain::Track;
+use riff_backend::domain::messages::ShellKey;
 
 use crate::bridge::UiModel;
 use crate::bridge::covers::COVER_THUMB;
 use crate::bridge::state::UiState;
 use crate::components::cover::{self, Placeholder};
 use crate::components::track_row::text_tooltip;
+use crate::i18n::tr;
 use crate::theme::icons::{Icon, icon};
 use crate::theme::motion::MotionWash;
 use crate::theme::palette::BRAND_GRADIENT;
@@ -196,8 +198,10 @@ fn info(
 /// bar's idle copy.
 fn title_line(current: Option<Arc<Track>>) -> String {
     current.map_or_else(
-        || "Nothing playing".to_owned(),
-        |track| track.metadata.display_title(&track.file_path),
+        || tr(ShellKey::PlayerNothingPlaying),
+        |track| {
+            crate::model::render_text_or_key(track.metadata.display_title_or_key(&track.file_path))
+        },
     )
 }
 
@@ -205,7 +209,7 @@ fn title_line(current: Option<Arc<Track>>) -> String {
 /// hint otherwise.
 fn meta_line(current: Option<Arc<Track>>) -> String {
     let Some(track) = current else {
-        return "Pick a track from your library to start".to_owned();
+        return tr(ShellKey::PlayerIdleHint);
     };
     let artist = track.metadata.artist.clone().unwrap_or_default();
     let album = track.metadata.album.clone().unwrap_or_default();
@@ -221,9 +225,10 @@ fn meta_line(current: Option<Arc<Track>>) -> String {
 /// `"Title — Meta"`, or the idle copy.
 fn now_playing_label(current: Option<Arc<Track>>) -> String {
     let Some(track) = current else {
-        return "Nothing playing".to_owned();
+        return tr(ShellKey::PlayerNothingPlaying);
     };
-    let title = track.metadata.display_title(&track.file_path);
+    let title =
+        crate::model::render_text_or_key(track.metadata.display_title_or_key(&track.file_path));
     let meta = meta_line(Some(Arc::clone(&track)));
     if meta.is_empty() {
         title
@@ -310,7 +315,7 @@ pub(crate) fn seek_slider(
     let palette = state.palette;
     let slider = slider()
         .test_id(id)
-        .accessibility_label("Seek")
+        .accessibility_label(tr(ShellKey::ActionSeek))
         .value(move || {
             let view = state.playback.get();
             view.duration_secs
@@ -407,7 +412,7 @@ fn transport(
             || Icon::SkipBack,
             ChromeSlot::Previous,
             "transport-previous",
-            || "Previous track",
+            || ShellKey::ActionPreviousTrack,
             || false,
             move || actions::chrome(model, state, ChromeSlot::Previous, search),
         ))
@@ -418,7 +423,7 @@ fn transport(
             || Icon::SkipForward,
             ChromeSlot::Next,
             "transport-next",
-            || "Next track",
+            || ShellKey::ActionNextTrack,
             || false,
             move || actions::chrome(model, state, ChromeSlot::Next, search),
         ))
@@ -430,7 +435,7 @@ fn transport(
                     || Icon::Square,
                     ChromeSlot::Stop,
                     "transport-stop",
-                    || "Stop",
+                    || ShellKey::ActionStop,
                     || false,
                     move || actions::chrome(model, state, ChromeSlot::Stop, search),
                 )
@@ -453,16 +458,16 @@ fn primary(
 ) -> impl IntoElement {
     let palette = state.palette;
     let face = move || match actions::primary_intent(&state.playback.get()) {
-        PrimaryIntent::Pause => (Icon::Pause, "Pause"),
-        PrimaryIntent::Resume | PrimaryIntent::Play(_) => (Icon::Play, "Play"),
-        PrimaryIntent::PlayRandom => (Icon::Shuffle, "Shuffle play"),
+        PrimaryIntent::Pause => (Icon::Pause, ShellKey::ActionPause),
+        PrimaryIntent::Resume | PrimaryIntent::Play(_) => (Icon::Play, ShellKey::ActionPlay),
+        PrimaryIntent::PlayRandom => (Icon::Shuffle, ShellKey::ActionShufflePlay),
     };
     let on_press = move || actions::chrome(model, state, ChromeSlot::Play, search);
     let [from, to] = BRAND_GRADIENT;
     let element = view()
         .on_press(on_press)
         .test_id("transport-play")
-        .label(move || face().1)
+        .label(move || tr(face().1))
         .w(px(tokens::PLAYERBAR_PLAY_BTN))
         .h(px(tokens::PLAYERBAR_PLAY_BTN))
         .flex_shrink_0()
@@ -517,7 +522,7 @@ fn controls(
                 || Icon::Shuffle,
                 ChromeSlot::Shuffle,
                 "shuffle",
-                || "Toggle shuffle",
+                || ShellKey::ActionToggleShuffle,
                 move || state.playback.get().shuffle,
                 move || actions::chrome(model, state, ChromeSlot::Shuffle, search),
             ),
@@ -536,7 +541,7 @@ fn controls(
                 },
                 ChromeSlot::Repeat,
                 "repeat",
-                || "Cycle repeat mode",
+                || ShellKey::ActionCycleRepeat,
                 move || state.playback.get().repeat != RepeatMode::None,
                 move || actions::chrome(model, state, ChromeSlot::Repeat, search),
             ),
@@ -559,7 +564,7 @@ fn controls(
                 },
                 ChromeSlot::Mute,
                 "volume-mute",
-                || "Mute",
+                || ShellKey::ActionMute,
                 move || state.playback.get().muted,
                 move || actions::chrome(model, state, ChromeSlot::Mute, search),
             ),
@@ -598,7 +603,7 @@ fn queue_toggle(
                 || Icon::ListMusic,
                 ChromeSlot::Queue,
                 "queue-toggle",
-                || "Open queue",
+                || ShellKey::ActionOpenQueue,
                 move || state.queue_open.get(),
                 move || actions::chrome(model, state, ChromeSlot::Queue, search),
             )
@@ -619,7 +624,7 @@ fn volume(model: Stored<UiModel>, state: UiState) -> nsh_base::SliderElement {
     let palette = state.palette;
     let slider = slider()
         .test_id("volume")
-        .accessibility_label("Volume")
+        .accessibility_label(tr(ShellKey::ActionVolume))
         .value(move || Some(SliderValue::Single(f64::from(state.playback.get().volume))))
         .min(0.0)
         .max(1.0)
@@ -685,9 +690,9 @@ fn expand_toggle(
         "now-playing-toggle",
         move || {
             if open() {
-                "Exit expanded player"
+                ShellKey::ActionExitExpanded
             } else {
-                "Expand player"
+                ShellKey::ActionExpand
             }
         },
         open,
@@ -706,7 +711,7 @@ fn ghost(
     glyph: impl Fn() -> Icon + Copy + 'static,
     slot: ChromeSlot,
     id: &'static str,
-    label: impl Fn() -> &'static str + Clone + 'static,
+    label: impl Fn() -> ShellKey + Clone + 'static,
     active: impl Fn() -> bool + Copy + 'static,
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
@@ -728,7 +733,7 @@ fn ghost(
         .group()
         .on_press(on_press)
         .test_id(id)
-        .label(label)
+        .label(move || tr(label()))
         .w(px(tokens::PLAYERBAR_GHOST_BTN))
         .h(px(tokens::PLAYERBAR_GHOST_BTN))
         .flex_shrink_0()

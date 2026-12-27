@@ -13,6 +13,7 @@ use nsh_base::{MenuButtonItem, SelectItem, SelectValue, menu_button, select};
 use nsh_core::prelude::*;
 use riff_backend::app::MutexExt;
 use riff_backend::app::state::{LibrarySection, TrackSort};
+use riff_backend::domain::messages::ModelKey;
 use riff_backend::domain::{PlaylistId, SmartPlaylistKind, Track, TrackId};
 use std::sync::Arc;
 
@@ -20,6 +21,7 @@ use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
 use crate::components::empty_state;
 use crate::components::track_row::{RowMode, TrackRowView, row_of};
+use crate::i18n::tr;
 use crate::model::OpenedList;
 use crate::shell::actions::RowVerb;
 use crate::shell::sidebar::{self, SidebarTarget};
@@ -192,7 +194,7 @@ fn builtin_header(model: Stored<UiModel>, state: UiState) -> AnyElement {
     let Some(detail) = state.smart_list_detail.get() else {
         return view().into_element();
     };
-    let name = detail.name.clone();
+    let name = detail.name;
     let kind = detail.kind;
     let shown = detail.tracks.len();
     let total = state
@@ -220,7 +222,7 @@ fn builtin_header(model: Stored<UiModel>, state: UiState) -> AnyElement {
         .pb(px(tokens::SPACE_MD))
         .test_id("smart-list-header")
         .child(
-            text(move || name.clone())
+            text(move || tr(name))
                 .role_headline()
                 .truncate()
                 .text_color(move || palette.get().ink)
@@ -634,14 +636,14 @@ fn commit_rename(model: Stored<UiModel>, state: UiState) {
     let Some(id) = state.nav.get().custom_list() else {
         return;
     };
-    let name = match crate::model::judged_name(&state.smart_rename_draft.get(), "Enter a list name")
-    {
-        Ok(name) => name,
-        Err(reason) => {
-            state.smart_rename_error.set(Some(reason));
-            return;
-        }
-    };
+    let name =
+        match crate::model::judged_name(&state.smart_rename_draft.get(), ModelKey::EnterListName) {
+            Ok(name) => name,
+            Err(reason) => {
+                state.smart_rename_error.set(Some(reason.render()));
+                return;
+            }
+        };
     match model.with(|m| m.rt.library_mutations.rename_smart_playlist(&id, &name)) {
         Ok(true) => cancel_rename(state),
         Ok(false) => state

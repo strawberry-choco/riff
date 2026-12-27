@@ -13,10 +13,12 @@ use nsh_core::element::desktop::{MenuItem, popup_menu_at};
 use nsh_core::prelude::*;
 use riff_backend::app::MutexExt;
 use riff_backend::app::state::{BrowseMode, LibrarySection, LibrarySession, ViewMode};
+use riff_backend::domain::messages::{Key, ModelKey, ShellKey};
 use riff_backend::domain::{PlaylistId, SmartPlaylistKind};
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
+use crate::i18n::{error_text, tr};
 use crate::model::{
     CustomListRow, LeftTab, LibraryMemory, OpenedList, SettingsPage, SidebarView,
     SmartListSelection,
@@ -49,13 +51,32 @@ pub(crate) enum SidebarTarget {
     SettingsPage(SettingsPage),
 }
 
+/// One nav row's label: a translated key for the built-in rows or user data
+/// for playlist and custom-list names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum NavLabel {
+    /// User data shown verbatim.
+    Text(String),
+    /// A key rendered in the active locale when the row paints.
+    Key(Key),
+}
+
+impl NavLabel {
+    fn rendered(&self) -> String {
+        match self {
+            Self::Text(text) => text.clone(),
+            Self::Key(key) => tr(*key),
+        }
+    }
+}
+
 /// One nav row's facts: what it opens, what it paints. The one model the
 /// render and the keyboard traversal share, so both agree on the display
 /// order and the row count.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct NavRow {
     pub(crate) target: SidebarTarget,
-    pub(crate) label: String,
+    pub(crate) label: NavLabel,
     pub(crate) glyph: Option<Icon>,
     /// The live count shown right-aligned in muted ink; `None` paints no
     /// count (a custom list's rules decide its total, so its row keeps the
@@ -64,11 +85,27 @@ pub(crate) struct NavRow {
 }
 
 /// The LIBRARY rows, in `features.md`'s order.
-const LIBRARY_ROWS: [(LibrarySection, &str, Icon); 4] = [
-    (LibrarySection::AllTracks, "All Tracks", Icon::ListMusic),
-    (LibrarySection::Artists, "Artists", Icon::Music),
-    (LibrarySection::Albums, "Albums", Icon::Disc),
-    (LibrarySection::Genres, "Genres", Icon::LayoutGrid),
+const LIBRARY_ROWS: [(LibrarySection, ShellKey, Icon); 4] = [
+    (
+        LibrarySection::AllTracks,
+        ShellKey::SidebarLibraryAllTracks,
+        Icon::ListMusic,
+    ),
+    (
+        LibrarySection::Artists,
+        ShellKey::SidebarLibraryArtists,
+        Icon::Music,
+    ),
+    (
+        LibrarySection::Albums,
+        ShellKey::SidebarLibraryAlbums,
+        Icon::Disc,
+    ),
+    (
+        LibrarySection::Genres,
+        ShellKey::SidebarLibraryGenres,
+        Icon::LayoutGrid,
+    ),
 ];
 
 /// The smart lists a library shows, the egui sidebar's gate: the four core
@@ -120,14 +157,14 @@ pub(crate) fn library_rows(view: &SidebarView) -> Vec<NavRow> {
         .iter()
         .map(|(section, label, glyph)| NavRow {
             target: SidebarTarget::Section(*section),
-            label: (*label).to_owned(),
+            label: NavLabel::Key((*label).into()),
             glyph: Some(*glyph),
             count: Some(count_of(view, *section)),
         })
         .collect();
     rows.push(NavRow {
         target: SidebarTarget::Folders,
-        label: "Folders".to_owned(),
+        label: NavLabel::Key(ShellKey::SidebarLibraryFolders.into()),
         glyph: Some(Icon::Folder),
         count: Some(view.folder_roots),
     });
@@ -146,14 +183,14 @@ pub(crate) fn smart_list_rows(
         .into_iter()
         .map(|kind| NavRow {
             target: SidebarTarget::SmartList(kind),
-            label: kind.display_name().to_owned(),
+            label: NavLabel::Key(kind.display_name_key()),
             glyph: Some(smart_glyph(kind)),
             count: Some(smart_count(view, kind)),
         })
         .collect();
     rows.extend(custom.iter().map(|list| NavRow {
         target: SidebarTarget::CustomList(list.id.clone()),
-        label: list.name.clone(),
+        label: NavLabel::Text(list.name.clone()),
         glyph: Some(Icon::Sparkles),
         count: None,
     }));
@@ -166,7 +203,7 @@ pub(crate) fn playlist_rows(view: &SidebarView) -> Vec<NavRow> {
         .iter()
         .map(|playlist| NavRow {
             target: SidebarTarget::Playlist(playlist.id.clone()),
-            label: playlist.name.clone(),
+            label: NavLabel::Text(playlist.name.clone()),
             glyph: None,
             count: Some(playlist.tracks),
         })
@@ -197,7 +234,7 @@ fn settings_page_rows() -> Vec<NavRow> {
         .into_iter()
         .map(|page| NavRow {
             target: SidebarTarget::SettingsPage(page),
-            label: page.label().to_owned(),
+            label: NavLabel::Key(page.label().into()),
             glyph: Some(crate::screens::settings::page_icon(page)),
             count: None,
         })
@@ -265,7 +302,7 @@ fn settings_pane(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl I
             .gap(px(tokens::SPACE_LG))
             .test_id("left-pane-rows")
             .role(AccessibilityRole::Tablist)
-            .label("Settings pages")
+            .label(tr(ShellKey::SidebarSettingsPages))
             .child(dynamic(move || {
                 pane_rows(model, state, focus, LeftTab::Settings)
             })),
@@ -302,7 +339,7 @@ fn library_pane(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl In
             .gap(px(tokens::SPACE_LG))
             .test_id("left-pane-rows")
             .role(AccessibilityRole::Tablist)
-            .label("Library rows")
+            .label(tr(ShellKey::SidebarLibraryRows))
             .child(dynamic(move || {
                 pane_rows(model, state, focus, LeftTab::Library)
             })),
@@ -322,7 +359,7 @@ fn smart_lists_pane(model: Stored<UiModel>, state: UiState, focus: Focus) -> imp
             .gap(px(tokens::SPACE_LG))
             .test_id("left-pane-rows")
             .role(AccessibilityRole::Tablist)
-            .label("Smart Lists rows")
+            .label(tr(ShellKey::SidebarSmartListsRows))
             .child(smart_lists_toolbar(state))
             .child(dynamic(move || {
                 pane_rows(model, state, focus, LeftTab::SmartLists)
@@ -343,7 +380,7 @@ fn playlists_pane(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl 
             .gap(px(tokens::SPACE_LG))
             .test_id("left-pane-rows")
             .role(AccessibilityRole::Tablist)
-            .label("Playlists rows")
+            .label(tr(ShellKey::SidebarPlaylistsRows))
             .child(playlists_header(state))
             .child(dynamic(move || create_row(model, state)))
             .child(dynamic(move || {
@@ -380,7 +417,7 @@ fn playlists_header(state: UiState) -> impl IntoElement {
         .items_center()
         .test_id("sidebar-section")
         .child(
-            text("PLAYLISTS")
+            text(tr(ShellKey::SidebarPlaylistsHeading))
                 .flex_1()
                 .role_label()
                 .text_color(move || palette.get().ink_3),
@@ -392,7 +429,7 @@ fn playlists_header(state: UiState) -> impl IntoElement {
                     state.playlist_error.set(None);
                 })
                 .test_id("playlist-create")
-                .label("New playlist")
+                .label(tr(ShellKey::SidebarNewPlaylist))
                 .p(px(tokens::SPACE_XS))
                 .rounded(px(tokens::RADIUS_SM))
                 .hover_wash()
@@ -424,9 +461,9 @@ fn create_row(model: Stored<UiModel>, state: UiState) -> AnyElement {
                 // The plus opens this row to be typed in: the field takes the
                 // focus as it appears, so the name can be typed straight away.
                 .auto_focus(true)
-                .placeholder("Playlist name")
+                .placeholder(tr(ShellKey::SidebarPlaylistName))
                 .test_id("playlist-name")
-                .label("Playlist name")
+                .label(tr(ShellKey::SidebarPlaylistName))
                 .role_body()
                 .p(px(tokens::SPACE_SM))
                 .rounded(px(tokens::RADIUS_SM))
@@ -442,13 +479,13 @@ fn create_row(model: Stored<UiModel>, state: UiState) -> AnyElement {
                     view()
                         .on_press(move || create_playlist(model, state))
                         .test_id("playlist-create-commit")
-                        .label("Create playlist")
+                        .label(tr(ShellKey::SidebarCreatePlaylist))
                         .px(px(tokens::SPACE_SM))
                         .py(px(tokens::SPACE_XS))
                         .rounded(px(tokens::RADIUS_SM))
                         .bg(move || palette.get().brand_primary)
                         .child(
-                            text("Create")
+                            text(tr(ShellKey::SidebarCreate))
                                 .role_label()
                                 .text_color(move || palette.get().on_brand),
                         ),
@@ -462,14 +499,14 @@ fn create_row(model: Stored<UiModel>, state: UiState) -> AnyElement {
                             state.playlist_error.set(None);
                         })
                         .test_id("playlist-create-cancel")
-                        .label("Cancel")
+                        .label(tr(ShellKey::SidebarCancel))
                         .px(px(tokens::SPACE_SM))
                         .py(px(tokens::SPACE_XS))
                         .rounded(px(tokens::RADIUS_SM))
                         .hover_wash()
                         .hover(|s| s.bg(move || palette.get().row_hover))
                         .child(
-                            text("Cancel")
+                            text(tr(ShellKey::SidebarCancel))
                                 .role_label()
                                 .text_color(move || palette.get().ink_2),
                         ),
@@ -486,14 +523,14 @@ fn create_row(model: Stored<UiModel>, state: UiState) -> AnyElement {
 /// then open the new list. The store's own refusal (a name another row
 /// holds) is shown verbatim.
 fn create_playlist(model: Stored<UiModel>, state: UiState) {
-    let name = match crate::model::judged_name(&state.playlist_draft.get(), "Enter a playlist name")
-    {
-        Ok(name) => name,
-        Err(reason) => {
-            state.playlist_error.set(Some(reason));
-            return;
-        }
-    };
+    let name =
+        match crate::model::judged_name(&state.playlist_draft.get(), ModelKey::EnterPlaylistName) {
+            Ok(name) => name,
+            Err(reason) => {
+                state.playlist_error.set(Some(reason.render()));
+                return;
+            }
+        };
     match model.with(|m| m.rt.playlists.create_playlist(&name, &[])) {
         Ok(id) => {
             state.playlist_creating.set(false);
@@ -501,7 +538,7 @@ fn create_playlist(model: Stored<UiModel>, state: UiState) {
             state.playlist_error.set(None);
             apply(model, SidebarTarget::Playlist(id));
         }
-        Err(e) => state.playlist_error.set(Some(e.to_string())),
+        Err(e) => state.playlist_error.set(Some(error_text(&e.to_detail()))),
     }
 }
 
@@ -515,7 +552,7 @@ fn smart_lists_toolbar(state: UiState) -> impl IntoElement {
         .items_center()
         .test_id("sidebar-section")
         .child(
-            text("SMART LISTS")
+            text(tr(ShellKey::SidebarSmartListsHeading))
                 .flex_1()
                 .role_label()
                 .text_color(move || palette.get().ink_3),
@@ -526,7 +563,7 @@ fn smart_lists_toolbar(state: UiState) -> impl IntoElement {
                     crate::screens::smart_playlists::editor::create_new(state);
                 })
                 .test_id("smart-list-create")
-                .label("New smart list")
+                .label(tr(ShellKey::SidebarNewSmartList))
                 .p(px(tokens::SPACE_XS))
                 .rounded(px(tokens::RADIUS_SM))
                 .hover_wash()
@@ -553,7 +590,7 @@ fn nav_row(
 ) -> impl IntoElement {
     let palette = state.palette;
     let id = row_id(&row);
-    let label = row.label.clone();
+    let label = row.label.rendered();
     let active_target = row.target.clone();
     let active = move || is_active(state, &active_target);
     let hover_active = active.clone();
@@ -574,7 +611,7 @@ fn nav_row(
     let mut element = view()
         .on_press(move || apply(model, press_target.clone()))
         .test_id(&id)
-        .label(label)
+        .label(label.clone())
         .accessibility_state(move || AccessibilityState {
             selected: selected_a11y(),
             ..AccessibilityState::default()
@@ -604,7 +641,7 @@ fn nav_row(
         })
         .child(leading)
         .child(
-            text(move || row.label.clone())
+            text(move || label.clone())
                 .role_body()
                 .flex_1()
                 .truncate()
@@ -642,18 +679,18 @@ fn custom_list_menu(model: Stored<UiModel>, state: UiState, id: PlaylistId, at: 
     let rename_id = id.clone();
     let delete_id = id;
     let items = vec![
-        MenuItem::new("Edit").on_select(move || {
+        MenuItem::new(tr(ShellKey::SidebarMenuEdit)).on_select(move || {
             crate::screens::smart_playlists::editor::edit_list(model, state, edit_id.clone());
         }),
-        MenuItem::new("Duplicate").on_select(move || {
+        MenuItem::new(tr(ShellKey::SidebarMenuDuplicate)).on_select(move || {
             crate::screens::smart_playlists::duplicate(model, state, &duplicate_id);
         }),
-        MenuItem::new("Rename").on_select(move || {
+        MenuItem::new(tr(ShellKey::SidebarMenuRename)).on_select(move || {
             crate::screens::smart_playlists::editor::close(state);
             crate::screens::smart_playlists::editor::open_list(model, state, rename_id.clone());
             crate::screens::smart_playlists::begin_rename(state, &rename_id);
         }),
-        MenuItem::new("Delete")
+        MenuItem::new(tr(ShellKey::SidebarMenuDelete))
             .destructive(true)
             .on_select(move || {
                 crate::screens::smart_playlists::request_delete(model, state, &delete_id);
@@ -831,23 +868,49 @@ pub(crate) fn land_on_library(library: &mut LibrarySession, keep_search: bool) {
     }
 }
 
-/// A row's test id, derived from its label so the sweep of row ids stays
-/// one place: "All Tracks" rows as `nav-all-tracks`. A playlist row keys
-/// on its id, whose slug the name's label would only re-slug.
+/// A row's stable test id, derived from its target (never its translated
+/// label) so a locale change cannot move a selector: All Tracks rows stay
+/// `nav-all-tracks`, settings pages stay `settings-page-library`.
 fn row_id(row: &NavRow) -> String {
     match &row.target {
         SidebarTarget::Playlist(id) | SidebarTarget::CustomList(id) => {
             format!("nav-list-{}", id.0)
         }
-        SidebarTarget::SettingsPage(_) => {
-            format!("settings-page-{}", row.label.to_lowercase())
-        }
-        _ => nav_id(&row.label),
+        SidebarTarget::SettingsPage(page) => format!("settings-page-{}", settings_slug(*page)),
+        SidebarTarget::Section(section) => format!("nav-{}", section_slug(*section)),
+        SidebarTarget::Folders => "nav-folders".to_owned(),
+        SidebarTarget::SmartList(kind) => format!("nav-{}", smart_slug(*kind)),
     }
 }
 
-fn nav_id(label: &str) -> String {
-    format!("nav-{}", label.to_lowercase().replace(' ', "-"))
+fn section_slug(section: LibrarySection) -> &'static str {
+    match section {
+        LibrarySection::AllTracks => "all-tracks",
+        LibrarySection::Artists => "artists",
+        LibrarySection::Albums => "albums",
+        LibrarySection::Genres => "genres",
+    }
+}
+
+fn smart_slug(kind: SmartPlaylistKind) -> &'static str {
+    match kind {
+        SmartPlaylistKind::Favorites => "favorites",
+        SmartPlaylistKind::RecentlyAdded => "recently-added",
+        SmartPlaylistKind::MostPlayed => "most-played",
+        SmartPlaylistKind::RecentlyPlayed => "recently-played",
+        SmartPlaylistKind::NeverPlayed => "never-played",
+        SmartPlaylistKind::LostGems => "lost-gems",
+    }
+}
+
+fn settings_slug(page: SettingsPage) -> &'static str {
+    match page {
+        SettingsPage::Library => "library",
+        SettingsPage::Playback => "playback",
+        SettingsPage::Appearance => "appearance",
+        SettingsPage::Advanced => "advanced",
+        SettingsPage::About => "about",
+    }
 }
 
 #[cfg(test)]
@@ -855,8 +918,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn row_ids_slug_their_labels() {
-        assert_eq!(nav_id("All Tracks"), "nav-all-tracks");
+    fn row_ids_use_stable_target_slugs() {
+        let library = library_rows(&SidebarView::default());
+        assert_eq!(row_id(&library[0]), "nav-all-tracks");
+        assert_eq!(row_id(&library[1]), "nav-artists");
+        assert_eq!(row_id(&library[2]), "nav-albums");
+        assert_eq!(row_id(&library[3]), "nav-genres");
+        assert_eq!(row_id(&library[4]), "nav-folders");
+        let settings = settings_page_rows();
+        assert_eq!(row_id(&settings[0]), "settings-page-library");
+        assert_eq!(row_id(&settings[1]), "settings-page-playback");
+        assert_eq!(row_id(&settings[4]), "settings-page-about");
     }
 
     #[test]
@@ -901,14 +973,14 @@ mod tests {
             smart[0],
             NavRow {
                 target: SidebarTarget::SmartList(SmartPlaylistKind::RecentlyAdded),
-                label: "Recently Added".to_owned(),
+                label: NavLabel::Key(SmartPlaylistKind::RecentlyAdded.display_name_key()),
                 glyph: Some(Icon::Plus),
                 count: Some(0),
             }
         );
         let playlists = playlist_rows(&view);
         assert_eq!(playlists.len(), 1);
-        assert_eq!(playlists[0].label, "Night Drive");
+        assert_eq!(playlists[0].label, NavLabel::Text("Night Drive".to_owned()));
         assert_eq!(playlists[0].count, Some(12));
     }
 

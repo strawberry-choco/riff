@@ -587,6 +587,7 @@ mod tests {
     use crate::app::traits::{SourceStamp, TrackAnalysis};
     use crate::app::work_budget::LoadProfile;
     use crate::test_support::{AlwaysAvailable, FnRootAvailability, track};
+    use crossbeam_channel::{Receiver, Sender, unbounded};
     use riff_persistence::errors::StoreError;
     use riff_persistence::fidelity::{AudioCodec, FidelityFacts, IntegrityOutcome, TrackFidelity};
     use riff_persistence::store::{FidelityCoverage, FidelityStamp, StoreGeneration};
@@ -598,6 +599,8 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
+    use std::thread;
+    use std::time::{Duration, Instant};
 
     type AnalyzeResult = Result<TrackAnalysis, LibraryError>;
     type StampFn = Box<dyn Fn(&Path) -> Result<SourceStamp, LibraryError> + Send + Sync>;
@@ -832,8 +835,8 @@ mod tests {
         }
     }
 
-    fn wired(
-        analyzer: FakeAnalyzer,
+    fn wired<A: FidelityAnalyzer + Send + Sync + 'static>(
+        analyzer: A,
         stamps: FakeStamps,
         library: StubLibraryQueryStore,
         store: FakeStore,
@@ -841,8 +844,8 @@ mod tests {
         wired_with_availability(analyzer, stamps, library, store, Arc::new(AlwaysAvailable))
     }
 
-    fn wired_with_availability(
-        analyzer: FakeAnalyzer,
+    fn wired_with_availability<A: FidelityAnalyzer + Send + Sync + 'static>(
+        analyzer: A,
         stamps: FakeStamps,
         library: StubLibraryQueryStore,
         store: FakeStore,
@@ -1855,5 +1858,470 @@ mod tests {
         assert_eq!(progress.first(), Some(&(0, 3)));
         assert_eq!(progress.last(), Some(&(3, 3)));
         assert!(store.row("music/b.flac").is_some());
+    }
+
+    struct ConcurrencyProbe {
+        active: Arc<AtomicUsize>,
+        peak: Arc<AtomicUsize>,
+        entered_tx: Sender<String>,
+        release_rx: Receiver<()>,
+    }
+
+    impl FidelityAnalyzer for ConcurrencyProbe {
+        fn analyze_track(&self, path: &Path) -> AnalyzeResult {
+            let active = self.active.fetch_add(1, Ordering::SeqCst) + 1;
+            self.peak.fetch_max(active, Ordering::SeqCst);
+            let _ = self.entered_tx.send(path.to_string_lossy().into_owned());
+            let _ = self.release_rx.recv();
+            self.active.fetch_sub(1, Ordering::SeqCst);
+            Ok(analysis(FidelityStatus::Ready))
+        }
+    }
+
+    fn assert_library_wide_peak_concurrency(profile: LoadProfile, cores: usize, expected: usize) {
+        let budget = WorkBudget::with_cores(profile, cores);
+        assert_eq!(
+            budget.background_limit(),
+            expected,
+            "{profile:?} on {cores} cores grants {expected} background permits"
+        );
+        let ids: Vec<String> = (0..6).map(|i| format!("music/conc{i:02}.flac")).collect();
+        let id_refs: Vec<&str> = ids.iter().map(String::as_str).collect();
+        let (entered_tx, entered_rx) = unbounded();
+        let (release_tx, release_rx) = unbounded();
+        let active = Arc::new(AtomicUsize::new(0));
+        let peak = Arc::new(AtomicUsize::new(0));
+        let analyzer = ConcurrencyProbe {
+            active: Arc::clone(&active),
+            peak: Arc::clone(&peak),
+            entered_tx,
+            release_rx,
+        };
+        let (stamps, _stamp_calls) = FakeStamps::ok(10, 20);
+        let store = FakeStore::default();
+        let pass = wired(analyzer, stamps, library_wide_of(&id_refs), store);
+        let (done_tx, done_rx) = unbounded();
+        thread::spawn(move || {
+            let report = pass.run(
+                &FidelityCommand::LibraryWide { force: false },
+                &CancelToken::new(),
+                &budget,
+                &mut |_, _| {},
+            );
+            let _ = done_tx.send(report);
+        });
+
+        for _ in 0..expected {
+            entered_rx
+                .recv_timeout(Duration::from_secs(5))
+                .expect("a Track enters the analyzer");
+        }
+        assert!(
+            entered_rx.recv_timeout(Duration::from_millis(100)).is_err(),
+            "no Track starts beyond the {expected} background permits"
+        );
+        for _ in 0..ids.len() {
+            release_tx.send(()).expect("release one analysis");
+        }
+        let report = done_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the library-wide pass settles");
+        assert_eq!(report.analyzed, ids.len());
+        assert_eq!(report.failed, 0);
+        assert_eq!(report.skipped, 0);
+        assert_eq!(
+            peak.load(Ordering::SeqCst),
+            expected,
+            "{profile:?} analysis must peak at the background permit limit"
+        );
+        assert_eq!(active.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn library_wide_pass_analyzes_tracks_concurrently_within_the_background_permit_limit() {
+        assert_library_wide_peak_concurrency(LoadProfile::Full, 4, 4);
+        assert_library_wide_peak_concurrency(LoadProfile::Balanced, 4, 2);
+        assert_library_wide_peak_concurrency(LoadProfile::Light, 4, 1);
+    }
+
+    type AnalyzeFn = fn(&str) -> AnalyzeResult;
+
+    struct PerPathGateAnalyzer {
+        completions: Arc<Mutex<Vec<String>>>,
+        entered_tx: Sender<String>,
+        gates: Mutex<HashMap<String, Receiver<()>>>,
+        analyze: AnalyzeFn,
+    }
+
+    impl FidelityAnalyzer for PerPathGateAnalyzer {
+        fn analyze_track(&self, path: &Path) -> AnalyzeResult {
+            let key = path.to_string_lossy().into_owned();
+            let _ = self.entered_tx.send(key.clone());
+            let gate = self.gates.lock().unwrap().remove(&key);
+            if let Some(release) = gate {
+                let _ = release.recv();
+            }
+            self.completions.lock().unwrap().push(key.clone());
+            (self.analyze)(&key)
+        }
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn gated_analyzer_for(
+        gated_paths: &[&str],
+        analyze: AnalyzeFn,
+    ) -> (
+        PerPathGateAnalyzer,
+        Receiver<String>,
+        HashMap<String, Sender<()>>,
+        Arc<Mutex<Vec<String>>>,
+    ) {
+        let (entered_tx, entered_rx) = unbounded();
+        let mut path_gates = HashMap::new();
+        let mut release_senders = HashMap::new();
+        for path in gated_paths {
+            let (release_tx, release_rx) = unbounded();
+            path_gates.insert((*path).to_string(), release_rx);
+            release_senders.insert((*path).to_string(), release_tx);
+        }
+        let completions = Arc::new(Mutex::new(Vec::new()));
+        (
+            PerPathGateAnalyzer {
+                completions: Arc::clone(&completions),
+                entered_tx,
+                gates: Mutex::new(path_gates),
+                analyze,
+            },
+            entered_rx,
+            release_senders,
+            completions,
+        )
+    }
+
+    fn parity_analysis(path: &str) -> AnalyzeResult {
+        let index: u8 = path
+            .trim_start_matches("music/t")
+            .trim_end_matches(".flac")
+            .parse()
+            .expect("test path carries an index");
+        match index {
+            1 => {
+                let mut result = analysis(FidelityStatus::Ready);
+                result.facts = flagged_facts();
+                Ok(result)
+            }
+            2 => Ok(analysis(FidelityStatus::Silent)),
+            3 => Err(LibraryError::Fidelity(format!("{path}: decode failed"))),
+            _ => {
+                let mut result = analysis(FidelityStatus::Ready);
+                result.facts.sample_rate = 44_100 + u32::from(index) * 100;
+                Ok(result)
+            }
+        }
+    }
+
+    fn parity_stamps() -> FakeStamps {
+        FakeStamps::per_path(|path| {
+            let name = path.to_string_lossy();
+            let index: u8 = name
+                .trim_start_matches("music/t")
+                .trim_end_matches(".flac")
+                .parse()
+                .expect("test path carries an index");
+            Ok(SourceStamp {
+                len: 1_000 + u64::from(index),
+                mtime_nanos: 2_000 + i64::from(index),
+            })
+        })
+        .0
+    }
+
+    fn comparable_row(row: &TrackFidelity) -> TrackFidelity {
+        let mut comparable = row.clone();
+        comparable.computed_at_nanos = 0;
+        comparable
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn out_of_order_completion_keeps_commit_order_rows_and_report_matching_serial() {
+        let ids: Vec<String> = (0..12).map(|i| format!("music/t{i:02}.flac")).collect();
+        let id_refs: Vec<&str> = ids.iter().map(String::as_str).collect();
+
+        let control_store = FakeStore::default();
+        let control_pass = wired(
+            FakeAnalyzer::per_path(|path| parity_analysis(path.to_string_lossy().as_ref())).0,
+            parity_stamps(),
+            library_wide_of(&id_refs),
+            control_store.clone(),
+        );
+        let control_progress = Mutex::new(Vec::new());
+        let control_before = now_nanos();
+        let control = control_pass.run(
+            &FidelityCommand::LibraryWide { force: false },
+            &CancelToken::new(),
+            &serial_budget(),
+            &mut |done, total| control_progress.lock().unwrap().push((done, total)),
+        );
+        let control_after = now_nanos();
+
+        let gated = [
+            "music/t00.flac",
+            "music/t01.flac",
+            "music/t02.flac",
+            "music/t03.flac",
+        ];
+        let (analyzer, entered_rx, release_tx, completions) =
+            gated_analyzer_for(&gated, parity_analysis);
+        let parallel_store = FakeStore::default();
+        let parallel_pass = wired(
+            analyzer,
+            parity_stamps(),
+            library_wide_of(&id_refs),
+            parallel_store.clone(),
+        );
+        let parallel_budget = WorkBudget::with_cores(LoadProfile::Full, 4);
+        assert_eq!(parallel_budget.background_limit(), 4);
+        let parallel_progress = Arc::new(Mutex::new(Vec::new()));
+        let progress_sink = Arc::clone(&parallel_progress);
+        let (done_tx, done_rx) = unbounded();
+        thread::spawn(move || {
+            let mut record = |done: usize, total: usize| {
+                progress_sink.lock().unwrap().push((done, total));
+            };
+            let report = parallel_pass.run(
+                &FidelityCommand::LibraryWide { force: false },
+                &CancelToken::new(),
+                &parallel_budget,
+                &mut record,
+            );
+            let _ = done_tx.send(report);
+        });
+
+        let mut started = Vec::new();
+        for _ in 0..4 {
+            started.push(
+                entered_rx
+                    .recv_timeout(Duration::from_secs(5))
+                    .expect("a gated Track enters the analyzer"),
+            );
+        }
+        started.sort();
+        assert_eq!(
+            started,
+            gated
+                .iter()
+                .map(|path| (*path).to_string())
+                .collect::<Vec<_>>(),
+            "the first four path-order Tracks are in flight together"
+        );
+        let parallel_before = now_nanos();
+        // Complete t01 while t00 is still blocked: out of work-list order.
+        release_tx["music/t01.flac"].send(()).expect("release t01");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !completions
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|path| path == "music/t01.flac")
+        {
+            assert!(Instant::now() < deadline, "t01 never completed");
+            thread::sleep(Duration::from_millis(1));
+        }
+        assert!(
+            !completions
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|path| path == "music/t00.flac"),
+            "t00 is still blocked when t01 completes"
+        );
+        for path in ["music/t00.flac", "music/t02.flac", "music/t03.flac"] {
+            release_tx[path].send(()).expect("release remaining gate");
+        }
+        let parallel = done_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the parallel pass settles");
+        let parallel_after = now_nanos();
+        let recorded_completions = completions.lock().unwrap().clone();
+        let t01_at = recorded_completions
+            .iter()
+            .position(|path| path == "music/t01.flac")
+            .expect("t01 completed");
+        let t00_at = recorded_completions
+            .iter()
+            .position(|path| path == "music/t00.flac")
+            .expect("t00 completed");
+        assert!(
+            t01_at < t00_at,
+            "t01 completed before t00, so completion order was out of work-list order"
+        );
+
+        assert_eq!(
+            parallel, control,
+            "report counts and first failure match the serial control"
+        );
+        assert_eq!(parallel.analyzed, 11);
+        assert_eq!(parallel.failed, 1);
+        assert_eq!(parallel.flagged, 2);
+        assert_eq!(parallel.skipped, 0);
+        assert!(!parallel.cancelled);
+
+        let parallel_progress = parallel_progress.lock().unwrap().clone();
+        let control_progress = control_progress.lock().unwrap().clone();
+        assert_eq!(parallel_progress, control_progress);
+        assert_eq!(parallel_progress.first(), Some(&(0, 12)));
+        assert_eq!(parallel_progress.last(), Some(&(12, 12)));
+        assert!(
+            parallel_progress
+                .windows(2)
+                .all(|pair| pair[0].1 == pair[1].1 && pair[0].0 <= pair[1].0),
+            "progress is monotonic with a fixed total"
+        );
+
+        let batch_paths = |store: &FakeStore| -> Vec<Vec<String>> {
+            store
+                .batches()
+                .into_iter()
+                .map(|batch| batch.into_iter().map(|row| row.path.0).collect())
+                .collect()
+        };
+        let expected_batches = vec![ids[..10].to_vec(), ids[10..].to_vec()];
+        assert_eq!(
+            batch_paths(&parallel_store),
+            expected_batches,
+            "parallel commits stay in path-order 10-Track batches"
+        );
+        assert_eq!(batch_paths(&control_store), expected_batches);
+
+        for id in &ids {
+            let expected = control_store.row(id).expect("serial control row");
+            let actual = parallel_store.row(id).expect("parallel row");
+            assert!(
+                actual.computed_at_nanos >= parallel_before
+                    && actual.computed_at_nanos <= parallel_after,
+                "computed_at_nanos comes from the parallel run for {id}"
+            );
+            assert!(
+                expected.computed_at_nanos >= control_before
+                    && expected.computed_at_nanos <= control_after,
+                "computed_at_nanos comes from the control run for {id}"
+            );
+            assert_eq!(
+                comparable_row(&actual),
+                comparable_row(&expected),
+                "the stored Passport for {id} matches the serial control"
+            );
+        }
+        let clipped = parallel_store.row(&ids[1]).expect("flagged row");
+        assert_eq!(clipped.finding_mask, 1 << 0);
+        assert_eq!(
+            clipped.facts.as_ref().map(|facts| facts.clipped_samples),
+            Some(412)
+        );
+        let failed = parallel_store.row(&ids[3]).expect("failed row");
+        assert_eq!(failed.finding_mask, 1 << 6);
+    }
+
+    struct CountingGateAnalyzer {
+        calls: Arc<AtomicUsize>,
+        entered_tx: Sender<String>,
+        release_rx: Receiver<()>,
+    }
+
+    impl FidelityAnalyzer for CountingGateAnalyzer {
+        fn analyze_track(&self, path: &Path) -> AnalyzeResult {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            let _ = self.entered_tx.send(path.to_string_lossy().into_owned());
+            let _ = self.release_rx.recv();
+            Ok(analysis(FidelityStatus::Ready))
+        }
+    }
+
+    #[test]
+    fn parallel_cancellation_keeps_the_partial_batch_and_stops_new_tracks() {
+        let ids: Vec<String> = (0..25).map(|i| format!("music/t{i:02}.flac")).collect();
+        let id_refs: Vec<&str> = ids.iter().map(String::as_str).collect();
+        let (entered_tx, entered_rx) = unbounded();
+        let (release_tx, release_rx) = unbounded();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let analyzer = CountingGateAnalyzer {
+            calls: Arc::clone(&calls),
+            entered_tx,
+            release_rx,
+        };
+        let (stamps, _stamp_calls) = FakeStamps::ok(10, 20);
+        let store = FakeStore::default();
+        let pass = wired(analyzer, stamps, library_wide_of(&id_refs), store.clone());
+        let budget = WorkBudget::with_cores(LoadProfile::Full, 4);
+        let cancel = CancelToken::new();
+        let progress = Arc::new(Mutex::new(Vec::new()));
+        let progress_sink = Arc::clone(&progress);
+        let run_cancel = cancel.clone();
+        let (done_tx, done_rx) = unbounded();
+        thread::spawn(move || {
+            let mut record = |done: usize, total: usize| {
+                progress_sink.lock().unwrap().push((done, total));
+            };
+            let report = pass.run(
+                &FidelityCommand::LibraryWide { force: false },
+                &run_cancel,
+                &budget,
+                &mut record,
+            );
+            let _ = done_tx.send(report);
+        });
+
+        let mut started = Vec::new();
+        for _ in 0..4 {
+            started.push(
+                entered_rx
+                    .recv_timeout(Duration::from_secs(5))
+                    .expect("a Track enters the analyzer"),
+            );
+        }
+        started.sort();
+        assert_eq!(started, ids[..4].to_vec());
+        cancel.cancel();
+        for _ in 0..4 {
+            release_tx.send(()).expect("release an in-flight analysis");
+        }
+        let report = done_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the cancelled pass settles");
+
+        assert!(report.cancelled);
+        assert_eq!(
+            report.analyzed, 4,
+            "the in-flight Tracks settled and committed in one partial batch"
+        );
+        assert_eq!(report.failed, 0);
+        assert_eq!(report.skipped, 0);
+        assert_eq!(report.first_failure, None);
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            4,
+            "no new Track starts after cancellation"
+        );
+        let batches = store.batches();
+        assert_eq!(batches.len(), 1);
+        let batch_paths: Vec<String> = batches[0].iter().map(|row| row.path.0.clone()).collect();
+        assert_eq!(batch_paths, ids[..4], "the partial batch keeps path order");
+        for id in &ids[4..] {
+            assert!(
+                store.row(id).is_none(),
+                "unstarted Track {id} has no stored row"
+            );
+        }
+
+        let progress = progress.lock().unwrap().clone();
+        assert_eq!(progress.first(), Some(&(0, 25)));
+        assert_eq!(progress.last(), Some(&(4, 25)));
+        assert!(
+            progress
+                .windows(2)
+                .all(|pair| pair[0].1 == pair[1].1 && pair[0].0 <= pair[1].0),
+            "cancelled progress stayed monotonic with a fixed total"
+        );
     }
 }

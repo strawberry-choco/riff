@@ -7,11 +7,15 @@
 //! pending request, superseded pending requests are dropped, and only one
 //! inspection is ever in flight. Every settled result carries its Track id so
 //! the frontend can discard a stale result after the pane moved on. The worker
-//! takes no analysis lane, never touches the Application Store, and exits when
-//! its stop lever is raised.
+//! takes one interactive-reserve permit from the shared [`WorkBudget`] around
+//! only the inspector call, never a background permit, never touches the
+//! Application Store, and exits when its stop lever is raised or its cancel
+//! token is cancelled.
 
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, bounded};
+use riff_library::app::cancel_token::CancelToken;
 use riff_library::app::errors::LibraryError;
+use riff_library::app::work_budget::WorkBudget;
 use riff_library::infra::ports::FidelityInspector;
 use riff_library::infra::ports::TrackInspection;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -59,13 +63,18 @@ pub struct FidelityInspectWorker {
     results_tx: OutcomeSender<FidelityInspectResult>,
     inspector: Arc<dyn FidelityInspector>,
     stop: Arc<AtomicBool>,
+    budget: WorkBudget,
+    cancel: CancelToken,
 }
 
 impl FidelityInspectHandle {
-    /// Wire one handle/worker pair over the inspector adapter and stop lever.
+    /// Wire one handle/worker pair over the inspector adapter, stop lever,
+    /// shared work budget (its interactive reserve only), and cancel token.
     pub fn new(
         inspector: Arc<dyn FidelityInspector>,
         stop: Arc<AtomicBool>,
+        budget: WorkBudget,
+        cancel: CancelToken,
     ) -> (Self, FidelityInspectWorker) {
         let pending = Arc::new(Mutex::new(None));
         let (wake_tx, wake_rx) = bounded(1);
@@ -82,6 +91,8 @@ impl FidelityInspectHandle {
                 results_tx,
                 inspector,
                 stop,
+                budget,
+                cancel,
             },
         )
     }
@@ -101,8 +112,14 @@ impl FidelityInspectService for FidelityInspectHandle {
 }
 
 impl FidelityInspectWorker {
-    /// Serve the newest pending request until the stop lever is raised or the
-    /// front end disconnects.
+    /// Serve the newest pending request until the stop lever is raised, the
+    /// cancel token is cancelled, or the front end disconnects.
+    ///
+    /// One interactive-reserve permit guards `inspect_track` only. A request
+    /// waits for that reserve, never for background permits; a cancelled or
+    /// stopped worker drops a pending request without inspecting it. An
+    /// in-flight inspection finishes and publishes its result before the
+    /// worker exits.
     pub fn run(self) {
         let Self {
             pending,
@@ -110,18 +127,28 @@ impl FidelityInspectWorker {
             results_tx,
             inspector,
             stop,
+            budget,
+            cancel,
         } = self;
-        while !stop.load(Ordering::Relaxed) {
+        while !stop.load(Ordering::Relaxed) && !cancel.is_cancelled() {
             let Some(track_id) = pending.lock_or_recover().take() else {
                 match wake_rx.recv_timeout(WORKER_POLL) {
                     Ok(()) | Err(RecvTimeoutError::Timeout) => continue,
                     Err(RecvTimeoutError::Disconnected) => break,
                 }
             };
-            if stop.load(Ordering::Relaxed) {
+            if stop.load(Ordering::Relaxed) || cancel.is_cancelled() {
+                break;
+            }
+            let Ok(permit) = budget.acquire_interactive(&cancel) else {
+                break;
+            };
+            if stop.load(Ordering::Relaxed) || cancel.is_cancelled() {
+                drop(permit);
                 break;
             }
             let result = inspector.inspect_track(&track_id);
+            drop(permit);
             results_tx.publish(FidelityInspectResult { track_id, result });
         }
     }
@@ -131,9 +158,10 @@ impl FidelityInspectWorker {
 mod tests {
     use super::*;
     use crossbeam_channel::unbounded;
+    use riff_library::app::work_budget::LoadProfile;
     use riff_library::infra::ports::Spectrogram;
     use std::thread::{self, JoinHandle};
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     struct BlockingInspector {
         calls: Arc<Mutex<Vec<TrackId>>>,
@@ -190,6 +218,20 @@ mod tests {
 
     impl Harness {
         fn new(fail_for: Option<TrackId>, block_first: bool) -> Self {
+            Self::with_budget(
+                fail_for,
+                block_first,
+                WorkBudget::with_cores(LoadProfile::Full, 2),
+                CancelToken::new(),
+            )
+        }
+
+        fn with_budget(
+            fail_for: Option<TrackId>,
+            block_first: bool,
+            budget: WorkBudget,
+            cancel: CancelToken,
+        ) -> Self {
             let (entered_tx, entered_rx) = unbounded();
             let (release_tx, release_rx) = bounded(1);
             let calls = Arc::new(Mutex::new(Vec::new()));
@@ -200,7 +242,8 @@ mod tests {
                 fail_for,
             });
             let stop = Arc::new(AtomicBool::new(false));
-            let (service, worker) = FidelityInspectHandle::new(inspector, Arc::clone(&stop));
+            let (service, worker) =
+                FidelityInspectHandle::new(inspector, Arc::clone(&stop), budget, cancel);
             let handle = thread::spawn(move || worker.run());
             Self {
                 service,
@@ -327,6 +370,118 @@ mod tests {
         harness.stop.store(true, Ordering::Relaxed);
         harness.join();
         assert!(harness.calls.lock().unwrap().is_empty());
+        assert!(harness.service.poll().is_none());
+    }
+
+    #[test]
+    fn test_inspector_takes_the_interactive_reserve_and_never_waits_on_background_permits() {
+        let budget = WorkBudget::with_cores(LoadProfile::Full, 1);
+        assert_eq!(budget.background_limit(), 1);
+        let background = budget
+            .acquire_background(&CancelToken::new())
+            .expect("hold the only background permit");
+        let interactive_one = budget
+            .acquire_interactive(&CancelToken::new())
+            .expect("hold the first interactive permit");
+        let interactive_two = budget
+            .acquire_interactive(&CancelToken::new())
+            .expect("hold the second interactive permit");
+        let mut harness = Harness::with_budget(None, false, budget, CancelToken::new());
+
+        harness.service.inspect(id("one"));
+        assert!(
+            harness
+                .entered_rx
+                .recv_timeout(Duration::from_millis(100))
+                .is_err(),
+            "an inspection waits while the interactive reserve is fully held"
+        );
+        drop(interactive_one);
+        assert_eq!(
+            harness
+                .entered_rx
+                .recv_timeout(Duration::from_secs(5))
+                .expect("the inspection runs once an interactive permit frees"),
+            id("one"),
+            "the inspector never queues behind the saturated background pool"
+        );
+        harness.stop.store(true, Ordering::Relaxed);
+        harness.join();
+        let settled = harness.service.poll().expect("settled inspection");
+        assert_eq!(settled.track_id, id("one"));
+        assert!(settled.result.is_ok());
+        assert!(harness.service.poll().is_none());
+        drop(interactive_two);
+        drop(background);
+    }
+
+    #[test]
+    fn test_cancel_token_interrupts_a_pending_inspection_and_exits_the_worker() {
+        let budget = WorkBudget::with_cores(LoadProfile::Full, 1);
+        let _hold_one = budget
+            .acquire_interactive(&CancelToken::new())
+            .expect("hold the first interactive permit");
+        let _hold_two = budget
+            .acquire_interactive(&CancelToken::new())
+            .expect("hold the second interactive permit");
+        let cancel = CancelToken::new();
+        let mut harness = Harness::with_budget(None, false, budget, cancel.clone());
+        harness.service.inspect(id("waiting"));
+        thread::sleep(Duration::from_millis(50));
+
+        let cancelled_at = Instant::now();
+        cancel.cancel();
+        harness.join();
+        assert!(
+            cancelled_at.elapsed() < Duration::from_secs(1),
+            "a cancelled wait for the interactive reserve exits promptly"
+        );
+        assert!(harness.calls.lock().unwrap().is_empty());
+        assert!(harness.service.poll().is_none());
+    }
+
+    #[test]
+    fn test_cancelled_token_skips_pending_requests_without_inspecting() {
+        let cancel = CancelToken::new();
+        cancel.cancel();
+        let mut harness = Harness::with_budget(
+            None,
+            false,
+            WorkBudget::with_cores(LoadProfile::Full, 2),
+            cancel,
+        );
+        harness.service.inspect(id("after-cancel"));
+        harness.join();
+        assert!(harness.calls.lock().unwrap().is_empty());
+        assert!(harness.service.poll().is_none());
+    }
+
+    #[test]
+    fn test_cancel_during_an_in_flight_inspection_publishes_then_exits() {
+        let cancel = CancelToken::new();
+        let mut harness = Harness::with_budget(
+            None,
+            true,
+            WorkBudget::with_cores(LoadProfile::Full, 2),
+            cancel.clone(),
+        );
+        harness.service.inspect(id("inflight"));
+        assert_eq!(
+            harness
+                .entered_rx
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap(),
+            id("inflight")
+        );
+        cancel.cancel();
+        harness.service.inspect(id("pending-after-cancel"));
+        harness.release_tx.send(()).unwrap();
+        harness.join();
+
+        assert_eq!(*harness.calls.lock().unwrap(), vec![id("inflight")]);
+        let settled = harness.service.poll().expect("in-flight result published");
+        assert_eq!(settled.track_id, id("inflight"));
+        assert!(settled.result.is_ok());
         assert!(harness.service.poll().is_none());
     }
 }

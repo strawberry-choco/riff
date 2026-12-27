@@ -25,6 +25,7 @@ use riff_backend::app::store::StoreChanged;
 use riff_backend::app::traits::DecodedCover;
 use riff_backend::app::transport::ChannelTransport;
 use riff_backend::app::views::SessionViews;
+use riff_backend::domain::messages::{CommonKey, DetailMessage, Message};
 use riff_backend::domain::{PlaybackCommand, Track, TrackId};
 use riff_gui_nsh::bridge::state::UiState;
 use riff_gui_nsh::bridge::{UiModel, install};
@@ -61,7 +62,7 @@ struct ProbeRuntime {
     covers: RecordingCovers,
     passes: RecordingPasses,
     change_tx: Sender<StoreChanged>,
-    notice_tx: Sender<String>,
+    notice_tx: Sender<DetailMessage>,
 }
 
 /// The one mock runtime behind the layout and scan probes: the bridge
@@ -193,7 +194,7 @@ fn toast_controls(
     state: UiState,
     covers: RecordingCovers,
     passes: RecordingPasses,
-    notice_tx: Sender<String>,
+    notice_tx: Sender<DetailMessage>,
 ) -> impl IntoElement {
     let accepted = std::env::temp_dir();
     let refused = std::env::temp_dir().join("riff-toast-probe-missing-folder");
@@ -345,9 +346,28 @@ fn toast_controls(
             button()
                 .test_id("notice-playback-error")
                 .on_press(move || {
-                    let _ = notice_tx.send("the stage says no".to_owned());
+                    let _ = notice_tx.send(DetailMessage::new(
+                        CommonKey::PlaybackError,
+                        "the stage says no",
+                    ));
                 })
                 .child(text("N")),
+        )
+        .child(
+            button()
+                .test_id("notice-localized")
+                .on_press(move || {
+                    riff_gui_nsh::bridge::toasts::notice(
+                        state,
+                        &NoticePayload::Keyed {
+                            severity: NoticeSeverity::Info,
+                            source: NoticeSource::System,
+                            message: Message::new(CommonKey::PlaybackHistoryFailed)
+                                .arg("detail", "boom"),
+                        },
+                    );
+                })
+                .child(text("NL")),
         )
         .children(
             [
@@ -365,14 +385,24 @@ fn toast_controls(
                 button()
                     .test_id(test_id)
                     .on_press(move || {
-                        riff_gui_nsh::bridge::toasts::notice(
-                            state,
-                            &NoticePayload {
+                        let notice = if source == NoticeSource::Playback {
+                            NoticePayload::PlaybackError {
                                 severity: NoticeSeverity::Warning,
                                 source,
-                                message: format!("probe {source:?}"),
-                            },
-                        );
+                                message: DetailMessage::new(
+                                    CommonKey::PlaybackError,
+                                    format!("probe {source:?}"),
+                                ),
+                            }
+                        } else {
+                            NoticePayload::Keyed {
+                                severity: NoticeSeverity::Warning,
+                                source,
+                                message: Message::new(CommonKey::DetailOnly)
+                                    .arg("detail", format!("probe {source:?}")),
+                            }
+                        };
+                        riff_gui_nsh::bridge::toasts::notice(state, &notice);
                     })
                     .child(text("N"))
             }),
@@ -1872,6 +1902,43 @@ fn a_picker_failure_becomes_a_warning_toast_with_the_typed_path_fallback() {
     app.wait_for("text:/Warning:Folder picker failed:The folder picker could not open \\(no display\\)\\. Type the path in Settings \u{2192} Library\\./")
         .unwrap();
     assert_eq!(text_of(&app, "toast-expiry"), "expires true");
+}
+
+/// A notice renders its title and body from typed keys in the active locale:
+/// a synthetic Polish dictionary proves both halves come through the key
+/// path, not from an English fixture string.
+#[test]
+fn a_notice_renders_from_keys_in_a_non_english_locale() {
+    use std::collections::HashMap;
+
+    let polish = HashMap::from([
+        ("common.source.system".to_owned(), "System PL".to_owned()),
+        (
+            "common.notice.playback_history_failed".to_owned(),
+            "Nie udało się zapisać historii odtwarzania: %{detail}".to_owned(),
+        ),
+    ]);
+    let translations =
+        riff_gui_nsh::translations().extend(HashMap::from([("pl".to_owned(), polish)]));
+    let mut config = EngineConfig::new(
+        nsh_testing::windowed_root::<LayoutProbeApp>().translations(translations),
+    );
+    config.environment.os = nsh_core::platform::Os::Windows;
+    config.viewport = size(px(1280.0), px(800.0));
+    config.environment.locale =
+        nsh_core::platform::Locale::parse("pl").expect("a parseable locale");
+    config.environment.locale_settings.languages =
+        nsh_core::platform::Languages::parse(["pl"]).expect("one preferred language");
+
+    let mut app = Headless::start(config).unwrap();
+    app.wait_for("id:player-bar").unwrap();
+    app.press("id:notice-localized").unwrap();
+    app.wait_for("text:/Info:System PL:Nie udało się zapisać historii odtwarzania: boom/")
+        .expect("the notice renders both halves in Polish");
+    assert!(
+        !text_of(&app, "toast-readout").contains("Failed to record play history"),
+        "the English fixture string must not leak"
+    );
 }
 
 /// A backend playback notice becomes an Error toast and never reaches the

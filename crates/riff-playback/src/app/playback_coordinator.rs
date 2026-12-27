@@ -15,6 +15,7 @@ use crate::app::state::PlaybackSession;
 use crate::domain::continuation::{Continuation, Trigger};
 use crate::domain::{PlaybackCommand, PlaybackState, PlaybackUpdate};
 use crossbeam_channel::{Receiver, Sender};
+use riff_persistence::messages::{CommonKey, DetailMessage};
 use riff_persistence::store::LibraryMutationStore;
 use riff_persistence::sync::MutexExt;
 use std::sync::{Arc, Mutex};
@@ -26,10 +27,10 @@ pub struct PlaybackCoordinator {
     cmd_tx: Sender<PlaybackCommand>,
     mutations: Box<dyn LibraryMutationStore + Send>,
     /// Playback errors surface as typed notices through the event inbox's notice
-    /// channel instead of a cross-slice state write: the coordinator sends
-    /// the pre-formatted user-facing message here and never touches the
-    /// library session's status slot.
-    notice_tx: Sender<String>,
+    /// channel instead of a cross-slice state write: the coordinator sends a
+    /// keyed [`DetailMessage`] here and never touches the library session's
+    /// status slot.
+    notice_tx: Sender<DetailMessage>,
 }
 
 impl PlaybackCoordinator {
@@ -43,7 +44,7 @@ impl PlaybackCoordinator {
         update_rx: Receiver<PlaybackUpdate>,
         cmd_tx: Sender<PlaybackCommand>,
         mutations: Box<dyn LibraryMutationStore + Send>,
-        notice_tx: Sender<String>,
+        notice_tx: Sender<DetailMessage>,
     ) -> Self {
         Self {
             state,
@@ -62,7 +63,7 @@ impl PlaybackCoordinator {
         update_rx: Receiver<PlaybackUpdate>,
         cmd_tx: Sender<PlaybackCommand>,
         mutations: Box<dyn LibraryMutationStore + Send>,
-        notice_tx: Sender<String>,
+        notice_tx: Sender<DetailMessage>,
     ) -> std::thread::JoinHandle<()> {
         std::thread::spawn(move || Self::new(state, update_rx, cmd_tx, mutations, notice_tx).run())
     }
@@ -97,7 +98,9 @@ impl PlaybackCoordinator {
                 self.handle_track_ended();
             }
             Error(msg) => {
-                let _ = self.notice_tx.send(format!("Playback error: {msg}"));
+                let _ = self
+                    .notice_tx
+                    .send(DetailMessage::new(CommonKey::PlaybackError, msg));
             }
         }
     }
@@ -128,9 +131,10 @@ impl PlaybackCoordinator {
         let played_at = std::time::SystemTime::now();
 
         if let Err(e) = self.mutations.record_track_played(&current_id, played_at) {
-            let _ = self
-                .notice_tx
-                .send(format!("Failed to record play history: {e}"));
+            let _ = self.notice_tx.send(DetailMessage::new(
+                CommonKey::PlaybackHistoryFailed,
+                e.to_string(),
+            ));
         }
 
         // Then advance the queue - drop the lock first

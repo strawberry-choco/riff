@@ -40,6 +40,7 @@ use riff_backend::app::state::{LibrarySession, PlaybackQueue, PlaybackSession, P
 use riff_backend::app::store::{FidelityStore, LibraryCounts, LibraryMutationStore, StoreChanged};
 use riff_backend::app::transport::{ChannelTransport, Transport};
 use riff_backend::app::views::SessionViews;
+use riff_backend::domain::messages::{CommonKey, DetailMessage};
 use riff_backend::domain::{PlaybackCommand, Track, TrackId};
 use riff_gui_nsh::bridge::{UiModel, install};
 use riff_gui_nsh::screens::library::search;
@@ -382,7 +383,12 @@ pub(crate) fn BridgeProbeApp() -> impl IntoElement {
             text(move || {
                 notices_sig.get().last().map_or_else(
                     || "no notices".to_owned(),
-                    |notice| format!("notice {}", notice.message),
+                    |notice| {
+                        format!(
+                            "notice {}",
+                            riff_gui_nsh::bridge::toasts::notice_text(notice)
+                        )
+                    },
                 )
             })
             .test_id("notice"),
@@ -524,7 +530,10 @@ pub(crate) fn BridgeProbeApp() -> impl IntoElement {
                     button()
                         .test_id("notice")
                         .on_press(move || {
-                            let _ = notice_tx_line.send("the engine said something".to_owned());
+                            let _ = notice_tx_line.send(DetailMessage::new(
+                                CommonKey::PlaybackError,
+                                "the engine said something",
+                            ));
                         })
                         .child(text("Notice")),
                 )
@@ -949,13 +958,13 @@ fn notices_reach_the_signal() {
         .expect("empty notice slot");
 
     app.press("id:notice").expect("notice trigger presses");
-    app.wait_for("text:/notice the engine said something/")
+    app.wait_for("text:/notice Playback error: the engine said something/")
         .expect("notice landed in the signal");
 }
 
 /// The same drained notice also becomes one persistent Error toast, titled
-/// by its source and with the redundant playback prefix stripped. It stays
-/// after six seconds of frames: Error has no deadline.
+/// by its source, with the bare detail as its body. It stays after six
+/// seconds of frames: Error has no deadline.
 #[test]
 fn a_playback_notice_becomes_a_persistent_error_toast() {
     let mut app = start_probe_manual();

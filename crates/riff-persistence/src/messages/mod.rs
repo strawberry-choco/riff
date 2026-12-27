@@ -55,15 +55,25 @@ macro_rules! key_enum {
     };
 }
 
+pub mod common;
 pub mod settings;
 
+pub use common::CommonKey;
 pub use settings::SettingsKey;
 
 /// Every translation key in every namespace.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Key {
+    /// Keys shared across notices, outcomes and status lines.
+    Common(CommonKey),
     /// Keys for the Settings screen and its pages.
     Settings(SettingsKey),
+}
+
+impl From<CommonKey> for Key {
+    fn from(key: CommonKey) -> Self {
+        Self::Common(key)
+    }
 }
 
 impl From<SettingsKey> for Key {
@@ -77,6 +87,7 @@ impl Key {
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
+            Self::Common(key) => key.as_str(),
             Self::Settings(key) => key.as_str(),
         }
     }
@@ -84,10 +95,11 @@ impl Key {
     /// Every key across every namespace, in declaration order.
     #[must_use]
     pub fn all() -> std::vec::IntoIter<Self> {
-        SettingsKey::ALL
+        CommonKey::ALL
             .iter()
             .copied()
             .map(Self::from)
+            .chain(SettingsKey::ALL.iter().copied().map(Self::from))
             .collect::<Vec<_>>()
             .into_iter()
     }
@@ -121,5 +133,30 @@ impl Message {
     pub fn arg(mut self, name: &'static str, value: impl Into<String>) -> Self {
         self.args.push((name, value.into()));
         self
+    }
+}
+
+/// A keyed sentence whose remaining text is opaque third-party detail.
+///
+/// The detail is a decoder's, the filesystem's or the OS's own text: it is
+/// never translated, only inserted into the keyed sentence at render time.
+/// Ticket 03 reuses this for `LibraryError` and `PlaybackError`; the playback
+/// notice channel already carries it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DetailMessage {
+    /// The dictionary key for the sentence that wraps the detail.
+    pub key: Key,
+    /// The untranslated third-party detail.
+    pub detail: String,
+}
+
+impl DetailMessage {
+    /// A keyed sentence over one opaque detail.
+    #[must_use]
+    pub fn new(key: impl Into<Key>, detail: impl Into<String>) -> Self {
+        Self {
+            key: key.into(),
+            detail: detail.into(),
+        }
     }
 }

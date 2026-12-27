@@ -24,6 +24,8 @@ use crossbeam_channel::Receiver;
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
+use riff_persistence::messages::{DetailMessage, Message};
+
 use crate::app::store::StoreChanged;
 
 // ---------------------------------------------------------------------------
@@ -52,11 +54,44 @@ pub enum NoticeSource {
     Fingerprint,
 }
 
+/// One typed notice from the backend.
+///
+/// Every variant carries the severity and source it routes by, plus the key
+/// and facts the frontend needs to render the sentence in the active locale.
+/// No variant carries a preformatted sentence.
 #[derive(Debug, Clone, PartialEq)]
-pub struct NoticePayload {
-    pub severity: NoticeSeverity,
-    pub source: NoticeSource,
-    pub message: String,
+pub enum NoticePayload {
+    /// A playback failure: the keyed sentence plus its opaque detail.
+    PlaybackError {
+        severity: NoticeSeverity,
+        source: NoticeSource,
+        message: DetailMessage,
+    },
+    /// A notice that names its own key and arguments; the frontend resolves
+    /// the sentence.
+    Keyed {
+        severity: NoticeSeverity,
+        source: NoticeSource,
+        message: Message,
+    },
+}
+
+impl NoticePayload {
+    /// The severity the frontend routes this notice by.
+    #[must_use]
+    pub fn severity(&self) -> NoticeSeverity {
+        match self {
+            Self::PlaybackError { severity, .. } | Self::Keyed { severity, .. } => *severity,
+        }
+    }
+
+    /// The source the frontend titles this notice by.
+    #[must_use]
+    pub fn source(&self) -> NoticeSource {
+        match self {
+            Self::PlaybackError { source, .. } | Self::Keyed { source, .. } => *source,
+        }
+    }
 }
 
 /// A typed change event the backend pushes to the frontend through the
@@ -127,11 +162,11 @@ pub struct BackendEvents {
     fidelity_changes: GenerationCoalescer,
 
     // --- Playback notices (issue 01 seam fix) ----------------------------
-    /// Pre-formatted playback error messages from the Playback Coordinator.
-    /// The coordinator sends plain strings (it owns no event types), and
-    /// `BackendEvents` stamps each one with playback source and error severity
-    /// as a [`BackendEvent::TypedNotice`].
-    playback_notices: Receiver<String>,
+    /// Keyed playback notices from the Playback Coordinator. The coordinator
+    /// sends [`DetailMessage`]s (it owns no event types), and `BackendEvents`
+    /// stamps each one with playback source and error severity as a
+    /// [`BackendEvent::TypedNotice`].
+    playback_notices: Receiver<DetailMessage>,
 }
 
 impl Default for BackendEvents {
@@ -179,7 +214,7 @@ impl BackendEvents {
         }
         // Drain playback-error notices into typed notices (issue 01 seam fix).
         while let Ok(message) = self.playback_notices.try_recv() {
-            out.push(BackendEvent::TypedNotice(NoticePayload {
+            out.push(BackendEvent::TypedNotice(NoticePayload::PlaybackError {
                 severity: NoticeSeverity::Error,
                 source: NoticeSource::Playback,
                 message,
@@ -195,7 +230,7 @@ impl BackendEvents {
     /// Subscribe the coordinator's playback-error notice channel. Each
     /// drained message becomes a [`BackendEvent::TypedNotice`] with
     /// [`NoticeSource::Playback`] and [`NoticeSeverity::Error`].
-    pub fn subscribe_playback_notices(&mut self, rx: Receiver<String>) {
+    pub fn subscribe_playback_notices(&mut self, rx: Receiver<DetailMessage>) {
         self.playback_notices = rx;
     }
 }
@@ -355,7 +390,9 @@ mod issue05_fidelity_events {
 
 #[cfg(test)]
 mod issue01_playback_notices {
-    use super::{BackendEvent, BackendEvents, NoticeSeverity, NoticeSource};
+    use riff_persistence::messages::{CommonKey, DetailMessage, Key};
+
+    use super::{BackendEvent, BackendEvents, NoticePayload, NoticeSeverity, NoticeSource};
 
     #[test]
     fn playback_notice_surfaces_as_typed_notice_with_playback_source_and_error_severity() {
@@ -363,20 +400,27 @@ mod issue01_playback_notices {
         let mut f = BackendEvents::default();
         f.subscribe_playback_notices(rx);
 
-        tx.send("Playback error: boom".to_string()).unwrap();
+        tx.send(DetailMessage::new(CommonKey::PlaybackError, "boom"))
+            .unwrap();
 
         let evs = f.events();
         assert_eq!(evs.len(), 1);
         match &evs[0] {
-            BackendEvent::TypedNotice(payload) => {
-                assert_eq!(payload.severity, NoticeSeverity::Error);
-                assert_eq!(payload.source, NoticeSource::Playback);
-                assert_eq!(payload.message, "Playback error: boom");
+            BackendEvent::TypedNotice(NoticePayload::PlaybackError {
+                severity,
+                source,
+                message,
+            }) => {
+                assert_eq!(*severity, NoticeSeverity::Error);
+                assert_eq!(*source, NoticeSource::Playback);
+                assert_eq!(message.key, Key::Common(CommonKey::PlaybackError));
+                assert_eq!(message.detail, "boom");
+                assert!(
+                    !message.detail.contains("Playback error: "),
+                    "the channel must carry the bare detail, not a prefixed sentence"
+                );
             }
-            other
-            @ (BackendEvent::LibraryChanged { .. } | BackendEvent::FidelityChanged { .. }) => {
-                panic!("expected TypedNotice, got {other:?}")
-            }
+            other => panic!("expected PlaybackError notice, got {other:?}"),
         }
     }
 }

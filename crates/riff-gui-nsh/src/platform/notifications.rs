@@ -15,9 +15,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use nsh_core::notifications::Notification;
 use nsh_core::prelude::*;
+use riff_backend::app::events::{NoticePayload, NoticeSeverity};
 use riff_backend::app::{MutexExt, ScanOutcome, ScanTrigger};
+use riff_backend::domain::messages::{CommonKey, Message};
 
 use crate::bridge::UiModel;
+use crate::bridge::toasts::{ToastBody, ToastEvent};
 
 /// A per-process counter gives each notice notification its own id, so a
 /// later notice never replaces an earlier one.
@@ -27,39 +30,78 @@ static NEXT_NOTIFICATION: AtomicU64 = AtomicU64::new(0);
 /// latest result instead of stacking one OS notification per folder.
 const SCAN_NOTIFICATION_ID: &str = "riff-scan";
 
-/// The OS notification a manual scan's settled outcome earns. A watcher
-/// rescan stays silent: it is the app's own work, not a command the listener
-/// is waiting on.
-pub(crate) fn scan_outcome_message(outcome: &ScanOutcome) -> Option<String> {
+/// The typed toast event a settled scan outcome earns. Every outcome earns
+/// the in-app toast; only a manual scan earns an OS notification (a watcher
+/// rescan is the app's own work, not a command the listener is waiting on).
+pub(crate) fn scan_outcome_event(outcome: &ScanOutcome) -> Option<ToastEvent> {
     match outcome {
         ScanOutcome::Complete {
-            path,
-            total_files,
-            trigger: ScanTrigger::Manual,
-        } => Some(format!(
-            "Scan complete: {total_files} tracks in {}",
-            path.display()
-        )),
-        ScanOutcome::Failed {
-            reason,
+            path, total_files, ..
+        } => Some(ToastEvent {
+            severity: NoticeSeverity::Success,
+            title: CommonKey::ScanCompleteTitle.into(),
+            body: ToastBody::Message(
+                Message::new(CommonKey::ScanCompleteBody)
+                    .arg("tracks", total_files.to_string())
+                    .arg("path", path.display().to_string()),
+            ),
+        }),
+        ScanOutcome::Failed { reason, .. } => Some(ToastEvent {
+            severity: NoticeSeverity::Error,
+            title: CommonKey::ScanFailedTitle.into(),
+            body: ToastBody::Message(
+                Message::new(CommonKey::ScanFailedBody).arg("reason", reason.clone()),
+            ),
+        }),
+        ScanOutcome::Progress { .. } => None,
+    }
+}
+
+/// Whether this settled outcome is a command the listener is waiting on, so
+/// it also earns an OS notification.
+pub(crate) fn scan_outcome_is_manual(outcome: &ScanOutcome) -> bool {
+    matches!(
+        outcome,
+        ScanOutcome::Complete {
             trigger: ScanTrigger::Manual,
             ..
-        } => Some(format!("Scan failed: {reason}")),
-        _ => None,
-    }
+        } | ScanOutcome::Failed {
+            trigger: ScanTrigger::Manual,
+            ..
+        }
+    )
+}
+
+#[cfg(test)]
+/// The English one-line text a manual scan's OS notification shows, rendered
+/// from the same event the in-app toast uses. Unit tests have no reactive
+/// locale, so this pins the `en` dictionary explicitly.
+pub(crate) fn scan_outcome_message(outcome: &ScanOutcome) -> Option<String> {
+    scan_outcome_is_manual(outcome)
+        .then(|| scan_outcome_event(outcome))
+        .flatten()
+        .map(|event| event.notification_text_in("en"))
 }
 
 /// Show one OS notification when the persisted flag is on. Silent, so a
 /// finished background job does not interrupt.
-pub(crate) fn notify(model: Stored<UiModel>, message: &str) {
+pub(crate) fn notify(model: Stored<UiModel>, notice: &NoticePayload) {
     let id = NEXT_NOTIFICATION.fetch_add(1, Ordering::Relaxed);
-    show(model, format!("riff-{id}"), message);
+    show(
+        model,
+        format!("riff-{id}"),
+        &crate::bridge::toasts::notice_text(notice),
+    );
 }
 
 /// Show one manual scan's OS notification under the shared scan id, so a
 /// multi-folder action leaves one visible result rather than a stack.
-pub(crate) fn notify_scan(model: Stored<UiModel>, message: &str) {
-    show(model, SCAN_NOTIFICATION_ID.to_owned(), message);
+pub(crate) fn notify_scan(model: Stored<UiModel>, event: &ToastEvent) {
+    show(
+        model,
+        SCAN_NOTIFICATION_ID.to_owned(),
+        &event.notification_text(),
+    );
 }
 
 fn show(model: Stored<UiModel>, id: String, message: &str) {
@@ -116,5 +158,17 @@ mod tests {
             }),
             None
         );
+    }
+
+    #[test]
+    fn a_manual_scan_notification_reads_exactly_as_its_toast() {
+        for outcome in [complete(ScanTrigger::Manual), failed(ScanTrigger::Manual)] {
+            let event = scan_outcome_event(&outcome).expect("manual scan earns an event");
+            let rendered = event.rendered_in("en");
+            assert_eq!(
+                scan_outcome_message(&outcome).expect("manual scan earns a notification"),
+                format!("{}: {}", rendered.title, rendered.body),
+            );
+        }
     }
 }

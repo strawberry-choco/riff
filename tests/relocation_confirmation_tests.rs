@@ -2014,7 +2014,9 @@ fn unavailable_track_playback_fails_cleanly_without_losing_history_or_favorite()
             .events()
             .into_iter()
             .find_map(|event| match event {
-                BackendEvent::TypedNotice(payload) if payload.source == NoticeSource::Playback => {
+                BackendEvent::TypedNotice(payload)
+                    if payload.source() == NoticeSource::Playback =>
+                {
                     Some(payload)
                 }
                 _ => None,
@@ -2025,12 +2027,21 @@ fn unavailable_track_playback_fails_cleanly_without_losing_history_or_favorite()
         std::thread::sleep(Duration::from_millis(5));
     }
     let notice = notice.expect("an unavailable Track reports a typed playback error notice");
-    assert_eq!(notice.severity, NoticeSeverity::Error);
-    assert!(
-        notice.message.contains("Playback error"),
-        "the notice is a clean playback error: {}",
-        notice.message
-    );
+    assert_eq!(notice.severity(), NoticeSeverity::Error);
+    match &notice {
+        riff_backend::app::events::NoticePayload::PlaybackError { message, .. } => {
+            assert_eq!(
+                message.key,
+                riff_backend::domain::messages::CommonKey::PlaybackError.into(),
+                "the notice names the playback-error key"
+            );
+            assert!(
+                !message.detail.is_empty(),
+                "the notice carries the decoder's opaque detail"
+            );
+        }
+        other => panic!("expected a playback error notice, got {other:?}"),
+    }
 
     let track = runtime
         .session_views

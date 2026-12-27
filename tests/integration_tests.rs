@@ -754,7 +754,7 @@ mod composition_root_tests {
                     .into_iter()
                     .find_map(|ev| match ev {
                         BackendEvent::TypedNotice(payload)
-                            if payload.source == NoticeSource::Playback =>
+                            if payload.source() == NoticeSource::Playback =>
                         {
                             Some(payload)
                         }
@@ -762,7 +762,14 @@ mod composition_root_tests {
                     })
             },
         );
-        assert_eq!(notice.severity, NoticeSeverity::Error);
+        assert_eq!(notice.severity(), NoticeSeverity::Error);
+        assert!(
+            matches!(
+                notice,
+                riff_backend::app::events::NoticePayload::PlaybackError { .. }
+            ),
+            "the playback failure arrives as the typed playback-error variant: {notice:?}"
+        );
 
         // The scan pipeline runs: real walker, real metadata reader, and
         // real durable SQLite commits on the scan-worker thread, driven

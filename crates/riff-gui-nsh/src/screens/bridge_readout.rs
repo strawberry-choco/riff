@@ -118,7 +118,13 @@ fn notice_line(state: UiState) -> impl IntoElement {
     let line = move || {
         state.notices.get().last().map_or_else(
             || "no notices".to_owned(),
-            |notice| format!("notice {:?}: {}", notice.severity, notice.message),
+            |notice| {
+                format!(
+                    "notice {:?}: {}",
+                    notice.severity(),
+                    crate::bridge::toasts::notice_text(notice)
+                )
+            },
         )
     };
     text(line).role_body().test_id("notice")

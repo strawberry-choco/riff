@@ -33,7 +33,7 @@ use std::time::Duration;
 use nsh_core::element::{Stored, set_interval};
 use riff_backend::app::MutexExt;
 use riff_backend::app::ScanOutcome;
-use riff_backend::app::events::{BackendEvent, NoticePayload};
+use riff_backend::app::events::{BackendEvent, NoticePayload, NoticeSeverity};
 use riff_backend::app::fidelity_pass::FidelityCommand;
 use riff_backend::app::relocation_service::RelocationOutcome;
 use riff_backend::app::state::{
@@ -41,12 +41,14 @@ use riff_backend::app::state::{
 };
 use riff_backend::app::views::{DuplicateCoverage, DuplicateGroupView, DuplicateScope};
 use riff_backend::composition::AppRuntime;
+use riff_backend::domain::messages::{CommonKey, Message};
 
 use crate::bridge::covers::{CoverArrival, CoverCache};
 use crate::bridge::fidelity::{FidelityAnalysisQueue, FidelityVisuals};
 use crate::bridge::runtime::UiModel;
 use crate::bridge::state::{FidelityAnalysisView, FidelityInspectView, RelocationPending, UiState};
-use crate::bridge::toasts::ToastEvent;
+use crate::bridge::toasts::{ToastBody, ToastEvent};
+use crate::i18n::{tr, tr_args};
 use crate::model::{
     CoverViews, DuplicateView, EntityView, LeftTab, ListWindow, PlaybackView, PlaylistRow,
     SettingsSnapshot, SidebarView, StageKind, StageRows, TagEditTarget, album_rows, entity_rows,
@@ -107,7 +109,7 @@ struct TickOutcome {
     /// The settled outcomes this tick, each one toast.
     settled: Vec<ToastEvent>,
     /// The manual scan outcomes this tick, each one OS notification.
-    desktop_notifications: Vec<String>,
+    desktop_notifications: Vec<ToastEvent>,
     cache_status: Option<String>,
     pass_progress: Option<(usize, usize)>,
     pass_status: Option<String>,
@@ -443,10 +445,10 @@ pub fn install(model: Stored<UiModel>) {
         }
         for notice in &outcome.new_notices {
             crate::bridge::toasts::notice(sigs, notice);
-            crate::platform::notifications::notify(model, &notice.message);
+            crate::platform::notifications::notify(model, notice);
         }
-        for message in &outcome.desktop_notifications {
-            crate::platform::notifications::notify_scan(model, message);
+        for event in &outcome.desktop_notifications {
+            crate::platform::notifications::notify_scan(model, event);
         }
         for event in outcome.settled {
             event.emit(sigs);
@@ -580,25 +582,41 @@ fn entity_desc_of(stage: &StageKind, (root, drill): (bool, bool)) -> bool {
 /// label when the service answered with more outcomes than requests.
 fn path_label(path: Option<&PathBuf>) -> String {
     path.map_or_else(
-        || "Unknown file".to_owned(),
+        || tr(CommonKey::TagsUnknownFile),
         |path| path.display().to_string(),
     )
 }
 
 /// The editor's settled status: a bare save count, or the failures with
 /// their file names.
-fn status_line(saved: usize, failures: &[String]) -> String {
+fn status_line(saved: usize, failures: &[String]) -> Message {
     if failures.is_empty() {
-        return match saved {
-            1 => "Saved".to_owned(),
-            n => format!("Saved {n} tracks"),
+        return if saved == 1 {
+            Message::new(CommonKey::TagsSavedStatus)
+        } else {
+            Message::new(CommonKey::TagsSavedTracks).arg("count", saved.to_string())
         };
     }
-    format!(
-        "Saved {saved}, {} failed: {}",
-        failures.len(),
-        failures.join("; ")
-    )
+    Message::new(CommonKey::TagsSavedFailed)
+        .arg("saved", saved.to_string())
+        .arg("count", failures.len().to_string())
+        .arg("failures", failures.join("; "))
+}
+
+/// The trailing parts of a pass status line: the cancelled marker first, then
+/// the first failure as opaque detail.
+fn status_suffix(cancelled: bool, first_failure: Option<&str>) -> String {
+    let mut suffix = String::new();
+    if cancelled {
+        suffix.push_str(&tr(CommonKey::CancelledSuffix));
+    }
+    if let Some(detail) = first_failure {
+        suffix.push_str(&tr_args(
+            CommonKey::DetailSuffix,
+            &[("detail", detail.to_owned())],
+        ));
+    }
+    suffix
 }
 
 /// A reclaimed byte count in the status line's compact units: whole bytes
@@ -607,11 +625,23 @@ fn format_reclaimed_bytes(bytes: u64) -> String {
     const KIB: u64 = 1024;
     const MIB: u64 = 1024 * 1024;
     if bytes >= MIB {
-        format!("{}.{} MB", bytes / MIB, (bytes % MIB) * 10 / MIB)
+        tr_args(
+            CommonKey::Megabytes,
+            &[(
+                "value",
+                format!("{}.{}", bytes / MIB, (bytes % MIB) * 10 / MIB),
+            )],
+        )
     } else if bytes >= KIB {
-        format!("{}.{} KB", bytes / KIB, (bytes % KIB) * 10 / KIB)
+        tr_args(
+            CommonKey::Kilobytes,
+            &[(
+                "value",
+                format!("{}.{}", bytes / KIB, (bytes % KIB) * 10 / KIB),
+            )],
+        )
     } else {
-        format!("{bytes} bytes")
+        tr_args(CommonKey::Bytes, &[("count", bytes.to_string())])
     }
 }
 
@@ -620,30 +650,32 @@ fn format_reclaimed_bytes(bytes: u64) -> String {
 /// Track count and reclaimed bytes.
 fn clear_report_line(
     report: &riff_backend::app::fingerprint_service::ClearReport,
-) -> (String, riff_backend::app::events::NoticeSeverity) {
+) -> (Message, NoticeSeverity) {
     if let Some(error) = &report.error {
         return (
-            format!("Could not clear analysis data: {error}"),
-            riff_backend::app::events::NoticeSeverity::Error,
+            Message::new(CommonKey::AnalysisClearFailed).arg("detail", error.clone()),
+            NoticeSeverity::Error,
         );
     }
     if report.removed_tracks == 0 {
         return (
-            "Nothing to clear for this folder".to_owned(),
-            riff_backend::app::events::NoticeSeverity::Info,
+            Message::new(CommonKey::AnalysisNothingToClear),
+            NoticeSeverity::Info,
         );
     }
     let tracks = if report.removed_tracks == 1 {
-        "1 track".to_owned()
+        tr(CommonKey::TrackOne)
     } else {
-        format!("{} tracks", report.removed_tracks)
+        tr_args(
+            CommonKey::TrackMany,
+            &[("count", report.removed_tracks.to_string())],
+        )
     };
     (
-        format!(
-            "Cleared analysis data for {tracks} (reclaimed {})",
-            format_reclaimed_bytes(report.bytes_reclaimed)
-        ),
-        riff_backend::app::events::NoticeSeverity::Success,
+        Message::new(CommonKey::AnalysisCleared)
+            .arg("tracks", tracks)
+            .arg("bytes", format_reclaimed_bytes(report.bytes_reclaimed)),
+        NoticeSeverity::Success,
     )
 }
 
@@ -796,15 +828,16 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
     {
         let mut library = rt.library.lock_or_recover();
         for scan_outcome in scan_outcomes {
-            let manual_message =
-                crate::platform::notifications::scan_outcome_message(&scan_outcome);
-            // A manual scan success with OS notifications on settles as the
-            // system notification only. With the setting off, the in-app card
-            // is the only feedback left. Failures always keep the in-app Error
-            // card so the reason stays readable when the OS cannot show one.
-            let suppress_toast = manual_message.is_some() && library.ui_flags.system_notifications;
-            if let Some(message) = manual_message {
-                outcome.desktop_notifications.push(message);
+            let scan_event = crate::platform::notifications::scan_outcome_event(&scan_outcome);
+            // A manual scan with OS notifications on settles as the system
+            // notification only. With the setting off, the in-app card is the
+            // only feedback left. Failures always keep the in-app Error card so
+            // the reason stays readable when the OS cannot show one.
+            let manual_notification =
+                crate::platform::notifications::scan_outcome_is_manual(&scan_outcome);
+            let suppress_toast = manual_notification && library.ui_flags.system_notifications;
+            if manual_notification && let Some(event) = &scan_event {
+                outcome.desktop_notifications.push(event.clone());
             }
             match scan_outcome {
                 ScanOutcome::Progress { path, files_found } => {
@@ -818,28 +851,22 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
                     library
                         .library_paths
                         .report_readiness(&path, LibraryStatus::Scanned(total_files));
-                    if !suppress_toast {
-                        outcome.settled.push(ToastEvent {
-                            severity: riff_backend::app::events::NoticeSeverity::Success,
-                            title: "Scan complete",
-                            body: format!("{total_files} tracks in {}", path.display()),
-                        });
+                    if !suppress_toast && let Some(event) = scan_event.clone() {
+                        outcome.settled.push(event);
                     }
                     // The after-scan preference is read under the library
                     // lock; the submission happens after the lock drops.
                     start_fidelity_pass = library.fidelity_prefs.analyze_after_scan;
                 }
-                ScanOutcome::Failed { path, reason, .. } => {
+                ScanOutcome::Failed { path, .. } => {
                     // A failed scan must not leave the row claiming to still
                     // scan; the toast carries the reason.
                     library
                         .library_paths
                         .report_readiness(&path, LibraryStatus::Idle);
-                    outcome.settled.push(ToastEvent {
-                        severity: riff_backend::app::events::NoticeSeverity::Error,
-                        title: "Scan failed",
-                        body: reason,
-                    });
+                    if let Some(event) = scan_event {
+                        outcome.settled.push(event);
+                    }
                 }
             }
         }
@@ -1401,26 +1428,31 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
     }
     if let Some(report) = rt.passes.poll() {
         let severity = if report.skipped > 0 || report.failed > 0 || report.cancelled {
-            riff_backend::app::events::NoticeSeverity::Warning
+            NoticeSeverity::Warning
         } else {
-            riff_backend::app::events::NoticeSeverity::Success
+            NoticeSeverity::Success
         };
         outcome.settled.push(ToastEvent {
             severity,
-            title: "ReplayGain complete",
-            body: format!("{} analyzed, {} skipped", report.measured, report.skipped),
+            title: CommonKey::ReplayGainCompleteTitle.into(),
+            body: ToastBody::Message(
+                Message::new(CommonKey::ReplayGainCompleteBody)
+                    .arg("analyzed", report.measured.to_string())
+                    .arg("skipped", report.skipped.to_string()),
+            ),
         });
-        let mut line = format!(
-            "ReplayGain pass: measured {}, skipped {}, failed {}",
-            report.measured, report.skipped, report.failed
+        let mut line = tr_args(
+            CommonKey::ReplayGainPassStatus,
+            &[
+                ("measured", report.measured.to_string()),
+                ("skipped", report.skipped.to_string()),
+                ("failed", report.failed.to_string()),
+            ],
         );
-        if report.cancelled {
-            line.push_str(" (cancelled)");
-        }
-        if let Some(reason) = report.first_failure {
-            line.push_str(": ");
-            line.push_str(&reason);
-        }
+        line.push_str(&status_suffix(
+            report.cancelled,
+            report.first_failure.as_deref(),
+        ));
         if cache.pass_status.as_deref() != Some(line.as_str()) {
             cache.pass_status = Some(line.clone());
             outcome.pass_status = Some(line);
@@ -1485,79 +1517,87 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
             targeted_fidelity_reports.push(report);
             continue;
         }
-        let mut line = format!(
-            "Fidelity pass: analyzed {}, skipped {}, failed {}",
-            report.analyzed, report.skipped, report.failed
+        let mut line = tr_args(
+            CommonKey::FidelityPassStatus,
+            &[
+                ("analyzed", report.analyzed.to_string()),
+                ("skipped", report.skipped.to_string()),
+                ("failed", report.failed.to_string()),
+            ],
         );
-        if report.cancelled {
-            line.push_str(" (cancelled)");
-        }
-        if let Some(reason) = &report.first_failure {
-            line.push_str(": ");
-            line.push_str(reason);
-        }
+        line.push_str(&status_suffix(
+            report.cancelled,
+            report.first_failure.as_deref(),
+        ));
         if cache.fidelity_status.as_deref() != Some(line.as_str()) {
             cache.fidelity_status = Some(line.clone());
             outcome.fidelity_status = Some(line);
         }
         if report.analyzed + report.failed > 0 || report.cancelled {
             let severity = if report.failed > 0 || report.cancelled {
-                riff_backend::app::events::NoticeSeverity::Warning
+                NoticeSeverity::Warning
             } else {
-                riff_backend::app::events::NoticeSeverity::Success
+                NoticeSeverity::Success
             };
             outcome.settled.push(ToastEvent {
                 severity,
-                title: "Fidelity pass complete",
-                body: format!("{} analyzed, {} failed", report.analyzed, report.failed),
+                title: CommonKey::FidelityCompleteTitle.into(),
+                body: ToastBody::Message(
+                    Message::new(CommonKey::FidelityCompleteBody)
+                        .arg("analyzed", report.analyzed.to_string())
+                        .arg("failed", report.failed.to_string()),
+                ),
             });
         }
     }
     if let Some(report) = rt.fingerprints.poll() {
         let severity = if report.failed > 0 || report.cancelled {
-            riff_backend::app::events::NoticeSeverity::Warning
+            NoticeSeverity::Warning
         } else {
-            riff_backend::app::events::NoticeSeverity::Success
+            NoticeSeverity::Success
         };
         outcome.settled.push(ToastEvent {
             severity,
-            title: "Fingerprint pass complete",
-            body: format!(
-                "{} analyzed ({} ready, {} too short, {} unreadable), {} skipped",
-                report.fingerprinted,
-                report.ready,
-                report.too_short,
-                report.unreadable,
-                report.skipped
+            title: CommonKey::FingerprintCompleteTitle.into(),
+            body: ToastBody::Message(
+                Message::new(CommonKey::FingerprintCompleteBody)
+                    .arg("analyzed", report.fingerprinted.to_string())
+                    .arg("ready", report.ready.to_string())
+                    .arg("too_short", report.too_short.to_string())
+                    .arg("unreadable", report.unreadable.to_string())
+                    .arg("skipped", report.skipped.to_string()),
             ),
         });
-        let pending = if report.match_pending > 0 {
-            format!(", pending match {}", report.match_pending)
-        } else {
-            String::new()
-        };
-        let mut line = format!(
-            "Fingerprint pass: analyzed {}, skipped {}, failed {}{pending}",
-            report.fingerprinted, report.skipped, report.failed
+        let mut line = tr_args(
+            CommonKey::FingerprintPassStatus,
+            &[
+                ("analyzed", report.fingerprinted.to_string()),
+                ("skipped", report.skipped.to_string()),
+                ("failed", report.failed.to_string()),
+            ],
         );
-        if report.cancelled {
-            line.push_str(" (cancelled)");
+        if report.match_pending > 0 {
+            line.push_str(&tr_args(
+                CommonKey::FingerprintPendingMatch,
+                &[("count", report.match_pending.to_string())],
+            ));
         }
-        if let Some(reason) = report.first_failure {
-            line.push_str(": ");
-            line.push_str(&reason);
-        }
+        line.push_str(&status_suffix(
+            report.cancelled,
+            report.first_failure.as_deref(),
+        ));
         if cache.fingerprint_status.as_deref() != Some(line.as_str()) {
             cache.fingerprint_status = Some(line.clone());
             outcome.fingerprint_status = Some(line);
         }
     }
     if let Some(report) = rt.fingerprints.poll_clear() {
-        let (line, severity) = clear_report_line(&report);
+        let (message, severity) = clear_report_line(&report);
+        let line = crate::bridge::toasts::message_text(&message);
         outcome.settled.push(ToastEvent {
             severity,
-            title: "Analysis data cleared",
-            body: line.clone(),
+            title: CommonKey::AnalysisClearedTitle.into(),
+            body: ToastBody::Message(message),
         });
         if cache.fingerprint_status.as_deref() != Some(line.as_str()) {
             cache.fingerprint_status = Some(line.clone());
@@ -1565,20 +1605,26 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
         }
     }
     if let Some(clear) = rt.covers.poll_cache_clear() {
-        let (line, severity) = match clear {
+        let (body, severity) = match clear {
             riff_backend::app::cover_service::ClearCacheOutcome::Cleared => (
-                "Thumbnail cache cleared".to_owned(),
-                riff_backend::app::events::NoticeSeverity::Success,
+                ToastBody::Message(Message::new(CommonKey::ThumbnailCacheCleared)),
+                NoticeSeverity::Success,
             ),
             riff_backend::app::cover_service::ClearCacheOutcome::Failed { reason } => (
-                format!("Could not clear the thumbnail cache: {reason}"),
-                riff_backend::app::events::NoticeSeverity::Error,
+                ToastBody::Message(
+                    Message::new(CommonKey::ThumbnailCacheClearFailed).arg("detail", reason),
+                ),
+                NoticeSeverity::Error,
             ),
+        };
+        let line = match &body {
+            ToastBody::Message(message) => crate::bridge::toasts::message_text(message),
+            ToastBody::Detail(detail) => detail.clone(),
         };
         outcome.settled.push(ToastEvent {
             severity,
-            title: "Thumbnail cache cleared",
-            body: line.clone(),
+            title: CommonKey::ThumbnailCacheClearedTitle.into(),
+            body,
         });
         if cache.cache_status.as_deref() != Some(line.as_str()) {
             cache.cache_status = Some(line.clone());
@@ -1610,31 +1656,41 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
         }
         if cache.tag.pending.is_empty() {
             let batch = std::mem::take(&mut cache.tag);
-            outcome.tag_status = Some(status_line(batch.saved, &batch.failures));
+            outcome.tag_status = Some(crate::bridge::toasts::message_text(&status_line(
+                batch.saved,
+                &batch.failures,
+            )));
             if batch.failures.is_empty() {
                 let session = batch.session;
                 outcome.tag_close = batch.target.map(|target| (session, target));
+                let body = if batch.saved == 1 {
+                    Message::new(CommonKey::TagsSavedFileOne)
+                } else {
+                    Message::new(CommonKey::TagsSavedFiles).arg("count", batch.saved.to_string())
+                };
                 outcome.settled.push(ToastEvent {
-                    severity: riff_backend::app::events::NoticeSeverity::Success,
-                    title: "Tags saved",
-                    body: format!(
-                        "{} {}",
-                        batch.saved,
-                        if batch.saved == 1 { "file" } else { "files" }
-                    ),
+                    severity: NoticeSeverity::Success,
+                    title: CommonKey::TagsSavedTitle.into(),
+                    body: ToastBody::Message(body),
                 });
             } else {
                 outcome.settled.push(ToastEvent {
-                    severity: riff_backend::app::events::NoticeSeverity::Error,
-                    title: "Tags not saved",
-                    body: batch.failures.join("; "),
+                    severity: NoticeSeverity::Error,
+                    title: CommonKey::TagsNotSavedTitle.into(),
+                    body: ToastBody::Detail(batch.failures.join("; ")),
                 });
             }
         } else {
             let done = cache.tag.saved + cache.tag.failures.len();
             if done != cache.tag.reported {
                 cache.tag.reported = done;
-                outcome.tag_status = Some(format!("Saving {done} of {}...", cache.tag.total));
+                outcome.tag_status = Some(tr_args(
+                    CommonKey::TagsSaving,
+                    &[
+                        ("done", done.to_string()),
+                        ("total", cache.tag.total.to_string()),
+                    ],
+                ));
             }
         }
     }

@@ -4,9 +4,11 @@
 # returns `Result<_, String>` or a bare `String` strips the error variant data
 # callers match on.
 #
-# Scope: the slices' port-definition modules — the `infra/ports.rs` trait
-# modules and the `app/traits.rs` re-export surfaces. Private helpers elsewhere
-# that still return `Result<_, String>` are outside this rule's file scope.
+# Scope: port-definition modules — the slices' `infra/ports.rs` trait modules,
+# the `app/traits.rs` re-export surfaces, the riff-backend app service trait
+# files (`app/*_service.rs`) and the riff-persistence trait files (`store.rs`,
+# `fingerprint.rs`, `thumbnail.rs`). Private helpers outside traits that still
+# return `Result<_, String>` do not fire.
 #
 # The ban is anchored at the trait method's return type, including default
 # methods with a body, qualified `std::result::Result` / `std::string::String`
@@ -24,9 +26,14 @@ note: |
   riff-infra maps external errors into the owning port's error at the adapter
   boundary.
 files:
-  # Port-definition files only: the trait modules and the re-export surfaces.
+  # Port-definition files: the slice port modules, the re-export surfaces, the
+  # riff-backend app service trait files and the riff-persistence trait files.
   - "crates/*/src/infra/ports.rs"
   - "crates/*/src/app/traits.rs"
+  - "crates/riff-backend/src/app/*_service.rs"
+  - "crates/riff-persistence/src/store.rs"
+  - "crates/riff-persistence/src/fingerprint.rs"
+  - "crates/riff-persistence/src/thumbnail.rs"
 rule:
   any:
     # trait method signature (no body) returning String or Result<_, String>

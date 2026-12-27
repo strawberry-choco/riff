@@ -68,3 +68,10 @@ invalid:
     #[cfg(test)]
     fn helper() {}
     fn prod(m: &std::sync::Mutex<u8>) { let _ = m.lock().unwrap(); }
+  # a #[cfg(test)] item before a production mod does not exempt that mod
+  - |
+    #[cfg(test)]
+    fn helper() {}
+    mod prod {
+        fn f(m: &std::sync::Mutex<u8>) { let _ = m.lock().unwrap(); }
+    }

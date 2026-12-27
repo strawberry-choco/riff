@@ -24,6 +24,8 @@ use crate::components::track_row::select_track;
 use crate::model::TagEditTarget;
 use crate::shell::shortcuts::{ADD_TO_QUEUE, PLAY, PLAY_NEXT, QUEUE_PLAY, REMOVE, Shortcut};
 
+use super::{add_to_playlist_items, playlist_choices};
+
 /// Apply a shortcut row's menu keystroke when it names exactly one (a
 /// gesture or a multi-key row names none).
 trait MenuShortcut {
@@ -38,8 +40,6 @@ impl MenuShortcut for MenuItem {
         }
     }
 }
-
-use super::{add_to_playlist_items, playlist_choices};
 
 /// Where a right-click landed: the row's identity, the favourite fact its
 /// label flips on, whether the row resolved a Track, and the playlist it is

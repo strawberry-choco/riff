@@ -1,7 +1,11 @@
 # The legacy JSON stores are retired: the Application Store (`riff.sqlite3`) is
 # the authoritative library and playlist database. Crate sources must not name
-# the old filenames again. Tests and examples are outside this rule's file
-# scope (they may seed or assert on fixtures).
+# the old filenames again. Tests and examples outside `crates/**/src/**` are
+# outside this rule's file scope (they may seed or assert on fixtures).
+#
+# There is NO `#[cfg(test)]` exemption: inline test modules in `crates/**/src/**`
+# are scanned too, and test code must not name the legacy store filenames
+# either (build the name from parts or use a temp path).
 id: no-legacy-json-stores
 language: Rust
 severity: error
@@ -9,7 +13,9 @@ message: the legacy JSON stores are retired — use the Application Store (riff.
 note: |
   AGENTS.md State Persistence: the legacy `library_cache.json` is never read
   or written, and the legacy `playlists.json` is never read or written. Library
-  and playlist data live in the Application Store (`riff.sqlite3`).
+  and playlist data live in the Application Store (`riff.sqlite3`). Test code
+  in crate sources is not exempt either — do not name the legacy store
+  filenames in tests.
 files:
   - "crates/**/src/**"
 rule:

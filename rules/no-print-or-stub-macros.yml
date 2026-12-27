@@ -3,6 +3,10 @@
 # (`todo!`, `unimplemented!`). Examples and `tools/arch` are outside this
 # rule's file scope.
 #
+# There is NO `#[cfg(test)]` exemption: inline test modules in `crates/**/src/**`
+# are scanned too, and test code must not use print macros either (assert on
+# values or use tracing; `#[cfg(test)]` is not a loophole).
+#
 # The ban is anchored at the macro invocation and at the import that binds an
 # alias, so `use std::println as p; p!(..)` is caught where the alias is
 # created (the import line names the macro), and qualified paths without an
@@ -13,7 +17,9 @@ severity: error
 message: crate sources use tracing, never print/stub macros (println!, eprintln!, dbg!, todo!, unimplemented!)
 note: |
   docs/engineering/coding-standards.md: tracing is the logging channel in
-  crate sources, and `todo!()` / `unimplemented!()` stubs do not ship. Use
+  crate sources, and `todo!()` / `unimplemented!()` stubs do not ship. Test
+  code in crate sources is not exempt either — do not use print macros in
+  tests. Use
   `tracing::info!` / `warn!` / `error!` for output and return an error or
   implement the path instead of leaving a stub.
 files:

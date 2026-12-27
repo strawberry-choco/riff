@@ -920,7 +920,7 @@ fn failed_rows(error: Option<&str>) -> Vec<FidelityRow> {
         .filter(|reason| !reason.is_empty())
         .map_or_else(|| tr(ShellKey::InspectorAnalysisFailed), str::to_owned);
     vec![FidelityRow {
-        label: tr(ShellKey::InspectorStatus),
+        label: ShellKey::InspectorStatus.into(),
         value: tr(ShellKey::InspectorCouldNotAnalyze),
         muted: true,
         tooltip: detail,
@@ -942,13 +942,13 @@ fn flags_row(row: &TrackFidelity, findings: &[Finding]) -> Option<FidelityRow> {
         .map(|facts| facts.sample_rate)?;
     match findings {
         [] => Some(FidelityRow {
-            label: tr(ShellKey::InspectorFlags),
+            label: ShellKey::InspectorFlags.into(),
             value: tr(ShellKey::InspectorFlagsNone),
             muted: false,
             tooltip: tr(ShellKey::InspectorNoFlagsNote),
         }),
         [single] => Some(FidelityRow {
-            label: tr(ShellKey::InspectorFlags),
+            label: ShellKey::InspectorFlags.into(),
             value: finding_sentence(single, sample_rate_hz),
             muted: false,
             tooltip: finding_sentence(single, sample_rate_hz),
@@ -960,7 +960,7 @@ fn flags_row(row: &TrackFidelity, findings: &[Finding]) -> Option<FidelityRow> {
                 .collect::<Vec<_>>()
                 .join("\n");
             Some(FidelityRow {
-                label: tr(ShellKey::InspectorFlags),
+                label: ShellKey::InspectorFlags.into(),
                 value: tr_plural(ShellKey::InspectorFlagsCount, many.len() as u64, &[]),
                 muted: false,
                 tooltip,
@@ -989,7 +989,7 @@ fn unanalyzed_rows(track: &Track) -> Vec<FidelityRow> {
         tr(ShellKey::InspectorNotAnalyzed)
     };
     vec![FidelityRow {
-        label: tr(ShellKey::InspectorFormat),
+        label: ShellKey::InspectorFormat.into(),
         value: value.clone(),
         muted: !known,
         tooltip: value,
@@ -1001,7 +1001,7 @@ fn unanalyzed_rows(track: &Track) -> Vec<FidelityRow> {
 fn format_row(facts: &FidelityFacts) -> FidelityRow {
     let value = format_facts(facts);
     FidelityRow {
-        label: tr(ShellKey::InspectorFormat),
+        label: ShellKey::InspectorFormat.into(),
         value: value.clone(),
         muted: false,
         tooltip: value,
@@ -1017,7 +1017,7 @@ fn loudness_row(facts: &FidelityFacts) -> FidelityRow {
         .map(|value| tr_args(ShellKey::InspectorDbtp, &[("value", format!("{value:.1}"))]));
     let (value, muted) = join_measured(lufs, peak);
     FidelityRow {
-        label: tr(ShellKey::InspectorLoudness),
+        label: ShellKey::InspectorLoudness.into(),
         value: value.clone(),
         muted,
         tooltip: value,
@@ -1033,7 +1033,7 @@ fn dynamics_row(facts: &FidelityFacts) -> FidelityRow {
         .map(|value| tr_args(ShellKey::InspectorPlr, &[("value", format!("{value:.1}"))]));
     let (value, muted) = join_measured(range, plr);
     FidelityRow {
-        label: tr(ShellKey::InspectorDynamics),
+        label: ShellKey::InspectorDynamics.into(),
         value: value.clone(),
         muted,
         tooltip: value,
@@ -1057,7 +1057,7 @@ fn bandwidth_row(facts: &FidelityFacts) -> FidelityRow {
     let muted = measured.is_none();
     let value = measured.unwrap_or_else(|| tr(ShellKey::InspectorNotMeasured));
     FidelityRow {
-        label: tr(ShellKey::InspectorBandwidth),
+        label: ShellKey::InspectorBandwidth.into(),
         value: value.clone(),
         muted,
         tooltip: value,
@@ -1067,10 +1067,10 @@ fn bandwidth_row(facts: &FidelityFacts) -> FidelityRow {
 fn integrity_row(outcome: IntegrityOutcome) -> FidelityRow {
     let (value, muted) = integrity_words(outcome);
     FidelityRow {
-        label: tr(ShellKey::InspectorIntegrity),
-        value: value.to_owned(),
+        label: ShellKey::InspectorIntegrity.into(),
+        value: tr(value),
         muted,
-        tooltip: value.to_owned(),
+        tooltip: tr(value),
     }
 }
 

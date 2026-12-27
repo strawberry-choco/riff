@@ -822,7 +822,7 @@ fn relocation_pending_line(state: UiState) -> AnyElement {
     let Some(pending) = state.library_relocation_pending.get() else {
         return view().into_element();
     };
-    text(pending.message())
+    text(tr(pending.message()))
         .role_label()
         .text_color(move || state.palette.get().ink_3)
         .test_id("library-relocation-pending")

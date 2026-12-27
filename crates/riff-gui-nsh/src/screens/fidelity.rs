@@ -20,7 +20,9 @@ use riff_backend::app::store::{FidelityFacts, FidelityStatus, TrackFidelity};
 use riff_backend::app::views::TrackFidelityRead;
 use riff_backend::app::{Finding, finding_sentence};
 use riff_backend::domain::TrackId;
-use riff_backend::domain::messages::{CommonKey, DetailMessage, ShellKey};
+use riff_backend::domain::messages::{
+    CommonKey, DetailMessage, FidelityKey, Key, MenusKey, Message, ShellKey,
+};
 
 use crate::bridge::UiModel;
 use crate::bridge::fidelity::{
@@ -28,21 +30,14 @@ use crate::bridge::fidelity::{
 };
 use crate::bridge::state::{FidelityAnalysisView, FidelityInspectView, UiState};
 use crate::components::{button, empty_state, time};
-use crate::i18n::error_text;
+use crate::i18n::{error_text, tr, tr_args, tr_plural};
 use crate::model::RightTab;
-use crate::screens::fidelity_shared::{self, FidelityRow, FidelityRowIds, NO_FLAGS_NOTE};
+use crate::screens::fidelity_shared::{self, FidelityRow, FidelityRowIds};
 use crate::theme::Palette;
 use crate::theme::icons::Icon;
 use crate::theme::palette::{SPECTROGRAM_LEGEND_STOPS, spectrogram_ink};
 use crate::theme::tokens;
 use crate::theme::type_roles::TypeRole;
-
-/// The exact caption under the 120-bar loudness distribution.
-pub(crate) const HISTOGRAM_CAPTION: &str =
-    "3 s short-term loudness, 100 ms grid; values below -60 LUFS in the first bin";
-/// The exact footer under every resolved Track report.
-pub(crate) const FOOTER_COPY: &str =
-    "Measurements describe this file's audio. riff never changes your files.";
 
 /// The Fidelity pane: the shared 300 px in-flow column mounted beside the
 /// stage whenever the right pane is open and Fidelity is the active tab.
@@ -212,16 +207,13 @@ fn body(model: Stored<UiModel>, state: UiState) -> AnyElement {
             }
             (FidelityStatus::Failed, _) => {
                 let reason = error.filter(|reason| !reason.is_empty()).map_or_else(
-                    || "Analysis failed".to_owned(),
+                    || tr(ShellKey::InspectorAnalysisFailed),
                     |detail| error_text(&DetailMessage::new(CommonKey::FidelityError, detail)),
                 );
                 unanalyzed_or_failed_block(palette, Some(reason)).into_element()
             }
-            _ => unanalyzed_or_failed_block(
-                palette,
-                Some("Analysis did not return facts".to_owned()),
-            )
-            .into_element(),
+            _ => unanalyzed_or_failed_block(palette, Some(tr(FidelityKey::FailedNoFacts)))
+                .into_element(),
         }
     } else if let Some(reason) = analysis_failure {
         unanalyzed_or_failed_block(palette, Some(reason)).into_element()
@@ -254,7 +246,7 @@ fn header(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
         .flex_1()
         .gap(px(tokens::SPACE_MD))
         .child(
-            text("FIDELITY")
+            text(tr(ShellKey::InspectorFidelity))
                 .flex_1()
                 .role_label()
                 .text_color(move || palette.get().ink_3)
@@ -283,8 +275,8 @@ fn analyze_action(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
             button::text(
                 palette,
                 "fidelity-analyze",
-                "Analyze Fidelity",
-                "Analyze",
+                tr(MenusKey::ItemAnalyzeFidelity),
+                tr(FidelityKey::ActionAnalyzeShort),
                 button::Weight::Secondary,
                 button::Density::Dense,
                 move || {
@@ -315,7 +307,7 @@ fn selected_track_present(model: Stored<UiModel>, state: UiState) -> bool {
 /// label, with no glyph, hint or action.
 fn placeholder(palette: Signal<Palette>) -> impl IntoElement {
     view().flex_1().items_center().justify_center().child(
-        text("Select track")
+        text(tr(ShellKey::InspectorSelectTrack))
             .role_label()
             .text_color(move || palette.get().ink_3)
             .test_id("fidelity-placeholder"),
@@ -338,14 +330,14 @@ fn removed_state(
         .child(empty_state::state_with_action_glyph(
             palette,
             Icon::Music,
-            "Track removed",
-            || "Track is no longer in the library.".to_owned(),
+            tr(FidelityKey::RemovedTitle),
+            || tr(FidelityKey::RemovedHint),
             move || {
                 button::text(
                     palette,
                     "fidelity-removed-close",
-                    "Close Fidelity",
-                    "Close",
+                    tr(ShellKey::InspectorCloseFidelity),
+                    tr(ShellKey::ShortcutsCloseButton),
                     button::Weight::Secondary,
                     button::Density::Dense,
                     move || crate::screens::inspector::close(model, state),
@@ -419,130 +411,130 @@ fn silent_rows(facts: &FidelityFacts, source_len: u64, duration: Option<f32>) ->
 fn format_row(facts: &FidelityFacts) -> FidelityRow {
     let value = fidelity_shared::format_facts(facts);
     FidelityRow {
-        label: "Format".to_owned(),
+        label: ShellKey::InspectorFormat.into(),
         value,
         muted: false,
-        tooltip: "Codec, declared bit depth, lossy bitrate, sample rate and channels.".to_owned(),
+        tooltip: tr(FidelityKey::DefinitionFormat),
     }
 }
 
 fn loudness_row(facts: &FidelityFacts) -> FidelityRow {
     measured_row(
-        "Loudness",
-        facts.loudness_lufs.map(|value| format!("{value:.1} LUFS")),
-        "Integrated loudness (BS.1770-4 gated) in LUFS.",
+        ShellKey::InspectorLoudness.into(),
+        facts
+            .loudness_lufs
+            .map(|value| tr_args(ShellKey::InspectorLufs, &[("value", format!("{value:.1}"))])),
+        tr(FidelityKey::DefinitionLoudness),
     )
 }
 
 fn true_peak_row(facts: &FidelityFacts) -> FidelityRow {
     measured_row(
-        "True peak",
-        facts.true_peak_dbtp.map(|value| format!("{value:.1} dBTP")),
-        "Maximum true peak across channels in dBTP.",
+        FidelityKey::RowTruePeak.into(),
+        facts
+            .true_peak_dbtp
+            .map(|value| tr_args(ShellKey::InspectorDbtp, &[("value", format!("{value:.1}"))])),
+        tr(FidelityKey::DefinitionTruePeak),
     )
 }
 
 fn loudness_range_row(facts: &FidelityFacts) -> FidelityRow {
     measured_row(
-        "Loudness range",
+        FidelityKey::RowLoudnessRange.into(),
         facts
             .loudness_range_lu
-            .map(|value| format!("{value:.1} LU")),
-        "Loudness range in LU; not dynamic range or crest factor.",
+            .map(|value| tr_args(FidelityKey::ValueLu, &[("value", format!("{value:.1}"))])),
+        tr(FidelityKey::DefinitionLoudnessRange),
     )
 }
 
 fn peak_to_loudness_row(facts: &FidelityFacts) -> FidelityRow {
     measured_row(
-        "Peak to loudness",
-        facts.plr_lu.map(|value| format!("{value:.1} LU")),
-        "True peak minus integrated loudness, in LU.",
+        FidelityKey::RowPeakToLoudness.into(),
+        facts
+            .plr_lu
+            .map(|value| tr_args(FidelityKey::ValueLu, &[("value", format!("{value:.1}"))])),
+        tr(FidelityKey::DefinitionPeakToLoudness),
     )
 }
 
 fn clipping_row(facts: &FidelityFacts) -> FidelityRow {
+    let tooltip = tr(FidelityKey::DefinitionClipping);
     if !facts.codec.is_lossless() {
         return FidelityRow {
-            label: "Clipping".to_owned(),
-            value: "Not applicable".to_owned(),
+            label: FidelityKey::RowClipping.into(),
+            value: tr(FidelityKey::ValueNotApplicable),
             muted: true,
-            tooltip: "Samples at or above full scale and runs of three or more clipped samples; lossless codecs only.".to_owned(),
+            tooltip,
         };
     }
-    let samples = if facts.clipped_samples == 1 {
-        "1 sample".to_owned()
-    } else {
-        format!("{} samples", facts.clipped_samples)
-    };
-    let runs = if facts.clipped_runs == 1 {
-        "1 run".to_owned()
-    } else {
-        format!("{} runs", facts.clipped_runs)
-    };
+    let samples = tr_plural(FidelityKey::CountSamples, facts.clipped_samples, &[]);
+    let runs = tr_plural(FidelityKey::CountRuns, facts.clipped_runs, &[]);
     FidelityRow {
-        label: "Clipping".to_owned(),
+        label: FidelityKey::RowClipping.into(),
         value: format!("{samples}, {runs}"),
         muted: false,
-        tooltip: "Samples at or above full scale and runs of three or more clipped samples; lossless codecs only.".to_owned(),
+        tooltip,
     }
 }
 
 fn bandwidth_row(facts: &FidelityFacts) -> FidelityRow {
     measured_row(
-        "Bandwidth",
-        facts
-            .bandwidth_hz
-            .map(|hz| format!("{:.1} kHz", hz / 1000.0)),
-        "Highest frequency within 60 dB of the average spectrum peak.",
+        ShellKey::InspectorBandwidth.into(),
+        facts.bandwidth_hz.map(|hz| {
+            tr_args(
+                ShellKey::InspectorKhz,
+                &[("value", format!("{:.1}", hz / 1000.0))],
+            )
+        }),
+        tr(FidelityKey::DefinitionBandwidth),
     )
 }
 
 fn effective_bit_depth_row(facts: &FidelityFacts) -> FidelityRow {
     measured_row(
-        "Effective bit depth",
-        facts.effective_bit_depth.map(|bits| format!("{bits}-bit")),
-        "Bit depth the decoded samples actually use.",
+        FidelityKey::RowEffectiveBitDepth.into(),
+        facts
+            .effective_bit_depth
+            .map(|bits| tr_args(FidelityKey::ValueBitDepth, &[("bits", bits.to_string())])),
+        tr(FidelityKey::DefinitionEffectiveBitDepth),
     )
 }
 
 fn integrity_row(facts: &FidelityFacts) -> FidelityRow {
     let (value, muted) = fidelity_shared::integrity_words(facts.integrity);
     FidelityRow {
-        label: "Integrity".to_owned(),
-        value: value.to_owned(),
+        label: ShellKey::InspectorIntegrity.into(),
+        value: tr(value),
         muted,
-        tooltip: "Container checksum result for the decoded audio.".to_owned(),
+        tooltip: tr(FidelityKey::DefinitionIntegrity),
     }
 }
 
 fn file_row(source_len: u64, duration: Option<f32>) -> FidelityRow {
     let size = format_bytes(source_len);
-    let length = duration.map_or_else(|| "Not measured".to_owned(), time::total);
+    let length = duration.map_or_else(|| tr(ShellKey::InspectorNotMeasured), time::total);
     FidelityRow {
-        label: "File size and duration".to_owned(),
+        label: FidelityKey::RowFile.into(),
         value: format!("{size} \u{b7} {length}"),
         muted: false,
-        tooltip: "Source file size and decoded audio length.".to_owned(),
+        tooltip: tr(FidelityKey::DefinitionFile),
     }
 }
 
-fn measured_row(
-    label: &'static str,
-    value: Option<String>,
-    definition: &'static str,
-) -> FidelityRow {
+fn measured_row(label: Key, value: Option<String>, definition: String) -> FidelityRow {
     match value {
         Some(value) => FidelityRow {
-            label: label.to_owned(),
+            label,
             value,
             muted: false,
-            tooltip: definition.to_owned(),
+            tooltip: definition,
         },
         None => FidelityRow {
-            label: label.to_owned(),
-            value: "Not measured".to_owned(),
+            label,
+            value: tr(ShellKey::InspectorNotMeasured),
             muted: true,
-            tooltip: definition.to_owned(),
+            tooltip: definition,
         },
     }
 }
@@ -553,25 +545,21 @@ fn format_bytes(bytes: u64) -> String {
     const MIB: u64 = KIB * 1024;
     const GIB: u64 = MIB * 1024;
     if bytes >= GIB {
-        return scaled_bytes(bytes, GIB, "GB");
+        return scaled_bytes(bytes, GIB, CommonKey::Gigabytes);
     }
     if bytes >= MIB {
-        return scaled_bytes(bytes, MIB, "MB");
+        return scaled_bytes(bytes, MIB, CommonKey::Megabytes);
     }
     if bytes >= KIB {
-        return scaled_bytes(bytes, KIB, "KB");
+        return scaled_bytes(bytes, KIB, CommonKey::Kilobytes);
     }
-    if bytes == 1 {
-        "1 byte".to_owned()
-    } else {
-        format!("{bytes} bytes")
-    }
+    tr_plural(CommonKey::Bytes, bytes, &[])
 }
 
-fn scaled_bytes(bytes: u64, unit: u64, suffix: &str) -> String {
+fn scaled_bytes(bytes: u64, unit: u64, key: CommonKey) -> String {
     let whole = bytes / unit;
     let tenth = (bytes % unit) * 10 / unit;
-    format!("{whole}.{tenth} {suffix}")
+    tr_args(key, &[("value", format!("{whole}.{tenth}"))])
 }
 
 /// The visual parts: inspector loading, failure, or the spectrogram and
@@ -619,30 +607,30 @@ fn inspector_loading(palette: Signal<Palette>) -> impl IntoElement {
         .w_full()
         .test_id("fidelity-inspector-loading")
         .child(
-            text("Loading spectrogram\u{2026}")
+            text(tr(FidelityKey::VisualLoading))
                 .role_body()
                 .text_color(move || palette.get().ink_2),
         )
         .child(
-            text("The measured facts stay readable while the visual parts load.")
+            text(tr(FidelityKey::VisualLoadingNote))
                 .role_label()
                 .text_color(move || palette.get().ink_3),
         )
 }
 
-fn inspector_error(palette: Signal<Palette>, message: DetailMessage) -> impl IntoElement {
+fn inspector_error(palette: Signal<Palette>, message: Message) -> impl IntoElement {
     view()
         .flex_col()
         .gap(px(tokens::SPACE_XS))
         .w_full()
         .test_id("fidelity-inspector-error")
         .child(
-            text("Visual parts unavailable")
+            text(tr(FidelityKey::VisualUnavailable))
                 .role_body()
                 .text_color(move || palette.get().ink_2),
         )
         .child(
-            text(move || error_text(&message))
+            text(move || crate::bridge::toasts::message_text(&message))
                 .role_label()
                 .text_color(move || palette.get().ink_3)
                 .test_id("fidelity-inspector-error-reason"),
@@ -666,14 +654,20 @@ fn spectrogram_section(
     let mid_label = fidelity_shared::format_sample_rate(max_frequency_hz / 2);
     let duration_label = time::total(duration_secs);
     let mid_time = time::total(duration_secs / 2.0);
-    let accessible = format!("Spectrogram from 0 kHz to {max_label} over {duration_label}");
+    let accessible = tr_args(
+        FidelityKey::VisualSpectrogramAria,
+        &[
+            ("max", max_label.clone()),
+            ("duration", duration_label.clone()),
+        ],
+    );
     view()
         .flex_col()
         .gap(px(tokens::SPACE_XS))
         .w_full()
         .test_id("fidelity-spectrogram")
         .child(
-            text("SPECTROGRAM")
+            text(tr(FidelityKey::VisualSpectrogram))
                 .role_label()
                 .text_color(move || palette.get().ink_3),
         )
@@ -694,7 +688,11 @@ fn spectrogram_section(
                         .test_id("fidelity-spectrogram-frequency-axis")
                         .child(axis_label(palette, max_label, "fidelity-freq-max"))
                         .child(axis_label(palette, mid_label, "fidelity-freq-mid"))
-                        .child(axis_label(palette, "0 kHz".to_owned(), "fidelity-freq-min")),
+                        .child(axis_label(
+                            palette,
+                            tr_args(ShellKey::InspectorKhz, &[("value", "0".to_owned())]),
+                            "fidelity-freq-min",
+                        )),
                 )
                 .child(
                     view()
@@ -744,7 +742,7 @@ fn spectrogram_section(
                 .w_full()
                 .test_id("fidelity-spectrogram-legend")
                 .child(
-                    text("Level")
+                    text(tr(FidelityKey::VisualLevel))
                         .role_label()
                         .text_color(move || palette.get().ink_3),
                 )
@@ -813,10 +811,10 @@ fn loudness_distribution(
         .gap(px(tokens::SPACE_XS))
         .w_full()
         .accessible(true)
-        .label("Short-term loudness distribution from -60 to 0 LUFS")
+        .label(tr(FidelityKey::VisualDistributionAria))
         .test_id("fidelity-histogram")
         .child(
-            text("LOUDNESS DISTRIBUTION")
+            text(tr(FidelityKey::VisualDistribution))
                 .role_label()
                 .text_color(move || palette.get().ink_3),
         )
@@ -856,7 +854,7 @@ fn loudness_distribution(
                 ),
         )
         .child(
-            text(HISTOGRAM_CAPTION)
+            text(tr(FidelityKey::VisualHistogramCaption))
                 .role_label()
                 .text_color(move || palette.get().ink_3)
                 .test_id("fidelity-histogram-caption"),
@@ -869,12 +867,12 @@ fn analyzing_block(palette: Signal<Palette>) -> impl IntoElement {
         .gap(px(tokens::SPACE_XS))
         .test_id("fidelity-analyzing")
         .child(
-            text("Analyzing\u{2026}")
+            text(tr(FidelityKey::StateAnalyzing))
                 .role_body()
                 .text_color(move || palette.get().ink_2),
         )
         .child(
-            text("Measuring this track's audio for its Fidelity report.")
+            text(tr(FidelityKey::StateAnalyzingNote))
                 .role_label()
                 .text_color(move || palette.get().ink_3),
         )
@@ -897,13 +895,13 @@ fn flags_block(
             .gap(px(tokens::SPACE_XS))
             .test_id("fidelity-flags")
             .child(
-                text("No flags found")
+                text(tr(FidelityKey::FlagsNone))
                     .role_body()
                     .text_color(move || palette.get().ink_2)
                     .test_id("fidelity-flags-none"),
             )
             .child(
-                text(NO_FLAGS_NOTE)
+                text(tr(ShellKey::InspectorNoFlagsNote))
                     .role_label()
                     .text_color(move || palette.get().ink_3)
                     .test_id("fidelity-flags-note"),
@@ -940,12 +938,12 @@ fn unanalyzed_or_failed_block(
             .gap(px(tokens::SPACE_XS))
             .test_id("fidelity-unanalyzed")
             .child(
-                text("Not analyzed")
+                text(tr(ShellKey::InspectorNotAnalyzed))
                     .role_body()
                     .text_color(move || palette.get().ink_2),
             )
             .child(
-                text("No Fidelity Passport has been recorded for this track.")
+                text(tr(FidelityKey::UnanalyzedNote))
                     .role_label()
                     .text_color(move || palette.get().ink_3),
             ),
@@ -954,7 +952,7 @@ fn unanalyzed_or_failed_block(
             .gap(px(tokens::SPACE_XS))
             .test_id("fidelity-failed")
             .child(
-                text("Could not analyze")
+                text(tr(ShellKey::InspectorCouldNotAnalyze))
                     .role_body()
                     .text_color(move || palette.get().ink_2),
             )
@@ -968,7 +966,7 @@ fn unanalyzed_or_failed_block(
 }
 
 fn footer(palette: Signal<Palette>) -> impl IntoElement {
-    text(FOOTER_COPY)
+    text(tr(FidelityKey::FooterCopy))
         .role_label()
         .text_color(move || palette.get().ink_3)
         .test_id("fidelity-footer")

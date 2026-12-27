@@ -17,7 +17,7 @@ use riff_backend::app::store::FidelityStatus;
 use riff_backend::app::traits::{Spectrogram, TrackInspection};
 use riff_backend::composition::AppRuntime;
 use riff_backend::domain::TrackId;
-use riff_backend::domain::messages::{CommonKey, DetailMessage};
+use riff_backend::domain::messages::{CommonKey, DetailMessage, FidelityKey, Message};
 use std::collections::VecDeque;
 use std::sync::Arc;
 
@@ -75,21 +75,20 @@ impl FidelityScene {
         track_id: TrackId,
         inspection: TrackInspection,
         palette: &Palette,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, Message> {
         let TrackInspection {
             track_id: answered_for,
             spectrogram,
             loudness_histogram,
         } = inspection;
         if answered_for != track_id {
-            return Err("Inspector answered for a different Track".to_owned());
+            return Err(Message::new(FidelityKey::ErrorDifferentTrack));
         }
         validate_grid(&spectrogram)?;
         if loudness_histogram.len() != FIDELITY_HISTOGRAM_BINS {
-            return Err(format!(
-                "Inspector returned {} loudness bins, expected {FIDELITY_HISTOGRAM_BINS}",
-                loudness_histogram.len()
-            ));
+            return Err(Message::new(FidelityKey::ErrorHistogramBins)
+                .arg("count", loudness_histogram.len().to_string())
+                .arg("expected", FIDELITY_HISTOGRAM_BINS.to_string()));
         }
         let frame = build_frame(&spectrogram, palette)?;
         Ok(Self {
@@ -306,29 +305,26 @@ impl FidelityVisuals {
     }
 }
 
-fn validate_grid(grid: &Spectrogram) -> Result<(), String> {
+fn validate_grid(grid: &Spectrogram) -> Result<(), Message> {
     if grid.width == 0 || grid.height == 0 {
-        return Err("Inspector returned an empty spectrogram".to_owned());
+        return Err(Message::new(FidelityKey::ErrorEmptySpectrogram));
     }
     if grid.width > MAX_GRID_WIDTH || grid.height > MAX_GRID_HEIGHT {
-        return Err(format!(
-            "Inspector returned a {}x{} grid beyond the 1024x256 bound",
-            grid.width, grid.height
-        ));
+        return Err(Message::new(FidelityKey::ErrorGridBeyondBound)
+            .arg("width", grid.width.to_string())
+            .arg("height", grid.height.to_string()));
     }
     let cells = usize::from(grid.width) * usize::from(grid.height);
     if cells > FIDELITY_GRID_MAX_BYTES || grid.values.len() != cells {
-        return Err(format!(
-            "Inspector returned {} values for a {}x{} grid",
-            grid.values.len(),
-            grid.width,
-            grid.height
-        ));
+        return Err(Message::new(FidelityKey::ErrorValueCount)
+            .arg("count", grid.values.len().to_string())
+            .arg("width", grid.width.to_string())
+            .arg("height", grid.height.to_string()));
     }
     Ok(())
 }
 
-fn build_frame(grid: &Spectrogram, palette: &Palette) -> Result<FidelityFrame, String> {
+fn build_frame(grid: &Spectrogram, palette: &Palette) -> Result<FidelityFrame, Message> {
     validate_grid(grid)?;
     let width = usize::from(grid.width);
     let height = usize::from(grid.height);
@@ -336,7 +332,7 @@ fn build_frame(grid: &Spectrogram, palette: &Palette) -> Result<FidelityFrame, S
         .checked_mul(height)
         .and_then(|cells| cells.checked_mul(4))
         .filter(|bytes| *bytes <= FIDELITY_FRAME_MAX_BYTES)
-        .ok_or_else(|| "Spectrogram frame exceeds its memory bound".to_owned())?;
+        .ok_or_else(|| Message::new(FidelityKey::ErrorFrameMemory))?;
     let mut rgba = Vec::with_capacity(frame_bytes);
     // The grid is row-major low frequency to high frequency. The image draws
     // top-to-bottom, so row 0 of the frame is the grid's Nyquist row.
@@ -487,7 +483,7 @@ pub(crate) fn tick(
                     Err(reason) => {
                         inspect = FidelityInspectView::Failed {
                             track_id: result.track_id,
-                            message: DetailMessage::new(CommonKey::FidelityError, reason),
+                            message: reason,
                         };
                     }
                 }
@@ -495,7 +491,7 @@ pub(crate) fn tick(
             Err(error) => {
                 inspect = FidelityInspectView::Failed {
                     track_id: result.track_id,
-                    message: error.to_detail(),
+                    message: Message::new(error.key()).arg("detail", error.detail().to_owned()),
                 };
             }
         }
@@ -833,9 +829,10 @@ mod tests {
             let error = FidelityScene::from_inspection(id.clone(), case, &palette)
                 .err()
                 .unwrap_or_else(|| panic!("{name} must be rejected"));
+            let rendered = crate::i18n::tr_in("en", error.key, &error.args);
             assert!(
-                error.contains(expected),
-                "{name}: expected {expected:?} in {error:?}"
+                rendered.contains(expected),
+                "{name}: expected {expected:?} in {rendered:?}"
             );
         }
     }

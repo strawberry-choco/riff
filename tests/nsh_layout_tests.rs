@@ -1911,7 +1911,14 @@ fn three_severities_stack_as_three_cards_with_distinct_titles() {
 /// whose body carries the platform error and the typed-path fallback.
 #[test]
 fn a_picker_failure_becomes_a_warning_toast_with_the_typed_path_fallback() {
-    let body = riff_gui_nsh::platform::library_paths::picker_failure_body(&"no display");
+    // The keyed body's English dictionary text: the platform error carried
+    // untranslated beside the typed-path fallback sentence.
+    use riff_backend::domain::messages::MenusKey;
+    let body = riff_gui_nsh::translations().translate(
+        "en",
+        MenusKey::ToastPickerFailedBody.as_str(),
+        &[("detail", "no display".to_owned())],
+    );
     assert!(body.contains("no display"), "the platform error is carried");
     assert!(body.contains("Type the path in Settings \u{2192} Library"));
 

@@ -17,10 +17,12 @@
 use nsh_core::element::desktop::{MenuItem, popup_menu_at};
 use nsh_core::prelude::*;
 use riff_backend::app::events::NoticeSeverity;
+use riff_backend::domain::messages::{DetailMessage, MenusKey};
 use riff_backend::domain::{PlaylistId, TrackId};
 
 use crate::bridge::UiModel;
 use crate::components::track_row::select_track;
+use crate::i18n::{error_text, tr};
 use crate::model::TagEditTarget;
 use crate::shell::shortcuts::{ADD_TO_QUEUE, PLAY, PLAY_NEXT, QUEUE_PLAY, REMOVE, Shortcut};
 
@@ -73,12 +75,16 @@ pub fn track_menu_items(model: Stored<UiModel>, subject: &TrackMenuSubject) -> V
     let mut items = Vec::new();
     if subject.resolved {
         let id = subject.id.clone();
-        items.push(MenuItem::new("Play").menu_shortcut(PLAY).on_select({
-            let id = id.clone();
-            move || play(model, id.clone())
-        }));
         items.push(
-            MenuItem::new("Play Next")
+            MenuItem::new(tr(MenusKey::ItemPlay))
+                .menu_shortcut(PLAY)
+                .on_select({
+                    let id = id.clone();
+                    move || play(model, id.clone())
+                }),
+        );
+        items.push(
+            MenuItem::new(tr(MenusKey::ItemPlayNext))
                 .menu_shortcut(PLAY_NEXT)
                 .on_select({
                     let id = id.clone();
@@ -86,7 +92,7 @@ pub fn track_menu_items(model: Stored<UiModel>, subject: &TrackMenuSubject) -> V
                 }),
         );
         items.push(
-            MenuItem::new("Add to Queue")
+            MenuItem::new(tr(MenusKey::ItemAddToQueue))
                 .menu_shortcut(ADD_TO_QUEUE)
                 .on_select({
                     let id = id.clone();
@@ -95,14 +101,14 @@ pub fn track_menu_items(model: Stored<UiModel>, subject: &TrackMenuSubject) -> V
         );
         let choices = model.with(playlist_choices);
         items.push(MenuItem::submenu(
-            "Add to Playlist",
+            tr(MenusKey::ItemAddToPlaylist),
             add_to_playlist_items(model, &choices, &id),
         ));
         items.push(MenuItem::separator());
         let favorite_label = if subject.favorite {
-            "Remove from Favorites"
+            tr(MenusKey::ItemRemoveFromFavorites)
         } else {
-            "Add to Favorites"
+            tr(MenusKey::ItemAddToFavorites)
         };
         let favorite = !subject.favorite;
         items.push(
@@ -116,21 +122,25 @@ pub fn track_menu_items(model: Stored<UiModel>, subject: &TrackMenuSubject) -> V
     if subject.resolved {
         items.push(MenuItem::separator());
         let edit_id = subject.id.clone();
-        items.push(MenuItem::new("Edit Tags").on_select(move || {
-            crate::screens::inspector::tag_editor::begin(
-                model,
-                TagEditTarget::Track(edit_id.clone()),
-            );
-        }));
-        items.push(MenuItem::new("Measure ReplayGain").on_select({
-            let id = subject.id.clone();
-            move || measure_replaygain(model, id.clone())
-        }));
-        items.push(MenuItem::new("Analyze Fidelity").on_select({
+        items.push(
+            MenuItem::new(tr(MenusKey::ItemEditTags)).on_select(move || {
+                crate::screens::inspector::tag_editor::begin(
+                    model,
+                    TagEditTarget::Track(edit_id.clone()),
+                );
+            }),
+        );
+        items.push(
+            MenuItem::new(tr(MenusKey::ItemMeasureReplayGain)).on_select({
+                let id = subject.id.clone();
+                move || measure_replaygain(model, id.clone())
+            }),
+        );
+        items.push(MenuItem::new(tr(MenusKey::ItemAnalyzeFidelity)).on_select({
             let id = subject.id.clone();
             move || analyze_fidelity(model, id.clone())
         }));
-        items.push(MenuItem::new("Inspect Fidelity").on_select({
+        items.push(MenuItem::new(tr(MenusKey::ItemInspectFidelity)).on_select({
             let id = subject.id.clone();
             move || inspect_fidelity(model, id.clone())
         }));
@@ -154,21 +164,25 @@ fn playlist_entry_items(
                 .playlist_view(&playlist)
                 .map_or(0, |view| view.rows.len())
         });
-        items.push(MenuItem::new("Move Up").disabled(position == 0).on_select({
-            let playlist = playlist.clone();
-            move || {
-                if position > 0 {
-                    crate::screens::playlists::reorder(
-                        model,
-                        playlist.clone(),
-                        position,
-                        position - 1,
-                    );
-                }
-            }
-        }));
         items.push(
-            MenuItem::new("Move Down")
+            MenuItem::new(tr(MenusKey::ItemMoveUp))
+                .disabled(position == 0)
+                .on_select({
+                    let playlist = playlist.clone();
+                    move || {
+                        if position > 0 {
+                            crate::screens::playlists::reorder(
+                                model,
+                                playlist.clone(),
+                                position,
+                                position - 1,
+                            );
+                        }
+                    }
+                }),
+        );
+        items.push(
+            MenuItem::new(tr(MenusKey::ItemMoveDown))
                 .disabled(position + 1 >= len)
                 .on_select({
                     let playlist = playlist.clone();
@@ -186,7 +200,7 @@ fn playlist_entry_items(
         );
     }
     items.push(
-        MenuItem::new("Remove from Playlist")
+        MenuItem::new(tr(MenusKey::ItemRemoveFromPlaylist))
             .menu_shortcut(REMOVE)
             .on_select({
                 let id = subject.id.clone();
@@ -250,18 +264,18 @@ pub(crate) fn queue_menu_items(model: Stored<UiModel>, position: usize) -> Vec<M
     });
     if let Some(id) = id {
         items.push(
-            MenuItem::new("Play now")
+            MenuItem::new(tr(MenusKey::ItemPlayNow))
                 .menu_shortcut(QUEUE_PLAY)
                 .on_select(move || play(model, id.clone())),
         );
     }
     items.push(
-        MenuItem::new("Play next")
+        MenuItem::new(tr(MenusKey::ItemPlayNextQueue))
             .menu_shortcut(PLAY_NEXT)
             .on_select(move || promote_upcoming(model, position)),
     );
     items.push(
-        MenuItem::new("Remove from queue")
+        MenuItem::new(tr(MenusKey::ItemRemoveFromQueue))
             .menu_shortcut(REMOVE)
             .on_select(move || remove_upcoming(model, position)),
     );
@@ -281,8 +295,8 @@ pub(crate) fn set_favorite(model: Stored<UiModel>, id: TrackId, favorite: bool) 
         crate::bridge::toasts::push(
             state,
             NoticeSeverity::Error,
-            "Favourite not updated",
-            format!("Could not update the favorite: {e}"),
+            tr(MenusKey::ToastFavoriteTitle),
+            error_text(&DetailMessage::new(MenusKey::ToastFavoriteBody, e.detail())),
         );
     }
 }
@@ -295,8 +309,8 @@ pub(crate) fn remove_from_playlist(model: Stored<UiModel>, playlist: PlaylistId,
         crate::bridge::toasts::push(
             state,
             NoticeSeverity::Error,
-            "Playlist not updated",
-            format!("Could not remove the track from the playlist: {e}"),
+            tr(MenusKey::ToastPlaylistTitle),
+            error_text(&DetailMessage::new(MenusKey::ToastPlaylistBody, e.detail())),
         );
     }
 }

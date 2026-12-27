@@ -186,5 +186,17 @@ key_enum! {
 
         /// The relocation preview's missing-files line; `count` is counted.
         @plural MissingFiles => "common.relocation.missing_files",
+        /// The relocation preview's pending line while the worker runs.
+        RelocationPreviewPending => "common.relocation.preview_pending",
+        /// The relocation commit's pending line while the worker runs.
+        RelocationConfirmPending => "common.relocation.confirm_pending",
+        /// The relocation success status line; `label` and `path` name the
+        /// move.
+        Relocated => "common.relocation.relocated",
+        /// A forgotten Library Path's Settings status line; `label` names the
+        /// record.
+        PathForgotten => "common.path.forgotten",
+        /// A byte count in gigabytes; `value` carries the formatted number.
+        Gigabytes => "common.bytes.gigabytes",
     }
 }

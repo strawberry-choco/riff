@@ -4,24 +4,21 @@
 
 use nsh_core::prelude::*;
 use riff_backend::app::store::{AudioCodec, FidelityFacts, IntegrityOutcome};
+use riff_backend::domain::messages::{FidelityKey, Key, ShellKey};
 
 use crate::components::track_row::text_tooltip;
+use crate::i18n::{tr, tr_args, tr_plural};
 use crate::theme::Palette;
 use crate::theme::tokens;
 use crate::theme::type_roles::TypeRole;
 
-/// The exact no-certificate note under `No flags found` in the Fidelity pane
-/// and in the Properties `Flags` row's tooltip. Evidence is never a clean
-/// bill: a clean spectrum says nothing about the file's provenance.
-pub(crate) const NO_FLAGS_NOTE: &str =
-    "A clean spectrum is not a certificate of lossless provenance.";
-
 /// One Fidelity row: the muted label over a body value. `muted` marks a state
-/// word or missing fact (painted `ink_3`); every fact reads `ink`. The tooltip
-/// carries the short definition or the full value.
+/// word or missing fact (painted `ink_3`); every fact reads `ink`. The label
+/// is a translation key rendered in the active locale; the tooltip carries
+/// the short definition or the full value.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FidelityRow {
-    pub label: String,
+    pub label: Key,
     pub value: String,
     pub muted: bool,
     pub tooltip: String,
@@ -56,7 +53,7 @@ pub(crate) fn row(
         .gap(px(tokens::SPACE_XS))
         .test_id(ids.row)
         .child(
-            text(label)
+            text(tr(label))
                 .role_label()
                 .text_color(move || palette.get().ink_3)
                 .test_id(ids.label),
@@ -78,9 +75,12 @@ pub(crate) fn row(
 /// bitrate when present, sample rate, and channels, omitting absent parts.
 pub(crate) fn format_facts(facts: &FidelityFacts) -> String {
     let mut parts = Vec::with_capacity(4);
-    parts.push(codec_label(&facts.codec).to_owned());
+    parts.push(codec_word(&facts.codec));
     if let Some(bits) = facts.bit_depth {
-        parts.push(format!("{bits}-bit"));
+        parts.push(tr_args(
+            FidelityKey::ValueBitDepth,
+            &[("bits", bits.to_string())],
+        ));
     }
     if !facts.codec.is_lossless()
         && let Some(bps) = facts.bitrate_bps
@@ -96,16 +96,19 @@ pub(crate) fn format_facts(facts: &FidelityFacts) -> String {
     parts.join(" \u{b7} ")
 }
 
-fn codec_label(codec: &AudioCodec) -> &str {
+/// A codec's displayed name. The known codecs map to keys (whose text is the
+/// product name in every locale); an unknown codec's name is the file's own
+/// data and shows verbatim.
+fn codec_word(codec: &AudioCodec) -> String {
     match codec {
-        AudioCodec::Flac => "FLAC",
-        AudioCodec::Pcm => "PCM",
-        AudioCodec::Alac => "ALAC",
-        AudioCodec::Mp3 => "MP3",
-        AudioCodec::Aac => "AAC",
-        AudioCodec::Vorbis => "Vorbis",
-        AudioCodec::Opus => "Opus",
-        AudioCodec::Other { name, .. } => name,
+        AudioCodec::Flac => tr(FidelityKey::CodecFlac),
+        AudioCodec::Pcm => tr(FidelityKey::CodecPcm),
+        AudioCodec::Alac => tr(FidelityKey::CodecAlac),
+        AudioCodec::Mp3 => tr(FidelityKey::CodecMp3),
+        AudioCodec::Aac => tr(FidelityKey::CodecAac),
+        AudioCodec::Vorbis => tr(FidelityKey::CodecVorbis),
+        AudioCodec::Opus => tr(FidelityKey::CodecOpus),
+        AudioCodec::Other { name, .. } => name.clone(),
     }
 }
 
@@ -113,40 +116,49 @@ fn format_bitrate(bps: u64) -> String {
     let kbps = bps / 1000;
     let remainder = bps % 1000;
     if remainder == 0 {
-        format!("{kbps} kbps")
+        tr_args(FidelityKey::ValueKbps, &[("kbps", kbps.to_string())])
     } else {
         let tenths = (remainder + 50) / 100;
         if tenths == 10 {
-            format!("{} kbps", kbps + 1)
+            tr_args(FidelityKey::ValueKbps, &[("kbps", (kbps + 1).to_string())])
         } else {
-            format!("{kbps}.{tenths} kbps")
+            tr_args(
+                FidelityKey::ValueKbps,
+                &[("kbps", format!("{kbps}.{tenths}"))],
+            )
         }
     }
 }
 
 pub(crate) fn format_sample_rate(rate: u32) -> String {
     if rate.is_multiple_of(1000) {
-        format!("{} kHz", rate / 1000)
+        tr_args(
+            ShellKey::InspectorKhz,
+            &[("value", (rate / 1000).to_string())],
+        )
     } else {
-        format!("{:.1} kHz", f64::from(rate) / 1000.0)
+        tr_args(
+            ShellKey::InspectorKhz,
+            &[("value", format!("{:.1}", f64::from(rate) / 1000.0))],
+        )
     }
 }
 
 pub(crate) fn channel_word(channels: u16) -> String {
     match channels {
-        1 => "mono".to_owned(),
-        2 => "stereo".to_owned(),
-        channels => format!("{channels} channels"),
+        1 => tr(FidelityKey::ChannelsMono),
+        2 => tr(FidelityKey::ChannelsStereo),
+        channels => tr_plural(FidelityKey::CountChannels, u64::from(channels), &[]),
     }
 }
 
 /// The Integrity row's wording and muted state, shared by the Properties
 /// readout and the Fidelity pane so both surfaces say the same words.
-pub(crate) fn integrity_words(outcome: IntegrityOutcome) -> (&'static str, bool) {
+pub(crate) fn integrity_words(outcome: IntegrityOutcome) -> (Key, bool) {
     match outcome {
-        IntegrityOutcome::Verified => ("Checksum verified", false),
-        IntegrityOutcome::Mismatch => ("Checksum mismatch", false),
-        IntegrityOutcome::NoChecksum => ("No checksum", false),
-        IntegrityOutcome::NotApplicable => ("Not applicable", true),
+        IntegrityOutcome::Verified => (FidelityKey::IntegrityVerified.into(), false),
+        IntegrityOutcome::Mismatch => (FidelityKey::IntegrityMismatch.into(), false),
+        IntegrityOutcome::NoChecksum => (FidelityKey::IntegrityNoChecksum.into(), false),
+        IntegrityOutcome::NotApplicable => (FidelityKey::ValueNotApplicable.into(), true),
     }
 }

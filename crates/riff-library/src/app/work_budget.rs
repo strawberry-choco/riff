@@ -163,6 +163,15 @@ impl WorkBudget {
         self.inner.changed.notify_all();
     }
 
+    /// The logical-core count this budget was sized with.
+    ///
+    /// Tests pass explicit counts to [`WorkBudget::with_cores`]; production
+    /// budgets use `std::thread::available_parallelism()`, at least one.
+    #[must_use]
+    pub fn logical_cores(&self) -> usize {
+        self.inner.state.lock_or_recover().cores
+    }
+
     /// The live load profile.
     #[must_use]
     pub fn profile(&self) -> LoadProfile {

@@ -26,5 +26,6 @@ pub mod scan_service;
 pub mod store;
 pub mod traits;
 pub mod work_budget;
+pub mod work_runner;
 // pub mod tag_edit_service;
 // pub mod views;

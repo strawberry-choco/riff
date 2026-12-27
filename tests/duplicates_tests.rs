@@ -21,15 +21,20 @@ mod tests {
     use riff_infra::audio::ChromaprintFingerprinter;
     use riff_infra::audio::fingerprinter::CURRENT_ALGORITHM_VERSION;
     use riff_infra::store::SqliteStore;
-    use riff_library::app::decode_lane::DecodeLane;
+    use riff_library::app::cancel_token::CancelToken;
+    use riff_library::app::work_budget::{LoadProfile, WorkBudget};
     use riff_library::test_support::sequence;
     use riff_persistence::fingerprint::{FingerprintStatus, FingerprintWrite};
     use riff_persistence::track::{Track, TrackId, TrackMetadata};
     use serde_json::Value;
     use std::collections::{HashMap, HashSet};
     use std::path::{Path, PathBuf};
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::Ordering;
     use std::time::Duration;
+
+    fn serial_budget() -> WorkBudget {
+        WorkBudget::with_cores(LoadProfile::Light, 1)
+    }
 
     fn corpus_dir() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/duplicate-detection")
@@ -208,7 +213,7 @@ mod tests {
         let mut seen: Vec<(TrackId, TrackId)> = Vec::new();
         let report: MatchReport = {
             let mut mutations = store.clone();
-            let cancel = AtomicBool::new(false);
+            let cancel = CancelToken::new();
             match_pending_observed(
                 &fingerprinter,
                 &store.clone(),
@@ -343,11 +348,10 @@ mod tests {
             Box::new(store.clone()),
             CURRENT_ALGORITHM_VERSION,
             stamp,
-            DecodeLane::new(),
             std::sync::Arc::new(riff_library::test_support::AlwaysAvailable),
         );
 
-        let report = pass.run(&AtomicBool::new(false), |_, _| {});
+        let report = pass.run(&CancelToken::new(), &serial_budget(), |_, _| {});
         assert_eq!(report.fingerprinted, 4);
         assert_eq!(report.ready, 3);
         assert_eq!(report.too_short, 1);
@@ -372,7 +376,7 @@ mod tests {
         assert_eq!(coverage.pending(), 0);
 
         // Second pass: nothing decoded, nothing pending, all skipped.
-        let second = pass.run(&AtomicBool::new(false), |_, _| {});
+        let second = pass.run(&CancelToken::new(), &serial_budget(), |_, _| {});
         assert_eq!(second.fingerprinted, 0);
         assert_eq!(second.skipped, 4);
         assert_eq!(second.match_pending, 0);
@@ -413,7 +417,7 @@ mod tests {
         }
 
         // Cancel after the first batch of matched Tracks commits.
-        let cancel = AtomicBool::new(false);
+        let cancel = CancelToken::new();
         let report = {
             let mut mutations = store.clone();
             match_pending_observed(
@@ -424,7 +428,7 @@ mod tests {
                 &cancel,
                 &mut |done, _| {
                     if done >= MATCH_BATCH_SIZE {
-                        cancel.store(true, Ordering::Relaxed);
+                        cancel.cancel();
                     }
                 },
                 &mut |_, _| {},
@@ -479,7 +483,7 @@ mod tests {
                 &store.clone(),
                 &mut mutations,
                 CURRENT_ALGORITHM_VERSION,
-                &AtomicBool::new(false),
+                &CancelToken::new(),
                 &mut |_, _| {},
                 &mut |_, _| {},
             )
@@ -532,7 +536,7 @@ mod tests {
                 &store.clone(),
                 &mut mutations,
                 CURRENT_ALGORITHM_VERSION,
-                &AtomicBool::new(false),
+                &CancelToken::new(),
                 &mut |_, _| {},
                 &mut |_, _| {},
             );
@@ -589,7 +593,7 @@ mod tests {
             &store.clone(),
             &mut mutations,
             CURRENT_ALGORITHM_VERSION,
-            &AtomicBool::new(false),
+            &CancelToken::new(),
             &mut |_, _| {},
             &mut |_, _| {},
         );
@@ -719,7 +723,7 @@ mod tests {
             &store.clone(),
             &mut mutations,
             CURRENT_ALGORITHM_VERSION,
-            &AtomicBool::new(false),
+            &CancelToken::new(),
             &mut |_, _| {},
             &mut |_, _| {},
         );
@@ -795,7 +799,7 @@ mod tests {
             &store.clone(),
             &mut mutations,
             CURRENT_ALGORITHM_VERSION,
-            &AtomicBool::new(false),
+            &CancelToken::new(),
             &mut |_, _| {},
             &mut |_, _| {},
         );
@@ -826,7 +830,7 @@ mod tests {
             &store.clone(),
             &mut mutations,
             CURRENT_ALGORITHM_VERSION,
-            &AtomicBool::new(false),
+            &CancelToken::new(),
             &mut |_, _| {},
             &mut |_, _| {},
         );
@@ -871,7 +875,7 @@ mod tests {
             .apply_match_batch(&[], &[TrackId::from_path(&q_path)])
             .expect("mark Q matched");
 
-        let cancel = AtomicBool::new(false);
+        let cancel = CancelToken::new();
         let report = {
             let mut mutations = store.clone();
             match_pending_observed(
@@ -882,7 +886,7 @@ mod tests {
                 &cancel,
                 &mut |done, _| {
                     if done == 1 {
-                        cancel.store(true, Ordering::Relaxed);
+                        cancel.cancel();
                     }
                 },
                 &mut |_, _| {},
@@ -909,7 +913,7 @@ mod tests {
                 &store.clone(),
                 &mut mutations,
                 CURRENT_ALGORITHM_VERSION,
-                &AtomicBool::new(false),
+                &CancelToken::new(),
                 &mut |_, _| {},
                 &mut |_, _| {},
             )
@@ -1070,7 +1074,7 @@ mod tests {
             &store.clone(),
             &mut mutations,
             CURRENT_ALGORITHM_VERSION,
-            &AtomicBool::new(false),
+            &CancelToken::new(),
             &mut |_, _| {},
             &mut |_, _| {},
         );
@@ -1260,7 +1264,7 @@ mod tests {
                 &store.clone(),
                 &mut mutations,
                 CURRENT_ALGORITHM_VERSION,
-                &AtomicBool::new(false),
+                &CancelToken::new(),
                 &mut |_, _| {},
                 &mut |_, _| {},
             )
@@ -1299,7 +1303,7 @@ mod tests {
                 &store.clone(),
                 &mut mutations,
                 CURRENT_ALGORITHM_VERSION,
-                &AtomicBool::new(false),
+                &CancelToken::new(),
                 &mut |_, _| {},
                 &mut |_, _| {},
             )

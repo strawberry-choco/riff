@@ -15,17 +15,17 @@ use std::time::{Duration, Instant};
 
 use riff_backend::app::fingerprint_service::{
     CLEAR_VACUUM_BATCH_PAGES, ClearReport, FingerprintCommand, FingerprintService,
-    FingerprintServicePorts, Fingerprints,
+    FingerprintServiceLevers, FingerprintServicePorts, Fingerprints,
 };
-use riff_backend::app::pass_service::PassWorkerLevers;
 use riff_infra::store::SqliteStore;
-use riff_library::app::decode_lane::DecodeLane;
+use riff_library::app::cancel_token::CancelToken;
 use riff_library::app::errors::LibraryError;
 use riff_library::app::fingerprint_pass::{FingerprintPassReport, file_source_stamp};
 use riff_library::app::store::{
     FingerprintMutationStore, FingerprintQueryStore, LibraryMutationStore, StoreMaintenance,
 };
 use riff_library::app::traits::{AudioFingerprinter, FingerprintOutcome, TrackFingerprint};
+use riff_library::app::work_budget::{LoadProfile, WorkBudget};
 use riff_persistence::errors::StoreError;
 use riff_persistence::fingerprint::{
     DuplicateEdge, FingerprintStatus, FingerprintWrite, VacuumBytes,
@@ -152,7 +152,6 @@ fn a_clear_during_a_pass_cancels_the_pass_then_clears_only_its_root() {
         .expect("seed sibling edges");
 
     let stop = Arc::new(AtomicBool::new(false));
-    let cancel = Arc::new(AtomicBool::new(false));
     let progress = Arc::new(Mutex::new((0, 0)));
     let fingerprinter = Arc::new(Mutex::new(FakeFingerprinter::new()));
     let calls = fingerprinter.lock().unwrap().calls();
@@ -180,10 +179,10 @@ fn a_clear_during_a_pass_cancels_the_pass_then_clears_only_its_root() {
             fingerprint_mutations: Box::new(store.clone()),
             maintenance: Box::new(store.clone()),
             algorithm_version: TEST_VERSION,
-            decode_lane: DecodeLane::new(),
+            budget: WorkBudget::with_cores(LoadProfile::Light, 1),
             root_availability: Arc::new(riff_library::test_support::AlwaysAvailable),
         },
-        PassWorkerLevers::new(Arc::clone(&stop), Arc::clone(&cancel), progress),
+        FingerprintServiceLevers::new(Arc::clone(&stop), progress, CancelToken::new()),
     );
     let handle = thread::spawn(move || worker.run());
     service.submit(FingerprintCommand::RunPass);
@@ -242,7 +241,6 @@ fn clear_on_an_empty_root_reports_nothing_and_skips_maintenance() {
     let (dir, store) = open_test_store();
     let root = dir.path().join("music/empty");
     let stop = Arc::new(AtomicBool::new(false));
-    let cancel = Arc::new(AtomicBool::new(false));
     let progress = Arc::new(Mutex::new((0, 0)));
     let batches = Arc::new(Mutex::new(Vec::new()));
     let checkpoints = Arc::new(AtomicUsize::new(0));
@@ -259,10 +257,10 @@ fn clear_on_an_empty_root_reports_nothing_and_skips_maintenance() {
                 replies: Arc::new(Mutex::new(VecDeque::new())),
             }),
             algorithm_version: TEST_VERSION,
-            decode_lane: DecodeLane::new(),
+            budget: WorkBudget::with_cores(LoadProfile::Light, 1),
             root_availability: Arc::new(riff_library::test_support::AlwaysAvailable),
         },
-        PassWorkerLevers::new(Arc::clone(&stop), Arc::clone(&cancel), progress),
+        FingerprintServiceLevers::new(Arc::clone(&stop), progress, CancelToken::new()),
     );
     let handle = thread::spawn(move || worker.run());
     service.submit(FingerprintCommand::ClearAnalysis { root: root.clone() });
@@ -324,7 +322,6 @@ fn clear_bumps_generation_and_reclaims_in_bounded_batches_then_checkpoints() {
         VacuumBytes::default(),
     ])));
     let stop = Arc::new(AtomicBool::new(false));
-    let cancel = Arc::new(AtomicBool::new(false));
     let progress = Arc::new(Mutex::new((0, 0)));
     let fingerprinter = Arc::new(Mutex::new(FakeFingerprinter::new()));
     let (service, worker) = FingerprintService::new(
@@ -339,10 +336,10 @@ fn clear_bumps_generation_and_reclaims_in_bounded_batches_then_checkpoints() {
                 replies: Arc::clone(&replies),
             }),
             algorithm_version: TEST_VERSION,
-            decode_lane: DecodeLane::new(),
+            budget: WorkBudget::with_cores(LoadProfile::Light, 1),
             root_availability: Arc::new(riff_library::test_support::AlwaysAvailable),
         },
-        PassWorkerLevers::new(Arc::clone(&stop), Arc::clone(&cancel), progress),
+        FingerprintServiceLevers::new(Arc::clone(&stop), progress, CancelToken::new()),
     );
     let handle = thread::spawn(move || worker.run());
     service.submit(FingerprintCommand::ClearAnalysis {

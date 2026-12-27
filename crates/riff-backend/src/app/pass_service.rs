@@ -35,39 +35,10 @@ use crate::app::worker_channel::{
     Received, WorkerChannel, WorkerEndpoint, Workflow, worker_channel,
 };
 
-/// The shared control cells of one library-wide decode worker: the stop lever
-/// that ends the thread, the cancel flag that aborts the pass in flight, and
-/// the progress cell the worker's pass writes and the front end polls.
-/// Shared by the `ReplayGain` Pass, the Fingerprint Pass, and the Fidelity
-/// Pass.
-#[derive(Clone)]
-pub struct PassWorkerLevers {
-    pub(crate) stop: Arc<AtomicBool>,
-    pub(crate) cancel: Arc<AtomicBool>,
-    pub(crate) progress: Arc<Mutex<(usize, usize)>>,
-}
-
-impl PassWorkerLevers {
-    /// Bundle a worker's `stop`, `cancel`, and `progress` cells.
-    #[must_use]
-    pub fn new(
-        stop: Arc<AtomicBool>,
-        cancel: Arc<AtomicBool>,
-        progress: Arc<Mutex<(usize, usize)>>,
-    ) -> Self {
-        Self {
-            stop,
-            cancel,
-            progress,
-        }
-    }
-}
-
 /// The control levers of a budget-coordinated pass service: the stop lever
 /// ending the worker thread, the `(done, total)` progress cell the worker
 /// writes and the front end polls, and the service's branch of the root
-/// [`CancelToken`] tree. The Fingerprint Pass keeps the older
-/// [`PassWorkerLevers`] until it moves onto the budget.
+/// [`CancelToken`] tree.
 #[derive(Clone)]
 pub struct PassServiceLevers {
     pub(crate) stop: Arc<AtomicBool>,

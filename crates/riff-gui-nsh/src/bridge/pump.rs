@@ -114,6 +114,8 @@ struct TickOutcome {
     fingerprint_progress: Option<(usize, usize)>,
     fingerprint_status: Option<String>,
     fingerprint_running: Option<bool>,
+    /// The registered roots currently scanning, when the set moved.
+    scanning_roots: Option<Arc<[PathBuf]>>,
     fidelity_progress: Option<(usize, usize)>,
     fidelity_status: Option<String>,
     /// The Duplicate Tracks projection for the active scope, written only
@@ -203,6 +205,9 @@ pub(crate) struct PumpCache {
     fingerprint_progress: (usize, usize),
     fingerprint_status: Option<String>,
     fingerprint_running: bool,
+    /// The registered roots the last tick saw in flight through
+    /// `Scans::is_scanning`.
+    scanning_roots: Vec<PathBuf>,
     fidelity_progress: (usize, usize),
     fidelity_status: Option<String>,
     cache_status: Option<String>,
@@ -249,6 +254,7 @@ impl PumpCache {
             fingerprint_progress: (0, 0),
             fingerprint_status: None,
             fingerprint_running: false,
+            scanning_roots: Vec::new(),
             fidelity_progress: (0, 0),
             fidelity_status: None,
             cache_status: None,
@@ -484,6 +490,9 @@ pub fn install(model: Stored<UiModel>) {
         if let Some(paths) = outcome.library_paths {
             sigs.library_paths.set(paths);
         }
+        if let Some(roots) = outcome.scanning_roots {
+            sigs.scanning_roots.set(roots);
+        }
         if let Some(preview) = outcome.relocation_preview {
             sigs.library_relocation.set(preview);
         }
@@ -708,6 +717,7 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
         smart_list_detail: None,
         custom_list_total: None,
         library_paths: None,
+        scanning_roots: None,
         relocation_preview: None,
         relocation_pending: None,
         clear_locate: false,
@@ -767,70 +777,100 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
     //     the path rows and the sidebar are built below, so the scan's row,
     //     freshness and progress move on the same tick. The titlebar line and
     //     the settled toasts are rendered later from the tracker.
+    //
+    //     A cancelled root publishes no outcome, so after draining outcomes
+    //     read each registered root's in-flight state from the scan service
+    //     every tick: a root still marked `Scanning` whose `is_scanning` is
+    //     now false returns to `Idle`, and the roots that are scanning feed
+    //     the Settings cancel controls. The set is compared with the previous
+    //     tick's and published only when it moves.
     let scan_outcomes = rt.scans.poll();
-    if !scan_outcomes.is_empty() {
-        let mut start_fidelity_pass = false;
-        {
-            let mut library = rt.library.lock_or_recover();
-            for scan_outcome in scan_outcomes {
-                let manual_message =
-                    crate::platform::notifications::scan_outcome_message(&scan_outcome);
-                // A manual scan success with OS notifications on settles as the
-                // system notification only. With the setting off, the in-app card
-                // is the only feedback left. Failures always keep the in-app Error
-                // card so the reason stays readable when the OS cannot show one.
-                let suppress_toast =
-                    manual_message.is_some() && library.ui_flags.system_notifications;
-                if let Some(message) = manual_message {
-                    outcome.desktop_notifications.push(message);
+    let had_scan_outcomes = !scan_outcomes.is_empty();
+    let mut start_fidelity_pass = false;
+    {
+        let mut library = rt.library.lock_or_recover();
+        for scan_outcome in scan_outcomes {
+            let manual_message =
+                crate::platform::notifications::scan_outcome_message(&scan_outcome);
+            // A manual scan success with OS notifications on settles as the
+            // system notification only. With the setting off, the in-app card
+            // is the only feedback left. Failures always keep the in-app Error
+            // card so the reason stays readable when the OS cannot show one.
+            let suppress_toast = manual_message.is_some() && library.ui_flags.system_notifications;
+            if let Some(message) = manual_message {
+                outcome.desktop_notifications.push(message);
+            }
+            match scan_outcome {
+                ScanOutcome::Progress { path, files_found } => {
+                    library
+                        .library_paths
+                        .report_readiness(&path, LibraryStatus::Scanning { files_found });
                 }
-                match scan_outcome {
-                    ScanOutcome::Progress { path, files_found } => {
-                        library
-                            .library_paths
-                            .report_readiness(&path, LibraryStatus::Scanning { files_found });
-                    }
-                    ScanOutcome::Complete {
-                        path, total_files, ..
-                    } => {
-                        library
-                            .library_paths
-                            .report_readiness(&path, LibraryStatus::Scanned(total_files));
-                        if !suppress_toast {
-                            outcome.settled.push(ToastEvent {
-                                severity: riff_backend::app::events::NoticeSeverity::Success,
-                                title: "Scan complete",
-                                body: format!("{total_files} tracks in {}", path.display()),
-                            });
-                        }
-                        // The after-scan preference is read under the library
-                        // lock; the submission happens after the lock drops.
-                        start_fidelity_pass = library.fidelity_prefs.analyze_after_scan;
-                    }
-                    ScanOutcome::Failed { path, reason, .. } => {
-                        // A failed scan must not leave the row claiming to still
-                        // scan; the toast carries the reason.
-                        library
-                            .library_paths
-                            .report_readiness(&path, LibraryStatus::Idle);
+                ScanOutcome::Complete {
+                    path, total_files, ..
+                } => {
+                    library
+                        .library_paths
+                        .report_readiness(&path, LibraryStatus::Scanned(total_files));
+                    if !suppress_toast {
                         outcome.settled.push(ToastEvent {
-                            severity: riff_backend::app::events::NoticeSeverity::Error,
-                            title: "Scan failed",
-                            body: reason,
+                            severity: riff_backend::app::events::NoticeSeverity::Success,
+                            title: "Scan complete",
+                            body: format!("{total_files} tracks in {}", path.display()),
                         });
                     }
+                    // The after-scan preference is read under the library
+                    // lock; the submission happens after the lock drops.
+                    start_fidelity_pass = library.fidelity_prefs.analyze_after_scan;
+                }
+                ScanOutcome::Failed { path, reason, .. } => {
+                    // A failed scan must not leave the row claiming to still
+                    // scan; the toast carries the reason.
+                    library
+                        .library_paths
+                        .report_readiness(&path, LibraryStatus::Idle);
+                    outcome.settled.push(ToastEvent {
+                        severity: riff_backend::app::events::NoticeSeverity::Error,
+                        title: "Scan failed",
+                        body: reason,
+                    });
                 }
             }
+        }
+        if had_scan_outcomes {
             sidebar_dirty = true;
         }
-        // A completed scan starts a library-wide pass only when the listener
-        // opted in and no pass is already queued or running. Progress and
-        // Failed never reach this branch, and the library lock is already
-        // released.
-        if start_fidelity_pass && !rt.fidelity.is_running() {
-            rt.fidelity
-                .submit(FidelityCommand::LibraryWide { force: false });
+        let roots: Vec<PathBuf> = library
+            .library_paths
+            .records()
+            .iter()
+            .map(|record| record.last_mount_path.clone())
+            .collect();
+        let mut scanning = Vec::new();
+        for root in roots {
+            if rt.scans.is_scanning(&root) {
+                scanning.push(root);
+            } else if matches!(
+                library.library_paths.readiness(&root),
+                LibraryStatus::Scanning { .. }
+            ) {
+                library
+                    .library_paths
+                    .report_readiness(&root, LibraryStatus::Idle);
+            }
         }
+        if scanning != cache.scanning_roots {
+            cache.scanning_roots = scanning;
+            outcome.scanning_roots = Some(Arc::from(cache.scanning_roots.clone()));
+        }
+    }
+    // A completed scan starts a library-wide pass only when the listener
+    // opted in and no pass is already queued or running. Progress and
+    // Failed never reach this branch, and the library lock is already
+    // released.
+    if start_fidelity_pass && !rt.fidelity.is_running() {
+        rt.fidelity
+            .submit(FidelityCommand::LibraryWide { force: false });
     }
     // 1c. The relocation worker's settled outcomes: a preview opens the
     //     relocation band, a confirmation closes it with the moved-root

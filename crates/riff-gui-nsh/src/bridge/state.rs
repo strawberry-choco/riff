@@ -459,6 +459,10 @@ pub struct UiState {
     pub settings_page: Signal<SettingsPage>,
     pub appearance: Signal<AppearanceMode>,
     pub library_paths: Signal<Arc<[LibraryPathView]>>,
+    /// The registered Library Path roots the pump last saw scanning
+    /// (`Scans::is_scanning`). Drives the Settings Library Cancel scans
+    /// action and each scanning row's Cancel action.
+    pub scanning_roots: Signal<Arc<[PathBuf]>>,
     pub library_add_draft: Signal<String>,
     pub settings_status: Signal<Option<String>>,
     pub clear_confirm: Signal<bool>,
@@ -608,6 +612,7 @@ impl UiState {
             settings_page: signal(SettingsPage::default()),
             appearance: signal(AppearanceMode::default()),
             library_paths: signal(Arc::from([])),
+            scanning_roots: signal(Arc::from([])),
             library_add_draft: signal(String::new()),
             settings_status: signal(None),
             clear_confirm: signal(false),

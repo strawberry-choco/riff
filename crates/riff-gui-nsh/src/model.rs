@@ -14,8 +14,8 @@ use riff_backend::app::library_paths::{
     Availability, RelocationDraft, describe_relocation_collision,
 };
 use riff_backend::app::state::{
-    BrowseMode, BrowserSelection, LibrarySection, LibrarySession, PlaybackState, RepeatMode,
-    ReplayGainMode, ScanPrefs, TrackSort, UiFlags, ViewMode,
+    BrowseMode, BrowserSelection, LibrarySection, LibrarySession, LoadPrefs, PlaybackState,
+    RepeatMode, ReplayGainMode, ScanPrefs, TrackSort, UiFlags, ViewMode,
 };
 use riff_backend::app::store::{FidelityCoverage, LibraryPathKind, SortDirection};
 use riff_backend::app::traits::{ReplayGainTags, TagEdit};
@@ -779,6 +779,9 @@ pub(crate) fn sort_tracks(rows: &mut [Arc<Track>], sort: TrackSort) {
 pub struct SettingsSnapshot {
     pub flags: UiFlags,
     pub scan_prefs: ScanPrefs,
+    /// The Background load preference the Settings Library card renders and
+    /// edits, read straight off the library session.
+    pub load_prefs: LoadPrefs,
     pub replaygain_enabled: bool,
     pub replaygain_mode: ReplayGainMode,
 }
@@ -795,6 +798,7 @@ impl SettingsSnapshot {
         Self {
             flags: library.ui_flags.clone(),
             scan_prefs: library.scan_prefs.clone(),
+            load_prefs: library.load_prefs,
             replaygain_enabled,
             replaygain_mode,
         }
@@ -811,6 +815,7 @@ impl SettingsSnapshot {
     ) -> bool {
         self.flags == library.ui_flags
             && self.scan_prefs == library.scan_prefs
+            && self.load_prefs == library.load_prefs
             && self.replaygain_enabled == replaygain_enabled
             && self.replaygain_mode == replaygain_mode
     }

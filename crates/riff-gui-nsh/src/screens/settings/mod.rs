@@ -442,6 +442,63 @@ pub(crate) fn choice_row(
     choices: impl IntoIterator<Item = (&'static str, bool, Box<dyn Fn()>)>,
 ) -> impl IntoElement {
     let palette = state.palette;
+    view()
+        .flex_col()
+        .gap(px(tokens::SPACE_MD))
+        .py(px(tokens::SPACE_SM))
+        .test_id(id)
+        .child(
+            text(label)
+                .role_body()
+                .text_color(move || palette.get().ink),
+        )
+        .child(view().flex_row().child(choice_segments(state, id, choices)))
+}
+
+/// A choice row with its explanatory line: the label over the detail, the
+/// segment strip under both — the card row a choice takes when the choice
+/// needs its caption spelled out (the Background load profile's promise
+/// that playback is never limited).
+pub(crate) fn choice_card(
+    state: UiState,
+    id: &'static str,
+    label: &'static str,
+    detail: &'static str,
+    choices: impl IntoIterator<Item = (&'static str, bool, Box<dyn Fn()>)>,
+) -> impl IntoElement {
+    let palette = state.palette;
+    view()
+        .flex_col()
+        .gap(px(tokens::SPACE_MD))
+        .py(px(tokens::SPACE_SM))
+        .test_id(id)
+        .child(
+            view()
+                .flex_col()
+                .gap(px(tokens::SPACE_XS))
+                .child(
+                    text(label)
+                        .role_body()
+                        .text_color(move || palette.get().ink),
+                )
+                .child(
+                    text(detail)
+                        .role_label()
+                        .text_color(move || palette.get().ink_3),
+                ),
+        )
+        .child(view().flex_row().child(choice_segments(state, id, choices)))
+}
+
+/// The segment strip the choice rows render: one segment per choice, the
+/// selected one bordered and filled, each segment's press writing its own
+/// choice. The strip's testIDs are `{id}-{choice}-segment`, lowercased.
+fn choice_segments(
+    state: UiState,
+    id: &'static str,
+    choices: impl IntoIterator<Item = (&'static str, bool, Box<dyn Fn()>)>,
+) -> impl IntoElement {
+    let palette = state.palette;
     let mut segments = view()
         .flex_row()
         .gap(px(tokens::SPACE_XS))
@@ -484,17 +541,7 @@ pub(crate) fn choice_row(
                 })),
         );
     }
-    view()
-        .flex_col()
-        .gap(px(tokens::SPACE_MD))
-        .py(px(tokens::SPACE_SM))
-        .test_id(id)
-        .child(
-            text(label)
-                .role_body()
-                .text_color(move || palette.get().ink),
-        )
-        .child(view().flex_row().child(segments))
+    segments
 }
 
 /// A status line: one message in the muted ink under its card or page, with

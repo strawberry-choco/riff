@@ -78,6 +78,14 @@ fn desktop_restore() -> EngineConfig {
     config
 }
 
+/// The desktop probe over a store that carries the Full Background load
+/// profile, so a "restart" hydrates Full.
+fn desktop_with_load_profile() -> EngineConfig {
+    let mut config = EngineConfig::new(nsh_testing::windowed_root::<ShellLoadProfileProbeApp>());
+    config.environment.os = nsh_core::platform::Os::Windows;
+    config
+}
+
 /// The desktop-sized window the keyboard toast acceptance runs in, so the
 /// Settings page's content is on screen after Enter activates its chrome
 /// slot.
@@ -124,13 +132,22 @@ fn rail_tab_y(app: &Headless, test_id: &str) -> f32 {
 /// hydrated first so the sessions and the snapshot agree — the one diff a
 /// resting probe can produce is the shell's own window-frame report.
 fn probe(preset: Option<WindowGeometry>, appearance: i64) -> impl IntoElement {
-    probe_with(preset, appearance, None)
+    probe_full(preset, appearance, None, 1)
 }
 
 fn probe_with(
     preset: Option<WindowGeometry>,
     appearance: i64,
     layout: Option<ToolLayoutSeed>,
+) -> impl IntoElement {
+    probe_full(preset, appearance, layout, 1)
+}
+
+fn probe_full(
+    preset: Option<WindowGeometry>,
+    appearance: i64,
+    layout: Option<ToolLayoutSeed>,
+    load_profile: i64,
 ) -> impl IntoElement {
     let playback = Arc::new(Mutex::new(PlaybackSession::default()));
     let (cmd_tx, cmd_rx) = unbounded::<PlaybackCommand>();
@@ -150,6 +167,7 @@ fn probe_with(
         ..MockSettingsStore::default()
     };
     settings_store.state.scalars.appearance = appearance;
+    settings_store.state.scalars.load_profile = load_profile;
     if let Some(layout) = layout {
         settings_store.state.scalars.left_tool_order = layout.order.to_owned();
         settings_store.state.scalars.left_tool_active = layout.active.to_owned();
@@ -168,6 +186,7 @@ fn probe_with(
         riff_backend::app::state::LibrarySession::default(),
     ));
     let library_read = Arc::clone(&library);
+    let profile_library_read = Arc::clone(&library);
     let preferences = Preferences::hydrate(
         &playback,
         &library,
@@ -230,10 +249,13 @@ fn probe_with(
     let row_line = row;
     let tool_layout = signal(String::new());
     let tool_layout_line = tool_layout;
+    let stored_profile = signal(String::new());
     let commits = signal(0_usize);
     let commits_line = commits;
     let session = signal(String::new());
     let session_line = session;
+    let profile_read = signal(String::new());
+    let profile_line = profile_read;
     let nav = state.nav;
 
     view()
@@ -265,6 +287,7 @@ fn probe_with(
         )
         .child(text(move || format!("nav {:?}", nav.get())).test_id("nav-view"))
         .child(text(move || session_line.get()).test_id("session-view"))
+        .child(text(move || profile_line.get()).test_id("load-view"))
         .child(
             button()
                 .test_id("read-store")
@@ -278,6 +301,7 @@ fn probe_with(
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
                     let scalars = settings.scalars.clone();
+                    stored_profile.set(format!("store-load-profile {}", scalars.load_profile));
                     row.set(geometry_text(WindowGeometry {
                         x: scalars.window_x,
                         y: scalars.window_y,
@@ -310,6 +334,17 @@ fn probe_with(
         )
         .child(
             button()
+                .test_id("read-load-profile")
+                .on_press(move || {
+                    profile_read.set(format!(
+                        "load-profile {:?}",
+                        profile_library_read.lock_or_recover().load_prefs.profile
+                    ));
+                })
+                .child(text("read load profile")),
+        )
+        .child(
+            button()
                 .test_id("toast-push")
                 .on_press(move || {
                     riff_gui_nsh::bridge::toasts::push(
@@ -323,6 +358,7 @@ fn probe_with(
         )
         .child(text(move || row_line.get()).test_id("store-geometry"))
         .child(text(move || tool_layout_line.get()).test_id("store-tool-layout"))
+        .child(text(move || stored_profile.get()).test_id("store-load-profile"))
         .child(text(move || format!("commits {}", commits_line.get())).test_id("commit-count"))
         .child(
             text(move || {
@@ -350,6 +386,13 @@ pub(crate) fn ShellProbeApp() -> impl IntoElement {
 #[component]
 pub(crate) fn ShellRestoreProbeApp() -> impl IntoElement {
     probe(Some(RESTORED_FRAME), 0)
+}
+
+/// The load-profile probe: a store carrying the Full Background load
+/// profile, which a restart must hydrate into the library session.
+#[component]
+pub(crate) fn ShellLoadProfileProbeApp() -> impl IntoElement {
+    probe_full(None, 0, None, 3)
 }
 
 /// The tool-layout probe: a store carrying a folded left pane, Playlists
@@ -567,6 +610,96 @@ fn space_toggles_playback_over_the_shell() {
     app.wait_for("label:Pause").unwrap();
     app.press_key("space").unwrap();
     app.wait_for("label:Play").unwrap();
+}
+
+/// The Settings → Library Background load card: all four options render,
+/// Balanced is selected on a fresh store, and the copy states the profile
+/// never limits playback.
+#[test]
+fn the_settings_library_card_shows_the_background_load_options() {
+    let mut config = desktop();
+    config.viewport = size(px(1280.0), px(800.0));
+    let mut app = Headless::start(config).unwrap();
+    app.wait_for("id:player-bar").unwrap();
+
+    app.press("id:rail-tab-settings").unwrap();
+    app.press("id:settings-page-library").unwrap();
+    app.wait_for("id:settings-library").unwrap();
+    scroll_to_load_card(&mut app);
+    app.wait_for("id:settings-load-profile").unwrap();
+
+    for (id, label) in [
+        ("settings-load-profile-light-segment", "Light"),
+        ("settings-load-profile-balanced-segment", "Balanced"),
+        ("settings-load-profile-high-segment", "High"),
+        ("settings-load-profile-full-segment", "Full"),
+    ] {
+        app.wait_for(&format!("id:{id}")).unwrap();
+        let nodes = app.screen().layout_nodes();
+        assert!(
+            nodes.iter().any(|node| node
+                .text
+                .as_ref()
+                .is_some_and(|text| text.text.text == label)),
+            "the {label} option renders its name"
+        );
+    }
+    app.wait_for("text:Caps scans and analysis only — playback is never limited.")
+        .expect("the card states playback is never limited");
+}
+
+/// Choosing another option writes the live LibrarySession immediately, the
+/// frame-end diff-commit lands it in the store, and a fresh hydrate (a
+/// "restart") restores the chosen profile.
+#[test]
+fn the_background_load_choice_updates_the_session_and_persists() {
+    let mut config = desktop();
+    config.viewport = size(px(1280.0), px(800.0));
+    let mut app = Headless::start(config).unwrap();
+    app.wait_for("id:player-bar").unwrap();
+
+    // The card's segment reads as selected through its fill; the store probe
+    // below proves the choice's persisted half.
+    app.press("id:rail-tab-settings").unwrap();
+    app.press("id:settings-page-library").unwrap();
+    app.wait_for("id:settings-library").unwrap();
+    scroll_to_load_card(&mut app);
+    app.wait_for("id:settings-load-profile").unwrap();
+    app.press("id:settings-load-profile-full-segment").unwrap();
+    app.press("id:read-load-profile").unwrap();
+    app.wait_for("text:load-profile Full")
+        .expect("the press moved the live session's profile before any commit ran");
+    app.press("id:read-store").unwrap();
+    app.press("id:read-store").unwrap();
+    app.wait_for("text:store-load-profile 3")
+        .expect("the frame-end diff-commit landed Full in the scalar row");
+
+    // Restart: the shell over a store that carries Full hydrates Full.
+    let mut restart = desktop_with_load_profile();
+    restart.viewport = size(px(1280.0), px(800.0));
+    let mut app = Headless::start(restart).unwrap();
+    app.wait_for("id:player-bar").unwrap();
+    app.press("id:rail-tab-settings").unwrap();
+    app.press("id:settings-page-library").unwrap();
+    app.wait_for("id:settings-library").unwrap();
+    scroll_to_load_card(&mut app);
+    app.wait_for("id:settings-load-profile").unwrap();
+    app.press("id:read-load-profile").unwrap();
+    app.wait_for("text:load-profile Full")
+        .expect("the stored Full profile hydrates back into the session");
+}
+
+/// The settings page's vertical scroll view, stepped until the Background
+/// load card is on screen: the Library page sits below the Folders card's
+/// path table, so the default viewport clips it at the fold.
+fn scroll_to_load_card(app: &mut Headless) {
+    for _ in 0..20 {
+        if app.screen().matches("id:settings-load-profile") == Ok(true) {
+            return;
+        }
+        app.scroll("id:settings-page", px(120.0)).unwrap();
+    }
+    panic!("the Background load card never scrolled on screen");
 }
 
 #[test]

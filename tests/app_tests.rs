@@ -8006,6 +8006,7 @@ mod preferences_tests {
         );
         let ScalarSettings {
             volume: _,
+            load_profile: _,
             advanced_mode: _,
             appearance: _,
             smart_lists_collapsed: _,
@@ -8033,6 +8034,95 @@ mod preferences_tests {
             properties_open: _,
             right_tool_active: _,
         } = &store.state.scalars;
+    }
+
+    /// The Background load profile follows the Fidelity after-scan pattern:
+    /// Balanced by default, hydrated from the scalar row (an unknown code
+    /// reading as Balanced), committed back as its store code when it drifts,
+    /// and restored on the next hydrate.
+    #[test]
+    fn load_profile_defaults_to_balanced_hydrates_and_commits_back() {
+        use riff_backend::app::state::{LoadPrefs, LoadProfile};
+
+        let playback = Arc::new(Mutex::new(PlaybackSession::default()));
+        let library = Arc::new(Mutex::new(LibrarySession::default()));
+        let mut prefs = hydrate_from(&MockSettingsStore::default(), &playback, &library);
+
+        assert_eq!(
+            library.lock_or_recover().load_prefs.profile,
+            LoadProfile::Balanced,
+            "the preference defaults to Balanced until the listener chooses"
+        );
+
+        library.lock_or_recover().load_prefs = LoadPrefs {
+            profile: LoadProfile::Full,
+        };
+        let snapshot = playback.lock_or_recover().clone();
+        let mut store = MockSettingsStore::default();
+        prefs.commit_if_changed(&snapshot, &library.lock_or_recover(), &mut store);
+
+        assert_eq!(store.calls, vec![SettingsCall::Scalars]);
+        assert_eq!(
+            store.state.scalars.load_profile, 3,
+            "Full commits as store code 3"
+        );
+
+        store.calls.clear();
+        prefs.commit_if_changed(&snapshot, &library.lock_or_recover(), &mut store);
+        assert!(store.calls.is_empty(), "an unchanged frame saves nothing");
+
+        let replayed_playback = Arc::new(Mutex::new(PlaybackSession::default()));
+        let replayed_library = Arc::new(Mutex::new(LibrarySession::default()));
+        let _replayed = hydrate_from(&store, &replayed_playback, &replayed_library);
+        assert_eq!(
+            replayed_library.lock_or_recover().load_prefs.profile,
+            LoadProfile::Full,
+            "a stored Full hydrates back into the session"
+        );
+    }
+
+    /// Every stored code maps to its profile, so the Settings card renders
+    /// exactly what the store holds.
+    #[test]
+    fn every_profile_code_hydrates_as_its_profile() {
+        use riff_backend::app::state::LoadProfile;
+
+        for (code, expected) in [
+            (0, LoadProfile::Light),
+            (1, LoadProfile::Balanced),
+            (2, LoadProfile::High),
+            (3, LoadProfile::Full),
+        ] {
+            let mut store = MockSettingsStore::default();
+            store.state.scalars.load_profile = code;
+            let playback = Arc::new(Mutex::new(PlaybackSession::default()));
+            let library = Arc::new(Mutex::new(LibrarySession::default()));
+            let _prefs = hydrate_from(&store, &playback, &library);
+            assert_eq!(
+                library.lock_or_recover().load_prefs.profile,
+                expected,
+                "stored code {code} hydrates as {expected:?}"
+            );
+        }
+    }
+
+    /// A hand-edited or future store code reads as Balanced rather than
+    /// reaching background work as a profile the policy has no ceiling for.
+    #[test]
+    fn an_unknown_load_profile_code_hydrates_as_balanced() {
+        use riff_backend::app::state::LoadProfile;
+
+        let mut store = MockSettingsStore::default();
+        store.state.scalars.load_profile = 99;
+
+        let playback = Arc::new(Mutex::new(PlaybackSession::default()));
+        let library = Arc::new(Mutex::new(LibrarySession::default()));
+        let _prefs = hydrate_from(&store, &playback, &library);
+
+        assert_eq!(
+            library.lock_or_recover().load_prefs.profile,
+            LoadProfile::Balanced
+        );
     }
 }
 

@@ -43,11 +43,12 @@ fn test_store_fresh_start_creates_file_and_applies_initial_migration_once() {
     //   + v29 (the fidelity finding mask)
     //   + v30 (the Library Path record table and derived Track path key)
     //   + v31 (the Library Path collection-marker opt-in and label-confirmation flags).
+    //   + v32 (the Background load profile code).
     assert_eq!(
         applied.iter().map(|(v, _)| *v).collect::<Vec<_>>(),
         vec![
             1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
-            25, 26, 27, 28, 29, 30, 31
+            25, 26, 27, 28, 29, 30, 31, 32
         ]
     );
 }
@@ -100,12 +101,12 @@ fn test_store_double_apply_is_idempotent() {
             mapped.collect()
         })
         .expect("reading schema_migrations must work");
-    assert_eq!(rows.len(), 31, "no duplicate migration rows allowed");
+    assert_eq!(rows.len(), 32, "no duplicate migration rows allowed");
     assert_eq!(
         rows.iter().map(|(v, _)| *v).collect::<Vec<_>>(),
         vec![
             1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
-            25, 26, 27, 28, 29, 30, 31
+            25, 26, 27, 28, 29, 30, 31, 32
         ]
     );
 
@@ -147,9 +148,10 @@ fn test_store_migration_010_drops_the_missing_artwork_strategy_column() {
     store
         .with_connection(|conn| {
             conn.execute_batch(
-                "DELETE FROM schema_migrations WHERE version IN (10, 13, 15, 17, 18, 19, 21, 22, 23, 26, 27, 28, 29);
+                "DELETE FROM schema_migrations WHERE version IN (10, 13, 15, 17, 18, 19, 21, 22, 23, 26, 27, 28, 29, 32);
                  DROP TABLE track_fidelity;
                  ALTER TABLE app_settings DROP COLUMN appearance;
+                 ALTER TABLE app_settings DROP COLUMN load_profile;
                  ALTER TABLE app_settings
                    ADD COLUMN high_contrast INTEGER NOT NULL DEFAULT 0
                      CHECK (high_contrast IN (0, 1));
@@ -378,7 +380,7 @@ fn test_store_checksum_tamper_is_fatal() {
             )
             .expect("the tampered bookkeeping row must still be there");
     assert_eq!(
-        tampered, 31,
+        tampered, 32,
         "the store's own migration rows are untouched: nothing re-applied, nothing replaced"
     );
 }
@@ -739,6 +741,10 @@ fn test_store_scalar_settings_roundtrip_across_reopen() {
         assert_eq!(settings.scalars.left_tool_active, "library");
         assert!(settings.scalars.left_tool_open);
         assert!(!settings.scalars.properties_open);
+        assert_eq!(
+            settings.scalars.load_profile, 1,
+            "a fresh store's Background load defaults to Balanced (code 1)"
+        );
     }
 
     // Change every scalar and drop the connection (the "restart").
@@ -763,6 +769,7 @@ fn test_store_scalar_settings_roundtrip_across_reopen() {
                 left_tool_active: "smart_lists".to_owned(),
                 left_tool_open: false,
                 properties_open: true,
+                load_profile: 3,
                 ..riff_persistence::store::ScalarSettings::default()
             })
             .expect("saving scalars must work");
@@ -799,6 +806,10 @@ fn test_store_scalar_settings_roundtrip_across_reopen() {
     assert!(
         settings.scalars.properties_open,
         "Properties-open round-trips even before its UI exists"
+    );
+    assert_eq!(
+        settings.scalars.load_profile, 3,
+        "the Full profile code survives the restart"
     );
 }
 
@@ -884,8 +895,8 @@ fn test_store_migration_026_adds_the_tool_layout_columns() {
             })
             .expect("counting migration rows must work");
         assert_eq!(
-            count, 31,
-            "migration 026 is re-recorded beside 027, 028, 029, 030 and 031, not duplicated"
+            count, 32,
+            "migration 026 is re-recorded beside 027, 028, 029, 030, 031 and 032, not duplicated"
         );
 
         // Both boolean columns are constrained to 0/1.
@@ -959,7 +970,161 @@ fn test_store_migration_026_adds_the_tool_layout_columns() {
                 })
             })
             .expect("reading the latest version must work");
-        assert_eq!(latest, 31, "031 is the latest recorded migration");
+        assert_eq!(latest, 32, "032 is the latest recorded migration");
+    }
+}
+
+/// Migration 032 adds the Background load profile code. A store that
+/// predates the migration upgrades with the default (Balanced, code 1)
+/// while keeping every earlier scalar value; the column's CHECK accepts
+/// only the four profile codes; the migration is recorded as the latest
+/// version beside 031; and the profile round-trips across a reopen.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one test walks the migration default, check, upgrade and round-trip end to end"
+)]
+fn test_store_migration_032_adds_the_load_profile_column() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("riff.sqlite3");
+
+    // A fully migrated fresh store is the base; set non-default scalar
+    // values, then roll it back to the pre-032 state, exactly as an install
+    // that predated the migration would be.
+    {
+        let (changes_tx, _changes_rx) =
+            crossbeam_channel::unbounded::<riff_persistence::store::StoreChanged>();
+        let mut store = riff_infra::store::SqliteStore::open_and_migrate(&db_path, changes_tx)
+            .expect("the fresh store must open");
+        store
+            .save_scalars(&riff_persistence::store::ScalarSettings {
+                volume: Some(0.55),
+                appearance: 3,
+                skip_hidden_files: false,
+                scan_formats: vec!["flac".to_owned()],
+                read_embedded_artwork: false,
+                close_quits_app: true,
+                reduce_motion: true,
+                fidelity_pass_after_scan: true,
+                ..riff_persistence::store::ScalarSettings::default()
+            })
+            .expect("seeding the upgraded store's scalars must work");
+        store
+            .with_connection(|conn| {
+                conn.execute_batch(
+                    "DELETE FROM schema_migrations WHERE version = 32;
+                     ALTER TABLE app_settings DROP COLUMN load_profile;",
+                )
+            })
+            .expect("rolling back to the pre-032 schema must work");
+    }
+
+    // Reopening applies the pending migration 032: the column arrives with
+    // DEFAULT 1 (Balanced), so the preference reads back Balanced while the
+    // pre-existing scalars keep their values.
+    {
+        let (changes_tx, _changes_rx) =
+            crossbeam_channel::unbounded::<riff_persistence::store::StoreChanged>();
+        let upgraded = riff_infra::store::SqliteStore::open_and_migrate(&db_path, changes_tx)
+            .expect("reopening must succeed");
+        let scalars = upgraded
+            .load_settings()
+            .expect("loading settings from the upgraded store must work")
+            .scalars;
+        assert_eq!(
+            scalars.load_profile, 1,
+            "migration 032 defaults load_profile to Balanced, so an upgraded store keeps its behavior"
+        );
+        assert_eq!(scalars.volume, Some(0.55));
+        assert_eq!(scalars.appearance, 3);
+        assert!(!scalars.skip_hidden_files);
+        assert_eq!(scalars.scan_formats, vec!["flac".to_owned()]);
+        assert!(!scalars.read_embedded_artwork);
+        assert!(scalars.close_quits_app);
+        assert!(scalars.reduce_motion);
+        assert!(scalars.fidelity_pass_after_scan);
+
+        let recorded: (i64, String) = upgraded
+            .with_connection(|conn| {
+                conn.query_row(
+                    "SELECT version, name FROM schema_migrations WHERE version = 32",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+            })
+            .expect("the reopened store must record migration 032");
+        assert_eq!(recorded, (32, "032_load_profile".to_owned()));
+
+        let count: i64 = upgraded
+            .with_connection(|conn| {
+                conn.query_row("SELECT COUNT(*) FROM schema_migrations", [], |row| {
+                    row.get(0)
+                })
+            })
+            .expect("counting migration rows must work");
+        assert_eq!(
+            count, 32,
+            "migration 032 is recorded beside 031 as the latest, not duplicated"
+        );
+
+        // The column default survives in the schema, not just in the row.
+        let default_sql: String = upgraded
+            .with_connection(|conn| {
+                conn.query_row(
+                    "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'app_settings'",
+                    [],
+                    |row| row.get(0),
+                )
+            })
+            .expect("reading the settings table's schema must work");
+        assert!(
+            default_sql.to_lowercase().contains("load_profile"),
+            "the rebuilt CREATE TABLE names the new column: {default_sql}"
+        );
+
+        // Only the four profile codes pass the CHECK.
+        for rejected in [-1, 4, 5] {
+            let check_err = upgraded
+                .with_connection(|conn| {
+                    conn.execute(
+                        "UPDATE app_settings SET load_profile = ?1 WHERE id = 1",
+                        rusqlite::params![rejected],
+                    )
+                })
+                .expect_err("load_profile must reject values outside 0..=3");
+            assert!(
+                check_err.to_string().contains("CHECK"),
+                "the rejection is the column's CHECK constraint: {check_err}"
+            );
+        }
+    }
+
+    // Each profile code round-trips across a reopen.
+    for code in [0, 1, 2, 3] {
+        let (changes_tx, _changes_rx) =
+            crossbeam_channel::unbounded::<riff_persistence::store::StoreChanged>();
+        let mut store = riff_infra::store::SqliteStore::open_and_migrate(&db_path, changes_tx)
+            .expect("reopening for the save must succeed");
+        store
+            .save_scalars(&riff_persistence::store::ScalarSettings {
+                load_profile: code,
+                ..riff_persistence::store::ScalarSettings::default()
+            })
+            .expect("saving scalars must work");
+    }
+    {
+        let (changes_tx, _changes_rx) =
+            crossbeam_channel::unbounded::<riff_persistence::store::StoreChanged>();
+        let reopened = riff_infra::store::SqliteStore::open_and_migrate(&db_path, changes_tx)
+            .expect("reopening must succeed");
+        let scalars = reopened
+            .load_settings()
+            .expect("loading settings must work")
+            .scalars;
+        assert_eq!(
+            scalars.load_profile, 3,
+            "the last saved profile code (Full) survives the restart"
+        );
     }
 }
 
@@ -1243,9 +1408,10 @@ fn test_store_migration_023_replaces_high_contrast_with_the_appearance_mode() {
         store
             .with_connection(|conn| {
                 conn.execute_batch(
-                    "DELETE FROM schema_migrations WHERE version IN (23, 26, 27, 28, 29);
+                    "DELETE FROM schema_migrations WHERE version IN (23, 26, 27, 28, 29, 32);
                  DROP TABLE track_fidelity;
                  ALTER TABLE app_settings DROP COLUMN appearance;
+                 ALTER TABLE app_settings DROP COLUMN load_profile;
                      ALTER TABLE app_settings
                        ADD COLUMN high_contrast INTEGER NOT NULL DEFAULT 0
                          CHECK (high_contrast IN (0, 1));
@@ -1340,9 +1506,10 @@ fn test_store_migration_012_drops_the_browser_layout_column() {
     store
         .with_connection(|conn| {
             conn.execute_batch(
-                "DELETE FROM schema_migrations WHERE version IN (12, 13, 15, 17, 18, 19, 21, 22, 23, 26, 27, 28, 29);
+                "DELETE FROM schema_migrations WHERE version IN (12, 13, 15, 17, 18, 19, 21, 22, 23, 26, 27, 28, 29, 32);
                  DROP TABLE track_fidelity;
                  ALTER TABLE app_settings DROP COLUMN appearance;
+                 ALTER TABLE app_settings DROP COLUMN load_profile;
                  ALTER TABLE app_settings
                    ADD COLUMN high_contrast INTEGER NOT NULL DEFAULT 0
                      CHECK (high_contrast IN (0, 1));
@@ -12241,7 +12408,7 @@ fn opening_a_pre_25_store_converts_to_incremental_auto_vacuum_once() {
         .expect("reading schema_migrations");
     assert_eq!(
         versions.last(),
-        Some(&31),
+        Some(&32),
         "the latest migration applies before the conversion in the same open"
     );
     let library_paths: Vec<String> = store
@@ -12775,6 +12942,7 @@ mod library_path_record_and_path_key_tests {
                     "DROP INDEX idx_tracks_path_key;
                      ALTER TABLE tracks DROP COLUMN path_key;
                      DROP TABLE library_path_records;
+                     ALTER TABLE app_settings DROP COLUMN load_profile;
                      DELETE FROM schema_migrations WHERE version >= 30;",
                 )
             })

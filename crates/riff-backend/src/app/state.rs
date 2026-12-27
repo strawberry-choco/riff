@@ -71,6 +71,10 @@ pub use riff_playback::domain::{
     PlaybackCommand, PlaybackPosition, PlaybackQueue, PlaybackState, PlaybackUpdate, RepeatMode,
 };
 
+/// Re-exported from `riff_library::domain::load`: the Background load
+/// profile the Settings Library card chooses and the persisted scalar row
+/// encodes.
+pub use riff_library::domain::load::LoadProfile;
 /// Re-exported from `riff_persistence::store`.
 pub use riff_persistence::store::{
     DEFAULT_LEFT_TOOL_ACTIVE, DEFAULT_LEFT_TOOL_ORDER, DEFAULT_RIGHT_TOOL_ACTIVE, ScalarSettings,
@@ -219,6 +223,10 @@ pub struct LibrarySession {
     /// completed Library Scan starts a library-wide pass automatically. Force
     /// is not persisted and lives with the Settings surface.
     pub fidelity_prefs: FidelityPrefs,
+    /// The Background load preference (see [`LoadPrefs`]): the profile the
+    /// Settings Library card edits, hydrated from the Application Store's
+    /// scalar row and written back at frame end.
+    pub load_prefs: LoadPrefs,
 }
 
 /// The `ReplayGain` Pass's Settings gating, hydrated from the Application
@@ -243,6 +251,18 @@ pub struct PassPrefs {
 pub struct FidelityPrefs {
     /// A completed Library Scan starts a library-wide Fidelity Pass.
     pub analyze_after_scan: bool,
+}
+
+/// The Background load preference (see [`LoadProfile`]): how much of the
+/// machine background scans and analysis may use. Hydrated from the
+/// Application Store's scalar row at startup and written back on every
+/// change. Balanced is the default, and an unknown stored code reads as
+/// Balanced. The profile caps scans and analysis only — playback is never
+/// limited by it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct LoadPrefs {
+    /// The chosen Background load profile.
+    pub profile: LoadProfile,
 }
 
 /// The appearance choice Settings → Appearance offers: the palette family
@@ -367,6 +387,7 @@ impl Default for LibrarySession {
             scan_prefs: ScanPrefs::default(),
             pass_prefs: PassPrefs::default(),
             fidelity_prefs: FidelityPrefs::default(),
+            load_prefs: LoadPrefs::default(),
         }
     }
 }
@@ -399,7 +420,8 @@ impl LibrarySession {
 
 #[cfg(test)]
 mod tests {
-    use super::ScanPrefs;
+    use super::{LoadPrefs, ScanPrefs};
+    use riff_library::domain::load::LoadProfile;
     use riff_persistence::store::{AUDIO_EXTENSIONS, ScalarSettings, ScanOptions};
 
     /// The three Library Scan columns resolve to the same values wherever
@@ -445,6 +467,22 @@ mod tests {
             from_row,
             ScanPrefs::default(),
             "the row's default and the prefs' own default are the same values"
+        );
+
+        assert_eq!(
+            LoadPrefs::default().profile,
+            LoadProfile::from_store_code(scalars.load_profile),
+            "the row's load-profile code and the session prefs' default name the same profile"
+        );
+        assert_eq!(
+            LoadPrefs::default().profile,
+            LoadProfile::Balanced,
+            "the session's Background load defaults to Balanced"
+        );
+        assert_eq!(
+            LoadPrefs::default().profile.store_code(),
+            scalars.load_profile,
+            "the session default round-trips to the row's own default code"
         );
     }
 

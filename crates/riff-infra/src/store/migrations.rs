@@ -788,4 +788,19 @@ const MIGRATIONS: &[Migration] = &[
         ALTER TABLE library_path_records
           ADD COLUMN label_confirmed INTEGER NOT NULL DEFAULT 0 CHECK (label_confirmed IN (0, 1));",
     },
+    Migration {
+        version: 32,
+        name: "032_load_profile",
+        // The Background load profile: how much of the machine background
+        // scans and analysis may use. The same add-a-column precedent as
+        // migrations 018/019/021/022/026/027/028, so an existing scalar row
+        // keeps every earlier value and a fresh or upgraded store arrives
+        // at the default (Balanced, code 1). The column's CHECK accepts
+        // only the four profile codes; the domain maps an unknown stored
+        // value back to Balanced on read. A future settings-table rebuild
+        // must carry this column in its snapshot and INSERT lists like the
+        // rest.
+        sql: "ALTER TABLE app_settings
+          ADD COLUMN load_profile INTEGER NOT NULL DEFAULT 1 CHECK (load_profile IN (0, 1, 2, 3));",
+    },
 ];

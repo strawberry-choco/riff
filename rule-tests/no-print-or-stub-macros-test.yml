@@ -1,0 +1,28 @@
+id: no-print-or-stub-macros
+valid:
+  # tracing is the logging channel
+  - |
+    fn f() { tracing::info!("ok"); }
+  # non-printing macros stay allowed
+  - |
+    fn f() -> String { format!("{}", 1) }
+  - |
+    fn f() { let _ = vec![1, 2, 3]; }
+invalid:
+  - "fn f() { println!(\"x\"); }"
+  - "fn f() { eprintln!(\"x\"); }"
+  - "fn f() { let _ = dbg!(1); }"
+  - "fn f() { todo!(); }"
+  - "fn f() { unimplemented!(\"later\"); }"
+  # THE ALIAS EVASION: renamed macro import
+  - |
+    use std::println as p;
+    fn f() { p!("x"); }
+  # deep renamed import
+  - |
+    use std::eprintln as say;
+    fn f() { say!("x"); }
+  # qualified macro paths without an import
+  - "fn f() { std::println!(\"x\"); }"
+  - "fn f() { core::todo!(); }"
+  - "fn f() { std::dbg!(1); }"

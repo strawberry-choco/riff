@@ -1,0 +1,82 @@
+id: no-raw-mutex-lock
+snapshots:
+  ? |
+    #[cfg(not(test))]
+    mod prod {
+        fn f(m: &std::sync::Mutex<u8>) { let _ = m.lock().unwrap(); }
+    }
+  : labels:
+    - source: m.lock()
+      style: primary
+      start: 74
+      end: 82
+  ? |
+    #[cfg(test)]
+    fn helper() {}
+    fn prod(m: &std::sync::Mutex<u8>) { let _ = m.lock().unwrap(); }
+  : labels:
+    - source: m.lock()
+      style: primary
+      start: 72
+      end: 80
+  'fn f(m: &std::sync::Mutex<u8>) { let _ = m.lock().expect("poisoned"); }':
+    labels:
+    - source: m.lock()
+      style: primary
+      start: 41
+      end: 49
+  'fn f(m: &std::sync::Mutex<u8>) { let _ = m.lock().unwrap(); }':
+    labels:
+    - source: m.lock()
+      style: primary
+      start: 41
+      end: 49
+  'fn f(m: &std::sync::Mutex<u8>) { let _ = m.lock().unwrap_or_else(PoisonError::into_inner); }':
+    labels:
+    - source: m.lock()
+      style: primary
+      start: 41
+      end: 49
+  ? |
+    mod inner {
+        fn f(m: &std::sync::Mutex<u8>) { let _ = m.lock().unwrap(); }
+    }
+  : labels:
+    - source: m.lock()
+      style: primary
+      start: 57
+      end: 65
+  ? |
+    use riff_persistence::sync::MutexExt;
+    fn f(m: &std::sync::Mutex<u8>) -> u8 {
+        *m.lock().unwrap()
+    }
+  : labels:
+    - source: m.lock()
+      style: primary
+      start: 82
+      end: 90
+  ? |
+    use std::sync::Mutex as M;
+    fn f(m: &M<u8>) { let _ = M::lock(m).unwrap(); }
+  : labels:
+    - source: M::lock(m)
+      style: primary
+      start: 53
+      end: 63
+  ? |
+    use std::sync::Mutex as M;
+    fn f(m: &M<u8>) { let _ = m.lock().unwrap(); }
+  : labels:
+    - source: m.lock()
+      style: primary
+      start: 53
+      end: 61
+  ? |
+    use std::sync::Mutex;
+    fn f(m: &Mutex<u8>) { let _ = Mutex::lock(m).unwrap(); }
+  : labels:
+    - source: Mutex::lock(m)
+      style: primary
+      start: 52
+      end: 66

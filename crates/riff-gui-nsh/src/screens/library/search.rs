@@ -16,10 +16,17 @@ use nsh_core::prelude::*;
 use riff_backend::app::MutexExt;
 use riff_backend::app::state::ViewMode;
 
+use riff_backend::domain::messages::LibraryKey;
+
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
+use crate::i18n::{tr, tr_args};
 use crate::model::LeftTab;
 use crate::theme::icons::Icon;
+
+/// A plain/filtered empty-state pair: the title and hint keys a listing shows
+/// when it has no needle and when the needle matched nothing.
+pub(crate) type CopyPair = (LibraryKey, LibraryKey);
 
 /// One keystroke in the field: the session write and the signal mirror,
 /// outside the borrow. The pump's next tick retargets the listing (the
@@ -145,8 +152,8 @@ pub fn escape(model: Stored<UiModel>, search: ElementRef) {
 pub fn empty_state_for(
     palette: Signal<crate::theme::Palette>,
     query: impl Fn() -> String + Clone + 'static,
-    plain: (&'static str, &'static str),
-    filtered: (&'static str, &'static str),
+    plain: CopyPair,
+    filtered: CopyPair,
 ) -> impl IntoElement {
     empty_state_choice(palette, Icon::Music, query, plain, filtered, || None)
 }
@@ -158,8 +165,8 @@ pub fn empty_state_for_with_glyph(
     palette: Signal<crate::theme::Palette>,
     glyph: Icon,
     query: impl Fn() -> String + Clone + 'static,
-    plain: (&'static str, &'static str),
-    filtered: (&'static str, &'static str),
+    plain: CopyPair,
+    filtered: CopyPair,
 ) -> impl IntoElement {
     empty_state_choice(palette, glyph, query, plain, filtered, || None)
 }
@@ -170,8 +177,8 @@ pub fn empty_state_for_with_glyph(
 pub fn empty_state_for_with_action(
     palette: Signal<crate::theme::Palette>,
     query: impl Fn() -> String + Clone + 'static,
-    plain: (&'static str, &'static str),
-    filtered: (&'static str, &'static str),
+    plain: CopyPair,
+    filtered: CopyPair,
     action: impl Fn() -> AnyElement + 'static,
 ) -> impl IntoElement {
     empty_state_choice(palette, Icon::Music, query, plain, filtered, move || {
@@ -184,8 +191,8 @@ pub fn empty_state_for_with_action_glyph(
     palette: Signal<crate::theme::Palette>,
     glyph: Icon,
     query: impl Fn() -> String + Clone + 'static,
-    plain: (&'static str, &'static str),
-    filtered: (&'static str, &'static str),
+    plain: CopyPair,
+    filtered: CopyPair,
     action: impl Fn() -> AnyElement + 'static,
 ) -> impl IntoElement {
     empty_state_choice(palette, glyph, query, plain, filtered, move || {
@@ -197,8 +204,8 @@ fn empty_state_choice(
     palette: Signal<crate::theme::Palette>,
     glyph: Icon,
     query: impl Fn() -> String + Clone + 'static,
-    plain: (&'static str, &'static str),
-    filtered: (&'static str, &'static str),
+    plain: CopyPair,
+    filtered: CopyPair,
     action: impl Fn() -> Option<AnyElement> + 'static,
 ) -> impl IntoElement {
     let is_plain = {
@@ -209,8 +216,8 @@ fn empty_state_choice(
         crate::components::empty_state::state_with_optional_action(
             palette,
             glyph,
-            plain.0,
-            move || plain.1.to_owned(),
+            tr(plain.0),
+            move || tr(plain.1),
             action(),
         )
         .into_element()
@@ -224,8 +231,13 @@ fn empty_state_choice(
             crate::components::empty_state::state_with_glyph(
                 palette,
                 Icon::Search,
-                filtered_title,
-                move || format!("{} '{}'.", filtered_hint, query()),
+                tr(filtered_title),
+                move || {
+                    tr_args(
+                        LibraryKey::EmptyFilteredHint,
+                        &[("hint", tr(filtered_hint)), ("query", query())],
+                    )
+                },
             )
             .into_element()
         }

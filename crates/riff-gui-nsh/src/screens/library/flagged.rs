@@ -19,12 +19,14 @@ use nsh_core::prelude::*;
 use riff_backend::app::MutexExt;
 use riff_backend::app::fidelity_pass::FidelityCommand;
 use riff_backend::app::store::FidelityCoverage;
+use riff_backend::domain::messages::{LibraryKey, ModelKey};
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
 use crate::components::empty_state;
 use crate::components::loading;
 use crate::components::track_row::{RowMode, TrackRowView, row_of, track_row_of};
+use crate::i18n::{tr, tr_args, tr_plural};
 use crate::screens::settings::{action_row, primary_row, section, status_line, toggle_row};
 use crate::shell::Focus;
 use crate::theme::icons::Icon;
@@ -45,13 +47,41 @@ fn analyzed(coverage: &FidelityCoverage) -> usize {
 /// silent`, so no two of these numbers imply each other.
 #[must_use]
 pub fn coverage_line(coverage: &FidelityCoverage) -> String {
-    format!(
-        "{} flagged \u{b7} {} analyzed \u{b7} {} failed \u{b7} {} not analyzed",
-        format_count(coverage.flagged),
-        format_count(analyzed(coverage)),
-        format_count(coverage.failed),
-        format_count(coverage.unanalyzed),
+    let flagged = flagged_fragment(coverage.flagged);
+    let analyzed = analyzed_fragment(analyzed(coverage));
+    let failed = failed_fragment(coverage.failed);
+    let not_analyzed = not_analyzed_fragment(coverage.unanalyzed);
+    tr_args(
+        LibraryKey::CoverageFlaggedLine,
+        &[
+            ("flagged", flagged),
+            ("analyzed", analyzed),
+            ("failed", failed),
+            ("not_analyzed", not_analyzed),
+        ],
     )
+}
+
+/// A grouped `%{value}` count rendered through a plural family.
+fn counted_fragment(key: LibraryKey, count: usize) -> String {
+    let value = format_count(count);
+    tr_plural(key, count as u64, &[("value", value)])
+}
+
+fn flagged_fragment(count: usize) -> String {
+    counted_fragment(LibraryKey::CoverageFlagged, count)
+}
+
+fn analyzed_fragment(count: usize) -> String {
+    counted_fragment(LibraryKey::CoverageAnalyzed, count)
+}
+
+fn failed_fragment(count: usize) -> String {
+    counted_fragment(LibraryKey::CoverageFailed, count)
+}
+
+fn not_analyzed_fragment(count: usize) -> String {
+    counted_fragment(LibraryKey::CoverageNotAnalyzed, count)
 }
 
 /// The Fidelity pass coverage line: `No tracks in the library` when empty,
@@ -60,14 +90,16 @@ pub fn coverage_line(coverage: &FidelityCoverage) -> String {
 /// failed and the pass flagged it.
 fn fidelity_coverage_line(coverage: &FidelityCoverage) -> String {
     if coverage.total == 0 {
-        return "No tracks in the library".to_owned();
+        return tr(LibraryKey::NoTracksInLibrary);
     }
-    format!(
-        "{} of {} tracks analyzed \u{b7} {} failed \u{b7} {} flagged",
-        format_count(coverage.ready + coverage.silent),
-        format_count(coverage.total),
-        format_count(coverage.failed),
-        format_count(coverage.flagged)
+    tr_args(
+        LibraryKey::CoverageFidelityLine,
+        &[
+            ("analyzed", format_count(coverage.ready + coverage.silent)),
+            ("total", format_count(coverage.total)),
+            ("failed", failed_fragment(coverage.failed)),
+            ("flagged", flagged_fragment(coverage.flagged)),
+        ],
     )
 }
 
@@ -141,17 +173,14 @@ fn fidelity_pass_card(model: Stored<UiModel>, state: UiState) -> AnyElement {
     section(
         state,
         "settings-advanced-fidelity",
-        "Fidelity pass",
+        tr(LibraryKey::FidelityPassTitle),
         [
             view()
                 .py(px(tokens::SPACE_SM))
                 .child(
-                    text(
-                        "Measure the library's audio and record what it contains. \
-                         Never changes your files.",
-                    )
-                    .role_label()
-                    .text_color(move || palette.get().ink_3),
+                    text(tr(LibraryKey::FidelityPassBlurb))
+                        .role_label()
+                        .text_color(move || palette.get().ink_3),
                 )
                 .into_element(),
             dynamic(move || {
@@ -166,8 +195,8 @@ fn fidelity_pass_card(model: Stored<UiModel>, state: UiState) -> AnyElement {
             toggle_row(
                 state,
                 "settings-fidelity-after-scan",
-                "Analyze after every scan",
-                "Start a library-wide pass after a completed scan.",
+                tr(LibraryKey::AnalyzeAfterScan),
+                tr(LibraryKey::AnalyzeAfterScanDetail),
                 move || fidelity_prefs().analyze_after_scan,
                 move |on| {
                     model.with(|m| {
@@ -182,8 +211,8 @@ fn fidelity_pass_card(model: Stored<UiModel>, state: UiState) -> AnyElement {
             toggle_row(
                 state,
                 "settings-fidelity-force",
-                "Re-analyze analyzed tracks",
-                "Ignore stored passports and analyze everything again.",
+                tr(LibraryKey::ReanalyzeTracks),
+                tr(LibraryKey::ReanalyzeTracksDetail),
                 move || state.fidelity_force.get(),
                 move |on| state.fidelity_force.set(on),
             )
@@ -197,13 +226,13 @@ fn fidelity_pass_card(model: Stored<UiModel>, state: UiState) -> AnyElement {
                 .child(action_row(
                     state,
                     "settings-fidelity-start",
-                    "Start pass",
+                    tr(LibraryKey::StartPass),
                     move || start_fidelity_pass(model, state),
                 ))
                 .child(action_row(
                     state,
                     "settings-fidelity-cancel",
-                    "Cancel pass",
+                    tr(LibraryKey::CancelPass),
                     move || model.with(|m| m.rt.fidelity.cancel()),
                 ))
                 .child(
@@ -213,7 +242,7 @@ fn fidelity_pass_card(model: Stored<UiModel>, state: UiState) -> AnyElement {
                         .test_id("settings-fidelity-progress"),
                 )
                 .children(running().then(|| {
-                    text("Running")
+                    text(tr(LibraryKey::Running))
                         .role_label()
                         .text_color(move || palette.get().brand_ink)
                 }))
@@ -327,7 +356,7 @@ pub fn screen(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl Into
         .gap(px(tokens::SPACE_XS))
         .pb(px(tokens::SPACE_SM))
         .child(
-            text("Flagged Tracks")
+            text(tr(ModelKey::TabFlagged))
                 .role_headline()
                 .text_color(move || palette.get().ink)
                 .test_id("flagged-title"),
@@ -367,8 +396,14 @@ fn empty_block(model: Stored<UiModel>, state: UiState) -> AnyElement {
             palette,
             Icon::ListMusic,
             move || state.search.get(),
-            ("No tracks yet", crate::screens::library::ADD_FOLDER_HINT),
-            ("No matching tracks", "Nothing in your library matches"),
+            (
+                LibraryKey::NoTracksYet,
+                crate::screens::library::ADD_FOLDER_HINT,
+            ),
+            (
+                LibraryKey::NoMatchingTracks,
+                LibraryKey::NothingInLibraryMatches,
+            ),
             move || crate::screens::library::empty_actions(model, state),
         )
         .into_element();
@@ -378,12 +413,17 @@ fn empty_block(model: Stored<UiModel>, state: UiState) -> AnyElement {
         // controls live in this tab's pane; the action is the same submit.
         return empty_state::state_with_action(
             palette,
-            "No Tracks analyzed yet",
-            || "Run a Fidelity pass to analyze the library.".to_owned(),
+            tr(LibraryKey::NothingAnalyzedYet),
+            || tr(LibraryKey::RunFidelityPassHint),
             move || {
-                primary_row(state, "flagged-start-pass", "Start pass", move || {
-                    start_fidelity_pass(model, state);
-                })
+                primary_row(
+                    state,
+                    "flagged-start-pass",
+                    tr(LibraryKey::StartPass),
+                    move || {
+                        start_fidelity_pass(model, state);
+                    },
+                )
                 .into_element()
             },
         )
@@ -391,15 +431,15 @@ fn empty_block(model: Stored<UiModel>, state: UiState) -> AnyElement {
     }
     if coverage.flagged == 0 {
         let hint = if coverage.unanalyzed > 0 {
-            "No flags found. A clean spectrum is not a certificate of lossless provenance. Some Tracks have not been analyzed yet."
+            LibraryKey::NoFlagsFoundUnanalyzedHint
         } else {
-            "No flags found. A clean spectrum is not a certificate of lossless provenance."
+            LibraryKey::NoFlagsFoundHint
         };
         return empty_state::state_with_glyph(
             palette,
             Icon::TriangleAlert,
-            "No flagged Tracks",
-            || hint.to_owned(),
+            tr(LibraryKey::NoFlaggedTracks),
+            move || tr(hint),
         )
         .into_element();
     }
@@ -421,11 +461,7 @@ fn read_error_block(palette: Signal<crate::theme::Palette>) -> impl IntoElement 
         .child(empty_state::state_with_glyph(
             palette,
             Icon::TriangleAlert,
-            "The Flagged list couldn't be read",
-            || {
-                "The store didn't answer and no earlier page is kept. The listing retries on \
-                 the next Library or Fidelity change."
-                    .to_owned()
-            },
+            tr(LibraryKey::FlaggedReadErrorTitle),
+            || tr(LibraryKey::FlaggedReadErrorHint),
         ))
 }

@@ -14,6 +14,7 @@ use nsh_core::prelude::*;
 use riff_backend::app::fingerprint_service::FingerprintCommand;
 use riff_backend::app::state::ViewMode;
 use riff_backend::app::views::{DuplicateCoverage, DuplicateGroupView, DuplicateScope};
+use riff_backend::domain::messages::{Key, LibraryKey, ShellKey};
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
@@ -21,6 +22,7 @@ use crate::components::button::{self, Density, Weight};
 use crate::components::empty_state;
 use crate::components::track_row::{self, RowMode, TrackRowView, text_tooltip};
 use crate::components::{POPUP_CLASS, POPUP_LIST_CLASS};
+use crate::i18n::{tr, tr_args, tr_plural};
 use crate::model::{LeftTab, display_path};
 use crate::shell::{Focus, Slot, reveal_focused_row};
 use crate::theme::icons::Icon;
@@ -53,27 +55,39 @@ pub(crate) fn dismiss_escape(model: Stored<UiModel>, state: UiState) -> bool {
 /// and an unanalyzed library offers Find duplicates (as does a complete one,
 /// to re-check changed files).
 #[must_use]
-pub fn pass_label(coverage: &DuplicateCoverage, running: bool) -> &'static str {
+pub fn pass_label(coverage: &DuplicateCoverage, running: bool) -> Key {
     if running {
-        "Cancel"
+        ShellKey::SidebarCancel.into()
     } else if coverage.is_untouched() {
-        "Find duplicates"
+        LibraryKey::FindDuplicates.into()
     } else if !coverage.is_complete() {
-        "Analyze remaining"
+        LibraryKey::AnalyzeRemaining.into()
     } else {
-        "Find duplicates"
+        LibraryKey::FindDuplicates.into()
     }
 }
 
 /// The coverage line: analyzed of total, pending and failed.
 #[must_use]
 pub fn coverage_line(coverage: &DuplicateCoverage) -> String {
-    format!(
-        "Analyzed {} of {} \u{b7} {} pending \u{b7} {} failed",
-        coverage.analyzed,
-        coverage.total,
-        coverage.pending(),
-        coverage.failed
+    let pending = tr_plural(
+        LibraryKey::DuplicatePendingCount,
+        coverage.pending() as u64,
+        &[],
+    );
+    let failed = tr_plural(
+        LibraryKey::CoverageFailed,
+        coverage.failed as u64,
+        &[("value", coverage.failed.to_string())],
+    );
+    tr_args(
+        LibraryKey::CoverageDuplicateLine,
+        &[
+            ("analyzed", coverage.analyzed.to_string()),
+            ("total", coverage.total.to_string()),
+            ("pending", pending),
+            ("failed", failed),
+        ],
     )
 }
 
@@ -81,10 +95,12 @@ pub fn coverage_line(coverage: &DuplicateCoverage) -> String {
 /// and overlap across the clique.
 #[must_use]
 pub fn evidence_line(group: &DuplicateGroupView) -> String {
-    format!(
-        "Match confidence {:.0}% \u{b7} overlap {:.0}%",
-        group.confidence * 100.0,
-        group.overlap_ratio * 100.0
+    tr_args(
+        LibraryKey::MatchEvidence,
+        &[
+            ("confidence", format!("{:.0}", group.confidence * 100.0)),
+            ("overlap", format!("{:.0}", group.overlap_ratio * 100.0)),
+        ],
     )
 }
 
@@ -217,7 +233,7 @@ fn group_rows(_model: Stored<UiModel>, state: UiState, focus: Focus) -> AnyEleme
         .gap(px(tokens::SPACE_XS))
         .test_id("duplicate-groups")
         .role(AccessibilityRole::Tablist)
-        .label("Duplicate groups")
+        .label(tr(LibraryKey::DuplicateGroups))
         .children((0..len).map(|index| group_row(state, focus, index)))
         .into_element()
 }
@@ -236,13 +252,15 @@ fn group_row(state: UiState, focus: Focus, index: usize) -> impl IntoElement {
     let selected_a11y = selected;
     let label = move || {
         state.duplicates.get().groups.get(index).map_or_else(
-            || "Duplicate group".to_owned(),
+            || tr(LibraryKey::DuplicateGroup),
             |group| {
-                format!(
-                    "{}, {}, {}",
-                    group.title,
-                    group.artist,
-                    copies_label(group.copy_count())
+                tr_args(
+                    LibraryKey::DuplicateGroupLabel,
+                    &[
+                        ("title", group.title.clone()),
+                        ("artist", group.artist.clone()),
+                        ("copies", copies_label(group.copy_count())),
+                    ],
                 )
             },
         )
@@ -323,11 +341,7 @@ fn group_row(state: UiState, focus: Focus, index: usize) -> impl IntoElement {
 }
 
 fn copies_label(count: usize) -> String {
-    if count == 1 {
-        "1 copy".to_owned()
-    } else {
-        format!("{count} copies")
-    }
+    tr_plural(LibraryKey::CopyCount, count as u64, &[])
 }
 
 /// The scope selector: All folders plus one entry per registered Library
@@ -341,10 +355,10 @@ fn scope_selector(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
         .and_then(|selected| paths.iter().position(|row| &row.path == selected))
         .map_or_else(|| "all".to_owned(), |index| format!("root:{index}"));
     let label = current.as_ref().map_or_else(
-        || "All folders".to_owned(),
+        || tr(LibraryKey::AllFolders),
         |selected| display_path(selected),
     );
-    let mut items = vec![SelectItem::new("all", "All folders")];
+    let mut items = vec![SelectItem::new("all", tr(LibraryKey::AllFolders))];
     for (index, row) in paths.iter().enumerate() {
         items.push(SelectItem::new(
             format!("root:{index}"),
@@ -356,7 +370,7 @@ fn scope_selector(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
         .value(SelectValue::Controlled(Some(SharedString::from(
             current_value,
         ))))
-        .accessibility_label("Scope")
+        .accessibility_label(tr(LibraryKey::Scope))
         .popup_class(POPUP_CLASS)
         .list_class(POPUP_LIST_CLASS)
         .trigger(chip(palette, label, "duplicate-scope"))
@@ -452,8 +466,8 @@ pub(crate) fn pass_control(
                 button::text(
                     palette,
                     cancel_id,
-                    "Cancel",
-                    "Cancel",
+                    tr(ShellKey::SidebarCancel),
+                    tr(ShellKey::SidebarCancel),
                     Weight::Secondary,
                     density,
                     move || model.with(|m| m.rt.fingerprints.cancel()),
@@ -468,11 +482,11 @@ pub(crate) fn pass_control(
             )
             .into_element()
     } else {
-        let label = pass_label(coverage, false);
+        let label = tr(pass_label(coverage, false));
         button::text(
             palette,
             pass_id,
-            label,
+            label.clone(),
             label,
             Weight::Primary,
             density,
@@ -537,9 +551,12 @@ fn stage_content(
     }
     let selected = selected_index(&projection.groups, state.duplicate_selected.get());
     let Some(group) = projection.groups.get(selected) else {
-        return empty_state::state_with_glyph(palette, Icon::Music, "No group selected", || {
-            "Choose a duplicate group to see its tracks.".to_owned()
-        })
+        return empty_state::state_with_glyph(
+            palette,
+            Icon::Music,
+            tr(LibraryKey::NoGroupSelected),
+            || tr(LibraryKey::NoGroupSelectedHint),
+        )
         .into_element();
     };
     let title = group.title.clone();
@@ -607,55 +624,65 @@ fn empty_block(model: Stored<UiModel>, state: UiState, kind: EmptyKind) -> impl 
         EmptyKind::NoFolders => empty_state::state_with_action_glyph(
             palette,
             Icon::Folder,
-            "No folders in your library",
-            || {
-                "Add a music folder in Settings \u{2192} Library to start analyzing tracks."
-                    .to_owned()
-            },
+            tr(LibraryKey::NoFoldersInLibrary),
+            || tr(LibraryKey::NoFoldersInLibraryHint),
             move || {
                 crate::screens::settings::primary_row(
                     state,
                     "duplicate-open-settings",
-                    "Open Settings",
+                    tr(LibraryKey::OpenSettings),
                     move || crate::screens::settings::open_library(model, state),
                 )
                 .into_element()
             },
         )
         .into_element(),
-        EmptyKind::NoAnalysis => {
-            empty_state::state_with_glyph(palette, Icon::Music, "No duplicates checked yet", || {
-                "Run Find duplicates to analyze your tracks for copies.".to_owned()
-            })
-            .into_element()
-        }
+        EmptyKind::NoAnalysis => empty_state::state_with_glyph(
+            palette,
+            Icon::Music,
+            tr(LibraryKey::NoDuplicatesCheckedYet),
+            || tr(LibraryKey::NoDuplicatesCheckedHint),
+        )
+        .into_element(),
         EmptyKind::PathScope => empty_state::state_with_glyph(
             palette,
             Icon::Folder,
-            "No duplicates in this folder",
-            || "Groups spanning multiple folders appear under All folders.".to_owned(),
+            tr(LibraryKey::NoDuplicatesInFolder),
+            || tr(LibraryKey::NoDuplicatesInFolderHint),
         )
         .into_element(),
         EmptyKind::Partial => empty_state::state_with_glyph(
             palette,
             Icon::Music,
-            "No duplicates found in analyzed tracks",
-            move || format!("{} tracks are still pending analysis.", coverage.pending()),
+            tr(LibraryKey::NoDuplicatesInAnalyzedTracks),
+            move || {
+                tr_plural(
+                    LibraryKey::PendingAnalysisTracks,
+                    coverage.pending() as u64,
+                    &[],
+                )
+            },
         )
         .into_element(),
-        EmptyKind::Complete => {
-            empty_state::state_with_glyph(palette, Icon::Music, "No duplicates found", move || {
+        EmptyKind::Complete => empty_state::state_with_glyph(
+            palette,
+            Icon::Music,
+            tr(LibraryKey::NoDuplicatesFound),
+            move || {
                 if coverage.failed > 0 {
-                    format!(
-                        "All {} analyzed tracks are unique; {} failed analysis.",
-                        coverage.analyzed, coverage.failed
+                    let failed =
+                        tr_plural(LibraryKey::FailedAnalysisCount, coverage.failed as u64, &[]);
+                    tr_plural(
+                        LibraryKey::AllAnalyzedUniqueFailed,
+                        coverage.analyzed as u64,
+                        &[("failed", failed)],
                     )
                 } else {
-                    format!("All {} analyzed tracks are unique.", coverage.analyzed)
+                    tr_plural(LibraryKey::AllAnalyzedUnique, coverage.analyzed as u64, &[])
                 }
-            })
-            .into_element()
-        }
+            },
+        )
+        .into_element(),
     }
 }
 

@@ -17,7 +17,7 @@ use nsh_base::input;
 use nsh_core::prelude::*;
 use riff_backend::app::tag_edit_service::TagEditRequest;
 use riff_backend::app::traits::{ReplayGainTags, TagEdit};
-use riff_backend::domain::messages::CommonKey;
+use riff_backend::domain::messages::{CommonKey, LibraryKey, ShellKey};
 use riff_backend::domain::{Track, TrackId};
 
 use crate::bridge::UiModel;
@@ -141,7 +141,7 @@ pub fn form(_model: Stored<UiModel>, state: UiState) -> impl IntoElement {
         .gap(px(tokens::SPACE_LG))
         .test_id("tag-editor")
         .child(
-            text("EDIT TAGS")
+            text(tr(LibraryKey::TagEditTitle))
                 .role_label()
                 .text_color(move || palette.get().ink_3),
         )
@@ -156,8 +156,8 @@ pub fn footer(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
     let cancel_button = button::text(
         palette,
         "tag-cancel",
-        "Cancel tag edit",
-        "Cancel",
+        tr(LibraryKey::CancelTagEdit),
+        tr(ShellKey::SidebarCancel),
         Weight::Secondary,
         Density::Compact,
         move || cancel(model),
@@ -165,17 +165,21 @@ pub fn footer(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
     let save_button = dynamic(move || {
         let (save_label, save_a11y, save_id) = match state.tag_edit.get() {
             Some(TagEditTarget::Album { .. }) => (
-                "Save album",
-                "Save tags for the whole album",
+                LibraryKey::SaveAlbum,
+                LibraryKey::SaveAlbumAria,
                 "tag-save-album",
             ),
-            _ => ("Save track", "Save tags for this track", "tag-save-track"),
+            _ => (
+                LibraryKey::SaveTrack,
+                LibraryKey::SaveTrackAria,
+                "tag-save-track",
+            ),
         };
         button::text(
             palette,
             save_id,
-            save_a11y,
-            save_label,
+            tr(save_a11y),
+            tr(save_label),
             Weight::Primary,
             Density::Compact,
             move || save(model, state),
@@ -231,7 +235,7 @@ fn discard_band(model: Stored<UiModel>, state: UiState) -> AnyElement {
         .gap(px(tokens::SPACE_XS))
         .test_id("tag-discard-band")
         .child(
-            text("Discard unsaved tag changes?")
+            text(tr(LibraryKey::DiscardChangesQuestion))
                 .role_body()
                 .text_color(move || palette.get().ink_2),
         )
@@ -243,8 +247,8 @@ fn discard_band(model: Stored<UiModel>, state: UiState) -> AnyElement {
                 .child(button::text(
                     palette,
                     "tag-discard",
-                    "Discard unsaved tag changes",
-                    "Discard changes",
+                    tr(LibraryKey::DiscardChangesAria),
+                    tr(LibraryKey::DiscardChanges),
                     Weight::Secondary,
                     Density::Compact,
                     move || {
@@ -258,8 +262,8 @@ fn discard_band(model: Stored<UiModel>, state: UiState) -> AnyElement {
                 .child(button::text(
                     palette,
                     "tag-keep-editing",
-                    "Keep editing",
-                    "Keep editing",
+                    tr(LibraryKey::KeepEditing),
+                    tr(LibraryKey::KeepEditing),
                     Weight::Secondary,
                     Density::Compact,
                     move || {
@@ -330,9 +334,9 @@ fn measurements_toggle(state: UiState, palette: Signal<Palette>) -> impl IntoEle
         .test_id("tag-measurements-toggle")
         .label(move || {
             if expanded() {
-                "Hide measurements"
+                tr(LibraryKey::HideMeasurements)
             } else {
-                "Show measurements"
+                tr(LibraryKey::ShowMeasurements)
             }
         })
         .flex_row()
@@ -352,7 +356,7 @@ fn measurements_toggle(state: UiState, palette: Signal<Palette>) -> impl IntoEle
             icon(glyph, tokens::ICON_INLINE, move || palette.get().ink_3).into_element()
         }))
         .child(
-            text("Measurements")
+            text(tr(LibraryKey::Measurements))
                 .role_label()
                 .text_color(move || palette.get().ink_3),
         );
@@ -378,21 +382,21 @@ fn save(model: Stored<UiModel>, state: UiState) {
     });
     if tracks.is_empty() {
         let message = match &target {
-            TagEditTarget::Track(_) => "Track is no longer in the library",
-            TagEditTarget::Album { .. } => "Album is no longer in the library",
+            TagEditTarget::Track(_) => tr(CommonKey::TrackNoLongerInLibrary),
+            TagEditTarget::Album { .. } => tr(LibraryKey::AlbumNoLongerInLibrary),
         };
-        state.tag_status.set(Some(message.to_owned()));
+        state.tag_status.set(Some(message));
         return;
     }
     let baseline = TagDraft::of_album(&tracks);
     let (edit, replaygain) = draft.changed_from(&baseline);
     if edit.is_empty() && replaygain.is_empty() {
         let message = if draft == baseline {
-            "No changes"
+            tr(LibraryKey::NoChanges)
         } else {
-            "Enter a value to save"
+            tr(LibraryKey::EnterValueToSave)
         };
-        state.tag_status.set(Some(message.to_owned()));
+        state.tag_status.set(Some(message));
         return;
     }
     let requests: Vec<(TrackId, PathBuf, TagEdit, ReplayGainTags)> = tracks

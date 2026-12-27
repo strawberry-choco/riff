@@ -17,12 +17,15 @@
 
 use nsh_core::prelude::*;
 use riff_backend::app::state::ViewMode;
+use riff_backend::domain::messages::{LibraryKey, MenusKey, ShellKey};
 use std::rc::Rc;
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
 use crate::components::button::{self, Density, Weight};
 use crate::components::track_row::text_tooltip;
+use crate::i18n::{tr, tr_plural};
+use crate::model::render_text_or_key;
 use crate::shell::{Focus, Slot};
 use crate::theme::icons::{Icon, icon};
 use crate::theme::motion::{MotionArrival, MotionWash, RevealOnHover, queue_entrance};
@@ -108,9 +111,9 @@ pub fn panel(
 /// when the whole queue sits ahead of playback.
 pub(crate) fn heading(has_current: bool, total: usize) -> String {
     match (has_current, total) {
-        (_, 0) => "Up Next".to_owned(),
-        (true, _) => format!("Up Next — {total} upcoming"),
-        (false, _) => format!("Up Next — {total} queued"),
+        (_, 0) => tr(LibraryKey::UpNext),
+        (true, _) => tr_plural(LibraryKey::UpNextUpcoming, total as u64, &[]),
+        (false, _) => tr_plural(LibraryKey::UpNextQueued, total as u64, &[]),
     }
 }
 
@@ -157,14 +160,14 @@ fn header(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                     // (everything is upcoming), so one action serves both
                     // labels.
                     let label = if playing {
-                        "Clear upcoming"
+                        tr(LibraryKey::ClearUpcoming)
                     } else {
-                        "Clear queue"
+                        tr(LibraryKey::ClearQueue)
                     };
                     let clear = view()
                         .on_press(move || state.queue_clear_confirm.set(true))
                         .test_id("queue-clear")
-                        .label(label)
+                        .label(label.clone())
                         .px(px(tokens::SPACE_SM))
                         .py(px(tokens::SPACE_XS))
                         .rounded(px(tokens::RADIUS_SM))
@@ -199,8 +202,12 @@ fn clear_confirm_band(model: Stored<UiModel>, state: UiState) -> AnyElement {
         return view().into_element();
     }
     let question = match playback.current {
-        Some(_) => format!("Clear {n} upcoming?", n = playback.up_next_total),
-        None => "Clear queue?".to_owned(),
+        Some(_) => tr_plural(
+            LibraryKey::ClearUpcomingConfirm,
+            playback.up_next_total as u64,
+            &[],
+        ),
+        None => tr(LibraryKey::ClearQueueConfirm),
     };
     view()
         .flex_row()
@@ -218,8 +225,8 @@ fn clear_confirm_band(model: Stored<UiModel>, state: UiState) -> AnyElement {
         .child(button::text(
             palette,
             "queue-clear-confirm",
-            "Clear",
-            "Clear",
+            tr(LibraryKey::Clear),
+            tr(LibraryKey::Clear),
             Weight::Secondary,
             Density::Dense,
             move || {
@@ -230,8 +237,8 @@ fn clear_confirm_band(model: Stored<UiModel>, state: UiState) -> AnyElement {
         .child(button::text(
             palette,
             "queue-clear-cancel",
-            "Cancel",
-            "Cancel",
+            tr(ShellKey::SidebarCancel),
+            tr(ShellKey::SidebarCancel),
             Weight::Secondary,
             Density::Dense,
             move || state.queue_clear_confirm.set(false),
@@ -250,12 +257,12 @@ pub(crate) fn empty_copy(palette: Signal<crate::theme::Palette>) -> impl IntoEle
         .py(px(tokens::SPACE_LG))
         .test_id("queue-empty")
         .child(
-            text("Queue is empty")
+            text(tr(LibraryKey::QueueEmptyTitle))
                 .role_body()
                 .text_color(move || palette.get().ink_2),
         )
         .child(
-            text("Play a track to start your queue.")
+            text(tr(LibraryKey::QueueEmptyHint))
                 .role_label()
                 .text_color(move || palette.get().ink_3),
         )
@@ -308,8 +315,8 @@ pub(crate) fn up_next_list(
                 focus,
                 row_refs[0],
                 ROW_KIND_CURRENT,
-                current.metadata.display_title(&current.file_path),
-                current.metadata.display_artist(),
+                render_text_or_key(current.metadata.display_title_or_key(&current.file_path)),
+                render_text_or_key(current.metadata.display_artist_or_key()),
             )
             .into_element(),
         );
@@ -324,8 +331,9 @@ pub(crate) fn up_next_list(
             .iter()
             .enumerate()
             .map(|(pos, track)| {
-                let title = track.metadata.display_title(&track.file_path);
-                let artist = track.metadata.display_artist();
+                let title =
+                    render_text_or_key(track.metadata.display_title_or_key(&track.file_path));
+                let artist = render_text_or_key(track.metadata.display_artist_or_key());
                 let row = pos + usize::from(pinned);
                 up_next_row(model, state, focus, row_refs[row], pos, title, artist).into_element()
             }),
@@ -334,13 +342,17 @@ pub(crate) fn up_next_list(
     let window = view_snapshot.up_next.len();
     if total > window {
         list.push(
-            text(format!("{n} more", n = total - window))
-                .test_id(footer_test_id)
-                .role_label()
-                .text_center()
-                .text_color(move || palette.get().ink_3)
-                .py(px(tokens::SPACE_SM))
-                .into_element(),
+            text(tr_plural(
+                LibraryKey::MoreCount,
+                (total - window) as u64,
+                &[],
+            ))
+            .test_id(footer_test_id)
+            .role_label()
+            .text_center()
+            .text_color(move || palette.get().ink_3)
+            .py(px(tokens::SPACE_SM))
+            .into_element(),
         );
     }
     list
@@ -373,7 +385,7 @@ pub(crate) fn up_next_row(
     let pinned = usize::from(state.playback.get().current.is_some());
     let queue_row = if is_current { 0 } else { position + pinned };
     let readout = if is_current {
-        "NOW".to_owned()
+        tr(LibraryKey::Now)
     } else {
         format!("{:2}", position + 1)
     };
@@ -494,26 +506,24 @@ fn row_actions<E: nsh_core::element::Accessible + nsh_core::element::Interactive
     queue_row: usize,
     position: usize,
 ) -> E {
-    row.accessibility_description(
-        "Single press selects. Double press plays now. Shift+F10 opens Play next.",
-    )
-    .on_press(move |event: &PressEvent| {
-        focus.set(Slot::Queue(queue_row));
-        if event.clicks == 2
-            && let Some(id) = state
-                .playback
-                .get_untracked()
-                .up_next
-                .get(position)
-                .map(|track| track.id.clone())
-        {
-            crate::menus::track::play(model, id);
-        }
-    })
-    .on_context_menu(move |event: &ContextMenuEvent| {
-        focus.set(Slot::Queue(queue_row));
-        crate::menus::track::open_queue_menu(model, position, event.page_position);
-    })
+    row.accessibility_description(tr(LibraryKey::QueueRowAria))
+        .on_press(move |event: &PressEvent| {
+            focus.set(Slot::Queue(queue_row));
+            if event.clicks == 2
+                && let Some(id) = state
+                    .playback
+                    .get_untracked()
+                    .up_next
+                    .get(position)
+                    .map(|track| track.id.clone())
+            {
+                crate::menus::track::play(model, id);
+            }
+        })
+        .on_context_menu(move |event: &ContextMenuEvent| {
+            focus.set(Slot::Queue(queue_row));
+            crate::menus::track::open_queue_menu(model, position, event.page_position);
+        })
 }
 
 /// The row's one icon action: remove from the queue (`×`), addressed by the
@@ -529,7 +539,7 @@ fn remove_action(
     let remove = view()
         .on_press(move || crate::menus::track::remove_upcoming(model, position))
         .test_id("queue-remove")
-        .label("Remove from queue")
+        .label(tr(MenusKey::ItemRemoveFromQueue))
         .p(px(tokens::SPACE_XS))
         .rounded(px(tokens::RADIUS_SM))
         .reveal_on_hover()

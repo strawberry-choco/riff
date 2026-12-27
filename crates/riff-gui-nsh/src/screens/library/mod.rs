@@ -4,9 +4,11 @@
 //! drives ([`search`]).
 
 use nsh_core::prelude::*;
+use riff_backend::domain::messages::LibraryKey;
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
+use crate::i18n::tr;
 use crate::theme::tokens;
 
 pub mod browse;
@@ -18,7 +20,7 @@ pub mod search;
 /// The one sentence every empty library surface says: where a folder is
 /// added. The primary action opens the native picker; Settings keeps the
 /// typed-path fallback.
-pub(crate) const ADD_FOLDER_HINT: &str = "Add a music folder to start scanning your library.";
+pub(crate) const ADD_FOLDER_HINT: LibraryKey = LibraryKey::EmptyAddFolderHint;
 
 /// The first-run empty state's primary action: open the native folder
 /// picker, the shortest path from an empty library to a scan. A platform
@@ -28,7 +30,7 @@ pub(crate) fn add_music_folder(model: Stored<UiModel>, state: UiState) -> AnyEle
     crate::screens::settings::primary_row(
         state,
         "empty-add-music-folder",
-        "Add music folder\u{2026}",
+        tr(LibraryKey::AddMusicFolder),
         move || crate::platform::library_paths::pick_folders(model, state),
     )
     .into_element()
@@ -40,7 +42,7 @@ pub(crate) fn open_library_settings(model: Stored<UiModel>, state: UiState) -> A
     crate::screens::settings::action_row(
         state,
         "empty-open-library-settings",
-        "Open Library settings",
+        tr(LibraryKey::OpenLibrarySettings),
         move || crate::screens::settings::open_library(model, state),
     )
     .into_element()

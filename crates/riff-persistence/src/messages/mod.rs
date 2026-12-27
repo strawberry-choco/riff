@@ -134,6 +134,7 @@ macro_rules! key_enum {
 pub mod common;
 pub mod components;
 pub mod fidelity;
+pub mod library;
 pub mod menus;
 pub mod model;
 pub mod settings;
@@ -142,6 +143,7 @@ pub mod shell;
 pub use common::CommonKey;
 pub use components::ComponentsKey;
 pub use fidelity::FidelityKey;
+pub use library::LibraryKey;
 pub use menus::MenusKey;
 pub use model::ModelKey;
 pub use settings::SettingsKey;
@@ -164,6 +166,9 @@ pub enum Key {
     Fidelity(FidelityKey),
     /// Keys for the menus and the platform layer's copy.
     Menus(MenusKey),
+    /// Keys for the Library and playback screens, duplicates and the tag
+    /// editor.
+    Library(LibraryKey),
 }
 
 impl From<CommonKey> for Key {
@@ -208,6 +213,12 @@ impl From<MenusKey> for Key {
     }
 }
 
+impl From<LibraryKey> for Key {
+    fn from(key: LibraryKey) -> Self {
+        Self::Library(key)
+    }
+}
+
 impl Key {
     /// The dotted dictionary key this variant names.
     ///
@@ -222,6 +233,7 @@ impl Key {
             Self::Shell(key) => key.as_str(),
             Self::Fidelity(key) => key.as_str(),
             Self::Menus(key) => key.as_str(),
+            Self::Library(key) => key.as_str(),
         }
     }
 
@@ -236,6 +248,7 @@ impl Key {
             Self::Shell(key) => key.is_plural(),
             Self::Fidelity(key) => key.is_plural(),
             Self::Menus(key) => key.is_plural(),
+            Self::Library(key) => key.is_plural(),
         }
     }
 
@@ -253,6 +266,7 @@ impl Key {
             Self::Shell(key) => key.dictionary_keys(),
             Self::Fidelity(key) => key.dictionary_keys(),
             Self::Menus(key) => key.dictionary_keys(),
+            Self::Library(key) => key.dictionary_keys(),
         }
     }
 
@@ -269,6 +283,7 @@ impl Key {
             .chain(ShellKey::ALL.iter().copied().map(Self::from))
             .chain(FidelityKey::ALL.iter().copied().map(Self::from))
             .chain(MenusKey::ALL.iter().copied().map(Self::from))
+            .chain(LibraryKey::ALL.iter().copied().map(Self::from))
             .collect::<Vec<_>>()
             .into_iter()
     }

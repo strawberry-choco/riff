@@ -10,6 +10,7 @@ cargo build --release              # LTO, stripped, optimized release
 cargo check --workspace            # fast type-check without codegen
 cargo install --path tools/arch --locked --features tool  # optional, once: riff-arch bundles strata + ast-grep
 riff-arch check                    # optional local gate: fixtures + source rules + crate/module boundaries
+cargo install cargo-delta --locked  # optional, once: diff-scoped clippy/test in the pre-commit hook
 git config core.hooksPath .githooks  # wire the git hooks (CI is the real gate)
 ```
 
@@ -70,7 +71,7 @@ cargo run --release -p riff-backend --example perf -- run --profile smoke  # man
 
 **Test suite**: Per-crate suites sit with the code they cover; cross-crate integration and the nsh bridge, shell and flow suites sit in the single workspace-root `riff-tests` crate. The frontend's scaffold tests sit in `crates/riff-gui-nsh/tests/` and the theme sweeps in `tests/token_sweeps.rs`. `docs/engineering/testing-strategy.md` is authoritative on placement.
 
-**CI**: `.github/workflows/ci.yml` runs `cargo fmt --check`, `cargo clippy --all-targets`, `cargo test --all-targets` and a `cargo build --locked --workspace --bins` link step on push/PR to `master` (Linux + Windows matrix, Linux packages from the shared `.github/actions/linux-deps` action), plus a warning-free rustdoc build (`RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace --document-private-items`) on the Linux leg, plus the `commit-lint` jobs that validate every commit message against the Conventional Commits profile (`docs/engineering/commit-conventions.md`). A separate `macos-volume-adapters` job runs `cargo check --locked --all-targets -p riff-infra` and `cargo test --locked -p riff-infra --test volume_adapter_tests` on macOS; the manual one-drive-per-OS smoke path is `docs/technical/volume-adapter-smoke.md`. A commit-message hook is available locally (`git config core.hooksPath .githooks`) — optional, with the CI jobs as the real gate.
+**CI**: `.github/workflows/ci.yml` runs `cargo fmt --check`, `cargo clippy --all-targets`, `cargo test --all-targets` and a `cargo build --locked --workspace --bins` link step on push/PR to `master` (Linux + Windows matrix, Linux packages from the shared `.github/actions/linux-deps` action), plus a warning-free rustdoc build (`RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace --document-private-items`) on the Linux leg, plus the `commit-lint` jobs that validate every commit message against the Conventional Commits profile (`docs/engineering/commit-conventions.md`). A separate `macos-volume-adapters` job runs `cargo check --locked --all-targets -p riff-infra` and `cargo test --locked -p riff-infra --test volume_adapter_tests` on macOS; the manual one-drive-per-OS smoke path is `docs/technical/volume-adapter-smoke.md`. A commit-message hook is available locally (`git config core.hooksPath .githooks`) — optional, with the CI jobs as the real gate. The same hooks directory carries a `pre-commit` hook running the architecture gates plus diff-scoped `fmt`/`clippy`/`test` over the changed crates and their dependents (the latter via the optional `cargo-delta`).
 
 ## State Persistence
 

@@ -1,14 +1,22 @@
 #!/bin/sh
-# pre-commit hook: the architecture gates, run before a commit is recorded.
+# pre-commit hook: the architecture gates and the diff-scoped quality gates,
+# run before a commit is recorded.
 #
-# Local convenience, not the enforcer: CI's "architecture" job runs the same
-# checks unconditionally. Install the bundle once with:
+# Local convenience, not the enforcer: CI's "architecture" job and the
+# fmt/clippy/test jobs run unconditionally. Install the bundle once with:
 #   cargo install --path tools/arch --locked
 # then `riff-arch check` runs the ast-grep fixtures, the source scan, and
 # cargo-strata. The heavy dependencies are feature-gated and never compiled
 # by a commit: if riff-arch is missing, individual tool installs are honored
 # as a fallback, and a missing tool is skipped with a note instead of aborting
 # the commit, matching the commit-msg hook's convention.
+#
+# The quality gates are scoped to the commit, not the workspace:
+#   fmt   — the changed `.rs` files only (rustfmt accepts paths directly)
+#   clippy — the crates the changed files belong to (cargo-delta `--modified`)
+#   test  — those crates plus their dependents (`--affected`)
+# cargo-delta is optional: without it the fmt step still runs (it needs no
+# cargo-delta), and clippy/test are skipped with a note. CI remains the gate.
 
 root=$(git rev-parse --show-toplevel)
 status=0
@@ -32,6 +40,45 @@ else
     else
         echo "pre-commit: cargo-strata not installed; skipping manifest/module boundaries (install: cargo install --path tools/arch --locked --features tool; ci.yml job 'architecture' is the real gate)"
     fi
+fi
+
+# --- diff-scoped quality gates -------------------------------------------
+# The change set is everything staged for this commit plus the unstaged
+# working-tree edits (the same set cargo-delta snapshots). `HEAD` as the
+# base ref makes cargo-delta's merge-base HEAD, i.e. the working tree, and
+# `git diff HEAD` gives the matching tracked file list for the fmt step.
+
+rs_files=$(cd "$root" && {
+    git diff --name-only --diff-filter=ACMR HEAD -- '*.rs'
+    git ls-files --others --exclude-standard -- '*.rs'
+})
+if [ -n "$rs_files" ]; then
+    if command -v rustfmt >/dev/null 2>&1; then
+        # Paths are relative to the repo root; `cargo fmt` resolves them there.
+        if ! (cd "$root" && cargo fmt -- --check $rs_files); then
+            echo "pre-commit: rustfmt found diffs in the changed files (run: cargo fmt)"
+            status=1
+        fi
+    else
+        echo "pre-commit: rustfmt not installed; skipping fmt check (ci.yml runs 'cargo fmt --check')"
+    fi
+fi
+
+if command -v cargo-delta >/dev/null 2>&1; then
+    modified=$(cd "$root" && cargo delta impact --base-ref HEAD -f cargo-args --modified)
+    affected=$(cd "$root" && cargo delta impact --base-ref HEAD -f cargo-args --affected)
+    if [ -n "$modified" ]; then
+        if ! (cd "$root" && cargo clippy $modified --all-targets -- -D warnings); then
+            status=1
+        fi
+    fi
+    if [ -n "$affected" ]; then
+        if ! (cd "$root" && cargo test $affected); then
+            status=1
+        fi
+    fi
+else
+    echo "pre-commit: cargo-delta not installed; skipping clippy/test on changed crates (install: cargo install cargo-delta; ci.yml runs clippy/test unconditionally)"
 fi
 
 exit "$status"

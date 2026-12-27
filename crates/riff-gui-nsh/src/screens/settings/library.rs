@@ -28,7 +28,53 @@ use crate::theme::motion::MotionWash;
 use crate::theme::tokens;
 use crate::theme::type_roles::TypeRole;
 
-use super::{action_row, danger_row, primary_row, section, setting_row, status_line, switch};
+use riff_backend::app::state::LoadProfile;
+
+use super::{
+    action_row, choice_card, danger_row, primary_row, section, setting_row, status_line, switch,
+};
+
+/// The Background load card: the profile that caps background scans and
+/// analysis — Light, Balanced (the default), High, or Full. The card's copy
+/// states the one promise the profile makes: it never limits playback.
+fn load_card(model: Stored<UiModel>, state: UiState) -> AnyElement {
+    let selected = move || {
+        let _ = state.settings.get();
+        model.with(|m| m.rt.library.lock_or_recover().load_prefs.profile)
+    };
+    let choose = move |profile: LoadProfile| {
+        move || {
+            model.with(|m| {
+                m.rt.library.lock_or_recover().load_prefs.profile = profile;
+            });
+        }
+    };
+    choice_card(
+        state,
+        "settings-load-profile",
+        "Background load",
+        "Caps scans and analysis only — playback is never limited.",
+        LoadProfile::ALL.map(|profile| {
+            (
+                profile_label(profile),
+                selected() == profile,
+                Box::new(choose(profile)) as Box<dyn Fn()>,
+            )
+        }),
+    )
+    .into_element()
+}
+
+/// The one-word name each Background load option reads as, matching the
+/// spec's vocabulary.
+fn profile_label(profile: LoadProfile) -> &'static str {
+    match profile {
+        LoadProfile::Light => "Light",
+        LoadProfile::Balanced => "Balanced",
+        LoadProfile::High => "High",
+        LoadProfile::Full => "Full",
+    }
+}
 
 /// The page.
 pub fn page(model: Stored<UiModel>, state: UiState) -> AnyElement {
@@ -46,6 +92,7 @@ pub fn page(model: Stored<UiModel>, state: UiState) -> AnyElement {
                 last_scan_row(state).into_element(),
             ],
         ))
+        .child(load_card(model, state))
         .child(section(
             state,
             "settings-library-data",

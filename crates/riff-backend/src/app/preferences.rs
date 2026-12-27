@@ -30,9 +30,12 @@ use riff_playback::app::state::{PlaybackSession, ReplayGainMode};
 use riff_playback::app::transport::Transport;
 
 use crate::app::MutexExt;
-use crate::app::state::{AppearanceMode, FidelityPrefs, LibrarySession, PassPrefs, ScanPrefs};
+use crate::app::state::{
+    AppearanceMode, FidelityPrefs, LibrarySession, LoadPrefs, PassPrefs, ScanPrefs,
+};
 use crate::app::store::{Settings, SettingsStore};
 use crate::domain::RepeatMode;
+use riff_library::domain::load::LoadProfile;
 
 /// The window's frame as the frontend reports it, riding the scalar row's
 /// window columns: the normal-mode position and size in screen points, and
@@ -164,6 +167,12 @@ impl Preferences {
             session.fidelity_prefs = FidelityPrefs {
                 analyze_after_scan: settings.scalars.fidelity_pass_after_scan,
             };
+            // An unknown stored code reads as Balanced, the default — a
+            // hand-edited store can never put background work in a profile
+            // the policy has no ceiling for.
+            session.load_prefs = LoadPrefs {
+                profile: LoadProfile::from_store_code(settings.scalars.load_profile),
+            };
             // Seed the snapshot from the freshly hydrated sessions so the
             // first frame-end commit is a no-op.
             scalar_settings(&playback_snapshot, &session, window)
@@ -250,6 +259,7 @@ fn scalar_settings(
         replaygain_pass_track: library.pass_prefs.track_values,
         replaygain_pass_album: library.pass_prefs.album_values,
         fidelity_pass_after_scan: library.fidelity_prefs.analyze_after_scan,
+        load_profile: library.load_prefs.profile.store_code(),
         window_x: window.x,
         window_y: window.y,
         window_width: window.width,

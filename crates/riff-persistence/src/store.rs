@@ -182,6 +182,11 @@ pub struct ScalarSettings {
     /// The frontend parses and normalizes it; this row keeps the opaque
     /// persisted string and defaults to Properties.
     pub right_tool_active: String,
+    /// The Background load profile, encoded as an integer so this crate
+    /// stays dependency-free exactly like `repeat_mode` above: `0` = Light,
+    /// `1` = Balanced (the default), `2` = High, `3` = Full. Unknown stored
+    /// values read as Balanced on the session side.
+    pub load_profile: i64,
 }
 
 impl Default for ScalarSettings {
@@ -220,6 +225,7 @@ impl Default for ScalarSettings {
             left_tool_open: true,
             properties_open: false,
             right_tool_active: DEFAULT_RIGHT_TOOL_ACTIVE.to_owned(),
+            load_profile: 1,
         }
     }
 }

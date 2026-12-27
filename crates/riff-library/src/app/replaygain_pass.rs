@@ -803,22 +803,23 @@ mod tests {
     use super::*;
     use crate::app::errors::LibraryError;
     use crate::app::store::{FullScanSummary, ReplayGainWrite, SmartPlaylistTree, StoreError};
-    use crate::app::work_budget::LoadProfile;
+    use crate::app::work_budget::{LoadProfile, LoadSample};
     use crate::test_support::{AlwaysAvailable, FnRootAvailability};
+    use crossbeam_channel::{Receiver, Sender, unbounded};
     use riff_persistence::playlist::PlaylistId;
     use riff_persistence::test_support::{StubLibraryMutationStore, StubLibraryQueryStore};
     use riff_persistence::track::TrackMetadata;
     use std::collections::HashSet;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     // --- Fakes ------------------------------------------------------------------
 
     /// The fake library behind the query port: tracks by id, album
     /// memberships, and the flat id list, shared with the test for seeding
     /// and assertions.
-    #[derive(Default)]
+    #[derive(Default, Clone)]
     struct FakeLibrary {
         tracks: Vec<Track>,
         albums: HashMap<(String, String), Vec<String>>,
@@ -907,6 +908,10 @@ mod tests {
     struct FakeMutations {
         batches: Mutex<Vec<Vec<Track>>>,
         fail: AtomicBool,
+        /// A token cancelled once the first batch commits, so a test can
+        /// interrupt a commit loop at the next member boundary. Deliberately
+        /// public within the test module for direct arming.
+        cancel_after_commit: Mutex<Option<CancelToken>>,
         noop: StubLibraryMutationStore,
     }
 
@@ -915,6 +920,7 @@ mod tests {
             Self {
                 batches: Mutex::new(Vec::new()),
                 fail: AtomicBool::new(false),
+                cancel_after_commit: Mutex::new(None),
                 noop: StubLibraryMutationStore::default(),
             }
         }
@@ -955,6 +961,9 @@ mod tests {
 
         fn apply_replaygain_batch(&mut self, tracks: &[Track]) -> Result<usize, StoreError> {
             self.batches.lock().unwrap().push(tracks.to_vec());
+            if let Some(token) = self.cancel_after_commit.lock().unwrap().take() {
+                token.cancel();
+            }
             if self.fail.load(Ordering::Relaxed) {
                 return Err(StoreError::InvalidOperation("store is dead".to_string()));
             }
@@ -1118,6 +1127,223 @@ mod tests {
     /// permit, so the parallel pass behaves serially for exact-count tests.
     fn serial_budget() -> WorkBudget {
         WorkBudget::with_cores(LoadProfile::Light, 1)
+    }
+
+    /// A deterministic parallel budget: `cores` logical cores and as many
+    /// background permits under the Full profile.
+    fn parallel_budget(cores: usize) -> WorkBudget {
+        WorkBudget::with_cores(LoadProfile::Full, cores)
+    }
+
+    /// A budget whose background pool has zero permits (the Light profile
+    /// under maximum pressure), while the interactive reserve stays untouched.
+    fn zero_permit_budget() -> WorkBudget {
+        let budget = WorkBudget::with_cores(LoadProfile::Light, 4);
+        budget.set_sample(LoadSample::new(1.0, 1.0, 1.0));
+        budget
+    }
+
+    /// One gated path's signalling ends: the test waits for entry, releases
+    /// the analyzer, and waits for completion.
+    struct PathGate {
+        entered: Sender<()>,
+        release: Receiver<()>,
+        finished: Sender<()>,
+    }
+
+    /// The test side of the gates in a [`GatedAnalyzer`].
+    struct GateParts {
+        entered: HashMap<String, Receiver<()>>,
+        release: HashMap<String, Sender<()>>,
+        finished: HashMap<String, Receiver<()>>,
+    }
+
+    impl GateParts {
+        fn wait_entered(&self, path: &str) {
+            wait_signal(
+                self.entered.get(path).expect("known entered gate"),
+                path,
+                "entered",
+            );
+        }
+
+        fn wait_finished(&self, path: &str) {
+            wait_signal(
+                self.finished.get(path).expect("known finished gate"),
+                path,
+                "finished",
+            );
+        }
+
+        fn release(&self, path: &str) {
+            self.release
+                .get(path)
+                .expect("known release gate")
+                .send(())
+                .expect("gate receiver is still waiting");
+        }
+
+        fn has_entered(&self, path: &str) -> bool {
+            self.entered
+                .get(path)
+                .expect("known entered gate")
+                .try_recv()
+                .is_ok()
+        }
+
+        /// A panic guard that releases every gate on unwind, so a failed
+        /// assertion cannot leave a worker blocked and hang the test.
+        fn release_guard(&self) -> ReleaseGuard<'_> {
+            ReleaseGuard(self)
+        }
+    }
+
+    struct ReleaseGuard<'a>(&'a GateParts);
+
+    impl Drop for ReleaseGuard<'_> {
+        fn drop(&mut self) {
+            for sender in self.0.release.values() {
+                let _ = sender.send(());
+            }
+        }
+    }
+
+    fn wait_signal(receiver: &Receiver<()>, path: &str, what: &str) {
+        receiver
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap_or_else(|_| panic!("{path} never {what} in the analyzer"));
+    }
+
+    /// A gated analyzer: canned per-path measurements and failures, call
+    /// recording, and a one-shot per-path gate. A gated path announces its
+    /// entry, blocks until the test releases that exact path, then announces
+    /// its completion, so out-of-order completion is deterministic. Peak
+    /// concurrent calls are recorded for permit-limit assertions.
+    struct GatedAnalyzer {
+        canned: HashMap<String, TrackLoudness>,
+        fail: HashSet<String>,
+        gates: Mutex<HashMap<String, PathGate>>,
+        current: AtomicUsize,
+        peak: Arc<AtomicUsize>,
+    }
+
+    impl GatedAnalyzer {
+        fn peak_handle(&self) -> Arc<AtomicUsize> {
+            Arc::clone(&self.peak)
+        }
+    }
+
+    fn gated_analyzer(
+        canned: HashMap<String, TrackLoudness>,
+        paths: &[&str],
+    ) -> (GatedAnalyzer, GateParts) {
+        let mut gates: HashMap<String, PathGate> = HashMap::new();
+        let mut entered: HashMap<String, Receiver<()>> = HashMap::new();
+        let mut release: HashMap<String, Sender<()>> = HashMap::new();
+        let mut finished: HashMap<String, Receiver<()>> = HashMap::new();
+        for path in paths {
+            let (entered_tx, entered_rx) = unbounded();
+            let (release_tx, release_rx) = unbounded();
+            let (finished_tx, finished_rx) = unbounded();
+            gates.insert(
+                (*path).to_string(),
+                PathGate {
+                    entered: entered_tx,
+                    release: release_rx,
+                    finished: finished_tx,
+                },
+            );
+            entered.insert((*path).to_string(), entered_rx);
+            release.insert((*path).to_string(), release_tx);
+            finished.insert((*path).to_string(), finished_rx);
+        }
+        (
+            GatedAnalyzer {
+                canned,
+                fail: HashSet::new(),
+                gates: Mutex::new(gates),
+                current: AtomicUsize::new(0),
+                peak: Arc::new(AtomicUsize::new(0)),
+            },
+            GateParts {
+                entered,
+                release,
+                finished,
+            },
+        )
+    }
+
+    impl LoudnessAnalyzer for GatedAnalyzer {
+        fn measure_track(&self, path: &std::path::Path) -> Result<TrackLoudness, LibraryError> {
+            let key = path.to_string_lossy().to_string();
+            let now = self.current.fetch_add(1, Ordering::SeqCst) + 1;
+            let _ = self.peak.fetch_max(now, Ordering::SeqCst);
+            let gate = self.gates.lock().unwrap().remove(&key);
+            if let Some(gate) = gate {
+                let _ = gate.entered.send(());
+                let _ = gate.release.recv();
+                let _ = gate.finished.send(());
+            }
+            let outcome = if self.fail.contains(&key) {
+                Err(LibraryError::Loudness("measurement failed".to_string()))
+            } else {
+                Ok(self.canned.get(&key).copied().unwrap_or(TrackLoudness {
+                    track_gain_db: -6.0,
+                    track_peak: 0.5,
+                }))
+            };
+            self.current.fetch_sub(1, Ordering::SeqCst);
+            outcome
+        }
+    }
+
+    /// The wired pass over a gated analyzer, keeping the mutation recorder
+    /// for assertions.
+    fn wire_gated(
+        library: FakeLibrary,
+        analyzer: GatedAnalyzer,
+        root_availability: Arc<dyn RootAvailability>,
+    ) -> (ReplayGainPass, Arc<Mutex<FakeMutations>>) {
+        let mutations = Arc::new(Mutex::new(FakeMutations::new()));
+        let pass = ReplayGainPass::new(
+            Arc::new(analyzer),
+            Box::new(library.stub()),
+            Box::new(mutations.clone()),
+            root_availability,
+        );
+        (pass, mutations)
+    }
+
+    /// The stored metadata of every committed row, grouped by durable batch
+    /// and in commit order — enough to compare parallel and serial outcomes
+    /// exactly, including album aggregate values.
+    type CommittedRows = Vec<Vec<(String, TrackMetadata)>>;
+
+    fn committed_rows(batches: &[Vec<Track>]) -> CommittedRows {
+        batches
+            .iter()
+            .map(|batch| {
+                batch
+                    .iter()
+                    .map(|track| (track.id.0.clone(), track.metadata.clone()))
+                    .collect()
+            })
+            .collect()
+    }
+
+    fn committed_summary(mutations: &Arc<Mutex<FakeMutations>>) -> CommittedRows {
+        let batches = mutations.lock().unwrap().committed();
+        committed_rows(&batches)
+    }
+
+    /// Poll `condition` until it holds, failing the test after a bounded
+    /// wait instead of hanging it.
+    fn wait_until(mut condition: impl FnMut() -> bool, message: &str) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !condition() {
+            assert!(Instant::now() < deadline, "{message}");
+            std::thread::sleep(Duration::from_millis(2));
+        }
     }
 
     // --- Targeted Track command ---------------------------------------------------
@@ -1999,5 +2225,835 @@ mod tests {
             "four background Tracks plus the interleaved Track"
         );
         assert!(committed.iter().any(|track| track.id.0 == "music/b1.flac"));
+    }
+
+    // --- Parallel execution, budget, and cancellation --------------------------------
+
+    /// Out-of-order parallel analysis commits in original work-list order and
+    /// produces the same stored Track values, album aggregates, report counts,
+    /// and monotonic progress as the serial control run on the same library.
+    #[test]
+    fn parallel_library_wide_matches_the_serial_outcome_when_tracks_finish_out_of_order() {
+        let (mut library, mut canned) = fixture();
+        canned.insert("music/a1.flac".to_string(), loudness(-8.9689, 0.5));
+        canned.insert("music/a2.flac".to_string(), loudness(-2.9691, 0.25));
+        canned.insert("music/a3.flac".to_string(), loudness(-11.5, 0.6));
+        canned.insert("music/b1.flac".to_string(), loudness(-5.0, 0.4));
+        library.tracks[1].duration = Some(Duration::from_secs(1));
+        library.tracks[2].duration = Some(Duration::from_secs(3));
+        let command = PassCommand::LibraryWide {
+            track_values: true,
+            album_values: true,
+            force: false,
+        };
+
+        let mut control = wire(library.clone(), FakeAnalyzer::new(canned.clone()));
+        let mut control_progress = Vec::new();
+        let control_report = control.pass.run(
+            &command,
+            &CancelToken::new(),
+            &serial_budget(),
+            &mut |done, total| control_progress.push((done, total)),
+        );
+        let control_rows = committed_summary(&control.mutations);
+
+        let (analyzer, gates) = gated_analyzer(canned, &["music/a1.flac", "music/a2.flac"]);
+        let (mut pass, mutations) = wire_gated(library, analyzer, Arc::new(AlwaysAvailable));
+        let budget = parallel_budget(4);
+        let cancel = CancelToken::new();
+        let (report, progress) = std::thread::scope(|scope| {
+            let _release_guard = gates.release_guard();
+            let handle = scope.spawn(|| {
+                let mut progress = Vec::new();
+                let report = pass.run(&command, &cancel, &budget, &mut |done, total| {
+                    progress.push((done, total));
+                });
+                (report, progress)
+            });
+            gates.wait_entered("music/a1.flac");
+            gates.wait_entered("music/a2.flac");
+            // Track 2 finishes while Track 1 is still held in the analyzer.
+            gates.release("music/a2.flac");
+            gates.wait_finished("music/a2.flac");
+            gates.release("music/a1.flac");
+            handle.join().expect("the parallel pass ends cleanly")
+        });
+
+        assert_eq!(report, control_report);
+        assert!(!report.cancelled);
+        assert_eq!(
+            report.measured, 8,
+            "four track pairs plus Album A's three and Album B's one album pair"
+        );
+        assert_eq!(progress, control_progress);
+        assert_eq!(progress.first(), Some(&(0, 4)));
+        assert_eq!(progress.last(), Some(&(4, 4)));
+        assert!(
+            progress.windows(2).all(|window| window[0].0 <= window[1].0),
+            "progress is monotonic: {progress:?}"
+        );
+        assert_eq!(
+            committed_summary(&mutations),
+            control_rows,
+            "batch boundaries, commit order, track values, and album aggregates match the serial path"
+        );
+        let committed = mutations.lock().unwrap().committed_flat();
+        let ids: Vec<&str> = committed.iter().map(|row| row.id.0.as_str()).collect();
+        assert_eq!(
+            ids,
+            vec![
+                "music/a1.flac",
+                "music/a2.flac",
+                "music/a3.flac",
+                "music/b1.flac",
+                "music/a1.flac",
+                "music/a2.flac",
+                "music/a3.flac",
+                "music/b1.flac",
+            ],
+            "track pairs commit first in work-list order, then the album rewrites"
+        );
+        let a1_album = committed
+            .iter()
+            .find(|row| row.id.0 == "music/a1.flac" && row.metadata.replaygain_album_gain.is_some())
+            .expect("a1 carries the Album A aggregate");
+        assert!(
+            a1_album.metadata.replaygain_album_gain.unwrap().is_finite(),
+            "the album aggregate is finite"
+        );
+    }
+
+    /// Out-of-order failure occupies its slot without blocking later items:
+    /// stored batches stay in original work-list order, in tens plus the
+    /// final partial batch, exactly as the serial control run.
+    #[test]
+    fn parallel_library_wide_keeps_batch_order_and_continues_past_a_failed_track() {
+        let mut library = FakeLibrary::default();
+        for i in 0..12 {
+            library
+                .tracks
+                .push(track(&format!("music/t{i:02}.flac"), None));
+        }
+        let command = PassCommand::LibraryWide {
+            track_values: true,
+            album_values: false,
+            force: false,
+        };
+        let mut control_analyzer = FakeAnalyzer::new(HashMap::new());
+        control_analyzer.fail.insert("music/t03.flac".to_string());
+        let mut control = wire(library.clone(), control_analyzer);
+        let mut control_progress = Vec::new();
+        let control_report = control.pass.run(
+            &command,
+            &CancelToken::new(),
+            &serial_budget(),
+            &mut |done, total| control_progress.push((done, total)),
+        );
+        let control_rows = committed_summary(&control.mutations);
+        assert_eq!(control_report.measured, 11);
+        assert_eq!(control_report.failed, 1);
+
+        let (mut analyzer, gates) =
+            gated_analyzer(HashMap::new(), &["music/t01.flac", "music/t03.flac"]);
+        analyzer.fail.insert("music/t03.flac".to_string());
+        let (mut pass, mutations) = wire_gated(library, analyzer, Arc::new(AlwaysAvailable));
+        let budget = parallel_budget(4);
+        let cancel = CancelToken::new();
+        let (report, progress) = std::thread::scope(|scope| {
+            let _release_guard = gates.release_guard();
+            let handle = scope.spawn(|| {
+                let mut progress = Vec::new();
+                let report = pass.run(&command, &cancel, &budget, &mut |done, total| {
+                    progress.push((done, total));
+                });
+                (report, progress)
+            });
+            gates.wait_entered("music/t01.flac");
+            gates.wait_entered("music/t03.flac");
+            // The failure settles before the earlier Track and before the
+            // later Tracks; it must still hold its slot without blocking them.
+            gates.release("music/t03.flac");
+            gates.wait_finished("music/t03.flac");
+            gates.release("music/t01.flac");
+            handle.join().expect("the parallel pass ends cleanly")
+        });
+
+        assert_eq!(report, control_report);
+        assert_eq!(progress, control_progress);
+        assert!(
+            report
+                .first_failure
+                .as_deref()
+                .is_some_and(|reason| reason.contains("measurement failed")),
+            "the failed Track carries its reason"
+        );
+        let batches = mutations.lock().unwrap().committed();
+        let sizes: Vec<usize> = batches.iter().map(std::vec::Vec::len).collect();
+        assert_eq!(
+            sizes,
+            vec![10, 1],
+            "ten-Track batches plus the final partial batch"
+        );
+        let ids: Vec<String> = batches
+            .iter()
+            .flatten()
+            .map(|row| row.id.0.clone())
+            .collect();
+        assert_eq!(
+            ids,
+            (0..12)
+                .filter(|i| *i != 3)
+                .map(|i| format!("music/t{i:02}.flac"))
+                .collect::<Vec<_>>(),
+            "rows commit in original work-list order with the failed item skipped in place"
+        );
+        assert_eq!(committed_summary(&mutations), control_rows);
+    }
+
+    /// An Album aggregate command analyzes its members in parallel within the
+    /// background permit limit, then commits the same album pair to every
+    /// member as the serial control run, even when members finish out of
+    /// order.
+    #[test]
+    fn parallel_album_aggregate_command_matches_the_serial_outcome() {
+        let (mut library, mut canned) = fixture();
+        canned.insert("music/a1.flac".to_string(), loudness(-8.9689, 0.5));
+        canned.insert("music/a2.flac".to_string(), loudness(-2.9691, 0.25));
+        canned.insert("music/a3.flac".to_string(), loudness(-8.9689, 0.5));
+        library.tracks[1].duration = Some(Duration::from_secs(1));
+        let command = PassCommand::AlbumAggregate {
+            album_artist: "Artist A".to_string(),
+            album_title: "Album A".to_string(),
+        };
+
+        let mut control = wire(library.clone(), FakeAnalyzer::new(canned.clone()));
+        let mut control_progress = Vec::new();
+        let control_report = control.pass.run(
+            &command,
+            &CancelToken::new(),
+            &serial_budget(),
+            &mut |done, total| control_progress.push((done, total)),
+        );
+        let control_rows = committed_summary(&control.mutations);
+
+        let (analyzer, gates) =
+            gated_analyzer(canned, &["music/a1.flac", "music/a2.flac", "music/a3.flac"]);
+        let peak = analyzer.peak_handle();
+        let (mut pass, mutations) = wire_gated(library, analyzer, Arc::new(AlwaysAvailable));
+        let budget = parallel_budget(2);
+        assert_eq!(budget.background_limit(), 2, "two background permits");
+        let cancel = CancelToken::new();
+        let (report, progress, third_started_early) = std::thread::scope(|scope| {
+            let _release_guard = gates.release_guard();
+            let handle = scope.spawn(|| {
+                let mut progress = Vec::new();
+                let report = pass.run(&command, &cancel, &budget, &mut |done, total| {
+                    progress.push((done, total));
+                });
+                (report, progress)
+            });
+            gates.wait_entered("music/a1.flac");
+            gates.wait_entered("music/a2.flac");
+            let third_started_early = gates.has_entered("music/a3.flac");
+            // Out-of-order completions: a2 finishes, freeing a permit for a3,
+            // and a3 finishes before a1 is released.
+            gates.release("music/a2.flac");
+            gates.wait_finished("music/a2.flac");
+            gates.wait_entered("music/a3.flac");
+            gates.release("music/a3.flac");
+            gates.wait_finished("music/a3.flac");
+            gates.release("music/a1.flac");
+            let (report, progress) = handle.join().expect("the parallel pass ends cleanly");
+            (report, progress, third_started_early)
+        });
+
+        assert!(
+            !third_started_early,
+            "the third member waits for one of the two background permits"
+        );
+        assert_eq!(report, control_report);
+        assert_eq!(report.measured, 3);
+        assert_eq!(progress, control_progress);
+        assert_eq!(
+            peak.load(Ordering::SeqCst),
+            2,
+            "analysis ran up to the permit limit and never beyond it"
+        );
+        assert_eq!(committed_summary(&mutations), control_rows);
+        let committed = mutations.lock().unwrap().committed_flat();
+        assert_eq!(committed.len(), 3);
+        for row in &committed {
+            assert_eq!(row.metadata.replaygain_track_gain, None);
+            assert!(
+                (row.metadata.replaygain_album_gain.unwrap() - (-8.26)).abs() < 0.01,
+                "on {}",
+                row.id.0
+            );
+            assert!((row.metadata.replaygain_album_peak.unwrap() - 0.5).abs() < 1e-6);
+        }
+    }
+
+    /// An Album tracks command analyzes its members in parallel, then commits
+    /// each member's own pair in member order exactly as the serial run.
+    #[test]
+    fn parallel_album_tracks_command_matches_the_serial_outcome() {
+        let (library, canned) = fixture();
+        let command = PassCommand::AlbumTracks {
+            album_artist: "Artist A".to_string(),
+            album_title: "Album A".to_string(),
+        };
+
+        let mut control = wire(library.clone(), FakeAnalyzer::new(canned.clone()));
+        let mut control_progress = Vec::new();
+        let control_report = control.pass.run(
+            &command,
+            &CancelToken::new(),
+            &serial_budget(),
+            &mut |done, total| control_progress.push((done, total)),
+        );
+        let control_rows = committed_summary(&control.mutations);
+
+        let (analyzer, gates) =
+            gated_analyzer(canned, &["music/a1.flac", "music/a2.flac", "music/a3.flac"]);
+        let (mut pass, mutations) = wire_gated(library, analyzer, Arc::new(AlwaysAvailable));
+        let budget = parallel_budget(4);
+        let cancel = CancelToken::new();
+        let (report, progress) = std::thread::scope(|scope| {
+            let _release_guard = gates.release_guard();
+            let handle = scope.spawn(|| {
+                let mut progress = Vec::new();
+                let report = pass.run(&command, &cancel, &budget, &mut |done, total| {
+                    progress.push((done, total));
+                });
+                (report, progress)
+            });
+            gates.wait_entered("music/a1.flac");
+            gates.wait_entered("music/a2.flac");
+            gates.wait_entered("music/a3.flac");
+            // Finish in reverse work-list order.
+            gates.release("music/a3.flac");
+            gates.wait_finished("music/a3.flac");
+            gates.release("music/a2.flac");
+            gates.wait_finished("music/a2.flac");
+            gates.release("music/a1.flac");
+            handle.join().expect("the parallel pass ends cleanly")
+        });
+
+        assert_eq!(report, control_report);
+        assert_eq!(report.measured, 3);
+        assert_eq!(progress, control_progress);
+        assert_eq!(committed_summary(&mutations), control_rows);
+        let committed = mutations.lock().unwrap().committed_flat();
+        assert_eq!(
+            committed
+                .iter()
+                .map(|row| row.id.0.as_str())
+                .collect::<Vec<_>>(),
+            vec!["music/a1.flac", "music/a2.flac", "music/a3.flac"],
+            "members commit in member order despite out-of-order analysis"
+        );
+        for row in &committed {
+            assert_eq!(row.metadata.replaygain_track_gain, Some(-6.0));
+            assert_eq!(row.metadata.replaygain_album_gain, None);
+        }
+    }
+
+    /// Album recomputation under parallel measurement matches the serial
+    /// outcome: unavailable members are filtered, non-finite stored values
+    /// are excluded from the energy weighting, and a stored finite member
+    /// still contributes to its Album's aggregate.
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn parallel_library_wide_album_aggregation_matches_the_serial_outcome() {
+        let mut library = FakeLibrary::default();
+        // Album A: a1 carries a foreign non-finite stored gain; a2 and a3
+        // are unmeasured; offline/a4 is a member under an unavailable path.
+        let mut a1 = track("music/a1.flac", Some(("Artist A", "Album A")));
+        a1.metadata.replaygain_track_gain = Some(f32::INFINITY);
+        a1.metadata.replaygain_track_peak = Some(0.0);
+        library.tracks.push(a1);
+        library
+            .tracks
+            .push(track("music/a2.flac", Some(("Artist A", "Album A"))));
+        let mut a3 = track("music/a3.flac", Some(("Artist A", "Album A")));
+        a3.duration = Some(Duration::from_secs(1));
+        library.tracks.push(a3);
+        // Album C: c1 was measured in an earlier pass; c2 is this pass's work.
+        let mut c1 = track("music/c1.flac", Some(("Artist C", "Album C")));
+        c1.metadata.replaygain_track_gain = Some(-8.9689);
+        c1.metadata.replaygain_track_peak = Some(0.5);
+        library.tracks.push(c1);
+        let mut c2 = track("music/c2.flac", Some(("Artist C", "Album C")));
+        c2.duration = Some(Duration::from_secs(1));
+        library.tracks.push(c2);
+        library
+            .tracks
+            .push(track("offline/a4.flac", Some(("Artist A", "Album A"))));
+        library.albums.insert(
+            ("Artist A".to_string(), "Album A".to_string()),
+            vec![
+                "music/a1.flac".to_string(),
+                "music/a2.flac".to_string(),
+                "music/a3.flac".to_string(),
+                "offline/a4.flac".to_string(),
+            ],
+        );
+        library.albums.insert(
+            ("Artist C".to_string(), "Album C".to_string()),
+            vec!["music/c1.flac".to_string(), "music/c2.flac".to_string()],
+        );
+        let mut canned = HashMap::new();
+        canned.insert("music/a2.flac".to_string(), loudness(-8.9689, 0.5));
+        canned.insert("music/a3.flac".to_string(), loudness(-2.9691, 0.25));
+        canned.insert("music/c2.flac".to_string(), loudness(-2.9691, 0.25));
+        let availability: Arc<dyn RootAvailability> =
+            Arc::new(FnRootAvailability::new(|path: &std::path::Path| {
+                !path.to_string_lossy().starts_with("offline/")
+            }));
+        let command = PassCommand::LibraryWide {
+            track_values: false,
+            album_values: true,
+            force: false,
+        };
+
+        let mut control = wire_with_availability(
+            library.clone(),
+            FakeAnalyzer::new(canned.clone()),
+            Arc::clone(&availability),
+        );
+        let mut control_progress = Vec::new();
+        let control_report = control.pass.run(
+            &command,
+            &CancelToken::new(),
+            &serial_budget(),
+            &mut |done, total| control_progress.push((done, total)),
+        );
+        let control_rows = committed_summary(&control.mutations);
+        assert_eq!(
+            control_report.skipped, 3,
+            "two already-measured Tracks and the unavailable member"
+        );
+        assert_eq!(control_report.failed, 0);
+
+        let (analyzer, gates) = gated_analyzer(canned, &["music/a2.flac", "music/c2.flac"]);
+        let (mut pass, mutations) = wire_gated(library, analyzer, Arc::clone(&availability));
+        let budget = parallel_budget(4);
+        let cancel = CancelToken::new();
+        let (report, progress) = std::thread::scope(|scope| {
+            let _release_guard = gates.release_guard();
+            let handle = scope.spawn(|| {
+                let mut progress = Vec::new();
+                let report = pass.run(&command, &cancel, &budget, &mut |done, total| {
+                    progress.push((done, total));
+                });
+                (report, progress)
+            });
+            gates.wait_entered("music/a2.flac");
+            gates.wait_entered("music/c2.flac");
+            gates.release("music/c2.flac");
+            gates.wait_finished("music/c2.flac");
+            gates.release("music/a2.flac");
+            handle.join().expect("the parallel pass ends cleanly")
+        });
+
+        assert_eq!(report, control_report);
+        assert_eq!(
+            report.measured, 5,
+            "Album A's three available members plus Album C's two"
+        );
+        assert_eq!(progress, control_progress);
+        assert_eq!(committed_summary(&mutations), control_rows);
+        let committed = mutations.lock().unwrap().committed_flat();
+        assert!(
+            !committed.iter().any(|row| row.id.0 == "offline/a4.flac"),
+            "an unavailable member is never measured or committed"
+        );
+        let a1_row = committed
+            .iter()
+            .find(|row| row.id.0 == "music/a1.flac")
+            .expect("a1 carries Album A's pair like every available member");
+        let album_gain = a1_row
+            .metadata
+            .replaygain_album_gain
+            .expect("the Album A pair is committed");
+        assert!(
+            album_gain.is_finite(),
+            "the stored non-finite gain is excluded; got {album_gain}"
+        );
+        assert!(
+            (album_gain - (-7.72)).abs() < 0.05,
+            "only a2 and a3 weigh into Album A; got {album_gain}"
+        );
+        let c1_row = committed
+            .iter()
+            .find(|row| row.id.0 == "music/c1.flac")
+            .expect("c1 carries Album C's pair");
+        assert_eq!(c1_row.metadata.replaygain_track_gain, Some(-8.9689));
+        let c_album = c1_row
+            .metadata
+            .replaygain_album_gain
+            .expect("the Album C pair is committed");
+        assert!(
+            (c_album - (-7.72)).abs() < 0.05,
+            "the stored c1 fact and the measured c2 combine; got {c_album}"
+        );
+    }
+
+    /// Cancelling a parallel library-wide pass keeps every committed batch,
+    /// flushes the settled in-flight results as the final partial batch, and
+    /// reports the existing cancelled shape.
+    #[test]
+    fn parallel_cancellation_keeps_committed_batches_and_the_settled_partial_batch() {
+        let mut library = FakeLibrary::default();
+        for i in 0..25 {
+            library
+                .tracks
+                .push(track(&format!("music/t{i:02}.flac"), None));
+        }
+        let gated_paths: Vec<String> = (10..25).map(|i| format!("music/t{i:02}.flac")).collect();
+        let gated_refs: Vec<&str> = gated_paths.iter().map(String::as_str).collect();
+        let (analyzer, gates) = gated_analyzer(HashMap::new(), &gated_refs);
+        let (mut pass, mutations) = wire_gated(library, analyzer, Arc::new(AlwaysAvailable));
+        let budget = parallel_budget(4);
+        let cancel = CancelToken::new();
+        let command = PassCommand::LibraryWide {
+            track_values: true,
+            album_values: false,
+            force: false,
+        };
+
+        let (report, progress) = std::thread::scope(|scope| {
+            let _release_guard = gates.release_guard();
+            let handle = scope.spawn(|| {
+                let mut progress = Vec::new();
+                let report = pass.run(&command, &cancel, &budget, &mut |done, total| {
+                    progress.push((done, total));
+                });
+                (report, progress)
+            });
+            // The first ten Tracks settle and commit as the first batch; all
+            // four workers then block on gated Tracks beyond it.
+            wait_until(
+                || mutations.lock().unwrap().committed().len() == 1,
+                "the first ten-Track batch never committed",
+            );
+            let mut gated_entries = 0usize;
+            wait_until(
+                || {
+                    gated_entries += gated_refs
+                        .iter()
+                        .filter(|path| {
+                            gates
+                                .entered
+                                .get(**path)
+                                .expect("known entered gate")
+                                .try_recv()
+                                .is_ok()
+                        })
+                        .count();
+                    gated_entries == 4
+                },
+                "four workers never reached the gated Tracks",
+            );
+            cancel.cancel();
+            for path in &gated_refs {
+                gates.release(path);
+            }
+            handle.join().expect("the cancelled pass ends cleanly")
+        });
+
+        assert!(report.cancelled);
+        assert_eq!(
+            report.measured, 14,
+            "the first batch plus the four settled in-flight Tracks"
+        );
+        assert_eq!(report.skipped, 0);
+        assert_eq!(report.failed, 0);
+        assert_eq!(report.first_failure, None);
+        assert_eq!(progress.first(), Some(&(0, 25)));
+        assert_eq!(progress.last(), Some(&(14, 25)));
+        assert!(
+            progress.windows(2).all(|window| window[0].0 <= window[1].0),
+            "progress is monotonic under cancellation: {progress:?}"
+        );
+        let batches = mutations.lock().unwrap().committed();
+        let sizes: Vec<usize> = batches.iter().map(std::vec::Vec::len).collect();
+        assert_eq!(
+            sizes,
+            vec![10, 4],
+            "committed batch plus final partial batch"
+        );
+        let ids: Vec<String> = batches
+            .iter()
+            .flatten()
+            .map(|row| row.id.0.clone())
+            .collect();
+        assert_eq!(
+            ids,
+            (0..14)
+                .map(|i| format!("music/t{i:02}.flac"))
+                .collect::<Vec<_>>(),
+            "every committed batch is an ordered prefix of the work list"
+        );
+    }
+
+    /// A library-wide pass analyzes up to the shared background permit limit
+    /// concurrently and never more: with two permits, two Tracks run and the
+    /// third waits for a released permit.
+    #[test]
+    fn parallel_library_wide_analysis_is_bounded_by_background_permits() {
+        let mut library = FakeLibrary::default();
+        for i in 0..6 {
+            library
+                .tracks
+                .push(track(&format!("music/t{i:02}.flac"), None));
+        }
+        let paths = [
+            "music/t00.flac",
+            "music/t01.flac",
+            "music/t02.flac",
+            "music/t03.flac",
+            "music/t04.flac",
+            "music/t05.flac",
+        ];
+        let (analyzer, gates) = gated_analyzer(HashMap::new(), &paths);
+        let peak = analyzer.peak_handle();
+        let (mut pass, mutations) = wire_gated(library, analyzer, Arc::new(AlwaysAvailable));
+        let budget = parallel_budget(2);
+        assert_eq!(budget.background_limit(), 2, "two background permits");
+        let cancel = CancelToken::new();
+        let command = PassCommand::LibraryWide {
+            track_values: true,
+            album_values: false,
+            force: false,
+        };
+
+        let (report, progress) = std::thread::scope(|scope| {
+            let _release_guard = gates.release_guard();
+            let handle = scope.spawn(|| {
+                let mut progress = Vec::new();
+                let report = pass.run(&command, &cancel, &budget, &mut |done, total| {
+                    progress.push((done, total));
+                });
+                (report, progress)
+            });
+            gates.wait_entered("music/t00.flac");
+            gates.wait_entered("music/t01.flac");
+            assert!(
+                !gates.has_entered("music/t02.flac"),
+                "the third Track waits for a background permit"
+            );
+            // One release lets the third Track enter while the second stays
+            // held, so two analyses are in flight and never more.
+            gates.release("music/t00.flac");
+            gates.wait_finished("music/t00.flac");
+            gates.wait_entered("music/t02.flac");
+            assert_eq!(
+                peak.load(Ordering::SeqCst),
+                2,
+                "peak analysis concurrency stays at the permit limit"
+            );
+            gates.release("music/t01.flac");
+            gates.release("music/t02.flac");
+            for path in &paths[3..] {
+                gates.release(path);
+            }
+            handle.join().expect("the parallel pass ends cleanly")
+        });
+
+        assert_eq!(report.measured, 6);
+        assert_eq!(report.failed, 0);
+        assert!(!report.cancelled);
+        assert_eq!(
+            peak.load(Ordering::SeqCst),
+            2,
+            "analysis ran concurrently and within two permits"
+        );
+        assert_eq!(progress.first(), Some(&(0, 6)));
+        assert_eq!(progress.last(), Some(&(6, 6)));
+        assert!(progress.windows(2).all(|window| window[0].0 <= window[1].0));
+        let batches = mutations.lock().unwrap().committed();
+        assert_eq!(batches.len(), 1, "six Tracks commit as one partial batch");
+        assert_eq!(batches[0].len(), 6);
+    }
+
+    /// A targeted Track command takes the interactive reserve even when the
+    /// background pool grants zero permits, and its progress stays its own.
+    #[test]
+    fn a_targeted_track_command_uses_the_interactive_reserve_with_zero_background_permits() {
+        let (library, canned) = fixture();
+        let mut wired = wire(library, FakeAnalyzer::new(canned));
+        let budget = zero_permit_budget();
+        assert_eq!(budget.background_limit(), 0);
+        let mut progress = Vec::new();
+        let report = wired.pass.run(
+            &PassCommand::Track(TrackId("music/a1.flac".to_string())),
+            &CancelToken::new(),
+            &budget,
+            &mut |done, total| progress.push((done, total)),
+        );
+
+        assert_eq!(report.measured, 1);
+        assert_eq!(report.failed, 0);
+        assert!(!report.cancelled);
+        assert_eq!(progress, vec![(0, 1), (1, 1)]);
+        let committed = wired.mutations.lock().unwrap().committed_flat();
+        assert_eq!(committed.len(), 1);
+        assert_eq!(committed[0].metadata.replaygain_album_gain, None);
+    }
+
+    /// An album command's commit phase stays in ordered ten-Track durable
+    /// batches and checks cancellation at each member boundary, keeping the
+    /// batch already committed.
+    #[test]
+    fn album_commands_keep_committed_batches_when_cancelled_between_members() {
+        for shape in ["tracks", "aggregate"] {
+            let mut library = FakeLibrary::default();
+            let members: Vec<String> = (0..15).map(|i| format!("music/a{i:02}.flac")).collect();
+            for path in &members {
+                library
+                    .tracks
+                    .push(track(path, Some(("Artist A", "Album A"))));
+            }
+            library.albums.insert(
+                ("Artist A".to_string(), "Album A".to_string()),
+                members.clone(),
+            );
+            let mut wired = wire(library, FakeAnalyzer::new(HashMap::new()));
+            let cancel = CancelToken::new();
+            *wired
+                .mutations
+                .lock()
+                .unwrap()
+                .cancel_after_commit
+                .lock()
+                .unwrap() = Some(cancel.clone());
+            let (album_artist, album_title) = ("Artist A".to_string(), "Album A".to_string());
+            let command = if shape == "tracks" {
+                PassCommand::AlbumTracks {
+                    album_artist,
+                    album_title,
+                }
+            } else {
+                PassCommand::AlbumAggregate {
+                    album_artist,
+                    album_title,
+                }
+            };
+            let mut progress = Vec::new();
+            let report = wired.pass.run(
+                &command,
+                &cancel,
+                &parallel_budget(4),
+                &mut |done, total| progress.push((done, total)),
+            );
+
+            assert!(
+                report.cancelled,
+                "{shape}: the pass reports its interruption"
+            );
+            assert_eq!(
+                report.measured, 10,
+                "{shape}: the first ten-member batch stays committed"
+            );
+            assert_eq!(report.failed, 0);
+            assert_eq!(progress.first(), Some(&(0, 15)));
+            assert_eq!(progress.last(), Some(&(15, 15)));
+            let batches = wired.mutations.lock().unwrap().committed();
+            assert_eq!(batches.len(), 1, "{shape}: only the full batch committed");
+            assert_eq!(batches[0].len(), 10);
+            assert_eq!(
+                batches[0]
+                    .iter()
+                    .map(|row| row.id.0.clone())
+                    .collect::<Vec<_>>(),
+                members[..10].to_vec(),
+                "{shape}: members commit in work-list order"
+            );
+            for row in &batches[0] {
+                if shape == "tracks" {
+                    assert_eq!(row.metadata.replaygain_track_gain, Some(-6.0));
+                    assert_eq!(row.metadata.replaygain_album_gain, None);
+                } else {
+                    assert_eq!(row.metadata.replaygain_track_gain, None);
+                    assert!((row.metadata.replaygain_album_gain.unwrap() - (-6.0)).abs() < 0.01);
+                }
+            }
+        }
+    }
+
+    /// A targeted Track command yielded during a running Album aggregate
+    /// command commits only its own track pair — never an album aggregate —
+    /// and leaves the background pass's progress and counts untouched.
+    #[test]
+    fn an_interleaved_targeted_track_leaves_an_album_aggregate_pass_untouched() {
+        let (library, canned) = fixture();
+        let mut wired = wire(library, FakeAnalyzer::new(canned));
+        let budget = parallel_budget(4);
+        let mut background_progress = Vec::new();
+        let mut interleaved: Option<PassReport> = None;
+        let mut hook = |pass: &mut ReplayGainPass, _pause: &WorkPause| {
+            if interleaved.is_none() {
+                interleaved = Some(pass.run_track_interactive(
+                    &TrackId("music/b1.flac".to_string()),
+                    &CancelToken::new(),
+                    &budget,
+                    None,
+                ));
+            }
+        };
+        let report = wired.pass.run_with_boundary(
+            &PassCommand::AlbumAggregate {
+                album_artist: "Artist A".to_string(),
+                album_title: "Album A".to_string(),
+            },
+            &CancelToken::new(),
+            &budget,
+            &mut |done, total| background_progress.push((done, total)),
+            &mut hook,
+        );
+
+        let interleaved = interleaved.expect("the boundary hook ran");
+        assert_eq!(interleaved.measured, 1);
+        assert_eq!(interleaved.failed, 0);
+        assert!(!interleaved.cancelled);
+        assert_eq!(
+            report.measured, 3,
+            "Album A's three members commit the album pair"
+        );
+        assert_eq!(report.failed, 0);
+        assert_eq!(background_progress.first(), Some(&(0, 3)));
+        assert_eq!(background_progress.last(), Some(&(3, 3)));
+        assert!(
+            background_progress
+                .windows(2)
+                .all(|window| window[0].0 <= window[1].0),
+            "the interleaved command adds no background progress: {background_progress:?}"
+        );
+        let committed = wired.mutations.lock().unwrap().committed_flat();
+        let b1_rows: Vec<&Track> = committed
+            .iter()
+            .filter(|row| row.id.0 == "music/b1.flac")
+            .collect();
+        assert_eq!(b1_rows.len(), 1, "the interleaved Track commits once");
+        assert_eq!(b1_rows[0].metadata.replaygain_track_gain, Some(-6.0));
+        assert_eq!(
+            b1_rows[0].metadata.replaygain_album_gain, None,
+            "a targeted Track never touches the album aggregate"
+        );
+        assert_eq!(b1_rows[0].metadata.replaygain_album_peak, None);
+        let album_a_rows: Vec<&Track> = committed
+            .iter()
+            .filter(|row| row.id.0.starts_with("music/a"))
+            .collect();
+        assert_eq!(album_a_rows.len(), 3);
+        for row in album_a_rows {
+            assert_eq!(row.metadata.replaygain_track_gain, None);
+            assert!(
+                (row.metadata.replaygain_album_gain.unwrap() - (-6.0)).abs() < 0.01,
+                "on {}",
+                row.id.0
+            );
+        }
     }
 }

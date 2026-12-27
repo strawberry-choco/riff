@@ -18,6 +18,12 @@
 //! with their own single mutation sites (`save_library_path_records` /
 //! `save_watch_states`), not part of the scalar diff.
 //!
+//! The Background load profile is the one scalar with a live consequence
+//! beyond the store: after a successful save, a changed profile is published
+//! to the attached load coordinator so the shared budget follows it
+//! immediately. A failed save publishes nothing and leaves the previous live
+//! profile in place until a later frame commits the change.
+//!
 //! The enum↔store-code maps (`RepeatMode` ↔ 0/1/2, the appearance mode ↔
 //! 0–4, the scan-pref fields) live here beside their [`ScalarSettings`]
 //! semantics, so this module is the only place that knows both the session
@@ -30,6 +36,7 @@ use riff_playback::app::state::{PlaybackSession, ReplayGainMode};
 use riff_playback::app::transport::Transport;
 
 use crate::app::MutexExt;
+use crate::app::load_coordinator::LoadCoordinator;
 use crate::app::state::{
     AppearanceMode, FidelityPrefs, LibrarySession, LoadPrefs, PassPrefs, ScanPrefs,
 };
@@ -75,6 +82,10 @@ pub struct Preferences {
     /// every diff-commit — the sessions know nothing of the window, so this
     /// handle is the one place the row's geometry columns come from.
     window: WindowGeometry,
+    /// The live load coordinator the Background load profile is published to
+    /// after a successful scalar save. Attached by the Composition Root; a
+    /// handle that was never attached simply skips publishing.
+    load_coordinator: Option<LoadCoordinator>,
 }
 
 impl Preferences {
@@ -180,6 +191,7 @@ impl Preferences {
         Self {
             last_committed,
             window,
+            load_coordinator: None,
         }
     }
 
@@ -198,10 +210,27 @@ impl Preferences {
         self.window = geometry;
     }
 
+    /// Attach the live load coordinator the Background load profile is
+    /// published to.
+    ///
+    /// The Composition Root seeds the shared budget and coordinator from the
+    /// persisted profile before workers start, then attaches the coordinator
+    /// once hydration has landed the same profile in the session. From then
+    /// on [`Self::commit_if_changed`] publishes a changed profile to it only
+    /// after the scalar row saves.
+    pub fn attach_load_coordinator(&mut self, coordinator: LoadCoordinator) {
+        self.load_coordinator = Some(coordinator);
+    }
+
     /// Frame end: build the scalar row from the two sessions via the one
     /// canonical builder and save it only when it differs from the
     /// last-committed snapshot. A failed save warns and leaves the snapshot
     /// untouched, so the change stays pending and retries on a later frame.
+    ///
+    /// After a successful save, a changed Background load profile is
+    /// published to the attached load coordinator so the live budget follows
+    /// the persisted row immediately. A failed save publishes nothing: the
+    /// previous live profile stands until a later frame commits the change.
     pub fn commit_if_changed(
         &mut self,
         playback: &PlaybackSession,
@@ -215,6 +244,11 @@ impl Preferences {
         if let Err(e) = store.save_scalars(&scalars) {
             tracing::warn!("Failed to save settings: {e}");
             return;
+        }
+        if scalars.load_profile != self.last_committed.load_profile
+            && let Some(coordinator) = &self.load_coordinator
+        {
+            coordinator.set_profile(LoadProfile::from_store_code(scalars.load_profile));
         }
         self.last_committed = scalars;
     }

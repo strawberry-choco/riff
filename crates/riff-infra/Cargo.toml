@@ -64,6 +64,14 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png"]
 # File system scanning
 walkdir = "3"
 
+# System load observation (CPU usage, memory, per-disk byte counters) for the
+# `LoadMonitor` adapter. Only the `system` (CPU + memory) and `disk`
+# (per-disk byte counters) features are needed.
+sysinfo = { version = "0.40", default-features = false, features = [
+    "system",
+    "disk",
+] }
+
 # SQLite Application Store
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 

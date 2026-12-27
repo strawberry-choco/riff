@@ -37,6 +37,7 @@ use riff_infra::media::{
     FileThumbnailCache, ImageCoverLoader, LoftyMetadataReader, LoftyMetadataWriter,
 };
 use riff_infra::store::{SqliteStore, StorePlaybackLibrary};
+use riff_infra::system::SystemLoadMonitor;
 use riff_persistence::errors::StoreError;
 use riff_persistence::store::{LibraryMutationStore, PlaylistStore, ScanOptions, SettingsStore};
 use riff_persistence::thumbnail::ThumbnailCache;
@@ -44,6 +45,8 @@ use riff_persistence::thumbnail::ThumbnailCache;
 use riff_library::app::cover_service::{CoverPolicy, CoverService};
 use riff_library::app::decode_lane::DecodeLane;
 use riff_library::app::scan_service::{ScanService, Scans};
+use riff_library::app::work_budget::WorkBudget;
+use riff_library::domain::load::LoadProfile;
 use riff_library::infra::ports::{RootAvailability, VolumeObserver};
 
 use riff_playback::app::playback_coordinator::PlaybackCoordinator;
@@ -57,6 +60,9 @@ use crate::app::fidelity_inspect_service::{FidelityInspectHandle, FidelityInspec
 use crate::app::fidelity_service::{FidelityPassService, FidelityService, FidelityServicePorts};
 use crate::app::fingerprint_service::{FingerprintService, FingerprintServicePorts, Fingerprints};
 use crate::app::library_paths::{LibraryRootAvailability, apply_and_persist_volume_snapshot};
+use crate::app::load_coordinator::{
+    LOAD_TICK_INTERVAL, LoadCoordinator, spawn_load_monitor_worker,
+};
 use crate::app::pass_service::{PassService, PassServicePorts, PassWorkerLevers};
 use crate::app::preferences::Preferences;
 use crate::app::relocation_service::{
@@ -89,6 +95,12 @@ pub struct AppRuntime {
     /// the time `spawn` returns. The frontend diff-commits through this
     /// handle at frame end; it never hydrates.
     pub preferences: Preferences,
+    /// The one shared background-work budget: seeded from the persisted
+    /// Background load profile before any worker thread starts, lowered
+    /// under system pressure by the load coordinator's monitor worker, and
+    /// updated immediately when a saved Settings change publishes a new
+    /// profile. The background services take their permits from it.
+    pub work_budget: WorkBudget,
     /// The Library Scan port (`Box<dyn Scans>`), injected boxed into the UI;
     /// the session's Library Path module holds its own clone of the concrete
     /// front end, installed inside `spawn`.
@@ -176,6 +188,12 @@ pub struct RuntimeLifecycle {
     /// The relocation worker thread cell (preview reads and commit
     /// transactions run off the UI thread).
     relocation: WorkerCell,
+    /// The load monitor worker thread cell: samples CPU, memory, and disk
+    /// I/O pressure on the fixed tick and feeds the smoothed sample to the
+    /// shared work budget. Its stop lever is raised in shutdown; the worker
+    /// holds no channel and no session lock, so it exits within one short
+    /// sleep slice.
+    load_monitor: WorkerCell,
     /// The scan worker's cancel flag. Held as its own clone rather than
     /// reached through `Scans::cancel`, so shutdown does not depend on a
     /// front-end handle the UI may already have moved or dropped.
@@ -271,7 +289,9 @@ impl RuntimeLifecycle {
     ///    so that loop exits without needing a flag of its own. The clear's
     ///    lock is released before any join.
     /// 5. Join, in dependency order: the audio engine first, because its exit
-    ///    is what disconnects the coordinator's update channel.
+    ///    is what disconnects the coordinator's update channel. The load
+    ///    monitor is joined last: it holds no channel and no session lock,
+    ///    and its stop lever ends it within one poll slice.
     ///
     /// A second call is a no-op: every handle has already been taken.
     pub fn shutdown(&mut self) {
@@ -285,6 +305,7 @@ impl RuntimeLifecycle {
         self.fidelity_inspect.raise_stop();
         self.volume_poll.raise_stop();
         self.relocation.raise_stop();
+        self.load_monitor.raise_stop();
 
         self.scan_cancel.store(true, Ordering::Relaxed);
         // A pass in flight aborts at its next measurement boundary, keeping
@@ -311,6 +332,7 @@ impl RuntimeLifecycle {
         self.fidelity_inspect.join("Fidelity inspect worker");
         self.fs_forwarder.join("filesystem-event forwarder");
         self.relocation.join("relocation worker");
+        self.load_monitor.join("load monitor worker");
     }
 }
 
@@ -340,6 +362,33 @@ impl AppRuntime {
             fidelity_store,
             changes_rx,
         ) = open_application_store(store_path)?;
+
+        // Background load: the persisted profile seeds ONE shared WorkBudget
+        // and its LoadCoordinator here, BEFORE any worker thread starts.
+        // `Preferences::hydrate` runs late in this composition (the watcher
+        // install must precede it and the transports must exist), so the one
+        // fact the workers need at their first poll — the stored profile — is
+        // read from the same scalar row here. A read failure leaves the
+        // budget at the Balanced default, the same fallback hydrate applies,
+        // so background work starts rather than blocking.
+        //
+        // `work_budget` stays in scope for the service wiring that takes
+        // permits from it; `load_coordinator` is attached to Preferences after
+        // hydration (so a saved profile change reaches the budget) and handed
+        // to the monitor worker below (so the smoothed sample does too).
+        let hydrated_profile = settings_store.load_settings().map_or_else(
+            |e| {
+                tracing::warn!("Failed to read the Background load profile from the store: {e}");
+                LoadProfile::default()
+            },
+            |settings| LoadProfile::from_store_code(settings.scalars.load_profile),
+        );
+        let work_budget = WorkBudget::new(hydrated_profile);
+        let load_coordinator = LoadCoordinator::new(
+            work_budget.clone(),
+            Arc::new(SystemLoadMonitor::new()),
+            hydrated_profile,
+        );
 
         // The UI's `Box<dyn Transport>` and the tray's transport are
         // `ChannelTransport`s over the same command channel; a dispatch is one
@@ -560,8 +609,26 @@ impl AppRuntime {
         // whether a frame has been drawn. Splitting the two halves across here
         // and the frontend would hand the seam back to the caller, which is the
         // leak this placement exists to close.
-        let preferences =
+        let mut preferences =
             Preferences::hydrate(&playback, &library, &settings_store, ui_transport.as_ref());
+
+        // Attach the hydrated Preferences to the live load coordinator so a
+        // successful frame-end commit of a changed Background load profile
+        // reaches the shared budget immediately. The coordinator was seeded
+        // from the same stored row before any worker started, so this is the
+        // publish edge, not a second seed.
+        preferences.attach_load_coordinator(load_coordinator.clone());
+
+        // The load monitor worker: samples CPU, memory, and disk I/O pressure
+        // through the production adapter on the fixed tick and feeds the
+        // smoothed sample to the shared work budget. It holds no session lock
+        // and no channel; shutdown raises `load_monitor_stop` and joins it.
+        let load_monitor_stop = Arc::new(AtomicBool::new(false));
+        let load_monitor_thread = spawn_load_monitor_worker(
+            load_coordinator,
+            Arc::clone(&load_monitor_stop),
+            LOAD_TICK_INTERVAL,
+        );
 
         // Launch availability pass: hydration evaluated the restored Library
         // Paths against an empty snapshot (Local path existence only); the
@@ -616,6 +683,7 @@ impl AppRuntime {
             ui_transport,
             tray_transport,
             preferences,
+            work_budget,
             scans: Box::new(scans),
             volume_observer,
             quit_flag,
@@ -646,6 +714,7 @@ impl AppRuntime {
             fs_forwarder: WorkerCell::new(None, fs_forwarder),
             volume_poll: WorkerCell::new(Some(volume_stop), volume_poll),
             relocation: WorkerCell::new(Some(relocation_stop), relocation_thread),
+            load_monitor: WorkerCell::new(Some(load_monitor_stop), load_monitor_thread),
             scan_cancel,
             pass_cancel,
             fingerprint_cancel,

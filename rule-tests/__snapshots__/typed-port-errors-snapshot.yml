@@ -1,0 +1,233 @@
+id: typed-port-errors
+snapshots:
+  ? |
+    pub trait AudioOutput: Send {
+        fn start(&mut self) -> ::std::string::String;
+    }
+  : labels:
+    - source: fn start(&mut self) -> ::std::string::String;
+      style: primary
+      start: 34
+      end: 79
+    - source: |-
+        pub trait AudioOutput: Send {
+            fn start(&mut self) -> ::std::string::String;
+        }
+      style: secondary
+      start: 0
+      end: 81
+    - source: |-
+        {
+            fn start(&mut self) -> ::std::string::String;
+        }
+      style: secondary
+      start: 28
+      end: 81
+  ? |
+    pub trait AudioOutput: Send {
+        fn start(&mut self) -> Result<(), std::string::String>;
+    }
+  : labels:
+    - source: fn start(&mut self) -> Result<(), std::string::String>;
+      style: primary
+      start: 34
+      end: 89
+    - source: |-
+        pub trait AudioOutput: Send {
+            fn start(&mut self) -> Result<(), std::string::String>;
+        }
+      style: secondary
+      start: 0
+      end: 91
+    - source: |-
+        {
+            fn start(&mut self) -> Result<(), std::string::String>;
+        }
+      style: secondary
+      start: 28
+      end: 91
+  ? |
+    pub trait AudioOutput: Send {
+        fn start(&mut self, format: AudioFormatInfo) -> std::result::Result<(), String>;
+    }
+  : labels:
+    - source: 'fn start(&mut self, format: AudioFormatInfo) -> std::result::Result<(), String>;'
+      style: primary
+      start: 34
+      end: 114
+    - source: |-
+        pub trait AudioOutput: Send {
+            fn start(&mut self, format: AudioFormatInfo) -> std::result::Result<(), String>;
+        }
+      style: secondary
+      start: 0
+      end: 116
+    - source: |-
+        {
+            fn start(&mut self, format: AudioFormatInfo) -> std::result::Result<(), String>;
+        }
+      style: secondary
+      start: 28
+      end: 116
+  ? |
+    pub trait Decoder: Sized {
+        fn next(&mut self) -> Result<(), String>
+        where
+            Self: Sized;
+    }
+  : labels:
+    - source: |-
+        fn next(&mut self) -> Result<(), String>
+            where
+                Self: Sized;
+      style: primary
+      start: 31
+      end: 102
+    - source: |-
+        pub trait Decoder: Sized {
+            fn next(&mut self) -> Result<(), String>
+            where
+                Self: Sized;
+        }
+      style: secondary
+      start: 0
+      end: 104
+    - source: |-
+        {
+            fn next(&mut self) -> Result<(), String>
+            where
+                Self: Sized;
+        }
+      style: secondary
+      start: 25
+      end: 104
+  ? |
+    pub trait MetadataReader: Send + Sync {
+        fn read_all(&self, path: &str) -> Result<String, String>;
+    }
+  : labels:
+    - source: 'fn read_all(&self, path: &str) -> Result<String, String>;'
+      style: primary
+      start: 44
+      end: 101
+    - source: |-
+        pub trait MetadataReader: Send + Sync {
+            fn read_all(&self, path: &str) -> Result<String, String>;
+        }
+      style: secondary
+      start: 0
+      end: 103
+    - source: |-
+        {
+            fn read_all(&self, path: &str) -> Result<String, String>;
+        }
+      style: secondary
+      start: 38
+      end: 103
+  ? |
+    pub trait MetadataReader: Send + Sync {
+        fn read_all(&self, path: &str) -> String;
+    }
+  : labels:
+    - source: 'fn read_all(&self, path: &str) -> String;'
+      style: primary
+      start: 44
+      end: 85
+    - source: |-
+        pub trait MetadataReader: Send + Sync {
+            fn read_all(&self, path: &str) -> String;
+        }
+      style: secondary
+      start: 0
+      end: 87
+    - source: |-
+        {
+            fn read_all(&self, path: &str) -> String;
+        }
+      style: secondary
+      start: 38
+      end: 87
+  ? |
+    pub trait MetadataReader: Send + Sync {
+        fn read_for_scan(&self, path: &str) -> Result<String, String> {
+            self.read_all(path)
+        }
+    }
+  : labels:
+    - source: |-
+        fn read_for_scan(&self, path: &str) -> Result<String, String> {
+                self.read_all(path)
+            }
+      style: primary
+      start: 44
+      end: 141
+    - source: |-
+        pub trait MetadataReader: Send + Sync {
+            fn read_for_scan(&self, path: &str) -> Result<String, String> {
+                self.read_all(path)
+            }
+        }
+      style: secondary
+      start: 0
+      end: 143
+    - source: |-
+        {
+            fn read_for_scan(&self, path: &str) -> Result<String, String> {
+                self.read_all(path)
+            }
+        }
+      style: secondary
+      start: 38
+      end: 143
+  ? |
+    pub trait MetadataReader: Send + Sync {
+        fn read_for_scan(&self, path: &str) -> String {
+            String::new()
+        }
+    }
+  : labels:
+    - source: |-
+        fn read_for_scan(&self, path: &str) -> String {
+                String::new()
+            }
+      style: primary
+      start: 44
+      end: 119
+    - source: |-
+        pub trait MetadataReader: Send + Sync {
+            fn read_for_scan(&self, path: &str) -> String {
+                String::new()
+            }
+        }
+      style: secondary
+      start: 0
+      end: 121
+    - source: |-
+        {
+            fn read_for_scan(&self, path: &str) -> String {
+                String::new()
+            }
+        }
+      style: secondary
+      start: 38
+      end: 121
+  ? |
+    use std::result::Result as R;
+    pub trait Decoder {
+        fn next(&mut self) -> R<(), String>;
+    }
+  : labels:
+    - source: use std::result::Result as R;
+      style: primary
+      start: 0
+      end: 29
+  ? |
+    use std::string::String as ErrStr;
+    pub trait Decoder {
+        fn next(&mut self) -> Result<(), ErrStr>;
+    }
+  : labels:
+    - source: use std::string::String as ErrStr;
+      style: primary
+      start: 0
+      end: 34

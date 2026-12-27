@@ -1,0 +1,42 @@
+# The UI never blocks the engine thread: no blocking channel receive, no
+# sleep, and no direct filesystem access in the frontend crate outside
+# `main.rs` (which resolves the store path before the window opens) and the
+# `platform/` module (the OS adapter leaf). Screens and the bridge reach I/O
+# through the backend or the platform wrappers.
+#
+# The ban is anchored at the import root for `std::fs` / `std::thread`, so a
+# renamed import (`use std::fs as fsys;`, `use std::thread as t;`) is caught on
+# the import line; qualified paths and bare `thread::sleep` are matched
+# directly.
+id: no-blocking-ui
+language: Rust
+severity: error
+message: the UI never blocks — no .recv(), thread::sleep or std::fs outside main.rs and platform/
+note: |
+  docs/technical/threading-model.md: the UI only ever performs non-blocking
+  polls; it never blocks the render thread on a channel receive, a sleep or a
+  filesystem call. I/O belongs to the backend workers or the platform/ module,
+  and channel reads poll with `try_recv()`.
+files:
+  - "crates/riff-gui-nsh/src/**"
+ignores:
+  - "crates/riff-gui-nsh/src/main.rs"
+  - "crates/riff-gui-nsh/src/platform/**"
+rule:
+  any:
+    # blocking receive
+    - pattern: $X.recv()
+    # sleep, unqualified or fully qualified
+    - pattern: thread::sleep($$$A)
+    - pattern: std::thread::sleep($$$A)
+    - pattern: std::thread::$X
+    # import root, any form (`use std::fs;`, `use std::fs as fsys;`,
+    # `use std::fs::File;`, `use std::thread;`, `use std::thread::sleep as nap;`)
+    - all:
+        - kind: use_declaration
+        - regex: '^(pub(\(crate\))?\s+)?use std::(fs|thread)\b'
+    - all:
+        - kind: extern_crate_declaration
+        - regex: '^extern crate (std|core)::(fs|thread)\b'
+    # qualified calls without an import
+    - pattern: std::fs::$X

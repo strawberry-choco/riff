@@ -1,0 +1,66 @@
+id: no-print-or-stub-macros
+snapshots:
+  fn f() { core::todo!(); }:
+    labels:
+    - source: core::todo!()
+      style: primary
+      start: 9
+      end: 22
+  fn f() { eprintln!("x"); }:
+    labels:
+    - source: eprintln!("x")
+      style: primary
+      start: 9
+      end: 23
+  fn f() { let _ = dbg!(1); }:
+    labels:
+    - source: dbg!(1)
+      style: primary
+      start: 17
+      end: 24
+  fn f() { println!("x"); }:
+    labels:
+    - source: println!("x")
+      style: primary
+      start: 9
+      end: 22
+  fn f() { std::dbg!(1); }:
+    labels:
+    - source: std::dbg!(1)
+      style: primary
+      start: 9
+      end: 21
+  fn f() { std::println!("x"); }:
+    labels:
+    - source: std::println!("x")
+      style: primary
+      start: 9
+      end: 27
+  fn f() { todo!(); }:
+    labels:
+    - source: todo!()
+      style: primary
+      start: 9
+      end: 16
+  fn f() { unimplemented!("later"); }:
+    labels:
+    - source: unimplemented!("later")
+      style: primary
+      start: 9
+      end: 32
+  ? |
+    use std::eprintln as say;
+    fn f() { say!("x"); }
+  : labels:
+    - source: use std::eprintln as say;
+      style: primary
+      start: 0
+      end: 25
+  ? |
+    use std::println as p;
+    fn f() { p!("x"); }
+  : labels:
+    - source: use std::println as p;
+      style: primary
+      start: 0
+      end: 22

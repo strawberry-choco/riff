@@ -1,0 +1,43 @@
+id: no-blocking-ui
+valid:
+  # non-blocking poll is the rule's allowed shape
+  - |
+    fn f(rx: &crossbeam_channel::Receiver<i32>) {
+        let _ = rx.try_recv();
+    }
+  # pure path and tracing work do not block
+  - |
+    use std::path::PathBuf;
+    fn f() { let _ = PathBuf::from("x"); tracing::info!("ok"); }
+  # platform wrappers are the one allowed filesystem seam
+  - |
+    use crate::platform::library_paths;
+    fn f() { let _ = library_paths::resolve("x"); }
+invalid:
+  # blocking receive on the UI thread
+  - |
+    fn f(rx: &crossbeam_channel::Receiver<i32>) {
+        let _ = rx.recv();
+    }
+  # sleep without an import
+  - "fn f(d: std::time::Duration) { thread::sleep(d); }"
+  # fully qualified sleep
+  - "fn f(d: std::time::Duration) { std::thread::sleep(d); }"
+  # THE ALIAS EVASION: renamed thread module — caught at the import line
+  - |
+    use std::thread as t;
+    fn f(d: std::time::Duration) { t::sleep(d); }
+  # renamed sleep import
+  - |
+    use std::thread::sleep as nap;
+    fn f(d: std::time::Duration) { nap(d); }
+  # plain filesystem import
+  - "use std::fs;"
+  # renamed filesystem import
+  - |
+    use std::fs as fsys;
+    fn f() { let _ = fsys::read("x"); }
+  # deep import
+  - "use std::fs::File;"
+  # qualified filesystem call without an import
+  - "fn f() { let _ = std::fs::read_to_string(\"x\"); }"

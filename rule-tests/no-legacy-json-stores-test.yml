@@ -1,0 +1,22 @@
+id: no-legacy-json-stores
+valid:
+  # the Application Store is the only library database
+  - |
+    pub const STORE_FILE: &str = "riff.sqlite3";
+  # `.riff-library` is the legitimate collection marker, not a legacy store
+  - |
+    pub const COLLECTION_MARKER_FILE: &str = ".riff-library";
+  # a bare word that is not the retired filename
+  - |
+    fn f() { let _ = "playlists"; }
+invalid:
+  - "const CACHE: &str = \"library_cache.json\";"
+  - "const LISTS: &str = \"playlists.json\";"
+  # the literal inside a path expression
+  - |
+    fn f() { let _ = std::path::Path::new("library_cache.json"); }
+  # raw string literal
+  - "fn f() { let _ = r\"playlists.json\"; }"
+  # the filename embedded in a path literal
+  - |
+    fn f() { let _ = "/data/library/library_cache.json"; }

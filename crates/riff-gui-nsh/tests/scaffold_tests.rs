@@ -3,6 +3,13 @@
 //! root carries the theme file. Every assertion is over committed files and
 //! pure registry metadata — no engine, no window.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "integration tests assert by unwrap/expect/panic"
+)]
+
 use std::path::Path;
 
 use nsh_core::JsonValue;

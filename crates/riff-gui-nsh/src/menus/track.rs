@@ -22,7 +22,22 @@ use riff_backend::domain::{PlaylistId, TrackId};
 use crate::bridge::UiModel;
 use crate::components::track_row::select_track;
 use crate::model::TagEditTarget;
-use crate::shell::shortcuts::{ADD_TO_QUEUE, PLAY, PLAY_NEXT, QUEUE_PLAY, REMOVE};
+use crate::shell::shortcuts::{ADD_TO_QUEUE, PLAY, PLAY_NEXT, QUEUE_PLAY, REMOVE, Shortcut};
+
+/// Apply a shortcut row's menu keystroke when it names exactly one (a
+/// gesture or a multi-key row names none).
+trait MenuShortcut {
+    fn menu_shortcut(self, key: Shortcut) -> Self;
+}
+
+impl MenuShortcut for MenuItem {
+    fn menu_shortcut(self, key: Shortcut) -> Self {
+        match key.menu_keystroke() {
+            Some(keystroke) => self.shortcut(keystroke),
+            None => self,
+        }
+    }
+}
 
 use super::{add_to_playlist_items, playlist_choices};
 
@@ -58,17 +73,13 @@ pub fn track_menu_items(model: Stored<UiModel>, subject: &TrackMenuSubject) -> V
     let mut items = Vec::new();
     if subject.resolved {
         let id = subject.id.clone();
-        items.push(
-            MenuItem::new("Play")
-                .shortcut(PLAY.menu_keystroke())
-                .on_select({
-                    let id = id.clone();
-                    move || play(model, id.clone())
-                }),
-        );
+        items.push(MenuItem::new("Play").menu_shortcut(PLAY).on_select({
+            let id = id.clone();
+            move || play(model, id.clone())
+        }));
         items.push(
             MenuItem::new("Play Next")
-                .shortcut(PLAY_NEXT.menu_keystroke())
+                .menu_shortcut(PLAY_NEXT)
                 .on_select({
                     let id = id.clone();
                     move || play_next(model, id.clone())
@@ -76,7 +87,7 @@ pub fn track_menu_items(model: Stored<UiModel>, subject: &TrackMenuSubject) -> V
         );
         items.push(
             MenuItem::new("Add to Queue")
-                .shortcut(ADD_TO_QUEUE.menu_keystroke())
+                .menu_shortcut(ADD_TO_QUEUE)
                 .on_select({
                     let id = id.clone();
                     move || add_to_queue(model, id.clone())
@@ -176,7 +187,7 @@ fn playlist_entry_items(
     }
     items.push(
         MenuItem::new("Remove from Playlist")
-            .shortcut(REMOVE.menu_keystroke())
+            .menu_shortcut(REMOVE)
             .on_select({
                 let id = subject.id.clone();
                 move || remove_from_playlist(model, playlist.clone(), id.clone())
@@ -240,18 +251,18 @@ pub(crate) fn queue_menu_items(model: Stored<UiModel>, position: usize) -> Vec<M
     if let Some(id) = id {
         items.push(
             MenuItem::new("Play now")
-                .shortcut(QUEUE_PLAY.menu_keystroke())
+                .menu_shortcut(QUEUE_PLAY)
                 .on_select(move || play(model, id.clone())),
         );
     }
     items.push(
         MenuItem::new("Play next")
-            .shortcut(PLAY_NEXT.menu_keystroke())
+            .menu_shortcut(PLAY_NEXT)
             .on_select(move || promote_upcoming(model, position)),
     );
     items.push(
         MenuItem::new("Remove from queue")
-            .shortcut(REMOVE.menu_keystroke())
+            .menu_shortcut(REMOVE)
             .on_select(move || remove_upcoming(model, position)),
     );
     items

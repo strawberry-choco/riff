@@ -693,11 +693,7 @@ pub fn stage_of(nav: &NavView) -> Option<StageKind> {
     if nav.open.is_some() || nav.view_mode != ViewMode::Library {
         return None;
     }
-    Some(
-        stage_plan_parts(nav.browse_mode, nav.library_section, &nav.browser_path)
-            .pop()
-            .expect("every stage plan names at least the section root"),
-    )
+    stage_plan_parts(nav.browse_mode, nav.library_section, &nav.browser_path).pop()
 }
 
 /// One entity row of a browse stage — the egui `BrowserItem`'s facts minus

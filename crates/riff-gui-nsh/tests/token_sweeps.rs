@@ -13,6 +13,13 @@
 //! Non-vacuous by construction: the classifiers are self-tested below, and
 //! the scan is asserted to have covered the non-store sources.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "integration tests assert by unwrap/expect/panic"
+)]
+
 use std::path::Path;
 
 /// True when a code line constructs or derives an nsh color instead of

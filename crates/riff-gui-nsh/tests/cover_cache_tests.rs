@@ -7,6 +7,13 @@
 //! a Cover is wanted at a box, is in flight, or has arrived, and those are
 //! facts about a cache key rather than about an image source.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "integration tests assert by unwrap/expect/panic"
+)]
+
 use riff_backend::app::cover_service::{ClearCacheOutcome, Covers};
 use riff_backend::app::traits::{DecodedCover, RequestedSize};
 use riff_backend::domain::TrackId;

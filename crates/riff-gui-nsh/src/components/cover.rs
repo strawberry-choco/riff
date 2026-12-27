@@ -98,13 +98,17 @@ pub fn tile_with(
     let hit = resolve.clone();
     when(move || hit().is_some(), {
         let resolve = resolve.clone();
-        move || {
-            let held = resolve();
-            let art = image(move || held.clone().expect("the branch only shows on a hit")).w_full();
-            match sizing {
-                Sizing::Fill => art.h_full().into_element(),
-                Sizing::Aspect => art.into_element(),
+        move || match resolve() {
+            Some(held) => {
+                let art = image(held).w_full();
+                match sizing {
+                    Sizing::Fill => art.h_full().into_element(),
+                    Sizing::Aspect => art.into_element(),
+                }
             }
+            // An eviction between the hit check and this branch paints the
+            // well rather than panicking.
+            None => paint_placeholder(palette, placeholder, sizing).into_element(),
         }
     })
     .otherwise(move || paint_placeholder(palette, placeholder, sizing))

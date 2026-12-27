@@ -1,6 +1,15 @@
 //! The riff frontend on nsh: the `riff` binary, the workspace's one frontend
 //! since the egui crates were deleted at N15 (ADR 0022).
 
+#![cfg_attr(
+    test,
+    allow(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        reason = "tests assert by unwrap/expect/panic"
+    )
+)]
 #![allow(
     clippy::large_types_passed_by_value,
     reason = "UiState is a Copy bundle of signal handles, not data; a reference would outlive every closure that renders from it"
@@ -46,13 +55,19 @@ const THEME_JSON: &str = include_str!("../theme.json");
 
 /// The design tokens the app renders with: `theme.json` over nsh's defaults.
 ///
-/// # Panics
-///
-/// When `theme.json` does not parse. The file is committed beside this crate
-/// and a scaffold test parses it, so a failure here is a mistake in the
-/// committed file, not runtime input.
+/// A `theme.json` that does not parse is logged and falls back to nsh's
+/// default tokens instead of panicking: the file is committed beside this
+/// crate and a scaffold test parses it, so a failure here is a mistake in
+/// the committed file, not runtime input.
+#[must_use]
 pub fn theme_tokens() -> Tokens {
-    nsh_base::tokens_of(Some(THEME_JSON)).expect("theme.json is committed and scaffold-tested")
+    match nsh_base::tokens_of(Some(THEME_JSON)) {
+        Ok(tokens) => tokens,
+        Err(e) => {
+            tracing::warn!("theme.json did not parse, using nsh defaults: {e}");
+            nsh_base::tokens_of(None).unwrap_or_default()
+        }
+    }
 }
 
 /// The Application Store this frontend opens: `riff.sqlite3` in the

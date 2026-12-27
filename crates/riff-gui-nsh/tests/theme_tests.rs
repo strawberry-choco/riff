@@ -4,6 +4,13 @@
 //! painting blank chrome. The rest pin the port against drift from the
 //! values the egui store ships.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "integration tests assert by unwrap/expect/panic"
+)]
+
 use nsh_core::color::{Hsla, rgba};
 use riff_gui_nsh::theme::icons::Icon;
 use riff_gui_nsh::theme::palette;

@@ -14,6 +14,15 @@
     windows_subsystem = "windows"
 )]
 #![forbid(unsafe_code)]
+#![cfg_attr(
+    test,
+    allow(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        reason = "tests assert by unwrap/expect/panic"
+    )
+)]
 
 #[cfg(target_os = "linux")]
 use nsh_platform_linux as platform;
@@ -24,7 +33,10 @@ use nsh_platform_windows as platform;
 
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 fn main() -> impl std::process::Termination {
-    color_eyre::install().expect("failed to install color_eyre");
+    if let Err(e) = color_eyre::install() {
+        tracing::error!("Fatal: cannot install the color_eyre error handler: {e}");
+        std::process::exit(1);
+    }
     // One logging install: `fmt::init()` already installs the `log` bridge
     // (tracing-subscriber's default `tracing-log` feature), so nsh's `log`
     // records reach the same subscriber. A second `LogTracer::init()` panics

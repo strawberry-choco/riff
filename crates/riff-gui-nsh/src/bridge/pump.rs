@@ -1251,12 +1251,9 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
     let query: &str = stage_query
         .as_deref()
         .unwrap_or_else(|| cache.stage.as_ref().map_or("", |held| held.query.as_str()));
-    let deepest = plan
-        .last()
-        .expect("every stage plan names at least the section root");
-    let total = match deepest {
-        StageKind::Flat => rt.session_views.track_count(query, track_sort),
-        StageKind::Tracks { .. } => {
+    let total = match plan.last() {
+        Some(StageKind::Flat) => rt.session_views.track_count(query, track_sort),
+        Some(deepest @ StageKind::Tracks { .. }) => {
             // The album listing's rows are the stage's display copy; a
             // Library mutation must refresh them alongside the window, or
             // the rows' fallback read serves the pre-mutation handles.

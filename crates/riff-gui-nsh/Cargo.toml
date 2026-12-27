@@ -85,5 +85,20 @@ nsh-platform-macos.workspace = true
 [target.'cfg(target_os = "windows")'.dependencies]
 nsh-platform-windows.workspace = true
 
-[lints]
-workspace = true
+# Mirrors the workspace lints (Cargo forbids mixing `workspace = true` with
+# crate overrides) plus the frontend panic lints: the GUI must not panic on a
+# recoverable error. Test code is exempted at the crate roots and test files.
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+nursery = { level = "allow", priority = -1 }
+needless_pass_by_value = "allow"
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+must_use_candidate = "allow"
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+
+[lints.rustdoc]
+private_intra_doc_links = "allow"

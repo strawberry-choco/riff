@@ -39,8 +39,11 @@ pub(crate) use drag::cancel_drag;
 /// 4 px first.
 pub(crate) fn rail(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl IntoElement {
     let palette = state.palette;
-    let tab_count =
-        f32::from(u8::try_from(LeftTab::ALL.len()).expect("the left rail holds six tabs"));
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "six tabs are exactly representable in f32"
+    )]
+    let tab_count = LeftTab::ALL.len() as f32;
     let label_sum: f32 = LeftTab::ALL
         .iter()
         .map(|tab| crate::theme::type_roles::label_strong_width(tab.label()).ceil())

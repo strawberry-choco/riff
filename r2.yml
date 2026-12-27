@@ -1,0 +1,10 @@
+id: probe2
+language: Rust
+severity: error
+message: probe2
+rule:
+  any:
+    - pattern: std::thread::spawn($$$A)
+    - pattern: thread::spawn($$$A)
+    - pattern: std::thread::Builder
+    - pattern: thread::Builder

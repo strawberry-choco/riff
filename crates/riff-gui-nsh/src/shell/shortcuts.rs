@@ -59,11 +59,11 @@ pub(crate) struct Shortcut {
 }
 
 impl Shortcut {
-    /// The keystroke a menu item shows for this row. Only rows that are one
-    /// binding have one; a menu never labels an item with a gesture.
-    pub(crate) fn menu_keystroke(self) -> &'static str {
+    /// The keystroke a menu item shows for this row, when it names exactly
+    /// one: a gesture or a row naming several keys has none, and a menu never
+    /// labels an item with it.
+    pub(crate) fn menu_keystroke(self) -> Option<&'static str> {
         self.keystroke
-            .expect("a menu-labelled shortcut is one keystroke")
     }
 }
 

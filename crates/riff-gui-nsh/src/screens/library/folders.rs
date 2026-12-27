@@ -438,13 +438,21 @@ fn folder_glyph(
     let hit = resolve.clone();
     when(move || hit().is_some(), {
         let resolve = resolve.clone();
-        move || {
-            let held = resolve();
-            image(move || held.clone().expect("the branch only shows on a hit"))
+        move || match resolve() {
+            Some(held) => image(held)
                 .w(px(tokens::ROW_COVER))
                 .h(px(tokens::ROW_COVER))
                 .object_fit(nsh_core::ResizeMode::Cover)
                 .test_id("folder-cover-image")
+                .into_element(),
+            // An eviction between the hit check and this branch keeps the
+            // folder glyph rather than panicking.
+            None => icon(
+                if open { Icon::FolderOpen } else { Icon::Folder },
+                tokens::ROW_COVER,
+                move || palette.get().ink_2,
+            )
+            .into_element(),
         }
     })
     .otherwise(move || {

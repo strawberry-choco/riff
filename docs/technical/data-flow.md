@@ -57,10 +57,14 @@ Scanning is triggered from the settings view and runs entirely on the serial sca
 User clicks "Scan" (or "Scan All") in the settings view (riff-gui/src/ui/settings.rs)
   -> UI marks the path Scanning in LibrarySession and requests the scan through
      the Scans seam (ScanService::request in riff-library)
-  -> Library scan worker thread (composition.rs) picks the request up
+  -> Library scan coordinator thread (composition.rs) starts one root job with
+     its own child CancelToken (a child of the scan service token in the root
+     CancelToken tree); each root job takes background permits from the shared
+     WorkBudget
   -> AudioFileScanner (riff-infra/src/filesystem/scanner.rs) walks the directory
-     tree with walkdir and returns all audio file paths
-     (honoring the AtomicBool cancel flag shared with the service)
+     tree with walkdir and returns all audio file paths; each top-level
+     directory-walk chunk acquires one background permit and observes the
+     root's CancelToken (and the worker stop lever) while waiting
    -> The store freshness filter keeps paths whose metadata is already current
         (one indexed lookup per path through the LibraryQueryStore); if the
         check errors, the path is scanned anyway (fail-open)
@@ -90,7 +94,7 @@ User clicks "Scan" (or "Scan All") in the settings view (riff-gui/src/ui/setting
      renders the refreshed views
 ```
 
-A cancellation request sets the shared cancel flag, which the scanner checks between chunks; the service keeps every already-committed batch (an interrupted scan never rolls back committed work). If a commit fails, the outcome stream reports the failure and the path status is reset. Neither a cancellation nor a failure stamps the metadata version. The scan worker never touches the session structs: it reads the store through the query port and commits through the mutation port.
+A cancellation request cancels the root's child `CancelToken` (cancel-all cancels every active root token; shutdown cancels the root token, cascading to the service and every root), which the scanner's chunk permit waits and boundaries observe; the service keeps every already-committed batch (an interrupted scan never rolls back committed work). If a commit fails, the outcome stream reports the failure and the path status is reset. Neither a cancellation nor a failure stamps the metadata version. The scan worker never touches the session structs: it reads the store through the query port and commits through the mutation port.
 
 Root availability gates the same flow. Before dispatching an automatic watcher rescan the service consults `RootAvailability` (a root whose Library Path is unavailable, relocation-pending or conflicting is skipped silently), and a manual scan of an unavailable root reports `Library Path unavailable: <path>` instead of walking an absent mount or succeeding with zero files. The worker rechecks the root before each durable batch, so an unplug during a scan fails at the next check rather than committing a stale partial batch. ReplayGain, Fingerprint and Fidelity passes consult the same `RootAvailability` adapter and skip unavailable roots' Tracks without reporting analysis failures; their catalog rows stay visible.
 
@@ -322,8 +326,9 @@ The listener presses "Clear analysis data" on one Library Path row in Settings
   -> Library (screens/settings/library.rs) -> Fingerprints::submit(
      FingerprintCommand::ClearAnalysis { root })
   -> The command travels the Fingerprint worker's serial channel; submitting a
-     clear also raises the shared cancel flag, so a pass in flight returns at
-     its next Track or candidate-batch boundary and keeps its committed batches
+     clear also cancels the pass run's child CancelToken, so a pass in flight
+     returns at its next Track or candidate-batch boundary and keeps its
+     committed batches
   -> The worker drains queued commands and serves a waiting clear first
      (moving a queued RunPass behind it), then runs the clear after any active
      pass has returned; a clear queued before a pass starts cannot be lost

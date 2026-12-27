@@ -15,8 +15,9 @@ use std::time::{Duration, Instant};
 
 use riff_backend::app::fingerprint_service::{
     CLEAR_VACUUM_BATCH_PAGES, ClearReport, FingerprintCommand, FingerprintService,
-    FingerprintServiceLevers, FingerprintServicePorts, Fingerprints,
+    FingerprintServicePorts, Fingerprints,
 };
+use riff_backend::app::pass_service::PassServiceLevers;
 use riff_infra::store::SqliteStore;
 use riff_library::app::cancel_token::CancelToken;
 use riff_library::app::errors::LibraryError;
@@ -182,7 +183,7 @@ fn a_clear_during_a_pass_cancels_the_pass_then_clears_only_its_root() {
             budget: WorkBudget::with_cores(LoadProfile::Light, 1),
             root_availability: Arc::new(riff_library::test_support::AlwaysAvailable),
         },
-        FingerprintServiceLevers::new(Arc::clone(&stop), progress, CancelToken::new()),
+        PassServiceLevers::new(Arc::clone(&stop), progress, CancelToken::new()),
     );
     let handle = thread::spawn(move || worker.run());
     service.submit(FingerprintCommand::RunPass);
@@ -260,7 +261,7 @@ fn clear_on_an_empty_root_reports_nothing_and_skips_maintenance() {
             budget: WorkBudget::with_cores(LoadProfile::Light, 1),
             root_availability: Arc::new(riff_library::test_support::AlwaysAvailable),
         },
-        FingerprintServiceLevers::new(Arc::clone(&stop), progress, CancelToken::new()),
+        PassServiceLevers::new(Arc::clone(&stop), progress, CancelToken::new()),
     );
     let handle = thread::spawn(move || worker.run());
     service.submit(FingerprintCommand::ClearAnalysis { root: root.clone() });
@@ -339,7 +340,7 @@ fn clear_bumps_generation_and_reclaims_in_bounded_batches_then_checkpoints() {
             budget: WorkBudget::with_cores(LoadProfile::Light, 1),
             root_availability: Arc::new(riff_library::test_support::AlwaysAvailable),
         },
-        FingerprintServiceLevers::new(Arc::clone(&stop), progress, CancelToken::new()),
+        PassServiceLevers::new(Arc::clone(&stop), progress, CancelToken::new()),
     );
     let handle = thread::spawn(move || worker.run());
     service.submit(FingerprintCommand::ClearAnalysis {

@@ -325,7 +325,7 @@ impl FingerprintPass {
             by_path.insert(row.path.0.as_str(), row);
         }
 
-        let planner = PassPlanner::with_token(
+        let planner = PassPlanner::new(
             self.queries.as_ref(),
             self.root_availability.as_ref(),
             cancel,
@@ -475,21 +475,19 @@ impl FingerprintPass {
             return report;
         }
         let decode_total = total;
-        // The match run is background work on this reused coordinator
-        // thread: request the live profile's class for the match phase only
-        // and restore the normal class afterwards.
-        let match_report = budget.run_with_thread_qos(|| {
-            match_pending(
-                self.fingerprinter.as_ref(),
-                self.fingerprint_queries.as_ref(),
-                self.fingerprint_mutations.as_mut(),
-                self.algorithm_version,
-                cancel,
-                &mut |match_done, match_total| {
-                    progress(decode_done + match_done, decode_total + match_total);
-                },
-            )
-        });
+        // Matching runs on the coordinator thread at the normal scheduling
+        // class: background QoS applies only to dedicated scoped background
+        // workers, never to a coordinator that also serves interactive work.
+        let match_report = match_pending(
+            self.fingerprinter.as_ref(),
+            self.fingerprint_queries.as_ref(),
+            self.fingerprint_mutations.as_mut(),
+            self.algorithm_version,
+            cancel,
+            &mut |match_done, match_total| {
+                progress(decode_done + match_done, decode_total + match_total);
+            },
+        );
         drop(match_permit);
         report.match_pending = match_report.pending_remaining;
         report.matched = match_report.matched;
@@ -529,16 +527,16 @@ impl FingerprintPass {
             drop(match_permit);
             return cancelled();
         }
-        let report = budget.run_with_thread_qos(|| {
-            match_pending(
-                self.fingerprinter.as_ref(),
-                self.fingerprint_queries.as_ref(),
-                self.fingerprint_mutations.as_mut(),
-                self.algorithm_version,
-                cancel,
-                &mut progress,
-            )
-        });
+        // Matching runs on the coordinator thread at the normal scheduling
+        // class; it takes one background permit but never background QoS.
+        let report = match_pending(
+            self.fingerprinter.as_ref(),
+            self.fingerprint_queries.as_ref(),
+            self.fingerprint_mutations.as_mut(),
+            self.algorithm_version,
+            cancel,
+            &mut progress,
+        );
         drop(match_permit);
         report
     }
@@ -695,7 +693,6 @@ mod tests {
     use crate::app::store::{DuplicateEdge, StoreGeneration};
     use crate::app::traits::TrackFingerprint;
     use crate::app::work_budget::{LoadProfile, LoadSample};
-    use crate::infra::ports::ThreadQosClass;
     use crate::test_support::{
         AlwaysAvailable, FnRootAvailability, RecordingThreadQos, sequence, track,
     };
@@ -1978,15 +1975,8 @@ mod tests {
     }
 
     #[test]
-    fn fingerprint_matching_requests_background_qos_and_restores_normal() {
-        let cases = [
-            (
-                LoadProfile::Light,
-                vec![ThreadQosClass::Background, ThreadQosClass::Normal],
-            ),
-            (LoadProfile::Full, vec![ThreadQosClass::Normal]),
-        ];
-        for (profile, expected) in cases {
+    fn fingerprint_matching_never_requests_background_qos_on_the_coordinator() {
+        for profile in [LoadProfile::Light, LoadProfile::Balanced, LoadProfile::High] {
             let ids = ["music/a.flac", "music/b.flac"];
             let mutations = SharedMutations::new();
             let mut pass = ready_match_pass(&ids, &mutations);
@@ -1997,16 +1987,10 @@ mod tests {
 
             assert!(!report.cancelled);
             assert_eq!(report.matched, 2);
-            let coordinator = std::thread::current().id();
-            let calls = recording.calls();
             assert!(
-                calls.iter().all(|(thread, _)| *thread == coordinator),
-                "{profile:?}: matching runs on the coordinator thread: {calls:?}"
-            );
-            assert_eq!(
-                calls.iter().map(|(_, class)| *class).collect::<Vec<_>>(),
-                expected,
-                "{profile:?}: match run applies the profile class and restores normal"
+                recording.calls().is_empty(),
+                "{profile:?}: matching runs on the coordinator thread at normal class: {:?}",
+                recording.calls()
             );
         }
     }

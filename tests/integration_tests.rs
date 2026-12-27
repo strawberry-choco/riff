@@ -97,7 +97,7 @@ mod tests {
             riff_library::app::cancel_token::CancelToken::new(),
             riff_library::app::work_budget::WorkBudget::default(),
             crate::inert_stop_flag(),
-            move |path, cancel| scanner.scan(path, &ScanOptions::default(), cancel),
+            move |path, cancel, budget| scanner.scan(path, &ScanOptions::default(), cancel, budget),
         );
         std::thread::spawn(move || worker.run());
 
@@ -169,7 +169,7 @@ mod tests {
             riff_library::app::cancel_token::CancelToken::new(),
             riff_library::app::work_budget::WorkBudget::default(),
             crate::inert_stop_flag(),
-            move |_path, _cancel| Vec::new(),
+            move |_path, _cancel, _budget| Vec::new(),
         );
         std::thread::spawn(move || worker.run());
         (scans, watch_rx)
@@ -227,7 +227,7 @@ mod tests {
             riff_library::app::cancel_token::CancelToken::new(),
             riff_library::app::work_budget::WorkBudget::default(),
             crate::inert_stop_flag(),
-            move |_path, _cancel| {
+            move |_path, _cancel, _budget| {
                 let _ = release_rx.recv();
                 Vec::new()
             },

@@ -76,6 +76,9 @@ impl FidelityInspectHandle {
         budget: WorkBudget,
         cancel: CancelToken,
     ) -> (Self, FidelityInspectWorker) {
+        // A stop raised while the inspector waits for an interactive permit
+        // aborts the wait through the token.
+        cancel.observe_stop(Arc::clone(&stop));
         let pending = Arc::new(Mutex::new(None));
         let (wake_tx, wake_rx) = bounded(1);
         let (results_tx, results) = outcome_pair();

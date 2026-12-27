@@ -18,8 +18,7 @@ use riff_backend::app::fidelity_service::{
     FidelityPassService, FidelityService, FidelityServicePorts,
 };
 use riff_backend::app::fingerprint_service::{
-    FingerprintCommand, FingerprintService, FingerprintServiceLevers, FingerprintServicePorts,
-    Fingerprints,
+    FingerprintCommand, FingerprintService, FingerprintServicePorts, Fingerprints,
 };
 use riff_backend::app::pass_service::{PassService, PassServiceLevers, PassServicePorts, Passes};
 use riff_library::app::cancel_token::CancelToken;
@@ -495,7 +494,7 @@ fn spawn_fingerprint(
             budget: budget.clone(),
             root_availability: Arc::new(AlwaysAvailable),
         },
-        FingerprintServiceLevers::new(Arc::clone(&stop), Arc::clone(&progress), root.child()),
+        PassServiceLevers::new(Arc::clone(&stop), Arc::clone(&progress), root.child()),
     );
     let handle = thread::spawn(move || worker.run());
     (

@@ -686,7 +686,12 @@ mod tests {
         let cancel = riff_library::app::cancel_token::CancelToken::new();
         assert!(
             scanner
-                .scan(&missing, &ScanOptions::default(), &cancel)
+                .scan(
+                    &missing,
+                    &ScanOptions::default(),
+                    &cancel,
+                    &riff_library::app::work_budget::WorkBudget::default()
+                )
                 .is_empty()
         );
     }
@@ -3181,7 +3186,7 @@ mod scan_service_tests {
             riff_library::app::cancel_token::CancelToken::new(),
             riff_library::app::work_budget::WorkBudget::default(),
             inert_stop_flag(),
-            move |path, cancel| scanner.scan(path, &ScanOptions::default(), cancel),
+            move |path, cancel, budget| scanner.scan(path, &ScanOptions::default(), cancel, budget),
         );
         std::thread::spawn(move || worker.run());
         service
@@ -3294,7 +3299,7 @@ mod scan_service_tests {
             riff_library::app::cancel_token::CancelToken::new(),
             riff_library::app::work_budget::WorkBudget::default(),
             inert_stop_flag(),
-            move |path, cancel| scanner.scan(path, &ScanOptions::default(), cancel),
+            move |path, cancel, budget| scanner.scan(path, &ScanOptions::default(), cancel, budget),
         );
         std::thread::spawn(move || worker.run());
 
@@ -3402,7 +3407,7 @@ mod scan_service_tests {
             riff_library::app::cancel_token::CancelToken::new(),
             riff_library::app::work_budget::WorkBudget::default(),
             inert_stop_flag(),
-            move |path, cancel| scanner.scan(path, &ScanOptions::default(), cancel),
+            move |path, cancel, budget| scanner.scan(path, &ScanOptions::default(), cancel, budget),
         );
         std::thread::spawn(move || worker.run());
 
@@ -7042,7 +7047,7 @@ mod library_path_tests {
             riff_library::app::cancel_token::CancelToken::new(),
             riff_library::app::work_budget::WorkBudget::default(),
             crate::inert_stop_flag(),
-            move |_path, _cancel| Vec::new(),
+            move |_path, _cancel, _budget| Vec::new(),
         );
         let mut paths = LibraryPaths::default();
         paths.install_watcher(Some(Box::new(watch)), scans);

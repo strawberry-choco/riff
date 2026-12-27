@@ -63,10 +63,10 @@ impl PassServiceLevers {
     }
 }
 
-/// The background-run cancel state shared by a pass service's front end and
-/// its worker: the token of the background run in flight (if any), the count
-/// of background commands queued but not yet picked up, and a pending-cancel
-/// mark for those queued commands.
+/// The background-run cancel state shared by every pass service's front end
+/// and its worker: the token of the background run in flight (if any), the
+/// count of background commands queued but not yet picked up, and a
+/// pending-cancel mark for those queued commands.
 ///
 /// Front-end `cancel()` cancels the active run's token, or — when nothing is
 /// running but background work is queued — arms the pending mark so the
@@ -75,24 +75,24 @@ impl PassServiceLevers {
 /// cancel never poisons a later run. One lock closes the race between a
 /// cancel landing and the worker picking the queued command up.
 #[derive(Clone, Default)]
-pub(crate) struct BackgroundCancel {
-    state: Arc<Mutex<BackgroundCancelState>>,
+pub(crate) struct PassRunCancel {
+    state: Arc<Mutex<PassRunCancelState>>,
 }
 
 #[derive(Default)]
-struct BackgroundCancelState {
+struct PassRunCancelState {
     active: Option<CancelToken>,
     queued: usize,
     pending_cancel: bool,
 }
 
-impl BackgroundCancel {
+impl PassRunCancel {
     pub(crate) fn new() -> Self {
         Self::default()
     }
 
     /// Front end: record one background command submitted to the channel.
-    pub(crate) fn background_submitted(&self) {
+    pub(crate) fn submitted(&self) {
         self.state.lock_or_recover().queued += 1;
     }
 
@@ -125,6 +125,13 @@ impl BackgroundCancel {
     /// Worker: the background run finished; later runs start fresh.
     pub(crate) fn end(&self) {
         self.state.lock_or_recover().active = None;
+    }
+
+    /// Worker: a clear ran first. The clear only cancels the pass it
+    /// interrupted; a pass still queued behind it starts fresh, matching the
+    /// historical start-of-clear reset.
+    pub(crate) fn clear_pending(&self) {
+        self.state.lock_or_recover().pending_cancel = false;
     }
 }
 
@@ -175,13 +182,13 @@ pub struct PassService {
     channel: WorkerChannel<PassCommand, PassReport>,
     running: Arc<AtomicBool>,
     progress: Arc<Mutex<(usize, usize)>>,
-    background_cancel: BackgroundCancel,
+    background_cancel: PassRunCancel,
 }
 
 impl Passes for PassService {
     fn submit(&self, command: PassCommand) {
         if !matches!(command, PassCommand::Track(_)) {
-            self.background_cancel.background_submitted();
+            self.background_cancel.submitted();
         }
         self.channel.submit(command);
     }
@@ -223,9 +230,13 @@ impl PassService {
             progress,
             service_token,
         } = levers;
+        // The service token observes the worker's stop lever: a stop raised
+        // during a permit wait reads as cancellation through the run's child
+        // token, so the wait aborts promptly instead of waiting for the join.
+        service_token.observe_stop(Arc::clone(&stop));
         let (channel, endpoint) = worker_channel();
         let running = Arc::new(AtomicBool::new(false));
-        let background_cancel = BackgroundCancel::new();
+        let background_cancel = PassRunCancel::new();
         (
             Self {
                 channel,
@@ -262,7 +273,7 @@ pub struct PassWorker {
     stop: Arc<AtomicBool>,
     service_token: CancelToken,
     budget: WorkBudget,
-    background_cancel: BackgroundCancel,
+    background_cancel: PassRunCancel,
     pass: ReplayGainPass,
 }
 
@@ -296,6 +307,7 @@ impl PassWorker {
             background_cancel,
             pass,
             background_queue: VecDeque::new(),
+            interactive_queue: VecDeque::new(),
         };
         loop {
             if core.stop.load(Ordering::Relaxed) {
@@ -323,15 +335,27 @@ struct PassWorkerCore {
     stop: Arc<AtomicBool>,
     service_token: CancelToken,
     budget: WorkBudget,
-    background_cancel: BackgroundCancel,
+    background_cancel: PassRunCancel,
     pass: ReplayGainPass,
+    /// Background commands drained during a run, served in arrival order
+    /// after it finishes.
     background_queue: VecDeque<PassCommand>,
+    /// Targeted Track commands drained during a run but not yet served at a
+    /// boundary. Persisted so a command drained at the last boundary, or
+    /// behind another one, still runs after the background command finishes
+    /// instead of being discarded with the run's local state.
+    interactive_queue: VecDeque<TrackId>,
 }
 
 impl PassWorkerCore {
-    /// The next command to serve: a background command drained during the
-    /// last run first (in arrival order), then the channel.
+    /// The next command to serve: a targeted Track command drained during
+    /// the last run but not yet served first (so every accepted targeted
+    /// command runs promptly, FIFO), then a background command drained
+    /// during the last run (in arrival order), then the channel.
     fn next_command(&mut self) -> Option<PassCommand> {
+        if let Some(id) = self.interactive_queue.pop_front() {
+            return Some(PassCommand::Track(id));
+        }
         if let Some(command) = self.background_queue.pop_front() {
             return Some(command);
         }
@@ -393,12 +417,16 @@ impl PassWorkerCore {
         let endpoint = self.endpoint.clone();
         let service_token = self.service_token.clone();
         let budget = self.budget.clone();
-        let mut interactive_queue: VecDeque<TrackId> = VecDeque::new();
+        // The queues live on the core so commands drained during this run
+        // survive it: `next_command` serves leftover targeted commands
+        // before the next background command.
+        let interactive_queue = &mut self.interactive_queue;
+        let background_queue = &mut self.background_queue;
         let mut boundary = |pass: &mut ReplayGainPass, pause: &WorkPause| {
             while let Some(next) = endpoint.try_request() {
                 match next {
                     PassCommand::Track(id) => interactive_queue.push_back(id),
-                    other => self.background_queue.push_back(other),
+                    other => background_queue.push_back(other),
                 }
             }
             if let Some(id) = interactive_queue.pop_front() {
@@ -432,8 +460,7 @@ mod tests {
         FidelityPassService, FidelityService, FidelityServicePorts,
     };
     use crate::app::fingerprint_service::{
-        FingerprintCommand, FingerprintService, FingerprintServiceLevers, FingerprintServicePorts,
-        Fingerprints,
+        FingerprintCommand, FingerprintService, FingerprintServicePorts, Fingerprints,
     };
     use crossbeam_channel::{Receiver, Sender, unbounded};
     use riff_library::app::errors::LibraryError;
@@ -578,6 +605,7 @@ mod tests {
         service: PassService,
         service_token: CancelToken,
         stop: Arc<AtomicBool>,
+        progress: Arc<Mutex<(usize, usize)>>,
         done: mpsc::Receiver<()>,
         handle: thread::JoinHandle<()>,
     }
@@ -624,6 +652,7 @@ mod tests {
             service,
             service_token,
             stop,
+            progress,
             done: done_rx,
             handle,
         }
@@ -720,12 +749,60 @@ mod tests {
         }
     }
 
-    /// A gated Fidelity analyzer: announces its entry and blocks until the
-    /// test releases it, so a shared-budget test can prove `ReplayGain` and
-    /// Fidelity overlap.
+    /// A gated Fidelity analyzer: announces its entry and blocks the paths in
+    /// the gate set until the test releases one token, so a shared-budget or
+    /// boundary test can hold exactly one background Track while targeted
+    /// commands run freely.
     struct GatedFidelityAnalyzer {
+        /// Paths that block their next entry once and then run freely.
+        gated: Mutex<HashSet<String>>,
         entered_tx: Sender<String>,
         release_rx: Receiver<()>,
+    }
+
+    fn gated_fidelity_analyzer(
+        gated: &[&str],
+    ) -> (GatedFidelityAnalyzer, Receiver<String>, Sender<()>) {
+        let (entered_tx, entered_rx) = unbounded();
+        let (release_tx, release_rx) = unbounded();
+        (
+            GatedFidelityAnalyzer {
+                gated: Mutex::new(gated.iter().map(|path| (*path).to_string()).collect()),
+                entered_tx,
+                release_rx,
+            },
+            entered_rx,
+            release_tx,
+        )
+    }
+
+    struct ImmediateFidelityAnalyzer {
+        calls: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl ImmediateFidelityAnalyzer {
+        fn new() -> (Self, Arc<Mutex<Vec<String>>>) {
+            let calls = Arc::new(Mutex::new(Vec::new()));
+            (
+                Self {
+                    calls: Arc::clone(&calls),
+                },
+                calls,
+            )
+        }
+    }
+
+    impl FidelityAnalyzer for ImmediateFidelityAnalyzer {
+        fn analyze_track(&self, path: &Path) -> Result<TrackAnalysis, LibraryError> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push(path.to_string_lossy().into_owned());
+            Ok(TrackAnalysis {
+                status: FidelityStatus::Ready,
+                facts: fidelity_facts(),
+            })
+        }
     }
 
     struct FixedStamps;
@@ -765,8 +842,11 @@ mod tests {
 
     impl FidelityAnalyzer for GatedFidelityAnalyzer {
         fn analyze_track(&self, path: &Path) -> Result<TrackAnalysis, LibraryError> {
-            let _ = self.entered_tx.send(path.to_string_lossy().into_owned());
-            let _ = self.release_rx.recv();
+            let key = path.to_string_lossy().into_owned();
+            let _ = self.entered_tx.send(key.clone());
+            if self.gated.lock().unwrap().remove(&key) {
+                let _ = self.release_rx.recv();
+            }
             Ok(TrackAnalysis {
                 status: FidelityStatus::Ready,
                 facts: fidelity_facts(),
@@ -797,14 +877,21 @@ mod tests {
     }
 
     fn wait_fidelity_outcome(service: &FidelityPassService) -> FidelityReport {
-        let deadline = Instant::now() + Duration::from_secs(5);
+        wait_fidelity_outcome_within(service, Duration::from_secs(5))
+    }
+
+    fn wait_fidelity_outcome_within(
+        service: &FidelityPassService,
+        timeout: Duration,
+    ) -> FidelityReport {
+        let deadline = Instant::now() + timeout;
         loop {
             if let Some(report) = service.poll() {
                 return report;
             }
             assert!(
                 Instant::now() < deadline,
-                "the Fidelity pass did not settle within the bound"
+                "the Fidelity pass did not settle within {timeout:?}"
             );
             thread::sleep(Duration::from_millis(2));
         }
@@ -862,7 +949,7 @@ mod tests {
                 budget,
                 root_availability: Arc::new(riff_library::test_support::AlwaysAvailable),
             },
-            FingerprintServiceLevers::new(Arc::clone(&stop), progress, CancelToken::new()),
+            PassServiceLevers::new(Arc::clone(&stop), progress, CancelToken::new()),
         );
         let handle = thread::spawn(move || worker.run());
         (service, stop, handle)
@@ -1610,6 +1697,222 @@ mod tests {
         pass.stop();
     }
 
+    /// Raising only the stop lever (no token cancel) aborts a pass waiting on
+    /// a zero-permit budget promptly, joins the worker, and publishes no
+    /// invented report.
+    #[test]
+    fn a_zero_permit_pass_aborts_promptly_on_stop_alone() {
+        let budget = zero_permit_budget();
+        let (analyzer, calls) = counting_analyzer();
+        let pass = spawn_pass_on(budget, Box::new(analyzer), Box::new(library_of(3)));
+        pass.service.submit(force_wide_command());
+        wait_until_running(&pass.service);
+        wait_progress(&pass.progress, (0, 3));
+        thread::sleep(Duration::from_millis(50));
+
+        let started = Instant::now();
+        pass.stop.store(true, Ordering::Relaxed);
+        pass.done
+            .recv_timeout(Duration::from_secs(2))
+            .expect("stop aborts the permit wait promptly");
+        pass.handle.join().expect("the worker joins cleanly");
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "stop alone aborted the permit wait promptly"
+        );
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            0,
+            "no analysis ran without a permit"
+        );
+        let report = pass
+            .service
+            .poll()
+            .expect("the stopped waiting pass publishes its cancelled report");
+        assert!(
+            report.cancelled,
+            "the stopped waiting pass reports cancelled, not a fresh complete"
+        );
+        assert_eq!(report.measured, 0, "it performed no work");
+    }
+
+    /// The Fidelity counterpart: raising only the stop lever aborts a
+    /// library-wide pass waiting on a zero-permit budget promptly, joins the
+    /// worker, clears `is_running`, and publishes no invented report.
+    #[test]
+    fn a_zero_permit_fidelity_pass_aborts_promptly_on_stop_alone() {
+        let budget = zero_permit_budget();
+        let (analyzer, calls) = ImmediateFidelityAnalyzer::new();
+        let (service, stop, handle) =
+            spawn_fidelity_on(budget, Box::new(analyzer), Box::new(library_of(3)));
+        service.submit(FidelityCommand::LibraryWide { force: false });
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !service.is_running() {
+            assert!(Instant::now() < deadline, "the pass is running");
+            thread::sleep(Duration::from_millis(2));
+        }
+        thread::sleep(Duration::from_millis(50));
+
+        let started = Instant::now();
+        stop.store(true, Ordering::Relaxed);
+        handle.join().expect("the worker joins cleanly");
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "stop alone aborted the permit wait promptly"
+        );
+        assert_eq!(
+            calls.lock().unwrap().len(),
+            0,
+            "no analysis ran without a permit"
+        );
+        let report = service
+            .poll()
+            .expect("the stopped waiting pass publishes its cancelled report");
+        assert!(
+            report.cancelled,
+            "the stopped waiting pass reports cancelled, not a fresh complete"
+        );
+        assert_eq!(report.analyzed, 0, "it performed no work");
+        assert!(
+            !service.is_running(),
+            "is_running clears after a stop-ended pass"
+        );
+    }
+
+    /// Targeted Track commands submitted while a background pass runs are
+    /// never dropped: all three land their report before or around the
+    /// background report, the background counts and progress stay their own,
+    /// and the worker settles idle with no stray report left.
+    #[test]
+    fn targeted_commands_submitted_during_a_background_pass_all_land() {
+        let parts = gated_analyzer(&["music/t00.flac"]);
+        let pass = spawn_pass(Box::new(parts.analyzer), Box::new(library_of(4)));
+        pass.service.submit(force_wide_command());
+        expect_entered(&parts.entered_rx, "music/t00.flac");
+
+        // Queue three targeted commands while the first background Track is
+        // in flight. At least the first runs at the next boundary; any still
+        // queued when the background finishes run promptly afterwards.
+        for id in ["music/t01.flac", "music/t02.flac", "music/t03.flac"] {
+            pass.service
+                .submit(PassCommand::Track(TrackId(id.to_string())));
+        }
+        let first = wait_outcome_within(&pass.service, Duration::from_secs(2));
+        assert_eq!(first.measured, 1, "a targeted command ran at the boundary");
+        assert!(!first.cancelled);
+
+        parts
+            .release_tx
+            .send(())
+            .expect("release the background analysis");
+
+        // Collect every report: three targeted (measured == 1, the first
+        // already counted) and the library-wide pass (measured == 4).
+        let mut targeted = 1usize;
+        let mut background: Option<PassReport> = None;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while targeted < 3 || background.is_none() {
+            if let Some(report) = pass.service.poll() {
+                if report.measured == 4 {
+                    background = Some(report);
+                } else {
+                    assert_eq!(report.measured, 1, "a targeted report: {report:?}");
+                    assert!(!report.cancelled);
+                    targeted += 1;
+                }
+            } else {
+                assert!(
+                    Instant::now() < deadline,
+                    "did not collect all reports: targeted={targeted}, background={background:?}"
+                );
+                thread::sleep(Duration::from_millis(2));
+            }
+        }
+        let wide = background.expect("the background report landed");
+        assert_eq!(wide.failed, 0);
+        assert_eq!(wide.skipped, 0);
+        assert!(!wide.cancelled);
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while pass.service.is_running() {
+            assert!(Instant::now() < deadline, "the worker settles idle");
+            thread::sleep(Duration::from_millis(2));
+        }
+        thread::sleep(Duration::from_millis(20));
+        assert!(
+            pass.service.poll().is_none(),
+            "no stray report remains after every command settled"
+        );
+        assert_eq!(
+            pass.service.poll_progress(),
+            (4, 4),
+            "the final progress cell carries the background pass count"
+        );
+        pass.stop();
+    }
+
+    /// The Fidelity counterpart: three targeted commands submitted while a
+    /// library-wide pass runs all publish `library_wide == false` reports,
+    /// the pass report keeps its counts, and `is_running` clears.
+    #[test]
+    fn fidelity_targeted_commands_submitted_during_a_background_pass_all_land() {
+        let (analyzer, entered_rx, release_tx) = gated_fidelity_analyzer(&["music/t00.flac"]);
+        let (service, stop, handle) =
+            spawn_fidelity_on(serial_budget(), Box::new(analyzer), Box::new(library_of(4)));
+        service.submit(FidelityCommand::LibraryWide { force: false });
+        expect_entered(&entered_rx, "music/t00.flac");
+
+        for id in ["music/t01.flac", "music/t02.flac", "music/t03.flac"] {
+            service.submit(FidelityCommand::Track(TrackId(id.to_string())));
+        }
+        let targeted_first = wait_fidelity_outcome_within(&service, Duration::from_secs(2));
+        assert!(!targeted_first.library_wide);
+        assert_eq!(targeted_first.analyzed, 1);
+        assert!(!targeted_first.cancelled);
+
+        release_tx
+            .send(())
+            .expect("release the held background Track");
+        let mut reports: Vec<FidelityReport> = vec![targeted_first];
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while reports.len() < 4 {
+            if let Some(report) = service.poll() {
+                reports.push(report);
+            } else {
+                assert!(
+                    Instant::now() < deadline,
+                    "only {} of 4 reports landed: {reports:?}",
+                    reports.len()
+                );
+                thread::sleep(Duration::from_millis(2));
+            }
+        }
+        let targeted: Vec<&FidelityReport> = reports.iter().filter(|r| !r.library_wide).collect();
+        let wide: Vec<&FidelityReport> = reports.iter().filter(|r| r.library_wide).collect();
+        assert_eq!(targeted.len(), 3, "all three targeted reports landed");
+        assert_eq!(wide.len(), 1, "one library-wide report landed");
+        assert!(targeted.iter().all(|r| r.analyzed == 1 && !r.cancelled));
+        assert_eq!(wide[0].analyzed, 4, "the library-wide pass kept its count");
+        assert_eq!(wide[0].failed, 0);
+        assert!(!wide[0].cancelled);
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while service.is_running() {
+            assert!(
+                Instant::now() < deadline,
+                "`is_running` clears once every queued command settled"
+            );
+            thread::sleep(Duration::from_millis(2));
+        }
+        thread::sleep(Duration::from_millis(20));
+        assert!(
+            service.poll().is_none(),
+            "no stray report remains after every command settled"
+        );
+        stop.store(true, Ordering::Relaxed);
+        handle.join().expect("Fidelity worker joins");
+    }
+
     /// `ReplayGain`, Fidelity, and Fingerprint passes share one work budget:
     /// with three background permits all three services can be inside their
     /// work unit at the same time without excluding each other.
@@ -1636,6 +1939,7 @@ mod tests {
         let (fid_service, fid_stop, fid_handle) = spawn_fidelity_on(
             budget.clone(),
             Box::new(GatedFidelityAnalyzer {
+                gated: Mutex::new(["music/t00.flac".to_string()].into_iter().collect()),
                 entered_tx: fid_entered_tx,
                 release_rx: fid_release_rx,
             }),

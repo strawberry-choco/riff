@@ -58,9 +58,7 @@ use crate::app::MutexExt;
 use crate::app::events::BackendEvents;
 use crate::app::fidelity_inspect_service::{FidelityInspectHandle, FidelityInspectService};
 use crate::app::fidelity_service::{FidelityPassService, FidelityService, FidelityServicePorts};
-use crate::app::fingerprint_service::{
-    FingerprintService, FingerprintServiceLevers, FingerprintServicePorts, Fingerprints,
-};
+use crate::app::fingerprint_service::{FingerprintService, FingerprintServicePorts, Fingerprints};
 use crate::app::library_paths::{LibraryRootAvailability, apply_and_persist_volume_snapshot};
 use crate::app::load_coordinator::{
     LOAD_TICK_INTERVAL, LoadCoordinator, spawn_load_monitor_worker,
@@ -495,7 +493,7 @@ impl AppRuntime {
             scan_cancel,
             work_budget.clone(),
             scan_stop_worker,
-            move |path, cancel| {
+            move |path, cancel, budget| {
                 let options = scan_settings.load_settings().map_or_else(
                     |e| {
                         tracing::warn!("Failed to read the scan options from the store: {e}");
@@ -503,7 +501,7 @@ impl AppRuntime {
                     },
                     |settings| ScanOptions::from(&settings.scalars),
                 );
-                scanner.scan(path, &options, cancel)
+                scanner.scan(path, &options, cancel, budget)
             },
         );
         let scan = thread::spawn(move || scan_worker.run());
@@ -531,7 +529,7 @@ impl AppRuntime {
         let thumbnail_cache: Arc<dyn ThumbnailCache> = Arc::new(FileThumbnailCache::new()?);
         let pass_levers =
             PassServiceLevers::new(Arc::clone(&pass_stop), pass_progress, pass_service_token);
-        let fingerprint_levers = FingerprintServiceLevers::new(
+        let fingerprint_levers = PassServiceLevers::new(
             Arc::clone(&fingerprint_stop),
             fingerprint_progress,
             fingerprint_service_token,
@@ -860,7 +858,7 @@ struct BackgroundServiceInputs {
     tag_edit_stop: Arc<AtomicBool>,
     cover_stop: Arc<AtomicBool>,
     pass_levers: PassServiceLevers,
-    fingerprint_levers: FingerprintServiceLevers,
+    fingerprint_levers: PassServiceLevers,
     fidelity_levers: PassServiceLevers,
     work_budget: WorkBudget,
     fidelity_store: SqliteStore,

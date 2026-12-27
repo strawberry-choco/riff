@@ -61,12 +61,14 @@ const READ_WINDOW: usize = SCAN_BATCH_SIZE * 200;
 /// The filesystem walk, injected as a plain closure so the app layer stays
 /// free of infrastructure types: the composition root binds the real scanner
 /// to this closure and the app layer never names infra types. It receives the
-/// root and that root's own child token, so the scanner observes per-root
-/// cancellation without touching another root's work. Infallible by design —
+/// root, that root's own child token, and the shared [`WorkBudget`], so the
+/// scanner budgets each directory-walk chunk with one background permit,
+/// observes per-root cancellation without touching another root's work, and
+/// drops each permit before walking the next chunk. Infallible by design —
 /// the infra scanner skips unreadable entries instead of failing. An
 /// unavailable root never reaches the walk: availability is checked before
 /// queueing-in and again by the root job.
-type Walk = Box<dyn Fn(&Path, &CancelToken) -> Vec<PathBuf> + Send + Sync>;
+type Walk = Box<dyn Fn(&Path, &CancelToken, &WorkBudget) -> Vec<PathBuf> + Send + Sync>;
 
 /// Why a scan was requested. A manual scan is one the listener asked for;
 /// an automatic scan is the watcher's own follow-up. Only a manual scan's
@@ -203,8 +205,13 @@ impl ScanService {
         cancel: CancelToken,
         budget: WorkBudget,
         stop: Arc<AtomicBool>,
-        walk: impl Fn(&Path, &CancelToken) -> Vec<PathBuf> + Send + Sync + 'static,
+        walk: impl Fn(&Path, &CancelToken, &WorkBudget) -> Vec<PathBuf> + Send + Sync + 'static,
     ) -> (Self, ScanWorker) {
+        // The service token observes the worker's stop lever: a stop raised
+        // while a root waits for a background permit (walk chunk or metadata
+        // read) reads as cancellation through the root's child token, so the
+        // wait aborts promptly instead of waiting for the join.
+        cancel.observe_stop(Arc::clone(&stop));
         let (request_tx, request_rx) = unbounded();
         let (outcome_tx, outcome_rx) = unbounded();
         let active = Arc::new(Mutex::new(HashMap::new()));
@@ -440,9 +447,10 @@ fn spawn_job(jobs: &mut Vec<JoinHandle<()>>, ports: &Arc<ScanPorts>, request: Sc
     match thread::Builder::new()
         .name("library-scan-root".to_string())
         .spawn(move || {
-            // Dedicated background root job: request the live profile's OS
-            // scheduling class once for this thread's whole lifetime.
-            job_ports.budget.apply_thread_qos();
+            // Dedicated background root job: record the live profile's OS
+            // scheduling class at start; walk chunks and read workers
+            // re-evaluate it as each chunk or work item starts.
+            let _ = job_ports.budget.refresh_thread_qos(None);
             run_scan_job(&job_ports, request);
         }) {
         Ok(handle) => jobs.push(handle),
@@ -592,9 +600,12 @@ impl ScanPorts {
         }
     }
 
-    /// Walk the root under one background permit, rechecking availability
-    /// and cancellation around the permit so a root unplugged or cancelled
-    /// while waiting never starts its walk.
+    /// Walk the root, rechecking availability and cancellation around the
+    /// walk. Each directory-walk chunk acquires and drops its own background
+    /// permit inside the walk closure through the shared budget; no permit
+    /// is held across the whole root walk. A cancelled or stopped wait
+    /// inside the walk ends it with a partial (or empty) list, which the
+    /// root token check turns into a cancelled scan.
     fn walk_root(&self, path: &Path, cancel: &CancelToken) -> Result<Vec<PathBuf>, ScanEnd> {
         if cancel.is_cancelled() {
             return Err(ScanEnd::Cancelled);
@@ -605,21 +616,10 @@ impl ScanPorts {
                 path.display()
             )));
         }
-        let permit = self
-            .budget
-            .acquire_background(cancel)
-            .map_err(|_| ScanEnd::Cancelled)?;
+        let files = (self.walk)(path, cancel, &self.budget);
         if cancel.is_cancelled() {
             return Err(ScanEnd::Cancelled);
         }
-        if !self.root_available.is_path_available(path) {
-            return Err(ScanEnd::Failed(format!(
-                "Library Path unavailable: {}",
-                path.display()
-            )));
-        }
-        let files = (self.walk)(path, cancel);
-        drop(permit);
         Ok(files)
     }
 
@@ -884,10 +884,12 @@ mod tests {
         clippy::type_complexity,
         reason = "mirrors the walk-closure parameter type of ScanService::new"
     )]
-    fn make_walk() -> Box<dyn Fn(&Path, &CancelToken) -> Vec<PathBuf> + Send + Sync> {
-        Box::new(|_path: &Path, _cancel: &CancelToken| {
-            vec![PathBuf::from("track1.flac"), PathBuf::from("track2.flac")]
-        })
+    fn make_walk() -> Box<dyn Fn(&Path, &CancelToken, &WorkBudget) -> Vec<PathBuf> + Send + Sync> {
+        Box::new(
+            |_path: &Path, _cancel: &CancelToken, _budget: &WorkBudget| {
+                vec![PathBuf::from("track1.flac"), PathBuf::from("track2.flac")]
+            },
+        )
     }
 
     #[test]
@@ -1023,7 +1025,7 @@ mod tests {
             CancelToken::new(),
             WorkBudget::default(),
             Arc::new(AtomicBool::new(false)),
-            move |_path, _cancel| {
+            move |_path, _cancel, _budget| {
                 walked_in_walk.fetch_add(1, Ordering::SeqCst);
                 Vec::new()
             },
@@ -1062,7 +1064,7 @@ mod tests {
             CancelToken::new(),
             WorkBudget::default(),
             Arc::new(AtomicBool::new(false)),
-            move |_path, _cancel| {
+            move |_path, _cancel, _budget| {
                 walked_in_walk.fetch_add(1, Ordering::SeqCst);
                 Vec::new()
             },
@@ -1094,7 +1096,7 @@ mod tests {
             CancelToken::new(),
             WorkBudget::default(),
             stop_worker,
-            move |_path, _cancel| {
+            move |_path, _cancel, _budget| {
                 walked_in_walk.fetch_add(1, Ordering::SeqCst);
                 vec![PathBuf::from("/music/offline/track.flac")]
             },
@@ -1148,7 +1150,7 @@ mod tests {
             CancelToken::new(),
             WorkBudget::default(),
             stop_worker,
-            move |_path, _cancel| {
+            move |_path, _cancel, _budget| {
                 walked_in_walk.fetch_add(1, Ordering::SeqCst);
                 walk_gate.store(false, Ordering::SeqCst);
                 Vec::new()
@@ -1347,7 +1349,7 @@ mod tests {
             CancelToken::new(),
             WorkBudget::default(),
             stop_worker,
-            move |_path, _cancel| walked.clone(),
+            move |_path, _cancel, _budget| walked.clone(),
         );
         let path = PathBuf::from("/music/mid");
         let handle = std::thread::spawn(move || worker.run());
@@ -1681,7 +1683,7 @@ mod tests {
             CancelToken::new(),
             budget,
             stop_worker,
-            |path, _cancel| vec![path.join("track_00.flac")],
+            |path, _cancel, _budget| vec![path.join("track_00.flac")],
         );
         let handle = std::thread::spawn(move || worker.run());
         let root_a = PathBuf::from("/music/a");
@@ -1751,7 +1753,7 @@ mod tests {
             CancelToken::new(),
             budget,
             stop_worker,
-            |path, _cancel| vec![path.join("track_00.flac")],
+            |path, _cancel, _budget| vec![path.join("track_00.flac")],
         );
         let handle = std::thread::spawn(move || worker.run());
         let root_a = PathBuf::from("/music/a");
@@ -1802,7 +1804,7 @@ mod tests {
             CancelToken::new(),
             budget,
             stop_worker,
-            move |path, _cancel| {
+            move |path, _cancel, _budget| {
                 if path == walk_cancel {
                     walk_cancel_files.clone()
                 } else {
@@ -1911,7 +1913,7 @@ mod tests {
             CancelToken::new(),
             budget,
             stop_worker,
-            |path, _cancel| vec![path.join("track_00.flac")],
+            |path, _cancel, _budget| vec![path.join("track_00.flac")],
         );
         let handle = std::thread::spawn(move || worker.run());
         let root_a = PathBuf::from("/music/a");
@@ -1976,7 +1978,10 @@ mod tests {
             scan_token,
             budget,
             stop_worker,
-            move |path, _cancel| {
+            move |path, cancel, walk_budget| {
+                let _permit = walk_budget
+                    .acquire_background(cancel)
+                    .expect("a cancelled walk waits for no permit");
                 walked_in_walk.fetch_add(1, Ordering::SeqCst);
                 vec![path.join("track_00.flac")]
             },
@@ -2012,7 +2017,7 @@ mod tests {
             CancelToken::new(),
             WorkBudget::default(),
             stop_worker,
-            move |path, _cancel| {
+            move |path, _cancel, _budget| {
                 calls.fetch_add(1, Ordering::SeqCst);
                 gate_in_walk.wait();
                 vec![path.join("track_00.flac")]
@@ -2063,7 +2068,7 @@ mod tests {
             CancelToken::new(),
             budget,
             stop_worker,
-            |path, _cancel| files_under(path, 12),
+            |path, _cancel, _budget| files_under(path, 12),
         );
         let handle = std::thread::spawn(move || worker.run());
         let root_a = PathBuf::from("/music/a");
@@ -2119,7 +2124,7 @@ mod tests {
             CancelToken::new(),
             budget,
             stop_worker,
-            move |_path, _cancel| walked.clone(),
+            move |_path, _cancel, _budget| walked.clone(),
         );
         let handle = std::thread::spawn(move || worker.run());
         service.request(root.clone());
@@ -2190,7 +2195,10 @@ mod tests {
             CancelToken::new(),
             budget,
             stop_worker,
-            move |path, _cancel| {
+            move |path, cancel, walk_budget| {
+                let _permit = walk_budget
+                    .acquire_background(cancel)
+                    .expect("cancelled or stopped walk waits for no permit");
                 walked_in_walk.fetch_add(1, Ordering::SeqCst);
                 vec![path.join("track_00.flac")]
             },
@@ -2224,6 +2232,120 @@ mod tests {
         assert_eq!(walked.load(Ordering::SeqCst), 0);
     }
 
+    /// Walk chunks budget from the shared `WorkBudget`: with zero background
+    /// permits the walk waits at its first chunk (not finishing), and
+    /// restoring the permits resumes the root to Complete.
+    #[test]
+    fn walk_chunks_wait_for_zero_permits_and_resume_when_permits_return() {
+        let budget = WorkBudget::with_cores(LoadProfile::Light, 4);
+        budget.set_sample(LoadSample::new(1.0, 1.0, 1.0));
+        assert_eq!(budget.background_limit(), 0, "zero background permits");
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_worker = Arc::clone(&stop);
+        let walk_budget = budget.clone();
+        let (service, worker) = ScanService::new(
+            Box::new(MockReader),
+            Box::new(stub_queries(Arc::new(Mutex::new(HashSet::new())))),
+            Box::new(StubLibraryMutationStore::default()),
+            Arc::new(AlwaysAvailable),
+            CancelToken::new(),
+            budget.clone(),
+            stop_worker,
+            move |path, cancel, walk_budget_arg| {
+                assert_eq!(
+                    walk_budget_arg.background_limit(),
+                    walk_budget.background_limit(),
+                    "the walk receives the shared budget"
+                );
+                let _permit = walk_budget_arg
+                    .acquire_background(cancel)
+                    .expect("the chunk waits for a permit");
+                vec![path.join("track_00.flac")]
+            },
+        );
+        let handle = std::thread::spawn(move || worker.run());
+        let root = PathBuf::from("/music/walk-budget");
+        service.request(root.clone());
+        wait_until("root waits at its walk chunk", || {
+            service.is_scanning(&root)
+        });
+        std::thread::sleep(NEGATIVE_WINDOW);
+        assert!(
+            service.poll().is_empty(),
+            "no progress or Complete while the walk chunk waits for zero permits"
+        );
+
+        budget.set_sample(LoadSample::ZERO);
+        let outcomes = collect_until(&service, |outcomes| complete_count(outcomes) == 1);
+        stop.store(true, Ordering::Relaxed);
+        handle.join().expect("scan coordinator joins");
+        assert!(outcomes.iter().any(|outcome| matches!(
+            outcome,
+            ScanOutcome::Complete { path, total_files: 1, .. } if path == &root
+        )));
+    }
+
+    /// Cancelling the root while its walk chunk waits for a permit returns
+    /// promptly and publishes no Complete; stopping the worker does the same.
+    #[test]
+    fn walk_chunk_permit_wait_aborts_on_root_cancel_and_on_stop() {
+        for stop_only in [false, true] {
+            let budget = WorkBudget::with_cores(LoadProfile::Light, 4);
+            budget.set_sample(LoadSample::new(1.0, 1.0, 1.0));
+            assert_eq!(budget.background_limit(), 0);
+            let stop = Arc::new(AtomicBool::new(false));
+            let stop_worker = Arc::clone(&stop);
+            let start = Instant::now();
+            let (service, worker) = ScanService::new(
+                Box::new(MockReader),
+                Box::new(stub_queries(Arc::new(Mutex::new(HashSet::new())))),
+                Box::new(StubLibraryMutationStore::default()),
+                Arc::new(AlwaysAvailable),
+                CancelToken::new(),
+                budget,
+                stop_worker,
+                move |path, cancel, walk_budget| {
+                    let _permit = walk_budget
+                        .acquire_background(cancel)
+                        .expect("cancelled wait returns no permit");
+                    vec![path.join("track_00.flac")]
+                },
+            );
+            let handle = std::thread::spawn(move || worker.run());
+            let root = PathBuf::from("/music/walk-cancel");
+            service.request(root.clone());
+            wait_until("root waits at its walk chunk", || {
+                service.is_scanning(&root)
+            });
+            std::thread::sleep(NEGATIVE_WINDOW);
+            if stop_only {
+                stop.store(true, Ordering::Relaxed);
+                wait_until("stop aborts the walk permit wait", || {
+                    !service.is_scanning(&root)
+                });
+                assert!(
+                    join_within(handle, TEST_TIMEOUT),
+                    "the coordinator joins after a stop raised during a walk permit wait"
+                );
+            } else {
+                service.cancel_root(&root);
+                wait_until("root cancel aborts the walk permit wait", || {
+                    !service.is_scanning(&root)
+                });
+                stop.store(true, Ordering::Relaxed);
+                handle.join().expect("scan coordinator joins");
+            }
+            assert!(
+                start.elapsed() < TEST_TIMEOUT,
+                "the walk permit wait aborted promptly"
+            );
+            assert!(
+                service.poll().is_empty(),
+                "no Complete or Progress is invented for the aborted walk"
+            );
+        }
+    }
+
     #[test]
     fn scan_root_and_read_workers_request_the_profiles_thread_qos_class() {
         let cases = [
@@ -2243,7 +2365,7 @@ mod tests {
                 CancelToken::new(),
                 budget,
                 stop_worker,
-                |path, _cancel| vec![path.join("track_00.flac")],
+                |path, _cancel, _budget| vec![path.join("track_00.flac")],
             );
             let handle = std::thread::spawn(move || worker.run());
             let root = PathBuf::from("/music");
@@ -2269,6 +2391,11 @@ mod tests {
             assert!(
                 distinct_threads.len() >= 2,
                 "{profile:?}: the root job and its read worker are distinct threads: {calls:?}"
+            );
+            let coordinator = std::thread::current().id();
+            assert!(
+                calls.iter().all(|(thread, _)| *thread != coordinator),
+                "{profile:?}: the coordinator thread never requests a worker class: {calls:?}"
             );
         }
     }

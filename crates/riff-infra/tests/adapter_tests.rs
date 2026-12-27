@@ -873,8 +873,9 @@ fn seed_scan_tree() -> tempfile::TempDir {
 
 fn scanned_names(options: &ScanOptions) -> Vec<PathBuf> {
     let cancel = riff_library::app::cancel_token::CancelToken::new();
+    let budget = riff_library::app::work_budget::WorkBudget::default();
     let dir = seed_scan_tree();
-    let mut found = AudioFileScanner::new().scan(dir.path(), options, &cancel);
+    let mut found = AudioFileScanner::new().scan(dir.path(), options, &cancel, &budget);
     found.sort();
     found
         .iter()

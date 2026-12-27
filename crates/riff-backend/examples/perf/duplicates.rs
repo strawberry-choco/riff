@@ -21,8 +21,9 @@ use crate::resources::peak_working_set_bytes;
 use riff_backend::app::duplicate_detection::{MATCH_PAGE_SIZE, match_pending_observed};
 use riff_backend::app::fingerprint_service::{
     CLEAR_VACUUM_BATCH_PAGES, ClearReport, FingerprintCommand, FingerprintService,
-    FingerprintServiceLevers, FingerprintServicePorts, Fingerprints,
+    FingerprintServicePorts, Fingerprints,
 };
+use riff_backend::app::pass_service::PassServiceLevers;
 use riff_backend::app::traits::AudioFingerprinter;
 use riff_backend::app::views::{
     DuplicateCoverage, DuplicateGroupView, DuplicateScope, SessionViews,
@@ -1309,7 +1310,7 @@ fn clear_trial(
             budget: WorkBudget::with_cores(LoadProfile::Light, 1),
             root_availability: Arc::new(riff_library::test_support::AlwaysAvailable),
         },
-        FingerprintServiceLevers::new(Arc::clone(&stop), progress, CancelToken::new()),
+        PassServiceLevers::new(Arc::clone(&stop), progress, CancelToken::new()),
     );
     let worker_handle = thread::spawn(move || worker.run());
     let start = Instant::now();

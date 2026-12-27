@@ -46,7 +46,7 @@ impl ScanHarness {
             riff_library::app::cancel_token::CancelToken::new(),
             riff_library::app::work_budget::WorkBudget::default(),
             stop.clone(),
-            move |path, cancel| scanner.scan(path, &ScanOptions::default(), cancel),
+            move |path, cancel, budget| scanner.scan(path, &ScanOptions::default(), cancel, budget),
         );
         let join = std::thread::Builder::new()
             .name("perf-scan-worker".to_string())
@@ -363,7 +363,13 @@ pub fn run_scan_suite(
                     Some("files"),
                     WALK_NOTES,
                     || {
-                        let found = scanner.scan(&fixture.root, &ScanOptions::default(), &cancel);
+                        let walk_budget = riff_library::app::work_budget::WorkBudget::default();
+                        let found = scanner.scan(
+                            &fixture.root,
+                            &ScanOptions::default(),
+                            &cancel,
+                            &walk_budget,
+                        );
                         if found.len() == expected {
                             Ok(())
                         } else {

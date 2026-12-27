@@ -358,7 +358,6 @@ impl ReplayGainPass {
             done: 0,
             total,
             progress,
-            store_failed: false,
         };
         let run = run_ordered_parallel(
             &targets,
@@ -391,11 +390,12 @@ impl ReplayGainPass {
                             state.batch.push(ReplayGainPass::tagged(track, &tags));
                             state.done += 1;
                             (state.progress)(state.done, state.total);
-                            if state.batch.len() >= PASS_BATCH_SIZE
-                                && !state.pass.flush(&mut state.batch, state.report)
-                            {
-                                state.store_failed = true;
-                                return RunControl::Stop;
+                            if state.batch.len() >= PASS_BATCH_SIZE {
+                                // A failed batch is recorded as failures and
+                                // the pass keeps going, matching the serial
+                                // batch loop: later batches (and the final
+                                // partial batch) are still attempted.
+                                state.pass.flush(&mut state.batch, state.report);
                             }
                         } else {
                             state.done += 1;
@@ -416,18 +416,15 @@ impl ReplayGainPass {
             report,
             mut batch,
             measurements,
-            store_failed,
             ..
         } = state;
         if run.cancelled {
             report.cancelled = true;
         }
-        if !store_failed {
-            // The settled partial batch commits at the end of the run —
-            // including on cancellation, where everything already analyzed
-            // and settled stays committed — matching the serial batch loop.
-            pass.flush(&mut batch, report);
-        }
+        // The settled partial batch commits at the end of the run —
+        // including on cancellation, where everything already analyzed and
+        // settled stays committed — matching the serial batch loop.
+        pass.flush(&mut batch, report);
         if album_values && !measurements.is_empty() {
             pass.recompute_albums(measurements, cancel, report);
         }
@@ -448,7 +445,7 @@ impl ReplayGainPass {
             // gates the button, and the use case agrees.
             return Vec::new();
         }
-        let planner = PassPlanner::with_token(
+        let planner = PassPlanner::new(
             self.queries.as_ref(),
             self.root_availability.as_ref(),
             cancel,
@@ -707,17 +704,16 @@ impl ReplayGainPass {
     }
 
     /// Commit the queued analysis facts as one durable Store change and count
-    /// the outcome.
-    fn flush(&mut self, batch: &mut Vec<Track>, report: &mut PassReport) -> bool {
+    /// the outcome. A failed commit records every fact in the batch as a
+    /// failure and leaves the pass to continue with later batches, matching
+    /// the serial batch loop.
+    fn flush(&mut self, batch: &mut Vec<Track>, report: &mut PassReport) {
         if batch.is_empty() {
-            return true;
+            return;
         }
         let count = batch.len();
-        let landed = match self.mutations.apply_replaygain_batch(batch) {
-            Ok(_) => {
-                report.measured += count;
-                true
-            }
+        match self.mutations.apply_replaygain_batch(batch) {
+            Ok(_) => report.measured += count,
             Err(e) => {
                 // Every fact in the batch failed to land — one reason, `count`
                 // failures.
@@ -726,11 +722,9 @@ impl ReplayGainPass {
                         Some(format!("failed to commit the measured values: {e}"));
                 }
                 report.failed += count;
-                false
             }
-        };
+        }
         batch.clear();
-        landed
     }
 
     /// Aggregate `contributions` into the Album's shared pair and commit it to
@@ -795,7 +789,6 @@ struct RgRunState<'a> {
     done: usize,
     total: usize,
     progress: &'a mut dyn FnMut(usize, usize),
-    store_failed: bool,
 }
 
 #[cfg(test)]
@@ -908,6 +901,11 @@ mod tests {
     struct FakeMutations {
         batches: Mutex<Vec<Vec<Track>>>,
         fail: AtomicBool,
+        /// Optional set of 1-based batch attempts (across every commit call,
+        /// successful or failed) that fail, so a test can fail one mid-run
+        /// batch while later batches succeed.
+        fail_on_attempt: Mutex<std::collections::HashSet<usize>>,
+        attempts: AtomicUsize,
         /// A token cancelled once the first batch commits, so a test can
         /// interrupt a commit loop at the next member boundary. Deliberately
         /// public within the test module for direct arming.
@@ -920,6 +918,8 @@ mod tests {
             Self {
                 batches: Mutex::new(Vec::new()),
                 fail: AtomicBool::new(false),
+                fail_on_attempt: Mutex::new(std::collections::HashSet::new()),
+                attempts: AtomicUsize::new(0),
                 cancel_after_commit: Mutex::new(None),
                 noop: StubLibraryMutationStore::default(),
             }
@@ -961,10 +961,13 @@ mod tests {
 
         fn apply_replaygain_batch(&mut self, tracks: &[Track]) -> Result<usize, StoreError> {
             self.batches.lock().unwrap().push(tracks.to_vec());
+            let attempt = self.attempts.fetch_add(1, Ordering::Relaxed) + 1;
             if let Some(token) = self.cancel_after_commit.lock().unwrap().take() {
                 token.cancel();
             }
-            if self.fail.load(Ordering::Relaxed) {
+            if self.fail.load(Ordering::Relaxed)
+                || self.fail_on_attempt.lock().unwrap().contains(&attempt)
+            {
                 return Err(StoreError::InvalidOperation("store is dead".to_string()));
             }
             Ok(tracks.len())
@@ -1979,6 +1982,66 @@ mod tests {
         assert_eq!(report.measured, 0);
         assert_eq!(report.failed, 1);
         assert!(report.first_failure.unwrap().contains("store is dead"));
+    }
+
+    /// A mid-run store-commit failure keeps processing later batches (and
+    /// the final partial batch) instead of stopping the pass, matching the
+    /// serial batch loop: the failed batch records its failures, later
+    /// batches still commit, and the report keeps the serial counts.
+    #[test]
+    fn a_failed_library_wide_batch_still_attempts_and_commits_later_batches() {
+        let mut library = FakeLibrary::default();
+        for i in 0..25 {
+            library
+                .tracks
+                .push(track(&format!("music/t{i:02}.flac"), None));
+        }
+        let mut wired = wire(library, FakeAnalyzer::new(HashMap::new()));
+        wired
+            .mutations
+            .lock()
+            .unwrap()
+            .fail_on_attempt
+            .lock()
+            .unwrap()
+            .insert(2);
+
+        let report = wired.pass.run(
+            &PassCommand::LibraryWide {
+                track_values: true,
+                album_values: false,
+                force: false,
+            },
+            &CancelToken::new(),
+            &serial_budget(),
+            &mut no_progress(),
+        );
+
+        assert_eq!(
+            report.measured, 15,
+            "the first and final batches committed; only the failed middle batch did not"
+        );
+        assert_eq!(report.failed, 10, "every fact in the failed batch counted");
+        assert!(
+            report
+                .first_failure
+                .as_deref()
+                .is_some_and(|reason| reason.contains("store is dead")),
+            "the failed commit supplies the first failure"
+        );
+        let batches: Vec<usize> = wired
+            .mutations
+            .lock()
+            .unwrap()
+            .committed()
+            .iter()
+            .map(Vec::len)
+            .collect();
+        assert_eq!(
+            batches,
+            vec![10, 10, 5],
+            "all three batch attempts (first, failed middle, final partial) were made"
+        );
     }
 
     // --- Batching and interruption ------------------------------------------------------

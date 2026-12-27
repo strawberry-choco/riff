@@ -1,19 +1,12 @@
-//! Shared planning for the library-wide passes: eligibility enumeration and
-//! the batched work loop.
+//! Shared planning for the library-wide passes: eligibility enumeration.
 //!
 //! Every library-wide pass (the `ReplayGain` Pass, the Fidelity Pass and the
 //! Fingerprint Pass) starts from the Library's flat `all_track_ids` list and
-//! gates each Track the same way: the pass's cancel flag is checked at every
-//! Track boundary, Tracks under an unavailable Library Path are excluded
-//! before any classification or analysis, and skipped Tracks are accounted.
-//! Each pass keeps only what is genuinely its own: its per-Track classifier,
-//! its batch size, and its apply/flush and album recompute.
-//!
-//! The planner also owns the batched work loop (initial progress, per-Track
-//! cancel check, progress after each completed Track, flush at the batch
-//! boundary, and the final flush). The three passes differ only in whether a
-//! classified Track becomes a batch entry or just a counted completion, and
-//! in whether a flush failure stops the loop.
+//! gates each Track the same way: the pass's [`CancelToken`] is checked at
+//! every Track boundary, Tracks under an unavailable Library Path are
+//! excluded before any classification or analysis, and skipped Tracks are
+//! accounted. Each pass keeps only what is genuinely its own: its per-Track
+//! classifier, its batch size, and its apply/flush and album recompute.
 
 use crate::app::cancel_token::CancelToken;
 use crate::app::traits::RootAvailability;
@@ -21,7 +14,6 @@ use riff_persistence::errors::StoreError;
 use riff_persistence::store::LibraryQueryStore;
 use riff_persistence::track::TrackId;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 /// One Track's classification by its pass.
 pub enum Eligibility<T> {
@@ -45,7 +37,7 @@ pub struct Plan<T> {
     /// because the Fidelity Pass reports unavailable Tracks as excluded
     /// rather than as fresh skips.
     pub unavailable: usize,
-    /// True when the cancel flag stopped planning before every Track was
+    /// True when the cancel token stopped planning before every Track was
     /// classified.
     pub cancelled: bool,
 }
@@ -58,30 +50,13 @@ impl<T> Plan<T> {
     }
 }
 
-/// Where the planner reads cancellation from: the legacy `AtomicBool` lever
-/// callers still pass, or the [`CancelToken`] the budget-aware passes use.
-#[derive(Clone, Copy)]
-enum CancelWatch<'a> {
-    Flag(&'a AtomicBool),
-    Token(&'a CancelToken),
-}
-
-impl CancelWatch<'_> {
-    fn is_cancelled(self) -> bool {
-        match self {
-            Self::Flag(flag) => flag.load(Ordering::Relaxed),
-            Self::Token(token) => token.is_cancelled(),
-        }
-    }
-}
-
 /// Plans library-wide eligibility: enumerates `all_track_ids`, checks the
-/// cancel flag and the `RootAvailability` gate at each Track boundary, and
+/// cancel token and the `RootAvailability` gate at each Track boundary, and
 /// hands the remaining Tracks to the pass's `classify` closure.
 pub struct PassPlanner<'a> {
     queries: &'a dyn LibraryQueryStore,
     availability: &'a dyn RootAvailability,
-    cancel: CancelWatch<'a>,
+    cancel: &'a CancelToken,
     path_order: bool,
 }
 
@@ -91,27 +66,12 @@ impl<'a> PassPlanner<'a> {
     pub fn new(
         queries: &'a dyn LibraryQueryStore,
         availability: &'a dyn RootAvailability,
-        cancel: &'a AtomicBool,
-    ) -> Self {
-        Self {
-            queries,
-            availability,
-            cancel: CancelWatch::Flag(cancel),
-            path_order: false,
-        }
-    }
-
-    /// A planner gated by a [`CancelToken`] instead of a bare flag, in the
-    /// Store's listing order.
-    pub fn with_token(
-        queries: &'a dyn LibraryQueryStore,
-        availability: &'a dyn RootAvailability,
         cancel: &'a CancelToken,
     ) -> Self {
         Self {
             queries,
             availability,
-            cancel: CancelWatch::Token(cancel),
+            cancel,
             path_order: false,
         }
     }
@@ -166,88 +126,6 @@ impl<'a> PassPlanner<'a> {
     }
 }
 
-/// What one completed Track contributed to the batched work loop.
-pub enum Step<B> {
-    /// Produced one batch entry: pushed to the batch, counted in progress,
-    /// and flushed when the batch is full.
-    Entry(B),
-    /// Completed and counted in progress, but added nothing to the batch
-    /// (the `ReplayGain` Pass's album-only library-wide pass).
-    Counted,
-    /// Did not complete (a recorded failure): not counted, nothing pushed.
-    Pending,
-}
-
-/// What a pass's flush reports back to the batched work loop.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Flush {
-    /// Keep going (or, at the end of the list, done).
-    Continue,
-    /// Stop the loop now (a store failure was recorded and the pass must end
-    /// without starting more work).
-    Stop,
-}
-
-/// The outcome of one batched work loop.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct BatchRun {
-    /// Tracks that completed (produced an entry or were counted).
-    pub done: usize,
-    /// True when the cancel flag stopped the loop at a Track boundary.
-    pub cancelled: bool,
-}
-
-/// Run `targets` through the shared batched work loop: emit initial progress
-/// `(0, total)`, check `cancel` at every Track boundary, call `step` for each
-/// Track, count completed Steps in progress, push batch entries, flush at
-/// `batch_size` via `flush`, and flush once more at the end.
-///
-/// `state` is the pass's own run state (the pass and its report) so both
-/// closures can share it without borrowing conflicts; `step` handles its own
-/// pass-specific work and returns what it produced, and `flush` commits the
-/// batch and reports whether the loop must stop.
-pub fn run_batches<T, B, S>(
-    targets: &[T],
-    batch_size: usize,
-    cancel: &AtomicBool,
-    progress: &mut dyn FnMut(usize, usize),
-    state: &mut S,
-    mut step: impl FnMut(&mut S, &T) -> Step<B>,
-    mut flush: impl FnMut(&mut S, &mut Vec<B>) -> Flush,
-) -> BatchRun {
-    let total = targets.len();
-    progress(0, total);
-    let mut batch: Vec<B> = Vec::with_capacity(batch_size);
-    let mut run = BatchRun::default();
-    let mut stopped = false;
-    for target in targets {
-        if cancel.load(Ordering::Relaxed) {
-            run.cancelled = true;
-            break;
-        }
-        match step(state, target) {
-            Step::Entry(entry) => {
-                batch.push(entry);
-                run.done += 1;
-                progress(run.done, total);
-                if batch.len() >= batch_size && flush(state, &mut batch) == Flush::Stop {
-                    stopped = true;
-                    break;
-                }
-            }
-            Step::Counted => {
-                run.done += 1;
-                progress(run.done, total);
-            }
-            Step::Pending => {}
-        }
-    }
-    if !stopped {
-        flush(state, &mut batch);
-    }
-    run
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -273,7 +151,7 @@ mod tests {
         ]);
         let availability =
             FnRootAvailability::new(|path: &Path| !path.to_string_lossy().starts_with("offline/"));
-        let cancel = AtomicBool::new(false);
+        let cancel = CancelToken::new();
         let planner = PassPlanner::new(&queries, &availability, &cancel);
 
         let plan = planner
@@ -294,11 +172,11 @@ mod tests {
     }
 
     #[test]
-    fn plan_stops_at_the_cancel_flag_and_keeps_prior_accounting() {
+    fn plan_stops_at_the_cancel_token_and_keeps_prior_accounting() {
         let queries = listing(&["music/a.flac", "music/b.flac", "offline/hidden.flac"]);
         let availability =
             FnRootAvailability::new(|path: &Path| !path.to_string_lossy().starts_with("offline/"));
-        let cancel = AtomicBool::new(false);
+        let cancel = CancelToken::new();
         let planner = PassPlanner::new(&queries, &availability, &cancel);
 
         let mut classified = Vec::new();
@@ -306,11 +184,9 @@ mod tests {
             .plan(|id| {
                 classified.push(id.0.clone());
                 if id.0 == "music/b.flac" {
-                    cancel.store(true, Ordering::Relaxed);
-                    Eligibility::Target(id.0.clone())
-                } else {
-                    Eligibility::Target(id.0.clone())
+                    cancel.cancel();
                 }
+                Eligibility::Target(id.0.clone())
             })
             .expect("listing reads");
 
@@ -328,7 +204,7 @@ mod tests {
     fn plan_sorted_by_path_orders_classification_inputs() {
         let queries = listing(&["music/b.flac", "music/a.flac"]);
         let availability = FnRootAvailability::new(|_path: &Path| true);
-        let cancel = AtomicBool::new(false);
+        let cancel = CancelToken::new();
 
         let plan = PassPlanner::new(&queries, &availability, &cancel)
             .in_path_order()
@@ -342,99 +218,10 @@ mod tests {
     }
 
     #[test]
-    fn run_batches_counts_entries_flushes_at_size_and_handles_cancel() {
-        let targets: Vec<usize> = (0..5).collect();
-        let cancel = AtomicBool::new(false);
-        let mut progress = Vec::new();
-        let mut flushed: Vec<Vec<usize>> = Vec::new();
-
-        let run = run_batches(
-            &targets,
-            2,
-            &cancel,
-            &mut |done, total| progress.push((done, total)),
-            &mut (),
-            |(), value| {
-                if *value == 1 {
-                    Step::Pending
-                } else {
-                    Step::Entry(*value)
-                }
-            },
-            |(), batch: &mut Vec<usize>| {
-                if !batch.is_empty() {
-                    flushed.push(std::mem::take(batch));
-                }
-                Flush::Continue
-            },
-        );
-
-        assert_eq!(run.done, 4, "completed entries count; Pending does not");
-        assert!(!run.cancelled);
-        assert_eq!(progress, vec![(0, 5), (1, 5), (2, 5), (3, 5), (4, 5)]);
-        assert_eq!(flushed, vec![vec![0, 2], vec![3, 4]]);
-    }
-
-    #[test]
-    fn run_batches_cancel_stops_before_the_next_target_and_flushes_the_partial_batch() {
-        let targets: Vec<usize> = (0..5).collect();
-        let cancel = AtomicBool::new(false);
-        let mut flushed: Vec<Vec<usize>> = Vec::new();
-
-        let run = run_batches(
-            &targets,
-            2,
-            &cancel,
-            &mut |_, _| {},
-            &mut (),
-            |(), value| {
-                if *value == 1 {
-                    cancel.store(true, Ordering::Relaxed);
-                }
-                Step::Entry(*value)
-            },
-            |(), batch: &mut Vec<usize>| {
-                if !batch.is_empty() {
-                    flushed.push(std::mem::take(batch));
-                }
-                Flush::Continue
-            },
-        );
-
-        assert!(run.cancelled);
-        assert_eq!(run.done, 2);
-        assert_eq!(flushed, vec![vec![0, 1]]);
-    }
-
-    #[test]
-    fn run_batches_flush_stop_ends_the_loop() {
-        let targets: Vec<usize> = (0..5).collect();
-        let cancel = AtomicBool::new(false);
-        let mut flushed = 0usize;
-
-        let run = run_batches(
-            &targets,
-            2,
-            &cancel,
-            &mut |_, _| {},
-            &mut (),
-            |(), value| Step::Entry(*value),
-            |(), batch: &mut Vec<usize>| {
-                flushed += 1;
-                batch.clear();
-                Flush::Stop
-            },
-        );
-
-        assert_eq!(run.done, 2, "only the first full batch ran");
-        assert_eq!(flushed, 1, "a Stop flush ends the pass with no final flush");
-    }
-
-    #[test]
     fn plan_returns_the_store_error_from_listing() {
         let queries = StubLibraryQueryStore::failing("store is dead");
         let availability = FnRootAvailability::new(|_path: &Path| true);
-        let cancel = AtomicBool::new(false);
+        let cancel = CancelToken::new();
         let planner = PassPlanner::new(&queries, &availability, &cancel);
 
         let result = planner.plan(|id| Eligibility::Target(id.0.clone()));
@@ -446,7 +233,7 @@ mod tests {
     fn availability_gate_is_shared_by_an_always_available_planner() {
         let queries = listing(&["music/a.flac"]);
         let availability = Arc::new(crate::test_support::AlwaysAvailable);
-        let cancel = AtomicBool::new(false);
+        let cancel = CancelToken::new();
         let planner = PassPlanner::new(&queries, availability.as_ref(), &cancel);
 
         let plan = planner

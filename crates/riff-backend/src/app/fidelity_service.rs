@@ -360,6 +360,9 @@ impl FidelityWorkerCore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::fidelity_inspect_service::{
+        FidelityInspectHandle, FidelityInspectResult, FidelityInspectService,
+    };
     use crate::app::pass_service::{PassService, PassServiceLevers, PassServicePorts, Passes};
     use crate::app::state::LibrarySession;
     use crossbeam_channel::{Receiver, Sender, unbounded};
@@ -368,6 +371,7 @@ mod tests {
     use riff_library::app::traits::{LoudnessAnalyzer, SourceStamp, TrackAnalysis, TrackLoudness};
     use riff_library::app::work_budget::LoadProfile;
     use riff_library::domain::load::LoadSample;
+    use riff_library::infra::ports::{FidelityInspector, Spectrogram, TrackInspection};
     use riff_persistence::fidelity::{AudioCodec, FidelityFacts, FidelityStatus, IntegrityOutcome};
     use riff_persistence::test_support::{
         StubFidelityStore, StubLibraryMutationStore, StubLibraryQueryStore,
@@ -650,6 +654,17 @@ mod tests {
                 Instant::now() < deadline,
                 "progress never reached {expected:?}; last saw {observed:?}"
             );
+            thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    fn wait_inspection(service: &FidelityInspectHandle) -> FidelityInspectResult {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(result) = service.poll() {
+                return result;
+            }
+            assert!(Instant::now() < deadline, "the inspection never settled");
             thread::sleep(Duration::from_millis(2));
         }
     }
@@ -1190,6 +1205,182 @@ mod tests {
         let wide = wait_report(&harness.service);
         assert!(wide.library_wide);
         assert_eq!(wide.analyzed, 3);
+    }
+
+    #[test]
+    fn pressure_clamped_library_wide_pass_waits_and_cancels_promptly() {
+        let budget = zero_permit_budget();
+        assert_eq!(budget.background_limit(), 0, "no background permits");
+        let (analyzer, calls) = ImmediateAnalyzer::new();
+        let harness = wire_with(
+            Box::new(analyzer),
+            library_wide_of(&["music/t00.flac", "music/t01.flac", "music/t02.flac"]),
+            budget,
+        );
+        submit_wide(&harness.service, false);
+        wait_running(&harness.service);
+        wait_progress(&harness.service, (0, 3));
+        thread::sleep(Duration::from_millis(50));
+        assert!(
+            calls.lock().unwrap().is_empty(),
+            "zero effective background permits hold the pass at its start"
+        );
+
+        let cancelled_at = Instant::now();
+        harness.service.cancel();
+        let report = wait_report_within(&harness.service, Duration::from_secs(1));
+        assert!(report.cancelled);
+        assert_eq!(report.analyzed, 0);
+        assert_eq!(report.failed, 0);
+        assert_eq!(report.skipped, 0);
+        assert!(calls.lock().unwrap().is_empty());
+        assert!(
+            cancelled_at.elapsed() < Duration::from_secs(1),
+            "a pressure-blocked pass returns promptly when cancelled"
+        );
+        assert!(harness.store.row("music/t00.flac").is_none());
+    }
+
+    #[test]
+    fn pressure_clamped_library_wide_pass_starts_when_pressure_drops() {
+        let budget = zero_permit_budget();
+        let (analyzer, calls) = ImmediateAnalyzer::new();
+        let harness = wire_with(
+            Box::new(analyzer),
+            library_wide_of(&["music/t00.flac", "music/t01.flac"]),
+            budget.clone(),
+        );
+        submit_wide(&harness.service, false);
+        wait_progress(&harness.service, (0, 2));
+        thread::sleep(Duration::from_millis(50));
+        assert!(
+            calls.lock().unwrap().is_empty(),
+            "the pass waits for a clamped background permit"
+        );
+
+        budget.set_sample(LoadSample::ZERO);
+        let report = wait_report_within(&harness.service, Duration::from_secs(5));
+        assert!(report.library_wide);
+        assert!(!report.cancelled);
+        assert_eq!(report.analyzed, 2);
+        assert_eq!(calls.lock().unwrap().len(), 2);
+        assert!(harness.store.row("music/t00.flac").is_some());
+        assert!(harness.store.row("music/t01.flac").is_some());
+    }
+
+    struct GatedInspector {
+        calls: Arc<Mutex<Vec<String>>>,
+        entered_tx: Sender<String>,
+        release_rx: Receiver<()>,
+    }
+
+    impl FidelityInspector for GatedInspector {
+        fn inspect_track(&self, id: &TrackId) -> Result<TrackInspection, LibraryError> {
+            self.calls.lock().unwrap().push(id.0.clone());
+            let _ = self.entered_tx.send(id.0.clone());
+            let _ = self.release_rx.recv();
+            Ok(TrackInspection {
+                track_id: id.clone(),
+                spectrogram: Spectrogram {
+                    width: 1,
+                    height: 1,
+                    values: vec![0],
+                    max_frequency_hz: 22_050,
+                    duration_secs: 1.0,
+                },
+                loudness_histogram: vec![0; 120],
+            })
+        }
+    }
+
+    #[test]
+    fn the_pane_inspector_completes_while_a_library_wide_pass_saturates_the_background_pool() {
+        let budget = WorkBudget::with_cores(LoadProfile::Full, 1);
+        assert_eq!(budget.background_limit(), 1);
+        let (pass_analyzer, _pass_calls, entered_rx, release_tx) =
+            gated_analyzer(&["music/a.flac"]);
+        let pass_harness = wire_with(
+            Box::new(pass_analyzer),
+            library_wide_of(&["music/a.flac", "music/b.flac"]),
+            budget.clone(),
+        );
+        submit_wide(&pass_harness.service, false);
+        expect_entered(&entered_rx, "music/a.flac");
+        assert!(
+            pass_harness.service.is_running(),
+            "the library-wide pass holds the only background permit"
+        );
+
+        let (inspect_entered_tx, inspect_entered_rx) = unbounded();
+        let (inspect_release_tx, inspect_release_rx) = unbounded();
+        let inspect_calls = Arc::new(Mutex::new(Vec::new()));
+        let inspect_stop = Arc::new(AtomicBool::new(false));
+        let (inspect, inspect_worker) = FidelityInspectHandle::new(
+            Arc::new(GatedInspector {
+                calls: Arc::clone(&inspect_calls),
+                entered_tx: inspect_entered_tx,
+                release_rx: inspect_release_rx,
+            }),
+            Arc::clone(&inspect_stop),
+            budget.clone(),
+            CancelToken::new(),
+        );
+        let inspect_thread = thread::spawn(move || inspect_worker.run());
+
+        inspect.inspect(TrackId("music/inspect-one.flac".to_string()));
+        expect_entered(&inspect_entered_rx, "music/inspect-one.flac");
+        // Latest request wins: two submissions while one is in flight leave
+        // only the newest pending.
+        inspect.inspect(TrackId("music/inspect-two.flac".to_string()));
+        inspect.inspect(TrackId("music/inspect-three.flac".to_string()));
+        inspect_release_tx
+            .send(())
+            .expect("release first inspection");
+        expect_entered(&inspect_entered_rx, "music/inspect-three.flac");
+        assert!(
+            inspect_entered_rx.try_recv().is_err(),
+            "the superseded pending request is dropped"
+        );
+        inspect_release_tx
+            .send(())
+            .expect("release second inspection");
+
+        let first = wait_inspection(&inspect);
+        assert_eq!(
+            first.track_id,
+            TrackId("music/inspect-one.flac".to_string())
+        );
+        assert!(first.result.is_ok());
+        let second = wait_inspection(&inspect);
+        assert_eq!(
+            second.track_id,
+            TrackId("music/inspect-three.flac".to_string())
+        );
+        assert!(second.result.is_ok());
+        assert_eq!(
+            *inspect_calls.lock().unwrap(),
+            ["music/inspect-one.flac", "music/inspect-three.flac"],
+            "inspections take the interactive reserve with latest-wins while background permits are saturated"
+        );
+        assert!(
+            pass_harness.service.is_running(),
+            "the library-wide pass is still blocked on its background Track"
+        );
+        assert_eq!(
+            pass_harness.service.poll_progress(),
+            (0, 2),
+            "the inspector never touched the pass progress"
+        );
+
+        inspect_stop.store(true, Ordering::Relaxed);
+        inspect_thread.join().expect("inspector worker joins");
+        assert!(inspect.poll().is_none());
+
+        release_tx.send(()).expect("release background analysis");
+        let wide = wait_report(&pass_harness.service);
+        assert!(wide.library_wide);
+        assert_eq!(wide.analyzed, 2);
+        assert!(!wide.cancelled);
     }
 
     /// Cancelling the library-wide pass leaves an already-started

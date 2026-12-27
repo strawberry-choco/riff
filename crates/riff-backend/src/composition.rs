@@ -197,11 +197,12 @@ pub struct RuntimeLifecycle {
     /// sleep slice.
     load_monitor: WorkerCell,
     /// The root of the cancel-token tree: the scan service token and its
-    /// per-root child tokens and the `ReplayGain`, Fingerprint, and Fidelity
-    /// service tokens and their per-run children all descend from it. Held
-    /// here rather than reached through `Scans::cancel`, so shutdown does not
-    /// depend on a front-end handle the UI may already have moved or dropped,
-    /// and one cancel at shutdown cascades to every scan root and pass
+    /// per-root child tokens, the `ReplayGain`, Fingerprint, and Fidelity
+    /// service tokens and their per-run children, and the Fidelity inspect
+    /// service token are all its descendants. Held here rather than reached
+    /// through `Scans::cancel`, so shutdown does not depend on a front-end
+    /// handle the UI may already have moved or dropped, and one cancel at
+    /// shutdown cascades to every scan root, pass run, and inspection
     /// promptly.
     root_cancel: CancelToken,
     /// The shared library session, held solely for shutdown's clear of the
@@ -566,11 +567,16 @@ impl AppRuntime {
 
         // The Fidelity inspect worker: one decode at a time into the bounded
         // spectrogram grid and short-term loudness histogram. Latest request
-        // wins; it takes no analysis lane and never touches the store.
+        // wins; it takes one interactive-reserve permit from the shared work
+        // budget around the inspector call, never a background permit, never
+        // touches the store, and its token is a child of the shutdown root.
         let fidelity_inspect_stop = Arc::new(AtomicBool::new(false));
+        let fidelity_inspect_token = root_cancel.child();
         let (fidelity_inspect, fidelity_inspect_worker) = FidelityInspectHandle::new(
             Arc::new(SymphoniaFidelityInspector::new()),
             Arc::clone(&fidelity_inspect_stop),
+            work_budget.clone(),
+            fidelity_inspect_token,
         );
         let fidelity_inspect_thread = thread::spawn(move || fidelity_inspect_worker.run());
         let fidelity_inspect: Arc<dyn FidelityInspectService> = Arc::new(fidelity_inspect);

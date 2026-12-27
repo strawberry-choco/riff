@@ -1,0 +1,70 @@
+id: no-raw-mutex-lock
+valid:
+  # the sanctioned helper recovers from poison
+  - |
+    use riff_persistence::sync::MutexExt;
+    fn f(m: &std::sync::Mutex<u8>) -> u8 {
+        *m.lock_or_recover()
+    }
+  # an inline #[cfg(test)] module is exempt (its heavy .lock().unwrap() use)
+  - |
+    #[cfg(test)]
+    mod tests {
+        fn f(m: &std::sync::Mutex<u8>) {
+            let _ = m.lock().unwrap();
+        }
+    }
+  # the exemption holds when another attribute sits above the module
+  - |
+    #[cfg(test)]
+    #[allow(dead_code)]
+    mod tests {
+        fn f(m: &std::sync::Mutex<u8>) {
+            let _ = m.lock().unwrap();
+        }
+        mod nested {
+            fn g(m: &std::sync::Mutex<u8>) { let _ = m.lock().unwrap(); }
+        }
+    }
+  # not a test module: cfg(not(test)) is production code — still forbidden
+  # (covered below as invalid); a plain module without cfg(test) is invalid.
+invalid:
+  # the direct form
+  - |
+    use riff_persistence::sync::MutexExt;
+    fn f(m: &std::sync::Mutex<u8>) -> u8 {
+        *m.lock().unwrap()
+    }
+  # .lock().unwrap() through a poison-raising unwrap
+  - "fn f(m: &std::sync::Mutex<u8>) { let _ = m.lock().unwrap(); }"
+  # hand-rolled recovery: .lock().unwrap_or_else(PoisonError::into_inner)
+  - "fn f(m: &std::sync::Mutex<u8>) { let _ = m.lock().unwrap_or_else(PoisonError::into_inner); }"
+  # .lock().expect(...)
+  - "fn f(m: &std::sync::Mutex<u8>) { let _ = m.lock().expect(\"poisoned\"); }"
+  # alias-import evasion: the method form still matches through the alias
+  - |
+    use std::sync::Mutex as M;
+    fn f(m: &M<u8>) { let _ = m.lock().unwrap(); }
+  # UFCS forms: Mutex::lock(m) and an aliased type's associated call
+  - |
+    use std::sync::Mutex;
+    fn f(m: &Mutex<u8>) { let _ = Mutex::lock(m).unwrap(); }
+  - |
+    use std::sync::Mutex as M;
+    fn f(m: &M<u8>) { let _ = M::lock(m).unwrap(); }
+  # a plain module is not test code
+  - |
+    mod inner {
+        fn f(m: &std::sync::Mutex<u8>) { let _ = m.lock().unwrap(); }
+    }
+  # cfg(not(test)) is production code
+  - |
+    #[cfg(not(test))]
+    mod prod {
+        fn f(m: &std::sync::Mutex<u8>) { let _ = m.lock().unwrap(); }
+    }
+  # #[cfg(test)] on a function does not exempt a lock elsewhere in production
+  - |
+    #[cfg(test)]
+    fn helper() {}
+    fn prod(m: &std::sync::Mutex<u8>) { let _ = m.lock().unwrap(); }

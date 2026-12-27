@@ -1,0 +1,58 @@
+# Every owned worker thread is spawned by a slice's app layer or by the
+# Composition Root (docs/technical/threading-model.md: "Every worker thread is
+# spawned and joined by the Composition Root"; AGENTS.md threading model). The
+# `RuntimeLifecycle` inventory is complete only if owned spawns stay in those
+# two places.
+#
+# `thread::scope` is allowed everywhere: a scoped borrow is not an owned worker
+# (riff-infra's filesystem scanner uses it to fan out a scan over borrowed
+# work). The ban therefore names `thread::spawn` and `thread::Builder` only.
+#
+# The ban is anchored at the call/type path and at the import that binds an
+# alias, so `use std::thread as t; t::spawn(..)` is caught at the import line
+# and `use std::thread::{spawn, ...}` is caught where spawn enters scope.
+# Imports used only for `thread::scope` / `sleep` / `available_parallelism`
+# stay valid. Scope: all crate sources minus the app layer of every slice and
+# the Composition Root.
+id: owned-threads-in-app-layer
+language: Rust
+severity: error
+message: owned threads (thread::spawn / thread::Builder) are spawned only in a slice's app layer or the Composition Root
+note: |
+  docs/technical/threading-model.md: every worker thread is spawned and joined
+  by the Composition Root (crates/riff-backend/src/composition.rs), or by a
+  slice's app layer service (crates/*/src/app/**) that owns its worker through
+  `RuntimeLifecycle`. riff-infra implements ports and never owns a worker; a
+  scoped borrow uses `thread::scope`, which is allowed.
+files:
+  - "crates/*/src/**"
+ignores:
+  # The app layer of each slice owns its worker services.
+  - "crates/*/src/app/**"
+  # The Composition Root spawns and joins the runtime's workers.
+  - "crates/riff-backend/src/composition.rs"
+rule:
+  any:
+    # qualified spawn calls; `thread::scope` and `sleep` are not matched
+    - pattern: std::thread::spawn($$$A)
+    - pattern: "::std::thread::spawn($$$A)"
+    - pattern: thread::spawn($$$A)
+    # Builder by qualified type path (including `<std::thread::Builder>`)
+    - kind: scoped_type_identifier
+      regex: '^((::)?std::)?thread::Builder$'
+    - pattern: std::thread::Builder
+    - pattern: "::std::thread::Builder"
+    - pattern: thread::Builder
+    # alias evasion: renamed thread module on the import line
+    - all:
+        - kind: use_declaration
+        - regex: '^(pub(\(crate\))?\s+)?use std::thread\s+as\b'
+    # spawn or Builder imported by name, aliased, or via glob; plain
+    # `use std::thread;` and `use std::thread::{self, scope};` stay valid
+    - all:
+        - kind: use_declaration
+        - regex: '^(pub(\(crate\))?\s+)?use std::thread::(\*|[^;]*\b(?:Builder|spawn|self\s+as)\b)'
+    # grouped std import carrying an alias or spawn/Builder path
+    - all:
+        - kind: use_declaration
+        - regex: '^(pub(\(crate\))?\s+)?use std::\{[^}]*(?:\bthread\s+as\b|\bthread::(\*|[^},;]*\b(?:Builder|spawn|self\s+as)\b))'

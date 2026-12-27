@@ -1,0 +1,78 @@
+id: owned-threads-in-app-layer
+valid:
+  # a scoped borrow is not an owned worker and is allowed everywhere
+  - |
+    fn scan() {
+        std::thread::scope(|scope| {
+            scope.spawn(move || work());
+        });
+    }
+  # the scoped-borrow shape with an imported module is valid too
+  - |
+    use std::thread;
+    fn scan() {
+        thread::scope(|scope| {
+            scope.spawn(move || work());
+        });
+    }
+  # unrelated thread API calls are not thread spawns
+  - |
+    fn scan() {
+        let _ = std::thread::available_parallelism();
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+  # a custom type's spawn method is not std::thread::spawn
+  - "fn f() { let _ = AppRuntime::spawn(&store_path); }"
+  # an unrelated `spawn` function from another crate is not std::thread's
+  - |
+    use nsh_core::element::spawn;
+    fn f() { spawn(async move {}); }
+  # thread_local! is not an owned worker
+  - |
+    thread_local! {
+        static N: u32 = 1;
+    }
+invalid:
+  # fully qualified spawn
+  - "fn f() { std::thread::spawn(move || work()); }"
+  # leading-:: fully qualified spawn
+  - "fn f() { ::std::thread::spawn(move || work()); }"
+  # unqualified spawn after a module import
+  - |
+    use std::thread;
+    fn f() { thread::spawn(move || work()); }
+  # THE ALIAS EVASION: renamed thread module — caught at the import line
+  - |
+    use std::thread as t;
+    fn f() { t::spawn(move || work()); }
+  # renamed spawn import
+  - |
+    use std::thread::spawn as spawn_worker;
+    fn f() { spawn_worker(move || work()); }
+  # grouped import bringing spawn into scope
+  - |
+    use std::thread::{spawn, JoinHandle};
+    fn f() { let _: JoinHandle<()> = spawn(move || work()); }
+  # glob import bringing spawn into scope
+  - "use std::thread::*;"
+  # std::thread::Builder directly
+  - |
+    fn f() {
+        let _ = std::thread::Builder::new().spawn(move || work());
+    }
+  # Builder via a qualified path with leading ::
+  - |
+    fn f() {
+        let _ = ::std::thread::Builder::new().spawn(move || work());
+    }
+  # Builder via a grouped import and alias
+  - |
+    use std::thread::{Builder as B};
+    fn f() { let _ = B::new().spawn(move || work()); }
+  # Builder via a type alias
+  - |
+    type Worker = std::thread::Builder;
+  # grouped std import carrying thread alias
+  - |
+    use std::{sync::Arc, thread as th};
+    fn f() { th::Builder::new().spawn(move || work()); }

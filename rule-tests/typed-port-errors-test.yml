@@ -1,0 +1,101 @@
+id: typed-port-errors
+valid:
+  # port traits return the owning crate's typed error enum
+  - |
+    use crate::app::errors::LibraryError;
+    pub trait MetadataReader: Send + Sync {
+        fn read_all(&self, path: &str) -> Result<String, LibraryError>;
+    }
+    pub trait VolumeObserver: Send + Sync {
+        fn snapshot(&self) -> VolumeSnapshot;
+        fn poll_changes(&self) -> Vec<VolumeChangeEvent>;
+    }
+  # a default method with a body is allowed when its error type is typed
+  - |
+    use crate::app::errors::LibraryError;
+    pub trait MetadataReader: Send + Sync {
+        fn read_all(&self, path: &str) -> Result<String, LibraryError>;
+        fn read_for_scan(&self, path: &str) -> Result<String, LibraryError> {
+            self.read_all(path)
+        }
+    }
+  # String as data, not as an error type, is allowed
+  - |
+    pub trait PlaybackLibrary {
+        fn label(&self) -> Option<String>;
+        fn labels(&self) -> Vec<String>;
+    }
+  # non-trait helpers returning Result<_, String> are not port methods
+  - |
+    fn helper() -> Result<(), String> { Ok(()) }
+  - |
+    fn helper() -> String { String::new() }
+  # an inherent impl's helper is not a trait method
+  - |
+    struct Session;
+    impl Session {
+        fn start(&mut self) -> Result<(), String> { Ok(()) }
+    }
+  # a trait method whose input carries a Result<_, String> but returns a typed error
+  - |
+    use crate::app::errors::LibraryError;
+    pub trait MetadataReader: Send + Sync {
+        fn consume(&self, result: Result<(), String>) -> Result<(), LibraryError>;
+    }
+invalid:
+  # bare String as the return error type
+  - |
+    pub trait MetadataReader: Send + Sync {
+        fn read_all(&self, path: &str) -> String;
+    }
+  # Result with a bare String error
+  - |
+    pub trait MetadataReader: Send + Sync {
+        fn read_all(&self, path: &str) -> Result<String, String>;
+    }
+  # default trait method with a body returning Result<_, String>
+  - |
+    pub trait MetadataReader: Send + Sync {
+        fn read_for_scan(&self, path: &str) -> Result<String, String> {
+            self.read_all(path)
+        }
+    }
+  # default trait method with a body returning bare String
+  - |
+    pub trait MetadataReader: Send + Sync {
+        fn read_for_scan(&self, path: &str) -> String {
+            String::new()
+        }
+    }
+  # qualified std paths, without an import
+  - |
+    pub trait AudioOutput: Send {
+        fn start(&mut self, format: AudioFormatInfo) -> std::result::Result<(), String>;
+    }
+  - |
+    pub trait AudioOutput: Send {
+        fn start(&mut self) -> Result<(), std::string::String>;
+    }
+  - |
+    pub trait AudioOutput: Send {
+        fn start(&mut self) -> ::std::string::String;
+    }
+  # where-clause method signature
+  - |
+    pub trait Decoder: Sized {
+        fn next(&mut self) -> Result<(), String>
+        where
+            Self: Sized;
+    }
+  # THE ALIAS EVASION: renamed String import — caught at the import line
+  - |
+    use std::string::String as ErrStr;
+    pub trait Decoder {
+        fn next(&mut self) -> Result<(), ErrStr>;
+    }
+  # renamed Result import
+  - |
+    use std::result::Result as R;
+    pub trait Decoder {
+        fn next(&mut self) -> R<(), String>;
+    }

@@ -1,0 +1,59 @@
+# Port traits speak in typed errors (docs/technical/architecture.md,
+# "Stringly typed errors"; docs/engineering/coding-standards.md: "Errors are
+# never returned as bare `String` values across a port"). A port method that
+# returns `Result<_, String>` or a bare `String` strips the error variant data
+# callers match on.
+#
+# Scope: the slices' port-definition modules — the `infra/ports.rs` trait
+# modules and the `app/traits.rs` re-export surfaces. Private helpers elsewhere
+# that still return `Result<_, String>` are outside this rule's file scope.
+#
+# The ban is anchored at the trait method's return type, including default
+# methods with a body, qualified `std::result::Result` / `std::string::String`
+# paths, and where-clauses. The import rule catches the alias evasion
+# (`use std::string::String as E;`) where the alias is created, and a type
+# alias that spells the banned error type is caught too.
+id: typed-port-errors
+language: Rust
+severity: error
+message: port traits must return the owning crate's typed error, never bare String or Result<_, String>
+note: |
+  docs/engineering/coding-standards.md: errors are never returned as bare
+  `String` values across a port. Each slice defines a typed error enum
+  (`LibraryError`, `PlaybackError`, `StoreError`) so callers match on variants;
+  riff-infra maps external errors into the owning port's error at the adapter
+  boundary.
+files:
+  # Port-definition files only: the trait modules and the re-export surfaces.
+  - "crates/*/src/infra/ports.rs"
+  - "crates/*/src/app/traits.rs"
+rule:
+  any:
+    # trait method signature (no body) returning String or Result<_, String>
+    - all:
+        - kind: function_signature_item
+        - regex: '(?s)^[^;{]*->\s*(?:::)?(?:[A-Za-z_][A-Za-z0-9_]*::)*(?:Result<[^;{]*,\s*(?:::)?(?:[A-Za-z_][A-Za-z0-9_]*::)*String\s*,?\s*>|String)\s*(?:where\b[^;{]*)?;$'
+        - inside:
+            kind: declaration_list
+            stopBy: neighbor
+            inside:
+              kind: trait_item
+              stopBy: neighbor
+    # default trait method (with body) returning String or Result<_, String>
+    - all:
+        - kind: function_item
+        - regex: '(?s)^[^;{]*->\s*(?:::)?(?:[A-Za-z_][A-Za-z0-9_]*::)*(?:Result<[^;{]*,\s*(?:::)?(?:[A-Za-z_][A-Za-z0-9_]*::)*String\s*,?\s*>|String)\s*(?:where\b[^;{]*)?\{'
+        - inside:
+            kind: declaration_list
+            stopBy: neighbor
+            inside:
+              kind: trait_item
+              stopBy: neighbor
+    # alias evasion: renaming String or Result on the import line
+    - all:
+        - kind: use_declaration
+        - regex: '\b(String|Result)\s+as\b'
+    # alias evasion: a type alias naming the banned error type
+    - all:
+        - kind: type_item
+        - regex: '=\s*(?:::)?(?:[A-Za-z_][A-Za-z0-9_]*::)*(?:Result<[^;{]*,\s*(?:::)?(?:[A-Za-z_][A-Za-z0-9_]*::)*String\s*,?\s*>|String)\s*;$'

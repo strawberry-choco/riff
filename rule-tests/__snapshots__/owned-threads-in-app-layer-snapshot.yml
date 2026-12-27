@@ -1,0 +1,93 @@
+id: owned-threads-in-app-layer
+snapshots:
+  ? |
+    fn f() {
+        let _ = ::std::thread::Builder::new().spawn(move || work());
+    }
+  : labels:
+    - source: ::std::thread::Builder
+      style: primary
+      start: 21
+      end: 43
+  ? |
+    fn f() {
+        let _ = std::thread::Builder::new().spawn(move || work());
+    }
+  : labels:
+    - source: std::thread::Builder
+      style: primary
+      start: 21
+      end: 41
+  fn f() { ::std::thread::spawn(move || work()); }:
+    labels:
+    - source: ::std::thread::spawn(move || work())
+      style: primary
+      start: 9
+      end: 45
+  fn f() { std::thread::spawn(move || work()); }:
+    labels:
+    - source: std::thread::spawn(move || work())
+      style: primary
+      start: 9
+      end: 43
+  ? |
+    type Worker = std::thread::Builder;
+  : labels:
+    - source: std::thread::Builder
+      style: primary
+      start: 14
+      end: 34
+  ? |
+    use std::thread as t;
+    fn f() { t::spawn(move || work()); }
+  : labels:
+    - source: use std::thread as t;
+      style: primary
+      start: 0
+      end: 21
+  use std::thread::*;:
+    labels:
+    - source: use std::thread::*;
+      style: primary
+      start: 0
+      end: 19
+  ? |
+    use std::thread::spawn as spawn_worker;
+    fn f() { spawn_worker(move || work()); }
+  : labels:
+    - source: use std::thread::spawn as spawn_worker;
+      style: primary
+      start: 0
+      end: 39
+  ? |
+    use std::thread::{Builder as B};
+    fn f() { let _ = B::new().spawn(move || work()); }
+  : labels:
+    - source: use std::thread::{Builder as B};
+      style: primary
+      start: 0
+      end: 32
+  ? |
+    use std::thread::{spawn, JoinHandle};
+    fn f() { let _: JoinHandle<()> = spawn(move || work()); }
+  : labels:
+    - source: use std::thread::{spawn, JoinHandle};
+      style: primary
+      start: 0
+      end: 37
+  ? |
+    use std::thread;
+    fn f() { thread::spawn(move || work()); }
+  : labels:
+    - source: thread::spawn(move || work())
+      style: primary
+      start: 26
+      end: 55
+  ? |
+    use std::{sync::Arc, thread as th};
+    fn f() { th::Builder::new().spawn(move || work()); }
+  : labels:
+    - source: use std::{sync::Arc, thread as th};
+      style: primary
+      start: 0
+      end: 35

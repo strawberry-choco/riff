@@ -14,9 +14,11 @@ message: the frontend names no egui crate, and no riff-* crate except riff-backe
 files:
   - "crates/riff-gui-nsh/src/**"
   - "crates/riff-gui-nsh-theme/src/**"
-  # The components crate's own rule is `components-names-only-theme-and-contract`:
-  # it may name `riff-persistence` (the shared contract crate) beside the theme.
-  - "!crates/riff-gui-nsh-components/src/**"
+  # The components crate is deliberately absent: its own rule is
+  # `components-names-only-theme-and-contract`, which allows it to name
+  # `riff-persistence` (the shared contract crate) beside the theme.
+  # ast-grep takes a plain glob list and has no `!` negation syntax, so
+  # omitting the path is what excludes it.
 rule:
   any:
     # import root, any form (`use egui;`, `use egui as g;`,

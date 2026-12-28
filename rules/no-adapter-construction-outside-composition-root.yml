@@ -19,6 +19,8 @@ message: only the Composition Root may construct a concrete adapter — inject i
 files:
   - "crates/riff-backend/src/**"
   - "crates/riff-gui-nsh/src/**"
+  - "crates/riff-gui-nsh-theme/src/**"
+  - "crates/riff-gui-nsh-components/src/**"
   - "crates/riff-library/src/**"
   - "crates/riff-playback/src/**"
 ignores:

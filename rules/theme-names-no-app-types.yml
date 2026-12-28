@@ -22,10 +22,12 @@ rule:
     - pattern: riff_gui_nsh::shell::$X
     - pattern: riff_gui_nsh::screens::$X
     - pattern: riff_gui_nsh::model::$X
+    - pattern: riff_gui_nsh::menus::$X
     - pattern: crate::bridge::$X
     - pattern: crate::shell::$X
     - pattern: crate::screens::$X
     - pattern: crate::model::$X
+    - pattern: crate::menus::$X
     - pattern: riff_backend::$X
     - pattern: riff_library::$X
     - pattern: riff_playback::$X

@@ -16,14 +16,14 @@ rule:
     - all:
         - kind: extern_crate_declaration
         - regex: '^extern crate (egui|eframe)\b'
-    # every workspace riff-* root, including the theme crate's own and the
-    # app crate's
+    # every workspace riff-* root, including the theme crate's own, the
+    # components crate's and the app crate's
     - all:
         - kind: use_declaration
-        - regex: '^(pub(\(crate\))?\s+)?use (riff_persistence|riff_library|riff_playback|riff_infra|riff_backend|riff_gui|riff_gui_nsh|riff_gui_nsh_theme|riff_i18n|riff_tests)\b'
+        - regex: '^(pub(\(crate\))?\s+)?use (riff_persistence|riff_library|riff_playback|riff_infra|riff_backend|riff_gui|riff_gui_nsh|riff_gui_nsh_theme|riff_gui_nsh_components|riff_i18n|riff_tests)\b'
     - all:
         - kind: extern_crate_declaration
-        - regex: '^extern crate (riff_persistence|riff_library|riff_playback|riff_infra|riff_backend|riff_gui|riff_gui_nsh|riff_gui_nsh_theme|riff_i18n|riff_tests)\b'
+        - regex: '^extern crate (riff_persistence|riff_library|riff_playback|riff_infra|riff_backend|riff_gui|riff_gui_nsh|riff_gui_nsh_theme|riff_gui_nsh_components|riff_i18n|riff_tests)\b'
     - pattern: egui::$X
     - pattern: eframe::$X
     - pattern: riff_persistence::$X
@@ -33,4 +33,5 @@ rule:
     - pattern: riff_backend::$X
     - pattern: riff_gui_nsh::$X
     - pattern: riff_gui_nsh_theme::$X
+    - pattern: riff_gui_nsh_components::$X
     - pattern: riff_i18n::$X

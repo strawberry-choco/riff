@@ -1,13 +1,14 @@
 # riff-gui-nsh-components — the presentation primitives: the state-free
 # widgets the screens share (the time readout, the empty state, the text
-# button). They take props and read the theme crate; they name no screen and
-# no app state.
+# button, the cover tile, the track row and the sort header). They take props
+# and read the theme crate; they name no screen and no app state.
 #
 # Membership criterion: a widget with no app-state parameter (a button, the
-# time grammar, an empty state, the cover tile). Its workspace edges are
-# `riff-gui-nsh-theme` and the shared contract crate `riff-persistence` (for
-# the requested-size type, which every slice names); `strata.toml` pins it to
-# the `frontend-components` layer with `may_depend_on = ["frontend-theme",
+# time grammar, an empty state, the cover tile, the track row, the sort
+# header). Its workspace edges are `riff-gui-nsh-theme` and the shared
+# contract crate `riff-persistence` (for the requested-size and sort-order
+# types, which the slices name); `strata.toml` pins it to the
+# `frontend-components` layer with `may_depend_on = ["frontend-theme",
 # "persistence"]` and the nsh core crate as its one external dependency.
 # `tests/scaffold_tests.rs` in the app crate and the architecture gate fail
 # the build if the manifest drifts.

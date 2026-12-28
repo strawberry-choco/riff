@@ -19,7 +19,7 @@
 //! - [`motion`] — the motion tokens applied: the hover and default color
 //!   transition helpers, collapsing to zero under Reduce Motion.
 //! - [`fonts`] — the four vendored Inter weights and their asset constants.
-//! - [`icons`] — the 43 vendored glyphs with the size-and-tint API.
+//! - [`icons`] — the 44 vendored glyphs with the size-and-tint API.
 //! - [`brand`] — the riff equalizer mark shared by the titlebar and tray.
 //!
 //! The theme crate is a leaf of the frontend: it names no `riff-*` crate,

@@ -27,7 +27,7 @@ use crate::i18n::tr;
 use crate::model::SettingsPage;
 use crate::model::{LeftTab, NavView, OpenedList, StageKind};
 use crate::screens::library::folders;
-use crate::theme::tokens;
+use riff_gui_nsh_theme::tokens;
 
 use super::actions;
 use super::actions::RowVerb;

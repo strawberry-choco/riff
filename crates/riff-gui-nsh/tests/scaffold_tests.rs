@@ -49,8 +49,11 @@ fn nsh_json_agrees_with_the_bootstrap() {
         "the declared icon must exist: {icon}"
     );
     if let Some(theme) = json["theme"].as_str() {
+        // `theme.json` lives in the theme crate (a leaf of the frontend);
+        // the declared path is relative to that crate's manifest dir.
+        let theme_dir = dir.join("..").join("riff-gui-nsh-theme");
         assert!(
-            dir.join(theme).is_file(),
+            theme_dir.join(theme).is_file(),
             "the declared theme must exist: {theme}"
         );
     }
@@ -58,9 +61,10 @@ fn nsh_json_agrees_with_the_bootstrap() {
 
 #[test]
 fn the_manifest_keeps_the_nsh_frontend_out_of_egui() {
-    // The two `riff-*` edges this frontend may ever name: `riff-backend` for
-    // the bridge and `riff-i18n` for the compiled translation dictionaries.
-    const ALLOWED_RIFF_DEPS: [&str; 2] = ["riff-backend", "riff-i18n"];
+    // The three `riff-*` edges this frontend may ever name: `riff-backend` for
+    // the bridge, `riff-i18n` for the compiled translation dictionaries, and
+    // `riff-gui-nsh-theme` for the ported design system.
+    const ALLOWED_RIFF_DEPS: [&str; 3] = ["riff-backend", "riff-i18n", "riff-gui-nsh-theme"];
 
     let mut offenders = Vec::new();
     let mut in_dependencies = false;
@@ -85,15 +89,15 @@ fn the_manifest_keeps_the_nsh_frontend_out_of_egui() {
     }
     assert!(
         offenders.is_empty(),
-        "the nsh frontend names no egui crate, no riff-* crate but riff-backend \
-         and riff-i18n, and no profile table:\n{}",
+        "the nsh frontend names no egui crate, no riff-* crate but riff-backend, \
+         riff-i18n and riff-gui-nsh-theme, and no profile table:\n{}",
         offenders.join("\n")
     );
 }
 
 #[test]
 fn the_root_carries_the_theme_file() {
-    let root = Root::of::<riff_gui_nsh::App>().tokens(riff_gui_nsh::theme_tokens());
+    let root = Root::of::<riff_gui_nsh::App>().tokens(riff_gui_nsh_theme::theme_tokens());
     assert!(
         root.tokens_ref().is_some(),
         "the root must carry the theme file's tokens"

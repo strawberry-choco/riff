@@ -23,11 +23,11 @@ use crate::model::{
     CustomListRow, LeftTab, LibraryMemory, OpenedList, SettingsPage, SidebarView,
     SmartListSelection,
 };
-use crate::theme::Palette;
-use crate::theme::icons::{Icon, icon};
-use crate::theme::motion::MotionWash;
-use crate::theme::tokens;
-use crate::theme::type_roles::TypeRole;
+use riff_gui_nsh_theme::Palette;
+use riff_gui_nsh_theme::icons::{Icon, icon};
+use riff_gui_nsh_theme::motion::MotionWash;
+use riff_gui_nsh_theme::tokens;
+use riff_gui_nsh_theme::type_roles::TypeRole;
 
 use super::{Focus, Slot, ring_when, tab_ring};
 

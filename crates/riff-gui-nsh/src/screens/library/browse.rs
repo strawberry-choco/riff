@@ -30,16 +30,16 @@ use crate::model::{EntityView, StageKind, StageRows, stage_plan_parts};
 use crate::screens::library::list::{self, Listing, remember_position, restore_position};
 use crate::screens::library::search;
 use crate::shell::{Focus, Slot};
-use crate::theme::icons::Icon;
-use crate::theme::motion::MotionWash;
-use crate::theme::tokens;
-use crate::theme::type_roles::TypeRole;
+use riff_gui_nsh_theme::icons::Icon;
+use riff_gui_nsh_theme::motion::MotionWash;
+use riff_gui_nsh_theme::tokens;
+use riff_gui_nsh_theme::type_roles::TypeRole;
 
 /// The single-list stage's shell: the listing only — the flat stage's shape,
 /// the Folders stage's and the smart-list stages'. The browse sections
 /// compose their own columns in [`stage`].
 pub(crate) fn stage_shell(
-    palette: Signal<crate::theme::Palette>,
+    palette: Signal<riff_gui_nsh_theme::Palette>,
     listing: impl IntoElement,
 ) -> impl IntoElement {
     stage_shell_with_header(palette, None, listing)
@@ -49,7 +49,7 @@ pub(crate) fn stage_shell(
 /// pass their sort bar here, so the control sits on the listing's own 12 px
 /// gutter rather than inside the virtual list it heads.
 pub(crate) fn stage_shell_with_header(
-    palette: Signal<crate::theme::Palette>,
+    palette: Signal<riff_gui_nsh_theme::Palette>,
     header: Option<AnyElement>,
     listing: impl IntoElement,
 ) -> impl IntoElement {
@@ -64,7 +64,7 @@ pub(crate) fn stage_shell_with_header(
 /// The stage frame: the stage content alone. The Properties pane is shell
 /// chrome mounted beside the stage, on every screen, not owned by a stage.
 pub(crate) fn stage_frame(
-    palette: Signal<crate::theme::Palette>,
+    palette: Signal<riff_gui_nsh_theme::Palette>,
     test_id: &'static str,
     listing: impl IntoElement,
 ) -> impl IntoElement {

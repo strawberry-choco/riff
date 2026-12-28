@@ -1,0 +1,36 @@
+# The theme crate is the frontend's leaf: it names no egui crate and no riff-*
+# crate at all, including its own root and the app crate's. The scaffold
+# manifest fence and the `frontend-theme` strata layer check the manifest;
+# this rule checks the source.
+id: theme-names-no-riff-crates
+language: Rust
+severity: error
+message: riff-gui-nsh-theme names no egui crate and no riff-* crate at all
+files:
+  - "crates/riff-gui-nsh-theme/src/**"
+rule:
+  any:
+    - all:
+        - kind: use_declaration
+        - regex: '^(pub(\(crate\))?\s+)?use (egui|eframe|egui_kittest|egui_extras)\b'
+    - all:
+        - kind: extern_crate_declaration
+        - regex: '^extern crate (egui|eframe)\b'
+    # every workspace riff-* root, including the theme crate's own and the
+    # app crate's
+    - all:
+        - kind: use_declaration
+        - regex: '^(pub(\(crate\))?\s+)?use (riff_persistence|riff_library|riff_playback|riff_infra|riff_backend|riff_gui|riff_gui_nsh|riff_gui_nsh_theme|riff_i18n|riff_tests)\b'
+    - all:
+        - kind: extern_crate_declaration
+        - regex: '^extern crate (riff_persistence|riff_library|riff_playback|riff_infra|riff_backend|riff_gui|riff_gui_nsh|riff_gui_nsh_theme|riff_i18n|riff_tests)\b'
+    - pattern: egui::$X
+    - pattern: eframe::$X
+    - pattern: riff_persistence::$X
+    - pattern: riff_library::$X
+    - pattern: riff_playback::$X
+    - pattern: riff_infra::$X
+    - pattern: riff_backend::$X
+    - pattern: riff_gui_nsh::$X
+    - pattern: riff_gui_nsh_theme::$X
+    - pattern: riff_i18n::$X

@@ -26,9 +26,9 @@ use crate::model::OpenedList;
 use crate::shell::actions::RowVerb;
 use crate::shell::sidebar::{self, SidebarTarget};
 use crate::shell::{Focus, tab_ring};
-use crate::theme::motion::MotionWash;
-use crate::theme::type_roles::TypeRole;
-use crate::theme::{Palette, tokens};
+use riff_gui_nsh_theme::motion::MotionWash;
+use riff_gui_nsh_theme::type_roles::TypeRole;
+use riff_gui_nsh_theme::{Palette, tokens};
 
 pub mod date_picker;
 pub mod editor;
@@ -775,7 +775,7 @@ fn delete_band(model: Stored<UiModel>, state: UiState) -> AnyElement {
 }
 
 fn action(
-    palette: Signal<crate::theme::Palette>,
+    palette: Signal<riff_gui_nsh_theme::Palette>,
     id: &'static str,
     label: impl Into<Key>,
     text_label: impl Into<Key>,

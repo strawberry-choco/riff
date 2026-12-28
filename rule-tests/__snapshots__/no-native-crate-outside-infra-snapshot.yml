@@ -6,19 +6,19 @@ snapshots:
       style: primary
       start: 0
       end: 27
-  "fn f() { let _ = rusqlite::Connection::open_in_memory(); }":
+  fn f() { let _ = rusqlite::Connection::open_in_memory(); }:
     labels:
     - source: rusqlite::Connection
       style: primary
       start: 17
       end: 37
-  "use chromaprint::Config;":
+  use chromaprint::Config;:
     labels:
     - source: use chromaprint::Config;
       style: primary
       start: 0
       end: 24
-  "use chromaprint_next::Fingerprinter;":
+  use chromaprint_next::Fingerprinter;:
     labels:
     - source: use chromaprint_next::Fingerprinter;
       style: primary
@@ -30,25 +30,31 @@ snapshots:
       style: primary
       start: 0
       end: 9
-  "use image as img;\nfn f() { let _ = img::ImageReader; }\n":
-    labels:
+  ? |
+    use image as img;
+    fn f() { let _ = img::ImageReader; }
+  : labels:
     - source: use image as img;
       style: primary
       start: 0
       end: 17
-  "use lofty::prelude as lp;\nfn f() { let _ = lp::TaggedFile; }\n":
-    labels:
+  ? |
+    use lofty::prelude as lp;
+    fn f() { let _ = lp::TaggedFile; }
+  : labels:
     - source: use lofty::prelude as lp;
       style: primary
       start: 0
       end: 25
-  "use rusqlite as r;\nfn f() { let _ = r::Connection::open_in_memory(); }\n":
-    labels:
+  ? |
+    use rusqlite as r;
+    fn f() { let _ = r::Connection::open_in_memory(); }
+  : labels:
     - source: use rusqlite as r;
       style: primary
       start: 0
       end: 18
-  "use symphonia::{core::formats::FormatReader};":
+  use symphonia::{core::formats::FormatReader};:
     labels:
     - source: use symphonia::{core::formats::FormatReader};
       style: primary

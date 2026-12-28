@@ -18,8 +18,8 @@ use riff_backend::app::MutexExt;
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
-use crate::theme::tokens;
-use crate::theme::type_roles::TypeRole;
+use riff_gui_nsh_theme::tokens;
+use riff_gui_nsh_theme::type_roles::TypeRole;
 
 /// The readout's control surface: mod+alt+r toggles it. It starts hidden, so
 /// debug builds open on the shell; the fixture stays reachable on mod+alt+t.

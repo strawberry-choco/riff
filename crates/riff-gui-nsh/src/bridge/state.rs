@@ -28,7 +28,7 @@ use crate::model::{
     SmartListSelection, StageKind, StageRows, TagDraft, TagEditTarget,
 };
 use crate::screens::smart_playlists::rules::{RuleProblem, SmartDraft};
-use crate::theme::Palette;
+use riff_gui_nsh_theme::Palette;
 
 /// The relocation job currently in flight on the background relocation
 /// worker, so the Settings page can show `Preparing preview…`/`Relocating…`

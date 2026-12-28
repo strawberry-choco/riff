@@ -8,9 +8,9 @@ use riff_backend::domain::messages::{FidelityKey, Key, ShellKey};
 
 use crate::components::track_row::text_tooltip;
 use crate::i18n::{tr, tr_args, tr_plural};
-use crate::theme::Palette;
-use crate::theme::tokens;
-use crate::theme::type_roles::TypeRole;
+use riff_gui_nsh_theme::Palette;
+use riff_gui_nsh_theme::tokens;
+use riff_gui_nsh_theme::type_roles::TypeRole;
 
 /// One Fidelity row: the muted label over a body value. `muted` marks a state
 /// word or missing fact (painted `ink_3`); every fact reads `ink`. The label

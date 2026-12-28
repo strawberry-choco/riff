@@ -21,10 +21,10 @@ use riff_backend::domain::messages::ShellKey;
 
 use crate::bridge::state::UiState;
 use crate::i18n::{tr, tr_args};
-use crate::theme::Palette;
-use crate::theme::motion::MotionWash;
-use crate::theme::tokens;
-use crate::theme::type_roles::TypeRole;
+use riff_gui_nsh_theme::Palette;
+use riff_gui_nsh_theme::motion::MotionWash;
+use riff_gui_nsh_theme::tokens;
+use riff_gui_nsh_theme::type_roles::TypeRole;
 
 use super::shortcuts::{self, Group, Shortcut};
 use super::tab_ring;
@@ -70,7 +70,7 @@ pub(crate) fn sheet(state: UiState) -> impl IntoElement {
             nsh_base::dialog()
                 .test_id("shortcut-sheet")
                 .label(tr(ShellKey::ShortcutsTitle))
-                .animation(if crate::theme::motion::wants_reduced_motion() {
+                .animation(if riff_gui_nsh_theme::motion::wants_reduced_motion() {
                     nsh_core::ModalAnimation::None
                 } else {
                     nsh_core::ModalAnimation::Fade

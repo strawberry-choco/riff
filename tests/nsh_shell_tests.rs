@@ -41,7 +41,7 @@ use riff_backend::domain::{
     PlaylistId, SmartPlaylistKind, Track, TrackId, Trigger,
 };
 use riff_gui_nsh::bridge::{UiModel, install};
-use riff_gui_nsh::theme::type_roles::TypeRole;
+use riff_gui_nsh_theme::type_roles::TypeRole;
 
 use riff_backend::app::MutexExt;
 
@@ -885,8 +885,8 @@ fn the_left_rail_opens_library_with_tab_semantics_and_measures() {
     let preferred_height = content_tab_height(&app, "rail-tab-library", "Library");
     let min_height = preferred_height
         - 2.0
-            * (riff_gui_nsh::theme::tokens::TOOL_TAB_PAD_Y
-                - riff_gui_nsh::theme::tokens::TOOL_TAB_PAD_MIN_Y);
+            * (riff_gui_nsh_theme::tokens::TOOL_TAB_PAD_Y
+                - riff_gui_nsh_theme::tokens::TOOL_TAB_PAD_MIN_Y);
     assert!(
         active_size.1 >= min_height - 0.5 && active_size.1 <= preferred_height + 0.5,
         "the active tab is {} px tall, following its label content within the adaptive padding range [{min_height}, {preferred_height}]",
@@ -900,8 +900,8 @@ fn the_left_rail_opens_library_with_tab_semantics_and_measures() {
     let preferred_inactive = content_tab_height(&app, "rail-tab-smart-lists", "Smart Lists");
     let min_inactive = preferred_inactive
         - 2.0
-            * (riff_gui_nsh::theme::tokens::TOOL_TAB_PAD_Y
-                - riff_gui_nsh::theme::tokens::TOOL_TAB_PAD_MIN_Y);
+            * (riff_gui_nsh_theme::tokens::TOOL_TAB_PAD_Y
+                - riff_gui_nsh_theme::tokens::TOOL_TAB_PAD_MIN_Y);
     assert!(
         inactive_size.1 >= min_inactive - 0.5 && inactive_size.1 <= preferred_inactive + 0.5,
         "an inactive tab is {} px tall, following its label content within the adaptive padding range [{min_inactive}, {preferred_inactive}]",
@@ -938,8 +938,8 @@ fn the_left_rail_opens_library_with_tab_semantics_and_measures() {
     let preferred_settings = content_tab_height(&app, "rail-tab-settings", "Settings");
     let min_settings = preferred_settings
         - 2.0
-            * (riff_gui_nsh::theme::tokens::TOOL_TAB_PAD_Y
-                - riff_gui_nsh::theme::tokens::TOOL_TAB_PAD_MIN_Y);
+            * (riff_gui_nsh_theme::tokens::TOOL_TAB_PAD_Y
+                - riff_gui_nsh_theme::tokens::TOOL_TAB_PAD_MIN_Y);
     assert_eq!(settings.0, 32.0, "the Settings tab keeps its 32 px width");
     assert!(
         settings.1 >= min_settings - 0.5 && settings.1 <= preferred_settings + 0.5,
@@ -1288,7 +1288,7 @@ fn enter_and_space_on_a_focused_rail_tab_follow_the_click_rules() {
 #[test]
 fn the_traversal_walks_the_rail_pane_and_stage() {
     let (mut app, borders) = ring_probe();
-    let ring = ring_color(riff_gui_nsh::theme::Palette::dark());
+    let ring = ring_color(riff_gui_nsh_theme::Palette::dark());
 
     for _ in 0..=11 {
         app.press_key("down").unwrap();
@@ -1337,7 +1337,7 @@ fn a_folded_pane_and_shrinking_tabs_normalize_the_pane_cursor() {
     let mut app = Headless::start(toast_desktop()).unwrap();
     app.wait_for("id:library-pane").unwrap();
     let borders = border_observer(&mut app);
-    let ring = ring_color(riff_gui_nsh::theme::Palette::dark());
+    let ring = ring_color(riff_gui_nsh_theme::Palette::dark());
 
     for _ in 0..=11 {
         app.press_key("down").unwrap();
@@ -2495,7 +2495,7 @@ fn a_row_draws_the_columns_its_context_names() {
 /// 42 px tall — still well past the 24 px target floor.
 #[test]
 fn the_row_library_favorite_cell_is_a_full_press_target() {
-    use riff_gui_nsh::theme::tokens;
+    use riff_gui_nsh_theme::tokens;
 
     let mut app = Headless::start(row_modes_desktop()).unwrap();
     app.wait_for("id:row-library >> id:row-favorite")
@@ -2578,7 +2578,7 @@ fn the_traversal_reaches_the_list_and_enter_selects() {
 /// without the debug readout in front of it.
 #[component]
 pub(crate) fn DriveApp() -> impl IntoElement {
-    riff_gui_nsh::theme::fonts::register_inter_fonts();
+    riff_gui_nsh_theme::fonts::register_inter_fonts();
     let store_path = riff_gui_nsh::store_path().expect("store path resolves");
     let (rt, lifecycle) = riff_backend::composition::AppRuntime::spawn(&store_path)
         .expect("the fixture store spawns");
@@ -3340,7 +3340,7 @@ fn focus_browse_stage(app: &mut Headless) {
 #[test]
 fn browse_entity_rows_ring_and_enter_drills_into_the_next_column() {
     let (mut app, borders) = ring_probe();
-    let ring = ring_color(riff_gui_nsh::theme::Palette::dark());
+    let ring = ring_color(riff_gui_nsh_theme::Palette::dark());
     app.press("id:nav-artists").unwrap();
     app.wait_for("id:column-artists >> label:Paper Lanterns")
         .expect("the artists root");
@@ -3452,7 +3452,7 @@ fn browse_entity_rows_ring_and_enter_drills_into_the_next_column() {
 #[test]
 fn the_genres_drill_reaches_the_tracks_column_from_the_keyboard() {
     let (mut app, borders) = ring_probe();
-    let ring = ring_color(riff_gui_nsh::theme::Palette::dark());
+    let ring = ring_color(riff_gui_nsh_theme::Palette::dark());
     app.press("id:nav-genres").unwrap();
     app.wait_for("id:column-genres >> label:Ambient")
         .expect("the genres root");
@@ -3511,7 +3511,7 @@ fn browse_entity_columns_reveal_the_focused_row() {
 #[test]
 fn tab_reaches_the_sort_headers_and_enter_toggles_the_order() {
     let (mut app, borders) = ring_probe();
-    let ring = ring_color(riff_gui_nsh::theme::Palette::dark());
+    let ring = ring_color(riff_gui_nsh_theme::Palette::dark());
 
     app.wait_for("id:header-artist").unwrap();
     tab_until_ring(&mut app, &borders, "id:header-artist", ring);
@@ -3936,7 +3936,7 @@ fn escape_closes_the_playlist_edit_bands_without_leaving_the_playlist() {
 fn escape_with_nothing_open_clears_the_traversal_cursor() {
     let (mut app, borders) = ring_probe();
     let search = app.screen().id("id:search").unwrap();
-    let ring = ring_color(riff_gui_nsh::theme::Palette::dark());
+    let ring = ring_color(riff_gui_nsh_theme::Palette::dark());
 
     app.press_key("down").unwrap();
     assert_eq!(
@@ -4140,7 +4140,7 @@ fn pressing_an_upcoming_row_selects_and_a_second_press_plays_it_now() {
 /// ring paints the one token every control uses.
 #[test]
 fn the_favorite_heart_is_a_labeled_checkable_tab_stop() {
-    let expected = ring_color(riff_gui_nsh::theme::Palette::dark());
+    let expected = ring_color(riff_gui_nsh_theme::Palette::dark());
     let (mut app, borders) = ring_probe();
     let heart = "id:track-row >> nth=0 >> id:row-favorite";
     app.wait_for("id:track-row >> nth=0 >> label:Favorite")
@@ -4388,7 +4388,7 @@ fn a_query_prunes_the_folder_tree_and_clears_the_cursor() {
     app.press("id:folder-row >> nth=2").unwrap();
     app.wait_for_gone("id:folder-tree >> text:Neon One", Duration::from_secs(2))
         .expect("the album folder collapsed");
-    let expected = ring_color(riff_gui_nsh::theme::Palette::dark());
+    let expected = ring_color(riff_gui_nsh_theme::Palette::dark());
     let clamped = app
         .screen()
         .id("id:folder-tree >> id:folder-row >> nth=3")
@@ -4437,7 +4437,7 @@ fn the_folder_cursor_reveals_the_focused_row_past_the_viewport() {
         .unwrap();
     assert_eq!(
         top_border(&borders, row),
-        ring_color(riff_gui_nsh::theme::Palette::dark()),
+        ring_color(riff_gui_nsh_theme::Palette::dark()),
         "the reveal's row is the cursor's row"
     );
 
@@ -4458,7 +4458,7 @@ fn the_folder_cursor_rings_folder_and_track_rows() {
     app.press("id:nav-folders").unwrap();
     app.wait_for("id:folder-tree").unwrap();
     app.wait_for("label:music-lib").unwrap();
-    let expected = ring_color(riff_gui_nsh::theme::Palette::dark());
+    let expected = ring_color(riff_gui_nsh_theme::Palette::dark());
 
     focus_folder_root(&mut app);
     let root = app
@@ -4624,9 +4624,9 @@ fn content_tab_height(app: &Headless, tab_id: &str, label: &str) -> f32 {
         text.text.no_wrap,
         "{label}: the rotated label must never wrap"
     );
-    riff_gui_nsh::theme::tokens::TOOL_TAB_PAD_Y * 2.0
-        + riff_gui_nsh::theme::tokens::ICON_INLINE
-        + riff_gui_nsh::theme::tokens::TOOL_TAB_ICON_GAP
+    riff_gui_nsh_theme::tokens::TOOL_TAB_PAD_Y * 2.0
+        + riff_gui_nsh_theme::tokens::ICON_INLINE
+        + riff_gui_nsh_theme::tokens::TOOL_TAB_ICON_GAP
         + label_node.bounds.size.width.0
 }
 
@@ -4721,12 +4721,12 @@ fn choose_palette(app: &mut Headless, mode: &str) {
 /// not a signal poke.
 #[test]
 fn tab_focus_paints_the_palette_ring_on_chrome_sidebar_and_rows() {
-    let dark = riff_gui_nsh::theme::Palette::dark();
+    let dark = riff_gui_nsh_theme::Palette::dark();
     let modes = [
         ("id:settings-appearance-dark", dark, true),
         (
             "id:settings-appearance-light",
-            riff_gui_nsh::theme::Palette::light(),
+            riff_gui_nsh_theme::Palette::light(),
             false,
         ),
         (
@@ -4831,7 +4831,7 @@ fn an_arrow_step_leaves_native_focus_so_enter_owns_the_cursor() {
         &mut app,
         &borders,
         "id:nav-all-tracks",
-        ring_color(riff_gui_nsh::theme::Palette::dark()),
+        ring_color(riff_gui_nsh_theme::Palette::dark()),
     );
 
     // Eleven chrome slots, then the rail's first tab, Right into the pane
@@ -4852,7 +4852,7 @@ fn an_arrow_step_leaves_native_focus_so_enter_owns_the_cursor() {
 /// reaches it too. The arrow hand-off above still owns its other job.
 #[test]
 fn the_focus_anchor_is_a_labelled_tab_stop_with_the_ring() {
-    let expected = ring_color(riff_gui_nsh::theme::Palette::dark());
+    let expected = ring_color(riff_gui_nsh_theme::Palette::dark());
     // The shell probe's stage is empty, so its Tab cycle is short enough to
     // walk forward to the shell's last stop.
     let (mut app, borders) = shell_ring_probe();
@@ -5943,7 +5943,7 @@ fn assert_text_inside_list(app: &Headless, list_selector: &str, needle: &str) {
 fn playlist_rows_join_the_cursor_and_paint_the_ring() {
     let (mut app, borders) = playlist_probe();
     open_playlist(&mut app);
-    let expected = ring_color(riff_gui_nsh::theme::Palette::dark());
+    let expected = ring_color(riff_gui_nsh_theme::Palette::dark());
 
     focus_list_row(&mut app, 0);
     let first = app
@@ -6098,7 +6098,7 @@ fn a_missing_playlist_entry_has_no_playback_verb_but_reorders_and_removes() {
     let missing = app.screen().id("id:playlist-missing").unwrap();
     assert_eq!(
         top_border(&borders, missing),
-        ring_color(riff_gui_nsh::theme::Palette::dark()),
+        ring_color(riff_gui_nsh_theme::Palette::dark()),
         "the dangling entry paints the cursor ring"
     );
     app.press_key("ctrl+enter").unwrap();
@@ -6193,7 +6193,7 @@ fn custom_smart_list_rows_join_the_cursor_and_do_not_reorder() {
         .unwrap();
     assert_eq!(
         top_border(&borders, first),
-        ring_color(riff_gui_nsh::theme::Palette::dark()),
+        ring_color(riff_gui_nsh_theme::Palette::dark()),
         "the cursor rings the focused custom-list entry"
     );
 
@@ -6231,7 +6231,7 @@ fn builtin_smart_list_rows_join_the_cursor_and_play() {
         .unwrap();
     assert_eq!(
         top_border(&borders, second),
-        ring_color(riff_gui_nsh::theme::Palette::dark()),
+        ring_color(riff_gui_nsh_theme::Palette::dark()),
         "the cursor rings the focused built-in-list entry"
     );
 
@@ -6256,7 +6256,7 @@ fn builtin_smart_list_rows_join_the_cursor_and_play() {
 fn playlist_header_actions_are_tab_stops_with_the_ring() {
     let (mut app, borders) = playlist_probe();
     open_playlist(&mut app);
-    let expected = ring_color(riff_gui_nsh::theme::Palette::dark());
+    let expected = ring_color(riff_gui_nsh_theme::Palette::dark());
 
     for selector in [
         "id:playlist-play",
@@ -6279,7 +6279,7 @@ fn playlist_header_actions_are_tab_stops_with_the_ring() {
 
 #[test]
 fn smart_list_header_actions_are_tab_stops_with_the_ring() {
-    let expected = ring_color(riff_gui_nsh::theme::Palette::dark());
+    let expected = ring_color(riff_gui_nsh_theme::Palette::dark());
 
     let (mut app, borders) = playlist_probe();
     open_smart_lists_pane(&mut app);
@@ -6406,7 +6406,7 @@ fn escape_closes_now_playing_and_returns_to_the_library() {
 
 #[test]
 fn the_now_playing_close_control_rings_and_closes() {
-    let expected = ring_color(riff_gui_nsh::theme::Palette::dark());
+    let expected = ring_color(riff_gui_nsh_theme::Palette::dark());
     let (mut app, borders) = actions_ring_probe();
     open_now_playing_from_the_keyboard(&mut app);
 
@@ -6475,7 +6475,7 @@ fn opening_now_playing_from_the_keyboard_focuses_the_close_control() {
 
 #[test]
 fn the_seek_and_volume_sliders_ring_and_the_seek_arrows_nudge() {
-    let expected = ring_color(riff_gui_nsh::theme::Palette::dark());
+    let expected = ring_color(riff_gui_nsh_theme::Palette::dark());
     let (mut app, borders) = actions_ring_probe();
     open_now_playing_from_the_keyboard(&mut app);
 
@@ -6543,7 +6543,7 @@ fn flow_probe_desktop() -> EngineConfig {
 
 #[test]
 fn opening_settings_from_the_keyboard_lands_the_cursor_on_its_first_page_row() {
-    let ring = ring_color(riff_gui_nsh::theme::Palette::dark());
+    let ring = ring_color(riff_gui_nsh_theme::Palette::dark());
     let (mut app, borders) = ring_probe();
     for _ in 0..(11 + 1) {
         app.press_key("down").unwrap();
@@ -6626,7 +6626,7 @@ fn escape_closes_settings_back_to_the_previous_tab() {
 
 #[test]
 fn settings_forms_paint_the_tab_ring() {
-    let expected = ring_color(riff_gui_nsh::theme::Palette::dark());
+    let expected = ring_color(riff_gui_nsh_theme::Palette::dark());
     let (mut app, borders) = shell_ring_probe();
     app.wait_for("id:player-bar").unwrap();
     app.press("id:rail-tab-settings").unwrap();
@@ -6661,12 +6661,12 @@ fn settings_forms_paint_the_tab_ring() {
 
     app.press("id:settings-appearance-dark-high-contrast")
         .unwrap();
-    let high = ring_color(riff_gui_nsh::theme::Palette::dark().high_contrast());
+    let high = ring_color(riff_gui_nsh_theme::Palette::dark().high_contrast());
     tab_until_ring(&mut app, &borders, "id:settings-page-library", high);
 
     app.press("id:settings-appearance-light-high-contrast")
         .unwrap();
-    let light_high = ring_color(riff_gui_nsh::theme::Palette::light().high_contrast());
+    let light_high = ring_color(riff_gui_nsh_theme::Palette::light().high_contrast());
     tab_until_ring(&mut app, &borders, "id:settings-page-library", light_high);
 }
 
@@ -6728,10 +6728,10 @@ fn the_about_page_shows_and_opens_the_apache_license() {
 #[test]
 fn linux_tag_fields_paint_the_tab_ring() {
     for (mode, palette) in [
-        (None, riff_gui_nsh::theme::Palette::dark()),
+        (None, riff_gui_nsh_theme::Palette::dark()),
         (
             Some("id:settings-appearance-light-high-contrast"),
-            riff_gui_nsh::theme::Palette::light().high_contrast(),
+            riff_gui_nsh_theme::Palette::light().high_contrast(),
         ),
     ] {
         let mut app = Headless::start(linux_list_desktop()).unwrap();
@@ -6795,10 +6795,10 @@ fn linux_tag_fields_paint_the_tab_ring() {
 #[test]
 fn linux_smart_editor_fields_paint_the_tab_ring() {
     for (mode, palette) in [
-        (None, riff_gui_nsh::theme::Palette::dark()),
+        (None, riff_gui_nsh_theme::Palette::dark()),
         (
             Some("id:settings-appearance-light-high-contrast"),
-            riff_gui_nsh::theme::Palette::light().high_contrast(),
+            riff_gui_nsh_theme::Palette::light().high_contrast(),
         ),
     ] {
         let mut app = Headless::start(linux_flow_desktop()).unwrap();
@@ -6859,7 +6859,7 @@ fn escape_cancels_the_tag_editor_then_closes_properties() {
     app.wait_for("id:tag-editor").unwrap();
 
     // The first field takes the focus on open, and paints the ring.
-    let expected = ring_color(riff_gui_nsh::theme::Palette::dark());
+    let expected = ring_color(riff_gui_nsh_theme::Palette::dark());
     app.wait_until(
         "the first tag field rings on open",
         Duration::from_secs(3),
@@ -7129,7 +7129,7 @@ fn queue_order(screen: &Screen, scope: &str, titles: &[String]) -> Vec<String> {
 
 #[test]
 fn ctrl_u_opens_up_next_and_focuses_the_pinned_row() {
-    let expected = ring_color(riff_gui_nsh::theme::Palette::dark());
+    let expected = ring_color(riff_gui_nsh_theme::Palette::dark());
     let (mut app, borders) = queue_ring_probe();
 
     app.press_key("ctrl+u").unwrap();
@@ -7164,7 +7164,7 @@ fn ctrl_u_opens_up_next_and_focuses_the_pinned_row() {
 /// row and both verbs stopped one row above the truth.
 #[test]
 fn a_parked_queue_focuses_promotes_and_removes_its_first_upcoming_row() {
-    let expected = ring_color(riff_gui_nsh::theme::Palette::dark());
+    let expected = ring_color(riff_gui_nsh_theme::Palette::dark());
     let mut app = Headless::start(parked_queue_desktop()).unwrap();
     app.wait_for("id:track-list").unwrap();
     app.wait_for("text:/queue-keys state=Stopped shuffle=false current=- upnext=7/")
@@ -7227,7 +7227,7 @@ fn a_parked_queue_focuses_promotes_and_removes_its_first_upcoming_row() {
 
 #[test]
 fn the_keyboard_opened_queue_slot_focuses_the_pinned_row_and_a_pointer_open_does_not() {
-    let expected = ring_color(riff_gui_nsh::theme::Palette::dark());
+    let expected = ring_color(riff_gui_nsh_theme::Palette::dark());
     let (mut app, borders) = queue_ring_probe();
 
     step_to_chrome(&mut app, 7);
@@ -7297,7 +7297,7 @@ fn enter_on_an_upcoming_row_plays_it_now() {
 
 #[test]
 fn delete_removes_the_focused_row_and_the_row_below_takes_its_place() {
-    let expected_ring = ring_color(riff_gui_nsh::theme::Palette::dark());
+    let expected_ring = ring_color(riff_gui_nsh_theme::Palette::dark());
     let (mut app, borders) = queue_ring_probe();
     app.press_key("ctrl+u").unwrap();
     app.wait_for("id:queue-row >> nth=2").unwrap();
@@ -7347,7 +7347,7 @@ fn delete_removes_the_focused_row_and_the_row_below_takes_its_place() {
 
 #[test]
 fn delete_on_the_last_upcoming_row_clamps_the_cursor_to_the_new_last() {
-    let expected_ring = ring_color(riff_gui_nsh::theme::Palette::dark());
+    let expected_ring = ring_color(riff_gui_nsh_theme::Palette::dark());
     let (mut app, borders) = queue_ring_probe();
     app.press_key("ctrl+u").unwrap();
     app.wait_for("id:queue-row >> nth=6")
@@ -7454,7 +7454,7 @@ fn the_pinned_current_row_refuses_promote_and_remove() {
 /// ring; group focus alone does not cover it.
 #[test]
 fn tab_focus_reveals_the_queue_remove_control_and_its_ring() {
-    let expected = ring_color(riff_gui_nsh::theme::Palette::dark());
+    let expected = ring_color(riff_gui_nsh_theme::Palette::dark());
     let (mut app, borders) = queue_ring_probe();
 
     app.press_key("ctrl+u").unwrap();
@@ -7488,7 +7488,7 @@ fn tab_focus_reveals_the_queue_remove_control_and_its_ring() {
 
 #[test]
 fn the_queue_clear_control_rings_and_clears_only_upcoming() {
-    let expected = ring_color(riff_gui_nsh::theme::Palette::dark());
+    let expected = ring_color(riff_gui_nsh_theme::Palette::dark());
     let (mut app, borders) = queue_ring_probe();
 
     app.press_key("ctrl+u").unwrap();
@@ -7576,7 +7576,7 @@ fn queue_clear_asks_for_confirmation_with_the_scoped_count() {
 
 #[test]
 fn escape_closes_up_next_and_lands_the_cursor_on_the_queue_toggle() {
-    let expected = ring_color(riff_gui_nsh::theme::Palette::dark());
+    let expected = ring_color(riff_gui_nsh_theme::Palette::dark());
     let (mut app, borders) = queue_ring_probe();
 
     app.press_key("ctrl+u").unwrap();
@@ -7607,7 +7607,7 @@ fn escape_closes_up_next_and_lands_the_cursor_on_the_queue_toggle() {
 
 #[test]
 fn now_playing_inline_queue_rows_focus_and_take_the_row_verbs() {
-    let expected = ring_color(riff_gui_nsh::theme::Palette::dark());
+    let expected = ring_color(riff_gui_nsh_theme::Palette::dark());
     let (mut app, borders) = queue_ring_probe();
 
     app.press("id:now-playing-toggle").unwrap();
@@ -8531,7 +8531,7 @@ fn fidelity_pane_shows_the_placeholder_and_close_folds_persisted_pane() {
     app.wait_for("id:fidelity-header >> text:FIDELITY").unwrap();
     let header = bounds_of(&app, app.screen().id("id:fidelity-header").unwrap());
     assert!(
-        ((header.3 - header.1) - riff_gui_nsh::theme::tokens::PROPERTIES_HEADER_H).abs() < 0.5,
+        ((header.3 - header.1) - riff_gui_nsh_theme::tokens::PROPERTIES_HEADER_H).abs() < 0.5,
         "the Fidelity header keeps the Properties header height"
     );
     assert_eq!(
@@ -8729,7 +8729,7 @@ fn right_tab_layout_defaults_persists_and_restores_before_first_paint() {
 #[test]
 fn right_rail_traversal_walks_both_tabs_and_returns_to_the_stage() {
     let (mut app, borders) = ring_probe();
-    let ring = ring_color(riff_gui_nsh::theme::Palette::dark());
+    let ring = ring_color(riff_gui_nsh_theme::Palette::dark());
     focus_browse_stage(&mut app);
 
     app.press_key("right").unwrap();
@@ -9623,7 +9623,7 @@ fn escape_and_responder_terminate_cancel_a_drag() {
 fn a_committed_drag_keeps_cursor_and_selection() {
     let mut app = actions_ready();
     let borders = border_observer(&mut app);
-    let ring = ring_color(riff_gui_nsh::theme::Palette::dark());
+    let ring = ring_color(riff_gui_nsh_theme::Palette::dark());
     app.press("id:track-row >> nth=0").unwrap();
     wait_for_selection(&mut app, "id:track-row >> nth=0");
 
@@ -9672,7 +9672,7 @@ fn alt_up_down_reorders_the_focused_rail_tab_and_persists() {
     let mut app = Headless::start(desktop()).unwrap();
     app.wait_for("id:library-pane").unwrap();
     let borders = border_observer(&mut app);
-    let ring = ring_color(riff_gui_nsh::theme::Palette::dark());
+    let ring = ring_color(riff_gui_nsh_theme::Palette::dark());
     app.press("id:read-store").unwrap();
     app.press("id:read-store").unwrap();
     app.wait_for("text:commits 1").unwrap();
@@ -9958,7 +9958,7 @@ fn entering_settings_through_the_rail_clears_the_armed_clear_band_and_status() {
 #[test]
 fn right_from_a_stageless_settings_pane_reaches_the_right_rail() {
     let (mut app, borders) = ring_probe();
-    let ring = ring_color(riff_gui_nsh::theme::Palette::dark());
+    let ring = ring_color(riff_gui_nsh_theme::Palette::dark());
     app.press("id:rail-tab-settings").unwrap();
     app.wait_for("id:settings-library").unwrap();
 

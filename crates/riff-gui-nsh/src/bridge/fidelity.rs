@@ -24,8 +24,8 @@ use std::sync::Arc;
 use crate::bridge::runtime::UiModel;
 use crate::bridge::state::{FidelityAnalysisView, FidelityInspectView, UiState};
 use crate::model::RightTab;
-use crate::theme::Palette;
-use crate::theme::palette::spectrogram_ramp;
+use riff_gui_nsh_theme::Palette;
+use riff_gui_nsh_theme::palette::spectrogram_ramp;
 
 /// The most bytes one spectrogram grid may hold: the inspector's 1024 x 256
 /// bound.
@@ -622,7 +622,7 @@ pub(crate) fn tick(
 mod tests {
     use super::*;
 
-    use crate::theme::palette as palette_store;
+    use riff_gui_nsh_theme::palette as palette_store;
 
     #[test]
     fn reports_pop_pending_commands_in_submission_order() {

@@ -1,6 +1,6 @@
 //! The listing header: the 28 px strip above a track listing that names the
 //! columns the rows beneath it draw — the egui browser column's `HEADER_H`
-//! row ([`crate::theme::tokens`]'s `HEADER_H`) rebuilt around the row's own
+//! row ([`riff_gui_nsh_theme::tokens`]'s `HEADER_H`) rebuilt around the row's own
 //! anatomy instead of one corner control.
 //!
 //! The strip is laid out on the row's grid: the leading cell is the sort
@@ -27,10 +27,10 @@ use crate::bridge::state::UiState;
 use crate::components::track_row::RowMode;
 use crate::i18n::{tr, tr_args};
 use crate::model::StageKind;
-use crate::theme::icons::{Icon, icon};
-use crate::theme::motion::MotionWash;
-use crate::theme::tokens;
-use crate::theme::type_roles::TypeRole;
+use riff_gui_nsh_theme::icons::{Icon, icon};
+use riff_gui_nsh_theme::motion::MotionWash;
+use riff_gui_nsh_theme::tokens;
+use riff_gui_nsh_theme::type_roles::TypeRole;
 
 /// Every order the menu offers, field by field and direction by direction.
 pub(crate) const TRACK_SORTS: [TrackSort; 10] = [

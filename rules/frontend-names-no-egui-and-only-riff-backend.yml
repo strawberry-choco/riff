@@ -1,12 +1,17 @@
 # The frontend names no egui crate and no riff-* crate but riff-backend and
 # riff-i18n (ADR 0022; the scaffold manifest fence checks the manifest, this
-# rule checks the source). The nsh framework is the only UI stack.
+# rule checks the source). The nsh framework is the only UI stack. The theme
+# crate is the frontend's own leaf (`riff-gui-nsh-theme`), so the app may name
+# it; the theme crate's own files are additionally guarded by
+# `theme-names-no-riff-crates`, which bans every riff-* root (including the
+# theme crate's own and the app's) from the theme crate's source.
 id: frontend-names-no-egui-and-only-riff-backend
 language: Rust
 severity: error
-message: riff-gui-nsh names no egui crate and no riff-* crate except riff-backend and riff-i18n
+message: the frontend names no egui crate, and no riff-* crate except riff-backend, riff-i18n and riff-gui-nsh-theme
 files:
   - "crates/riff-gui-nsh/src/**"
+  - "crates/riff-gui-nsh-theme/src/**"
 rule:
   any:
     # import root, any form (`use egui;`, `use egui as g;`,
@@ -17,16 +22,22 @@ rule:
     - all:
         - kind: extern_crate_declaration
         - regex: '^extern crate (egui|eframe)\b'
-    # a riff-* edge except riff-backend and riff-i18n: every other workspace
-    # riff crate enumerated (ast-grep's regex has no look-around, so the
-    # exclusion is explicit).
-    # `riff-gui-*` is folded into the riff_gui prefix.
+    # a riff-* edge except riff-backend, riff-i18n and the theme crate:
+    # every other workspace riff crate enumerated (ast-grep's regex has no
+    # look-around, so the exclusion is explicit). The theme crate root is named
+    # in the ban list so a future crate whose name merely starts with
+    # `riff_gui` cannot slip past the `riff_gui\b` alternative; the `not`
+    # clause is what lets the app crate name it.
     - all:
         - kind: use_declaration
-        - regex: '^(pub(\(crate\))?\s+)?use (riff_persistence|riff_library|riff_playback|riff_infra|riff_gui|riff_tests)\b'
+        - regex: '^(pub(\(crate\))?\s+)?use (riff_persistence|riff_library|riff_playback|riff_infra|riff_gui|riff_gui_nsh|riff_gui_nsh_theme|riff_tests)\b'
+        - not:
+            regex: '^(pub(\(crate\))?\s+)?use riff_gui_nsh_theme\b'
     - all:
         - kind: extern_crate_declaration
-        - regex: '^extern crate (riff_persistence|riff_library|riff_playback|riff_infra|riff_gui|riff_tests)\b'
+        - regex: '^extern crate (riff_persistence|riff_library|riff_playback|riff_infra|riff_gui|riff_gui_nsh|riff_gui_nsh_theme|riff_tests)\b'
+        - not:
+            regex: '^extern crate riff_gui_nsh_theme\b'
     # qualified use without an import (crate-local shadow, macro output)
     - pattern: egui::$X
     - pattern: eframe::$X

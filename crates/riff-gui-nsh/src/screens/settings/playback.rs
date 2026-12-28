@@ -7,7 +7,7 @@ use riff_backend::domain::messages::SettingsKey;
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
-use crate::theme::tokens;
+use riff_gui_nsh_theme::tokens;
 
 use super::{Choice, choice_row, section, toggle_row};
 

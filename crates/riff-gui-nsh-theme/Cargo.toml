@@ -1,0 +1,44 @@
+# riff-gui-nsh-theme — the riff design system on nsh: the ported palette,
+# tokens, type roles, motion, fonts, icons and brand mark. A leaf of the
+# frontend: it depends on no riff-* crate, only the nsh framework.
+#
+# Membership criterion: the authoritative design store. Everything the app
+# and (later) the components crate read to style a surface lives here.
+# `strata.toml` pins it to the `frontend-theme` layer with no `riff-*`
+# dependencies; `tests/token_sweeps.rs` in the app crate sweeps the view code
+# against the store's boundary.
+#
+# No `[profile.*]` table here. The workspace owns LTO, codegen-units and
+# strip; cargo ignores a member's profile table and warns about it.
+
+[package]
+name = "riff-gui-nsh-theme"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "The riff desktop music player's nsh design system: palette, tokens, type roles, motion, fonts, icons and brand mark."
+publish = false
+
+[lib]
+name = "riff_gui_nsh_theme"
+path = "src/lib.rs"
+
+[dependencies]
+# The framework. Versions, default-features and feature list are
+# single-sourced in the root [workspace.dependencies].
+nsh-core.workspace = true
+nsh-base.workspace = true
+
+# Logging: `theme_tokens` logs a `theme.json` parse failure instead of
+# panicking. riff's one convention is `tracing`
+# (docs/technical/architecture.md, Logging).
+tracing = "0.1"
+
+# Inherits the workspace lint table with no crate overrides: the theme crate
+# carries no frontend-only panic exemptions or UI allowances.
+[lints]
+workspace = true

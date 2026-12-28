@@ -11,7 +11,7 @@
 //! turns it into the window icon.
 
 /// The vendored brand mark, as SVG markup.
-pub const MARK_SVG: &str = include_str!("../../assets/brand/mark.svg");
+pub const MARK_SVG: &str = include_str!("../assets/brand/mark.svg");
 
 #[cfg(test)]
 mod tests {

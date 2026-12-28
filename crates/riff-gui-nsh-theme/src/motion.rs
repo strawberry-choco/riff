@@ -30,10 +30,11 @@ use nsh_core::prelude::{
     transparent_black,
 };
 
-use crate::theme::{Palette, tokens};
+use crate::palette::Palette;
+use crate::tokens;
 
 /// riff's own Reduce Motion preference, read by every riff-authored tween.
-/// Written by the appearance toggle and at startup (`crate::app`); the OS
+/// Written by the appearance toggle and at startup (`riff_gui_nsh::app`); the OS
 /// ambient flag that the nsh platform hosts read is OR-ed in by
 /// [`wants_reduced_motion`], so the app preference and the platform setting
 /// resolve as one predicate.
@@ -49,7 +50,7 @@ pub fn set_reduce_motion(on: bool) {
 /// Whether a riff-authored tween should play: the app's preference or the
 /// platform's. Also gates the authored entrances, which have no style
 /// transition to collapse to zero.
-pub(crate) fn wants_reduced_motion() -> bool {
+pub fn wants_reduced_motion() -> bool {
     REDUCE_MOTION.load(Ordering::Relaxed) || reduce_motion()
 }
 
@@ -183,7 +184,7 @@ impl<T: Styled + Element> MotionArrival for T {}
 /// `.opacity(` in view files; the card binds the returned motion when it is
 /// `Some`.
 #[must_use]
-pub(crate) fn toast_entrance() -> Option<Motion> {
+pub fn toast_entrance() -> Option<Motion> {
     if wants_reduced_motion() {
         return None;
     }
@@ -210,7 +211,7 @@ pub(crate) fn toast_entrance() -> Option<Motion> {
 /// the card leaving the edge it belongs to rather than as a slide across the
 /// stage.
 #[must_use]
-pub(crate) fn queue_entrance() -> Option<Motion> {
+pub fn queue_entrance() -> Option<Motion> {
     if wants_reduced_motion() {
         return None;
     }

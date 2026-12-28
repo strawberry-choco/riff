@@ -75,9 +75,15 @@ may_depend_on = []
 external_allow = ["icu_locale_core", "icu_plurals", "nsh-core", "serde_json"]
 
 [[layer]]
+name = "frontend-theme"
+crates = ["riff-gui-nsh-theme"]
+may_depend_on = []
+external_allow = ["nsh-base", "nsh-core", "tracing"]
+
+[[layer]]
 name = "frontend"
 crates = ["riff-gui-nsh"]
-may_depend_on = ["backend", "i18n"]
+may_depend_on = ["backend", "i18n", "frontend-theme"]
 external_allow = [
     "chrono",
     "color-eyre",
@@ -95,7 +101,7 @@ external_allow = [
 [[layer]]
 name = "tests"
 crates = ["riff-tests"]
-may_depend_on = ["persistence", "library", "playback", "infra", "backend", "frontend"]
+may_depend_on = ["persistence", "library", "playback", "infra", "backend", "frontend", "frontend-theme"]
 external_allow = [
     "crossbeam-channel",
     "nsh-base",
@@ -150,6 +156,12 @@ deny = ["ast-grep", "cargo-strata"]
 unsafe = "forbid"
 
 [[crate]]
+name = "riff-gui-nsh-theme"
+allow = []
+deny = ["ast-grep", "cargo-strata"]
+unsafe = "forbid"
+
+[[crate]]
 name = "riff-gui-nsh"
 deny = ["ast-grep", "cargo-strata"]
 unsafe = "forbid"
@@ -195,11 +207,5 @@ depends_on = []
 path = "app"
 depends_on = ["app", "domain"]
 
-# The design system is a leaf of the frontend: theme modules never reach into
-# the bridge, shell, screens or components.
-[[crate]]
-name = "riff-gui-nsh"
-
-[[crate.module]]
-path = "theme"
-depends_on = ["theme"]
+# The design system moved to `riff-gui-nsh-theme`, whose `frontend-theme`
+# layer carries the no-riff-edge contract.

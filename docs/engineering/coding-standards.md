@@ -53,7 +53,7 @@ For the full treatment, including key flows and the threading model, see [../tec
 
 ## Design Tokens
 
-`crates/riff-gui-nsh/src/theme/` is the only place a design value is written, and the only place view code reads one from (ADR 0004): `palette.rs` holds the colors and the `Palette` slots, `tokens.rs` the corner radii, type scale, spacing scale, chrome dimensions and shadows, `fonts.rs` the Inter faces and `icons.rs` the Lucide glyphs.
+`crates/riff-gui-nsh-theme/src/` is the only place a design value is written, and the only place view code reads one from (ADR 0004): `palette.rs` holds the colors and the `Palette` slots, `tokens.rs` the corner radii, type scale, spacing scale, chrome dimensions and shadows, `type_roles.rs` the text roles, `motion.rs` Reduce Motion, `fonts.rs` the Inter faces and `icons.rs` the Lucide glyphs.
 
 The rules, and what each one is for:
 
@@ -62,7 +62,7 @@ The rules, and what each one is for:
 - **Contrast is a property of the tokens, not of the call sites.** If muted text is hard to read, fix `INK_3`; do not move the call sites to `INK_2`. The computed WCAG test holds every text token at 4.5:1 on the fills it paints on, in all four palette combinations.
 - **Structural stays with the algorithm.** Scroll and paging math, texture cache keys, a raster resolution, and how many rows a view asks its read model for are consequences of code, not of the design, and live in the view that computes them.
 
-Three mechanical sweeps enforce the first two rules, homed with the crate each scans (ADR 0018): `crates/riff-gui-theme/tests/token_sweeps.rs`, `crates/riff-gui-components/tests/token_sweeps.rs` and `crates/riff-gui/tests/token_sweeps.rs` carry the same three tests — `test_view_code_contains_no_hardcoded_color_literals`, `test_view_code_declares_no_dimensions_of_its_own`, `test_view_code_sets_no_spacing_of_its_own` — each against its own crate's `src/**`, with `theme.rs` exempt in the theme crate, being the store. A violation names the file and line, and the fix is always to move the value into the token store — never to widen a sweep.
+Three mechanical sweeps enforce the first two rules, homed with the crate each scans: `crates/riff-gui-nsh/tests/token_sweeps.rs` sweeps the frontend crate's `src/**` and the theme crate's `src/**` with the same three tests — `test_view_code_contains_no_hardcoded_color_literals`, `test_view_code_declares_no_dimensions_of_its_own`, `test_view_code_sets_no_spacing_of_its_own` — with the theme crate's store files (`palette.rs`, `tokens.rs`, `fonts.rs`, `icons.rs`, `type_roles.rs`, `motion.rs`) exempt, being the store. A violation names the file and line, and the fix is always to move the value into the token store — never to widen a sweep.
 
 ## Linting with Clippy
 

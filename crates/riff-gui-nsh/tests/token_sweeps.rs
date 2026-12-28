@@ -4,11 +4,13 @@
 //! passes vacuously, so it lands with the theme port that gives it teeth.
 //!
 //! The model is `crates/riff-gui-theme/tests/token_sweeps.rs`, adapted to
-//! the nsh vocabulary: this file sweeps **this crate's `src`** for what a
-//! reader of the design system must not do — construct or derive an nsh
-//! color, declare a measured dimension of its own, or set a spacing gap by
-//! number. The store files (`src/theme/`) are the exempt ones, exactly as
-//! `theme.rs` was the one exempt file in the egui crates.
+//! the nsh vocabulary: this file sweeps **this crate's `src` and the theme
+//! crate's `src`** for what a reader of the design system must not do —
+//! construct or derive an nsh color, declare a measured dimension of its
+//! own, or set a spacing gap by number. The theme crate's store files
+//! (`riff-gui-nsh-theme/src/{palette,tokens,fonts,icons,type_roles,motion}.rs`)
+//! are the exempt ones, exactly as `theme.rs` was the one exempt file in the
+//! egui crates.
 //!
 //! Non-vacuous by construction: the classifiers are self-tested below, and
 //! the scan is asserted to have covered the non-store sources.
@@ -183,13 +185,15 @@ fn raw_type_outside_store(lines: &[&(std::path::PathBuf, usize, String)]) -> Vec
     )
 }
 /// Every `(path, line number, trimmed source)` triple the sweeps judge:
-/// `.rs` files under this crate's `src`, minus the store files, minus
-/// comment lines, so prose may name the APIs a sweep bans.
+/// `.rs` files under this crate's `src` and the theme crate's `src`, minus
+/// the theme store files, minus comment lines, so prose may name the APIs a
+/// sweep bans.
 fn source_lines() -> Vec<(std::path::PathBuf, usize, String)> {
-    /// The store files the sweeps skip: the ported design system itself.
-    /// `type_roles.rs` (the size/weight/family contract) and `motion.rs`
-    /// (the duration helpers) are store too — they style by construction,
-    /// exactly what the sweeps exempt the store for.
+    /// The store files the sweeps skip: the ported design system itself,
+    /// now living in `riff-gui-nsh-theme`. `type_roles.rs` (the
+    /// size/weight/family contract) and `motion.rs` (the duration helpers)
+    /// are store too — they style by construction, exactly what the sweeps
+    /// exempt the store for.
     const EXEMPT_FILES: [&str; 6] = [
         "palette.rs",
         "tokens.rs",
@@ -230,10 +234,12 @@ fn source_lines() -> Vec<(std::path::PathBuf, usize, String)> {
         }
     }
 
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut lines = Vec::new();
+    scan_dir(&EXEMPT_FILES, &manifest.join("src"), &mut lines);
     scan_dir(
         &EXEMPT_FILES,
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+        &manifest.join("..").join("riff-gui-nsh-theme").join("src"),
         &mut lines,
     );
     lines
@@ -395,8 +401,8 @@ fn test_the_type_sweep_flags_raw_classes_only() {
 }
 
 /// The sweep is non-vacuous: the scan must have covered the non-store
-/// sources this crate ships, so an empty or misplaced scan cannot green the
-/// three sweeps above.
+/// sources this crate and the theme crate ship, so an empty or misplaced
+/// scan cannot green the sweeps above.
 #[test]
 fn test_the_scan_covers_the_non_store_sources() {
     let lines = source_lines();
@@ -418,6 +424,18 @@ fn test_the_scan_covers_the_non_store_sources() {
             "the exempt store file was swept: {store}"
         );
     }
+    assert!(
+        lines
+            .iter()
+            .any(|(path, _, _)| path.ends_with("riff-gui-nsh-theme/src/brand.rs")),
+        "the theme crate's non-store sources must be among the swept sources"
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|(path, _, _)| path.ends_with("riff-gui-nsh-theme/src/lib.rs")),
+        "the theme crate's root must be among the swept sources"
+    );
     assert!(
         lines
             .iter()

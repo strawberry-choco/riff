@@ -9,11 +9,12 @@
 #   * `riff-backend`     — application API: facade, services, Composition Root
 #   * `riff-i18n`        — compiled translation dictionaries and locale
 #                          plumbing; only the frontend may depend on it
+#   * `riff-gui-nsh-theme` — the ported design system on nsh (palette, tokens,
+#                          type roles, motion, fonts, icons, brand mark); a
+#                          leaf of the frontend, no `riff-*` edge.
 #   * `riff-gui-nsh`     — the frontend (nsh UI) + the `riff` binary entry
 #                          point: a thin composition over
-#                          `riff_backend::composition::AppRuntime::spawn`. It
-#                          owns the ported design system (palette, tokens,
-#                          fonts, icons) too.
+#                          `riff_backend::composition::AppRuntime::spawn`.
 #   * `tests`            — the workspace-root integration-test crate (package
 #                          `riff-tests`); per-crate adapter tests live in
 #                          `riff-infra/tests/`
@@ -31,6 +32,7 @@ members = [
     "crates/riff-infra",
     "crates/riff-backend",
     "crates/riff-i18n",
+    "crates/riff-gui-nsh-theme",
     "crates/riff-gui-nsh",
     "tests",
     "tools/arch",

@@ -38,10 +38,10 @@ use crate::screens::smart_playlists::rules::{
     self, ADD_RULE_TO_SAVE, BoxDraft, ChildDraft, MAX_RULE_BOX_LEVELS, PICKER_LIMIT, RuleDraft,
     RuleProblem, RuleValueDraft, SmartDraft, UNREADABLE_ROW_WORDS, problem_at,
 };
-use crate::theme::icons::{Icon, icon};
-use crate::theme::motion::MotionWash;
-use crate::theme::type_roles::TypeRole;
-use crate::theme::{Palette, tokens};
+use riff_gui_nsh_theme::icons::{Icon, icon};
+use riff_gui_nsh_theme::motion::MotionWash;
+use riff_gui_nsh_theme::type_roles::TypeRole;
+use riff_gui_nsh_theme::{Palette, tokens};
 
 /// The width of a text or Library-value well.
 fn value_width() -> f32 {

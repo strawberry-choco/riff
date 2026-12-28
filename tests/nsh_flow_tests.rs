@@ -806,7 +806,7 @@ fn a_favorite_rule_commits_yes_from_the_boolean_control() {
     let boolean = bounds("smart-rule-bool-no");
     let gap = boolean.origin.x.0 - (field.origin.x.0 + field.size.width.0);
     assert!(
-        gap >= riff_gui_nsh::theme::tokens::SPACE_MD,
+        gap >= riff_gui_nsh_theme::tokens::SPACE_MD,
         "the field chip and the Boolean choice keep a real gap, got {gap}"
     );
 

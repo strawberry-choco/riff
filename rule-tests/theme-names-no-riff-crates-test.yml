@@ -1,0 +1,22 @@
+id: theme-names-no-riff-crates
+valid:
+  # the nsh framework and std are all the theme crate may name
+  - |
+    use nsh_core::element::{FontAsset, FontWeight, asset, register_font, spawn};
+    use nsh_base::button;
+    use tracing::warn;
+    fn f() {}
+invalid:
+  # egui import
+  - "use egui::Color32;"
+  # the theme crate's own root (a self-import is a slip past the frontend regex)
+  - "use riff_gui_nsh_theme::palette;"
+  # the app crate's root
+  - "use riff_gui_nsh::App;"
+  # a backend crate
+  - "use riff_backend::composition::AppRuntime;"
+  # the translations crate
+  - "use riff_i18n::translations;"
+  # qualified paths without imports
+  - "fn f() { let _ = riff_backend::composition::AppRuntime; }"
+  - "fn f() { let _ = riff_gui_nsh_theme::palette; }"

@@ -8,8 +8,8 @@ use crate::bridge::UiModel;
 use crate::bridge::state::{RailDrag, UiState};
 use crate::model::LeftTab;
 use crate::shell::{Focus, Slot};
-use crate::theme::Palette;
-use crate::theme::tokens;
+use riff_gui_nsh_theme::Palette;
+use riff_gui_nsh_theme::tokens;
 
 use super::persist_layout;
 

@@ -29,7 +29,7 @@ use riff_backend::domain::messages::{CommonKey, DetailMessage, Message};
 use riff_backend::domain::{PlaybackCommand, Track, TrackId};
 use riff_gui_nsh::bridge::state::UiState;
 use riff_gui_nsh::bridge::{UiModel, install};
-use riff_gui_nsh::theme::tokens;
+use riff_gui_nsh_theme::tokens;
 use riff_library::app::scan_service::{ScanOutcome, ScanTrigger, Scans};
 
 use crate::mocks::{
@@ -827,7 +827,7 @@ fn the_settings_page_caps_at_the_reading_measure() {
     app.press("id:rail-tab-settings").unwrap();
     app.wait_for("id:settings-library").unwrap();
 
-    let measure = riff_gui_nsh::theme::tokens::SETTINGS_PAGE_MAX_W;
+    let measure = riff_gui_nsh_theme::tokens::SETTINGS_PAGE_MAX_W;
     let check = |app: &Headless, label: &str| {
         let nodes = app.screen().layout_nodes();
         let (root_left, _, root_right, _) = box_of(by_test_id(&nodes, "settings"));
@@ -2282,7 +2282,7 @@ fn properties_header_height_is_stable_and_the_placeholder_centers() {
     let placeholder = box_of(by_test_id(&nodes, "inspector-placeholder"));
     let header_h = header.3 - header.1;
     assert!(
-        (header_h - riff_gui_nsh::theme::tokens::PROPERTIES_HEADER_H).abs() < 0.5,
+        (header_h - riff_gui_nsh_theme::tokens::PROPERTIES_HEADER_H).abs() < 0.5,
         "the header is {header_h} px tall"
     );
     assert_eq!(
@@ -2334,7 +2334,7 @@ fn up_next_anchors_to_the_stage_and_clamps_at_both_sizes() {
         let panel = box_of(by_test_id(&nodes, "queue-panel"));
         let stage = box_of(by_test_id(&nodes, "library-stage"));
         let rail = box_of(by_test_id(&nodes, "right-rail"));
-        let inset = riff_gui_nsh::theme::tokens::SPACE_LG;
+        let inset = riff_gui_nsh_theme::tokens::SPACE_LG;
         assert!(
             (stage.2 - panel.2 - inset).abs() < 1.5,
             "{label}: panel right {} is 12 px inside stage right {}",
@@ -2448,7 +2448,7 @@ fn a_completed_scan_refreshes_the_last_scanned_readout() {
 #[test]
 fn tool_tab_visual_baseline_holds_across_sizes_palettes_and_motion() {
     use nsh_core::Checked;
-    use riff_gui_nsh::theme::Palette;
+    use riff_gui_nsh_theme::Palette;
 
     let mut app = Headless::start(layout_desktop()).unwrap();
     app.wait_for("id:track-list").unwrap();
@@ -2668,5 +2668,5 @@ fn tool_tab_visual_baseline_holds_across_sizes_palettes_and_motion() {
             );
         }
     }
-    riff_gui_nsh::theme::motion::set_reduce_motion(false);
+    riff_gui_nsh_theme::motion::set_reduce_motion(false);
 }

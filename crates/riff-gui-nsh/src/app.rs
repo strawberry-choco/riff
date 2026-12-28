@@ -15,7 +15,7 @@ use nsh_core::prelude::*;
 
 use crate::bridge::{UiModel, install, runtime::spawn_runtime};
 use crate::model::AppearanceMode;
-use crate::theme::Palette;
+use riff_gui_nsh_theme::Palette;
 
 /// The app's root: the bridge model on the engine thread, and the shell
 /// over it.
@@ -29,8 +29,8 @@ pub fn App() -> impl IntoElement {
 #[component]
 fn AppBody() -> impl IntoElement {
     // The vendored Inter set registers before the first frame, from bytes
-    // compiled in (see `theme::fonts` for why not the `asset:/` path).
-    crate::theme::fonts::register_inter_fonts();
+    // compiled in (see `riff_gui_nsh_theme::fonts` for why not the `asset:/` path).
+    riff_gui_nsh_theme::fonts::register_inter_fonts();
 
     // The bridge: spawn the runtime over the Application Store, move it into
     // the engine-thread model, and start the pump (the one signal writer).
@@ -52,7 +52,7 @@ fn AppBody() -> impl IntoElement {
         use riff_backend::app::MutexExt;
         m.rt.library.lock_or_recover().ui_flags.reduce_motion
     });
-    crate::theme::motion::set_reduce_motion(reduce_motion);
+    riff_gui_nsh_theme::motion::set_reduce_motion(reduce_motion);
 
     // The window's own scheme follows the palette, not the desktop's. The
     // platform paints the caption buttons over the title bar (and the

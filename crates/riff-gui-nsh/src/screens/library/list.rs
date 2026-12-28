@@ -31,8 +31,8 @@ use crate::components::track_row::{RowMode, TrackRowView, row_of, track_row_of};
 use crate::model::StageKind;
 use crate::screens::library::search;
 use crate::shell::Focus;
-use crate::theme::icons::Icon;
-use crate::theme::tokens;
+use riff_gui_nsh_theme::icons::Icon;
+use riff_gui_nsh_theme::tokens;
 
 /// How far behind the viewport the warm window keeps rows, in rows (one
 /// viewport's worth: the reverse scroll's grace).

@@ -30,10 +30,10 @@ use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
 use crate::i18n::tr;
 use crate::shell::{Focus, Slot};
-use crate::theme::icons::{Icon, bound_icon};
-use crate::theme::motion::MotionWash;
-use crate::theme::tokens;
-use crate::theme::type_roles::TypeRole;
+use riff_gui_nsh_theme::icons::{Icon, bound_icon};
+use riff_gui_nsh_theme::motion::MotionWash;
+use riff_gui_nsh_theme::tokens;
+use riff_gui_nsh_theme::type_roles::TypeRole;
 
 use super::cover;
 
@@ -379,7 +379,7 @@ fn cover_cell(
 /// the position in a playlist. Right-aligned and tabular, so the digits line
 /// up down the column, and in the 12 px `Smoke` the durations read in.
 fn number_cell(
-    palette: Signal<crate::theme::Palette>,
+    palette: Signal<riff_gui_nsh_theme::Palette>,
     mode: RowMode,
     facts: impl Fn() -> TrackRowView + Clone + 'static,
 ) -> impl IntoElement {
@@ -390,7 +390,7 @@ fn number_cell(
 /// digits in the durations' 12 px `Smoke` — shared by every row that carries
 /// a place in its listing, the dangling playlist entry included.
 pub(crate) fn sequence_cell(
-    palette: Signal<crate::theme::Palette>,
+    palette: Signal<riff_gui_nsh_theme::Palette>,
     line: impl Fn() -> String + Clone + 'static,
 ) -> impl IntoElement {
     text(line)
@@ -409,7 +409,7 @@ pub(crate) fn sequence_cell(
 /// contract). Shared with the queue's title cell, which truncates under the
 /// same rule.
 pub(crate) fn text_tooltip(
-    palette: Signal<crate::theme::Palette>,
+    palette: Signal<riff_gui_nsh_theme::Palette>,
     test_id: &'static str,
     value: String,
 ) -> impl IntoElement {
@@ -451,7 +451,7 @@ struct ColumnFacts<F> {
 /// keeps every label over its own column.
 #[allow(clippy::too_many_lines)]
 fn columns<F>(
-    palette: Signal<crate::theme::Palette>,
+    palette: Signal<riff_gui_nsh_theme::Palette>,
     playing: impl Fn() -> bool + Clone + 'static,
     mode: RowMode,
     facts: ColumnFacts<F>,
@@ -639,7 +639,7 @@ fn composed_label_in(locale: &str, row: &TrackRowView, mode: RowMode, playing: b
 /// fixed edge. The gaps are cells' own margins for the same reason: the
 /// marker's slot must not pay a gap for a cell that draws nothing.
 fn tail(
-    palette: Signal<crate::theme::Palette>,
+    palette: Signal<riff_gui_nsh_theme::Palette>,
     playing: impl Fn() -> bool + Clone + 'static,
     missing: impl Fn() -> TrackRowView + Clone + 'static,
     duration: impl Fn() -> TrackRowView + Clone + 'static,
@@ -782,7 +782,7 @@ fn favorite_cell(
 
 /// The missing marker: the egui playlist-entry row's `(missing)` suffix, as
 /// its own muted label.
-fn missing_marker(palette: Signal<crate::theme::Palette>) -> impl IntoElement {
+fn missing_marker(palette: Signal<riff_gui_nsh_theme::Palette>) -> impl IntoElement {
     text(tr(ComponentsKey::TrackMissingMarker))
         .role_label()
         .text_color(move || palette.get().ink_3)
@@ -791,7 +791,7 @@ fn missing_marker(palette: Signal<crate::theme::Palette>) -> impl IntoElement {
 
 /// The offline marker: a compact label naming why a Track cannot play right
 /// now (its Library Path volume is not connected).
-fn offline_marker(palette: Signal<crate::theme::Palette>) -> impl IntoElement {
+fn offline_marker(palette: Signal<riff_gui_nsh_theme::Palette>) -> impl IntoElement {
     text(tr(ComponentsKey::TrackOfflineMarker))
         .role_label()
         .text_color(move || palette.get().ink_3)
@@ -803,7 +803,7 @@ fn offline_marker(palette: Signal<crate::theme::Palette>) -> impl IntoElement {
 /// the same reason the cover placeholder is: a recycled cell rebuilds it on
 /// every covers revision, and a re-mounted SVG painted the framework's
 /// broken-image block in the live drive.
-fn now_playing_marker(palette: Signal<crate::theme::Palette>) -> impl IntoElement {
+fn now_playing_marker(palette: Signal<riff_gui_nsh_theme::Palette>) -> impl IntoElement {
     text("\u{25b6}")
         .text_size(px(tokens::PLACEHOLDER_GLYPH))
         .text_color(move || palette.get().brand_ink)

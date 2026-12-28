@@ -24,6 +24,7 @@ files:
   - "crates/riff-playback/src/**"
   - "crates/riff-backend/src/**"
   - "crates/riff-gui-nsh/src/**"
+  - "crates/riff-gui-nsh-theme/src/**"
 rule:
   any:
     # import root, any form: `use rusqlite;`, `use rusqlite as r;`,

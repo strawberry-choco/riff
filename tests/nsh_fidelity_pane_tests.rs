@@ -28,9 +28,9 @@ use riff_backend::app::transport::ChannelTransport;
 use riff_backend::app::views::SessionViews;
 use riff_backend::domain::{PlaybackCommand, Track, TrackId, TrackMetadata};
 use riff_gui_nsh::bridge::{UiModel, install};
-use riff_gui_nsh::theme::palette::{Palette, spectrogram_ink};
-use riff_gui_nsh::theme::tokens;
-use riff_gui_nsh::theme::type_roles::TypeRole;
+use riff_gui_nsh_theme::palette::{Palette, spectrogram_ink};
+use riff_gui_nsh_theme::tokens;
+use riff_gui_nsh_theme::type_roles::TypeRole;
 use riff_library::app::errors::LibraryError;
 use riff_library::app::fidelity::FIDELITY_ANALYSIS_VERSION;
 

@@ -33,11 +33,11 @@ use crate::components::{button, empty_state, time};
 use crate::i18n::{error_text, tr, tr_args, tr_plural};
 use crate::model::RightTab;
 use crate::screens::fidelity_shared::{self, FidelityRow, FidelityRowIds};
-use crate::theme::Palette;
-use crate::theme::icons::Icon;
-use crate::theme::palette::{SPECTROGRAM_LEGEND_STOPS, spectrogram_ink};
-use crate::theme::tokens;
-use crate::theme::type_roles::TypeRole;
+use riff_gui_nsh_theme::Palette;
+use riff_gui_nsh_theme::icons::Icon;
+use riff_gui_nsh_theme::palette::{SPECTROGRAM_LEGEND_STOPS, spectrogram_ink};
+use riff_gui_nsh_theme::tokens;
+use riff_gui_nsh_theme::type_roles::TypeRole;
 
 /// The Fidelity pane: the shared 300 px in-flow column mounted beside the
 /// stage whenever the right pane is open and Fidelity is the active tab.

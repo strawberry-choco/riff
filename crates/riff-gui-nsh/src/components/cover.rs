@@ -29,7 +29,7 @@ use riff_backend::app::traits::RequestedSize;
 use crate::bridge::UiModel;
 use crate::bridge::covers::cover_cache_key;
 use crate::bridge::state::UiState;
-use crate::theme::tokens;
+use riff_gui_nsh_theme::tokens;
 
 /// The tile for `identity` at `requested`, filling the box the caller gives
 /// it: the shared music well while no pixels are held. A miss paints the
@@ -156,7 +156,7 @@ impl Placeholder {
 /// the live drive. A text glyph has no asset to re-register and renders the
 /// same design.
 fn paint_placeholder(
-    palette: Signal<crate::theme::Palette>,
+    palette: Signal<riff_gui_nsh_theme::Palette>,
     placeholder: Placeholder,
     sizing: Sizing,
 ) -> impl IntoElement {

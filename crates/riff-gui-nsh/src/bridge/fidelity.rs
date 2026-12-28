@@ -749,7 +749,7 @@ mod tests {
 
     #[test]
     fn the_held_pair_stays_within_bounds_and_is_replaced_or_dropped_whole() {
-        let palette = Palette::dark();
+        let palette = palette_store::dark();
         let mut visuals = FidelityVisuals::default();
         assert_eq!(visuals.held_grid_bytes(), 0);
         assert_eq!(visuals.held_frame_bytes(), 0);
@@ -788,7 +788,7 @@ mod tests {
 
     #[test]
     fn invalid_inspections_are_rejected_with_readable_reasons() {
-        let palette = Palette::dark();
+        let palette = palette_store::dark();
         let id = TrackId("a".to_owned());
         let cases = [
             (
@@ -839,7 +839,7 @@ mod tests {
 
     #[test]
     fn the_frame_maps_the_ink_ramp_with_nyquist_at_the_top() {
-        let palette = Palette::light();
+        let palette = palette_store::light();
         // Row 0 is low frequency, row 1 high frequency. The image puts row 1
         // at its top, so the top-left pixel is the 255 cell.
         let scene = FidelityScene::from_inspection(
@@ -878,7 +878,7 @@ mod tests {
     #[test]
     fn recolor_rebuilds_the_frame_for_every_appearance_mode() {
         let mut visuals = FidelityVisuals::default();
-        let dark = Palette::dark();
+        let dark = palette_store::dark();
         let scene = FidelityScene::from_inspection(
             TrackId("a".to_owned()),
             inspection("a", 2, 2, vec![0, 64, 128, 255], 5.0),
@@ -887,10 +887,10 @@ mod tests {
         .expect("valid grid");
         assert!(!visuals.replace(scene));
         let modes = [
-            Palette::dark(),
-            Palette::light(),
-            Palette::dark().high_contrast(),
-            Palette::light().high_contrast(),
+            palette_store::dark(),
+            palette_store::light(),
+            palette_store::high_contrast(&palette_store::dark()),
+            palette_store::high_contrast(&palette_store::light()),
         ];
         for palette in modes {
             let expected = {
@@ -905,7 +905,7 @@ mod tests {
             let changed = visuals.recolor(&palette);
             assert_eq!(
                 changed,
-                palette != Palette::dark(),
+                palette != palette_store::dark(),
                 "recolor reports only an appearance change"
             );
             let held = visuals.scene().expect("scene remains held");
@@ -922,10 +922,10 @@ mod tests {
     #[test]
     fn the_ink_ramp_is_monochrome_and_bounded_in_every_mode() {
         for palette in [
-            Palette::dark(),
-            Palette::light(),
-            Palette::dark().high_contrast(),
-            Palette::light().high_contrast(),
+            palette_store::dark(),
+            palette_store::light(),
+            palette_store::high_contrast(&palette_store::dark()),
+            palette_store::high_contrast(&palette_store::light()),
         ] {
             let floor = palette_store::spectrogram_ramp(&palette, 0);
             let full = palette_store::spectrogram_ramp(&palette, 255);
@@ -975,7 +975,7 @@ mod tests {
         let scene = FidelityScene::from_inspection(
             TrackId("a".to_owned()),
             max_inspection("a"),
-            &Palette::dark(),
+            &palette_store::dark(),
         )
         .expect("valid max grid");
         visuals.replace(scene);
@@ -994,7 +994,7 @@ mod tests {
         let scene = FidelityScene::from_inspection(
             TrackId("a".to_owned()),
             inspection("a", 2, 1, vec![0, 255], 1.0),
-            &Palette::dark(),
+            &palette_store::dark(),
         )
         .expect("valid grid");
         let mut visuals = FidelityVisuals::default();

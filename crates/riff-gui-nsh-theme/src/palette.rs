@@ -332,6 +332,53 @@ impl Palette {
     }
 }
 
+// The module-level constructors every consumer outside this crate calls.
+//
+// `Palette` construction is confined to this crate by the `[[authority]]`
+// entry in `strata.toml`: `Palette::dark()`, `Palette::light()`,
+// `Palette::of(..)`, `Palette::high_contrast(..)` and `Palette { .. }` fail
+// the architecture gate in any other crate. A dependent reaches the same
+// values through these free functions, so the store keeps one authority
+// and the call sites stay plain paths.
+
+/// The dark [`Palette`]: the opening look.
+///
+/// The module-level form of [`Palette::dark`] for callers outside this
+/// crate, which may not construct a `Palette` themselves.
+#[must_use]
+pub const fn dark() -> Palette {
+    Palette::dark()
+}
+
+/// The light [`Palette`] derived by rule.
+///
+/// The module-level form of [`Palette::light`] for callers outside this
+/// crate, which may not construct a `Palette` themselves.
+#[must_use]
+pub const fn light() -> Palette {
+    Palette::light()
+}
+
+/// The High Contrast token-set variant over `palette`.
+///
+/// The module-level form of [`Palette::high_contrast`] for callers outside
+/// this crate, which may not construct a `Palette` themselves. Takes the
+/// base by reference because `Palette` is 19 color slots (clippy's
+/// `large_types_passed_by_value`); the result is still `Copy`.
+#[must_use]
+pub fn high_contrast(palette: &Palette) -> Palette {
+    (*palette).high_contrast()
+}
+
+/// The active [`Palette`] for a [`Variant`].
+///
+/// The module-level form of [`Palette::of`] for callers outside this crate,
+/// which may not construct a `Palette` themselves.
+#[must_use]
+pub fn of(variant: Variant) -> Palette {
+    Palette::of(variant)
+}
+
 /// The monochrome level legend's ramp stops, floor to full scale: eight
 /// evenly spaced [`spectrogram_ramp`] inputs for the legend swatches.
 pub const SPECTROGRAM_LEGEND_STOPS: [u8; 8] = [0, 36, 73, 109, 146, 182, 219, 255];

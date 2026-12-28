@@ -30,7 +30,9 @@ use riff_gui_nsh_theme::type_roles::TypeRole;
 use riff_gui_nsh_theme::{Palette, tokens};
 
 use super::actions::PrimaryIntent;
-use super::{ChromeSlot, actions, ring, tab_ring};
+use riff_gui_nsh_theme::ring::tab_ring;
+
+use super::{ChromeSlot, actions, ring};
 
 /// The bar: the now-playing zone, the center column and the right cluster,
 /// separated by the store's 20 px zone gap.

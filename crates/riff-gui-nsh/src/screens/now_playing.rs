@@ -60,7 +60,7 @@ pub fn screen(
                         .role_label()
                         .text_color(move || palette.get().ink_3),
                 )
-                .child(crate::shell::tab_ring(
+                .child(riff_gui_nsh_theme::ring::tab_ring(
                     view()
                         .element_ref(&close_ref)
                         .on_layout(move |_: &Bounds<Points>| {

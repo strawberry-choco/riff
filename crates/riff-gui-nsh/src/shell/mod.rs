@@ -14,7 +14,6 @@ pub use layout::install;
 use nsh_core::prelude::*;
 
 use riff_gui_nsh_theme::Palette;
-use riff_gui_nsh_theme::tokens;
 
 pub(crate) mod actions;
 pub(crate) mod escape;
@@ -71,53 +70,17 @@ impl Focus {
     }
 }
 
-/// The ring's one treatment: a hairline border the palette's focus ring
-/// paints while `focused` holds, invisible otherwise — so the border's box
-/// is reserved at every moment and focus never shifts layout. The test's
-/// closure may capture a non-`Copy` handle (a row's facts closure), hence
-/// `Clone`.
-pub(crate) fn ring_when<E: nsh_core::element::Interactive + nsh_core::element::Styled>(
-    element: E,
-    focused: impl Fn() -> bool + Clone + 'static,
-    palette: Signal<Palette>,
-) -> E {
-    let focused = move || focused();
-    element
-        .project_focused(focused.clone())
-        .border(px(tokens::BORDER_HAIRLINE))
-        .rounded(px(tokens::RADIUS_SM))
-        .border_color(move || {
-            if focused() {
-                palette.get().focus_ring
-            } else {
-                transparent_black()
-            }
-        })
-}
-
 /// The chrome cursor ring's paint: focused while the arrow cursor names
-/// `slot`.
+/// `slot`. The treatment itself lives in the theme crate's [`ring`](riff_gui_nsh_theme::ring)
+/// module, so a widget paints a focus ring without naming the shell; only
+/// this cursor-driven binding needs the shell's own `Focus` and `ChromeSlot`.
 pub(crate) fn ring<E: nsh_core::element::Interactive + nsh_core::element::Styled>(
     element: E,
     slot: ChromeSlot,
     focus: Focus,
     palette: Signal<Palette>,
 ) -> E {
-    ring_when(element, move || focus.is(Slot::Chrome(slot)), palette)
-}
-
-/// The native Tab ring: the same hairline and palette token as the cursor
-/// ring, driven by the core's own `focus-visible` state (so a pointer press
-/// does not paint it). The border is reserved at rest (transparent) and
-/// only its colour changes on focus, so focus never shifts geometry.
-pub(crate) fn tab_ring<E: nsh_core::element::Interactive + nsh_core::element::Styled>(
-    element: E,
-    palette: Signal<Palette>,
-) -> E {
-    element
-        .border(px(tokens::BORDER_HAIRLINE))
-        .border_color(transparent_black())
-        .focus_visible(move |s| s.border_color(move || palette.get().focus_ring))
+    riff_gui_nsh_theme::ring::ring_when(element, move || focus.is(Slot::Chrome(slot)), palette)
 }
 
 /// Scroll one stage row into the middle of its listing. Every reveal uses

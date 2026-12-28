@@ -27,7 +27,7 @@ use riff_gui_nsh_theme::tokens;
 use riff_gui_nsh_theme::type_roles::TypeRole;
 
 use super::shortcuts::{self, Group, Shortcut};
-use super::tab_ring;
+use riff_gui_nsh_theme::ring::tab_ring;
 
 /// Open the sheet. The one writer of the open flag and the focus clock: the
 /// key map, the About action and the Escape layer all call this or

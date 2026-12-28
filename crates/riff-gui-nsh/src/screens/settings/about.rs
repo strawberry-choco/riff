@@ -6,8 +6,8 @@ use riff_backend::domain::messages::SettingsKey;
 
 use crate::bridge::state::UiState;
 use crate::i18n::tr;
-use crate::shell::tab_ring;
 use riff_gui_nsh_theme::motion::MotionWash;
+use riff_gui_nsh_theme::ring::tab_ring;
 use riff_gui_nsh_theme::tokens;
 use riff_gui_nsh_theme::type_roles::TypeRole;
 

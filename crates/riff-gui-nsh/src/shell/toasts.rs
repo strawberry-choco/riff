@@ -23,7 +23,9 @@ use riff_gui_nsh_theme::motion::{MotionArrival, MotionWash, toast_entrance};
 use riff_gui_nsh_theme::tokens;
 use riff_gui_nsh_theme::type_roles::TypeRole;
 
-use super::{ChromeSlot, Focus, Slot, tab_ring};
+use riff_gui_nsh_theme::ring::tab_ring;
+
+use super::{ChromeSlot, Focus, Slot};
 
 /// The stack layer: anchored 16 px from the right and 16 px above the
 /// player bar, lifted clear of the Up Next panel when that panel is open.

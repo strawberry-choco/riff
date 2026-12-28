@@ -29,7 +29,9 @@ use riff_gui_nsh_theme::motion::MotionWash;
 use riff_gui_nsh_theme::tokens;
 use riff_gui_nsh_theme::type_roles::TypeRole;
 
-use super::{Focus, Slot, ring_when, tab_ring};
+use riff_gui_nsh_theme::ring::{ring_when, tab_ring};
+
+use super::{Focus, Slot};
 
 /// The rows' selection identity: what one nav row opens, exactly the egui
 /// sidebar's action set (`SidebarAction::Navigate`, `NavigateFolders`,

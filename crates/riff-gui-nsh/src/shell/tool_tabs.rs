@@ -28,7 +28,9 @@ use riff_gui_nsh_theme::motion::MotionWash;
 use riff_gui_nsh_theme::tokens;
 use riff_gui_nsh_theme::type_roles::TypeRole;
 
-use super::{Dir, Focus, Slot, ring_when, tab_ring};
+use riff_gui_nsh_theme::ring::{ring_when, tab_ring};
+
+use super::{Dir, Focus, Slot};
 
 mod drag;
 

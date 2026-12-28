@@ -32,9 +32,10 @@ use crate::menus::track::{self, TrackMenuSubject};
 use crate::model::{PlaylistDetail, PlaylistRowView};
 use crate::shell::actions::RowVerb;
 use crate::shell::sidebar::{self, SidebarTarget};
-use crate::shell::{Focus, Slot, tab_ring};
+use crate::shell::{Focus, Slot};
 use riff_gui_nsh_theme::icons::{Icon, icon};
 use riff_gui_nsh_theme::motion::MotionWash;
+use riff_gui_nsh_theme::ring::tab_ring;
 use riff_gui_nsh_theme::tokens;
 use riff_gui_nsh_theme::type_roles::TypeRole;
 
@@ -607,7 +608,7 @@ fn missing_row(
             row: index,
         })
     };
-    crate::shell::ring_when(tab_ring(row, palette), focused, palette)
+    riff_gui_nsh_theme::ring::ring_when(tab_ring(row, palette), focused, palette)
 }
 
 /// A dangling entry's label: the file's own name, never the whole path.

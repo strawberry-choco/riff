@@ -502,7 +502,10 @@ fn entity_row(
                         .test_id("entity-detail"),
                 ),
         );
-    crate::shell::tab_ring(crate::shell::ring_when(row, focused, palette), palette)
+    riff_gui_nsh_theme::ring::tab_ring(
+        riff_gui_nsh_theme::ring::ring_when(row, focused, palette),
+        palette,
+    )
 }
 
 /// One selection: the egui frame's write set for an entity row, applied

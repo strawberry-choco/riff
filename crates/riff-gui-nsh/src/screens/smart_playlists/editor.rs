@@ -219,7 +219,7 @@ fn name_band(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                 .flex_row()
                 .items_center()
                 .gap(px(tokens::SPACE_MD))
-                .child(crate::shell::tab_ring(
+                .child(riff_gui_nsh_theme::ring::tab_ring(
                     input()
                         .value(state.smart_name)
                         .on_change(move |text: &str| {
@@ -1313,7 +1313,7 @@ fn icon_button(
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
     let label = tr(label);
-    crate::shell::tab_ring(
+    riff_gui_nsh_theme::ring::tab_ring(
         view()
             .on_press(on_press)
             .test_id(id)
@@ -1341,7 +1341,7 @@ fn icon_button_turned(
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
     let label = tr(label);
-    crate::shell::tab_ring(
+    riff_gui_nsh_theme::ring::tab_ring(
         view()
             .on_press(on_press)
             .test_id(id)

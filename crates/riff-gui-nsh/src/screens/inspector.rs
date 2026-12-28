@@ -1188,7 +1188,7 @@ fn album_readout(views: &mut SessionViews, artist: &str, title: &str) -> Option<
         |total| {
             format!(
                 "{count} \u{b7} {}",
-                crate::components::time::total(total.as_secs_f32())
+                riff_gui_nsh_components::time::total(total.as_secs_f32())
             )
         },
     );

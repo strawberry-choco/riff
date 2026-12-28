@@ -607,7 +607,7 @@ fn composed_label_with(
             parts.push(row.album.clone());
         }
     }
-    parts.push(crate::components::time::duration(row.duration));
+    parts.push(riff_gui_nsh_components::time::duration(row.duration));
     if row.favorite {
         parts.push(text(ComponentsKey::TrackFavorite));
     }
@@ -694,7 +694,7 @@ fn tail(
                 ),
         )
         .child(
-            text(move || crate::components::time::duration(duration().duration))
+            text(move || riff_gui_nsh_components::time::duration(duration().duration))
                 .w(px(tokens::ROW_DURATION_W))
                 .text_right()
                 .tabular_nums()
@@ -815,7 +815,7 @@ fn now_playing_marker(palette: Signal<riff_gui_nsh_theme::Palette>) -> impl Into
 }
 
 /// The duration's right-aligned value lives in
-/// [`crate::components::time`]: one grammar for the row cell, the seek
+/// [`riff_gui_nsh_components::time`]: one grammar for the row cell, the seek
 /// readouts and the bar clocks.
 ///
 /// One selection: the egui row's click write, through the library guard and

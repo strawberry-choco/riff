@@ -1,13 +1,14 @@
 //! The component library's nsh half: the presentation composites the screens
 //! share (the plan's `src/components/*`). They read the bridge's signal
 //! handles and the stored model's View halves, and name no screen.
+//!
+//! The state-free widgets — the text button, the empty state and the time
+//! readout — live in `riff-gui-nsh-components`. What stays here reads the
+//! app's model or its translation helper.
 
-pub mod button;
 pub mod cover;
-pub mod empty_state;
 pub mod loading;
 pub mod sort_header;
-pub mod time;
 pub mod track_row;
 
 /// The shared surface every dropdown and the calendar float on: a filled,

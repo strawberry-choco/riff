@@ -19,13 +19,13 @@ use std::sync::Arc;
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
-use crate::components::empty_state;
 use crate::components::track_row::{RowMode, TrackRowView, row_of};
 use crate::i18n::{error_text, tr, tr_args};
 use crate::model::OpenedList;
 use crate::shell::Focus;
 use crate::shell::actions::RowVerb;
 use crate::shell::sidebar::{self, SidebarTarget};
+use riff_gui_nsh_components::empty_state;
 use riff_gui_nsh_theme::motion::MotionWash;
 use riff_gui_nsh_theme::ring::tab_ring;
 use riff_gui_nsh_theme::type_roles::TypeRole;

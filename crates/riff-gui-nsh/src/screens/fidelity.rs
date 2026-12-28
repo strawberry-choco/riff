@@ -29,10 +29,10 @@ use crate::bridge::fidelity::{
     FidelitySceneView, drop_visuals, request_inspection, submit_analysis,
 };
 use crate::bridge::state::{FidelityAnalysisView, FidelityInspectView, UiState};
-use crate::components::{button, empty_state, time};
 use crate::i18n::{error_text, tr, tr_args, tr_plural};
 use crate::model::RightTab;
 use crate::screens::fidelity_shared::{self, FidelityRow, FidelityRowIds};
+use riff_gui_nsh_components::{button, empty_state, time};
 use riff_gui_nsh_theme::Palette;
 use riff_gui_nsh_theme::icons::Icon;
 use riff_gui_nsh_theme::palette::{SPECTROGRAM_LEGEND_STOPS, spectrogram_ink};

@@ -190,7 +190,7 @@ fn duplicates_card(model: Stored<UiModel>, state: UiState) -> AnyElement {
                     "settings-duplicate-pass",
                     "settings-duplicate-cancel",
                     "settings-duplicate-progress",
-                    crate::components::button::Density::Standard,
+                    riff_gui_nsh_components::button::Density::Standard,
                 )
                 .into_element()
             })

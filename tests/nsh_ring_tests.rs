@@ -14,7 +14,7 @@
 use nsh_core::prelude::*;
 use nsh_engine::EngineConfig;
 use nsh_testing::Headless;
-use riff_gui_nsh::components::button::{self, Density, Weight};
+use riff_gui_nsh_components::button::{self, Density, Weight};
 use riff_gui_nsh_theme::Palette;
 use riff_gui_nsh_theme::ring::{ring_when, tab_ring};
 use riff_gui_nsh_theme::tokens;

@@ -4162,10 +4162,19 @@ dependencies = [
  "nsh-platform-macos",
  "nsh-platform-windows",
  "riff-backend",
+ "riff-gui-nsh-components",
  "riff-gui-nsh-theme",
  "riff-i18n",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "riff-gui-nsh-components"
+version = "0.2.0"
+dependencies = [
+ "nsh-core",
+ "riff-gui-nsh-theme",
 ]
 
 [[package]]
@@ -4254,6 +4263,7 @@ dependencies = [
  "nsh-testing",
  "riff-backend",
  "riff-gui-nsh",
+ "riff-gui-nsh-components",
  "riff-gui-nsh-theme",
  "riff-infra",
  "riff-library",

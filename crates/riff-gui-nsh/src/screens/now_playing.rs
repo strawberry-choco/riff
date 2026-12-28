@@ -19,11 +19,11 @@ use crate::bridge::UiModel;
 use crate::bridge::covers::COVER_HERO;
 use crate::bridge::state::UiState;
 use crate::components::cover;
-use crate::components::empty_state;
 use crate::i18n::{tr, tr_args};
 use crate::model::render_text_or_key;
 use crate::shell::Focus;
 use crate::shell::player_bar::seek_slider;
+use riff_gui_nsh_components::empty_state;
 use riff_gui_nsh_theme::icons::{Icon, icon};
 use riff_gui_nsh_theme::motion::MotionWash;
 use riff_gui_nsh_theme::tokens;
@@ -256,7 +256,7 @@ fn meta_line(track: &Track) -> String {
         ));
     }
     if let Some(duration) = track.duration {
-        parts.push(crate::components::time::total(duration.as_secs_f32()));
+        parts.push(riff_gui_nsh_components::time::total(duration.as_secs_f32()));
     }
     parts.join(" \u{b7} ")
 }
@@ -272,7 +272,7 @@ fn seek_row(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
         .gap(px(tokens::SPACE_MD))
         .test_id("now-playing-seek")
         .child(
-            text(move || crate::components::time::clock(state.playback.get().position_secs))
+            text(move || riff_gui_nsh_components::time::clock(state.playback.get().position_secs))
                 .role_readout()
                 .text_color(move || palette.get().ink_2),
         )
@@ -286,7 +286,7 @@ fn seek_row(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
         )
         .child(
             text(move || {
-                total_text.map_or_else(|| "--:--".to_owned(), crate::components::time::total)
+                total_text.map_or_else(|| "--:--".to_owned(), riff_gui_nsh_components::time::total)
             })
             .role_readout()
             .text_color(move || palette.get().ink_2),

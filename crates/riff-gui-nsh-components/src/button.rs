@@ -199,3 +199,25 @@ fn quiet(
     };
     tab_ring(element, palette)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nsh_core::element::Runtime;
+
+    /// Each weight paints its label in its own ink: the primary reverses out
+    /// of the brand fill, the secondary takes the second ink, the danger the
+    /// error ink. The button builder itself reserves the Tab ring, which
+    /// reads the core's environment, so the ink mapping is the pure half a
+    /// runtime-entered test can judge.
+    #[test]
+    fn each_weight_paints_its_own_ink() {
+        let runtime = Runtime::default();
+        let _entered = runtime.enter();
+        let palette = signal(riff_gui_nsh_theme::palette::dark());
+        let p = palette.get();
+        assert_eq!(ink(palette, Weight::Primary)(), p.on_brand);
+        assert_eq!(ink(palette, Weight::Secondary)(), p.ink_2);
+        assert_eq!(ink(palette, Weight::Danger)(), p.error);
+    }
+}

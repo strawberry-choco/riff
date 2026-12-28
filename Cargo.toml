@@ -12,6 +12,10 @@
 #   * `riff-gui-nsh-theme` — the ported design system on nsh (palette, tokens,
 #                          type roles, motion, fonts, icons, brand mark); a
 #                          leaf of the frontend, no `riff-*` edge.
+#   * `riff-gui-nsh-components` — the presentation primitives (the time
+#                          readout, the empty state, the text button); a
+#                          leaf of the frontend that names only the theme
+#                          crate.
 #   * `riff-gui-nsh`     — the frontend (nsh UI) + the `riff` binary entry
 #                          point: a thin composition over
 #                          `riff_backend::composition::AppRuntime::spawn`.
@@ -33,6 +37,7 @@ members = [
     "crates/riff-backend",
     "crates/riff-i18n",
     "crates/riff-gui-nsh-theme",
+    "crates/riff-gui-nsh-components",
     "crates/riff-gui-nsh",
     "tests",
     "tools/arch",

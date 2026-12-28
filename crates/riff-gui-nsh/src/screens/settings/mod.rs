@@ -24,9 +24,9 @@ use riff_backend::domain::messages::{Key, SettingsKey};
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
-use crate::components::button::{Density, Weight};
 use crate::i18n::tr;
 use crate::model::{LeftTab, SettingsPage};
+use riff_gui_nsh_components::button::{Density, Weight};
 use riff_gui_nsh_theme::Palette;
 use riff_gui_nsh_theme::icons::Icon;
 use riff_gui_nsh_theme::motion::MotionWash;
@@ -396,7 +396,7 @@ pub(crate) fn action_row(
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
     let label = tr(label);
-    crate::components::button::text(
+    riff_gui_nsh_components::button::text(
         state.palette,
         id,
         label.clone(),
@@ -415,7 +415,7 @@ pub(crate) fn primary_row(
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
     let label = tr(label);
-    crate::components::button::text(
+    riff_gui_nsh_components::button::text(
         state.palette,
         id,
         label.clone(),
@@ -435,7 +435,7 @@ pub(crate) fn danger_row(
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
     let label = tr(label);
-    crate::components::button::text(
+    riff_gui_nsh_components::button::text(
         state.palette,
         id,
         label.clone(),

@@ -213,7 +213,7 @@ fn empty_state_choice(
         move || query().is_empty()
     };
     when(is_plain, move || {
-        crate::components::empty_state::state_with_optional_action(
+        riff_gui_nsh_components::empty_state::state_with_optional_action(
             palette,
             glyph,
             tr(plain.0),
@@ -228,7 +228,7 @@ fn empty_state_choice(
             let query = query.clone();
             let filtered_title = filtered.0;
             let filtered_hint = filtered.1;
-            crate::components::empty_state::state_with_glyph(
+            riff_gui_nsh_components::empty_state::state_with_glyph(
                 palette,
                 Icon::Search,
                 tr(filtered_title),

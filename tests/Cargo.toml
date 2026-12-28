@@ -56,6 +56,10 @@ riff-gui-nsh = { path = "../crates/riff-gui-nsh" }
 # tokens and icon set directly.
 riff-gui-nsh-theme = { path = "../crates/riff-gui-nsh-theme" }
 
+# The presentation primitives: the ring fixture drives the text button
+# through its new home.
+riff-gui-nsh-components = { path = "../crates/riff-gui-nsh-components" }
+
 # The nsh UI stack, for the headless bridge tests: the engine's
 # `EngineConfig`/`Root`, `nsh-base`'s button, and `nsh-testing`'s `Headless`
 # driver. Same exact pins the workspace single-sources; the engine inherits

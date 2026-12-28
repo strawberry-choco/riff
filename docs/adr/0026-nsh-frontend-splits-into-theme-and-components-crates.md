@@ -1,0 +1,26 @@
+# The nsh Frontend Splits Into a Theme Crate and a Components Crate
+
+**Status**: Accepted
+**Date**: 2026-12-29
+
+`riff-gui-nsh` held four kinds of code in one crate: the design authority, the presentation primitives, the shell and screens, and the host adapters. Two boundaries the architecture doc stated were held only by a source-string sweep and by convention. A widget in `components/` could take a `Stored<UiModel>` and a `UiState`, so "props in, intents out" was a comment rather than a compile error; the design system had no dependency rule at all, so nothing stopped a component from constructing a `Palette` or importing `riff_backend`. The sweep judged file *names* against a fixed set of six, so a seventh store file escaped it and a file naming an application type passed because no name matched.
+
+The frontend splits into three crates on the nsh stack: **`riff-gui-nsh-theme`** — the design authority, owning the palette store, tokens, type roles, motion, fonts, icons and brand mark, and depending on no workspace crate at all; **`riff-gui-nsh-components`** — the presentation primitives, depending on the theme crate and the shared contract crate `riff-persistence` only; and **`riff-gui-nsh`** — the app crate, keeping the binary, the bridge, the shell, the screens, the menus and the platform adapters, and the only frontend crate naming `riff-backend`, the translations crate and the nsh platform crates.
+
+The compiler enforces the manifest edges through the layer contract, and the architecture gate enforces the rest: per-crate allowlists, the theme's public surface, the `Palette` authority, and source rules that keep the widget crate out of the app state and the theme crate out of the app and the backend. This supersedes the crate shape of ADR 0018 for the nsh stack, which named the egui crates `riff-gui-theme` and `riff-gui-components`; those were deleted with the egui frontend at N15 (ADR 0022).
+
+## Considered Options
+
+- **Keep the single crate and the sweep.** The sweep is a substring test over six file names; a seventh module escapes it, and the rule's own evidence — files naming `TrackSort`, `PlaylistId` and `RequestedSize` passing it — shows it grades names rather than dependencies.
+- **Split only the theme crate.** The theme boundary is clean today, so that unit is cheap. But the widget crate's "props in, intents out" rule is the boundary the app actually crosses every day, and leaving it a comment is the half that matters.
+- **Split the screens into per-feature crates.** A different architecture, not a move; the spec puts it out of scope.
+- **A re-export façade at the app crate's old paths.** It would keep the call sites compiling while the boundary stayed soft. Rejected: the split's point is that the crate path is the boundary, so no moved module survives under the app crate's path.
+
+## Consequences
+
+- **The workspace gains two frontend members and two layers.** `strata.toml` replaces the single `frontend` layer with `frontend-theme` (`may_depend_on = []`), `frontend-components` (`may_depend_on = ["frontend-theme", "persistence"]`) and the app's `frontend`, which adds both to its allowed edges. `require_layer` is already on, so a new member without a layer fails the gate.
+- **The theme's public surface is stated, not inferred.** `public_modules` on the theme crate lists its eight modules, so a dependent reaching a private submodule fails the gate with the crate and the offending path. The components crate declares its six primitives the same way. The list binds the two new crates because both are library targets; the app crate's own dependents are a test-only crate with no lib target.
+- **Two source rules fence the leaves.** `components-names-no-app-state` rejects a component crate file naming `UiState`, `UiModel`, `Stored<_>`, or a path into the app crate's bridge, shell, screens, model or menus. `theme-names-no-app-types` rejects a theme crate file naming an app type, the bridge or a backend slice. Each has a fixture proving it fires on a violation and stays silent on the allowed form.
+- **The props conversion is the price of the components crate.** The row, the cover tile and the sort header take their facts, selection and intents as props; the app-side halves live in `bridge/rows.rs` and `bridge/sort.rs`. `TrackSort` moves to `riff-persistence` so the components crate can name it, re-exported at the backend's historical path. The headless suites assert the composed labels and the painted markers through the existing path.
+- **The palette authority becomes an executable rule.** `Palette` construction is confined to the theme crate by the `[[authority]]` entry in `strata.toml`; dependents call the theme crate's module-level constructors. The fixture under `tools/arch/tests/fixtures/palette-authority/` proves the rule fires on a construction and stays silent on a read.
+- **What does not move.** `UiState`, `UiModel`, the bridge, the shell, the screens, the menus, the platform adapters and the single native module stay in the app crate; the loading widget stays because it renders a translated string through the frontend's translation helper. The shell's ring helpers move down to the theme crate, which is what lets the button stop importing the shell.

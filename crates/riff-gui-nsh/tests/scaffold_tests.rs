@@ -49,11 +49,11 @@ fn nsh_json_agrees_with_the_bootstrap() {
         "the declared icon must exist: {icon}"
     );
     if let Some(theme) = json["theme"].as_str() {
-        // `theme.json` lives in the theme crate (a leaf of the frontend);
-        // the declared path is relative to that crate's manifest dir.
-        let theme_dir = dir.join("..").join("riff-gui-nsh-theme");
+        // `theme.json` lives in the theme crate (a leaf of the frontend), so
+        // the declared path is relative to the app crate's manifest dir and
+        // points across into the sibling crate.
         assert!(
-            theme_dir.join(theme).is_file(),
+            dir.join(theme).is_file(),
             "the declared theme must exist: {theme}"
         );
     }

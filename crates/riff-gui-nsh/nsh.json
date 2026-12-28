@@ -6,6 +6,6 @@
   "icon": "assets/brand/riff-1024.png",
   "rust": ".",
   "root": "App",
-  "theme": "theme.json",
+  "theme": "../riff-gui-nsh-theme/theme.json",
   "appearance": "system"
 }

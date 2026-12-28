@@ -173,7 +173,7 @@ fn fidelity_pass_card(model: Stored<UiModel>, state: UiState) -> AnyElement {
     section(
         state,
         "settings-advanced-fidelity",
-        tr(LibraryKey::FidelityPassTitle),
+        LibraryKey::FidelityPassTitle,
         [
             view()
                 .py(px(tokens::SPACE_SM))
@@ -195,8 +195,8 @@ fn fidelity_pass_card(model: Stored<UiModel>, state: UiState) -> AnyElement {
             toggle_row(
                 state,
                 "settings-fidelity-after-scan",
-                tr(LibraryKey::AnalyzeAfterScan),
-                tr(LibraryKey::AnalyzeAfterScanDetail),
+                LibraryKey::AnalyzeAfterScan,
+                LibraryKey::AnalyzeAfterScanDetail,
                 move || fidelity_prefs().analyze_after_scan,
                 move |on| {
                     model.with(|m| {
@@ -211,8 +211,8 @@ fn fidelity_pass_card(model: Stored<UiModel>, state: UiState) -> AnyElement {
             toggle_row(
                 state,
                 "settings-fidelity-force",
-                tr(LibraryKey::ReanalyzeTracks),
-                tr(LibraryKey::ReanalyzeTracksDetail),
+                LibraryKey::ReanalyzeTracks,
+                LibraryKey::ReanalyzeTracksDetail,
                 move || state.fidelity_force.get(),
                 move |on| state.fidelity_force.set(on),
             )
@@ -226,13 +226,13 @@ fn fidelity_pass_card(model: Stored<UiModel>, state: UiState) -> AnyElement {
                 .child(action_row(
                     state,
                     "settings-fidelity-start",
-                    tr(LibraryKey::StartPass),
+                    LibraryKey::StartPass,
                     move || start_fidelity_pass(model, state),
                 ))
                 .child(action_row(
                     state,
                     "settings-fidelity-cancel",
-                    tr(LibraryKey::CancelPass),
+                    LibraryKey::CancelPass,
                     move || model.with(|m| m.rt.fidelity.cancel()),
                 ))
                 .child(
@@ -419,7 +419,7 @@ fn empty_block(model: Stored<UiModel>, state: UiState) -> AnyElement {
                 primary_row(
                     state,
                     "flagged-start-pass",
-                    tr(LibraryKey::StartPass),
+                    LibraryKey::StartPass,
                     move || {
                         start_fidelity_pass(model, state);
                     },

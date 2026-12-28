@@ -14,34 +14,33 @@
 
 use chrono::{Datelike, NaiveDate, NaiveDateTime, NaiveTime, Timelike};
 use riff_backend::domain::CivilDateTime;
+use riff_backend::domain::messages::SmartKey;
 
-/// The one refusal every unreadable value carries (the egui editor's
-/// sentence).
-const UNREADABLE: &str = "this rule's value can't be read as this field's kind";
+use super::rules::UNREADABLE_VALUE;
 
 /// A `YYYY-MM-DD[ HH:MM[:SS]]` wall-clock value, checked against the range
 /// the store's text shape can mean.
-pub fn parse_civil(text: &str) -> Result<CivilDateTime, String> {
+pub fn parse_civil(text: &str) -> Result<CivilDateTime, SmartKey> {
     let text = text.trim();
     let (date, time) = text.split_once(' ').unwrap_or((text, ""));
     let mut date_parts = date.split('-');
     let year: i32 = date_parts
         .next()
-        .ok_or_else(|| UNREADABLE.to_owned())?
+        .ok_or(UNREADABLE_VALUE)?
         .parse()
-        .map_err(|_| UNREADABLE.to_owned())?;
+        .map_err(|_| UNREADABLE_VALUE)?;
     let month: u8 = date_parts
         .next()
-        .ok_or_else(|| UNREADABLE.to_owned())?
+        .ok_or(UNREADABLE_VALUE)?
         .parse()
-        .map_err(|_| UNREADABLE.to_owned())?;
+        .map_err(|_| UNREADABLE_VALUE)?;
     let day: u8 = date_parts
         .next()
-        .ok_or_else(|| UNREADABLE.to_owned())?
+        .ok_or(UNREADABLE_VALUE)?
         .parse()
-        .map_err(|_| UNREADABLE.to_owned())?;
+        .map_err(|_| UNREADABLE_VALUE)?;
     if date_parts.next().is_some() || !civil_day_is_real(year, month, day) {
-        return Err(UNREADABLE.to_owned());
+        return Err(UNREADABLE_VALUE);
     }
     let (hour, minute, second) = if time.is_empty() {
         (0, 0, 0)
@@ -49,20 +48,20 @@ pub fn parse_civil(text: &str) -> Result<CivilDateTime, String> {
         let mut time_parts = time.split(':');
         let hour: u8 = time_parts
             .next()
-            .ok_or_else(|| UNREADABLE.to_owned())?
+            .ok_or(UNREADABLE_VALUE)?
             .parse()
-            .map_err(|_| UNREADABLE.to_owned())?;
+            .map_err(|_| UNREADABLE_VALUE)?;
         let minute: u8 = time_parts
             .next()
-            .ok_or_else(|| UNREADABLE.to_owned())?
+            .ok_or(UNREADABLE_VALUE)?
             .parse()
-            .map_err(|_| UNREADABLE.to_owned())?;
+            .map_err(|_| UNREADABLE_VALUE)?;
         let second: u8 = time_parts
             .next()
             .map_or(Ok(0), str::parse)
-            .map_err(|_| UNREADABLE.to_owned())?;
+            .map_err(|_| UNREADABLE_VALUE)?;
         if time_parts.next().is_some() || hour > 23 || minute > 59 || second > 59 {
-            return Err(UNREADABLE.to_owned());
+            return Err(UNREADABLE_VALUE);
         }
         (hour, minute, second)
     };

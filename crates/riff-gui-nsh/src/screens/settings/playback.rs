@@ -3,12 +3,13 @@
 use nsh_core::prelude::*;
 use riff_backend::app::MutexExt;
 use riff_backend::app::state::ReplayGainMode;
+use riff_backend::domain::messages::SettingsKey;
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
 use crate::theme::tokens;
 
-use super::{choice_row, section, toggle_row};
+use super::{Choice, choice_row, section, toggle_row};
 
 /// The page.
 pub fn page(model: Stored<UiModel>, state: UiState) -> AnyElement {
@@ -27,13 +28,13 @@ pub fn page(model: Stored<UiModel>, state: UiState) -> AnyElement {
         .child(section(
             state,
             "settings-playback-replaygain",
-            "ReplayGain",
+            SettingsKey::PlaybackReplayGain,
             [
                 toggle_row(
                     state,
                     "settings-replaygain",
-                    "ReplayGain",
-                    "Level tracks by their measured loudness.",
+                    SettingsKey::PlaybackReplayGain,
+                    SettingsKey::PlaybackReplayGainDetail,
                     enabled,
                     move |on| {
                         model.with(|m| {
@@ -45,29 +46,29 @@ pub fn page(model: Stored<UiModel>, state: UiState) -> AnyElement {
                 choice_row(
                     state,
                     "settings-replaygain-mode",
-                    "ReplayGain mode",
+                    SettingsKey::PlaybackMode,
                     [
-                        (
-                            "Track",
+                        Choice::new(
+                            "track",
+                            SettingsKey::PlaybackModeTrack,
                             mode() == ReplayGainMode::Track,
-                            Box::new({
-                                move || {
-                                    model.with(|m| {
-                                        m.rt.playback.lock_or_recover().replaygain_mode =
-                                            ReplayGainMode::Track;
-                                    });
-                                }
-                            }) as Box<dyn Fn()>,
+                            move || {
+                                model.with(|m| {
+                                    m.rt.playback.lock_or_recover().replaygain_mode =
+                                        ReplayGainMode::Track;
+                                });
+                            },
                         ),
-                        (
-                            "Album",
+                        Choice::new(
+                            "album",
+                            SettingsKey::PlaybackModeAlbum,
                             mode() == ReplayGainMode::Album,
-                            Box::new(move || {
+                            move || {
                                 model.with(|m| {
                                     m.rt.playback.lock_or_recover().replaygain_mode =
                                         ReplayGainMode::Album;
                                 });
-                            }),
+                            },
                         ),
                     ],
                 )

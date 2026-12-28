@@ -20,6 +20,7 @@ use std::borrow::Cow;
 
 use nsh_core::Checked;
 use nsh_core::prelude::*;
+use riff_backend::domain::messages::{Key, SettingsKey};
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
@@ -82,20 +83,20 @@ fn header(state: UiState) -> impl IntoElement {
                 .test_id("settings-title"),
         )
         .child(
-            text(move || blurb(state.settings_page.get()).to_owned())
+            text(move || tr(blurb(state.settings_page.get())))
                 .role_label()
                 .text_color(move || palette.get().ink_3),
         )
 }
 
 /// What the page is for, one line under its title.
-fn blurb(page: SettingsPage) -> &'static str {
+fn blurb(page: SettingsPage) -> SettingsKey {
     match page {
-        SettingsPage::Library => "The folders riff indexes, and what it reads out of them.",
-        SettingsPage::Playback => "How tracks are leveled as they play.",
-        SettingsPage::Appearance => "Theme and motion, applied to the whole window at once.",
-        SettingsPage::Advanced => "Background work, the thumbnail cache, and the ReplayGain pass.",
-        SettingsPage::About => "This build of riff, and what it reads from your machine.",
+        SettingsPage::Library => SettingsKey::BlurbLibrary,
+        SettingsPage::Playback => SettingsKey::BlurbPlayback,
+        SettingsPage::Appearance => SettingsKey::BlurbAppearance,
+        SettingsPage::Advanced => SettingsKey::BlurbAdvanced,
+        SettingsPage::About => SettingsKey::BlurbAbout,
     }
 }
 
@@ -165,11 +166,11 @@ pub fn open_library(model: Stored<UiModel>, state: UiState) {
 pub(crate) fn section(
     state: UiState,
     id: &'static str,
-    title: impl Into<String>,
+    title: impl Into<Key>,
     children: impl IntoIterator<Item = AnyElement>,
 ) -> impl IntoElement {
     let palette = state.palette;
-    let title: String = title.into();
+    let title = tr(title);
     let mut body = view()
         .flex_col()
         .px(px(tokens::SPACE_XL))
@@ -212,13 +213,13 @@ fn divider(palette: Signal<Palette>) -> impl IntoElement {
 pub(crate) fn setting_row(
     state: UiState,
     id: &'static str,
-    label: impl Into<String>,
-    detail: impl Into<String>,
+    label: impl Into<Key>,
+    detail: impl Into<Key>,
     control: impl IntoElement,
 ) -> impl IntoElement {
     let palette = state.palette;
-    let label: String = label.into();
-    let detail: String = detail.into();
+    let label = tr(label);
+    let detail = tr(detail);
     view()
         .flex_row()
         .items_center()
@@ -248,11 +249,11 @@ pub(crate) fn setting_row(
 pub(crate) fn value_row(
     state: UiState,
     id: &'static str,
-    label: impl Into<String>,
+    label: impl Into<Key>,
     value: impl Into<String>,
 ) -> impl IntoElement {
     let palette = state.palette;
-    let label: String = label.into();
+    let label = tr(label);
     let value: String = value.into();
     view()
         .flex_row()
@@ -277,17 +278,17 @@ pub(crate) fn value_row(
 pub(crate) fn toggle_row(
     state: UiState,
     id: &'static str,
-    label: impl Into<String>,
-    detail: impl Into<String>,
+    label: impl Into<Key>,
+    detail: impl Into<Key>,
     checked: impl Fn() -> bool + Copy + 'static,
     on_change: impl Fn(bool) + 'static,
 ) -> impl IntoElement {
-    let label: String = label.into();
-    let detail: String = detail.into();
+    let label: Key = label.into();
+    let detail: Key = detail.into();
     setting_row(
         state,
         id,
-        label.clone(),
+        label,
         detail,
         switch(
             state,
@@ -307,12 +308,12 @@ pub(crate) fn toggle_row(
 pub(crate) fn switch(
     state: UiState,
     id: Cow<'static, str>,
-    label: impl Into<String>,
+    label: impl Into<Key>,
     checked: impl Fn() -> bool + Copy + 'static,
     on_change: impl Fn(bool) + 'static,
 ) -> impl IntoElement {
     let palette = state.palette;
-    let label: String = label.into();
+    let label = tr(label);
     let side_slop = (tokens::POINTER_TARGET_MIN - tokens::SWITCH_W) / 2.0;
     let vertical_slop = (tokens::POINTER_TARGET_MIN - tokens::SWITCH_H) / 2.0;
     view()
@@ -391,10 +392,10 @@ fn knob(palette: Signal<Palette>, checked: impl Fn() -> bool + Copy + 'static) -
 pub(crate) fn action_row(
     state: UiState,
     id: &'static str,
-    label: impl Into<String>,
+    label: impl Into<Key>,
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
-    let label: String = label.into();
+    let label = tr(label);
     crate::components::button::text(
         state.palette,
         id,
@@ -410,10 +411,10 @@ pub(crate) fn action_row(
 pub(crate) fn primary_row(
     state: UiState,
     id: &'static str,
-    label: impl Into<String>,
+    label: impl Into<Key>,
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
-    let label: String = label.into();
+    let label = tr(label);
     crate::components::button::text(
         state.palette,
         id,
@@ -430,10 +431,10 @@ pub(crate) fn primary_row(
 pub(crate) fn danger_row(
     state: UiState,
     id: &'static str,
-    label: impl Into<String>,
+    label: impl Into<Key>,
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
-    let label: String = label.into();
+    let label = tr(label);
     crate::components::button::text(
         state.palette,
         id,
@@ -445,15 +446,42 @@ pub(crate) fn danger_row(
     )
 }
 
+/// One segment of a choice row: its stable test-id slug, its keyed label,
+/// whether it is the standing choice, and the press that writes it.
+pub(crate) struct Choice {
+    id: &'static str,
+    label: Key,
+    selected: bool,
+    on_press: Box<dyn Fn()>,
+}
+
+impl Choice {
+    /// Build one choice segment.
+    pub(crate) fn new(
+        id: &'static str,
+        label: impl Into<Key>,
+        selected: bool,
+        on_press: impl Fn() + 'static,
+    ) -> Self {
+        Self {
+            id,
+            label: label.into(),
+            selected,
+            on_press: Box::new(on_press),
+        }
+    }
+}
+
 /// A choice row: the current value and its alternatives, each a segment of
 /// one control, so the row reads as a single three-way switch.
 pub(crate) fn choice_row(
     state: UiState,
     id: &'static str,
-    label: &'static str,
-    choices: impl IntoIterator<Item = (&'static str, bool, Box<dyn Fn()>)>,
+    label: impl Into<Key>,
+    choices: impl IntoIterator<Item = Choice>,
 ) -> impl IntoElement {
     let palette = state.palette;
+    let label = tr(label);
     view()
         .flex_col()
         .gap(px(tokens::SPACE_MD))
@@ -474,11 +502,13 @@ pub(crate) fn choice_row(
 pub(crate) fn choice_card(
     state: UiState,
     id: &'static str,
-    label: &'static str,
-    detail: &'static str,
-    choices: impl IntoIterator<Item = (&'static str, bool, Box<dyn Fn()>)>,
+    label: impl Into<Key>,
+    detail: impl Into<Key>,
+    choices: impl IntoIterator<Item = Choice>,
 ) -> impl IntoElement {
     let palette = state.palette;
+    let label = tr(label);
+    let detail = tr(detail);
     view()
         .flex_col()
         .gap(px(tokens::SPACE_MD))
@@ -504,11 +534,12 @@ pub(crate) fn choice_card(
 
 /// The segment strip the choice rows render: one segment per choice, the
 /// selected one bordered and filled, each segment's press writing its own
-/// choice. The strip's testIDs are `{id}-{choice}-segment`, lowercased.
+/// choice. The strip's testIDs are `{id}-{choice-id}-segment`; the choice id
+/// is stable and never derived from the translated label.
 fn choice_segments(
     state: UiState,
     id: &'static str,
-    choices: impl IntoIterator<Item = (&'static str, bool, Box<dyn Fn()>)>,
+    choices: impl IntoIterator<Item = Choice>,
 ) -> impl IntoElement {
     let palette = state.palette;
     let mut segments = view()
@@ -517,12 +548,14 @@ fn choice_segments(
         .p(px(tokens::SPACE_XS))
         .rounded(px(tokens::RADIUS_SM))
         .bg(move || palette.get().surface_2);
-    for (text_label, selected, on_press) in choices {
+    for choice in choices {
+        let label = tr(choice.label);
+        let selected = choice.selected;
         segments = segments.child(
             view()
-                .on_press(on_press)
-                .test_id(&format!("{id}-{}-segment", text_label.to_lowercase()))
-                .label(text_label)
+                .on_press(choice.on_press)
+                .test_id(&format!("{id}-{}-segment", choice.id))
+                .label(label.clone())
                 .px(px(tokens::SPACE_MD))
                 .py(px(tokens::SPACE_XS))
                 .rounded(px(tokens::RADIUS_XS))
@@ -544,7 +577,7 @@ fn choice_segments(
                 })
                 .hover_wash()
                 .hover(|s| s.bg(move || palette.get().row_hover))
-                .child(text(text_label).role_body().text_color(move || {
+                .child(text(label).role_body().text_color(move || {
                     if selected {
                         palette.get().ink
                     } else {

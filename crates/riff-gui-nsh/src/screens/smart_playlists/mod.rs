@@ -13,7 +13,7 @@ use nsh_base::{MenuButtonItem, SelectItem, SelectValue, menu_button, select};
 use nsh_core::prelude::*;
 use riff_backend::app::MutexExt;
 use riff_backend::app::state::{LibrarySection, TrackSort};
-use riff_backend::domain::messages::ModelKey;
+use riff_backend::domain::messages::{Key, LibraryKey, MenusKey, ModelKey, ShellKey, SmartKey};
 use riff_backend::domain::{PlaylistId, SmartPlaylistKind, Track, TrackId};
 use std::sync::Arc;
 
@@ -21,7 +21,7 @@ use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
 use crate::components::empty_state;
 use crate::components::track_row::{RowMode, TrackRowView, row_of};
-use crate::i18n::tr;
+use crate::i18n::{error_text, tr, tr_args};
 use crate::model::OpenedList;
 use crate::shell::actions::RowVerb;
 use crate::shell::sidebar::{self, SidebarTarget};
@@ -122,15 +122,21 @@ fn builtin_empty(model: Stored<UiModel>, state: UiState) -> AnyElement {
             kind,
             SmartPlaylistKind::RecentlyAdded | SmartPlaylistKind::NeverPlayed
         );
-    let (action_label, action_text) = if add_folder {
-        ("Add a music folder", "Add a music folder")
+    let (action_label, action_text): (Key, Key) = if add_folder {
+        (
+            SmartKey::EmptyAddMusicFolder.into(),
+            SmartKey::EmptyAddMusicFolder.into(),
+        )
     } else {
-        ("Browse All Tracks", "Browse All Tracks")
+        (
+            LibraryKey::BrowseAllTracks.into(),
+            LibraryKey::BrowseAllTracks.into(),
+        )
     };
     empty_state::state_with_action(
         palette,
-        title,
-        move || hint.to_owned(),
+        tr(title),
+        move || tr(hint),
         move || {
             action(
                 palette,
@@ -155,35 +161,35 @@ fn builtin_empty(model: Stored<UiModel>, state: UiState) -> AnyElement {
 /// The empty copy each built-in list says instead of nothing. `library_empty`
 /// keeps the words and the action in agreement: a track-less library is
 /// pointed at Settings, an empty window over a populated one at Browse All.
-fn builtin_empty_copy(
-    kind: SmartPlaylistKind,
-    library_empty: bool,
-) -> (&'static str, &'static str) {
+fn builtin_empty_copy(kind: SmartPlaylistKind, library_empty: bool) -> (Key, Key) {
     match kind {
         SmartPlaylistKind::Favorites => (
-            "No favorites yet",
-            "Press F or use a track's heart to add it here.",
+            SmartKey::EmptyFavoritesTitle.into(),
+            SmartKey::EmptyFavoritesHint.into(),
         ),
         SmartPlaylistKind::RecentlyAdded if library_empty => (
-            "Nothing added yet",
-            "Add a music folder in Settings, Library.",
+            SmartKey::EmptyNothingAddedYet.into(),
+            SmartKey::EmptyAddFolderHint.into(),
         ),
         SmartPlaylistKind::RecentlyAdded => (
-            "Nothing added recently",
-            "No recent additions; browse all tracks instead.",
+            SmartKey::EmptyNothingAddedRecently.into(),
+            SmartKey::EmptyNothingAddedRecentlyHint.into(),
         ),
-        SmartPlaylistKind::MostPlayed | SmartPlaylistKind::RecentlyPlayed => {
-            ("No plays yet", "Play a track and it will show up here.")
-        }
-        SmartPlaylistKind::NeverPlayed if library_empty => {
-            ("No tracks yet", "Add a music folder in Settings, Library.")
-        }
-        SmartPlaylistKind::NeverPlayed => {
-            ("No unplayed tracks", "Every track has at least one play.")
-        }
+        SmartPlaylistKind::MostPlayed | SmartPlaylistKind::RecentlyPlayed => (
+            SmartKey::EmptyNoPlaysTitle.into(),
+            SmartKey::EmptyNoPlaysHint.into(),
+        ),
+        SmartPlaylistKind::NeverPlayed if library_empty => (
+            LibraryKey::NoTracksYet.into(),
+            SmartKey::EmptyAddFolderHint.into(),
+        ),
+        SmartPlaylistKind::NeverPlayed => (
+            SmartKey::EmptyNoUnplayedTitle.into(),
+            SmartKey::EmptyNoUnplayedHint.into(),
+        ),
         SmartPlaylistKind::LostGems => (
-            "No lost gems yet",
-            "Play more of the collection and revisit the rare ones.",
+            SmartKey::EmptyLostGemsTitle.into(),
+            SmartKey::EmptyLostGemsHint.into(),
         ),
     }
 }
@@ -206,9 +212,18 @@ fn builtin_header(model: Stored<UiModel>, state: UiState) -> AnyElement {
         .map_or(shown, |(_, total)| *total)
         .max(shown);
     let count_line = if total > shown {
-        format!("Showing {shown} of {}", crate::model::track_word(total))
+        tr_args(
+            SmartKey::HeaderShowingOf,
+            &[
+                ("shown", shown.to_string()),
+                ("tracks", crate::model::track_word(total)),
+            ],
+        )
     } else {
-        format!("{}, read-only", crate::model::track_word(total))
+        tr_args(
+            SmartKey::HeaderReadOnly,
+            &[("tracks", crate::model::track_word(total))],
+        )
     };
     let play = Arc::clone(&detail.tracks);
     let shuffle = Arc::clone(&detail.tracks);
@@ -238,16 +253,16 @@ fn builtin_header(model: Stored<UiModel>, state: UiState) -> AnyElement {
         .child(action(
             palette,
             "smart-list-play",
-            "Play smart list",
-            "Play",
+            SmartKey::ActionPlaySmartList,
+            ShellKey::ActionPlay,
             empty,
             move || crate::menus::play_batch(model, ids_of(&play)),
         ))
         .child(action(
             palette,
             "smart-list-shuffle",
-            "Shuffle smart list",
-            "Shuffle",
+            SmartKey::ActionShuffleSmartList,
+            MenusKey::ItemShuffle,
             empty,
             move || crate::menus::shuffle_batch(model, ids_of(&shuffle)),
         ))
@@ -326,15 +341,15 @@ fn custom_empty(model: Stored<UiModel>, state: UiState) -> AnyElement {
     };
     empty_state::state_with_action(
         palette,
-        "This list has no matches",
-        || "Edit its rules to widen what it catches.".to_owned(),
+        tr(SmartKey::EmptyCustomTitle),
+        || tr(SmartKey::EmptyCustomHint),
         move || {
             let id = id.clone();
             action(
                 palette,
                 "custom-list-empty-edit",
-                "Edit this list's rules",
-                "Edit",
+                SmartKey::EmptyCustomEditAria,
+                ShellKey::SidebarMenuEdit,
                 false,
                 move || editor::edit_list(model, state, id.clone()),
             )
@@ -385,8 +400,8 @@ fn custom_header(model: Stored<UiModel>, state: UiState) -> AnyElement {
         .child(action(
             palette,
             "custom-list-play",
-            "Play list",
-            "Play",
+            SmartKey::ActionPlayList,
+            ShellKey::ActionPlay,
             empty,
             {
                 let id = play_id;
@@ -411,23 +426,17 @@ fn sort_select(
     current: TrackSort,
 ) -> impl IntoElement {
     select()
-        .items(vec![
-            SelectItem::new("number_asc", "Track order"),
-            SelectItem::new("number_desc", "Track order (reversed)"),
-            SelectItem::new("title_asc", "Title A-Z"),
-            SelectItem::new("title_desc", "Title Z-A"),
-            SelectItem::new("artist_asc", "Artist A-Z"),
-            SelectItem::new("artist_desc", "Artist Z-A"),
-            SelectItem::new("album_asc", "Album A-Z"),
-            SelectItem::new("album_desc", "Album Z-A"),
-            SelectItem::new("time_asc", "Time (short first)"),
-            SelectItem::new("time_desc", "Time (long first)"),
-        ])
+        .items(
+            crate::components::sort_header::TRACK_SORTS
+                .iter()
+                .map(|sort| SelectItem::new(sort_id(*sort), tr(sort_label(*sort))))
+                .collect::<Vec<_>>(),
+        )
         .value(SelectValue::Controlled(Some(SharedString::from(sort_id(
             current,
         )))))
-        .accessibility_label("Sort")
-        .trigger(sort_chip(palette, sort_label(current).to_owned()))
+        .accessibility_label(tr(SmartKey::SortAria))
+        .trigger(sort_chip(palette, tr(sort_label(current))))
         .on_change(move |value: &Option<SharedString>| {
             let Some(sort) = value.as_deref().and_then(sort_of) else {
                 return;
@@ -484,13 +493,13 @@ fn more_action(
     let delete_id = id;
     menu_button()
         .items(vec![
-            MenuButtonItem::new("play_next", "Play Next"),
-            MenuButtonItem::new("add_to_queue", "Add to Queue"),
-            MenuButtonItem::new("shuffle", "Shuffle"),
-            MenuButtonItem::new("edit", "Edit rules"),
-            MenuButtonItem::new("rename", "Rename list"),
-            MenuButtonItem::new("duplicate", "Duplicate list"),
-            MenuButtonItem::new("delete", "Delete list").destructive(true),
+            MenuButtonItem::new("play_next", tr(MenusKey::ItemPlayNext)),
+            MenuButtonItem::new("add_to_queue", tr(MenusKey::ItemAddToQueue)),
+            MenuButtonItem::new("shuffle", tr(MenusKey::ItemShuffle)),
+            MenuButtonItem::new("edit", tr(SmartKey::ActionEditRules)),
+            MenuButtonItem::new("rename", tr(SmartKey::ActionRenameList)),
+            MenuButtonItem::new("duplicate", tr(SmartKey::ActionDuplicateList)),
+            MenuButtonItem::new("delete", tr(SmartKey::ActionDeleteList)).destructive(true),
         ])
         .on_select(move |choice: &SharedString| match choice.as_ref() {
             "play_next" => {
@@ -512,7 +521,7 @@ fn more_action(
             _ => {}
         })
         .test_id("custom-list-more")
-        .accessibility_label("More list actions")
+        .accessibility_label(tr(SmartKey::ActionMoreListActions))
         .px(px(tokens::SPACE_SM))
         .py(px(tokens::SPACE_XS))
         .rounded(px(tokens::RADIUS_FULL))
@@ -563,9 +572,9 @@ fn rename_band(model: Stored<UiModel>, state: UiState) -> AnyElement {
                 // The pencil opens this band to be typed in: the field takes
                 // the focus as it appears, so the name can be edited at once.
                 .auto_focus(true)
-                .placeholder("List name")
+                .placeholder(tr(SmartKey::RenameListName))
                 .test_id("custom-list-rename-input")
-                .label("List name")
+                .label(tr(SmartKey::RenameListName))
                 .role_body()
                 .w(px(tokens::EDITOR_NAME_W))
                 .p(px(tokens::SPACE_SM))
@@ -581,16 +590,16 @@ fn rename_band(model: Stored<UiModel>, state: UiState) -> AnyElement {
                 .child(action(
                     palette,
                     "custom-list-rename-save",
-                    "Save name",
-                    "Save",
+                    LibraryKey::SaveName,
+                    LibraryKey::Save,
                     false,
                     move || commit_rename(model, state),
                 ))
                 .child(action(
                     palette,
                     "custom-list-rename-cancel",
-                    "Cancel",
-                    "Cancel",
+                    ShellKey::SidebarCancel,
+                    ShellKey::SidebarCancel,
                     false,
                     move || cancel_rename(state),
                 )),
@@ -648,8 +657,10 @@ fn commit_rename(model: Stored<UiModel>, state: UiState) {
         Ok(true) => cancel_rename(state),
         Ok(false) => state
             .smart_rename_error
-            .set(Some("That list no longer exists".to_owned())),
-        Err(e) => state.smart_rename_error.set(Some(e.to_string())),
+            .set(Some(tr(SmartKey::StatusListNoLongerExists))),
+        Err(e) => state
+            .smart_rename_error
+            .set(Some(error_text(&e.to_detail()))),
     }
 }
 
@@ -664,8 +675,8 @@ pub(crate) fn duplicate(model: Stored<UiModel>, state: UiState, id: &PlaylistId)
         }
         Ok(None) => state
             .smart_status
-            .set(Some("That list no longer exists".to_owned())),
-        Err(e) => state.smart_status.set(Some(e.to_string())),
+            .set(Some(tr(SmartKey::StatusListNoLongerExists))),
+        Err(e) => state.smart_status.set(Some(error_text(&e.to_detail()))),
     }
 }
 
@@ -712,18 +723,18 @@ fn sort_of(id: &str) -> Option<TrackSort> {
     }
 }
 
-fn sort_label(sort: TrackSort) -> &'static str {
+fn sort_label(sort: TrackSort) -> SmartKey {
     match sort {
-        TrackSort::NumberAsc => "Track order",
-        TrackSort::NumberDesc => "Track order (reversed)",
-        TrackSort::TitleAsc => "Title A-Z",
-        TrackSort::TitleDesc => "Title Z-A",
-        TrackSort::ArtistAsc => "Artist A-Z",
-        TrackSort::ArtistDesc => "Artist Z-A",
-        TrackSort::AlbumAsc => "Album A-Z",
-        TrackSort::AlbumDesc => "Album Z-A",
-        TrackSort::DurationAsc => "Time (short first)",
-        TrackSort::DurationDesc => "Time (long first)",
+        TrackSort::NumberAsc => SmartKey::SortTrackOrder,
+        TrackSort::NumberDesc => SmartKey::SortTrackOrderReversed,
+        TrackSort::TitleAsc => SmartKey::SortTitleAsc,
+        TrackSort::TitleDesc => SmartKey::SortTitleDesc,
+        TrackSort::ArtistAsc => SmartKey::SortArtistAsc,
+        TrackSort::ArtistDesc => SmartKey::SortArtistDesc,
+        TrackSort::AlbumAsc => SmartKey::SortAlbumAsc,
+        TrackSort::AlbumDesc => SmartKey::SortAlbumDesc,
+        TrackSort::DurationAsc => SmartKey::SortTimeAsc,
+        TrackSort::DurationDesc => SmartKey::SortTimeDesc,
     }
 }
 
@@ -739,7 +750,7 @@ fn delete_band(model: Stored<UiModel>, state: UiState) -> AnyElement {
         .pb(px(tokens::SPACE_MD))
         .test_id("custom-list-delete-band")
         .child(
-            text("Delete this smart list? Your library is untouched.")
+            text(tr(SmartKey::DeleteConfirm))
                 .flex_1()
                 .role_body()
                 .text_color(move || palette.get().ink_2),
@@ -747,16 +758,16 @@ fn delete_band(model: Stored<UiModel>, state: UiState) -> AnyElement {
         .child(action(
             palette,
             "custom-list-delete-confirm",
-            "Delete list",
-            "Delete",
+            SmartKey::ActionDeleteList,
+            ShellKey::SidebarMenuDelete,
             false,
             move || editor::delete_open(model, state),
         ))
         .child(action(
             palette,
             "custom-list-delete-cancel",
-            "Keep list",
-            "Cancel",
+            SmartKey::DeleteKeepList,
+            ShellKey::SidebarCancel,
             false,
             move || state.smart_delete_confirm.set(false),
         ))
@@ -766,11 +777,13 @@ fn delete_band(model: Stored<UiModel>, state: UiState) -> AnyElement {
 fn action(
     palette: Signal<crate::theme::Palette>,
     id: &'static str,
-    label: &'static str,
-    text_label: &'static str,
+    label: impl Into<Key>,
+    text_label: impl Into<Key>,
     disabled: bool,
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
+    let label = tr(label);
+    let text_label = tr(text_label);
     tab_ring(
         view()
             .on_press(on_press)

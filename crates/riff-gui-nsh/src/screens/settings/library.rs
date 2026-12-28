@@ -14,15 +14,16 @@ use nsh_core::prelude::*;
 use riff_backend::app::MutexExt;
 use riff_backend::app::fingerprint_service::FingerprintCommand;
 use riff_backend::app::library_paths::{
-    Availability, LibraryPaths, LocateOutcome, RelocationDraft,
+    Availability, LibraryPathActionError, LibraryPaths, LocateOutcome, RelocationDraft,
 };
 use riff_backend::app::relocation_service::RelocationPreviewRequest;
 use riff_backend::app::store::LibraryPathKind;
 use riff_backend::app::traits::VolumeKind;
+use riff_backend::domain::messages::{DetailMessage, SettingsKey, ShellKey};
 
 use crate::bridge::UiModel;
 use crate::bridge::state::{RelocationPending, UiState};
-use crate::i18n::tr;
+use crate::i18n::{error_text, tr, tr_args};
 use crate::model::{LibraryPathView, LocateCandidateView, RelocationDraftView};
 use crate::theme::Palette;
 use crate::theme::motion::MotionWash;
@@ -32,7 +33,8 @@ use crate::theme::type_roles::TypeRole;
 use riff_backend::app::state::LoadProfile;
 
 use super::{
-    action_row, choice_card, danger_row, primary_row, section, setting_row, status_line, switch,
+    Choice, action_row, choice_card, danger_row, primary_row, section, setting_row, status_line,
+    switch,
 };
 
 /// The Background load card: the profile that caps background scans and
@@ -53,27 +55,38 @@ fn load_card(model: Stored<UiModel>, state: UiState) -> AnyElement {
     choice_card(
         state,
         "settings-load-profile",
-        "Background load",
-        "Caps scans and analysis only — playback is never limited.",
+        SettingsKey::LibraryLoadProfile,
+        SettingsKey::LibraryLoadProfileDetail,
         LoadProfile::ALL.map(|profile| {
-            (
+            Choice::new(
+                profile_id(profile),
                 profile_label(profile),
                 selected() == profile,
-                Box::new(choose(profile)) as Box<dyn Fn()>,
+                choose(profile),
             )
         }),
     )
     .into_element()
 }
 
+/// The stable test-id slug of a Background load option.
+fn profile_id(profile: LoadProfile) -> &'static str {
+    match profile {
+        LoadProfile::Light => "light",
+        LoadProfile::Balanced => "balanced",
+        LoadProfile::High => "high",
+        LoadProfile::Full => "full",
+    }
+}
+
 /// The one-word name each Background load option reads as, matching the
 /// spec's vocabulary.
-fn profile_label(profile: LoadProfile) -> &'static str {
+fn profile_label(profile: LoadProfile) -> SettingsKey {
     match profile {
-        LoadProfile::Light => "Light",
-        LoadProfile::Balanced => "Balanced",
-        LoadProfile::High => "High",
-        LoadProfile::Full => "Full",
+        LoadProfile::Light => SettingsKey::LibraryLoadLight,
+        LoadProfile::Balanced => SettingsKey::LibraryLoadBalanced,
+        LoadProfile::High => SettingsKey::LibraryLoadHigh,
+        LoadProfile::Full => SettingsKey::LibraryLoadFull,
     }
 }
 
@@ -94,33 +107,43 @@ pub fn page(model: Stored<UiModel>, state: UiState) -> AnyElement {
         .child(section(
             state,
             "settings-library-folders",
-            "Folders",
+            ShellKey::SidebarLibraryFolders,
             folder_rows,
         ))
         .child(load_card(model, state))
         .child(section(
             state,
             "settings-library-data",
-            "Library data",
+            SettingsKey::LibraryLibraryData,
             [
                 setting_row(
                     state,
                     "library-rescan-row",
-                    "Rescan all folders",
-                    "Re-index every registered folder.",
-                    action_row(state, "library-rescan-all", "Rescan all", move || {
-                        rescan_all(model);
-                    }),
+                    SettingsKey::LibraryRescanAllLabel,
+                    SettingsKey::LibraryRescanAllDetail,
+                    action_row(
+                        state,
+                        "library-rescan-all",
+                        SettingsKey::LibraryRescanAllAction,
+                        move || {
+                            rescan_all(model);
+                        },
+                    ),
                 )
                 .into_element(),
                 setting_row(
                     state,
                     "library-clear-row",
-                    "Clear the library",
-                    "Remove every indexed track.",
-                    danger_row(state, "library-clear", "Clear library", move || {
-                        state.clear_confirm.set(true);
-                    }),
+                    SettingsKey::LibraryClearLibraryLabel,
+                    SettingsKey::LibraryClearLibraryDetail,
+                    danger_row(
+                        state,
+                        "library-clear",
+                        SettingsKey::LibraryClearLibraryAction,
+                        move || {
+                            state.clear_confirm.set(true);
+                        },
+                    ),
                 )
                 .into_element(),
             ],
@@ -147,7 +170,7 @@ fn duplicates_card(model: Stored<UiModel>, state: UiState) -> AnyElement {
     section(
         state,
         "settings-library-duplicates",
-        "Duplicate detection",
+        SettingsKey::LibraryDuplicates,
         [
             dynamic(move || {
                 let coverage = state.duplicates.get().coverage;
@@ -203,7 +226,7 @@ fn add_row(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                 .on_change(move |text: &str| write.set(text.to_owned()))
                 .placeholder("/path/to/music")
                 .test_id("library-add-path")
-                .label("Folder path")
+                .label(tr(SettingsKey::LibraryFolderPath))
                 .flex_1()
                 .role_body()
                 .p(px(tokens::SPACE_SM))
@@ -212,13 +235,18 @@ fn add_row(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                 .text_color(move || palette.get().ink),
             palette,
         ))
-        .child(primary_row(state, "library-add", "Add folder", move || {
-            add_path(model, state);
-        }))
+        .child(primary_row(
+            state,
+            "library-add",
+            SettingsKey::LibraryAddFolder,
+            move || {
+                add_path(model, state);
+            },
+        ))
         .child(action_row(
             state,
             "library-browse",
-            "Browse\u{2026}",
+            SettingsKey::LibraryBrowse,
             move || crate::platform::library_paths::pick_folders(model, state),
         ))
 }
@@ -237,7 +265,7 @@ fn path_rows(model: Stored<UiModel>, state: UiState) -> AnyElement {
         view()
             .py(px(tokens::SPACE_SM))
             .child(
-                text("No folders registered yet.")
+                text(tr(SettingsKey::LibraryNoFolders))
                     .role_label()
                     .text_color(move || palette.get().ink_3)
                     .test_id("library-paths-empty"),
@@ -264,17 +292,15 @@ fn path_rows(model: Stored<UiModel>, state: UiState) -> AnyElement {
             .gap(px(tokens::SPACE_SM))
             .test_id("library-forgotten")
             .child(
-                text("Forgotten")
+                text(tr(SettingsKey::LibraryForgotten))
                     .role_label_strong()
                     .text_color(move || palette.get().ink_3)
                     .test_id("library-forgotten-heading"),
             )
             .child(
-                text(
-                    "Forgotten folders are excluded from matching. Their catalog rows are kept until you locate or remove them.",
-                )
-                .role_label()
-                .text_color(move || palette.get().ink_3),
+                text(tr(SettingsKey::LibraryForgottenHelp))
+                    .role_label()
+                    .text_color(move || palette.get().ink_3),
             )
             .children(
                 forgotten
@@ -362,14 +388,19 @@ fn active_actions(
         .items_center()
         .gap(px(tokens::SPACE_SM))
         .flex_wrap()
-        .child(action_row(state, "library-rescan", "Rescan", move || {
-            rescan_one(model, rescan_path.clone());
-        }));
+        .child(action_row(
+            state,
+            "library-rescan",
+            SettingsKey::LibraryRescan,
+            move || {
+                rescan_one(model, rescan_path.clone());
+            },
+        ));
     if scanning {
         actions = actions.child(action_row(
             state,
             "library-cancel-scan",
-            "Cancel",
+            ShellKey::SidebarCancel,
             move || {
                 model.with(|m| {
                     m.rt.scans.cancel_root(&cancel_path);
@@ -381,7 +412,7 @@ fn active_actions(
         .child(action_row(
             state,
             "library-clear-analysis",
-            "Clear analysis data",
+            SettingsKey::LibraryClearAnalysis,
             move || {
                 model.with(|m| {
                     m.rt.fingerprints.submit(FingerprintCommand::ClearAnalysis {
@@ -390,14 +421,19 @@ fn active_actions(
                 });
             },
         ))
-        .child(action_row(state, "library-forget", "Forget", move || {
-            forget_path(model, state, forget_entry.clone());
-        }));
+        .child(action_row(
+            state,
+            "library-forget",
+            SettingsKey::LibraryForget,
+            move || {
+                forget_path(model, state, forget_entry.clone());
+            },
+        ));
     if locatable {
         actions = actions.child(action_row(
             state,
             "library-locate",
-            "Locate\u{2026}",
+            SettingsKey::LibraryLocate,
             move || {
                 open_locate(model, state, &locate_entry);
             },
@@ -407,12 +443,17 @@ fn active_actions(
         .child(action_row(
             state,
             "library-diagnostics",
-            "Diagnostics",
+            SettingsKey::LibraryDiagnostics,
             move || toggle_diagnostics(state, &diagnostics_entry),
         ))
-        .child(action_row(state, "library-remove", "Remove", move || {
-            remove_path_row(model, state, remove_entry.clone());
-        }))
+        .child(action_row(
+            state,
+            "library-remove",
+            SettingsKey::LibraryRemove,
+            move || {
+                remove_path_row(model, state, remove_entry.clone());
+            },
+        ))
 }
 
 /// One active Library Path row: label, last mount path, readiness sentence
@@ -430,7 +471,13 @@ fn active_row(
     let watch_path = path.clone();
     let watching = entry.watching;
     let readiness = match &entry.watch_warning {
-        Some(reason) => format!("{} \u{b7} watch failed: {reason}", entry.readiness),
+        Some(reason) => tr_args(
+            SettingsKey::LibraryWatchFailed,
+            &[
+                ("status", entry.readiness.clone()),
+                ("reason", reason.clone()),
+            ],
+        ),
         None => entry.readiness.clone(),
     };
     let last_seen = LibraryPathView::last_seen_line(entry.last_seen, SystemTime::now());
@@ -464,14 +511,14 @@ fn active_row(
                 state, entry, &path, readiness, last_seen,
             ))
             .child(
-                text("Watch")
+                text(tr(SettingsKey::LibraryWatch))
                     .role_label()
                     .text_color(move || palette.get().ink_3),
             )
             .child(switch(
                 state,
                 Cow::Borrowed("library-watch"),
-                "Watch for changes",
+                SettingsKey::LibraryWatchForChanges,
                 move || watching,
                 move |on| set_watch(model, watch_path.clone(), on),
             )),
@@ -483,16 +530,19 @@ fn active_row(
             .gap(px(tokens::SPACE_SM))
             .flex_wrap()
             .child(
-                text("Path Type")
+                text(tr(SettingsKey::LibraryPathType))
                     .role_label()
                     .text_color(move || palette.get().ink_3),
             )
             .child(kind_control(model, state, entry))
             .child(
-                text(format!("Suggested: {suggested}"))
-                    .role_label()
-                    .text_color(move || palette.get().ink_3)
-                    .test_id("library-kind-suggested"),
+                text(tr_args(
+                    SettingsKey::LibrarySuggested,
+                    &[("suggested", suggested)],
+                ))
+                .role_label()
+                .text_color(move || palette.get().ink_3)
+                .test_id("library-kind-suggested"),
             )
             .child(view().flex_1())
             .child(active_actions(model, state, entry, locatable)),
@@ -550,7 +600,7 @@ fn forgotten_row(
                     .child(action_row(
                         state,
                         "library-locate",
-                        "Locate\u{2026}",
+                        SettingsKey::LibraryLocate,
                         move || {
                             open_locate(model, state, &locate_entry);
                         },
@@ -558,12 +608,17 @@ fn forgotten_row(
                     .child(action_row(
                         state,
                         "library-diagnostics",
-                        "Diagnostics",
+                        SettingsKey::LibraryDiagnostics,
                         move || toggle_diagnostics(state, &toggle_entry),
                     ))
-                    .child(action_row(state, "library-remove", "Remove", move || {
-                        remove_path_row(model, state, remove_entry.clone());
-                    })),
+                    .child(action_row(
+                        state,
+                        "library-remove",
+                        SettingsKey::LibraryRemove,
+                        move || {
+                            remove_path_row(model, state, remove_entry.clone());
+                        },
+                    )),
             ),
     )
     .child(dynamic(move || {
@@ -599,9 +654,9 @@ fn kind_control(
             view()
                 .on_press(move || set_kind(model, path.clone(), kind))
                 .test_id(id)
-                .label(format!(
-                    "Path Type: {}",
-                    tr(LibraryPathView::kind_label(kind))
+                .label(tr_args(
+                    SettingsKey::LibraryPathTypeAria,
+                    &[("kind", tr(LibraryPathView::kind_label(kind)))],
                 ))
                 .accessibility_state(move || AccessibilityState {
                     selected,
@@ -659,10 +714,19 @@ fn diagnostics_block(
     let observed = entry
         .observed_identity
         .clone()
-        .unwrap_or_else(|| "none observed".to_owned());
+        .unwrap_or_else(|| tr(SettingsKey::LibraryNoVolumeObserved));
     let identity = match &entry.identity_value {
-        Some(value) => format!("{} ({value})", entry.identity_source),
-        None => format!("{} (none)", entry.identity_source),
+        Some(value) => tr_args(
+            SettingsKey::LibraryIdentityWithValue,
+            &[
+                ("source", entry.identity_source.clone()),
+                ("value", value.clone()),
+            ],
+        ),
+        None => tr_args(
+            SettingsKey::LibraryIdentityNone,
+            &[("source", entry.identity_source.clone())],
+        ),
     };
     let suggested = tr(LibraryPathView::kind_label(entry.suggested_kind));
     let mut block = view()
@@ -678,47 +742,65 @@ fn diagnostics_block(
                 .items_center()
                 .gap(px(tokens::SPACE_SM))
                 .child(
-                    text(format!("Diagnostics \u{b7} {}", entry.label))
-                        .flex_1()
-                        .role_label_strong()
-                        .text_color(move || palette.get().ink_2),
+                    text(tr_args(
+                        SettingsKey::LibraryDiagnosticsHeading,
+                        &[("label", entry.label.clone())],
+                    ))
+                    .flex_1()
+                    .role_label_strong()
+                    .text_color(move || palette.get().ink_2),
                 )
                 .child(action_row(
                     state,
                     "library-diagnostics-close",
-                    "Close diagnostics",
+                    SettingsKey::LibraryCloseDiagnostics,
                     move || state.library_diagnostics.set(None),
                 )),
         )
         .child(
-            text(format!("Observed volume: {observed}"))
-                .role_label()
-                .text_color(move || palette.get().ink_3)
-                .test_id("library-diagnostics-observed"),
+            text(tr_args(
+                SettingsKey::LibraryObservedVolume,
+                &[("observed", observed)],
+            ))
+            .role_label()
+            .text_color(move || palette.get().ink_3)
+            .test_id("library-diagnostics-observed"),
         )
         .child(
-            text(format!("Identity source: {identity}"))
-                .role_label()
-                .text_color(move || palette.get().ink_3)
-                .test_id("library-diagnostics-identity"),
+            text(tr_args(
+                SettingsKey::LibraryIdentitySource,
+                &[("identity", identity)],
+            ))
+            .role_label()
+            .text_color(move || palette.get().ink_3)
+            .test_id("library-diagnostics-identity"),
         )
         .child(
-            text(format!("Path key: {}", entry.path_key))
-                .role_label()
-                .text_color(move || palette.get().ink_3)
-                .test_id("library-diagnostics-path-key"),
+            text(tr_args(
+                SettingsKey::LibraryPathKey,
+                &[("key", entry.path_key.clone())],
+            ))
+            .role_label()
+            .text_color(move || palette.get().ink_3)
+            .test_id("library-diagnostics-path-key"),
         )
         .child(
-            text(format!("Path policy: {}", entry.path_policy))
-                .role_label()
-                .text_color(move || palette.get().ink_3)
-                .test_id("library-diagnostics-path-policy"),
+            text(tr_args(
+                SettingsKey::LibraryPathPolicy,
+                &[("policy", entry.path_policy.clone())],
+            ))
+            .role_label()
+            .text_color(move || palette.get().ink_3)
+            .test_id("library-diagnostics-path-policy"),
         )
         .child(
-            text(format!("Suggested Path Type: {suggested}"))
-                .role_label()
-                .text_color(move || palette.get().ink_3)
-                .test_id("library-diagnostics-suggested"),
+            text(tr_args(
+                SettingsKey::LibrarySuggestedPathType,
+                &[("suggested", suggested)],
+            ))
+            .role_label()
+            .text_color(move || palette.get().ink_3)
+            .test_id("library-diagnostics-suggested"),
         );
 
     if entry.kind == LibraryPathKind::Network {
@@ -751,7 +833,7 @@ fn network_identity_row(
                 .on_change(move |text: &str| write.set(text.to_owned()))
                 .placeholder("//server/music")
                 .test_id("library-network-identity-input")
-                .label("Network identity")
+                .label(tr(SettingsKey::LibraryNetworkIdentity))
                 .flex_1()
                 .role_body()
                 .p(px(tokens::SPACE_SM))
@@ -763,13 +845,13 @@ fn network_identity_row(
         .child(action_row(
             state,
             "library-network-identity-save",
-            "Save identity",
+            SettingsKey::LibrarySaveIdentity,
             move || save_network_identity(model, state, save_path.clone()),
         ))
         .child(action_row(
             state,
             "library-network-identity-clear",
-            "Clear",
+            SettingsKey::LibraryClear,
             move || clear_network_identity(model, state, clear_path.clone()),
         ))
 }
@@ -790,26 +872,26 @@ fn marker_row(
             .items_center()
             .gap(px(tokens::SPACE_SM))
             .child(
-                text("Collection marker")
+                text(tr(SettingsKey::LibraryCollectionMarker))
                     .role_label()
                     .text_color(move || palette.get().ink_2),
             )
             .child(switch(
                 state,
                 Cow::Borrowed("library-marker-toggle"),
-                "Collection marker",
+                SettingsKey::LibraryCollectionMarker,
                 move || marker_enabled,
                 move |on| set_marker(model, state, marker_path.clone(), on),
             ))
             .child(
-                text("Writes .riff-library to this removable volume.")
+                text(tr(SettingsKey::LibraryMarkerHelp))
                     .role_label()
                     .text_color(move || palette.get().ink_3)
                     .test_id("library-marker-help"),
             )
             .into_element();
     }
-    text("Collection marker: available for Removable Library Paths only")
+    text(tr(SettingsKey::LibraryMarkerUnavailable))
         .role_label()
         .text_color(move || palette.get().ink_3)
         .test_id("library-marker-disabled")
@@ -843,8 +925,10 @@ fn save_network_identity(model: Stored<UiModel>, state: UiState, path: PathBuf) 
     match result {
         Ok(()) => state
             .settings_status
-            .set(Some("Saved network identity".to_owned())),
-        Err(error) => state.settings_status.set(Some(error.to_string())),
+            .set(Some(tr(SettingsKey::LibrarySavedNetworkIdentity))),
+        Err(error) => state
+            .settings_status
+            .set(Some(library_path_action_error(&error))),
     }
 }
 
@@ -859,8 +943,10 @@ fn clear_network_identity(model: Stored<UiModel>, state: UiState, path: PathBuf)
     match result {
         Ok(()) => state
             .settings_status
-            .set(Some("Cleared network identity".to_owned())),
-        Err(error) => state.settings_status.set(Some(error.to_string())),
+            .set(Some(tr(SettingsKey::LibraryClearedNetworkIdentity))),
+        Err(error) => state
+            .settings_status
+            .set(Some(library_path_action_error(&error))),
     }
 }
 
@@ -906,11 +992,13 @@ fn set_marker(model: Stored<UiModel>, state: UiState, path: PathBuf, enabled: bo
     };
     match result {
         Ok(()) => state.settings_status.set(Some(if enabled {
-            "Collection marker enabled".to_owned()
+            tr(SettingsKey::LibraryMarkerEnabled)
         } else {
-            "Collection marker disabled".to_owned()
+            tr(SettingsKey::LibraryMarkerDisabled)
         })),
-        Err(error) => state.settings_status.set(Some(error.to_string())),
+        Err(error) => state
+            .settings_status
+            .set(Some(library_path_action_error(&error))),
     }
 }
 
@@ -944,7 +1032,7 @@ fn locate_band(model: Stored<UiModel>, state: UiState) -> AnyElement {
     let candidates = state.library_locate_candidates.get();
     let options: Vec<AnyElement> = if candidates.is_empty() {
         vec![
-            text("No mounted volumes found.")
+            text(tr(SettingsKey::LibraryNoMountedVolumes))
                 .role_label()
                 .text_color(move || palette.get().ink_3)
                 .test_id("library-locate-empty")
@@ -997,15 +1085,18 @@ fn locate_band(model: Stored<UiModel>, state: UiState) -> AnyElement {
                 .items_center()
                 .gap(px(tokens::SPACE_MD))
                 .child(
-                    text(format!("Locate {}", entry.label))
-                        .flex_1()
-                        .role_body()
-                        .text_color(move || palette.get().ink),
+                    text(tr_args(
+                        SettingsKey::LibraryLocateHeading,
+                        &[("label", entry.label.clone())],
+                    ))
+                    .flex_1()
+                    .role_body()
+                    .text_color(move || palette.get().ink),
                 )
                 .child(action_row(
                     state,
                     "library-locate-cancel",
-                    "Cancel",
+                    ShellKey::SidebarCancel,
                     move || {
                         state.library_locate_row.set(None);
                         state.library_locate_candidates.set(Arc::from([]));
@@ -1013,7 +1104,7 @@ fn locate_band(model: Stored<UiModel>, state: UiState) -> AnyElement {
                 )),
         )
         .child(
-            text("Choose the observed volume for this Library Path. Locating never rewrites stored paths.")
+            text(tr(SettingsKey::LibraryLocateHelp))
                 .role_label()
                 .text_color(move || palette.get().ink_3),
         )
@@ -1040,7 +1131,7 @@ fn relocation_confirm_button(
         view()
             .on_press(on_press)
             .test_id("library-relocation-confirm")
-            .label("Confirm relocation")
+            .label(tr(SettingsKey::LibraryConfirmRelocation))
             .disabled(disabled)
             .flex_row()
             .items_center()
@@ -1055,15 +1146,100 @@ fn relocation_confirm_button(
                     palette.get().brand_primary
                 }
             })
-            .child(text("Confirm relocation").role_body().text_color(move || {
-                if disabled {
-                    palette.get().ink_3
-                } else {
-                    palette.get().on_brand
-                }
-            })),
+            .child(
+                text(tr(SettingsKey::LibraryConfirmRelocation))
+                    .role_body()
+                    .text_color(move || {
+                        if disabled {
+                            palette.get().ink_3
+                        } else {
+                            palette.get().on_brand
+                        }
+                    }),
+            ),
         palette,
     )
+}
+
+/// The old and new roots, observed volume identity and candidate path
+/// identity policy in the relocation preview band.
+fn relocation_identity_rows(
+    draft_view: &RelocationDraftView,
+    palette: Signal<Palette>,
+) -> impl IntoElement {
+    let request = &draft_view.draft.request;
+    view()
+        .flex_col()
+        .gap(px(tokens::SPACE_XS))
+        .child(
+            text(tr_args(
+                SettingsKey::LibraryOldRoot,
+                &[("path", request.old_root.display().to_string())],
+            ))
+            .role_label()
+            .text_color(move || palette.get().ink_2)
+            .test_id("library-relocation-old-root"),
+        )
+        .child(
+            text(tr_args(
+                SettingsKey::LibraryNewRoot,
+                &[("path", request.new_root.display().to_string())],
+            ))
+            .role_label()
+            .text_color(move || palette.get().ink_2)
+            .test_id("library-relocation-new-root"),
+        )
+        .child(
+            text(tr_args(
+                SettingsKey::LibraryVolumeIdentity,
+                &[("identity", draft_view.draft.candidate_identity.clone())],
+            ))
+            .role_label()
+            .text_color(move || palette.get().ink_2)
+            .test_id("library-relocation-identity"),
+        )
+        .child(
+            text(tr_args(
+                SettingsKey::LibraryPathPolicy,
+                &[("policy", draft_view.policy.clone())],
+            ))
+            .role_label()
+            .text_color(move || palette.get().ink_3)
+            .test_id("library-relocation-policy"),
+        )
+}
+
+/// The disabled-reason and failed-confirmation rows of the relocation preview
+/// band, stacked above its actions.
+fn relocation_alerts(
+    draft_view: &RelocationDraftView,
+    disabled_reason: Option<String>,
+    palette: Signal<Palette>,
+) -> AnyElement {
+    let mut alerts = view().flex_col();
+    if let Some(reason) = disabled_reason {
+        alerts = alerts.child(
+            text(tr_args(
+                SettingsKey::LibraryConfirmDisabled,
+                &[("reason", reason)],
+            ))
+            .role_label()
+            .text_color(move || palette.get().error)
+            .test_id("library-relocation-blocked"),
+        );
+    }
+    if let Some(error) = &draft_view.error {
+        alerts = alerts.child(
+            text(tr_args(
+                SettingsKey::LibraryRelocationFailed,
+                &[("error", error.clone())],
+            ))
+            .role_label()
+            .text_color(move || palette.get().error)
+            .test_id("library-relocation-error"),
+        );
+    }
+    alerts.into_element()
 }
 
 /// The open relocation preview band: old and new roots, observed volume
@@ -1077,20 +1253,18 @@ fn relocation_band(
     blocked: Option<String>,
 ) -> AnyElement {
     let palette = state.palette;
-    let request = &draft_view.draft.request;
     let label = draft_view.label.clone();
     let pending = state.library_relocation_pending.get().is_some();
     let disabled = !draft_view.is_confirmable() || blocked.is_some() || pending;
     let disabled_reason = if pending {
-        Some("Relocation in progress".to_owned())
+        Some(tr(SettingsKey::LibraryRelocationInProgress))
     } else {
         blocked.or_else(|| {
-            (!draft_view.is_confirmable())
-                .then(|| "Resolve the collisions before confirming".to_owned())
+            (!draft_view.is_confirmable()).then(|| tr(SettingsKey::LibraryResolveCollisions))
         })
     };
 
-    let mut band = view()
+    view()
         .flex_col()
         .gap(px(tokens::SPACE_SM))
         .p(px(tokens::SPACE_LG))
@@ -1105,77 +1279,36 @@ fn relocation_band(
                 .items_center()
                 .gap(px(tokens::SPACE_MD))
                 .child(
-                    text(format!("Relocation preview \u{b7} {label}"))
-                        .flex_1()
-                        .role_body()
-                        .text_color(move || palette.get().ink),
+                    text(tr_args(
+                        SettingsKey::LibraryRelocationPreview,
+                        &[("label", label)],
+                    ))
+                    .flex_1()
+                    .role_body()
+                    .text_color(move || palette.get().ink),
                 )
                 .child(action_row(
                     state,
                     "library-relocation-cancel",
-                    "Cancel",
+                    ShellKey::SidebarCancel,
                     move || cancel_relocation_action(model, state),
                 )),
         )
-        .child(
-            text(format!("Old root: {}", request.old_root.display()))
-                .role_label()
-                .text_color(move || palette.get().ink_2)
-                .test_id("library-relocation-old-root"),
-        )
-        .child(
-            text(format!("New root: {}", request.new_root.display()))
-                .role_label()
-                .text_color(move || palette.get().ink_2)
-                .test_id("library-relocation-new-root"),
-        )
-        .child(
-            text(format!(
-                "Volume identity: {}",
-                draft_view.draft.candidate_identity
-            ))
-            .role_label()
-            .text_color(move || palette.get().ink_2)
-            .test_id("library-relocation-identity"),
-        )
-        .child(
-            text(format!("Path policy: {}", draft_view.policy))
-                .role_label()
-                .text_color(move || palette.get().ink_3)
-                .test_id("library-relocation-policy"),
-        );
-
-    band = band
+        .child(relocation_identity_rows(draft_view, palette))
         .child(relocation_counts(draft_view))
-        .child(relocation_collisions(draft_view, palette));
-    if let Some(reason) = disabled_reason {
-        band = band.child(
-            text(format!("Confirm disabled: {reason}"))
-                .role_label()
-                .text_color(move || palette.get().error)
-                .test_id("library-relocation-blocked"),
-        );
-    }
-    if let Some(error) = &draft_view.error {
-        band = band.child(
-            text(format!("Relocation failed: {error}"))
-                .role_label()
-                .text_color(move || palette.get().error)
-                .test_id("library-relocation-error"),
-        );
-    }
-
-    band.child(
-        view()
-            .flex_row()
-            .items_center()
-            .gap(px(tokens::SPACE_SM))
-            .child(view().flex_1())
-            .child(relocation_confirm_button(state, disabled, move || {
-                confirm_relocation_action(model, state);
-            })),
-    )
-    .into_element()
+        .child(relocation_collisions(draft_view, palette))
+        .child(relocation_alerts(draft_view, disabled_reason, palette))
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(tokens::SPACE_SM))
+                .child(view().flex_1())
+                .child(relocation_confirm_button(state, disabled, move || {
+                    confirm_relocation_action(model, state);
+                })),
+        )
+        .into_element()
 }
 
 /// The affected-table counts and missing-destination line in the relocation
@@ -1187,11 +1320,26 @@ fn relocation_counts(draft_view: &RelocationDraftView) -> impl IntoElement {
         .gap(px(tokens::SPACE_XS))
         .test_id("library-relocation-counts");
     for line in [
-        format!("Tracks: {}", preview.track_count),
-        format!("Playlist entries: {}", preview.playlist_entry_count),
-        format!("Fingerprints: {}", preview.fingerprint_count),
-        format!("Fidelity: {}", preview.fidelity_count),
-        format!("Duplicate edges: {}", preview.duplicate_edge_count),
+        tr_args(
+            SettingsKey::LibraryRelocationCountTracks,
+            &[("count", preview.track_count.to_string())],
+        ),
+        tr_args(
+            SettingsKey::LibraryRelocationCountPlaylistEntries,
+            &[("count", preview.playlist_entry_count.to_string())],
+        ),
+        tr_args(
+            SettingsKey::LibraryRelocationCountFingerprints,
+            &[("count", preview.fingerprint_count.to_string())],
+        ),
+        tr_args(
+            SettingsKey::LibraryRelocationCountFidelity,
+            &[("count", preview.fidelity_count.to_string())],
+        ),
+        tr_args(
+            SettingsKey::LibraryRelocationCountDuplicateEdges,
+            &[("count", preview.duplicate_edge_count.to_string())],
+        ),
     ] {
         counts = counts.child(text(line).role_label());
     }
@@ -1218,9 +1366,12 @@ fn relocation_collisions(draft_view: &RelocationDraftView, palette: Signal<Palet
         .gap(px(tokens::SPACE_XS))
         .test_id("library-relocation-collisions")
         .child(
-            text(format!("Collisions ({})", draft_view.collisions.len()))
-                .role_label_strong()
-                .text_color(move || palette.get().error),
+            text(tr_args(
+                SettingsKey::LibraryRelocationCollisions,
+                &[("count", draft_view.collisions.len().to_string())],
+            ))
+            .role_label_strong()
+            .text_color(move || palette.get().error),
         );
     for line in &draft_view.collisions {
         collisions = collisions.child(
@@ -1299,17 +1450,17 @@ fn cancel_relocation_action(model: Stored<UiModel>, state: UiState) {
     state.library_locate_candidates.set(Arc::from([]));
     state
         .settings_status
-        .set(Some("Relocation canceled".to_owned()));
+        .set(Some(tr(SettingsKey::LibraryRelocationCanceled)));
 }
 
 /// The fallback display name for a volume that reports no label.
-fn volume_kind_label(kind: VolumeKind) -> &'static str {
+fn volume_label(kind: VolumeKind) -> SettingsKey {
     match kind {
-        VolumeKind::Local => "Local",
-        VolumeKind::Removable => "Removable",
-        VolumeKind::Network => "Network",
-        VolumeKind::Optical => "Optical",
-        VolumeKind::Unknown => "Unrecognized",
+        VolumeKind::Local => SettingsKey::LibraryVolumeLocal,
+        VolumeKind::Removable => SettingsKey::LibraryVolumeRemovable,
+        VolumeKind::Network => SettingsKey::LibraryVolumeNetwork,
+        VolumeKind::Optical => SettingsKey::LibraryVolumeOptical,
+        VolumeKind::Unknown => SettingsKey::LibraryVolumeUnknown,
     }
 }
 
@@ -1319,11 +1470,16 @@ fn cancel_scans_row(model: Stored<UiModel>, state: UiState) -> impl IntoElement 
     setting_row(
         state,
         "library-cancel-scans-row",
-        "Scans in progress",
-        "Stop every running folder scan. Tracks already indexed stay in the library.",
-        action_row(state, "library-cancel-scans", "Cancel scans", move || {
-            model.with(|m| m.rt.scans.cancel());
-        }),
+        SettingsKey::LibraryCancelScans,
+        SettingsKey::LibraryCancelScansDetail,
+        action_row(
+            state,
+            "library-cancel-scans",
+            SettingsKey::LibraryCancelScansAction,
+            move || {
+                model.with(|m| m.rt.scans.cancel());
+            },
+        ),
     )
 }
 
@@ -1338,7 +1494,7 @@ fn last_scan_row(state: UiState) -> AnyElement {
         .py(px(tokens::SPACE_SM))
         .test_id("library-last-scan-row")
         .child(
-            text("Last scan")
+            text(tr(SettingsKey::LibraryLastScan))
                 .flex_1()
                 .role_body()
                 .text_color(move || palette.get().ink),
@@ -1373,7 +1529,7 @@ fn clear_band(model: Stored<UiModel>, state: UiState) -> AnyElement {
         .bg(move || palette.get().surface)
         .test_id("library-clear-band")
         .child(
-            text("Clear the library? Tracks are removed; your playlists and settings stay.")
+            text(tr(SettingsKey::LibraryClearConfirm))
                 .flex_1()
                 .role_body()
                 .text_color(move || palette.get().ink_2),
@@ -1381,13 +1537,13 @@ fn clear_band(model: Stored<UiModel>, state: UiState) -> AnyElement {
         .child(danger_row(
             state,
             "library-clear-confirm",
-            "Clear library",
+            SettingsKey::LibraryClearLibraryAction,
             move || clear_library(model, state),
         ))
         .child(action_row(
             state,
             "library-clear-cancel",
-            "Cancel",
+            ShellKey::SidebarCancel,
             move || state.clear_confirm.set(false),
         ))
         .into_element()
@@ -1403,7 +1559,7 @@ fn add_path(model: Stored<UiModel>, state: UiState) {
     if text.is_empty() {
         state
             .settings_status
-            .set(Some("Enter a folder path".to_owned()));
+            .set(Some(tr(SettingsKey::LibraryEnterFolderPath)));
         return;
     }
     let added = crate::platform::library_paths::accept_paths(
@@ -1434,9 +1590,9 @@ fn forget_path(model: Stored<UiModel>, state: UiState, entry: LibraryPathView) {
             .forget(&entry.path, m.rt.settings.as_mut())
     });
     if forgotten {
-        state.settings_status.set(Some(format!(
-            "Forgot {} \u{b7} catalog rows kept",
-            entry.label
+        state.settings_status.set(Some(tr_args(
+            SettingsKey::LibraryForgotStatus,
+            &[("label", entry.label.clone())],
         )));
         clear_row_transients(state, &entry.id);
     }
@@ -1451,9 +1607,9 @@ fn remove_path_row(model: Stored<UiModel>, state: UiState, entry: LibraryPathVie
             m.rt.library_mutations.as_mut(),
         );
     });
-    state.settings_status.set(Some(format!(
-        "Removed {} and its catalog rows",
-        entry.label
+    state.settings_status.set(Some(tr_args(
+        SettingsKey::LibraryRemovedStatus,
+        &[("label", entry.label.clone())],
     )));
     clear_row_transients(state, &entry.id);
 }
@@ -1521,10 +1677,15 @@ fn open_locate(model: Stored<UiModel>, state: UiState, entry: &LibraryPathView) 
                 let label = volume
                     .label
                     .filter(|label| !label.trim().is_empty())
-                    .unwrap_or_else(|| format!("{} volume", volume_kind_label(volume.kind)));
-                let line = format!(
-                    "{label} \u{b7} {} \u{b7} {value} ({source})",
-                    volume.mount_path.display()
+                    .unwrap_or_else(|| tr(volume_label(volume.kind)));
+                let line = tr_args(
+                    SettingsKey::LibraryLocateCandidateLine,
+                    &[
+                        ("label", label.clone()),
+                        ("path", volume.mount_path.display().to_string()),
+                        ("value", value.clone()),
+                        ("source", source.to_owned()),
+                    ],
                 );
                 LocateCandidateView {
                     path: volume.mount_path,
@@ -1554,21 +1715,23 @@ fn choose_locate_candidate(
             .locate_candidate(&id, &candidate, m.rt.settings.as_mut())
     });
     let message = match outcome {
-        LocateOutcome::Reapplied => {
-            format!("Located {label} at {}", candidate.display())
-        }
-        LocateOutcome::Reenabled { root } => {
-            format!("Re-enabled {label} at {}", root.display())
-        }
+        LocateOutcome::Reapplied => tr_args(
+            SettingsKey::LibraryLocatedStatus,
+            &[("label", label), ("path", candidate.display().to_string())],
+        ),
+        LocateOutcome::Reenabled { root } => tr_args(
+            SettingsKey::LibraryReenabledStatus,
+            &[("label", label), ("path", root.display().to_string())],
+        ),
         LocateOutcome::RelocationPending { candidate } => {
             state.library_locate_row.set(None);
             state.library_locate_candidates.set(Arc::from([]));
             open_relocation_preview(model, state, &id, candidate);
             return;
         }
-        LocateOutcome::NoMatch => format!(
-            "{} does not match {label}'s volume identity",
-            candidate.display()
+        LocateOutcome::NoMatch => tr_args(
+            SettingsKey::LibraryIdentityMismatchStatus,
+            &[("path", candidate.display().to_string()), ("label", label)],
         ),
     };
     state.settings_status.set(Some(message));
@@ -1636,13 +1799,32 @@ fn clear_library(model: Stored<UiModel>, state: UiState) {
     });
     match result {
         Ok(removed) => {
-            state.settings_status.set(Some(format!(
-                "Cleared the library: {removed} tracks removed"
+            state.settings_status.set(Some(tr_args(
+                SettingsKey::LibraryClearedStatus,
+                &[("tracks", crate::model::track_word(removed))],
             )));
         }
-        Err(e) => state.settings_status.set(Some(e.to_string())),
+        Err(e) => state.settings_status.set(Some(error_text(&e.to_detail()))),
     }
     state.clear_confirm.set(false);
+}
+
+/// Render a Library Path configuration failure through the keyed error
+/// sentence, preserving any opaque detail.
+fn library_path_action_error(error: &LibraryPathActionError) -> String {
+    match error {
+        LibraryPathActionError::Store(error) => error_text(&error.to_detail()),
+        LibraryPathActionError::NotActive => tr(SettingsKey::LibraryErrorPathNotActive),
+        LibraryPathActionError::NotNetwork => tr(SettingsKey::LibraryErrorNotNetwork),
+        LibraryPathActionError::NotRemovable => tr(SettingsKey::LibraryErrorNotRemovable),
+        LibraryPathActionError::NoStableIdentity => tr(SettingsKey::LibraryErrorNoStableIdentity),
+        LibraryPathActionError::IdentityMismatch => tr(SettingsKey::LibraryErrorIdentityMismatch),
+        LibraryPathActionError::NotMounted => tr(SettingsKey::LibraryErrorNotMounted),
+        LibraryPathActionError::MarkerWrite(reason) => error_text(&DetailMessage::new(
+            SettingsKey::LibraryErrorMarkerWrite,
+            reason.clone(),
+        )),
+    }
 }
 
 #[cfg(test)]

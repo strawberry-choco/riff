@@ -58,12 +58,12 @@ pub fn page(state: UiState) -> AnyElement {
         .child(section(
             state,
             "settings-about-build",
-            tr(SettingsKey::AboutThisBuild),
+            SettingsKey::AboutThisBuild,
             [
                 value_row(
                     state,
                     "about-version",
-                    tr(SettingsKey::AboutVersion),
+                    SettingsKey::AboutVersion,
                     env!("CARGO_PKG_VERSION"),
                 )
                 .into_element(),
@@ -71,7 +71,7 @@ pub fn page(state: UiState) -> AnyElement {
                 value_row(
                     state,
                     "about-third-party",
-                    tr(SettingsKey::AboutBundled),
+                    SettingsKey::AboutBundled,
                     tr(SettingsKey::AboutBundledValue),
                 )
                 .into_element(),
@@ -80,7 +80,7 @@ pub fn page(state: UiState) -> AnyElement {
         .child(section(
             state,
             "settings-about-help",
-            tr(SettingsKey::AboutHelp),
+            SettingsKey::AboutHelp,
             [view()
                 .flex_col()
                 .gap(px(tokens::SPACE_XS))
@@ -89,7 +89,7 @@ pub fn page(state: UiState) -> AnyElement {
                     action_row(
                         state,
                         "about-shortcuts",
-                        tr(SettingsKey::AboutKeyboardShortcuts),
+                        SettingsKey::AboutKeyboardShortcuts,
                         move || {
                             crate::shell::sheet::open(state);
                         },
@@ -106,7 +106,7 @@ pub fn page(state: UiState) -> AnyElement {
         .child(section(
             state,
             "settings-about-privacy",
-            tr(SettingsKey::AboutPrivacy),
+            SettingsKey::AboutPrivacy,
             [view()
                 .flex_col()
                 .gap(px(tokens::SPACE_XS))

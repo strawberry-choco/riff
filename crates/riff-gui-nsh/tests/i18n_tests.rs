@@ -16,7 +16,7 @@ use std::collections::BTreeSet;
 
 use riff_backend::domain::messages::{
     CommonKey, ComponentsKey, FidelityKey, Key, LibraryKey, MenusKey, ModelKey, SettingsKey,
-    ShellKey,
+    ShellKey, SmartKey,
 };
 
 /// Every dictionary key the code knows: plain keys as themselves, plural
@@ -1395,6 +1395,176 @@ fn english_about_screen_text_is_unchanged() {
         (
             SettingsKey::AboutLocalFirst,
             "A local-first music player: your library, playlists and settings stay on this machine.",
+        ),
+    ];
+    for (key, text) in expected {
+        assert_eq!(
+            translations.lookup("en", key.as_str()).as_deref(),
+            Some(text),
+            "English text for `{}` changed",
+            key.as_str()
+        );
+    }
+}
+
+/// Wave 4's surfaces keep the exact English text their literals had: the
+/// Settings pages, shared settings vocabulary, smart-list editor and rules.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one table of the surface's English text pins every key in one place"
+)]
+fn english_settings_and_smart_text_is_unchanged() {
+    let translations = riff_i18n::translations();
+    let expected: Vec<(Key, &str)> = vec![
+        (
+            SettingsKey::BlurbLibrary.into(),
+            "The folders riff indexes, and what it reads out of them.",
+        ),
+        (
+            SettingsKey::BlurbPlayback.into(),
+            "How tracks are leveled as they play.",
+        ),
+        (
+            SettingsKey::BlurbAppearance.into(),
+            "Theme and motion, applied to the whole window at once.",
+        ),
+        (
+            SettingsKey::BlurbAdvanced.into(),
+            "Background work, the thumbnail cache, and the ReplayGain pass.",
+        ),
+        (
+            SettingsKey::BlurbAbout.into(),
+            "This build of riff, and what it reads from your machine.",
+        ),
+        (SettingsKey::PlaybackReplayGain.into(), "ReplayGain"),
+        (
+            SettingsKey::PlaybackReplayGainDetail.into(),
+            "Level tracks by their measured loudness.",
+        ),
+        (SettingsKey::PlaybackMode.into(), "ReplayGain mode"),
+        (SettingsKey::PlaybackModeTrack.into(), "Track"),
+        (SettingsKey::PlaybackModeAlbum.into(), "Album"),
+        (SettingsKey::AppearanceTheme.into(), "Theme"),
+        (SettingsKey::AppearanceMotion.into(), "Motion"),
+        (SettingsKey::AppearanceReduceMotion.into(), "Reduce motion"),
+        (
+            SettingsKey::AppearanceReduceMotionDetail.into(),
+            "Suppress non-essential transitions.",
+        ),
+        (SettingsKey::AdvancedInterface.into(), "Interface"),
+        (
+            SettingsKey::AdvancedModeDetail.into(),
+            "Show the power features, including Never Played and Lost Gems.",
+        ),
+        (SettingsKey::AdvancedCache.into(), "Thumbnail cache"),
+        (SettingsKey::AdvancedClearCache.into(), "Clear cache"),
+        (SettingsKey::AdvancedPass.into(), "ReplayGain pass"),
+        (
+            SettingsKey::AdvancedPassPickValues.into(),
+            "Pick Track values, Album values, or both",
+        ),
+        (SettingsKey::LibraryLoadProfile.into(), "Background load"),
+        (
+            SettingsKey::LibraryLoadProfileDetail.into(),
+            "Caps scans and analysis only — playback is never limited.",
+        ),
+        (SettingsKey::LibraryLoadBalanced.into(), "Balanced"),
+        (SettingsKey::LibraryLibraryData.into(), "Library data"),
+        (
+            SettingsKey::LibraryClearLibraryAction.into(),
+            "Clear library",
+        ),
+        (SettingsKey::LibraryDuplicates.into(), "Duplicate detection"),
+        (SettingsKey::LibraryFolderPath.into(), "Folder path"),
+        (SettingsKey::LibraryAddFolder.into(), "Add folder"),
+        (
+            SettingsKey::LibraryNoFolders.into(),
+            "No folders registered yet.",
+        ),
+        (
+            SettingsKey::LibraryForgottenHelp.into(),
+            "Forgotten folders are excluded from matching. Their catalog rows are kept until you locate or remove them.",
+        ),
+        (
+            SettingsKey::LibraryWatchFailed.into(),
+            "%{status} · watch failed: %{reason}",
+        ),
+        (SettingsKey::LibraryPathType.into(), "Path Type"),
+        (
+            SettingsKey::LibraryNetworkIdentity.into(),
+            "Network identity",
+        ),
+        (
+            SettingsKey::LibraryMarkerHelp.into(),
+            "Writes .riff-library to this removable volume.",
+        ),
+        (
+            SettingsKey::LibraryConfirmRelocation.into(),
+            "Confirm relocation",
+        ),
+        (
+            SettingsKey::LibraryResolveCollisions.into(),
+            "Resolve the collisions before confirming",
+        ),
+        (
+            SettingsKey::LibraryClearConfirm.into(),
+            "Clear the library? Tracks are removed; your playlists and settings stay.",
+        ),
+        (
+            SettingsKey::LibraryErrorMarkerWrite.into(),
+            "Could not write the collection marker: %{detail}",
+        ),
+        (SmartKey::EditorTitle.into(), "Smart Playlists"),
+        (SmartKey::EditorNamePlaceholder.into(), "Name this playlist"),
+        (SmartKey::EditorMatchWhere.into(), "Match songs where"),
+        (
+            SmartKey::EditorOfFollowingTrue.into(),
+            "of the following are true",
+        ),
+        (SmartKey::EditorChooseField.into(), "Choose a field"),
+        (SmartKey::EditorSearchFields.into(), "Search fields"),
+        (SmartKey::ComparisonIs.into(), "is"),
+        (SmartKey::ComparisonGreaterThan.into(), "is greater than"),
+        (SmartKey::ComparisonIsNotMissing.into(), "is not missing"),
+        (SmartKey::CombineAll.into(), "all"),
+        (
+            SmartKey::CombinePhraseAny.into(),
+            "any of the following are true",
+        ),
+        (
+            SmartKey::RulesUnreadableBlockReason.into(),
+            "riff can't understand this rule — delete the row to save the list",
+        ),
+        (
+            SmartKey::RulesUnreadableValue.into(),
+            "this rule's value can't be read as this field's kind",
+        ),
+        (
+            SmartKey::RulesAddRuleToSave.into(),
+            "Add a rule to save this list.",
+        ),
+        (
+            SmartKey::EmptyFavoritesHint.into(),
+            "Press F or use a track's heart to add it here.",
+        ),
+        (
+            SmartKey::EmptyAddFolderHint.into(),
+            "Add a music folder in Settings, Library.",
+        ),
+        (
+            SmartKey::HeaderShowingOf.into(),
+            "Showing %{shown} of %{tracks}",
+        ),
+        (SmartKey::HeaderReadOnly.into(), "%{tracks}, read-only"),
+        (SmartKey::ActionPlaySmartList.into(), "Play smart list"),
+        (
+            SmartKey::SortTrackOrderReversed.into(),
+            "Track order (reversed)",
+        ),
+        (
+            SmartKey::DeleteConfirm.into(),
+            "Delete this smart list? Your library is untouched.",
         ),
     ];
     for (key, text) in expected {

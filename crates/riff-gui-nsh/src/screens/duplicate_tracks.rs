@@ -630,7 +630,7 @@ fn empty_block(model: Stored<UiModel>, state: UiState, kind: EmptyKind) -> impl 
                 crate::screens::settings::primary_row(
                     state,
                     "duplicate-open-settings",
-                    tr(LibraryKey::OpenSettings),
+                    LibraryKey::OpenSettings,
                     move || crate::screens::settings::open_library(model, state),
                 )
                 .into_element()

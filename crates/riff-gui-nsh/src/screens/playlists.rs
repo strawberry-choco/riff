@@ -354,7 +354,7 @@ fn body(model: Stored<UiModel>, state: UiState, focus: Focus, list: ElementRef) 
                     crate::screens::settings::primary_row(
                         state,
                         "playlist-browse-all",
-                        tr(LibraryKey::BrowseAllTracks),
+                        LibraryKey::BrowseAllTracks,
                         move || {
                             sidebar::apply(
                                 model,

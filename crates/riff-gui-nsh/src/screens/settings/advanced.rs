@@ -5,9 +5,11 @@
 use nsh_core::prelude::*;
 use riff_backend::app::MutexExt;
 use riff_backend::app::replaygain_pass::PassCommand;
+use riff_backend::domain::messages::{LibraryKey, SettingsKey};
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
+use crate::i18n::tr;
 use crate::theme::tokens;
 use crate::theme::type_roles::TypeRole;
 
@@ -39,13 +41,13 @@ fn interface_card(model: Stored<UiModel>, state: UiState) -> AnyElement {
     section(
         state,
         "settings-advanced-interface",
-        "Interface",
+        SettingsKey::AdvancedInterface,
         [
             toggle_row(
                 state,
                 "settings-advanced-mode",
-                "Advanced mode",
-                "Show the power features, including Never Played and Lost Gems.",
+                SettingsKey::AdvancedMode,
+                SettingsKey::AdvancedModeDetail,
                 move || flags().advanced_mode,
                 move |on| {
                     model.with(|m| {
@@ -57,8 +59,8 @@ fn interface_card(model: Stored<UiModel>, state: UiState) -> AnyElement {
             toggle_row(
                 state,
                 "settings-notifications",
-                "System notifications",
-                "Raise an OS notification when a scan you start finishes or playback fails.",
+                SettingsKey::AdvancedNotifications,
+                SettingsKey::AdvancedNotificationsDetail,
                 move || flags().system_notifications,
                 move |on| {
                     model.with(|m| {
@@ -70,8 +72,8 @@ fn interface_card(model: Stored<UiModel>, state: UiState) -> AnyElement {
             toggle_row(
                 state,
                 "settings-close-quits",
-                "Quit on close",
-                "Closing the window quits riff instead of hiding it.",
+                SettingsKey::AdvancedQuitOnClose,
+                SettingsKey::AdvancedQuitOnCloseDetail,
                 move || flags().close_quits_app,
                 move |on| {
                     model.with(|m| {
@@ -91,17 +93,17 @@ fn cache_card(model: Stored<UiModel>, state: UiState) -> AnyElement {
     section(
         state,
         "settings-advanced-cache",
-        "Thumbnail cache",
+        SettingsKey::AdvancedCache,
         [
             setting_row(
                 state,
                 "settings-clear-thumbnails-row",
-                "Cached cover thumbnails",
-                "Encoded covers kept on disk for faster startup. Clearing them is safe.",
+                SettingsKey::AdvancedCacheRow,
+                SettingsKey::AdvancedCacheDetail,
                 action_row(
                     state,
                     "settings-clear-thumbnails",
-                    "Clear cache",
+                    SettingsKey::AdvancedClearCache,
                     move || model.with(|m| m.rt.covers.clear_cache()),
                 ),
             )
@@ -144,12 +146,12 @@ fn pass_card(model: Stored<UiModel>, state: UiState) -> AnyElement {
     section(
         state,
         "settings-advanced-pass",
-        "ReplayGain pass",
+        SettingsKey::AdvancedPass,
         [
             view()
                 .py(px(tokens::SPACE_SM))
                 .child(
-                    text("Measure the whole library and write the values you pick.")
+                    text(tr(SettingsKey::AdvancedPassBlurb))
                         .role_label()
                         .text_color(move || palette.get().ink_3),
                 )
@@ -157,8 +159,8 @@ fn pass_card(model: Stored<UiModel>, state: UiState) -> AnyElement {
             toggle_row(
                 state,
                 "settings-pass-track",
-                "Track values",
-                "Write each track's own measured pair.",
+                SettingsKey::AdvancedPassTrackValues,
+                SettingsKey::AdvancedPassTrackValuesDetail,
                 move || pass_prefs().track_values,
                 move |on| {
                     model.with(|m| {
@@ -170,8 +172,8 @@ fn pass_card(model: Stored<UiModel>, state: UiState) -> AnyElement {
             toggle_row(
                 state,
                 "settings-pass-album",
-                "Album values",
-                "Write each album's aggregate to its tracks.",
+                SettingsKey::AdvancedPassAlbumValues,
+                SettingsKey::AdvancedPassAlbumValuesDetail,
                 move || pass_prefs().album_values,
                 move |on| {
                     model.with(|m| {
@@ -183,8 +185,8 @@ fn pass_card(model: Stored<UiModel>, state: UiState) -> AnyElement {
             toggle_row(
                 state,
                 "settings-pass-force",
-                "Re-measure already measured tracks",
-                "Ignore the stored values and measure everything again.",
+                SettingsKey::AdvancedPassForce,
+                SettingsKey::AdvancedPassForceDetail,
                 move || state.pass_force.get(),
                 move |on| state.pass_force.set(on),
             )
@@ -197,13 +199,13 @@ fn pass_card(model: Stored<UiModel>, state: UiState) -> AnyElement {
                 .child(action_row(
                     state,
                     "settings-pass-start",
-                    "Start pass",
+                    LibraryKey::StartPass,
                     move || start_pass(model, state),
                 ))
                 .child(action_row(
                     state,
                     "settings-pass-cancel",
-                    "Cancel pass",
+                    LibraryKey::CancelPass,
                     move || model.with(|m| m.rt.passes.cancel()),
                 ))
                 .child(
@@ -213,7 +215,7 @@ fn pass_card(model: Stored<UiModel>, state: UiState) -> AnyElement {
                         .test_id("settings-pass-progress"),
                 )
                 .children(running().then(|| {
-                    text("Running")
+                    text(tr(LibraryKey::Running))
                         .role_label()
                         .text_color(move || palette.get().brand_ink)
                 }))
@@ -238,7 +240,7 @@ fn start_pass(model: Stored<UiModel>, state: UiState) {
     if !prefs.track_values && !prefs.album_values {
         state
             .settings_status
-            .set(Some("Pick Track values, Album values, or both".to_owned()));
+            .set(Some(tr(SettingsKey::AdvancedPassPickValues)));
         return;
     }
     model.with(|m| {

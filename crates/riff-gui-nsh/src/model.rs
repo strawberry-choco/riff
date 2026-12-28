@@ -10,20 +10,20 @@ use std::time::SystemTime;
 
 use nsh_core::element::ImageSrc;
 use riff_backend::app::cover_service::lru_insert;
-use riff_backend::app::library_paths::{
-    Availability, RelocationDraft, describe_relocation_collision,
-};
+use riff_backend::app::library_paths::{Availability, RelocationDraft, RelocationError};
 use riff_backend::app::state::{
     BrowseMode, BrowserSelection, LibrarySection, LibrarySession, LoadPrefs, PlaybackState,
     RepeatMode, ReplayGainMode, ScanPrefs, TrackSort, UiFlags, ViewMode,
 };
-use riff_backend::app::store::{FidelityCoverage, LibraryPathKind, SortDirection};
+use riff_backend::app::store::{
+    FidelityCoverage, LibraryPathKind, RelocationCollision, SortDirection,
+};
 use riff_backend::app::traits::{ReplayGainTags, TagEdit};
 use riff_backend::app::views::{DuplicateCoverage, DuplicateGroupView, SessionViews};
-use riff_backend::domain::messages::{CommonKey, Key, ModelKey, TextOrKey};
+use riff_backend::domain::messages::{CommonKey, Key, ModelKey, SettingsKey, TextOrKey};
 use riff_backend::domain::{Album, PlaylistId, SmartPlaylistKind, Track, TrackId};
 
-use crate::i18n::{tr, tr_args, tr_plural};
+use crate::i18n::{error_text, tr, tr_args, tr_plural};
 use crate::theme::icons::Icon;
 
 /// One playback snapshot, exactly the plan's lines 200-213.
@@ -1479,7 +1479,7 @@ impl RelocationDraftView {
             .preview
             .collisions
             .iter()
-            .map(describe_relocation_collision)
+            .map(describe_collision)
             .collect();
         Self {
             label: draft.label.clone(),
@@ -1513,6 +1513,87 @@ impl RelocationDraftView {
             self.draft.preview.missing_files as u64,
             &[],
         )
+    }
+}
+
+/// One relocation collision in the active locale.
+fn describe_collision(collision: &RelocationCollision) -> String {
+    match collision {
+        RelocationCollision::DestinationExists {
+            source,
+            destination,
+        } => tr_args(
+            SettingsKey::LibraryCollisionDestinationExists,
+            &[
+                ("source", source.display().to_string()),
+                ("destination", destination.display().to_string()),
+            ],
+        ),
+        RelocationCollision::DuplicateDestination {
+            source_a,
+            source_b,
+            destination,
+        } => tr_args(
+            SettingsKey::LibraryCollisionDuplicateDestination,
+            &[
+                ("source_a", source_a.display().to_string()),
+                ("source_b", source_b.display().to_string()),
+                ("destination", destination.display().to_string()),
+            ],
+        ),
+        RelocationCollision::RootOverlap { other_root, detail } => tr_args(
+            SettingsKey::LibraryCollisionRootOverlap,
+            &[
+                ("other_root", other_root.display().to_string()),
+                ("detail", detail.clone()),
+            ],
+        ),
+        RelocationCollision::PolicyReinterpretation { path_a, path_b } => tr_args(
+            SettingsKey::LibraryCollisionPolicyReinterpretation,
+            &[
+                ("path_a", path_a.display().to_string()),
+                ("path_b", path_b.display().to_string()),
+            ],
+        ),
+    }
+}
+
+/// Render a relocation failure in the active locale, feeding any Store
+/// failure through the keyed error sentence.
+#[must_use]
+pub(crate) fn relocation_error_text(error: &RelocationError) -> String {
+    match error {
+        RelocationError::Store(error) => error_text(&error.to_detail()),
+        RelocationError::PreviewFailed { label, error } => tr_args(
+            SettingsKey::LibraryRelocationErrorPreviewFailed,
+            &[
+                ("label", label.clone()),
+                ("detail", error_text(&error.to_detail())),
+            ],
+        ),
+        RelocationError::NotActive { id } => tr_args(
+            SettingsKey::LibraryRelocationErrorNotActive,
+            &[("id", id.clone())],
+        ),
+        RelocationError::NoObservedVolume { candidate, label } => tr_args(
+            SettingsKey::LibraryRelocationErrorNoObservedVolume,
+            &[
+                ("path", candidate.display().to_string()),
+                ("label", label.clone()),
+            ],
+        ),
+        RelocationError::VolumeMismatch { mount, label } => tr_args(
+            SettingsKey::LibraryRelocationErrorVolumeMismatch,
+            &[
+                ("path", mount.display().to_string()),
+                ("label", label.clone()),
+            ],
+        ),
+        RelocationError::NotConfirmable { collisions } => tr_args(
+            SettingsKey::LibraryRelocationErrorNotConfirmable,
+            &[("count", collisions.to_string())],
+        ),
+        RelocationError::Stale(message) | RelocationError::Blocked(message) => message.clone(),
     }
 }
 

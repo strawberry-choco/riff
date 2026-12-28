@@ -32,5 +32,297 @@ key_enum! {
         AboutOffline => "settings.about.offline",
         /// The About page's local-first statement.
         AboutLocalFirst => "settings.about.local_first",
+
+        /// The Library page's one-line blurb under its title.
+        BlurbLibrary => "settings.blurb.library",
+        /// The Playback page's one-line blurb under its title.
+        BlurbPlayback => "settings.blurb.playback",
+        /// The Appearance page's one-line blurb under its title.
+        BlurbAppearance => "settings.blurb.appearance",
+        /// The Advanced page's one-line blurb under its title.
+        BlurbAdvanced => "settings.blurb.advanced",
+        /// The About page's one-line blurb under its title.
+        BlurbAbout => "settings.blurb.about",
+
+        /// The Playback page's `ReplayGain` card heading and switch label.
+        PlaybackReplayGain => "settings.playback.replaygain",
+        /// The Playback page's `ReplayGain` explanation.
+        PlaybackReplayGainDetail => "settings.playback.replaygain_detail",
+        /// The `ReplayGain` mode choice row label.
+        PlaybackMode => "settings.playback.mode",
+        /// The `ReplayGain` Track mode choice.
+        PlaybackModeTrack => "settings.playback.mode_track",
+        /// The `ReplayGain` Album mode choice.
+        PlaybackModeAlbum => "settings.playback.mode_album",
+
+        /// The Appearance page's Theme card heading.
+        AppearanceTheme => "settings.appearance.theme",
+        /// The Appearance page's Motion card heading.
+        AppearanceMotion => "settings.appearance.motion",
+        /// The Reduce motion switch label.
+        AppearanceReduceMotion => "settings.appearance.reduce_motion",
+        /// The Reduce motion switch explanation.
+        AppearanceReduceMotionDetail => "settings.appearance.reduce_motion_detail",
+
+        /// The Advanced page's Interface card heading.
+        AdvancedInterface => "settings.advanced.interface",
+        /// The Advanced mode switch label.
+        AdvancedMode => "settings.advanced.mode",
+        /// The Advanced mode switch explanation.
+        AdvancedModeDetail => "settings.advanced.mode_detail",
+        /// The System notifications switch label.
+        AdvancedNotifications => "settings.advanced.notifications",
+        /// The System notifications switch explanation.
+        AdvancedNotificationsDetail => "settings.advanced.notifications_detail",
+        /// The Quit on close switch label.
+        AdvancedQuitOnClose => "settings.advanced.quit_on_close",
+        /// The Quit on close switch explanation.
+        AdvancedQuitOnCloseDetail => "settings.advanced.quit_on_close_detail",
+        /// The Advanced page's Thumbnail cache card heading.
+        AdvancedCache => "settings.advanced.cache",
+        /// The Cached cover thumbnails row label.
+        AdvancedCacheRow => "settings.advanced.cache_row",
+        /// The thumbnail cache explanation.
+        AdvancedCacheDetail => "settings.advanced.cache_detail",
+        /// The Clear cache action.
+        AdvancedClearCache => "settings.advanced.clear_cache",
+        /// The Advanced page's `ReplayGain` pass card heading.
+        AdvancedPass => "settings.advanced.pass",
+        /// The `ReplayGain` pass card explanation.
+        AdvancedPassBlurb => "settings.advanced.pass_blurb",
+        /// The Track values switch label.
+        AdvancedPassTrackValues => "settings.advanced.pass_track_values",
+        /// The Track values switch explanation.
+        AdvancedPassTrackValuesDetail => "settings.advanced.pass_track_values_detail",
+        /// The Album values switch label.
+        AdvancedPassAlbumValues => "settings.advanced.pass_album_values",
+        /// The Album values switch explanation.
+        AdvancedPassAlbumValuesDetail => "settings.advanced.pass_album_values_detail",
+        /// The re-measure switch label.
+        AdvancedPassForce => "settings.advanced.pass_force",
+        /// The re-measure switch explanation.
+        AdvancedPassForceDetail => "settings.advanced.pass_force_detail",
+        /// The pass-start refusal when neither value set is chosen.
+        AdvancedPassPickValues => "settings.advanced.pass_pick_values",
+
+        /// The Background load card heading.
+        LibraryLoadProfile => "settings.library.load_profile",
+        /// The Background load card explanation.
+        LibraryLoadProfileDetail => "settings.library.load_profile_detail",
+        /// The Light Background load option.
+        LibraryLoadLight => "settings.library.load_light",
+        /// The Balanced Background load option.
+        LibraryLoadBalanced => "settings.library.load_balanced",
+        /// The High Background load option.
+        LibraryLoadHigh => "settings.library.load_high",
+        /// The Full Background load option.
+        LibraryLoadFull => "settings.library.load_full",
+        /// The Library page's Library data card heading.
+        LibraryLibraryData => "settings.library.library_data",
+        /// The Rescan all folders row label.
+        LibraryRescanAllLabel => "settings.library.rescan_all_label",
+        /// The Rescan all folders row explanation.
+        LibraryRescanAllDetail => "settings.library.rescan_all_detail",
+        /// The Rescan all action.
+        LibraryRescanAllAction => "settings.library.rescan_all_action",
+        /// The Clear the library row label.
+        LibraryClearLibraryLabel => "settings.library.clear_library_label",
+        /// The Clear the library row explanation.
+        LibraryClearLibraryDetail => "settings.library.clear_library_detail",
+        /// The Clear library action.
+        LibraryClearLibraryAction => "settings.library.clear_library_action",
+        /// The Duplicate detection card heading.
+        LibraryDuplicates => "settings.library.duplicates",
+        /// The Folder path input label.
+        LibraryFolderPath => "settings.library.folder_path",
+        /// The Add folder action.
+        LibraryAddFolder => "settings.library.add_folder",
+        /// The Browse action.
+        LibraryBrowse => "settings.library.browse",
+        /// The empty Library Paths list line.
+        LibraryNoFolders => "settings.library.no_folders",
+        /// The Forgotten subsection heading.
+        LibraryForgotten => "settings.library.forgotten",
+        /// The Forgotten subsection help line.
+        LibraryForgottenHelp => "settings.library.forgotten_help",
+        /// The Rescan action on a Library Path row.
+        LibraryRescan => "settings.library.rescan",
+        /// The Clear analysis data action.
+        LibraryClearAnalysis => "settings.library.clear_analysis",
+        /// The Forget action.
+        LibraryForget => "settings.library.forget",
+        /// The Locate action.
+        LibraryLocate => "settings.library.locate",
+        /// The Diagnostics action.
+        LibraryDiagnostics => "settings.library.diagnostics",
+        /// The Remove action.
+        LibraryRemove => "settings.library.remove",
+        /// A readiness line with a failed watcher; `status` and `reason` are
+        /// arguments.
+        LibraryWatchFailed => "settings.library.watch_failed",
+        /// The Watch row label.
+        LibraryWatch => "settings.library.watch",
+        /// The Watch switch label.
+        LibraryWatchForChanges => "settings.library.watch_for_changes",
+        /// The Path Type row label.
+        LibraryPathType => "settings.library.path_type",
+        /// The advisory Path Type suggestion; `suggested` is a rendered Path
+        /// Type label.
+        LibrarySuggested => "settings.library.suggested",
+        /// The Path Type segment's accessible label; `kind` is a rendered
+        /// Path Type label.
+        LibraryPathTypeAria => "settings.library.path_type_aria",
+        /// The Diagnostics observed-volume placeholder when none was observed.
+        LibraryNoVolumeObserved => "settings.library.no_volume_observed",
+        /// A Diagnostics identity value with its value; `source` and `value`
+        /// are arguments.
+        LibraryIdentityWithValue => "settings.library.identity_with_value",
+        /// A Diagnostics identity value without a value; `source` is an
+        /// argument.
+        LibraryIdentityNone => "settings.library.identity_none",
+        /// The Diagnostics block heading; `label` names the Library Path.
+        LibraryDiagnosticsHeading => "settings.library.diagnostics_heading",
+        /// The Close diagnostics action.
+        LibraryCloseDiagnostics => "settings.library.close_diagnostics",
+        /// The Diagnostics observed-volume line; `observed` is the identity.
+        LibraryObservedVolume => "settings.library.observed_volume",
+        /// The Diagnostics identity-source line; `identity` is the rendered
+        /// identity value.
+        LibraryIdentitySource => "settings.library.identity_source",
+        /// The Diagnostics path-key line.
+        LibraryPathKey => "settings.library.path_key",
+        /// The Diagnostics and relocation path-policy line.
+        LibraryPathPolicy => "settings.library.path_policy",
+        /// The Diagnostics suggested Path Type line.
+        LibrarySuggestedPathType => "settings.library.suggested_path_type",
+        /// The Network identity input label.
+        LibraryNetworkIdentity => "settings.library.network_identity",
+        /// The Save identity action.
+        LibrarySaveIdentity => "settings.library.save_identity",
+        /// The Clear action.
+        LibraryClear => "settings.library.clear",
+        /// The Collection marker switch label and row label.
+        LibraryCollectionMarker => "settings.library.collection_marker",
+        /// The Collection marker explanation for removable volumes.
+        LibraryMarkerHelp => "settings.library.marker_help",
+        /// The Collection marker unavailable note for other path kinds.
+        LibraryMarkerUnavailable => "settings.library.marker_unavailable",
+        /// The status after saving a network identity.
+        LibrarySavedNetworkIdentity => "settings.library.saved_network_identity",
+        /// The status after clearing a network identity.
+        LibraryClearedNetworkIdentity => "settings.library.cleared_network_identity",
+        /// The status after enabling the collection marker.
+        LibraryMarkerEnabled => "settings.library.marker_enabled",
+        /// The status after disabling the collection marker.
+        LibraryMarkerDisabled => "settings.library.marker_disabled",
+        /// The empty Locate candidate list line.
+        LibraryNoMountedVolumes => "settings.library.no_mounted_volumes",
+        /// The Locate band heading; `label` names the Library Path.
+        LibraryLocateHeading => "settings.library.locate_heading",
+        /// The Locate band help line.
+        LibraryLocateHelp => "settings.library.locate_help",
+        /// The Confirm relocation control's label and text.
+        LibraryConfirmRelocation => "settings.library.confirm_relocation",
+        /// The relocation disabled reason while the worker runs.
+        LibraryRelocationInProgress => "settings.library.relocation_in_progress",
+        /// The relocation disabled reason while collisions block confirmation.
+        LibraryResolveCollisions => "settings.library.resolve_collisions",
+        /// The relocation preview heading; `label` names the Library Path.
+        LibraryRelocationPreview => "settings.library.relocation_preview",
+        /// The relocation preview old-root line.
+        LibraryOldRoot => "settings.library.old_root",
+        /// The relocation preview new-root line.
+        LibraryNewRoot => "settings.library.new_root",
+        /// The relocation preview volume-identity line.
+        LibraryVolumeIdentity => "settings.library.volume_identity",
+        /// The Confirm-disabled line; `reason` is the blocking reason.
+        LibraryConfirmDisabled => "settings.library.confirm_disabled",
+        /// The Relocation-failed line; `error` is the rendered error.
+        LibraryRelocationFailed => "settings.library.relocation_failed",
+        /// The relocation preview affected-track count label.
+        LibraryRelocationCountTracks => "settings.library.relocation_count_tracks",
+        /// The relocation preview playlist-entry count label.
+        LibraryRelocationCountPlaylistEntries => "settings.library.relocation_count_playlist_entries",
+        /// The relocation preview fingerprint count label.
+        LibraryRelocationCountFingerprints => "settings.library.relocation_count_fingerprints",
+        /// The relocation preview fidelity count label.
+        LibraryRelocationCountFidelity => "settings.library.relocation_count_fidelity",
+        /// The relocation preview duplicate-edge count label.
+        LibraryRelocationCountDuplicateEdges => "settings.library.relocation_count_duplicate_edges",
+        /// The relocation preview collisions heading.
+        LibraryRelocationCollisions => "settings.library.relocation_collisions",
+        /// The status after cancelling a relocation preview.
+        LibraryRelocationCanceled => "settings.library.relocation_canceled",
+        /// The Scans in progress row label.
+        LibraryCancelScans => "settings.library.cancel_scans",
+        /// The Scans in progress row explanation.
+        LibraryCancelScansDetail => "settings.library.cancel_scans_detail",
+        /// The Cancel scans action.
+        LibraryCancelScansAction => "settings.library.cancel_scans_action",
+        /// The Last scan row label.
+        LibraryLastScan => "settings.library.last_scan",
+        /// The Clear Library confirmation question.
+        LibraryClearConfirm => "settings.library.clear_confirm",
+        /// The typed-path refusal when the folder path is empty.
+        LibraryEnterFolderPath => "settings.library.enter_folder_path",
+        /// The Forget outcome status; `label` names the Library Path.
+        LibraryForgotStatus => "settings.library.forgot_status",
+        /// The Remove outcome status; `label` names the Library Path.
+        LibraryRemovedStatus => "settings.library.removed_status",
+        /// The fallback name for a local volume with no label.
+        LibraryVolumeLocal => "settings.library.volume_local",
+        /// The fallback name for a removable volume with no label.
+        LibraryVolumeRemovable => "settings.library.volume_removable",
+        /// The fallback name for a network volume with no label.
+        LibraryVolumeNetwork => "settings.library.volume_network",
+        /// The fallback name for an optical volume with no label.
+        LibraryVolumeOptical => "settings.library.volume_optical",
+        /// The fallback name for an unrecognized volume with no label.
+        LibraryVolumeUnknown => "settings.library.volume_unknown",
+        /// The Locate success status; `label` and `path` are arguments.
+        LibraryLocatedStatus => "settings.library.located_status",
+        /// The Locate re-enable status; `label` and `path` are arguments.
+        LibraryReenabledStatus => "settings.library.reenabled_status",
+        /// The Locate mismatch status; `path` and `label` are arguments.
+        LibraryIdentityMismatchStatus => "settings.library.identity_mismatch_status",
+        /// The Clear Library success status; `tracks` is the counted track
+        /// fragment.
+        LibraryClearedStatus => "settings.library.cleared_status",
+        /// A Locate candidate's composed line; `label`, `path`, `value` and
+        /// `source` are arguments.
+        LibraryLocateCandidateLine => "settings.library.locate_candidate_line",
+        /// The relocation collision for an occupied destination.
+        LibraryCollisionDestinationExists => "settings.library.collision.destination_exists",
+        /// The relocation collision for two sources mapping to one destination.
+        LibraryCollisionDuplicateDestination => "settings.library.collision.duplicate_destination",
+        /// The relocation collision for overlapping roots; `detail` stays the
+        /// Store's overlap description.
+        LibraryCollisionRootOverlap => "settings.library.collision.root_overlap",
+        /// The relocation collision for policy-reinterpreted spellings.
+        LibraryCollisionPolicyReinterpretation => "settings.library.collision.policy_reinterpretation",
+        /// A Library Path configuration failure: no active record matched.
+        LibraryErrorPathNotActive => "settings.library.error.path_not_active",
+        /// A Library Path configuration failure: network-only action.
+        LibraryErrorNotNetwork => "settings.library.error.not_network",
+        /// A Library Path configuration failure: removable-only action.
+        LibraryErrorNotRemovable => "settings.library.error.not_removable",
+        /// A Library Path configuration failure: no stable volume identity.
+        LibraryErrorNoStableIdentity => "settings.library.error.no_stable_identity",
+        /// A Library Path configuration failure: the mounted volume mismatched.
+        LibraryErrorIdentityMismatch => "settings.library.error.identity_mismatch",
+        /// A Library Path configuration failure: the volume is not mounted.
+        LibraryErrorNotMounted => "settings.library.error.not_mounted",
+        /// The collection-marker write failure; `detail` is opaque OS text.
+        LibraryErrorMarkerWrite => "settings.library.error.marker_write",
+        /// A relocation preview failure; `label` and `detail` are arguments.
+        LibraryRelocationErrorPreviewFailed => "settings.library.error.relocation_preview_failed",
+        /// A relocation refusal because the Library Path is no longer active.
+        LibraryRelocationErrorNotActive => "settings.library.error.relocation_not_active",
+        /// A relocation refusal because no volume is mounted at the candidate.
+        LibraryRelocationErrorNoObservedVolume => "settings.library.error.relocation_no_observed_volume",
+        /// A relocation refusal because the volume does not match the record.
+        LibraryRelocationErrorVolumeMismatch => "settings.library.error.relocation_volume_mismatch",
+        /// A relocation refusal because collisions block confirmation.
+        LibraryRelocationErrorNotConfirmable => "settings.library.error.relocation_not_confirmable",
     }
 }

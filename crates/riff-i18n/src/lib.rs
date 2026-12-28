@@ -47,6 +47,7 @@ const DICTIONARY_FILES: &[(&str, &str, &str)] = &[
     ),
     ("en", "menus", include_str!("../locales/en/menus.json")),
     ("en", "library", include_str!("../locales/en/library.json")),
+    ("en", "smart", include_str!("../locales/en/smart.json")),
     ("pl", "common", include_str!("../locales/pl/common.json")),
     ("pl", "model", include_str!("../locales/pl/model.json")),
     (
@@ -67,6 +68,7 @@ const DICTIONARY_FILES: &[(&str, &str, &str)] = &[
     ),
     ("pl", "menus", include_str!("../locales/pl/menus.json")),
     ("pl", "library", include_str!("../locales/pl/library.json")),
+    ("pl", "smart", include_str!("../locales/pl/smart.json")),
 ];
 
 /// Parse every compiled dictionary file and merge by locale.

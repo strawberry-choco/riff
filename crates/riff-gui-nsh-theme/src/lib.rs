@@ -7,7 +7,10 @@
 //! the ADR's N2 amendment records the arrangement.
 //!
 //! - [`palette`] — the 19 color slots and the four variants (dark, light,
-//!   and the two High Contrast token sets over them).
+//!   and the two High Contrast token sets over them). `Palette` construction
+//!   is confined to this crate by `strata.toml`'s `[[authority]]` rule;
+//!   other crates call [`palette::dark`], [`palette::light`],
+//!   [`palette::high_contrast`] and [`palette::of`].
 //! - [`tokens`] — the type scale, radii, spacing, motion durations, chrome
 //!   dimensions and the menu/window shadows.
 //! - [`type_roles`] — the DESIGN.md hierarchy as setters: Display,
@@ -16,7 +19,7 @@
 //! - [`motion`] — the motion tokens applied: the hover and default color
 //!   transition helpers, collapsing to zero under Reduce Motion.
 //! - [`fonts`] — the four vendored Inter weights and their asset constants.
-//! - [`icons`] — the 43 vendored glyphs with the size-and-tint API.
+//! - [`icons`] — the 44 vendored glyphs with the size-and-tint API.
 //! - [`brand`] — the riff equalizer mark shared by the titlebar and tray.
 //! - [`ring`] — the focus-ring treatment every widget paints, so a widget
 //!   reaches it without naming the shell.

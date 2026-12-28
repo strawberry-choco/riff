@@ -209,3 +209,19 @@ depends_on = ["app", "domain"]
 
 # The design system moved to `riff-gui-nsh-theme`, whose `frontend-theme`
 # layer carries the no-riff-edge contract.
+
+# `Palette` construction is confined to the theme crate: the store has one
+# authority. Any other crate that writes `Palette { .. }` or calls
+# `Palette::dark()`/`light()`/`of(..)`/`high_contrast(..)` fails the gate
+# with its file and line; dependents call the theme crate's module-level
+# constructors (`palette::dark()`, `palette::light()`, `palette::of(..)`,
+# `palette::high_contrast(..)`) instead. The rule covers the app crate
+# and, once ticket 04 extracts it, the components crate; the
+# workspace-root `riff-tests` crate is test scaffolding and is not policed.
+[[authority]]
+name = "Palette"
+type = "Palette"
+literal = true
+assoc = ["dark", "light", "high_contrast", "of"]
+allow = ["crates/riff-gui-nsh-theme/src/**"]
+crates = ["riff-gui-nsh", "riff-gui-nsh-components"]

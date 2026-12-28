@@ -40,7 +40,7 @@ pub fn install_switcher(palette: Signal<Palette>) -> Signal<bool> {
         ("mod+alt+4", Variant::HighContrastLight),
     ];
     for (keystroke, variant) in keys {
-        on_key(keystroke, move |_| palette.set(Palette::of(variant)));
+        on_key(keystroke, move |_| palette.set(palette::of(variant)));
     }
     show
 }
@@ -118,10 +118,10 @@ fn switch_button(palette: Signal<Palette>, variant: Variant) -> impl IntoElement
         .py(px(tokens::SPACE_XS))
         .px(px(tokens::SPACE_MD))
         .test_id("variant-button")
-        .on_press(move || palette.set(Palette::of(variant)))
+        .on_press(move || palette.set(palette::of(variant)))
         .bg(move || {
             let p = palette.get();
-            if p == Palette::of(variant) {
+            if p == palette::of(variant) {
                 p.surface_3
             } else {
                 p.surface_2
@@ -130,7 +130,7 @@ fn switch_button(palette: Signal<Palette>, variant: Variant) -> impl IntoElement
         .border(px(tokens::BORDER_HAIRLINE))
         .border_color(move || {
             let p = palette.get();
-            if p == Palette::of(variant) {
+            if p == palette::of(variant) {
                 p.focus_ring
             } else {
                 p.border
@@ -428,26 +428,26 @@ fn shadows_section(palette: Signal<Palette>) -> impl IntoElement {
                 .gap(px(tokens::SPACE_LG))
                 .child(shadow_box(
                     tokens::SHADOW_MENU_DARK,
-                    palette::Palette::dark().surface_2,
-                    palette::Palette::dark().ink_3,
+                    palette::dark().surface_2,
+                    palette::dark().ink_3,
                     "menu / dark",
                 ))
                 .child(shadow_box(
                     tokens::SHADOW_MENU_LIGHT,
-                    palette::Palette::light().surface_2,
-                    palette::Palette::light().ink_3,
+                    palette::light().surface_2,
+                    palette::light().ink_3,
                     "menu / light",
                 ))
                 .child(shadow_box(
                     tokens::SHADOW_WINDOW_DARK,
-                    palette::Palette::dark().surface_2,
-                    palette::Palette::dark().ink_3,
+                    palette::dark().surface_2,
+                    palette::dark().ink_3,
                     "window / dark",
                 ))
                 .child(shadow_box(
                     tokens::SHADOW_WINDOW_LIGHT,
-                    palette::Palette::light().surface_2,
-                    palette::Palette::light().ink_3,
+                    palette::light().surface_2,
+                    palette::light().ink_3,
                     "window / light",
                 )),
         )

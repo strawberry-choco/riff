@@ -333,6 +333,22 @@ fn the_variant_flags_resolve() {
     );
 }
 
+/// The module-level constructors are exactly the type's own constructors:
+/// the form other crates call because `Palette` construction is confined to
+/// this crate.
+#[test]
+fn the_module_constructors_match_the_type_constructors() {
+    assert_eq!(palette::dark(), Palette::dark());
+    assert_eq!(palette::light(), Palette::light());
+    for variant in Variant::ALL {
+        assert_eq!(palette::of(variant), Palette::of(variant));
+        assert_eq!(
+            palette::high_contrast(&palette::of(variant)),
+            Palette::of(variant).high_contrast()
+        );
+    }
+}
+
 /// The token scale, pinned to the plan's and the egui store's values: a
 /// retune happens in both crates deliberately, not by one drifting.
 #[test]

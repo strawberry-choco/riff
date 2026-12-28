@@ -560,7 +560,7 @@ impl UiState {
             list_total: signal(0),
             list_revision: signal(0),
             settings: signal(SettingsSnapshot::default()),
-            palette: signal(Palette::dark()),
+            palette: signal(riff_gui_nsh_theme::palette::dark()),
             notices: signal(Vec::new()),
             toasts: signal(Vec::new()),
             covers: signal(0),

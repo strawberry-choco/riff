@@ -951,7 +951,7 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
                     outcome.relocation_preview = Some(None);
                     outcome.relocation_pending = Some(None);
                     outcome.clear_locate = true;
-                    outcome.settings_status = Some(error.to_string());
+                    outcome.settings_status = Some(crate::model::relocation_error_text(&error));
                 }
             }
             RelocationOutcome::Confirmed { draft, result: _ } => {
@@ -970,7 +970,8 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
                 let pending = state.library_relocation_pending.get_untracked();
                 if matches!(pending, Some(RelocationPending::Confirm)) {
                     outcome.relocation_preview = Some(Some(
-                        crate::model::RelocationDraftView::new(draft).with_error(error.to_string()),
+                        crate::model::RelocationDraftView::new(draft)
+                            .with_error(crate::model::relocation_error_text(&error)),
                     ));
                     outcome.relocation_pending = Some(None);
                 }

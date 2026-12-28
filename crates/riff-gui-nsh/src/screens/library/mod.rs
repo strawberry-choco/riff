@@ -8,7 +8,6 @@ use riff_backend::domain::messages::LibraryKey;
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
-use crate::i18n::tr;
 use crate::theme::tokens;
 
 pub mod browse;
@@ -30,7 +29,7 @@ pub(crate) fn add_music_folder(model: Stored<UiModel>, state: UiState) -> AnyEle
     crate::screens::settings::primary_row(
         state,
         "empty-add-music-folder",
-        tr(LibraryKey::AddMusicFolder),
+        LibraryKey::AddMusicFolder,
         move || crate::platform::library_paths::pick_folders(model, state),
     )
     .into_element()
@@ -42,7 +41,7 @@ pub(crate) fn open_library_settings(model: Stored<UiModel>, state: UiState) -> A
     crate::screens::settings::action_row(
         state,
         "empty-open-library-settings",
-        tr(LibraryKey::OpenLibrarySettings),
+        LibraryKey::OpenLibrarySettings,
         move || crate::screens::settings::open_library(model, state),
     )
     .into_element()

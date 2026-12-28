@@ -18,6 +18,7 @@
 use riff_backend::app::store::{SmartPlaylistTree, UnreadableRule};
 use riff_backend::domain::PlaylistId;
 use riff_backend::domain::field_catalog::ValueWidget;
+use riff_backend::domain::messages::SmartKey;
 use riff_backend::domain::{
     Combine, Comparison, MatchableField, RootBox, Rule, RuleBox, RuleChild, RuleValue,
 };
@@ -26,10 +27,9 @@ use riff_backend::domain::{ValueType, field_catalog};
 use crate::screens::smart_playlists::date_picker;
 
 /// The words an unreadable row wears, the egui editor's copy.
-pub const UNREADABLE_ROW_WORDS: &str = "riff can't understand this rule";
+pub const UNREADABLE_ROW_WORDS: SmartKey = SmartKey::RulesUnreadableRowWords;
 /// Why Save refuses while one is in the tree.
-pub const UNREADABLE_BLOCK_REASON: &str =
-    "riff can't understand this rule — delete the row to save the list";
+pub const UNREADABLE_BLOCK_REASON: SmartKey = SmartKey::RulesUnreadableBlockReason;
 
 /// The depth cap the editor's group control honors (the egui
 /// `MAX_RULE_BOX_LEVELS`).
@@ -40,14 +40,16 @@ pub const MAX_RULE_BOX_LEVELS: usize = 7;
 pub const PICKER_LIMIT: usize = 50;
 
 /// A row whose value is blank or not yet entered.
-pub const NEEDS_A_VALUE: &str = "this rule needs a value";
+pub const NEEDS_A_VALUE: SmartKey = SmartKey::RulesNeedsValue;
 /// A row no field has been chosen for yet.
-pub const NEEDS_A_FIELD: &str = "this rule needs a field";
+pub const NEEDS_A_FIELD: SmartKey = SmartKey::RulesNeedsField;
 /// A row whose value cannot be read as its field's kind.
-pub const UNREADABLE_VALUE: &str = "this rule's value can't be read as this field's kind";
+pub const UNREADABLE_VALUE: SmartKey = SmartKey::RulesUnreadableValue;
 /// A row whose comparison the field does not permit (only reachable from a
 /// hand-edited draft; a field change resets it).
-pub const NEEDS_A_COMPARISON: &str = "this rule needs a comparison";
+pub const NEEDS_A_COMPARISON: SmartKey = SmartKey::RulesNeedsComparison;
+/// Why Save refuses a draft that holds no rules at all.
+pub const ADD_RULE_TO_SAVE: SmartKey = SmartKey::RulesAddRuleToSave;
 
 /// One rule row's value half, held as the buffers the catalog's widget ideas
 /// call for. Typed text stays text until it is committed, so a half-typed
@@ -142,19 +144,19 @@ impl RuleValueDraft {
         &self,
         field: MatchableField,
         comparison: Comparison,
-    ) -> Result<Option<RuleValue>, String> {
+    ) -> Result<Option<RuleValue>, SmartKey> {
         let widgets = field_catalog::spec(field).value_widgets(comparison);
         if widgets.is_empty() {
             return Ok(None);
         }
         match self {
-            Self::NoValue => Err(NEEDS_A_VALUE.to_owned()),
+            Self::NoValue => Err(NEEDS_A_VALUE),
             Self::Text(text) => {
                 // Absent text and empty text are the same absence everywhere
                 // else in riff. The text itself is never trimmed: a Rule tests
                 // the tag, and the tag is what the listener typed.
                 if text.trim().is_empty() {
-                    Err(NEEDS_A_VALUE.to_owned())
+                    Err(NEEDS_A_VALUE)
                 } else {
                     Ok(Some(RuleValue::Text(text.clone())))
                 }
@@ -162,20 +164,20 @@ impl RuleValueDraft {
             Self::Number(text) => {
                 let text = text.trim();
                 if text.is_empty() {
-                    return Err(NEEDS_A_VALUE.to_owned());
+                    return Err(NEEDS_A_VALUE);
                 }
                 text.parse::<i64>()
                     .map(|number| Some(RuleValue::Number(number)))
-                    .map_err(|_| UNREADABLE_VALUE.to_owned())
+                    .map_err(|_| UNREADABLE_VALUE)
             }
             Self::Days(text) => {
                 let text = text.trim();
                 if text.is_empty() {
-                    return Err(NEEDS_A_VALUE.to_owned());
+                    return Err(NEEDS_A_VALUE);
                 }
                 text.parse::<u32>()
                     .map(|days| Some(RuleValue::Days(days)))
-                    .map_err(|_| UNREADABLE_VALUE.to_owned())
+                    .map_err(|_| UNREADABLE_VALUE)
             }
             Self::Duration {
                 hours,
@@ -193,13 +195,13 @@ impl RuleValueDraft {
                     date_picker::Boxed::Parsed(millis) => {
                         Ok(Some(RuleValue::DurationMillis(millis)))
                     }
-                    date_picker::Boxed::Empty => Err(NEEDS_A_VALUE.to_owned()),
-                    date_picker::Boxed::Invalid => Err(UNREADABLE_VALUE.to_owned()),
+                    date_picker::Boxed::Empty => Err(NEEDS_A_VALUE),
+                    date_picker::Boxed::Invalid => Err(UNREADABLE_VALUE),
                 }
             }
             Self::DateTime(at) => at
                 .map(|at| Some(RuleValue::DateTime(at)))
-                .ok_or_else(|| NEEDS_A_VALUE.to_owned()),
+                .ok_or(NEEDS_A_VALUE),
             Self::YesNo(yes) => Ok(Some(RuleValue::YesNo(*yes))),
         }
     }
@@ -276,7 +278,7 @@ impl RuleDraft {
     }
 
     /// The answer the live buffers spell.
-    pub fn value(&self) -> Result<Option<RuleValue>, String> {
+    pub fn value(&self) -> Result<Option<RuleValue>, SmartKey> {
         if !self.field_chosen {
             return Ok(None);
         }
@@ -564,8 +566,8 @@ pub struct RuleProblem {
     pub path: Vec<usize>,
     /// The row's index in that box's interleaved sibling list.
     pub index: usize,
-    /// The sentence, ready to paint.
-    pub reason: String,
+    /// The key whose sentence is ready to paint.
+    pub reason: SmartKey,
 }
 
 impl RuleProblem {
@@ -578,15 +580,11 @@ impl RuleProblem {
 
 /// The problem at `path`/`index`, if the last Save named one.
 #[must_use]
-pub fn problem_at<'a>(
-    problems: &'a [RuleProblem],
-    path: &[usize],
-    index: usize,
-) -> Option<&'a str> {
+pub fn problem_at(problems: &[RuleProblem], path: &[usize], index: usize) -> Option<SmartKey> {
     problems
         .iter()
         .find(|problem| problem.at(path, index))
-        .map(|problem| problem.reason.as_str())
+        .map(|problem| problem.reason)
 }
 
 /// Which answer each Rule row is spelled from.
@@ -666,13 +664,13 @@ impl SmartDraft {
 
     /// The save gate: the rows' own sentences first, then the empty tree.
     /// `Ok` carries the storable tree.
-    pub fn to_tree(&self) -> Result<RootBox, Vec<String>> {
+    pub fn to_tree(&self) -> Result<RootBox, Vec<SmartKey>> {
         self.spell(Source::Live)
     }
 
     /// The tree the live count counts — each row from its committed answer —
     /// or the sentences saying why there is no count to show.
-    pub fn committed_tree(&self) -> Result<RootBox, Vec<String>> {
+    pub fn committed_tree(&self) -> Result<RootBox, Vec<SmartKey>> {
         self.spell(Source::Committed)
     }
 
@@ -684,12 +682,13 @@ impl SmartDraft {
 
     /// The one spelling walk behind [`Self::to_tree`] and
     /// [`Self::committed_tree`].
-    fn spell(&self, source: Source) -> Result<RootBox, Vec<String>> {
+    fn spell(&self, source: Source) -> Result<RootBox, Vec<SmartKey>> {
         let mut problems = Vec::new();
         let root = build_box(&self.root, &mut Vec::new(), source, &mut problems);
-        let mut reasons: Vec<String> = problems.into_iter().map(|problem| problem.reason).collect();
+        let mut reasons: Vec<SmartKey> =
+            problems.into_iter().map(|problem| problem.reason).collect();
         if self.rule_count() == 0 {
-            reasons.push("Add a rule to save this list.".to_owned());
+            reasons.push(ADD_RULE_TO_SAVE);
         }
         if reasons.is_empty() {
             Ok(RootBox::new(root))
@@ -730,7 +729,7 @@ fn build_box(
             ChildDraft::Unreadable(_) => problems.push(RuleProblem {
                 path: path.clone(),
                 index,
-                reason: UNREADABLE_BLOCK_REASON.to_owned(),
+                reason: UNREADABLE_BLOCK_REASON,
             }),
         }
     }
@@ -745,7 +744,7 @@ fn build_rule(
     source: Source,
     problems: &mut Vec<RuleProblem>,
 ) -> Option<Rule> {
-    let push = |problems: &mut Vec<RuleProblem>, reason: String| {
+    let push = |problems: &mut Vec<RuleProblem>, reason: SmartKey| {
         problems.push(RuleProblem {
             path: path.to_vec(),
             index,
@@ -753,11 +752,11 @@ fn build_rule(
         });
     };
     if !draft.field_chosen {
-        push(problems, NEEDS_A_FIELD.to_owned());
+        push(problems, NEEDS_A_FIELD);
         return None;
     }
     if !field_catalog::spec(draft.field).permits(draft.comparison) {
-        push(problems, NEEDS_A_COMPARISON.to_owned());
+        push(problems, NEEDS_A_COMPARISON);
         return None;
     }
     let value = match source {
@@ -774,7 +773,7 @@ fn build_rule(
             } else if let Some(value) = draft.committed.as_ref() {
                 Some(value.clone())
             } else {
-                push(problems, NEEDS_A_VALUE.to_owned());
+                push(problems, NEEDS_A_VALUE);
                 return None;
             }
         }
@@ -784,7 +783,7 @@ fn build_rule(
     if rule.is_fully_formed() {
         Some(rule)
     } else {
-        push(problems, UNREADABLE_VALUE.to_owned());
+        push(problems, UNREADABLE_VALUE);
         None
     }
 }
@@ -792,35 +791,35 @@ fn build_rule(
 /// A comparison's display word — the egui editor's copy, `is not missing`
 /// included even though it is not a stored operator.
 #[must_use]
-pub fn comparison_label(comparison: Comparison) -> &'static str {
+pub fn comparison_label(comparison: Comparison) -> SmartKey {
     match comparison {
-        Comparison::Is => "is",
-        Comparison::Contains => "contains",
-        Comparison::GreaterThan => "is greater than",
-        Comparison::LessThan => "is less than",
-        Comparison::EqualTo => "is equal to",
-        Comparison::InLast => "in the last",
-        Comparison::Before => "is before",
-        Comparison::After => "is after",
-        Comparison::IsMissing => "is missing",
+        Comparison::Is => SmartKey::ComparisonIs,
+        Comparison::Contains => SmartKey::ComparisonContains,
+        Comparison::GreaterThan => SmartKey::ComparisonGreaterThan,
+        Comparison::LessThan => SmartKey::ComparisonLessThan,
+        Comparison::EqualTo => SmartKey::ComparisonEqualTo,
+        Comparison::InLast => SmartKey::ComparisonInLast,
+        Comparison::Before => SmartKey::ComparisonBefore,
+        Comparison::After => SmartKey::ComparisonAfter,
+        Comparison::IsMissing => SmartKey::ComparisonIsMissing,
     }
 }
 
 /// A combine word's one-word label, inside the root box's sentence.
 #[must_use]
-pub fn combine_label(combine: Combine) -> &'static str {
+pub fn combine_label(combine: Combine) -> SmartKey {
     match combine {
-        Combine::All => "all",
-        Combine::Any => "any",
+        Combine::All => SmartKey::CombineAll,
+        Combine::Any => SmartKey::CombineAny,
     }
 }
 
 /// The same choice spelled out as the clause it is — a nested box's header.
 #[must_use]
-pub fn combine_phrase(combine: Combine) -> &'static str {
+pub fn combine_phrase(combine: Combine) -> SmartKey {
     match combine {
-        Combine::All => "all of the following are true",
-        Combine::Any => "any of the following are true",
+        Combine::All => SmartKey::CombinePhraseAll,
+        Combine::Any => SmartKey::CombinePhraseAny,
     }
 }
 
@@ -861,8 +860,8 @@ mod tests {
     #[test]
     fn an_unchosen_row_needs_a_field() {
         let draft = SmartDraft::new();
-        assert_eq!(draft.to_tree(), Err(vec![NEEDS_A_FIELD.to_owned()]));
-        assert_eq!(draft.committed_tree(), Err(vec![NEEDS_A_FIELD.to_owned()]));
+        assert_eq!(draft.to_tree(), Err(vec![NEEDS_A_FIELD]));
+        assert_eq!(draft.committed_tree(), Err(vec![NEEDS_A_FIELD]));
         assert_eq!(draft.problems()[0].reason, NEEDS_A_FIELD);
         assert_eq!(draft.committed_problems()[0].reason, NEEDS_A_FIELD);
     }
@@ -877,7 +876,7 @@ mod tests {
         row.choose_field(MatchableField::Artist);
         assert!(row.field_chosen);
         assert!(row.value_widgets().contains(&ValueWidget::Text));
-        assert_eq!(row.value(), Err(NEEDS_A_VALUE.to_owned()));
+        assert_eq!(row.value(), Err(NEEDS_A_VALUE));
         row.value = RuleValueDraft::Text("Björk".to_owned());
         assert_eq!(row.value(), Ok(Some(RuleValue::Text("Björk".to_owned()))));
 
@@ -1052,7 +1051,7 @@ mod tests {
                 MatchableField::Artist,
                 Comparison::Is,
             );
-            assert_eq!(draft.value(), Err(NEEDS_A_VALUE.to_owned()));
+            assert_eq!(draft.value(), Err(NEEDS_A_VALUE));
         }
         let mut draft = SmartDraft::new();
         draft.root.children = vec![ChildDraft::Rule(a_draft(
@@ -1060,7 +1059,7 @@ mod tests {
             MatchableField::Artist,
             Comparison::Is,
         ))];
-        assert_eq!(draft.to_tree(), Err(vec![NEEDS_A_VALUE.to_owned()]));
+        assert_eq!(draft.to_tree(), Err(vec![NEEDS_A_VALUE]));
     }
 
     #[test]
@@ -1136,7 +1135,7 @@ mod tests {
         }
         assert_eq!(
             draft.committed_tree().expect_err("no commit yet"),
-            vec![NEEDS_A_VALUE.to_owned()]
+            vec![NEEDS_A_VALUE]
         );
         let live = draft.to_tree().expect("the live buffers are whole");
         assert_eq!(live.rule_count(), 1);
@@ -1203,7 +1202,7 @@ mod tests {
             row.value = RuleValueDraft::Number("not a year".to_owned());
         }
         let reasons = draft.to_tree().expect_err("an unreadable value blocks");
-        assert_eq!(reasons, vec![UNREADABLE_VALUE.to_owned()]);
+        assert_eq!(reasons, vec![UNREADABLE_VALUE]);
     }
 
     #[test]
@@ -1469,10 +1468,7 @@ mod tests {
         ];
 
         assert_eq!(draft.rule_count(), 1);
-        assert_eq!(
-            draft.to_tree().unwrap_err(),
-            vec![UNREADABLE_BLOCK_REASON.to_owned()]
-        );
+        assert_eq!(draft.to_tree().unwrap_err(), vec![UNREADABLE_BLOCK_REASON]);
     }
 
     #[test]
@@ -1558,7 +1554,7 @@ mod tests {
             "a number cannot survive as a duration"
         );
         assert_eq!(row.committed, None);
-        assert_eq!(row.value(), Err(NEEDS_A_VALUE.to_owned()));
+        assert_eq!(row.value(), Err(NEEDS_A_VALUE));
     }
 
     #[test]
@@ -1618,7 +1614,7 @@ mod tests {
         row.settle();
         assert_eq!(
             draft.committed_tree().unwrap_err(),
-            vec![NEEDS_A_VALUE.to_owned()],
+            vec![NEEDS_A_VALUE],
             "a keystroke lands in the buffer only"
         );
         assert_eq!(
@@ -1649,9 +1645,9 @@ mod tests {
         row.value = RuleValueDraft::Number("  1975 ".to_owned());
         assert_eq!(row.value(), Ok(Some(RuleValue::Number(1975))));
         row.value = RuleValueDraft::Number("1975a".to_owned());
-        assert_eq!(row.value(), Err(UNREADABLE_VALUE.to_owned()));
+        assert_eq!(row.value(), Err(UNREADABLE_VALUE));
         row.value = RuleValueDraft::Number("   ".to_owned());
-        assert_eq!(row.value(), Err(NEEDS_A_VALUE.to_owned()));
+        assert_eq!(row.value(), Err(NEEDS_A_VALUE));
     }
 
     #[test]
@@ -1677,7 +1673,7 @@ mod tests {
             } else {
                 UNREADABLE_VALUE
             };
-            assert_eq!(row.value(), Err(expected.to_owned()), "{text:?}");
+            assert_eq!(row.value(), Err(expected), "{text:?}");
         }
     }
 
@@ -1714,21 +1710,21 @@ mod tests {
             seconds: "1.0005".to_owned(),
             exact_millis: None,
         };
-        assert_eq!(row.value(), Err(UNREADABLE_VALUE.to_owned()));
+        assert_eq!(row.value(), Err(UNREADABLE_VALUE));
         row.value = RuleValueDraft::Duration {
             hours: "0".to_owned(),
             minutes: "0".to_owned(),
             seconds: "3.456".to_owned(),
             exact_millis: None,
         };
-        assert_eq!(row.value(), Err(UNREADABLE_VALUE.to_owned()));
+        assert_eq!(row.value(), Err(UNREADABLE_VALUE));
         row.value = RuleValueDraft::Duration {
             hours: String::new(),
             minutes: String::new(),
             seconds: String::new(),
             exact_millis: None,
         };
-        assert_eq!(row.value(), Err(NEEDS_A_VALUE.to_owned()));
+        assert_eq!(row.value(), Err(NEEDS_A_VALUE));
     }
 
     #[test]
@@ -1768,7 +1764,7 @@ mod tests {
         assert_eq!(problems[1].reason, UNREADABLE_BLOCK_REASON);
         assert_eq!(
             draft.to_tree().unwrap_err(),
-            vec![NEEDS_A_FIELD.to_owned(), UNREADABLE_BLOCK_REASON.to_owned()],
+            vec![NEEDS_A_FIELD, UNREADABLE_BLOCK_REASON],
             "Save reports the rows in the order the listener sees them"
         );
     }
@@ -1782,14 +1778,8 @@ mod tests {
         };
 
         assert!(draft.problems().is_empty(), "there is no row to blame");
-        assert_eq!(
-            draft.to_tree(),
-            Err(vec!["Add a rule to save this list.".to_owned()])
-        );
-        assert_eq!(
-            draft.committed_tree(),
-            Err(vec!["Add a rule to save this list.".to_owned()])
-        );
+        assert_eq!(draft.to_tree(), Err(vec![ADD_RULE_TO_SAVE]));
+        assert_eq!(draft.committed_tree(), Err(vec![ADD_RULE_TO_SAVE]));
     }
 
     #[test]

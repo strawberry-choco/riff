@@ -25,17 +25,18 @@ use nsh_base::{
 use nsh_core::prelude::*;
 use riff_backend::app::store::{SmartPlaylistTree, UnreadableRule};
 use riff_backend::domain::field_catalog::{ValueWidget, spec};
-use riff_backend::domain::messages::ModelKey;
+use riff_backend::domain::messages::{Key, LibraryKey, ModelKey, ShellKey, SmartKey};
 use riff_backend::domain::{CivilDateTime, Combine, Comparison, MatchableField, RuleValue};
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
 use crate::components::button::{self, Density, Weight};
 use crate::components::{POPUP_CLASS, POPUP_LIST_CLASS};
+use crate::i18n::{error_text, tr, tr_plural};
 use crate::screens::smart_playlists::date_picker as dates;
 use crate::screens::smart_playlists::rules::{
-    self, BoxDraft, ChildDraft, MAX_RULE_BOX_LEVELS, PICKER_LIMIT, RuleDraft, RuleProblem,
-    RuleValueDraft, SmartDraft, UNREADABLE_ROW_WORDS, problem_at,
+    self, ADD_RULE_TO_SAVE, BoxDraft, ChildDraft, MAX_RULE_BOX_LEVELS, PICKER_LIMIT, RuleDraft,
+    RuleProblem, RuleValueDraft, SmartDraft, UNREADABLE_ROW_WORDS, problem_at,
 };
 use crate::theme::icons::{Icon, icon};
 use crate::theme::motion::MotionWash;
@@ -84,9 +85,7 @@ pub fn edit_list(model: Stored<UiModel>, state: UiState, id: riff_backend::domai
         .map_or_else(|| id.0.clone(), |row| row.name.clone());
     let tree = model.with(|m| m.rt.session_views.custom_list_tree(&id).ok().flatten());
     let Some(tree) = tree else {
-        state
-            .smart_status
-            .set(Some("This list could not be read".to_owned()));
+        state.smart_status.set(Some(tr(SmartKey::EditorReadFailed)));
         return;
     };
     let draft = SmartDraft::of_list(id, name.clone(), &tree);
@@ -190,7 +189,7 @@ fn header(state: UiState) -> impl IntoElement {
         .py(px(tokens::SPACE_MD))
         .test_id("smart-editor-header")
         .child(
-            text("Smart Playlists")
+            text(tr(SmartKey::EditorTitle))
                 .role_headline()
                 .text_color(move || palette.get().ink),
         )
@@ -198,8 +197,8 @@ fn header(state: UiState) -> impl IntoElement {
         .child(button::text(
             palette,
             "smart-back",
-            "Back to the lists",
-            "Back",
+            tr(SmartKey::EditorBackAria),
+            tr(SmartKey::EditorBack),
             Weight::Secondary,
             Density::Compact,
             move || back(state),
@@ -233,9 +232,9 @@ fn name_band(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                             });
                         })
                         .auto_focus(true)
-                        .placeholder("Name this playlist")
+                        .placeholder(tr(SmartKey::EditorNamePlaceholder))
                         .test_id("smart-name")
-                        .label("Playlist name")
+                        .label(tr(ShellKey::SidebarPlaylistName))
                         .role_body()
                         .flex_1()
                         .max_w(px(tokens::EDITOR_NAME_W))
@@ -270,7 +269,7 @@ fn count_line(model: Stored<UiModel>, state: UiState) -> AnyElement {
             None => String::new(),
             Some(draft) => match draft.committed_tree() {
                 Ok(tree) => count_of(model, tree),
-                Err(reasons) => reasons.first().cloned().unwrap_or_default(),
+                Err(reasons) => reasons.first().map(|key| tr(*key)).unwrap_or_default(),
             },
         };
         text(line)
@@ -288,8 +287,7 @@ fn count_of(model: Stored<UiModel>, tree: riff_backend::domain::RootBox) -> Stri
         m.rt.session_views
             .custom_list_match_count(&SmartPlaylistTree::new(tree))
     }) {
-        Ok(1) => "1 song".to_owned(),
-        Ok(total) => format!("{total} songs"),
+        Ok(total) => tr_plural(SmartKey::CountSongs, total as u64, &[]),
         Err(degraded) => degraded.reason,
     }
 }
@@ -359,9 +357,9 @@ fn box_line(state: UiState, draft: &BoxDraft, path: &[usize], slot: Option<usize
             .flex_row()
             .items_center()
             .gap(px(tokens::SPACE_XS))
-            .child(sentence(palette, "Match songs where"))
+            .child(sentence(palette, SmartKey::EditorMatchWhere))
             .child(combine_select(state, path, draft.combine, false))
-            .child(sentence(palette, "of the following are true"))
+            .child(sentence(palette, SmartKey::EditorOfFollowingTrue))
             .into_element();
     };
     let remove_path = path.to_vec();
@@ -374,7 +372,7 @@ fn box_line(state: UiState, draft: &BoxDraft, path: &[usize], slot: Option<usize
         .child(icon_button(
             palette,
             "smart-remove-group",
-            "Remove group",
+            SmartKey::EditorRemoveGroup,
             Icon::Trash,
             move || remove_child(state, &remove_path, at),
         ))
@@ -390,23 +388,23 @@ fn combine_select(
 ) -> impl IntoElement {
     let palette = state.palette;
     let label = if phrase {
-        rules::combine_phrase(combine)
+        tr(rules::combine_phrase(combine))
     } else {
-        rules::combine_label(combine)
+        tr(rules::combine_label(combine))
     };
     let path = path.to_vec();
     select()
         .items(vec![
-            SelectItem::new("all", rules::combine_phrase(Combine::All)),
-            SelectItem::new("any", rules::combine_phrase(Combine::Any)),
+            SelectItem::new("all", tr(rules::combine_phrase(Combine::All))),
+            SelectItem::new("any", tr(rules::combine_phrase(Combine::Any))),
         ])
         .value(SelectValue::Controlled(Some(SharedString::from(
             combine.stored_id(),
         ))))
-        .accessibility_label("Combine")
+        .accessibility_label(tr(SmartKey::EditorCombineAria))
         .popup_class(POPUP_CLASS)
         .list_class(POPUP_LIST_CLASS)
-        .trigger(chip(palette, label.to_owned(), "smart-combine"))
+        .trigger(chip(palette, label, "smart-combine"))
         .on_change(move |value: &Option<SharedString>| {
             let Some(combine) = value.as_deref().and_then(Combine::from_stored_id) else {
                 return;
@@ -455,7 +453,7 @@ fn rule_row(
             if rule.comparison != Comparison::IsMissing {
                 line = line
                     .child(
-                        text("Not")
+                        text(tr(SmartKey::EditorNot))
                             .role_label()
                             .text_color(move || palette.get().ink_2),
                     )
@@ -469,13 +467,13 @@ fn rule_row(
         .child(icon_button(
             palette,
             "smart-rule-remove",
-            "Remove rule",
+            SmartKey::EditorRemoveRule,
             Icon::Trash,
             move || remove_child(state, &remove_path, at),
         ));
     let mut cell = view().flex_col().gap(px(tokens::SPACE_XS)).child(line);
     if let Some(reason) = problem_at(problems, path, at) {
-        let reason = reason.to_owned();
+        let reason = tr(reason);
         cell = cell.child(
             text(reason)
                 .role_label()
@@ -494,10 +492,13 @@ fn field_select(state: UiState, rule: &RuleDraft, path: &[usize], at: usize) -> 
     let path = path.to_vec();
     let items: Vec<SelectItem> = MatchableField::ALL
         .iter()
-        .map(|field| SelectItem::new(field.stored_id(), spec(*field).display_name()))
+        .map(|field| SelectItem::new(field.stored_id(), tr(spec(*field).display_name_key())))
         .collect();
     let value = SelectValue::Controlled(chosen.map(|field| SharedString::from(field.stored_id())));
-    let label = chosen.map_or("Choose a field", |field| spec(field).display_name());
+    let label = chosen.map_or_else(
+        || tr(SmartKey::EditorChooseField),
+        |field| tr(spec(field).display_name_key()),
+    );
     // The select's own box is pinned to the chip's measured width, and a
     // little dead space follows both. A press aimed at the control beside the
     // chip (the Boolean choice, the comparison) therefore cannot land on the
@@ -509,21 +510,19 @@ fn field_select(state: UiState, rule: &RuleDraft, path: &[usize], at: usize) -> 
             .items(items)
             .value(value)
             .searchable(true)
-            .search_placeholder("Search fields")
-            .search_accessibility_label("Search fields")
+            .search_placeholder(tr(SmartKey::EditorSearchFields))
+            .search_accessibility_label(tr(SmartKey::EditorSearchFields))
             .search_test_id("smart-field-search")
-            .accessibility_label("Field")
+            .accessibility_label(tr(SmartKey::EditorFieldAria))
             .popup_class(POPUP_CLASS)
             .list_class(POPUP_LIST_CLASS)
-            .trigger(
-                chip(palette, label.to_owned(), "smart-rule-field").on_layout(
-                    move |frame: &Bounds<Points>| {
-                        if measured.get_untracked().is_none() && frame.size.width.0 > 0.0 {
-                            measured.set(Some(frame.size.width.0));
-                        }
-                    },
-                ),
-            )
+            .trigger(chip(palette, label, "smart-rule-field").on_layout(
+                move |frame: &Bounds<Points>| {
+                    if measured.get_untracked().is_none() && frame.size.width.0 > 0.0 {
+                        measured.set(Some(frame.size.width.0));
+                    }
+                },
+            ))
             .w(move || {
                 chip_width
                     .get()
@@ -561,11 +560,11 @@ fn comparison_select(
             select()
                 .items(Vec::new())
                 .disabled(true)
-                .accessibility_label("Comparison")
+                .accessibility_label(tr(SmartKey::EditorComparisonAria))
                 .trigger(
                     chip(
                         palette,
-                        "Choose a comparison".to_owned(),
+                        tr(SmartKey::EditorChooseComparison),
                         "smart-rule-comparison",
                     )
                     .on_layout(move |frame: &Bounds<Points>| {
@@ -586,11 +585,17 @@ fn comparison_select(
         .comparisons()
         .iter()
         .map(|comparison| {
-            SelectItem::new(comparison.stored_id(), rules::comparison_label(*comparison))
+            SelectItem::new(
+                comparison.stored_id(),
+                tr(rules::comparison_label(*comparison)),
+            )
         })
         .collect();
     if row.can_be_absent() {
-        items.push(SelectItem::new("is_not_missing", "is not missing"));
+        items.push(SelectItem::new(
+            "is_not_missing",
+            tr(SmartKey::ComparisonIsNotMissing),
+        ));
     }
     let current = if rule.comparison == Comparison::IsMissing && rule.negated {
         "is_not_missing"
@@ -602,16 +607,16 @@ fn comparison_select(
         select()
             .items(items)
             .value(SelectValue::Controlled(Some(SharedString::from(current))))
-            .accessibility_label("Comparison")
+            .accessibility_label(tr(SmartKey::EditorComparisonAria))
             .popup_class(POPUP_CLASS)
             .list_class(POPUP_LIST_CLASS)
             .trigger(
                 chip(
                     palette,
                     if current == "is_not_missing" {
-                        "is not missing".to_owned()
+                        tr(SmartKey::ComparisonIsNotMissing)
                     } else {
-                        rules::comparison_label(rule.comparison).to_owned()
+                        tr(rules::comparison_label(rule.comparison))
                     },
                     "smart-rule-comparison",
                 )
@@ -679,14 +684,14 @@ fn bool_control(state: UiState, rule: &RuleDraft, path: &[usize], at: usize) -> 
         .child(bool_choice(
             palette,
             "smart-rule-bool-no",
-            "No",
+            SmartKey::EditorNo,
             chosen == Some(false),
             move || commit_value(state, &no_path, at, RuleValue::YesNo(false)),
         ))
         .child(bool_choice(
             palette,
             "smart-rule-bool-yes",
-            "Yes",
+            SmartKey::EditorYes,
             chosen == Some(true),
             move || commit_value(state, &yes_path, at, RuleValue::YesNo(true)),
         ))
@@ -697,14 +702,15 @@ fn bool_control(state: UiState, rule: &RuleDraft, path: &[usize], at: usize) -> 
 fn bool_choice(
     palette: Signal<Palette>,
     id: &'static str,
-    label: &'static str,
+    label: impl Into<Key>,
     active: bool,
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
+    let label = tr(label);
     view()
         .on_press(on_press)
         .test_id(id)
-        .label(label)
+        .label(label.clone())
         .px(px(tokens::SPACE_MD))
         .py(px(tokens::SPACE_XS))
         .rounded(px(tokens::RADIUS_XS))
@@ -747,7 +753,7 @@ fn not_switch(state: UiState, rule: &RuleDraft, path: &[usize], at: usize) -> im
     crate::screens::settings::switch(
         state,
         Cow::Owned(id),
-        "Not",
+        SmartKey::EditorNot,
         move || negated,
         move |on| {
             edit_rule(state, &path, at, |rule| rule.set_negated(on));
@@ -789,9 +795,9 @@ fn value_control(
             _ => (String::new(), String::new(), String::new()),
         };
         for (slot, part, initial, hint) in [
-            (Slot::Hours, "h", hours, "hh"),
-            (Slot::Minutes, "m", minutes, "mm"),
-            (Slot::Seconds, "s", seconds, "ss"),
+            (Slot::Hours, "h", hours, SmartKey::EditorHoursHint),
+            (Slot::Minutes, "m", minutes, SmartKey::EditorMinutesHint),
+            (Slot::Seconds, "s", seconds, SmartKey::EditorSecondsHint),
         ] {
             row = row.child(value_input(
                 state,
@@ -813,7 +819,7 @@ fn value_control(
             state,
             format!("smart-rule-{}-days", slot_key(path, at)),
             &initial,
-            "days",
+            SmartKey::EditorDays,
             number_width(),
             buffer_writer(state, path, at, Slot::Days),
             Rc::clone(&commit),
@@ -831,7 +837,7 @@ fn value_control(
             state,
             format!("smart-rule-{}-value", slot_key(path, at)),
             &initial,
-            "0",
+            SmartKey::EditorNumberPlaceholder,
             number_width(),
             buffer_writer(state, path, at, Slot::Number),
             Rc::clone(&commit),
@@ -845,7 +851,7 @@ fn value_control(
             state,
             format!("smart-rule-{}-value", slot_key(path, at)),
             &initial,
-            "value",
+            SmartKey::EditorValuePlaceholder,
             value_width(),
             false,
             buffer_writer(state, path, at, Slot::Text),
@@ -877,13 +883,14 @@ fn value_input(
     state: UiState,
     id: String,
     initial: &str,
-    hint: &'static str,
+    hint: impl Into<Key>,
     width: f32,
     digits_only: bool,
     write: impl Fn(&str) + 'static,
     commit: Rc<dyn Fn()>,
 ) -> impl IntoElement {
     let palette = state.palette;
+    let hint = tr(hint);
     let value = signal(initial.to_owned());
     let set = value;
     input()
@@ -900,7 +907,7 @@ fn value_input(
             write(&text);
         })
         .on_submit(move |_: &str| commit.as_ref()())
-        .placeholder(hint)
+        .placeholder(hint.clone())
         .test_id(&id)
         .label(hint)
         .role_body()
@@ -924,12 +931,13 @@ fn number_well(
     state: UiState,
     id: String,
     initial: &str,
-    placeholder: &'static str,
+    placeholder: impl Into<Key>,
     width: f32,
     write: impl Fn(&str) + 'static,
     commit: Rc<dyn Fn()>,
 ) -> impl IntoElement {
     let palette = state.palette;
+    let placeholder = tr(placeholder);
     let value = signal(initial.trim().parse::<f64>().ok());
     let set = value;
     let submit = Rc::clone(&commit);
@@ -939,7 +947,7 @@ fn number_well(
         .min(Some(0.0))
         .step(1.0)
         .controls_right(false)
-        .placeholder(placeholder)
+        .placeholder(placeholder.clone())
         .accessibility_label(placeholder)
         .decrement_button_class("hidden")
         .increment_button_class("hidden")
@@ -1014,9 +1022,9 @@ fn date_control(state: UiState, rule: &RuleDraft, path: &[usize], at: usize) -> 
         RuleValueDraft::DateTime(at) => *at,
         _ => None,
     };
-    let label = current.map_or_else(|| "Pick a date".to_owned(), dates::format_civil);
+    let label = current.map_or_else(|| tr(SmartKey::EditorPickDate), dates::format_civil);
     let presets: Vec<DateRangePreset> = dates::today_preset()
-        .map(|day| vec![DateRangePreset::single("Today", day)])
+        .map(|day| vec![DateRangePreset::single(tr(SmartKey::EditorToday), day)])
         .unwrap_or_default();
     let path = path.to_vec();
     date_picker()
@@ -1025,7 +1033,7 @@ fn date_control(state: UiState, rule: &RuleDraft, path: &[usize], at: usize) -> 
             current.and_then(dates::to_naive_date_time),
         )))
         .presets(presets)
-        .accessibility_label("Date and time")
+        .accessibility_label(tr(SmartKey::EditorDateTimeAria))
         .popup_class(POPUP_CLASS)
         .trigger(chip(palette, label, "smart-rule-date"))
         .on_change(move |picked: &PickedDate| {
@@ -1041,20 +1049,24 @@ fn yes_no_select(state: UiState, rule: &RuleDraft, path: &[usize], at: usize) ->
     let path = path.to_vec();
     select()
         .items(vec![
-            SelectItem::new("yes", "Yes"),
-            SelectItem::new("no", "No"),
+            SelectItem::new("yes", tr(SmartKey::EditorYes)),
+            SelectItem::new("no", tr(SmartKey::EditorNo)),
         ])
         .value(SelectValue::Controlled(Some(SharedString::from(if yes {
             "yes"
         } else {
             "no"
         }))))
-        .accessibility_label("Value")
+        .accessibility_label(tr(SmartKey::EditorValueAria))
         .popup_class(POPUP_CLASS)
         .list_class(POPUP_LIST_CLASS)
         .trigger(chip(
             palette,
-            if yes { "Yes" } else { "No" }.to_owned(),
+            if yes {
+                tr(SmartKey::EditorYes)
+            } else {
+                tr(SmartKey::EditorNo)
+            },
             "smart-rule-yes-no",
         ))
         .on_change(move |value: &Option<SharedString>| {
@@ -1096,10 +1108,14 @@ fn library_select(
     };
     select()
         .items(items)
-        .accessibility_label("Choose a library value")
+        .accessibility_label(tr(SmartKey::EditorChooseLibraryValue))
         .popup_class(POPUP_CLASS)
         .list_class(POPUP_LIST_CLASS)
-        .trigger(chip(palette, "Choose…".to_owned(), "smart-rule-choose"))
+        .trigger(chip(
+            palette,
+            tr(SmartKey::EditorChoose),
+            "smart-rule-choose",
+        ))
         .on_open_change(move |event: &SelectEvent| {
             if let SelectEvent::OpenChange(true, _) = event {
                 read_picker(model, state, field);
@@ -1158,7 +1174,7 @@ fn unreadable_row(
         .gap(px(tokens::SPACE_XS))
         .test_id("smart-unreadable")
         .child(
-            text(UNREADABLE_ROW_WORDS)
+            text(tr(UNREADABLE_ROW_WORDS))
                 .role_label()
                 .text_color(move || palette.get().ink_2),
         )
@@ -1171,13 +1187,13 @@ fn unreadable_row(
         .child(icon_button(
             palette,
             "smart-unreadable-remove",
-            "Delete this unreadable rule",
+            SmartKey::EditorRemoveUnreadable,
             Icon::Trash,
             move || remove_child(state, &remove_path, at),
         ));
     let mut cell = view().flex_col().gap(px(tokens::SPACE_XS)).child(line);
     if let Some(reason) = problem_at(problems, path, at) {
-        let reason = reason.to_owned();
+        let reason = tr(reason);
         cell = cell.child(
             text(reason)
                 .role_label()
@@ -1200,8 +1216,8 @@ fn add_controls(state: UiState, path: &[usize], depth: usize) -> AnyElement {
         .child(button::text(
             palette,
             "smart-add-rule",
-            "Add rule",
-            "+ Rule",
+            tr(SmartKey::EditorAddRuleAria),
+            tr(SmartKey::EditorAddRule),
             Weight::Secondary,
             Density::Compact,
             move || add_rule(state, &rule_path),
@@ -1210,8 +1226,8 @@ fn add_controls(state: UiState, path: &[usize], depth: usize) -> AnyElement {
             button::text(
                 palette,
                 "smart-add-group",
-                "Add group",
-                "+ Group",
+                tr(SmartKey::EditorAddGroupAria),
+                tr(SmartKey::EditorAddGroup),
                 Weight::Secondary,
                 Density::Compact,
                 move || {
@@ -1235,7 +1251,7 @@ fn move_controls(state: UiState, path: &[usize], at: usize) -> impl IntoElement 
         .child(icon_button_turned(
             palette,
             "smart-move-up",
-            "Move up",
+            SmartKey::EditorMoveUp,
             Icon::ChevronDown,
             180.0,
             move || shift_child(state, &up_path, at, true),
@@ -1243,7 +1259,7 @@ fn move_controls(state: UiState, path: &[usize], at: usize) -> impl IntoElement 
         .child(icon_button_turned(
             palette,
             "smart-move-down",
-            "Move down",
+            SmartKey::EditorMoveDown,
             Icon::ChevronDown,
             0.0,
             move || shift_child(state, &down_path, at, false),
@@ -1251,8 +1267,8 @@ fn move_controls(state: UiState, path: &[usize], at: usize) -> impl IntoElement 
 }
 
 /// One half of a box's sentence.
-fn sentence(palette: Signal<Palette>, words: &'static str) -> impl IntoElement {
-    text(words)
+fn sentence(palette: Signal<Palette>, words: impl Into<Key>) -> impl IntoElement {
+    text(tr(words))
         .role_label()
         .text_color(move || palette.get().ink_2)
 }
@@ -1292,10 +1308,11 @@ fn chip(palette: Signal<Palette>, label: String, id: &'static str) -> View {
 fn icon_button(
     palette: Signal<Palette>,
     id: &'static str,
-    label: &'static str,
+    label: impl Into<Key>,
     glyph: Icon,
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
+    let label = tr(label);
     crate::shell::tab_ring(
         view()
             .on_press(on_press)
@@ -1318,11 +1335,12 @@ fn icon_button(
 fn icon_button_turned(
     palette: Signal<Palette>,
     id: &'static str,
-    label: &'static str,
+    label: impl Into<Key>,
     glyph: Icon,
     degrees: f32,
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
+    let label = tr(label);
     crate::shell::tab_ring(
         view()
             .on_press(on_press)
@@ -1349,8 +1367,8 @@ fn save_cancel_row(model: Stored<UiModel>, state: UiState) -> AnyElement {
         .child(button::text(
             palette,
             "smart-save",
-            "Save list",
-            "Save",
+            tr(SmartKey::EditorSaveAria),
+            tr(LibraryKey::Save),
             Weight::Primary,
             Density::Compact,
             move || save(model, state),
@@ -1358,8 +1376,8 @@ fn save_cancel_row(model: Stored<UiModel>, state: UiState) -> AnyElement {
         .child(button::text(
             palette,
             "smart-cancel",
-            "Cancel and close the editor",
-            "Cancel",
+            tr(SmartKey::EditorCancelAria),
+            tr(ShellKey::SidebarCancel),
             Weight::Secondary,
             Density::Compact,
             move || close(state),
@@ -1394,7 +1412,7 @@ fn discard_band(state: UiState) -> AnyElement {
         .py(px(tokens::SPACE_MD))
         .test_id("smart-discard-band")
         .child(
-            text("Discard unsaved changes?")
+            text(tr(SmartKey::EditorDiscardQuestion))
                 .flex_1()
                 .role_body()
                 .text_color(move || palette.get().ink_2),
@@ -1402,8 +1420,8 @@ fn discard_band(state: UiState) -> AnyElement {
         .child(button::text(
             palette,
             "smart-discard",
-            "Discard changes",
-            "Discard",
+            tr(LibraryKey::DiscardChanges),
+            tr(SmartKey::EditorDiscard),
             Weight::Secondary,
             Density::Compact,
             move || close(state),
@@ -1411,8 +1429,8 @@ fn discard_band(state: UiState) -> AnyElement {
         .child(button::text(
             palette,
             "smart-keep-editing",
-            "Keep editing",
-            "Keep editing",
+            tr(LibraryKey::KeepEditing),
+            tr(LibraryKey::KeepEditing),
             Weight::Secondary,
             Density::Compact,
             move || state.smart_confirm_discard.set(false),
@@ -1536,9 +1554,7 @@ fn save(model: Stored<UiModel>, state: UiState) {
     }
     state.smart_row_reasons.set(Vec::new());
     if draft.rule_count() == 0 {
-        state
-            .smart_status
-            .set(Some("Add a rule to save this list.".to_owned()));
+        state.smart_status.set(Some(tr(ADD_RULE_TO_SAVE)));
         return;
     }
     let name = match crate::model::judged_name(&state.smart_name.get(), ModelKey::EnterListName) {
@@ -1551,7 +1567,8 @@ fn save(model: Stored<UiModel>, state: UiState) {
     let tree = match draft.to_tree() {
         Ok(tree) => SmartPlaylistTree::new(tree),
         Err(reasons) => {
-            state.smart_status.set(Some(reasons.join("; ")));
+            let reasons = reasons.into_iter().map(tr).collect::<Vec<_>>().join("; ");
+            state.smart_status.set(Some(reasons));
             return;
         }
     };
@@ -1568,7 +1585,7 @@ fn save(model: Stored<UiModel>, state: UiState) {
             state.smart_confirm_discard.set(false);
             open_list(model, state, id);
         }
-        Err(e) => state.smart_status.set(Some(e.to_string())),
+        Err(e) => state.smart_status.set(Some(error_text(&e.to_detail()))),
     }
 }
 
@@ -1661,7 +1678,7 @@ pub fn delete_open(model: Stored<UiModel>, state: UiState) {
                 crate::model::SmartListSelection::default(),
             );
         }
-        Err(e) => state.smart_status.set(Some(e.to_string())),
+        Err(e) => state.smart_status.set(Some(error_text(&e.to_detail()))),
     }
 }
 

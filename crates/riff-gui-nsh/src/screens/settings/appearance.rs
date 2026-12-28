@@ -4,6 +4,7 @@
 
 use nsh_core::prelude::*;
 use riff_backend::app::MutexExt;
+use riff_backend::domain::messages::SettingsKey;
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
@@ -31,7 +32,7 @@ pub fn page(model: Stored<UiModel>, state: UiState) -> AnyElement {
         .child(section(
             state,
             "settings-appearance-theme",
-            "Theme",
+            SettingsKey::AppearanceTheme,
             APPEARANCE_MODES
                 .iter()
                 .map(|mode| theme_row(model, state, *mode)),
@@ -39,12 +40,12 @@ pub fn page(model: Stored<UiModel>, state: UiState) -> AnyElement {
         .child(section(
             state,
             "settings-appearance-motion",
-            "Motion",
+            SettingsKey::AppearanceMotion,
             [toggle_row(
                 state,
                 "settings-reduce-motion",
-                "Reduce motion",
-                "Suppress non-essential transitions.",
+                SettingsKey::AppearanceReduceMotion,
+                SettingsKey::AppearanceReduceMotionDetail,
                 reduce_motion,
                 move |on| {
                     model.with(|m| {

@@ -13,7 +13,7 @@ use nsh_core::prelude::*;
 use nsh_engine::EngineConfig;
 use nsh_testing::Headless;
 use riff_backend::app::views::DuplicateCoverage;
-use riff_backend::domain::messages::{CommonKey, DetailMessage, LibraryKey, SettingsKey};
+use riff_backend::domain::messages::{CommonKey, DetailMessage, LibraryKey, SettingsKey, SmartKey};
 use riff_gui_nsh::i18n::{error_text, tr, tr_args, tr_plural};
 
 /// The locale probe: one plain sentence (the About page's version label),
@@ -125,6 +125,50 @@ fn LibraryPlaybackProbeApp() -> impl IntoElement {
         .child(text(|| tr(LibraryKey::SaveTrack)).test_id("tag-save"))
         .child(text(|| tr_plural(LibraryKey::PendingAnalysisTracks, 2, &[])).test_id("dup-pending"))
         .child(text(|| tr(LibraryKey::NoFlaggedTracks)).test_id("flagged-empty"))
+}
+
+/// Wave 4's probe: settings copy, a smart rule validation sentence, the smart
+/// match-count plural family and a keyed error with its opaque detail.
+#[component]
+fn SettingsSmartProbeApp() -> impl IntoElement {
+    view()
+        .child(text(|| tr(SettingsKey::BlurbLibrary)).test_id("settings-blurb"))
+        .child(
+            text(|| {
+                tr_args(
+                    SettingsKey::LibraryForgotStatus,
+                    &[("label", "Dysk".to_owned())],
+                )
+            })
+            .test_id("settings-forgot"),
+        )
+        .child(text(|| tr(SmartKey::RulesUnreadableBlockReason)).test_id("smart-rules-block"))
+        .child(text(|| tr_plural(SmartKey::CountSongs, 1, &[])).test_id("smart-songs-one"))
+        .child(text(|| tr_plural(SmartKey::CountSongs, 2, &[])).test_id("smart-songs-few"))
+        .child(text(|| tr_plural(SmartKey::CountSongs, 5, &[])).test_id("smart-songs-many"))
+        .child(
+            text(|| {
+                error_text(&DetailMessage::new(
+                    SettingsKey::LibraryErrorMarkerWrite,
+                    "brak miejsca",
+                ))
+            })
+            .test_id("settings-error"),
+        )
+}
+
+fn polish_engine<C: Component>() -> EngineConfig
+where
+    C::Props: Default,
+{
+    let mut engine = EngineConfig::new(crate::windowed_root::<C>());
+    engine.environment.os = Os::Windows;
+    let locale = Locale::parse("pl-PL").expect("the test locale parses");
+    engine.environment.locale = locale;
+    engine.environment.locale_settings = LocaleSettings::of(locale);
+    engine.environment.locale_settings.languages =
+        Languages::parse(["pl-PL"]).expect("the preferred languages parse");
+    engine
 }
 
 fn config(locale: &str, languages: &[&str]) -> EngineConfig {
@@ -277,5 +321,140 @@ fn polish_plural_forms_render_zero_one_few_and_many() {
     assert_eq!(
         crate::text_of(&app, "id:plural-many"),
         "5 utworów w /muzyka"
+    );
+}
+
+/// Wave 4's Polish surface proof: settings copy, smart rule validation, the
+/// smart match-count plural categories and a keyed error with its detail.
+#[test]
+fn polish_settings_and_smart_copy_render_polish_text() {
+    let mut app =
+        Headless::start(polish_engine::<SettingsSmartProbeApp>()).expect("the probe starts");
+    app.wait_for("id:settings-blurb")
+        .expect("the probe's settings blurb lays out");
+    assert_eq!(
+        crate::text_of(&app, "id:settings-blurb"),
+        "Foldery indeksowane przez riff i to, co z nich odczytuje."
+    );
+    assert_eq!(
+        crate::text_of(&app, "id:settings-forgot"),
+        "Zapomniano Dysk · wpisy katalogu zachowane"
+    );
+    assert_eq!(
+        crate::text_of(&app, "id:smart-rules-block"),
+        "riff nie rozumie tej reguły — usuń wiersz, aby zapisać listę"
+    );
+    assert_eq!(crate::text_of(&app, "id:smart-songs-one"), "1 utwór");
+    assert_eq!(crate::text_of(&app, "id:smart-songs-few"), "2 utwory");
+    assert_eq!(crate::text_of(&app, "id:smart-songs-many"), "5 utworów");
+    assert_eq!(
+        crate::text_of(&app, "id:settings-error"),
+        "Nie udało się zapisać znacznika kolekcji: brak miejsca"
+    );
+    let texts = app.screen().texts();
+    assert!(
+        !texts.iter().any(|text| {
+            text.contains("The folders riff indexes")
+                || text.contains("watch failed")
+                || text.contains("Could not write the collection marker")
+        }),
+        "no English settings fixture text leaks into the Polish probe: {texts:?}"
+    );
+}
+
+/// Wave 4's mounted surface proof: the real Settings Library page and the
+/// Smart Playlists editor render Polish through the production `tr` path,
+/// and the English literals they replaced are gone from the laid-out text.
+#[test]
+fn polish_settings_page_and_smart_editor_render_polish_text() {
+    let mut engine = polish_engine::<crate::nsh_flow_tests::FlowProbeApp>();
+    engine.viewport = size(px(1280.0), px(800.0));
+    let mut app = Headless::start(engine).expect("the Polish shell starts");
+    app.wait_for("id:player-bar").unwrap();
+
+    app.press("id:rail-tab-settings").unwrap();
+    app.wait_for("id:settings-library").unwrap();
+    assert_eq!(crate::text_of(&app, "id:settings-title"), "Biblioteka");
+    let settings_texts = app.screen().texts().join("\n");
+    for expected in [
+        "Foldery",
+        "Dane biblioteki",
+        "Obciążenie w tle",
+        "Dodaj folder",
+        "Przeglądaj…",
+        "Nie zarejestrowano jeszcze żadnych folderów.",
+        "Skanuj ponownie wszystkie foldery",
+        "Wyczyść bibliotekę",
+    ] {
+        assert!(
+            settings_texts.contains(expected),
+            "the Polish Settings page shows `{expected}`: {settings_texts}"
+        );
+    }
+    for english in [
+        "Folders",
+        "Library data",
+        "Background load",
+        "No folders registered yet.",
+        "Rescan all folders",
+        "Clear the library",
+        "Add folder",
+        "Browse…",
+    ] {
+        assert!(
+            !settings_texts.contains(english),
+            "the Polish Settings page leaks `{english}`: {settings_texts}"
+        );
+    }
+
+    app.press("id:rail-tab-smart-lists").unwrap();
+    app.wait_for("id:smart-lists-pane").unwrap();
+    app.press("id:smart-list-create").unwrap();
+    app.wait_for("id:smart-editor").unwrap();
+    app.wait_for("text:Nazwij tę playlistę")
+        .expect("the editor's translated name placeholder is visible");
+    let editor_texts = app.screen().texts().join("\n");
+    for expected in [
+        "Inteligentne listy",
+        "Wstecz",
+        "ta reguła wymaga pola",
+        "Dopasuj utwory, gdy",
+        "wszystkie",
+        "z poniższych warunków są prawdziwe",
+        "Wybierz pole",
+        "Wybierz porównanie",
+        "+ Reguła",
+        "+ Grupa",
+        "Zapisz",
+        "Anuluj",
+    ] {
+        assert!(
+            editor_texts.contains(expected),
+            "the Polish smart editor shows `{expected}`: {editor_texts}"
+        );
+    }
+    for english in [
+        "Smart Playlists",
+        "Back to the lists",
+        "this rule needs a field",
+        "Match songs where",
+        "of the following are true",
+        "Choose a field",
+        "Choose a comparison",
+        "+ Rule",
+        "+ Group",
+        "Save",
+        "Cancel",
+    ] {
+        assert!(
+            !editor_texts.contains(english),
+            "the Polish smart editor leaks `{english}`: {editor_texts}"
+        );
+    }
+    assert!(
+        !app.screen()
+            .matches("text:Name this playlist")
+            .unwrap_or(false),
+        "the name placeholder is translated"
     );
 }

@@ -53,7 +53,7 @@ For the full treatment, including key flows and the threading model, see [../tec
 
 ## Design Tokens
 
-`crates/riff-gui-nsh-theme/src/` is the only place a design value is written, and the only place view code reads one from (ADR 0004): `palette.rs` holds the colors and the `Palette` slots, `tokens.rs` the corner radii, type scale, spacing scale, chrome dimensions and shadows, `type_roles.rs` the text roles, `motion.rs` Reduce Motion, `fonts.rs` the Inter faces and `icons.rs` the Lucide glyphs. The state-free presentation primitives live in `crates/riff-gui-nsh-components/src/` (the time readout, the empty state, the text button); they name the theme crate and `nsh-core` and nothing else.
+`crates/riff-gui-nsh-theme/src/` is the only place a design value is written, and the only place view code reads one from (ADR 0004): `palette.rs` holds the colors and the `Palette` slots, `tokens.rs` the corner radii, type scale, spacing scale, chrome dimensions and shadows, `type_roles.rs` the text roles, `motion.rs` Reduce Motion, `fonts.rs` the Inter faces and `icons.rs` the Lucide glyphs. The state-free presentation primitives live in `crates/riff-gui-nsh-components/src/` (the time readout, the empty state, the text button and the cover tile); they name the theme crate, the shared contract crate `riff-persistence` (for `RequestedSize`) and `nsh-core`, and nothing else.
 
 The rules, and what each one is for:
 

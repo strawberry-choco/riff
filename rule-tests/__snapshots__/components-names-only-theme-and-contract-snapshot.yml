@@ -1,0 +1,34 @@
+id: components-names-only-theme-and-contract
+snapshots:
+  fn f() { let _ = riff_backend::domain::TrackId::from("x"); }:
+    labels:
+    - source: riff_backend::domain
+      style: primary
+      start: 17
+      end: 37
+  ? |
+    use egui as g;
+    fn f() {}
+  : labels:
+    - source: use egui as g;
+      style: primary
+      start: 0
+      end: 14
+  use riff_backend::composition::AppRuntime;:
+    labels:
+    - source: use riff_backend::composition::AppRuntime;
+      style: primary
+      start: 0
+      end: 42
+  use riff_gui_nsh::App;:
+    labels:
+    - source: use riff_gui_nsh::App;
+      style: primary
+      start: 0
+      end: 22
+  use riff_library::app::traits::MetadataReader;:
+    labels:
+    - source: use riff_library::app::traits::MetadataReader;
+      style: primary
+      start: 0
+      end: 46

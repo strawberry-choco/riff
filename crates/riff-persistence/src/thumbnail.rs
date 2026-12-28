@@ -10,15 +10,39 @@
 use crate::errors::StoreError;
 use std::path::Path;
 
+/// The display box the caller wants a Cover to fit within.
+///
+/// Carried on the cover request so the worker can hand back pixels that are
+/// already the right size: the consumer never holds a full-resolution image it
+/// will only ever draw at thumbnail size. It lives in this shared contract
+/// crate because every slice names it — the library's cover port, the
+/// infrastructure adapter and the frontend's cover tile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct RequestedSize {
+    pub width: u32,
+    pub height: u32,
+}
+
+impl From<RequestedSize> for ThumbnailBox {
+    /// The display box a request wants *is* the cache entry's box — one
+    /// requested size, one stored rung.
+    fn from(size: RequestedSize) -> Self {
+        Self {
+            width: size.width,
+            height: size.height,
+        }
+    }
+}
+
 /// The display box a Thumbnail is rendered for.
 ///
 /// Part of a cache entry's identity: a Cover has one cached Thumbnail per box,
 /// and they are not interchangeable — a 56×56 reduction may never stand in for
 /// a 512×512 one.
 ///
-/// This is deliberately its own type rather than `riff-library`'s
-/// `RequestedSize`: that type lives above this crate, and naming it here would
-/// invert the dependency chain. `riff-library` maps its own size onto this one.
+/// This is deliberately its own type rather than [`RequestedSize`]: the two
+/// name different facts — a request's display box and a stored cache rung —
+/// and the cache maps one onto the other rather than conflating them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ThumbnailBox {
     pub width: u32,

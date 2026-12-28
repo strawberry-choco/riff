@@ -35,8 +35,6 @@ use riff_gui_nsh_theme::motion::MotionWash;
 use riff_gui_nsh_theme::tokens;
 use riff_gui_nsh_theme::type_roles::TypeRole;
 
-use super::cover;
-
 /// One row's display facts, resolved by the caller (the egui `TrackRow`'s
 /// shape, widened to the columns the nsh row shows).
 ///
@@ -371,11 +369,11 @@ fn cover_cell(
         .h(px(tokens::ROW_COVER))
         .rounded(px(tokens::RADIUS_XS))
         .test_id("row-cover")
-        .child(cover::tile(
-            model,
-            state,
+        .child(riff_gui_nsh_components::cover::tile(
+            state.palette,
             move || facts().id.0,
             crate::bridge::covers::COVER_THUMB,
+            crate::bridge::covers::cover_lookup(model, state.covers),
         ))
 }
 

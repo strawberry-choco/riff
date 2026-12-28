@@ -2,11 +2,10 @@
 //! share (the plan's `src/components/*`). They read the bridge's signal
 //! handles and the stored model's View halves, and name no screen.
 //!
-//! The state-free widgets — the text button, the empty state and the time
-//! readout — live in `riff-gui-nsh-components`. What stays here reads the
-//! app's model or its translation helper.
+//! The state-free widgets — the text button, the empty state, the time
+//! readout and the cover tile — live in `riff-gui-nsh-components`. What stays
+//! here reads the app's model or its translation helper.
 
-pub mod cover;
 pub mod loading;
 pub mod sort_header;
 pub mod track_row;

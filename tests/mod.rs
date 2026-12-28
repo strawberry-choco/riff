@@ -29,6 +29,7 @@ pub mod fingerprint_clear_tests;
 pub mod i18n_locale_tests;
 pub mod integration_tests;
 pub mod nsh_bridge_tests;
+pub mod nsh_cover_tile_tests;
 pub mod nsh_duplicate_tests;
 pub mod nsh_fidelity_entry_points_tests;
 pub mod nsh_fidelity_pane_tests;

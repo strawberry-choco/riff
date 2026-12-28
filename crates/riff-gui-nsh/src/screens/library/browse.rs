@@ -24,7 +24,6 @@ use riff_backend::domain::messages::LibraryKey;
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
-use crate::components::cover;
 use crate::components::loading;
 use crate::model::{EntityView, StageKind, StageRows, stage_plan_parts};
 use crate::screens::library::list::{self, Listing, remember_position, restore_position};
@@ -472,15 +471,15 @@ fn entity_row(
                 .h(px(tokens::ROW_COVER))
                 .rounded(px(tokens::RADIUS_XS))
                 .test_id("entity-cover")
-                .child(cover::tile(
-                    model,
-                    state,
+                .child(riff_gui_nsh_components::cover::tile(
+                    state.palette,
                     move || {
                         cover_facts()
                             .and_then(|row| model.with(|m| row_cover_track(m, &cover_kind, &row)))
                             .map_or_else(String::new, |id| id.0)
                     },
                     crate::bridge::covers::COVER_THUMB,
+                    crate::bridge::covers::cover_lookup(model, state.covers),
                 )),
         )
         .child(

@@ -90,7 +90,7 @@ pub fn stage(
     crate::screens::library::browse::stage_shell_with_header(
         state.palette,
         Some(
-            crate::components::sort_header::track_header(model, state, Listing::Flat.row_mode())
+            crate::bridge::sort::track_header(model, state, Listing::Flat.row_mode())
                 .into_element(),
         ),
         listing,

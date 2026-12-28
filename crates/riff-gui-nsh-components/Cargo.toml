@@ -42,7 +42,8 @@ nsh-core.workspace = true
 riff-gui-nsh-theme = { path = "../riff-gui-nsh-theme" }
 
 # The shared contract crate: `RequestedSize` (the cover request's display box)
-# lives there so every slice can name it.
+# and `TrackSort` (the listing order the sort header names) live there so every
+# slice can name them.
 riff-persistence = { path = "../riff-persistence" }
 
 # Inherits the workspace lint table with no crate overrides: the components

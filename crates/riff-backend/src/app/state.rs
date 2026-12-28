@@ -123,48 +123,12 @@ pub use riff_playback::app::state::{
     PlaybackSession, REPLAYGAIN_GAIN_LIMIT_DB, ReplayGainMode, replaygain_factor,
 };
 
-/// The sort mode of a track listing — the Tracks column, All Tracks, a user
-/// playlist, or a smart list. The default is each listing's canonical order:
-/// track-number ascending within an album, playlist order for a playlist,
-/// path order for the flat list. `TrackSort::as_sort_key` feeds the Scroll
-/// Memory's content fingerprint, so the discriminants are part of its
-/// contract: a new order appends, it never renumbers the ones before it.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
-#[repr(u8)]
-pub enum TrackSort {
-    /// The listing's canonical order, ascending.
-    #[default]
-    NumberAsc = 0,
-    /// The canonical order reversed.
-    NumberDesc = 1,
-    /// Title A–Z (case-insensitive; ties keep the canonical order).
-    TitleAsc = 2,
-    /// Title Z–A (case-insensitive; ties keep the canonical order).
-    TitleDesc = 3,
-    /// Artist A–Z (case-insensitive; ties keep the canonical order).
-    ArtistAsc = 4,
-    /// Artist Z–A (case-insensitive; ties keep the canonical order).
-    ArtistDesc = 5,
-    /// Album A–Z (case-insensitive; ties keep the canonical order).
-    AlbumAsc = 6,
-    /// Album Z–A (case-insensitive; ties keep the canonical order).
-    AlbumDesc = 7,
-    /// Length, shortest first; unknown lengths lead (they sort as zero).
-    DurationAsc = 8,
-    /// Length, longest first; unknown lengths trail.
-    DurationDesc = 9,
-}
-
-impl TrackSort {
-    /// The Scroll Memory fingerprint key for this mode: two listings render
-    /// the same content identity only when this value matches, so a sort
-    /// change resets the remembered scroll instead of restoring a stale
-    /// offset.
-    #[must_use]
-    pub fn as_sort_key(self) -> u8 {
-        self as u8
-    }
-}
+/// The sort mode of a track listing, re-exported at its historical path.
+///
+/// Defined in the shared contract crate so the frontend's sort header can
+/// name it without an edge to the backend; kept here so the session and
+/// view code that owns it stays self-describing.
+pub use riff_persistence::track::TrackSort;
 
 /// The Library Session: everything that is not playback — selection, views,
 /// search, the registered [`LibraryPaths`] and their readiness and watch

@@ -421,7 +421,7 @@ fn sort_select(
 ) -> impl IntoElement {
     select()
         .items(
-            crate::components::sort_header::TRACK_SORTS
+            riff_gui_nsh_components::sort_header::TRACK_SORTS
                 .iter()
                 .map(|sort| SelectItem::new(sort_id(*sort), tr(sort_label(*sort))))
                 .collect::<Vec<_>>(),

@@ -1,0 +1,11 @@
+# A miniature workspace that exercises the `Palette` authority rule without
+# depending on the real crates: `fixture-theme` owns the constructors and is
+# allowed to build a palette; `fixture-app` is not. `cargo-strata` reads this
+# manifest's `strata.toml`, the same shape as the root one.
+[workspace]
+members = ["crates/fixture-theme", "crates/fixture-app"]
+resolver = "2"
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"

@@ -1,0 +1,10 @@
+# The fixture's copy of the root `[[authority]]` entry, with the fixture's
+# crate names and the theme path. `cargo-strata` reads `allow` globs relative
+# to this workspace root, exactly as the real config does.
+[[authority]]
+name = "Palette"
+type = "Palette"
+literal = true
+assoc = ["dark", "light", "high_contrast", "of"]
+allow = ["crates/fixture-theme/src/**"]
+crates = ["fixture-app"]

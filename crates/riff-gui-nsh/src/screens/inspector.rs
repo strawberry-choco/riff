@@ -42,7 +42,6 @@ use std::time::SystemTime;
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
-use crate::components::cover;
 use crate::i18n::{tr, tr_args, tr_plural};
 use crate::model::{
     LeftTab, RightTab, TAG_FIELDS, TagDraft, TagEditTarget, album_word, render_text_or_key,
@@ -683,11 +682,11 @@ fn readout_view(model: Stored<UiModel>, state: UiState, readout: Readout) -> imp
             view()
                 .w(px(tokens::INSPECTOR_COVER))
                 .test_id("inspector-cover")
-                .child(cover::tile_natural(
-                    model,
-                    state,
+                .child(riff_gui_nsh_components::cover::tile_natural(
+                    state.palette,
                     move || art.clone().map_or_else(String::new, |id| id.0),
                     crate::bridge::covers::COVER_CARD,
+                    crate::bridge::covers::cover_lookup(model, state.covers),
                 )),
         )
         .child(

@@ -4,11 +4,13 @@
 # no app state.
 #
 # Membership criterion: a widget with no app-state parameter (a button, the
-# time grammar, an empty state). Its only workspace edge is
-# `riff-gui-nsh-theme`; `strata.toml` pins it to the `frontend-components`
-# layer with `may_depend_on = ["frontend-theme"]` and the nsh core crate as
-# its one external dependency. `tests/scaffold_tests.rs` in the app crate and
-# the architecture gate fail the build if the manifest drifts.
+# time grammar, an empty state, the cover tile). Its workspace edges are
+# `riff-gui-nsh-theme` and the shared contract crate `riff-persistence` (for
+# the requested-size type, which every slice names); `strata.toml` pins it to
+# the `frontend-components` layer with `may_depend_on = ["frontend-theme",
+# "persistence"]` and the nsh core crate as its one external dependency.
+# `tests/scaffold_tests.rs` in the app crate and the architecture gate fail
+# the build if the manifest drifts.
 #
 # No `[profile.*]` table here. The workspace owns LTO, codegen-units and
 # strip; cargo ignores a member's profile table and warns about it.
@@ -38,6 +40,10 @@ nsh-core.workspace = true
 # A leaf of the frontend; strata.toml pins it to the `frontend-theme` layer
 # with no `riff-*` dependency.
 riff-gui-nsh-theme = { path = "../riff-gui-nsh-theme" }
+
+# The shared contract crate: `RequestedSize` (the cover request's display box)
+# lives there so every slice can name it.
+riff-persistence = { path = "../riff-persistence" }
 
 # Inherits the workspace lint table with no crate overrides: the components
 # crate carries no frontend-only panic exemptions or UI allowances.

@@ -18,7 +18,6 @@ use std::sync::Arc;
 use crate::bridge::UiModel;
 use crate::bridge::covers::COVER_HERO;
 use crate::bridge::state::UiState;
-use crate::components::cover;
 use crate::i18n::{tr, tr_args};
 use crate::model::render_text_or_key;
 use crate::shell::Focus;
@@ -143,11 +142,11 @@ fn body(model: Stored<UiModel>, state: UiState) -> AnyElement {
                 .h(px(tokens::HERO_COVER))
                 .rounded(px(tokens::RADIUS_XL))
                 .test_id("now-playing-cover")
-                .child(cover::tile(
-                    model,
-                    state,
+                .child(riff_gui_nsh_components::cover::tile(
+                    state.palette,
                     move || cover_id.clone(),
                     crate::bridge::covers::COVER_HERO,
+                    crate::bridge::covers::cover_lookup(model, state.covers),
                 )),
         )
         .child(

@@ -20,9 +20,9 @@ use riff_backend::domain::messages::ShellKey;
 use crate::bridge::UiModel;
 use crate::bridge::covers::COVER_THUMB;
 use crate::bridge::state::UiState;
-use crate::components::cover::{self, Placeholder};
 use crate::components::track_row::text_tooltip;
 use crate::i18n::tr;
+use riff_gui_nsh_components::cover::{self, Placeholder};
 use riff_gui_nsh_theme::icons::{Icon, icon};
 use riff_gui_nsh_theme::motion::MotionWash;
 use riff_gui_nsh_theme::palette::BRAND_GRADIENT;
@@ -144,8 +144,7 @@ fn info(
                 .overflow_hidden()
                 .test_id("player-cover")
                 .child(cover::tile_with(
-                    model,
-                    state,
+                    state.palette,
                     move || {
                         state
                             .playback
@@ -154,6 +153,7 @@ fn info(
                             .map_or_else(String::new, |track| track.id.0.clone())
                     },
                     COVER_THUMB,
+                    crate::bridge::covers::cover_lookup(model, state.covers),
                     Placeholder::Gradient {
                         radius: tokens::RADIUS_MD,
                     },

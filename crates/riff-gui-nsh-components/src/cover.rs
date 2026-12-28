@@ -1,20 +1,15 @@
-//! The cover tile: one artwork identity's pixels from the View half, or an
-//! idle well while nothing is held. The egui crate's `ui/artwork.rs` split
-//! the surface into a texture map and per-surface placeholders; here the
-//! View half is [`crate::model::CoverViews`] and the wells are elements
-//! (the `surface_2` well with the music glyph for rows, the vertical
-//! `surface_2`-to-`surface_3` gradient for the player bar) so there is
-//! nothing to cache or account, and they stay exempt from the View half's
-//! bounds the way the egui tiles were.
+//! The cover tile: one artwork identity's pixels from the caller's lookup, or
+//! an idle well while nothing is held. The wells are elements (the `surface_2`
+//! well with the music glyph for rows, the vertical `surface_2`-to-`surface_3`
+//! gradient for the player bar) so there is nothing to cache or account.
 //!
-//! The tile renders from bindings only: the identity closure runs inside
-//! them (a recycled cell re-resolves under its new row), the covers
-//! revision signal is read beside the lookup (an arrival repaints the miss
-//! that waited for it, P0 correction 21), and the `ImageSrc` clone per
-//! binding run is the map's contract, not a per-frame copy of pixels.
-//! Requests are NOT made here: rows are served by the list's prefetch
-//! window, the inspector asks in its own effect — a render binding must
-//! never mutate the cache's sets.
+//! The tile renders from bindings only: the identity closure and the lookup
+//! run inside them (a recycled cell re-resolves under its new row), and the
+//! caller's lookup is where the covers revision is read beside the lookup (an
+//! arrival repaints the miss that waited for it, P0 correction 21). Requests
+//! are NOT made here: rows are served by the list's prefetch window, the
+//! inspector asks in its own effect — a render binding must never mutate the
+//! cache's sets.
 //!
 //! Two sizings, one lookup. The row, bar and hero slots are fixed squares,
 //! so their art fills the box ([`Sizing::Fill`]). The inspector's column has
@@ -23,29 +18,28 @@
 //! flows under the art that is drawn, not under a box the art is cropped
 //! into.
 
+use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
-use riff_backend::app::traits::RequestedSize;
 
-use crate::bridge::UiModel;
-use crate::bridge::covers::cover_cache_key;
-use crate::bridge::state::UiState;
+use riff_gui_nsh_theme::Palette;
 use riff_gui_nsh_theme::tokens;
+use riff_persistence::thumbnail::RequestedSize;
 
 /// The tile for `identity` at `requested`, filling the box the caller gives
 /// it: the shared music well while no pixels are held. A miss paints the
 /// well; the branch flips when the lookup's answer does, an arrival
 /// rebuilding the image branch and an eviction the well.
 pub fn tile(
-    model: Stored<UiModel>,
-    state: UiState,
+    palette: Signal<Palette>,
     identity: impl Fn() -> String + Clone + 'static,
     requested: RequestedSize,
+    lookup: impl Fn(&str, RequestedSize) -> Option<ImageSrc> + Clone + 'static,
 ) -> impl IntoElement {
     tile_with(
-        model,
-        state,
+        palette,
         identity,
         requested,
+        lookup,
         Placeholder::Well {
             radius: tokens::RADIUS_XS,
         },
@@ -59,16 +53,16 @@ pub fn tile(
 /// the one such surface; an artless well turns square, since there are no
 /// pixels to take a ratio from.
 pub fn tile_natural(
-    model: Stored<UiModel>,
-    state: UiState,
+    palette: Signal<Palette>,
     identity: impl Fn() -> String + Clone + 'static,
     requested: RequestedSize,
+    lookup: impl Fn(&str, RequestedSize) -> Option<ImageSrc> + Clone + 'static,
 ) -> impl IntoElement {
     tile_with(
-        model,
-        state,
+        palette,
         identity,
         requested,
+        lookup,
         Placeholder::Well {
             radius: tokens::RADIUS_XS,
         },
@@ -81,20 +75,14 @@ pub fn tile_natural(
 /// rather than the music tile; the corner radius travels with the variant
 /// because each surface rounds its own box differently.
 pub fn tile_with(
-    model: Stored<UiModel>,
-    state: UiState,
+    palette: Signal<Palette>,
     identity: impl Fn() -> String + Clone + 'static,
     requested: RequestedSize,
+    lookup: impl Fn(&str, RequestedSize) -> Option<ImageSrc> + Clone + 'static,
     placeholder: Placeholder,
     sizing: Sizing,
 ) -> impl IntoElement {
-    let palette = state.palette;
-    let covers = state.covers;
-    let resolve = move || {
-        let _ = covers.get();
-        let key = cover_cache_key(&identity(), requested);
-        model.with(|m| m.cover_views.get(&key).cloned())
-    };
+    let resolve = move || lookup(&identity(), requested);
     let hit = resolve.clone();
     when(move || hit().is_some(), {
         let resolve = resolve.clone();
@@ -156,7 +144,7 @@ impl Placeholder {
 /// the live drive. A text glyph has no asset to re-register and renders the
 /// same design.
 fn paint_placeholder(
-    palette: Signal<riff_gui_nsh_theme::Palette>,
+    palette: Signal<Palette>,
     placeholder: Placeholder,
     sizing: Sizing,
 ) -> impl IntoElement {
@@ -182,5 +170,45 @@ fn paint_placeholder(
     match sizing {
         Sizing::Fill => block.w_full().h_full().into_element(),
         Sizing::Aspect => block.w_full().aspect_square().into_element(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nsh_core::element::reactive::Runtime;
+
+    /// A tile builds against the theme's palette constructor with a lookup
+    /// that answers a hit and one that answers a miss, with no app state and
+    /// no runtime: the builders read the palette signal only inside the
+    /// bindings, which a runtime-entered probe forces.
+    #[test]
+    fn tile_builds_for_a_hit_and_a_miss() {
+        let runtime = Runtime::default();
+        let _entered = runtime.enter();
+        let palette = signal(riff_gui_nsh_theme::palette::dark());
+        let size = RequestedSize {
+            width: 56,
+            height: 56,
+        };
+        let hit = |_identity: &str, _requested: RequestedSize| {
+            Some(ImageSrc::rgba(1, 1, vec![255, 255, 255, 255]))
+        };
+        let miss = |_identity: &str, _requested: RequestedSize| None;
+        let identity = || "track".to_owned();
+        let _ = tile(palette, identity, size, hit).into_element();
+        let _ = tile(palette, identity, size, miss).into_element();
+        let _ = tile_natural(palette, identity, size, hit).into_element();
+        let _ = tile_with(
+            palette,
+            identity,
+            size,
+            hit,
+            Placeholder::Gradient {
+                radius: tokens::RADIUS_MD,
+            },
+            Sizing::Fill,
+        )
+        .into_element();
     }
 }

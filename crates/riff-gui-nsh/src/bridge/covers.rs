@@ -26,6 +26,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use nsh_core::element::ImageSrc;
+use nsh_core::prelude::{Signal, Stored};
 use riff_backend::app::cover_service::{Covers, lru_insert};
 use riff_backend::app::traits::{DecodedCover, RequestedSize};
 use riff_backend::domain::TrackId;
@@ -92,6 +93,22 @@ pub struct CoverArrival {
 #[must_use]
 pub fn arrival_image(cover: DecodedCover) -> ImageSrc {
     ImageSrc::rgba(cover.width, cover.height, cover.rgba)
+}
+
+/// The cover tile's lookup closure: `(identity, requested)` to the held
+/// pixels, reading the covers revision beside the lookup so an arrival
+/// repaints the miss that waited for it (P0 correction 21). The components
+/// crate's tile takes this as a prop and names neither the model nor the
+/// bridge.
+pub fn cover_lookup(
+    model: Stored<crate::bridge::UiModel>,
+    covers: Signal<u64>,
+) -> impl Fn(&str, RequestedSize) -> Option<ImageSrc> + Clone + 'static {
+    move |identity: &str, requested: RequestedSize| {
+        let _ = covers.get();
+        let key = cover_cache_key(identity, requested);
+        model.with(|m| m.cover_views.get(&key).cloned())
+    }
 }
 
 /// What the application knows about a Cover, with no picture in it.

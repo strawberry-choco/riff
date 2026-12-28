@@ -8,7 +8,7 @@ use crate::domain::TrackId;
 use crate::domain::load::LoadSample;
 use crate::domain::volume::{VolumeChangeEvent, VolumeSnapshot};
 use riff_persistence::fidelity::{FidelityFacts, FidelityStatus};
-use riff_persistence::thumbnail::{EncodedThumbnail, ThumbnailBox};
+use riff_persistence::thumbnail::EncodedThumbnail;
 use riff_persistence::track::CoverSource;
 use std::time::Duration;
 
@@ -493,26 +493,10 @@ impl RootAvailability for AlwaysAvailable {
 
 /// The display box the caller wants the cover to fit within.
 ///
-/// Carried on the request so the worker can hand back pixels that are already
-/// the right size: the consumer never holds a full-resolution image it will
-/// only ever draw at thumbnail size.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct RequestedSize {
-    pub width: u32,
-    pub height: u32,
-}
-
-impl From<RequestedSize> for ThumbnailBox {
-    /// The display box a request wants *is* the cache entry's box — one
-    /// requested size, one stored rung. Mapping rather than reusing the type
-    /// keeps the persistence contract free of this crate's vocabulary.
-    fn from(size: RequestedSize) -> Self {
-        Self {
-            width: size.width,
-            height: size.height,
-        }
-    }
-}
+/// Defined in the shared contract crate so the frontend's cover tile can name
+/// it without an edge to this crate; re-exported here so the port traits that
+/// take it stay self-describing.
+pub use riff_persistence::thumbnail::RequestedSize;
 
 /// Cover art decoded to RGBA8 pixels by the [`CoverLoader`] adapter.
 ///

@@ -1,0 +1,40 @@
+# The components crate names no egui crate and no riff-* crate but the theme
+# crate and the shared contract crate (`riff-persistence`). The manifest layer
+# and the per-crate allowlist in strata.toml check the manifest; this rule
+# checks the source, so a renamed import still fails the gate.
+id: components-names-only-theme-and-contract
+language: Rust
+severity: error
+message: riff-gui-nsh-components names no egui crate and no riff-* crate but riff-gui-nsh-theme and riff-persistence
+files:
+  - "crates/riff-gui-nsh-components/src/**"
+rule:
+  any:
+    - all:
+        - kind: use_declaration
+        - regex: '^(pub(\(crate\))?\s+)?use (egui|eframe|egui_kittest|egui_extras)\b'
+    - all:
+        - kind: extern_crate_declaration
+        - regex: '^extern crate (egui|eframe)\b'
+    # every other workspace riff-* root, the components crate's own and the
+    # app's included; the theme and the contract crate are the two it may name
+    - all:
+        - kind: use_declaration
+        - regex: '^(pub(\(crate\))?\s+)?use (riff_persistence|riff_library|riff_playback|riff_infra|riff_backend|riff_gui|riff_gui_nsh|riff_gui_nsh_theme|riff_i18n|riff_tests)\b'
+        - not:
+            any:
+              - regex: '^(pub(\(crate\))?\s+)?use riff_gui_nsh_theme\b'
+              - regex: '^(pub(\(crate\))?\s+)?use riff_persistence\b'
+    - all:
+        - kind: extern_crate_declaration
+        - regex: '^extern crate (riff_persistence|riff_library|riff_playback|riff_infra|riff_backend|riff_gui|riff_gui_nsh|riff_gui_nsh_theme|riff_i18n|riff_tests)\b'
+        - not:
+            any:
+              - regex: '^extern crate riff_gui_nsh_theme\b'
+              - regex: '^extern crate riff_persistence\b'
+    - pattern: egui::$X
+    - pattern: eframe::$X
+    - pattern: riff_library::$X
+    - pattern: riff_playback::$X
+    - pattern: riff_infra::$X
+    - pattern: riff_backend::$X

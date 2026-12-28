@@ -15,7 +15,7 @@ use riff_backend::domain::messages::MenusKey;
 use crate::bridge::UiModel;
 use crate::i18n::tr;
 use crate::platform::window_state;
-use crate::theme::brand::MARK_SVG;
+use riff_gui_nsh_theme::brand::MARK_SVG;
 
 /// Install the tray. Off desktops `set_tray` is a no-op.
 pub fn install(model: Stored<UiModel>) {

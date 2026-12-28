@@ -17,11 +17,11 @@ use riff_backend::domain::messages::ShellKey;
 use crate::bridge::state::UiState;
 use crate::bridge::toasts::Toast;
 use crate::i18n::tr;
-use crate::theme::Palette;
-use crate::theme::icons::{Icon, icon};
-use crate::theme::motion::{MotionArrival, MotionWash, toast_entrance};
-use crate::theme::tokens;
-use crate::theme::type_roles::TypeRole;
+use riff_gui_nsh_theme::Palette;
+use riff_gui_nsh_theme::icons::{Icon, icon};
+use riff_gui_nsh_theme::motion::{MotionArrival, MotionWash, toast_entrance};
+use riff_gui_nsh_theme::tokens;
+use riff_gui_nsh_theme::type_roles::TypeRole;
 
 use super::{ChromeSlot, Focus, Slot, tab_ring};
 

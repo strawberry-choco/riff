@@ -24,10 +24,10 @@ use crate::i18n::{tr, tr_args};
 use crate::model::render_text_or_key;
 use crate::shell::Focus;
 use crate::shell::player_bar::seek_slider;
-use crate::theme::icons::{Icon, icon};
-use crate::theme::motion::MotionWash;
-use crate::theme::tokens;
-use crate::theme::type_roles::TypeRole;
+use riff_gui_nsh_theme::icons::{Icon, icon};
+use riff_gui_nsh_theme::motion::MotionWash;
+use riff_gui_nsh_theme::tokens;
+use riff_gui_nsh_theme::type_roles::TypeRole;
 
 /// The screen: close control, hero block, the queue under it. The inline Up
 /// Next is the stage's queue segment here, so the block's rows are cursor
@@ -202,7 +202,7 @@ fn body(model: Stored<UiModel>, state: UiState) -> AnyElement {
 
 /// The unclamped title, shown while the pointer rests on the two-line hero
 /// title or the keyboard focus lands there.
-fn title_bubble(palette: Signal<crate::theme::Palette>, title: String) -> impl IntoElement {
+fn title_bubble(palette: Signal<riff_gui_nsh_theme::Palette>, title: String) -> impl IntoElement {
     view()
         .max_w(px(tokens::TOOLTIP_MAX_W))
         .p(px(tokens::SPACE_MD))

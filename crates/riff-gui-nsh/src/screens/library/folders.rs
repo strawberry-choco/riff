@@ -32,10 +32,10 @@ use crate::components::track_row::{RowMode, row_of, track_row_of};
 use crate::i18n::tr;
 use crate::model::{StageKind, stage_of};
 use crate::shell::{Dir, Focus, Slot};
-use crate::theme::icons::{Icon, icon};
-use crate::theme::motion::MotionWash;
-use crate::theme::tokens;
-use crate::theme::type_roles::TypeRole;
+use riff_gui_nsh_theme::icons::{Icon, icon};
+use riff_gui_nsh_theme::motion::MotionWash;
+use riff_gui_nsh_theme::tokens;
+use riff_gui_nsh_theme::type_roles::TypeRole;
 
 /// The node indent: one spacing step per tree level — the token scale
 /// stepped, never a raw literal.

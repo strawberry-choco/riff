@@ -61,7 +61,7 @@ use riff_backend::app::views::{DuplicateScope, SessionViews};
 use riff_backend::composition::{AppRuntime, RuntimeLifecycle};
 use riff_backend::domain::PlaybackCommand;
 use riff_gui_nsh::bridge::{UiModel, install};
-use riff_gui_nsh::theme::type_roles::TypeRole;
+use riff_gui_nsh_theme::type_roles::TypeRole;
 use riff_infra::store::SqliteStore;
 use riff_library::app::errors::LibraryError;
 use riff_library::test_support::{AlwaysAvailable, FakeVolumeObserver};

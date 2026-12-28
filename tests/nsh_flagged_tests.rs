@@ -26,7 +26,7 @@ use riff_backend::app::transport::ChannelTransport;
 use riff_backend::app::views::SessionViews;
 use riff_backend::domain::{PlaybackCommand, Track, TrackId};
 use riff_gui_nsh::bridge::{UiModel, install};
-use riff_gui_nsh::theme::type_roles::TypeRole;
+use riff_gui_nsh_theme::type_roles::TypeRole;
 
 use crate::MutexExt;
 use crate::mocks::{FakeTagEdits, MockLibraryQueryStore, MockPlaylistStore, MockSettingsStore};

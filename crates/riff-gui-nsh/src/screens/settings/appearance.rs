@@ -13,9 +13,9 @@ use crate::model::{
     APPEARANCE_MODES, AppearanceMode, appearance_id, appearance_label, appearance_palette,
 };
 use crate::shell::tab_ring;
-use crate::theme::motion::MotionWash;
-use crate::theme::tokens;
-use crate::theme::type_roles::TypeRole;
+use riff_gui_nsh_theme::motion::MotionWash;
+use riff_gui_nsh_theme::tokens;
+use riff_gui_nsh_theme::type_roles::TypeRole;
 
 use super::{section, toggle_row};
 
@@ -51,7 +51,7 @@ pub fn page(model: Stored<UiModel>, state: UiState) -> AnyElement {
                     model.with(|m| {
                         m.rt.library.lock_or_recover().ui_flags.reduce_motion = on;
                     });
-                    crate::theme::motion::set_reduce_motion(on);
+                    riff_gui_nsh_theme::motion::set_reduce_motion(on);
                 },
             )
             .into_element()],

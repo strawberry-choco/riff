@@ -27,11 +27,11 @@ use crate::bridge::state::UiState;
 use crate::components::button::{Density, Weight};
 use crate::i18n::tr;
 use crate::model::{LeftTab, SettingsPage};
-use crate::theme::Palette;
-use crate::theme::icons::Icon;
-use crate::theme::motion::MotionWash;
-use crate::theme::tokens;
-use crate::theme::type_roles::TypeRole;
+use riff_gui_nsh_theme::Palette;
+use riff_gui_nsh_theme::icons::Icon;
+use riff_gui_nsh_theme::motion::MotionWash;
+use riff_gui_nsh_theme::tokens;
+use riff_gui_nsh_theme::type_roles::TypeRole;
 
 /// The screen: the selected page under its title and blurb.
 pub fn screen(model: Stored<UiModel>, state: UiState) -> impl IntoElement {

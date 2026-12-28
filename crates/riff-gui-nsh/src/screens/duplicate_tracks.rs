@@ -25,10 +25,10 @@ use crate::components::{POPUP_CLASS, POPUP_LIST_CLASS};
 use crate::i18n::{tr, tr_args, tr_plural};
 use crate::model::{LeftTab, display_path};
 use crate::shell::{Focus, Slot, reveal_focused_row};
-use crate::theme::icons::Icon;
-use crate::theme::motion::MotionWash;
-use crate::theme::tokens;
-use crate::theme::type_roles::TypeRole;
+use riff_gui_nsh_theme::icons::Icon;
+use riff_gui_nsh_theme::motion::MotionWash;
+use riff_gui_nsh_theme::tokens;
+use riff_gui_nsh_theme::type_roles::TypeRole;
 
 /// Whether the duplicate stage currently owns the stage: the Duplicates tab
 /// is active, the Library view is not overridden by Now Playing or Settings,
@@ -404,7 +404,7 @@ fn scope_selector(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
 /// The scope chip the select's trigger wears: current scope word and a
 /// chevron, full width with the test id and accessible name on the trigger
 /// itself.
-fn chip(palette: Signal<crate::theme::Palette>, label: String, id: &'static str) -> View {
+fn chip(palette: Signal<riff_gui_nsh_theme::Palette>, label: String, id: &'static str) -> View {
     view()
         .test_id(id)
         .label(label.clone())

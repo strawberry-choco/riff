@@ -53,10 +53,10 @@ use crate::screens::fidelity_shared::{
     integrity_words,
 };
 use crate::shell::{Focus, Slot, ring_when, tab_ring};
-use crate::theme::icons::{Icon, icon};
-use crate::theme::motion::MotionWash;
-use crate::theme::tokens;
-use crate::theme::type_roles::TypeRole;
+use riff_gui_nsh_theme::icons::{Icon, icon};
+use riff_gui_nsh_theme::motion::MotionWash;
+use riff_gui_nsh_theme::tokens;
+use riff_gui_nsh_theme::type_roles::TypeRole;
 
 pub mod tag_editor;
 
@@ -617,7 +617,7 @@ fn close_editor_on_selection_move(model: Stored<UiModel>, state: UiState) {
 
 /// The placeholder body: the single centered 12 px Smoke `Select track`
 /// label, with no glyph, hint or action.
-fn placeholder(palette: Signal<crate::theme::Palette>) -> impl IntoElement {
+fn placeholder(palette: Signal<riff_gui_nsh_theme::Palette>) -> impl IntoElement {
     view().flex_1().items_center().justify_center().child(
         text(tr(ShellKey::InspectorSelectTrack))
             .role_label()
@@ -781,7 +781,7 @@ fn edit_control(
 ///
 /// A mixed row is also a tooltip's trigger: the row can only say that the
 /// album's tracks disagree, so the bubble says what they disagree with.
-fn tag_row(palette: Signal<crate::theme::Palette>, row: TagRow) -> impl IntoElement {
+fn tag_row(palette: Signal<riff_gui_nsh_theme::Palette>, row: TagRow) -> impl IntoElement {
     let TagRow { label, value } = row;
     let line = value.text();
     let detail = value.detail();
@@ -814,7 +814,7 @@ fn tag_row(palette: Signal<crate::theme::Palette>, row: TagRow) -> impl IntoElem
 /// hairline edge and no shadow — and it wraps at [`tokens::TOOLTIP_MAX_W`]
 /// rather than stretching the inspector.
 pub(crate) fn bubble(
-    palette: Signal<crate::theme::Palette>,
+    palette: Signal<riff_gui_nsh_theme::Palette>,
     test_id: &'static str,
     value: String,
 ) -> impl IntoElement {
@@ -1076,7 +1076,7 @@ fn integrity_row(outcome: IntegrityOutcome) -> FidelityRow {
 
 /// The details list: the readout's own rows under the muted `DETAILS` header.
 fn details_view(
-    palette: Signal<crate::theme::Palette>,
+    palette: Signal<riff_gui_nsh_theme::Palette>,
     rows: Vec<(Key, String)>,
 ) -> impl IntoElement {
     view()
@@ -1094,7 +1094,10 @@ fn details_view(
 /// One detail row: the muted label over the value. The value truncates, and
 /// the row's tooltip raises the full value, so nothing the readout carries
 /// is hidden behind the ellipsis (a long Path is the common case).
-fn detail_row(palette: Signal<crate::theme::Palette>, row: (Key, String)) -> impl IntoElement {
+fn detail_row(
+    palette: Signal<riff_gui_nsh_theme::Palette>,
+    row: (Key, String),
+) -> impl IntoElement {
     let (label, value) = row;
     let tooltip_value = value.clone();
     view()

@@ -12,13 +12,13 @@ use nsh_core::BoxShadow;
 use nsh_core::color::Hsla;
 use nsh_core::prelude::*;
 
-use crate::theme::Variant;
-use crate::theme::fonts::{
+use riff_gui_nsh_theme::Variant;
+use riff_gui_nsh_theme::fonts::{
     INTER_FACES, INTER_FAMILY, WEIGHT_MEDIUM, WEIGHT_REGULAR, WEIGHT_SEMIBOLD,
 };
-use crate::theme::icons::{Icon, icon};
-use crate::theme::palette::{self, Palette};
-use crate::theme::tokens;
+use riff_gui_nsh_theme::icons::{Icon, icon};
+use riff_gui_nsh_theme::palette::{self, Palette};
+use riff_gui_nsh_theme::tokens;
 
 /// The fixture's control surface, installed by the app under
 /// `#[cfg(debug_assertions)]`: the four variant keys (mod+alt+1..4) and the

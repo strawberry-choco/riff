@@ -1,11 +1,14 @@
 id: frontend-names-no-egui-and-only-riff-backend
 valid:
-  # the two permitted riff-* edges and the nsh framework
+  # the permitted riff-* edges and the nsh framework
   - |
     use riff_backend::composition::AppRuntime;
     use riff_i18n::translations;
+    use riff_gui_nsh_theme::Palette;
     use nsh_base::button;
     fn f(runtime: AppRuntime) {}
+  # the app may name the theme crate by a qualified path as well
+  - "fn f() { let _ = riff_gui_nsh_theme::Palette::dark(); }"
 invalid:
   # egui import, renamed
   - |
@@ -23,3 +26,5 @@ invalid:
   - "use riff_library::app::traits::MetadataReader;"
   # qualified without import
   - "fn f() { let _ = riff_persistence::TrackId; }"
+  # the app crate's own root
+  - "use riff_gui_nsh::App;"

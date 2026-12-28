@@ -23,11 +23,11 @@ use crate::bridge::state::UiState;
 use crate::components::cover::{self, Placeholder};
 use crate::components::track_row::text_tooltip;
 use crate::i18n::tr;
-use crate::theme::icons::{Icon, icon};
-use crate::theme::motion::MotionWash;
-use crate::theme::palette::BRAND_GRADIENT;
-use crate::theme::type_roles::TypeRole;
-use crate::theme::{Palette, tokens};
+use riff_gui_nsh_theme::icons::{Icon, icon};
+use riff_gui_nsh_theme::motion::MotionWash;
+use riff_gui_nsh_theme::palette::BRAND_GRADIENT;
+use riff_gui_nsh_theme::type_roles::TypeRole;
+use riff_gui_nsh_theme::{Palette, tokens};
 
 use super::actions::PrimaryIntent;
 use super::{ChromeSlot, actions, ring, tab_ring};

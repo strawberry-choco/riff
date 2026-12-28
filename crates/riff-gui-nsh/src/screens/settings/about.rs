@@ -7,9 +7,9 @@ use riff_backend::domain::messages::SettingsKey;
 use crate::bridge::state::UiState;
 use crate::i18n::tr;
 use crate::shell::tab_ring;
-use crate::theme::motion::MotionWash;
-use crate::theme::tokens;
-use crate::theme::type_roles::TypeRole;
+use riff_gui_nsh_theme::motion::MotionWash;
+use riff_gui_nsh_theme::tokens;
+use riff_gui_nsh_theme::type_roles::TypeRole;
 
 use super::{action_row, section, value_row};
 

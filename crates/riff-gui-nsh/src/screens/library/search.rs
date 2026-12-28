@@ -22,7 +22,7 @@ use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
 use crate::i18n::{tr, tr_args};
 use crate::model::LeftTab;
-use crate::theme::icons::Icon;
+use riff_gui_nsh_theme::icons::Icon;
 
 /// A plain/filtered empty-state pair: the title and hint keys a listing shows
 /// when it has no needle and when the needle matched nothing.
@@ -150,7 +150,7 @@ pub fn escape(model: Stored<UiModel>, search: ElementRef) {
 /// does. The egui columns' empty copies ported; both branches are the
 /// shared empty block, this helper choosing the words alone.
 pub fn empty_state_for(
-    palette: Signal<crate::theme::Palette>,
+    palette: Signal<riff_gui_nsh_theme::Palette>,
     query: impl Fn() -> String + Clone + 'static,
     plain: CopyPair,
     filtered: CopyPair,
@@ -162,7 +162,7 @@ pub fn empty_state_for(
 /// The filtered branch always wears the search mark: a needle that matched
 /// nothing is a search result, not the surface's own emptiness.
 pub fn empty_state_for_with_glyph(
-    palette: Signal<crate::theme::Palette>,
+    palette: Signal<riff_gui_nsh_theme::Palette>,
     glyph: Icon,
     query: impl Fn() -> String + Clone + 'static,
     plain: CopyPair,
@@ -175,7 +175,7 @@ pub fn empty_state_for_with_glyph(
 /// branch stays actionless: a query that matched nothing is not the
 /// empty-library state, and adding a folder would not answer it.
 pub fn empty_state_for_with_action(
-    palette: Signal<crate::theme::Palette>,
+    palette: Signal<riff_gui_nsh_theme::Palette>,
     query: impl Fn() -> String + Clone + 'static,
     plain: CopyPair,
     filtered: CopyPair,
@@ -188,7 +188,7 @@ pub fn empty_state_for_with_action(
 
 /// [`empty_state_for_with_glyph`] with the plain branch's action pair.
 pub fn empty_state_for_with_action_glyph(
-    palette: Signal<crate::theme::Palette>,
+    palette: Signal<riff_gui_nsh_theme::Palette>,
     glyph: Icon,
     query: impl Fn() -> String + Clone + 'static,
     plain: CopyPair,
@@ -201,7 +201,7 @@ pub fn empty_state_for_with_action_glyph(
 }
 
 fn empty_state_choice(
-    palette: Signal<crate::theme::Palette>,
+    palette: Signal<riff_gui_nsh_theme::Palette>,
     glyph: Icon,
     query: impl Fn() -> String + Clone + 'static,
     plain: CopyPair,

@@ -6,15 +6,15 @@ use nsh_core::prelude::*;
 use riff_backend::domain::messages::ComponentsKey;
 
 use crate::i18n::tr;
-use crate::theme::icons::{Icon, icon};
-use crate::theme::tokens;
-use crate::theme::type_roles::TypeRole;
+use riff_gui_nsh_theme::icons::{Icon, icon};
+use riff_gui_nsh_theme::tokens;
+use riff_gui_nsh_theme::type_roles::TypeRole;
 
 /// The loading block: a spinning refresh glyph over the muted word the
 /// surface says while it waits. It fills the listing's empty slot, so a
 /// stage whose rows have not been read yet shows it instead of the empty
 /// state.
-pub fn state(palette: Signal<crate::theme::Palette>) -> impl IntoElement {
+pub fn state(palette: Signal<riff_gui_nsh_theme::Palette>) -> impl IntoElement {
     view()
         .flex_1()
         .flex_col()
@@ -35,12 +35,12 @@ pub fn state(palette: Signal<crate::theme::Palette>) -> impl IntoElement {
 /// The spinner: a turning glyph while the read is in flight, held still
 /// under Reduce Motion — the word already says the state, so the motion is
 /// the one part of the block the preference can remove.
-fn spinner(palette: Signal<crate::theme::Palette>) -> impl IntoElement {
+fn spinner(palette: Signal<riff_gui_nsh_theme::Palette>) -> impl IntoElement {
     let glyph = icon(Icon::RefreshCw, tokens::ICON_CHROME, move || {
         palette.get().ink_3
     })
     .test_id("loading-spinner");
-    if crate::theme::motion::wants_reduced_motion() {
+    if riff_gui_nsh_theme::motion::wants_reduced_motion() {
         glyph
     } else {
         glyph.animate_spin()
@@ -53,7 +53,7 @@ fn spinner(palette: Signal<crate::theme::Palette>) -> impl IntoElement {
 /// The wrapper takes the list's viewport height, so the block centers in
 /// the listing's full body instead of at the top of a content-sized cell.
 pub fn or_empty(
-    palette: Signal<crate::theme::Palette>,
+    palette: Signal<riff_gui_nsh_theme::Palette>,
     viewport_height: Signal<f32>,
     loading: impl Fn() -> bool + 'static,
     empty: impl Fn() -> AnyElement + 'static,

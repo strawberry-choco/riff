@@ -33,10 +33,10 @@ use crate::model::{PlaylistDetail, PlaylistRowView};
 use crate::shell::actions::RowVerb;
 use crate::shell::sidebar::{self, SidebarTarget};
 use crate::shell::{Focus, Slot, tab_ring};
-use crate::theme::icons::{Icon, icon};
-use crate::theme::motion::MotionWash;
-use crate::theme::tokens;
-use crate::theme::type_roles::TypeRole;
+use riff_gui_nsh_theme::icons::{Icon, icon};
+use riff_gui_nsh_theme::motion::MotionWash;
+use riff_gui_nsh_theme::tokens;
+use riff_gui_nsh_theme::type_roles::TypeRole;
 
 /// The stage: header, rename/confirm bands, the rows. `focus` is the shell's
 /// traversal: every entry, the dangling ones included, paints the cursor
@@ -167,7 +167,7 @@ fn header(model: Stored<UiModel>, state: UiState) -> AnyElement {
 /// nothing to play: the empty list's Play and Shuffle say so instead of
 /// starting a batch with no tracks.
 fn header_action(
-    palette: Signal<crate::theme::Palette>,
+    palette: Signal<riff_gui_nsh_theme::Palette>,
     id: &'static str,
     label: impl Into<String>,
     text_label: impl Into<String>,
@@ -202,7 +202,7 @@ fn header_action(
 }
 
 fn icon_action(
-    palette: Signal<crate::theme::Palette>,
+    palette: Signal<riff_gui_nsh_theme::Palette>,
     id: &'static str,
     label: impl Into<String>,
     glyph: Icon,
@@ -510,7 +510,7 @@ fn resolved_row(
 /// menu its place holds, so the mouse can drop it like the keyboard can.
 fn missing_row(
     model: Stored<UiModel>,
-    palette: Signal<crate::theme::Palette>,
+    palette: Signal<riff_gui_nsh_theme::Palette>,
     facts: impl Fn() -> Option<PlaylistRowView> + Clone + 'static,
     playlist: PlaylistId,
     index: usize,
@@ -618,7 +618,7 @@ fn entry_name(id: &str) -> String {
 }
 
 /// The bubble a dangling row raises: the full path the label could not hold.
-fn path_bubble(palette: Signal<crate::theme::Palette>, path: String) -> impl IntoElement {
+fn path_bubble(palette: Signal<riff_gui_nsh_theme::Palette>, path: String) -> impl IntoElement {
     text(path)
         .role_label()
         .text_color(move || palette.get().ink_2)

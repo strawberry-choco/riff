@@ -52,6 +52,10 @@ riff-persistence = { path = "../crates/riff-persistence" }
 # `UiModel` over this suite's mock ports and drive the pump headless.
 riff-gui-nsh = { path = "../crates/riff-gui-nsh" }
 
+# The ported design system: the shell/layout/flow suites name its palette,
+# tokens and icon set directly.
+riff-gui-nsh-theme = { path = "../crates/riff-gui-nsh-theme" }
+
 # The nsh UI stack, for the headless bridge tests: the engine's
 # `EngineConfig`/`Root`, `nsh-base`'s button, and `nsh-testing`'s `Headless`
 # driver. Same exact pins the workspace single-sources; the engine inherits

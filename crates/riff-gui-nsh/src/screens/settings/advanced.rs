@@ -10,8 +10,8 @@ use riff_backend::domain::messages::{LibraryKey, SettingsKey};
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
 use crate::i18n::tr;
-use crate::theme::tokens;
-use crate::theme::type_roles::TypeRole;
+use riff_gui_nsh_theme::tokens;
+use riff_gui_nsh_theme::type_roles::TypeRole;
 
 use super::{action_row, section, setting_row, status_line, toggle_row};
 

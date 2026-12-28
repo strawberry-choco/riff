@@ -76,7 +76,7 @@ fn main() -> impl std::process::Termination {
     platform::run_app(
         platform::AppSource::Rust(
             platform::Root::of::<riff_gui_nsh::App>()
-                .tokens(riff_gui_nsh::theme_tokens())
+                .tokens(riff_gui_nsh_theme::theme_tokens())
                 .translations(riff_gui_nsh::translations()),
         ),
         platform::AppOptions {
@@ -103,7 +103,7 @@ fn main() -> impl std::process::Termination {
             // `cargo run` has no executable resource or app bundle, so it
             // hands the platform the brand file itself (Linux has no runtime
             // icon option). The fonts and icons are compiled in (see
-            // `theme::fonts` and `theme::icons`), so `asset_base` stays
+            // `riff_gui_nsh_theme::fonts` and `riff_gui_nsh_theme::icons`), so `asset_base` stays
             // unset.
             #[cfg(any(target_os = "windows", target_os = "macos"))]
             icon: riff_gui_nsh::platform::window_icon(),

@@ -8,7 +8,7 @@ use riff_backend::domain::messages::LibraryKey;
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
-use crate::theme::tokens;
+use riff_gui_nsh_theme::tokens;
 
 pub mod browse;
 pub mod flagged;

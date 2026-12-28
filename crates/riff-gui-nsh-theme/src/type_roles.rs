@@ -125,6 +125,6 @@ fn label_strong_font() -> &'static str {
 
 /// The natural single-line width of `text` in the `LabelStrong` role, in
 /// points.
-pub(crate) fn label_strong_width(text: &str) -> f32 {
+pub fn label_strong_width(text: &str) -> f32 {
     measure_text(label_strong_font(), text).0
 }

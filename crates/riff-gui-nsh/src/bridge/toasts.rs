@@ -20,7 +20,7 @@ use riff_backend::domain::messages::{CommonKey, Key, Message};
 
 use crate::bridge::state::UiState;
 use crate::i18n::{tr, tr_args, tr_plural};
-use crate::theme::tokens;
+use riff_gui_nsh_theme::tokens;
 
 /// One card's data. Both text fields are rendered in the active locale at
 /// push time; dedupe compares the rendered text within that locale.

@@ -13,8 +13,8 @@ pub use layout::install;
 
 use nsh_core::prelude::*;
 
-use crate::theme::Palette;
-use crate::theme::tokens;
+use riff_gui_nsh_theme::Palette;
+use riff_gui_nsh_theme::tokens;
 
 pub(crate) mod actions;
 pub(crate) mod escape;

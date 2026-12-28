@@ -22,11 +22,11 @@ use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
 use crate::i18n::tr;
 use crate::model::{LeftTab, LibraryMemory, OpenedList, SmartListSelection};
-use crate::theme::Palette;
-use crate::theme::icons::{Icon, icon};
-use crate::theme::motion::MotionWash;
-use crate::theme::tokens;
-use crate::theme::type_roles::TypeRole;
+use riff_gui_nsh_theme::Palette;
+use riff_gui_nsh_theme::icons::{Icon, icon};
+use riff_gui_nsh_theme::motion::MotionWash;
+use riff_gui_nsh_theme::tokens;
+use riff_gui_nsh_theme::type_roles::TypeRole;
 
 use super::{Dir, Focus, Slot, ring_when, tab_ring};
 
@@ -48,7 +48,7 @@ pub(crate) fn rail(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl
     let tab_count = LeftTab::ALL.len() as f32;
     let label_sum: f32 = LeftTab::ALL
         .iter()
-        .map(|tab| crate::theme::type_roles::label_strong_width(&tr(tab.label())).ceil())
+        .map(|tab| riff_gui_nsh_theme::type_roles::label_strong_width(&tr(tab.label())).ceil())
         .sum();
     let fixed = 2.0 * tokens::TOOL_RAIL_PAD_Y
         + (tab_count - 1.0) * tokens::TOOL_TAB_GAP
@@ -243,7 +243,7 @@ fn rail_tab_face(
     picked: impl Fn() -> bool + Copy + 'static,
     pad_y: impl Fn() -> f32 + Copy + 'static,
 ) -> View {
-    let label_w = crate::theme::type_roles::label_strong_width(&label).ceil();
+    let label_w = riff_gui_nsh_theme::type_roles::label_strong_width(&label).ceil();
     tab.h(move || px(pad_y() * 2.0 + tokens::ICON_INLINE + tokens::TOOL_TAB_ICON_GAP + label_w))
         .flex_col()
         .items_center()

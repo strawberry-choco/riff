@@ -13,11 +13,11 @@ use nsh_core::element::text as text_element;
 use nsh_core::prelude::*;
 
 use crate::shell::tab_ring;
-use crate::theme::Palette;
-use crate::theme::motion::MotionWash;
-use crate::theme::palette::BRAND_400;
-use crate::theme::tokens;
-use crate::theme::type_roles::TypeRole;
+use riff_gui_nsh_theme::Palette;
+use riff_gui_nsh_theme::motion::MotionWash;
+use riff_gui_nsh_theme::palette::BRAND_400;
+use riff_gui_nsh_theme::tokens;
+use riff_gui_nsh_theme::type_roles::TypeRole;
 
 /// A text button's visual weight.
 #[derive(Debug, Clone, Copy)]

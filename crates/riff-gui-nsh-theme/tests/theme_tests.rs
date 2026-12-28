@@ -12,10 +12,10 @@
 )]
 
 use nsh_core::color::{Hsla, rgba};
-use riff_gui_nsh::theme::icons::Icon;
-use riff_gui_nsh::theme::palette;
-use riff_gui_nsh::theme::tokens;
-use riff_gui_nsh::theme::{Palette, Variant};
+use riff_gui_nsh_theme::icons::Icon;
+use riff_gui_nsh_theme::palette;
+use riff_gui_nsh_theme::tokens;
+use riff_gui_nsh_theme::{Palette, Variant};
 
 /// Every color slot with its name, read through one accessor table. The
 /// table's completeness is enforced by `every_slot_is_listed`'s exhaustive

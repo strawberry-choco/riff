@@ -27,10 +27,10 @@ use crate::components::track_row::text_tooltip;
 use crate::i18n::{tr, tr_plural};
 use crate::model::render_text_or_key;
 use crate::shell::{Focus, Slot};
-use crate::theme::icons::{Icon, icon};
-use crate::theme::motion::{MotionArrival, MotionWash, RevealOnHover, queue_entrance};
-use crate::theme::tokens;
-use crate::theme::type_roles::TypeRole;
+use riff_gui_nsh_theme::icons::{Icon, icon};
+use riff_gui_nsh_theme::motion::{MotionArrival, MotionWash, RevealOnHover, queue_entrance};
+use riff_gui_nsh_theme::tokens;
+use riff_gui_nsh_theme::type_roles::TypeRole;
 
 /// The number readout's width, the egui row's number cell.
 ///
@@ -247,7 +247,7 @@ fn clear_confirm_band(model: Stored<UiModel>, state: UiState) -> AnyElement {
 }
 
 /// The empty copy both up-next surfaces show.
-pub(crate) fn empty_copy(palette: Signal<crate::theme::Palette>) -> impl IntoElement {
+pub(crate) fn empty_copy(palette: Signal<riff_gui_nsh_theme::Palette>) -> impl IntoElement {
     view()
         .flex_1()
         .flex_col()
@@ -534,7 +534,7 @@ fn row_actions<E: nsh_core::element::Accessible + nsh_core::element::Interactive
 fn remove_action(
     model: Stored<UiModel>,
     position: usize,
-    palette: Signal<crate::theme::Palette>,
+    palette: Signal<riff_gui_nsh_theme::Palette>,
 ) -> impl IntoElement {
     let remove = view()
         .on_press(move || crate::menus::track::remove_upcoming(model, position))

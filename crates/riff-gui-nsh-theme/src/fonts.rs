@@ -61,15 +61,15 @@ pub fn register_inter_fonts() {
     for (face, data) in [
         (
             INTER_REGULAR,
-            include_bytes!("../../assets/fonts/Inter-Regular.ttf").as_slice(),
+            include_bytes!("../assets/fonts/Inter-Regular.ttf").as_slice(),
         ),
         (
             INTER_MEDIUM,
-            include_bytes!("../../assets/fonts/Inter-Medium.ttf").as_slice(),
+            include_bytes!("../assets/fonts/Inter-Medium.ttf").as_slice(),
         ),
         (
             INTER_SEMIBOLD,
-            include_bytes!("../../assets/fonts/Inter-SemiBold.ttf").as_slice(),
+            include_bytes!("../assets/fonts/Inter-SemiBold.ttf").as_slice(),
         ),
     ] {
         debug_assert_eq!(face.family, INTER_FAMILY);

@@ -1,6 +1,6 @@
 # riff — Collection Manager & Player (Rust)
 
-A lightweight, offline-first desktop collection manager and player for large local audio libraries. A Cargo workspace of nine members: five backend capability crates, one translations crate, one frontend crate on the nsh UI stack (which also owns the ported design system), an integration-test crate, and the dev-only architecture-tool crate (`tools/arch`). The `riff` binary renders through nsh (ADR 0022). See `docs/technical/architecture.md` for the split.
+A lightweight, offline-first desktop collection manager and player for large local audio libraries. A Cargo workspace of ten members: five backend capability crates, one translations crate, two frontend crates on the nsh UI stack (the app and the ported design system crate), an integration-test crate, and the dev-only architecture-tool crate (`tools/arch`). The `riff` binary renders through nsh (ADR 0022). See `docs/technical/architecture.md` for the split.
 
 ## Quick Start
 
@@ -26,6 +26,7 @@ riff-gui-nsh (frontend, `riff` binary)
         -> riff-infra (adapters + native deps)
             -> riff-library / riff-playback -> riff-persistence
     -> riff-i18n (compiled translation dictionaries; no riff-* edge)
+    -> riff-gui-nsh-theme (ported design system; no riff-* edge)
     -> nsh-core / nsh-base / nsh-engine, one nsh-platform-* crate per OS
 ```
 
@@ -37,7 +38,8 @@ Each crate's contents and membership criterion, one line each; `docs/technical/a
 - **`riff-infra`** — an item belongs here iff it implements a port defined in another crate or wraps a native/external dependency — nothing else.
 - **`riff-backend`** — the frontend-facing event surface, the app-layer application services, and the one place that knows both ports and adapters (the Composition Root).
 - **`riff-i18n`** — the compiled translation dictionaries and locale plumbing handed to nsh at startup; it depends on no `riff-*` crate, and only `riff-gui-nsh` may import it.
-- **`riff-gui-nsh`** — the frontend, on the nsh UI stack: rendering, input, platform integration, the ported design system (`src/theme/`), and the `riff` binary, a thin composition over `riff_backend::composition::AppRuntime::spawn`. Its `riff-*` edges are `riff-backend` and `riff-i18n`; it names no egui crate.
+- **`riff-gui-nsh-theme`** — the ported design system on nsh: the palette, tokens, type roles, motion, fonts, icons, brand mark and `theme_tokens()`. It depends on no `riff-*` crate.
+- **`riff-gui-nsh`** — the frontend, on the nsh UI stack: rendering, input, platform integration, and the `riff` binary, a thin composition over `riff_backend::composition::AppRuntime::spawn`. Its `riff-*` edges are `riff-backend`, `riff-i18n` and `riff-gui-nsh-theme`; it names no egui crate.
 - **`riff-arch`** (`tools/arch`) — dev-only architecture gate: one binary bundling `cargo-strata` (manifest/module boundaries from `strata.toml`) and `ast-grep` (source rules from `sgconfig.yml`). It is the only crate allowed to depend on them; no product crate depends on it. Built and run as `riff-arch check`.
 
 Domain types (`Track`, `TrackId`, `PlaybackQueue`, …) live in `riff-persistence` and `riff-playback` and import nothing from app, infra, or UI code. Each slice codes against its own port traits; `riff-infra` implements them; dependency arrows point adapters → slices.
@@ -71,7 +73,7 @@ cargo build --release                      # release build (LTO, stripped)
 cargo run --release -p riff-backend --example perf -- run --profile smoke  # manual core benchmark harness check
 ```
 
-**Test suite**: Per-crate suites sit with the code they cover; cross-crate integration and the nsh bridge, shell and flow suites sit in the single workspace-root `riff-tests` crate. The frontend's scaffold tests sit in `crates/riff-gui-nsh/tests/` and the theme sweeps in `tests/token_sweeps.rs`. `docs/engineering/testing-strategy.md` is authoritative on placement.
+**Test suite**: Per-crate suites sit with the code they cover; cross-crate integration and the nsh bridge, shell and flow suites sit in the single workspace-root `riff-tests` crate. The frontend's scaffold tests sit in `crates/riff-gui-nsh/tests/` and the theme sweeps in `crates/riff-gui-nsh/tests/token_sweeps.rs`. `docs/engineering/testing-strategy.md` is authoritative on placement.
 
 **CI**: `.github/workflows/ci.yml` runs `cargo fmt --check`, `cargo clippy --all-targets`, `cargo test --all-targets` and a `cargo build --locked --workspace --bins` link step on push/PR to `master` (Linux + Windows matrix, Linux packages from the shared `.github/actions/linux-deps` action), plus a warning-free rustdoc build (`RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace --document-private-items`) on the Linux leg, plus the `commit-lint` jobs that validate every commit message against the Conventional Commits profile (`docs/engineering/commit-conventions.md`). A separate `macos-volume-adapters` job runs `cargo check --locked --all-targets -p riff-infra` and `cargo test --locked -p riff-infra --test volume_adapter_tests` on macOS; the manual one-drive-per-OS smoke path is `docs/technical/volume-adapter-smoke.md`. A commit-message hook is available locally (`git config core.hooksPath .githooks`) — optional, with the CI jobs as the real gate. The same hooks directory carries a `pre-commit` hook running the architecture gates plus diff-scoped `fmt`/`clippy`/`test` over the changed crates and their dependents (the latter via the optional `cargo-delta`).
 
@@ -97,7 +99,7 @@ cargo run --release -p riff-backend --example perf -- run --profile smoke  # man
 
 ## Config Files
 
-`clippy.toml` configures Clippy (msrv, tool-level options). Lint levels are set in the root `Cargo.toml` under `[workspace.lints.clippy]` (pedantic with selected allowances), `[workspace.lints.rustdoc]` (`private_intra_doc_links` allowed) and `[workspace.lints.rust]` (`unsafe_code` denied), inherited by every crate via `[lints] workspace = true` except `crates/riff-gui-nsh`, `crates/riff-infra`, `tests` and `tools/arch`, which hand-mirror the table (Cargo forbids `workspace = true` alongside crate overrides); whenever `[workspace.lints]` changes, the mirrored tables in those manifests must be updated in the same change. The nsh frontend's app metadata lives in `crates/riff-gui-nsh/nsh.json`, and its `nsh_base` theme file in `crates/riff-gui-nsh/theme.json` (ADR 0022). CI config is `.github/workflows/ci.yml`; no `rustfmt.toml` (defaults apply). Architecture rules live in `docs/technical/architecture.md`. Feature statuses live in `docs/product/features.md`. The full documentation index is in `docs/README.md`.
+`clippy.toml` configures Clippy (msrv, tool-level options). Lint levels are set in the root `Cargo.toml` under `[workspace.lints.clippy]` (pedantic with selected allowances), `[workspace.lints.rustdoc]` (`private_intra_doc_links` allowed) and `[workspace.lints.rust]` (`unsafe_code` denied), inherited by every crate via `[lints] workspace = true` except `crates/riff-gui-nsh`, `crates/riff-infra`, `tests` and `tools/arch`, which hand-mirror the table (Cargo forbids `workspace = true` alongside crate overrides); whenever `[workspace.lints]` changes, the mirrored tables in those manifests must be updated in the same change. The nsh frontend's app metadata lives in `crates/riff-gui-nsh/nsh.json`, and its `nsh_base` theme file in `crates/riff-gui-nsh-theme/theme.json` (ADR 0022). CI config is `.github/workflows/ci.yml`; no `rustfmt.toml` (defaults apply). Architecture rules live in `docs/technical/architecture.md`. Feature statuses live in `docs/product/features.md`. The full documentation index is in `docs/README.md`.
 
 ## Domain docs
 

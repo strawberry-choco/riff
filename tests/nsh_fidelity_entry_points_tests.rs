@@ -27,9 +27,9 @@ use riff_backend::app::views::SessionViews;
 use riff_backend::domain::{PlaybackCommand, Playlist, PlaylistId, Track, TrackId, TrackMetadata};
 use riff_gui_nsh::bridge::{UiModel, install};
 use riff_gui_nsh::menus::track::{TrackMenuSubject, track_menu_items};
-use riff_gui_nsh::theme::Palette;
-use riff_gui_nsh::theme::tokens;
-use riff_gui_nsh::theme::type_roles::TypeRole;
+use riff_gui_nsh_theme::Palette;
+use riff_gui_nsh_theme::tokens;
+use riff_gui_nsh_theme::type_roles::TypeRole;
 use riff_library::app::fidelity::FIDELITY_ANALYSIS_VERSION;
 
 use crate::MutexExt;

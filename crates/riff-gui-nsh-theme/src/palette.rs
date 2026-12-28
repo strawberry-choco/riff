@@ -4,7 +4,7 @@
 //! is a port, not a redesign.
 //!
 //! The authoritative runtime store is the `Signal<Palette>` in
-//! `crate::app`: every riff surface reads
+//! `riff_gui_nsh::app`: every riff surface reads
 //! `move || palette.get().surface` and so on, which also gives runtime
 //! dark/light and High Contrast switching without an nsh theme API
 //! (ADR 0004's N2 amendment). `theme.json` only restyles `nsh_base`
@@ -146,7 +146,7 @@ impl Variant {
 /// constants, so switching the signal re-themes everything at once
 /// (ADR 0004). All fields are colors; Reduce Motion is a separate flag, not
 /// a color, and lives with the motion tokens in
-/// `crate::theme::tokens`.
+/// `crate::tokens`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Palette {
     /// `true` for the dark family, `false` for light.
@@ -334,7 +334,7 @@ impl Palette {
 
 /// The monochrome level legend's ramp stops, floor to full scale: eight
 /// evenly spaced [`spectrogram_ramp`] inputs for the legend swatches.
-pub(crate) const SPECTROGRAM_LEGEND_STOPS: [u8; 8] = [0, 36, 73, 109, 146, 182, 219, 255];
+pub const SPECTROGRAM_LEGEND_STOPS: [u8; 8] = [0, 36, 73, 109, 146, 182, 219, 255];
 
 /// The Fidelity spectrogram's monochrome ink ramp: `0` is [`Palette::surface_2`]
 /// (the quiet floor) and `255` is [`Palette::ink`] (full scale), interpolated

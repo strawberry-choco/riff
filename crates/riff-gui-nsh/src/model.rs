@@ -24,7 +24,7 @@ use riff_backend::domain::messages::{CommonKey, Key, ModelKey, SettingsKey, Text
 use riff_backend::domain::{Album, PlaylistId, SmartPlaylistKind, Track, TrackId};
 
 use crate::i18n::{error_text, tr, tr_args, tr_plural};
-use crate::theme::icons::Icon;
+use riff_gui_nsh_theme::icons::Icon;
 
 /// One playback snapshot, exactly the plan's lines 200-213.
 ///
@@ -1722,8 +1722,8 @@ pub fn appearance_id(mode: AppearanceMode) -> &'static str {
 /// scheme, so calling this inside an effect subscribes it to OS light/dark
 /// changes; every other mode is a fixed family and variant.
 #[must_use]
-pub fn appearance_palette(mode: AppearanceMode) -> crate::theme::Palette {
-    use crate::theme::Palette;
+pub fn appearance_palette(mode: AppearanceMode) -> riff_gui_nsh_theme::Palette {
+    use riff_gui_nsh_theme::Palette;
     match mode {
         AppearanceMode::Dark => Palette::dark(),
         AppearanceMode::Light => Palette::light(),

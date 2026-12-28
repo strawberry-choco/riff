@@ -85,7 +85,7 @@ use nsh_core::{MountItem, NodeId};
 use nsh_testing::Headless;
 use riff_backend::app::store::TrackFidelity;
 use riff_gui_nsh::bridge::state::UiState;
-use riff_gui_nsh::theme::Palette;
+use riff_gui_nsh_theme::Palette;
 use std::collections::HashMap;
 
 // Standard-library names referenced unqualified in some suites.

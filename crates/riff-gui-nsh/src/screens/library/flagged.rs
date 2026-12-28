@@ -29,9 +29,9 @@ use crate::components::track_row::{RowMode, TrackRowView, row_of, track_row_of};
 use crate::i18n::{tr, tr_args, tr_plural};
 use crate::screens::settings::{action_row, primary_row, section, status_line, toggle_row};
 use crate::shell::Focus;
-use crate::theme::icons::Icon;
-use crate::theme::tokens;
-use crate::theme::type_roles::TypeRole;
+use riff_gui_nsh_theme::icons::Icon;
+use riff_gui_nsh_theme::tokens;
+use riff_gui_nsh_theme::type_roles::TypeRole;
 
 /// The coverage's analyzed total: `ready + silent`, the header line's own
 /// reading — a failed Track counts in `failed`, its own total, and never
@@ -453,7 +453,7 @@ fn empty_block(model: Stored<UiModel>, state: UiState) -> AnyElement {
 /// cached, so the listing has no page to keep and the header no facts. A
 /// muted-ink block in the empty slot with no control of its own; the next
 /// read that answers clears it.
-fn read_error_block(palette: Signal<crate::theme::Palette>) -> impl IntoElement {
+fn read_error_block(palette: Signal<riff_gui_nsh_theme::Palette>) -> impl IntoElement {
     view()
         .flex_1()
         .flex_col()

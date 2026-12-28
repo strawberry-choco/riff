@@ -1,8 +1,11 @@
 id: no-translated-literals-outside-i18n
 snapshots:
-  "#[cfg(test)]\nfn helper() {}\nfn prod() { let _ = text(\"production literal\"); }\n":
-    labels:
-    - source: "\"production literal\""
+  ? |
+    #[cfg(test)]
+    fn helper() {}
+    fn prod() { let _ = text("production literal"); }
+  : labels:
+    - source: '"production literal"'
       style: primary
       start: 53
       end: 73
@@ -14,9 +17,9 @@ snapshots:
       style: secondary
       start: 52
       end: 74
-  "MenuItem::new(\"Play now\")":
+  MenuItem::new("Play now"):
     labels:
-    - source: "\"Play now\""
+    - source: '"Play now"'
       style: primary
       start: 14
       end: 24
@@ -28,9 +31,9 @@ snapshots:
       style: secondary
       start: 13
       end: 25
-  "Notification::new(\"scan\", \"riff\", \"Scan complete\")":
+  Notification::new("scan", "riff", "Scan complete"):
     labels:
-    - source: "\"scan\""
+    - source: '"scan"'
       style: primary
       start: 18
       end: 24
@@ -44,7 +47,7 @@ snapshots:
       end: 50
   dialog().title("Delete playlist?"):
     labels:
-    - source: "\"Delete playlist?\""
+    - source: '"Delete playlist?"'
       style: primary
       start: 15
       end: 33
@@ -58,7 +61,7 @@ snapshots:
       end: 34
   input().placeholder("/path/to/music"):
     labels:
-    - source: "\"/path/to/music\""
+    - source: '"/path/to/music"'
       style: primary
       start: 20
       end: 36
@@ -72,7 +75,7 @@ snapshots:
       end: 37
   text("the folders riff indexes"):
     labels:
-    - source: "\"the folders riff indexes\""
+    - source: '"the folders riff indexes"'
       style: primary
       start: 5
       end: 31
@@ -86,7 +89,7 @@ snapshots:
       end: 32
   view().label("Keyboard shortcuts"):
     labels:
-    - source: "\"Keyboard shortcuts\""
+    - source: '"Keyboard shortcuts"'
       style: primary
       start: 13
       end: 33
@@ -100,7 +103,7 @@ snapshots:
       end: 34
   view().tooltip("Clear search"):
     labels:
-    - source: "\"Clear search\""
+    - source: '"Clear search"'
       style: primary
       start: 15
       end: 29

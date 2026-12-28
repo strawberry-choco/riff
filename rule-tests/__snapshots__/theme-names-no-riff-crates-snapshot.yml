@@ -1,0 +1,44 @@
+id: theme-names-no-riff-crates
+snapshots:
+  fn f() { let _ = riff_backend::composition::AppRuntime; }:
+    labels:
+    - source: riff_backend::composition
+      style: primary
+      start: 17
+      end: 42
+  fn f() { let _ = riff_gui_nsh_theme::palette; }:
+    labels:
+    - source: riff_gui_nsh_theme::palette
+      style: primary
+      start: 17
+      end: 44
+  use egui::Color32;:
+    labels:
+    - source: use egui::Color32;
+      style: primary
+      start: 0
+      end: 18
+  use riff_backend::composition::AppRuntime;:
+    labels:
+    - source: use riff_backend::composition::AppRuntime;
+      style: primary
+      start: 0
+      end: 42
+  use riff_gui_nsh::App;:
+    labels:
+    - source: use riff_gui_nsh::App;
+      style: primary
+      start: 0
+      end: 22
+  use riff_gui_nsh_theme::palette;:
+    labels:
+    - source: use riff_gui_nsh_theme::palette;
+      style: primary
+      start: 0
+      end: 32
+  use riff_i18n::translations;:
+    labels:
+    - source: use riff_i18n::translations;
+      style: primary
+      start: 0
+      end: 28

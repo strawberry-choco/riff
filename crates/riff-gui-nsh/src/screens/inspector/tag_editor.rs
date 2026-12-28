@@ -313,7 +313,7 @@ fn field(
     } else {
         input
     };
-    let input = crate::shell::tab_ring(input, palette);
+    let input = riff_gui_nsh_theme::ring::tab_ring(input, palette);
     view()
         .flex_col()
         .gap(px(tokens::SPACE_XS))
@@ -360,7 +360,7 @@ fn measurements_toggle(state: UiState, palette: Signal<Palette>) -> impl IntoEle
                 .role_label()
                 .text_color(move || palette.get().ink_3),
         );
-    crate::shell::tab_ring(button, palette)
+    riff_gui_nsh_theme::ring::tab_ring(button, palette)
 }
 
 /// Save the session's target: the dirty fields against the aggregate

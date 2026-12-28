@@ -37,6 +37,7 @@ pub mod nsh_flagged_tests;
 pub mod nsh_flow_tests;
 pub mod nsh_layout_tests;
 pub mod nsh_perf_fixture;
+pub mod nsh_ring_tests;
 pub mod nsh_shell_tests;
 pub mod relocation_confirmation_tests;
 pub mod repo_invariant_tests;

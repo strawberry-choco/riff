@@ -333,8 +333,8 @@ fn group_row(state: UiState, focus: Focus, index: usize) -> impl IntoElement {
                     .test_id("duplicate-group-copies"),
                 ),
         );
-    crate::shell::ring_when(
-        crate::shell::tab_ring(row, palette),
+    riff_gui_nsh_theme::ring::ring_when(
+        riff_gui_nsh_theme::ring::tab_ring(row, palette),
         move || focus.is(Slot::Sidebar(index)),
         palette,
     )

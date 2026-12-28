@@ -180,7 +180,7 @@ fn header(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                         );
                     // Clear is a native Tab stop: the ring follows the core's
                     // focus state, the same token the cursor ring uses.
-                    crate::shell::tab_ring(clear, palette).into_element()
+                    riff_gui_nsh_theme::ring::tab_ring(clear, palette).into_element()
                 })),
         )
         .child(dynamic(move || clear_confirm_band(model, state)))
@@ -488,8 +488,8 @@ pub(crate) fn up_next_row(
     // The cursor ring's reactive base goes last so the Tab helper's
     // transparent rest colour cannot paint over it; the `focus_visible`
     // state style still wins while native focus holds the row.
-    crate::shell::ring_when(
-        crate::shell::tab_ring(row, palette),
+    riff_gui_nsh_theme::ring::ring_when(
+        riff_gui_nsh_theme::ring::tab_ring(row, palette),
         move || focus.is(Slot::Queue(queue_row)),
         palette,
     )
@@ -549,7 +549,7 @@ fn remove_action(
         }));
     // The remove target is a native Tab stop with the shared reserved-border
     // ring, revealed by the row's hover or keyboard focus (F3).
-    crate::shell::tab_ring(remove, palette)
+    riff_gui_nsh_theme::ring::tab_ring(remove, palette)
 }
 
 /// Escape closes the floating panel and reports so; the dispatcher then

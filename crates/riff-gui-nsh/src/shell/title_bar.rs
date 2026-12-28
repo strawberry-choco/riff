@@ -29,7 +29,9 @@ use riff_gui_nsh_theme::motion::MotionWash;
 use riff_gui_nsh_theme::tokens;
 use riff_gui_nsh_theme::type_roles::TypeRole;
 
-use super::{ChromeSlot, actions, ring, tab_ring};
+use riff_gui_nsh_theme::ring::tab_ring;
+
+use super::{ChromeSlot, actions, ring};
 
 /// The window's chrome: the platform's title bar hidden and reserved at the
 /// token height, so the strip below is the only bar and the system's

@@ -1,7 +1,7 @@
 //! The text button family: one builder per weight and density, so a screen
 //! names the button it wants instead of copying the chain. Every variant
-//! wraps [`crate::shell::tab_ring`], so the reserved hairline and the Tab
-//! ring are the same on every button.
+//! wraps [`riff_gui_nsh_theme::ring::tab_ring`], so the reserved hairline
+//! and the Tab ring are the same on every button.
 //!
 //! The three weights are the visual kinds: a brand-filled primary, a
 //! hairline secondary, and a danger whose label takes the error ink on the
@@ -12,10 +12,10 @@
 use nsh_core::element::text as text_element;
 use nsh_core::prelude::*;
 
-use crate::shell::tab_ring;
 use riff_gui_nsh_theme::Palette;
 use riff_gui_nsh_theme::motion::MotionWash;
 use riff_gui_nsh_theme::palette::BRAND_400;
+use riff_gui_nsh_theme::ring::tab_ring;
 use riff_gui_nsh_theme::tokens;
 use riff_gui_nsh_theme::type_roles::TypeRole;
 

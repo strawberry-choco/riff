@@ -343,7 +343,11 @@ pub fn row_of_in(
     // bound part, and statics resolve before bound parts, so the cursor
     // colour wins either way; the `focus_visible` variant still wins while
     // a native Tab focus holds the row.
-    crate::shell::ring_when(crate::shell::tab_ring(row, palette), focused, palette)
+    riff_gui_nsh_theme::ring::ring_when(
+        riff_gui_nsh_theme::ring::tab_ring(row, palette),
+        focused,
+        palette,
+    )
 }
 
 /// The file's format: its upper-case extension, or empty when the path
@@ -777,7 +781,7 @@ fn favorite_cell(
         ));
     // The heart paints the same native Tab ring as every other control; it
     // is its own labeled, checkable stop beside the row's cursor ring.
-    crate::shell::tab_ring(heart, palette)
+    riff_gui_nsh_theme::ring::tab_ring(heart, palette)
 }
 
 /// The missing marker: the egui playlist-entry row's `(missing)` suffix, as

@@ -18,6 +18,8 @@
 //! - [`fonts`] — the four vendored Inter weights and their asset constants.
 //! - [`icons`] — the 43 vendored glyphs with the size-and-tint API.
 //! - [`brand`] — the riff equalizer mark shared by the titlebar and tray.
+//! - [`ring`] — the focus-ring treatment every widget paints, so a widget
+//!   reaches it without naming the shell.
 //!
 //! The theme crate is a leaf of the frontend: it names no `riff-*` crate,
 //! and the app (and later the components crate) reads it through this
@@ -29,6 +31,7 @@ pub mod fonts;
 pub mod icons;
 pub mod motion;
 pub mod palette;
+pub mod ring;
 pub mod tokens;
 pub mod type_roles;
 

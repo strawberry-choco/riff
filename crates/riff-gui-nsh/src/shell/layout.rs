@@ -27,6 +27,7 @@ use crate::i18n::tr;
 use crate::model::SettingsPage;
 use crate::model::{LeftTab, NavView, OpenedList, StageKind};
 use crate::screens::library::folders;
+use riff_gui_nsh_theme::ring::tab_ring;
 use riff_gui_nsh_theme::tokens;
 
 use super::actions;
@@ -125,7 +126,7 @@ pub fn install(model: Stored<UiModel>) -> impl IntoElement {
         // reserved ring as every other stop — so Tab and Shift+Tab can land
         // on it, while the arrow steps use it only as the platform focus's
         // resting place.
-        .child(super::tab_ring(
+        .child(tab_ring(
             view()
                 .element_ref(&anchor)
                 .focusable(true)

@@ -117,7 +117,7 @@ pub fn entity_sort_bar(
             .justify_end()
             .px(px(tokens::SPACE_SM))
             .test_id("entity-sort-header")
-            .child(crate::shell::tab_ring(
+            .child(riff_gui_nsh_theme::ring::tab_ring(
                 view()
                     .flex_row()
                     .items_center()
@@ -314,7 +314,7 @@ fn order_control(model: Stored<UiModel>, state: UiState, number_column: bool) ->
     let shows_file_order = move || {
         !number_column && matches!(sort.get(), TrackSort::NumberAsc | TrackSort::NumberDesc)
     };
-    crate::shell::tab_ring(
+    riff_gui_nsh_theme::ring::tab_ring(
         view()
             .w(px(tokens::FAVORITE_COL_W))
             .h_full()
@@ -372,7 +372,7 @@ fn field_cell(model: Stored<UiModel>, state: UiState, field: SortField) -> impl 
             .truncate()
             .text_right(),
     };
-    crate::shell::tab_ring(
+    riff_gui_nsh_theme::ring::tab_ring(
         cell.test_id(match field {
             SortField::Number => "header-number",
             SortField::Title => "header-title",

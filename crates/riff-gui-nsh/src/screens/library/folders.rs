@@ -407,7 +407,10 @@ fn folder_row(
                 .text_color(move || palette.get().ink_2)
                 .test_id("folder-label"),
         );
-    crate::shell::tab_ring(crate::shell::ring_when(row, focused, palette), palette)
+    riff_gui_nsh_theme::ring::tab_ring(
+        riff_gui_nsh_theme::ring::ring_when(row, focused, palette),
+        palette,
+    )
 }
 
 /// One folder's leading glyph: the directory's own cover art when the View

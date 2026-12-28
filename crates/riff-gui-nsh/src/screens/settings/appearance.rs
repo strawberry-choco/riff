@@ -12,8 +12,8 @@ use crate::i18n::tr;
 use crate::model::{
     APPEARANCE_MODES, AppearanceMode, appearance_id, appearance_label, appearance_palette,
 };
-use crate::shell::tab_ring;
 use riff_gui_nsh_theme::motion::MotionWash;
+use riff_gui_nsh_theme::ring::tab_ring;
 use riff_gui_nsh_theme::tokens;
 use riff_gui_nsh_theme::type_roles::TypeRole;
 

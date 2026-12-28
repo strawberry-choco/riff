@@ -220,7 +220,7 @@ fn add_row(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
         .gap(px(tokens::SPACE_SM))
         .py(px(tokens::SPACE_SM))
         .test_id("library-add-row")
-        .child(crate::shell::tab_ring(
+        .child(riff_gui_nsh_theme::ring::tab_ring(
             input()
                 .value(draft)
                 .on_change(move |text: &str| write.set(text.to_owned()))
@@ -827,7 +827,7 @@ fn network_identity_row(
         .items_center()
         .gap(px(tokens::SPACE_SM))
         .flex_wrap()
-        .child(crate::shell::tab_ring(
+        .child(riff_gui_nsh_theme::ring::tab_ring(
             input()
                 .value(draft)
                 .on_change(move |text: &str| write.set(text.to_owned()))
@@ -1127,7 +1127,7 @@ fn relocation_confirm_button(
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
     let palette = state.palette;
-    crate::shell::tab_ring(
+    riff_gui_nsh_theme::ring::tab_ring(
         view()
             .on_press(on_press)
             .test_id("library-relocation-confirm")

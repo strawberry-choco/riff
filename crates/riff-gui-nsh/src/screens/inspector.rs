@@ -52,9 +52,10 @@ use crate::screens::fidelity_shared::{
     self, FidelityRow, FidelityRowIds, channel_word, format_facts, format_sample_rate,
     integrity_words,
 };
-use crate::shell::{Focus, Slot, ring_when, tab_ring};
+use crate::shell::{Focus, Slot};
 use riff_gui_nsh_theme::icons::{Icon, icon};
 use riff_gui_nsh_theme::motion::MotionWash;
+use riff_gui_nsh_theme::ring::{ring_when, tab_ring};
 use riff_gui_nsh_theme::tokens;
 use riff_gui_nsh_theme::type_roles::TypeRole;
 
@@ -754,7 +755,7 @@ fn edit_control(
     edit: Option<TagEditTarget>,
 ) -> impl IntoElement {
     let palette = state.palette;
-    crate::shell::tab_ring(
+    riff_gui_nsh_theme::ring::tab_ring(
         view()
             .on_press(move || {
                 if let Some(target) = edit.clone() {

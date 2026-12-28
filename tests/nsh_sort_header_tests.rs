@@ -53,6 +53,20 @@ fn SortHeaderProbeApp() -> impl IntoElement {
         .flex_col()
         .child(
             view()
+                .test_id("file-header")
+                .child(sort_header::track_header(
+                    SortHeaderProps {
+                        palette,
+                        sort: signal(TrackSort::NumberAsc),
+                        mode: RowMode::Library,
+                    },
+                    SortHeaderActions {
+                        on_sort: Arc::new(|_next| {}),
+                    },
+                )),
+        )
+        .child(
+            view()
                 .test_id("asc-header")
                 .child(sort_header::track_header(
                     SortHeaderProps {
@@ -187,4 +201,27 @@ fn the_entity_bar_takes_its_direction_and_its_toggle_as_props() {
 
     app.press("id:entity-sort").unwrap();
     app.wait_for("id:entity-sort >> text:Z\u{2013}A").unwrap();
+}
+
+#[test]
+fn the_file_order_standing_shows_its_own_label() {
+    let mut app = Headless::start(sort_header_desktop()).unwrap();
+
+    // The leading cell shows `# ↑` while the standing order is the canonical
+    // one; the entity columns carry no arrow because none of them holds the
+    // listing.
+    app.wait_for("id:file-header >> id:track-sort-label")
+        .unwrap();
+    let texts = app.screen().texts();
+    assert!(
+        texts.iter().any(|t| *t == "# \u{2191}"),
+        "file order: the leading cell reads \"# \u{2191}\", got {texts:?}"
+    );
+    assert_eq!(
+        app.screen()
+            .count("id:file-header >> id:header-title >> text:Title \u{2191}")
+            .unwrap(),
+        0,
+        "file order: the title column paints no arrow"
+    );
 }

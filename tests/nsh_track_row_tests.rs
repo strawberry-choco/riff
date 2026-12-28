@@ -198,6 +198,32 @@ fn each_row_mode_renders_its_composed_label_and_markers() {
         0,
         "a row that is not playing paints no now-playing marker"
     );
+
+    // Each mode picks its own column set, which the composed label cannot
+    // show: the album and playlist rows carry a number cell where the art
+    // would stand, and the album row hides the cover while the library row
+    // keeps both artist and album.
+    for (row, number, cover, artist, album) in [
+        ("library-row", 0, 1, 1, 1),
+        ("album-row", 1, 0, 0, 0),
+        ("playlist-row", 1, 1, 1, 0),
+        ("duplicate-row", 0, 0, 0, 0),
+    ] {
+        for (cell, expected) in [
+            ("row-number", number),
+            ("row-cover", cover),
+            ("row-artist", artist),
+            ("row-album", album),
+        ] {
+            assert_eq!(
+                app.screen()
+                    .count(&format!("id:{row} >> id:{cell}"))
+                    .unwrap(),
+                expected,
+                "{row}: {cell} cells"
+            );
+        }
+    }
     assert!(
         app.screen()
             .matches("id:playing-row >> label:/playing$/")

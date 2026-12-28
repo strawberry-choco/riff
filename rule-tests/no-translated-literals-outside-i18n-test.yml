@@ -1,0 +1,38 @@
+id: no-translated-literals-outside-i18n
+invalid:
+  # a literal reaching a UI text/label/placeholder/tooltip/title/menu/notification call
+  - text("the folders riff indexes")
+  - input().placeholder("/path/to/music")
+  - MenuItem::new("Play now")
+  - Notification::new("scan", "riff", "Scan complete")
+  - view().label("Keyboard shortcuts")
+  - view().tooltip("Clear search")
+  - dialog().title("Delete playlist?")
+  # a #[cfg(test)] item before a production call does not exempt it
+  - |
+    #[cfg(test)]
+    fn helper() {}
+    fn prod() { let _ = text("production literal"); }
+valid:
+  # typed keys render through tr/tr_args, not a literal
+  - text(tr(ShellKey::TitleBarSearchLabel))
+  - text(tr_args(Key::X, &[("detail", "d".to_owned())]))
+  # technical tokens the UI deliberately keeps literal
+  - text("▾")
+  # the same glyph written as a Rust escape is the same technical token
+  - text("\u{25b6}")
+  - text("\u{266a}")
+  - text("\u{25be}")
+  - text("-90 dBFS")
+  - text("Ctrl+K")
+  - tray().tooltip("riff")
+  # an inline #[cfg(test)] module is exempt (test-only probes)
+  - |
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        #[test]
+        fn probe() {
+            let _ = text("dev probe");
+        }
+    }

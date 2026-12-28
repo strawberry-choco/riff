@@ -135,10 +135,14 @@ key_enum! {
         LibraryDuplicates => "settings.library.duplicates",
         /// The Folder path input label.
         LibraryFolderPath => "settings.library.folder_path",
+        /// The placeholder the Add folder field shows before any folder is set.
+        LibraryAddPathPlaceholder => "settings.library.add_path_placeholder",
         /// The Add folder action.
         LibraryAddFolder => "settings.library.add_folder",
         /// The Browse action.
         LibraryBrowse => "settings.library.browse",
+        /// The placeholder the network identity field shows before any path is typed.
+        LibraryNetworkPathPlaceholder => "settings.library.network_path_placeholder",
         /// The empty Library Paths list line.
         LibraryNoFolders => "settings.library.no_folders",
         /// The Forgotten subsection heading.

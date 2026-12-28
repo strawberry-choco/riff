@@ -1,0 +1,65 @@
+# Translated copy lives in the `riff-i18n` crate; a frontend or
+# backend source file must render user-visible text through `tr` / `tr_args` /
+# `tr_plural` with a typed key, never a raw string literal.
+#
+# The rule anchors on a string literal that is a direct argument to a UI text,
+# label, placeholder, tooltip, title, menu or notification call. The typed-key
+# call sites (`text(tr(Key::X))`, `tr_args(Key::X, &[...])`) stay clean because
+# the literal is not a direct argument of the UI call.
+#
+# Technical tokens the UI deliberately keeps literal are exempt: the playback
+# glyphs, the level-axis labels, keyboard hints and the "riff" brand tooltip.
+# Test-only probes in an inline `#[cfg(test)]` module are exempt too, using the
+# same attribute-anchored walk as `no-raw-mutex-lock`.
+id: no-translated-literals-outside-i18n
+language: Rust
+severity: error
+message: user-visible text must be rendered through tr/tr_args/tr_plural, not a raw literal
+note: |
+  Ticket 05: every user-visible literal in the frontend is a typed key rendered
+  through `riff_gui_nsh::i18n::tr` / `tr_args` / `tr_plural`. Raw literals pass
+  directly to UI text/menu/notification APIs and render English for
+  non-English users. The translations crate is
+  crates/riff-i18n; only `riff-gui-nsh` may import it.
+
+  The rule flags a string literal that is a direct argument to a UI text,
+  label, placeholder, tooltip, title, menu or notification call, and exempts
+  the technical tokens (glyphs, dBFS/LUFS axis labels, keyboard hints, the
+  "riff" brand tooltip) and test-only probes in `#[cfg(test)]` modules.
+files:
+  - crates/*/src/**/*.rs
+ignores:
+  - crates/riff-i18n/**
+  - crates/riff-gui-nsh/src/screens/dev_tokens.rs
+  - crates/riff-gui-nsh/src/screens/bridge_readout.rs
+rule:
+  all:
+  - kind: string_literal
+  - inside:
+      kind: arguments
+      stopBy: neighbor
+      inside:
+        stopBy: neighbor
+        any:
+        - pattern: text($$$A)
+        - pattern: $X.placeholder($$$A)
+        - pattern: $X.label($$$A)
+        - pattern: $X.tooltip($$$A)
+        - pattern: $X.title($$$A)
+        - pattern: MenuItem::new($$$A)
+        - pattern: Notification::new($$$A)
+  # technical tokens the UI deliberately keeps literal, in both their source
+  # forms: the literal glyph character and the `\u{...}` escape the Rust
+  # source writes it as.
+  - not:
+      regex: '^"(▾|\\u\{25be\}|▶|\\u\{25b6\}|-90 dBFS|0 dBFS|-60 LUFS|0 LUFS|Ctrl\+K|riff|♫|♩|♪|\\u\{266a\}|♬|⏵|⏸|…)"$'
+  - not:
+      inside:
+        kind: mod_item
+        follows:
+          kind: attribute_item
+          regex: 'cfg\s*\(\s*test\s*\)'
+          stopBy:
+            not:
+              kind: attribute_item
+        stopBy: end

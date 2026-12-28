@@ -167,12 +167,18 @@ unsafe = "forbid"
 [[crate]]
 name = "riff-gui-nsh-theme"
 allow = []
+# The theme's public surface: a dependent may reach the crate root or one of
+# these modules, never a private submodule. Exact, not their submodules.
+public_modules = ["brand", "fonts", "icons", "motion", "palette", "ring", "tokens", "type_roles"]
 deny = ["ast-grep", "cargo-strata"]
 unsafe = "forbid"
 
 [[crate]]
 name = "riff-gui-nsh-components"
 allow = ["riff-gui-nsh-theme", "riff-persistence"]
+# The components crate's public surface: every primitive module the app
+# renders. Exact, not their submodules.
+public_modules = ["button", "cover", "empty_state", "sort_header", "time", "track_row"]
 deny = ["ast-grep", "cargo-strata"]
 unsafe = "forbid"
 

@@ -1,0 +1,19 @@
+id: theme-names-no-app-types
+valid:
+  # the theme crate owns values and reads its own palette
+  - |
+    use nsh_core::prelude::*;
+    pub fn f() -> Palette {
+        Palette::dark()
+    }
+invalid:
+  # the app's state types
+  - "fn f(state: UiState) {}"
+  - "fn f(model: UiModel) {}"
+  - "fn f(store: Stored<u8>) {}"
+  # a path into the app crate's bridge, shell or screens
+  - "fn f() { let _ = riff_gui_nsh::bridge::rows::track_row_of; }"
+  - "fn f() { let _ = crate::shell::focus::Focus; }"
+  # the backend slices
+  - "fn f() { let _ = riff_backend::domain::TrackId; }"
+  - "fn f() { let _ = riff_library::app::traits::MetadataReader; }"

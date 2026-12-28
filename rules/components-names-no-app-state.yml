@@ -1,0 +1,32 @@
+# The components crate is a leaf of the frontend: it takes props and calls
+# intents out, so it may not name the app state, the bridge, the shell or the
+# screens. The `frontend-components` layer and the per-crate allowlist in
+# strata.toml check the manifest edge; this rule checks the source, so a
+# re-exported or aliased path still fails the gate.
+id: components-names-no-app-state
+language: Rust
+severity: error
+message: riff-gui-nsh-components names no app state (UiState, UiModel, a Stored<_>), no bridge, no shell and no screen
+files:
+  - "crates/riff-gui-nsh-components/src/**"
+rule:
+  any:
+    # the app's state types and the stored-signal handle they hand around
+    - all:
+        - kind: type_identifier
+        - regex: '^(UiState|UiModel|Stored)$'
+    - all:
+        - kind: identifier
+        - regex: '^(UiState|UiModel|Stored)$'
+    # a path into the app crate's own modules, however it was reached
+    - pattern: riff_gui_nsh::$X
+    - pattern: riff_gui_nsh::bridge::$X
+    - pattern: riff_gui_nsh::shell::$X
+    - pattern: riff_gui_nsh::screens::$X
+    - pattern: riff_gui_nsh::model::$X
+    - pattern: riff_gui_nsh::menus::$X
+    - pattern: crate::bridge::$X
+    - pattern: crate::shell::$X
+    - pattern: crate::screens::$X
+    - pattern: crate::model::$X
+    - pattern: crate::menus::$X

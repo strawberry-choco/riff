@@ -1,0 +1,32 @@
+# The theme crate is the frontend's leaf and its design authority: it holds
+# values, not behaviour. It may not name an app type, the app's bridge or the
+# backend — the manifest layer already forbids the crate edge, so this rule
+# catches the slip inside the crate's own source, where a path could reach a
+# re-export.
+id: theme-names-no-app-types
+language: Rust
+severity: error
+message: riff-gui-nsh-theme names no app type (UiState, UiModel, a Stored<_>), no bridge and no backend
+files:
+  - "crates/riff-gui-nsh-theme/src/**"
+rule:
+  any:
+    - all:
+        - kind: type_identifier
+        - regex: '^(UiState|UiModel|Stored)$'
+    - all:
+        - kind: identifier
+        - regex: '^(UiState|UiModel|Stored)$'
+    - pattern: riff_gui_nsh::$X
+    - pattern: riff_gui_nsh::bridge::$X
+    - pattern: riff_gui_nsh::shell::$X
+    - pattern: riff_gui_nsh::screens::$X
+    - pattern: riff_gui_nsh::model::$X
+    - pattern: crate::bridge::$X
+    - pattern: crate::shell::$X
+    - pattern: crate::screens::$X
+    - pattern: crate::model::$X
+    - pattern: riff_backend::$X
+    - pattern: riff_library::$X
+    - pattern: riff_playback::$X
+    - pattern: riff_infra::$X

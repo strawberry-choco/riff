@@ -26,12 +26,13 @@ use riff_backend::domain::messages::LibraryKey;
 
 use crate::bridge::UiModel;
 use crate::bridge::covers::{COVER_THUMB, cover_cache_key};
+use crate::bridge::rows::{row_of, track_row_of};
 use crate::bridge::state::{FolderTarget, UiState};
-use crate::components::track_row::{RowMode, row_of, track_row_of};
 use crate::i18n::tr;
 use crate::model::{StageKind, stage_of};
 use crate::shell::{Dir, Focus, Slot};
 use riff_gui_nsh_components::empty_state;
+use riff_gui_nsh_components::track_row::RowMode;
 use riff_gui_nsh_theme::icons::{Icon, icon};
 use riff_gui_nsh_theme::motion::MotionWash;
 use riff_gui_nsh_theme::tokens;
@@ -502,6 +503,7 @@ fn folder_track_row(
         0,
         move || track_row_of(model, track.as_ref(), index),
         focus,
+        None,
     ))
 }
 

@@ -18,14 +18,15 @@ use riff_backend::domain::{PlaylistId, SmartPlaylistKind, Track, TrackId};
 use std::sync::Arc;
 
 use crate::bridge::UiModel;
+use crate::bridge::rows::row_of;
 use crate::bridge::state::UiState;
-use crate::components::track_row::{RowMode, TrackRowView, row_of};
 use crate::i18n::{error_text, tr, tr_args};
 use crate::model::OpenedList;
 use crate::shell::Focus;
 use crate::shell::actions::RowVerb;
 use crate::shell::sidebar::{self, SidebarTarget};
 use riff_gui_nsh_components::empty_state;
+use riff_gui_nsh_components::track_row::{RowMode, TrackRowView};
 use riff_gui_nsh_theme::motion::MotionWash;
 use riff_gui_nsh_theme::ring::tab_ring;
 use riff_gui_nsh_theme::type_roles::TypeRole;
@@ -83,17 +84,13 @@ fn builtin_stage(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl I
                                 .map_or_else(
                                     || TrackRowView::blank(at.index()),
                                     |track| {
-                                        crate::components::track_row::track_row_of(
-                                            model,
-                                            &track,
-                                            at.index(),
-                                        )
+                                        crate::bridge::rows::track_row_of(model, &track, at.index())
                                     },
                                 )
                         };
                         // A smart list is an ordered list of chosen tracks:
                         // its rows carry their place, like a playlist's.
-                        row_of(model, state, RowMode::Playlist, 0, facts, focus)
+                        row_of(model, state, RowMode::Playlist, 0, facts, focus, None)
                     },
                 )
                 .estimated_item_size(px(tokens::ROW_H))
@@ -311,17 +308,13 @@ fn custom_list_stage(model: Stored<UiModel>, state: UiState, focus: Focus) -> im
                             .map_or_else(
                                 || TrackRowView::blank(at.index()),
                                 |track| {
-                                    crate::components::track_row::track_row_of(
-                                        model,
-                                        &track,
-                                        at.index(),
-                                    )
+                                    crate::bridge::rows::track_row_of(model, &track, at.index())
                                 },
                             )
                     };
                     // A saved list is an ordered list of chosen tracks: its
                     // rows carry their place, like a playlist's.
-                    row_of(model, state, RowMode::Playlist, 0, facts, focus)
+                    row_of(model, state, RowMode::Playlist, 0, facts, focus, None)
                 },
             )
             .estimated_item_size(px(tokens::ROW_H))

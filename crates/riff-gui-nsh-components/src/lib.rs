@@ -12,6 +12,8 @@
 //!   nothing.
 //! - [`time`] — the time-readout grammar every clock, position or length
 //!   the app shows goes through.
+//! - [`track_row`] — the track row: one anatomy every listing shows, with
+//!   its display facts, mode and intents as props.
 //!
 //! The components crate is a leaf of the frontend below the app: it names
 //! `riff-gui-nsh-theme`, `riff-persistence` (the shared contract crate every
@@ -22,3 +24,4 @@ pub mod button;
 pub mod cover;
 pub mod empty_state;
 pub mod time;
+pub mod track_row;

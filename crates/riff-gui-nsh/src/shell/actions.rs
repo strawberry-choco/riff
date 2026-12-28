@@ -334,7 +334,7 @@ fn queue_verb(
 pub(crate) fn track_verb(model: Stored<UiModel>, track: &Track, verb: RowVerb) {
     match verb {
         RowVerb::Activate => {
-            crate::components::track_row::select_track(model, track.id.clone());
+            crate::bridge::rows::select_track(model, track.id.clone());
         }
         RowVerb::Play => track::play(model, track.id.clone()),
         RowVerb::PlayNext => track::play_next(model, track.id.clone()),
@@ -345,7 +345,7 @@ pub(crate) fn track_verb(model: Stored<UiModel>, track: &Track, verb: RowVerb) {
         RowVerb::Menu => {
             // The menu's press selects first; the keyboard verb mirrors that
             // order so the menu's own items act on the row it names.
-            crate::components::track_row::select_track(model, track.id.clone());
+            crate::bridge::rows::select_track(model, track.id.clone());
             let subject = TrackMenuSubject {
                 id: track.id.clone(),
                 favorite: track.favorite,

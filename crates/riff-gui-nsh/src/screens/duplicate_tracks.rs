@@ -18,13 +18,13 @@ use riff_backend::domain::messages::{Key, LibraryKey, ShellKey};
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
-use crate::components::track_row::{self, RowMode, TrackRowView, text_tooltip};
 use crate::components::{POPUP_CLASS, POPUP_LIST_CLASS};
 use crate::i18n::{tr, tr_args, tr_plural};
 use crate::model::{LeftTab, display_path};
 use crate::shell::{Focus, Slot, reveal_focused_row};
 use riff_gui_nsh_components::button::{self, Density, Weight};
 use riff_gui_nsh_components::empty_state;
+use riff_gui_nsh_components::track_row::{RowMode, TrackRowView, text_tooltip};
 use riff_gui_nsh_theme::icons::Icon;
 use riff_gui_nsh_theme::motion::MotionWash;
 use riff_gui_nsh_theme::tokens;
@@ -601,10 +601,18 @@ fn stage_content(
                         };
                         group.tracks.get(index).map_or_else(
                             || TrackRowView::blank(index),
-                            |track| track_row::track_row_of(model, track, index),
+                            |track| crate::bridge::rows::track_row_of(model, track, index),
                         )
                     };
-                    track_row::row_of(model, state, RowMode::Duplicate, 0, facts, focus)
+                    crate::bridge::rows::row_of(
+                        model,
+                        state,
+                        RowMode::Duplicate,
+                        0,
+                        facts,
+                        focus,
+                        None,
+                    )
                 },
             )
             .estimated_item_size(px(tokens::ROW_H))

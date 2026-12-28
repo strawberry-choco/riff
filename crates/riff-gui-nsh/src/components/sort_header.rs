@@ -24,9 +24,9 @@ use riff_backend::domain::messages::ComponentsKey;
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
-use crate::components::track_row::RowMode;
 use crate::i18n::{tr, tr_args};
 use crate::model::StageKind;
+use riff_gui_nsh_components::track_row::RowMode;
 use riff_gui_nsh_theme::icons::{Icon, icon};
 use riff_gui_nsh_theme::motion::MotionWash;
 use riff_gui_nsh_theme::tokens;

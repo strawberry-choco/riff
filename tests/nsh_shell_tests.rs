@@ -1567,9 +1567,10 @@ fn the_shell_restores_the_persisted_frame_at_launch() {
 // --- The N6 list and inspector probes ---------------------------------------
 
 use riff_backend::app::traits::{DecodedCover, RequestedSize};
-use riff_gui_nsh::components::track_row::{RowMode, TrackRowView, row_of, track_row_of};
+use riff_gui_nsh::bridge::rows::{row_of, track_row_of};
 use riff_gui_nsh::screens::library::list::{PREFETCH_LOOKAHEAD, PREFETCH_LOOKBACK};
 use riff_gui_nsh::shell::Focus;
+use riff_gui_nsh_components::track_row::{RowMode, TrackRowView};
 
 /// How many rows the list probe's store carries: enough that scrolling
 /// recycles every visible cell several times over, small enough that a
@@ -1980,6 +1981,7 @@ pub(crate) fn MissingRowProbeApp() -> impl IntoElement {
         0,
         facts,
         Focus::OFF,
+        None,
     ))
 }
 
@@ -2010,7 +2012,15 @@ pub(crate) fn RowModesProbeApp() -> impl IntoElement {
     };
     let row = |mode: RowMode, index: usize| {
         let facts = facts(index);
-        row_of(model, state, mode, 0, move || facts.clone(), Focus::OFF)
+        row_of(
+            model,
+            state,
+            mode,
+            0,
+            move || facts.clone(),
+            Focus::OFF,
+            None,
+        )
     };
     view()
         .flex_1()
@@ -2116,6 +2126,7 @@ pub(crate) fn OfflineRowProbeApp() -> impl IntoElement {
             0,
             offline_facts,
             Focus::OFF,
+            None,
         )))
         .child(view().test_id("available-row").child(row_of(
             model,
@@ -2124,6 +2135,7 @@ pub(crate) fn OfflineRowProbeApp() -> impl IntoElement {
             0,
             available_facts,
             Focus::OFF,
+            None,
         )))
 }
 

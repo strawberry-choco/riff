@@ -22,13 +22,14 @@ use riff_backend::app::store::FidelityCoverage;
 use riff_backend::domain::messages::{LibraryKey, ModelKey};
 
 use crate::bridge::UiModel;
+use crate::bridge::rows::{row_of, track_row_of};
 use crate::bridge::state::UiState;
 use crate::components::loading;
-use crate::components::track_row::{RowMode, TrackRowView, row_of, track_row_of};
 use crate::i18n::{tr, tr_args, tr_plural};
 use crate::screens::settings::{action_row, primary_row, section, status_line, toggle_row};
 use crate::shell::Focus;
 use riff_gui_nsh_components::empty_state;
+use riff_gui_nsh_components::track_row::{RowMode, TrackRowView};
 use riff_gui_nsh_theme::icons::Icon;
 use riff_gui_nsh_theme::tokens;
 use riff_gui_nsh_theme::type_roles::TypeRole;
@@ -340,7 +341,7 @@ pub fn screen(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl Into
                     |track| track_row_of(model, &track, index),
                 )
             };
-            row_of(model, state, RowMode::Library, 0, facts, focus)
+            row_of(model, state, RowMode::Library, 0, facts, focus, None)
         },
     )
     .estimated_item_size(px(tokens::ROW_H))

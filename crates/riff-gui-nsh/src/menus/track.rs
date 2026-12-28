@@ -21,7 +21,7 @@ use riff_backend::domain::messages::{DetailMessage, MenusKey};
 use riff_backend::domain::{PlaylistId, TrackId};
 
 use crate::bridge::UiModel;
-use crate::components::track_row::select_track;
+use crate::bridge::rows::select_track;
 use crate::i18n::{error_text, tr};
 use crate::model::TagEditTarget;
 use crate::shell::shortcuts::{ADD_TO_QUEUE, PLAY, PLAY_NEXT, QUEUE_PLAY, REMOVE, Shortcut};

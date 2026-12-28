@@ -22,11 +22,11 @@ use std::rc::Rc;
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
-use crate::components::track_row::text_tooltip;
 use crate::i18n::{tr, tr_plural};
 use crate::model::render_text_or_key;
 use crate::shell::{Focus, Slot};
 use riff_gui_nsh_components::button::{self, Density, Weight};
+use riff_gui_nsh_components::track_row::text_tooltip;
 use riff_gui_nsh_theme::icons::{Icon, icon};
 use riff_gui_nsh_theme::motion::{MotionArrival, MotionWash, RevealOnHover, queue_entrance};
 use riff_gui_nsh_theme::tokens;

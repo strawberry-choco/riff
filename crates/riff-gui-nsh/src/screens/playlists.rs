@@ -21,10 +21,8 @@ use riff_backend::domain::messages::{DetailMessage, LibraryKey, MenusKey, ModelK
 use riff_backend::domain::{PlaylistId, TrackId};
 
 use crate::bridge::UiModel;
+use crate::bridge::rows::{row_of, select_track, track_row_of};
 use crate::bridge::state::UiState;
-use crate::components::track_row::{
-    RowMode, TrackRowView, row_of_in, select_track, sequence_cell, track_row_of,
-};
 use crate::i18n::{error_text, tr};
 use crate::menus::track::{self, TrackMenuSubject};
 use crate::model::{PlaylistDetail, PlaylistRowView};
@@ -33,6 +31,7 @@ use crate::shell::sidebar::{self, SidebarTarget};
 use crate::shell::{Focus, Slot};
 use riff_gui_nsh_components::button::{self, Density, Weight};
 use riff_gui_nsh_components::empty_state;
+use riff_gui_nsh_components::track_row::{RowMode, TrackRowView, sequence_cell};
 use riff_gui_nsh_theme::icons::{Icon, icon};
 use riff_gui_nsh_theme::motion::MotionWash;
 use riff_gui_nsh_theme::ring::tab_ring;
@@ -490,7 +489,7 @@ fn resolved_row(
             },
         )
     };
-    row_of_in(
+    row_of(
         model,
         state,
         // A playlist is its order: the row's place in the list leads it, and

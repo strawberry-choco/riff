@@ -2,41 +2,38 @@
 //! identity cell, truncating text columns, duration, missing marker, playing
 //! marker — with the cells chosen by the listing that hosts it ([`RowMode`]):
 //! the whole collection shows art and all three names, an album's own list
-//! shows the curator's number instead, a playlist prefixes the position. The
-//! selection contract is the egui crate's `ui/app.rs`
-//! `interactive_track_row` ported: a press selects (the session write
-//! mirrored to the selection signal, [`select_track`]), the heart toggles the
-//! favorite flag through the one durable write
-//! ([`crate::menus::track::set_favorite`], the same call the context menu
-//! makes).
+//! shows the curator's number instead, a playlist prefixes the position.
 //!
-//! One display model, [`TrackRowView`]: the caller resolves the row's facts
-//! (the list reads its warm window), and the builder reads them inside
-//! every binding, beside the signals that move — so a recycled cell
-//! re-resolves under its new row and a moved selection or playback
-//! repaints without a structural rebuild (P0 corrections 12 and 21). The
-//! row never touches the store: all reads ride the caller's closure and
-//! the signal handles.
+//! The row is state-free: its display facts ([`TrackRowView`]), its mode, its
+//! selection and playback facts and its intents all arrive as arguments, so
+//! it names neither the app state nor the shell. The caller resolves the
+//! row's facts (the list reads its warm window), and the builder reads them
+//! inside every binding, beside the signals that move — so a recycled cell
+//! re-resolves under its new row and a moved selection or playback repaints
+//! without a structural rebuild (P0 corrections 12 and 21).
 
+use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 use nsh_core::Checked;
+use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
-use riff_backend::app::MutexExt;
-use riff_backend::domain::messages::ComponentsKey;
-use riff_backend::domain::{PlaylistId, Track, TrackId};
 
-use crate::bridge::UiModel;
-use crate::bridge::state::UiState;
-use crate::i18n::tr;
-use crate::shell::{Focus, Slot};
+use riff_gui_nsh_theme::Palette;
 use riff_gui_nsh_theme::icons::{Icon, bound_icon};
 use riff_gui_nsh_theme::motion::MotionWash;
 use riff_gui_nsh_theme::tokens;
 use riff_gui_nsh_theme::type_roles::TypeRole;
+use riff_persistence::messages::ComponentsKey;
+use riff_persistence::messages::TextOrKey;
+use riff_persistence::playlist::PlaylistId;
+use riff_persistence::thumbnail::RequestedSize;
+use riff_persistence::track::{Track, TrackId};
 
-/// One row's display facts, resolved by the caller (the egui `TrackRow`'s
-/// shape, widened to the columns the nsh row shows).
+use super::cover;
+
+/// One row's display facts, resolved by the caller.
 ///
 /// Every listing builds these through [`TrackRowView::of`]: the mapping from a
 /// store row's columns (the display title, artist and album, the length, the
@@ -63,15 +60,12 @@ pub struct TrackRowView {
     /// The file's format (its upper-case extension); empty when unknown or
     /// when the listing does not show it.
     pub format: String,
-    /// A track the store lists whose file is gone. The flat All Tracks
-    /// listing carries only scanned-and-present rows, so the list fills
-    /// this `false`; the marker's proof is a synthetic row (recorded in the
-    /// N6 trail). Playlists' dangling entries light it for real at N10.
+    /// A track the store lists whose file is gone.
     pub missing: bool,
     /// A Track whose Library Path is not currently Available (offline volume,
     /// relocation pending, or conflict), painted as an Offline marker before
-    /// any failed playback attempt. Resolved from the Library Session's
-    /// cached availability, never a Store read.
+    /// any failed playback attempt. The caller resolves the availability and
+    /// passes the flag; the row does not know what a Library Path is.
     pub offline: bool,
 }
 
@@ -84,15 +78,13 @@ impl TrackRowView {
         Self {
             index,
             id: track.id.clone(),
-            title: crate::model::render_text_or_key(
-                track.metadata.display_title_or_key(&track.file_path),
-            ),
-            artist: crate::model::render_text_or_key(track.metadata.display_artist_or_key()),
-            album: crate::model::render_text_or_key(track.metadata.display_album_or_key()),
+            title: render_text_or_key(track.metadata.display_title_or_key(&track.file_path)),
+            artist: render_text_or_key(track.metadata.display_artist_or_key()),
+            album: render_text_or_key(track.metadata.display_album_or_key()),
             track_number: track.metadata.track_number,
             duration: track.duration,
             favorite: track.favorite,
-            file_path: crate::model::display_path(&track.file_path),
+            file_path: display_path(&track.file_path),
             format: format_label(&track.file_path),
             // A row that resolved to a store row is present by definition;
             // the marker is a dangling entry's, and its caller sets it.
@@ -104,14 +96,14 @@ impl TrackRowView {
     /// The blank row a listing's tail answers with while the count signal and
     /// the rows disagree for one frame, at `index`.
     #[must_use]
-    pub(crate) fn blank(index: usize) -> Self {
+    pub fn blank(index: usize) -> Self {
         Self::unread(index, TrackId(String::new()), false)
     }
 
     /// A dangling playlist entry: its id is known, its columns are not, and
     /// the missing marker paints.
     #[must_use]
-    pub(crate) fn missing(id: TrackId) -> Self {
+    pub fn missing(id: TrackId) -> Self {
         Self::unread(0, id, true)
     }
 
@@ -135,17 +127,37 @@ impl TrackRowView {
     }
 }
 
-/// One row's display facts with its Library Path availability resolved from
-/// the Library Session's cached availability decisions: a Track under a
-/// non-Available Library Path is marked Offline before any playback attempt.
+/// Render a backend display value: user data verbatim, a key in the active
+/// locale.
+fn render_text_or_key(value: TextOrKey) -> String {
+    match value {
+        TextOrKey::Text(text) => text,
+        TextOrKey::Key(key) => nsh_core::t!(key.as_str()),
+    }
+}
+
+/// The path as a person reads it: Windows' verbatim prefixes (`\\?\` and
+/// `\\?\UNC\`) are peeled off, because they are a filesystem detail, not
+/// part of where the file lives.
 #[must_use]
-pub fn track_row_of(model: Stored<UiModel>, track: &Track, index: usize) -> TrackRowView {
-    let mut row = TrackRowView::of(track, index);
-    row.offline = model.with(|m| {
-        let library = m.rt.library.lock_or_recover();
-        !library.library_paths.is_path_available(&track.file_path)
-    });
-    row
+pub fn display_path(path: &Path) -> String {
+    let raw = path.to_string_lossy();
+    if let Some(rest) = raw.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = raw.strip_prefix(r"\\?\") {
+        rest.to_owned()
+    } else {
+        raw.into_owned()
+    }
+}
+
+/// The file's format: its upper-case extension, or empty when the path
+/// carries none.
+fn format_label(path: &Path) -> String {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .map(str::to_uppercase)
+        .unwrap_or_default()
 }
 
 /// The column set a listing's rows show — one anatomy, the cells the listing
@@ -192,95 +204,112 @@ impl RowMode {
     }
 }
 
-/// The row's cursor slot: its listing's stage column (the
-/// [`crate::model::stage_plan_parts`] index the listing is drawn in) and the
-/// row's index in that listing. The flat and album-listing stages are the
-/// plan's single column, 0; a browse plan's Tracks column carries its own
-/// index.
-#[must_use]
-pub(crate) fn row_slot(column: usize, index: usize) -> Slot {
-    Slot::Stage { column, row: index }
+/// The row's intents: what a press, a double press, a heart toggle and a
+/// right-click ask the host to do. The row reads no app state and calls no
+/// menu; each callback is the caller's one durable write.
+#[allow(clippy::struct_field_names)]
+#[derive(Clone)]
+pub struct RowActions {
+    /// A press: select the row's track.
+    pub on_select: Arc<dyn Fn(TrackId) + 'static>,
+    /// A double press on a resolved row: select, then play.
+    pub on_play: Arc<dyn Fn(TrackId) + 'static>,
+    /// The heart: flip the track's favorite flag to the given value.
+    pub on_favorite: Arc<dyn Fn(TrackId, bool) + 'static>,
+    /// A right-click: open the track menu for the row at the page position,
+    /// in `playlist` when the row is one of its entries.
+    pub on_menu: RowMenu,
+}
+
+/// The right-click intent: the row's facts, the playlist it is an entry of
+/// (when it is one) and the pointer position the menu opens at.
+pub type RowMenu = Arc<dyn Fn(&TrackRowView, Option<PlaylistId>, Point<Points>) + 'static>;
+
+/// The row's host facts: the palette, the selection the row compares itself
+/// against, and the listing context it is drawn in.
+#[derive(Clone)]
+pub struct RowProps {
+    pub palette: Signal<Palette>,
+    /// The selected track; a row whose id equals it paints as selected.
+    pub selection: Signal<Option<TrackId>>,
+    /// The column set the listing's rows show.
+    pub mode: RowMode,
+    /// The playlist the row is an entry of, when it is one.
+    pub playlist: Option<PlaylistId>,
+    /// The cover box the row's identity cell asks its lookup for.
+    pub cover_requested: RequestedSize,
 }
 
 /// One track row: band, favorite heart, the mode's identity cell (cover or
 /// number), the mode's text columns, duration, the missing and playing
-/// markers. `column` is the stage column the listing is drawn in.
+/// markers.
+///
+/// `playing` answers whether the track with this id is the player's current
+/// one; `focused` answers whether the traversal cursor stands on the row at
+/// this index; `lookup` answers a cover hit for an identity at the requested
+/// size. None of them reads app state: each is the caller's binding.
+#[allow(clippy::too_many_arguments)]
 pub fn row_of(
-    model: Stored<UiModel>,
-    state: UiState,
-    mode: RowMode,
-    column: usize,
+    props: RowProps,
     facts: impl Fn() -> TrackRowView + Clone + 'static,
-    focus: Focus,
+    playing: impl Fn(&TrackId) -> bool + Clone + 'static,
+    focused: impl Fn(usize) -> bool + Clone + 'static,
+    lookup: impl Fn(&str, RequestedSize) -> Option<ImageSrc> + Clone + 'static,
+    actions: RowActions,
 ) -> impl IntoElement {
-    row_of_in(model, state, mode, column, facts, focus, None)
-}
+    let palette = props.palette;
+    let selection = props.selection;
+    let mode = props.mode;
+    let playlist = props.playlist;
+    let cover_requested = props.cover_requested;
 
-/// The row inside a user playlist: the same anatomy plus the menu's Remove
-/// from Playlist item, which acts on `playlist`.
-#[allow(clippy::too_many_lines)]
-pub fn row_of_in(
-    model: Stored<UiModel>,
-    state: UiState,
-    mode: RowMode,
-    column: usize,
-    facts: impl Fn() -> TrackRowView + Clone + 'static,
-    focus: Focus,
-    playlist: Option<PlaylistId>,
-) -> impl IntoElement {
-    let palette = state.palette;
-    let selection = state.selection;
-    let playback = state.playback;
     let selected = {
         let facts = facts.clone();
         move || selection.get().as_ref() == Some(&facts().id)
     };
     let selected_a11y = selected.clone();
-    // The egui row's now-playing fact: this row IS the player's current
-    // track (the indicator paints whether or not playback is running, the
-    // egui `is_current`).
-    let playing = {
+    let row_playing = {
         let facts = facts.clone();
-        move || {
-            playback
-                .get()
-                .current
-                .as_ref()
-                .is_some_and(|current| current.id == facts().id)
-        }
+        let playing = playing.clone();
+        move || playing(&facts().id)
     };
     let heart_facts = facts.clone();
     let press_facts = facts.clone();
     let menu_facts = facts.clone();
-    let menu_playlist = playlist;
     let cover_facts = facts.clone();
     let number_facts = facts.clone();
     let path_facts = facts.clone();
     let format_facts = facts.clone();
     let missing_facts = facts.clone();
-    let focused = {
+    let row_focused = {
         let facts = facts.clone();
-        move || focus.is(row_slot(column, facts().index))
+        move || focused(facts().index)
     };
     let title_facts = facts.clone();
     let artist_facts = facts.clone();
     let album_facts = facts.clone();
     let duration_facts = facts.clone();
-    let playing_tint = playing.clone();
+    let playing_tint = row_playing.clone();
     let label_facts = facts.clone();
-    let label_playing = playing.clone();
+    let label_playing = row_playing.clone();
+    let heart_actions = actions.clone();
+    let press_actions = actions.clone();
+    let menu_actions = actions;
+    let lookup = Arc::new(lookup);
 
     // The leading cells follow the listing's context: the number stands where
     // the art would in an album's own list — the album is pictured beside the
     // column — and in front of the art in a playlist, whose rows are drawn
     // from everywhere.
     let mut cells: Vec<AnyElement> = Vec::with_capacity(5);
-    cells.push(favorite_cell(model, state, heart_facts).into_element());
+    cells.push(favorite_cell(palette, heart_facts, heart_actions).into_element());
     if matches!(mode, RowMode::Album | RowMode::Playlist) {
         cells.push(number_cell(palette, mode, number_facts).into_element());
     }
     if mode != RowMode::Album && mode != RowMode::Duplicate {
-        cells.push(cover_cell(model, state, cover_facts).into_element());
+        cells.push(
+            cover_cell(palette, cover_facts, cover_requested, Arc::clone(&lookup)).into_element(),
+        );
     }
     cells.push(
         columns(
@@ -297,7 +326,7 @@ pub fn row_of_in(
         )
         .into_element(),
     );
-    cells.push(tail(palette, playing, missing_facts, duration_facts).into_element());
+    cells.push(tail(palette, row_playing, missing_facts, duration_facts).into_element());
 
     let row = view()
         .h(px(tokens::ROW_H))
@@ -315,23 +344,16 @@ pub fn row_of_in(
         .selected_row(palette, selected)
         .on_press(move |event: &PressEvent| {
             let row = press_facts();
-            select_track(model, row.id.clone());
+            (press_actions.on_select)(row.id.clone());
             // The egui row's `double_clicked` arm: select, then play. A
             // dangling entry has no file to play.
             if event.clicks == 2 && !row.missing {
-                crate::menus::track::play(model, row.id);
+                (press_actions.on_play)(row.id);
             }
         })
         .on_context_menu(move |event: &ContextMenuEvent| {
             let row = menu_facts();
-            let subject = crate::menus::track::TrackMenuSubject {
-                id: row.id,
-                favorite: row.favorite,
-                resolved: !row.missing,
-                playlist: menu_playlist.clone(),
-                entry_position: menu_playlist.as_ref().map(|_| row.index),
-            };
-            crate::menus::track::open_track_menu(model, subject, event.page_position);
+            (menu_actions.on_menu)(&row, playlist.clone(), event.page_position);
         })
         .children(cells);
     // Both rings share one treatment through two independent mechanisms:
@@ -343,37 +365,30 @@ pub fn row_of_in(
     // a native Tab focus holds the row.
     riff_gui_nsh_theme::ring::ring_when(
         riff_gui_nsh_theme::ring::tab_ring(row, palette),
-        focused,
+        row_focused,
         palette,
     )
-}
-
-/// The file's format: its upper-case extension, or empty when the path
-/// carries none.
-fn format_label(path: &std::path::Path) -> String {
-    path.extension()
-        .and_then(|ext| ext.to_str())
-        .map(str::to_uppercase)
-        .unwrap_or_default()
 }
 
 /// The row's art: the 32 px tile the library and playlist listings lead
 /// with, where the tracks are not all one album's.
 fn cover_cell(
-    model: Stored<UiModel>,
-    state: UiState,
+    palette: Signal<Palette>,
     facts: impl Fn() -> TrackRowView + Clone + 'static,
+    requested: RequestedSize,
+    lookup: Arc<impl Fn(&str, RequestedSize) -> Option<ImageSrc> + Clone + 'static>,
 ) -> impl IntoElement {
+    let lookup = Arc::try_unwrap(lookup).unwrap_or_else(|shared| (*shared).clone());
     view()
         .w(px(tokens::ROW_COVER))
         .h(px(tokens::ROW_COVER))
         .rounded(px(tokens::RADIUS_XS))
         .test_id("row-cover")
-        .child(riff_gui_nsh_components::cover::tile(
-            state.palette,
-            move || facts().id.0,
-            crate::bridge::covers::COVER_THUMB,
-            crate::bridge::covers::cover_lookup(model, state.covers),
+        .child(cover::tile(
+            palette,
+            move || facts().id.0.clone(),
+            requested,
+            lookup,
         ))
 }
 
@@ -381,7 +396,7 @@ fn cover_cell(
 /// the position in a playlist. Right-aligned and tabular, so the digits line
 /// up down the column, and in the 12 px `Smoke` the durations read in.
 fn number_cell(
-    palette: Signal<riff_gui_nsh_theme::Palette>,
+    palette: Signal<Palette>,
     mode: RowMode,
     facts: impl Fn() -> TrackRowView + Clone + 'static,
 ) -> impl IntoElement {
@@ -391,8 +406,8 @@ fn number_cell(
 /// The sequence cell's chrome — the fixed box, the right-aligned tabular
 /// digits in the durations' 12 px `Smoke` — shared by every row that carries
 /// a place in its listing, the dangling playlist entry included.
-pub(crate) fn sequence_cell(
-    palette: Signal<riff_gui_nsh_theme::Palette>,
+pub fn sequence_cell(
+    palette: Signal<Palette>,
     line: impl Fn() -> String + Clone + 'static,
 ) -> impl IntoElement {
     text(line)
@@ -410,8 +425,8 @@ pub(crate) fn sequence_cell(
 /// cell (and the keyboard's focus shows it the same way, per the hint
 /// contract). Shared with the queue's title cell, which truncates under the
 /// same rule.
-pub(crate) fn text_tooltip(
-    palette: Signal<riff_gui_nsh_theme::Palette>,
+pub fn text_tooltip(
+    palette: Signal<Palette>,
     test_id: &'static str,
     value: String,
 ) -> impl IntoElement {
@@ -453,7 +468,7 @@ struct ColumnFacts<F> {
 /// keeps every label over its own column.
 #[allow(clippy::too_many_lines)]
 fn columns<F>(
-    palette: Signal<riff_gui_nsh_theme::Palette>,
+    palette: Signal<Palette>,
     playing: impl Fn() -> bool + Clone + 'static,
     mode: RowMode,
     facts: ColumnFacts<F>,
@@ -576,7 +591,7 @@ where
 /// states it paints. The heart stays its own checkable stop, so a reader
 /// hears the row as one line and then the control that changes it.
 fn composed_label(row: &TrackRowView, mode: RowMode, playing: bool) -> String {
-    composed_label_with(row, mode, playing, tr)
+    composed_label_with(row, mode, playing, |key| nsh_core::t!(key.as_str()))
 }
 
 /// [`composed_label`] rendering state words through an explicit lookup.
@@ -605,7 +620,7 @@ fn composed_label_with(
             parts.push(row.album.clone());
         }
     }
-    parts.push(riff_gui_nsh_components::time::duration(row.duration));
+    parts.push(super::time::duration(row.duration));
     if row.favorite {
         parts.push(text(ComponentsKey::TrackFavorite));
     }
@@ -621,15 +636,6 @@ fn composed_label_with(
     parts.join(", ")
 }
 
-/// [`composed_label`] in an explicit locale, for unit tests without a
-/// reactive runtime.
-#[cfg(test)]
-fn composed_label_in(locale: &str, row: &TrackRowView, mode: RowMode, playing: bool) -> String {
-    composed_label_with(row, mode, playing, |key| {
-        crate::i18n::tr_in(locale, key, &[])
-    })
-}
-
 /// The row's tail: the missing marker, the playing marker, the duration.
 ///
 /// The playing marker's column is held open in every row, playing or not:
@@ -641,7 +647,7 @@ fn composed_label_in(locale: &str, row: &TrackRowView, mode: RowMode, playing: b
 /// fixed edge. The gaps are cells' own margins for the same reason: the
 /// marker's slot must not pay a gap for a cell that draws nothing.
 fn tail(
-    palette: Signal<riff_gui_nsh_theme::Palette>,
+    palette: Signal<Palette>,
     playing: impl Fn() -> bool + Clone + 'static,
     missing: impl Fn() -> TrackRowView + Clone + 'static,
     duration: impl Fn() -> TrackRowView + Clone + 'static,
@@ -692,7 +698,7 @@ fn tail(
                 ),
         )
         .child(
-            text(move || riff_gui_nsh_components::time::duration(duration().duration))
+            text(move || super::time::duration(duration().duration))
                 .w(px(tokens::ROW_DURATION_W))
                 .text_right()
                 .tabular_nums()
@@ -704,9 +710,8 @@ fn tail(
 
 /// The favorite cell: the heart the egui row carries in its leading cell —
 /// the filled glyph and primary ink when the track IS a favorite, the
-/// outline glyph and muted ink when not, and a press commits the flip (the
-/// egui heart's same durable write, whose committed mutation bumps the
-/// generation the pump answers).
+/// outline glyph and muted ink when not, and a press commits the flip
+/// through the caller's one durable write.
 ///
 /// One SVG element serves both states: its source and tint are bindings, so
 /// a toggle swaps the drawing in place. Branching the tree instead would
@@ -720,11 +725,10 @@ fn tail(
 /// its 32 px width — the whole 32x44 box is pressable, not the 16 px glyph
 /// alone.
 fn favorite_cell(
-    model: Stored<UiModel>,
-    state: UiState,
+    palette: Signal<Palette>,
     facts: impl Fn() -> TrackRowView + Clone + 'static,
+    actions: RowActions,
 ) -> impl IntoElement {
-    let palette = state.palette;
     let tint_facts = facts.clone();
     let source_facts = facts.clone();
     let press_facts = facts.clone();
@@ -739,11 +743,14 @@ fn favorite_cell(
         .justify_center()
         .test_id("row-favorite")
         .label(move || {
-            tr(if label_facts().favorite {
-                ComponentsKey::TrackFavorited
-            } else {
-                ComponentsKey::TrackFavoriteLabel
-            })
+            nsh_core::t!(
+                if label_facts().favorite {
+                    ComponentsKey::TrackFavorited
+                } else {
+                    ComponentsKey::TrackFavoriteLabel
+                }
+                .as_str()
+            )
         })
         .accessibility_state(move || AccessibilityState {
             checked: Some(if state_facts().favorite {
@@ -754,11 +761,8 @@ fn favorite_cell(
             ..AccessibilityState::default()
         })
         .on_press(move || {
-            crate::menus::track::set_favorite(
-                model,
-                press_facts().id.clone(),
-                !press_facts().favorite,
-            );
+            let row = press_facts();
+            (actions.on_favorite)(row.id, !row.favorite);
         })
         .child(bound_icon(
             tokens::ICON_INLINE,
@@ -784,8 +788,8 @@ fn favorite_cell(
 
 /// The missing marker: the egui playlist-entry row's `(missing)` suffix, as
 /// its own muted label.
-fn missing_marker(palette: Signal<riff_gui_nsh_theme::Palette>) -> impl IntoElement {
-    text(tr(ComponentsKey::TrackMissingMarker))
+fn missing_marker(palette: Signal<Palette>) -> impl IntoElement {
+    text(nsh_core::t!(ComponentsKey::TrackMissingMarker.as_str()))
         .role_label()
         .text_color(move || palette.get().ink_3)
         .test_id("row-missing")
@@ -793,8 +797,8 @@ fn missing_marker(palette: Signal<riff_gui_nsh_theme::Palette>) -> impl IntoElem
 
 /// The offline marker: a compact label naming why a Track cannot play right
 /// now (its Library Path volume is not connected).
-fn offline_marker(palette: Signal<riff_gui_nsh_theme::Palette>) -> impl IntoElement {
-    text(tr(ComponentsKey::TrackOfflineMarker))
+fn offline_marker(palette: Signal<Palette>) -> impl IntoElement {
+    text(nsh_core::t!(ComponentsKey::TrackOfflineMarker.as_str()))
         .role_label()
         .text_color(move || palette.get().ink_3)
         .test_id("track-offline")
@@ -805,27 +809,11 @@ fn offline_marker(palette: Signal<riff_gui_nsh_theme::Palette>) -> impl IntoElem
 /// the same reason the cover placeholder is: a recycled cell rebuilds it on
 /// every covers revision, and a re-mounted SVG painted the framework's
 /// broken-image block in the live drive.
-fn now_playing_marker(palette: Signal<riff_gui_nsh_theme::Palette>) -> impl IntoElement {
+fn now_playing_marker(palette: Signal<Palette>) -> impl IntoElement {
     text("\u{25b6}")
         .text_size(px(tokens::PLACEHOLDER_GLYPH))
         .text_color(move || palette.get().brand_ink)
         .test_id("row-playing")
-}
-
-/// The duration's right-aligned value lives in
-/// [`riff_gui_nsh_components::time`]: one grammar for the row cell, the seek
-/// readouts and the bar clocks.
-///
-/// One selection: the egui row's click write, through the library guard and
-/// `apply` shape — a selection write mutates no store, so the pump is not
-/// its carrier). A row press updates an already-open Properties pane; it
-/// never opens or folds the pane itself.
-pub(crate) fn select_track(model: Stored<UiModel>, id: TrackId) {
-    let selection = model.with(|m| m.state.selection);
-    model.with(|m| {
-        m.rt.library.lock_or_recover().selected_track = Some(id.clone());
-    });
-    selection.set(Some(id));
 }
 
 #[cfg(test)]
@@ -850,20 +838,6 @@ mod tests {
     }
 
     #[test]
-    fn a_rows_ring_names_the_stage_column_it_is_drawn_in() {
-        assert_eq!(
-            row_slot(2, 7),
-            Slot::Stage { column: 2, row: 7 },
-            "a browse plan's Tracks column keeps its plan index"
-        );
-        assert_eq!(
-            row_slot(0, 0),
-            Slot::Stage { column: 0, row: 0 },
-            "the flat and album listings are the single column"
-        );
-    }
-
-    #[test]
     fn the_sequence_cell_names_the_listings_own_order() {
         assert_eq!(RowMode::Album.number(&view_at(4, Some(3))), "3");
         assert_eq!(RowMode::Album.number(&view_at(4, None)), "-");
@@ -884,21 +858,24 @@ mod tests {
     fn the_label_composes_every_fact_the_row_paints() {
         let mut row = view_at(0, None);
         row.favorite = true;
+        let lookup = |key: ComponentsKey| key.as_str().to_owned();
         assert_eq!(
-            composed_label_in("en", &row, RowMode::Library, true),
-            "A Track, An Artist, An Album, 3:21, favorite, playing"
-        );
-        assert_eq!(
-            composed_label_in("pl", &row, RowMode::Library, true),
-            "A Track, An Artist, An Album, 3:21, ulubiony, odtwarzany"
+            composed_label_with(&row, RowMode::Library, true, lookup),
+            "A Track, An Artist, An Album, 3:21, components.track_row.favorite, components.track_row.playing"
         );
         row.missing = true;
         assert_eq!(
-            composed_label_in("en", &row, RowMode::Library, false),
-            "A Track, An Artist, An Album, 3:21, favorite, missing"
+            composed_label_with(&row, RowMode::Library, false, lookup),
+            "A Track, An Artist, An Album, 3:21, components.track_row.favorite, components.track_row.missing"
+        );
+        row.missing = false;
+        row.offline = true;
+        assert_eq!(
+            composed_label_with(&row, RowMode::Library, false, lookup),
+            "A Track, An Artist, An Album, 3:21, components.track_row.favorite, components.track_row.offline"
         );
         assert_eq!(
-            composed_label_in("en", &TrackRowView::blank(0), RowMode::Library, false),
+            composed_label_with(&TrackRowView::blank(0), RowMode::Library, false, lookup),
             "-"
         );
     }
@@ -908,9 +885,24 @@ mod tests {
         let row = view_at(0, None);
         assert_eq!(row.format, "WAV");
         assert_eq!(
-            composed_label_in("en", &row, RowMode::Duplicate, false),
+            composed_label_with(&row, RowMode::Duplicate, false, |key| {
+                key.as_str().to_owned()
+            }),
             "A Track, /music/0.wav, WAV, 3:21"
         );
         assert_eq!(RowMode::Duplicate.number(&row), "");
+    }
+
+    #[test]
+    fn display_path_peels_windows_verbatim_prefixes() {
+        assert_eq!(
+            display_path(Path::new(r"\\?\C:\Music\Neon\a.flac")),
+            r"C:\Music\Neon\a.flac"
+        );
+        assert_eq!(
+            display_path(Path::new(r"\\?\UNC\server\share\a.flac")),
+            r"\\server\share\a.flac"
+        );
+        assert_eq!(display_path(Path::new("/music/a.flac")), "/music/a.flac");
     }
 }

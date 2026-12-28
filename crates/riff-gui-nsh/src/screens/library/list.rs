@@ -25,12 +25,13 @@ use riff_backend::domain::messages::LibraryKey;
 use std::sync::Arc;
 
 use crate::bridge::UiModel;
+use crate::bridge::rows::{row_of, track_row_of};
 use crate::bridge::state::UiState;
 use crate::components::loading;
-use crate::components::track_row::{RowMode, TrackRowView, row_of, track_row_of};
 use crate::model::StageKind;
 use crate::screens::library::search;
 use crate::shell::Focus;
+use riff_gui_nsh_components::track_row::{RowMode, TrackRowView};
 use riff_gui_nsh_theme::icons::Icon;
 use riff_gui_nsh_theme::tokens;
 
@@ -188,7 +189,7 @@ pub(crate) fn track_listing(
                 let _ = revision.get();
                 facts_of(model, at.index(), kind)
             };
-            row_of(model, state, mode, column, facts, focus)
+            row_of(model, state, mode, column, facts, focus, None)
         },
     )
     .estimated_item_size(px(tokens::ROW_H))

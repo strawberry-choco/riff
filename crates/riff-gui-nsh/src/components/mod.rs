@@ -8,7 +8,6 @@
 
 pub mod loading;
 pub mod sort_header;
-pub mod track_row;
 
 /// The shared surface every dropdown and the calendar float on: a filled,
 /// bordered, rounded panel, so a popup reads as a layer above the page

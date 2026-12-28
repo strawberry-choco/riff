@@ -18,6 +18,7 @@
 pub mod covers;
 pub mod fidelity;
 pub mod pump;
+pub mod rows;
 pub mod runtime;
 pub mod state;
 pub mod toasts;

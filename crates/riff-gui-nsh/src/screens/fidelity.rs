@@ -77,7 +77,7 @@ pub(crate) fn shows_report(_model: Stored<UiModel>, state: UiState) -> bool {
 /// with no automatic retry. Ticket 09's `Inspect Fidelity` entry point calls
 /// this seam.
 pub fn inspect_track(model: Stored<UiModel>, state: UiState, track_id: TrackId) {
-    crate::components::track_row::select_track(model, track_id.clone());
+    crate::bridge::rows::select_track(model, track_id.clone());
     state.right_tab.set(RightTab::Fidelity);
     state.properties_open.set(true);
     crate::shell::tool_tabs::persist_layout(model, state);
@@ -119,7 +119,7 @@ pub fn inspect_track(model: Stored<UiModel>, state: UiState, track_id: TrackId) 
 /// until the new row lands or the report settles. Ticket 09's
 /// `Analyze Fidelity` entry point calls this seam.
 pub fn analyze_track(model: Stored<UiModel>, state: UiState, track_id: TrackId) {
-    crate::components::track_row::select_track(model, track_id.clone());
+    crate::bridge::rows::select_track(model, track_id.clone());
     state.right_tab.set(RightTab::Fidelity);
     state.properties_open.set(true);
     crate::shell::tool_tabs::persist_layout(model, state);

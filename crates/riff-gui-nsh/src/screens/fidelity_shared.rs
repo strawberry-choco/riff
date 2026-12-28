@@ -6,8 +6,8 @@ use nsh_core::prelude::*;
 use riff_backend::app::store::{AudioCodec, FidelityFacts, IntegrityOutcome};
 use riff_backend::domain::messages::{FidelityKey, Key, ShellKey};
 
-use crate::components::track_row::text_tooltip;
 use crate::i18n::{tr, tr_args, tr_plural};
+use riff_gui_nsh_components::track_row::text_tooltip;
 use riff_gui_nsh_theme::Palette;
 use riff_gui_nsh_theme::tokens;
 use riff_gui_nsh_theme::type_roles::TypeRole;

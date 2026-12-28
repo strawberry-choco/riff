@@ -66,7 +66,7 @@ pub fn begin(model: Stored<UiModel>, target: TagEditTarget) {
         .update(|session| *session = session.wrapping_add(1));
     let draft = match &target {
         TagEditTarget::Track(id) => {
-            crate::components::track_row::select_track(model, id.clone());
+            crate::bridge::rows::select_track(model, id.clone());
             model.with(|m| {
                 m.rt.session_views
                     .selected_track(id)

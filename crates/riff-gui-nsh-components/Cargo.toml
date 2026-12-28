@@ -24,7 +24,7 @@ license.workspace = true
 authors.workspace = true
 repository.workspace = true
 homepage.workspace = true
-description = "The riff desktop music player's nsh presentation primitives: the text button, the empty state and the time readout."
+description = "The riff desktop music player's nsh presentation primitives: the text button, the empty state, the time readout, the cover tile and the track row."
 publish = false
 
 [lib]

@@ -9,6 +9,53 @@ use crate::messages::{Key, ModelKey, TextOrKey};
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct TrackId(pub String);
 
+/// The sort mode of a track listing — the Tracks column, All Tracks, a user
+/// playlist, or a smart list. The default is each listing's canonical order:
+/// track-number ascending within an album, playlist order for a playlist,
+/// path order for the flat list. `TrackSort::as_sort_key` feeds the Scroll
+/// Memory's content fingerprint, so the discriminants are part of its
+/// contract: a new order appends, it never renumbers the ones before it.
+///
+/// It lives in the shared contract crate because the frontend's sort header
+/// names it without an edge to the backend, and the backend re-exports it at
+/// its historical `riff_backend::app::state` path.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum TrackSort {
+    /// The listing's canonical order, ascending.
+    #[default]
+    NumberAsc = 0,
+    /// The canonical order reversed.
+    NumberDesc = 1,
+    /// Title A–Z (case-insensitive; ties keep the canonical order).
+    TitleAsc = 2,
+    /// Title Z–A (case-insensitive; ties keep the canonical order).
+    TitleDesc = 3,
+    /// Artist A–Z (case-insensitive; ties keep the canonical order).
+    ArtistAsc = 4,
+    /// Artist Z–A (case-insensitive; ties keep the canonical order).
+    ArtistDesc = 5,
+    /// Album A–Z (case-insensitive; ties keep the canonical order).
+    AlbumAsc = 6,
+    /// Album Z–A (case-insensitive; ties keep the canonical order).
+    AlbumDesc = 7,
+    /// Length, shortest first; unknown lengths lead (they sort as zero).
+    DurationAsc = 8,
+    /// Length, longest first; unknown lengths trail.
+    DurationDesc = 9,
+}
+
+impl TrackSort {
+    /// The Scroll Memory fingerprint key for this mode: two listings render
+    /// the same content identity only when this value matches, so a sort
+    /// change resets the remembered scroll instead of restoring a stale
+    /// offset.
+    #[must_use]
+    pub fn as_sort_key(self) -> u8 {
+        self as u8
+    }
+}
+
 impl TrackId {
     pub fn from_path(path: &Path) -> Self {
         TrackId(path.to_string_lossy().to_string())

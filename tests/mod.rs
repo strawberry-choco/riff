@@ -40,6 +40,7 @@ pub mod nsh_layout_tests;
 pub mod nsh_perf_fixture;
 pub mod nsh_ring_tests;
 pub mod nsh_shell_tests;
+pub mod nsh_sort_header_tests;
 pub mod nsh_track_row_tests;
 pub mod relocation_confirmation_tests;
 pub mod repo_invariant_tests;

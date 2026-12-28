@@ -15,25 +15,29 @@
 //! states that one (`# ↑`, `# ↓`, the egui control's own words) and is the
 //! menu everywhere else, so the strip always says which order stands,
 //! exactly once.
+//!
+//! The header is state-free: the palette, the standing order, the row mode
+//! and the intents all arrive as arguments, so it names neither the app state
+//! nor the shell. The caller's `on_sort` is the one write an order takes; the
+//! menu is the header's own.
+
+use std::sync::Arc;
 
 use nsh_core::element::desktop::{MenuItem, popup_menu_at};
 use nsh_core::prelude::*;
-use riff_backend::app::MutexExt;
-use riff_backend::app::state::TrackSort;
-use riff_backend::domain::messages::ComponentsKey;
 
-use crate::bridge::UiModel;
-use crate::bridge::state::UiState;
-use crate::i18n::{tr, tr_args};
-use crate::model::StageKind;
-use riff_gui_nsh_components::track_row::RowMode;
+use riff_gui_nsh_theme::Palette;
 use riff_gui_nsh_theme::icons::{Icon, icon};
 use riff_gui_nsh_theme::motion::MotionWash;
 use riff_gui_nsh_theme::tokens;
 use riff_gui_nsh_theme::type_roles::TypeRole;
+use riff_persistence::messages::ComponentsKey;
+use riff_persistence::track::TrackSort;
+
+use crate::track_row::RowMode;
 
 /// Every order the menu offers, field by field and direction by direction.
-pub(crate) const TRACK_SORTS: [TrackSort; 10] = [
+pub const TRACK_SORTS: [TrackSort; 10] = [
     TrackSort::NumberAsc,
     TrackSort::NumberDesc,
     TrackSort::TitleAsc,
@@ -49,7 +53,7 @@ pub(crate) const TRACK_SORTS: [TrackSort; 10] = [
 /// The label one order carries inside the menu — the egui
 /// `track_sort_item_label`'s shape, one per field.
 #[must_use]
-pub(crate) fn item_label(sort: TrackSort) -> ComponentsKey {
+pub fn item_label(sort: TrackSort) -> ComponentsKey {
     match sort {
         TrackSort::NumberAsc => ComponentsKey::SortTrackNumberAsc,
         TrackSort::NumberDesc => ComponentsKey::SortTrackNumberDesc,
@@ -77,7 +81,7 @@ fn file_order_label(sort: TrackSort) -> ComponentsKey {
 /// The order one entity column stands in, as the egui `sort_button` wrote
 /// it: the direction the rows are in, and the words the click promises.
 #[must_use]
-pub(crate) fn entity_label(desc: bool) -> (ComponentsKey, ComponentsKey) {
+pub fn entity_label(desc: bool) -> (ComponentsKey, ComponentsKey) {
     if desc {
         (ComponentsKey::SortDirectionZa, ComponentsKey::SortTooltipAz)
     } else {
@@ -85,21 +89,66 @@ pub(crate) fn entity_label(desc: bool) -> (ComponentsKey, ComponentsKey) {
     }
 }
 
+/// Render a component key in the active locale.
+fn tr(key: ComponentsKey) -> String {
+    nsh_core::t!(key.as_str())
+}
+
+/// Render a component key with its `%{name}` arguments in the active locale.
+fn tr_args(key: ComponentsKey, args: &[(&'static str, String)]) -> String {
+    let args: Vec<(&str, &dyn std::fmt::Display)> = args
+        .iter()
+        .map(|(name, value)| (*name, value as &dyn std::fmt::Display))
+        .collect();
+    nsh_core::i18n::translate(key.as_str(), None, &args)
+}
+
+/// The listing header's host facts: the palette, the standing order and the
+/// column set the listing's rows show.
+#[derive(Clone)]
+pub struct SortHeaderProps {
+    pub palette: Signal<Palette>,
+    /// The listing's standing order; the header reads it and the host writes
+    /// it.
+    pub sort: Signal<TrackSort>,
+    /// The column set the listing's rows show.
+    pub mode: RowMode,
+}
+
+/// The listing header's intents: the one write an order takes.
+#[derive(Clone)]
+pub struct SortHeaderActions {
+    /// A field press or a menu choice: the host takes this order.
+    pub on_sort: Arc<dyn Fn(TrackSort) + 'static>,
+}
+
+/// The entity column bar's host facts: the palette, the two directions (the
+/// section roots' then the drill columns') and whether this column is a root.
+#[derive(Clone)]
+pub struct EntitySortProps {
+    pub palette: Signal<Palette>,
+    /// The section roots' direction then the drill columns'.
+    pub desc: Signal<(bool, bool)>,
+    /// Whether this column is a section root's listing rather than a drill
+    /// column's — the split the browser's two A–Z directions follow, so each
+    /// group can be flipped on its own.
+    pub root: bool,
+}
+
 /// The bar above an entity column: the same 28 px strip, its A–Z toggle at
 /// the right end. Hidden while the column holds nothing — a control with
-/// nothing to reorder is noise, the egui column's rule. The flag it writes
-/// depends on the column's group: a section root flips the roots' direction,
-/// a drill column the drills', so flipping an artist's albums never disturbs
-/// the artists beside it.
+/// nothing to reorder is noise, the egui column's rule.
+///
+/// `total` answers the column's row count; `on_toggle` is the one write the
+/// click takes, flipping the group the caller said this column belongs to.
 pub fn entity_sort_bar(
-    model: Stored<UiModel>,
-    state: UiState,
-    kind: StageKind,
+    props: EntitySortProps,
     total: impl Fn() -> usize + Clone + 'static,
+    on_toggle: Arc<dyn Fn() + 'static>,
 ) -> impl IntoElement {
-    let palette = state.palette;
-    let pair = state.entity_desc;
-    let root = kind.is_root_listing();
+    let palette = props.palette;
+    let pair = props.desc;
+    let root = props.root;
     let desc = move || {
         let (roots, drills) = pair.get();
         if root { roots } else { drills }
@@ -107,6 +156,7 @@ pub fn entity_sort_bar(
     // The strip is rebuilt when the column's row count moves, so an empty
     // column paints no control and the first rows to land add it.
     dynamic(move || {
+        let on_toggle = Arc::clone(&on_toggle);
         if total() == 0 {
             return view().into_element();
         }
@@ -128,7 +178,7 @@ pub fn entity_sort_bar(
                     .label(move || tr(entity_label(desc()).1))
                     .hover_wash()
                     .hover(|s| s.bg(move || palette.get().row_hover))
-                    .on_press(move || toggle_entity_sort(model, root))
+                    .on_press(move || on_toggle())
                     .child(
                         text(move || tr(entity_label(desc()).0))
                             .role_label()
@@ -139,20 +189,6 @@ pub fn entity_sort_bar(
             ))
             .into_element()
     })
-}
-
-/// Flip the group's direction in the session. The pump sees the new pair
-/// against the one it last served, re-reads the entity columns and repaints
-/// them — no store write, so nothing to bump.
-fn toggle_entity_sort(model: Stored<UiModel>, root: bool) {
-    model.with(|m| {
-        let mut library = m.rt.library.lock_or_recover();
-        if root {
-            library.browser_sort_desc = !library.browser_sort_desc;
-        } else {
-            library.drill_sort_desc = !library.drill_sort_desc;
-        }
-    });
 }
 
 /// A field a listing's header can order by: the file's own sequence, or one
@@ -261,38 +297,42 @@ enum FieldSpan {
 /// The sort control keeps the leading cell — where a row carries its heart,
 /// the one column no listing sorts — and Time holds the duration's own box at
 /// the tail so the label and the digits share a right edge.
-pub fn track_header(model: Stored<UiModel>, state: UiState, mode: RowMode) -> impl IntoElement {
+pub fn track_header(props: SortHeaderProps, actions: SortHeaderActions) -> impl IntoElement {
+    let palette = props.palette;
+    let sort = props.sort;
+    let mode = props.mode;
+    let on_sort = actions.on_sort;
     let number_column = matches!(mode, RowMode::Album | RowMode::Playlist);
     let mut cells: Vec<AnyElement> = Vec::with_capacity(7);
-    cells.push(order_control(model, state, number_column).into_element());
+    cells.push(order_control(palette, sort, number_column, &on_sort).into_element());
     match mode {
         RowMode::Library => {
             cells.push(view().w(px(tokens::ROW_COVER)).into_element());
-            cells.push(field_cell(model, state, SortField::Title).into_element());
-            cells.push(field_cell(model, state, SortField::Artist).into_element());
-            cells.push(field_cell(model, state, SortField::Album).into_element());
+            cells.push(field_cell(palette, sort, SortField::Title, &on_sort).into_element());
+            cells.push(field_cell(palette, sort, SortField::Artist, &on_sort).into_element());
+            cells.push(field_cell(palette, sort, SortField::Album, &on_sort).into_element());
         }
         RowMode::Album => {
-            cells.push(field_cell(model, state, SortField::Number).into_element());
-            cells.push(field_cell(model, state, SortField::Title).into_element());
+            cells.push(field_cell(palette, sort, SortField::Number, &on_sort).into_element());
+            cells.push(field_cell(palette, sort, SortField::Title, &on_sort).into_element());
         }
         RowMode::Playlist => {
-            cells.push(field_cell(model, state, SortField::Number).into_element());
+            cells.push(field_cell(palette, sort, SortField::Number, &on_sort).into_element());
             cells.push(view().w(px(tokens::ROW_COVER)).into_element());
-            cells.push(field_cell(model, state, SortField::Title).into_element());
-            cells.push(field_cell(model, state, SortField::Artist).into_element());
+            cells.push(field_cell(palette, sort, SortField::Title, &on_sort).into_element());
+            cells.push(field_cell(palette, sort, SortField::Artist, &on_sort).into_element());
         }
         // The Duplicate Tracks stage draws its own detail column with the
         // evidence line and no sort bar; the arm keeps the header's match
         // exhaustive without inventing a control the stage never mounts.
         RowMode::Duplicate => {
-            cells.push(field_cell(model, state, SortField::Title).into_element());
+            cells.push(field_cell(palette, sort, SortField::Title, &on_sort).into_element());
         }
     }
     // The tail mirrors the row's: the playing marker's held-open column,
     // then the duration's box with the Time label on its right edge.
     cells.push(view().w(px(tokens::ROW_MARK_W)).into_element());
-    cells.push(field_cell(model, state, SortField::Duration).into_element());
+    cells.push(field_cell(palette, sort, SortField::Duration, &on_sort).into_element());
 
     view()
         .h(px(tokens::HEADER_H))
@@ -308,12 +348,16 @@ pub fn track_header(model: Stored<UiModel>, state: UiState, mode: RowMode) -> im
 /// the listing has no number column to carry it. Pressing it opens the
 /// ten-row menu — the same native popup the row menus use, so a mouse and the
 /// keyboard both reach every order.
-fn order_control(model: Stored<UiModel>, state: UiState, number_column: bool) -> impl IntoElement {
-    let palette = state.palette;
-    let sort = state.track_sort;
+fn order_control(
+    palette: Signal<Palette>,
+    sort: Signal<TrackSort>,
+    number_column: bool,
+    on_sort: &Arc<dyn Fn(TrackSort) + 'static>,
+) -> impl IntoElement {
     let shows_file_order = move || {
         !number_column && matches!(sort.get(), TrackSort::NumberAsc | TrackSort::NumberDesc)
     };
+    let menu_sort = Arc::clone(on_sort);
     riff_gui_nsh_theme::ring::tab_ring(
         view()
             .w(px(tokens::FAVORITE_COL_W))
@@ -331,7 +375,7 @@ fn order_control(model: Stored<UiModel>, state: UiState, number_column: bool) ->
             .hover_wash()
             .hover(|s| s.bg(move || palette.get().row_hover))
             .on_press(move |event: &PressEvent| {
-                open_sort_menu(model, sort.get(), event.page_position);
+                open_sort_menu(menu_sort.clone(), sort.get(), event.page_position);
             })
             .child(
                 when(shows_file_order, move || {
@@ -351,9 +395,13 @@ fn order_control(model: Stored<UiModel>, state: UiState, number_column: bool) ->
 
 /// One named column, and its press target. The label brightens from `Smoke`
 /// to `Bone Dim` and carries the arrow while the field holds the listing.
-fn field_cell(model: Stored<UiModel>, state: UiState, field: SortField) -> impl IntoElement {
-    let palette = state.palette;
-    let sort = state.track_sort;
+fn field_cell(
+    palette: Signal<Palette>,
+    sort: Signal<TrackSort>,
+    field: SortField,
+    on_sort: &Arc<dyn Fn(TrackSort) + 'static>,
+) -> impl IntoElement {
+    let on_sort = Arc::clone(on_sort);
     let cell = view()
         .h_full()
         .justify_center()
@@ -383,7 +431,7 @@ fn field_cell(model: Stored<UiModel>, state: UiState, field: SortField) -> impl 
         .label(move || tr_args(ComponentsKey::SortAriaBy, &[("field", tr(field.name()))]))
         .hover_wash()
         .hover(|s| s.bg(move || palette.get().row_hover))
-        .on_press(move || set_sort(model, field.pressed(sort.get())))
+        .on_press(move || on_sort(field.pressed(sort.get())))
         .child(label.role_label().text_color(move || {
             if field.holds(sort.get()) {
                 palette.get().ink_2
@@ -397,19 +445,17 @@ fn field_cell(model: Stored<UiModel>, state: UiState, field: SortField) -> impl 
 
 /// The column's name, the arrow beside it while the field holds the listing.
 fn label_line(field: SortField, sort: TrackSort) -> String {
-    let label = tr(field.label());
-    if field.holds(sort) {
-        format!("{label} {}", arrow(sort))
-    } else {
-        label
-    }
+    label_line_with(field, sort, tr)
 }
 
-/// [`label_line`] in an explicit locale, for unit tests without a reactive
-/// runtime.
-#[cfg(test)]
-fn label_line_in(locale: &str, field: SortField, sort: TrackSort) -> String {
-    let label = crate::i18n::tr_in(locale, field.label(), &[]);
+/// [`label_line`] rendering the column's word through an explicit lookup, so
+/// unit tests without a reactive runtime can assert the composed line.
+fn label_line_with(
+    field: SortField,
+    sort: TrackSort,
+    lookup: impl Fn(ComponentsKey) -> String,
+) -> String {
+    let label = lookup(field.label());
     if field.holds(sort) {
         format!("{label} {}", arrow(sort))
     } else {
@@ -431,33 +477,27 @@ fn arrow(sort: TrackSort) -> &'static str {
 }
 
 /// Open the order menu at the press's page position.
-fn open_sort_menu(model: Stored<UiModel>, current: TrackSort, at: Point<Points>) {
-    drop(popup_menu_at(sort_menu_items(model, current), at));
+fn open_sort_menu(
+    on_sort: Arc<dyn Fn(TrackSort) + 'static>,
+    current: TrackSort,
+    at: Point<Points>,
+) {
+    drop(popup_menu_at(sort_menu_items(on_sort, current), at));
 }
 
 /// The ten rows, the standing order checked. Built on demand: a menu opened
 /// twice reads the session's order fresh each time.
 #[must_use]
-fn sort_menu_items(model: Stored<UiModel>, current: TrackSort) -> Vec<MenuItem> {
+fn sort_menu_items(on_sort: Arc<dyn Fn(TrackSort) + 'static>, current: TrackSort) -> Vec<MenuItem> {
     TRACK_SORTS
         .into_iter()
         .map(|sort| {
+            let on_sort = Arc::clone(&on_sort);
             MenuItem::new(tr(item_label(sort)))
                 .checked(sort == current)
-                .on_select(move || set_sort(model, sort))
+                .on_select(move || on_sort(sort))
         })
         .collect()
-}
-
-/// Write the order into the Library session. The pump's next tick compares
-/// it to the value it last served, retargets the listing (the window
-/// re-stamps, so the scroll memory's fingerprint moves with it) and mirrors
-/// it to the signal the control reads. Mutates no store, so it needs no
-/// revision bump of its own.
-pub(crate) fn set_sort(model: Stored<UiModel>, sort: TrackSort) {
-    model.with(|m| {
-        m.rt.library.lock_or_recover().track_sort = sort;
-    });
 }
 
 #[cfg(test)]
@@ -485,23 +525,28 @@ mod tests {
         ),
     ];
 
+    /// The dictionary key itself, standing in for the text it renders.
+    fn key_name(key: ComponentsKey) -> String {
+        key.as_str().to_owned()
+    }
+
     #[test]
     fn the_menu_offers_every_field_in_both_directions() {
         // The two file orders first (the egui control's own vocabulary), then
         // each column's A–Z and Z–A, then time's two directions.
         assert_eq!(
-            TRACK_SORTS.map(|sort| crate::i18n::tr_in("en", item_label(sort), &[])),
+            TRACK_SORTS.map(|sort| item_label(sort).as_str()),
             [
-                "Track No. \u{2191}",
-                "Track No. \u{2193}",
-                "Title A\u{2013}Z",
-                "Title Z\u{2013}A",
-                "Artist A\u{2013}Z",
-                "Artist Z\u{2013}A",
-                "Album A\u{2013}Z",
-                "Album Z\u{2013}A",
-                "Time \u{2191}",
-                "Time \u{2193}",
+                ComponentsKey::SortTrackNumberAsc.as_str(),
+                ComponentsKey::SortTrackNumberDesc.as_str(),
+                ComponentsKey::SortTitleAsc.as_str(),
+                ComponentsKey::SortTitleDesc.as_str(),
+                ComponentsKey::SortArtistAsc.as_str(),
+                ComponentsKey::SortArtistDesc.as_str(),
+                ComponentsKey::SortAlbumAsc.as_str(),
+                ComponentsKey::SortAlbumDesc.as_str(),
+                ComponentsKey::SortDurationAsc.as_str(),
+                ComponentsKey::SortDurationDesc.as_str(),
             ]
         );
     }
@@ -510,16 +555,13 @@ mod tests {
     fn the_entity_toggle_names_the_standing_order_and_the_click() {
         // The egui `sort_button`: the label is the direction the rows are
         // already in, the accessible name is what the click will do.
-        let label = |key| crate::i18n::tr_in("en", key, &[]);
-        let (az, asc_tooltip) = entity_label(false);
         assert_eq!(
-            (label(az).as_str(), label(asc_tooltip).as_str()),
-            ("A\u{2013}Z", "Sort Z to A")
+            entity_label(false),
+            (ComponentsKey::SortDirectionAz, ComponentsKey::SortTooltipZa)
         );
-        let (za, desc_tooltip) = entity_label(true);
         assert_eq!(
-            (label(za).as_str(), label(desc_tooltip).as_str()),
-            ("Z\u{2013}A", "Sort A to Z")
+            entity_label(true),
+            (ComponentsKey::SortDirectionZa, ComponentsKey::SortTooltipAz)
         );
     }
 
@@ -546,13 +588,19 @@ mod tests {
     fn only_the_field_holding_the_listing_brightens_and_carries_the_arrow() {
         for (field, asc, desc) in FIELDS {
             assert!(field.holds(asc) && field.holds(desc));
-            let name = crate::i18n::tr_in("en", field.label(), &[]);
-            assert_eq!(label_line_in("en", field, asc), format!("{name} \u{2191}"));
-            assert_eq!(label_line_in("en", field, desc), format!("{name} \u{2193}"));
+            let name = key_name(field.label());
+            assert_eq!(
+                label_line_with(field, asc, key_name),
+                format!("{name} \u{2191}")
+            );
+            assert_eq!(
+                label_line_with(field, desc, key_name),
+                format!("{name} \u{2193}")
+            );
             for (other, other_asc, _) in FIELDS {
                 if other != field {
                     assert!(!field.holds(other_asc), "{field:?} does not hold {other:?}");
-                    assert_eq!(label_line_in("en", field, other_asc), name);
+                    assert_eq!(label_line_with(field, other_asc, key_name), name);
                 }
             }
         }
@@ -561,12 +609,12 @@ mod tests {
     #[test]
     fn the_file_order_has_a_short_label_of_its_own() {
         assert_eq!(
-            crate::i18n::tr_in("en", file_order_label(TrackSort::NumberAsc), &[]),
-            "# \u{2191}"
+            file_order_label(TrackSort::NumberAsc),
+            ComponentsKey::SortFileOrderAsc
         );
         assert_eq!(
-            crate::i18n::tr_in("en", file_order_label(TrackSort::NumberDesc), &[]),
-            "# \u{2193}"
+            file_order_label(TrackSort::NumberDesc),
+            ComponentsKey::SortFileOrderDesc
         );
     }
 }

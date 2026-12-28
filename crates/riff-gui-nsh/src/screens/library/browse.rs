@@ -165,14 +165,14 @@ fn column(
     // its group's direction (the section roots' or the drill columns').
     let header = match &kind {
         StageKind::Tracks { .. } => Some(
-            crate::components::sort_header::track_header(model, state, Listing::Album.row_mode())
+            crate::bridge::sort::track_header(model, state, Listing::Album.row_mode())
                 .into_element(),
         ),
         entity if entity.is_entity_listing() => {
             let rows_kind = kind.clone();
             let total = move || state.stage_row_count(&rows_kind);
             Some(
-                crate::components::sort_header::entity_sort_bar(model, state, kind.clone(), total)
+                crate::bridge::sort::entity_sort_bar(model, state, kind.clone(), total)
                     .into_element(),
             )
         }

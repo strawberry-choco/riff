@@ -1723,19 +1723,19 @@ pub fn appearance_id(mode: AppearanceMode) -> &'static str {
 /// changes; every other mode is a fixed family and variant.
 #[must_use]
 pub fn appearance_palette(mode: AppearanceMode) -> riff_gui_nsh_theme::Palette {
-    use riff_gui_nsh_theme::Palette;
+    use riff_gui_nsh_theme::palette;
     match mode {
-        AppearanceMode::Dark => Palette::dark(),
-        AppearanceMode::Light => Palette::light(),
+        AppearanceMode::Dark => palette::dark(),
+        AppearanceMode::Light => palette::light(),
         AppearanceMode::System => {
             if nsh_core::element::dark() {
-                Palette::dark()
+                palette::dark()
             } else {
-                Palette::light()
+                palette::light()
             }
         }
-        AppearanceMode::DarkHighContrast => Palette::dark().high_contrast(),
-        AppearanceMode::LightHighContrast => Palette::light().high_contrast(),
+        AppearanceMode::DarkHighContrast => palette::high_contrast(&palette::dark()),
+        AppearanceMode::LightHighContrast => palette::high_contrast(&palette::light()),
     }
 }
 

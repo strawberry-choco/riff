@@ -1,0 +1,11 @@
+[package]
+name = "fixture-app"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+fixture-theme = { path = "../fixture-theme" }

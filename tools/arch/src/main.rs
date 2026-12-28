@@ -8,9 +8,10 @@
 //! * `ast-grep` (sgconfig.yml, rules/, rule-tests/): the source-level bans and
 //!   their fixture tests.
 //!
-//! `riff-arch check` runs the rule fixtures, the source scan, and the
-//! manifest/module check in that order. `riff-arch sg ...` and
-//! `riff-arch strata check ...` delegate to the embedded tools for debugging.
+//! `riff-arch check` runs the rule fixtures, the source scan, the
+//! manifest/module check, and the `Palette` authority fixture in that order.
+//! `riff-arch sg ...` and `riff-arch strata check ...` delegate to the
+//! embedded tools for debugging.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -40,7 +41,8 @@ fn print_usage() {
          check (the default) runs, from the workspace root:\n\
          \x20 1. ast-grep test  (the rule fixtures must match their snapshots)\n\
          \x20 2. ast-grep scan  (the source-level rules)\n\
-         \x20 3. strata check   (crate graph, allowlists, module boundaries)"
+         \x20 3. strata check   (crate graph, allowlists, module boundaries)\n\
+         \x20 4. palette fixture (the authority rule fires outside the theme crate)"
     );
 }
 
@@ -61,7 +63,77 @@ fn check() -> ExitCode {
         }
     }
 
-    run_strata(&["check".to_string()])
+    let code = run_strata(&["check".to_string()]);
+    if code != ExitCode::SUCCESS {
+        return code;
+    }
+
+    run_palette_authority_fixture()
+}
+
+/// The `Palette` authority fixture under `tools/arch/tests/fixtures/`: a
+/// miniature workspace where the theme crate owns `Palette` and the app
+/// crate may not construct it.
+///
+/// The gate must reject the app crate's constructions and stay silent on
+/// its reads, so a rule that silently stops firing fails `riff-arch check`
+/// here instead of passing a vacuous scan. The expected verdicts are the
+/// four construction lines in `fixture-app/src/lib.rs`.
+fn run_palette_authority_fixture() -> ExitCode {
+    let manifest = PathBuf::from("tools/arch/tests/fixtures/palette-authority/Cargo.toml");
+    if !manifest.is_file() {
+        eprintln!("riff-arch: missing fixture {}", manifest.display());
+        return ExitCode::from(2);
+    }
+    let outcome = match cargo_strata::run(Some(&manifest), None) {
+        Ok(outcome) => outcome,
+        Err(message) => {
+            for line in message.lines() {
+                eprintln!("error: {line}");
+            }
+            return ExitCode::from(2);
+        }
+    };
+    let violations: Vec<&str> = outcome
+        .lines
+        .iter()
+        .filter(|line| line.starts_with("error[authority]"))
+        .map(String::as_str)
+        .collect();
+    let expected = [
+        "crates/fixture-app/src/lib.rs:18",
+        "crates/fixture-app/src/lib.rs:23",
+        "crates/fixture-app/src/lib.rs:28",
+        "crates/fixture-app/src/lib.rs:34",
+    ];
+    let locations: Vec<&str> = violations
+        .iter()
+        .filter_map(|line| {
+            line.strip_prefix("error[authority]: ")
+                .and_then(|rest| rest.split(": `").next())
+        })
+        .collect();
+    let ok = outcome.errors == 0
+        && outcome.violations == expected.len()
+        && locations == expected
+        && violations
+            .iter()
+            .all(|line| line.contains("only `crates/fixture-theme/src/**` may construct Palette"));
+    if !ok {
+        eprintln!(
+            "riff-arch: palette authority fixture failed: expected {expected:?}, got {locations:?} ({} violations, {} errors)",
+            outcome.violations, outcome.errors
+        );
+        for line in &outcome.lines {
+            eprintln!("  {line}");
+        }
+        return ExitCode::from(1);
+    }
+    println!(
+        "palette fixture: ok ({} authority violation(s) as expected)",
+        violations.len()
+    );
+    ExitCode::SUCCESS
 }
 
 /// Walk up from the current directory to the directory holding both

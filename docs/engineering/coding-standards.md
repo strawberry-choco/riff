@@ -64,6 +64,8 @@ The rules, and what each one is for:
 
 Three mechanical sweeps enforce the first two rules, homed with the crate each scans: `crates/riff-gui-nsh/tests/token_sweeps.rs` sweeps the frontend crate's `src/**` and the theme crate's `src/**` with the same three tests — `test_view_code_contains_no_hardcoded_color_literals`, `test_view_code_declares_no_dimensions_of_its_own`, `test_view_code_sets_no_spacing_of_its_own` — with the theme crate's store files (`palette.rs`, `tokens.rs`, `fonts.rs`, `icons.rs`, `type_roles.rs`, `motion.rs`) exempt, being the store. A violation names the file and line, and the fix is always to move the value into the token store — never to widen a sweep.
 
+`Palette` construction is confined to the theme crate by `strata.toml`'s `[[authority]]` rule: no view writes a `Palette { .. }` literal or calls `Palette::dark()`/`light()`/`of(..)`/`high_contrast(..)` directly. A view reads the palette from its signal; a caller that needs a palette uses the theme crate's module-level constructors (`palette::dark()`, `palette::light()`, `palette::of(..)`, `palette::high_contrast(..)`).
+
 ## Linting with Clippy
 
 Lint levels are configured in `Cargo.toml` under `[lints.clippy]`, and tool-level options live in `clippy.toml`. The configuration enables the pedantic group as warnings, explicitly allows the nursery group, and allows a small set of extra allowances.

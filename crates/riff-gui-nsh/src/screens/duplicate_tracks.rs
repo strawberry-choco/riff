@@ -18,13 +18,13 @@ use riff_backend::domain::messages::{Key, LibraryKey, ShellKey};
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
-use crate::components::button::{self, Density, Weight};
-use crate::components::empty_state;
 use crate::components::track_row::{self, RowMode, TrackRowView, text_tooltip};
 use crate::components::{POPUP_CLASS, POPUP_LIST_CLASS};
 use crate::i18n::{tr, tr_args, tr_plural};
 use crate::model::{LeftTab, display_path};
 use crate::shell::{Focus, Slot, reveal_focused_row};
+use riff_gui_nsh_components::button::{self, Density, Weight};
+use riff_gui_nsh_components::empty_state;
 use riff_gui_nsh_theme::icons::Icon;
 use riff_gui_nsh_theme::motion::MotionWash;
 use riff_gui_nsh_theme::tokens;

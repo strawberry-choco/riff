@@ -61,7 +61,7 @@ pub fn state_with_action_glyph(
 /// query-aware chooser: its filtered branch has no next step to offer. The
 /// option is not a placeholder child, a zero-height child would still take
 /// a `gap`.
-pub(crate) fn state_with_optional_action(
+pub fn state_with_optional_action(
     palette: Signal<riff_gui_nsh_theme::Palette>,
     glyph: Icon,
     title: impl Into<String>,
@@ -106,4 +106,39 @@ fn block(
         block = block.child(action);
     }
     block
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nsh_core::element::Runtime;
+
+    /// Every empty-state constructor builds against the theme's own palette
+    /// constructor, with and without an action: the builders read the
+    /// palette signal, so a runtime is entered for the probe.
+    #[test]
+    fn every_empty_state_builds() {
+        let runtime = Runtime::default();
+        let _entered = runtime.enter();
+        let palette = signal(riff_gui_nsh_theme::palette::dark());
+        let hint = || "Nothing here yet".to_owned();
+        let _ = state(palette, "Nothing", hint).into_element();
+        let _ = state_with_glyph(palette, Icon::Folder, "Nothing", hint).into_element();
+        let _ =
+            state_with_action(palette, "Nothing", hint, || view().into_element()).into_element();
+        let _ = state_with_action_glyph(palette, Icon::Folder, "Nothing", hint, || {
+            view().into_element()
+        })
+        .into_element();
+        let _ =
+            state_with_optional_action(palette, Icon::List, "Nothing", hint, None).into_element();
+        let _ = state_with_optional_action(
+            palette,
+            Icon::List,
+            "Nothing",
+            hint,
+            Some(view().into_element()),
+        )
+        .into_element();
+    }
 }

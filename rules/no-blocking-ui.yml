@@ -20,6 +20,7 @@ note: |
 files:
   - "crates/riff-gui-nsh/src/**"
   - "crates/riff-gui-nsh-theme/src/**"
+  - "crates/riff-gui-nsh-components/src/**"
 ignores:
   - "crates/riff-gui-nsh/src/main.rs"
   - "crates/riff-gui-nsh/src/platform/**"

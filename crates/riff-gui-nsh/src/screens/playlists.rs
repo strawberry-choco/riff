@@ -22,8 +22,6 @@ use riff_backend::domain::{PlaylistId, TrackId};
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
-use crate::components::button::{self, Density, Weight};
-use crate::components::empty_state;
 use crate::components::track_row::{
     RowMode, TrackRowView, row_of_in, select_track, sequence_cell, track_row_of,
 };
@@ -33,6 +31,8 @@ use crate::model::{PlaylistDetail, PlaylistRowView};
 use crate::shell::actions::RowVerb;
 use crate::shell::sidebar::{self, SidebarTarget};
 use crate::shell::{Focus, Slot};
+use riff_gui_nsh_components::button::{self, Density, Weight};
+use riff_gui_nsh_components::empty_state;
 use riff_gui_nsh_theme::icons::{Icon, icon};
 use riff_gui_nsh_theme::motion::MotionWash;
 use riff_gui_nsh_theme::ring::tab_ring;

@@ -30,7 +30,6 @@ use riff_backend::domain::{CivilDateTime, Combine, Comparison, MatchableField, R
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
-use crate::components::button::{self, Density, Weight};
 use crate::components::{POPUP_CLASS, POPUP_LIST_CLASS};
 use crate::i18n::{error_text, tr, tr_plural};
 use crate::screens::smart_playlists::date_picker as dates;
@@ -38,6 +37,7 @@ use crate::screens::smart_playlists::rules::{
     self, ADD_RULE_TO_SAVE, BoxDraft, ChildDraft, MAX_RULE_BOX_LEVELS, PICKER_LIMIT, RuleDraft,
     RuleProblem, RuleValueDraft, SmartDraft, UNREADABLE_ROW_WORDS, problem_at,
 };
+use riff_gui_nsh_components::button::{self, Density, Weight};
 use riff_gui_nsh_theme::icons::{Icon, icon};
 use riff_gui_nsh_theme::motion::MotionWash;
 use riff_gui_nsh_theme::type_roles::TypeRole;

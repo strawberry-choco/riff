@@ -80,10 +80,18 @@ crates = ["riff-gui-nsh-theme"]
 may_depend_on = []
 external_allow = ["nsh-base", "nsh-core", "tracing"]
 
+# The presentation primitives: state-free widgets that read the theme crate
+# and the nsh core crate alone. The app renders them; they name no shell.
+[[layer]]
+name = "frontend-components"
+crates = ["riff-gui-nsh-components"]
+may_depend_on = ["frontend-theme"]
+external_allow = ["nsh-core"]
+
 [[layer]]
 name = "frontend"
 crates = ["riff-gui-nsh"]
-may_depend_on = ["backend", "i18n", "frontend-theme"]
+may_depend_on = ["backend", "i18n", "frontend-theme", "frontend-components"]
 external_allow = [
     "chrono",
     "color-eyre",
@@ -101,7 +109,7 @@ external_allow = [
 [[layer]]
 name = "tests"
 crates = ["riff-tests"]
-may_depend_on = ["persistence", "library", "playback", "infra", "backend", "frontend", "frontend-theme"]
+may_depend_on = ["persistence", "library", "playback", "infra", "backend", "frontend", "frontend-theme", "frontend-components"]
 external_allow = [
     "crossbeam-channel",
     "nsh-base",
@@ -158,6 +166,12 @@ unsafe = "forbid"
 [[crate]]
 name = "riff-gui-nsh-theme"
 allow = []
+deny = ["ast-grep", "cargo-strata"]
+unsafe = "forbid"
+
+[[crate]]
+name = "riff-gui-nsh-components"
+allow = ["riff-gui-nsh-theme"]
 deny = ["ast-grep", "cargo-strata"]
 unsafe = "forbid"
 

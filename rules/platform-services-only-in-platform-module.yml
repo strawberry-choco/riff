@@ -9,6 +9,7 @@ message: nsh desktop services (tray, native picker, notifications) are called on
 files:
   - "crates/riff-gui-nsh/src/**"
   - "crates/riff-gui-nsh-theme/src/**"
+  - "crates/riff-gui-nsh-components/src/**"
 ignores:
   - "crates/riff-gui-nsh/src/platform/**"
 rule:

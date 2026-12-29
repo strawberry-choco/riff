@@ -46,7 +46,7 @@ use crate::app::traits::{
     FilesystemWatch, LibraryPathKind, ObservedVolume, RootAvailability, VolumeIdentity,
     VolumeIdentitySource, VolumeKind, VolumeObserver, VolumeSnapshot,
 };
-use riff_library::domain::path_identity::{is_within, path_key};
+use riff_library::domain::path_identity::{is_within, key_is_within, path_key};
 use riff_persistence::errors::StoreError;
 use riff_persistence::path_identity::PathIdentityPolicy;
 use riff_persistence::store::{
@@ -197,13 +197,28 @@ pub struct MarkerWrite {
     pub stable_id: String,
 }
 
+/// `path`'s policy key with a Windows verbatim prefix (`\\?\` or `\\?\UNC\`)
+/// peeled off. `std::fs::canonicalize` returns that spelling on Windows while
+/// the volume observer reports plain mounts, so comparison has to ignore it.
+/// The stored spelling keeps the prefix: Track paths carry it too, and the
+/// indexed `path_key` column is derived from them.
+fn comparable_key(path: &Path, policy: PathIdentityPolicy) -> String {
+    let raw = path.to_string_lossy();
+    let peeled = raw
+        .strip_prefix(r"\\?\UNC\")
+        .map(|rest| format!(r"\\{rest}"))
+        .or_else(|| raw.strip_prefix(r"\\?\").map(str::to_owned))
+        .unwrap_or_else(|| raw.into_owned());
+    path_key(&peeled, policy)
+}
+
 /// Whether `a` and `b` name the same path under `policy` (raw equality fast
 /// path, then policy-key equality).
 fn paths_match(a: &Path, b: &Path, policy: PathIdentityPolicy) -> bool {
     if a == b {
         return true;
     }
-    path_key(&a.to_string_lossy(), policy) == path_key(&b.to_string_lossy(), policy)
+    comparable_key(a, policy) == comparable_key(b, policy)
 }
 
 /// Whether `record` names `root` by raw spelling or by policy-key equality
@@ -254,10 +269,14 @@ pub enum Availability {
     },
 }
 
-/// Whether `mount_path` is the record's last mount path under the record's
-/// path identity policy (raw equality fast path, then policy keys).
-fn same_mount(record: &LibraryPathRecord, mount_path: &Path) -> bool {
-    paths_match(&record.last_mount_path, mount_path, record.path_policy)
+/// Whether the volume mounted at `mount_path` carries the record's root: the
+/// mount is the root itself or an ancestor of it. A Library Path is a folder on
+/// a volume (for example `E:\Music` on the drive mounted at `E:\`), so the
+/// volume that answers for it is the one mounted at the root or above it.
+fn mount_carries_root(record: &LibraryPathRecord, mount_path: &Path) -> bool {
+    let mount_key = comparable_key(mount_path, record.path_policy);
+    let root_key = comparable_key(&record.last_mount_path, record.path_policy);
+    key_is_within(&mount_key, &root_key)
 }
 
 /// Whether `source` can establish removable-volume identity.
@@ -323,7 +342,7 @@ fn identity_match_availability(
         if !is_match(volume) {
             continue;
         }
-        if same_mount_available && same_mount(record, &volume.mount_path) {
+        if same_mount_available && mount_carries_root(record, &volume.mount_path) {
             return Availability::Available {
                 mount_path: volume.mount_path.clone(),
             };
@@ -341,7 +360,7 @@ fn identity_match_availability(
     if let Some(conflict) = snapshot
         .volumes
         .iter()
-        .find(|volume| same_mount(record, &volume.mount_path))
+        .find(|volume| mount_carries_root(record, &volume.mount_path))
     {
         return conflict_at(conflict);
     }
@@ -369,7 +388,8 @@ fn marker_availability(record: &LibraryPathRecord, snapshot: &VolumeSnapshot) ->
         .filter(|volume| marker_matches_record(record, volume))
         .collect();
     if let Some(available) = candidates.iter().find(|volume| {
-        stored_id == Some(volume.identity.value.trim()) && same_mount(record, &volume.mount_path)
+        stored_id == Some(volume.identity.value.trim())
+            && mount_carries_root(record, &volume.mount_path)
     }) {
         return Availability::Available {
             mount_path: available.mount_path.clone(),
@@ -377,7 +397,7 @@ fn marker_availability(record: &LibraryPathRecord, snapshot: &VolumeSnapshot) ->
     }
     if let Some(candidate) = candidates
         .iter()
-        .find(|volume| same_mount(record, &volume.mount_path))
+        .find(|volume| mount_carries_root(record, &volume.mount_path))
         .or_else(|| candidates.first())
     {
         return Availability::RelocationPending {
@@ -388,7 +408,7 @@ fn marker_availability(record: &LibraryPathRecord, snapshot: &VolumeSnapshot) ->
     if let Some(conflict) = snapshot
         .volumes
         .iter()
-        .find(|volume| same_mount(record, &volume.mount_path))
+        .find(|volume| mount_carries_root(record, &volume.mount_path))
     {
         return conflict_at(conflict);
     }
@@ -426,7 +446,7 @@ fn observed_policy_for_record(
                         || (record.identity_source == VolumeIdentitySource::RemovableLabel
                             && is_removable_kind(volume)
                             && label_matches_record(record, volume)
-                            && same_mount(record, &volume.mount_path))
+                            && mount_carries_root(record, &volume.mount_path))
                 })
             }
         }
@@ -440,7 +460,7 @@ fn observed_policy_for_record(
                     .find(|volume| volume.identity == identity)
             } else {
                 snapshot.volumes.iter().find(|volume| {
-                    is_network_volume(volume) && same_mount(record, &volume.mount_path)
+                    is_network_volume(volume) && mount_carries_root(record, &volume.mount_path)
                 })
             }
         }
@@ -488,13 +508,13 @@ fn conflict_at(volume: &ObservedVolume) -> Availability {
     }
 }
 
-/// Local roots establish availability by path: an observed volume at the same
-/// mount, or the configured path existing on disk.
+/// Local roots establish availability by path: an observed volume whose mount
+/// carries the root, or the configured path existing on disk.
 fn local_availability(record: &LibraryPathRecord, snapshot: &VolumeSnapshot) -> Availability {
     if let Some(observed) = snapshot
         .volumes
         .iter()
-        .find(|volume| same_mount(record, &volume.mount_path))
+        .find(|volume| mount_carries_root(record, &volume.mount_path))
     {
         return Availability::Available {
             mount_path: observed.mount_path.clone(),
@@ -530,7 +550,7 @@ fn removable_availability(record: &LibraryPathRecord, snapshot: &VolumeSnapshot)
             .collect();
         if record.label_confirmed
             && matches.len() == 1
-            && same_mount(record, &matches[0].mount_path)
+            && mount_carries_root(record, &matches[0].mount_path)
             && matches[0].identity == identity
         {
             return Availability::Available {
@@ -592,7 +612,7 @@ fn network_availability(record: &LibraryPathRecord, snapshot: &VolumeSnapshot) -
     if let Some(observed) = snapshot
         .volumes
         .iter()
-        .find(|volume| is_network_volume(volume) && same_mount(record, &volume.mount_path))
+        .find(|volume| is_network_volume(volume) && mount_carries_root(record, &volume.mount_path))
     {
         return Availability::Available {
             mount_path: observed.mount_path.clone(),
@@ -601,7 +621,7 @@ fn network_availability(record: &LibraryPathRecord, snapshot: &VolumeSnapshot) -
     if let Some(conflict) = snapshot
         .volumes
         .iter()
-        .find(|volume| same_mount(record, &volume.mount_path))
+        .find(|volume| mount_carries_root(record, &volume.mount_path))
     {
         return conflict_at(conflict);
     }
@@ -933,8 +953,10 @@ impl LibraryPaths {
         self.revision = self.revision.wrapping_add(1);
     }
 
-    /// The latest observed volume mounted at `root` under the matching
-    /// record's path identity policy, when one has been observed.
+    /// The latest observed volume carrying `root` under the matching record's
+    /// path identity policy, when one has been observed: the volume mounted at
+    /// `root` or at an ancestor of it, since a Library Path is a folder on a
+    /// volume (for example `E:\Music` on the volume mounted at `E:\`).
     #[must_use]
     pub fn observed_volume(&self, root: &Path) -> Option<&ObservedVolume> {
         let policy = self
@@ -950,10 +972,12 @@ impl LibraryPaths {
         root: &Path,
         policy: PathIdentityPolicy,
     ) -> Option<&ObservedVolume> {
+        let root_key = comparable_key(root, policy);
         self.snapshot
             .volumes
             .iter()
-            .find(|volume| paths_match(root, &volume.mount_path, policy))
+            .filter(|volume| key_is_within(&comparable_key(&volume.mount_path, policy), &root_key))
+            .max_by_key(|volume| comparable_key(&volume.mount_path, policy).len())
     }
 
     /// The automatic Path Type suggestion for `root`: reads the latest
@@ -1334,7 +1358,7 @@ impl LibraryPaths {
         if !locatable_volume(&record, &volume) {
             return LocateOutcome::NoMatch;
         }
-        let same = same_mount(&record, candidate_root);
+        let same = mount_carries_root(&record, candidate_root);
         let mut adopted = false;
         if record.kind == LibraryPathKind::Removable && volume.identity.is_removable() {
             let lacks_identity = removable_record_identity(&record).is_none();

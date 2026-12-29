@@ -879,3 +879,19 @@ fn toggling_watch_on_an_unavailable_root_records_enabled_without_a_warning() {
     assert_eq!(paths.watch_state(&root), WatchState::Disabled);
     assert_eq!(watch.unwatched(), vec![root.clone()]);
 }
+
+#[test]
+fn removable_root_below_the_volume_mount_is_available_when_its_volume_is_observed() {
+    let volume_mount = mount("E");
+    let root = volume_mount.join("Music");
+    let record = removable_record("lp-e", "Library lp-e", &root, "vol-a");
+
+    let observed = removable_volume(&volume_mount, "vol-a", "Vacation Drive");
+    assert_eq!(
+        availability_for(&record, &snapshot(vec![observed])),
+        Availability::Available {
+            mount_path: volume_mount.clone()
+        },
+        "a Library Path is a folder on a volume: the volume mounted at the drive root answers for it"
+    );
+}

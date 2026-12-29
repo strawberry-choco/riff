@@ -102,6 +102,12 @@ pub fn convert_linux_mount(native: &NativeLinuxMount) -> Option<ObservedVolume> 
         } else {
             VolumeIdentity::new(VolumeIdentitySource::LocalPath, mount_path.clone())
         }
+    } else if let Some(uuid) = non_empty(native.stable_uuid.as_deref()) {
+        // An external drive can be reported non-removable (a USB bridge the
+        // kernel does not flag as removable). Report the by-uuid value the OS
+        // gave us so a Library Path can be reclassified as Removable; a mount
+        // path alone stays the identity when no UUID exists.
+        VolumeIdentity::new(VolumeIdentitySource::StableVolumeId, normalize_uuid(&uuid))
     } else {
         VolumeIdentity::new(VolumeIdentitySource::LocalPath, mount_path.clone())
     };

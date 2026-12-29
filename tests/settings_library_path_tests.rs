@@ -1873,3 +1873,77 @@ fn rescan_all_requests_every_available_root() {
         "Rescan all still requests every available root: {line}"
     );
 }
+
+#[test]
+fn set_kind_removable_works_for_a_root_below_the_volume_mount() {
+    let volume_mount = mount("studio");
+    let root = volume_mount.join("Music");
+    let record = local_record("lp-studio", "Studio Drive", &root);
+    let mut paths = LibraryPaths::default();
+    paths.hydrate(&settings(vec![record], &[]));
+    let observer = FakeVolumeObserver::default();
+    observer.mount(removable_volume(
+        &volume_mount,
+        "vol-studio",
+        "Studio Drive",
+    ));
+    apply_observer(&mut paths, &observer);
+
+    let mut saved = MockSettingsStore::default();
+    paths.set_kind(&root, LibraryPathKind::Removable, &mut saved);
+
+    let record = &paths.records()[0];
+    assert_eq!(record.kind, LibraryPathKind::Removable);
+    assert_eq!(
+        record.identity_source,
+        VolumeIdentitySource::StableVolumeId,
+        "the volume mounted at the drive root supplies the removable identity"
+    );
+    assert_eq!(record.identity_value.as_deref(), Some("vol-studio"));
+    assert_eq!(
+        paths.availability(&root),
+        Some(Availability::Available {
+            mount_path: volume_mount.clone()
+        }),
+        "a Removable root below the mount is available through the volume's identity"
+    );
+}
+
+#[test]
+fn usb_drive_reported_as_fixed_can_be_made_removable() {
+    let volume_mount = PathBuf::from(r"E:\");
+    let root = PathBuf::from(r"E:\Music");
+    let record = local_record("lp-usb", "USB Drive", &root);
+    let mut paths = LibraryPaths::default();
+    paths.hydrate(&settings(vec![record], &[]));
+    let observer = FakeVolumeObserver::default();
+    // What the Windows adapter reports for a fixed-classified USB drive: the
+    // GUID the OS gave it, on a volume the OS calls Local.
+    let usb = riff_infra::filesystem::volumes::windows::convert_windows_volume(
+        &riff_infra::filesystem::volumes::windows::NativeWindowsVolume {
+            mount_path: volume_mount.clone(),
+            drive_type: riff_infra::filesystem::volumes::windows::WindowsDriveType::Fixed,
+            volume_guid_path: Some(r"\\?\Volume{11111111-2222-3333-4444-555555555555}\".to_owned()),
+            label: Some("USB Drive".to_owned()),
+            read_only: false,
+            file_system: Some("exFAT".to_owned()),
+            device_target: None,
+        },
+    );
+    assert_eq!(usb.kind, VolumeKind::Local);
+    observer.mount(usb);
+    apply_observer(&mut paths, &observer);
+
+    let mut saved = MockSettingsStore::default();
+    paths.set_kind(&root, LibraryPathKind::Removable, &mut saved);
+
+    let record = &paths.records()[0];
+    assert_eq!(record.kind, LibraryPathKind::Removable);
+    assert_eq!(
+        paths.availability(&root),
+        Some(Availability::Available {
+            mount_path: volume_mount.clone()
+        }),
+        "switching a fixed-reported USB drive to Removable must not make it unavailable"
+    );
+}

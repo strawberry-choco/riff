@@ -18,13 +18,16 @@ CI runs this on Windows and Linux as part of the normal legs and on the
 `cargo check --locked --all-targets -p riff-infra`. The conversion fixtures
 cover:
 
-- Windows: volume GUID paths identify removable volumes, not drive letters;
-  a reused drive letter with a different GUID becomes a `Replaced` event.
+- Windows: volume GUID paths identify volumes, not drive letters; a reused
+  drive letter with a different GUID becomes a `Replaced` event. A drive the OS
+  classifies as fixed still reports the GUID it has, so the user can reclassify
+  it as Removable.
 - macOS: duplicate `/Volumes` names with different filesystem UUIDs are
   different volumes; a `/Volumes` name alone never becomes a removable
   identity.
 - Linux: `/dev/disk/by-uuid` gives the stable identity, the sysfs removable
   flag classifies the volume, and label fallback applies only without a UUID.
+  A mount the kernel does not flag removable still reports its by-uuid.
 
 ## Manual smoke run (one real removable volume)
 

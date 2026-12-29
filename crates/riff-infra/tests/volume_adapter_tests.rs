@@ -214,11 +214,30 @@ fn windows_local_and_network_volumes_keep_their_own_identity_sources() {
     assert_eq!(local.kind, VolumeKind::Local);
     assert_eq!(
         local.identity,
-        VolumeIdentity::new(VolumeIdentitySource::LocalPath, r"C:\")
+        VolumeIdentity::new(
+            VolumeIdentitySource::StableVolumeId,
+            r"\\?\Volume{00000000-0000-0000-0000-000000000001}\"
+        ),
+        "a fixed drive still reports the GUID the OS gave it, so the user can reclassify it as Removable"
     );
-    assert!(!local.identity.is_removable());
+    assert!(local.identity.is_removable());
     assert!(local.read_only);
     assert_eq!(local.path_policy, WINDOWS_COLLECTOR_POLICY);
+
+    let local_without_guid = convert_windows_volume(&NativeWindowsVolume {
+        mount_path: PathBuf::from(r"D:\"),
+        drive_type: WindowsDriveType::Fixed,
+        volume_guid_path: None,
+        label: Some("Scratch".to_owned()),
+        read_only: false,
+        file_system: Some("NTFS".to_owned()),
+        device_target: None,
+    });
+    assert_eq!(
+        local_without_guid.identity,
+        VolumeIdentity::new(VolumeIdentitySource::LocalPath, r"D:\"),
+        "without a GUID the path stays the identity"
+    );
 
     let network = convert_windows_volume(&NativeWindowsVolume {
         mount_path: PathBuf::from(r"Z:\"),
@@ -292,7 +311,7 @@ fn macos_mount_name_alone_never_creates_removable_identity() {
 }
 
 #[test]
-fn macos_local_volume_keeps_path_identity_even_with_a_uuid() {
+fn macos_local_volume_keeps_its_uuid_as_a_stable_identity() {
     let local = convert_macos_volume(&NativeMacosVolume {
         mount_path: PathBuf::from("/"),
         volume_uuid: Some("12345678-ABCD-EF01-2345-6789ABCDEF01".to_owned()),
@@ -308,9 +327,30 @@ fn macos_local_volume_keeps_path_identity_even_with_a_uuid() {
     assert_eq!(local.kind, VolumeKind::Local);
     assert_eq!(
         local.identity,
-        VolumeIdentity::new(VolumeIdentitySource::LocalPath, "/")
+        VolumeIdentity::new(
+            VolumeIdentitySource::StableVolumeId,
+            "12345678-abcd-ef01-2345-6789abcdef01"
+        ),
+        "an external drive reported non-removable still reports the UUID the OS gave it, so the user can reclassify it as Removable"
     );
-    assert!(!local.identity.is_removable());
+    assert!(local.identity.is_removable());
+
+    let without_uuid = convert_macos_volume(&NativeMacosVolume {
+        mount_path: PathBuf::from("/Volumes/scratch"),
+        volume_uuid: None,
+        volume_name: Some("Scratch".to_owned()),
+        filesystem: Some("exfat".to_owned()),
+        mount_options: vec!["local".to_owned()],
+        read_only: false,
+        removable: false,
+        optical: false,
+        network_source: None,
+    });
+    assert_eq!(
+        without_uuid.identity,
+        VolumeIdentity::new(VolumeIdentitySource::LocalPath, "/Volumes/scratch"),
+        "without a UUID the mount path stays the identity"
+    );
 }
 
 #[test]
@@ -485,7 +525,7 @@ fn linux_reused_mount_path_with_a_different_uuid_reports_replaced() {
 }
 
 #[test]
-fn linux_local_mount_keeps_path_identity_even_with_a_uuid() {
+fn linux_local_mount_keeps_its_uuid_as_a_stable_identity() {
     let mount = NativeLinuxMount {
         device: "/dev/nvme0n1p2".to_owned(),
         mount_path: PathBuf::from("/"),
@@ -500,9 +540,26 @@ fn linux_local_mount_keeps_path_identity_even_with_a_uuid() {
     assert_eq!(volume.kind, VolumeKind::Local);
     assert_eq!(
         volume.identity,
-        VolumeIdentity::new(VolumeIdentitySource::LocalPath, "/")
+        VolumeIdentity::new(VolumeIdentitySource::StableVolumeId, "abcd-1234"),
+        "a drive the kernel does not flag removable still reports its by-uuid, so the user can reclassify it as Removable"
     );
-    assert!(!volume.identity.is_removable());
+    assert!(volume.identity.is_removable());
+
+    let without_uuid = NativeLinuxMount {
+        device: "/dev/nvme0n1p3".to_owned(),
+        mount_path: PathBuf::from("/mnt/scratch"),
+        filesystem: "ext4".to_owned(),
+        options: vec!["rw".to_owned()],
+        stable_uuid: None,
+        label: None,
+        removable: false,
+    };
+    let volume = convert_linux_mount(&without_uuid).expect("mount is reported");
+    assert_eq!(
+        volume.identity,
+        VolumeIdentity::new(VolumeIdentitySource::LocalPath, "/mnt/scratch"),
+        "without a UUID the mount path stays the identity"
+    );
 }
 
 #[test]
@@ -729,7 +786,13 @@ fn system_volume_observer_implements_the_volume_observer_port() {
             assert!(!volume.identity.is_removable());
         }
         if volume.kind == VolumeKind::Local {
-            assert_eq!(volume.identity.source, VolumeIdentitySource::LocalPath);
+            assert!(
+                matches!(
+                    volume.identity.source,
+                    VolumeIdentitySource::LocalPath | VolumeIdentitySource::StableVolumeId
+                ),
+                "a local volume reports its stable id when the OS has one, else its path"
+            );
         }
     }
 

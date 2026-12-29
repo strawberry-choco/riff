@@ -113,6 +113,12 @@ pub fn convert_macos_volume(native: &NativeMacosVolume) -> ObservedVolume {
         } else {
             VolumeIdentity::new(VolumeIdentitySource::LocalPath, mount_path)
         }
+    } else if let Some(uuid) = non_empty(native.volume_uuid.as_deref()) {
+        // An external drive can be reported non-removable (an SSD enclosure or
+        // a USB drive the OS classifies as fixed). Report the UUID the OS gave
+        // us so a Library Path can be reclassified as Removable; a mount path
+        // alone stays the identity when no UUID exists.
+        VolumeIdentity::new(VolumeIdentitySource::StableVolumeId, normalize_uuid(&uuid))
     } else {
         VolumeIdentity::new(VolumeIdentitySource::LocalPath, mount_path)
     };

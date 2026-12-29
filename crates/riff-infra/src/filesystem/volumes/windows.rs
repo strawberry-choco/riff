@@ -70,11 +70,14 @@ pub struct NativeWindowsVolume {
 
 /// Convert one native Windows observation into the neutral volume shape.
 ///
-/// Removable and optical volumes take identity from their volume GUID path
-/// ([`VolumeIdentitySource::StableVolumeId`]), never from the drive letter. If
-/// Win32 reports no GUID path, a removable/optical volume falls back to its
-/// label ([`VolumeIdentitySource::RemovableLabel`]),
-/// and a mount path alone remains a non-removable path identity.
+/// Every volume reports the identity the OS gave it: a volume GUID path is a
+/// [`VolumeIdentitySource::StableVolumeId`], never a drive letter. A fixed
+/// drive can still be removable media (many USB drives report `DRIVE_FIXED`
+/// on Windows), so a Local volume keeps the GUID it observed too — that is
+/// what lets the user reclassify a Library Path as Removable and have a
+/// stable identity to match. A volume with no GUID path falls back to its
+/// label only when it is removable/optical, and a mount path alone remains a
+/// non-removable path identity.
 #[must_use]
 pub fn convert_windows_volume(native: &NativeWindowsVolume) -> ObservedVolume {
     let mount_path = native.mount_path.to_string_lossy().into_owned();
@@ -93,7 +96,21 @@ pub fn convert_windows_volume(native: &NativeWindowsVolume) -> ObservedVolume {
                 non_empty(native.device_target.as_deref()).unwrap_or_else(|| mount_path.clone());
             VolumeIdentity::new(VolumeIdentitySource::NetworkIdentity, target)
         }
-        VolumeKind::Local => VolumeIdentity::new(VolumeIdentitySource::LocalPath, mount_path),
+        VolumeKind::Local | VolumeKind::Unknown => {
+            // A fixed drive can still be removable media (many USB drives report
+            // DRIVE_FIXED on Windows). Report the GUID the OS gave us so a
+            // Library Path can be reclassified as Removable; the path stays the
+            // identity only when no GUID exists.
+            if let Some(guid) = native
+                .volume_guid_path
+                .as_deref()
+                .and_then(canonical_volume_guid_path)
+            {
+                VolumeIdentity::new(VolumeIdentitySource::StableVolumeId, guid)
+            } else {
+                VolumeIdentity::new(VolumeIdentitySource::LocalPath, mount_path)
+            }
+        }
         VolumeKind::Removable | VolumeKind::Optical => {
             if let Some(guid) = native
                 .volume_guid_path
@@ -103,17 +120,6 @@ pub fn convert_windows_volume(native: &NativeWindowsVolume) -> ObservedVolume {
                 VolumeIdentity::new(VolumeIdentitySource::StableVolumeId, guid)
             } else if let Some(label) = &label {
                 VolumeIdentity::new(VolumeIdentitySource::RemovableLabel, label.clone())
-            } else {
-                VolumeIdentity::new(VolumeIdentitySource::LocalPath, mount_path)
-            }
-        }
-        VolumeKind::Unknown => {
-            if let Some(guid) = native
-                .volume_guid_path
-                .as_deref()
-                .and_then(canonical_volume_guid_path)
-            {
-                VolumeIdentity::new(VolumeIdentitySource::StableVolumeId, guid)
             } else {
                 VolumeIdentity::new(VolumeIdentitySource::LocalPath, mount_path)
             }

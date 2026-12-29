@@ -131,11 +131,14 @@ OS's rules.
 `VolumeObserver` is a port owned by `riff-library` (`snapshot`, plus
 `poll_changes` returning neutral `Mount` / `Unmount` / `Replace` events).
 `SystemVolumeObserver` in `riff-infra` implements it per platform: Windows
-volume GUID paths for removable and optical volumes, macOS filesystem UUIDs,
-Linux by-uuid identifiers with label fallback only without a stable id, and
-network mounts as `NetworkIdentity` that are never removable. Adapters report
-observed facts only; they never decide which Library Path is available, write
-the Store, or render UI.
+volume GUID paths, macOS filesystem UUIDs, and Linux by-uuid identifiers,
+reported for every volume the OS gives one for (not only removable and optical
+ones), with label fallback only without a stable id on removable/optical
+volumes, and network mounts as `NetworkIdentity` that are never removable. A
+fixed drive can be removable media (many USB drives report `DRIVE_FIXED` on
+Windows), so the stable id it observes is what lets the user reclassify a
+Library Path as Removable. Adapters report observed facts only; they never
+decide which Library Path is available, write the Store, or render UI.
 
 The Composition Root polls the observer once per second (and on launch) and
 applies a snapshot to the Library Path module under the library-session lock.

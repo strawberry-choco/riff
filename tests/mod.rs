@@ -88,8 +88,8 @@ use nsh_core::prelude::*;
 use nsh_core::{MountItem, NodeId};
 use nsh_testing::Headless;
 use riff_backend::app::store::TrackFidelity;
-use riff_gui_nsh::bridge::state::UiState;
-use riff_gui_nsh_theme::Palette;
+use riff_gui::bridge::state::UiState;
+use riff_gui_theme::Palette;
 use std::collections::HashMap;
 
 // Standard-library names referenced unqualified in some suites.
@@ -139,7 +139,7 @@ pub fn windowed_root<C: Component>() -> nsh_core::element::Root
 where
     C::Props: Default,
 {
-    nsh_testing::windowed_root::<C>().translations(riff_gui_nsh::translations())
+    nsh_testing::windowed_root::<C>().translations(riff_gui::translations())
 }
 
 /// A probe button that shows its `test_id` as its label and runs `on_press`.

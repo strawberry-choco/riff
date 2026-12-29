@@ -82,7 +82,7 @@ modules:
       # `nsh package --target linux`'s output directory, relative to this
       # manifest. Build the package before running flatpak-builder.
       - type: dir
-        path: ../../crates/riff-gui-nsh/.nsh/out/riff
+        path: ../../crates/riff-gui/.nsh/out/riff
       - type: file
         path: io.github.strawberry-choco.riff.metainfo.xml
       - type: file

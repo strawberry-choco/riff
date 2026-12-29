@@ -25,8 +25,8 @@ use riff_backend::app::store::{StoreChanged, TrackFidelity};
 use riff_backend::app::transport::ChannelTransport;
 use riff_backend::app::views::SessionViews;
 use riff_backend::domain::{PlaybackCommand, Track, TrackId};
-use riff_gui_nsh::bridge::{UiModel, install};
-use riff_gui_nsh_theme::type_roles::TypeRole;
+use riff_gui::bridge::{UiModel, install};
+use riff_gui_theme::type_roles::TypeRole;
 
 use crate::MutexExt;
 use crate::mocks::{FakeTagEdits, MockLibraryQueryStore, MockPlaylistStore, MockSettingsStore};
@@ -171,7 +171,7 @@ fn probe(library_empty: bool) -> impl IntoElement {
     view()
         .flex_1()
         .flex_col()
-        .child(riff_gui_nsh::shell::install(model))
+        .child(riff_gui::shell::install(model))
         .child(probe_button("probe-advanced-on", {
             let library = Arc::clone(&library_toggle);
             move || {
@@ -1074,11 +1074,11 @@ fn CoverageLineProbeApp() -> impl IntoElement {
     let zero = FidelityCoverage::default();
     view()
         .child(
-            text(move || riff_gui_nsh::screens::library::flagged::coverage_line(&coverage))
+            text(move || riff_gui::screens::library::flagged::coverage_line(&coverage))
                 .test_id("coverage-line"),
         )
         .child(
-            text(move || riff_gui_nsh::screens::library::flagged::coverage_line(&zero))
+            text(move || riff_gui::screens::library::flagged::coverage_line(&zero))
                 .test_id("coverage-line-zero"),
         )
 }

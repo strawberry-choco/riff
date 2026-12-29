@@ -27,9 +27,9 @@ use riff_backend::app::transport::ChannelTransport;
 use riff_backend::app::views::SessionViews;
 use riff_backend::domain::messages::{CommonKey, DetailMessage, Message};
 use riff_backend::domain::{PlaybackCommand, Track, TrackId};
-use riff_gui_nsh::bridge::state::UiState;
-use riff_gui_nsh::bridge::{UiModel, install};
-use riff_gui_nsh_theme::tokens;
+use riff_gui::bridge::state::UiState;
+use riff_gui::bridge::{UiModel, install};
+use riff_gui_theme::tokens;
 use riff_library::app::scan_service::{ScanOutcome, ScanTrigger, Scans};
 
 use crate::mocks::{
@@ -175,7 +175,7 @@ pub(crate) fn LayoutProbeApp() -> impl IntoElement {
     view()
         .flex_1()
         .flex_col()
-        .child(riff_gui_nsh::shell::install(probe.model))
+        .child(riff_gui::shell::install(probe.model))
         .child(toast_controls(
             probe.model,
             probe.state,
@@ -213,7 +213,7 @@ fn toast_controls(
             button()
                 .test_id("toast-success")
                 .on_press(move || {
-                    riff_gui_nsh::bridge::toasts::push(
+                    riff_gui::bridge::toasts::push(
                         state,
                         NoticeSeverity::Success,
                         "Folder added",
@@ -226,7 +226,7 @@ fn toast_controls(
             button()
                 .test_id("toast-warning")
                 .on_press(move || {
-                    riff_gui_nsh::bridge::toasts::push(
+                    riff_gui::bridge::toasts::push(
                         state,
                         NoticeSeverity::Warning,
                         "Library scan",
@@ -239,7 +239,7 @@ fn toast_controls(
             button()
                 .test_id("toast-error")
                 .on_press(move || {
-                    riff_gui_nsh::bridge::toasts::push(
+                    riff_gui::bridge::toasts::push(
                         state,
                         NoticeSeverity::Error,
                         "Playback error",
@@ -252,7 +252,7 @@ fn toast_controls(
             button()
                 .test_id("toast-info")
                 .on_press(move || {
-                    riff_gui_nsh::bridge::toasts::push(
+                    riff_gui::bridge::toasts::push(
                         state,
                         NoticeSeverity::Info,
                         "System",
@@ -265,7 +265,7 @@ fn toast_controls(
             button()
                 .test_id("add-folder")
                 .on_press(move || {
-                    let _ = riff_gui_nsh::platform::library_paths::accept_paths(
+                    let _ = riff_gui::platform::library_paths::accept_paths(
                         model,
                         state,
                         std::slice::from_ref(&accepted),
@@ -277,7 +277,7 @@ fn toast_controls(
             button()
                 .test_id("refuse-folder")
                 .on_press(move || {
-                    let _ = riff_gui_nsh::platform::library_paths::accept_paths(
+                    let _ = riff_gui::platform::library_paths::accept_paths(
                         model,
                         state,
                         std::slice::from_ref(&refused),
@@ -335,10 +335,7 @@ fn toast_controls(
             button()
                 .test_id("picker-fail")
                 .on_press(move || {
-                    riff_gui_nsh::platform::library_paths::report_picker_failure(
-                        state,
-                        &"no display",
-                    );
+                    riff_gui::platform::library_paths::report_picker_failure(state, &"no display");
                 })
                 .child(text("PF")),
         )
@@ -357,7 +354,7 @@ fn toast_controls(
             button()
                 .test_id("notice-localized")
                 .on_press(move || {
-                    riff_gui_nsh::bridge::toasts::notice(
+                    riff_gui::bridge::toasts::notice(
                         state,
                         &NoticePayload::Keyed {
                             severity: NoticeSeverity::Info,
@@ -402,7 +399,7 @@ fn toast_controls(
                                     .arg("detail", format!("probe {source:?}")),
                             }
                         };
-                        riff_gui_nsh::bridge::toasts::notice(state, &notice);
+                        riff_gui::bridge::toasts::notice(state, &notice);
                     })
                     .child(text("N"))
             }),
@@ -422,8 +419,8 @@ fn error_text_readout() -> impl IntoElement {
         let playback = riff_playback::app::errors::PlaybackError::Decode("decoder text".to_owned());
         format!(
             "{} | {}",
-            riff_gui_nsh::i18n::error_text(&library.to_detail()),
-            riff_gui_nsh::i18n::error_text(&playback.to_detail())
+            riff_gui::i18n::error_text(&library.to_detail()),
+            riff_gui::i18n::error_text(&playback.to_detail())
         )
     })
     .test_id("error-text-readout")
@@ -564,7 +561,7 @@ fn scan_probe_with(
     view()
         .flex_1()
         .flex_col()
-        .child(riff_gui_nsh::shell::install(probe.model))
+        .child(riff_gui::shell::install(probe.model))
         .child(scan_controls(
             probe.model,
             probe.state,
@@ -667,7 +664,7 @@ fn scan_controls(
         let scans = scans.clone();
         move || {
             let folder = picker_probe_path();
-            let _ = riff_gui_nsh::platform::library_paths::accept_paths(
+            let _ = riff_gui::platform::library_paths::accept_paths(
                 model,
                 state,
                 std::slice::from_ref(&folder),
@@ -827,7 +824,7 @@ fn the_settings_page_caps_at_the_reading_measure() {
     app.press("id:rail-tab-settings").unwrap();
     app.wait_for("id:settings-library").unwrap();
 
-    let measure = riff_gui_nsh_theme::tokens::SETTINGS_PAGE_MAX_W;
+    let measure = riff_gui_theme::tokens::SETTINGS_PAGE_MAX_W;
     let check = |app: &Headless, label: &str| {
         let nodes = app.screen().layout_nodes();
         let (root_left, _, root_right, _) = box_of(by_test_id(&nodes, "settings"));
@@ -1914,7 +1911,7 @@ fn a_picker_failure_becomes_a_warning_toast_with_the_typed_path_fallback() {
     // The keyed body's English dictionary text: the platform error carried
     // untranslated beside the typed-path fallback sentence.
     use riff_backend::domain::messages::MenusKey;
-    let body = riff_gui_nsh::translations().translate(
+    let body = riff_gui::translations().translate(
         "en",
         MenusKey::ToastPickerFailedBody.as_str(),
         &[("detail", "no display".to_owned())],
@@ -1943,8 +1940,7 @@ fn a_notice_renders_from_keys_in_a_non_english_locale() {
             "Nie udało się zapisać historii odtwarzania: %{detail}".to_owned(),
         ),
     ]);
-    let translations =
-        riff_gui_nsh::translations().extend(HashMap::from([("pl".to_owned(), polish)]));
+    let translations = riff_gui::translations().extend(HashMap::from([("pl".to_owned(), polish)]));
     let mut config = EngineConfig::new(
         nsh_testing::windowed_root::<LayoutProbeApp>().translations(translations),
     );
@@ -1982,8 +1978,7 @@ fn errors_render_from_keys_with_the_detail_untranslated_in_a_non_english_locale(
             "Błąd dekodowania: %{detail}".to_owned(),
         ),
     ]);
-    let translations =
-        riff_gui_nsh::translations().extend(HashMap::from([("pl".to_owned(), polish)]));
+    let translations = riff_gui::translations().extend(HashMap::from([("pl".to_owned(), polish)]));
     let mut config = EngineConfig::new(
         nsh_testing::windowed_root::<LayoutProbeApp>().translations(translations),
     );
@@ -2282,7 +2277,7 @@ fn properties_header_height_is_stable_and_the_placeholder_centers() {
     let placeholder = box_of(by_test_id(&nodes, "inspector-placeholder"));
     let header_h = header.3 - header.1;
     assert!(
-        (header_h - riff_gui_nsh_theme::tokens::PROPERTIES_HEADER_H).abs() < 0.5,
+        (header_h - riff_gui_theme::tokens::PROPERTIES_HEADER_H).abs() < 0.5,
         "the header is {header_h} px tall"
     );
     assert_eq!(
@@ -2334,7 +2329,7 @@ fn up_next_anchors_to_the_stage_and_clamps_at_both_sizes() {
         let panel = box_of(by_test_id(&nodes, "queue-panel"));
         let stage = box_of(by_test_id(&nodes, "library-stage"));
         let rail = box_of(by_test_id(&nodes, "right-rail"));
-        let inset = riff_gui_nsh_theme::tokens::SPACE_LG;
+        let inset = riff_gui_theme::tokens::SPACE_LG;
         assert!(
             (stage.2 - panel.2 - inset).abs() < 1.5,
             "{label}: panel right {} is 12 px inside stage right {}",
@@ -2448,7 +2443,7 @@ fn a_completed_scan_refreshes_the_last_scanned_readout() {
 #[test]
 fn tool_tab_visual_baseline_holds_across_sizes_palettes_and_motion() {
     use nsh_core::Checked;
-    use riff_gui_nsh_theme::Palette;
+    use riff_gui_theme::Palette;
 
     let mut app = Headless::start(layout_desktop()).unwrap();
     app.wait_for("id:track-list").unwrap();
@@ -2668,5 +2663,5 @@ fn tool_tab_visual_baseline_holds_across_sizes_palettes_and_motion() {
             );
         }
     }
-    riff_gui_nsh_theme::motion::set_reduce_motion(false);
+    riff_gui_theme::motion::set_reduce_motion(false);
 }

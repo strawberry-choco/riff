@@ -17,10 +17,10 @@ severity: error
 message: user-visible text must be rendered through tr/tr_args/tr_plural, not a raw literal
 note: |
   Ticket 05: every user-visible literal in the frontend is a typed key rendered
-  through `riff_gui_nsh::i18n::tr` / `tr_args` / `tr_plural`. Raw literals pass
+  through `riff_gui::i18n::tr` / `tr_args` / `tr_plural`. Raw literals pass
   directly to UI text/menu/notification APIs and render English for
   non-English users. The translations crate is
-  crates/riff-i18n; only `riff-gui-nsh` may import it.
+  crates/riff-i18n; only `riff-gui` may import it.
 
   The rule flags a string literal that is a direct argument to a UI text,
   label, placeholder, tooltip, title, menu or notification call, and exempts
@@ -30,8 +30,8 @@ files:
   - crates/*/src/**/*.rs
 ignores:
   - crates/riff-i18n/**
-  - crates/riff-gui-nsh/src/screens/dev_tokens.rs
-  - crates/riff-gui-nsh/src/screens/bridge_readout.rs
+  - crates/riff-gui/src/screens/dev_tokens.rs
+  - crates/riff-gui/src/screens/bridge_readout.rs
 rule:
   all:
   - kind: string_literal

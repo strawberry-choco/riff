@@ -4,7 +4,7 @@
 # Usage: packaging/linux/package.sh <tag> <dist-dir>
 #
 # Run from the repository root after `nsh package --target linux` has written
-# crates/riff-gui-nsh/.nsh/out/riff/, with nfpm and flatpak-builder on PATH.
+# crates/riff-gui/.nsh/out/riff/, with nfpm and flatpak-builder on PATH.
 # <tag> is the release tag (v0.2.0); nfpm records it without the leading `v`,
 # which the release workflow's tag/version guard has already matched to the
 # workspace version.
@@ -24,14 +24,14 @@ app_id="io.github.strawberry-choco.riff"
 # Flatpak app IDs permit a hyphen only in the last component; the underscore
 # is the same form Flathub uses for GitHub owners whose names carry a hyphen.
 flatpak_id="io.github.strawberry_choco.riff"
-app_dir="$repo_root/crates/riff-gui-nsh/.nsh/out/riff"
+app_dir="$repo_root/crates/riff-gui/.nsh/out/riff"
 
 for required in \
   "$app_dir/riff" \
   "$app_dir/nsh/app.json" \
   "$app_dir/$app_id.desktop"; do
   if [ ! -e "$required" ]; then
-    echo "error: missing $required; run \`nsh package --target linux\` in crates/riff-gui-nsh first" >&2
+    echo "error: missing $required; run \`nsh package --target linux\` in crates/riff-gui first" >&2
     exit 1
   fi
 done

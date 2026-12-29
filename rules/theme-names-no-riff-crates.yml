@@ -5,9 +5,9 @@
 id: theme-names-no-riff-crates
 language: Rust
 severity: error
-message: riff-gui-nsh-theme names no egui crate and no riff-* crate at all
+message: riff-gui-theme names no egui crate and no riff-* crate at all
 files:
-  - "crates/riff-gui-nsh-theme/src/**"
+  - "crates/riff-gui-theme/src/**"
 rule:
   any:
     - all:
@@ -20,10 +20,10 @@ rule:
     # components crate's and the app crate's
     - all:
         - kind: use_declaration
-        - regex: '^(pub(\(crate\))?\s+)?use (riff_persistence|riff_library|riff_playback|riff_infra|riff_backend|riff_gui|riff_gui_nsh|riff_gui_nsh_theme|riff_gui_nsh_components|riff_i18n|riff_tests)\b'
+        - regex: '^(pub(\(crate\))?\s+)?use (riff_persistence|riff_library|riff_playback|riff_infra|riff_backend|riff_gui|riff_gui|riff_gui_theme|riff_gui_components|riff_i18n|riff_tests)\b'
     - all:
         - kind: extern_crate_declaration
-        - regex: '^extern crate (riff_persistence|riff_library|riff_playback|riff_infra|riff_backend|riff_gui|riff_gui_nsh|riff_gui_nsh_theme|riff_gui_nsh_components|riff_i18n|riff_tests)\b'
+        - regex: '^extern crate (riff_persistence|riff_library|riff_playback|riff_infra|riff_backend|riff_gui|riff_gui|riff_gui_theme|riff_gui_components|riff_i18n|riff_tests)\b'
     - pattern: egui::$X
     - pattern: eframe::$X
     - pattern: riff_persistence::$X
@@ -31,7 +31,7 @@ rule:
     - pattern: riff_playback::$X
     - pattern: riff_infra::$X
     - pattern: riff_backend::$X
-    - pattern: riff_gui_nsh::$X
-    - pattern: riff_gui_nsh_theme::$X
-    - pattern: riff_gui_nsh_components::$X
+    - pattern: riff_gui::$X
+    - pattern: riff_gui_theme::$X
+    - pattern: riff_gui_components::$X
     - pattern: riff_i18n::$X

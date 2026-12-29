@@ -25,11 +25,11 @@ use riff_backend::app::store::{
 use riff_backend::app::transport::ChannelTransport;
 use riff_backend::app::views::SessionViews;
 use riff_backend::domain::{PlaybackCommand, Playlist, PlaylistId, Track, TrackId, TrackMetadata};
-use riff_gui_nsh::bridge::{UiModel, install};
-use riff_gui_nsh::menus::track::{TrackMenuSubject, track_menu_items};
-use riff_gui_nsh_theme::Palette;
-use riff_gui_nsh_theme::tokens;
-use riff_gui_nsh_theme::type_roles::TypeRole;
+use riff_gui::bridge::{UiModel, install};
+use riff_gui::menus::track::{TrackMenuSubject, track_menu_items};
+use riff_gui_theme::Palette;
+use riff_gui_theme::tokens;
+use riff_gui_theme::type_roles::TypeRole;
 use riff_library::app::fidelity::FIDELITY_ANALYSIS_VERSION;
 
 use crate::MutexExt;
@@ -190,7 +190,7 @@ fn FidelityEntryProbeApp() -> impl IntoElement {
     view()
         .flex_1()
         .flex_col()
-        .child(riff_gui_nsh::shell::install(model))
+        .child(riff_gui::shell::install(model))
         .child(probe_button("probe-select-alpha", {
             let id = alpha_id.clone();
             move || state.selection.set(Some(id.clone()))

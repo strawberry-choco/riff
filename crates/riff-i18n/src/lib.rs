@@ -6,7 +6,7 @@
 //! locale or namespace is a file plus one entry in [`DICTIONARY_FILES`].
 //!
 //! This crate depends on no other `riff-*` crate; only the frontend
-//! (`riff-gui-nsh`) may import it. The typed key enum lives below it in
+//! (`riff-gui`) may import it. The typed key enum lives below it in
 //! `riff-persistence` (`messages`), so backend crates can name a key without
 //! touching the dictionaries.
 

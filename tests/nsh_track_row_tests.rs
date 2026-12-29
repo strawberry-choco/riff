@@ -11,8 +11,8 @@ use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
 use nsh_engine::EngineConfig;
 use nsh_testing::Headless;
-use riff_gui_nsh_components::track_row::{self, RowActions, RowMode, RowProps, TrackRowView};
-use riff_gui_nsh_theme::Palette;
+use riff_gui_components::track_row::{self, RowActions, RowMode, RowProps, TrackRowView};
+use riff_gui_theme::Palette;
 use riff_persistence::thumbnail::RequestedSize;
 use riff_persistence::track::TrackId;
 
@@ -132,7 +132,7 @@ fn TrackRowProbeApp() -> impl IntoElement {
 
 fn track_row_desktop() -> EngineConfig {
     let mut config = EngineConfig::new(
-        nsh_testing::windowed_root::<TrackRowProbeApp>().translations(riff_gui_nsh::translations()),
+        nsh_testing::windowed_root::<TrackRowProbeApp>().translations(riff_gui::translations()),
     );
     config.environment.os = nsh_core::platform::Os::Windows;
     config.viewport = size(px(1280.0), px(800.0));

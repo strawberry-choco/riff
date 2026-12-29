@@ -76,7 +76,7 @@ external_allow = ["icu_locale_core", "icu_plurals", "nsh-core", "serde_json"]
 
 [[layer]]
 name = "frontend-theme"
-crates = ["riff-gui-nsh-theme"]
+crates = ["riff-gui-theme"]
 may_depend_on = []
 external_allow = ["nsh-base", "nsh-core", "tracing"]
 
@@ -85,13 +85,13 @@ external_allow = ["nsh-base", "nsh-core", "tracing"]
 # they name no shell and no app state.
 [[layer]]
 name = "frontend-components"
-crates = ["riff-gui-nsh-components"]
+crates = ["riff-gui-components"]
 may_depend_on = ["frontend-theme", "persistence"]
 external_allow = ["nsh-core"]
 
 [[layer]]
 name = "frontend"
-crates = ["riff-gui-nsh"]
+crates = ["riff-gui"]
 may_depend_on = ["backend", "i18n", "frontend-theme", "frontend-components"]
 external_allow = [
     "chrono",
@@ -165,7 +165,7 @@ deny = ["ast-grep", "cargo-strata"]
 unsafe = "forbid"
 
 [[crate]]
-name = "riff-gui-nsh-theme"
+name = "riff-gui-theme"
 allow = []
 # The theme's public surface: a dependent may reach the crate root or one of
 # these modules, never a private submodule. Exact, not their submodules.
@@ -174,8 +174,8 @@ deny = ["ast-grep", "cargo-strata"]
 unsafe = "forbid"
 
 [[crate]]
-name = "riff-gui-nsh-components"
-allow = ["riff-gui-nsh-theme", "riff-persistence"]
+name = "riff-gui-components"
+allow = ["riff-gui-theme", "riff-persistence"]
 # The components crate's public surface: every primitive module the app
 # renders. Exact, not their submodules.
 public_modules = ["button", "cover", "empty_state", "sort_header", "time", "track_row"]
@@ -183,7 +183,7 @@ deny = ["ast-grep", "cargo-strata"]
 unsafe = "forbid"
 
 [[crate]]
-name = "riff-gui-nsh"
+name = "riff-gui"
 deny = ["ast-grep", "cargo-strata"]
 unsafe = "forbid"
 
@@ -228,7 +228,7 @@ depends_on = []
 path = "app"
 depends_on = ["app", "domain"]
 
-# The design system moved to `riff-gui-nsh-theme`, whose `frontend-theme`
+# The design system moved to `riff-gui-theme`, whose `frontend-theme`
 # layer carries the no-riff-edge contract.
 
 # `Palette` construction is confined to the theme crate: the store has one
@@ -244,5 +244,5 @@ name = "Palette"
 type = "Palette"
 literal = true
 assoc = ["dark", "light", "high_contrast", "of"]
-allow = ["crates/riff-gui-nsh-theme/src/**"]
-crates = ["riff-gui-nsh", "riff-gui-nsh-components"]
+allow = ["crates/riff-gui-theme/src/**"]
+crates = ["riff-gui", "riff-gui-components"]

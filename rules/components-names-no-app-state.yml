@@ -6,9 +6,9 @@
 id: components-names-no-app-state
 language: Rust
 severity: error
-message: riff-gui-nsh-components names no app state (UiState, UiModel, a Stored<_>), no bridge, no shell and no screen
+message: riff-gui-components names no app state (UiState, UiModel, a Stored<_>), no bridge, no shell and no screen
 files:
-  - "crates/riff-gui-nsh-components/src/**"
+  - "crates/riff-gui-components/src/**"
 rule:
   any:
     # the app's state types and the stored-signal handle they hand around
@@ -19,12 +19,12 @@ rule:
         - kind: identifier
         - regex: '^(UiState|UiModel|Stored)$'
     # a path into the app crate's own modules, however it was reached
-    - pattern: riff_gui_nsh::$X
-    - pattern: riff_gui_nsh::bridge::$X
-    - pattern: riff_gui_nsh::shell::$X
-    - pattern: riff_gui_nsh::screens::$X
-    - pattern: riff_gui_nsh::model::$X
-    - pattern: riff_gui_nsh::menus::$X
+    - pattern: riff_gui::$X
+    - pattern: riff_gui::bridge::$X
+    - pattern: riff_gui::shell::$X
+    - pattern: riff_gui::screens::$X
+    - pattern: riff_gui::model::$X
+    - pattern: riff_gui::menus::$X
     - pattern: crate::bridge::$X
     - pattern: crate::shell::$X
     - pattern: crate::screens::$X

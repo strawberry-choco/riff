@@ -9,11 +9,9 @@ use std::sync::Arc;
 use nsh_core::prelude::*;
 use nsh_engine::EngineConfig;
 use nsh_testing::Headless;
-use riff_gui_nsh_components::sort_header::{
-    self, EntitySortProps, SortHeaderActions, SortHeaderProps,
-};
-use riff_gui_nsh_components::track_row::RowMode;
-use riff_gui_nsh_theme::Palette;
+use riff_gui_components::sort_header::{self, EntitySortProps, SortHeaderActions, SortHeaderProps};
+use riff_gui_components::track_row::RowMode;
+use riff_gui_theme::Palette;
 use riff_persistence::track::TrackSort;
 
 /// The ten menu labels, in the header's own order.
@@ -107,8 +105,7 @@ fn SortHeaderProbeApp() -> impl IntoElement {
 
 fn sort_header_desktop() -> EngineConfig {
     let mut config = EngineConfig::new(
-        nsh_testing::windowed_root::<SortHeaderProbeApp>()
-            .translations(riff_gui_nsh::translations()),
+        nsh_testing::windowed_root::<SortHeaderProbeApp>().translations(riff_gui::translations()),
     );
     config.environment.os = nsh_core::platform::Os::Windows;
     config.viewport = size(px(1280.0), px(800.0));

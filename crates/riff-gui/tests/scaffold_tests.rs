@@ -1,0 +1,157 @@
+//! The N1 scaffold's guards: the brand mark ships, `nsh.json` agrees with
+//! the bootstrap, the manifest keeps the nsh frontend out of egui, and the
+//! root carries the theme file. Every assertion is over committed files and
+//! pure registry metadata — no engine, no window.
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "integration tests assert by unwrap/expect/panic"
+)]
+
+use std::path::Path;
+
+use nsh_core::JsonValue;
+use nsh_core::element::{AssetKind, Root};
+
+#[test]
+fn the_registry_ships_the_brand_mark() {
+    let registry = riff_gui::registry();
+    let mark = registry
+        .asset_files()
+        .find(|file| file.uri == "asset:/@riff-gui/brand/riff-1024.png")
+        .expect("the registry ships the brand mark");
+    assert_eq!(mark.kind, AssetKind::Image);
+    let source = mark.source.expect("the brand mark carries a file source");
+    assert!(
+        Path::new(source).is_file(),
+        "the mark's source must be a file: {source}"
+    );
+}
+
+#[test]
+fn nsh_json_agrees_with_the_bootstrap() {
+    let json: JsonValue = include_str!("../nsh.json")
+        .parse()
+        .expect("nsh.json parses");
+    assert_eq!(json["name"].as_str(), Some(riff_gui::APP_NAME));
+    assert_eq!(json["id"].as_str(), Some(riff_gui::APP_ID));
+    assert_eq!(json["version"].as_str(), Some(env!("CARGO_PKG_VERSION")));
+    assert_eq!(json["root"].as_str(), Some("App"));
+    assert_eq!(json["rust"].as_str(), Some("."));
+    assert!(json["build"].as_u64().is_some_and(|build| build > 0));
+
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let icon = json["icon"].as_str().expect("nsh.json declares an icon");
+    assert!(
+        dir.join(icon).is_file(),
+        "the declared icon must exist: {icon}"
+    );
+    if let Some(theme) = json["theme"].as_str() {
+        // `theme.json` lives in the theme crate (a leaf of the frontend), so
+        // the declared path is relative to the app crate's manifest dir and
+        // points across into the sibling crate.
+        assert!(
+            dir.join(theme).is_file(),
+            "the declared theme must exist: {theme}"
+        );
+    }
+}
+
+#[test]
+fn the_manifest_keeps_the_nsh_frontend_out_of_egui() {
+    // The four `riff-*` edges this frontend may ever name: `riff-backend` for
+    // the bridge, `riff-i18n` for the compiled translation dictionaries,
+    // `riff-gui-theme` for the ported design system, and
+    // `riff-gui-components` for the presentation primitives.
+    const ALLOWED_RIFF_DEPS: [&str; 4] = [
+        "riff-backend",
+        "riff-i18n",
+        "riff-gui-theme",
+        "riff-gui-components",
+    ];
+
+    let mut offenders = Vec::new();
+    let mut in_dependencies = false;
+    for (num, line) in include_str!("../Cargo.toml").lines().enumerate() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            in_dependencies = line.ends_with("dependencies]");
+            if line.starts_with("[profile.") {
+                offenders.push(format!("line {}: {line}", num + 1));
+            }
+            continue;
+        }
+        if !in_dependencies || line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let token = line.split(['.', '=', ' ', '\t']).next().unwrap_or("");
+        let egui = token == "egui" || token.starts_with("egui_") || token.starts_with("egui-");
+        let riff = token.starts_with("riff-") && !ALLOWED_RIFF_DEPS.contains(&token);
+        if egui || riff {
+            offenders.push(format!("line {}: {line}", num + 1));
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "the nsh frontend names no egui crate, no riff-* crate but riff-backend, \
+         riff-i18n, riff-gui-theme and riff-gui-components, \
+         and no profile table:\n{}",
+        offenders.join("\n")
+    );
+}
+
+#[test]
+fn the_root_carries_the_theme_file() {
+    let root = Root::of::<riff_gui::App>().tokens(riff_gui_theme::theme_tokens());
+    assert!(
+        root.tokens_ref().is_some(),
+        "the root must carry the theme file's tokens"
+    );
+}
+
+#[test]
+fn the_store_path_is_not_anchored_to_the_build_tree_in_release() {
+    // A development build keeps its store under the workspace's `.tmp` on
+    // purpose (see `dev_env`), so this invariant is about the release build's
+    // path: the platform's data-local directory, never the build tree.
+    if cfg!(debug_assertions) || std::env::var_os("RIFF_N3_STORE").is_some() {
+        return;
+    }
+    let path = riff_gui::store_path().expect("the platform exposes a data-local directory");
+    assert_eq!(
+        path.file_name().and_then(|name| name.to_str()),
+        Some("riff.sqlite3")
+    );
+    assert!(
+        !path.starts_with(env!("CARGO_MANIFEST_DIR")),
+        "a packaged binary must not resolve its store under the build tree: {}",
+        path.display()
+    );
+}
+
+#[test]
+fn a_development_build_keeps_its_data_under_the_workspace_tmp() {
+    if std::env::var_os("RIFF_N3_STORE").is_some() {
+        return;
+    }
+    let Some(root) = riff_gui::dev_env::dev_workspace_root() else {
+        return;
+    };
+    let store = riff_gui::store_path().expect("a development build resolves its store");
+    let production = riff_backend::composition::default_store_path()
+        .expect("the platform exposes a data-local directory");
+    if riff_gui::dev_env::env_file_value(riff_gui::dev_env::DATA_DIR_KEY).is_none() {
+        assert_eq!(store, root.join(".tmp").join("riff.sqlite3"));
+    }
+    assert_ne!(
+        store, production,
+        "a development build must not open the production store"
+    );
+    assert!(
+        store.starts_with(&root),
+        "a development build keeps its store inside the workspace: {}",
+        store.display()
+    );
+}

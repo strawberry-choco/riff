@@ -6,9 +6,9 @@
 id: theme-names-no-app-types
 language: Rust
 severity: error
-message: riff-gui-nsh-theme names no app type (UiState, UiModel, a Stored<_>), no bridge and no backend
+message: riff-gui-theme names no app type (UiState, UiModel, a Stored<_>), no bridge and no backend
 files:
-  - "crates/riff-gui-nsh-theme/src/**"
+  - "crates/riff-gui-theme/src/**"
 rule:
   any:
     - all:
@@ -17,12 +17,12 @@ rule:
     - all:
         - kind: identifier
         - regex: '^(UiState|UiModel|Stored)$'
-    - pattern: riff_gui_nsh::$X
-    - pattern: riff_gui_nsh::bridge::$X
-    - pattern: riff_gui_nsh::shell::$X
-    - pattern: riff_gui_nsh::screens::$X
-    - pattern: riff_gui_nsh::model::$X
-    - pattern: riff_gui_nsh::menus::$X
+    - pattern: riff_gui::$X
+    - pattern: riff_gui::bridge::$X
+    - pattern: riff_gui::shell::$X
+    - pattern: riff_gui::screens::$X
+    - pattern: riff_gui::model::$X
+    - pattern: riff_gui::menus::$X
     - pattern: crate::bridge::$X
     - pattern: crate::shell::$X
     - pattern: crate::screens::$X

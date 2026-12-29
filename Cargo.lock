@@ -4149,7 +4149,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "riff-gui-nsh"
+name = "riff-gui"
 version = "0.2.0"
 dependencies = [
  "chrono",
@@ -4162,24 +4162,24 @@ dependencies = [
  "nsh-platform-macos",
  "nsh-platform-windows",
  "riff-backend",
- "riff-gui-nsh-components",
- "riff-gui-nsh-theme",
+ "riff-gui-components",
+ "riff-gui-theme",
  "riff-i18n",
  "tracing",
  "tracing-subscriber",
 ]
 
 [[package]]
-name = "riff-gui-nsh-components"
+name = "riff-gui-components"
 version = "0.2.0"
 dependencies = [
  "nsh-core",
- "riff-gui-nsh-theme",
+ "riff-gui-theme",
  "riff-persistence",
 ]
 
 [[package]]
-name = "riff-gui-nsh-theme"
+name = "riff-gui-theme"
 version = "0.2.0"
 dependencies = [
  "nsh-base",
@@ -4263,9 +4263,9 @@ dependencies = [
  "nsh-engine",
  "nsh-testing",
  "riff-backend",
- "riff-gui-nsh",
- "riff-gui-nsh-components",
- "riff-gui-nsh-theme",
+ "riff-gui",
+ "riff-gui-components",
+ "riff-gui-theme",
  "riff-infra",
  "riff-library",
  "riff-persistence",

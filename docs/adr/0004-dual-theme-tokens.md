@@ -96,13 +96,13 @@ its guards live.
 
 The decision above stands, and the store's address does not move. During the
 nsh rewrite's coexistence window (N1 through N14, ADR 0022) the egui three —
-`riff-gui-theme`, `riff-gui-components` and `riff-gui` — keep
+the egui-era `riff-gui-theme`, `riff-gui-components` and `riff-gui` — keep
 `crates/riff-gui-theme/src/theme.rs` as both the store and the read source, and
 their three per-crate `tests/token_sweeps.rs` keep enforcing it. What narrows is
 the 2026-10-15 amendment's universal read-source claim: a second frontend now
 draws beside them, and it does not read that store.
 
-- **`riff-gui-nsh` reads nsh `Tokens` through `theme()`.** From N2 it reads its
+- **`riff-gui` reads nsh `Tokens` through `theme()`.** From N2 it reads its
   own `Signal<Palette>`; that store does not exist yet, and N2 appends the
   amendment that names it.
 - **`theme.json` restyles `nsh_base` controls only.** It is never the riff
@@ -116,12 +116,12 @@ draws beside them, and it does not read that store.
 
 The decision above stands; the coexistence amendment's promised naming lands.
 From N2 the nsh frontend's one authoritative theme store is the
-`Signal<Palette>` the app owns (created in `crates/riff-gui-nsh/src/app.rs` at
+`Signal<Palette>` the app owns (created in `crates/riff-gui/src/app.rs` at
 N2; N3 moved the handle into the bridge's `UiState`,
-`crates/riff-gui-nsh/src/bridge/state.rs`, and nothing about the store
+`crates/riff-gui/src/bridge/state.rs`, and nothing about the store
 changed), holding the
 palette ported verbatim from `crates/riff-gui-theme/src/theme.rs` into
-`crates/riff-gui-nsh/src/theme/` (`palette.rs` the 18 color slots and the four
+`crates/riff-gui/src/theme/` (`palette.rs` the 18 color slots and the four
 variants, `tokens.rs` the type scale, radii, spacing, motion, chrome
 dimensions and shadows, `fonts.rs` the four Inter weights, `icons.rs` the 35
 Lucide glyphs). Every riff surface in the nsh frontend reads its colors from
@@ -135,18 +135,18 @@ theme API involved.
 - **The egui store is untouched.** `crates/riff-gui-theme/src/theme.rs`
   stays the egui three's store and read source; the nsh port is a copy under
   the freeze, and `tests/theme_tests.rs` pins the ported values against it.
-- **The sweeps moved with the rule.** `crates/riff-gui-nsh/tests/token_sweeps.rs`
+- **The sweeps moved with the rule.** `crates/riff-gui/tests/token_sweeps.rs`
   sweeps the nsh crate's own source for color constructions, dimension
   declarations and numeric spacing gaps; the four `src/theme/` store files are
   the exempt ones, as `theme.rs` was.
 
 ## Amendment 2026-11-21 — the egui store is deleted
 
-N15 deleted `crates/riff-gui-theme` with the other two egui crates. The
-`Signal<Palette>` in `riff-gui-nsh`'s `UiState` is now the only theme store and
+N15 deleted the egui-era `crates/riff-gui-theme` with the other two egui crates. The
+`Signal<Palette>` in `riff-gui`'s `UiState` is now the only theme store and
 the only read source; there is no second store to keep in step. The palette,
-tokens, fonts and icons live in `crates/riff-gui-nsh/src/theme/`, and the token
-sweeps in `crates/riff-gui-nsh/tests/token_sweeps.rs` remain the enforcement.
+tokens, fonts and icons live in `crates/riff-gui/src/theme/`, and the token
+sweeps in `crates/riff-gui/tests/token_sweeps.rs` remain the enforcement.
 `theme.json` still only restyles `nsh_base` defaults. The dual-theme decision
 itself is unchanged: dark and light are one design behind a store, and High
 Contrast is a variant over each.
@@ -166,7 +166,7 @@ for the rest of the brand.
 - **The rule becomes "brand fill is family-invariant; brand ink deepens in
   light".** The earlier amendments' "brand amber unchanged" still describes the
   fill; it no longer describes every brand read.
-- **Contrast is checked for both tones.** `crates/riff-gui-nsh/tests/theme_tests.rs`
+- **Contrast is checked for both tones.** `crates/riff-gui/tests/theme_tests.rs`
   holds `brand_ink` at 4.5:1 and 3:1 on background, surface, surface_2,
   surface_3, row_hover (composited over the row plane) and surface_row in all
   four variants, and keeps the fill's family invariance pinned.

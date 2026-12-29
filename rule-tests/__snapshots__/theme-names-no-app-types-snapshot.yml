@@ -1,42 +1,42 @@
 id: theme-names-no-app-types
 snapshots:
-  "fn f() { let _ = crate::shell::focus::Focus; }":
+  fn f() { let _ = crate::shell::focus::Focus; }:
     labels:
     - source: crate::shell::focus
       style: primary
       start: 17
       end: 36
-  "fn f() { let _ = riff_backend::domain::TrackId; }":
+  fn f() { let _ = riff_backend::domain::TrackId; }:
     labels:
     - source: riff_backend::domain
       style: primary
       start: 17
       end: 37
-  "fn f() { let _ = riff_gui_nsh::bridge::rows::track_row_of; }":
+  fn f() { let _ = riff_gui::bridge::rows::track_row_of; }:
     labels:
-    - source: riff_gui_nsh::bridge::rows
+    - source: riff_gui::bridge::rows
       style: primary
       start: 17
-      end: 43
-  "fn f() { let _ = riff_library::app::traits::MetadataReader; }":
+      end: 39
+  fn f() { let _ = riff_library::app::traits::MetadataReader; }:
     labels:
     - source: riff_library::app
       style: primary
       start: 17
       end: 34
-  "fn f(model: UiModel) {}":
+  'fn f(model: UiModel) {}':
     labels:
     - source: UiModel
       style: primary
       start: 12
       end: 19
-  "fn f(state: UiState) {}":
+  'fn f(state: UiState) {}':
     labels:
     - source: UiState
       style: primary
       start: 12
       end: 19
-  "fn f(store: Stored<u8>) {}":
+  'fn f(store: Stored<u8>) {}':
     labels:
     - source: Stored
       style: primary

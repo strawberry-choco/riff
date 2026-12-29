@@ -9,14 +9,14 @@
 #   * `riff-backend`     — application API: facade, services, Composition Root
 #   * `riff-i18n`        — compiled translation dictionaries and locale
 #                          plumbing; only the frontend may depend on it
-#   * `riff-gui-nsh-theme` — the ported design system on nsh (palette, tokens,
+#   * `riff-gui-theme`   — the ported design system on nsh (palette, tokens,
 #                          type roles, motion, fonts, icons, brand mark); a
 #                          leaf of the frontend, no `riff-*` edge.
-#   * `riff-gui-nsh-components` — the presentation primitives (the time
+#   * `riff-gui-components` — the presentation primitives (the time
 #                          readout, the empty state, the text button); a
 #                          leaf of the frontend that names only the theme
 #                          crate.
-#   * `riff-gui-nsh`     — the frontend (nsh UI) + the `riff` binary entry
+#   * `riff-gui`         — the frontend (nsh UI) + the `riff` binary entry
 #                          point: a thin composition over
 #                          `riff_backend::composition::AppRuntime::spawn`.
 #   * `tests`            — the workspace-root integration-test crate (package
@@ -36,9 +36,9 @@ members = [
     "crates/riff-infra",
     "crates/riff-backend",
     "crates/riff-i18n",
-    "crates/riff-gui-nsh-theme",
-    "crates/riff-gui-nsh-components",
-    "crates/riff-gui-nsh",
+    "crates/riff-gui-theme",
+    "crates/riff-gui-components",
+    "crates/riff-gui",
     "tests",
     "tools/arch",
 ]
@@ -93,7 +93,7 @@ chromaprint-next = "0.1.0"
 # 0.11.1 and it is the newest non-yanked version of each.
 #
 # An entry here binds only when a member inherits it. nsh-engine is inherited
-# by riff-gui-nsh at N1 for exactly that reason: the platform crates require
+# by riff-gui at N1 for exactly that reason: the platform crates require
 # it on a caret range, so without a member consuming the exact pin the
 # resolver could take a later 0.6.x and misalign the set.
 #

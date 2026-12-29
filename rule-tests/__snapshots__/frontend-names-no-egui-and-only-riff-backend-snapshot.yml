@@ -26,12 +26,12 @@ snapshots:
       style: primary
       start: 0
       end: 24
-  use riff_gui_nsh::App;:
+  use riff_gui::App;:
     labels:
-    - source: use riff_gui_nsh::App;
+    - source: use riff_gui::App;
       style: primary
       start: 0
-      end: 22
+      end: 18
   ? |
     use riff_infra as ri;
     fn f() {}

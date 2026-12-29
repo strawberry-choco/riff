@@ -2,7 +2,7 @@ id: components-names-only-theme-and-contract
 valid:
   # the two workspace edges the components crate may name
   - |
-    use riff_gui_nsh_theme::Palette;
+    use riff_gui_theme::Palette;
     use riff_persistence::thumbnail::RequestedSize;
     use nsh_core::prelude::*;
     fn f(size: RequestedSize) {}
@@ -14,7 +14,7 @@ invalid:
     use egui as g;
     fn f() {}
   # the app crate's root
-  - "use riff_gui_nsh::App;"
+  - "use riff_gui::App;"
   # a crate that is not one of the two allowed edges
   - "use riff_backend::composition::AppRuntime;"
   - "use riff_library::app::traits::MetadataReader;"

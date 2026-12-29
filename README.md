@@ -175,4 +175,4 @@ riff makes no network calls in v1 and keeps everything local; [docs/product/deci
 
 riff is licensed under the Apache License 2.0; see [LICENSE](LICENSE).
 
-It ships with the [Inter](crates/riff-gui-nsh/assets/fonts/Inter-LICENSE-OFL.txt) typeface (SIL Open Font License) and [Lucide](crates/riff-gui-nsh/assets/icons/LICENSE-Lucide.txt) icons (ISC license). Both are embedded in the executable.
+It ships with the [Inter](crates/riff-gui/assets/fonts/Inter-LICENSE-OFL.txt) typeface (SIL Open Font License) and [Lucide](crates/riff-gui/assets/icons/LICENSE-Lucide.txt) icons (ISC license). Both are embedded in the executable.

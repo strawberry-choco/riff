@@ -44,8 +44,8 @@ use riff_backend::app::transport::ChannelTransport;
 use riff_backend::app::views::SessionViews;
 use riff_backend::domain::PlaybackCommand;
 use riff_backend::domain::{Track, TrackId, TrackMetadata};
-use riff_gui_nsh::bridge::{UiModel, install};
-use riff_gui_nsh_theme::type_roles::TypeRole;
+use riff_gui::bridge::{UiModel, install};
+use riff_gui_theme::type_roles::TypeRole;
 use riff_infra::store::SqliteStore;
 use riff_library::app::scan_service::ScanOutcome;
 use riff_library::test_support::FakeVolumeObserver;
@@ -941,7 +941,7 @@ pub(crate) fn SettingsProbeApp() -> impl IntoElement {
     view()
         .flex_1()
         .flex_col()
-        .child(riff_gui_nsh::shell::install(model))
+        .child(riff_gui::shell::install(model))
         .child(
             view()
                 .flex_row()
@@ -1450,7 +1450,7 @@ pub(crate) fn IdentityProbeApp() -> impl IntoElement {
     view()
         .flex_1()
         .flex_col()
-        .child(riff_gui_nsh::shell::install(model))
+        .child(riff_gui::shell::install(model))
         .child(
             button()
                 .test_id("identity-probe-read")
@@ -1682,7 +1682,7 @@ pub(crate) fn ScanCancelProbeApp() -> impl IntoElement {
     view()
         .flex_1()
         .flex_col()
-        .child(riff_gui_nsh::shell::install(model))
+        .child(riff_gui::shell::install(model))
         .child(
             view()
                 .flex_row()

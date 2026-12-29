@@ -4,15 +4,15 @@ valid:
   - |
     use riff_backend::composition::AppRuntime;
     use riff_i18n::translations;
-    use riff_gui_nsh_theme::Palette;
+    use riff_gui_theme::Palette;
     use nsh_base::button;
     fn f(runtime: AppRuntime) {}
   # the app may name the theme crate by a qualified path as well
-  - "fn f() { let _ = riff_gui_nsh_theme::Palette::dark(); }"
+  - "fn f() { let _ = riff_gui_theme::Palette::dark(); }"
   # the app may name the components crate: the presentation primitives
   - |
-    use riff_gui_nsh_components::button::Weight;
-    fn f() { let _ = riff_gui_nsh_components::time::clock(1.0); }
+    use riff_gui_components::button::Weight;
+    fn f() { let _ = riff_gui_components::time::clock(1.0); }
 invalid:
   # egui import, renamed
   - |
@@ -31,4 +31,4 @@ invalid:
   # qualified without import
   - "fn f() { let _ = riff_persistence::TrackId; }"
   # the app crate's own root
-  - "use riff_gui_nsh::App;"
+  - "use riff_gui::App;"

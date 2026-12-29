@@ -9,9 +9,9 @@ use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
 use nsh_engine::EngineConfig;
 use nsh_testing::{Headless, LayoutNode};
-use riff_gui_nsh_components::cover::{self, Placeholder};
-use riff_gui_nsh_theme::Palette;
-use riff_gui_nsh_theme::tokens;
+use riff_gui_components::cover::{self, Placeholder};
+use riff_gui_theme::Palette;
+use riff_gui_theme::tokens;
 use riff_persistence::thumbnail::RequestedSize;
 
 /// The probe: a tile over a hit, a tile over a miss, a tile that starts on a

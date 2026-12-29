@@ -60,8 +60,8 @@ use riff_backend::app::transport::ChannelTransport;
 use riff_backend::app::views::{DuplicateScope, SessionViews};
 use riff_backend::composition::{AppRuntime, RuntimeLifecycle};
 use riff_backend::domain::PlaybackCommand;
-use riff_gui_nsh::bridge::{UiModel, install};
-use riff_gui_nsh_theme::type_roles::TypeRole;
+use riff_gui::bridge::{UiModel, install};
+use riff_gui_theme::type_roles::TypeRole;
 use riff_infra::store::SqliteStore;
 use riff_library::app::errors::LibraryError;
 use riff_library::test_support::{AlwaysAvailable, FakeVolumeObserver};
@@ -2231,7 +2231,7 @@ pub(crate) fn RelocationProbeApp() -> impl IntoElement {
     view()
         .flex_1()
         .flex_col()
-        .child(riff_gui_nsh::shell::install(model))
+        .child(riff_gui::shell::install(model))
         .child(
             view()
                 .flex_row()

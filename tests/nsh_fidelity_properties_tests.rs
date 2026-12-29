@@ -26,7 +26,7 @@ use riff_backend::app::views::SessionViews;
 use riff_backend::domain::{
     Album, Artist, GenreCount, PlaybackCommand, Track, TrackId, TrackMetadata,
 };
-use riff_gui_nsh::bridge::{UiModel, install};
+use riff_gui::bridge::{UiModel, install};
 use riff_library::app::fidelity::FIDELITY_ANALYSIS_VERSION;
 
 use crate::mocks::{FakeTagEdits, MockLibraryQueryStore, MockPlaylistStore, MockSettingsStore};
@@ -256,7 +256,7 @@ fn FidelityProbeApp() -> impl IntoElement {
     view()
         .flex_1()
         .flex_col()
-        .child(riff_gui_nsh::shell::install(model))
+        .child(riff_gui::shell::install(model))
         .child(
             button()
                 .test_id("probe-select-scanned")
@@ -362,7 +362,7 @@ fn FidelityProbeApp() -> impl IntoElement {
 /// One probe button that stores a fixture row and moves the fidelity revision
 /// the way the pump does on `BackendEvent::FidelityChanged`.
 fn seed_row_button(
-    state: riff_gui_nsh::bridge::state::UiState,
+    state: riff_gui::bridge::state::UiState,
     store: riff_persistence::test_support::StubFidelityStore,
     test_id: &'static str,
     id: TrackId,

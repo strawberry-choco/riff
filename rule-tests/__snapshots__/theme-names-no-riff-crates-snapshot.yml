@@ -6,12 +6,12 @@ snapshots:
       style: primary
       start: 17
       end: 42
-  fn f() { let _ = riff_gui_nsh_theme::palette; }:
+  fn f() { let _ = riff_gui_theme::palette; }:
     labels:
-    - source: riff_gui_nsh_theme::palette
+    - source: riff_gui_theme::palette
       style: primary
       start: 17
-      end: 44
+      end: 40
   use egui::Color32;:
     labels:
     - source: use egui::Color32;
@@ -24,18 +24,18 @@ snapshots:
       style: primary
       start: 0
       end: 42
-  use riff_gui_nsh::App;:
+  use riff_gui::App;:
     labels:
-    - source: use riff_gui_nsh::App;
+    - source: use riff_gui::App;
       style: primary
       start: 0
-      end: 22
-  use riff_gui_nsh_theme::palette;:
+      end: 18
+  use riff_gui_theme::palette;:
     labels:
-    - source: use riff_gui_nsh_theme::palette;
+    - source: use riff_gui_theme::palette;
       style: primary
       start: 0
-      end: 32
+      end: 28
   use riff_i18n::translations;:
     labels:
     - source: use riff_i18n::translations;

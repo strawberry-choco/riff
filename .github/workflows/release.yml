@@ -351,10 +351,10 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Push-Location crates/riff-gui-nsh
+          Push-Location crates/riff-gui
           nsh package --target windows
           Pop-Location
-          Copy-Item crates/riff-gui-nsh/.nsh/out/riff-setup.exe "dist/riff-${{ github.ref_name }}-windows-x86_64-setup.exe"
+          Copy-Item crates/riff-gui/.nsh/out/riff-setup.exe "dist/riff-${{ github.ref_name }}-windows-x86_64-setup.exe"
           if (-not (Test-Path "dist/riff-${{ github.ref_name }}-windows-x86_64-setup.exe")) { throw "installer not produced" }
 
       - name: Package (Linux)
@@ -363,8 +363,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
-          ( cd crates/riff-gui-nsh && nsh package --target linux )
-          cp crates/riff-gui-nsh/.nsh/out/riff.tar.gz "dist/riff-${{ github.ref_name }}-linux-x86_64.tar.gz"
+          ( cd crates/riff-gui && nsh package --target linux )
+          cp crates/riff-gui/.nsh/out/riff.tar.gz "dist/riff-${{ github.ref_name }}-linux-x86_64.tar.gz"
           test -f "dist/riff-${{ github.ref_name }}-linux-x86_64.tar.gz"
           # The archive is the portable build; the same nsh output is wrapped
           # as deb/rpm (nfpm) and a single-file Flatpak (flatpak-builder).
@@ -379,8 +379,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
-          ( cd crates/riff-gui-nsh && nsh package --target macos --arch universal )
-          ( cd crates/riff-gui-nsh/.nsh/out && zip -qry "$GITHUB_WORKSPACE/dist/riff-${{ github.ref_name }}-${{ matrix.target }}.zip" riff.app )
+          ( cd crates/riff-gui && nsh package --target macos --arch universal )
+          ( cd crates/riff-gui/.nsh/out && zip -qry "$GITHUB_WORKSPACE/dist/riff-${{ github.ref_name }}-${{ matrix.target }}.zip" riff.app )
           test -f "dist/riff-${{ github.ref_name }}-${{ matrix.target }}.zip"
 
       # `if-no-files-found: error` is the backstop for the packaging steps above

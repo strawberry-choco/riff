@@ -10,7 +10,7 @@ Every worker thread is spawned and joined by the Composition Root. `AppRuntime::
 
 | Thread | Responsibility | Spawned in |
 |--------|----------------|------------|
-| Main / nsh event loop | Runs the nsh event loop, renders the UI, handles user input, reads the session structs each frame, polls incoming channels. Must never block. | `crates/riff-gui-nsh/src/main.rs` (`platform::run_app`) |
+| Main / nsh event loop | Runs the nsh event loop, renders the UI, handles user input, reads the session structs each frame, polls incoming channels. Must never block. | `crates/riff-gui/src/main.rs` (`platform::run_app`) |
 | Audio engine | Owns the decoder factory and the audio output. Drives the decode loop, writes samples into the output's ring buffer, handles every `PlaybackCommand`, and emits `PlaybackUpdate` messages. | `composition.rs` (`run_engine_thread`; engine loop is `AudioEngine::run` in `riff-playback/src/infra/audio_engine.rs`) |
 | Playback Coordinator | Receives `PlaybackUpdate` messages and applies them to `Arc<Mutex<PlaybackSession>>`. Commits play history before advancing, replays on repeat-one, auto-advances on `TrackEnded`, stops when nothing follows, and emits typed notices on playback errors. | `composition.rs` (`PlaybackCoordinator::spawn` in `riff-playback`) |
 | cpal callback | OS real-time audio thread. Pops samples from the lock-free ring buffer and writes them to the audio device. Never blocks. | Owned by cpal / OS |
@@ -50,7 +50,7 @@ The Composition Root also owns the root `CancelToken`: the scan service token, i
 
 ## Shutdown
 
-`AppRuntime::spawn` returns `(AppRuntime, RuntimeLifecycle)`. The nsh frontend stores the lifecycle in `UiModel` (`crates/riff-gui-nsh/src/bridge/runtime.rs`), but no quit path calls `shutdown()` yet, so the process lifetime bounds the worker threads. Tray Quit sets `quit_flag` and calls nsh's `quit()`, which ends the platform event loop and exits the process. Nothing reads `quit_flag` in the current tree.
+`AppRuntime::spawn` returns `(AppRuntime, RuntimeLifecycle)`. The nsh frontend stores the lifecycle in `UiModel` (`crates/riff-gui/src/bridge/runtime.rs`), but no quit path calls `shutdown()` yet, so the process lifetime bounds the worker threads. Tray Quit sets `quit_flag` and calls nsh's `quit()`, which ends the platform event loop and exits the process. Nothing reads `quit_flag` in the current tree.
 
 `shutdown` is idempotent (each handle is taken before it is joined, so a second call returns immediately) and runs in a fixed order:
 

@@ -27,10 +27,10 @@ use riff_backend::app::traits::{Spectrogram, TrackInspection};
 use riff_backend::app::transport::ChannelTransport;
 use riff_backend::app::views::SessionViews;
 use riff_backend::domain::{PlaybackCommand, Track, TrackId, TrackMetadata};
-use riff_gui_nsh::bridge::{UiModel, install};
-use riff_gui_nsh_theme::palette::{Palette, spectrogram_ink};
-use riff_gui_nsh_theme::tokens;
-use riff_gui_nsh_theme::type_roles::TypeRole;
+use riff_gui::bridge::{UiModel, install};
+use riff_gui_theme::palette::{Palette, spectrogram_ink};
+use riff_gui_theme::tokens;
+use riff_gui_theme::type_roles::TypeRole;
 use riff_library::app::errors::LibraryError;
 use riff_library::app::fidelity::FIDELITY_ANALYSIS_VERSION;
 
@@ -387,7 +387,7 @@ fn FidelityPaneProbeApp() -> impl IntoElement {
     view()
         .flex_1()
         .flex_col()
-        .child(riff_gui_nsh::shell::install(model))
+        .child(riff_gui::shell::install(model))
         .child(probe_button("probe-select-alpha", {
             let id = alpha_id.clone();
             move || state.selection.set(Some(id.clone()))
@@ -418,19 +418,19 @@ fn FidelityPaneProbeApp() -> impl IntoElement {
         }))
         .child(probe_button("probe-inspect-alpha", {
             let id = alpha_id.clone();
-            move || riff_gui_nsh::screens::fidelity::inspect_track(model, state, id.clone())
+            move || riff_gui::screens::fidelity::inspect_track(model, state, id.clone())
         }))
         .child(probe_button("probe-analyze-alpha", {
             let id = alpha_id.clone();
-            move || riff_gui_nsh::screens::fidelity::analyze_track(model, state, id.clone())
+            move || riff_gui::screens::fidelity::analyze_track(model, state, id.clone())
         }))
         .child(probe_button("probe-inspect-beta", {
             let id = beta_id.clone();
-            move || riff_gui_nsh::screens::fidelity::inspect_track(model, state, id.clone())
+            move || riff_gui::screens::fidelity::inspect_track(model, state, id.clone())
         }))
         .child(probe_button("probe-analyze-beta", {
             let id = beta_id.clone();
-            move || riff_gui_nsh::screens::fidelity::analyze_track(model, state, id.clone())
+            move || riff_gui::screens::fidelity::analyze_track(model, state, id.clone())
         }))
         .child(seed_button(
             state,

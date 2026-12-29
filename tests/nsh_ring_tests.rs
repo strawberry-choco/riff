@@ -1,7 +1,7 @@
 //! The ring treatment's fixture: the focus ring the theme crate exports,
 //! rendered by a widget that names no shell type. The theme crate is the
 //! ring's home (the widget crate may depend on it and nothing else in the
-//! frontend), so these probes import `riff_gui_nsh_theme::ring` alone and
+//! frontend), so these probes import `riff_gui_theme::ring` alone and
 //! read the rendered style through the headless screen.
 //!
 //! The reserved-box geometry is the invariant the fixture guards: the
@@ -14,10 +14,10 @@
 use nsh_core::prelude::*;
 use nsh_engine::EngineConfig;
 use nsh_testing::Headless;
-use riff_gui_nsh_components::button::{self, Density, Weight};
-use riff_gui_nsh_theme::Palette;
-use riff_gui_nsh_theme::ring::{ring_when, tab_ring};
-use riff_gui_nsh_theme::tokens;
+use riff_gui_components::button::{self, Density, Weight};
+use riff_gui_theme::Palette;
+use riff_gui_theme::ring::{ring_when, tab_ring};
+use riff_gui_theme::tokens;
 
 use crate::bounds_of;
 

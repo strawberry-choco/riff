@@ -2,7 +2,7 @@
 #
 # Owns the flat per-locale, per-namespace JSON dictionaries and hands them to
 # nsh as `nsh_core::i18n::Translations`. It depends on no `riff-*` crate, and
-# only `riff-gui-nsh` may depend on it (strata.toml pins that: layer `i18n`,
+# only `riff-gui` may depend on it (strata.toml pins that: layer `i18n`,
 # `may_depend_on = []`).
 #
 # `locales/<locale>/<namespace>.json` files are compiled into the binary with

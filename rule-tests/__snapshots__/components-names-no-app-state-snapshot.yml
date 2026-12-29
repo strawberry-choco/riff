@@ -1,48 +1,48 @@
 id: components-names-no-app-state
 snapshots:
-  "fn f() { let _ = crate::model::StageKind; }":
+  fn f() { let _ = crate::model::StageKind; }:
     labels:
     - source: crate::model::StageKind
       style: primary
       start: 17
       end: 40
-  "fn f() { let _ = crate::shell::focus::Focus; }":
+  fn f() { let _ = crate::shell::focus::Focus; }:
     labels:
     - source: crate::shell::focus
       style: primary
       start: 17
       end: 36
-  "fn f() { let _ = riff_gui_nsh::bridge::rows::track_row_of; }":
+  fn f() { let _ = riff_gui::bridge::rows::track_row_of; }:
     labels:
-    - source: riff_gui_nsh::bridge::rows
+    - source: riff_gui::bridge::rows
+      style: primary
+      start: 17
+      end: 39
+  fn f() { let _ = riff_gui::screens::library::page; }:
+    labels:
+    - source: riff_gui::screens::library
       style: primary
       start: 17
       end: 43
-  "fn f() { let _ = riff_gui_nsh::screens::library::page; }":
-    labels:
-    - source: riff_gui_nsh::screens::library
-      style: primary
-      start: 17
-      end: 47
-  "fn f(model: UiModel) {}":
+  'fn f(model: UiModel) {}':
     labels:
     - source: UiModel
       style: primary
       start: 12
       end: 19
-  "fn f(state: UiState) {}":
+  'fn f(state: UiState) {}':
     labels:
     - source: UiState
       style: primary
       start: 12
       end: 19
-  "fn f(store: Stored<UiModel>) {}":
+  'fn f(store: Stored<UiModel>) {}':
     labels:
     - source: Stored
       style: primary
       start: 12
       end: 18
-  "fn f(store: Stored<u8>) {}":
+  'fn f(store: Stored<u8>) {}':
     labels:
     - source: Stored
       style: primary

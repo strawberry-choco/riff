@@ -34,7 +34,7 @@ use riff_backend::app::store::{
 use riff_backend::app::transport::ChannelTransport;
 use riff_backend::app::views::SessionViews;
 use riff_backend::domain::{PlaybackCommand, Track, TrackId};
-use riff_gui_nsh::bridge::{UiModel, install};
+use riff_gui::bridge::{UiModel, install};
 
 use crate::mocks::{
     MockLibraryMutationStore, MockLibraryQueryStore, MockPlaylistStore, MockSettingsStore,
@@ -490,7 +490,7 @@ pub(crate) fn DuplicateProbeApp() -> impl IntoElement {
     view()
         .flex_1()
         .flex_col()
-        .child(riff_gui_nsh::shell::install(model))
+        .child(riff_gui::shell::install(model))
         .child(
             view()
                 .flex_row()
@@ -1660,7 +1660,7 @@ fn scenario_probe(probe: ScenarioProbe) -> impl IntoElement {
     view()
         .flex_1()
         .flex_col()
-        .child(riff_gui_nsh::shell::install(model))
+        .child(riff_gui::shell::install(model))
         .child(
             button()
                 .test_id("empty-read-submitted")

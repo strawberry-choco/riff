@@ -11,7 +11,7 @@ Be decent to each other. riff follows the [Contributor Covenant](https://www.con
 ## Prerequisites
 
 - **Rust stable**, installed via [rustup](https://rustup.rs/), which brings `cargo`, `rustfmt`, and `clippy` with it. Every crate manifest declares `rust-version = "1.97"` and edition 2024, so you want a toolchain at or above that; CI pins one exact toolchain (`toolchain:` in `.github/workflows/ci.yml`) rather than tracking `stable`. The MSRV is informational — no CI job enforces it, so an older compiler may happen to work but is not supported.
-- **A C toolchain**, and on Linux the system libraries below. The pure-Rust crates build with no native dependencies at all; `riff-infra` (bundled SQLite, ALSA) and `riff-gui-nsh` (GTK 4 on Linux, via nsh) are the ones that need them.
+- **A C toolchain**, and on Linux the system libraries below. The pure-Rust crates build with no native dependencies at all; `riff-infra` (bundled SQLite, ALSA) and `riff-gui` (GTK 4 on Linux, via nsh) are the ones that need them.
 
 On Linux, install the development headers. This is the exact list CI installs on its Linux runners, which is also the full list for any Debian/Ubuntu derivative. The list has one home, [`.github/actions/linux-deps/action.yml`](.github/actions/linux-deps/action.yml), which both workflows call; `tests/repo_invariant_tests.rs` fails if the copy below drifts from it.
 
@@ -25,7 +25,7 @@ sudo apt-get install pkg-config libasound2-dev libudev-dev \
 
 The families involved: ALSA development headers for `cpal`, plus `pkg-config` and `libudev-dev` for cpal's device handling. **`libgtk-4-dev` is needed** because `nsh-platform-linux` builds the frontend against GTK 4.14 or newer. `clang` and the two GStreamer packages are a deliberate superset: `nsh-platform-linux`'s build script has not been read, so the first Linux CI run is what measures whether they are consumed. WebKitGTK is absent because the nsh `webview` feature is off.
 
-There is no feature-flag matrix to remember: `riff-gui-nsh` declares `default-features = false` on `nsh-base`/`nsh-engine` and selects the `shader` and `svg` features on each `nsh-platform-*` crate, so the platform choice is a feature selection rather than a plain target dependency.
+There is no feature-flag matrix to remember: `riff-gui` declares `default-features = false` on `nsh-base`/`nsh-engine` and selects the `shader` and `svg` features on each `nsh-platform-*` crate, so the platform choice is a feature selection rather than a plain target dependency.
 
 ## Build and verify
 
@@ -36,7 +36,7 @@ cargo fmt                                  # format
 cargo check --all-targets                  # type/borrow checking across all targets
 cargo clippy --all-targets -- -D warnings  # lint with warnings as errors
 cargo test --all-targets                   # run all unit and integration tests
-cargo test -p riff-gui-nsh                 # run the frontend's unit and token-sweep tests
+cargo test -p riff-gui                 # run the frontend's unit and token-sweep tests
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace --document-private-items  # build docs, rustdoc warnings are errors
 ```
 

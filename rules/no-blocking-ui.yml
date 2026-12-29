@@ -18,12 +18,12 @@ note: |
   filesystem call. I/O belongs to the backend workers or the platform/ module,
   and channel reads poll with `try_recv()`.
 files:
-  - "crates/riff-gui-nsh/src/**"
-  - "crates/riff-gui-nsh-theme/src/**"
-  - "crates/riff-gui-nsh-components/src/**"
+  - "crates/riff-gui/src/**"
+  - "crates/riff-gui-theme/src/**"
+  - "crates/riff-gui-components/src/**"
 ignores:
-  - "crates/riff-gui-nsh/src/main.rs"
-  - "crates/riff-gui-nsh/src/platform/**"
+  - "crates/riff-gui/src/main.rs"
+  - "crates/riff-gui/src/platform/**"
 rule:
   any:
     # blocking receive

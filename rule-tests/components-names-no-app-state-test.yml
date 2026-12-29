@@ -3,7 +3,7 @@ valid:
   # props in, intents out: a palette signal, a selection signal, a callback
   - |
     use nsh_core::prelude::*;
-    use riff_gui_nsh_theme::Palette;
+    use riff_gui_theme::Palette;
     use riff_persistence::thumbnail::RequestedSize;
     pub struct RowProps {
         pub palette: Signal<Palette>,
@@ -20,7 +20,7 @@ invalid:
   - "fn f(store: Stored<UiModel>) {}"
   - "fn f(store: Stored<u8>) {}"
   # a path into the app crate's bridge, shell, screens or model
-  - "fn f() { let _ = riff_gui_nsh::bridge::rows::track_row_of; }"
+  - "fn f() { let _ = riff_gui::bridge::rows::track_row_of; }"
   - "fn f() { let _ = crate::shell::focus::Focus; }"
-  - "fn f() { let _ = riff_gui_nsh::screens::library::page; }"
+  - "fn f() { let _ = riff_gui::screens::library::page; }"
   - "fn f() { let _ = crate::model::StageKind; }"

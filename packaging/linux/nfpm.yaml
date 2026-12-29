@@ -26,11 +26,11 @@ description: |
   opens no network connection, and has no account or telemetry.
 
 contents:
-  - src: crates/riff-gui-nsh/.nsh/out/riff/riff
+  - src: crates/riff-gui/.nsh/out/riff/riff
     dst: /usr/lib/io.github.strawberry-choco.riff/riff
     file_info:
       mode: 0755
-  - src: crates/riff-gui-nsh/.nsh/out/riff/nsh/
+  - src: crates/riff-gui/.nsh/out/riff/nsh/
     dst: /usr/lib/io.github.strawberry-choco.riff/nsh
     type: tree
   # Both packages put `riff` on PATH; the desktop entry nsh writes names it
@@ -38,7 +38,7 @@ contents:
   - src: /usr/lib/io.github.strawberry-choco.riff/riff
     dst: /usr/bin/riff
     type: symlink
-  - src: crates/riff-gui-nsh/.nsh/out/riff/io.github.strawberry-choco.riff.desktop
+  - src: crates/riff-gui/.nsh/out/riff/io.github.strawberry-choco.riff.desktop
     dst: /usr/share/applications/io.github.strawberry-choco.riff.desktop
     file_info:
       mode: 0644

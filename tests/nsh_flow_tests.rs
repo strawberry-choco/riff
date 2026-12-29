@@ -29,7 +29,7 @@ use riff_backend::domain::{
     Album, Combine, Comparison, MatchableField, PlaybackCommand, PlaylistId, RootBox, Rule,
     RuleBox, RuleChild, RuleValue, Track, TrackId,
 };
-use riff_gui_nsh::bridge::{UiModel, install};
+use riff_gui::bridge::{UiModel, install};
 use riff_persistence::errors::StoreError;
 
 use crate::mocks::{
@@ -327,7 +327,7 @@ pub(crate) fn FlowProbeApp() -> impl IntoElement {
     view()
         .flex_1()
         .flex_col()
-        .child(riff_gui_nsh::shell::install(model))
+        .child(riff_gui::shell::install(model))
         .child(
             view()
                 .flex_row()
@@ -806,7 +806,7 @@ fn a_favorite_rule_commits_yes_from_the_boolean_control() {
     let boolean = bounds("smart-rule-bool-no");
     let gap = boolean.origin.x.0 - (field.origin.x.0 + field.size.width.0);
     assert!(
-        gap >= riff_gui_nsh_theme::tokens::SPACE_MD,
+        gap >= riff_gui_theme::tokens::SPACE_MD,
         "the field chip and the Boolean choice keep a real gap, got {gap}"
     );
 

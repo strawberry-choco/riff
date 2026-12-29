@@ -1,0 +1,253 @@
+//! The Advanced page: progressive disclosure, notifications, close-to-quit,
+//! the thumbnail cache, and the library-wide `ReplayGain` pass. The
+//! Flagged Tracks tab owns the Fidelity pass controls.
+
+use nsh_core::prelude::*;
+use riff_backend::app::MutexExt;
+use riff_backend::app::replaygain_pass::PassCommand;
+use riff_backend::domain::messages::{LibraryKey, SettingsKey};
+
+use crate::bridge::UiModel;
+use crate::bridge::state::UiState;
+use crate::i18n::tr;
+use riff_gui_theme::tokens;
+use riff_gui_theme::type_roles::TypeRole;
+
+use super::{action_row, section, setting_row, status_line, toggle_row};
+
+/// The page.
+pub fn page(model: Stored<UiModel>, state: UiState) -> AnyElement {
+    view()
+        .flex_col()
+        .gap(px(tokens::SPACE_XXL))
+        .test_id("settings-advanced")
+        .child(interface_card(model, state))
+        .child(cache_card(model, state))
+        .child(pass_card(model, state))
+        .child(status_line(
+            state.palette,
+            state.settings_status.get(),
+            "settings-status",
+        ))
+        .into_element()
+}
+
+/// The interface flags: advanced mode, OS notifications, quit on close.
+fn interface_card(model: Stored<UiModel>, state: UiState) -> AnyElement {
+    let flags = move || {
+        let _ = state.settings.get();
+        model.with(|m| m.rt.library.lock_or_recover().ui_flags.clone())
+    };
+    section(
+        state,
+        "settings-advanced-interface",
+        SettingsKey::AdvancedInterface,
+        [
+            toggle_row(
+                state,
+                "settings-advanced-mode",
+                SettingsKey::AdvancedMode,
+                SettingsKey::AdvancedModeDetail,
+                move || flags().advanced_mode,
+                move |on| {
+                    model.with(|m| {
+                        m.rt.library.lock_or_recover().ui_flags.advanced_mode = on;
+                    });
+                },
+            )
+            .into_element(),
+            toggle_row(
+                state,
+                "settings-notifications",
+                SettingsKey::AdvancedNotifications,
+                SettingsKey::AdvancedNotificationsDetail,
+                move || flags().system_notifications,
+                move |on| {
+                    model.with(|m| {
+                        m.rt.library.lock_or_recover().ui_flags.system_notifications = on;
+                    });
+                },
+            )
+            .into_element(),
+            toggle_row(
+                state,
+                "settings-close-quits",
+                SettingsKey::AdvancedQuitOnClose,
+                SettingsKey::AdvancedQuitOnCloseDetail,
+                move || flags().close_quits_app,
+                move |on| {
+                    model.with(|m| {
+                        m.rt.library.lock_or_recover().ui_flags.close_quits_app = on;
+                    });
+                },
+            )
+            .into_element(),
+        ],
+    )
+    .into_element()
+}
+
+/// The thumbnail cache's only reclaim.
+fn cache_card(model: Stored<UiModel>, state: UiState) -> AnyElement {
+    let palette = state.palette;
+    section(
+        state,
+        "settings-advanced-cache",
+        SettingsKey::AdvancedCache,
+        [
+            setting_row(
+                state,
+                "settings-clear-thumbnails-row",
+                SettingsKey::AdvancedCacheRow,
+                SettingsKey::AdvancedCacheDetail,
+                action_row(
+                    state,
+                    "settings-clear-thumbnails",
+                    SettingsKey::AdvancedClearCache,
+                    move || model.with(|m| m.rt.covers.clear_cache()),
+                ),
+            )
+            .into_element(),
+            dynamic(move || {
+                let Some(status) = state.cache_status.get() else {
+                    return view().into_element();
+                };
+                view()
+                    .pb(px(tokens::SPACE_SM))
+                    .child(status_line(palette, Some(status), "settings-cache-status"))
+                    .into_element()
+            })
+            .into_element(),
+        ],
+    )
+    .into_element()
+}
+
+/// The library-wide `ReplayGain` pass: what to write, and its run controls.
+#[allow(clippy::too_many_lines)]
+fn pass_card(model: Stored<UiModel>, state: UiState) -> AnyElement {
+    let palette = state.palette;
+    let pass_prefs = move || {
+        let _ = state.settings.get();
+        model.with(|m| m.rt.library.lock_or_recover().pass_prefs)
+    };
+    let progress = move || {
+        let (done, total) = state.pass_progress.get();
+        if total == 0 {
+            String::new()
+        } else {
+            format!("{done}/{total}")
+        }
+    };
+    let running = move || {
+        let _ = state.pass_progress.get();
+        model.with(|m| m.rt.passes.is_running())
+    };
+    section(
+        state,
+        "settings-advanced-pass",
+        SettingsKey::AdvancedPass,
+        [
+            view()
+                .py(px(tokens::SPACE_SM))
+                .child(
+                    text(tr(SettingsKey::AdvancedPassBlurb))
+                        .role_label()
+                        .text_color(move || palette.get().ink_3),
+                )
+                .into_element(),
+            toggle_row(
+                state,
+                "settings-pass-track",
+                SettingsKey::AdvancedPassTrackValues,
+                SettingsKey::AdvancedPassTrackValuesDetail,
+                move || pass_prefs().track_values,
+                move |on| {
+                    model.with(|m| {
+                        m.rt.library.lock_or_recover().pass_prefs.track_values = on;
+                    });
+                },
+            )
+            .into_element(),
+            toggle_row(
+                state,
+                "settings-pass-album",
+                SettingsKey::AdvancedPassAlbumValues,
+                SettingsKey::AdvancedPassAlbumValuesDetail,
+                move || pass_prefs().album_values,
+                move |on| {
+                    model.with(|m| {
+                        m.rt.library.lock_or_recover().pass_prefs.album_values = on;
+                    });
+                },
+            )
+            .into_element(),
+            toggle_row(
+                state,
+                "settings-pass-force",
+                SettingsKey::AdvancedPassForce,
+                SettingsKey::AdvancedPassForceDetail,
+                move || state.pass_force.get(),
+                move |on| state.pass_force.set(on),
+            )
+            .into_element(),
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(tokens::SPACE_MD))
+                .py(px(tokens::SPACE_SM))
+                .child(action_row(
+                    state,
+                    "settings-pass-start",
+                    LibraryKey::StartPass,
+                    move || start_pass(model, state),
+                ))
+                .child(action_row(
+                    state,
+                    "settings-pass-cancel",
+                    LibraryKey::CancelPass,
+                    move || model.with(|m| m.rt.passes.cancel()),
+                ))
+                .child(
+                    text(progress)
+                        .role_label()
+                        .text_color(move || palette.get().ink_3)
+                        .test_id("settings-pass-progress"),
+                )
+                .children(running().then(|| {
+                    text(tr(LibraryKey::Running))
+                        .role_label()
+                        .text_color(move || palette.get().brand_ink)
+                }))
+                .into_element(),
+            dynamic(move || {
+                let Some(status) = state.pass_status.get() else {
+                    return view().into_element();
+                };
+                view()
+                    .pb(px(tokens::SPACE_SM))
+                    .child(status_line(palette, Some(status), "settings-pass-status"))
+                    .into_element()
+            })
+            .into_element(),
+        ],
+    )
+    .into_element()
+}
+
+fn start_pass(model: Stored<UiModel>, state: UiState) {
+    let prefs = model.with(|m| m.rt.library.lock_or_recover().pass_prefs);
+    if !prefs.track_values && !prefs.album_values {
+        state
+            .settings_status
+            .set(Some(tr(SettingsKey::AdvancedPassPickValues)));
+        return;
+    }
+    model.with(|m| {
+        m.rt.passes.submit(PassCommand::LibraryWide {
+            track_values: prefs.track_values,
+            album_values: prefs.album_values,
+            force: state.pass_force.get(),
+        });
+    });
+}

@@ -918,11 +918,11 @@ fn english_library_text_is_unchanged() {
             LibraryKey::FlaggedReadErrorHint,
             "The store didn't answer and no earlier page is kept. The listing retries on the next Library or Fidelity change.",
         ),
-        (LibraryKey::FindDuplicates, "Find duplicates"),
-        (LibraryKey::AnalyzeRemaining, "Analyze remaining"),
+        (LibraryKey::FindDuplicates, "Fingerprint library"),
+        (LibraryKey::AnalyzeRemaining, "Fingerprint remaining"),
         (
             LibraryKey::CoverageDuplicateLine,
-            "Analyzed %{analyzed} of %{total} \u{b7} %{pending} \u{b7} %{failed}",
+            "Analyzed %{analyzed} of %{total} tracks \u{b7} %{pending} \u{b7} %{failed}",
         ),
         (
             LibraryKey::MatchEvidence,
@@ -932,7 +932,7 @@ fn english_library_text_is_unchanged() {
         (LibraryKey::DuplicateGroup, "Duplicate group"),
         (
             LibraryKey::DuplicateGroupLabel,
-            "%{title}, %{artist}, %{copies}",
+            "%{title}, %{artist}, %{tracks}",
         ),
         (LibraryKey::AllFolders, "All folders"),
         (LibraryKey::Scope, "Scope"),
@@ -947,7 +947,7 @@ fn english_library_text_is_unchanged() {
         ),
         (
             LibraryKey::NoDuplicatesCheckedHint,
-            "Run Find duplicates to analyze your tracks for copies.",
+            "Run Fingerprint library to analyze your tracks for duplicates.",
         ),
         (
             LibraryKey::NoDuplicatesInFolder,
@@ -1102,15 +1102,15 @@ fn english_library_counts_and_placeholders_are_unchanged() {
     );
     assert_eq!(
         riff_i18n::plural_in("en", LibraryKey::DuplicatePendingCount.as_str(), 1, &[]),
-        "1 pending"
+        "1 waiting for fingerprinting"
     );
     assert_eq!(
-        riff_i18n::plural_in("en", LibraryKey::CopyCount.as_str(), 1, &[]),
-        "1 copy"
+        riff_i18n::plural_in("en", LibraryKey::DuplicateTrackCount.as_str(), 1, &[]),
+        "1 track"
     );
     assert_eq!(
-        riff_i18n::plural_in("en", LibraryKey::CopyCount.as_str(), 3, &[]),
-        "3 copies"
+        riff_i18n::plural_in("en", LibraryKey::DuplicateTrackCount.as_str(), 3, &[]),
+        "3 tracks"
     );
     assert_eq!(
         riff_i18n::plural_in("en", LibraryKey::PendingAnalysisTracks.as_str(), 2, &[]),
@@ -1122,16 +1122,16 @@ fn english_library_counts_and_placeholders_are_unchanged() {
     );
     assert_eq!(
         riff_i18n::plural_in("en", LibraryKey::FailedAnalysisCount.as_str(), 1, &[]),
-        "1 failed analysis"
+        "1 could not be decoded"
     );
     assert_eq!(
         riff_i18n::plural_in(
             "en",
             LibraryKey::AllAnalyzedUniqueFailed.as_str(),
             3,
-            &[("failed", "1 failed analysis".to_owned())]
+            &[("failed", "1 could not be decoded".to_owned())]
         ),
-        "All 3 analyzed tracks are unique; 1 failed analysis."
+        "All 3 analyzed tracks are unique; 1 could not be decoded."
     );
     assert_eq!(
         riff_i18n::plural_in("en", LibraryKey::UpNextUpcoming.as_str(), 3, &[]),
@@ -1211,7 +1211,10 @@ fn polish_translations_render_library_and_playback() {
         ),
         (LibraryKey::FidelityPassTitle.as_str(), "Przebieg wierności"),
         (LibraryKey::StartPass.as_str(), "Rozpocznij przebieg"),
-        (LibraryKey::FindDuplicates.as_str(), "Znajdź duplikaty"),
+        (
+            LibraryKey::FindDuplicates.as_str(),
+            "Utwórz odciski biblioteki",
+        ),
         (LibraryKey::AllFolders.as_str(), "Wszystkie foldery"),
         (LibraryKey::UpNext.as_str(), "Następne"),
         (LibraryKey::QueueEmptyTitle.as_str(), "Kolejka jest pusta"),
@@ -1292,16 +1295,16 @@ fn polish_translations_render_library_and_playback() {
         "5 oznaczonych"
     );
     assert_eq!(
-        riff_i18n::plural_in("pl", LibraryKey::CopyCount.as_str(), 1, &[]),
-        "1 kopia"
+        riff_i18n::plural_in("pl", LibraryKey::DuplicateTrackCount.as_str(), 1, &[]),
+        "1 utwór"
     );
     assert_eq!(
-        riff_i18n::plural_in("pl", LibraryKey::CopyCount.as_str(), 2, &[]),
-        "2 kopie"
+        riff_i18n::plural_in("pl", LibraryKey::DuplicateTrackCount.as_str(), 2, &[]),
+        "2 utwory"
     );
     assert_eq!(
-        riff_i18n::plural_in("pl", LibraryKey::CopyCount.as_str(), 5, &[]),
-        "5 kopii"
+        riff_i18n::plural_in("pl", LibraryKey::DuplicateTrackCount.as_str(), 5, &[]),
+        "5 utworów"
     );
     assert_eq!(
         riff_i18n::plural_in("pl", LibraryKey::UpNextUpcoming.as_str(), 2, &[]),
@@ -1337,7 +1340,7 @@ fn polish_translations_render_library_and_playback() {
                 riff_i18n::plural_in("pl", LibraryKey::FailedAnalysisCount.as_str(), 1, &[])
             )]
         ),
-        "Wszystkie 3 przeanalizowane utwory s\u{105} unikatowe; 1 nieudana analiza."
+        "Wszystkie 3 przeanalizowane utwory s\u{105} unikatowe; 1 nie udało się zdekodować."
     );
 
     // Argument-carrying sentences keep their facts in place.

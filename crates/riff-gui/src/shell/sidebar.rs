@@ -259,7 +259,7 @@ pub(crate) fn pane_row_count(state: &UiState) -> usize {
         return 0;
     }
     if state.left_tab.get() == LeftTab::Duplicates {
-        return state.duplicates.get().groups.len();
+        return crate::screens::duplicate_tracks::visible_group_count(state);
     }
     active_pane_rows(state).len()
 }
@@ -746,9 +746,16 @@ fn is_active(state: UiState, target: &SidebarTarget) -> bool {
 pub(crate) fn activate(model: Stored<UiModel>, at: usize) {
     let state = model.with(|m| m.signals());
     if state.left_tab.get_untracked() == LeftTab::Duplicates {
-        let len = state.duplicates.get_untracked().groups.len();
-        if at < len {
-            state.duplicate_selected.set(at);
+        let order = state.duplicate_order.get_untracked();
+        let view = state.duplicates.get_untracked();
+        if let Some(key) = order
+            .get(at)
+            .and_then(|&index| view.groups.get(index).map(|group| group.key.clone()))
+        {
+            state.duplicate_selected.set(Some(key));
+            state.duplicate_keep.set(None);
+            state.duplicate_checked.set(std::sync::Arc::from([]));
+            state.duplicate_failures_open.set(false);
         }
         return;
     }

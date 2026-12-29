@@ -190,17 +190,10 @@ fn duplicates_card(model: Stored<UiModel>, state: UiState) -> AnyElement {
                     "settings-duplicate-pass",
                     "settings-duplicate-cancel",
                     "settings-duplicate-progress",
-                    riff_gui_components::button::Density::Standard,
+                    None,
+                    state.settings_recheck_confirm,
                 )
                 .into_element()
-            })
-            .into_element(),
-            dynamic(move || {
-                status_line(
-                    palette,
-                    state.fingerprint_status.get(),
-                    "settings-duplicate-status",
-                )
             })
             .into_element(),
         ],

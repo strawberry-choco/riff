@@ -707,9 +707,9 @@ fn verify_views_result(
     for (position, (group, &start)) in groups.iter().zip(starts.iter()).enumerate() {
         let expected_paths = expected_group_paths(root, start);
         let actual_paths: Vec<&str> = group
-            .tracks
+            .copies
             .iter()
-            .map(|track| track.id.0.as_str())
+            .map(|copy| copy.track.id.0.as_str())
             .collect();
         let expected_ids: Vec<&str> = expected_paths.iter().map(|id| id.0.as_str()).collect();
         if actual_paths != expected_ids {
@@ -880,7 +880,7 @@ fn views_trial(fixture_db: &Path, count: usize) -> Result<ViewsOutcome, String> 
         first_read_ns,
         warm_ns_per_call,
         groups: groups.len(),
-        group_tracks: groups.iter().map(DuplicateGroupView::copy_count).sum(),
+        group_tracks: groups.iter().map(DuplicateGroupView::track_count).sum(),
         coverage,
         blob_reads: observed_blob_reads,
         metadata_reads: observed_metadata_reads,
@@ -1494,7 +1494,7 @@ fn clear_trial(
     if final_groups.len() != expected_groups
         || final_groups
             .iter()
-            .any(|group| group.copy_count() != CLEAR_GROUP_COPIES)
+            .any(|group| group.track_count() != CLEAR_GROUP_COPIES)
     {
         return Err(format!(
             "final duplicate projection returned {} groups, expected {expected_groups} of {CLEAR_GROUP_COPIES} copies",

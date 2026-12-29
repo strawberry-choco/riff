@@ -289,7 +289,7 @@ mod tests {
         let groups = views.duplicate_groups(&DuplicateScope::All);
         assert_eq!(groups.len(), 1, "one verified group");
         let group: &DuplicateGroupView = &groups[0];
-        assert_eq!(group.copy_count(), 5);
+        assert_eq!(group.track_count(), 5);
         assert!(group.confidence >= 0.5);
         assert!(group.overlap_ratio >= 0.5);
         let coverage = views.duplicate_coverage(&DuplicateScope::All);
@@ -364,7 +364,7 @@ mod tests {
         let mut views = views_over(&store);
         let groups = views.duplicate_groups(&DuplicateScope::All);
         assert_eq!(groups.len(), 1);
-        assert_eq!(groups[0].copy_count(), 2);
+        assert_eq!(groups[0].track_count(), 2);
         let coverage = views.duplicate_coverage(&DuplicateScope::All);
         assert_eq!(coverage.total, 4);
         assert_eq!(
@@ -462,9 +462,9 @@ mod tests {
             "no verified group is visible mid-run"
         );
         for group in groups_mid.iter() {
-            for track in group.tracks.iter() {
+            for copy in group.copies.iter() {
                 let record = store
-                    .fingerprint_record(&track.id)
+                    .fingerprint_record(&copy.track.id)
                     .expect("record")
                     .expect("row");
                 assert!(
@@ -496,7 +496,7 @@ mod tests {
         assert_eq!(coverage.matched, sources.len());
         let groups = views.duplicate_groups(&DuplicateScope::All);
         assert_eq!(groups.len(), 1, "the five main variants form one group");
-        assert_eq!(groups[0].copy_count(), 5);
+        assert_eq!(groups[0].track_count(), 5);
     }
 
     #[test]
@@ -547,7 +547,7 @@ mod tests {
         // All folders: one 3-copy group; coverage total 4, analyzed 4.
         let all = views.duplicate_groups(&DuplicateScope::All);
         assert_eq!(all.len(), 1);
-        assert_eq!(all[0].copy_count(), 3);
+        assert_eq!(all[0].track_count(), 3);
         assert_eq!(
             all[0].title, "Title A",
             "first Track by path names the group"
@@ -599,7 +599,7 @@ mod tests {
         );
         let all = views.duplicate_groups(&DuplicateScope::All);
         assert_eq!(all.len(), 1);
-        assert_eq!(all[0].copy_count(), 4);
+        assert_eq!(all[0].track_count(), 4);
         let coverage = views.duplicate_coverage(&DuplicateScope::All);
         assert_eq!(coverage.total, 5);
         assert_eq!(coverage.matched, 5);
@@ -693,7 +693,7 @@ mod tests {
         );
         let groups = views.duplicate_groups(&DuplicateScope::All);
         assert_eq!(groups.len(), 1);
-        assert_eq!(groups[0].copy_count(), 2);
+        assert_eq!(groups[0].track_count(), 2);
         let coverage = views.duplicate_coverage(&DuplicateScope::All);
         assert_eq!(coverage.analyzed, 2);
         assert_eq!(
@@ -733,7 +733,7 @@ mod tests {
         let mut views = views_over(&store);
         let all = views.duplicate_groups(&DuplicateScope::All);
         assert_eq!(all.len(), 1);
-        assert_eq!(all[0].copy_count(), 4);
+        assert_eq!(all[0].track_count(), 4);
         let coverage = views.duplicate_coverage(&DuplicateScope::All);
         assert_eq!(coverage.total, 4);
         assert_eq!(coverage.analyzed, 4);
@@ -758,7 +758,7 @@ mod tests {
             1,
             "the surviving sibling copies still form their group"
         );
-        assert_eq!(remaining[0].copy_count(), 2);
+        assert_eq!(remaining[0].track_count(), 2);
         let coverage = views.duplicate_coverage(&DuplicateScope::All);
         assert_eq!(coverage.total, 2);
         assert_eq!(coverage.analyzed, 2);
@@ -771,7 +771,7 @@ mod tests {
         }
         assert!(
             views.duplicate_groups(&DuplicateScope::All).len() == 1
-                && views.duplicate_groups(&DuplicateScope::All)[0].copy_count() == 2,
+                && views.duplicate_groups(&DuplicateScope::All)[0].track_count() == 2,
             "a rescan shows no stale four-copy group before re-fingerprinting"
         );
         let coverage = views.duplicate_coverage(&DuplicateScope::All);
@@ -806,7 +806,7 @@ mod tests {
         assert_eq!(report.failed, 0, "{:?}", report.first_failure);
         let all = views.duplicate_groups(&DuplicateScope::All);
         assert_eq!(all.len(), 1);
-        assert_eq!(all[0].copy_count(), 4);
+        assert_eq!(all[0].track_count(), 4);
         assert_eq!(views.duplicate_coverage(&DuplicateScope::All).matched, 4);
     }
 
@@ -1172,7 +1172,7 @@ mod tests {
             1,
             "the cleared root's groups drop while the sibling root's group remains"
         );
-        assert_eq!(after_clear[0].copy_count(), 2);
+        assert_eq!(after_clear[0].track_count(), 2);
         let after_coverage = views.duplicate_coverage(&DuplicateScope::All);
         assert_eq!(
             after_coverage,
@@ -1318,6 +1318,6 @@ mod tests {
         let mut views = views_over(&store);
         let groups = views.duplicate_groups(&DuplicateScope::All);
         assert_eq!(groups.len(), 1);
-        assert_eq!(groups[0].copy_count(), 2);
+        assert_eq!(groups[0].track_count(), 2);
     }
 }

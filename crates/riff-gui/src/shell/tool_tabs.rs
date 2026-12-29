@@ -802,11 +802,7 @@ pub(crate) fn install(model: Stored<UiModel>) {
         }
     });
     effect(move || {
-        let len = state.duplicates.get().groups.len();
-        let selected = state.duplicate_selected.get_untracked();
-        let clamped = if len == 0 { 0 } else { selected.min(len - 1) };
-        if clamped != selected {
-            state.duplicate_selected.set(clamped);
-        }
+        let _ = state.duplicates.get();
+        crate::screens::duplicate_tracks::refresh_order(state);
     });
 }

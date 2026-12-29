@@ -12,7 +12,8 @@
 //! The preview reports exact counts for every path-keyed fact:
 //! `tracks`, `playlist_entries`, `track_fingerprints`, `track_fidelity`, and
 //! `duplicate_edges` (edges with at least one endpoint in the relocation
-//! set, each edge counted once). `missing_files` is a filesystem probe over
+//! set, each edge counted once). `duplicate_ignores` rows move with their
+//! endpoint paths too, preserving the listener's ignored-pair decisions. `missing_files` is a filesystem probe over
 //! the mapped destinations, performed by [`RelocationPreviewStore`] after
 //! the connection lock is released; inside a commit transaction the in-tx
 //! preview leaves it at zero.
@@ -163,9 +164,20 @@ fn commit_relocation_in_tx(
     conn.execute_batch("PRAGMA defer_foreign_keys = ON;")?;
 
     let affected_edges = select_relocation_edge_rows(conn, &membership)?;
+    let affected_ignores = select_relocation_ignore_rows(conn, &membership)?;
     conn.execute(
         &format!(
             "DELETE FROM duplicate_edges
+             WHERE track_a IN (SELECT path FROM tracks WHERE {})
+                OR track_b IN (SELECT path FROM tracks WHERE {})",
+            RootMembership::SQL,
+            RootMembership::SQL
+        ),
+        membership.params(),
+    )?;
+    conn.execute(
+        &format!(
+            "DELETE FROM duplicate_ignores
              WHERE track_a IN (SELECT path FROM tracks WHERE {})
                 OR track_b IN (SELECT path FROM tracks WHERE {})",
             RootMembership::SQL,
@@ -293,6 +305,49 @@ fn commit_relocation_in_tx(
             params![first, second, confidence, overlap_ratio],
         )?;
         result.duplicate_edges += 1;
+    }
+
+    let mut seen_ignored: HashSet<(String, String)> =
+        HashSet::with_capacity(affected_ignores.len());
+    for (track_a, track_b, ignored_at_nanos) in affected_ignores {
+        let new_a = rewrite_map
+            .get(track_a.as_str())
+            .copied()
+            .unwrap_or(track_a.as_str());
+        let new_b = rewrite_map
+            .get(track_b.as_str())
+            .copied()
+            .unwrap_or(track_b.as_str());
+        if new_a == new_b {
+            return Err(store_refusal(format!(
+                "ignored duplicate pair between `{track_a}` and `{track_b}` collapses onto `{new_a}` during relocation from `{old_root_text}` to `{new_root_text}`"
+            )));
+        }
+        let (first, second) = if new_a <= new_b {
+            (new_a, new_b)
+        } else {
+            (new_b, new_a)
+        };
+        if !seen_ignored.insert((first.to_string(), second.to_string())) {
+            return Err(store_refusal(format!(
+                "ignored duplicate pairs collapse onto `{first}` < `{second}` during relocation from `{old_root_text}` to `{new_root_text}`"
+            )));
+        }
+        let occupied: i64 = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM duplicate_ignores WHERE track_a = ?1 AND track_b = ?2)",
+            params![first, second],
+            |row| row.get(0),
+        )?;
+        if occupied != 0 {
+            return Err(store_refusal(format!(
+                "ignored duplicate pair `{first}` < `{second}` collides with an existing pair during relocation from `{old_root_text}` to `{new_root_text}`"
+            )));
+        }
+        conn.execute(
+            "INSERT INTO duplicate_ignores(track_a, track_b, ignored_at_nanos)
+             VALUES (?1, ?2, ?3)",
+            params![first, second, ignored_at_nanos],
+        )?;
     }
 
     let record_root_text = record.last_mount_path.to_string_lossy().into_owned();
@@ -580,6 +635,29 @@ fn select_relocation_edge_rows(
             row.get::<_, String>(1)?,
             row.get::<_, f64>(2)?,
             row.get::<_, f64>(3)?,
+        ))
+    })?;
+    rows.collect()
+}
+
+fn select_relocation_ignore_rows(
+    conn: &Connection,
+    membership: &RootMembership,
+) -> rusqlite::Result<Vec<(String, String, i64)>> {
+    let sql = format!(
+        "SELECT track_a, track_b, ignored_at_nanos FROM duplicate_ignores
+         WHERE track_a IN (SELECT path FROM tracks WHERE {})
+            OR track_b IN (SELECT path FROM tracks WHERE {})
+         ORDER BY track_a, track_b",
+        RootMembership::SQL,
+        RootMembership::SQL
+    );
+    let mut stmt = conn.prepare_cached(&sql)?;
+    let rows = stmt.query_map(membership.params(), |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, i64>(2)?,
         ))
     })?;
     rows.collect()

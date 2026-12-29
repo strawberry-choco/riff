@@ -281,7 +281,7 @@ fn polish_library_and_playback_surfaces_render_polish_text() {
     );
     assert_eq!(
         crate::text_of(&app, "id:dup-coverage"),
-        "Przeanalizowano 6 z 8 · 1 oczekujący · 1 nieudany"
+        "Przeanalizowano 6 z 8 utworów · 1 czeka na odcisk · 1 nie udało się zdekodować"
     );
     assert_eq!(crate::text_of(&app, "id:track-number"), "Utwór 4");
     assert_eq!(

@@ -59,7 +59,8 @@ use crate::app::projection::{
 use crate::app::MutexExt;
 use crate::app::errors::StoreError;
 pub use crate::app::projection::{
-    DuplicateCoverage, DuplicateGroupView, DuplicateScope, PlaylistEntryRow, PlaylistView,
+    DuplicateCopyView, DuplicateCoverage, DuplicateFailureView, DuplicateGroupView, DuplicateScope,
+    DuplicateScopedView, PlaylistEntryRow, PlaylistView,
 };
 use crate::app::state::TrackSort;
 use crate::app::store::{
@@ -1455,6 +1456,58 @@ impl SessionViews {
 
     // --- Duplicate Tracks --------------------------------------------------------
 
+    /// The one scoped duplicate read: verified groups, coverage and failed
+    /// reads, cached per fingerprint generation and Library generation; on a
+    /// store error the last good view is kept (a cold miss renders empty) and
+    /// the next call retries. Never loads a fingerprint BLOB.
+    pub fn duplicate_view(&mut self, scope: &DuplicateScope) -> Arc<DuplicateScopedView> {
+        let result = self.duplicates.scoped_view(
+            scope,
+            &mut || {
+                Ok(riff_library::app::projection::DuplicateSnapshot {
+                    metadata: self.fingerprint_queries.all_fingerprint_metadata()?,
+                    edges: self.fingerprint_queries.duplicate_edges()?,
+                    ignored_pairs: self.queries.duplicate_ignores()?,
+                })
+            },
+            &mut |scope| match scope {
+                DuplicateScope::All => self.queries.all_track_ids(),
+                DuplicateScope::Root(root) => self.queries.track_ids_in_folder_tree(root),
+            },
+            &mut |id| self.queries.get_track(id),
+        );
+        degrade(
+            result,
+            || format!("Failed to load duplicate view for {scope:?} from the store"),
+            || {
+                self.duplicates.cached_view().unwrap_or_else(|| {
+                    Arc::new(DuplicateScopedView {
+                        groups: Arc::from([]),
+                        coverage: crate::app::projection::DuplicateCoverage::default(),
+                        failures: Arc::from([]),
+                    })
+                })
+            },
+        )
+    }
+
+    /// Every registered root's stored Track count, in the roots' own order.
+    /// The Duplicates scope selector shows one count per Library Path.
+    pub fn duplicate_scope_counts(
+        &self,
+        roots: &[std::path::PathBuf],
+    ) -> Vec<(std::path::PathBuf, usize)> {
+        roots
+            .iter()
+            .map(|root| {
+                (
+                    root.clone(),
+                    self.queries.folder_track_count(root).unwrap_or(0),
+                )
+            })
+            .collect()
+    }
+
     /// The verified Duplicate Groups in `scope`, ordered by their Tracks'
     /// paths, with each group's resolved `Track` rows and minimum pairwise
     /// evidence. Cached per fingerprint generation and Library generation;
@@ -1467,6 +1520,7 @@ impl SessionViews {
                 Ok(riff_library::app::projection::DuplicateSnapshot {
                     metadata: self.fingerprint_queries.all_fingerprint_metadata()?,
                     edges: self.fingerprint_queries.duplicate_edges()?,
+                    ignored_pairs: self.queries.duplicate_ignores()?,
                 })
             },
             &mut |scope| match scope {
@@ -1492,6 +1546,7 @@ impl SessionViews {
                 Ok(riff_library::app::projection::DuplicateSnapshot {
                     metadata: self.fingerprint_queries.all_fingerprint_metadata()?,
                     edges: self.fingerprint_queries.duplicate_edges()?,
+                    ignored_pairs: self.queries.duplicate_ignores()?,
                 })
             },
             &mut |scope| match scope {

@@ -321,7 +321,7 @@ Two or more Tracks with different paths whose recorded audio is the same recordi
 _Avoid_: duplicate set, duplicate cluster, duplicate album, duplicate chain
 
 **Duplicate Tracks**:
-The Duplicates left Tool tab's split tool: the left pane holds the scope selector (All folders or one Library Path), the manual Fingerprint Pass control and coverage line, and the Duplicate Group rows; the stage shows the selected group's title, match-evidence line and standard Track rows. Reached from the Duplicates tab; Escape returns to the previously active navigation tab without changing the pane's fold state. It shows verified groups only and offers no delete, move, ignore, or reveal action in v1. Not the **Duplicate** action, which copies a Custom Smart Playlist.
+The Duplicates left Tool tab's split tool: the left pane holds the scope selector (All folders or one Library Path), the search, sort and manual Fingerprint Pass controls, the coverage and settled-status lines, and the Duplicate Group rows; the stage shows the selected group's plain-language evidence, decision facts (formats, folders, size), a Keep-per-copy choice, a previewed move-to-Trash action, per-copy Reveal in folder and a Not a duplicate verb with undo/restore, plus the failed-fingerprint review. Reached from the Duplicates tab; Escape or the stage's Back control returns to the previously active navigation tab without changing the pane's fold state. It shows verified groups only; resolution is always explicit and never automatic. Not the **Duplicate** action, which copies a Custom Smart Playlist.
 _Avoid_: Duplicates view, Show Duplicates, duplicate page, duplicate checker, Tools menu
 
 **Clear analysis data**:

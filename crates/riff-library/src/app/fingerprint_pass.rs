@@ -160,6 +160,16 @@ pub struct FingerprintSelection {
     pub cancelled: bool,
 }
 
+/// Which half of a Fingerprint Pass the progress counts describe.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum FingerprintPhase {
+    /// Decoding Tracks into fingerprints.
+    #[default]
+    Fingerprinting,
+    /// Comparing stored fingerprints into verified duplicate edges.
+    Matching,
+}
+
 /// How a finished or interrupted Fingerprint Pass reports.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FingerprintPassReport {
@@ -319,6 +329,22 @@ impl FingerprintPass {
         &self,
         cancel: &CancelToken,
     ) -> Result<FingerprintSelection, StoreError> {
+        self.select_scoped(cancel, None, false)
+    }
+
+    /// Select one pass's work inside `scope`, checking the cancel token at
+    /// each Track boundary. With `retry_failed`, only current-version
+    /// `unreadable` rows are selected so the listener can retry the Tracks
+    /// that could not be decoded; otherwise the normal selection rules apply.
+    ///
+    /// # Errors
+    /// Propagates the store's listing or metadata reads.
+    pub fn select_scoped(
+        &self,
+        cancel: &CancelToken,
+        scope: Option<&Path>,
+        retry_failed: bool,
+    ) -> Result<FingerprintSelection, StoreError> {
         let rows = self.fingerprint_queries.all_fingerprint_metadata()?;
         let mut by_path: HashMap<&str, &FingerprintMetadata> = HashMap::with_capacity(rows.len());
         for row in &rows {
@@ -329,9 +355,21 @@ impl FingerprintPass {
             self.queries.as_ref(),
             self.root_availability.as_ref(),
             cancel,
-        );
+        )
+        .in_scope(scope.map(Path::to_path_buf));
         let plan = planner.plan(|id| {
             let row = by_path.get(id.0.as_str()).copied();
+            if retry_failed {
+                let failed = row.is_some_and(|row| {
+                    row.algorithm_version == self.algorithm_version
+                        && row.status == FingerprintStatus::Unreadable
+                });
+                return if failed {
+                    Eligibility::Target((id.clone(), TrackFingerprintNeed::Fingerprint))
+                } else {
+                    Eligibility::Skipped
+                };
+            }
             let need = match row {
                 None => TrackFingerprintNeed::Fingerprint,
                 Some(row) if row.algorithm_version != self.algorithm_version => {
@@ -375,8 +413,25 @@ impl FingerprintPass {
         budget: &WorkBudget,
         mut progress: impl FnMut(usize, usize),
     ) -> FingerprintPassReport {
+        self.run_scoped(cancel, budget, None, false, move |_, done, total| {
+            progress(done, total);
+        })
+    }
+
+    /// Run one pass inside `scope`, optionally retrying only the unreadable
+    /// rows, and report `(phase, done, total)` progress. A `None` scope is
+    /// the library-wide pass.
+    #[allow(clippy::too_many_lines)]
+    pub fn run_scoped(
+        &mut self,
+        cancel: &CancelToken,
+        budget: &WorkBudget,
+        scope: Option<&Path>,
+        retry_failed: bool,
+        mut progress: impl FnMut(FingerprintPhase, usize, usize),
+    ) -> FingerprintPassReport {
         let mut report = FingerprintPassReport::default();
-        let selection = match self.select_library_wide(cancel) {
+        let selection = match self.select_scoped(cancel, scope, retry_failed) {
             Ok(selection) => selection,
             Err(e) => {
                 report.fail(format!("failed to select Tracks for fingerprinting: {e}"));
@@ -391,9 +446,9 @@ impl FingerprintPass {
         }
 
         let total = selection.to_fingerprint.len();
-        progress(0, total);
+        progress(FingerprintPhase::Fingerprinting, 0, total);
         let algorithm_version = self.algorithm_version;
-        let (decode_done, decode_cancelled);
+        let decode_cancelled;
         {
             let fingerprinter = Arc::clone(&self.fingerprinter);
             let source_stamp = Arc::clone(&self.source_stamp);
@@ -424,7 +479,11 @@ impl FingerprintPass {
                         DecodeResult::Write(write) => {
                             state.batch.push(write);
                             state.done += 1;
-                            (state.progress)(state.done, state.total);
+                            (state.progress)(
+                                FingerprintPhase::Fingerprinting,
+                                state.done,
+                                state.total,
+                            );
                             if state.batch.len() >= FINGERPRINT_BATCH_SIZE {
                                 flush_batch(state.mutations, &mut state.batch, state.report);
                             }
@@ -439,7 +498,6 @@ impl FingerprintPass {
             // including on cancellation, where everything already settled
             // stays committed, matching the serial batch loop.
             flush_batch(state.mutations, &mut state.batch, state.report);
-            decode_done = state.done;
             decode_cancelled = run.cancelled;
         }
         if decode_cancelled {
@@ -474,7 +532,6 @@ impl FingerprintPass {
             report.match_pending += report.ready;
             return report;
         }
-        let decode_total = total;
         // Matching runs on the coordinator thread at the normal scheduling
         // class: background QoS applies only to dedicated scoped background
         // workers, never to a coordinator that also serves interactive work.
@@ -485,7 +542,7 @@ impl FingerprintPass {
             self.algorithm_version,
             cancel,
             &mut |match_done, match_total| {
-                progress(decode_done + match_done, decode_total + match_total);
+                progress(FingerprintPhase::Matching, match_done, match_total);
             },
         );
         drop(match_permit);
@@ -684,7 +741,7 @@ struct ExtractionState<'a> {
     batch: Vec<FingerprintWrite>,
     done: usize,
     total: usize,
-    progress: &'a mut dyn FnMut(usize, usize),
+    progress: &'a mut dyn FnMut(FingerprintPhase, usize, usize),
 }
 
 #[cfg(test)]
@@ -722,10 +779,19 @@ mod tests {
     fn library_of(ids: &[&str]) -> StubLibraryQueryStore {
         let all: Vec<String> = ids.iter().map(|id| (*id).to_string()).collect();
         let lookup = all.clone();
+        let tree = all.clone();
         StubLibraryQueryStore::new(move |id| {
             lookup.iter().any(|p| p == &id.0).then(|| track(&id.0))
         })
         .with_all_track_ids(move || all.iter().cloned().map(TrackId).collect())
+        .with_folder_tree_ids(move |root| {
+            let root = root.to_string_lossy();
+            tree.iter()
+                .filter(|id| id.starts_with(root.as_ref()))
+                .cloned()
+                .map(TrackId)
+                .collect()
+        })
     }
 
     fn row(
@@ -1971,6 +2037,88 @@ mod tests {
                 too_short: 1,
                 failed: 1,
             }
+        );
+    }
+
+    #[test]
+    fn scoped_selection_and_retry_failed_target_only_their_tracks() {
+        let ids = ["music-a/a.flac", "music-b/b.flac", "music-a/c.flac"];
+        let wired = wire(
+            &ids,
+            Vec::new(),
+            uniform_stamps(&ids),
+            FakeFingerprinter::new(),
+        );
+        let selection = wired
+            .pass
+            .select_scoped(&CancelToken::new(), Some(Path::new("music-a")), false)
+            .expect("scoped selection reads");
+        assert_eq!(
+            selection.to_fingerprint,
+            vec![
+                TrackId("music-a/a.flac".to_string()),
+                TrackId("music-a/c.flac".to_string())
+            ]
+        );
+
+        let rows = vec![
+            row(
+                "music-a/a.flac",
+                FingerprintStatus::Unreadable,
+                false,
+                TEST_VERSION,
+                default_stamp(),
+            ),
+            row(
+                "music-b/b.flac",
+                FingerprintStatus::Unreadable,
+                false,
+                TEST_VERSION,
+                default_stamp(),
+            ),
+            row(
+                "music-a/c.flac",
+                FingerprintStatus::Ready,
+                true,
+                TEST_VERSION,
+                default_stamp(),
+            ),
+        ];
+        let retry = wire(&ids, rows, uniform_stamps(&ids), FakeFingerprinter::new());
+        let retry_selection = retry
+            .pass
+            .select_scoped(&CancelToken::new(), Some(Path::new("music-a")), true)
+            .expect("retry selection reads");
+        assert_eq!(
+            retry_selection.to_fingerprint,
+            vec![TrackId("music-a/a.flac".to_string())],
+            "retry selects only the scope's unreadable current-version tracks"
+        );
+    }
+
+    #[test]
+    fn run_scoped_decodes_only_the_scope_and_reports_the_phase() {
+        let ids = ["music-a/a.flac", "music-b/b.flac"];
+        let mut wired = wire(
+            &ids,
+            Vec::new(),
+            uniform_stamps(&ids),
+            FakeFingerprinter::new(),
+        );
+        let mut phases = Vec::new();
+        let report = wired.pass.run_scoped(
+            &CancelToken::new(),
+            &serial_budget(),
+            Some(Path::new("music-a")),
+            false,
+            |phase, done, total| phases.push((phase, done, total)),
+        );
+        assert_eq!(report.fingerprinted, 1);
+        assert_eq!(wired.fingerprinter.calls(), vec!["music-a/a.flac"]);
+        assert_eq!(
+            phases.first().copied(),
+            Some((FingerprintPhase::Fingerprinting, 0, 1)),
+            "the pass opens in the Fingerprinting phase with the scope's total"
         );
     }
 

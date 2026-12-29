@@ -14,6 +14,7 @@ use nsh_core::Bounds;
 use nsh_core::element::{Signal, signal};
 use nsh_core::geometry::Points;
 use riff_backend::app::events::NoticePayload;
+use riff_backend::app::fingerprint_pass::FingerprintPhase;
 use riff_backend::app::state::TrackSort;
 use riff_backend::domain::messages::{CommonKey, DetailMessage, Message};
 use riff_backend::domain::{MatchableField, PlaylistId, Track, TrackId};
@@ -22,13 +23,17 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::model::{
-    AppearanceMode, CustomListRow, DuplicateView, FlaggedView, LeftTab, LibraryMemory,
-    LibraryPathView, LocateCandidateView, NavView, PlaybackView, PlaylistDetail,
+    AppearanceMode, CustomListRow, DuplicateSort, DuplicateView, FlaggedView, LeftTab,
+    LibraryMemory, LibraryPathView, LocateCandidateView, NavView, PlaybackView, PlaylistDetail,
     RelocationDraftView, RightTab, SettingsPage, SettingsSnapshot, SidebarView, SmartListDetail,
     SmartListSelection, StageKind, StageRows, TagDraft, TagEditTarget,
 };
 use crate::screens::smart_playlists::rules::{RuleProblem, SmartDraft};
 use riff_gui_theme::Palette;
+
+/// One group's ignored duplicate pairs, as the Duplicates pane's undo band
+/// carries them.
+pub type DuplicateIgnorePairs = Arc<[(TrackId, TrackId)]>;
 
 /// The relocation job currently in flight on the background relocation
 /// worker, so the Settings page can show `Preparing preview…`/`Relocating…`
@@ -489,8 +494,10 @@ pub struct UiState {
     pub cache_status: Signal<Option<String>>,
     pub pass_progress: Signal<(usize, usize)>,
     pub pass_status: Signal<Option<String>>,
-    /// The Fingerprint Pass's decode progress and settled status line.
+    /// The Fingerprint Pass's decode progress, current phase and settled
+    /// status line.
     pub fingerprint_progress: Signal<(usize, usize)>,
+    pub fingerprint_phase: Signal<FingerprintPhase>,
     pub fingerprint_status: Signal<Option<String>>,
     /// Whether the Fingerprint Pass worker is currently running.
     pub fingerprint_running: Signal<bool>,
@@ -503,9 +510,34 @@ pub struct UiState {
     /// registered Library Path. The pump and the stage's immediate refresh
     /// read it to choose the projection scope.
     pub duplicate_scope: Signal<Option<PathBuf>>,
-    /// The selected Duplicate Group's index in the projection's group list,
-    /// clamped by the pump when the list shrinks.
-    pub duplicate_selected: Signal<usize>,
+    /// The selected Duplicate Group's key (its first Track's id). Stable
+    /// across filtering, sorting and projection refreshes.
+    pub duplicate_selected: Signal<Option<String>>,
+    /// The pane's search needle over group title, artist and copy paths.
+    pub duplicate_search: Signal<String>,
+    /// The pane's group ordering.
+    pub duplicate_sort: Signal<DuplicateSort>,
+    /// The visible group indices after search, sort and the ignored filter,
+    /// in display order. The pane list and the keyboard traversal both read
+    /// it, so the row a gesture names and the row the list draws agree.
+    pub duplicate_order: Signal<Arc<[usize]>>,
+    /// Whether ignored groups are shown alongside the active ones.
+    pub duplicate_show_ignored: Signal<bool>,
+    /// The copy the listener picked to keep, in the selected group.
+    pub duplicate_keep: Signal<Option<TrackId>>,
+    /// The copies checked for a bulk action in the selected group.
+    pub duplicate_checked: Signal<Arc<[TrackId]>>,
+    /// Whether the stage shows the failed-fingerprint list instead of the
+    /// selected group.
+    pub duplicate_failures_open: Signal<bool>,
+    /// The ignored pairs a just-ignored group can restore with one press.
+    pub duplicate_ignore_undo: Signal<Option<DuplicateIgnorePairs>>,
+    /// The complete-coverage re-check confirmation for the Duplicates pane.
+    pub duplicate_recheck_confirm: Signal<bool>,
+    /// The complete-coverage re-check confirmation for the Settings card.
+    pub settings_recheck_confirm: Signal<bool>,
+    /// One stored Track count per registered root, for the scope selector.
+    pub duplicate_scope_counts: Signal<Arc<[(PathBuf, usize)]>>,
     /// The navigation tab an Escape from the Duplicates tool returns to.
     /// Session state only; Library when the tool was restored directly.
     pub duplicate_return_tab: Signal<LeftTab>,
@@ -631,13 +663,25 @@ impl UiState {
             pass_progress: signal((0, 0)),
             pass_status: signal(None),
             fingerprint_progress: signal((0, 0)),
+            fingerprint_phase: signal(FingerprintPhase::default()),
             fingerprint_status: signal(None),
             fingerprint_running: signal(false),
             fidelity_progress: signal((0, 0)),
             fidelity_status: signal(None),
             fidelity_force: signal(false),
             duplicate_scope: signal(None),
-            duplicate_selected: signal(0),
+            duplicate_selected: signal(None),
+            duplicate_search: signal(String::new()),
+            duplicate_sort: signal(DuplicateSort::default()),
+            duplicate_order: signal(Arc::from([])),
+            duplicate_show_ignored: signal(false),
+            duplicate_keep: signal(None),
+            duplicate_checked: signal(Arc::from([])),
+            duplicate_failures_open: signal(false),
+            duplicate_ignore_undo: signal(None),
+            duplicate_recheck_confirm: signal(false),
+            settings_recheck_confirm: signal(false),
+            duplicate_scope_counts: signal(Arc::from([])),
             duplicate_return_tab: signal(LeftTab::default()),
             settings_return_tab: signal(LeftTab::default()),
             duplicates: signal(DuplicateView::default()),

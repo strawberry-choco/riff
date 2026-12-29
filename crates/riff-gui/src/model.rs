@@ -19,7 +19,9 @@ use riff_backend::app::store::{
     FidelityCoverage, LibraryPathKind, RelocationCollision, SortDirection,
 };
 use riff_backend::app::traits::{ReplayGainTags, TagEdit};
-use riff_backend::app::views::{DuplicateCoverage, DuplicateGroupView, SessionViews};
+use riff_backend::app::views::{
+    DuplicateCoverage, DuplicateFailureView, DuplicateGroupView, SessionViews,
+};
 use riff_backend::domain::messages::{CommonKey, Key, ModelKey, SettingsKey, TextOrKey};
 use riff_backend::domain::{Album, PlaylistId, SmartPlaylistKind, Track, TrackId};
 
@@ -987,18 +989,22 @@ impl PartialEq for SmartListDetail {
 }
 
 /// The Duplicate Tracks projection as the pump last read it: the verified
-/// groups in the selected scope and that scope's coverage. Equality is the
-/// `Arc`'s pointer identity (a refetched group list means fresh `Track`
-/// rows) plus the coverage counters, mirroring [`PlaybackView`].
+/// groups in the selected scope, that scope's coverage and the Tracks whose
+/// fingerprint read failed. Equality is the `Arc`s' pointer identity (a
+/// refetched list means fresh `Track` rows) plus the coverage counters,
+/// mirroring [`PlaybackView`].
 #[derive(Debug, Clone)]
 pub struct DuplicateView {
     pub groups: Arc<[DuplicateGroupView]>,
     pub coverage: DuplicateCoverage,
+    pub failures: Arc<[DuplicateFailureView]>,
 }
 
 impl PartialEq for DuplicateView {
     fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.groups, &other.groups) && self.coverage == other.coverage
+        Arc::ptr_eq(&self.groups, &other.groups)
+            && self.coverage == other.coverage
+            && Arc::ptr_eq(&self.failures, &other.failures)
     }
 }
 
@@ -1007,8 +1013,24 @@ impl Default for DuplicateView {
         Self {
             groups: Arc::from([]),
             coverage: DuplicateCoverage::default(),
+            failures: Arc::from([]),
         }
     }
+}
+
+/// The Duplicate Group ordering the pane's sort control selects. The default
+/// is the projection's stable path order.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum DuplicateSort {
+    /// File path, the projection's own order.
+    #[default]
+    Path,
+    /// Most Tracks in the group first.
+    Tracks,
+    /// Most reclaimable bytes first.
+    Wasted,
+    /// Lowest matcher confidence first.
+    Confidence,
 }
 
 /// The Flagged Tracks review's header facts as the last read left them: the

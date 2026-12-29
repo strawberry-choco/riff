@@ -191,17 +191,11 @@ pub(crate) fn shape(state: &UiState) -> Shape {
                 _ => Vec::new(),
             },
             LeftTab::Duplicates => {
-                let view = state.duplicates.get();
-                let len = view.groups.len();
-                if len == 0 {
-                    Vec::new()
+                if state.duplicate_failures_open.get() {
+                    vec![state.duplicates.get().failures.len()]
                 } else {
-                    let selected = state.duplicate_selected.get().min(len - 1);
-                    vec![
-                        view.groups
-                            .get(selected)
-                            .map_or(0, |group| group.tracks.len()),
-                    ]
+                    crate::screens::duplicate_tracks::selected_group(state)
+                        .map_or_else(Vec::new, |group| vec![group.copies.len()])
                 }
             }
             LeftTab::Flagged => vec![state.flagged.get().coverage.flagged],

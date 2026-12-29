@@ -4,6 +4,7 @@
 //! OS notifications are settled by the pump through [`notifications::notify`].
 
 pub mod dev_env;
+pub mod duplicate_files;
 pub mod library_paths;
 pub mod notifications;
 pub mod tray;

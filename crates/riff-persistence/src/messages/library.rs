@@ -120,27 +120,119 @@ key_enum! {
 
         /// The Duplicates pass action when no analysis ran yet.
         FindDuplicates => "library.duplicates.find",
+        /// The scoped Duplicates pass action when no analysis ran yet.
+        FindDuplicatesScoped => "library.duplicates.find_scoped",
         /// The Duplicates pass action when analysis is incomplete.
         AnalyzeRemaining => "library.duplicates.analyze_remaining",
+        /// The scoped Duplicates pass action when analysis is incomplete.
+        AnalyzeRemainingScoped => "library.duplicates.analyze_remaining_scoped",
+        /// The Duplicates pass action when coverage is complete.
+        RecheckDuplicates => "library.duplicates.recheck",
+        /// The complete-coverage re-check confirmation question.
+        RecheckConfirm => "library.duplicates.recheck_confirm",
+        /// The re-check confirmation's action.
+        RecheckAction => "library.duplicates.recheck_action",
         /// The Duplicates coverage line template; every fact is a counted
         /// fragment or number.
         CoverageDuplicateLine => "library.duplicates.coverage_line",
         /// A counted `pending` coverage fragment.
         @plural DuplicatePendingCount => "library.duplicates.pending",
-        /// The duplicate group evidence line template.
+        /// The plain-language evidence line for one verified group.
+        @plural DuplicateEvidence => "library.duplicates.evidence_same_recording",
+        /// The matcher confidence and overlap tooltip template.
         MatchEvidence => "library.duplicates.evidence",
-        /// The Duplicate groups tablist label.
+        /// The Duplicate groups listbox label.
         DuplicateGroups => "library.duplicates.groups",
         /// The fallback Duplicate group row label.
         DuplicateGroup => "library.duplicates.group",
         /// The Duplicate group row's composed accessible label.
         DuplicateGroupLabel => "library.duplicates.group_label",
-        /// The copy count shown on a duplicate group row.
-        @plural CopyCount => "library.duplicates.copy_count",
+        /// The Track count shown on a duplicate group row.
+        @plural DuplicateTrackCount => "library.duplicates.track_count",
         /// The All folders scope choice.
         AllFolders => "library.duplicates.all_folders",
         /// The Duplicates scope selector's accessible label.
         Scope => "library.duplicates.scope",
+        /// A scope item's label with its stored Track count.
+        DuplicateScopeOption => "library.duplicates.scope_option",
+        /// The Duplicates search field's placeholder.
+        DuplicateSearchPlaceholder => "library.duplicates.search_placeholder",
+        /// The Duplicates sort control's accessible label.
+        DuplicateSort => "library.duplicates.sort",
+        /// The path sort option.
+        DuplicateSortPath => "library.duplicates.sort_path",
+        /// The Track-count sort option.
+        DuplicateSortTracks => "library.duplicates.sort_tracks",
+        /// The wasted-space sort option.
+        DuplicateSortWasted => "library.duplicates.sort_wasted",
+        /// The confidence sort option.
+        DuplicateSortConfidence => "library.duplicates.sort_confidence",
+        /// The unfiltered group count.
+        @plural DuplicateGroupCount => "library.duplicates.group_count",
+        /// The filtered group count; `shown` and `total` are numbers.
+        DuplicateGroupCountFiltered => "library.duplicates.group_count_filtered",
+        /// A group row's facts line; formats, folders and size are fragments.
+        DuplicateGroupFacts => "library.duplicates.group_facts",
+        /// A counted folder-count fragment.
+        @plural DuplicateFolderCount => "library.duplicates.folder_count",
+        /// The show-ignored toggle.
+        DuplicateShowIgnored => "library.duplicates.show_ignored",
+        /// The hide-ignored toggle.
+        DuplicateHideIgnored => "library.duplicates.hide_ignored",
+        /// The ignored tag on a restored group row.
+        DuplicateIgnoredTag => "library.duplicates.ignored",
+        /// The per-copy Keep control.
+        DuplicateKeepThisCopy => "library.duplicates.keep_this_copy",
+        /// The per-copy Keeping state.
+        DuplicateKeeping => "library.duplicates.keeping",
+        /// The move-to-Trash action.
+        DuplicateMoveToTrash => "library.duplicates.move_to_trash",
+        /// The keep-and-trash confirmation question; `keep` is a file name
+        /// and `count` is counted.
+        @plural DuplicateTrashConfirm => "library.duplicates.trash_confirm",
+        /// The checked-copies trash confirmation; `count` is counted.
+        @plural DuplicateTrashCheckedConfirm => "library.duplicates.trash_checked_confirm",
+        /// The checked-copy count.
+        @plural DuplicateCheckedCount => "library.duplicates.checked_count",
+        /// The move-checked-to-Trash action.
+        DuplicateMoveChecked => "library.duplicates.move_checked",
+        /// The clear-checked action.
+        DuplicateClearChecked => "library.duplicates.clear_checked",
+        /// The select-one-copy checkbox's accessible label; `title` is the
+        /// copy's display title.
+        DuplicateSelectCopy => "library.duplicates.select_copy",
+        /// The ignore-group action.
+        DuplicateIgnoreGroup => "library.duplicates.ignore_group",
+        /// The ignored-group status sentence.
+        DuplicateIgnoredNotice => "library.duplicates.ignored_notice",
+        /// The undo action.
+        DuplicateUndo => "library.duplicates.undo",
+        /// The restore-ignored-group action.
+        DuplicateRestoreGroup => "library.duplicates.restore_group",
+        /// The failed-read stage title; `count` is counted.
+        @plural DuplicateFailedTitle => "library.duplicates.failed_title",
+        /// The failed-read stage hint.
+        DuplicateFailedHint => "library.duplicates.failed_hint",
+        /// The retry-failed action.
+        DuplicateRetryFailed => "library.duplicates.retry_failed",
+        /// One failed row's label; `path` and `reason` are listed.
+        DuplicateFailedRow => "library.duplicates.failed_row",
+        /// The fallback reason when the adapter stored none.
+        DuplicateFailedNoReason => "library.duplicates.failed_no_reason",
+        /// The back-to-groups control.
+        DuplicateBackToGroups => "library.duplicates.back_to_groups",
+        /// The filtered-empty title; `query` is the search needle.
+        DuplicateNoSearchMatch => "library.duplicates.no_search_match",
+        /// The filtered-empty hint.
+        DuplicateNoSearchMatchHint => "library.duplicates.no_search_hint",
+        /// The clear-search action.
+        DuplicateClearSearch => "library.duplicates.clear_search",
+        /// The Fingerprinting phase label.
+        DuplicatePhaseFingerprinting => "library.duplicates.phase_fingerprinting",
+        /// The Matching phase label.
+        DuplicatePhaseMatching => "library.duplicates.phase_matching",
+        /// The pass progress count; `done` and `total` are numbers.
+        DuplicatePassProgress => "library.duplicates.pass_progress",
         /// The Duplicates stage title when no group is selected.
         NoGroupSelected => "library.duplicates.no_group_selected_title",
         /// The Duplicates stage hint when no group is selected.

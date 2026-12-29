@@ -23,7 +23,7 @@ use nsh_testing::Headless;
 use riff_backend::app::MutexExt;
 use riff_backend::app::errors::StoreError;
 use riff_backend::app::events::BackendEvents;
-use riff_backend::app::fingerprint_pass::FingerprintPassReport;
+use riff_backend::app::fingerprint_pass::{FingerprintPassReport, FingerprintPhase};
 use riff_backend::app::fingerprint_service::{ClearReport, FingerprintCommand, Fingerprints};
 use riff_backend::app::preferences::Preferences;
 use riff_backend::app::state::{LibrarySession, PlaybackSession};
@@ -53,6 +53,7 @@ struct DupFingerprints {
     cancelled: Arc<AtomicUsize>,
     running: Arc<AtomicBool>,
     progress: Arc<Mutex<(usize, usize)>>,
+    phase: Arc<Mutex<FingerprintPhase>>,
     reports: Arc<Mutex<Vec<FingerprintPassReport>>>,
     clears: Arc<Mutex<Vec<ClearReport>>>,
 }
@@ -91,6 +92,9 @@ impl Fingerprints for DupFingerprints {
     }
     fn poll_progress(&self) -> (usize, usize) {
         *self.progress.lock_or_recover()
+    }
+    fn poll_phase(&self) -> FingerprintPhase {
+        *self.phase.lock_or_recover()
     }
 }
 
@@ -317,6 +321,23 @@ impl DupScenario {
             metadata.push(meta(&t.id, FingerprintStatus::Ready, true));
         }
         metadata.push(meta(&failed.id, FingerprintStatus::Unreadable, false));
+        for row in &mut metadata {
+            row.source_len = match row.path.0.as_str() {
+                "/music-a/copies/one.flac" => 1000,
+                "/music-a/transcodes/one.mp3" => 100,
+                "/music-a/transcodes/one.aac" => 100,
+                "/music-b/other/one.ogg" => 500,
+                "/music-a/cross/track.flac" => 600,
+                "/music-b/cross/track.mp3" => 100,
+                _ => 1,
+            };
+        }
+        if let Some(failed_row) = metadata
+            .iter_mut()
+            .find(|row| row.status == FingerprintStatus::Unreadable)
+        {
+            failed_row.error = Some("truncated frame".to_owned());
+        }
         let edges = vec![
             edge(&a1.id, &a2.id, 0.9, 0.8),
             edge(&a1.id, &a3.id, 0.85, 0.75),
@@ -419,6 +440,8 @@ pub(crate) fn DuplicateProbeApp() -> impl IntoElement {
         .iter()
         .map(|t| (t.id.clone(), t.clone()))
         .collect();
+    let ignored_pairs: Arc<Mutex<Vec<(TrackId, TrackId)>>> = Arc::new(Mutex::new(Vec::new()));
+    let library_generation = StoreGeneration::new();
     let queries = MockLibraryQueryStore {
         library: library_map,
         flat: scenario.tracks.clone(),
@@ -429,6 +452,12 @@ pub(crate) fn DuplicateProbeApp() -> impl IntoElement {
             genres: 0,
         },
         folder_tree_ids_by_root: scenario.root_ids.clone(),
+        folder_track_counts: HashMap::from([
+            (PathBuf::from(ROOT_A), 5),
+            (PathBuf::from(ROOT_B), 3),
+        ]),
+        duplicate_ignores: Arc::clone(&ignored_pairs),
+        generation: library_generation.clone(),
         ..MockLibraryQueryStore::default()
     };
     let shared_fingerprints =
@@ -441,7 +470,11 @@ pub(crate) fn DuplicateProbeApp() -> impl IntoElement {
     );
 
     let fingerprints = scenario.fingerprints.clone();
-    let mutations = scenario.mutations.clone();
+    let mutations = scenario
+        .mutations
+        .clone()
+        .sharing_duplicate_ignores(Arc::clone(&ignored_pairs))
+        .sharing_generation(library_generation);
     let runtime = mock_runtime(MockRuntime {
         playback,
         library: Arc::clone(&library),
@@ -464,6 +497,12 @@ pub(crate) fn DuplicateProbeApp() -> impl IntoElement {
     let cancelled_out = cancelled_line;
     let favorites_line = signal(String::new());
     let favorites_out = favorites_line;
+    let ignored_line = signal(String::new());
+    let ignored_out = ignored_line;
+    let restored_line = signal(String::new());
+    let restored_out = restored_line;
+    let removed_tracks_line = signal(String::new());
+    let removed_tracks_out = removed_tracks_line;
     let progress_line = signal(String::new());
     let progress_out = progress_line;
     let open_line = signal(String::new());
@@ -477,6 +516,7 @@ pub(crate) fn DuplicateProbeApp() -> impl IntoElement {
     let fp_cancel = scenario.fingerprints.clone();
     let fp_running = scenario.fingerprints.clone();
     let fp_progress = scenario.fingerprints.clone();
+    let fp_phase = scenario.fingerprints.clone();
     let fp_read = scenario.fingerprints.clone();
     let fp_clear = scenario.fingerprints.clone();
     let fp_report = scenario.fingerprints.clone();
@@ -486,6 +526,9 @@ pub(crate) fn DuplicateProbeApp() -> impl IntoElement {
     let clear_store = shared_fingerprints.clone();
     let mutate_store = shared_fingerprints;
     let mutation_fav = scenario.mutations.clone();
+    let mutation_ignored = mutations.clone();
+    let mutation_restored = mutations.clone();
+    let mutation_removed = mutations.clone();
 
     view()
         .flex_1()
@@ -513,6 +556,14 @@ pub(crate) fn DuplicateProbeApp() -> impl IntoElement {
                         .test_id("dup-serve-progress")
                         .on_press(move || *fp_progress.progress.lock_or_recover() = (3, 8))
                         .child(text("serve progress")),
+                )
+                .child(
+                    button()
+                        .test_id("dup-serve-matching")
+                        .on_press(move || {
+                            *fp_phase.phase.lock_or_recover() = FingerprintPhase::Matching;
+                        })
+                        .child(text("serve matching")),
                 )
                 .child(
                     button()
@@ -582,6 +633,17 @@ pub(crate) fn DuplicateProbeApp() -> impl IntoElement {
                             let submitted = fp_last_submit.submitted.lock_or_recover();
                             let line = match submitted.last() {
                                 Some(FingerprintCommand::RunPass) => "last command pass".to_owned(),
+                                Some(FingerprintCommand::RunPassScoped {
+                                    scope,
+                                    retry_failed,
+                                }) => format!(
+                                    "last command scoped {} {}",
+                                    scope.as_ref().map_or_else(
+                                        || "all".to_owned(),
+                                        |path| path.display().to_string()
+                                    ),
+                                    retry_failed
+                                ),
                                 Some(FingerprintCommand::ClearAnalysis { root }) => {
                                     format!("last command clear {}", root.display())
                                 }
@@ -626,13 +688,51 @@ pub(crate) fn DuplicateProbeApp() -> impl IntoElement {
                 )
                 .child(
                     button()
+                        .test_id("dup-read-ignored")
+                        .on_press(move || {
+                            let ignored = mutation_ignored.ignored_pairs().len();
+                            ignored_out.set(format!("dup ignored {ignored}"));
+                        })
+                        .child(text("read ignored")),
+                )
+                .child(
+                    button()
+                        .test_id("dup-read-restored")
+                        .on_press(move || {
+                            let restored = mutation_restored.restored_pairs().len();
+                            restored_out.set(format!("dup restored {restored}"));
+                        })
+                        .child(text("read restored")),
+                )
+                .child(
+                    button()
+                        .test_id("dup-read-removed-tracks")
+                        .on_press(move || {
+                            let removed = mutation_removed.removed_tracks().len();
+                            removed_tracks_out.set(format!("dup removed tracks {removed}"));
+                        })
+                        .child(text("read removed tracks")),
+                )
+                .child(
+                    button()
                         .test_id("dup-read-open")
                         .on_press(move || {
                             open_out.set(format!(
                                 "dup open {} selected {} scope {}",
                                 state.left_tab.get_untracked().label()
                                     == riff_backend::domain::messages::ModelKey::TabDuplicates,
-                                state.duplicate_selected.get_untracked(),
+                                state
+                                    .duplicate_selected
+                                    .get_untracked()
+                                    .and_then(|key| {
+                                        state
+                                            .duplicates
+                                            .get_untracked()
+                                            .groups
+                                            .iter()
+                                            .position(|group| group.key == key)
+                                    })
+                                    .map_or_else(|| "none".to_owned(), |index| index.to_string()),
                                 state
                                     .duplicate_scope
                                     .get_untracked()
@@ -648,7 +748,18 @@ pub(crate) fn DuplicateProbeApp() -> impl IntoElement {
                             projected_out.set(format!(
                                 "dup projected {} selected {}",
                                 state.duplicates.get_untracked().groups.len(),
-                                state.duplicate_selected.get_untracked()
+                                state
+                                    .duplicate_selected
+                                    .get_untracked()
+                                    .and_then(|key| {
+                                        state
+                                            .duplicates
+                                            .get_untracked()
+                                            .groups
+                                            .iter()
+                                            .position(|group| group.key == key)
+                                    })
+                                    .map_or_else(|| "none".to_owned(), |index| index.to_string())
                             ));
                         })
                         .child(text("read projected")),
@@ -676,6 +787,21 @@ pub(crate) fn DuplicateProbeApp() -> impl IntoElement {
         .child(
             text(move || favorites_line.get())
                 .test_id("dup-favorites")
+                .into_element(),
+        )
+        .child(
+            text(move || ignored_line.get())
+                .test_id("dup-ignored")
+                .into_element(),
+        )
+        .child(
+            text(move || restored_line.get())
+                .test_id("dup-restored")
+                .into_element(),
+        )
+        .child(
+            text(move || removed_tracks_line.get())
+                .test_id("dup-removed-tracks")
                 .into_element(),
         )
         .child(
@@ -758,21 +884,21 @@ fn the_duplicates_tab_opens_the_split_pane_and_stage_with_no_tools_or_back() {
         .unwrap();
     app.wait_for("id:duplicates-pane >> id:duplicate-groups >> id:duplicate-group")
         .unwrap();
-    app.wait_for("role:tablist[Duplicate groups]")
+    app.wait_for("role:listbox[Duplicate groups]")
         .expect("the Duplicates pane exposes a Tablist");
     assert_eq!(
         app.screen()
-            .count("id:duplicates-pane >> role:tab")
+            .count("id:duplicates-pane >> role:option")
             .unwrap(),
         3,
-        "every Duplicate Group row is a Tab"
+        "every Duplicate Group row is an Option"
     );
     assert!(
         app.screen()
             .accessibility_state("id:duplicate-group >> nth=0")
             .unwrap()
             .selected,
-        "the selected Duplicate Group carries its Tab selected state"
+        "the selected Duplicate Group carries its Option selected state"
     );
     app.wait_for("id:duplicate-stage >> id:duplicate-group-heading")
         .unwrap();
@@ -782,9 +908,14 @@ fn the_duplicates_tab_opens_the_split_pane_and_stage_with_no_tools_or_back() {
     );
     app.wait_for("id:duplicate-stage >> id:duplicate-evidence")
         .unwrap();
-    app.wait_for("id:duplicate-stage >> id:duplicate-tracks >> id:track-row")
+    app.wait_for("id:duplicate-stage >> id:duplicate-tracks >> id:duplicate-copy")
         .unwrap();
-    assert_eq!(app.screen().count("id:duplicate-back").unwrap_or(0), 0);
+    assert_eq!(app.screen().count("id:duplicate-back").unwrap_or(0), 1);
+    assert_eq!(app.screen().count("id:duplicate-copy-reveal").unwrap(), 3);
+    assert!(
+        !app.screen().texts().join("").contains('\u{25be}'),
+        "the scope chip draws a Lucide chevron, not a text glyph"
+    );
     assert_eq!(app.screen().count("id:duplicate-title").unwrap_or(0), 0);
     assert_eq!(
         app.screen()
@@ -836,11 +967,16 @@ fn the_duplicates_tab_opens_the_split_pane_and_stage_with_no_tools_or_back() {
     );
     let group = bounds("duplicate-group");
     assert_eq!(group.size.height.0, 44.0, "group rows are 44 px");
+    let back = bounds("duplicate-back");
     let heading = bounds("duplicate-group-heading");
     let content = bounds("duplicate-content");
     assert!(
-        (heading.origin.x.0 - (content.origin.x.0 + 12.0)).abs() < 1.0,
-        "the stage keeps its 12 px padding"
+        (back.origin.x.0 - (content.origin.x.0 + 12.0)).abs() < 1.0,
+        "the stage keeps its 12 px padding before the Back control"
+    );
+    assert!(
+        heading.origin.x.0 > back.origin.x.0,
+        "the Back control precedes the group heading"
     );
 }
 
@@ -853,11 +989,12 @@ fn the_split_view_remembers_the_selected_group_and_escape_returns_the_previous_t
     // Groups render; the first is selected and its Tracks are shown.
     app.wait_for("id:duplicates-pane >> id:duplicate-groups >> id:duplicate-group")
         .unwrap();
-    app.wait_for("id:duplicate-tracks >> id:track-row").unwrap();
+    app.wait_for("id:duplicate-tracks >> id:duplicate-copy")
+        .unwrap();
     app.wait_for("id:duplicate-group >> text:Same Song")
         .unwrap();
-    app.wait_for("id:duplicate-group >> text:3 copies").unwrap();
-    app.wait_for("id:duplicate-group >> text:2 copies").unwrap();
+    app.wait_for("id:duplicate-group >> text:3 tracks").unwrap();
+    app.wait_for("id:duplicate-group >> text:2 tracks").unwrap();
 
     // The group row carries the selection band and the evidence line.
     let first = app
@@ -868,22 +1005,23 @@ fn the_split_view_remembers_the_selected_group_and_escape_returns_the_previous_t
         first.is_some_and(|style| style.background_color.is_some()),
         "the first group is selected by default"
     );
-    app.wait_for("text:/Match confidence 85% . overlap 75%/")
+    app.wait_for("text:/These 3 tracks contain the same recording/")
         .unwrap();
 
     // Track rows show path, format and duration, and carry the standard
     // heart control.
-    app.wait_for("id:duplicate-tracks >> id:row-path").unwrap();
-    app.wait_for("id:duplicate-tracks >> text:FLAC").unwrap();
-    app.wait_for("id:duplicate-tracks >> id:row-duration")
+    app.wait_for("id:duplicate-tracks >> id:duplicate-copy-path")
         .unwrap();
-    app.wait_for("id:duplicate-tracks >> id:row-favorite")
+    app.wait_for("id:duplicate-tracks >> text:FLAC").unwrap();
+    app.wait_for("id:duplicate-tracks >> id:duplicate-copy-duration")
+        .unwrap();
+    app.wait_for("id:duplicate-tracks >> id:duplicate-copy-favorite")
         .unwrap();
 
     // Selecting the third group swaps the stage to the cross-root pair,
     // whose evidence is the strongest in the fixture.
     app.press("id:duplicate-group >> nth=2").unwrap();
-    app.wait_for("id:duplicate-stage >> text:/Match confidence 95% . overlap 90%/")
+    app.wait_for("id:duplicate-stage >> text:/These 2 tracks contain the same recording/")
         .unwrap();
     app.wait_for("id:duplicate-tracks >> text:Cross Root")
         .unwrap();
@@ -903,7 +1041,7 @@ fn the_split_view_remembers_the_selected_group_and_escape_returns_the_previous_t
     // Re-entering Duplicates restores the remembered group.
     app.press("id:rail-tab-duplicates").unwrap();
     app.wait_for("id:duplicate-stage").unwrap();
-    app.wait_for("id:duplicate-stage >> text:/Match confidence 95% . overlap 90%/")
+    app.wait_for("id:duplicate-stage >> text:/These 2 tracks contain the same recording/")
         .expect("the Duplicates tab remembers its selected group");
     assert_eq!(app.screen().count("id:duplicate-group").unwrap(), 3);
 
@@ -920,7 +1058,7 @@ fn the_split_view_remembers_the_selected_group_and_escape_returns_the_previous_t
     // tab that opened Duplicates (Playlists).
     app.press("id:rail-tab-duplicates").unwrap();
     app.wait_for("id:duplicates-pane").unwrap();
-    app.wait_for("id:duplicate-stage >> text:/Match confidence 95% . overlap 90%/")
+    app.wait_for("id:duplicate-stage >> text:/These 2 tracks contain the same recording/")
         .expect("the remembered group survives leaving and returning");
     app.press("id:rail-tab-duplicates").unwrap();
     app.wait_for_gone("id:duplicates-pane", Duration::from_secs(2))
@@ -937,14 +1075,16 @@ fn the_split_view_remembers_the_selected_group_and_escape_returns_the_previous_t
 }
 
 #[test]
-fn the_scope_selector_filters_groups_and_coverage_and_the_pass_stays_library_wide() {
+fn the_scope_selector_filters_groups_and_coverage_and_scopes_the_pass() {
     let mut app = Headless::start(desktop()).unwrap();
     open_duplicate_view(&mut app);
 
     // All folders: coverage is 8 total, 6 analyzed, 1 pending (pending
     // fingerprint), 1 failed; the failed row is the unreadable one.
-    app.wait_for("text:/Analyzed 6 of 8 . 1 pending . 1 failed/")
-        .unwrap();
+    app.wait_for(
+        "text:/Analyzed 6 of 8 tracks . 1 waiting for fingerprinting . 1 could not be decoded/",
+    )
+    .unwrap();
     assert_eq!(app.screen().count("id:duplicate-group").unwrap(), 3);
 
     // Switch to /music-a: the cross-root group disappears (every Track must
@@ -953,17 +1093,22 @@ fn the_scope_selector_filters_groups_and_coverage_and_the_pass_stays_library_wid
     // failed).
     app.press("id:duplicate-scope").unwrap();
     app.press("role:option[/music-a/]").unwrap();
-    app.wait_for("text:/Analyzed 4 of 5 . 1 pending . 0 failed/")
-        .unwrap();
+    app.wait_for(
+        "text:/Analyzed 4 of 5 tracks . 1 waiting for fingerprinting . 0 could not be decoded/",
+    )
+    .unwrap();
     assert_eq!(app.screen().count("id:duplicate-group").unwrap(), 1);
-    app.wait_for("id:duplicate-group >> text:3 copies").unwrap();
+    app.wait_for("id:duplicate-group >> text:3 tracks").unwrap();
     app.wait_for("id:duplicate-groups >> text:Same Song")
         .unwrap();
 
-    // The pass control still runs the library-wide pass: one RunPass.
+    // The pass control runs the selected scope: one scoped pass for /music-a.
     app.press("id:duplicate-pass").unwrap();
     app.press("id:dup-read-submitted").unwrap();
     app.wait_for("text:dup submitted 1").unwrap();
+    app.press("id:dup-read-last-submit").unwrap();
+    app.wait_for("text:last command scoped /music-a false")
+        .unwrap();
 
     // The Settings → Library card stays library-wide even while the
     // Duplicates tab remembers a path scope; closing Settings restores the
@@ -971,14 +1116,16 @@ fn the_scope_selector_filters_groups_and_coverage_and_the_pass_stays_library_wid
     app.press("id:rail-tab-settings").unwrap();
     app.wait_for("id:settings-library").unwrap();
     app.wait_for("id:settings-library-duplicates").unwrap();
-    app.wait_for("id:settings-library-duplicates >> text:/Analyzed 6 of 8 . 1 pending . 1 failed/")
+    app.wait_for("id:settings-library-duplicates >> text:/Analyzed 6 of 8 tracks . 1 waiting for fingerprinting . 1 could not be decoded/")
         .unwrap();
     app.press_key("escape").unwrap();
     app.wait_for_gone("id:settings", Duration::from_secs(2))
         .unwrap();
     app.wait_for("id:duplicate-stage").unwrap();
-    app.wait_for("text:/Analyzed 4 of 5 . 1 pending . 0 failed/")
-        .unwrap();
+    app.wait_for(
+        "text:/Analyzed 4 of 5 tracks . 1 waiting for fingerprinting . 0 could not be decoded/",
+    )
+    .unwrap();
 
     // Leaving and returning keeps the chosen scope and paints its scoped
     // projection immediately.
@@ -988,8 +1135,10 @@ fn the_scope_selector_filters_groups_and_coverage_and_the_pass_stays_library_wid
     app.wait_for("id:track-list").unwrap();
     app.press("id:rail-tab-duplicates").unwrap();
     app.wait_for("id:duplicate-stage").unwrap();
-    app.wait_for("text:/Analyzed 4 of 5 . 1 pending . 0 failed/")
-        .unwrap();
+    app.wait_for(
+        "text:/Analyzed 4 of 5 tracks . 1 waiting for fingerprinting . 0 could not be decoded/",
+    )
+    .unwrap();
     assert_eq!(app.screen().count("id:duplicate-group").unwrap(), 1);
 
     // Switch to /music-b: only the two-copy cross-root group is excluded and
@@ -999,14 +1148,18 @@ fn the_scope_selector_filters_groups_and_coverage_and_the_pass_stays_library_wid
     app.wait_for("text:No duplicates in this folder").unwrap();
     app.wait_for("text:/Groups spanning multiple folders appear under All folders/")
         .unwrap();
-    app.wait_for("text:/Analyzed 2 of 3 . 0 pending . 1 failed/")
-        .unwrap();
+    app.wait_for(
+        "text:/Analyzed 2 of 3 tracks . 0 waiting for fingerprinting . 1 could not be decoded/",
+    )
+    .unwrap();
 
     // Back to All folders restores both groups.
     app.press("id:duplicate-scope").unwrap();
     app.press("role:option[All folders]").unwrap();
-    app.wait_for("text:/Analyzed 6 of 8 . 1 pending . 1 failed/")
-        .unwrap();
+    app.wait_for(
+        "text:/Analyzed 6 of 8 tracks . 1 waiting for fingerprinting . 1 could not be decoded/",
+    )
+    .unwrap();
     assert_eq!(app.screen().count("id:duplicate-group").unwrap(), 3);
 }
 
@@ -1020,7 +1173,7 @@ fn the_pass_control_states_never_auto_start_and_show_live_progress() {
     app.press("id:dup-read-submitted").unwrap();
     app.wait_for("text:dup submitted 0").unwrap();
     app.wait_for("id:duplicate-pass").unwrap();
-    app.wait_for("text:Analyze remaining").unwrap();
+    app.wait_for("text:Fingerprint remaining").unwrap();
 
     // Pressing the control submits exactly one library-wide RunPass.
     app.press("id:duplicate-pass").unwrap();
@@ -1032,7 +1185,7 @@ fn the_pass_control_states_never_auto_start_and_show_live_progress() {
     app.press("id:dup-serve-progress").unwrap();
     app.wait_for("id:duplicate-cancel").unwrap();
     app.wait_for("text:Cancel").unwrap();
-    app.wait_for("text:3/8").unwrap();
+    app.wait_for("text:3 of 8").unwrap();
     app.wait_for_gone("id:duplicate-pass", Duration::from_secs(2))
         .unwrap();
 
@@ -1044,7 +1197,7 @@ fn the_pass_control_states_never_auto_start_and_show_live_progress() {
     // Idle again with the same incomplete coverage: Analyze remaining.
     app.press("id:dup-clear-running").unwrap();
     app.wait_for("id:duplicate-pass").unwrap();
-    app.wait_for("text:Analyze remaining").unwrap();
+    app.wait_for("text:Fingerprint remaining").unwrap();
 }
 
 #[test]
@@ -1054,9 +1207,9 @@ fn an_unanalyzed_library_offers_find_duplicates_and_never_auto_starts() {
     let mut app = Headless::start(empty_desktop()).unwrap();
     open_duplicate_view(&mut app);
     app.wait_for("id:duplicate-pass").unwrap();
-    app.wait_for("text:Find duplicates").unwrap();
+    app.wait_for("text:Fingerprint library").unwrap();
     app.wait_for("text:No duplicates checked yet").unwrap();
-    app.wait_for("text:/Run Find duplicates to analyze your tracks for copies/")
+    app.wait_for("text:/Run Fingerprint library to analyze your tracks for duplicates/")
         .unwrap();
     app.press("id:empty-read-submitted").unwrap();
     app.wait_for("text:empty submitted 0").unwrap();
@@ -1080,6 +1233,11 @@ fn empty_states_cover_no_folders_partial_complete_and_failed_tracks() {
         "no dead primary pass action without Library Paths"
     );
     assert_eq!(app.screen().count("id:duplicate-group").unwrap_or(0), 0);
+    assert_eq!(
+        app.screen().count("id:duplicate-coverage").unwrap_or(0),
+        0,
+        "the coverage line stays hidden when there are no folders to cover"
+    );
     assert_eq!(
         app.screen().count("id:empty-state").unwrap(),
         1,
@@ -1139,11 +1297,11 @@ fn empty_states_cover_no_folders_partial_complete_and_failed_tracks() {
     );
     app.wait_for("id:duplicate-stage >> text:No duplicates found")
         .unwrap();
-    app.wait_for("text:/All 3 analyzed tracks are unique; 1 failed analysis\\./")
+    app.wait_for("text:/All 3 analyzed tracks are unique; 1 could not be decoded\\./")
         .unwrap();
     assert_eq!(app.screen().count("id:empty-state").unwrap(), 1);
     app.wait_for("id:duplicate-pass").unwrap();
-    app.wait_for("text:Find duplicates").unwrap();
+    app.wait_for("text:Re-check for duplicates").unwrap();
 
     // Partial coverage with no verified groups names the pending count.
     let mut app = Headless::start(partial_empty_desktop()).unwrap();
@@ -1160,30 +1318,33 @@ fn empty_states_cover_no_folders_partial_complete_and_failed_tracks() {
 fn a_too_short_track_counts_as_analyzed_and_has_a_complete_empty_state() {
     let mut app = Headless::start(too_short_desktop()).unwrap();
     open_duplicate_view(&mut app);
-    app.wait_for("text:/Analyzed 1 of 1 . 0 pending . 0 failed/")
-        .unwrap();
+    app.wait_for(
+        "text:/Analyzed 1 of 1 tracks . 0 waiting for fingerprinting . 0 could not be decoded/",
+    )
+    .unwrap();
     app.wait_for("text:No duplicates found").unwrap();
     app.wait_for("text:/All 1 analyzed tracks are unique\\./")
         .unwrap();
     app.wait_for("id:duplicate-pass").unwrap();
-    app.wait_for("text:Find duplicates").unwrap();
+    app.wait_for("text:Re-check for duplicates").unwrap();
 }
 
 #[test]
 fn track_rows_play_select_open_the_menu_and_toggle_favorite() {
     let mut app = Headless::start(desktop()).unwrap();
     open_duplicate_view(&mut app);
-    app.wait_for("id:duplicate-tracks >> id:track-row").unwrap();
+    app.wait_for("id:duplicate-tracks >> id:duplicate-copy")
+        .unwrap();
 
     // Single press updates the open Properties pane for the copy's Track.
     app.press("id:rail-tab-properties").unwrap();
     app.wait_for("id:inspector").unwrap();
-    app.press("id:duplicate-tracks >> id:track-row >> nth=0")
+    app.press("id:duplicate-tracks >> id:duplicate-copy >> nth=0")
         .unwrap();
     app.wait_for("id:inspector >> text:Same Song").unwrap();
 
     // Right-click opens the shared Track menu.
-    app.right_click("id:duplicate-tracks >> id:track-row >> nth=0")
+    app.right_click("id:duplicate-tracks >> id:duplicate-copy >> nth=0")
         .unwrap();
     let menu = app.menu().expect("the shared Track menu opens");
     let labels: Vec<&str> = menu.iter().map(|e| e.label.as_str()).collect();
@@ -1191,19 +1352,23 @@ fn track_rows_play_select_open_the_menu_and_toggle_favorite() {
         labels.contains(&"Play Next") && labels.contains(&"Add to Queue"),
         "the standard Track menu is the row's context menu, got {labels:?}"
     );
+    assert!(
+        labels.contains(&"Reveal in folder"),
+        "the standard Track menu carries the reveal verb, got {labels:?}"
+    );
     app.choose_menu_item("Add to Queue").unwrap();
 
     // The heart toggles the durable favorite write.
-    app.press("id:duplicate-tracks >> id:row-favorite >> nth=0")
+    app.press("id:duplicate-tracks >> id:duplicate-copy-favorite >> nth=0")
         .unwrap();
     app.press("id:dup-read-favorites").unwrap();
     app.wait_for("text:dup favorites 1 /music-a/copies/one.flac true")
         .unwrap();
 
     // Double-click plays the Track.
-    app.press("id:duplicate-tracks >> id:track-row >> nth=0")
+    app.press("id:duplicate-tracks >> id:duplicate-copy >> nth=0")
         .unwrap();
-    app.press("id:duplicate-tracks >> id:track-row >> nth=0")
+    app.press("id:duplicate-tracks >> id:duplicate-copy >> nth=0")
         .unwrap();
     app.wait_for("label:Pause").unwrap();
 }
@@ -1214,7 +1379,8 @@ fn keyboard_traversal_reaches_groups_in_the_pane_and_tracks_in_the_stage() {
     open_duplicate_view(&mut app);
     app.wait_for("id:duplicate-groups >> id:duplicate-group")
         .unwrap();
-    app.wait_for("id:duplicate-tracks >> id:track-row").unwrap();
+    app.wait_for("id:duplicate-tracks >> id:duplicate-copy")
+        .unwrap();
     app.press("id:rail-tab-properties").unwrap();
     app.wait_for("id:inspector").unwrap();
 
@@ -1235,7 +1401,7 @@ fn keyboard_traversal_reaches_groups_in_the_pane_and_tracks_in_the_stage() {
     app.press("id:dup-read-open").unwrap();
     app.wait_for("text:dup open true selected 1 scope all")
         .unwrap();
-    app.wait_for("id:duplicate-stage >> text:/Match confidence 88% . overlap 78%/")
+    app.wait_for("id:duplicate-stage >> text:/These 2 tracks contain the same recording/")
         .unwrap();
     assert!(
         app.screen()
@@ -1260,7 +1426,7 @@ fn now_playing_keeps_the_duplicates_view_and_returns_to_the_selected_group() {
     app.wait_for("id:duplicate-groups >> id:duplicate-group")
         .unwrap();
     app.press("id:duplicate-group >> nth=1").unwrap();
-    app.wait_for("id:duplicate-stage >> text:/Match confidence 88% . overlap 78%/")
+    app.wait_for("id:duplicate-stage >> text:/These 2 tracks contain the same recording/")
         .unwrap();
 
     app.press("id:now-playing-toggle").unwrap();
@@ -1277,7 +1443,7 @@ fn now_playing_keeps_the_duplicates_view_and_returns_to_the_selected_group() {
     app.press("id:now-playing-close").unwrap();
     app.wait_for("id:duplicate-stage")
         .expect("closing Now Playing returns to the active tab's view");
-    app.wait_for("id:duplicate-stage >> text:/Match confidence 88% . overlap 78%/")
+    app.wait_for("id:duplicate-stage >> text:/These 2 tracks contain the same recording/")
         .expect("the selected group survives the Now Playing round trip");
     assert!(app.screen().selected("id:rail-tab-duplicates").unwrap());
 
@@ -1297,7 +1463,7 @@ fn the_projection_reads_while_duplicates_is_active_or_settings_library_shows() {
     let mut app = Headless::start(manual_desktop()).unwrap();
     app.wait_for("id:player-bar").unwrap();
     app.press("id:dup-read-projected").unwrap();
-    app.wait_for("text:dup projected 0 selected 0")
+    app.wait_for("text:dup projected 0 selected none")
         .expect("no projection is read on the default Library view");
 
     // Settings → Library shows the card: the pump reads the library-wide
@@ -1306,7 +1472,7 @@ fn the_projection_reads_while_duplicates_is_active_or_settings_library_shows() {
     app.wait_for("id:settings-library").unwrap();
     app.wait_for("id:settings-library-duplicates").unwrap();
     app.run_for(Duration::from_millis(100)).unwrap();
-    app.wait_for("id:settings-library-duplicates >> text:/Analyzed 6 of 8 . 1 pending . 1 failed/")
+    app.wait_for("id:settings-library-duplicates >> text:/Analyzed 6 of 8 tracks . 1 waiting for fingerprinting . 1 could not be decoded/")
         .unwrap();
     app.press("id:dup-read-projected").unwrap();
     app.wait_for("text:dup projected 3 selected 0")
@@ -1344,7 +1510,7 @@ fn the_projection_reads_while_duplicates_is_active_or_settings_library_shows() {
     app.wait_for("text:dup projected 1 selected 0")
         .expect("returning refreshes and clamps the selected group");
     assert_eq!(app.screen().count("id:duplicate-group").unwrap(), 1);
-    app.wait_for("id:duplicate-group >> text:3 copies").unwrap();
+    app.wait_for("id:duplicate-group >> text:3 tracks").unwrap();
 }
 
 #[test]
@@ -1363,8 +1529,10 @@ fn pending_and_failed_tracks_never_appear_in_groups() {
         "failed rows stay out of groups"
     );
     // All folders coverage counts them, so they exist in the library.
-    app.wait_for("text:/Analyzed 6 of 8 . 1 pending . 1 failed/")
-        .unwrap();
+    app.wait_for(
+        "text:/Analyzed 6 of 8 tracks . 1 waiting for fingerprinting . 1 could not be decoded/",
+    )
+    .unwrap();
 }
 
 #[test]
@@ -1374,14 +1542,16 @@ fn the_settings_card_reports_coverage_and_runs_the_pass_manually() {
     app.press("id:rail-tab-settings").unwrap();
     app.wait_for("id:settings-library").unwrap();
     app.wait_for("id:settings-library-duplicates").unwrap();
-    app.wait_for("text:/Analyzed 6 of 8 . 1 pending . 1 failed/")
-        .unwrap();
+    app.wait_for(
+        "text:/Analyzed 6 of 8 tracks . 1 waiting for fingerprinting . 1 could not be decoded/",
+    )
+    .unwrap();
 
     // Opening the page starts nothing.
     app.press("id:dup-read-submitted").unwrap();
     app.wait_for("text:dup submitted 0").unwrap();
     app.wait_for("id:settings-duplicate-pass").unwrap();
-    app.wait_for("text:Analyze remaining").unwrap();
+    app.wait_for("text:Fingerprint remaining").unwrap();
 
     // Pressing the card's control submits one library-wide pass; running
     // turns it into Cancel with live progress.
@@ -1392,7 +1562,7 @@ fn the_settings_card_reports_coverage_and_runs_the_pass_manually() {
     app.press("id:dup-serve-progress").unwrap();
     app.wait_for("id:settings-duplicate-cancel").unwrap();
     app.wait_for("text:Cancel").unwrap();
-    app.wait_for("text:3/8").unwrap();
+    app.wait_for("text:3 of 8").unwrap();
     app.press("id:settings-duplicate-cancel").unwrap();
     app.press("id:dup-read-cancelled").unwrap();
     app.wait_for("text:dup cancelled 1").unwrap();
@@ -1400,7 +1570,7 @@ fn the_settings_card_reports_coverage_and_runs_the_pass_manually() {
     // A settled pass report lands on the card's status line.
     app.press("id:dup-clear-running").unwrap();
     app.press("id:dup-serve-report").unwrap();
-    app.wait_for("id:settings-duplicate-status").unwrap();
+    app.wait_for("id:duplicate-pass-status").unwrap();
     app.wait_for("text:/Fingerprint pass: analyzed 2, skipped 5, failed 0/")
         .unwrap();
 }
@@ -1412,8 +1582,10 @@ fn the_settings_library_clears_analysis_data_per_path_and_reports_the_outcome() 
     app.press("id:rail-tab-settings").unwrap();
     app.wait_for("id:settings-library").unwrap();
     app.wait_for("id:settings-library-duplicates").unwrap();
-    app.wait_for("text:/Analyzed 6 of 8 . 1 pending . 1 failed/")
-        .unwrap();
+    app.wait_for(
+        "text:/Analyzed 6 of 8 tracks . 1 waiting for fingerprinting . 1 could not be decoded/",
+    )
+    .unwrap();
 
     // One Clear analysis data action per registered Library Path, and pressing
     // each row's action submits a clear for that row's path.
@@ -1436,8 +1608,10 @@ fn the_settings_library_clears_analysis_data_per_path_and_reports_the_outcome() 
     // the fingerprint generation the projection observes), lands the status
     // line and settles a toast.
     app.press("id:dup-serve-clear").unwrap();
-    app.wait_for("text:/Analyzed 2 of 8 . 5 pending . 1 failed/")
-        .unwrap();
+    app.wait_for(
+        "text:/Analyzed 2 of 8 tracks . 5 waiting for fingerprinting . 1 could not be decoded/",
+    )
+    .unwrap();
     app.wait_for("text:/Cleared analysis data for 4 tracks \\(reclaimed 384\\.0 KB\\)/")
         .unwrap();
     app.wait_for("text:/Analysis data cleared/").unwrap();
@@ -1466,6 +1640,172 @@ fn the_settings_tab_leaves_duplicates_for_settings_with_no_gear() {
         "the Settings rail tab reads active once Settings owns the stage"
     );
     assert_eq!(app.screen().count("id:tools-open").unwrap_or(0), 0);
+}
+
+#[test]
+fn the_pane_searches_sorts_counts_and_scopes_with_track_counts() {
+    let mut app = Headless::start(desktop()).unwrap();
+    open_duplicate_view(&mut app);
+    app.wait_for("id:duplicate-group-count").unwrap();
+    app.wait_for("text:3 groups").unwrap();
+    app.wait_for("text:/AAC \\+ FLAC \\+ MP3 . 2 folders/")
+        .unwrap();
+
+    // Scope options carry the stored Track count per root.
+    app.press("id:duplicate-scope").unwrap();
+    app.wait_for("role:option[All folders]").unwrap();
+    let scope_texts = app.screen().texts().join("\n");
+    assert!(
+        scope_texts.contains("music-a (5 tracks)"),
+        "the scope option shows the stored Track count: {scope_texts}"
+    );
+    assert!(
+        scope_texts.contains("music-b (3 tracks)"),
+        "each scope option shows its own count: {scope_texts}"
+    );
+    app.press("role:option[All folders]").unwrap();
+
+    // Search narrows by title, artist and path; the count says shown of total.
+    app.type_text("id:duplicate-search", "Cross Root").unwrap();
+    app.wait_for("text:1 of 3 groups").unwrap();
+    assert_eq!(app.screen().count("id:duplicate-group").unwrap(), 1);
+    app.wait_for("id:duplicate-group >> text:Cross Root")
+        .unwrap();
+    app.clear("id:duplicate-search").unwrap();
+    app.wait_for("text:3 groups").unwrap();
+
+    // A needle with no group names itself and offers a clear action.
+    app.type_text("id:duplicate-search", "zzz-no-match")
+        .unwrap();
+    app.wait_for("text:No groups match \"zzz-no-match\"")
+        .unwrap();
+    app.press("id:duplicate-clear-search").unwrap();
+    app.wait_for("text:3 groups").unwrap();
+
+    // Sorting by wasted space puts the two-copy group (500 bytes wasted)
+    // ahead of the three-copy group (200 bytes wasted).
+    app.press("id:duplicate-sort").unwrap();
+    app.press("role:option[Most wasted space]").unwrap();
+    app.wait_for("id:duplicate-group >> nth=0 >> text:2 tracks")
+        .unwrap();
+    app.wait_for("id:duplicate-group >> nth=1 >> text:3 tracks")
+        .unwrap();
+}
+
+#[test]
+fn complete_coverage_requires_confirmation_before_rechecking() {
+    let mut app = Headless::start(too_short_desktop()).unwrap();
+    open_duplicate_view(&mut app);
+    app.wait_for("id:duplicate-pass").unwrap();
+    app.wait_for("text:Re-check for duplicates").unwrap();
+
+    app.press("id:duplicate-pass").unwrap();
+    app.wait_for("id:duplicate-recheck-band").unwrap();
+    app.press("id:duplicate-recheck-cancel").unwrap();
+    app.wait_for_gone("id:duplicate-recheck-band", Duration::from_secs(2))
+        .unwrap();
+    app.press("id:empty-read-submitted").unwrap();
+    app.wait_for("text:empty submitted 0").unwrap();
+
+    app.press("id:duplicate-pass").unwrap();
+    app.wait_for("id:duplicate-recheck-band").unwrap();
+    app.press("id:duplicate-recheck-confirm").unwrap();
+    app.press("id:empty-read-submitted").unwrap();
+    app.wait_for("text:empty submitted 1").unwrap();
+}
+
+#[test]
+fn failed_fingerprints_open_a_review_and_retry_their_tracks() {
+    let mut app = Headless::start(desktop()).unwrap();
+    open_duplicate_view(&mut app);
+    app.wait_for("id:duplicate-failures-toggle").unwrap();
+    app.press("id:duplicate-failures-toggle").unwrap();
+    app.wait_for("id:duplicate-failures-title").unwrap();
+    app.wait_for("text:1 track could not be decoded").unwrap();
+    app.wait_for("text:/failed\\.wav: truncated frame/")
+        .unwrap();
+    assert_eq!(app.screen().count("id:duplicate-failure-row").unwrap(), 1);
+    app.press("id:duplicate-failures-retry").unwrap();
+    app.press("id:dup-read-last-submit").unwrap();
+    app.wait_for("text:last command scoped all true").unwrap();
+}
+
+#[test]
+fn copies_offer_keep_bulk_trash_and_ignore_with_undo() {
+    let mut app = Headless::start(desktop()).unwrap();
+    open_duplicate_view(&mut app);
+
+    // Keeping one copy previews the Trash move for the other two.
+    app.press("id:duplicate-copy-keep >> nth=2").unwrap();
+    app.wait_for("id:duplicate-keep-band").unwrap();
+    app.wait_for("text:/Keep one\\.mp3 and move 2 tracks to Trash/")
+        .unwrap();
+    app.press("id:duplicate-keep-cancel").unwrap();
+    app.wait_for_gone("id:duplicate-keep-band", Duration::from_secs(2))
+        .unwrap();
+
+    // Checking copies offers the bulk Trash preview.
+    app.press("id:duplicate-copy-check >> nth=0").unwrap();
+    app.press("id:duplicate-copy-check >> nth=1").unwrap();
+    app.wait_for("id:duplicate-checked-band").unwrap();
+    app.wait_for("text:2 selected").unwrap();
+    app.press("id:duplicate-checked-cancel").unwrap();
+    app.wait_for_gone("id:duplicate-checked-band", Duration::from_secs(2))
+        .unwrap();
+
+    // Not a duplicate records all three pairs and removes the group.
+    app.press("id:duplicate-ignore-group").unwrap();
+    app.press("id:dup-read-ignored").unwrap();
+    app.wait_for("text:dup ignored 3").unwrap();
+    app.wait_for("text:2 groups").unwrap();
+    app.wait_for("id:duplicate-ignore-undo").unwrap();
+
+    // Show ignored restores the row with its ignored tag.
+    app.press("id:duplicate-show-ignored").unwrap();
+    app.wait_for("text:3 groups").unwrap();
+    app.wait_for("id:duplicate-group-ignored").unwrap();
+
+    // Undo deletes the ignore pairs and restores the group.
+    app.press("id:duplicate-undo").unwrap();
+    app.press("id:dup-read-restored").unwrap();
+    app.wait_for("text:dup restored 3").unwrap();
+    app.wait_for_gone("id:duplicate-ignore-undo", Duration::from_secs(2))
+        .unwrap();
+}
+
+#[test]
+fn the_pane_shows_phase_progress_and_settled_status() {
+    let mut app = Headless::start(desktop()).unwrap();
+    open_duplicate_view(&mut app);
+    app.wait_for("id:duplicate-pass").unwrap();
+    app.press("id:duplicate-pass").unwrap();
+
+    app.press("id:dup-set-running").unwrap();
+    app.press("id:dup-serve-progress").unwrap();
+    app.wait_for("id:duplicate-pass-phase").unwrap();
+    app.wait_for("text:Fingerprinting").unwrap();
+    app.wait_for("text:3 of 8").unwrap();
+
+    app.press("id:dup-serve-matching").unwrap();
+    app.wait_for("text:Matching").unwrap();
+
+    app.press("id:dup-clear-running").unwrap();
+    app.press("id:dup-serve-report").unwrap();
+    app.wait_for("id:duplicate-pass-status").unwrap();
+    app.wait_for("text:/Fingerprint pass: analyzed 2, skipped 5, failed 0/")
+        .unwrap();
+}
+
+#[test]
+fn the_stage_back_control_returns_to_the_previous_tab() {
+    let mut app = Headless::start(desktop()).unwrap();
+    open_duplicate_view(&mut app);
+    app.wait_for("id:duplicate-back").unwrap();
+    app.press("id:duplicate-back").unwrap();
+    app.wait_for_gone("id:duplicate-stage", Duration::from_secs(2))
+        .unwrap();
+    app.wait_for("id:track-list").unwrap();
+    assert!(app.screen().selected("id:rail-tab-library").unwrap());
 }
 
 // --- Secondary probes -----------------------------------------------------

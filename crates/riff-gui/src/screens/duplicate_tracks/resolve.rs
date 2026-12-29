@@ -1,0 +1,138 @@
+//! The Duplicates tab's resolution verbs: mark a verified group "not a
+//! duplicate" (and undo it), and move the copies the listener did not keep
+//! to the platform Trash. Every write is explicit: the ignore pair set is
+//! committed through the Library mutation port, and file removal goes
+//! through the platform's Trash service.
+
+use nsh_core::prelude::*;
+use riff_backend::app::events::NoticeSeverity;
+use riff_backend::app::views::DuplicateGroupView;
+use riff_backend::domain::TrackId;
+use riff_backend::domain::messages::MenusKey;
+use std::sync::Arc;
+
+use crate::bridge::UiModel;
+use crate::bridge::state::UiState;
+use crate::i18n::{tr, tr_args};
+use crate::screens::duplicate_tracks::refresh_projection;
+
+/// The sorted pair set one group's "not a duplicate" decision records. The
+/// store's CHECK requires the first path to sort before the second.
+#[must_use]
+pub fn group_pairs(group: &DuplicateGroupView) -> Arc<[(TrackId, TrackId)]> {
+    let mut pairs =
+        Vec::with_capacity(group.copies.len() * group.copies.len().saturating_sub(1) / 2);
+    for (offset, left) in group.copies.iter().enumerate() {
+        for right in &group.copies[offset + 1..] {
+            let (a, b) = if left.track.id.0 <= right.track.id.0 {
+                (left.track.id.clone(), right.track.id.clone())
+            } else {
+                (right.track.id.clone(), left.track.id.clone())
+            };
+            pairs.push((a, b));
+        }
+    }
+    pairs.into()
+}
+
+/// Record the selected group as "not a duplicate". The group leaves the
+/// visible list unless Show ignored is on; the returned pair set rides the
+/// undo band until the listener restores it or ignores another group.
+pub(crate) fn ignore_group(model: Stored<UiModel>, state: UiState, group: &DuplicateGroupView) {
+    let pairs = group_pairs(group);
+    match model.with(|m| m.rt.library_mutations.ignore_duplicate_pairs(&pairs)) {
+        Ok(_) => {
+            state.duplicate_ignore_undo.set(Some(pairs));
+            state.duplicate_keep.set(None);
+            state.duplicate_checked.set(Arc::from([]));
+            refresh_projection(model, state);
+        }
+        Err(error) => crate::bridge::toasts::push(
+            state,
+            NoticeSeverity::Error,
+            tr(MenusKey::ToastDuplicateIgnoreFailedTitle),
+            tr_args(
+                MenusKey::ToastDuplicateIgnoreFailedBody,
+                &[("detail", error.to_string())],
+            ),
+        ),
+    }
+}
+
+/// Restore one ignored group by deleting its ignore pairs.
+pub(crate) fn restore_group(model: Stored<UiModel>, state: UiState, group: &DuplicateGroupView) {
+    restore_pairs(model, state, &group_pairs(group));
+}
+
+/// Undo the last ignore from the status band.
+pub(crate) fn undo_ignore(model: Stored<UiModel>, state: UiState) {
+    let Some(pairs) = state.duplicate_ignore_undo.get() else {
+        return;
+    };
+    restore_pairs(model, state, &pairs);
+    state.duplicate_ignore_undo.set(None);
+}
+
+fn restore_pairs(model: Stored<UiModel>, state: UiState, pairs: &[(TrackId, TrackId)]) {
+    match model.with(|m| m.rt.library_mutations.restore_duplicate_pairs(pairs)) {
+        Ok(_) => refresh_projection(model, state),
+        Err(error) => crate::bridge::toasts::push(
+            state,
+            NoticeSeverity::Error,
+            tr(MenusKey::ToastDuplicateIgnoreFailedTitle),
+            tr_args(
+                MenusKey::ToastDuplicateIgnoreFailedBody,
+                &[("detail", error.to_string())],
+            ),
+        ),
+    }
+}
+
+/// Move every copy except `keep` to the platform Trash.
+pub(crate) fn trash_keep(model: Stored<UiModel>, state: UiState, group: &DuplicateGroupView) {
+    let Some(keep) = state.duplicate_keep.get() else {
+        return;
+    };
+    let items: Vec<(TrackId, std::path::PathBuf)> = group
+        .copies
+        .iter()
+        .filter(|copy| copy.track.id != keep)
+        .map(|copy| (copy.track.id.clone(), copy.track.file_path.clone()))
+        .collect();
+    state.duplicate_keep.set(None);
+    crate::platform::duplicate_files::trash_tracks(model, state, items);
+}
+
+/// Move the checked copies to the platform Trash.
+pub(crate) fn trash_checked(model: Stored<UiModel>, state: UiState, group: &DuplicateGroupView) {
+    let checked = state.duplicate_checked.get();
+    let items: Vec<(TrackId, std::path::PathBuf)> = group
+        .copies
+        .iter()
+        .filter(|copy| checked.iter().any(|id| id == &copy.track.id))
+        .map(|copy| (copy.track.id.clone(), copy.track.file_path.clone()))
+        .collect();
+    if items.is_empty() {
+        return;
+    }
+    state.duplicate_checked.set(Arc::from([]));
+    crate::platform::duplicate_files::trash_tracks(model, state, items);
+}
+
+/// Flip one copy's checked state.
+pub(crate) fn toggle_checked(state: UiState, id: &TrackId) {
+    let current = state.duplicate_checked.get_untracked();
+    let next: Arc<[TrackId]> = if current.iter().any(|checked| checked == id) {
+        current
+            .iter()
+            .filter(|checked| *checked != id)
+            .cloned()
+            .collect::<Vec<TrackId>>()
+            .into()
+    } else {
+        let mut next = current.to_vec();
+        next.push(id.clone());
+        next.into()
+    };
+    state.duplicate_checked.set(next);
+}

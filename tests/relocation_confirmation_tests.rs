@@ -478,6 +478,10 @@ fn confirming_relocation_rewrites_all_paths_updates_session_and_rebinds_watcher(
             &[old_a.clone(), old_b.clone()],
         )
         .unwrap();
+    pending
+        .store
+        .ignore_duplicate_pairs(&[(old_a.clone(), old_b.clone())])
+        .unwrap();
     let fidelity_row = TrackFidelity {
         path: old_a.clone(),
         analysis_version: 1,
@@ -632,6 +636,11 @@ fn confirming_relocation_rewrites_all_paths_updates_session_and_rebinds_watcher(
             overlap_ratio: 0.8,
         }]
     );
+    assert_eq!(
+        pending.store.duplicate_ignores().unwrap(),
+        vec![(new_a.clone(), new_b.clone())],
+        "the ignored-pair decision follows the relocated paths"
+    );
     let mut views = SessionViews::new(
         Box::new(pending.store.clone()),
         Box::new(pending.store.clone()),
@@ -640,12 +649,12 @@ fn confirming_relocation_rewrites_all_paths_updates_session_and_rebinds_watcher(
     );
     let groups = views.duplicate_groups(&DuplicateScope::Root(PathBuf::from(NEW_ROOT)));
     assert_eq!(groups.len(), 1, "the duplicate group follows the new root");
-    assert_eq!(groups[0].copy_count(), 2);
+    assert_eq!(groups[0].track_count(), 2);
     assert_eq!(
         groups[0]
-            .tracks
+            .copies
             .iter()
-            .map(|relocated| relocated.file_path.clone())
+            .map(|relocated| relocated.track.file_path.clone())
             .collect::<Vec<_>>(),
         vec![PathBuf::from(NEW_A), PathBuf::from(NEW_B)]
     );

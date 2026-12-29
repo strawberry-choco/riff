@@ -803,4 +803,22 @@ const MIGRATIONS: &[Migration] = &[
         sql: "ALTER TABLE app_settings
           ADD COLUMN load_profile INTEGER NOT NULL DEFAULT 1 CHECK (load_profile IN (0, 1, 2, 3));",
     },
+    Migration {
+        version: 33,
+        name: "033_duplicate_ignores",
+        // The user's "not a duplicate" decisions: one row per Track pair the
+        // duplicate projection must treat as unverified. Both endpoints
+        // cascade with their Track row, so removing a Track or clearing the
+        // Library can never leave an ignore behind. The pair is stored in
+        // path order so the same pair has one row, and the primary key is
+        // also the lookup index. The mutation bumps the Library generation,
+        // which rebuilds the duplicate projection's core snapshot.
+        sql: "CREATE TABLE duplicate_ignores (
+          track_a TEXT NOT NULL REFERENCES tracks(path) ON DELETE CASCADE,
+          track_b TEXT NOT NULL REFERENCES tracks(path) ON DELETE CASCADE,
+          ignored_at_nanos INTEGER NOT NULL,
+          PRIMARY KEY (track_a, track_b),
+          CHECK (track_a < track_b)
+        );",
+    },
 ];

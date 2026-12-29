@@ -144,6 +144,16 @@ pub fn track_menu_items(model: Stored<UiModel>, subject: &TrackMenuSubject) -> V
             let id = subject.id.clone();
             move || inspect_fidelity(model, id.clone())
         }));
+        let state = model.with(|m| m.state);
+        let reveal_id = subject.id.0.clone();
+        items.push(
+            MenuItem::new(tr(MenusKey::ItemRevealInFolder)).on_select(move || {
+                crate::platform::duplicate_files::reveal(
+                    state,
+                    std::path::PathBuf::from(reveal_id.clone()),
+                );
+            }),
+        );
     }
     items
 }

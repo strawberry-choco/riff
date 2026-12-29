@@ -31,8 +31,9 @@ pub use browsing::BrowsingProjection;
 pub use counts::CountsProjection;
 pub use custom_list::{CustomListDegraded, CustomListKey, CustomPlaylistProjection};
 pub use duplicates::{
-    DEFAULT_ALGORITHM_VERSION, DuplicateCoverage, DuplicateGroupView, DuplicateProjection,
-    DuplicateScope, DuplicateSnapshot,
+    DEFAULT_ALGORITHM_VERSION, DuplicateCopyView, DuplicateCoverage, DuplicateFailureView,
+    DuplicateGroupView, DuplicateProjection, DuplicateScope, DuplicateScopedView,
+    DuplicateSnapshot,
 };
 pub use flagged_list::{FlaggedListProjection, FlaggedProjectionKey};
 pub use folders::FolderProjection;

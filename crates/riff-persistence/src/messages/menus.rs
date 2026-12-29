@@ -28,6 +28,8 @@ key_enum! {
         ItemAnalyzeFidelity => "menus.item.analyze_fidelity",
         /// The track menu's Inspect Fidelity item.
         ItemInspectFidelity => "menus.item.inspect_fidelity",
+        /// The track menu's Reveal in folder item.
+        ItemRevealInFolder => "menus.item.reveal_in_folder",
         /// The playlist entry menu's Move Up item.
         ItemMoveUp => "menus.item.move_up",
         /// The playlist entry menu's Move Down item.
@@ -76,6 +78,24 @@ key_enum! {
         /// The picker failure toast's body; `error` is opaque third-party
         /// text.
         ToastPickerFailedBody => "menus.toast.picker_failed_body",
+        /// The reveal failure toast's title.
+        ToastRevealFailedTitle => "menus.toast.reveal_failed_title",
+        /// The reveal failure toast's body; `detail` is opaque platform
+        /// text.
+        ToastRevealFailedBody => "menus.toast.reveal_failed_body",
+        /// The Trash success toast's title.
+        ToastTrashTitle => "menus.toast.trash_title",
+        /// The Trash success toast's body; `count` is counted.
+        @plural ToastTrashBody => "menus.toast.trash_body",
+        /// The Trash failure toast's title.
+        ToastTrashFailedTitle => "menus.toast.trash_failed_title",
+        /// The Trash failure toast's body; `detail` is opaque platform text.
+        ToastTrashFailedBody => "menus.toast.trash_failed_body",
+        /// The duplicate-ignore failure toast's title.
+        ToastDuplicateIgnoreFailedTitle => "menus.toast.duplicate_ignore_failed_title",
+        /// The duplicate-ignore failure toast's body; `detail` is opaque
+        /// store text.
+        ToastDuplicateIgnoreFailedBody => "menus.toast.duplicate_ignore_failed_body",
         /// The file dialog's title.
         DialogAddFolders => "menus.dialog.add_folders",
 

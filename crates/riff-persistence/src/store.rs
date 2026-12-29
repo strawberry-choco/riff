@@ -1022,6 +1022,48 @@ pub trait LibraryMutationStore {
     /// tracks removed.
     fn clear_library(&mut self) -> Result<usize, StoreError>;
 
+    /// Remove the given Tracks from the Library collection as ONE immediate
+    /// durable transaction: each Track row and everything that cascades from
+    /// it (favorites, play history, fingerprints, duplicate edges, ignored
+    /// pairs) goes, then albums and artists left without tracks are cleaned
+    /// up and the genre counts rebuilt. Playlist entries stay as dangling
+    /// references, the same contract as [`Self::remove_library_path`].
+    /// Returns the number of Track rows removed.
+    ///
+    /// The no-op default serves read-only test doubles; the Application
+    /// Store adapter overrides it.
+    fn remove_tracks(&mut self, _ids: &[TrackId]) -> Result<usize, StoreError> {
+        Ok(0)
+    }
+
+    /// Record that the given Track pairs are not duplicates of each other, as
+    /// ONE immediate durable transaction. The duplicate projection hides an
+    /// ignored edge; a group whose every pair is ignored reads as ignored.
+    /// Returns the number of rows inserted (a pair already ignored changes
+    /// nothing).
+    ///
+    /// The no-op default serves read-only test doubles; the Application
+    /// Store adapter overrides it.
+    fn ignore_duplicate_pairs(
+        &mut self,
+        _pairs: &[(TrackId, TrackId)],
+    ) -> Result<usize, StoreError> {
+        Ok(0)
+    }
+
+    /// Remove the given pairs' ignore records as ONE immediate durable
+    /// transaction, restoring the edge to the duplicate projection. Returns
+    /// the number of rows deleted.
+    ///
+    /// The no-op default serves read-only test doubles; the Application
+    /// Store adapter overrides it.
+    fn restore_duplicate_pairs(
+        &mut self,
+        _pairs: &[(TrackId, TrackId)],
+    ) -> Result<usize, StoreError> {
+        Ok(0)
+    }
+
     /// Record the completion of one full library scan as ONE immediate
     /// durable transaction: the summary overwrites any previous one in the
     /// store's metadata table, and the committed write bumps + notifies the
@@ -1485,6 +1527,14 @@ pub trait LibraryQueryStore {
     /// Library loads into the Playback Queue in this order when playback
     /// starts from an empty queue.
     fn all_track_ids(&self) -> Result<Vec<TrackId>, StoreError>;
+
+    /// Every ignored duplicate pair, ordered by its first then second path.
+    /// The duplicate projection removes these edges from the visible groups.
+    /// A read-only suite that does not exercise duplicate resolution leaves
+    /// the default's empty answer.
+    fn duplicate_ignores(&self) -> Result<Vec<(TrackId, TrackId)>, StoreError> {
+        Ok(Vec::new())
+    }
 
     /// The search listing's Listing Page for `query` at `offset`: the match
     /// total and one window of `limit` rows, in `order`, read as one fact

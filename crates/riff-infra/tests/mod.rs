@@ -14,6 +14,7 @@
 
 pub mod adapter_tests;
 pub mod duplicate_detection_fixtures_tests;
+pub mod duplicate_resolution_store_tests;
 pub mod fidelity_analyzer_tests;
 pub mod fidelity_fixtures_tests;
 pub mod fidelity_inspector_tests;

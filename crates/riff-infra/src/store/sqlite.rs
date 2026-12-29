@@ -1606,6 +1606,86 @@ impl LibraryMutationStore for SqliteStore {
         )
     }
 
+    /// Remove each Track row in one immediate durable transaction. Deleting a
+    /// Track cascades its fingerprint, fidelity, and ignore rows through the
+    /// schema foreign keys; the orphan cleanup and genre rebuild keep the
+    /// browse aggregates in step.
+    fn remove_tracks(&mut self, ids: &[TrackId]) -> Result<usize, StoreError> {
+        if ids.is_empty() {
+            return Ok(0);
+        }
+        self.mutate(
+            SessionGeneration::Library,
+            Result::is_ok,
+            "failed to remove tracks",
+            |conn| {
+                let mut removed = 0;
+                let mut delete = conn.prepare_cached("DELETE FROM tracks WHERE path = ?1")?;
+                for id in ids {
+                    removed += delete.execute([&id.0])?;
+                }
+                drop(delete);
+                Self::delete_orphaned_parents(conn)?;
+                Self::reload_genre_counts(conn)?;
+                Ok(removed)
+            },
+        )
+    }
+
+    /// Insert one ignore row per pair in one immediate durable transaction.
+    /// `INSERT OR IGNORE` makes a repeated ignore a no-op that does not bump
+    /// the Library generation.
+    fn ignore_duplicate_pairs(
+        &mut self,
+        pairs: &[(TrackId, TrackId)],
+    ) -> Result<usize, StoreError> {
+        if pairs.is_empty() {
+            return Ok(0);
+        }
+        let ignored_at = nanos_from_system_time(SystemTime::now());
+        self.mutate(
+            SessionGeneration::Library,
+            |written| matches!(written, Ok(inserted) if *inserted > 0),
+            "failed to record ignored duplicate pairs",
+            |conn| {
+                let mut inserted = 0;
+                let mut insert = conn.prepare_cached(
+                    "INSERT OR IGNORE INTO duplicate_ignores
+                     (track_a, track_b, ignored_at_nanos) VALUES (?1, ?2, ?3)",
+                )?;
+                for (a, b) in pairs {
+                    inserted += insert.execute(rusqlite::params![a.0, b.0, ignored_at])?;
+                }
+                Ok(inserted)
+            },
+        )
+    }
+
+    /// Delete one ignore row per pair in one immediate durable transaction.
+    fn restore_duplicate_pairs(
+        &mut self,
+        pairs: &[(TrackId, TrackId)],
+    ) -> Result<usize, StoreError> {
+        if pairs.is_empty() {
+            return Ok(0);
+        }
+        self.mutate(
+            SessionGeneration::Library,
+            |written| matches!(written, Ok(deleted) if *deleted > 0),
+            "failed to restore ignored duplicate pairs",
+            |conn| {
+                let mut deleted = 0;
+                let mut delete = conn.prepare_cached(
+                    "DELETE FROM duplicate_ignores WHERE track_a = ?1 AND track_b = ?2",
+                )?;
+                for (a, b) in pairs {
+                    deleted += delete.execute(rusqlite::params![a.0, b.0])?;
+                }
+                Ok(deleted)
+            },
+        )
+    }
+
     /// One immediate durable transaction for a tag edit: the metadata upsert
     /// (history columns excluded) plus the album year/genre re-derivation and
     /// orphan cleanup commit together or not at all. An edit that carries
@@ -2633,6 +2713,23 @@ impl LibraryQueryStore for SqliteStore {
             rows.collect()
         })
         .map_err(|e| op_error("failed to list track ids", e))
+    }
+
+    fn duplicate_ignores(&self) -> Result<Vec<(TrackId, TrackId)>, StoreError> {
+        self.with_connection(|conn| {
+            let mut stmt = conn.prepare_cached(
+                "SELECT track_a, track_b FROM duplicate_ignores
+                 ORDER BY track_a ASC, track_b ASC",
+            )?;
+            let rows = stmt.query_map([], |row| {
+                Ok((
+                    TrackId(row.get::<_, String>(0)?),
+                    TrackId(row.get::<_, String>(1)?),
+                ))
+            })?;
+            rows.collect()
+        })
+        .map_err(|e| op_error("failed to list ignored duplicate pairs", e))
     }
 
     fn search_page(

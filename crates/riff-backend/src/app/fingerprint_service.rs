@@ -21,7 +21,7 @@
 
 use riff_library::app::cancel_token::CancelToken;
 use riff_library::app::fingerprint_pass::{
-    FingerprintPass, FingerprintPassReport, SourceStampFn, file_source_stamp,
+    FingerprintPass, FingerprintPassReport, FingerprintPhase, SourceStampFn, file_source_stamp,
 };
 use riff_library::app::store::{
     FingerprintMutationStore, FingerprintQueryStore, LibraryQueryStore, StoreMaintenance,
@@ -62,6 +62,14 @@ const MAX_CLEAR_VACUUM_BATCHES: usize = 4096;
 pub enum FingerprintCommand {
     /// Run the library-wide Fingerprint Pass over every selected Track.
     RunPass,
+    /// Run one pass inside `scope` (the whole library when `None`). With
+    /// `retry_failed`, only the scope's unreadable Tracks are decoded again.
+    RunPassScoped {
+        /// The Library Path to analyze, or `None` for the whole library.
+        scope: Option<PathBuf>,
+        /// Retry only current-version Tracks whose fingerprint read failed.
+        retry_failed: bool,
+    },
     /// Cancel any active pass at its next safe boundary, then clear the
     /// generated fingerprint rows and edges under `root` and reclaim disk.
     ClearAnalysis { root: PathBuf },
@@ -106,9 +114,12 @@ pub trait Fingerprints: Send {
     /// finished or failed.
     fn poll_clear(&self) -> Option<ClearReport>;
 
-    /// The running pass's `(done, total)` decode progress. `(0, 0)` while
-    /// idle.
+    /// The running pass's `(done, total)` progress for its current phase.
+    /// `(0, 0)` while idle.
     fn poll_progress(&self) -> (usize, usize);
+
+    /// Which phase the current `(done, total)` pair belongs to.
+    fn poll_phase(&self) -> FingerprintPhase;
 }
 
 /// The [`Fingerprints`] front end over the channels the worker reads.
@@ -119,6 +130,7 @@ pub struct FingerprintService {
     pass_cancel: PassRunCancel,
     running: Arc<AtomicBool>,
     progress: Arc<Mutex<(usize, usize)>>,
+    phase: Arc<Mutex<FingerprintPhase>>,
 }
 
 /// The Fingerprint Pass service's ports: the fingerprinter, the Library and
@@ -178,6 +190,10 @@ impl Fingerprints for FingerprintService {
     fn poll_progress(&self) -> (usize, usize) {
         *self.progress.lock_or_recover()
     }
+
+    fn poll_phase(&self) -> FingerprintPhase {
+        *self.phase.lock_or_recover()
+    }
 }
 
 impl FingerprintService {
@@ -222,6 +238,7 @@ impl FingerprintService {
         let (channel, endpoint) = worker_channel();
         let (clear_tx, clear_rx) = outcome_pair();
         let running = Arc::new(AtomicBool::new(false));
+        let phase = Arc::new(Mutex::new(FingerprintPhase::default()));
         let pass_cancel = PassRunCancel::new();
         (
             Self {
@@ -230,6 +247,7 @@ impl FingerprintService {
                 pass_cancel: pass_cancel.clone(),
                 running: Arc::clone(&running),
                 progress: Arc::clone(&progress),
+                phase: Arc::clone(&phase),
             },
             FingerprintWorker {
                 endpoint,
@@ -240,6 +258,7 @@ impl FingerprintService {
                 budget,
                 running,
                 progress,
+                phase,
                 stop,
                 pass: FingerprintPass::new(
                     fingerprinter,
@@ -265,6 +284,7 @@ pub struct FingerprintWorker {
     budget: WorkBudget,
     running: Arc<AtomicBool>,
     progress: Arc<Mutex<(usize, usize)>>,
+    phase: Arc<Mutex<FingerprintPhase>>,
     stop: Arc<AtomicBool>,
     pass: FingerprintPass,
 }
@@ -289,6 +309,7 @@ impl FingerprintWorker {
             budget,
             running,
             progress,
+            phase,
             stop,
             pass,
         } = self;
@@ -301,6 +322,7 @@ impl FingerprintWorker {
             budget,
             running,
             progress,
+            phase,
             stop: Arc::clone(&stop),
             pass,
         };
@@ -337,7 +359,8 @@ impl FingerprintWorker {
                     let report = worker.clear_root(&root);
                     worker.clear_tx.publish(report);
                 }
-                FingerprintCommand::RunPass => {
+                command @ (FingerprintCommand::RunPass
+                | FingerprintCommand::RunPassScoped { .. }) => {
                     // Absorb whatever queued before starting: a clear
                     // submitted before this point runs first, and the pass
                     // then starts fresh. A clear submitted after this drain
@@ -349,15 +372,31 @@ impl FingerprintWorker {
                         .iter()
                         .any(|command| matches!(command, FingerprintCommand::ClearAnalysis { .. }))
                     {
-                        pending.push_front(FingerprintCommand::RunPass);
+                        pending.push_front(command.clone());
                         continue;
                     }
+                    let (scope, retry_failed) = match &command {
+                        FingerprintCommand::RunPass => (None, false),
+                        FingerprintCommand::RunPassScoped {
+                            scope,
+                            retry_failed,
+                        } => (scope.clone(), *retry_failed),
+                        FingerprintCommand::ClearAnalysis { .. } => unreachable!(),
+                    };
                     let token = worker.pass_cancel.begin(&worker.service_token);
                     worker.running.store(true, Ordering::Relaxed);
                     *worker.progress.lock_or_recover() = (0, 0);
-                    let report = worker.pass.run(&token, &worker.budget, |done, total| {
-                        *worker.progress.lock_or_recover() = (done, total);
-                    });
+                    *worker.phase.lock_or_recover() = FingerprintPhase::default();
+                    let report = worker.pass.run_scoped(
+                        &token,
+                        &worker.budget,
+                        scope.as_deref(),
+                        retry_failed,
+                        |phase, done, total| {
+                            *worker.progress.lock_or_recover() = (done, total);
+                            *worker.phase.lock_or_recover() = phase;
+                        },
+                    );
                     worker.pass_cancel.end();
                     worker.running.store(false, Ordering::Relaxed);
                     worker.endpoint.publish(report);
@@ -379,6 +418,7 @@ struct FingerprintWorkerCore {
     budget: WorkBudget,
     running: Arc<AtomicBool>,
     progress: Arc<Mutex<(usize, usize)>>,
+    phase: Arc<Mutex<FingerprintPhase>>,
     stop: Arc<AtomicBool>,
     pass: FingerprintPass,
 }

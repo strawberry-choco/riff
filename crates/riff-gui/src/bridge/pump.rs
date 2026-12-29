@@ -35,11 +35,14 @@ use riff_backend::app::MutexExt;
 use riff_backend::app::ScanOutcome;
 use riff_backend::app::events::{BackendEvent, NoticePayload, NoticeSeverity};
 use riff_backend::app::fidelity_pass::FidelityCommand;
+use riff_backend::app::fingerprint_pass::FingerprintPhase;
 use riff_backend::app::relocation_service::RelocationOutcome;
 use riff_backend::app::state::{
     LibraryStatus, PlaybackSession, PlaybackState, RepeatMode, TrackSort, ViewMode, WatchState,
 };
-use riff_backend::app::views::{DuplicateCoverage, DuplicateGroupView, DuplicateScope};
+use riff_backend::app::views::{
+    DuplicateCoverage, DuplicateFailureView, DuplicateGroupView, DuplicateScope,
+};
 use riff_backend::composition::AppRuntime;
 use riff_backend::domain::messages::{CommonKey, Message};
 
@@ -114,6 +117,7 @@ struct TickOutcome {
     pass_progress: Option<(usize, usize)>,
     pass_status: Option<String>,
     fingerprint_progress: Option<(usize, usize)>,
+    fingerprint_phase: Option<FingerprintPhase>,
     fingerprint_status: Option<String>,
     fingerprint_running: Option<bool>,
     /// The registered roots currently scanning, when the set moved.
@@ -121,8 +125,11 @@ struct TickOutcome {
     fidelity_progress: Option<(usize, usize)>,
     fidelity_status: Option<String>,
     /// The Duplicate Tracks projection for the active scope, written only
-    /// when the group list's identity or the coverage moved.
+    /// when the group list's identity, coverage or failed list moved.
     duplicates: Option<DuplicateView>,
+    /// One stored Track count per registered root, written only when a
+    /// duplicate surface is active and the counts moved.
+    duplicate_scope_counts: Option<Arc<[(PathBuf, usize)]>>,
     /// The tag batch's inline line: progress after a drained outcome, or the
     /// settled line when the last one arrives.
     tag_status: Option<String>,
@@ -205,6 +212,7 @@ pub(crate) struct PumpCache {
     pass_progress: (usize, usize),
     pass_status: Option<String>,
     fingerprint_progress: (usize, usize),
+    fingerprint_phase: FingerprintPhase,
     fingerprint_status: Option<String>,
     fingerprint_running: bool,
     /// The registered roots the last tick saw in flight through
@@ -217,7 +225,9 @@ pub(crate) struct PumpCache {
     /// read for, the group list's identity and the coverage.
     duplicate_groups: Option<Arc<[DuplicateGroupView]>>,
     duplicate_coverage: DuplicateCoverage,
+    duplicate_failures: Option<Arc<[DuplicateFailureView]>>,
     duplicate_scope: Option<DuplicateScope>,
+    duplicate_scope_counts: Option<Arc<[(PathBuf, usize)]>>,
     /// The Flagged review's header facts the last tick read and served.
     flagged: Option<crate::model::FlaggedView>,
     /// The tag edit batch the last tick drained.
@@ -254,6 +264,7 @@ impl PumpCache {
             pass_progress: (0, 0),
             pass_status: None,
             fingerprint_progress: (0, 0),
+            fingerprint_phase: FingerprintPhase::default(),
             fingerprint_status: None,
             fingerprint_running: false,
             scanning_roots: Vec::new(),
@@ -262,7 +273,9 @@ impl PumpCache {
             cache_status: None,
             duplicate_groups: None,
             duplicate_coverage: DuplicateCoverage::default(),
+            duplicate_failures: None,
             duplicate_scope: None,
+            duplicate_scope_counts: None,
             flagged: None,
             tag: TagBatch::default(),
         }
@@ -520,6 +533,9 @@ pub fn install(model: Stored<UiModel>) {
         if let Some(progress) = outcome.fingerprint_progress {
             sigs.fingerprint_progress.set(progress);
         }
+        if let Some(phase) = outcome.fingerprint_phase {
+            sigs.fingerprint_phase.set(phase);
+        }
         if let Some(status) = outcome.fingerprint_status {
             sigs.fingerprint_status.set(Some(status));
         }
@@ -533,14 +549,10 @@ pub fn install(model: Stored<UiModel>) {
             sigs.fidelity_status.set(Some(status));
         }
         if let Some(view) = outcome.duplicates {
-            let groups = view.groups.clone();
             sigs.duplicates.set(view);
-            let len = groups.len();
-            let selected = sigs.duplicate_selected.get_untracked();
-            let clamped = if len == 0 { 0 } else { selected.min(len - 1) };
-            if clamped != selected {
-                sigs.duplicate_selected.set(clamped);
-            }
+        }
+        if let Some(counts) = outcome.duplicate_scope_counts {
+            sigs.duplicate_scope_counts.set(counts);
         }
         if let Some(view) = outcome.flagged_view {
             sigs.flagged.set(view);
@@ -756,11 +768,13 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
         pass_progress: None,
         pass_status: None,
         fingerprint_progress: None,
+        fingerprint_phase: None,
         fingerprint_status: None,
         fingerprint_running: None,
         fidelity_progress: None,
         fidelity_status: None,
         duplicates: None,
+        duplicate_scope_counts: None,
         flagged_view: None,
         tag_status: None,
         tag_close: None,
@@ -1477,6 +1491,11 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
         cache.fingerprint_progress = fingerprint_progress;
         outcome.fingerprint_progress = Some(fingerprint_progress);
     }
+    let fingerprint_phase = rt.fingerprints.poll_phase();
+    if fingerprint_phase != cache.fingerprint_phase {
+        cache.fingerprint_phase = fingerprint_phase;
+        outcome.fingerprint_phase = Some(fingerprint_phase);
+    }
     let fingerprint_running = rt.fingerprints.is_running();
     if fingerprint_running != cache.fingerprint_running {
         cache.fingerprint_running = fingerprint_running;
@@ -1494,19 +1513,36 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
         } else {
             DuplicateScope::All
         };
-        let groups = rt.session_views.duplicate_groups(&scope);
-        let coverage = rt.session_views.duplicate_coverage(&scope);
+        let view = rt.session_views.duplicate_view(&scope);
         let moved = cache
             .duplicate_groups
             .as_ref()
-            .is_none_or(|held| !Arc::ptr_eq(held, &groups))
-            || cache.duplicate_coverage != coverage
+            .is_none_or(|held| !Arc::ptr_eq(held, &view.groups))
+            || cache.duplicate_coverage != view.coverage
+            || cache
+                .duplicate_failures
+                .as_ref()
+                .is_none_or(|held| !Arc::ptr_eq(held, &view.failures))
             || cache.duplicate_scope.as_ref() != Some(&scope);
         if moved {
-            cache.duplicate_groups = Some(Arc::clone(&groups));
-            cache.duplicate_coverage = coverage;
+            cache.duplicate_groups = Some(Arc::clone(&view.groups));
+            cache.duplicate_coverage = view.coverage;
+            cache.duplicate_failures = Some(Arc::clone(&view.failures));
             cache.duplicate_scope = Some(scope);
-            outcome.duplicates = Some(DuplicateView { groups, coverage });
+            outcome.duplicates = Some(DuplicateView {
+                groups: Arc::clone(&view.groups),
+                coverage: view.coverage,
+                failures: Arc::clone(&view.failures),
+            });
+        }
+        if duplicate.active && (moved || cache.duplicate_scope_counts.is_none()) {
+            let roots = cache.path_roots.clone().unwrap_or_default();
+            let counts: Arc<[(PathBuf, usize)]> =
+                rt.session_views.duplicate_scope_counts(&roots).into();
+            if cache.duplicate_scope_counts.as_ref() != Some(&counts) {
+                cache.duplicate_scope_counts = Some(Arc::clone(&counts));
+                outcome.duplicate_scope_counts = Some(counts);
+            }
         }
     }
     // The Flagged review's header facts: only a surface that shows them

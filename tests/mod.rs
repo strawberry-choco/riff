@@ -1254,6 +1254,9 @@ pub mod mocks {
     /// does not carry — it is fixed at construction (`new` records and never
     /// fails, `failing_refresh` always fails), which is what makes a
     /// shareable mock possible.
+    /// The shared ignored-pair mirror the mutation and query mocks read.
+    type SharedIgnoredPairs = Arc<Mutex<Vec<(TrackId, TrackId)>>>;
+
     #[derive(Clone)]
     pub struct MockLibraryMutationStore {
         /// When set, `apply_tag_refresh` fails with an `InvalidOperation`
@@ -1281,6 +1284,17 @@ pub mod mocks {
         /// order. Shared so a suite can read the write back after the store
         /// has been boxed into the runtime.
         smart_saves: Arc<Mutex<Vec<(String, SmartPlaylistTree)>>>,
+        /// Every ignored duplicate pair passed to `ignore_duplicate_pairs`.
+        ignored_pairs: Arc<Mutex<Vec<(TrackId, TrackId)>>>,
+        /// Every pair passed to `restore_duplicate_pairs`.
+        restored_pairs: Arc<Mutex<Vec<(TrackId, TrackId)>>>,
+        /// Every Track id passed to `remove_tracks`.
+        removed_tracks: Arc<Mutex<Vec<TrackId>>>,
+        /// When set, the mutation mirror the duplicate query store reads.
+        duplicate_ignores_shared: Option<SharedIgnoredPairs>,
+        /// When set, the Library generation bumped after a duplicate
+        /// resolution write or Track removal, the way the real adapter does.
+        library_generation: Option<StoreGeneration>,
     }
 
     impl Default for MockLibraryMutationStore {
@@ -1305,6 +1319,11 @@ pub mod mocks {
                 clears: Arc::new(Mutex::new(0)),
                 smart_playlist_id: PlaylistId(String::new()),
                 smart_saves: Arc::new(Mutex::new(Vec::new())),
+                ignored_pairs: Arc::new(Mutex::new(Vec::new())),
+                restored_pairs: Arc::new(Mutex::new(Vec::new())),
+                removed_tracks: Arc::new(Mutex::new(Vec::new())),
+                duplicate_ignores_shared: None,
+                library_generation: None,
             }
         }
 
@@ -1389,6 +1408,39 @@ pub mod mocks {
         pub fn favorites(&self) -> Vec<(TrackId, bool)> {
             self.favorites.lock().unwrap().clone()
         }
+
+        /// Share the ignore mirror this mutation store writes with a query
+        /// store's `duplicate_ignores`.
+        #[must_use]
+        pub fn sharing_duplicate_ignores(mut self, shared: SharedIgnoredPairs) -> Self {
+            self.duplicate_ignores_shared = Some(shared);
+            self
+        }
+
+        /// Share the Library generation bumped after resolution writes.
+        #[must_use]
+        pub fn sharing_generation(mut self, generation: StoreGeneration) -> Self {
+            self.library_generation = Some(generation);
+            self
+        }
+
+        /// Every ignored pair recorded, in call order.
+        #[must_use]
+        pub fn ignored_pairs(&self) -> Vec<(TrackId, TrackId)> {
+            self.ignored_pairs.lock().unwrap().clone()
+        }
+
+        /// Every restored pair recorded, in call order.
+        #[must_use]
+        pub fn restored_pairs(&self) -> Vec<(TrackId, TrackId)> {
+            self.restored_pairs.lock().unwrap().clone()
+        }
+
+        /// Every Track id passed to `remove_tracks`, in call order.
+        #[must_use]
+        pub fn removed_tracks(&self) -> Vec<TrackId> {
+            self.removed_tracks.lock().unwrap().clone()
+        }
     }
 
     impl LibraryMutationStore for MockLibraryMutationStore {
@@ -1454,6 +1506,57 @@ pub mod mocks {
         fn clear_library(&mut self) -> Result<usize, StoreError> {
             *self.clears.lock().unwrap() += 1;
             Ok(0)
+        }
+
+        fn remove_tracks(&mut self, ids: &[TrackId]) -> Result<usize, StoreError> {
+            self.removed_tracks
+                .lock()
+                .unwrap()
+                .extend(ids.iter().cloned());
+            if !ids.is_empty()
+                && let Some(generation) = &self.library_generation
+            {
+                generation.bump();
+            }
+            Ok(ids.len())
+        }
+
+        fn ignore_duplicate_pairs(
+            &mut self,
+            pairs: &[(TrackId, TrackId)],
+        ) -> Result<usize, StoreError> {
+            self.ignored_pairs
+                .lock()
+                .unwrap()
+                .extend(pairs.iter().cloned());
+            if let Some(shared) = &self.duplicate_ignores_shared {
+                shared.lock().unwrap().extend(pairs.iter().cloned());
+            }
+            if !pairs.is_empty()
+                && let Some(generation) = &self.library_generation
+            {
+                generation.bump();
+            }
+            Ok(pairs.len())
+        }
+
+        fn restore_duplicate_pairs(
+            &mut self,
+            pairs: &[(TrackId, TrackId)],
+        ) -> Result<usize, StoreError> {
+            self.restored_pairs
+                .lock()
+                .unwrap()
+                .extend(pairs.iter().cloned());
+            if let Some(shared) = &self.duplicate_ignores_shared {
+                shared.lock().unwrap().retain(|pair| !pairs.contains(pair));
+            }
+            if !pairs.is_empty()
+                && let Some(generation) = &self.library_generation
+            {
+                generation.bump();
+            }
+            Ok(pairs.len())
         }
 
         fn record_full_scan_completed(
@@ -2006,6 +2109,8 @@ pub mod mocks {
         pub smart_list_counts: Vec<(SmartPlaylistKind, usize)>,
         /// Answers served by `folder_track_count`, keyed by folder.
         pub folder_track_counts: std::collections::HashMap<PathBuf, usize>,
+        /// Shared ignored duplicate pairs served by `duplicate_ignores`.
+        pub duplicate_ignores: SharedIgnoredPairs,
         /// Answer served by `last_full_scan`.
         pub last_full_scan: Option<std::time::SystemTime>,
         /// A shared override for `last_full_scan`: a probe can move the
@@ -2131,6 +2236,7 @@ pub mod mocks {
                 library_counts: riff_backend::app::store::LibraryCounts::default(),
                 smart_list_counts: Vec::new(),
                 folder_track_counts: std::collections::HashMap::new(),
+                duplicate_ignores: Arc::new(Mutex::new(Vec::new())),
                 last_full_scan: None,
                 last_full_scan_shared: None,
                 genre_counts: Vec::new(),
@@ -2385,6 +2491,10 @@ pub mod mocks {
         fn all_track_ids(&self) -> Result<Vec<TrackId>, StoreError> {
             self.record(LibraryQueryCall::AllTrackIds);
             Ok(self.flat.iter().map(|t| t.id.clone()).collect())
+        }
+
+        fn duplicate_ignores(&self) -> Result<Vec<(TrackId, TrackId)>, StoreError> {
+            Ok(self.duplicate_ignores.lock().unwrap().clone())
         }
 
         fn search_page(
@@ -3446,6 +3556,9 @@ pub mod mocks {
         }
         fn poll_progress(&self) -> (usize, usize) {
             *lock_cell(&self.progress)
+        }
+        fn poll_phase(&self) -> riff_backend::app::fingerprint_pass::FingerprintPhase {
+            riff_backend::app::fingerprint_pass::FingerprintPhase::default()
         }
     }
 

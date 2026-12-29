@@ -13,7 +13,7 @@ use crate::app::traits::RootAvailability;
 use riff_persistence::errors::StoreError;
 use riff_persistence::store::LibraryQueryStore;
 use riff_persistence::track::TrackId;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// One Track's classification by its pass.
 pub enum Eligibility<T> {
@@ -58,6 +58,7 @@ pub struct PassPlanner<'a> {
     availability: &'a dyn RootAvailability,
     cancel: &'a CancelToken,
     path_order: bool,
+    scope: Option<PathBuf>,
 }
 
 impl<'a> PassPlanner<'a> {
@@ -73,6 +74,7 @@ impl<'a> PassPlanner<'a> {
             availability,
             cancel,
             path_order: false,
+            scope: None,
         }
     }
 
@@ -81,6 +83,14 @@ impl<'a> PassPlanner<'a> {
     #[must_use]
     pub fn in_path_order(mut self) -> Self {
         self.path_order = true;
+        self
+    }
+
+    /// Plan only the Tracks under `root` (folder-prefix membership through
+    /// the store's policy-key read), or the whole library when `None`.
+    #[must_use]
+    pub fn in_scope(mut self, root: Option<PathBuf>) -> Self {
+        self.scope = root;
         self
     }
 
@@ -94,7 +104,10 @@ impl<'a> PassPlanner<'a> {
         &self,
         mut classify: impl FnMut(&TrackId) -> Eligibility<T>,
     ) -> Result<Plan<T>, StoreError> {
-        let mut ids = self.queries.all_track_ids()?;
+        let mut ids = match self.scope.as_deref() {
+            Some(root) => self.queries.track_ids_in_folder_tree(root)?,
+            None => self.queries.all_track_ids()?,
+        };
         if self.path_order {
             ids.sort_by(|a, b| a.0.cmp(&b.0));
         }

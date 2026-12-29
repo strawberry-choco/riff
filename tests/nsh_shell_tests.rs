@@ -132,7 +132,7 @@ fn rail_tab_y(app: &Headless, test_id: &str) -> f32 {
 /// hydrated first so the sessions and the snapshot agree — the one diff a
 /// resting probe can produce is the shell's own window-frame report.
 fn probe(preset: Option<WindowGeometry>, appearance: i64) -> impl IntoElement {
-    probe_full(preset, appearance, None, 1)
+    probe_full(preset, appearance, None, 1, "")
 }
 
 fn probe_with(
@@ -140,7 +140,7 @@ fn probe_with(
     appearance: i64,
     layout: Option<ToolLayoutSeed>,
 ) -> impl IntoElement {
-    probe_full(preset, appearance, layout, 1)
+    probe_full(preset, appearance, layout, 1, "")
 }
 
 fn probe_full(
@@ -148,6 +148,7 @@ fn probe_full(
     appearance: i64,
     layout: Option<ToolLayoutSeed>,
     load_profile: i64,
+    language: &'static str,
 ) -> impl IntoElement {
     let playback = Arc::new(Mutex::new(PlaybackSession::default()));
     let (cmd_tx, cmd_rx) = unbounded::<PlaybackCommand>();
@@ -168,6 +169,7 @@ fn probe_full(
     };
     settings_store.state.scalars.appearance = appearance;
     settings_store.state.scalars.load_profile = load_profile;
+    settings_store.state.scalars.language = language.to_owned();
     if let Some(layout) = layout {
         settings_store.state.scalars.left_tool_order = layout.order.to_owned();
         settings_store.state.scalars.left_tool_active = layout.active.to_owned();
@@ -250,6 +252,8 @@ fn probe_full(
     let tool_layout = signal(String::new());
     let tool_layout_line = tool_layout;
     let stored_profile = signal(String::new());
+    let stored_language = signal(String::new());
+    let stored_language_line = stored_language;
     let commits = signal(0_usize);
     let commits_line = commits;
     let session = signal(String::new());
@@ -302,6 +306,7 @@ fn probe_full(
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
                     let scalars = settings.scalars.clone();
                     stored_profile.set(format!("store-load-profile {}", scalars.load_profile));
+                    stored_language.set(format!("store-language {}", scalars.language));
                     row.set(geometry_text(WindowGeometry {
                         x: scalars.window_x,
                         y: scalars.window_y,
@@ -359,6 +364,23 @@ fn probe_full(
         .child(text(move || row_line.get()).test_id("store-geometry"))
         .child(text(move || tool_layout_line.get()).test_id("store-tool-layout"))
         .child(text(move || stored_profile.get()).test_id("store-load-profile"))
+        .child(text(move || stored_language_line.get()).test_id("store-language"))
+        .child(
+            text(|| {
+                riff_gui::i18n::tr(riff_backend::domain::messages::ModelKey::SettingsPageLanguage)
+            })
+            .test_id("language-probe"),
+        )
+        .child(
+            text(|| {
+                riff_gui::i18n::tr_plural(
+                    riff_backend::domain::messages::CommonKey::TrackCount,
+                    2,
+                    &[],
+                )
+            })
+            .test_id("language-plural-probe"),
+        )
         .child(text(move || format!("commits {}", commits_line.get())).test_id("commit-count"))
         .child(
             text(move || {
@@ -372,6 +394,143 @@ fn probe_full(
             })
             .test_id("appearance-view"),
         )
+}
+
+/// The language probe over an English OS: choosing a row applies the
+/// dictionary at once, marks that row, and lands the tag in the store row;
+/// Follow system clears the stored tag and returns to the OS locale.
+#[test]
+fn choosing_a_language_applies_it_persists_it_and_marks_its_row() {
+    let mut config = EngineConfig::new(crate::windowed_root::<ShellProbeApp>());
+    config.environment.os = nsh_core::platform::Os::Windows;
+    let english = nsh_core::platform::Locale::parse("en").expect("the test locale parses");
+    config.environment.locale = english;
+    config.environment.locale_settings = nsh_core::platform::LocaleSettings::of(english);
+    config.environment.locale_settings.languages =
+        nsh_core::platform::Languages::parse(["en"]).expect("the preferred languages parse");
+    config.viewport = size(px(1280.0), px(800.0));
+    let mut app = Headless::start(config).unwrap();
+    app.wait_for("id:player-bar").unwrap();
+    app.press("id:rail-tab-settings").unwrap();
+    app.wait_for("id:settings").unwrap();
+    app.press("id:settings-page-language").unwrap();
+    app.wait_for("id:settings-language").unwrap();
+
+    assert_eq!(text_of(&app, "id:settings-title"), "Language");
+    assert_eq!(text_of(&app, "id:language-plural-probe"), "2 tracks");
+    assert!(
+        app.screen()
+            .accessibility_state("id:settings-language-follow-system")
+            .unwrap()
+            .selected,
+        "a fresh profile selects Follow system"
+    );
+    assert!(
+        !app.screen()
+            .accessibility_state("id:settings-language-pl")
+            .unwrap()
+            .selected
+    );
+
+    app.press("id:settings-language-pl").unwrap();
+    app.wait_until(
+        "choosing Polish repaints the Settings title in Polish",
+        Duration::from_secs(2),
+        |screen| id_text(screen, "id:settings-title").as_deref() == Some("Język"),
+    )
+    .expect("the title switches to Polish");
+    app.wait_until(
+        "the counted message in the probe uses Polish plural rules",
+        Duration::from_secs(2),
+        |screen| id_text(screen, "id:language-plural-probe").as_deref() == Some("2 utwory"),
+    )
+    .expect("plural text follows the selected language");
+    assert!(
+        app.screen()
+            .accessibility_state("id:settings-language-pl")
+            .unwrap()
+            .selected
+    );
+    assert!(
+        !app.screen()
+            .accessibility_state("id:settings-language-follow-system")
+            .unwrap()
+            .selected
+    );
+    app.press("id:read-store").unwrap();
+    app.press("id:read-store").unwrap();
+    app.wait_for("text:store-language pl")
+        .expect("the chosen tag lands in the scalar row");
+
+    app.press("id:settings-language-follow-system").unwrap();
+    app.wait_until(
+        "Follow system returns the title to English",
+        Duration::from_secs(2),
+        |screen| id_text(screen, "id:settings-title").as_deref() == Some("Language"),
+    )
+    .expect("the title switches back to English");
+    assert!(
+        app.screen()
+            .accessibility_state("id:settings-language-follow-system")
+            .unwrap()
+            .selected
+    );
+    app.press("id:read-store").unwrap();
+    app.press("id:read-store").unwrap();
+    app.wait_until(
+        "Follow system stores an empty tag",
+        Duration::from_secs(2),
+        |screen| id_text(screen, "id:store-language").as_deref() == Some("store-language "),
+    )
+    .expect("the stored tag clears");
+    app.wait_until(
+        "Follow system restores the English counted message",
+        Duration::from_secs(2),
+        |screen| id_text(screen, "id:language-plural-probe").as_deref() == Some("2 tracks"),
+    )
+    .expect("plural text returns to English");
+}
+
+/// A stored language wins over the OS locale on the first committed frame.
+#[test]
+fn a_stored_language_is_in_force_on_the_first_committed_frame() {
+    let mut config = EngineConfig::new(crate::windowed_root::<ShellLanguageProbeApp>());
+    config.environment.os = nsh_core::platform::Os::Windows;
+    let english = nsh_core::platform::Locale::parse("en").expect("the test locale parses");
+    config.environment.locale = english;
+    config.environment.locale_settings = nsh_core::platform::LocaleSettings::of(english);
+    config.environment.locale_settings.languages =
+        nsh_core::platform::Languages::parse(["en"]).expect("the preferred languages parse");
+    let mut app = Headless::start(config).unwrap();
+    let first_texts: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&first_texts);
+    let mut first = true;
+    app.observe(move |_step, batch| {
+        if !first {
+            return;
+        }
+        first = false;
+        let mut texts = sink
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for item in &batch.items {
+            if let nsh_core::MountItem::Text { text, .. } = item {
+                texts.push(text.text.clone());
+            }
+        }
+    });
+    app.first_render().unwrap();
+    let texts = first_texts
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    assert!(
+        texts.iter().any(|text| text == "Język"),
+        "the stored Polish language is already in force on the first committed frame: {texts:?}"
+    );
+    assert!(
+        !texts.iter().any(|text| text == "Language"),
+        "the first committed frame never shows the OS English word: {texts:?}"
+    );
 }
 
 /// The persist probe: a store with no saved frame on the default Dark
@@ -392,7 +551,14 @@ pub(crate) fn ShellRestoreProbeApp() -> impl IntoElement {
 /// profile, which a restart must hydrate into the library session.
 #[component]
 pub(crate) fn ShellLoadProfileProbeApp() -> impl IntoElement {
-    probe_full(None, 0, None, 3)
+    probe_full(None, 0, None, 3, "")
+}
+
+/// The language probe: a store that already holds Polish as the chosen
+/// language while the OS locale is English.
+#[component]
+pub(crate) fn ShellLanguageProbeApp() -> impl IntoElement {
+    probe_full(None, 0, None, 1, "pl")
 }
 
 /// The tool-layout probe: a store carrying a folded left pane, Playlists
@@ -8848,11 +9014,11 @@ fn about_links_to_the_shortcut_sheet() {
         .expect("closing the sheet leaves Settings where it was");
 }
 
-/// The Settings pane carries the five pages as icon-and-label rows with no
+/// The Settings pane carries the six pages as icon-and-label rows with no
 /// heading and no inner rail; selecting a row switches the stage page in
 /// place and the page is remembered for the session.
 #[test]
-fn the_settings_pane_lists_five_pages_and_switches_them_in_place() {
+fn the_settings_pane_lists_six_pages_and_switches_them_in_place() {
     let mut app = Headless::start(toast_desktop()).unwrap();
     app.wait_for("id:library-pane").unwrap();
     app.press("id:rail-tab-settings").unwrap();
@@ -8884,6 +9050,7 @@ fn the_settings_pane_lists_five_pages_and_switches_them_in_place() {
         "settings-page-library",
         "settings-page-playback",
         "settings-page-appearance",
+        "settings-page-language",
         "settings-page-advanced",
         "settings-page-about",
     ] {

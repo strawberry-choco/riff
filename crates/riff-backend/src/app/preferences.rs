@@ -170,6 +170,10 @@ impl Preferences {
                 .right_tool_active
                 .clone_from(&settings.scalars.right_tool_active);
             session.ui_flags.properties_open = settings.scalars.properties_open;
+            session
+                .ui_flags
+                .language
+                .clone_from(&settings.scalars.language);
             session.scan_prefs = ScanPrefs::from(&settings.scalars);
             session.pass_prefs = PassPrefs {
                 track_values: settings.scalars.replaygain_pass_track,
@@ -299,6 +303,7 @@ fn scalar_settings(
         window_width: window.width,
         window_height: window.height,
         window_maximized: window.maximized,
+        language: library.ui_flags.language.clone(),
     }
 }
 

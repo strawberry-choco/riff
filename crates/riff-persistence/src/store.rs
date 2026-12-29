@@ -187,6 +187,10 @@ pub struct ScalarSettings {
     /// `1` = Balanced (the default), `2` = High, `3` = Full. Unknown stored
     /// values read as Balanced on the session side.
     pub load_profile: i64,
+    /// The chosen interface language as a BCP-47 tag, empty meaning follow
+    /// the system. The frontend validates the tag against the compiled
+    /// dictionaries and owns parsing; this crate round-trips it untouched.
+    pub language: String,
 }
 
 impl Default for ScalarSettings {
@@ -226,6 +230,7 @@ impl Default for ScalarSettings {
             properties_open: false,
             right_tool_active: DEFAULT_RIGHT_TOOL_ACTIVE.to_owned(),
             load_profile: 1,
+            language: String::new(),
         }
     }
 }

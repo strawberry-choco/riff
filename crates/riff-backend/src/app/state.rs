@@ -301,6 +301,10 @@ pub struct UiFlags {
     /// Whether the right pane (Properties or Fidelity, whichever tab is
     /// active) is open. Defaults folded.
     pub properties_open: bool,
+    /// The chosen interface language as an opaque BCP-47 tag, empty meaning
+    /// follow the system. The frontend validates and applies it; the backend
+    /// only round-trips the value.
+    pub language: String,
 }
 
 /// Manual because one flag breaks the all-false pattern: the store column
@@ -321,6 +325,7 @@ impl Default for UiFlags {
             left_tool_open: true,
             right_tool_active: DEFAULT_RIGHT_TOOL_ACTIVE.to_owned(),
             properties_open: false,
+            language: String::new(),
         }
     }
 }

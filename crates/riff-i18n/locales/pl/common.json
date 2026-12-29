@@ -170,6 +170,7 @@
   "common.source.scan": "Skanowanie biblioteki",
   "common.source.settings": "Ustawienia",
   "common.source.system": "System",
+  "common.language.name": "Polski",
   "common.source.tag_edit": "Tagi",
   "common.status.cancelled_suffix": " (anulowano)",
   "common.status.detail_suffix": ": %{detail}",

@@ -1671,15 +1671,17 @@ pub enum SettingsPage {
     Library,
     Playback,
     Appearance,
+    Language,
     Advanced,
     About,
 }
 
 impl SettingsPage {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Library,
         Self::Playback,
         Self::Appearance,
+        Self::Language,
         Self::Advanced,
         Self::About,
     ];
@@ -1692,6 +1694,7 @@ impl SettingsPage {
             Self::Appearance => ModelKey::SettingsPageAppearance,
             Self::Advanced => ModelKey::SettingsPageAdvanced,
             Self::About => ModelKey::SettingsPageAbout,
+            Self::Language => ModelKey::SettingsPageLanguage,
         }
     }
 }

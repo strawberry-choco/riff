@@ -11,7 +11,9 @@ use std::fmt::Display;
 
 use riff_backend::domain::messages::{DetailMessage, Key};
 
-pub use riff_i18n::{locale_keys, locales, translations};
+pub use riff_i18n::{
+    Language, apply_language, language_locale, languages, locale_keys, locales, translations,
+};
 
 /// Render `key` in the app's active locale through nsh's `t!` macro.
 ///

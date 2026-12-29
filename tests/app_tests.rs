@@ -8053,6 +8053,7 @@ mod preferences_tests {
             left_tool_open: _,
             properties_open: _,
             right_tool_active: _,
+            language: _,
         } = &store.state.scalars;
     }
 

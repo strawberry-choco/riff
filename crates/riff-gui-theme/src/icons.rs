@@ -56,6 +56,8 @@ pub enum Icon {
     Folder,
     /// Lucide `folder-open`.
     FolderOpen,
+    /// Lucide `globe`, the Language Settings page.
+    Globe,
     /// Lucide `heart`, the favorite control's resting state.
     Heart,
     /// Lucide `heart` filled: the favorite control's active state, the same
@@ -138,6 +140,7 @@ impl Icon {
         Icon::Collapse,
         Icon::Folder,
         Icon::FolderOpen,
+        Icon::Globe,
         Icon::Heart,
         Icon::HeartFilled,
         Icon::Help,
@@ -188,6 +191,7 @@ impl Icon {
             Icon::Collapse => "minimize-corners",
             Icon::Folder => "folder",
             Icon::FolderOpen => "folder-open",
+            Icon::Globe => "globe",
             Icon::Heart => "heart",
             Icon::HeartFilled => "heart-filled",
             Icon::Help => "circle-help",
@@ -244,6 +248,7 @@ impl Icon {
             Icon::Collapse => include_str!("../assets/icons/minimize-corners.svg"),
             Icon::Folder => include_str!("../assets/icons/folder.svg"),
             Icon::FolderOpen => include_str!("../assets/icons/folder-open.svg"),
+            Icon::Globe => include_str!("../assets/icons/globe.svg"),
             Icon::Heart => include_str!("../assets/icons/heart.svg"),
             Icon::HeartFilled => include_str!("../assets/icons/heart-filled.svg"),
             Icon::Help => include_str!("../assets/icons/circle-help.svg"),

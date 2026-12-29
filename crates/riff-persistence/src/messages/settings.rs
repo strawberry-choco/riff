@@ -39,6 +39,8 @@ key_enum! {
         BlurbPlayback => "settings.blurb.playback",
         /// The Appearance page's one-line blurb under its title.
         BlurbAppearance => "settings.blurb.appearance",
+        /// The Language page's one-line blurb under its title.
+        BlurbLanguage => "settings.blurb.language",
         /// The Advanced page's one-line blurb under its title.
         BlurbAdvanced => "settings.blurb.advanced",
         /// The About page's one-line blurb under its title.
@@ -63,6 +65,11 @@ key_enum! {
         AppearanceReduceMotion => "settings.appearance.reduce_motion",
         /// The Reduce motion switch explanation.
         AppearanceReduceMotionDetail => "settings.appearance.reduce_motion_detail",
+
+        /// The Language page's language card heading.
+        LanguageSection => "settings.language.section",
+        /// The Language page's follow-system radio row label.
+        LanguageFollowSystem => "settings.language.follow_system",
 
         /// The Advanced page's Interface card heading.
         AdvancedInterface => "settings.advanced.interface",

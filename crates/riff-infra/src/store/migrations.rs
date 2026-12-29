@@ -821,4 +821,14 @@ const MIGRATIONS: &[Migration] = &[
           CHECK (track_a < track_b)
         );",
     },
+    Migration {
+        version: 34,
+        name: "034_language",
+        // The chosen interface language as a BCP-47 tag; empty follows the
+        // system. The frontend validates it against the compiled
+        // dictionaries, so the column carries no CHECK constraint and an
+        // unknown or removed tag simply reads as following the system.
+        sql: "ALTER TABLE app_settings
+              ADD COLUMN language TEXT NOT NULL DEFAULT '';",
+    },
 ];

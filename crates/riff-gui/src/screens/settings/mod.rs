@@ -1,9 +1,9 @@
-//! The Settings screen: the five pages the egui `ui/settings.rs` shipped —
-//! Library, Playback, Appearance, Advanced and About — each control writing
-//! the same session field or backend lever it wrote there, so the pump's
-//! frame-end diff-commit lands it in the Application Store.
+//! The Settings screen: Library, Playback, Appearance, Advanced, About and
+//! Language, each control writing the same session field or backend lever it
+//! wrote there, so the pump's frame-end diff-commit lands it in the
+//! Application Store.
 //!
-//! Settings is the fifth left tool tab: its five pages live as rows in the
+//! Settings is the fifth left tool tab: its six pages live as rows in the
 //! left pane, and the stage shows the selected page under its title and
 //! blurb with no Back control. The page body is a column of headed cards
 //! across the page's width — a setting reads as a label, its explanation,
@@ -13,6 +13,7 @@
 pub mod about;
 pub mod advanced;
 pub mod appearance;
+pub mod language;
 pub mod library;
 pub mod playback;
 
@@ -97,6 +98,7 @@ fn blurb(page: SettingsPage) -> SettingsKey {
         SettingsPage::Appearance => SettingsKey::BlurbAppearance,
         SettingsPage::Advanced => SettingsKey::BlurbAdvanced,
         SettingsPage::About => SettingsKey::BlurbAbout,
+        SettingsPage::Language => SettingsKey::BlurbLanguage,
     }
 }
 
@@ -108,6 +110,7 @@ pub(crate) fn page_icon(page: SettingsPage) -> Icon {
         SettingsPage::Appearance => Icon::Sun,
         SettingsPage::Advanced => Icon::Settings,
         SettingsPage::About => Icon::Disc,
+        SettingsPage::Language => Icon::Globe,
     }
 }
 
@@ -119,6 +122,7 @@ fn page(model: Stored<UiModel>, state: UiState) -> AnyElement {
         SettingsPage::Appearance => appearance::page(model, state),
         SettingsPage::Advanced => advanced::page(model, state),
         SettingsPage::About => about::page(state),
+        SettingsPage::Language => language::page(model, state),
     }
 }
 

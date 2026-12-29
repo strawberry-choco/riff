@@ -58,6 +58,10 @@ pub fn install(model: Stored<UiModel>) -> impl IntoElement {
     title_bar::install_chrome();
     restore_window_geometry(model);
     crate::platform::install(model);
+    effect(move || {
+        let _ = nsh_core::element::locale();
+        crate::platform::tray::install(model);
+    });
     super::tool_tabs::install(model);
 
     let search = element_ref();
@@ -813,8 +817,9 @@ fn debug_keys(model: Stored<UiModel>, state: UiState, list: ElementRef) {
         (SettingsPage::Library, ["mod+alt+shift+1", "mod+shift+1"]),
         (SettingsPage::Playback, ["mod+alt+shift+2", "mod+shift+2"]),
         (SettingsPage::Appearance, ["mod+alt+shift+3", "mod+shift+3"]),
-        (SettingsPage::Advanced, ["mod+alt+shift+4", "mod+shift+4"]),
-        (SettingsPage::About, ["mod+alt+shift+5", "mod+shift+5"]),
+        (SettingsPage::Language, ["mod+alt+shift+4", "mod+shift+4"]),
+        (SettingsPage::Advanced, ["mod+alt+shift+5", "mod+shift+5"]),
+        (SettingsPage::About, ["mod+alt+shift+6", "mod+shift+6"]),
     ];
     for &(keys, action) in LEVERS {
         for &key in keys {

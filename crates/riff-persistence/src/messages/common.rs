@@ -23,6 +23,8 @@ key_enum! {
         SourceReplayGain => "common.source.replaygain",
         /// The fingerprint notice source title.
         SourceFingerprint => "common.source.fingerprint",
+        /// A language's name in its own dictionary, for the Language picker.
+        LanguageName => "common.language.name",
 
         /// A playback failure sentence; `detail` is opaque third-party text.
         PlaybackError => "common.notice.playback_error",

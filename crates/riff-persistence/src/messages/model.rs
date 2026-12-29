@@ -110,6 +110,8 @@ key_enum! {
         SettingsPagePlayback => "model.settings_page.playback",
         /// The Settings page label Appearance.
         SettingsPageAppearance => "model.settings_page.appearance",
+        /// The Settings page label Language.
+        SettingsPageLanguage => "model.settings_page.language",
         /// The Settings page label Advanced.
         SettingsPageAdvanced => "model.settings_page.advanced",
         /// The Settings page label About.

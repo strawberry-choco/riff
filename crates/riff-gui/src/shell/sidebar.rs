@@ -229,7 +229,7 @@ pub(crate) fn rows_for(
     }
 }
 
-/// The SETTINGS pane's rows: the five pages with their own glyphs and
+/// The SETTINGS pane's rows: the six pages with their own glyphs and
 /// labels, no section heading and no count.
 fn settings_page_rows() -> Vec<NavRow> {
     SettingsPage::ALL
@@ -291,7 +291,7 @@ pub fn pane(model: Stored<UiModel>, state: UiState, focus: Focus) -> AnyElement 
     }
 }
 
-/// The SETTINGS pane: the five pages with their icons and labels, the selected
+/// The SETTINGS pane: the six pages with their icons and labels, the selected
 /// page on the raised band, no heading and no inner rail.
 fn settings_pane(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl IntoElement {
     let palette = state.palette;
@@ -919,6 +919,7 @@ fn settings_slug(page: SettingsPage) -> &'static str {
         SettingsPage::Appearance => "appearance",
         SettingsPage::Advanced => "advanced",
         SettingsPage::About => "about",
+        SettingsPage::Language => "language",
     }
 }
 
@@ -937,7 +938,9 @@ mod tests {
         let settings = settings_page_rows();
         assert_eq!(row_id(&settings[0]), "settings-page-library");
         assert_eq!(row_id(&settings[1]), "settings-page-playback");
-        assert_eq!(row_id(&settings[4]), "settings-page-about");
+        assert_eq!(row_id(&settings[3]), "settings-page-language");
+        assert_eq!(settings.len(), 6);
+        assert_eq!(row_id(&settings[5]), "settings-page-about");
     }
 
     #[test]

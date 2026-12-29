@@ -44,12 +44,12 @@ fn test_store_fresh_start_creates_file_and_applies_initial_migration_once() {
     //   + v30 (the Library Path record table and derived Track path key)
     //   + v31 (the Library Path collection-marker opt-in and label-confirmation flags).
     //   + v32 (the Background load profile code)
-    //   + v33 (the duplicate ignore-pair table).
+    //   + v33 (the duplicate ignore-pair table) + v34 (the language preference).
     assert_eq!(
         applied.iter().map(|(v, _)| *v).collect::<Vec<_>>(),
         vec![
             1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
-            25, 26, 27, 28, 29, 30, 31, 32, 33
+            25, 26, 27, 28, 29, 30, 31, 32, 33, 34
         ]
     );
 }
@@ -102,12 +102,12 @@ fn test_store_double_apply_is_idempotent() {
             mapped.collect()
         })
         .expect("reading schema_migrations must work");
-    assert_eq!(rows.len(), 33, "no duplicate migration rows allowed");
+    assert_eq!(rows.len(), 34, "no duplicate migration rows allowed");
     assert_eq!(
         rows.iter().map(|(v, _)| *v).collect::<Vec<_>>(),
         vec![
             1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
-            25, 26, 27, 28, 29, 30, 31, 32, 33
+            25, 26, 27, 28, 29, 30, 31, 32, 33, 34
         ]
     );
 
@@ -149,7 +149,8 @@ fn test_store_migration_010_drops_the_missing_artwork_strategy_column() {
     store
         .with_connection(|conn| {
             conn.execute_batch(
-                "DELETE FROM schema_migrations WHERE version IN (10, 13, 15, 17, 18, 19, 21, 22, 23, 26, 27, 28, 29, 32);
+                "DELETE FROM schema_migrations WHERE version IN (10, 13, 15, 17, 18, 19, 21, 22, 23, 26, 27, 28, 29, 32, 34);
+                 ALTER TABLE app_settings DROP COLUMN language;
                  DROP TABLE track_fidelity;
                  ALTER TABLE app_settings DROP COLUMN appearance;
                  ALTER TABLE app_settings DROP COLUMN load_profile;
@@ -381,7 +382,7 @@ fn test_store_checksum_tamper_is_fatal() {
             )
             .expect("the tampered bookkeeping row must still be there");
     assert_eq!(
-        tampered, 33,
+        tampered, 34,
         "the store's own migration rows are untouched: nothing re-applied, nothing replaced"
     );
 }
@@ -771,6 +772,7 @@ fn test_store_scalar_settings_roundtrip_across_reopen() {
                 left_tool_open: false,
                 properties_open: true,
                 load_profile: 3,
+                language: "pl".to_owned(),
                 ..riff_persistence::store::ScalarSettings::default()
             })
             .expect("saving scalars must work");
@@ -811,6 +813,10 @@ fn test_store_scalar_settings_roundtrip_across_reopen() {
     assert_eq!(
         settings.scalars.load_profile, 3,
         "the Full profile code survives the restart"
+    );
+    assert_eq!(
+        settings.scalars.language, "pl",
+        "the stored language tag survives the restart"
     );
 }
 
@@ -896,8 +902,8 @@ fn test_store_migration_026_adds_the_tool_layout_columns() {
             })
             .expect("counting migration rows must work");
         assert_eq!(
-            count, 33,
-            "migration 026 is re-recorded beside 027 through 033, not duplicated"
+            count, 34,
+            "migration 026 is re-recorded beside 027 through 034, not duplicated"
         );
 
         // Both boolean columns are constrained to 0/1.
@@ -971,7 +977,7 @@ fn test_store_migration_026_adds_the_tool_layout_columns() {
                 })
             })
             .expect("reading the latest version must work");
-        assert_eq!(latest, 33, "033 is the latest recorded migration");
+        assert_eq!(latest, 34, "034 is the latest recorded migration");
     }
 }
 
@@ -1064,8 +1070,8 @@ fn test_store_migration_032_adds_the_load_profile_column() {
             })
             .expect("counting migration rows must work");
         assert_eq!(
-            count, 33,
-            "migration 032 is recorded beside 033 and every earlier migration, not duplicated"
+            count, 34,
+            "migration 032 is recorded beside 033 and 034 and every earlier migration, not duplicated"
         );
 
         // The column default survives in the schema, not just in the row.
@@ -1409,7 +1415,8 @@ fn test_store_migration_023_replaces_high_contrast_with_the_appearance_mode() {
         store
             .with_connection(|conn| {
                 conn.execute_batch(
-                    "DELETE FROM schema_migrations WHERE version IN (23, 26, 27, 28, 29, 32);
+                    "DELETE FROM schema_migrations WHERE version IN (23, 26, 27, 28, 29, 32, 34);
+                 ALTER TABLE app_settings DROP COLUMN language;
                  DROP TABLE track_fidelity;
                  ALTER TABLE app_settings DROP COLUMN appearance;
                  ALTER TABLE app_settings DROP COLUMN load_profile;
@@ -1507,7 +1514,8 @@ fn test_store_migration_012_drops_the_browser_layout_column() {
     store
         .with_connection(|conn| {
             conn.execute_batch(
-                "DELETE FROM schema_migrations WHERE version IN (12, 13, 15, 17, 18, 19, 21, 22, 23, 26, 27, 28, 29, 32);
+                "DELETE FROM schema_migrations WHERE version IN (12, 13, 15, 17, 18, 19, 21, 22, 23, 26, 27, 28, 29, 32, 34);
+                 ALTER TABLE app_settings DROP COLUMN language;
                  DROP TABLE track_fidelity;
                  ALTER TABLE app_settings DROP COLUMN appearance;
                  ALTER TABLE app_settings DROP COLUMN load_profile;
@@ -12409,7 +12417,7 @@ fn opening_a_pre_25_store_converts_to_incremental_auto_vacuum_once() {
         .expect("reading schema_migrations");
     assert_eq!(
         versions.last(),
-        Some(&33),
+        Some(&34),
         "the latest migration applies before the conversion in the same open"
     );
     let library_paths: Vec<String> = store
@@ -12945,6 +12953,7 @@ mod library_path_record_and_path_key_tests {
                      DROP TABLE library_path_records;
                      DROP TABLE duplicate_ignores;
                      ALTER TABLE app_settings DROP COLUMN load_profile;
+                     ALTER TABLE app_settings DROP COLUMN language;
                      DELETE FROM schema_migrations WHERE version >= 30;",
                 )
             })

@@ -468,6 +468,9 @@ pub struct UiState {
     /// and the status lines the page's actions report.
     pub settings_page: Signal<SettingsPage>,
     pub appearance: Signal<AppearanceMode>,
+    /// Bumped when the Language page writes the stored preference, so the
+    /// selected ring repaints even when the active locale does not move.
+    pub language_revision: Signal<u64>,
     pub library_paths: Signal<Arc<[LibraryPathView]>>,
     /// The registered Library Path roots the pump last saw scanning
     /// (`Scans::is_scanning`). Drives the Settings Library Cancel scans
@@ -648,6 +651,7 @@ impl UiState {
             custom_list_total: signal(0),
             settings_page: signal(SettingsPage::default()),
             appearance: signal(AppearanceMode::default()),
+            language_revision: signal(0),
             library_paths: signal(Arc::from([])),
             scanning_roots: signal(Arc::from([])),
             library_add_draft: signal(String::new()),

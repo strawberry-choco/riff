@@ -112,6 +112,57 @@ pub fn locales() -> Vec<String> {
     locales
 }
 
+/// The key each locale's own dictionary carries its language's name under.
+///
+/// The Language picker renders a language under its own name, so a Polish
+/// dictionary reads "Polski" while the rest of the app is English.
+pub const LANGUAGE_NAME_KEY: &str = "common.language.name";
+
+/// One compiled language as the Language picker lists it: the tag the store
+/// holds and the language's name in its own dictionary.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Language {
+    pub tag: String,
+    pub name: String,
+}
+
+/// Every compiled language, sorted by tag, each under its own name.
+#[must_use]
+pub fn languages() -> Vec<Language> {
+    locales()
+        .into_iter()
+        .map(|tag| {
+            let name = DICTIONARIES
+                .get(&tag)
+                .and_then(|texts| texts.get(LANGUAGE_NAME_KEY))
+                .cloned()
+                .unwrap_or_else(|| tag.clone());
+            Language { tag, name }
+        })
+        .collect()
+}
+
+/// The locale `tag` selects, or `None` for following the system.
+///
+/// A tag that parses and has a dictionary (itself or a base tag for a
+/// regional variant) selects that locale; anything else selects following
+/// the system.
+#[must_use]
+pub fn language_locale(tag: &str) -> Option<nsh_core::platform::Locale> {
+    if !dictionary_has(tag) {
+        return None;
+    }
+    nsh_core::platform::Locale::parse(tag)
+}
+
+/// Apply `tag` to the running engine: the selected locale, or following the
+/// system when the tag is absent, unknown or unparseable.
+///
+/// **Engine thread only**, like nsh's own locale call.
+pub fn apply_language(tag: &str) {
+    nsh_core::i18n::set_locale(language_locale(tag));
+}
+
 /// Every key in one locale's compiled dictionaries, without the fallback
 /// chain [`nsh_core::i18n::Translations::lookup`] applies.
 ///
@@ -368,5 +419,36 @@ mod tests {
             translations().translate("pl", "no.such.key", &[]),
             "pl.no.such.key"
         );
+    }
+
+    #[test]
+    fn every_compiled_locale_is_a_picker_row_under_its_own_name() {
+        let languages = languages();
+        assert_eq!(
+            languages.iter().map(|l| l.tag.as_str()).collect::<Vec<_>>(),
+            locales().iter().map(String::as_str).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            languages
+                .iter()
+                .map(|l| (l.tag.as_str(), l.name.as_str()))
+                .collect::<Vec<_>>(),
+            vec![("en", "English"), ("pl", "Polski")]
+        );
+    }
+
+    #[test]
+    fn a_shipped_tag_selects_its_locale_and_anything_else_follows_the_system() {
+        assert_eq!(
+            language_locale("pl"),
+            nsh_core::platform::Locale::parse("pl")
+        );
+        assert_eq!(
+            language_locale("pl-PL"),
+            nsh_core::platform::Locale::parse("pl-PL")
+        );
+        assert_eq!(language_locale(""), None);
+        assert_eq!(language_locale("de"), None);
+        assert_eq!(language_locale("not a tag"), None);
     }
 }

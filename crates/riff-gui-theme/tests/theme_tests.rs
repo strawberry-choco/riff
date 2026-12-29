@@ -20,7 +20,7 @@ use riff_gui_theme::{Palette, Variant};
 /// Every color slot with its name, read through one accessor table. The
 /// table's completeness is enforced by `every_slot_is_listed`'s exhaustive
 /// destructure, not by this doc comment.
-fn slots(p: &Palette) -> [(&'static str, nsh_core::color::Hsla); 19] {
+fn slots(p: &Palette) -> [(&'static str, nsh_core::color::Hsla); 20] {
     [
         ("background", p.background),
         ("surface_row", p.surface_row),
@@ -41,6 +41,7 @@ fn slots(p: &Palette) -> [(&'static str, nsh_core::color::Hsla); 19] {
         ("error", p.error),
         ("info", p.info),
         ("focus_ring", p.focus_ring),
+        ("finding_ink", p.finding_ink),
     ]
 }
 
@@ -73,10 +74,11 @@ fn every_slot_is_listed() {
         error,
         info,
         focus_ring,
+        finding_ink,
     } = p;
     // The table and the struct agree; resolving them again through
     // `slots` keeps the two lists one and the same source of truth.
-    assert_eq!(slots(&p).len(), 19);
+    assert_eq!(slots(&p).len(), 20);
     let _ = (
         dark,
         high_contrast,
@@ -99,6 +101,7 @@ fn every_slot_is_listed() {
         error,
         info,
         focus_ring,
+        finding_ink,
     );
 }
 
@@ -251,6 +254,38 @@ fn brand_ink_clears_the_ui_mark_floor_on_every_fill() {
             assert!(
                 ratio >= 3.0,
                 "{variant:?}: brand_ink on {name} reads {ratio:.2}:1, under the 3:1 UI floor"
+            );
+        }
+    }
+}
+
+/// Finding ink carries the Fidelity pane's finding values and markers —
+/// library facts that disagree with themselves — at the 4.5:1 text floor on
+/// the same six fills brand ink answers for, and it borrows no other
+/// token's value: not a status color, not the brand, not a neutral rung, in
+/// any variant.
+#[test]
+fn finding_ink_clears_the_text_floor_and_stays_distinct() {
+    for variant in Variant::ALL {
+        let p = Palette::of(variant);
+        for (name, fill) in brand_ink_fills(&p) {
+            let ratio = p.finding_ink.contrast_ratio(fill);
+            assert!(
+                ratio >= 4.5,
+                "{variant:?}: finding_ink on {name} reads {ratio:.2}:1, under the 4.5:1 text floor"
+            );
+        }
+        for (name, other) in [
+            ("error", p.error),
+            ("warning", p.warning),
+            ("brand_primary", p.brand_primary),
+            ("ink", p.ink),
+            ("ink_2", p.ink_2),
+            ("ink_3", p.ink_3),
+        ] {
+            assert_ne!(
+                p.finding_ink, other,
+                "{variant:?}: finding_ink collides with {name}"
             );
         }
     }

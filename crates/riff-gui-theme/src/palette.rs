@@ -106,6 +106,25 @@ pub const HC_FOCUS_RING: Hsla = rgba(0xffd7_00ff).to_hsla();
 /// gold; the bright one reads 1.01:1 against a light panel.
 pub const HC_FOCUS_RING_LIGHT: Hsla = rgba(0x7a5f_00ff).to_hsla();
 
+/// The dark families' finding ink — `#d9a29a`, the warm bone-tinted
+/// red-grey that paints a Fidelity finding's value and its rail marker: a
+/// library fact that disagrees with itself, not an error or a warning and
+/// never the brand, so it wears a hue no other token claims.
+pub const FINDING_INK: Hsla = rgba(0xd9a2_9aff).to_hsla();
+
+/// The light family's finding ink — `#8c3a45`, the cool counterpart of
+/// [`FINDING_INK`], deepened like [`BRAND_INK_LIGHT`] so the finding value
+/// clears the 4.5:1 text floor on the light planes.
+pub const FINDING_INK_LIGHT: Hsla = rgba(0x8c3a_45ff).to_hsla();
+
+/// The High Contrast finding ink on the dark family — `#ffe2dc`, the pale
+/// end of the same warm red, pinned to the extreme like the HC ink.
+pub const HC_FINDING_INK: Hsla = rgba(0xffe2_dcff).to_hsla();
+
+/// The High Contrast finding ink on the light family — `#5c1020`, the deep
+/// end of the same red, pinned to the extreme like the HC ink.
+pub const HC_FINDING_INK_LIGHT: Hsla = rgba(0x5c10_20ff).to_hsla();
+
 /// Which of the four token sets is active. The switch axis the debug
 /// fixture's controls write and the palette signal resolves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -203,6 +222,12 @@ pub struct Palette {
     /// violet on light, and the High Contrast golds in both High Contrast
     /// variants. Never the brand amber.
     pub focus_ring: Hsla,
+    /// The Fidelity findings' ink — finding values and rail markers for
+    /// library facts that disagree with themselves (two sources answering
+    /// one question differently). A finding is not [`Self::error`] or
+    /// [`Self::warning`] and never the brand: it is its own fourth ink
+    /// rung, so a disagreement never reads as a failure state.
+    pub finding_ink: Hsla,
 }
 
 impl Palette {
@@ -233,6 +258,7 @@ impl Palette {
             error: STATE_ERROR,
             info: STATE_INFO,
             focus_ring: FOCUS_RING,
+            finding_ink: FINDING_INK,
         }
     }
 
@@ -289,14 +315,19 @@ impl Palette {
             // Violet again rather than the dark family's lavender: the ring
             // needs 3:1 against the surfaces it sits on.
             focus_ring: rgba(0x6d28_d9ff).to_hsla(),
+            // The finding ink is another text-carrying exception chosen
+            // against the light planes directly, not mirrored: the dark
+            // rung's warm wash would fall under the text floor here.
+            finding_ink: FINDING_INK_LIGHT,
         }
     }
 
     /// The High Contrast token-set variant over this base palette
     /// (ADR 0004): text pinned to the extreme of the base, secondary ink
-    /// strengthened, line alphas roughly doubled, and the focus ring swapped
-    /// to the High Contrast gold. Surfaces, brand and status colors inherit
-    /// the base so each variant stays recognizably its own design.
+    /// strengthened, line alphas roughly doubled, and the focus ring and
+    /// finding ink swapped to their High Contrast rungs. Surfaces, brand
+    /// and status colors inherit the base so each variant stays
+    /// recognizably its own design.
     #[must_use]
     pub fn high_contrast(self) -> Self {
         let mut variant = self;
@@ -307,12 +338,14 @@ impl Palette {
             variant.line = rgba(0xffff_ff28).to_hsla();
             variant.border = rgba(0xffff_ff32).to_hsla();
             variant.focus_ring = HC_FOCUS_RING;
+            variant.finding_ink = HC_FINDING_INK;
         } else {
             variant.ink = rgba(0x0000_00ff).to_hsla();
             variant.ink_2 = rgba(0x3737_37ff).to_hsla();
             variant.line = rgba(0x0000_0028).to_hsla();
             variant.border = rgba(0x0000_0032).to_hsla();
             variant.focus_ring = HC_FOCUS_RING_LIGHT;
+            variant.finding_ink = HC_FINDING_INK_LIGHT;
         }
         variant
     }
@@ -363,7 +396,7 @@ pub const fn light() -> Palette {
 ///
 /// The module-level form of [`Palette::high_contrast`] for callers outside
 /// this crate, which may not construct a `Palette` themselves. Takes the
-/// base by reference because `Palette` is 19 color slots (clippy's
+/// base by reference because `Palette` is 20 color slots (clippy's
 /// `large_types_passed_by_value`); the result is still `Copy`.
 #[must_use]
 pub fn high_contrast(palette: &Palette) -> Palette {

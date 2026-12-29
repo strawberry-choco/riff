@@ -2263,7 +2263,8 @@ fn properties_pane_widths_hold_at_the_desktop_and_the_800x600_floor() {
 }
 
 /// The Properties header keeps one height across placeholder and readout,
-/// and the placeholder is the single centered `Select track` label.
+/// and the shared placeholder centers its `Select track` title horizontally
+/// with its start action inside the body.
 #[test]
 fn properties_header_height_is_stable_and_the_placeholder_centers() {
     let mut app = Headless::start(layout_desktop()).unwrap();
@@ -2274,7 +2275,8 @@ fn properties_header_height_is_stable_and_the_placeholder_centers() {
     let nodes = app.screen().layout_nodes();
     let header = box_of(by_test_id(&nodes, "inspector-header"));
     let body = box_of(by_test_id(&nodes, "inspector-body"));
-    let placeholder = box_of(by_test_id(&nodes, "inspector-placeholder"));
+    let title = box_of(by_test_id(&nodes, "inspector-placeholder"));
+    let start = box_of(by_test_id(&nodes, "inspector-placeholder-start"));
     let header_h = header.3 - header.1;
     assert!(
         (header_h - riff_gui_theme::tokens::PROPERTIES_HEADER_H).abs() < 0.5,
@@ -2285,17 +2287,25 @@ fn properties_header_height_is_stable_and_the_placeholder_centers() {
         "Select track",
         "the placeholder is the exact copy"
     );
-    let placeholder_cx = (placeholder.0 + placeholder.2) / 2.0;
-    let placeholder_cy = (placeholder.1 + placeholder.3) / 2.0;
+    let title_cx = (title.0 + title.2) / 2.0;
     let body_cx = (body.0 + body.2) / 2.0;
-    let body_cy = (body.1 + body.3) / 2.0;
     assert!(
-        (placeholder_cx - body_cx).abs() < 2.0,
-        "the placeholder centers horizontally"
+        (title_cx - body_cx).abs() < 2.0,
+        "the placeholder title centers horizontally on the body: {title:?} vs {body:?}"
     );
     assert!(
-        (placeholder_cy - body_cy).abs() < 2.0,
-        "the placeholder centers vertically"
+        title.0 >= body.0 - 0.5
+            && title.2 <= body.2 + 0.5
+            && title.1 >= body.1 - 0.5
+            && title.3 <= body.3 + 0.5,
+        "the placeholder title lies inside the body: {title:?} vs {body:?}"
+    );
+    assert!(
+        start.0 >= body.0 - 0.5
+            && start.2 <= body.2 + 0.5
+            && start.1 >= body.1 - 0.5
+            && start.3 <= body.3 + 0.5,
+        "the placeholder start action lies inside the body: {start:?} vs {body:?}"
     );
     assert_eq!(
         app.screen().count("id:inspector-title").unwrap(),

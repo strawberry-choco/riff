@@ -1,6 +1,6 @@
 //! The Flagged Tracks tool tab: the read-only listing of every analyzed
 //! Track that carries a Finding or a failed analysis, beside its left pane's
-//! library-wide `Fidelity pass` controls.
+//! library-wide `Fidelity pass` run controls.
 //!
 //! The shape is the Duplicates screen's: a controller pane over the shared
 //! virtual Track rows, the rows read through the read seam's bounded-window
@@ -9,34 +9,35 @@
 //! store's canonical path order, a `FlaggedView` signal the pump and the
 //! screen's own refresh effect both serve, and empty states chosen from
 //! the coverage. What it deliberately does not have: every destructive
-//! surface. The view offers
-//! no delete, rename, move or tag action — the rows' Track menu is the
-//! app's normal one — and no score, badge or severity colour anywhere:
-//! findings are facts, so the header and the empty states are ink and
-//! muted ink only.
+//! surface. The view offers no delete, rename, move or tag action — the
+//! rows' Track menu is the app's normal one — and no score or severity
+//! colour anywhere: findings are facts, so the header states the flagged
+//! count in the finding ink and each row carries its finding count beside
+//! its first kind word.
 
 use nsh_core::prelude::*;
-use riff_backend::app::MutexExt;
 use riff_backend::app::fidelity_pass::FidelityCommand;
-use riff_backend::app::store::FidelityCoverage;
-use riff_backend::domain::messages::{LibraryKey, ModelKey};
+use riff_backend::app::store::{FidelityCoverage, FidelityStatus, FlaggedTrack};
+use riff_backend::domain::messages::{FidelityKey, Key, LibraryKey, ModelKey};
 
 use crate::bridge::UiModel;
 use crate::bridge::rows::{row_of, track_row_of};
 use crate::bridge::state::UiState;
 use crate::components::loading;
 use crate::i18n::{tr, tr_args, tr_plural};
-use crate::screens::settings::{action_row, primary_row, section, status_line, toggle_row};
 use crate::shell::Focus;
+use riff_gui_components::button::{self, Density, Weight};
 use riff_gui_components::empty_state;
 use riff_gui_components::track_row::{RowMode, TrackRowView};
+use riff_gui_theme::Palette;
 use riff_gui_theme::icons::Icon;
 use riff_gui_theme::tokens;
 use riff_gui_theme::type_roles::TypeRole;
 
-/// The coverage's analyzed total: `ready + silent`, the header line's own
-/// reading — a failed Track counts in `failed`, its own total, and never
-/// here. The header line and the empty states share this one derivation.
+/// The coverage's analyzed total: `ready + silent`, the coverage line's
+/// own reading — a failed Track counts in `failed`, its own total, and
+/// never here. The coverage line, the header's segments and the empty
+/// states share this one derivation.
 fn analyzed(coverage: &FidelityCoverage) -> usize {
     coverage.ready + coverage.silent
 }
@@ -85,25 +86,6 @@ fn not_analyzed_fragment(count: usize) -> String {
     counted_fragment(LibraryKey::CoverageNotAnalyzed, count)
 }
 
-/// The Fidelity pass coverage line: `No tracks in the library` when empty,
-/// otherwise analyzed (`ready + silent`) of total with failed and flagged
-/// counts beside it. A failed Track counts in both numbers: its analysis
-/// failed and the pass flagged it.
-fn fidelity_coverage_line(coverage: &FidelityCoverage) -> String {
-    if coverage.total == 0 {
-        return tr(LibraryKey::NoTracksInLibrary);
-    }
-    tr_args(
-        LibraryKey::CoverageFidelityLine,
-        &[
-            ("analyzed", format_count(coverage.ready + coverage.silent)),
-            ("total", format_count(coverage.total)),
-            ("failed", failed_fragment(coverage.failed)),
-            ("flagged", flagged_fragment(coverage.flagged)),
-        ],
-    )
-}
-
 /// Group a count's digits in thousands with commas.
 pub(crate) fn format_count(value: usize) -> String {
     let digits = value.to_string();
@@ -142,12 +124,8 @@ pub(crate) fn pane(model: Stored<UiModel>, state: UiState, _focus: Focus) -> imp
 }
 
 /// The library-wide Fidelity Pass: what it measures, how much of the Library
-/// is measured, and its run controls. Moved from Settings → Advanced to the
-/// Flagged Tracks pane; the inner test ids stay stable for the pass itself.
-#[allow(
-    clippy::too_many_lines,
-    reason = "one card builder holds the coverage, toggles and pass controls"
-)]
+/// is measured, and its run controls. The pass's settings (after-scan and
+/// force re-analysis) live on the Settings Advanced page.
 fn fidelity_pass_card(model: Stored<UiModel>, state: UiState) -> AnyElement {
     let palette = state.palette;
     let coverage = move || {
@@ -155,10 +133,65 @@ fn fidelity_pass_card(model: Stored<UiModel>, state: UiState) -> AnyElement {
         let _ = state.library_revision.get();
         model.with(|m| m.rt.session_views.fidelity_coverage())
     };
-    let fidelity_prefs = move || {
-        let _ = state.settings.get();
-        model.with(|m| m.rt.library.lock_or_recover().fidelity_prefs)
-    };
+    let body = view()
+        .flex_col()
+        .px(px(tokens::SPACE_XL))
+        .pb(px(tokens::SPACE_SM))
+        .child(pass_blurb(palette))
+        .child(pass_divider(palette))
+        .child(dynamic(move || {
+            let line = coverage_line(&coverage());
+            text(line)
+                .role_label()
+                .text_color(move || palette.get().ink_3)
+                .py(px(tokens::SPACE_SM))
+                .test_id("flagged-fidelity-coverage")
+                .into_element()
+        }))
+        .child(pass_divider(palette))
+        .child(pass_controls(model, state))
+        .child(pass_status(palette, state));
+    view()
+        .flex_col()
+        .test_id("flagged-fidelity-card")
+        .rounded(px(tokens::RADIUS_MD))
+        .border(px(tokens::BORDER_HAIRLINE))
+        .border_color(move || palette.get().line)
+        .bg(move || palette.get().surface)
+        .child(
+            text(tr(LibraryKey::FidelityPassTitle))
+                .role_label_strong()
+                .text_color(move || palette.get().ink_3)
+                .px(px(tokens::SPACE_XL))
+                .pt(px(tokens::SPACE_LG))
+                .pb(px(tokens::SPACE_SM))
+                .test_id("flagged-fidelity-heading"),
+        )
+        .child(body)
+        .into_element()
+}
+
+/// The pass card's copy: what the pass does and what it never touches.
+fn pass_blurb(palette: Signal<Palette>) -> AnyElement {
+    text(tr(LibraryKey::FidelityPassBlurb))
+        .role_label()
+        .text_color(move || palette.get().ink_3)
+        .py(px(tokens::SPACE_SM))
+        .test_id("flagged-fidelity-blurb")
+        .into_element()
+}
+
+/// The hairline the pass card draws between its rows.
+fn pass_divider(palette: Signal<Palette>) -> impl IntoElement {
+    view()
+        .h(px(tokens::BORDER_HAIRLINE))
+        .bg(move || palette.get().line)
+}
+
+/// The pass's run controls: Start while idle, Cancel while running, the
+/// progress count, and the running word — Start and Cancel never both show.
+fn pass_controls(model: Stored<UiModel>, state: UiState) -> AnyElement {
+    let palette = state.palette;
     let progress = move || {
         let (done, total) = state.fidelity_progress.get();
         if total == 0 {
@@ -171,104 +204,113 @@ fn fidelity_pass_card(model: Stored<UiModel>, state: UiState) -> AnyElement {
         let _ = state.fidelity_progress.get();
         model.with(|m| m.rt.fidelity.is_running())
     };
-    section(
-        state,
-        "settings-advanced-fidelity",
-        LibraryKey::FidelityPassTitle,
-        [
-            view()
-                .py(px(tokens::SPACE_SM))
-                .child(
-                    text(tr(LibraryKey::FidelityPassBlurb))
-                        .role_label()
-                        .text_color(move || palette.get().ink_3),
-                )
-                .into_element(),
-            dynamic(move || {
-                let line = fidelity_coverage_line(&coverage());
-                text(line)
-                    .role_label()
-                    .text_color(move || palette.get().ink_3)
-                    .test_id("settings-fidelity-coverage")
-                    .into_element()
-            })
-            .into_element(),
-            toggle_row(
-                state,
-                "settings-fidelity-after-scan",
-                LibraryKey::AnalyzeAfterScan,
-                LibraryKey::AnalyzeAfterScanDetail,
-                move || fidelity_prefs().analyze_after_scan,
-                move |on| {
-                    model.with(|m| {
-                        m.rt.library
-                            .lock_or_recover()
-                            .fidelity_prefs
-                            .analyze_after_scan = on;
-                    });
-                },
-            )
-            .into_element(),
-            toggle_row(
-                state,
-                "settings-fidelity-force",
-                LibraryKey::ReanalyzeTracks,
-                LibraryKey::ReanalyzeTracksDetail,
-                move || state.fidelity_force.get(),
-                move |on| state.fidelity_force.set(on),
-            )
-            .into_element(),
-            view()
-                .flex_row()
-                .flex_wrap()
-                .items_center()
-                .gap(px(tokens::SPACE_MD))
-                .py(px(tokens::SPACE_SM))
-                .child(action_row(
-                    state,
-                    "settings-fidelity-start",
-                    LibraryKey::StartPass,
-                    move || start_fidelity_pass(model, state),
-                ))
-                .child(action_row(
-                    state,
-                    "settings-fidelity-cancel",
+    view()
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .gap(px(tokens::SPACE_MD))
+        .py(px(tokens::SPACE_SM))
+        .child(
+            when(running, move || {
+                pass_action(
+                    palette,
+                    "flagged-fidelity-cancel",
                     LibraryKey::CancelPass,
+                    Weight::Secondary,
                     move || model.with(|m| m.rt.fidelity.cancel()),
-                ))
-                .child(
-                    text(progress)
-                        .role_label()
-                        .text_color(move || palette.get().ink_3)
-                        .test_id("settings-fidelity-progress"),
                 )
-                .children(running().then(|| {
-                    text(tr(LibraryKey::Running))
-                        .role_label()
-                        .text_color(move || palette.get().brand_ink)
-                }))
-                .into_element(),
-            dynamic(move || {
-                let Some(status) = state.fidelity_status.get() else {
-                    return view().into_element();
-                };
-                view()
-                    .pb(px(tokens::SPACE_SM))
-                    .child(status_line(
-                        palette,
-                        Some(status),
-                        "settings-fidelity-status",
-                    ))
-                    .into_element()
+                .into_element()
             })
-            .into_element(),
-        ],
+            .otherwise(move || {
+                pass_action(
+                    palette,
+                    "flagged-fidelity-start",
+                    LibraryKey::StartPass,
+                    Weight::Secondary,
+                    move || start_pass(model, state),
+                )
+                .into_element()
+            }),
+        )
+        .child(
+            text(progress)
+                .role_label()
+                .text_color(move || palette.get().ink_3)
+                .test_id("flagged-fidelity-progress"),
+        )
+        .children(running().then(|| {
+            text(tr(LibraryKey::Running))
+                .role_label()
+                .text_color(move || palette.get().brand_ink)
+                .test_id("flagged-fidelity-running")
+        }))
+        .into_element()
+}
+
+/// The pass's settled status line under its controls.
+fn pass_status(palette: Signal<Palette>, state: UiState) -> AnyElement {
+    dynamic(move || {
+        let Some(status) = state.fidelity_status.get() else {
+            return view().into_element();
+        };
+        view()
+            .pb(px(tokens::SPACE_SM))
+            .child(
+                text(status)
+                    .role_label()
+                    .text_color(move || palette.get().ink_2)
+                    .test_id("flagged-fidelity-status"),
+            )
+            .into_element()
+    })
+}
+
+/// A pass-card action in the shared text-button family.
+fn pass_action(
+    palette: Signal<Palette>,
+    id: &'static str,
+    label: impl Into<Key>,
+    weight: Weight,
+    on_press: impl Fn() + 'static,
+) -> impl IntoElement {
+    let label = tr(label);
+    button::text(
+        palette,
+        id,
+        label.clone(),
+        label,
+        weight,
+        Density::Standard,
+        on_press,
     )
-    .into_element()
+}
+
+/// The flagged row's first finding kind word: a failed analysis names its
+/// unreadable status, a facts row names the first set bit of its finding
+/// mask in mask order (the order the store's writer numbers the kinds), and
+/// a row with no finding carries no word.
+fn flagged_kind_word(entry: &FlaggedTrack) -> Option<String> {
+    if entry.status == FidelityStatus::Failed {
+        return Some(tr(FidelityKey::FindingKindUnreadable));
+    }
+    if entry.finding_mask == 0 {
+        return None;
+    }
+    let key = match entry.finding_mask.trailing_zeros() {
+        0 => FidelityKey::FindingKindClipped,
+        1 => FidelityKey::FindingKindIntegrityMismatch,
+        2 => FidelityKey::FindingKindTruncated,
+        3 => FidelityKey::FindingKindPossibleTranscode,
+        4 => FidelityKey::FindingKindPossibleUpscale,
+        5 => FidelityKey::FindingKindPossibleInflatedBitDepth,
+        6 => FidelityKey::FindingKindUnreadable,
+        _ => return None,
+    };
+    Some(tr(key))
 }
 
 /// Submit a library-wide Fidelity pass with the session-only force switch.
-fn start_fidelity_pass(model: Stored<UiModel>, state: UiState) {
+pub(crate) fn start_pass(model: Stored<UiModel>, state: UiState) {
     let force = state.fidelity_force.get_untracked();
     model.with(|m| {
         m.rt.fidelity.submit(FidelityCommand::LibraryWide { force });
@@ -281,6 +323,10 @@ fn start_fidelity_pass(model: Stored<UiModel>, state: UiState) {
 /// and a Library mutation each re-read the header through the same cached
 /// coverage read the pump serves, and the equality absorbs the no-op
 /// re-serves.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one screen builder assembles the refresh effect, listing, coverage header and stage frame"
+)]
 pub fn screen(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl IntoElement {
     let palette = state.palette;
     let list = element_ref();
@@ -321,7 +367,21 @@ pub fn screen(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl Into
     let listing = nsh_core::element::list(
         move || {
             let _ = revision.get();
-            state.flagged.get().coverage.flagged
+            let flagged = state.flagged.get().coverage.flagged;
+            if flagged == 0 {
+                return 0;
+            }
+            // The header's total and the rows share one flagged read: a
+            // page that fails with no window in hand drops the count to
+            // zero so the empty slot answers with the read-error block
+            // instead of blank rows under a nonzero header.
+            if model
+                .with(|m| m.rt.session_views.flagged_window(0))
+                .is_none()
+            {
+                return 0;
+            }
+            flagged
         },
         move |at| {
             // The index is read INSIDE the bindings (P0 correction 12): a
@@ -335,10 +395,15 @@ pub fn screen(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl Into
             let revision = revision;
             let facts = move || {
                 let _ = revision.get();
-                let track = model.with(|m| m.rt.session_views.flagged_window(index));
-                track.map_or_else(
+                let entry = model.with(|m| m.rt.session_views.flagged_window(index));
+                entry.map_or_else(
                     || TrackRowView::blank(index),
-                    |track| track_row_of(model, &track, index),
+                    |entry| {
+                        let mut row = track_row_of(model, &entry.track, index);
+                        row.flags = entry.finding_count();
+                        row.finding_kind = flagged_kind_word(&entry);
+                        row
+                    },
                 )
             };
             row_of(model, state, RowMode::Library, 0, facts, focus, None)
@@ -363,10 +428,50 @@ pub fn screen(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl Into
                 .test_id("flagged-title"),
         )
         .child(
-            text(move || coverage_line(&state.flagged.get().coverage))
-                .role_label()
-                .text_color(move || palette.get().ink_3)
-                .test_id("flagged-coverage"),
+            view()
+                .flex_row()
+                .items_center()
+                .test_id("flagged-coverage")
+                .label(move || coverage_line(&state.flagged.get().coverage))
+                .child(
+                    text(move || flagged_fragment(state.flagged.get().coverage.flagged))
+                        .role_label()
+                        .text_color(move || palette.get().finding_ink)
+                        .test_id("flagged-coverage-flagged"),
+                )
+                .child(
+                    text(tr(LibraryKey::CoverageSeparator))
+                        .role_label()
+                        .text_color(move || palette.get().ink_3),
+                )
+                .child(
+                    text(move || analyzed_fragment(analyzed(&state.flagged.get().coverage)))
+                        .role_label()
+                        .text_color(move || palette.get().ink_3)
+                        .test_id("flagged-coverage-analyzed"),
+                )
+                .child(
+                    text(tr(LibraryKey::CoverageSeparator))
+                        .role_label()
+                        .text_color(move || palette.get().ink_3),
+                )
+                .child(
+                    text(move || failed_fragment(state.flagged.get().coverage.failed))
+                        .role_label()
+                        .text_color(move || palette.get().error)
+                        .test_id("flagged-coverage-failed"),
+                )
+                .child(
+                    text(tr(LibraryKey::CoverageSeparator))
+                        .role_label()
+                        .text_color(move || palette.get().ink_3),
+                )
+                .child(
+                    text(move || not_analyzed_fragment(state.flagged.get().coverage.unanalyzed))
+                        .role_label()
+                        .text_color(move || palette.get().ink_3)
+                        .test_id("flagged-coverage-not-analyzed"),
+                ),
         );
     // The stage shell with the header strip above the listing, under this
     // screen's own stage id (the track stages share `library-stage`; the
@@ -383,8 +488,9 @@ pub fn screen(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl Into
 /// The loaded empty state: what the coverage says the space is. An empty
 /// Library is the standard empty-Library copy; nothing analyzed never
 /// claims a clean result; a clean result names the part not analyzed. A
-/// flagged count with no rows on screen is a failed read's degrade — the
-/// last good page stays, so no state is invented for it.
+/// flagged count with no rows in hand is a failed read's degrade: the
+/// stage shows the read-error block instead of a blank listing that
+/// contradicts the header.
 fn empty_block(model: Stored<UiModel>, state: UiState) -> AnyElement {
     let palette = state.palette;
     let projection = state.flagged.get();
@@ -417,13 +523,12 @@ fn empty_block(model: Stored<UiModel>, state: UiState) -> AnyElement {
             tr(LibraryKey::NothingAnalyzedYet),
             || tr(LibraryKey::RunFidelityPassHint),
             move || {
-                primary_row(
-                    state,
+                pass_action(
+                    palette,
                     "flagged-start-pass",
                     LibraryKey::StartPass,
-                    move || {
-                        start_fidelity_pass(model, state);
-                    },
+                    Weight::Primary,
+                    move || start_pass(model, state),
                 )
                 .into_element()
             },
@@ -438,16 +543,17 @@ fn empty_block(model: Stored<UiModel>, state: UiState) -> AnyElement {
         };
         return empty_state::state_with_glyph(
             palette,
-            Icon::TriangleAlert,
+            Icon::Check,
             tr(LibraryKey::NoFlaggedTracks),
             move || tr(hint),
         )
         .into_element();
     }
     // Rows are expected but none are in hand: the read behind the count
-    // failed and the projection kept its last good window. The header
-    // already says what the coverage is; the listing answers nothing here.
-    view().into_element()
+    // failed and no window was kept. The header already says what the
+    // coverage is; show the read-error block so the stage never goes blank
+    // while it claims flagged tracks.
+    read_error_block(palette).into_element()
 }
 
 /// The read-error state: the coverage read failed and nothing was ever

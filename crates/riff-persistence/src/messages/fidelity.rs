@@ -15,12 +15,19 @@ key_enum! {
 
         /// The header's short visible Analyze label.
         ActionAnalyzeShort => "fidelity.action.analyze_short",
+        /// The failed analysis' Retry action.
+        ActionRetry => "fidelity.action.retry",
+        /// The action that opens the Flagged Tracks list.
+        OpenFlagged => "fidelity.action.open_flagged",
 
         /// The failed state's line when the analysis returned no facts.
         FailedNoFacts => "fidelity.failed.no_facts",
 
         /// The unanalyzed state's explanatory note.
         UnanalyzedNote => "fidelity.unanalyzed.note",
+
+        /// The report pane's hint before a Track is selected.
+        PlaceholderHint => "fidelity.placeholder.hint",
 
         /// The true peak row's label.
         RowTruePeak => "fidelity.row.true_peak",
@@ -126,6 +133,52 @@ key_enum! {
 
         /// The findings block's line when no finding exists.
         FlagsNone => "fidelity.flags.none",
+
+        /// The clipped finding's line; `samples` and `runs` are the
+        /// clipping counts.
+        FindingClipped => "fidelity.finding.clipped",
+        /// The checksum-mismatch finding's line.
+        FindingIntegrityMismatch => "fidelity.finding.integrity_mismatch",
+        /// The checksum-mismatch finding's detail line.
+        FindingIntegrityMismatchDetail => "fidelity.finding.integrity_mismatch_detail",
+        /// The truncated finding's line; `decoded` and `expected` are the
+        /// decoded and expected durations.
+        FindingTruncated => "fidelity.finding.truncated",
+        /// The possible-transcode finding's line; `cutoff` is a formatted
+        /// frequency.
+        FindingPossibleTranscode => "fidelity.finding.possible_transcode",
+        /// The possible-transcode finding's detail line; `rate`, `cutoff`
+        /// and `nyquist` are formatted frequencies.
+        FindingPossibleTranscodeDetail => "fidelity.finding.possible_transcode_detail",
+        /// The possible-upscale finding's line; `cutoff` and `rate` are
+        /// formatted frequencies.
+        FindingPossibleUpscale => "fidelity.finding.possible_upscale",
+        /// The possible-upscale finding's detail line; `rate` is a
+        /// formatted frequency.
+        FindingPossibleUpscaleDetail => "fidelity.finding.possible_upscale_detail",
+        /// The inflated-bit-depth finding's line; `declared` and
+        /// `effective` are bit depths.
+        FindingPossibleInflatedBitDepth => "fidelity.finding.possible_inflated_bit_depth",
+        /// The inflated-bit-depth finding's detail line; `declared` and
+        /// `effective` are bit depths.
+        FindingPossibleInflatedBitDepthDetail => "fidelity.finding.possible_inflated_bit_depth_detail",
+        /// The unreadable finding's line; `reason` is the failure text.
+        FindingUnreadable => "fidelity.finding.unreadable",
+
+        /// The flagged list's clipped finding kind word.
+        FindingKindClipped => "fidelity.finding.kind.clipped",
+        /// The flagged list's checksum-mismatch finding kind word.
+        FindingKindIntegrityMismatch => "fidelity.finding.kind.integrity_mismatch",
+        /// The flagged list's truncated finding kind word.
+        FindingKindTruncated => "fidelity.finding.kind.truncated",
+        /// The flagged list's possible-transcode finding kind word.
+        FindingKindPossibleTranscode => "fidelity.finding.kind.possible_transcode",
+        /// The flagged list's possible-upscale finding kind word.
+        FindingKindPossibleUpscale => "fidelity.finding.kind.possible_upscale",
+        /// The flagged list's inflated-bit-depth finding kind word.
+        FindingKindPossibleInflatedBitDepth => "fidelity.finding.kind.possible_inflated_bit_depth",
+        /// The flagged list's unreadable finding kind word.
+        FindingKindUnreadable => "fidelity.finding.kind.unreadable",
 
         /// The footer under every resolved Track report.
         FooterCopy => "fidelity.footer.copy",

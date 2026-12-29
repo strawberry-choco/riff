@@ -216,6 +216,8 @@ pub const FIDELITY_LEGEND_H: f32 = 8.0;
 pub const FIDELITY_HISTOGRAM_H: f32 = 64.0;
 /// Gap between adjacent loudness-distribution bars.
 pub const FIDELITY_HISTOGRAM_GAP: f32 = 1.0;
+/// The Fidelity finding marker's dot diameter: 4 px.
+pub const FIDELITY_RAIL_DOT_D: f32 = 4.0;
 
 /// Height of a track-listing row, and the row estimate the virtual list
 /// lays unmeasured rows out with (the plan's N6 line).

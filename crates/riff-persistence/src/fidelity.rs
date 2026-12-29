@@ -1,12 +1,13 @@
 //! A Track's Fidelity Passport: the typed codec, status, integrity, and
 //! measurement facts stored in `track_fidelity` (migration 27).
 //!
-//! The crate stays `std`-only: the enums carry stable stored spellings, and
+//! The crate stays `std`-only: the enums carry stable stored spellings,
 //! [`TrackFidelity`] is the row shape the [`FidelityStore`](crate::store::FidelityStore)
-//! port reads and writes. Display labels belong to the frontend; this module
+//! port reads and writes, and [`FlaggedTrack`] is the row its flagged review
+//! page serves. Display labels belong to the frontend; this module
 //! only records and decodes what the analyzer measured.
 
-use crate::track::TrackId;
+use crate::track::{Track, TrackId};
 
 /// The audio codec a Track was decoded as.
 ///
@@ -235,4 +236,64 @@ pub struct TrackFidelity {
     /// through bit 5 `PossibleInflatedBitDepth`, bit 6 `Unreadable` on a
     /// `Failed` row. `0` when nothing fired.
     pub finding_mask: u64,
+}
+
+/// One flagged review-list row: a Library Track joined to the summary of its
+/// Passport at the requested analysis version — the row shape
+/// [`FidelityStore::flagged_page`](crate::store::FidelityStore::flagged_page)
+/// serves. The page still filters by the flagged predicate (a non-zero
+/// finding mask or a failed analysis, the same predicate the coverage
+/// aggregate counts), so every served row is flagged; the summary fields are
+/// the stored Passport's own `status`, `error` and `finding_mask` at that
+/// version, and [`Self::finding_count`] collapses them into the count the
+/// review surface shows.
+#[derive(Debug, Clone)]
+pub struct FlaggedTrack {
+    /// The Library Track the flagged Passport belongs to.
+    pub track: Track,
+    /// The Passport's outcome at the requested version.
+    pub status: FidelityStatus,
+    /// Why the analysis failed (`Some` exactly for
+    /// [`FidelityStatus::Failed`]).
+    pub error: Option<String>,
+    /// The Passport's stored finding mask at the requested version: bit 0
+    /// `Clipped` through bit 5 `PossibleInflatedBitDepth`, bit 6
+    /// `Unreadable` on a `Failed` row.
+    pub finding_mask: u64,
+}
+
+/// Equality compares the whole row. `Track` derives no `PartialEq` of its
+/// own, so its half compares memberwise — every field, so two rows are equal
+/// exactly when their Tracks and summaries are.
+impl PartialEq for FlaggedTrack {
+    fn eq(&self, other: &Self) -> bool {
+        self.track.id == other.track.id
+            && self.track.file_path == other.track.file_path
+            && self.track.metadata == other.track.metadata
+            && self.track.duration == other.track.duration
+            && self.track.sample_rate == other.track.sample_rate
+            && self.track.channels == other.track.channels
+            && self.track.play_count == other.track.play_count
+            && self.track.last_played == other.track.last_played
+            && self.track.date_added == other.track.date_added
+            && self.track.favorite == other.track.favorite
+            && self.track.search_text == other.track.search_text
+            && self.status == other.status
+            && self.error == other.error
+            && self.finding_mask == other.finding_mask
+    }
+}
+
+impl FlaggedTrack {
+    /// How many findings this row reports: a `Failed` analysis is one
+    /// finding (its `Unreadable` bit), any other status reports the count of
+    /// set `finding_mask` bits.
+    #[must_use]
+    pub fn finding_count(&self) -> usize {
+        if self.status == FidelityStatus::Failed {
+            1
+        } else {
+            usize::try_from(self.finding_mask.count_ones()).unwrap_or(usize::MAX)
+        }
+    }
 }

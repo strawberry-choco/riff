@@ -145,7 +145,8 @@ fn silent(id: &TrackId) -> TrackFidelity {
 }
 
 /// Two findings at once: clipped samples and a checksum mismatch. The Flags
-/// row reads `2 flags` with both sentences in its tooltip.
+/// row reads the first sentence as its value and puts the count over both
+/// sentences in its tooltip.
 fn ready_clipped_mismatch(id: &TrackId) -> TrackFidelity {
     let mut facts = base_facts(
         AudioCodec::Flac,
@@ -456,12 +457,17 @@ fn unanalyzed_track_shows_scanned_format_facts_between_tags_and_details() {
     assert_eq!(row_count(&app), 1);
     wait_label(&mut app, 0, "Format");
     wait_value(&mut app, 0, "44.1 kHz \u{b7} stereo \u{b7} not analyzed");
-    for absent in ["Loudness", "Dynamics", "Bandwidth", "Integrity", "Flags"] {
+    for absent in ["Loudness", "True peak", "Bandwidth", "Integrity", "Flags"] {
         assert!(
             !has_label(&app, absent),
             "{absent} is absent when unanalyzed"
         );
     }
+    assert_eq!(
+        app.screen().count("id:inspector-fidelity-chevron").unwrap(),
+        1,
+        "the section header carries the trailing chevron"
+    );
     let (tags, fidelity, details) = section_order(&app);
     assert!(
         tags < fidelity && fidelity < details,
@@ -500,9 +506,9 @@ fn ready_lossless_row_renders_every_signal_and_integrity_fact() {
         "FLAC \u{b7} 24-bit \u{b7} 96 kHz \u{b7} stereo",
     );
     wait_label(&mut app, 1, "Loudness");
-    wait_value(&mut app, 1, "-14.2 LUFS \u{b7} -0.4 dBTP");
-    wait_label(&mut app, 2, "Dynamics");
-    wait_value(&mut app, 2, "LRA 6.1 LU \u{b7} PLR 13.8 LU");
+    wait_value(&mut app, 1, "-14.2 LUFS");
+    wait_label(&mut app, 2, "True peak");
+    wait_value(&mut app, 2, "-0.4 dBTP");
     wait_label(&mut app, 3, "Bandwidth");
     wait_value(&mut app, 3, "21.4 kHz");
     wait_label(&mut app, 4, "Integrity");
@@ -533,14 +539,19 @@ fn ready_lossy_row_omits_lossless_parts_and_reads_not_measured_and_not_applicabl
         6,
         "the five measured rows plus the Flags row"
     );
+    wait_label(&mut app, 0, "Format");
     wait_value(
         &mut app,
         0,
         "MP3 \u{b7} 192 kbps \u{b7} 44.1 kHz \u{b7} stereo",
     );
-    wait_value(&mut app, 1, "-9.5 LUFS \u{b7} Not measured");
-    wait_value(&mut app, 2, "LRA 4.2 LU \u{b7} Not measured");
+    wait_label(&mut app, 1, "Loudness");
+    wait_value(&mut app, 1, "-9.5 LUFS");
+    wait_label(&mut app, 2, "True peak");
+    wait_value(&mut app, 2, "Not measured");
+    wait_label(&mut app, 3, "Bandwidth");
     wait_value(&mut app, 3, "Not measured");
+    wait_label(&mut app, 4, "Integrity");
     wait_value(&mut app, 4, "Not applicable");
     wait_label(&mut app, 5, "Flags");
     wait_value(&mut app, 5, "None");
@@ -564,10 +575,12 @@ fn ready_mismatch_reads_checksum_mismatch_with_a_mono_channel_word() {
         5,
         "FLAC checksum mismatch. The audio does not match the checksum the encoder wrote.",
     );
+    // The selected Track's finding lifts a dot onto the Fidelity rail tab.
+    app.wait_for("id:rail-fidelity-flag-dot").unwrap();
 }
 
 #[test]
-fn multiple_findings_read_two_flags_with_every_sentence_in_the_tooltip() {
+fn multiple_findings_read_the_first_sentence_with_every_sentence_in_the_tooltip() {
     let mut app = start_probe();
     app.press("id:probe-select-scanned").unwrap();
     app.press("id:probe-row-clipped-mismatch").unwrap();
@@ -575,14 +588,14 @@ fn multiple_findings_read_two_flags_with_every_sentence_in_the_tooltip() {
 
     assert_eq!(row_count(&app), 6);
     wait_label(&mut app, 5, "Flags");
-    wait_value(&mut app, 5, "2 flags");
+    wait_value(&mut app, 5, "Clipped: 12 samples in 2 runs.");
 
-    app.hover("id:inspector-fidelity-row >> nth=5 >> text:2 flags")
+    app.hover("id:inspector-fidelity-row >> nth=5 >> text:Clipped: 12 samples in 2 runs.")
         .unwrap();
     app.wait_for("id:inspector-fidelity-tooltip").unwrap();
     assert_eq!(
         node_text(&app, "id:inspector-fidelity-tooltip"),
-        "Clipped: 12 samples in 2 runs.\nFLAC checksum mismatch. The audio does not match the checksum the encoder wrote."
+        "2 flags\nClipped: 12 samples in 2 runs.\nFLAC checksum mismatch. The audio does not match the checksum the encoder wrote."
     );
 }
 
@@ -608,7 +621,7 @@ fn silent_row_keeps_format_and_integrity_and_drops_numeric_rows() {
     wait_value(&mut app, 1, "No checksum");
     wait_label(&mut app, 2, "Flags");
     wait_value(&mut app, 2, "None");
-    for absent in ["Loudness", "Dynamics", "Bandwidth"] {
+    for absent in ["Loudness", "True peak", "Bandwidth"] {
         assert!(!has_label(&app, absent), "silent row omits {absent}");
     }
 }
@@ -630,7 +643,7 @@ fn failed_row_shows_could_not_analyze_with_the_stored_error_in_a_tooltip() {
     for absent in [
         "Format",
         "Loudness",
-        "Dynamics",
+        "True peak",
         "Bandwidth",
         "Integrity",
         "Flags",
@@ -688,7 +701,7 @@ fn moving_the_fidelity_revision_repaints_the_section() {
         0,
         "FLAC \u{b7} 24-bit \u{b7} 96 kHz \u{b7} stereo",
     );
-    wait_value(&mut app, 1, "-14.2 LUFS \u{b7} -0.4 dBTP");
+    wait_value(&mut app, 1, "-14.2 LUFS");
 
     app.press("id:probe-row-silent").unwrap();
     wait_value(
@@ -705,4 +718,16 @@ fn moving_the_fidelity_revision_repaints_the_section() {
     );
     wait_label(&mut app, 2, "Flags");
     wait_value(&mut app, 2, "None");
+}
+
+#[test]
+fn placeholder_reads_select_track_and_carries_the_start_pass_action() {
+    let mut app = start_probe();
+    app.wait_for("id:inspector-placeholder").unwrap();
+    assert_eq!(
+        crate::text_of(&app, "id:inspector-placeholder"),
+        "Select track"
+    );
+    app.wait_for("id:inspector-placeholder-start").unwrap();
+    app.press("id:inspector-placeholder-start").unwrap();
 }

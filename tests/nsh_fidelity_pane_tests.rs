@@ -665,7 +665,7 @@ fn ready_report_shows_every_measured_row_with_definition_tooltips() {
         ("Bandwidth", "21.4 kHz"),
         ("Effective bit depth", "24-bit"),
         ("Integrity", "Checksum verified"),
-        ("File size and duration", "50.0 MB \u{b7} Not measured"),
+        ("File size and duration", "50.0 MB \u{b7} 3:00"),
     ];
     for (index, (label, value)) in expected.iter().enumerate() {
         wait_label(&mut app, index, label);
@@ -762,7 +762,7 @@ fn silent_report_keeps_file_rows_and_zeroed_visuals_without_signal_rows() {
     wait_label(&mut app, 1, "Integrity");
     wait_value(&mut app, 1, "No checksum");
     wait_label(&mut app, 2, "File size and duration");
-    wait_value(&mut app, 2, "4.0 KB \u{b7} 1:30");
+    wait_value(&mut app, 2, "4.0 KB \u{b7} 3:00");
     for absent in [
         "Loudness",
         "True peak",
@@ -776,17 +776,26 @@ fn silent_report_keeps_file_rows_and_zeroed_visuals_without_signal_rows() {
     }
     wait_text(&mut app, "id:fidelity-freq-max", "22.1 kHz");
     wait_text(&mut app, "id:fidelity-freq-min", "0 kHz");
-    wait_text(&mut app, "id:fidelity-time-max", "1:30");
+    wait_text(&mut app, "id:fidelity-time-max", "3:00");
     assert_eq!(
         app.screen().count("id:fidelity-histogram-bar").unwrap(),
         120,
-        "the zeroed histogram still draws 120 bars"
+        "the zeroed histogram still keeps 120 bar slots"
+    );
+    let empty_bin = app
+        .screen()
+        .view_style("id:fidelity-histogram-bar >> nth=0")
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        empty_bin.background_color, None,
+        "an empty loudness bin paints no bar"
     );
     wait_text(&mut app, "id:fidelity-histogram-caption", CAPTION);
 }
 
 #[test]
-fn failed_row_shows_the_stored_reason_without_rows_or_automatic_retry() {
+fn failed_row_shows_the_stored_reason_without_automatic_retry_and_retry_submits() {
     let mut app = start_probe();
     app.press("id:probe-seed-failed-alpha").unwrap();
     app.press("id:probe-select-alpha").unwrap();
@@ -801,19 +810,35 @@ fn failed_row_shows_the_stored_reason_without_rows_or_automatic_retry() {
     wait_text(&mut app, "id:fidelity-track-title", "Probe Alpha");
     assert_eq!(row_count(&app), 0, "Failed shows no measured rows");
     assert_eq!(
+        app.screen().count("id:fidelity-flag-line").unwrap_or(0),
+        0,
+        "a failed row invents no finding line"
+    );
+    assert_eq!(
+        app.screen().count("id:fidelity-flags").unwrap_or(0),
+        0,
+        "a failed row carries no flags block"
+    );
+    assert_eq!(
         app.screen()
             .count("id:fidelity-spectrogram-image")
             .unwrap_or(0),
         0
     );
-    // The pane gives it time: nothing retries the analysis or the inspector.
+    app.wait_for("id:fidelity-failed-retry").unwrap();
+    // The pane gives it time: nothing retries the analysis or the inspector
+    // until the listener presses Retry.
     app.wait(Duration::from_millis(120)).unwrap();
     read_log(&mut app, "probe-read-submitted", "submitted:none");
     read_log(&mut app, "probe-read-requests", "requests:none");
+
+    app.press("id:fidelity-failed-retry").unwrap();
+    app.wait_for("id:fidelity-analyzing").unwrap();
+    read_log(&mut app, "probe-read-submitted", "submitted:alpha.flac");
 }
 
 #[test]
-fn findings_block_sits_between_identity_and_rows_and_keeps_rows_visible() {
+fn findings_block_sits_after_rows_and_keeps_rows_visible() {
     let mut app = start_probe();
     app.press("id:probe-seed-ready-alpha").unwrap();
     app.press("id:probe-select-alpha").unwrap();
@@ -827,20 +852,26 @@ fn findings_block_sits_between_identity_and_rows_and_keeps_rows_visible() {
         "id:fidelity-flag-line",
         "Clipped: 12 samples in 2 runs.",
     );
+    wait_text(&mut app, "id:fidelity-flags-count", "1 flag");
+    assert_eq!(
+        app.screen().count("id:fidelity-flag-marker").unwrap_or(0),
+        1,
+        "the finding line carries its alert marker"
+    );
 
-    // The block sits between the Track identity and the measured rows, and
-    // the findings never replace the rows: all ten stay visible.
+    // The block sits below the measured rows under the Track identity: the
+    // rows lead, the findings interpret them, and all ten stay visible.
     let identity = bounds_of(&app, app.screen().id("id:fidelity-identity").unwrap());
-    let flags = bounds_of(&app, app.screen().id("id:fidelity-flags").unwrap());
     let rows = bounds_of(&app, app.screen().id("id:fidelity-rows").unwrap());
+    let flags = bounds_of(&app, app.screen().id("id:fidelity-flags").unwrap());
     assert!(
-        identity.3 <= flags.1 && flags.3 <= rows.1,
-        "identity {identity:?}, flags {flags:?}, rows {rows:?}"
+        identity.3 <= rows.1 && rows.3 <= flags.1,
+        "identity {identity:?}, rows {rows:?}, flags {flags:?}"
     );
     assert_eq!(
         row_count(&app),
         10,
-        "the measured rows behind the finding stay visible"
+        "the measured rows above the finding stay visible"
     );
     assert_eq!(
         app.screen().count("id:fidelity-flags-none").unwrap_or(0),
@@ -887,6 +918,12 @@ fn multiple_findings_read_one_line_each_from_the_shared_formatter() {
         2,
         "one line per finding"
     );
+    wait_text(&mut app, "id:fidelity-flags-count", "2 flags");
+    assert_eq!(
+        app.screen().count("id:fidelity-flag-marker").unwrap(),
+        2,
+        "each finding carries its alert marker"
+    );
     wait_text(
         &mut app,
         "id:fidelity-flag-line >> nth=0",
@@ -895,7 +932,12 @@ fn multiple_findings_read_one_line_each_from_the_shared_formatter() {
     wait_text(
         &mut app,
         "id:fidelity-flag-line >> nth=1",
-        "FLAC checksum mismatch. The audio does not match the checksum the encoder wrote.",
+        "FLAC checksum mismatch.",
+    );
+    wait_text(
+        &mut app,
+        "id:fidelity-flag-detail",
+        "The audio does not match the checksum the encoder wrote.",
     );
     // The measured rows behind the findings stay visible, Integrity included:
     // the block adds interpretation without hiding evidence.
@@ -905,26 +947,28 @@ fn multiple_findings_read_one_line_each_from_the_shared_formatter() {
 }
 
 #[test]
-fn failed_analysis_shows_the_formatter_sentence_alongside_the_stored_reason() {
+fn failed_analysis_has_no_flag_line_and_offers_retry() {
     let mut app = start_probe();
     app.press("id:probe-seed-failed-alpha").unwrap();
     app.press("id:probe-select-alpha").unwrap();
     open_fidelity(&mut app);
     app.wait_for("id:fidelity-report").unwrap();
-
-    // The shared formatter's sentence is the findings block's one line; the
-    // failed state block keeps its stored reason under it; neither invents
-    // measured rows.
-    wait_text(
-        &mut app,
-        "id:fidelity-flag-line",
-        "Could not analyze this file. decode failed: unsupported header",
-    );
     app.wait_for("id:fidelity-failed").unwrap();
     wait_text(
         &mut app,
         "id:fidelity-failed-reason",
         "Fidelity error: decode failed: unsupported header",
+    );
+    app.wait_for("id:fidelity-failed-retry").unwrap();
+    assert_eq!(
+        app.screen().count("id:fidelity-flag-line").unwrap_or(0),
+        0,
+        "a failed analysis shows no finding line"
+    );
+    assert_eq!(
+        app.screen().count("id:fidelity-flags").unwrap_or(0),
+        0,
+        "a failed analysis shows no flags block"
     );
     assert_eq!(row_count(&app), 0, "Failed shows no measured rows");
 }
@@ -938,6 +982,16 @@ fn unanalyzed_followed_selection_does_not_submit_and_explicit_open_analyzes() {
     app.wait_for("id:fidelity-unanalyzed >> text:Not analyzed")
         .unwrap();
     assert_eq!(row_count(&app), 0);
+    assert_eq!(
+        app.screen().count("id:fidelity-flags").unwrap_or(0),
+        0,
+        "an unanalyzed Track shows no flags block"
+    );
+    assert_eq!(
+        app.screen().count("id:fidelity-flag-line").unwrap_or(0),
+        0,
+        "an unanalyzed Track shows no finding line"
+    );
     app.wait(Duration::from_millis(120)).unwrap();
     read_log(&mut app, "probe-read-submitted", "submitted:none");
 
@@ -1027,6 +1081,16 @@ fn analyze_submits_unconditionally_and_shows_analyzing_until_the_new_row_lands()
         row_count(&app),
         0,
         "the old facts are replaced by the analyzing state"
+    );
+    assert_eq!(
+        app.screen().count("id:fidelity-flags").unwrap_or(0),
+        0,
+        "analyzing hides the previous Passport's flags block"
+    );
+    assert_eq!(
+        app.screen().count("id:fidelity-flag-line").unwrap_or(0),
+        0,
+        "analyzing hides the previous Passport's finding lines"
     );
     assert_eq!(
         app.screen()
@@ -1278,6 +1342,15 @@ fn placeholder_shows_for_no_selection_entity_selection_and_unsupported_views() {
         "Select track",
         "the standard placeholder copy"
     );
+    app.wait_for("id:fidelity-placeholder-start").unwrap();
+    assert!(
+        app.screen()
+            .matches("text:Select a track to read its Fidelity report.")
+            .unwrap_or(false),
+        "the placeholder shows the shared hint"
+    );
+    app.press("id:fidelity-placeholder-start").unwrap();
+    read_log(&mut app, "probe-read-submitted", "submitted:library-wide");
 
     app.press("id:probe-select-album").unwrap();
     app.wait_for("id:fidelity-placeholder").unwrap();
@@ -1309,6 +1382,14 @@ fn removed_track_shows_the_empty_state_and_its_close_folds_the_pane() {
 
     app.press("id:probe-select-removed").unwrap();
     app.wait_for("id:fidelity-removed").unwrap();
+    wait_text(&mut app, "id:fidelity-track-title", "removed.wav");
+    wait_text(&mut app, "id:fidelity-track-artist", "Track removed");
+    let identity = bounds_of(&app, app.screen().id("id:fidelity-identity").unwrap());
+    let removed = bounds_of(&app, app.screen().id("id:fidelity-removed").unwrap());
+    assert!(
+        identity.3 <= removed.1,
+        "identity {identity:?} sits above removed {removed:?}"
+    );
     app.wait_for("id:fidelity-removed >> text:Track removed")
         .unwrap();
     app.wait_for("id:fidelity-removed >> text:Track is no longer in the library.")
@@ -1330,6 +1411,60 @@ fn removed_track_shows_the_empty_state_and_its_close_folds_the_pane() {
     );
 }
 
+/// The flagged coverage header's four colored text segments, joined in the
+/// locale's sentence order: flagged · analyzed · failed · not analyzed.
+fn flagged_coverage_segments(screen: &nsh_testing::Screen) -> Option<String> {
+    let parts = [
+        id_text(screen, "id:flagged-coverage-flagged")?,
+        id_text(screen, "id:flagged-coverage-analyzed")?,
+        id_text(screen, "id:flagged-coverage-failed")?,
+        id_text(screen, "id:flagged-coverage-not-analyzed")?,
+    ];
+    Some(parts.join(" \u{b7} "))
+}
+
+#[test]
+fn footer_shows_coverage_and_opens_flagged_without_toggling() {
+    let mut app = start_probe();
+    app.press("id:probe-seed-ready-alpha").unwrap();
+    app.press("id:probe-select-alpha").unwrap();
+    open_fidelity(&mut app);
+    app.wait_for("id:fidelity-report").unwrap();
+    wait_text(&mut app, "id:fidelity-footer", FOOTER);
+    wait_text(
+        &mut app,
+        "id:fidelity-coverage-summary",
+        "0 flagged \u{b7} 1 analyzed \u{b7} 0 failed \u{b7} 0 not analyzed",
+    );
+    // The footer reads the coverage live as Passports land.
+    app.press("id:probe-seed-ready-beta").unwrap();
+    wait_text(
+        &mut app,
+        "id:fidelity-coverage-summary",
+        "0 flagged \u{b7} 2 analyzed \u{b7} 0 failed \u{b7} 0 not analyzed",
+    );
+    app.wait_for("id:fidelity-open-flagged").unwrap();
+    app.press("id:fidelity-open-flagged").unwrap();
+    app.wait_for("id:flagged-stage").unwrap();
+    assert!(
+        app.screen().selected("id:rail-tab-flagged-tracks").unwrap(),
+        "the coverage action opens the Flagged Tracks tab"
+    );
+    let expected = "0 flagged \u{b7} 2 analyzed \u{b7} 0 failed \u{b7} 0 not analyzed";
+    let what = format!("the flagged coverage header to read {expected:?}");
+    app.wait_until(&what, Duration::from_secs(5), move |screen| {
+        flagged_coverage_segments(screen).as_deref() == Some(expected)
+    })
+    .unwrap_or_else(|error| panic!("{error}"));
+    // Already on Flagged Tracks: pressing again never toggles its pane.
+    app.wait_for("id:fidelity-open-flagged").unwrap();
+    app.press("id:fidelity-open-flagged").unwrap();
+    app.wait(Duration::from_millis(60)).unwrap();
+    assert!(app.screen().selected("id:rail-tab-flagged-tracks").unwrap());
+    app.wait_for("id:flagged-stage").unwrap();
+    app.wait_for("id:left-pane-rows").unwrap();
+}
+
 #[test]
 fn spectrogram_axes_legend_scale_and_distribution_follow_the_spec() {
     let mut app = start_probe();
@@ -1344,7 +1479,7 @@ fn spectrogram_axes_legend_scale_and_distribution_follow_the_spec() {
     wait_text(&mut app, "id:fidelity-freq-mid", "12 kHz");
     wait_text(&mut app, "id:fidelity-freq-min", "0 kHz");
     wait_text(&mut app, "id:fidelity-time-min", "0:00");
-    wait_text(&mut app, "id:fidelity-time-max", "3:21");
+    wait_text(&mut app, "id:fidelity-time-max", "3:00");
     wait_text(&mut app, "id:fidelity-legend-min", "-90 dBFS");
     wait_text(&mut app, "id:fidelity-legend-max", "0 dBFS");
     assert_eq!(
@@ -1356,7 +1491,7 @@ fn spectrogram_axes_legend_scale_and_distribution_follow_the_spec() {
     // The image is monochrome and scaled to the pane's inner width at a fixed
     // height; the pane frame stays 300 px.
     let image = app.screen().id("id:fidelity-spectrogram-image").unwrap();
-    app.wait_for("label:/^Spectrogram from 0 kHz to 24 kHz over 3:21$/")
+    app.wait_for("label:/^Spectrogram from 0 kHz to 24 kHz over 3:00$/")
         .unwrap();
     let pane = bounds_of(&app, app.screen().id("id:fidelity-pane").unwrap());
     let chart = bounds_of(
@@ -1421,8 +1556,8 @@ fn spectrogram_axes_legend_scale_and_distribution_follow_the_spec() {
     );
 
     wait_text(&mut app, "id:fidelity-footer", FOOTER);
-    // The duration row now reads the inspector duration.
-    wait_value(&mut app, 9, "50.0 MB \u{b7} 3:21");
+    // The File row reads the Track's duration, not the inspection grid's.
+    wait_value(&mut app, 9, "50.0 MB \u{b7} 3:00");
 }
 
 #[test]
@@ -1531,7 +1666,7 @@ fn inspector_loading_failure_and_result_states_keep_the_facts_visible() {
         .unwrap();
     app.press("id:probe-serve-alpha").unwrap();
     app.wait_for("id:fidelity-spectrogram-image").unwrap();
-    wait_text(&mut app, "id:fidelity-time-max", "3:21");
+    wait_text(&mut app, "id:fidelity-time-max", "3:00");
 }
 
 #[test]
@@ -1543,20 +1678,21 @@ fn a_new_inspection_replaces_the_old_and_stale_track_results_are_dropped() {
     open_fidelity(&mut app);
     app.press("id:probe-serve-alpha").unwrap();
     app.wait_for("id:fidelity-spectrogram-image").unwrap();
-    wait_text(&mut app, "id:fidelity-time-max", "3:21");
+    wait_text(&mut app, "id:fidelity-time-max", "3:00");
 
     // A new inspection drops the old image while loading, then replaces it.
+    // Its 400 s grid never drives the time axis: the Track's 3:00 stays.
     app.press("id:probe-inspect-alpha").unwrap();
     app.wait_for("id:fidelity-inspector-loading").unwrap();
     app.wait_for_gone("id:fidelity-spectrogram-image", Duration::from_secs(2))
         .unwrap();
     app.press("id:probe-serve-alpha-long").unwrap();
     app.wait_for("id:fidelity-spectrogram-image").unwrap();
-    wait_text(&mut app, "id:fidelity-time-max", "6:40");
+    wait_text(&mut app, "id:fidelity-time-max", "3:00");
     assert_ne!(
         id_text(app.screen(), "id:fidelity-time-max").as_deref(),
-        Some("3:21"),
-        "the previous inspection's duration is gone"
+        Some("6:40"),
+        "the inspection grid's duration never reaches the time axis"
     );
 
     // Moving to Beta requests Beta; a result tagged Alpha is dropped.
@@ -1577,7 +1713,7 @@ fn a_new_inspection_replaces_the_old_and_stale_track_results_are_dropped() {
     );
     app.press("id:probe-serve-beta").unwrap();
     app.wait_for("id:fidelity-spectrogram-image").unwrap();
-    wait_text(&mut app, "id:fidelity-time-max", "1:30");
+    wait_text(&mut app, "id:fidelity-time-max", "3:00");
     read_log(
         &mut app,
         "probe-read-requests",
@@ -1658,7 +1794,7 @@ fn folding_leaving_fidelity_or_changing_track_drops_the_pair_and_re_requests() {
     app.wait_for("id:fidelity-inspector-loading").unwrap();
     app.press("id:probe-serve-beta").unwrap();
     app.wait_for("id:fidelity-spectrogram-image").unwrap();
-    wait_text(&mut app, "id:fidelity-time-max", "1:30");
+    wait_text(&mut app, "id:fidelity-time-max", "3:00");
     read_log(
         &mut app,
         "probe-read-requests",

@@ -10942,9 +10942,8 @@ mod fidelity_reads_tests {
     use riff_infra::store::SqliteStore;
     use riff_library::app::fidelity::{FIDELITY_ANALYSIS_VERSION, Finding};
     use riff_persistence::fidelity::{
-        AudioCodec, FidelityFacts, FidelityStatus, IntegrityOutcome, TrackFidelity,
+        AudioCodec, FidelityFacts, FidelityStatus, FlaggedTrack, IntegrityOutcome, TrackFidelity,
     };
-    use riff_persistence::track::Track;
     use std::collections::HashMap;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -11030,7 +11029,7 @@ mod fidelity_reads_tests {
             analysis_version: u32,
             offset: usize,
             limit: usize,
-        ) -> Result<Vec<Track>, StoreError> {
+        ) -> Result<Vec<FlaggedTrack>, StoreError> {
             self.inner.flagged_page(analysis_version, offset, limit)
         }
 
@@ -11697,6 +11696,7 @@ mod flagged_reads_tests {
                 views
                     .flagged_window(index)
                     .expect("a row inside the coverage total")
+                    .track
                     .id
                     .0
                     .clone()
@@ -11724,7 +11724,7 @@ mod flagged_reads_tests {
 
         assert_eq!(views.flagged_coverage().flagged, 1);
         assert_eq!(
-            views.flagged_window(0).expect("the flagged row").id.0,
+            views.flagged_window(0).expect("the flagged row").track.id.0,
             "f:\\old"
         );
 
@@ -11745,7 +11745,12 @@ mod flagged_reads_tests {
         store.store(flagged_ready("f:\\new", FIDELITY_ANALYSIS_VERSION));
         assert_eq!(views.flagged_coverage().flagged, 1);
         assert_eq!(
-            views.flagged_window(0).expect("the new flagged row").id.0,
+            views
+                .flagged_window(0)
+                .expect("the new flagged row")
+                .track
+                .id
+                .0,
             "f:\\new"
         );
     }
@@ -11765,6 +11770,7 @@ mod flagged_reads_tests {
                 views
                     .flagged_window(index)
                     .expect("the flagged row")
+                    .track
                     .id
                     .0
                     .clone()
@@ -11791,6 +11797,7 @@ mod flagged_reads_tests {
             views
                 .flagged_window(0)
                 .expect("the surviving flagged row")
+                .track
                 .id
                 .0,
             "f:\\kept"

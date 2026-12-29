@@ -873,25 +873,10 @@ fn english_library_text_is_unchanged() {
             LibraryKey::CoverageFlaggedLine,
             "%{flagged} \u{b7} %{analyzed} \u{b7} %{failed} \u{b7} %{not_analyzed}",
         ),
-        (
-            LibraryKey::CoverageFidelityLine,
-            "%{analyzed} of %{total} tracks analyzed \u{b7} %{failed} \u{b7} %{flagged}",
-        ),
-        (LibraryKey::NoTracksInLibrary, "No tracks in the library"),
         (LibraryKey::FidelityPassTitle, "Fidelity pass"),
         (
             LibraryKey::FidelityPassBlurb,
             "Measure the library's audio and record what it contains. Never changes your files.",
-        ),
-        (LibraryKey::AnalyzeAfterScan, "Analyze after every scan"),
-        (
-            LibraryKey::AnalyzeAfterScanDetail,
-            "Start a library-wide pass after a completed scan.",
-        ),
-        (LibraryKey::ReanalyzeTracks, "Re-analyze analyzed tracks"),
-        (
-            LibraryKey::ReanalyzeTracksDetail,
-            "Ignore stored passports and analyze everything again.",
         ),
         (LibraryKey::StartPass, "Start pass"),
         (LibraryKey::CancelPass, "Cancel pass"),
@@ -1434,7 +1419,7 @@ fn english_settings_and_smart_text_is_unchanged() {
         ),
         (
             SettingsKey::BlurbAdvanced.into(),
-            "Background work, the thumbnail cache, and the ReplayGain pass.",
+            "Background work, the thumbnail cache, and the analysis passes.",
         ),
         (
             SettingsKey::BlurbAbout.into(),
@@ -1466,6 +1451,23 @@ fn english_settings_and_smart_text_is_unchanged() {
         (
             SettingsKey::AdvancedPassPickValues.into(),
             "Pick Track values, Album values, or both",
+        ),
+        (SettingsKey::AdvancedFidelity.into(), "Fidelity pass"),
+        (
+            SettingsKey::AdvancedFidelityAfterScan.into(),
+            "Analyze after every scan",
+        ),
+        (
+            SettingsKey::AdvancedFidelityAfterScanDetail.into(),
+            "Start a library-wide pass after a completed scan.",
+        ),
+        (
+            SettingsKey::AdvancedFidelityForce.into(),
+            "Re-analyze analyzed tracks",
+        ),
+        (
+            SettingsKey::AdvancedFidelityForceDetail.into(),
+            "Ignore stored passports and analyze everything again.",
         ),
         (SettingsKey::LibraryLoadProfile.into(), "Background load"),
         (

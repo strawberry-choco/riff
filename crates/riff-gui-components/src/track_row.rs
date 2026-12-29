@@ -1,8 +1,9 @@
 //! The track row: one anatomy every track listing shows — favorite, an
 //! identity cell, truncating text columns, duration, missing marker, playing
 //! marker — with the cells chosen by the listing that hosts it ([`RowMode`]):
-//! the whole collection shows art and all three names, an album's own list
-//! shows the curator's number instead, a playlist prefixes the position.
+//! the whole collection shows the art, all three names and the findings'
+//! count, an album's own list shows the curator's number instead, a playlist
+//! prefixes the position.
 //!
 //! The row is state-free: its display facts ([`TrackRowView`]), its mode, its
 //! selection and playback facts and its intents all arrive as arguments, so
@@ -67,6 +68,15 @@ pub struct TrackRowView {
     /// any failed playback attempt. The caller resolves the availability and
     /// passes the flag; the row does not know what a Library Path is.
     pub offline: bool,
+    /// How many fidelity findings are flagged on the track; zero paints
+    /// nothing, and the count shows in the library listing alone. The
+    /// caller resolves the findings and passes the count; the row does not
+    /// know what a finding is.
+    pub flags: usize,
+    /// The row's first finding's kind word, localized by the caller — the
+    /// accessible name repeats it and the library tail shows it beside the
+    /// count; `None` (or empty) when the row carries no findings.
+    pub finding_kind: Option<String>,
 }
 
 impl TrackRowView {
@@ -90,6 +100,10 @@ impl TrackRowView {
             // the marker is a dangling entry's, and its caller sets it.
             missing: false,
             offline: false,
+            // Findings are the flagged projection's facts, not the store
+            // row's; the caller that serves them sets both.
+            flags: 0,
+            finding_kind: None,
         }
     }
 
@@ -123,6 +137,8 @@ impl TrackRowView {
             format: String::new(),
             missing,
             offline: false,
+            flags: 0,
+            finding_kind: None,
         }
     }
 }
@@ -242,7 +258,7 @@ pub struct RowProps {
 
 /// One track row: band, favorite heart, the mode's identity cell (cover or
 /// number), the mode's text columns, duration, the missing and playing
-/// markers.
+/// markers, the library listing's finding summary.
 ///
 /// `playing` answers whether the track with this id is the player's current
 /// one; `focused` answers whether the traversal cursor stands on the row at
@@ -281,6 +297,7 @@ pub fn row_of(
     let path_facts = facts.clone();
     let format_facts = facts.clone();
     let missing_facts = facts.clone();
+    let flags_facts = facts.clone();
     let row_focused = {
         let facts = facts.clone();
         move || focused(facts().index)
@@ -296,11 +313,15 @@ pub fn row_of(
     let press_actions = actions.clone();
     let menu_actions = actions;
     let lookup = Arc::new(lookup);
+    let (on_press, on_context_menu) = row_events(
+        press_facts,
+        press_actions,
+        menu_facts,
+        menu_actions,
+        playlist,
+    );
 
-    // The leading cells follow the listing's context: the number stands where
-    // the art would in an album's own list — the album is pictured beside the
-    // column — and in front of the art in a playlist, whose rows are drawn
-    // from everywhere.
+    // Leading cells follow context: album list puts number where art sits, playlist puts number before art.
     let mut cells: Vec<AnyElement> = Vec::with_capacity(5);
     cells.push(favorite_cell(palette, heart_facts, heart_actions).into_element());
     if matches!(mode, RowMode::Album | RowMode::Playlist) {
@@ -326,7 +347,17 @@ pub fn row_of(
         )
         .into_element(),
     );
-    cells.push(tail(palette, row_playing, missing_facts, duration_facts).into_element());
+    cells.push(
+        tail(
+            palette,
+            mode,
+            row_playing,
+            missing_facts,
+            flags_facts,
+            duration_facts,
+        )
+        .into_element(),
+    );
 
     let row = view()
         .h(px(tokens::ROW_H))
@@ -342,7 +373,26 @@ pub fn row_of(
             ..AccessibilityState::default()
         })
         .selected_row(palette, selected)
-        .on_press(move |event: &PressEvent| {
+        .on_press(on_press)
+        .on_context_menu(on_context_menu)
+        .children(cells);
+    ringed_row(row, palette, row_focused)
+}
+
+/// The row's press and context-menu handlers, built outside [`row_of`] so
+/// the row's own body stays within the length budget.
+fn row_events(
+    press_facts: impl Fn() -> TrackRowView + Clone + 'static,
+    press_actions: RowActions,
+    menu_facts: impl Fn() -> TrackRowView + Clone + 'static,
+    menu_actions: RowActions,
+    playlist: Option<PlaylistId>,
+) -> (
+    impl Fn(&PressEvent) + 'static,
+    impl Fn(&ContextMenuEvent) + 'static,
+) {
+    (
+        move |event: &PressEvent| {
             let row = press_facts();
             (press_actions.on_select)(row.id.clone());
             // The egui row's `double_clicked` arm: select, then play. A
@@ -350,22 +400,28 @@ pub fn row_of(
             if event.clicks == 2 && !row.missing {
                 (press_actions.on_play)(row.id);
             }
-        })
-        .on_context_menu(move |event: &ContextMenuEvent| {
+        },
+        move |event: &ContextMenuEvent| {
             let row = menu_facts();
             (menu_actions.on_menu)(&row, playlist.clone(), event.page_position);
-        })
-        .children(cells);
-    // Both rings share one treatment through two independent mechanisms:
-    // `tab_ring` reserves the rest border and paints the native-focus state,
-    // `ring_when` binds the cursor colour. The order is not load-bearing —
-    // the Tab helper's rest colour is static while the cursor colour is a
-    // bound part, and statics resolve before bound parts, so the cursor
-    // colour wins either way; the `focus_visible` variant still wins while
-    // a native Tab focus holds the row.
+        },
+    )
+}
+
+/// Wraps the row in its two rings: `tab_ring` reserves the rest border and
+/// paints the native-focus state, and `ring_when` binds the cursor colour.
+/// The order is not load-bearing — the Tab helper's rest colour is static
+/// while the cursor colour is a bound part, and statics resolve before bound
+/// parts, so the cursor colour wins either way; the `focus_visible` variant
+/// still wins while a native Tab focus holds the row.
+fn ringed_row(
+    row: View,
+    palette: Signal<Palette>,
+    focused: impl Fn() -> bool + Clone + 'static,
+) -> impl IntoElement {
     riff_gui_theme::ring::ring_when(
         riff_gui_theme::ring::tab_ring(row, palette),
-        row_focused,
+        focused,
         palette,
     )
 }
@@ -601,7 +657,7 @@ fn composed_label_with(
     playing: bool,
     text: impl Fn(ComponentsKey) -> String,
 ) -> String {
-    let mut parts: Vec<String> = Vec::with_capacity(8);
+    let mut parts: Vec<String> = Vec::with_capacity(9);
     if !row.title.is_empty() {
         parts.push(row.title.clone());
     }
@@ -633,23 +689,39 @@ fn composed_label_with(
     if row.offline {
         parts.push(text(ComponentsKey::TrackOffline));
     }
+    if row.flags > 0 {
+        let flags = row.flags;
+        parts.push(match row.finding_kind.as_deref() {
+            Some(kind) if !kind.is_empty() => format!("{kind} × {flags}"),
+            _ => flags.to_string(),
+        });
+    }
     parts.join(", ")
 }
 
-/// The row's tail: the missing marker, the playing marker, the duration.
+/// The row's tail: the missing marker, the playing marker, the duration and —
+/// in the library listing alone — the fidelity findings' count and kind word.
 ///
 /// The playing marker's column is held open in every row, playing or not:
 /// the marker is the row's statement about the player, and letting it eat
 /// width out of the text columns would shift those columns under the one
 /// row the eye is on. The missing marker keeps no room when it is absent —
-/// neither width nor gap — so an ordinary row's tail is exactly the playing
-/// column and the duration, and the listing's header can name Time over a
-/// fixed edge. The gaps are cells' own margins for the same reason: the
-/// marker's slot must not pay a gap for a cell that draws nothing.
+/// neither width nor gap. The gaps are cells' own margins for the same
+/// reason: the marker's slot must not pay a gap for a cell that draws
+/// nothing.
+///
+/// The findings' summary reserves the duration's width only when the row has
+/// findings, so an unflagged library row keeps the columns aligned with the
+/// listing header, while a flagged track paints its count in `finding_ink`
+/// and its first finding's kind word in `ink_2`, right-aligned. A duplicate,
+/// album or playlist row builds no slot at all: the findings are the
+/// collection's fact, and those listings carry none.
 fn tail(
     palette: Signal<Palette>,
+    mode: RowMode,
     playing: impl Fn() -> bool + Clone + 'static,
     missing: impl Fn() -> TrackRowView + Clone + 'static,
+    flags: impl Fn() -> TrackRowView + Clone + 'static,
     duration: impl Fn() -> TrackRowView + Clone + 'static,
 ) -> impl IntoElement {
     let marker_margin = {
@@ -664,48 +736,121 @@ fn tail(
     };
     let missing_marker_facts = missing.clone();
     let offline_marker_facts = missing;
-    view()
-        .flex_row()
-        .items_center()
-        .child(
-            view().mr(marker_margin.clone()).child(
+    let mut cells: Vec<AnyElement> = Vec::with_capacity(5);
+    cells.push(
+        view()
+            .mr(marker_margin.clone())
+            .child(
                 when(
                     move || missing_marker_facts().missing,
                     move || missing_marker(palette).into_element(),
                 )
                 .otherwise(|| view().into_element()),
-            ),
-        )
-        .child(
-            view().mr(marker_margin).child(
+            )
+            .into_element(),
+    );
+    cells.push(
+        view()
+            .mr(marker_margin)
+            .child(
                 when(
                     move || offline_marker_facts().offline,
                     move || offline_marker(palette).into_element(),
                 )
                 .otherwise(|| view().into_element()),
-            ),
+            )
+            .into_element(),
+    );
+    if mode == RowMode::Library {
+        cells.push(flags_cell(palette, flags));
+    }
+    cells.push(
+        view()
+            .w(px(tokens::ROW_MARK_W))
+            .items_center()
+            .justify_center()
+            .mr(px(tokens::SPACE_SM))
+            .test_id("row-playing-slot")
+            .child(
+                when(playing, move || now_playing_marker(palette).into_element())
+                    .otherwise(|| view().into_element()),
+            )
+            .into_element(),
+    );
+    cells.push(
+        text(move || super::time::duration(duration().duration))
+            .w(px(tokens::ROW_DURATION_W))
+            .text_right()
+            .tabular_nums()
+            .role_label()
+            .text_color(move || palette.get().ink_3)
+            .test_id("row-duration")
+            .into_element(),
+    );
+    view().flex_row().items_center().children(cells)
+}
+
+/// The library listing's findings cell: the flagged track's count in
+/// `finding_ink` and its first finding's kind word in `ink_2`, right-aligned
+/// in the duration's reserved width (zero when the row has no findings).
+fn flags_cell(
+    palette: Signal<Palette>,
+    flags: impl Fn() -> TrackRowView + Clone + 'static,
+) -> AnyElement {
+    let flags_width = flags.clone();
+    let flags_slot = flags.clone();
+    let flags_count = flags.clone();
+    let flags_kind = flags.clone();
+    let flags_kind_text = flags;
+    view()
+        .w(move || {
+            px(if flags_width().flags > 0 {
+                tokens::ROW_DURATION_W
+            } else {
+                0.0
+            })
+        })
+        .flex_row()
+        .items_center()
+        .justify_end()
+        .gap(px(tokens::SPACE_XS))
+        .test_id("row-flags")
+        .child(
+            when(
+                move || flags_slot().flags > 0,
+                move || {
+                    let flags_count = flags_count.clone();
+                    text(move || flags_count().flags.to_string())
+                        .role_label()
+                        .tabular_nums()
+                        .text_color(move || palette.get().finding_ink)
+                        .test_id("row-flag-count")
+                        .into_element()
+                },
+            )
+            .otherwise(|| view().into_element()),
         )
         .child(
-            view()
-                .w(px(tokens::ROW_MARK_W))
-                .items_center()
-                .justify_center()
-                .mr(px(tokens::SPACE_SM))
-                .test_id("row-playing-slot")
-                .child(
-                    when(playing, move || now_playing_marker(palette).into_element())
-                        .otherwise(|| view().into_element()),
-                ),
+            when(
+                move || {
+                    flags_kind()
+                        .finding_kind
+                        .as_deref()
+                        .is_some_and(|kind| !kind.is_empty())
+                },
+                move || {
+                    let kind = flags_kind_text().finding_kind.unwrap_or_default();
+                    text(move || kind.clone())
+                        .role_label()
+                        .truncate()
+                        .text_color(move || palette.get().ink_2)
+                        .test_id("row-flag-kind")
+                        .into_element()
+                },
+            )
+            .otherwise(|| view().into_element()),
         )
-        .child(
-            text(move || super::time::duration(duration().duration))
-                .w(px(tokens::ROW_DURATION_W))
-                .text_right()
-                .tabular_nums()
-                .role_label()
-                .text_color(move || palette.get().ink_3)
-                .test_id("row-duration"),
-        )
+        .into_element()
 }
 
 /// The favorite cell: the heart the egui row carries in its leading cell —
@@ -834,6 +979,8 @@ mod tests {
             format: "WAV".to_owned(),
             missing: false,
             offline: false,
+            flags: 0,
+            finding_kind: None,
         }
     }
 
@@ -877,6 +1024,35 @@ mod tests {
         assert_eq!(
             composed_label_with(&TrackRowView::blank(0), RowMode::Library, false, lookup),
             "-"
+        );
+    }
+
+    #[test]
+    fn the_finding_summary_names_the_count_and_leaves_the_sequence_alone() {
+        let mut row = view_at(0, None);
+        row.flags = 3;
+        row.finding_kind = Some("Clipped".to_owned());
+        assert_eq!(
+            RowMode::Library.number(&row),
+            "",
+            "the library listing builds no sequence cell, findings or not"
+        );
+        let lookup = |key: ComponentsKey| key.as_str().to_owned();
+        assert_eq!(
+            composed_label_with(&row, RowMode::Library, false, lookup),
+            "A Track, An Artist, An Album, 3:21, Clipped × 3"
+        );
+        row.finding_kind = None;
+        assert_eq!(
+            composed_label_with(&row, RowMode::Library, false, lookup),
+            "A Track, An Artist, An Album, 3:21, 3"
+        );
+        row.finding_kind = Some("Warped".to_owned());
+        row.flags = 0;
+        assert_eq!(
+            composed_label_with(&row, RowMode::Library, false, lookup),
+            "A Track, An Artist, An Album, 3:21",
+            "a row with no findings paints no summary, kind or not"
         );
     }
 

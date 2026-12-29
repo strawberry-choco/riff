@@ -34,7 +34,7 @@
 
 use crate::app::projection::windowed_list::WindowedListProjection;
 use crate::app::store::StoreGeneration;
-use crate::domain::Track;
+use riff_persistence::fidelity::FlaggedTrack;
 
 /// The per-epoch query signature of the flagged review listing: the Library
 /// generation's epoch alone.
@@ -71,7 +71,7 @@ impl FlaggedProjectionKey {
 /// The whole paged-listing protocol — window alignment, the refetch
 /// decision, the FIFO bound, fetch-first-swap-later, the count as its own
 /// read — is the generic's, inherited, never restated.
-pub type FlaggedListProjection = WindowedListProjection<FlaggedProjectionKey, Track>;
+pub type FlaggedListProjection = WindowedListProjection<FlaggedProjectionKey, FlaggedTrack>;
 
 impl FlaggedListProjection {
     /// Start the flagged projection observing `fidelity_generation`, with
@@ -96,14 +96,15 @@ mod tests {
     use super::*;
     use crate::app::projection::windowed_list::{MAX_CACHED_WINDOWS, WINDOW_SIZE};
     use crate::app::store::StoreError;
-    use crate::domain::TrackId;
+    use crate::domain::{Track, TrackId};
+    use riff_persistence::fidelity::FidelityStatus;
     use riff_persistence::track::TrackMetadata;
     use std::sync::Arc;
     use std::time::Duration;
 
-    /// `rows` deterministic tracks, path-ordered like the store's
+    /// `rows` deterministic flagged entries, path-ordered like the store's
     /// `path ASC` page read: `f:\000.flac` … `f:\{rows-1}.flac`.
-    fn tracks(rows: usize) -> Vec<Track> {
+    fn tracks(rows: usize) -> Vec<FlaggedTrack> {
         (0..rows)
             .map(|n| {
                 let path = format!("f:\\{n:03}.flac");
@@ -111,15 +112,20 @@ mod tests {
                     title: Some(format!("Track {n}")),
                     ..TrackMetadata::default()
                 };
-                Track::fresh_scan(
-                    TrackId(path.clone()),
-                    std::path::PathBuf::from(path),
-                    metadata,
-                    Some(Duration::from_secs(15)),
-                    None,
-                    None,
-                    None,
-                )
+                FlaggedTrack {
+                    track: Track::fresh_scan(
+                        TrackId(path.clone()),
+                        std::path::PathBuf::from(path),
+                        metadata,
+                        Some(Duration::from_secs(15)),
+                        None,
+                        None,
+                        None,
+                    ),
+                    status: FidelityStatus::Ready,
+                    error: None,
+                    finding_mask: 1,
+                }
             })
             .collect()
     }
@@ -131,7 +137,7 @@ mod tests {
         projection: FlaggedListProjection,
         fidelity_generation: StoreGeneration,
         library_generation: StoreGeneration,
-        rows: Vec<Track>,
+        rows: Vec<FlaggedTrack>,
         total: usize,
         window_loads: usize,
         count_loads: usize,
@@ -162,7 +168,7 @@ mod tests {
 
         /// Row `index` through the projection, against the fake page
         /// source, accumulating the fetch counter.
-        fn row(&mut self, index: usize) -> Result<Option<Arc<Track>>, StoreError> {
+        fn row(&mut self, index: usize) -> Result<Option<Arc<FlaggedTrack>>, StoreError> {
             let key = self.key();
             let rows = self.rows.clone();
             let fail = self.fail;
@@ -206,7 +212,7 @@ mod tests {
 
         /// The last good row, read through the projection (the error
         /// fallback path).
-        fn cached_row(&self, index: usize) -> Option<Arc<Track>> {
+        fn cached_row(&self, index: usize) -> Option<Arc<FlaggedTrack>> {
             self.projection.cached_row(index)
         }
 
@@ -232,13 +238,13 @@ mod tests {
         let mut f = Fixture::new(120, 120);
 
         let first = f.row(0).expect("window loads").expect("row 0 exists");
-        assert_eq!(first.id.0, "f:\\000.flac");
+        assert_eq!(first.track.id.0, "f:\\000.flac");
         assert_eq!(f.window_loads, 1, "the first read fetches one window");
 
         // Rows inside the window in hand cost no store read.
         for index in 1..WINDOW_SIZE {
             let row = f.row(index).expect("window loads").expect("row exists");
-            assert_eq!(row.id.0, format!("f:\\{index:03}.flac"));
+            assert_eq!(row.track.id.0, format!("f:\\{index:03}.flac"));
         }
         assert_eq!(f.window_loads, 1, "rows inside the window cost no read");
 
@@ -328,8 +334,8 @@ mod tests {
 
         assert!(f.row(0).is_err(), "the failed fetch propagates");
         assert_eq!(
-            f.cached_row(0).expect("previous window survives").id,
-            cached.id,
+            f.cached_row(0).expect("previous window survives").track.id,
+            cached.track.id,
             "the previous window is kept"
         );
         assert_eq!(f.cached_count(), Some(120), "the previous count is kept");
@@ -349,7 +355,7 @@ mod tests {
             f.window_loads, 3,
             "the failed fetch is retried on the next call"
         );
-        assert_eq!(fresh.id, cached.id);
+        assert_eq!(fresh.track.id, cached.track.id);
         let _ = f.count().expect("retry count");
         assert_eq!(f.count_loads, 3);
     }

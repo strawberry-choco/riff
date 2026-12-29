@@ -32,10 +32,9 @@
 //! opens, the pressed track or the selected album.
 
 use nsh_core::prelude::*;
+use riff_backend::app::fidelity_pass::FidelityCommand;
 use riff_backend::app::state::{BrowserSelection, ViewMode};
-use riff_backend::app::store::{FidelityFacts, FidelityStatus, IntegrityOutcome, TrackFidelity};
 use riff_backend::app::views::{SessionViews, TrackFidelityRead};
-use riff_backend::app::{Finding, finding_sentence};
 use riff_backend::domain::messages::{CommonKey, Key, ShellKey};
 use riff_backend::domain::{Track, TrackId};
 use std::time::SystemTime;
@@ -48,8 +47,8 @@ use crate::model::{
     track_word,
 };
 use crate::screens::fidelity_shared::{
-    self, FidelityRow, FidelityRowIds, channel_word, format_facts, format_sample_rate,
-    integrity_words,
+    self, FidelityRow, FidelityRowId, FidelityRowIds, FindingState, FlagsView, channel_word,
+    flags_for, format_sample_rate, rows_for,
 };
 use crate::shell::{Focus, Slot};
 use riff_gui_theme::icons::{Icon, icon};
@@ -304,6 +303,33 @@ fn right_rail_tab(
         tr(tab.label()),
         active,
     );
+    let element = if tab == RightTab::Fidelity {
+        element.relative().child(dynamic(move || {
+            let _ = state.fidelity_revision.get();
+            let selected_flagged = state.selection.get().is_some_and(|id| {
+                model.with(|m| {
+                    m.rt.session_views
+                        .track_fidelity(&id)
+                        .is_some_and(|read| !read.findings.is_empty())
+                })
+            });
+            if selected_flagged {
+                return view()
+                    .absolute()
+                    .top(px(tokens::SPACE_XS))
+                    .right(px(tokens::SPACE_XS))
+                    .w(px(tokens::FIDELITY_RAIL_DOT_D))
+                    .h(px(tokens::FIDELITY_RAIL_DOT_D))
+                    .rounded(px(tokens::RADIUS_FULL))
+                    .bg(move || palette.get().finding_ink)
+                    .test_id("rail-fidelity-flag-dot")
+                    .into_element();
+            }
+            view().into_element()
+        }))
+    } else {
+        element
+    };
     tab_ring(
         ring_when(element, move || focus.is(Slot::RightRail(at)), palette),
         palette,
@@ -451,7 +477,7 @@ fn column(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                                 .child(readout_view(model, state, readout))
                                 .into_element();
                         }
-                        placeholder(palette).into_element()
+                        placeholder(model, state).into_element()
                     })
                 }),
             ),
@@ -615,15 +641,23 @@ fn close_editor_on_selection_move(model: Stored<UiModel>, state: UiState) {
     });
 }
 
-/// The placeholder body: the single centered 12 px Smoke `Select track`
-/// label, with no glyph, hint or action.
-fn placeholder(palette: Signal<riff_gui_theme::Palette>) -> impl IntoElement {
-    view().flex_1().items_center().justify_center().child(
-        text(tr(ShellKey::InspectorSelectTrack))
-            .role_label()
-            .text_color(move || palette.get().ink_3)
-            .test_id("inspector-placeholder"),
+/// The placeholder body: the shared no-selection placeholder with the
+/// library-wide Fidelity start-pass action.
+fn placeholder(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
+    fidelity_shared::placeholder(
+        state.palette,
+        "inspector-placeholder",
+        "inspector-placeholder-start",
+        move || start_fidelity_pass(model, state),
     )
+}
+
+/// Submit a library-wide Fidelity pass with the session-only force switch.
+fn start_fidelity_pass(model: Stored<UiModel>, state: UiState) {
+    let force = state.fidelity_force.get_untracked();
+    model.with(|m| {
+        m.rt.fidelity.submit(FidelityCommand::LibraryWide { force });
+    });
 }
 
 /// The live selection resolved through the read seam, at dispatch time. A
@@ -857,9 +891,24 @@ fn fidelity_section(
             .test_id("inspector-fidelity")
             .label(tr(ShellKey::InspectorFidelity))
             .child(
-                text(tr(ShellKey::InspectorFidelity))
-                    .role_label()
-                    .text_color(move || palette.get().ink_3),
+                view()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(tokens::SPACE_XS))
+                    .child(
+                        text(tr(ShellKey::InspectorFidelity))
+                            .flex_1()
+                            .role_label()
+                            .text_color(move || palette.get().ink_3),
+                    )
+                    .child(
+                        view()
+                            .flex_shrink_0()
+                            .test_id("inspector-fidelity-chevron")
+                            .child(icon(Icon::ChevronRight, tokens::ICON_MICRO, move || {
+                                palette.get().ink_3
+                            })),
+                    ),
             )
             .children(
                 rows.into_iter()
@@ -879,91 +928,78 @@ const INSPECTOR_ROW_IDS: FidelityRowIds = FidelityRowIds {
 
 /// The Fidelity section's rows for one Track, from the current Passport when
 /// the read seam supplies one and from the scanned Track facts otherwise.
-/// The `Flags` row carries the shared formatter's sentences, so the
-/// Properties wording cannot drift from the Fidelity pane's.
+/// The rows, labels, values, tooltips and flags all come from the shared
+/// derivation, so the Properties wording cannot drift from the Fidelity
+/// pane's.
 fn fidelity_rows(read: Option<TrackFidelityRead>, track: &Track) -> Vec<FidelityRow> {
     let Some(TrackFidelityRead { row, findings }) = read else {
         return unanalyzed_rows(track);
     };
-    let mut rows = match (row.status, &row.facts) {
-        (FidelityStatus::Ready, Some(facts)) => ready_rows(facts),
-        (FidelityStatus::Silent, Some(facts)) => silent_rows(facts),
-        _ => failed_rows(row.error.as_deref()),
-    };
-    if let Some(flags) = flags_row(&row, &findings) {
-        rows.push(flags);
+    let model = rows_for(&row, &findings, track.duration);
+    if model.rows.is_empty() {
+        return unanalyzed_rows(track);
+    }
+    let sample_rate_hz = row.facts.as_ref().map_or(0, |facts| facts.sample_rate);
+    let mut rows: Vec<FidelityRow> = model
+        .rows
+        .into_iter()
+        .filter(|row| {
+            matches!(
+                row.id,
+                FidelityRowId::Format
+                    | FidelityRowId::Loudness
+                    | FidelityRowId::TruePeak
+                    | FidelityRowId::Bandwidth
+                    | FidelityRowId::Integrity
+                    | FidelityRowId::Status
+            )
+        })
+        .collect();
+    if let Some(row) = flags_row(flags_for(row.status, &findings, sample_rate_hz)) {
+        rows.push(row);
     }
     rows
 }
 
-/// A Ready Track's rows: format, loudness, dynamics, bandwidth, integrity.
-fn ready_rows(facts: &FidelityFacts) -> Vec<FidelityRow> {
-    vec![
-        format_row(facts),
-        loudness_row(facts),
-        dynamics_row(facts),
-        bandwidth_row(facts),
-        integrity_row(facts.integrity),
-    ]
-}
-
-/// A Silent Track's rows: format and integrity only, never numeric signals.
-fn silent_rows(facts: &FidelityFacts) -> Vec<FidelityRow> {
-    vec![format_row(facts), integrity_row(facts.integrity)]
-}
-
-/// A Failed Track's single row: `Could not analyze` over the stored error's
-/// tooltip. The Flags row collapses into it — one sentence says the same
-/// thing twice — so Failed shows exactly one row.
-fn failed_rows(error: Option<&str>) -> Vec<FidelityRow> {
-    let detail = error
-        .filter(|reason| !reason.is_empty())
-        .map_or_else(|| tr(ShellKey::InspectorAnalysisFailed), str::to_owned);
-    vec![FidelityRow {
-        label: ShellKey::InspectorStatus.into(),
-        value: tr(ShellKey::InspectorCouldNotAnalyze),
-        muted: true,
-        tooltip: detail,
-    }]
-}
-
-/// The `Flags` row from the read's derived findings, `None` only for an
-/// unanalyzed Track. Facts in ink: the row and every tooltip sentence are
-/// never amber or a status colour. The sentences come from the one shared
-/// formatter, so the Properties wording matches the Fidelity pane's.
-fn flags_row(row: &TrackFidelity, findings: &[Finding]) -> Option<FidelityRow> {
-    // Only a facts-carrying Ready or Silent row grows a Flags row: a Failed
-    // row's one sentence is the Status row's wording already, and an
-    // unanalyzed Track has no row at all.
-    let sample_rate_hz = row
-        .facts
-        .as_ref()
-        .filter(|_| matches!(row.status, FidelityStatus::Ready | FidelityStatus::Silent))
-        .map(|facts| facts.sample_rate)?;
-    match findings {
-        [] => Some(FidelityRow {
+/// The `Flags` row from the shared flags view: the no-flags note, or the
+/// findings as evidence with the first sentence as the value and every
+/// sentence, led by the count when there are several, in the tooltip.
+fn flags_row(view: FlagsView) -> Option<FidelityRow> {
+    match view {
+        FlagsView::None => None,
+        FlagsView::Clean => Some(FidelityRow {
+            id: FidelityRowId::Status,
             label: ShellKey::InspectorFlags.into(),
             value: tr(ShellKey::InspectorFlagsNone),
             muted: false,
             tooltip: tr(ShellKey::InspectorNoFlagsNote),
+            finding: FindingState::Clean,
         }),
-        [single] => Some(FidelityRow {
-            label: ShellKey::InspectorFlags.into(),
-            value: finding_sentence(single, sample_rate_hz),
-            muted: false,
-            tooltip: finding_sentence(single, sample_rate_hz),
-        }),
-        many => {
-            let tooltip = many
-                .iter()
-                .map(|finding| finding_sentence(finding, sample_rate_hz))
-                .collect::<Vec<_>>()
-                .join("\n");
+        FlagsView::Findings(lines) => {
+            let sentences: Vec<String> = lines
+                .into_iter()
+                .map(|line| match line.detail {
+                    Some(detail) => format!("{} {detail}", line.sentence),
+                    None => line.sentence,
+                })
+                .collect();
+            let first = sentences.first().cloned().unwrap_or_default();
+            let tooltip = if let [single] = sentences.as_slice() {
+                single.clone()
+            } else {
+                format!(
+                    "{}\n{}",
+                    tr_plural(ShellKey::InspectorFlagsCount, sentences.len() as u64, &[]),
+                    sentences.join("\n")
+                )
+            };
             Some(FidelityRow {
+                id: FidelityRowId::Status,
                 label: ShellKey::InspectorFlags.into(),
-                value: tr_plural(ShellKey::InspectorFlagsCount, many.len() as u64, &[]),
+                value: first,
                 muted: false,
                 tooltip,
+                finding: FindingState::Finding,
             })
         }
     }
@@ -989,89 +1025,13 @@ fn unanalyzed_rows(track: &Track) -> Vec<FidelityRow> {
         tr(ShellKey::InspectorNotAnalyzed)
     };
     vec![FidelityRow {
+        id: FidelityRowId::Format,
         label: ShellKey::InspectorFormat.into(),
         value: value.clone(),
         muted: !known,
         tooltip: value,
+        finding: FindingState::Clean,
     }]
-}
-
-/// A Passport's format line: codec, declared bit depth when present, lossy
-/// bitrate when present, sample rate, and channels, omitting absent parts.
-fn format_row(facts: &FidelityFacts) -> FidelityRow {
-    let value = format_facts(facts);
-    FidelityRow {
-        label: ShellKey::InspectorFormat.into(),
-        value: value.clone(),
-        muted: false,
-        tooltip: value,
-    }
-}
-
-fn loudness_row(facts: &FidelityFacts) -> FidelityRow {
-    let lufs = facts
-        .loudness_lufs
-        .map(|value| tr_args(ShellKey::InspectorLufs, &[("value", format!("{value:.1}"))]));
-    let peak = facts
-        .true_peak_dbtp
-        .map(|value| tr_args(ShellKey::InspectorDbtp, &[("value", format!("{value:.1}"))]));
-    let (value, muted) = join_measured(lufs, peak);
-    FidelityRow {
-        label: ShellKey::InspectorLoudness.into(),
-        value: value.clone(),
-        muted,
-        tooltip: value,
-    }
-}
-
-fn dynamics_row(facts: &FidelityFacts) -> FidelityRow {
-    let range = facts
-        .loudness_range_lu
-        .map(|value| tr_args(ShellKey::InspectorLra, &[("value", format!("{value:.1}"))]));
-    let plr = facts
-        .plr_lu
-        .map(|value| tr_args(ShellKey::InspectorPlr, &[("value", format!("{value:.1}"))]));
-    let (value, muted) = join_measured(range, plr);
-    FidelityRow {
-        label: ShellKey::InspectorDynamics.into(),
-        value: value.clone(),
-        muted,
-        tooltip: value,
-    }
-}
-
-fn join_measured(first: Option<String>, second: Option<String>) -> (String, bool) {
-    let muted = first.is_none() && second.is_none();
-    let first = first.unwrap_or_else(|| tr(ShellKey::InspectorNotMeasured));
-    let second = second.unwrap_or_else(|| tr(ShellKey::InspectorNotMeasured));
-    (format!("{first} \u{b7} {second}"), muted)
-}
-
-fn bandwidth_row(facts: &FidelityFacts) -> FidelityRow {
-    let measured = facts.bandwidth_hz.map(|hz| {
-        tr_args(
-            ShellKey::InspectorKhz,
-            &[("value", format!("{:.1}", hz / 1000.0))],
-        )
-    });
-    let muted = measured.is_none();
-    let value = measured.unwrap_or_else(|| tr(ShellKey::InspectorNotMeasured));
-    FidelityRow {
-        label: ShellKey::InspectorBandwidth.into(),
-        value: value.clone(),
-        muted,
-        tooltip: value,
-    }
-}
-
-fn integrity_row(outcome: IntegrityOutcome) -> FidelityRow {
-    let (value, muted) = integrity_words(outcome);
-    FidelityRow {
-        label: ShellKey::InspectorIntegrity.into(),
-        value: tr(value),
-        muted,
-        tooltip: tr(value),
-    }
 }
 
 /// The details list: the readout's own rows under the muted `DETAILS` header.

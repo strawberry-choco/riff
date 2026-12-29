@@ -170,7 +170,7 @@ pub(crate) fn row(
     // verbs.
     if state.left_tab.get_untracked() == LeftTab::Flagged {
         if let Some(track) = model.with(|m| m.rt.session_views.flagged_window(row)) {
-            track_verb(model, &track, verb);
+            track_verb(model, &track.track, verb);
         }
         return;
     }

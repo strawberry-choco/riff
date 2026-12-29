@@ -11,7 +11,7 @@
 //! `cargo run -p riff-infra --example gate0_dump -- dump`.
 
 use riff_infra::audio::SymphoniaFidelityAnalyzer;
-use riff_library::app::fidelity::{FindingInput, finding_mask, finding_sentence, findings};
+use riff_library::app::fidelity::{FindingInput, finding_mask, findings};
 use riff_library::infra::FidelityAnalyzer;
 use riff_persistence::fidelity::FidelityStatus;
 use serde_json::json;
@@ -89,7 +89,6 @@ fn dump() {
                         .iter()
                         .map(|finding| json!({
                             "kind": finding.kind(),
-                            "sentence": finding_sentence(finding, facts.sample_rate),
                         }))
                         .collect::<Vec<_>>(),
                     "mask": finding_mask(&input),
@@ -111,7 +110,6 @@ fn dump() {
                         .iter()
                         .map(|finding| json!({
                             "kind": finding.kind(),
-                            "sentence": finding_sentence(finding, 0),
                         }))
                         .collect::<Vec<_>>(),
                     "mask": finding_mask(&input),

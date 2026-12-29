@@ -1,6 +1,6 @@
 //! The Advanced page: progressive disclosure, notifications, close-to-quit,
-//! the thumbnail cache, and the library-wide `ReplayGain` pass. The
-//! Flagged Tracks tab owns the Fidelity pass controls.
+//! the thumbnail cache, the library-wide `ReplayGain` pass, and the Fidelity
+//! pass settings. The Flagged Tracks tab owns the Fidelity pass run controls.
 
 use nsh_core::prelude::*;
 use riff_backend::app::MutexExt;
@@ -24,6 +24,7 @@ pub fn page(model: Stored<UiModel>, state: UiState) -> AnyElement {
         .child(interface_card(model, state))
         .child(cache_card(model, state))
         .child(pass_card(model, state))
+        .child(fidelity_settings_card(model, state))
         .child(status_line(
             state.palette,
             state.settings_status.get(),
@@ -229,6 +230,49 @@ fn pass_card(model: Stored<UiModel>, state: UiState) -> AnyElement {
                     .child(status_line(palette, Some(status), "settings-pass-status"))
                     .into_element()
             })
+            .into_element(),
+        ],
+    )
+    .into_element()
+}
+
+/// The Fidelity pass settings: whether a completed scan starts a pass, and
+/// whether the next pass ignores stored passports. The start, cancel and
+/// progress controls live beside the Flagged Tracks list the pass fills.
+fn fidelity_settings_card(model: Stored<UiModel>, state: UiState) -> AnyElement {
+    let fidelity_prefs = move || {
+        let _ = state.settings.get();
+        model.with(|m| m.rt.library.lock_or_recover().fidelity_prefs)
+    };
+    section(
+        state,
+        "settings-advanced-fidelity",
+        SettingsKey::AdvancedFidelity,
+        [
+            toggle_row(
+                state,
+                "settings-fidelity-after-scan",
+                SettingsKey::AdvancedFidelityAfterScan,
+                SettingsKey::AdvancedFidelityAfterScanDetail,
+                move || fidelity_prefs().analyze_after_scan,
+                move |on| {
+                    model.with(|m| {
+                        m.rt.library
+                            .lock_or_recover()
+                            .fidelity_prefs
+                            .analyze_after_scan = on;
+                    });
+                },
+            )
+            .into_element(),
+            toggle_row(
+                state,
+                "settings-fidelity-force",
+                SettingsKey::AdvancedFidelityForce,
+                SettingsKey::AdvancedFidelityForceDetail,
+                move || state.fidelity_force.get(),
+                move |on| state.fidelity_force.set(on),
+            )
             .into_element(),
         ],
     )

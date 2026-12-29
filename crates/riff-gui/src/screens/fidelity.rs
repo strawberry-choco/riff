@@ -3,12 +3,13 @@
 //! fixed Properties header height, the muted `FIDELITY` label at the left,
 //! the 24 px close control at the right, and the scrolling body.
 //!
-//! The report body shows one Track's identity, the findings block with one
-//! line per finding from the shared sentence formatter (the Properties
-//! `Flags` row's wording, so the surfaces cannot drift), measured rows with
-//! short definition tooltips, a still monochrome spectrogram with kHz/time
-//! axes and a level legend, the 120-bar short-term loudness distribution with
-//! its caption, and the footer. A Track with no current Passport follows the
+//! The report body shows one Track's identity, measured rows with short
+//! definition tooltips, a finding block below the rows with one line per
+//! finding from the shared sentence formatter (the Properties `Flags` row's
+//! wording, so the surfaces cannot drift), a still monochrome spectrogram with
+//! kHz/time axes and a level legend, the 120-bar short-term loudness
+//! distribution with its caption, and the footer with the live coverage
+//! summary and the Flagged Tracks shortcut. A Track with no current Passport follows the
 //! selection with `Not analyzed` and never submits analysis on its own; the
 //! explicit-open seam ([`inspect_track`] and [`analyze_track`]) selects the
 //! Track, activates the Fidelity tab, unfolds the pane and triggers analysis
@@ -16,12 +17,12 @@
 
 use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
-use riff_backend::app::store::{FidelityFacts, FidelityStatus, TrackFidelity};
+use riff_backend::app::fidelity_pass::FidelityCommand;
+use riff_backend::app::store::FidelityStatus;
 use riff_backend::app::views::TrackFidelityRead;
-use riff_backend::app::{Finding, finding_sentence};
 use riff_backend::domain::TrackId;
 use riff_backend::domain::messages::{
-    CommonKey, DetailMessage, FidelityKey, Key, MenusKey, Message, ShellKey,
+    CommonKey, DetailMessage, FidelityKey, MenusKey, Message, ShellKey,
 };
 
 use crate::bridge::UiModel;
@@ -31,10 +32,10 @@ use crate::bridge::fidelity::{
 use crate::bridge::state::{FidelityAnalysisView, FidelityInspectView, UiState};
 use crate::i18n::{error_text, tr, tr_args, tr_plural};
 use crate::model::RightTab;
-use crate::screens::fidelity_shared::{self, FidelityRow, FidelityRowIds};
+use crate::screens::fidelity_shared::{self, FidelityRow, FidelityRowIds, FindingLine, FlagsView};
 use riff_gui_components::{button, empty_state, time};
 use riff_gui_theme::Palette;
-use riff_gui_theme::icons::Icon;
+use riff_gui_theme::icons::{Icon, icon};
 use riff_gui_theme::palette::{SPECTROGRAM_LEGEND_STOPS, spectrogram_ink};
 use riff_gui_theme::tokens;
 use riff_gui_theme::type_roles::TypeRole;
@@ -128,6 +129,10 @@ pub fn analyze_track(model: Stored<UiModel>, state: UiState, track_id: TrackId) 
 
 /// The body: the `Select track` placeholder, the removed-Track empty state,
 /// or the report body for the selected Track.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one state dispatch over the placeholder, removed track and report content"
+)]
 fn body(model: Stored<UiModel>, state: UiState) -> AnyElement {
     let palette = state.palette;
     // Every read below is tracked so a selection, navigation, revision,
@@ -140,10 +145,10 @@ fn body(model: Stored<UiModel>, state: UiState) -> AnyElement {
     let _ = state.library_revision.get();
     let _ = state.fidelity_revision.get();
     if !supported {
-        return placeholder(palette).into_element();
+        return placeholder(model, state).into_element();
     }
     let Some(id) = selection else {
-        return placeholder(palette).into_element();
+        return placeholder(model, state).into_element();
     };
     let (track, read, scene) = model.with(|m| {
         let track = m.rt.session_views.selected_track(&id);
@@ -154,12 +159,26 @@ fn body(model: Stored<UiModel>, state: UiState) -> AnyElement {
         (track, read, scene)
     });
     let Some(track) = track else {
-        return removed_state(model, state, palette).into_element();
+        let display_name = removed_display_name(&id);
+        return scroll()
+            .flex_1()
+            .flex_col()
+            .p(px(tokens::SPACE_LG))
+            .gap(px(tokens::SPACE_LG))
+            .test_id("fidelity-report")
+            .child(identity(
+                palette,
+                display_name,
+                tr(FidelityKey::RemovedTitle),
+            ))
+            .child(removed_state(model, state, palette))
+            .into_element();
     };
 
     let title = track.metadata.display_title(&track.file_path);
     let artist = track.metadata.display_artist();
     let track_id = track.id.clone();
+    let track_duration = track.duration;
     let analyzing = matches!(
         &analysis,
         FidelityAnalysisView::Pending { track_id, .. } if track_id == &track.id
@@ -170,55 +189,64 @@ fn body(model: Stored<UiModel>, state: UiState) -> AnyElement {
         }
         _ => None,
     };
-    let duration = scene.as_ref().map(|scene| scene.duration_secs);
-    // The findings the shared rules derive for the selected Track, when the
-    // read seam serves a current Passport: one line per finding between the
-    // identity block and the measured rows, never over them. The sentences
-    // format once per render from the borrowed findings; the rate converts
-    // truncation frame counts, and only a facts-carrying row can hold them.
-    let flags = read.as_ref().map(|read| {
-        let sample_rate_hz = read.row.facts.as_ref().map_or(0, |facts| facts.sample_rate);
-        flags_block(palette, &read.findings, sample_rate_hz).into_element()
-    });
     let content: AnyElement = if analyzing {
         analyzing_block(palette).into_element()
-    } else if let Some(TrackFidelityRead { row, .. }) = read {
-        let TrackFidelity {
-            status,
-            facts,
-            error,
-            source_len,
-            ..
-        } = row;
-        match (status, facts) {
+    } else if let Some(TrackFidelityRead { row, findings }) = read {
+        match (row.status, row.facts.as_ref()) {
             (FidelityStatus::Ready | FidelityStatus::Silent, Some(facts)) => {
-                let rows = if status == FidelityStatus::Ready {
-                    ready_rows(&facts, source_len, duration)
-                } else {
-                    silent_rows(&facts, source_len, duration)
-                };
-                let visuals = visuals_body(palette, &track_id, &inspect, scene);
+                let row_model = fidelity_shared::rows_for(&row, &findings, track_duration);
+                let flags_view = fidelity_shared::flags_for(
+                    row_model.status,
+                    &row_model.flags,
+                    facts.sample_rate,
+                );
+                let visuals = visuals_body(
+                    palette,
+                    &track_id,
+                    &inspect,
+                    scene,
+                    track_duration.map(|duration| duration.as_secs_f32()),
+                );
                 view()
                     .flex_col()
                     .gap(px(tokens::SPACE_LG))
-                    .child(rows_section(palette, rows))
+                    .child(rows_section(palette, row_model.rows))
+                    .children((!matches!(flags_view, FlagsView::None)).then(|| {
+                        view()
+                            .flex_col()
+                            .gap(px(tokens::SPACE_MD))
+                            .child(hairline(palette))
+                            .child(flags_block(palette, flags_view))
+                            .into_element()
+                    }))
                     .child(visuals)
                     .into_element()
             }
             (FidelityStatus::Failed, _) => {
-                let reason = error.filter(|reason| !reason.is_empty()).map_or_else(
-                    || tr(ShellKey::InspectorAnalysisFailed),
-                    |detail| error_text(&DetailMessage::new(CommonKey::FidelityError, detail)),
-                );
-                unanalyzed_or_failed_block(palette, Some(reason)).into_element()
+                let reason = row
+                    .error
+                    .as_deref()
+                    .filter(|reason| !reason.is_empty())
+                    .map_or_else(
+                        || tr(ShellKey::InspectorAnalysisFailed),
+                        |detail| error_text(&DetailMessage::new(CommonKey::FidelityError, detail)),
+                    );
+                unanalyzed_or_failed_block(
+                    palette,
+                    Some(reason),
+                    Some(retry_action(model, state, track_id.clone())),
+                )
             }
-            _ => unanalyzed_or_failed_block(palette, Some(tr(FidelityKey::FailedNoFacts)))
-                .into_element(),
+            _ => unanalyzed_or_failed_block(palette, None, None),
         }
     } else if let Some(reason) = analysis_failure {
-        unanalyzed_or_failed_block(palette, Some(reason)).into_element()
+        unanalyzed_or_failed_block(
+            palette,
+            Some(reason),
+            Some(retry_action(model, state, track_id.clone())),
+        )
     } else {
-        unanalyzed_or_failed_block(palette, None).into_element()
+        unanalyzed_or_failed_block(palette, None, None)
     };
 
     scroll()
@@ -228,9 +256,8 @@ fn body(model: Stored<UiModel>, state: UiState) -> AnyElement {
         .gap(px(tokens::SPACE_LG))
         .test_id("fidelity-report")
         .child(identity(palette, title, artist))
-        .children(flags)
         .child(content)
-        .child(footer(palette))
+        .child(footer(model, state))
         .into_element()
 }
 
@@ -303,14 +330,21 @@ fn selected_track_present(model: Stored<UiModel>, state: UiState) -> bool {
     model.with(|m| m.rt.session_views.selected_track(&id).is_some())
 }
 
-/// The placeholder body: the single centered 12 px Smoke `Select track`
-/// label, with no glyph, hint or action.
-fn placeholder(palette: Signal<Palette>) -> impl IntoElement {
-    view().flex_1().items_center().justify_center().child(
-        text(tr(ShellKey::InspectorSelectTrack))
-            .role_label()
-            .text_color(move || palette.get().ink_3)
-            .test_id("fidelity-placeholder"),
+/// The placeholder body: the shared glyph, title, hint and the library-wide
+/// start-pass action that begins a Fidelity pass over the Library.
+fn placeholder(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
+    let palette = state.palette;
+    fidelity_shared::placeholder(
+        palette,
+        "fidelity-placeholder",
+        "fidelity-placeholder-start",
+        move || {
+            model.with(|m| {
+                m.rt.fidelity.submit(FidelityCommand::LibraryWide {
+                    force: state.fidelity_force.get_untracked(),
+                });
+            });
+        },
     )
 }
 
@@ -325,7 +359,6 @@ fn removed_state(
     view()
         .flex_1()
         .flex_col()
-        .p(px(tokens::SPACE_LG))
         .test_id("fidelity-removed")
         .child(empty_state::state_with_action_glyph(
             palette,
@@ -385,181 +418,21 @@ fn rows_section(palette: Signal<Palette>, rows: Vec<FidelityRow>) -> impl IntoEl
         )
 }
 
-fn ready_rows(facts: &FidelityFacts, source_len: u64, duration: Option<f32>) -> Vec<FidelityRow> {
-    vec![
-        format_row(facts),
-        loudness_row(facts),
-        true_peak_row(facts),
-        loudness_range_row(facts),
-        peak_to_loudness_row(facts),
-        clipping_row(facts),
-        bandwidth_row(facts),
-        effective_bit_depth_row(facts),
-        integrity_row(facts),
-        file_row(source_len, duration),
-    ]
+/// The hairline divider between the measured rows and the findings block.
+fn hairline(palette: Signal<Palette>) -> impl IntoElement {
+    view()
+        .w_full()
+        .h(px(tokens::BORDER_HAIRLINE))
+        .bg(move || palette.get().line)
 }
 
-fn silent_rows(facts: &FidelityFacts, source_len: u64, duration: Option<f32>) -> Vec<FidelityRow> {
-    vec![
-        format_row(facts),
-        integrity_row(facts),
-        file_row(source_len, duration),
-    ]
-}
-
-fn format_row(facts: &FidelityFacts) -> FidelityRow {
-    let value = fidelity_shared::format_facts(facts);
-    FidelityRow {
-        label: ShellKey::InspectorFormat.into(),
-        value,
-        muted: false,
-        tooltip: tr(FidelityKey::DefinitionFormat),
-    }
-}
-
-fn loudness_row(facts: &FidelityFacts) -> FidelityRow {
-    measured_row(
-        ShellKey::InspectorLoudness.into(),
-        facts
-            .loudness_lufs
-            .map(|value| tr_args(ShellKey::InspectorLufs, &[("value", format!("{value:.1}"))])),
-        tr(FidelityKey::DefinitionLoudness),
-    )
-}
-
-fn true_peak_row(facts: &FidelityFacts) -> FidelityRow {
-    measured_row(
-        FidelityKey::RowTruePeak.into(),
-        facts
-            .true_peak_dbtp
-            .map(|value| tr_args(ShellKey::InspectorDbtp, &[("value", format!("{value:.1}"))])),
-        tr(FidelityKey::DefinitionTruePeak),
-    )
-}
-
-fn loudness_range_row(facts: &FidelityFacts) -> FidelityRow {
-    measured_row(
-        FidelityKey::RowLoudnessRange.into(),
-        facts
-            .loudness_range_lu
-            .map(|value| tr_args(FidelityKey::ValueLu, &[("value", format!("{value:.1}"))])),
-        tr(FidelityKey::DefinitionLoudnessRange),
-    )
-}
-
-fn peak_to_loudness_row(facts: &FidelityFacts) -> FidelityRow {
-    measured_row(
-        FidelityKey::RowPeakToLoudness.into(),
-        facts
-            .plr_lu
-            .map(|value| tr_args(FidelityKey::ValueLu, &[("value", format!("{value:.1}"))])),
-        tr(FidelityKey::DefinitionPeakToLoudness),
-    )
-}
-
-fn clipping_row(facts: &FidelityFacts) -> FidelityRow {
-    let tooltip = tr(FidelityKey::DefinitionClipping);
-    if !facts.codec.is_lossless() {
-        return FidelityRow {
-            label: FidelityKey::RowClipping.into(),
-            value: tr(FidelityKey::ValueNotApplicable),
-            muted: true,
-            tooltip,
-        };
-    }
-    let samples = tr_plural(FidelityKey::CountSamples, facts.clipped_samples, &[]);
-    let runs = tr_plural(FidelityKey::CountRuns, facts.clipped_runs, &[]);
-    FidelityRow {
-        label: FidelityKey::RowClipping.into(),
-        value: format!("{samples}, {runs}"),
-        muted: false,
-        tooltip,
-    }
-}
-
-fn bandwidth_row(facts: &FidelityFacts) -> FidelityRow {
-    measured_row(
-        ShellKey::InspectorBandwidth.into(),
-        facts.bandwidth_hz.map(|hz| {
-            tr_args(
-                ShellKey::InspectorKhz,
-                &[("value", format!("{:.1}", hz / 1000.0))],
-            )
-        }),
-        tr(FidelityKey::DefinitionBandwidth),
-    )
-}
-
-fn effective_bit_depth_row(facts: &FidelityFacts) -> FidelityRow {
-    measured_row(
-        FidelityKey::RowEffectiveBitDepth.into(),
-        facts
-            .effective_bit_depth
-            .map(|bits| tr_args(FidelityKey::ValueBitDepth, &[("bits", bits.to_string())])),
-        tr(FidelityKey::DefinitionEffectiveBitDepth),
-    )
-}
-
-fn integrity_row(facts: &FidelityFacts) -> FidelityRow {
-    let (value, muted) = fidelity_shared::integrity_words(facts.integrity);
-    FidelityRow {
-        label: ShellKey::InspectorIntegrity.into(),
-        value: tr(value),
-        muted,
-        tooltip: tr(FidelityKey::DefinitionIntegrity),
-    }
-}
-
-fn file_row(source_len: u64, duration: Option<f32>) -> FidelityRow {
-    let size = format_bytes(source_len);
-    let length = duration.map_or_else(|| tr(ShellKey::InspectorNotMeasured), time::total);
-    FidelityRow {
-        label: FidelityKey::RowFile.into(),
-        value: format!("{size} \u{b7} {length}"),
-        muted: false,
-        tooltip: tr(FidelityKey::DefinitionFile),
-    }
-}
-
-fn measured_row(label: Key, value: Option<String>, definition: String) -> FidelityRow {
-    match value {
-        Some(value) => FidelityRow {
-            label,
-            value,
-            muted: false,
-            tooltip: definition,
-        },
-        None => FidelityRow {
-            label,
-            value: tr(ShellKey::InspectorNotMeasured),
-            muted: true,
-            tooltip: definition,
-        },
-    }
-}
-
-/// A byte count as a compact human-readable size.
-fn format_bytes(bytes: u64) -> String {
-    const KIB: u64 = 1024;
-    const MIB: u64 = KIB * 1024;
-    const GIB: u64 = MIB * 1024;
-    if bytes >= GIB {
-        return scaled_bytes(bytes, GIB, CommonKey::Gigabytes);
-    }
-    if bytes >= MIB {
-        return scaled_bytes(bytes, MIB, CommonKey::Megabytes);
-    }
-    if bytes >= KIB {
-        return scaled_bytes(bytes, KIB, CommonKey::Kilobytes);
-    }
-    tr_plural(CommonKey::Bytes, bytes, &[])
-}
-
-fn scaled_bytes(bytes: u64, unit: u64, key: CommonKey) -> String {
-    let whole = bytes / unit;
-    let tenth = (bytes % unit) * 10 / unit;
-    tr_args(key, &[("value", format!("{whole}.{tenth}"))])
+/// The removed Track's display name: the selected path's last component,
+/// falling back to the whole id when it has none.
+fn removed_display_name(id: &TrackId) -> String {
+    id.0.rsplit(['/', '\\'])
+        .next()
+        .filter(|name| !name.is_empty())
+        .map_or_else(|| id.0.clone(), str::to_owned)
 }
 
 /// The visual parts: inspector loading, failure, or the spectrogram and
@@ -569,6 +442,7 @@ fn visuals_body(
     track_id: &TrackId,
     inspect: &FidelityInspectView,
     scene: Option<FidelitySceneView>,
+    duration: Option<f32>,
 ) -> AnyElement {
     match inspect {
         FidelityInspectView::Failed {
@@ -579,7 +453,6 @@ fn visuals_body(
             Some(FidelitySceneView {
                 image,
                 max_frequency_hz,
-                duration_secs,
                 histogram,
                 ..
             }) => view()
@@ -590,7 +463,7 @@ fn visuals_body(
                     palette,
                     image,
                     max_frequency_hz,
-                    duration_secs,
+                    duration,
                 ))
                 .child(loudness_distribution(palette, histogram))
                 .into_element(),
@@ -648,12 +521,12 @@ fn spectrogram_section(
     palette: Signal<Palette>,
     image_src: ImageSrc,
     max_frequency_hz: u32,
-    duration_secs: f32,
+    duration: Option<f32>,
 ) -> impl IntoElement {
     let max_label = fidelity_shared::format_sample_rate(max_frequency_hz);
     let mid_label = fidelity_shared::format_sample_rate(max_frequency_hz / 2);
-    let duration_label = time::total(duration_secs);
-    let mid_time = time::total(duration_secs / 2.0);
+    let duration_label = duration.map_or_else(|| tr(ShellKey::InspectorNotMeasured), time::total);
+    let mid_time = duration.map_or_else(|| "0:00".to_owned(), |secs| time::total(secs / 2.0));
     let accessible = tr_args(
         FidelityKey::VisualSpectrogramAria,
         &[
@@ -799,11 +672,11 @@ fn loudness_distribution(
     histogram: std::sync::Arc<[u16]>,
 ) -> impl IntoElement {
     let max_count = histogram.iter().copied().max().unwrap_or(0).max(1);
-    let heights: Vec<f32> = histogram
+    let heights: Vec<Option<f32>> = histogram
         .iter()
         .map(|count| {
-            (tokens::FIDELITY_HISTOGRAM_H * (f32::from(*count) / f32::from(max_count)))
-                .max(tokens::BORDER_HAIRLINE)
+            (*count > 0)
+                .then(|| tokens::FIDELITY_HISTOGRAM_H * (f32::from(*count) / f32::from(max_count)))
         })
         .collect();
     view()
@@ -827,12 +700,24 @@ fn loudness_distribution(
                 .gap(px(tokens::FIDELITY_HISTOGRAM_GAP))
                 .test_id("fidelity-histogram-bars")
                 .children(heights.into_iter().map(move |height| {
-                    view()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .h(px(height))
-                        .bg(move || palette.get().ink_2)
-                        .test_id("fidelity-histogram-bar")
+                    match height {
+                        Some(height) => view()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .h(px(height))
+                            .bg(move || palette.get().ink_2)
+                            .test_id("fidelity-histogram-bar")
+                            .into_element(),
+                        // An empty bin paints nothing: no background, only a
+                        // hairline layout slot so the 120-bar structure and the
+                        // empty-bin count stay stable.
+                        None => view()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .h(px(tokens::BORDER_HAIRLINE))
+                            .test_id("fidelity-histogram-bar")
+                            .into_element(),
+                    }
                 })),
         )
         .child(
@@ -878,19 +763,14 @@ fn analyzing_block(palette: Signal<Palette>) -> impl IntoElement {
         )
 }
 
-/// The findings block between the identity block and the measured rows: one
-/// line per finding through the one shared sentence formatter, or the
-/// `No flags found` note. Facts in ink, never amber or a status colour; no
-/// action button, no cutoff marker on the spectrogram. A stored Failed row
-/// carries its one `Unreadable` finding, so the sentence is the pane's
-/// evidence voice under the failed state block.
-fn flags_block(
-    palette: Signal<Palette>,
-    findings: &[Finding],
-    sample_rate_hz: u32,
-) -> impl IntoElement {
-    if findings.is_empty() {
-        view()
+/// The findings block below the measured rows: the no-flags note on a clean
+/// facts row, or the findings count over one line per finding — an alert
+/// marker, the shared sentence in the finding ink, and its detail line where
+/// the finding kind carries one. A failed row never reaches this block.
+fn flags_block(palette: Signal<Palette>, flags: FlagsView) -> AnyElement {
+    match flags {
+        FlagsView::None => view().into_element(),
+        FlagsView::Clean => view()
             .flex_col()
             .gap(px(tokens::SPACE_XS))
             .test_id("fidelity-flags")
@@ -906,32 +786,81 @@ fn flags_block(
                     .text_color(move || palette.get().ink_3)
                     .test_id("fidelity-flags-note"),
             )
-    } else {
-        view()
-            .flex_col()
-            .gap(px(tokens::SPACE_XS))
-            .test_id("fidelity-flags")
-            .children(
-                findings
-                    .iter()
-                    .map(|finding| {
-                        text(finding_sentence(finding, sample_rate_hz))
-                            .role_body()
-                            .text_color(move || palette.get().ink)
-                            .test_id("fidelity-flag-line")
-                    })
-                    .collect::<Vec<_>>(),
-            )
+            .into_element(),
+        FlagsView::Findings(lines) => {
+            let count = lines.len() as u64;
+            view()
+                .flex_col()
+                .gap(px(tokens::SPACE_SM))
+                .test_id("fidelity-flags")
+                .child(
+                    text(tr_plural(ShellKey::InspectorFlagsCount, count, &[]))
+                        .role_label()
+                        .text_color(move || palette.get().ink_2)
+                        .test_id("fidelity-flags-count"),
+                )
+                .children(
+                    lines
+                        .into_iter()
+                        .map(move |FindingLine { sentence, detail }| {
+                            let detail = detail.map(|detail| {
+                                text(move || detail.clone())
+                                    .role_label()
+                                    .text_color(move || palette.get().ink_2)
+                                    .test_id("fidelity-flag-detail")
+                                    .into_element()
+                            });
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(tokens::SPACE_XS))
+                                .child(
+                                    view()
+                                        .w(px(tokens::ICON_MICRO))
+                                        .h(px(tokens::ICON_MICRO))
+                                        .flex_shrink_0()
+                                        .test_id("fidelity-flag-marker")
+                                        .child(icon(
+                                            Icon::TriangleAlert,
+                                            tokens::ICON_MICRO,
+                                            move || palette.get().finding_ink,
+                                        )),
+                                )
+                                .child(
+                                    view()
+                                        .flex_col()
+                                        .flex_1()
+                                        .min_w(px(0.0))
+                                        .gap(px(tokens::SPACE_XS))
+                                        .child(
+                                            text(move || sentence.clone())
+                                                .role_body()
+                                                .text_color(move || palette.get().finding_ink)
+                                                .test_id("fidelity-flag-line"),
+                                        )
+                                        .children(detail),
+                                )
+                        }),
+                )
+                .into_element()
+        }
     }
 }
 
-/// The unanalyzed block, or the failed block with its reason: the sentence
-/// the shared formatter spells (`Could not analyze this file. <reason>`) is
-/// the Flags row's tooltip wording, so the surfaces cannot drift.
+/// The retry action of a failed analysis: resubmits a targeted analysis for
+/// the current Track, the same seam as the header's Analyze action.
+fn retry_action(model: Stored<UiModel>, state: UiState, track_id: TrackId) -> Box<dyn Fn()> {
+    Box::new(move || submit_analysis(model, state, track_id.clone()))
+}
+
+/// The unanalyzed block, or the failed block with its reason and retry
+/// action: the reason wraps the stored failure detail so the surfaces
+/// cannot drift.
 fn unanalyzed_or_failed_block(
     palette: Signal<Palette>,
     reason: Option<String>,
-) -> impl IntoElement {
+    retry: Option<Box<dyn Fn()>>,
+) -> AnyElement {
     match reason {
         None => view()
             .flex_col()
@@ -946,7 +875,8 @@ fn unanalyzed_or_failed_block(
                 text(tr(FidelityKey::UnanalyzedNote))
                     .role_label()
                     .text_color(move || palette.get().ink_3),
-            ),
+            )
+            .into_element(),
         Some(reason) => view()
             .flex_col()
             .gap(px(tokens::SPACE_XS))
@@ -961,13 +891,55 @@ fn unanalyzed_or_failed_block(
                     .role_label()
                     .text_color(move || palette.get().ink_3)
                     .test_id("fidelity-failed-reason"),
-            ),
+            )
+            .children(retry.map(|retry| {
+                button::text(
+                    palette,
+                    "fidelity-failed-retry",
+                    tr(FidelityKey::ActionRetry),
+                    tr(FidelityKey::ActionRetry),
+                    button::Weight::Secondary,
+                    button::Density::Dense,
+                    retry,
+                )
+                .into_element()
+            }))
+            .into_element(),
     }
 }
 
-fn footer(palette: Signal<Palette>) -> impl IntoElement {
-    text(tr(FidelityKey::FooterCopy))
-        .role_label()
-        .text_color(move || palette.get().ink_3)
-        .test_id("fidelity-footer")
+fn footer(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
+    let palette = state.palette;
+    let _ = state.fidelity_revision.get();
+    let _ = state.library_revision.get();
+    let coverage = model.with(|m| m.rt.session_views.fidelity_coverage());
+    let summary = crate::screens::library::flagged::coverage_line(&coverage);
+    view()
+        .flex_col()
+        .gap(px(tokens::SPACE_SM))
+        .child(
+            text(tr(FidelityKey::FooterCopy))
+                .role_label()
+                .text_color(move || palette.get().ink_3)
+                .test_id("fidelity-footer"),
+        )
+        .child(
+            text(move || summary.clone())
+                .role_label()
+                .text_color(move || palette.get().ink_3)
+                .test_id("fidelity-coverage-summary"),
+        )
+        .child(view().flex_row().child(button::text(
+            palette,
+            "fidelity-open-flagged",
+            tr(FidelityKey::OpenFlagged),
+            tr(FidelityKey::OpenFlagged),
+            button::Weight::Secondary,
+            button::Density::Dense,
+            move || {
+                if state.left_tab.get_untracked() != crate::model::LeftTab::Flagged {
+                    crate::shell::tool_tabs::activate(model, state, crate::model::LeftTab::Flagged);
+                }
+            },
+        )))
 }

@@ -15,10 +15,10 @@
 
 use riff_persistence::errors::StoreError;
 use riff_persistence::fidelity::{
-    AudioCodec, FidelityFacts, FidelityStatus, IntegrityOutcome, TrackFidelity,
+    AudioCodec, FidelityFacts, FidelityStatus, FlaggedTrack, IntegrityOutcome, TrackFidelity,
 };
 use riff_persistence::store::{FidelityCoverage, FidelityStamp, FidelityStore, StoreGeneration};
-use riff_persistence::track::{Track, TrackId};
+use riff_persistence::track::TrackId;
 use rusqlite::types::Type;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use std::collections::HashMap;
@@ -67,16 +67,31 @@ const STAMPS_SQL: &str = "SELECT path, analysis_version, source_len,
         source_mtime_nanos
  FROM track_fidelity WHERE analysis_version = ?1";
 /// One page of the flagged review list: the track rows whose Passport at
-/// `?1` is flagged. The flagged predicate is [`FLAGGED_PREDICATE_SQL`] —
-/// the one text [`coverage_sql`]'s flagged aggregate splices too — so the
-/// count and the rows can never disagree; [`track_columns_lit!`] is spliced
-/// unqualified because the outer `FROM` names only `tracks t` — a JOIN
-/// would leave both tables' `path` column ambiguous, so the flagged
-/// predicate lives in a correlated `EXISTS` subquery over the Passport
-/// instead. [`track_from_row`] reads the spliced columns positionally.
+/// `?1` is flagged, each joined to that Passport's summary — status,
+/// finding mask and error — through three correlated scalar subqueries at
+/// the requested version. The flagged predicate is
+/// [`FLAGGED_PREDICATE_SQL`] — the one text [`coverage_sql`]'s flagged
+/// aggregate splices too — so the count and the rows can never disagree;
+/// [`track_columns_lit!`] is spliced unqualified because the outer `FROM`
+/// names only `tracks t` — a JOIN would leave both tables' `path` column
+/// ambiguous, so the flagged predicate lives in a correlated `EXISTS`
+/// subquery over the Passport instead, and the summary columns ride in
+/// correlated scalar subqueries over the same Passport row at `?1`.
+/// [`flagged_track_from_row`] reads the spliced columns positionally: the
+/// 23 track columns, then status (23), finding mask (24) and error (25).
 fn flagged_page_sql() -> String {
     format!(
-        "SELECT {} FROM tracks t
+        "SELECT {}, (
+          SELECT f.status FROM track_fidelity f
+          WHERE f.path = t.path AND f.analysis_version = ?1
+        ), (
+          SELECT f.finding_mask FROM track_fidelity f
+          WHERE f.path = t.path AND f.analysis_version = ?1
+        ), (
+          SELECT f.error FROM track_fidelity f
+          WHERE f.path = t.path AND f.analysis_version = ?1
+        )
+     FROM tracks t
      WHERE EXISTS (
           SELECT 1 FROM track_fidelity f
           WHERE f.path = t.path
@@ -200,7 +215,7 @@ impl FidelityStore for SqliteStore {
         analysis_version: u32,
         offset: usize,
         limit: usize,
-    ) -> Result<Vec<Track>, StoreError> {
+    ) -> Result<Vec<FlaggedTrack>, StoreError> {
         self.with_connection(|conn| {
             let mut stmt = conn.prepare_cached(&flagged_page_sql())?;
             let rows = stmt.query_map(
@@ -209,7 +224,7 @@ impl FidelityStore for SqliteStore {
                     i64::try_from(limit).unwrap_or(i64::MAX),
                     i64::try_from(offset).unwrap_or(i64::MAX),
                 ],
-                track_from_row,
+                flagged_track_from_row,
             )?;
             rows.collect()
         })
@@ -300,6 +315,24 @@ fn validate_row(row: &TrackFidelity) -> rusqlite::Result<()> {
             row.path.0
         ))),
     }
+}
+
+/// Decode one row selected with [`flagged_page_sql`]: the 23 track columns
+/// through [`track_from_row`], then the flagged Passport's summary at the
+/// requested version — status (23), finding mask (24) and error (25).
+fn flagged_track_from_row(row: &Row<'_>) -> rusqlite::Result<FlaggedTrack> {
+    let track = track_from_row(row)?;
+    let status_raw: String = row.get(23)?;
+    let status = FidelityStatus::from_stored(&status_raw)
+        .ok_or_else(|| invalid_column(23, "track_fidelity.status", Type::Text))?;
+    let finding_mask = u64_column(row, 24, "finding_mask")?;
+    let error: Option<String> = row.get(25)?;
+    Ok(FlaggedTrack {
+        track,
+        status,
+        error,
+        finding_mask,
+    })
 }
 
 /// Decode one row selected with [`SELECT_BY_PATH_SQL`].

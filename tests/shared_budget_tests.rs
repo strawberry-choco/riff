@@ -35,7 +35,7 @@ use riff_library::domain::load::LoadSample;
 use riff_library::test_support::{AlwaysAvailable, track};
 use riff_persistence::errors::StoreError;
 use riff_persistence::fidelity::{
-    AudioCodec, FidelityFacts, FidelityStatus, IntegrityOutcome, TrackFidelity,
+    AudioCodec, FidelityFacts, FidelityStatus, FlaggedTrack, IntegrityOutcome, TrackFidelity,
 };
 use riff_persistence::fingerprint::{
     FingerprintMutationStore, FingerprintStatus, FingerprintWrite,
@@ -354,7 +354,7 @@ impl FidelityStore for RecordingFidelityStore {
         _analysis_version: u32,
         _offset: usize,
         _limit: usize,
-    ) -> Result<Vec<Track>, StoreError> {
+    ) -> Result<Vec<FlaggedTrack>, StoreError> {
         Ok(Vec::new())
     }
 

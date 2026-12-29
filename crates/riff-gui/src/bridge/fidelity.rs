@@ -63,7 +63,6 @@ pub(crate) struct FidelityScene {
 pub(crate) struct FidelitySceneView {
     pub image: ImageSrc,
     pub max_frequency_hz: u32,
-    pub duration_secs: f32,
     pub histogram: Arc<[u16]>,
 }
 
@@ -105,7 +104,6 @@ impl FidelityScene {
         Some(FidelitySceneView {
             image: frame.image.clone(),
             max_frequency_hz: self.grid.max_frequency_hz,
-            duration_secs: self.grid.duration_secs,
             histogram: Arc::clone(&self.histogram),
         })
     }

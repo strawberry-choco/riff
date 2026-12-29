@@ -6,7 +6,7 @@
 //! `rusqlite` connection, and the UI never imports `rusqlite` directly.
 
 use crate::errors::StoreError;
-use crate::fidelity::TrackFidelity;
+use crate::fidelity::{FlaggedTrack, TrackFidelity};
 use crate::path_identity::PathIdentityPolicy;
 use crate::playlist::{Playlist, PlaylistId};
 use crate::rule::{RootBox, RuleBox, RuleChild, RuleValue};
@@ -2153,7 +2153,9 @@ pub trait FidelityStore: Send + Sync {
     /// counts — so the header count and the served rows cannot disagree.
     /// Ordered by `tracks.path` ascending, honoring `offset` and `limit`.
     /// Tracks with no row at the version, and rows at any other version,
-    /// are never served.
+    /// are never served. Each row joins the Track to its Passport's summary
+    /// at the version — status, error and finding mask — as a
+    /// [`FlaggedTrack`].
     ///
     /// # Errors
     /// Returns [`StoreError::InvalidOperation`] when the read fails.
@@ -2162,7 +2164,7 @@ pub trait FidelityStore: Send + Sync {
         analysis_version: u32,
         offset: usize,
         limit: usize,
-    ) -> Result<Vec<Track>, StoreError>;
+    ) -> Result<Vec<FlaggedTrack>, StoreError>;
 
     /// The session fidelity generation bumped after each committed fidelity
     /// batch. Clones share the implementor's own counter.

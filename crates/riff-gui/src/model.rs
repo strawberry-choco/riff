@@ -109,10 +109,6 @@ pub struct SidebarView {
     pub albums: usize,
     pub genres: usize,
     pub folder_roots: usize,
-    /// The flagged review list's total — `FidelityCoverage.flagged`. A
-    /// committed Fidelity Passport batch and a Library mutation both move it;
-    /// the tab's stage header and row count read the same coverage.
-    pub flagged: usize,
     /// Each built-in smart list's total, in `SmartPlaylistKind::ALL` order —
     /// `SessionViews::sidebar_counts`'s own shape.
     pub smart_lists: Arc<[(SmartPlaylistKind, usize)]>,

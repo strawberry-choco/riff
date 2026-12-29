@@ -105,6 +105,17 @@ key_enum! {
         /// The pass-start refusal when neither value set is chosen.
         AdvancedPassPickValues => "settings.advanced.pass_pick_values",
 
+        /// The Advanced page's Fidelity pass settings card heading.
+        AdvancedFidelity => "settings.advanced.fidelity",
+        /// The Analyze after every scan toggle label.
+        AdvancedFidelityAfterScan => "settings.advanced.fidelity_after_scan",
+        /// The Analyze after every scan toggle detail.
+        AdvancedFidelityAfterScanDetail => "settings.advanced.fidelity_after_scan_detail",
+        /// The Re-analyze analyzed tracks toggle label.
+        AdvancedFidelityForce => "settings.advanced.fidelity_force",
+        /// The Re-analyze analyzed tracks toggle detail.
+        AdvancedFidelityForceDetail => "settings.advanced.fidelity_force_detail",
+
         /// The Background load card heading.
         LibraryLoadProfile => "settings.library.load_profile",
         /// The Background load card explanation.

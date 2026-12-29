@@ -67,6 +67,8 @@ key_enum! {
         /// The Flagged coverage line template; all four facts are rendered
         /// counted fragments.
         CoverageFlaggedLine => "library.coverage.flagged_line",
+        /// The separator between the Flagged coverage header's fragments.
+        CoverageSeparator => "library.coverage.separator",
         /// A counted `flagged` coverage fragment; `value` is the grouped
         /// number.
         @plural CoverageFlagged => "library.coverage.flagged",
@@ -79,24 +81,11 @@ key_enum! {
         /// A counted `not analyzed` coverage fragment; `value` is the
         /// grouped number.
         @plural CoverageNotAnalyzed => "library.coverage.not_analyzed",
-        /// The Fidelity pass coverage line template; `analyzed` and `total`
-        /// are numbers, `failed` and `flagged` are counted fragments.
-        CoverageFidelityLine => "library.coverage.fidelity_line",
-        /// The Flagged empty-library coverage line.
-        NoTracksInLibrary => "library.coverage.no_tracks_in_library",
 
         /// The Flagged pane's Fidelity pass card heading.
         FidelityPassTitle => "library.flagged.pass_title",
         /// The Fidelity pass card's explanation.
         FidelityPassBlurb => "library.flagged.pass_blurb",
-        /// The Analyze after every scan toggle label.
-        AnalyzeAfterScan => "library.flagged.analyze_after_scan",
-        /// The Analyze after every scan toggle detail.
-        AnalyzeAfterScanDetail => "library.flagged.analyze_after_scan_detail",
-        /// The Re-analyze analyzed tracks toggle label.
-        ReanalyzeTracks => "library.flagged.reanalyze_tracks",
-        /// The Re-analyze analyzed tracks toggle detail.
-        ReanalyzeTracksDetail => "library.flagged.reanalyze_tracks_detail",
         /// The Start pass action.
         StartPass => "library.flagged.start_pass",
         /// The Cancel pass action.

@@ -31,8 +31,8 @@ use riff_backend::app::events::BackendEvents;
 use riff_backend::app::preferences::{Preferences, WindowGeometry};
 use riff_backend::app::state::PlaybackSession;
 use riff_backend::app::store::{
-    CustomSmartPlaylist, FidelityCoverage, FidelityStamp, FidelityStore, StoreGeneration,
-    TrackFidelity,
+    CustomSmartPlaylist, FidelityCoverage, FidelityStamp, FidelityStore, FlaggedTrack,
+    StoreGeneration, TrackFidelity,
 };
 use riff_backend::app::transport::ChannelTransport;
 use riff_backend::app::views::SessionViews;
@@ -1970,6 +1970,8 @@ pub(crate) fn MissingRowProbeApp() -> impl IntoElement {
         file_path: "/music/gone.wav".to_owned(),
         format: "WAV".to_owned(),
         missing: true,
+        flags: 0,
+        finding_kind: None,
     };
     view().flex_1().flex_col().p(px(8.0)).child(row_of(
         model,
@@ -2006,6 +2008,8 @@ pub(crate) fn RowModesProbeApp() -> impl IntoElement {
         file_path: format!("/music/row-{index}.wav"),
         format: "WAV".to_owned(),
         missing: false,
+        flags: 0,
+        finding_kind: None,
     };
     let row = |mode: RowMode, index: usize| {
         let facts = facts(index);
@@ -10124,7 +10128,7 @@ impl FidelityStore for CoverageFidelityStore {
         _analysis_version: u32,
         _offset: usize,
         _limit: usize,
-    ) -> Result<Vec<Track>, StoreError> {
+    ) -> Result<Vec<FlaggedTrack>, StoreError> {
         Ok(Vec::new())
     }
 
@@ -10232,7 +10236,7 @@ fn wait_for_coverage(app: &mut Headless, expected: &str) {
     let expected = expected.to_owned();
     let what = format!("the Fidelity coverage line reads {expected:?}");
     app.wait_until(&what, Duration::from_secs(5), move |screen| {
-        id_text(screen, "id:settings-fidelity-coverage").unwrap_or_default() == expected
+        id_text(screen, "id:flagged-fidelity-coverage").unwrap_or_default() == expected
     })
     .unwrap_or_else(|error| panic!("{error}"));
 }
@@ -10250,23 +10254,26 @@ fn fidelity_pass_card_shows_the_description_and_refreshes_its_coverage() {
     )
     .expect("the Fidelity pass description is shown");
 
-    wait_for_coverage(&mut app, "No tracks in the library");
+    wait_for_coverage(
+        &mut app,
+        "0 flagged \u{b7} 0 analyzed \u{b7} 0 failed \u{b7} 0 not analyzed",
+    );
 
     app.press("id:probe-fidelity-coverage").unwrap();
     wait_for_coverage(
         &mut app,
-        "1,204 of 1,250 tracks analyzed \u{b7} 3 failed \u{b7} 3 flagged",
+        "3 flagged \u{b7} 1,204 analyzed \u{b7} 3 failed \u{b7} 43 not analyzed",
     );
 
     app.press("id:probe-library-coverage").unwrap();
     wait_for_coverage(
         &mut app,
-        "1,204 of 1,251 tracks analyzed \u{b7} 3 failed \u{b7} 3 flagged",
+        "3 flagged \u{b7} 1,204 analyzed \u{b7} 3 failed \u{b7} 44 not analyzed",
     );
 }
 
-/// Settings → Advanced's Fidelity pass controls over a mock runtime whose
-/// Fidelity service answers scripted progress and outcomes.
+/// The Flagged Tracks Fidelity pass card over a mock runtime whose Fidelity
+/// service answers scripted progress and outcomes.
 #[component]
 fn FidelityPassProbeApp() -> impl IntoElement {
     let playback = Arc::new(Mutex::new(PlaybackSession::default()));
@@ -10515,7 +10522,7 @@ fn wait_probe_log(app: &mut Headless, expected: &str) {
 }
 
 #[test]
-fn fidelity_pass_card_has_force_toggle_start_cancel_and_copy() {
+fn fidelity_pass_settings_live_in_settings_and_run_controls_in_the_flagged_pane() {
     let mut app = start_fidelity_pass_probe();
     // Settle the shell's own window-frame commit, then clear the call log so
     // the preference assertions below observe only the toggle under test.
@@ -10523,21 +10530,56 @@ fn fidelity_pass_card_has_force_toggle_start_cancel_and_copy() {
     app.press("id:probe-read-fidelity-settings").unwrap();
     app.press("id:probe-clear-settings-calls").unwrap();
 
+    // The Flagged Tracks pane carries the pass's run controls, not its
+    // settings.
+    app.wait_for("text:/Fidelity pass/").unwrap();
+    app.wait_for("text:/Measure the library's audio/").unwrap();
+    app.wait_for("id:flagged-fidelity-start").unwrap();
+    assert_eq!(
+        app.screen()
+            .count("id:flagged-fidelity-cancel")
+            .unwrap_or(0),
+        0,
+        "Cancel never renders while the pass is idle"
+    );
+    assert_eq!(
+        app.screen()
+            .count("id:flagged-fidelity-after-scan")
+            .unwrap_or(0),
+        0,
+        "the after-scan setting lives in Settings"
+    );
+    assert_eq!(
+        app.screen().count("id:flagged-fidelity-force").unwrap_or(0),
+        0,
+        "the force setting lives in Settings"
+    );
+
+    app.press("id:flagged-fidelity-start").unwrap();
+    app.press("id:probe-read-fidelity-submitted").unwrap();
+    wait_probe_log(&mut app, "submitted:library-wide force=false");
+
+    // Settings → Advanced owns both Fidelity pass settings.
+    app.press("id:rail-tab-settings").unwrap();
+    app.wait_for("id:settings-page-advanced").unwrap();
+    app.press("id:settings-page-advanced").unwrap();
+    app.wait_for("id:settings-advanced").unwrap();
+    app.wait_for("id:settings-advanced-fidelity").unwrap();
     app.wait_for("text:/Analyze after every scan/").unwrap();
     app.wait_for("text:/Start a library-wide pass after a completed scan\\./")
         .unwrap();
     app.wait_for("text:/Re-analyze analyzed tracks/").unwrap();
     app.wait_for("text:/Ignore stored passports and analyze everything again\\./")
         .unwrap();
-    app.wait_for("id:settings-fidelity-start").unwrap();
-    app.wait_for("id:settings-fidelity-cancel").unwrap();
-
-    // The persisted toggle hydrates off, flips the session preference, and
-    // lands in the scalar row through the frame-end diff commit.
+    app.press("id:probe-read-fidelity-settings").unwrap();
+    app.press("id:probe-read-fidelity-settings").unwrap();
+    app.press("id:probe-clear-settings-calls").unwrap();
     app.press("id:probe-read-fidelity-settings").unwrap();
     app.press("id:probe-read-fidelity-settings").unwrap();
     wait_probe_log(&mut app, "settings:calls=0,after-scan=false");
 
+    // The persisted toggle hydrates off, flips the session preference, and
+    // lands in the scalar row through the frame-end diff commit.
     app.press("id:settings-fidelity-after-scan-toggle").unwrap();
     app.press("id:probe-read-fidelity-settings").unwrap();
     app.press("id:probe-read-fidelity-settings").unwrap();
@@ -10548,10 +10590,6 @@ fn fidelity_pass_card_has_force_toggle_start_cancel_and_copy() {
     app.press("id:probe-read-fidelity-settings").unwrap();
     wait_probe_log(&mut app, "settings:calls=2,after-scan=false");
 
-    app.press("id:settings-fidelity-start").unwrap();
-    app.press("id:probe-read-fidelity-submitted").unwrap();
-    wait_probe_log(&mut app, "submitted:library-wide force=false");
-
     // Force is session-only: toggling it writes no settings scalar.
     app.press("id:probe-clear-settings-calls").unwrap();
     app.press("id:settings-fidelity-force-toggle").unwrap();
@@ -10559,16 +10597,37 @@ fn fidelity_pass_card_has_force_toggle_start_cancel_and_copy() {
     app.press("id:probe-read-fidelity-settings").unwrap();
     wait_probe_log(&mut app, "settings:calls=0,after-scan=false");
 
-    app.press("id:settings-fidelity-start").unwrap();
+    // The Flagged Tracks Start action consumes the setting chosen in
+    // Settings.
+    app.press("id:rail-tab-flagged-tracks").unwrap();
+    app.wait_for("id:flagged-fidelity-start").unwrap();
+    app.press("id:flagged-fidelity-start").unwrap();
     app.press("id:probe-read-fidelity-submitted").unwrap();
     wait_probe_log(
         &mut app,
         "submitted:library-wide force=false,library-wide force=true",
     );
 
-    app.press("id:settings-fidelity-cancel").unwrap();
+    app.press("id:probe-fidelity-running").unwrap();
+    app.wait_for("id:flagged-fidelity-cancel").unwrap();
+    assert!(
+        !app.screen()
+            .matches("id:flagged-fidelity-start")
+            .unwrap_or(false),
+        "Start yields to Cancel while the pass is running"
+    );
+    app.press("id:flagged-fidelity-cancel").unwrap();
     app.press("id:probe-read-fidelity-cancel").unwrap();
     wait_probe_log(&mut app, "cancelled:1");
+
+    app.press("id:probe-fidelity-idle").unwrap();
+    app.wait_for("id:flagged-fidelity-start").unwrap();
+    assert!(
+        !app.screen()
+            .matches("id:flagged-fidelity-cancel")
+            .unwrap_or(false),
+        "Cancel yields back to Start once the pass is idle"
+    );
 }
 
 #[test]
@@ -10576,24 +10635,38 @@ fn fidelity_pass_card_shows_progress_running_status_toasts_and_quiet_fresh_repor
     let mut app = start_fidelity_pass_probe();
 
     app.press("id:probe-fidelity-progress").unwrap();
-    wait_fidelity_card_text(&mut app, "settings-fidelity-progress", "3/10");
+    wait_fidelity_card_text(&mut app, "flagged-fidelity-progress", "3/10");
 
     app.press("id:probe-fidelity-running").unwrap();
     app.wait_for("id:flagged-fidelity >> text:Running")
         .expect("Running shows while the service is running");
-    wait_fidelity_card_text(&mut app, "settings-fidelity-progress", "2/10");
+    app.wait_for("id:flagged-fidelity-cancel").unwrap();
+    assert!(
+        !app.screen()
+            .matches("id:flagged-fidelity-start")
+            .unwrap_or(false),
+        "Start yields to Cancel while the pass is running"
+    );
+    wait_fidelity_card_text(&mut app, "flagged-fidelity-progress", "2/10");
     app.press("id:probe-fidelity-idle").unwrap();
     app.wait_for_gone(
         "id:flagged-fidelity >> text:Running",
         Duration::from_secs(2),
     )
     .expect("Running clears when the service is idle");
+    app.wait_for("id:flagged-fidelity-start").unwrap();
+    assert!(
+        !app.screen()
+            .matches("id:flagged-fidelity-cancel")
+            .unwrap_or(false),
+        "Cancel yields back to Start once the pass is idle"
+    );
 
     // A fresh-only pass updates the status line and raises no toast.
     app.press("id:probe-fidelity-fresh").unwrap();
     wait_fidelity_card_text(
         &mut app,
-        "settings-fidelity-status",
+        "flagged-fidelity-status",
         "Fidelity pass: analyzed 0, skipped 5, failed 0",
     );
     assert_eq!(
@@ -10604,16 +10677,16 @@ fn fidelity_pass_card_shows_progress_running_status_toasts_and_quiet_fresh_repor
 
     // The settled line stays until the next pass settles, even as progress moves.
     app.press("id:probe-fidelity-progress").unwrap();
-    wait_fidelity_card_text(&mut app, "settings-fidelity-progress", "3/10");
+    wait_fidelity_card_text(&mut app, "flagged-fidelity-progress", "3/10");
     assert_eq!(
-        text_of(&app, "id:settings-fidelity-status"),
+        text_of(&app, "id:flagged-fidelity-status"),
         "Fidelity pass: analyzed 0, skipped 5, failed 0"
     );
 
     app.press("id:probe-fidelity-success").unwrap();
     wait_fidelity_card_text(
         &mut app,
-        "settings-fidelity-status",
+        "flagged-fidelity-status",
         "Fidelity pass: analyzed 4, skipped 2, failed 0",
     );
     app.wait_for("label:Success, Fidelity pass complete, 4 analyzed, 0 failed")
@@ -10622,7 +10695,7 @@ fn fidelity_pass_card_shows_progress_running_status_toasts_and_quiet_fresh_repor
     app.press("id:probe-fidelity-failed").unwrap();
     wait_fidelity_card_text(
         &mut app,
-        "settings-fidelity-status",
+        "flagged-fidelity-status",
         "Fidelity pass: analyzed 1, skipped 0, failed 1: decode failed",
     );
     app.wait_for("label:Warning, Fidelity pass complete, 1 analyzed, 1 failed")
@@ -10631,7 +10704,7 @@ fn fidelity_pass_card_shows_progress_running_status_toasts_and_quiet_fresh_repor
     app.press("id:probe-fidelity-cancelled").unwrap();
     wait_fidelity_card_text(
         &mut app,
-        "settings-fidelity-status",
+        "flagged-fidelity-status",
         "Fidelity pass: analyzed 2, skipped 0, failed 0 (cancelled)",
     );
     app.wait_for("label:Warning, Fidelity pass complete, 2 analyzed, 0 failed")

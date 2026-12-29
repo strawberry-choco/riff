@@ -8,13 +8,12 @@
 //! when a first read fails with nothing cached, and the read error that
 //! keeps the previous page.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::{MockRuntime, mock_runtime};
 use crossbeam_channel::unbounded;
-use nsh_core::NodeId;
 use nsh_core::prelude::*;
 use nsh_engine::EngineConfig;
 use nsh_testing::Headless;
@@ -43,7 +42,7 @@ use crate::{id_text, probe_button, seed_button, text_of, wait_text};
 fn flagged_fidelity(build: fn(&str) -> TrackFidelity) -> impl Fn(&str) -> TrackFidelity {
     move |id| {
         let mut row = build(id);
-        row.finding_mask = 1 << 3; // Clipped.
+        row.finding_mask = 1 << 3; // PossibleTranscode.
         row
     }
 }
@@ -291,10 +290,7 @@ fn probe(library_empty: bool) -> impl IntoElement {
         .child(probe_button("probe-read-sidebar", {
             move || {
                 let view = state.sidebar.get();
-                log_line.set(format!(
-                    "sidebar tracks {} flagged {}",
-                    view.tracks, view.flagged
-                ));
+                log_line.set(format!("sidebar tracks {}", view.tracks));
             }
         }))
         .child(text(move || log.get()).test_id("probe-log").role_label())
@@ -345,32 +341,6 @@ fn flagged_row_count(app: &Headless) -> usize {
     app.screen().count("id:track-row").unwrap_or(0)
 }
 
-/// Every test id under `root` (itself included) in the laid-out tree: the
-/// marked nodes a row's subtree mounts, read through the tree's parent
-/// links rather than the source.
-fn subtree_test_ids(screen: &nsh_testing::Screen, root: NodeId) -> BTreeSet<String> {
-    let nodes = screen.layout_nodes();
-    let parents: HashMap<NodeId, NodeId> =
-        nodes.iter().map(|node| (node.id, node.parent)).collect();
-    let mut ids = BTreeSet::new();
-    for node in &nodes {
-        let Some(test_id) = &node.test_id else {
-            continue;
-        };
-        let mut at = node.id;
-        while at != root && at != nsh_core::ROOT_ID {
-            match parents.get(&at) {
-                Some(&parent) if parent != at => at = parent,
-                _ => break,
-            }
-        }
-        if at == root {
-            ids.insert(test_id.to_string());
-        }
-    }
-    ids
-}
-
 fn nav_text(app: &mut Headless) -> String {
     id_text(app.screen(), "id:nav-view").unwrap_or_default()
 }
@@ -405,6 +375,27 @@ fn wait_sidebar(app: &mut Headless, expected: &str) {
         );
         std::thread::sleep(Duration::from_millis(50));
     }
+}
+
+/// The coverage header's four colored text segments, joined in the locale's
+/// sentence order: flagged · analyzed · failed · not analyzed.
+fn coverage_segments(screen: &nsh_testing::Screen) -> Option<String> {
+    let parts = [
+        id_text(screen, "id:flagged-coverage-flagged")?,
+        id_text(screen, "id:flagged-coverage-analyzed")?,
+        id_text(screen, "id:flagged-coverage-failed")?,
+        id_text(screen, "id:flagged-coverage-not-analyzed")?,
+    ];
+    Some(parts.join(" \u{b7} "))
+}
+
+fn wait_coverage(app: &mut Headless, expected: &str) {
+    let expected = expected.to_owned();
+    let what = format!("the coverage header to read {expected:?}");
+    app.wait_until(&what, Duration::from_secs(5), move |screen| {
+        coverage_segments(screen).as_deref() == Some(expected.as_str())
+    })
+    .unwrap_or_else(|error| panic!("{error}"));
 }
 
 #[test]
@@ -479,10 +470,21 @@ fn the_coverage_header_shows_the_four_counts_as_separate_totals() {
     // ready 2 (alpha, delta) + silent 1 (charlie) = 3 analyzed; failed 1
     // (beta) counts in both flagged and failed; the stale echo is not
     // analyzed. Flagged is its own total, never "flagged of analyzed".
-    wait_text(
+    wait_coverage(
         &mut app,
-        "id:flagged-coverage",
         "2 flagged \u{b7} 3 analyzed \u{b7} 1 failed \u{b7} 1 not analyzed",
+    );
+    assert!(
+        !app.screen()
+            .matches("id:rail-flagged-flag-count")
+            .unwrap_or(false),
+        "the Flagged Tracks tab carries no flagged count"
+    );
+    assert!(
+        !app.screen()
+            .matches("id:rail-fidelity-flag-count")
+            .unwrap_or(false),
+        "the Fidelity tab carries no library flagged count"
     );
 }
 
@@ -535,7 +537,14 @@ fn nothing_analyzed_points_at_the_pane_and_starts_a_pass() {
     app.wait_for("text:Run a Fidelity pass to analyze the library.")
         .unwrap();
     app.wait_for("id:flagged-fidelity").unwrap();
-    app.wait_for("id:settings-fidelity-start").unwrap();
+    app.wait_for("id:flagged-fidelity-card").unwrap();
+    app.wait_for("id:flagged-fidelity-start").unwrap();
+    assert!(
+        !app.screen()
+            .matches("id:flagged-fidelity-cancel")
+            .unwrap_or(false),
+        "Cancel never renders while the pass is idle"
+    );
     app.wait_for("id:flagged-start-pass").unwrap();
     assert!(
         !app.screen()
@@ -551,9 +560,8 @@ fn a_clean_analyzed_library_reports_no_flags() {
     let mut app = start_probe();
     app.press("id:probe-seed-clean-delta").unwrap();
     open_flagged(&mut app);
-    wait_text(
+    wait_coverage(
         &mut app,
-        "id:flagged-coverage",
         "0 flagged \u{b7} 1 analyzed \u{b7} 0 failed \u{b7} 0 not analyzed",
     );
     app.wait_for("text:No flagged Tracks").unwrap();
@@ -566,9 +574,8 @@ fn a_partly_analyzed_library_names_the_gap() {
     app.press("id:probe-seed-silent-charlie").unwrap();
     app.press("id:probe-seed-stale-echo").unwrap();
     open_flagged(&mut app);
-    wait_text(
+    wait_coverage(
         &mut app,
-        "id:flagged-coverage",
         "0 flagged \u{b7} 1 analyzed \u{b7} 0 failed \u{b7} 1 not analyzed",
     );
     app.wait_for("text:No flagged Tracks").unwrap();
@@ -660,9 +667,8 @@ fn a_failing_flagged_read_keeps_the_previous_page() {
     open_flagged(&mut app);
     app.wait_for("id:flagged-tracks").unwrap();
     assert_eq!(flagged_row_count(&app), 1);
-    wait_text(
+    wait_coverage(
         &mut app,
-        "id:flagged-coverage",
         "1 flagged \u{b7} 1 analyzed \u{b7} 0 failed \u{b7} 0 not analyzed",
     );
 
@@ -685,9 +691,8 @@ fn a_failing_flagged_read_keeps_the_previous_page() {
         1,
         "the read error keeps the previous page"
     );
-    wait_text(
+    wait_coverage(
         &mut app,
-        "id:flagged-coverage",
         "1 flagged \u{b7} 1 analyzed \u{b7} 0 failed \u{b7} 0 not analyzed",
     );
 }
@@ -719,6 +724,40 @@ fn a_failed_first_read_shows_the_error_state_not_the_loading_block() {
     );
 }
 
+/// A flagged page read that fails with nothing cached must not leave a
+/// blank stage under a nonzero header: the header keeps its coverage count
+/// and the stage answers with the read-error block, never a blank listing.
+#[test]
+fn a_flagged_page_read_failure_with_no_cache_shows_the_read_error_not_blank() {
+    let mut app = start_probe();
+    app.press("id:probe-seed-lossy-alpha").unwrap();
+    // Fail the flagged page before the tab ever reads it, so no window is
+    // cached when the stage opens.
+    app.press("id:probe-fail-flagged").unwrap();
+    open_flagged(&mut app);
+
+    wait_coverage(
+        &mut app,
+        "1 flagged \u{b7} 1 analyzed \u{b7} 0 failed \u{b7} 0 not analyzed",
+    );
+    app.wait_for("id:flagged-read-error").unwrap();
+    assert_eq!(
+        flagged_row_count(&app),
+        0,
+        "a failed page with no cache draws no rows"
+    );
+    assert!(
+        !app.screen()
+            .matches("text:No flagged Tracks")
+            .unwrap_or(false),
+        "the failed page never claims the library is clean"
+    );
+    assert!(
+        !app.screen().matches("id:loading-state").unwrap_or(false),
+        "the read error is not the loading block"
+    );
+}
+
 #[test]
 fn a_read_error_clears_and_the_rows_render_once_a_read_succeeds() {
     let mut app = start_probe();
@@ -734,9 +773,8 @@ fn a_read_error_clears_and_the_rows_render_once_a_read_succeeds() {
     app.wait_for("id:flagged-tracks").unwrap();
     app.wait_for("id:track-row").unwrap();
     assert_eq!(flagged_row_count(&app), 1, "the flagged row renders");
-    wait_text(
+    wait_coverage(
         &mut app,
-        "id:flagged-coverage",
         "1 flagged \u{b7} 1 analyzed \u{b7} 0 failed \u{b7} 0 not analyzed",
     );
     assert!(
@@ -754,9 +792,8 @@ fn reanalysis_without_findings_drops_the_row() {
     open_flagged(&mut app);
     app.wait_for("id:flagged-tracks").unwrap();
     assert_eq!(flagged_row_count(&app), 1);
-    wait_text(
+    wait_coverage(
         &mut app,
-        "id:flagged-coverage",
         "1 flagged \u{b7} 1 analyzed \u{b7} 0 failed \u{b7} 0 not analyzed",
     );
 
@@ -765,9 +802,8 @@ fn reanalysis_without_findings_drops_the_row() {
     // the row, one coverage read for both.
     app.press("id:probe-seed-clean-alpha").unwrap();
     app.press("id:probe-fidelity-event").unwrap();
-    wait_text(
+    wait_coverage(
         &mut app,
-        "id:flagged-coverage",
         "0 flagged \u{b7} 1 analyzed \u{b7} 0 failed \u{b7} 0 not analyzed",
     );
     app.wait_for("text:No flagged Tracks").unwrap();
@@ -798,18 +834,16 @@ fn removing_a_track_updates_the_header_and_the_list_on_the_library_generation() 
     open_flagged(&mut app);
     app.wait_for("id:flagged-tracks").unwrap();
     assert_eq!(flagged_row_count(&app), 1);
-    wait_text(
+    wait_coverage(
         &mut app,
-        "id:flagged-coverage",
         "1 flagged \u{b7} 0 analyzed \u{b7} 1 failed \u{b7} 0 not analyzed",
     );
 
     // The removal through the mutation port: the row and the flagged count
     // leave together on the Library generation.
     app.press("id:probe-remove-beta").unwrap();
-    wait_text(
+    wait_coverage(
         &mut app,
-        "id:flagged-coverage",
         "0 flagged \u{b7} 0 analyzed \u{b7} 0 failed \u{b7} 0 not analyzed",
     );
     app.wait_until(
@@ -829,8 +863,8 @@ fn removing_a_track_updates_the_header_and_the_list_on_the_library_generation() 
     // anywhere.
     app.wait_for("text:No Tracks analyzed yet").unwrap();
 
-    // The Library pane's flagged count answers the same move.
-    wait_sidebar(&mut app, "sidebar tracks 4 flagged 0");
+    // The sidebar's track total answers the same move.
+    wait_sidebar(&mut app, "sidebar tracks 4");
 }
 
 /// Selection and scroll survive rows leaving. A selected Track removed from
@@ -874,9 +908,8 @@ fn selection_and_scroll_survive_rows_leaving() {
         },
     )
     .unwrap_or_else(|error| panic!("{error}"));
-    wait_text(
+    wait_coverage(
         &mut app,
-        "id:flagged-coverage",
         "1 flagged \u{b7} 0 analyzed \u{b7} 1 failed \u{b7} 0 not analyzed",
     );
 
@@ -911,9 +944,8 @@ fn selection_and_scroll_survive_rows_leaving() {
     // never resurfaces, the pane stays the placeholder.
     app.press("id:probe-seed-clean-beta").unwrap();
     app.press("id:probe-fidelity-event").unwrap();
-    wait_text(
+    wait_coverage(
         &mut app,
-        "id:flagged-coverage",
         "0 flagged \u{b7} 1 analyzed \u{b7} 0 failed \u{b7} 0 not analyzed",
     );
     app.wait_for("text:No flagged Tracks").unwrap();
@@ -1008,52 +1040,53 @@ fn the_view_offers_no_destructive_control_in_any_state() {
     );
 }
 
-/// A flagged row is the shared Track row: the same Library-mode anatomy an
-/// All Tracks row mounts — no score, badge or status node rides it — and
-/// its empty roster of extra markers is structural, not a colour-string
-/// grep: the two rows' laid-out test-id subtrees are the same set.
+/// A flagged row is the shared Library-mode Track row carrying the finding
+/// summary: the shared anatomy is intact and the tail shows the finding
+/// count beside the first finding's kind word.
 #[test]
-fn flagged_rows_are_the_shared_track_row_with_no_badge_or_status_node() {
+fn flagged_rows_are_the_shared_track_row_with_the_finding_summary() {
     let mut app = start_probe();
     app.press("id:probe-seed-lossy-alpha").unwrap();
     open_flagged(&mut app);
     app.wait_for("id:flagged-tracks").unwrap();
     app.wait_for("id:flagged-tracks >> id:track-row").unwrap();
-    let flagged_row = app
-        .screen()
-        .id("id:flagged-tracks >> id:track-row >> nth=0")
-        .unwrap();
-    let flagged = subtree_test_ids(app.screen(), flagged_row);
+
     for shared in [
-        "track-row",
         "row-favorite",
         "row-cover",
         "row-title",
         "row-artist",
         "row-album",
-        "row-playing-slot",
         "row-duration",
+        "row-flags",
     ] {
         assert!(
-            flagged.contains(shared),
-            "the flagged row mounts the shared row's {shared}, got {flagged:?}"
+            app.screen()
+                .matches(&format!("id:flagged-tracks >> id:track-row >> id:{shared}"))
+                .unwrap_or(false),
+            "the flagged row mounts the shared row's {shared}"
         );
     }
+    // The empty playing slot has zero height when nothing is playing, so the
+    // selector (which requires laid-out bounds) never matches it; the slot is
+    // still mounted, so check the layout nodes directly.
+    assert!(
+        app.screen()
+            .layout_nodes()
+            .iter()
+            .any(|node| node.test_id.as_deref() == Some("row-playing-slot")),
+        "the flagged row mounts the shared row's row-playing-slot"
+    );
 
-    // The reference: the same row component in the All Tracks listing.
-    app.press("id:rail-tab-library").unwrap();
-    app.wait_for("id:nav-all-tracks").unwrap();
-    app.press("id:nav-all-tracks").unwrap();
-    app.wait_for("id:track-list").unwrap();
-    app.wait_for("id:track-list >> id:track-row").unwrap();
-    let flat_row = app
-        .screen()
-        .id("id:track-list >> id:track-row >> nth=0")
-        .unwrap();
-    let flat = subtree_test_ids(app.screen(), flat_row);
-    assert_eq!(
-        flagged, flat,
-        "a flagged row is the shared Track row: no extra badge, score or status node"
+    // The seeded row's mask is bit 3, PossibleTranscode: the tail shows the
+    // count and that kind word.
+    wait_text(&mut app, "id:row-flag-count", "1");
+    wait_text(&mut app, "id:row-flag-kind", "Possible transcode");
+    assert!(
+        app.screen()
+            .matches("id:flagged-tracks >> id:track-row >> id:row-flags >> id:row-flag-count")
+            .unwrap_or(false),
+        "the finding count sits in the shared row's flag slot"
     );
 }
 

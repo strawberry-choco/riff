@@ -1,27 +1,116 @@
-//! Shared Fidelity presentation helpers: the measured-row shape and the fact
-//! formatting the Properties `FIDELITY` section and the Fidelity pane both
-//! draw. Kept out of either screen so both surfaces read one rule.
+//! Shared Fidelity presentation: the one row derivation every Fidelity
+//! surface reads — the measured rows, the finding sentences and the flags
+//! view — plus the fact formatting the Properties `FIDELITY` section and
+//! the Fidelity pane both draw. Kept out of either screen so every surface
+//! reads one rule.
 
 use nsh_core::prelude::*;
-use riff_backend::app::store::{AudioCodec, FidelityFacts, IntegrityOutcome};
-use riff_backend::domain::messages::{FidelityKey, Key, ShellKey};
+use riff_backend::app::Finding;
+use riff_backend::app::store::{
+    AudioCodec, FidelityFacts, FidelityStatus, IntegrityOutcome, TrackFidelity,
+};
+use riff_backend::domain::messages::{CommonKey, FidelityKey, Key, LibraryKey, ShellKey};
 
 use crate::i18n::{tr, tr_args, tr_plural};
+use riff_gui_components::button::{self, Density, Weight};
+use riff_gui_components::time;
 use riff_gui_components::track_row::text_tooltip;
 use riff_gui_theme::Palette;
+use riff_gui_theme::icons::{Icon, icon};
 use riff_gui_theme::tokens;
 use riff_gui_theme::type_roles::TypeRole;
 
-/// One Fidelity row: the muted label over a body value. `muted` marks a state
-/// word or missing fact (painted `ink_3`); every fact reads `ink`. The label
-/// is a translation key rendered in the active locale; the tooltip carries
-/// the short definition or the full value.
+/// Whether a row reads as ordinary measurement copy or as finding evidence:
+/// an evidence row paints the palette's finding ink with a leading alert
+/// marker, so a flagged row is scannable without colour-only reliance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FindingState {
+    /// An ordinary measured or state row.
+    Clean,
+    /// A row that carries finding evidence.
+    Finding,
+}
+
+/// One Fidelity row: the muted label over a body value. `muted` marks a
+/// state word or missing fact (painted `ink_3`); every fact reads `ink`.
+/// `finding` marks a row that doubles as finding evidence: its value reads
+/// the finding ink with a leading alert marker, its label `ink_2`. The
+/// label is a translation key rendered in the active locale; the tooltip
+/// carries the short definition or the full value. `id` is the row's
+/// stable name, the seam a finding lifts its evidence onto.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FidelityRowId {
+    /// The codec, bit depth, bitrate, sample rate and channels line.
+    Format,
+    /// The integrated loudness line.
+    Loudness,
+    /// The true peak line.
+    TruePeak,
+    /// The loudness range line.
+    LoudnessRange,
+    /// The peak-to-loudness ratio line.
+    PeakToLoudness,
+    /// The clipped-samples line, lossless codecs only.
+    Clipping,
+    /// The measured bandwidth line.
+    Bandwidth,
+    /// The measured effective bit depth line.
+    EffectiveBitDepth,
+    /// The checksum/integrity state line.
+    Integrity,
+    /// The file size and length line.
+    File,
+    /// A failed analysis's single state line.
+    Status,
+}
+
+/// One Fidelity row: the muted label over a body value. `muted` marks a
+/// state word or missing fact (painted `ink_3`); every fact reads `ink`.
+/// `finding` marks a row that doubles as finding evidence: its value reads
+/// the finding ink with a leading alert marker, its label `ink_2`. The
+/// label is a translation key rendered in the active locale; the tooltip
+/// carries the short definition or the full value. `id` is the row's
+/// stable name, the seam a finding lifts its evidence onto.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FidelityRow {
+    pub id: FidelityRowId,
     pub label: Key,
     pub value: String,
     pub muted: bool,
     pub tooltip: String,
+    pub finding: FindingState,
+}
+
+/// The derived rows one surface's Fidelity section shows for one stored
+/// Passport row: the painted rows, the row's findings for the flags block,
+/// and the row's status so a caller can render its own failed or
+/// unanalyzed state around them.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct FidelityRowModel {
+    pub rows: Vec<FidelityRow>,
+    pub flags: Vec<Finding>,
+    pub status: FidelityStatus,
+}
+
+/// One finding rendered as one line: the evidence sentence and, where the
+/// finding's kind carries one, its detail sentence.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct FindingLine {
+    pub sentence: String,
+    pub detail: Option<String>,
+}
+
+/// The findings view one surface's flags section shows for one stored
+/// Passport row: nothing at all, the no-flags note, or one line per
+/// finding.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum FlagsView {
+    /// A failed row: no flags block; the surface renders its failure state.
+    None,
+    /// A facts row with no finding: the no-flags note.
+    Clean,
+    /// A facts row's findings, one line each.
+    Findings(Vec<FindingLine>),
 }
 
 /// The test ids one surface's Fidelity rows carry.
@@ -35,7 +124,8 @@ pub(crate) struct FidelityRowIds {
 
 /// One Fidelity row: muted label over the body value, truncating with the
 /// full tooltip in the shared bubble. A state word or missing fact is
-/// `ink_3`; a fact is `ink`.
+/// `ink_3`; a fact is `ink`; finding evidence reads the finding ink with a
+/// leading alert marker and its label in `ink_2`.
 pub(crate) fn row(
     palette: Signal<Palette>,
     row: FidelityRow,
@@ -46,8 +136,48 @@ pub(crate) fn row(
         value,
         muted,
         tooltip,
+        finding,
+        ..
     } = row;
     let shown = value;
+    let value_text = move || shown.clone();
+    let value_color = move || {
+        let palette = palette.get();
+        match finding {
+            FindingState::Clean if muted => palette.ink_3,
+            FindingState::Clean => palette.ink,
+            FindingState::Finding => palette.finding_ink,
+        }
+    };
+    let value: AnyElement = match finding {
+        FindingState::Clean => text(value_text)
+            .role_body()
+            .truncate()
+            .text_color(value_color)
+            .test_id(ids.value)
+            .tooltip(text_tooltip(palette, ids.tooltip, tooltip).into_element())
+            .into_element(),
+        FindingState::Finding => view()
+            .flex_row()
+            .items_center()
+            .gap(px(tokens::SPACE_XS))
+            .child(view().w(px(tokens::ICON_MICRO)).flex_shrink_0().child(icon(
+                Icon::TriangleAlert,
+                tokens::ICON_MICRO,
+                move || palette.get().finding_ink,
+            )))
+            .child(
+                text(value_text)
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .role_body()
+                    .truncate()
+                    .text_color(value_color)
+                    .test_id(ids.value)
+                    .tooltip(text_tooltip(palette, ids.tooltip, tooltip).into_element()),
+            )
+            .into_element(),
+    };
     view()
         .flex_col()
         .gap(px(tokens::SPACE_XS))
@@ -55,20 +185,504 @@ pub(crate) fn row(
         .child(
             text(tr(label))
                 .role_label()
-                .text_color(move || palette.get().ink_3)
-                .test_id(ids.label),
-        )
-        .child(
-            text(move || shown.clone())
-                .role_body()
-                .truncate()
                 .text_color(move || {
                     let palette = palette.get();
-                    if muted { palette.ink_3 } else { palette.ink }
+                    match finding {
+                        FindingState::Clean => palette.ink_3,
+                        FindingState::Finding => palette.ink_2,
+                    }
                 })
-                .test_id(ids.value)
-                .tooltip(text_tooltip(palette, ids.tooltip, tooltip).into_element()),
+                .test_id(ids.label),
         )
+        .child(value)
+}
+
+/// The no-selection placeholder: the audio-lines glyph over the `Select
+/// track` title, the hint and the library-wide start-pass action, centered
+/// in the surface. `title_id` and `action_id` name the title and the
+/// button for tests; `on_start` runs the caller's start pass.
+pub(crate) fn placeholder(
+    palette: Signal<Palette>,
+    title_id: &'static str,
+    action_id: &'static str,
+    on_start: impl Fn() + 'static,
+) -> impl IntoElement {
+    view()
+        .flex_1()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(px(tokens::SPACE_SM))
+        .child(icon(Icon::AudioLines, tokens::ICON_INLINE, move || {
+            palette.get().ink_3
+        }))
+        .child(
+            text(tr(ShellKey::InspectorSelectTrack))
+                .role_body()
+                .text_center()
+                .max_w(px(tokens::EMPTY_TEXT_MAX_W))
+                .text_color(move || palette.get().ink_2)
+                .test_id(title_id),
+        )
+        .child(
+            text(tr(FidelityKey::PlaceholderHint))
+                .role_label()
+                .text_center()
+                .max_w(px(tokens::EMPTY_TEXT_MAX_W))
+                .text_color(move || palette.get().ink_3),
+        )
+        .child(button::text(
+            palette,
+            action_id,
+            tr(LibraryKey::StartPass),
+            tr(LibraryKey::StartPass),
+            Weight::Secondary,
+            Density::Dense,
+            on_start,
+        ))
+}
+
+/// The one evidence sentence for a finding, in the active locale. The
+/// sample rate converts truncation frame counts into `m:ss` durations; only
+/// a facts-carrying row can hold a `Truncated` finding, so a zero rate
+/// (nothing to convert against) reads as `0:00`.
+pub(crate) fn finding_sentence(finding: &Finding, sample_rate_hz: u32) -> String {
+    match finding {
+        Finding::Clipped { samples, runs } => {
+            let samples = tr_plural(FidelityKey::CountSamples, *samples, &[]);
+            let runs = tr_plural(FidelityKey::CountRuns, *runs, &[]);
+            tr_args(
+                FidelityKey::FindingClipped,
+                &[("samples", samples), ("runs", runs)],
+            )
+        }
+        Finding::IntegrityMismatch => tr(FidelityKey::FindingIntegrityMismatch),
+        Finding::Truncated {
+            decoded_frames,
+            expected_frames,
+        } => tr_args(
+            FidelityKey::FindingTruncated,
+            &[
+                ("decoded", duration_mmss(*decoded_frames, sample_rate_hz)),
+                ("expected", duration_mmss(*expected_frames, sample_rate_hz)),
+            ],
+        ),
+        Finding::PossibleTranscode { cutoff_hz, .. } => tr_args(
+            FidelityKey::FindingPossibleTranscode,
+            &[("cutoff", format!("{:.1}", cutoff_hz / 1000.0))],
+        ),
+        Finding::PossibleUpscale {
+            bandwidth_hz,
+            sample_rate,
+        } => tr_args(
+            FidelityKey::FindingPossibleUpscale,
+            &[
+                ("cutoff", format!("{:.1}", bandwidth_hz / 1000.0)),
+                ("rate", (sample_rate / 1000).to_string()),
+            ],
+        ),
+        Finding::PossibleInflatedBitDepth {
+            declared_bits,
+            effective_bits,
+        } => tr_args(
+            FidelityKey::FindingPossibleInflatedBitDepth,
+            &[
+                ("declared", declared_bits.to_string()),
+                ("effective", effective_bits.to_string()),
+            ],
+        ),
+        Finding::Unreadable { reason } => tr_args(
+            FidelityKey::FindingUnreadable,
+            &[("reason", reason.clone())],
+        ),
+    }
+}
+
+/// The finding's second line where its kind carries one: the checksum
+/// mismatch's consequence, the transcode rule's expected band, the upscale
+/// rule's expectation, or the inflated bit depth's arithmetic. The sample
+/// rate states the transcode detail's `rate` and `nyquist` — the finding
+/// itself measures only the cutoff. Direct measurements (`Clipped`,
+/// `Truncated`) and a failure (`Unreadable`) state their case in the
+/// sentence alone.
+pub(crate) fn finding_detail(finding: &Finding, sample_rate_hz: u32) -> Option<String> {
+    match finding {
+        Finding::IntegrityMismatch => Some(tr(FidelityKey::FindingIntegrityMismatchDetail)),
+        Finding::PossibleTranscode { .. } => Some(tr_args(
+            FidelityKey::FindingPossibleTranscodeDetail,
+            &[
+                ("rate", (sample_rate_hz / 1000).to_string()),
+                (
+                    "nyquist",
+                    format!("{:.1}", f64::from(sample_rate_hz) / 2000.0),
+                ),
+            ],
+        )),
+        Finding::PossibleUpscale { sample_rate, .. } => Some(tr_args(
+            FidelityKey::FindingPossibleUpscaleDetail,
+            &[("rate", (sample_rate / 1000).to_string())],
+        )),
+        Finding::PossibleInflatedBitDepth {
+            declared_bits,
+            effective_bits,
+        } => Some(tr_args(
+            FidelityKey::FindingPossibleInflatedBitDepthDetail,
+            &[
+                ("declared", declared_bits.to_string()),
+                ("effective", effective_bits.to_string()),
+            ],
+        )),
+        Finding::Clipped { .. } | Finding::Truncated { .. } | Finding::Unreadable { .. } => None,
+    }
+}
+
+/// A frame count as an `m:ss` duration at the row's sample rate; a zero
+/// rate (no facts to convert against) reads as `0:00`.
+#[allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss
+)] // frame counts fit f64 below 2^53; floor bounds total
+fn duration_mmss(frames: u64, sample_rate_hz: u32) -> String {
+    let seconds = if sample_rate_hz == 0 {
+        0.0
+    } else {
+        frames as f64 / f64::from(sample_rate_hz)
+    };
+    let total = seconds.floor() as u64;
+    format!("{}:{:02}", total / 60, total % 60)
+}
+
+/// The rows one stored Passport row paints: a failed row its single status
+/// row with the stored reason as the tooltip, a Ready row all ten measured
+/// rows, a Silent row the format, integrity and file rows. A Ready or
+/// Silent row without facts (or a missing row upstream) derives nothing —
+/// the caller renders its own unanalyzed state. On a facts row the
+/// findings become the model's flags and lift their evidence rows to
+/// [`FindingState::Finding`]: a clipping finding the Clipping row, an
+/// integrity mismatch the Integrity row, a truncation the File row, a
+/// transcode or upscale the Bandwidth row, an inflated bit depth the
+/// `EffectiveBitDepth` row. The direct facts are marked too, findings or
+/// not: clipped samples on a lossless codec and a checksum mismatch are
+/// evidence even before a finding lands upstream. The File row reads the
+/// Track's duration, never the inspection grid.
+pub(crate) fn rows_for(
+    row: &TrackFidelity,
+    findings: &[Finding],
+    track_duration: Option<std::time::Duration>,
+) -> FidelityRowModel {
+    let model = |rows: Vec<FidelityRow>, flags: Vec<Finding>| FidelityRowModel {
+        rows,
+        flags,
+        status: row.status,
+    };
+    match (row.status, row.facts.as_ref()) {
+        (FidelityStatus::Failed, _) => {
+            let tooltip = row
+                .error
+                .clone()
+                .filter(|reason| !reason.is_empty())
+                .unwrap_or_else(|| tr(ShellKey::InspectorAnalysisFailed));
+            model(
+                vec![FidelityRow {
+                    id: FidelityRowId::Status,
+                    label: ShellKey::InspectorStatus.into(),
+                    value: tr(ShellKey::InspectorCouldNotAnalyze),
+                    muted: true,
+                    tooltip,
+                    finding: FindingState::Clean,
+                }],
+                Vec::new(),
+            )
+        }
+        (FidelityStatus::Ready, Some(facts)) => {
+            let mut rows = ready_rows(facts, row.source_len, track_duration);
+            mark_findings(&mut rows, facts, findings);
+            model(rows, findings.to_vec())
+        }
+        (FidelityStatus::Silent, Some(facts)) => {
+            let mut rows = silent_rows(facts, row.source_len, track_duration);
+            mark_findings(&mut rows, facts, findings);
+            model(rows, findings.to_vec())
+        }
+        (FidelityStatus::Ready | FidelityStatus::Silent, None) => model(Vec::new(), Vec::new()),
+    }
+}
+
+/// Lifts the evidence rows of one facts row to [`FindingState::Finding`]:
+/// each finding to the row that measures it, and the direct facts
+/// (`clipped_samples` on a lossless codec, an integrity mismatch) even
+/// when no finding has landed upstream yet. `Unreadable` names no single
+/// row, so it marks none.
+fn mark_findings(rows: &mut [FidelityRow], facts: &FidelityFacts, findings: &[Finding]) {
+    let mut finding_rows = |ids: &[FidelityRowId]| {
+        for id in ids {
+            if let Some(target) = rows.iter_mut().find(|row| row.id == *id) {
+                target.finding = FindingState::Finding;
+            }
+        }
+    };
+    for finding in findings {
+        match finding {
+            Finding::Clipped { .. } => finding_rows(&[FidelityRowId::Clipping]),
+            Finding::IntegrityMismatch => finding_rows(&[FidelityRowId::Integrity]),
+            Finding::Truncated { .. } => finding_rows(&[FidelityRowId::File]),
+            Finding::PossibleTranscode { .. } | Finding::PossibleUpscale { .. } => {
+                finding_rows(&[FidelityRowId::Bandwidth]);
+            }
+            Finding::PossibleInflatedBitDepth { .. } => {
+                finding_rows(&[FidelityRowId::EffectiveBitDepth]);
+            }
+            Finding::Unreadable { .. } => {}
+        }
+    }
+    if facts.codec.is_lossless() && facts.clipped_samples > 0 {
+        finding_rows(&[FidelityRowId::Clipping]);
+    }
+    if facts.integrity == IntegrityOutcome::Mismatch {
+        finding_rows(&[FidelityRowId::Integrity]);
+    }
+}
+
+/// The findings view one stored Passport row's flags section shows: nothing
+/// for a failed row (the surface renders its failure state), the no-flags
+/// note for a facts row without findings, or one line per finding with the
+/// shared sentence and detail formatters.
+pub(crate) fn flags_for(
+    status: FidelityStatus,
+    findings: &[Finding],
+    sample_rate_hz: u32,
+) -> FlagsView {
+    match status {
+        FidelityStatus::Failed => FlagsView::None,
+        FidelityStatus::Ready | FidelityStatus::Silent if findings.is_empty() => FlagsView::Clean,
+        FidelityStatus::Ready | FidelityStatus::Silent => FlagsView::Findings(
+            findings
+                .iter()
+                .map(|finding| FindingLine {
+                    sentence: finding_sentence(finding, sample_rate_hz),
+                    detail: finding_detail(finding, sample_rate_hz),
+                })
+                .collect(),
+        ),
+    }
+}
+
+fn ready_rows(
+    facts: &FidelityFacts,
+    source_len: u64,
+    track_duration: Option<std::time::Duration>,
+) -> Vec<FidelityRow> {
+    vec![
+        format_row(facts),
+        loudness_row(facts),
+        true_peak_row(facts),
+        loudness_range_row(facts),
+        peak_to_loudness_row(facts),
+        clipping_row(facts),
+        bandwidth_row(facts),
+        effective_bit_depth_row(facts),
+        integrity_row(facts),
+        file_row(source_len, track_duration),
+    ]
+}
+
+fn silent_rows(
+    facts: &FidelityFacts,
+    source_len: u64,
+    track_duration: Option<std::time::Duration>,
+) -> Vec<FidelityRow> {
+    vec![
+        format_row(facts),
+        integrity_row(facts),
+        file_row(source_len, track_duration),
+    ]
+}
+
+fn format_row(facts: &FidelityFacts) -> FidelityRow {
+    let value = format_facts(facts);
+    FidelityRow {
+        id: FidelityRowId::Format,
+        label: ShellKey::InspectorFormat.into(),
+        value,
+        muted: false,
+        tooltip: tr(FidelityKey::DefinitionFormat),
+        finding: FindingState::Clean,
+    }
+}
+
+fn loudness_row(facts: &FidelityFacts) -> FidelityRow {
+    measured_row(
+        FidelityRowId::Loudness,
+        ShellKey::InspectorLoudness.into(),
+        facts
+            .loudness_lufs
+            .map(|value| tr_args(ShellKey::InspectorLufs, &[("value", format!("{value:.1}"))])),
+        tr(FidelityKey::DefinitionLoudness),
+    )
+}
+
+fn true_peak_row(facts: &FidelityFacts) -> FidelityRow {
+    measured_row(
+        FidelityRowId::TruePeak,
+        FidelityKey::RowTruePeak.into(),
+        facts
+            .true_peak_dbtp
+            .map(|value| tr_args(ShellKey::InspectorDbtp, &[("value", format!("{value:.1}"))])),
+        tr(FidelityKey::DefinitionTruePeak),
+    )
+}
+
+fn loudness_range_row(facts: &FidelityFacts) -> FidelityRow {
+    measured_row(
+        FidelityRowId::LoudnessRange,
+        FidelityKey::RowLoudnessRange.into(),
+        facts
+            .loudness_range_lu
+            .map(|value| tr_args(FidelityKey::ValueLu, &[("value", format!("{value:.1}"))])),
+        tr(FidelityKey::DefinitionLoudnessRange),
+    )
+}
+
+fn peak_to_loudness_row(facts: &FidelityFacts) -> FidelityRow {
+    measured_row(
+        FidelityRowId::PeakToLoudness,
+        FidelityKey::RowPeakToLoudness.into(),
+        facts
+            .plr_lu
+            .map(|value| tr_args(FidelityKey::ValueLu, &[("value", format!("{value:.1}"))])),
+        tr(FidelityKey::DefinitionPeakToLoudness),
+    )
+}
+
+fn clipping_row(facts: &FidelityFacts) -> FidelityRow {
+    let tooltip = tr(FidelityKey::DefinitionClipping);
+    if !facts.codec.is_lossless() {
+        return FidelityRow {
+            id: FidelityRowId::Clipping,
+            label: FidelityKey::RowClipping.into(),
+            value: tr(FidelityKey::ValueNotApplicable),
+            muted: true,
+            tooltip,
+            finding: FindingState::Clean,
+        };
+    }
+    let samples = tr_plural(FidelityKey::CountSamples, facts.clipped_samples, &[]);
+    let runs = tr_plural(FidelityKey::CountRuns, facts.clipped_runs, &[]);
+    FidelityRow {
+        id: FidelityRowId::Clipping,
+        label: FidelityKey::RowClipping.into(),
+        value: format!("{samples}, {runs}"),
+        muted: false,
+        tooltip,
+        finding: FindingState::Clean,
+    }
+}
+
+fn bandwidth_row(facts: &FidelityFacts) -> FidelityRow {
+    measured_row(
+        FidelityRowId::Bandwidth,
+        ShellKey::InspectorBandwidth.into(),
+        facts.bandwidth_hz.map(|hz| {
+            tr_args(
+                ShellKey::InspectorKhz,
+                &[("value", format!("{:.1}", hz / 1000.0))],
+            )
+        }),
+        tr(FidelityKey::DefinitionBandwidth),
+    )
+}
+
+fn effective_bit_depth_row(facts: &FidelityFacts) -> FidelityRow {
+    measured_row(
+        FidelityRowId::EffectiveBitDepth,
+        FidelityKey::RowEffectiveBitDepth.into(),
+        facts
+            .effective_bit_depth
+            .map(|bits| tr_args(FidelityKey::ValueBitDepth, &[("bits", bits.to_string())])),
+        tr(FidelityKey::DefinitionEffectiveBitDepth),
+    )
+}
+
+fn integrity_row(facts: &FidelityFacts) -> FidelityRow {
+    let (value, muted) = integrity_words(facts.integrity);
+    FidelityRow {
+        id: FidelityRowId::Integrity,
+        label: ShellKey::InspectorIntegrity.into(),
+        value: tr(value),
+        muted,
+        tooltip: tr(FidelityKey::DefinitionIntegrity),
+        finding: if facts.integrity == IntegrityOutcome::Mismatch {
+            FindingState::Finding
+        } else {
+            FindingState::Clean
+        },
+    }
+}
+
+fn file_row(source_len: u64, track_duration: Option<std::time::Duration>) -> FidelityRow {
+    let size = format_bytes(source_len);
+    let length = track_duration.map_or_else(
+        || tr(ShellKey::InspectorNotMeasured),
+        |track_duration| time::total(track_duration.as_secs_f32()),
+    );
+    FidelityRow {
+        id: FidelityRowId::File,
+        label: FidelityKey::RowFile.into(),
+        value: format!("{size} \u{b7} {length}"),
+        muted: false,
+        tooltip: tr(FidelityKey::DefinitionFile),
+        finding: FindingState::Clean,
+    }
+}
+
+fn measured_row(
+    id: FidelityRowId,
+    label: Key,
+    value: Option<String>,
+    definition: String,
+) -> FidelityRow {
+    match value {
+        Some(value) => FidelityRow {
+            id,
+            label,
+            value,
+            muted: false,
+            tooltip: definition,
+            finding: FindingState::Clean,
+        },
+        None => FidelityRow {
+            id,
+            label,
+            value: tr(ShellKey::InspectorNotMeasured),
+            muted: true,
+            tooltip: definition,
+            finding: FindingState::Clean,
+        },
+    }
+}
+
+/// A byte count as a compact human-readable size.
+fn format_bytes(bytes: u64) -> String {
+    const KIB: u64 = 1024;
+    const MIB: u64 = KIB * 1024;
+    const GIB: u64 = MIB * 1024;
+    if bytes >= GIB {
+        return scaled_bytes(bytes, GIB, CommonKey::Gigabytes);
+    }
+    if bytes >= MIB {
+        return scaled_bytes(bytes, MIB, CommonKey::Megabytes);
+    }
+    if bytes >= KIB {
+        return scaled_bytes(bytes, KIB, CommonKey::Kilobytes);
+    }
+    tr_plural(CommonKey::Bytes, bytes, &[])
+}
+
+fn scaled_bytes(bytes: u64, unit: u64, key: CommonKey) -> String {
+    let whole = bytes / unit;
+    let tenth = (bytes % unit) * 10 / unit;
+    tr_args(key, &[("value", format!("{whole}.{tenth}"))])
 }
 
 /// A Passport's format line: codec, declared bit depth when present, lossy

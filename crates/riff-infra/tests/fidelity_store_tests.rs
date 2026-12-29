@@ -1162,6 +1162,10 @@ fn coverage_counts_current_version_rows_once_and_derives_unanalyzed() {
 }
 
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one seeded flagged-page scenario over ordering, summary fields and paging bounds"
+)]
 fn flagged_page_serves_flagged_rows_in_path_order_honoring_offset_and_limit() {
     let (_dir, _path, mut store, _changes) = open_store();
     // Insert order scrambles byte order: digits sort before uppercase, and
@@ -1207,25 +1211,69 @@ fn flagged_page_serves_flagged_rows_in_path_order_honoring_offset_and_limit() {
     let page = store
         .flagged_page(FIDELITY_ANALYSIS_VERSION, 0, 100)
         .expect("page read works");
-    let page_paths: Vec<&str> = page.iter().map(|track| track.id.0.as_str()).collect();
+    let page_paths: Vec<&str> = page.iter().map(|entry| entry.track.id.0.as_str()).collect();
     assert_eq!(
         page_paths, expected,
         "only flagged rows at the requested version, in path order: the \
          plain Ready row, the Silent row, the stale-version rows on both \
          sides, and the rowless Track are out"
     );
-    for track in &page {
+    for entry in &page {
         assert_eq!(
-            track.metadata.title.as_deref(),
-            Some(track.id.0.as_str()),
+            entry.track.metadata.title.as_deref(),
+            Some(entry.track.id.0.as_str()),
             "rows map the tracks columns: the seeded title is the path"
+        );
+    }
+    let failed = page
+        .iter()
+        .find(|entry| entry.track.id.0 == paths[1])
+        .expect("the failed row is flagged");
+    assert_eq!(
+        failed.status,
+        FidelityStatus::Failed,
+        "a failed row exposes its stored status"
+    );
+    assert_eq!(
+        failed.error.as_deref(),
+        Some("decode failed"),
+        "a failed row exposes its stored error text"
+    );
+    assert_eq!(
+        failed.finding_mask,
+        1 << 6,
+        "a failed row carries its stored Unreadable finding bit"
+    );
+    assert_eq!(
+        failed.finding_count(),
+        1,
+        "a failed analysis counts as one finding"
+    );
+    for entry in page.iter().filter(|entry| entry.track.id.0 != paths[1]) {
+        assert_eq!(
+            entry.status,
+            FidelityStatus::Ready,
+            "the masked rows expose their stored status"
+        );
+        assert!(entry.error.is_none(), "a Ready row carries no error text");
+        assert!(
+            entry.finding_mask != 0,
+            "a masked row exposes its non-zero finding mask"
+        );
+        assert_eq!(
+            entry.finding_count(),
+            entry.finding_mask.count_ones() as usize,
+            "a non-failed row counts its set mask bits"
         );
     }
 
     let middle = store
         .flagged_page(FIDELITY_ANALYSIS_VERSION, 1, 2)
         .expect("window read works");
-    let middle_paths: Vec<&str> = middle.iter().map(|track| track.id.0.as_str()).collect();
+    let middle_paths: Vec<&str> = middle
+        .iter()
+        .map(|entry| entry.track.id.0.as_str())
+        .collect();
     assert_eq!(
         middle_paths,
         &expected[1..3],
@@ -1318,8 +1366,14 @@ fn flagged_page_walk_matches_the_coverage_flagged_count() {
         }
         offset += 2;
     }
-    let walked_paths: Vec<&str> = walked.iter().map(|track| track.id.0.as_str()).collect();
-    let whole_paths: Vec<&str> = whole.iter().map(|track| track.id.0.as_str()).collect();
+    let walked_paths: Vec<&str> = walked
+        .iter()
+        .map(|entry| entry.track.id.0.as_str())
+        .collect();
+    let whole_paths: Vec<&str> = whole
+        .iter()
+        .map(|entry| entry.track.id.0.as_str())
+        .collect();
     assert_eq!(
         walked_paths, whole_paths,
         "pages walked to exhaustion rebuild the same rows in the same order"
@@ -1360,7 +1414,7 @@ fn removing_a_track_removes_it_from_the_flagged_page() {
         .flagged_page(FIDELITY_ANALYSIS_VERSION, 0, 100)
         .expect("page read works")
         .into_iter()
-        .map(|track| track.id.0)
+        .map(|entry| entry.track.id.0)
         .collect();
     assert_eq!(
         page_paths,

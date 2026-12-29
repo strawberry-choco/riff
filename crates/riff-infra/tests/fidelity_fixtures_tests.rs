@@ -834,7 +834,7 @@ fn assert_bounded_facts(facts: &FidelityFacts, fixture_id: &str) {
 
 mod findings {
     use super::*;
-    use riff_library::app::fidelity::{FindingInput, finding_mask, finding_sentence, findings};
+    use riff_library::app::fidelity::{FindingInput, finding_mask, findings};
     use riff_persistence::fidelity::{FidelityFacts, FidelityStatus};
     use std::collections::BTreeSet;
 
@@ -1035,33 +1035,5 @@ mod findings {
             ambiguity_seen,
             "the 18 kHz brickwall ambiguity was exercised"
         );
-    }
-
-    /// `finding_sentence` produces neutral evidence wording for every
-    /// finding the corpus produces: no probability number, no confidence
-    /// wording, and never `fake`, `Verified lossless`, or `Lossless source`.
-    #[test]
-    fn finding_sentences_carry_neutral_evidence_wording_only() {
-        let manifest = read_json("manifest.json");
-        let root = corpus_dir();
-        let analyzer = SymphoniaFidelityAnalyzer::new();
-        let mut sentences_seen = 0_usize;
-        for file in files(&manifest) {
-            let path = root.join(str_field(file, "path"));
-            let outcome = FixtureOutcome::analyze(&analyzer, &path);
-            let input = outcome.as_input();
-            let rate = outcome.facts.as_ref().map_or(0, |facts| facts.sample_rate);
-            for finding in findings(&input) {
-                let sentence = finding_sentence(&finding, rate);
-                assert!(!sentence.contains("fake"), "no fake wording: {sentence}");
-                assert!(
-                    !sentence.contains("Verified lossless")
-                        && !sentence.contains("Lossless source"),
-                    "no certificate wording: {sentence}"
-                );
-                sentences_seen += 1;
-            }
-        }
-        assert!(sentences_seen > 0, "the corpus produces findings to word");
     }
 }

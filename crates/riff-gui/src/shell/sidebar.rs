@@ -952,7 +952,6 @@ mod tests {
     #[test]
     fn pane_rows_carry_each_tabs_counts() {
         let view = SidebarView {
-            flagged: 0,
             tracks: 50_000,
             artists: 120,
             albums: 300,

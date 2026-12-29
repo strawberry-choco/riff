@@ -74,7 +74,7 @@ use crate::domain::{
 };
 use riff_library::app::fidelity::{FIDELITY_ANALYSIS_VERSION, Finding, FindingInput, findings};
 use riff_library::app::projection::CountsProjection;
-use riff_persistence::fidelity::TrackFidelity;
+use riff_persistence::fidelity::{FlaggedTrack, TrackFidelity};
 use riff_playback::app::projection::PlaybackProjection;
 use riff_playback::domain::PlaybackQueue;
 use std::collections::HashMap;
@@ -1719,8 +1719,9 @@ impl SessionViews {
         }
     }
 
-    /// Row `index` of the flagged review list — the Track a surface is
-    /// about to draw. `None` when the listing has no row at that index.
+    /// Row `index` of the flagged review list — the flagged entry a surface
+    /// is about to draw: the Track beside its Passport status, error, and
+    /// finding mask. `None` when the listing has no row at that index.
     ///
     /// The rows come from the Fidelity store port's `flagged_page` (current
     /// version, the flagged predicate, `path ASC`), through the shared
@@ -1731,7 +1732,7 @@ impl SessionViews {
     /// than blanking. The listing total the projection holds is fed from
     /// the same cached coverage value [`Self::flagged_coverage`] serves, so
     /// one coverage read per pair of generations sizes the listing.
-    pub fn flagged_window(&mut self, index: usize) -> Option<Arc<Track>> {
+    pub fn flagged_window(&mut self, index: usize) -> Option<Arc<FlaggedTrack>> {
         let key = FlaggedProjectionKey::at(&self.library_generation);
         let result = self.flagged.row(key.clone(), index, &mut |offset, limit| {
             self.fidelity_queries

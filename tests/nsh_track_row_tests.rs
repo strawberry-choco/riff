@@ -30,6 +30,8 @@ fn row_facts(_mode: RowMode, offline: bool, missing: bool, favorite: bool) -> Tr
         format: "WAV".to_owned(),
         missing,
         offline,
+        flags: 0,
+        finding_kind: None,
     }
 }
 

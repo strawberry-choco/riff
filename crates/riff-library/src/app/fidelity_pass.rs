@@ -589,12 +589,13 @@ mod tests {
     use crate::test_support::{AlwaysAvailable, FnRootAvailability, RecordingThreadQos, track};
     use crossbeam_channel::{Receiver, Sender, unbounded};
     use riff_persistence::errors::StoreError;
-    use riff_persistence::fidelity::{AudioCodec, FidelityFacts, IntegrityOutcome, TrackFidelity};
+    use riff_persistence::fidelity::{
+        AudioCodec, FidelityFacts, FlaggedTrack, IntegrityOutcome, TrackFidelity,
+    };
     use riff_persistence::store::{FidelityCoverage, FidelityStamp, StoreGeneration};
     use riff_persistence::test_support::{
-        StubLibraryQueryStore, fidelity_coverage_of, fidelity_stamps_of, minimal_flagged_track,
+        StubLibraryQueryStore, fidelity_coverage_of, fidelity_stamps_of, minimal_flagged_entry,
     };
-    use riff_persistence::track::Track;
     use std::collections::HashMap;
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -773,15 +774,15 @@ mod tests {
             analysis_version: u32,
             offset: usize,
             limit: usize,
-        ) -> Result<Vec<Track>, StoreError> {
+        ) -> Result<Vec<FlaggedTrack>, StoreError> {
             let rows = self.rows.lock().unwrap();
-            let mut flagged: Vec<Track> = rows
+            let mut flagged: Vec<FlaggedTrack> = rows
                 .values()
                 .filter(|row| row.analysis_version == analysis_version)
                 .filter(|row| row.finding_mask != 0 || row.status == FidelityStatus::Failed)
-                .map(|row| minimal_flagged_track(&row.path))
+                .map(minimal_flagged_entry)
                 .collect();
-            flagged.sort_by(|a, b| a.id.0.cmp(&b.id.0));
+            flagged.sort_by(|a, b| a.track.id.0.cmp(&b.track.id.0));
             let start = offset.min(flagged.len());
             let end = start.saturating_add(limit).min(flagged.len());
             Ok(flagged[start..end].to_vec())

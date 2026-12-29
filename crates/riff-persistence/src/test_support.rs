@@ -24,7 +24,7 @@ use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
 use crate::errors::StoreError;
-use crate::fidelity::{FidelityStatus, TrackFidelity};
+use crate::fidelity::{FidelityStatus, FlaggedTrack, TrackFidelity};
 use crate::fingerprint::{
     DuplicateEdge, FingerprintMetadata, FingerprintMutationStore, FingerprintQueryStore,
     FingerprintRecord, FingerprintStatus, FingerprintWrite, StoreMaintenance, StoredFingerprint,
@@ -791,6 +791,19 @@ pub fn fidelity_stamps_of<S: std::hash::BuildHasher>(
         .collect()
 }
 
+/// The [`FlaggedTrack`] a stub flagged page serves for one stored Passport:
+/// the stub's minimal Track for the row's path plus the Passport's own
+/// summary fields, so stub and store adapters agree on the row shape.
+#[must_use]
+pub fn minimal_flagged_entry(row: &TrackFidelity) -> FlaggedTrack {
+    FlaggedTrack {
+        track: minimal_flagged_track(&row.path),
+        status: row.status,
+        error: row.error.clone(),
+        finding_mask: row.finding_mask,
+    }
+}
+
 /// The minimal Track a stub flagged page serves: the stub stores only
 /// Passport rows, no Track metadata, so a page row is the Track shape a scan
 /// of that path would produce — default metadata, no audio format facts.
@@ -931,7 +944,7 @@ impl FidelityStore for StubFidelityStore {
         analysis_version: u32,
         offset: usize,
         limit: usize,
-    ) -> Answer<Vec<Track>> {
+    ) -> Answer<Vec<FlaggedTrack>> {
         if self.all_reads_failing.load(Ordering::Relaxed)
             || self.flagged_page_failing.load(Ordering::Relaxed)
         {
@@ -940,13 +953,13 @@ impl FidelityStore for StubFidelityStore {
             ));
         }
         let rows = self.rows.lock().unwrap();
-        let mut flagged: Vec<Track> = rows
+        let mut flagged: Vec<FlaggedTrack> = rows
             .values()
             .filter(|row| row.analysis_version == analysis_version)
             .filter(|row| is_flagged(row))
-            .map(|row| minimal_flagged_track(&row.path))
+            .map(minimal_flagged_entry)
             .collect();
-        flagged.sort_by(|a, b| a.id.0.cmp(&b.id.0));
+        flagged.sort_by(|a, b| a.track.id.0.cmp(&b.track.id.0));
         let start = offset.min(flagged.len());
         let end = start.saturating_add(limit).min(flagged.len());
         Ok(flagged[start..end].to_vec())

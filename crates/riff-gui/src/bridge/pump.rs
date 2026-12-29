@@ -804,12 +804,6 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
                 if generation > cache.fidelity_generation {
                     cache.fidelity_generation = generation;
                     outcome.fidelity_revision = Some(generation);
-                    // The sidebar view carries the live flagged count, a
-                    // Fidelity answer: a committed Passport batch rebuilds
-                    // the sidebar too. A same-value rewrite is absorbed by
-                    // the signal's equality, so the cost is one cached
-                    // coverage read per commit.
-                    sidebar_dirty = true;
                 }
             }
         }
@@ -1232,7 +1226,6 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
             artists: counts.artists,
             albums: counts.albums,
             genres: counts.genres,
-            flagged: counts.flagged,
             folder_roots,
             smart_lists: Arc::clone(&counts.smart_lists),
             playlists: rows,

@@ -1,10 +1,12 @@
 //! Fidelity Passport application code: the analysis version, the finding
-//! rules, the mask, and the shared sentence formatter.
+//! rules, and the mask.
 //!
-//! The rules here are PURE and side-effect-free: they read a
-//! [`FindingInput`] and return [`Finding`]s, nothing else. The pass (ticket
-//! 04) wires them into the stored row; nothing in this module touches the
-//! store, the pass, the views, or the frontend.
+//! [`Finding`] is the pure evidence contract, and the rules here are PURE
+//! and side-effect-free: they read a [`FindingInput`] and return
+//! [`Finding`]s, nothing else — no display wording, which lives in the
+//! frontend's i18n layer. The pass (ticket 04) wires them into the stored
+//! row; nothing in this module touches the store, the pass, the views, or
+//! the frontend.
 //!
 //! Findings are evidence, never a grade. Every provenance finding is named
 //! `Possible`, carries no probability, and never calls a file `fake`. The
@@ -169,7 +171,7 @@ pub enum Finding {
 
 impl Finding {
     /// The stable kind name used by the Gate 0 labels and records; the
-    /// display wording lives in [`finding_sentence`].
+    /// display wording lives in the frontend's i18n layer.
     #[must_use]
     pub fn kind(&self) -> &'static str {
         match self {
@@ -347,73 +349,6 @@ fn upscale_evidence(facts: &FidelityFacts) -> Option<f64> {
         return None;
     }
     Some(bandwidth_hz)
-}
-
-/// The one shared sentence formatter for a finding: Properties and the
-/// Fidelity pane both call this so the wording cannot drift between
-/// surfaces. The tests pin the exact strings.
-///
-/// `sample_rate_hz` converts truncation frame counts into durations; pass
-/// the row's measured rate (the `Truncated` finding only exists when facts
-/// carried one).
-#[must_use]
-pub fn finding_sentence(finding: &Finding, sample_rate_hz: u32) -> String {
-    match finding {
-        Finding::Clipped { samples, runs } => {
-            format!("Clipped: {samples} samples in {runs} runs.")
-        }
-        Finding::IntegrityMismatch => {
-            "FLAC checksum mismatch. The audio does not match the checksum the encoder wrote."
-                .to_owned()
-        }
-        Finding::Truncated {
-            decoded_frames,
-            expected_frames,
-        } => format!(
-            "Decoded {} of a {} file.",
-            duration_mmss(*decoded_frames, sample_rate_hz),
-            duration_mmss(*expected_frames, sample_rate_hz),
-        ),
-        Finding::PossibleTranscode { cutoff_hz, .. } => format!(
-            "Possible transcode: the spectrum stops near {:.1} kHz.",
-            cutoff_hz / 1000.0
-        ),
-        Finding::PossibleUpscale {
-            bandwidth_hz,
-            sample_rate,
-        } => format!(
-            "Possible upscale: little content above {:.1} kHz in a {} kHz file.",
-            bandwidth_hz / 1000.0,
-            sample_rate / 1000
-        ),
-        Finding::PossibleInflatedBitDepth {
-            declared_bits,
-            effective_bits,
-        } => format!(
-            "Possible inflated bit depth: {declared_bits}-bit container using about {effective_bits} bits."
-        ),
-        Finding::Unreadable { reason } => {
-            format!("Could not analyze this file. {reason}")
-        }
-    }
-}
-
-/// Format a frame count as `m:ss` at the given rate, truncating sub-second
-/// remainder (`221.4 s` reads `3:41`): a duration line states the decoded
-/// span, not the next second.
-#[allow(
-    clippy::cast_precision_loss,
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss
-)] // frame counts fit f64 exactly below 2^53; `floor` then bounds the total
-fn duration_mmss(frames: u64, sample_rate_hz: u32) -> String {
-    let seconds = if sample_rate_hz == 0 {
-        0.0
-    } else {
-        frames as f64 / f64::from(sample_rate_hz)
-    };
-    let total = seconds.floor() as u64;
-    format!("{}:{:02}", total / 60, total % 60)
 }
 
 #[cfg(test)]
@@ -870,8 +805,10 @@ mod tests {
         let input = failed(Some("decode failed: unsupported header"));
         assert_eq!(kinds(&input), ["Unreadable"]);
         assert_eq!(
-            finding_sentence(&findings(&input)[0], 0),
-            "Could not analyze this file. decode failed: unsupported header"
+            findings(&input)[0],
+            Finding::Unreadable {
+                reason: "decode failed: unsupported header".to_owned()
+            }
         );
     }
 
@@ -880,8 +817,10 @@ mod tests {
         let input = failed(None);
         assert_eq!(kinds(&input), ["Unreadable"]);
         assert_eq!(
-            finding_sentence(&findings(&input)[0], 0),
-            "Could not analyze this file. Unknown error"
+            findings(&input)[0],
+            Finding::Unreadable {
+                reason: UNKNOWN_ERROR_REASON.to_owned()
+            }
         );
     }
 
@@ -1035,91 +974,6 @@ mod tests {
         assert_eq!(finding_mask(&ready(&stacked)), 0b010_1111);
         assert_eq!(finding_mask(&ready(&upscale)), 1 << 4);
         assert_eq!(finding_mask(&failure), 1 << 6);
-    }
-
-    // --- Exact sentences ---
-
-    #[test]
-    fn sentences_match_the_spec_copy_exactly() {
-        let sample_rate = 44_100;
-        let cases: [(Finding, String); 8] = [
-            (
-                Finding::Clipped {
-                    samples: 412,
-                    runs: 7,
-                },
-                "Clipped: 412 samples in 7 runs.".to_owned(),
-            ),
-            (
-                Finding::IntegrityMismatch,
-                "FLAC checksum mismatch. The audio does not match the checksum the encoder wrote."
-                    .to_owned(),
-            ),
-            (
-                Finding::Truncated {
-                    decoded_frames: 9_746_100,
-                    expected_frames: 10_678_200,
-                },
-                "Decoded 3:41 of a 4:02 file.".to_owned(),
-            ),
-            (
-                Finding::PossibleTranscode {
-                    cutoff_hz: 16_900.0,
-                    edge_db_per_octave: 120.0,
-                },
-                "Possible transcode: the spectrum stops near 16.9 kHz.".to_owned(),
-            ),
-            (
-                Finding::PossibleUpscale {
-                    bandwidth_hz: 21_800.0,
-                    sample_rate: 96_000,
-                },
-                "Possible upscale: little content above 21.8 kHz in a 96 kHz file.".to_owned(),
-            ),
-            (
-                Finding::PossibleInflatedBitDepth {
-                    declared_bits: 24,
-                    effective_bits: 16,
-                },
-                "Possible inflated bit depth: 24-bit container using about 16 bits.".to_owned(),
-            ),
-            (
-                Finding::Unreadable {
-                    reason: "probe failed: unknown".to_owned(),
-                },
-                "Could not analyze this file. probe failed: unknown".to_owned(),
-            ),
-            (
-                Finding::Unreadable {
-                    reason: UNKNOWN_ERROR_REASON.to_owned(),
-                },
-                "Could not analyze this file. Unknown error".to_owned(),
-            ),
-        ];
-        for (finding, expected) in cases {
-            assert_eq!(
-                finding_sentence(&finding, sample_rate),
-                expected,
-                "sentence for {}",
-                finding.kind()
-            );
-        }
-    }
-
-    #[test]
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // a test constant: 221.9 s * 44.1 kHz truncates to the intended count
-    fn durations_truncate_the_sub_second_remainder() {
-        // 221.9 s reads 3:41, not 3:42.
-        assert_eq!(
-            finding_sentence(
-                &Finding::Truncated {
-                    decoded_frames: (221.9 * 44_100.0) as u64,
-                    expected_frames: 10_678_200,
-                },
-                44_100
-            ),
-            "Decoded 3:41 of a 4:02 file."
-        );
     }
 
     // --- Analysis version ---

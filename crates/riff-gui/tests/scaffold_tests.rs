@@ -102,6 +102,67 @@ fn the_manifest_keeps_the_nsh_frontend_out_of_egui() {
     );
 }
 
+/// The console front end's two external dependencies belong to the CLI
+/// module and to nothing else.
+///
+/// `clap` parses the noun-verb command tree and `serde_json` renders a
+/// command's JSON report. Both are the CLI's, so no screen, the bridge or
+/// the shell may name them: the rest of the frontend keeps its own
+/// vocabulary.
+#[test]
+fn the_cli_dependencies_are_the_cli_modules_own() {
+    const CLI_ONLY_DEPS: [&str; 2] = ["clap", "serde_json"];
+
+    let manifest = include_str!("../Cargo.toml");
+    for dep in CLI_ONLY_DEPS {
+        assert!(
+            manifest.lines().any(|line| {
+                let line = line.trim();
+                !line.starts_with('#') && line.split(['.', '=', ' ', '\t']).next() == Some(dep)
+            }),
+            "the manifest declares {dep}"
+        );
+    }
+
+    let mut offenders = Vec::new();
+    for path in source_files(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src")) {
+        if path
+            .components()
+            .any(|component| component.as_os_str() == "cli")
+        {
+            continue;
+        }
+        let source = std::fs::read_to_string(&path).expect("the source file is readable");
+        for dep in CLI_ONLY_DEPS {
+            if source.contains(&format!("use {dep}")) || source.contains(&format!("{dep}::")) {
+                offenders.push(format!("{} names {dep}", path.display()));
+            }
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "the CLI's external dependencies are the CLI module's alone:\n{}",
+        offenders.join("\n")
+    );
+}
+
+/// Every `.rs` file under `dir`, recursively.
+fn source_files(dir: &Path) -> Vec<std::path::PathBuf> {
+    let mut files = Vec::new();
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return files;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            files.extend(source_files(&path));
+        } else if path.extension().is_some_and(|ext| ext == "rs") {
+            files.push(path);
+        }
+    }
+    files
+}
+
 #[test]
 fn the_root_carries_the_theme_file() {
     let root = Root::of::<riff_gui::App>().tokens(riff_gui_theme::theme_tokens());

@@ -24,6 +24,12 @@ files:
 ignores:
   - "crates/riff-gui/src/main.rs"
   - "crates/riff-gui/src/platform/**"
+  # The one-shot console front end. It is a separate console path that never
+  # runs on the UI thread: the binary dispatches to it before any UI
+  # initialisation, it opens no window and drives no engine, so it cannot
+  # block the render thread. The rule keeps protecting every screen, the
+  # bridge and the shell.
+  - "crates/riff-gui/src/cli/**"
 rule:
   any:
     # blocking receive

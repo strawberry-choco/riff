@@ -29,6 +29,7 @@
 
 mod app;
 pub mod bridge;
+pub mod cli;
 pub mod components;
 pub use platform::dev_env;
 pub mod i18n;

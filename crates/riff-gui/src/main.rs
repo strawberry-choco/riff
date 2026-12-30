@@ -33,6 +33,14 @@ use nsh_platform_windows as platform;
 
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 fn main() -> impl std::process::Termination {
+    // The console path runs before anything else: arguments mean one
+    // one-shot command, and the CLI never initialises the UI toolkit. No
+    // arguments means the GUI, exactly as it always did.
+    let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    if args.len() > 1 {
+        return std::process::ExitCode::from(run_cli(&args));
+    }
+
     // One logging install: `fmt::init()` already installs the `log` bridge
     // (tracing-subscriber's default `tracing-log` feature), so nsh's `log`
     // records reach the same subscriber. A second `LogTracer::init()` panics
@@ -113,6 +121,37 @@ fn main() -> impl std::process::Termination {
             ..Default::default()
         },
     )
+}
+
+/// Run the one-shot console command over `args` and answer with its exit
+/// code.
+///
+/// The console path installs its own logging: the default level is `warn`,
+/// and `RUST_LOG` overrides it. Logs go to stderr, so a script that pipes
+/// stdout into a JSON parser never sees a log line.
+///
+/// On Windows a release build is a GUI-subsystem binary with no usable
+/// standard handles, so the process attaches to the parent console first —
+/// but only when neither stdout nor stderr already has one, which keeps a
+/// redirected or piped run untouched.
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+fn run_cli(args: &[std::ffi::OsString]) -> u8 {
+    // The console attach comes before the first write, so the handle is in
+    // place when the command prints.
+    let _ = riff_backend::composition::attach_parent_console();
+
+    // The CLI's own subscriber: `warn` by default, `RUST_LOG` overrides it,
+    // and every record goes to stderr. The GUI path keeps its own
+    // `fmt::init()`; the two never run in the same process.
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn"));
+    let subscriber = tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_writer(std::io::stderr)
+        .finish();
+    let _ = tracing::subscriber::set_global_default(subscriber);
+
+    riff_gui::cli::run(args.iter().cloned())
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]

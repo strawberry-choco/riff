@@ -105,6 +105,12 @@ dotenvy = { version = "0.15.7", optional = true }
 # minimal feature set nsh declares so nothing extra is compiled in.
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 
+# The one-shot console front end (`src/cli/`): `clap` parses the noun-verb
+# command tree, and `serde_json` renders a command's JSON report. Both are
+# used by the CLI module only; nothing else in this crate names them.
+clap = { version = "4", features = ["derive"] }
+serde_json = "1"
+
 # The platform backend, one per desktop OS. The feature list lives in the
 # root manifest and is identical on all three, so there is no per-platform
 # divergence to keep in sync.

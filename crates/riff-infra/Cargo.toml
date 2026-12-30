@@ -98,12 +98,14 @@ bgrt = { version = "0.9.1", default-features = false }
 notify = "9"
 notify-debouncer-full = "0.8"
 
-# Windows volume observation (GetLogicalDriveStringsW and friends); the
-# platform leaf is compiled out on other hosts.
+# Windows volume observation (GetLogicalDriveStringsW and friends) and the
+# Windows console attach helper (AttachConsole and GetStdHandle); the
+# platform leaves are compiled out on other hosts.
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Storage_FileSystem",
+    "Win32_System_Console",
 ] }
 
 [dev-dependencies]

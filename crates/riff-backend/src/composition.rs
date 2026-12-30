@@ -74,6 +74,71 @@ use crate::app::views::SessionViews;
 
 pub use riff_infra::store::default_store_path;
 
+pub use riff_infra::system::attach_parent_console;
+
+/// The lightweight read-only view over the Application Store: the store
+/// opened and migrated, the one read seam ([`SessionViews`]) wired over it,
+/// and the settings store for reads.
+///
+/// It is the counterpart to [`AppRuntime::spawn`] for callers that only
+/// read: a console command that lists the collection, or reads a setting,
+/// needs the store and the read seam, and nothing else. This constructor
+/// starts **no** worker thread, **no** filesystem watcher, **no** volume
+/// poller and **no** audio host, so a read costs one SQLite connection and
+/// no threads.
+///
+/// The two session kinds are deliberate: [`AppRuntime::spawn`] costs
+/// thirteen worker threads, an audio host, and a launch volume pass, none of
+/// which a read needs. Everything that mutates state or runs background
+/// work uses the full runtime instead, and shuts it down through
+/// [`RuntimeLifecycle::shutdown`] on every exit path.
+pub struct ViewSession {
+    /// The UI's single read seam over the Application Store (ADR 0002).
+    pub session_views: SessionViews,
+    /// The Settings section of the Application Store, for reads.
+    pub settings: Box<dyn SettingsStore>,
+}
+
+impl ViewSession {
+    /// Open the Application Store at `store_path`, migrate it, and wire the
+    /// read seam over it.
+    ///
+    /// The store is opened and migrated exactly as the launch path opens
+    /// it, so a command sees the same schema the app sees. The fingerprint
+    /// algorithm version is the adapter's current one, so the duplicate
+    /// projection reads the same rows the app reads.
+    ///
+    /// # Errors
+    ///
+    /// Returns the store's error when the Application Store cannot be
+    /// opened or migrated. Never a silent fallback: a command that cannot
+    /// read the store has nothing to report.
+    pub fn open(store_path: &Path) -> Result<Self, StoreError> {
+        let (
+            settings_store,
+            library_query_store,
+            playlist_store,
+            fingerprint_query_store,
+            fidelity_store,
+        ) = open_view_store(store_path)?;
+
+        // The UI's single read seam over the Application Store (ADR 0002).
+        // It derives its two session generations itself, from these ports.
+        let mut session_views = SessionViews::new(
+            Box::new(library_query_store),
+            Box::new(playlist_store),
+            Box::new(fingerprint_query_store),
+            Box::new(fidelity_store),
+        );
+        session_views.set_fingerprint_algorithm_version(CURRENT_ALGORITHM_VERSION);
+
+        Ok(Self {
+            session_views,
+            settings: Box::new(settings_store),
+        })
+    }
+}
+
 /// The composed application: every handle the frontend renders with — one
 /// half of what [`AppRuntime::spawn`] returns. The worker threads that drive
 /// this state belong to the other half, [`RuntimeLifecycle`].
@@ -804,6 +869,42 @@ fn open_application_store(
         store.clone(),
         store.clone(),
         changes_rx,
+    ))
+}
+
+/// Open the Application Store for the view session and wire the read ports
+/// over its one shared connection.
+///
+/// The store is opened and migrated exactly as the launch path opens it —
+/// same adapter, same migrations — so a view session and a full runtime see
+/// the same schema. One clone of the shared store handle goes to each port
+/// the read seam consumes; the settings store keeps the same handle for
+/// reads.
+fn open_view_store(
+    store_path: &Path,
+) -> Result<
+    (
+        SqliteStore,
+        SqliteStore,
+        SqliteStore,
+        SqliteStore,
+        SqliteStore,
+    ),
+    StoreError,
+> {
+    // The change channel is the store's notification stream. The view
+    // session has no event inbox to feed, so the receiver is dropped here:
+    // a send on a disconnected channel is a no-op in the store adapter, and
+    // no worker thread consumes it.
+    let (changes_tx, _changes_rx) =
+        crossbeam_channel::unbounded::<crate::app::store::StoreChanged>();
+    let store = SqliteStore::open_and_migrate(store_path, changes_tx)?;
+    Ok((
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
     ))
 }
 

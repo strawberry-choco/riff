@@ -94,7 +94,12 @@ name = "frontend"
 crates = ["riff-gui"]
 may_depend_on = ["backend", "i18n", "frontend-theme", "frontend-components"]
 external_allow = [
+    # `clap` and `serde_json` serve the one-shot console front end
+    # (`crates/riff-gui/src/cli/`) only: `clap` parses the noun-verb command
+    # tree, `serde_json` renders a command's JSON report. Nothing else in
+    # the frontend names them.
     "chrono",
+    "clap",
     "color-eyre",
     "dotenvy",
     "nsh-base",
@@ -103,6 +108,7 @@ external_allow = [
     "nsh-platform-linux",
     "nsh-platform-macos",
     "nsh-platform-windows",
+    "serde_json",
     "tracing",
     "tracing-subscriber",
 ]

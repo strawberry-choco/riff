@@ -6,7 +6,7 @@
 
 adaptive
 
-One product on macOS, Windows and Linux, all three first-class from day one. It adapts native affordances per OS rather than shipping a platform-neutral shell: tray icon and native folder picker on macOS/Windows, no tray and a validated text path field on Linux. The window itself is self-drawn frameless chrome on all three (ADR 0005), and the UI is built on the nsh stack (ADR 0022). Every surface in this record is a desktop app screen; there is no website, marketing page, mobile build, server, or multi-user deployment.
+One product on macOS, Windows and Linux, all three first-class from day one. It adapts native affordances per OS rather than shipping a platform-neutral shell: on macOS and Windows, a tray icon and native folder picker; on Linux, a tray icon and a validated text path field, with the AppIndicator extension on GNOME. The window itself is self-drawn frameless chrome on all three (ADR 0005), and the UI is built on the nsh stack (ADR 0022). Every surface in this record is a desktop app screen; there is no website, marketing page, mobile build, server, or multi-user deployment.
 
 ## Users
 
@@ -16,7 +16,7 @@ Two secondary personas sharpen the boundary rather than split the difference: th
 
 ## Product Purpose
 
-Make a huge local audio collection knowable and trustworthy. riff catalogs one or more Library Paths into a local SQLite Application Store and works from that record: the Store is the single source of truth for descriptive metadata and for everything riff derives — ReplayGain values, Fidelity Passports, fingerprints, duplicate edges, play history. Audio files are read-only unless the user explicitly asks for a write; file tags are an import source and an explicit export target, and external tag changes surface as drift for review instead of being silently re-imported (ADR 0024).
+Make a huge local audio collection knowable and trustworthy. riff catalogs one or more Library Paths into a local SQLite Application Store and works from that record: the Store is the single source of truth for descriptive metadata and for everything riff derives — ReplayGain values, Fidelity Passports, fingerprints, duplicate edges, play history. Audio files are read-only unless the user explicitly asks for a write; file tags are an import source; writing them back to files is a planned explicit export; and external tag changes surface as drift for review instead of being silently re-imported (ADR 0024).
 
 The direction is built in three stages, in order: **catalog + audit** (v1), then **explicit, previewed, reversible cleanup** (duplicates, tag repairs, renames/moves), then the **daily collection cockpit**. The full local player remains: playback, queue, playlists, ReplayGain and the rest stay, but manager surfaces lead and player features are not a priority.
 
@@ -24,13 +24,13 @@ Success in 6–12 months means all five hold: **scale** (the envelope above with
 
 ## Positioning
 
-A **local-first collection manager for hoarders**, not another player with a library drawer. The Store is the record; anything riff knows can be backed up, exported and audited without touching the audio files. Against players: they treat the library as a disposable index, choke at scale, and their management tools stop at tags. Against cloud services: no account, no upload, no network in v1.
+A **local-first collection manager for hoarders**, not another player with a library drawer. The Store is the record; anything riff knows can be audited without touching the audio files, and Store backup, export and restore are on the roadmap. Against players: they treat the library as a disposable index, choke at scale, and their management tools stop at tags. Against cloud services: no account, no upload, no network in v1.
 
 ## Operating Context
 
 - Personal project, single machine, single user, no monetisation. Builds come from source or GitHub Releases: unsigned pre-1.0 builds, so SmartScreen or Gatekeeper warns on first launch (see README for install steps).
 - Collection envelope: ~100k–1M tracks, 5–20 TB; internal drives, external/removable drives and a NAS share; some volumes are offline when riff runs. Windows, macOS and Linux are all first-class. Removable drives and mounted network shares are Library Paths in the one Application Store: an absent volume keeps its Tracks cataloged, a drive returning at a new mount path is relinked only through an explicit, previewed relocation, and no drive-local database or cache exists.
-- Files are read-only by default. A file's tags are imported into the Store when it is first cataloged; after that, external tag edits are drift for review, and writing tags back to files is an explicit export. **Clear Library removes Store facts that may exist nowhere else — keep the Store backed up.**
+- Files are read-only by default. A file's tags are imported into the Store when it is first cataloged; after that, external tag edits are drift for review, and writing tags back to files is a planned explicit export. **Clear Library removes Store facts that may exist nowhere else — keep the Store backed up.**
 - A full local player remains part of riff for day-to-day listening; manager surfaces lead and player features are not a priority.
 - No network calls in v1: no streaming, no online lookups, no telemetry. The online tagging tool (MusicBrainz/Discogs lookups) is on the future list; streaming is not in the plan for now.
 - Screenshots and docs in the repo use a demo library whose artists and albums are invented for testing.
@@ -42,17 +42,19 @@ In the product today:
 - **Formats**: MP3, FLAC, AAC (M4A, including ALAC decode), Opus, OGG Vorbis, WAV. Decode only — no encoding, ripping or conversion.
 - **Library**: multiple Library Paths (internal, external, mounted network share), recursive scanning, folder watching, artist → album → track / genre / folder browsing, library search, library counts and status. Local, removable-drive and network roots share one lifecycle; an ejected drive or unmounted share stays listed with its Tracks cataloged, and a removable drive returning at a new mount path is relinked only through an explicit, previewed relocation. No drive-local database or cache exists.
 - **Persistence**: the SQLite Application Store (`riff.sqlite3`); Tracks keyed by full file path; scan batches commit durably; the library is browsable on the first frame.
-- **Verification**: Fidelity Pass / Fidelity Passport and the Flagged Tracks review list (clipping, truncation, checksum mismatch, possible transcode/upscale/inflated bit depth — evidence-backed findings, never a `fake` verdict); acoustic Duplicate Tracks via fingerprints and verified Duplicate Groups.
-- **Playback (full player)**: gapless across an album, opt-in ReplayGain 2 (never 1.0), shuffle, repeat, an explicit queue, Now Playing, playlists, smart playlists and discovery lists; tray on macOS/Windows, Linux window-only.
-- **Tag editing**: inline in the Properties pane for single Tracks and Albums. Today the save writes file tags; the Store-first change below is the first roadmap item.
+- **Verification**: Fidelity Pass / Fidelity Passport and the Flagged Tracks review list (clipping, truncation, checksum mismatch, possible transcode/upscale/inflated bit depth — evidence-backed findings, never a `fake` verdict); acoustic Duplicate Tracks via fingerprints and verified Duplicate Groups, with selectable copies and a confirmed move to the system Trash.
+- **Playback (full player)**: gapless across an album, opt-in ReplayGain 2 (never 1.0), shuffle, repeat, an explicit queue, Now Playing, playlists, smart playlists and discovery lists; tray on all three desktops, with the AppIndicator extension on GNOME.
+- **Tag editing**: inline in the Properties pane for single Tracks and Albums. Saves commit descriptive metadata and ReplayGain to the Application Store only; no audio file is written.
+- **Command line**: the same `riff` binary runs one-shot commands for Library Paths, scans, playlists, tag edits, ReplayGain, Fidelity, fingerprinting, duplicate groups and settings, with `--json` and `--store` options.
+- **Languages**: 17 compiled interface dictionaries, following the OS locale or a persisted choice in Settings → Language.
 - **Accessibility**: full keyboard operation, visible focus ring, high-contrast theme, and reduce-motion that shortens tempo rather than desaturating the palette (ADR 0017).
 
 Committed direction (not built yet):
 
-- **Store-first (ADR 0024)**: Tag Edit writes the Store only; file-tag writes become an explicit export; ReplayGain measurement commits Store facts only; external tag changes surface as drift for review; Store backup/export/restore; Clear Library guidance for metadata that lives only in the Store.
+- **Store-first guardrails (ADR 0024)**: external tag changes surface as drift for review instead of being re-imported; writing Store-held tags or ReplayGain values to files becomes an explicit Tag Export; Store backup, export and restore; Clear Library guidance for metadata that lives only in the Store.
 - **Scale and offline volumes**: harden catalog, scan, Fidelity Pass and Fingerprint Pass for the 100k–1M-track / 5–20 TB envelope; offline volumes keep their Tracks visible as offline / last-seen.
 - **Collection audit**: collection-wide problem lists over the Fidelity Passport and Duplicate Groups.
-- **Cleanup (phase B)**: duplicate resolution, tag repair, renames/moves — explicit, previewed, reversible.
+- **Cleanup (phase B, remaining)**: tag repair and renames/moves, each explicit, previewed and reversible.
 - **Daily collection cockpit (phase C)**: manager-first surfaces.
 - **Later**: online tagging tool (explicit MusicBrainz/Discogs lookups, results stored locally); streaming (not in the plan now).
 
@@ -84,7 +86,7 @@ Technical constraints that shape design work:
 
 ## Product Principles
 
-1. **The Store is the record; files are inputs and explicit outputs.** Everything riff knows lives in the Application Store and can be backed up, exported and audited without touching an audio file (ADR 0024).
+1. **The Store is the record; files are inputs and explicit outputs.** Everything riff knows lives in the Application Store and can be audited without touching an audio file; Store backup, export and restore are required safety work (ADR 0024).
 2. **Nothing writes your audio files unless you ask.** No scan, measurement, analysis or edit mutates a file as a side effect; writing tags back to files is an explicit export.
 3. **Evidence, not verdicts.** Fidelity findings are facts and `Possible` provenance readings — no scores, confidence colours or `fake` labels; a clean spectrum is not a certificate of lossless provenance.
 4. **Scale is a feature.** The product is judged on 100k–1M tracks across drives and a NAS with offline volumes, not on a demo library.

@@ -807,8 +807,8 @@ fn tab_label<'a>(
 }
 
 /// A rail tab's content-driven height at the preferred padding: top pad,
-/// icon, one-space gap, the unwrapped rotated label's layout width (its
-/// visual height), and bottom pad.
+/// the unwrapped rotated label's layout width (its visual height), one-space
+/// gap, icon, and bottom pad.
 fn content_tab_height(nodes: &[LayoutNode], tab_id: &str, label: &str) -> f32 {
     let (_, label_node) = tab_label(nodes, tab_id, label);
     tokens::TOOL_TAB_PAD_Y * 2.0

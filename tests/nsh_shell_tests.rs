@@ -4778,8 +4778,8 @@ fn size_of(bounds: (f32, f32, f32, f32)) -> (f32, f32) {
 }
 
 /// A rail tab's content-driven height at the preferred padding: top pad,
-/// icon, one-space gap, the unwrapped rotated label's layout width (its
-/// visual height), and bottom pad.
+/// the unwrapped rotated label's layout width (its visual height), one-space
+/// gap, icon, and bottom pad.
 fn content_tab_height(app: &Headless, tab_id: &str, label: &str) -> f32 {
     let nodes = app.screen().layout_nodes();
     let tab = nodes

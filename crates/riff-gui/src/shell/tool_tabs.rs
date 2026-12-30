@@ -116,10 +116,12 @@ pub(crate) fn rail(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl
         )
 }
 
-/// One rail tab. Every left tab is as tall as its content: a 16 px icon over
-/// its single-line rotated label, whose natural width becomes the label's
-/// visual height. The active tab wears the raised band and `Bone` ink;
-/// inactive tabs stay transparent with `Bone Dim` ink and brighten on hover.
+/// One rail tab. Every left tab is as tall as its content: its single-line
+/// rotated label over a 16 px icon, the label's natural width becoming its
+/// visual height. The label reads bottom-to-top, so the icon sits ahead of
+/// the title in reading order, one space below it. The active tab wears the
+/// raised band and `Bone` ink; inactive tabs stay transparent with `Bone Dim`
+/// ink and brighten on hover.
 #[allow(
     clippy::too_many_lines,
     reason = "one tab builder holds its click, drag responder, measured box and state bands"
@@ -229,11 +231,12 @@ fn rail_tab(
     )
 }
 
-/// One rail tab's face: a centered 16 px glyph, one space-width gap, over
-/// its 12 px/500 single-line label rotated 90° counter-clockwise. The label
-/// sits in a square slot sized by its measured natural width (rounded up to
-/// a whole pixel), so the rotated label fills that width as height and the
-/// tab grows to fit its content plus its vertical padding. The active and
+/// One rail tab's face: its 12 px/500 single-line label rotated 90°
+/// counter-clockwise, one space-width gap, then a centered 16 px glyph. The
+/// label reads bottom-to-top, so the glyph comes first in reading order. The
+/// label sits in a square slot sized by its measured natural width (rounded
+/// up to a whole pixel), so the rotated label fills that width as height and
+/// the tab grows to fit its content plus its vertical padding. The active and
 /// picked tabs use `Bone` ink; inactive tabs use `Bone Dim` until hover
 /// brightens them.
 fn rail_tab_face(
@@ -252,16 +255,6 @@ fn rail_tab_face(
         .pt(move || px(pad_y()))
         .pb(move || px(pad_y()))
         .gap(px(tokens::TOOL_TAB_ICON_GAP))
-        .child(
-            icon(glyph, tokens::ICON_INLINE, move || {
-                if active || picked() {
-                    palette.get().ink
-                } else {
-                    palette.get().ink_2
-                }
-            })
-            .group_hover(move |s| s.text_color(move || palette.get().ink)),
-        )
         .child(
             view()
                 .w(px(label_w))
@@ -283,6 +276,16 @@ fn rail_tab_face(
                         .rotate(deg(tokens::TOOL_TAB_LABEL_ROTATION_DEG))
                         .group_hover(move |s| s.text_color(move || palette.get().ink)),
                 ),
+        )
+        .child(
+            icon(glyph, tokens::ICON_INLINE, move || {
+                if active || picked() {
+                    palette.get().ink
+                } else {
+                    palette.get().ink_2
+                }
+            })
+            .group_hover(move |s| s.text_color(move || palette.get().ink)),
         )
 }
 

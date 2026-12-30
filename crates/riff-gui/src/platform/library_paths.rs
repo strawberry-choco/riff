@@ -17,6 +17,7 @@ use riff_backend::domain::messages::{DetailMessage, MenusKey};
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
 use crate::i18n::{error_text, tr, tr_args, tr_plural};
+use crate::model::display_path;
 
 /// One typed path refusal: the keyed sentence plus the candidate's own path.
 pub(crate) type Refusal = DetailMessage;
@@ -80,7 +81,7 @@ pub fn accept_paths(model: Stored<UiModel>, state: UiState, candidates: &[PathBu
                 tr(MenusKey::ToastFolderAddedTitle),
                 tr_args(
                     MenusKey::ToastFolderAddedBody,
-                    &[("path", path.display().to_string())],
+                    &[("path", display_path(path))],
                 ),
             );
         }

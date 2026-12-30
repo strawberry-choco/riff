@@ -191,7 +191,7 @@ pub(crate) fn notice_parts_in(
     (event.severity, rendered.title, rendered.body)
 }
 
-/// The one-line sentence an OS notification shows for a typed notice.
+/// The one-line sentence the dev status readout shows for a typed notice.
 pub fn notice_text(notice: &NoticePayload) -> String {
     match notice {
         NoticePayload::PlaybackError { message, .. } => crate::i18n::error_text(message),
@@ -384,19 +384,6 @@ impl ToastEvent {
         }
     }
 
-    /// The one-line text an OS notification shows: `title: body`.
-    pub(crate) fn notification_text(&self) -> String {
-        let rendered = self.rendered();
-        format!("{}: {}", rendered.title, rendered.body)
-    }
-
-    /// [`Self::notification_text`] in an explicit locale, for unit tests.
-    #[cfg(test)]
-    pub(crate) fn notification_text_in(&self, locale: &str) -> String {
-        let rendered = self.rendered_in(locale);
-        format!("{}: {}", rendered.title, rendered.body)
-    }
-
     pub(crate) fn emit(self, state: UiState) {
         let rendered = self.rendered();
         push(state, self.severity, rendered.title, rendered.body);
@@ -473,14 +460,12 @@ mod tests {
     }
 
     #[test]
-    fn playback_notice_body_is_the_bare_detail_and_its_text_is_the_keyed_sentence() {
+    fn playback_notice_body_is_the_bare_detail_and_keyed_notices_keep_their_sentence() {
         let notice = playback_notice("Track not found");
         let (severity, title, body) = notice_parts_in("en", &notice);
         assert_eq!(severity, NoticeSeverity::Error);
         assert_eq!(title, "Playback error");
         assert_eq!(body, "Track not found");
-        let event = notice_event(&notice);
-        assert_eq!(event.notification_text_in("en"), format!("{title}: {body}"));
 
         let (_, title, body) = notice_parts_in(
             "en",

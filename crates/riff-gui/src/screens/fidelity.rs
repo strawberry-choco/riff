@@ -8,8 +8,8 @@
 //! finding from the shared sentence formatter (the Properties `Flags` row's
 //! wording, so the surfaces cannot drift), a still monochrome spectrogram with
 //! kHz/time axes and a level legend, the 120-bar short-term loudness
-//! distribution with its caption, and the footer with the live coverage
-//! summary and the Flagged Tracks shortcut. A Track with no current Passport follows the
+//! distribution with its caption, and the read-only footer with its
+//! calibration line. A Track with no current Passport follows the
 //! selection with `Not analyzed` and never submits analysis on its own; the
 //! explicit-open seam ([`inspect_track`] and [`analyze_track`]) selects the
 //! Track, activates the Fidelity tab, unfolds the pane and triggers analysis
@@ -17,7 +17,6 @@
 
 use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
-use riff_backend::app::fidelity_pass::FidelityCommand;
 use riff_backend::app::store::FidelityStatus;
 use riff_backend::app::views::TrackFidelityRead;
 use riff_backend::domain::TrackId;
@@ -145,10 +144,10 @@ fn body(model: Stored<UiModel>, state: UiState) -> AnyElement {
     let _ = state.library_revision.get();
     let _ = state.fidelity_revision.get();
     if !supported {
-        return placeholder(model, state).into_element();
+        return placeholder(state).into_element();
     }
     let Some(id) = selection else {
-        return placeholder(model, state).into_element();
+        return placeholder(state).into_element();
     };
     let (track, read, scene) = model.with(|m| {
         let track = m.rt.session_views.selected_track(&id);
@@ -195,11 +194,8 @@ fn body(model: Stored<UiModel>, state: UiState) -> AnyElement {
         match (row.status, row.facts.as_ref()) {
             (FidelityStatus::Ready | FidelityStatus::Silent, Some(facts)) => {
                 let row_model = fidelity_shared::rows_for(&row, &findings, track_duration);
-                let flags_view = fidelity_shared::flags_for(
-                    row_model.status,
-                    &row_model.flags,
-                    facts.sample_rate,
-                );
+                let flags_view =
+                    fidelity_shared::flags_for(row_model.status, &row_model.flags, Some(facts));
                 let visuals = visuals_body(
                     palette,
                     &track_id,
@@ -257,7 +253,7 @@ fn body(model: Stored<UiModel>, state: UiState) -> AnyElement {
         .test_id("fidelity-report")
         .child(identity(palette, title, artist))
         .child(content)
-        .child(footer(model, state))
+        .child(footer(state.palette))
         .into_element()
 }
 
@@ -330,22 +326,10 @@ fn selected_track_present(model: Stored<UiModel>, state: UiState) -> bool {
     model.with(|m| m.rt.session_views.selected_track(&id).is_some())
 }
 
-/// The placeholder body: the shared glyph, title, hint and the library-wide
-/// start-pass action that begins a Fidelity pass over the Library.
-fn placeholder(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
-    let palette = state.palette;
-    fidelity_shared::placeholder(
-        palette,
-        "fidelity-placeholder",
-        "fidelity-placeholder-start",
-        move || {
-            model.with(|m| {
-                m.rt.fidelity.submit(FidelityCommand::LibraryWide {
-                    force: state.fidelity_force.get_untracked(),
-                });
-            });
-        },
-    )
+/// The placeholder body: the shared glyph, `Select track` title and hint.
+/// The Fidelity pane is per-Track, so it carries no library-wide action.
+fn placeholder(state: UiState) -> impl IntoElement {
+    fidelity_shared::placeholder(state.palette, "fidelity-placeholder", None)
 }
 
 /// The removed-Track empty state: the shared empty-state visuals with a
@@ -765,8 +749,10 @@ fn analyzing_block(palette: Signal<Palette>) -> impl IntoElement {
 
 /// The findings block below the measured rows: the no-flags note on a clean
 /// facts row, or the findings count over one line per finding — an alert
-/// marker, the shared sentence in the finding ink, and its detail line where
-/// the finding kind carries one. A failed row never reaches this block.
+/// marker, the shared sentence in the finding ink, its detail line where
+/// the finding kind carries one, the rule line for a fired provenance rule,
+/// and the alternative-cause note for the two provenance findings a
+/// band-limited master can imitate. A failed row never reaches this block.
 fn flags_block(palette: Signal<Palette>, flags: FlagsView) -> AnyElement {
     match flags {
         FlagsView::None => view().into_element(),
@@ -799,49 +785,68 @@ fn flags_block(palette: Signal<Palette>, flags: FlagsView) -> AnyElement {
                         .text_color(move || palette.get().ink_2)
                         .test_id("fidelity-flags-count"),
                 )
-                .children(
-                    lines
-                        .into_iter()
-                        .map(move |FindingLine { sentence, detail }| {
-                            let detail = detail.map(|detail| {
-                                text(move || detail.clone())
-                                    .role_label()
-                                    .text_color(move || palette.get().ink_2)
-                                    .test_id("fidelity-flag-detail")
-                                    .into_element()
-                            });
-                            view()
-                                .flex_row()
-                                .items_center()
-                                .gap(px(tokens::SPACE_XS))
-                                .child(
-                                    view()
-                                        .w(px(tokens::ICON_MICRO))
-                                        .h(px(tokens::ICON_MICRO))
-                                        .flex_shrink_0()
-                                        .test_id("fidelity-flag-marker")
-                                        .child(icon(
-                                            Icon::TriangleAlert,
-                                            tokens::ICON_MICRO,
-                                            move || palette.get().finding_ink,
-                                        )),
-                                )
-                                .child(
-                                    view()
-                                        .flex_col()
-                                        .flex_1()
-                                        .min_w(px(0.0))
-                                        .gap(px(tokens::SPACE_XS))
-                                        .child(
-                                            text(move || sentence.clone())
-                                                .role_body()
-                                                .text_color(move || palette.get().finding_ink)
-                                                .test_id("fidelity-flag-line"),
-                                        )
-                                        .children(detail),
-                                )
-                        }),
-                )
+                .children(lines.into_iter().map(
+                    move |FindingLine {
+                              sentence,
+                              detail,
+                              rule,
+                              note,
+                          }| {
+                        let detail = detail.map(|detail| {
+                            text(move || detail.clone())
+                                .role_label()
+                                .text_color(move || palette.get().ink_2)
+                                .test_id("fidelity-flag-detail")
+                                .into_element()
+                        });
+                        let rule = rule.map(|rule| {
+                            text(move || rule.clone())
+                                .role_label()
+                                .text_color(move || palette.get().ink_2)
+                                .test_id("fidelity-flag-rule")
+                                .into_element()
+                        });
+                        let note = note.map(|note| {
+                            text(move || note.clone())
+                                .role_label()
+                                .text_color(move || palette.get().ink_2)
+                                .test_id("fidelity-flag-note")
+                                .into_element()
+                        });
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(tokens::SPACE_XS))
+                            .child(
+                                view()
+                                    .w(px(tokens::ICON_MICRO))
+                                    .h(px(tokens::ICON_MICRO))
+                                    .flex_shrink_0()
+                                    .test_id("fidelity-flag-marker")
+                                    .child(icon(
+                                        Icon::TriangleAlert,
+                                        tokens::ICON_MICRO,
+                                        move || palette.get().finding_ink,
+                                    )),
+                            )
+                            .child(
+                                view()
+                                    .flex_col()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .gap(px(tokens::SPACE_XS))
+                                    .child(
+                                        text(move || sentence.clone())
+                                            .role_body()
+                                            .text_color(move || palette.get().finding_ink)
+                                            .test_id("fidelity-flag-line"),
+                                    )
+                                    .children(detail)
+                                    .children(rule)
+                                    .children(note),
+                            )
+                    },
+                ))
                 .into_element()
         }
     }
@@ -908,12 +913,10 @@ fn unanalyzed_or_failed_block(
     }
 }
 
-fn footer(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
-    let palette = state.palette;
-    let _ = state.fidelity_revision.get();
-    let _ = state.library_revision.get();
-    let coverage = model.with(|m| m.rt.session_views.fidelity_coverage());
-    let summary = crate::screens::library::flagged::coverage_line(&coverage);
+/// The read-only footer under the report: the copy line and the
+/// calibration line, both muted. It carries nothing library-wide — the
+/// coverage counts and pass controls live on the Flagged Tracks pane.
+fn footer(palette: Signal<Palette>) -> impl IntoElement {
     view()
         .flex_col()
         .gap(px(tokens::SPACE_SM))
@@ -924,22 +927,9 @@ fn footer(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                 .test_id("fidelity-footer"),
         )
         .child(
-            text(move || summary.clone())
+            text(tr(FidelityKey::FooterCalibration))
                 .role_label()
                 .text_color(move || palette.get().ink_3)
-                .test_id("fidelity-coverage-summary"),
+                .test_id("fidelity-calibration"),
         )
-        .child(view().flex_row().child(button::text(
-            palette,
-            "fidelity-open-flagged",
-            tr(FidelityKey::OpenFlagged),
-            tr(FidelityKey::OpenFlagged),
-            button::Weight::Secondary,
-            button::Density::Dense,
-            move || {
-                if state.left_tab.get_untracked() != crate::model::LeftTab::Flagged {
-                    crate::shell::tool_tabs::activate(model, state, crate::model::LeftTab::Flagged);
-                }
-            },
-        )))
 }

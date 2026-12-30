@@ -647,8 +647,10 @@ fn placeholder(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
     fidelity_shared::placeholder(
         state.palette,
         "inspector-placeholder",
-        "inspector-placeholder-start",
-        move || start_fidelity_pass(model, state),
+        Some(fidelity_shared::PlaceholderAction {
+            id: "inspector-placeholder-start",
+            on_start: Box::new(move || start_fidelity_pass(model, state)),
+        }),
     )
 }
 
@@ -939,7 +941,6 @@ fn fidelity_rows(read: Option<TrackFidelityRead>, track: &Track) -> Vec<Fidelity
     if model.rows.is_empty() {
         return unanalyzed_rows(track);
     }
-    let sample_rate_hz = row.facts.as_ref().map_or(0, |facts| facts.sample_rate);
     let mut rows: Vec<FidelityRow> = model
         .rows
         .into_iter()
@@ -955,7 +956,7 @@ fn fidelity_rows(read: Option<TrackFidelityRead>, track: &Track) -> Vec<Fidelity
             )
         })
         .collect();
-    if let Some(row) = flags_row(flags_for(row.status, &findings, sample_rate_hz)) {
+    if let Some(row) = flags_row(flags_for(row.status, &findings, row.facts.as_ref())) {
         rows.push(row);
     }
     rows
@@ -976,21 +977,38 @@ fn flags_row(view: FlagsView) -> Option<FidelityRow> {
             finding: FindingState::Clean,
         }),
         FlagsView::Findings(lines) => {
-            let sentences: Vec<String> = lines
+            // Each finding reads one line for its value — the sentence and,
+            // where the kind carries one, its detail — while the tooltip
+            // stacks the rule line and the alternative-cause note below it
+            // on their own lines.
+            let entries: Vec<(String, String)> = lines
                 .into_iter()
-                .map(|line| match line.detail {
-                    Some(detail) => format!("{} {detail}", line.sentence),
-                    None => line.sentence,
+                .map(|line| {
+                    let head = match line.detail {
+                        Some(detail) => format!("{} {detail}", line.sentence),
+                        None => line.sentence,
+                    };
+                    let mut parts = vec![head.clone()];
+                    parts.extend(line.rule);
+                    parts.extend(line.note);
+                    (head, parts.join("\n"))
                 })
                 .collect();
-            let first = sentences.first().cloned().unwrap_or_default();
-            let tooltip = if let [single] = sentences.as_slice() {
+            let first = entries
+                .first()
+                .map(|(head, _)| head.clone())
+                .unwrap_or_default();
+            let tooltip = if let [(_, single)] = entries.as_slice() {
                 single.clone()
             } else {
                 format!(
                     "{}\n{}",
-                    tr_plural(ShellKey::InspectorFlagsCount, sentences.len() as u64, &[]),
-                    sentences.join("\n")
+                    tr_plural(ShellKey::InspectorFlagsCount, entries.len() as u64, &[]),
+                    entries
+                        .iter()
+                        .map(|(_, full)| full.clone())
+                        .collect::<Vec<_>>()
+                        .join("\n")
                 )
             };
             Some(FidelityRow {

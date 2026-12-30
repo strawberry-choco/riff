@@ -161,6 +161,62 @@ fn ready_clipped_mismatch(id: &TrackId) -> TrackFidelity {
     row(id, FidelityStatus::Ready, Some(facts), None)
 }
 
+/// A lossless 48 kHz row that satisfies the transcode rule and no other
+/// finding: bandwidth below `TRANSCODE_CUTOFF_HZ`, an edge at or above
+/// `TRANSCODE_MIN_EDGE_DB_PER_OCTAVE` and a dead-zone share at or above
+/// `TRANSCODE_MIN_DEAD_ZONE_SHARE`. The sample rate stays at 48 kHz so the
+/// upscale rule (above 48 kHz) never fires.
+pub(crate) fn possible_transcode(id: &TrackId) -> TrackFidelity {
+    let mut facts = base_facts(
+        AudioCodec::Flac,
+        48_000,
+        2,
+        Some(16),
+        None,
+        IntegrityOutcome::Verified,
+    );
+    facts.bandwidth_hz = Some(18_000.0);
+    facts.edge_db_per_octave = Some(72.5);
+    facts.dead_zone_share = Some(0.82);
+    facts.effective_bit_depth = Some(16);
+    row(id, FidelityStatus::Ready, Some(facts), None)
+}
+
+/// A lossless 96 kHz row that satisfies the upscale rule and no other: a
+/// bandwidth at or below `UPSCALE_MAX_BANDWIDTH_HZ` and below
+/// `UPSCALE_MAX_BANDWIDTH_FRACTION_OF_NYQUIST` of Nyquist, with a dead-zone
+/// share at or above `UPSCALE_MIN_DEAD_ZONE_SHARE`.
+pub(crate) fn possible_upscale(id: &TrackId) -> TrackFidelity {
+    let mut facts = base_facts(
+        AudioCodec::Flac,
+        96_000,
+        2,
+        Some(24),
+        None,
+        IntegrityOutcome::Verified,
+    );
+    facts.bandwidth_hz = Some(28_000.0);
+    facts.edge_db_per_octave = Some(45.0);
+    facts.dead_zone_share = Some(0.75);
+    facts.effective_bit_depth = Some(24);
+    row(id, FidelityStatus::Ready, Some(facts), None)
+}
+
+/// A lossless 44.1 kHz row that satisfies only the inflated-bit-depth rule:
+/// declared 24-bit over an effective 16-bit.
+pub(crate) fn possible_inflated(id: &TrackId) -> TrackFidelity {
+    let mut facts = base_facts(
+        AudioCodec::Flac,
+        44_100,
+        2,
+        Some(24),
+        None,
+        IntegrityOutcome::Verified,
+    );
+    facts.effective_bit_depth = Some(16);
+    row(id, FidelityStatus::Ready, Some(facts), None)
+}
+
 fn failed(id: &TrackId) -> TrackFidelity {
     row(
         id,
@@ -343,6 +399,27 @@ fn FidelityProbeApp() -> impl IntoElement {
             "probe-row-clipped-mismatch",
             row_id.clone(),
             ready_clipped_mismatch,
+        ))
+        .child(seed_row_button(
+            state,
+            store.clone(),
+            "probe-row-transcode",
+            row_id.clone(),
+            possible_transcode,
+        ))
+        .child(seed_row_button(
+            state,
+            store.clone(),
+            "probe-row-upscale",
+            row_id.clone(),
+            possible_upscale,
+        ))
+        .child(seed_row_button(
+            state,
+            store.clone(),
+            "probe-row-inflated",
+            row_id.clone(),
+            possible_inflated,
         ))
         .child(seed_row_button(
             state,
@@ -596,6 +673,87 @@ fn multiple_findings_read_the_first_sentence_with_every_sentence_in_the_tooltip(
     assert_eq!(
         node_text(&app, "id:inspector-fidelity-tooltip"),
         "2 flags\nClipped: 12 samples in 2 runs.\nFLAC checksum mismatch. The audio does not match the checksum the encoder wrote."
+    );
+}
+
+const TRANSCODE_RULE: &str = "Rule: the spectrum stops below 19.5 kHz, the edge is at or above 60 dB per octave, and the dead-zone share is at or above 70%. Measured: 18.0 kHz, 72.5 dB per octave, 82%.";
+const UPSCALE_RULE: &str = "Rule: bandwidth at or below 30 kHz and below 90% of Nyquist, dead-zone share at or above 70%. Measured: 28.0 kHz in a 96 kHz file, dead-zone share 75%.";
+const BAND_LIMITED_NOTE: &str = "A genuinely band-limited master \u{2014} a dark acoustic recording or a vintage source \u{2014} can look the same. This is evidence, not proof.";
+
+#[test]
+fn transcode_tooltip_carries_the_rule_line_and_band_limited_note() {
+    let mut app = start_probe();
+    app.press("id:probe-select-scanned").unwrap();
+    app.press("id:probe-row-transcode").unwrap();
+    app.wait_for("id:inspector-fidelity").unwrap();
+
+    assert_eq!(row_count(&app), 6);
+    wait_label(&mut app, 5, "Flags");
+    wait_value(
+        &mut app,
+        5,
+        "Possible transcode: the spectrum stops near 18.0 kHz. A lossless file at 48 kHz should carry content to 24.0 kHz.",
+    );
+    app.hover(
+        "id:inspector-fidelity-row >> nth=5 >> text:Possible transcode: the spectrum stops near 18.0 kHz. A lossless file at 48 kHz should carry content to 24.0 kHz.",
+    )
+    .unwrap();
+    app.wait_for("id:inspector-fidelity-tooltip").unwrap();
+    assert_eq!(
+        node_text(&app, "id:inspector-fidelity-tooltip"),
+        format!(
+            "Possible transcode: the spectrum stops near 18.0 kHz. A lossless file at 48 kHz should carry content to 24.0 kHz.\n{TRANSCODE_RULE}\n{BAND_LIMITED_NOTE}"
+        )
+    );
+}
+
+#[test]
+fn upscale_tooltip_carries_the_rule_line_and_band_limited_note() {
+    let mut app = start_probe();
+    app.press("id:probe-select-scanned").unwrap();
+    app.press("id:probe-row-upscale").unwrap();
+    app.wait_for("id:inspector-fidelity").unwrap();
+
+    assert_eq!(row_count(&app), 6);
+    wait_label(&mut app, 5, "Flags");
+    wait_value(
+        &mut app,
+        5,
+        "Possible upscale: little content above 28.0 kHz in a 96 kHz file. Real content in a 96 kHz file reaches past 30 kHz.",
+    );
+    app.hover(
+        "id:inspector-fidelity-row >> nth=5 >> text:Possible upscale: little content above 28.0 kHz in a 96 kHz file. Real content in a 96 kHz file reaches past 30 kHz.",
+    )
+    .unwrap();
+    app.wait_for("id:inspector-fidelity-tooltip").unwrap();
+    assert_eq!(
+        node_text(&app, "id:inspector-fidelity-tooltip"),
+        format!(
+            "Possible upscale: little content above 28.0 kHz in a 96 kHz file. Real content in a 96 kHz file reaches past 30 kHz.\n{UPSCALE_RULE}\n{BAND_LIMITED_NOTE}"
+        )
+    );
+}
+
+#[test]
+fn inflated_bit_depth_tooltip_carries_the_rule_line_and_no_note() {
+    let mut app = start_probe();
+    app.press("id:probe-select-scanned").unwrap();
+    app.press("id:probe-row-inflated").unwrap();
+    app.wait_for("id:inspector-fidelity").unwrap();
+
+    wait_value(
+        &mut app,
+        5,
+        "Possible inflated bit depth: 24-bit container using about 16 bits. Only about 16 of the 24 declared bits carry audio.",
+    );
+    app.hover(
+        "id:inspector-fidelity-row >> nth=5 >> text:Possible inflated bit depth: 24-bit container using about 16 bits. Only about 16 of the 24 declared bits carry audio.",
+    )
+    .unwrap();
+    app.wait_for("id:inspector-fidelity-tooltip").unwrap();
+    assert_eq!(
+        node_text(&app, "id:inspector-fidelity-tooltip"),
+        "Possible inflated bit depth: 24-bit container using about 16 bits. Only about 16 of the 24 declared bits carry audio.\nRule: declared bits above 16-bit and effective bits at or below 16-bit. Measured: 24-bit declared, 16-bit effective."
     );
 }
 

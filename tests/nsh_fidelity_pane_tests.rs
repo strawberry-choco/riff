@@ -235,6 +235,87 @@ pub(crate) fn ready_clipped_mismatch(id: &str) -> TrackFidelity {
     )
 }
 
+/// A lossless 48 kHz row that satisfies the transcode rule and no other:
+/// bandwidth below `TRANSCODE_CUTOFF_HZ`, an edge at or above
+/// `TRANSCODE_MIN_EDGE_DB_PER_OCTAVE` and a dead-zone share at or above
+/// `TRANSCODE_MIN_DEAD_ZONE_SHARE`, with no clipping, a verified checksum
+/// and no expected frame count to truncate against. The sample rate stays
+/// at 48 kHz so the upscale rule (above 48 kHz) never fires.
+pub(crate) fn possible_transcode(id: &str) -> TrackFidelity {
+    let mut facts = base_facts(
+        AudioCodec::Flac,
+        48_000,
+        2,
+        Some(16),
+        None,
+        IntegrityOutcome::Verified,
+    );
+    facts.bandwidth_hz = Some(18_000.0);
+    facts.edge_db_per_octave = Some(72.5);
+    facts.dead_zone_share = Some(0.82);
+    facts.effective_bit_depth = Some(16);
+    row(
+        id,
+        FIDELITY_ANALYSIS_VERSION,
+        4096,
+        FidelityStatus::Ready,
+        Some(facts),
+        None,
+    )
+}
+
+/// A lossless 96 kHz row that satisfies the upscale rule and no other:
+/// bandwidth at or below `UPSCALE_MAX_BANDWIDTH_HZ` and below
+/// `UPSCALE_MAX_BANDWIDTH_FRACTION_OF_NYQUIST` of Nyquist, with a dead-zone
+/// share at or above `UPSCALE_MIN_DEAD_ZONE_SHARE`. The bandwidth sits above
+/// `TRANSCODE_CUTOFF_HZ` and the edge below `TRANSCODE_MIN_EDGE_DB_PER_OCTAVE`,
+/// so the transcode rule cannot fire alongside it.
+pub(crate) fn possible_upscale(id: &str) -> TrackFidelity {
+    let mut facts = base_facts(
+        AudioCodec::Flac,
+        96_000,
+        2,
+        Some(24),
+        None,
+        IntegrityOutcome::Verified,
+    );
+    facts.bandwidth_hz = Some(28_000.0);
+    facts.edge_db_per_octave = Some(45.0);
+    facts.dead_zone_share = Some(0.75);
+    facts.effective_bit_depth = Some(24);
+    row(
+        id,
+        FIDELITY_ANALYSIS_VERSION,
+        4096,
+        FidelityStatus::Ready,
+        Some(facts),
+        None,
+    )
+}
+
+/// A lossless 44.1 kHz row that satisfies only the inflated-bit-depth rule:
+/// declared 24-bit over an effective 16-bit, with no bandwidth measurement
+/// to feed the transcode or upscale rules.
+pub(crate) fn possible_inflated(id: &str) -> TrackFidelity {
+    let mut facts = base_facts(
+        AudioCodec::Flac,
+        44_100,
+        2,
+        Some(24),
+        None,
+        IntegrityOutcome::Verified,
+    );
+    facts.effective_bit_depth = Some(16);
+    row(
+        id,
+        FIDELITY_ANALYSIS_VERSION,
+        4096,
+        FidelityStatus::Ready,
+        Some(facts),
+        None,
+    )
+}
+
 pub(crate) fn stale_row(id: &str) -> TrackFidelity {
     let mut row = ready_lossless(id);
     row.analysis_version = FIDELITY_ANALYSIS_VERSION - 1;
@@ -466,6 +547,27 @@ fn FidelityPaneProbeApp() -> impl IntoElement {
             "probe-seed-clipped-mismatch-alpha",
             alpha_id.clone(),
             ready_clipped_mismatch,
+        ))
+        .child(seed_button(
+            state,
+            store.clone(),
+            "probe-seed-transcode-alpha",
+            alpha_id.clone(),
+            possible_transcode,
+        ))
+        .child(seed_button(
+            state,
+            store.clone(),
+            "probe-seed-upscale-alpha",
+            alpha_id.clone(),
+            possible_upscale,
+        ))
+        .child(seed_button(
+            state,
+            store.clone(),
+            "probe-seed-inflated-alpha",
+            alpha_id.clone(),
+            possible_inflated,
         ))
         .child(seed_button(
             state,
@@ -732,8 +834,13 @@ fn lossy_ready_reads_not_measured_and_clipping_not_applicable() {
     wait_value(&mut app, 7, "Not measured");
     wait_label(&mut app, 8, "Integrity");
     wait_value(&mut app, 8, "Not applicable");
-    // Never a zero or -Infinity for an undefined measurement.
-    let texts = app.screen().texts().join("\n");
+    // Never a zero or -Infinity for an undefined measurement. The scan is
+    // scoped to the report so the probe's own button ids stay out of it.
+    let texts = app
+        .screen()
+        .match_texts("id:fidelity-report")
+        .unwrap()
+        .join("\n");
     assert!(!texts.contains("-Infinity"), "no -Infinity is shown");
     assert!(!texts.contains("-inf"), "no -inf is shown");
 }
@@ -944,6 +1051,156 @@ fn multiple_findings_read_one_line_each_from_the_shared_formatter() {
     assert_eq!(row_count(&app), 10);
     wait_label(&mut app, 8, "Integrity");
     wait_value(&mut app, 8, "Checksum mismatch");
+}
+
+/// The transcode rule line in the en dictionary, with the thresholds read
+/// from the rule constants and the fixture's measured values.
+const TRANSCODE_RULE: &str = "Rule: the spectrum stops below 19.5 kHz, the edge is at or above 60 dB per octave, and the dead-zone share is at or above 70%. Measured: 18.0 kHz, 72.5 dB per octave, 82%.";
+const UPSCALE_RULE: &str = "Rule: bandwidth at or below 30 kHz and below 90% of Nyquist, dead-zone share at or above 70%. Measured: 28.0 kHz in a 96 kHz file, dead-zone share 75%.";
+const INFLATED_RULE: &str = "Rule: declared bits above 16-bit and effective bits at or below 16-bit. Measured: 24-bit declared, 16-bit effective.";
+const BAND_LIMITED_NOTE: &str = "A genuinely band-limited master \u{2014} a dark acoustic recording or a vintage source \u{2014} can look the same. This is evidence, not proof.";
+const CALIBRATION: &str = "Finding thresholds were calibrated against a small corpus of synthetic reference files, which contains no real-world transcodes.";
+
+#[test]
+fn transcode_finding_reads_sentence_rule_and_note_in_order() {
+    let mut app = start_probe();
+    app.press("id:probe-seed-transcode-alpha").unwrap();
+    app.press("id:probe-select-alpha").unwrap();
+    open_fidelity(&mut app);
+    app.wait_for("id:fidelity-report").unwrap();
+
+    wait_text(&mut app, "id:fidelity-flags-count", "1 flag");
+    wait_text(
+        &mut app,
+        "id:fidelity-flag-line",
+        "Possible transcode: the spectrum stops near 18.0 kHz.",
+    );
+    wait_text(
+        &mut app,
+        "id:fidelity-flag-detail",
+        "A lossless file at 48 kHz should carry content to 24.0 kHz.",
+    );
+    wait_text(&mut app, "id:fidelity-flag-rule", TRANSCODE_RULE);
+    wait_text(&mut app, "id:fidelity-flag-note", BAND_LIMITED_NOTE);
+
+    // The sentence leads, the rule states the thresholds, the note follows.
+    let sentence = bounds_of(&app, app.screen().id("id:fidelity-flag-line").unwrap());
+    let rule = bounds_of(&app, app.screen().id("id:fidelity-flag-rule").unwrap());
+    let note = bounds_of(&app, app.screen().id("id:fidelity-flag-note").unwrap());
+    assert!(
+        sentence.1 < rule.1 && rule.3 <= note.1,
+        "sentence {sentence:?}, rule {rule:?}, note {note:?}"
+    );
+}
+
+#[test]
+fn upscale_finding_reads_sentence_rule_and_note_in_order() {
+    let mut app = start_probe();
+    app.press("id:probe-seed-upscale-alpha").unwrap();
+    app.press("id:probe-select-alpha").unwrap();
+    open_fidelity(&mut app);
+    app.wait_for("id:fidelity-report").unwrap();
+
+    wait_text(&mut app, "id:fidelity-flags-count", "1 flag");
+    wait_text(
+        &mut app,
+        "id:fidelity-flag-line",
+        "Possible upscale: little content above 28.0 kHz in a 96 kHz file.",
+    );
+    wait_text(
+        &mut app,
+        "id:fidelity-flag-detail",
+        "Real content in a 96 kHz file reaches past 30 kHz.",
+    );
+    wait_text(&mut app, "id:fidelity-flag-rule", UPSCALE_RULE);
+    wait_text(&mut app, "id:fidelity-flag-note", BAND_LIMITED_NOTE);
+
+    let sentence = bounds_of(&app, app.screen().id("id:fidelity-flag-line").unwrap());
+    let rule = bounds_of(&app, app.screen().id("id:fidelity-flag-rule").unwrap());
+    let note = bounds_of(&app, app.screen().id("id:fidelity-flag-note").unwrap());
+    assert!(
+        sentence.1 < rule.1 && rule.3 <= note.1,
+        "sentence {sentence:?}, rule {rule:?}, note {note:?}"
+    );
+}
+
+#[test]
+fn inflated_bit_depth_finding_reads_its_rule_and_no_band_limited_note() {
+    let mut app = start_probe();
+    app.press("id:probe-seed-inflated-alpha").unwrap();
+    app.press("id:probe-select-alpha").unwrap();
+    open_fidelity(&mut app);
+    app.wait_for("id:fidelity-report").unwrap();
+
+    wait_text(
+        &mut app,
+        "id:fidelity-flag-line",
+        "Possible inflated bit depth: 24-bit container using about 16 bits.",
+    );
+    wait_text(&mut app, "id:fidelity-flag-rule", INFLATED_RULE);
+    assert_eq!(
+        app.screen().count("id:fidelity-flag-note").unwrap_or(0),
+        0,
+        "the inflated-bit-depth finding carries no alternative-cause note"
+    );
+}
+
+#[test]
+fn clean_and_direct_findings_carry_no_rule_line_and_no_alternative_cause_note() {
+    // A clean row: the no-flags note, never a rule line or the band-limited note.
+    let mut app = start_probe();
+    app.press("id:probe-seed-silent-alpha").unwrap();
+    app.press("id:probe-select-alpha").unwrap();
+    open_fidelity(&mut app);
+    app.wait_for("id:fidelity-report").unwrap();
+    wait_text(&mut app, "id:fidelity-flags-none", "No flags found");
+    assert_eq!(
+        app.screen().count("id:fidelity-flag-rule").unwrap_or(0),
+        0,
+        "a clean row carries no rule line"
+    );
+    assert_eq!(
+        app.screen().count("id:fidelity-flag-note").unwrap_or(0),
+        0,
+        "a clean row carries no alternative-cause note"
+    );
+
+    // A direct measurement (clipped + checksum mismatch): evidence without a
+    // rule or an alternative-cause note.
+    let mut app = start_probe();
+    app.press("id:probe-seed-clipped-mismatch-alpha").unwrap();
+    app.press("id:probe-select-alpha").unwrap();
+    open_fidelity(&mut app);
+    app.wait_for("id:fidelity-report").unwrap();
+    assert_eq!(app.screen().count("id:fidelity-flag-line").unwrap(), 2);
+    assert_eq!(
+        app.screen().count("id:fidelity-flag-rule").unwrap_or(0),
+        0,
+        "a direct measurement carries no rule line"
+    );
+    assert_eq!(
+        app.screen().count("id:fidelity-flag-note").unwrap_or(0),
+        0,
+        "a direct measurement carries no alternative-cause note"
+    );
+}
+
+#[test]
+fn footer_calibration_line_renders_on_ready_silent_and_failed_reports() {
+    for (seed, wait) in [
+        ("id:probe-seed-ready-alpha", "id:fidelity-flag-line"),
+        ("id:probe-seed-silent-alpha", "id:fidelity-flags-none"),
+        ("id:probe-seed-failed-alpha", "id:fidelity-failed"),
+    ] {
+        let mut app = start_probe();
+        app.press(seed).unwrap();
+        app.press("id:probe-select-alpha").unwrap();
+        open_fidelity(&mut app);
+        app.wait_for("id:fidelity-report").unwrap();
+        app.wait_for(wait).unwrap();
+        wait_text(&mut app, "id:fidelity-calibration", CALIBRATION);
+        wait_text(&mut app, "id:fidelity-footer", FOOTER);
+    }
 }
 
 #[test]
@@ -1342,15 +1599,22 @@ fn placeholder_shows_for_no_selection_entity_selection_and_unsupported_views() {
         "Select track",
         "the standard placeholder copy"
     );
-    app.wait_for("id:fidelity-placeholder-start").unwrap();
     assert!(
         app.screen()
             .matches("text:Select a track to read its Fidelity report.")
             .unwrap_or(false),
         "the placeholder shows the shared hint"
     );
-    app.press("id:fidelity-placeholder-start").unwrap();
-    read_log(&mut app, "probe-read-submitted", "submitted:library-wide");
+    // The Fidelity pane is per-Track: it carries no library-wide pass
+    // action and never submits one.
+    assert_eq!(
+        app.screen()
+            .count("id:fidelity-placeholder-start")
+            .unwrap_or(0),
+        0,
+        "the Fidelity placeholder carries no library-wide start pass"
+    );
+    read_log(&mut app, "probe-read-submitted", "submitted:none");
 
     app.press("id:probe-select-album").unwrap();
     app.wait_for("id:fidelity-placeholder").unwrap();
@@ -1411,58 +1675,32 @@ fn removed_track_shows_the_empty_state_and_its_close_folds_the_pane() {
     );
 }
 
-/// The flagged coverage header's four colored text segments, joined in the
-/// locale's sentence order: flagged · analyzed · failed · not analyzed.
-fn flagged_coverage_segments(screen: &nsh_testing::Screen) -> Option<String> {
-    let parts = [
-        id_text(screen, "id:flagged-coverage-flagged")?,
-        id_text(screen, "id:flagged-coverage-analyzed")?,
-        id_text(screen, "id:flagged-coverage-failed")?,
-        id_text(screen, "id:flagged-coverage-not-analyzed")?,
-    ];
-    Some(parts.join(" \u{b7} "))
-}
-
 #[test]
-fn footer_shows_coverage_and_opens_flagged_without_toggling() {
+fn footer_is_read_only_and_carries_no_library_wide_coverage_or_flagged_shortcut() {
     let mut app = start_probe();
     app.press("id:probe-seed-ready-alpha").unwrap();
     app.press("id:probe-select-alpha").unwrap();
     open_fidelity(&mut app);
     app.wait_for("id:fidelity-report").unwrap();
     wait_text(&mut app, "id:fidelity-footer", FOOTER);
-    wait_text(
-        &mut app,
-        "id:fidelity-coverage-summary",
-        "0 flagged \u{b7} 1 analyzed \u{b7} 0 failed \u{b7} 0 not analyzed",
+    wait_text(&mut app, "id:fidelity-calibration", CALIBRATION);
+    // The Fidelity tab reports one Track's audio: the library-wide coverage
+    // counts and the Flagged Tracks shortcut live on the Flagged Tracks pane.
+    assert_eq!(
+        app.screen()
+            .count("id:fidelity-coverage-summary")
+            .unwrap_or(0),
+        0,
+        "the Fidelity footer carries no library-wide coverage summary"
     );
-    // The footer reads the coverage live as Passports land.
-    app.press("id:probe-seed-ready-beta").unwrap();
-    wait_text(
-        &mut app,
-        "id:fidelity-coverage-summary",
-        "0 flagged \u{b7} 2 analyzed \u{b7} 0 failed \u{b7} 0 not analyzed",
+    assert_eq!(
+        app.screen().count("id:fidelity-open-flagged").unwrap_or(0),
+        0,
+        "the Fidelity footer carries no Flagged Tracks shortcut"
     );
-    app.wait_for("id:fidelity-open-flagged").unwrap();
-    app.press("id:fidelity-open-flagged").unwrap();
-    app.wait_for("id:flagged-stage").unwrap();
-    assert!(
-        app.screen().selected("id:rail-tab-flagged-tracks").unwrap(),
-        "the coverage action opens the Flagged Tracks tab"
-    );
-    let expected = "0 flagged \u{b7} 2 analyzed \u{b7} 0 failed \u{b7} 0 not analyzed";
-    let what = format!("the flagged coverage header to read {expected:?}");
-    app.wait_until(&what, Duration::from_secs(5), move |screen| {
-        flagged_coverage_segments(screen).as_deref() == Some(expected)
-    })
-    .unwrap_or_else(|error| panic!("{error}"));
-    // Already on Flagged Tracks: pressing again never toggles its pane.
-    app.wait_for("id:fidelity-open-flagged").unwrap();
-    app.press("id:fidelity-open-flagged").unwrap();
-    app.wait(Duration::from_millis(60)).unwrap();
-    assert!(app.screen().selected("id:rail-tab-flagged-tracks").unwrap());
-    app.wait_for("id:flagged-stage").unwrap();
-    app.wait_for("id:left-pane-rows").unwrap();
+    // The pane stays on its tab and submits nothing.
+    assert!(app.screen().selected("id:rail-tab-fidelity").unwrap());
+    read_log(&mut app, "probe-read-submitted", "submitted:none");
 }
 
 #[test]

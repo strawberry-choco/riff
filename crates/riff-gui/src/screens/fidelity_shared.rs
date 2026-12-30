@@ -92,12 +92,16 @@ pub(crate) struct FidelityRowModel {
     pub status: FidelityStatus,
 }
 
-/// One finding rendered as one line: the evidence sentence and, where the
-/// finding's kind carries one, its detail sentence.
+/// One finding rendered as one line: the evidence sentence, the detail
+/// sentence where the finding's kind carries one, the rule line where a
+/// provenance rule fired, and the alternative-cause note for the two
+/// provenance findings a band-limited master can imitate.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FindingLine {
     pub sentence: String,
     pub detail: Option<String>,
+    pub rule: Option<String>,
+    pub note: Option<String>,
 }
 
 /// The findings view one surface's flags section shows for one stored
@@ -197,16 +201,36 @@ pub(crate) fn row(
         .child(value)
 }
 
+/// The optional library-wide action a placeholder carries: the button's test
+/// id and the closure it runs.
+pub(crate) struct PlaceholderAction {
+    /// The button's stable name, the seam a test presses.
+    pub id: &'static str,
+    /// What the button runs when pressed.
+    pub on_start: Box<dyn Fn()>,
+}
+
 /// The no-selection placeholder: the audio-lines glyph over the `Select
-/// track` title, the hint and the library-wide start-pass action, centered
-/// in the surface. `title_id` and `action_id` name the title and the
-/// button for tests; `on_start` runs the caller's start pass.
+/// track` title and the hint, centered in the surface, with an optional
+/// library-wide action below them for the surfaces that offer one. `title_id`
+/// names the title for tests.
 pub(crate) fn placeholder(
     palette: Signal<Palette>,
     title_id: &'static str,
-    action_id: &'static str,
-    on_start: impl Fn() + 'static,
+    action: Option<PlaceholderAction>,
 ) -> impl IntoElement {
+    let action = action.map(|PlaceholderAction { id, on_start }| {
+        button::text(
+            palette,
+            id,
+            tr(LibraryKey::StartPass),
+            tr(LibraryKey::StartPass),
+            Weight::Secondary,
+            Density::Dense,
+            on_start,
+        )
+        .into_element()
+    });
     view()
         .flex_1()
         .flex_col()
@@ -231,15 +255,7 @@ pub(crate) fn placeholder(
                 .max_w(px(tokens::EMPTY_TEXT_MAX_W))
                 .text_color(move || palette.get().ink_3),
         )
-        .child(button::text(
-            palette,
-            action_id,
-            tr(LibraryKey::StartPass),
-            tr(LibraryKey::StartPass),
-            Weight::Secondary,
-            Density::Dense,
-            on_start,
-        ))
+        .children(action)
 }
 
 /// The one evidence sentence for a finding, in the active locale. The
@@ -444,15 +460,125 @@ fn mark_findings(rows: &mut [FidelityRow], facts: &FidelityFacts, findings: &[Fi
     }
 }
 
+/// The rule line for a provenance finding: the conditions the fired rule
+/// requires, stated with the thresholds read from the rule constants, over
+/// the values measured on this file. The dead-zone share is not a field of
+/// [`Finding`], so it comes from the row's facts. Direct measurements and
+/// the unreadable state carry no rule line.
+pub(crate) fn finding_rule(finding: &Finding, facts: Option<&FidelityFacts>) -> Option<String> {
+    let dead_zone_share = facts.and_then(|facts| facts.dead_zone_share);
+    match finding {
+        Finding::PossibleTranscode {
+            cutoff_hz,
+            edge_db_per_octave,
+        } => Some(tr_args(
+            FidelityKey::FindingPossibleTranscodeRule,
+            &[
+                (
+                    "cutoff_limit",
+                    trimmed(riff_backend::app::fidelity::TRANSCODE_CUTOFF_HZ / 1000.0),
+                ),
+                (
+                    "edge_limit",
+                    trimmed(riff_backend::app::fidelity::TRANSCODE_MIN_EDGE_DB_PER_OCTAVE),
+                ),
+                (
+                    "share_limit",
+                    percent(riff_backend::app::fidelity::TRANSCODE_MIN_DEAD_ZONE_SHARE),
+                ),
+                ("cutoff", format!("{:.1}", cutoff_hz / 1000.0)),
+                ("edge", format!("{edge_db_per_octave:.1}")),
+                (
+                    "share",
+                    dead_zone_share.map_or_else(|| tr(ShellKey::InspectorNotMeasured), percent),
+                ),
+            ],
+        )),
+        Finding::PossibleUpscale {
+            bandwidth_hz,
+            sample_rate,
+        } => Some(tr_args(
+            FidelityKey::FindingPossibleUpscaleRule,
+            &[
+                (
+                    "band_limit",
+                    trimmed(riff_backend::app::fidelity::UPSCALE_MAX_BANDWIDTH_HZ / 1000.0),
+                ),
+                (
+                    "nyquist_share",
+                    percent(riff_backend::app::fidelity::UPSCALE_MAX_BANDWIDTH_FRACTION_OF_NYQUIST),
+                ),
+                (
+                    "share_limit",
+                    percent(riff_backend::app::fidelity::UPSCALE_MIN_DEAD_ZONE_SHARE),
+                ),
+                ("bandwidth", format!("{:.1}", bandwidth_hz / 1000.0)),
+                ("rate", (sample_rate / 1000).to_string()),
+                (
+                    "share",
+                    dead_zone_share.map_or_else(|| tr(ShellKey::InspectorNotMeasured), percent),
+                ),
+            ],
+        )),
+        Finding::PossibleInflatedBitDepth {
+            declared_bits,
+            effective_bits,
+        } => {
+            let baseline = riff_backend::app::fidelity::INFLATED_BASELINE_BITS.to_string();
+            Some(tr_args(
+                FidelityKey::FindingPossibleInflatedBitDepthRule,
+                &[
+                    ("baseline", baseline),
+                    ("declared", declared_bits.to_string()),
+                    ("effective", effective_bits.to_string()),
+                ],
+            ))
+        }
+        Finding::Clipped { .. }
+        | Finding::IntegrityMismatch
+        | Finding::Truncated { .. }
+        | Finding::Unreadable { .. } => None,
+    }
+}
+
+/// The alternative-cause note for the two provenance findings a genuinely
+/// band-limited master can imitate. No other finding kind carries it.
+pub(crate) fn finding_note(finding: &Finding) -> Option<String> {
+    match finding {
+        Finding::PossibleTranscode { .. } | Finding::PossibleUpscale { .. } => {
+            Some(tr(FidelityKey::FindingBandLimitedNote))
+        }
+        Finding::Clipped { .. }
+        | Finding::IntegrityMismatch
+        | Finding::Truncated { .. }
+        | Finding::PossibleInflatedBitDepth { .. }
+        | Finding::Unreadable { .. } => None,
+    }
+}
+
+/// A value formatted to one decimal with a whole number's `.0` trimmed.
+fn trimmed(value: f64) -> String {
+    let shown = format!("{value:.1}");
+    shown
+        .strip_suffix(".0")
+        .map_or(shown.clone(), str::to_owned)
+}
+
+/// A share formatted as a whole-number percentage.
+fn percent(share: f64) -> String {
+    format!("{:.0}%", share * 100.0)
+}
+
 /// The findings view one stored Passport row's flags section shows: nothing
 /// for a failed row (the surface renders its failure state), the no-flags
 /// note for a facts row without findings, or one line per finding with the
-/// shared sentence and detail formatters.
+/// shared sentence, detail, rule and note formatters.
 pub(crate) fn flags_for(
     status: FidelityStatus,
     findings: &[Finding],
-    sample_rate_hz: u32,
+    facts: Option<&FidelityFacts>,
 ) -> FlagsView {
+    let sample_rate_hz = facts.map_or(0, |facts| facts.sample_rate);
     match status {
         FidelityStatus::Failed => FlagsView::None,
         FidelityStatus::Ready | FidelityStatus::Silent if findings.is_empty() => FlagsView::Clean,
@@ -462,6 +588,8 @@ pub(crate) fn flags_for(
                 .map(|finding| FindingLine {
                     sentence: finding_sentence(finding, sample_rate_hz),
                     detail: finding_detail(finding, sample_rate_hz),
+                    rule: finding_rule(finding, facts),
+                    note: finding_note(finding),
                 })
                 .collect(),
         ),

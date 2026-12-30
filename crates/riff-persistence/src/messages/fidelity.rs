@@ -17,8 +17,6 @@ key_enum! {
         ActionAnalyzeShort => "fidelity.action.analyze_short",
         /// The failed analysis' Retry action.
         ActionRetry => "fidelity.action.retry",
-        /// The action that opens the Flagged Tracks list.
-        OpenFlagged => "fidelity.action.open_flagged",
 
         /// The failed state's line when the analysis returned no facts.
         FailedNoFacts => "fidelity.failed.no_facts",
@@ -162,6 +160,18 @@ key_enum! {
         /// The inflated-bit-depth finding's detail line; `declared` and
         /// `effective` are bit depths.
         FindingPossibleInflatedBitDepthDetail => "fidelity.finding.possible_inflated_bit_depth_detail",
+        /// The possible-transcode rule line: the rule's thresholds and the
+        /// measured cutoff, edge steepness and dead-zone share.
+        FindingPossibleTranscodeRule => "fidelity.finding.possible_transcode_rule",
+        /// The possible-upscale rule line: the rule's thresholds and the
+        /// measured bandwidth, sample rate and dead-zone share.
+        FindingPossibleUpscaleRule => "fidelity.finding.possible_upscale_rule",
+        /// The inflated-bit-depth rule line: the baseline bit depth and the
+        /// measured declared and effective bit depths.
+        FindingPossibleInflatedBitDepthRule => "fidelity.finding.possible_inflated_bit_depth_rule",
+        /// The alternative-cause note under a possible-transcode or
+        /// possible-upscale finding: a band-limited master can look the same.
+        FindingBandLimitedNote => "fidelity.finding.band_limited_note",
         /// The unreadable finding's line; `reason` is the failure text.
         FindingUnreadable => "fidelity.finding.unreadable",
 
@@ -182,6 +192,9 @@ key_enum! {
 
         /// The footer under every resolved Track report.
         FooterCopy => "fidelity.footer.copy",
+        /// The footer's calibration line: what the rule thresholds were
+        /// calibrated against and what that corpus omits.
+        FooterCalibration => "fidelity.footer.calibration",
 
         /// The inspector answered for a Track other than the one requested.
         ErrorDifferentTrack => "fidelity.error.different_track",

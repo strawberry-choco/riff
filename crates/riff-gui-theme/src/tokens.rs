@@ -160,9 +160,12 @@ pub const TOOL_RAIL_PAD_Y: f32 = 4.0;
 /// The gap between a rail tab's icon and its rotated label: 4 px — one
 /// space at 12 px, so the title never touches its glyph.
 pub const TOOL_TAB_ICON_GAP: f32 = 4.0;
-/// The active tab's label rotation in degrees: 90° counter-clockwise
-/// (`-90.0`), so the vertical name reads bottom-to-top on both rails.
-pub const TOOL_TAB_LABEL_ROTATION_DEG: f32 = -90.0;
+/// Left-rail tab label rotation: 90° counter-clockwise (`-90.0`), so
+/// the title reads bottom-to-top.
+pub const TOOL_TAB_LABEL_LEFT_ROTATION_DEG: f32 = -90.0;
+/// Right-rail tab label rotation: 180° further than the left, so the
+/// right rail mirrors the left and its title reads top-to-bottom.
+pub const TOOL_TAB_LABEL_RIGHT_ROTATION_DEG: f32 = TOOL_TAB_LABEL_LEFT_ROTATION_DEG + 180.0;
 /// The left rail's pointer drag slop: movement past this many points claims
 /// the gesture as a tab reorder; a shorter press stays a click.
 pub const TOOL_DRAG_SLOP: f32 = 4.0;

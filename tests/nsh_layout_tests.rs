@@ -817,6 +817,28 @@ fn content_tab_height(nodes: &[LayoutNode], tab_id: &str, label: &str) -> f32 {
         + label_node.bounds.size.width.0
 }
 
+/// The laid-out boxes of a rail tab's glyph and its label square. Layout
+/// boxes leave transforms aside, so their vertical order is the face's child
+/// order: the glyph below the square on the left rail, above it on the right.
+fn tab_glyph_and_label_box(
+    nodes: &[LayoutNode],
+    tab_id: &str,
+    label: &str,
+) -> (LayoutBox, LayoutBox) {
+    let (tab, label_node) = tab_label(nodes, tab_id, label);
+    let slot = nodes
+        .iter()
+        .find(|node| node.parent == tab.id && inside(nodes, label_node, node))
+        .unwrap_or_else(|| panic!("{tab_id} wraps its label in a slot"));
+    let glyph = nodes
+        .iter()
+        .find(|node| {
+            matches!(node.kind, ViewKind::Canvas | ViewKind::Image) && inside(nodes, node, tab)
+        })
+        .unwrap_or_else(|| panic!("{tab_id} lays out its glyph"));
+    (box_of(glyph), box_of(slot))
+}
+
 #[test]
 fn the_settings_page_caps_at_the_reading_measure() {
     let mut app = Headless::start(layout_desktop()).unwrap();
@@ -991,6 +1013,11 @@ fn tool_tab_titles_are_always_shown_on_one_line_and_size_the_tab_to_their_conten
     let mut heights = Vec::new();
     for (tab_id, label) in tabs {
         heights.push(assert_tab(&app, tab_id, label));
+        let (glyph, slot) = tab_glyph_and_label_box(&app.screen().layout_nodes(), tab_id, label);
+        assert!(
+            glyph.1 >= slot.3 - 0.5,
+            "{label}: the glyph sits below the bottom-to-top label square ({glyph:?} vs {slot:?})"
+        );
         assert_eq!(
             app.screen()
                 .count(&format!("id:{tab_id} >> text:{label}"))
@@ -1106,8 +1133,11 @@ fn the_properties_cover_keeps_its_ratio_and_the_title_stays_below_it() {
     );
 }
 
+/// A laid-out box, as `(left, top, right, bottom)`.
+type LayoutBox = (f32, f32, f32, f32);
+
 /// The node's laid-out box, as `(left, top, right, bottom)`.
-fn box_of(node: &LayoutNode) -> (f32, f32, f32, f32) {
+fn box_of(node: &LayoutNode) -> LayoutBox {
     let origin = node.bounds.origin;
     (
         origin.x.0,

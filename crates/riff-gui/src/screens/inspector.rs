@@ -238,8 +238,9 @@ pub fn panel(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
 
 /// The right tool rail: a 40 px strip holding the Properties and Fidelity
 /// tabs in their fixed order, with no reordering. Every tab shows its rotated
-/// label; the active tab wears the raised band whether the pane is open or
-/// folded, and the inactive tab stays quiet.
+/// label, mirrored from the left rail: the title reads top-to-bottom with
+/// its glyph above it. The active tab wears the raised band whether the pane
+/// is open or folded, and the inactive tab stays quiet.
 pub(crate) fn rail(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl IntoElement {
     let palette = state.palette;
     let mut rail = view()
@@ -262,8 +263,9 @@ pub(crate) fn rail(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl
     rail
 }
 
-/// One right-rail tab: the shared tool-tab anatomy (rotated label, icon,
-/// raised band on the active tab, quiet inactive tab) and the shared focus
+/// One right-rail tab: the shared tool-tab anatomy mirrored from the left
+/// rail — title reading top-to-bottom with its glyph above it, the raised
+/// band on the active tab, the quiet inactive tab — and the shared focus
 /// ring on its traversal slot.
 fn right_rail_tab(
     model: Stored<UiModel>,
@@ -299,9 +301,11 @@ fn right_rail_tab(
     let element = crate::shell::tool_tabs::tool_tab_face(
         element,
         palette,
+        crate::shell::tool_tabs::RailSide::Right,
         tab.icon(),
         tr(tab.label()),
-        active,
+        move || active,
+        || tokens::TOOL_TAB_PAD_Y,
     );
     let element = if tab == RightTab::Fidelity {
         element.relative().child(dynamic(move || {

@@ -2,9 +2,10 @@
 //! tab registry, and the activation rules that switch the active tab, fold
 //! or open its pane, and restore each tab's remembered stage view.
 //!
-//! The rail is always visible. Every left tab shows its unclipped rotated
-//! label; the active tab wears the raised band whether its pane is open or
-//! folded, and inactive tabs stay quiet with their titles always displayed.
+//! The rail is always visible. Every left tab shows its unclipped
+//! bottom-to-top rotated label, glyph below it; the active tab wears the
+//! raised band whether its pane is open or folded, and inactive tabs stay
+//! quiet with their titles always displayed.
 //! Clicking an inactive tab activates it, opens its pane if
 //! folded, and lands its remembered or default selection on the stage in one
 //! action; clicking the active tab toggles only its pane. Enter and Space on
@@ -116,12 +117,12 @@ pub(crate) fn rail(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl
         )
 }
 
-/// One rail tab. Every left tab is as tall as its content: its single-line
-/// rotated label over a 16 px icon, the label's natural width becoming its
-/// visual height. The label reads bottom-to-top, so the icon sits ahead of
-/// the title in reading order, one space below it. The active tab wears the
-/// raised band and `Bone` ink; inactive tabs stay transparent with `Bone Dim`
-/// ink and brighten on hover.
+/// One left-rail tab. Every left tab is as tall as its content: its
+/// single-line rotated label above a 16 px icon, the label's natural width
+/// becoming its visual height. The label reads bottom-to-top, so the icon
+/// sits below it, ahead of the title in reading order. The active tab wears
+/// the raised band and `Bone` ink; inactive tabs stay transparent with
+/// `Bone Dim` ink and brighten on hover.
 #[allow(
     clippy::too_many_lines,
     reason = "one tab builder holds its click, drag responder, measured box and state bands"
@@ -139,7 +140,7 @@ fn rail_tab(
     let selected = move || state.left_tab.get() == tab;
     let picked = move || state.rail_drag.get().is_some_and(|drag| drag.tab == tab);
     let slot = drag::tab_slot(tab);
-    let mut element = view()
+    let element = view()
         .group()
         .on_press(move || {
             if state.rail_suppress_click.get_untracked() {
@@ -196,124 +197,114 @@ fn rail_tab(
                 }
             })
         });
-    if active {
-        element = rail_tab_face(
-            element,
-            palette,
-            tab.icon(),
-            tr(tab.label()),
-            true,
-            || false,
-            move || tab_pad_y.get(),
-        )
-        .bg(move || palette.get().surface_3);
-    } else {
-        element = rail_tab_face(
-            element,
-            palette,
-            tab.icon(),
-            tr(tab.label()),
-            false,
-            picked,
-            move || tab_pad_y.get(),
-        )
-        .bg(move || {
-            if picked() {
-                palette.get().surface_3
-            } else {
-                transparent_black()
-            }
-        });
-    }
+    let element = tool_tab_face(
+        element,
+        palette,
+        RailSide::Left,
+        tab.icon(),
+        tr(tab.label()),
+        move || active || picked(),
+        move || tab_pad_y.get(),
+    );
     tab_ring(
         ring_when(element, move || focus.is(Slot::Rail(at)), palette),
         palette,
     )
 }
 
-/// One rail tab's face: its 12 px/500 single-line label rotated 90°
-/// counter-clockwise, one space-width gap, then a centered 16 px glyph. The
-/// label reads bottom-to-top, so the glyph comes first in reading order. The
-/// label sits in a square slot sized by its measured natural width (rounded
-/// up to a whole pixel), so the rotated label fills that width as height and
-/// the tab grows to fit its content plus its vertical padding. The active and
-/// picked tabs use `Bone` ink; inactive tabs use `Bone Dim` until hover
-/// brightens them.
-fn rail_tab_face(
+/// Which outer edge a tool rail sits on. The right rail is the left rail
+/// turned half a turn: its title rotates 180° further (reads top-to-bottom
+/// instead of bottom-to-top) and its glyph moves above the title instead of
+/// below it, so the glyph is still the first thing read. The glyph itself
+/// stays upright on both rails.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RailSide {
+    Left,
+    Right,
+}
+
+impl RailSide {
+    /// Degrees clockwise the tab title rotates on this edge.
+    fn label_rotation_deg(self) -> f32 {
+        match self {
+            Self::Left => tokens::TOOL_TAB_LABEL_LEFT_ROTATION_DEG,
+            Self::Right => tokens::TOOL_TAB_LABEL_RIGHT_ROTATION_DEG,
+        }
+    }
+
+    /// Top-to-bottom column order of the face's two children. The glyph
+    /// leads in reading order on both edges: below a bottom-to-top title
+    /// (left), above a top-to-bottom title (right).
+    fn children(self, label_slot: View, glyph: impl IntoElement) -> [AnyElement; 2] {
+        match self {
+            Self::Left => [label_slot.into_element(), glyph.into_element()],
+            Self::Right => [glyph.into_element(), label_slot.into_element()],
+        }
+    }
+}
+
+/// One tool rail tab's face, shared by both rails so they read as one
+/// control. The 12 px/500 single-line title sits in a square slot sized from
+/// its measured natural width rounded up to a whole pixel, so the rotated
+/// title fills that width as height and the tab sizes to its content plus
+/// its vertical padding. The title reads bottom-to-top on the left rail and
+/// top-to-bottom on the right; the glyph leads in reading order on both
+/// edges — below the left title, above the right title — and the glyph
+/// itself never rotates. The raised band and `Bone` ink mark the active tab
+/// or a picked-up left tab; every other tab stays transparent with `Bone
+/// Dim` ink until hover brightens it.
+pub(crate) fn tool_tab_face(
     tab: View,
     palette: Signal<Palette>,
+    side: RailSide,
     glyph: Icon,
     label: String,
-    active: bool,
-    picked: impl Fn() -> bool + Copy + 'static,
+    raised: impl Fn() -> bool + Copy + 'static,
     pad_y: impl Fn() -> f32 + Copy + 'static,
 ) -> View {
     let label_w = riff_gui_theme::type_roles::label_strong_width(&label).ceil();
+    let label_slot = view()
+        .w(px(label_w))
+        .h(px(label_w))
+        .items_center()
+        .justify_center()
+        .pointer_events(PointerEvents::None)
+        .child(
+            text(label)
+                .role_label_strong()
+                .text_color(move || {
+                    if raised() {
+                        palette.get().ink
+                    } else {
+                        palette.get().ink_2
+                    }
+                })
+                .app_class("whitespace-nowrap")
+                .rotate(deg(side.label_rotation_deg()))
+                .group_hover(move |s| s.text_color(move || palette.get().ink)),
+        );
+    let glyph_view = icon(glyph, tokens::ICON_INLINE, move || {
+        if raised() {
+            palette.get().ink
+        } else {
+            palette.get().ink_2
+        }
+    })
+    .group_hover(move |s| s.text_color(move || palette.get().ink));
     tab.h(move || px(pad_y() * 2.0 + tokens::ICON_INLINE + tokens::TOOL_TAB_ICON_GAP + label_w))
         .flex_col()
         .items_center()
         .pt(move || px(pad_y()))
         .pb(move || px(pad_y()))
         .gap(px(tokens::TOOL_TAB_ICON_GAP))
-        .child(
-            view()
-                .w(px(label_w))
-                .h(px(label_w))
-                .items_center()
-                .justify_center()
-                .pointer_events(PointerEvents::None)
-                .child(
-                    text(label)
-                        .role_label_strong()
-                        .text_color(move || {
-                            if active || picked() {
-                                palette.get().ink
-                            } else {
-                                palette.get().ink_2
-                            }
-                        })
-                        .app_class("whitespace-nowrap")
-                        .rotate(deg(tokens::TOOL_TAB_LABEL_ROTATION_DEG))
-                        .group_hover(move |s| s.text_color(move || palette.get().ink)),
-                ),
-        )
-        .child(
-            icon(glyph, tokens::ICON_INLINE, move || {
-                if active || picked() {
-                    palette.get().ink
-                } else {
-                    palette.get().ink_2
-                }
-            })
-            .group_hover(move |s| s.text_color(move || palette.get().ink)),
-        )
-}
-
-/// A rail tab's shared face over [`rail_tab_face`], used by the left rail's
-/// active tab and both right-rail tabs so both rails read as one control.
-/// The active tab wears the raised band; an inactive tab sits transparent
-/// with `Bone Dim` ink until hover brightens it.
-pub(crate) fn tool_tab_face(
-    tab: View,
-    palette: Signal<Palette>,
-    glyph: Icon,
-    label: String,
-    active: bool,
-) -> View {
-    let face = rail_tab_face(
-        tab,
-        palette,
-        glyph,
-        label,
-        active,
-        || false,
-        || tokens::TOOL_TAB_PAD_Y,
-    );
-    if active {
-        face.bg(move || palette.get().surface_3)
-    } else {
-        face.bg(transparent_black())
-    }
+        .bg(move || {
+            if raised() {
+                palette.get().surface_3
+            } else {
+                transparent_black()
+            }
+        })
+        .children(side.children(label_slot, glyph_view))
 }
 
 /// Alt+Up/Down with the traversal cursor on a rail tab: move that tab one

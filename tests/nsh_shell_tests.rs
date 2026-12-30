@@ -23,7 +23,7 @@ use crate::{MockRuntime, mock_runtime};
 use crossbeam_channel::unbounded;
 use nsh_base::button;
 use nsh_core::prelude::*;
-use nsh_core::{Checked, Command, MountItem, NodeId};
+use nsh_core::{Checked, Command, MountItem, NodeId, ViewKind};
 use nsh_engine::EngineConfig;
 use nsh_testing::{DragOptions, Headless, Screen};
 use riff_backend::app::errors::StoreError;
@@ -4770,10 +4770,13 @@ fn a_stage_switch_clears_the_list_focus() {
         .expect("Space toggled playback, not a phantom row");
 }
 
+/// A laid-out box, as `(left, top, right, bottom)`.
+type LayoutBox = (f32, f32, f32, f32);
+
 /// The laid-out width and height alone: a control inside a scroll region can
 /// move when the focus scrolls it into view, but a border that joins the box
 /// changes the size itself.
-fn size_of(bounds: (f32, f32, f32, f32)) -> (f32, f32) {
+fn size_of(bounds: LayoutBox) -> (f32, f32) {
     (bounds.2 - bounds.0, bounds.3 - bounds.1)
 }
 
@@ -4807,6 +4810,38 @@ fn content_tab_height(app: &Headless, tab_id: &str, label: &str) -> f32 {
         + riff_gui_theme::tokens::ICON_INLINE
         + riff_gui_theme::tokens::TOOL_TAB_ICON_GAP
         + label_node.bounds.size.width.0
+}
+
+/// The laid-out boxes of a rail tab's glyph and its label square. Layout
+/// boxes leave transforms aside, so their vertical order is the face's child
+/// order: the glyph above the square on the right rail, below it on the left.
+fn tab_glyph_and_label_box(app: &Headless, tab_id: &str, label: &str) -> (LayoutBox, LayoutBox) {
+    let nodes = app.screen().layout_nodes();
+    let tab = nodes
+        .iter()
+        .find(|node| node.test_id.as_deref() == Some(tab_id))
+        .unwrap_or_else(|| panic!("`{tab_id}` is laid out"));
+    let label_node = nodes
+        .iter()
+        .find(|node| {
+            node.text
+                .as_ref()
+                .is_some_and(|text| text.text.text == label)
+                && descends_from(&nodes, node, tab.id)
+        })
+        .unwrap_or_else(|| panic!("`{tab_id}` lays out its `{label}` label"));
+    let slot = nodes
+        .iter()
+        .find(|node| node.parent == tab.id && descends_from(&nodes, label_node, node.id))
+        .unwrap_or_else(|| panic!("`{tab_id}` wraps its label in a slot"));
+    let glyph = nodes
+        .iter()
+        .find(|node| {
+            matches!(node.kind, ViewKind::Canvas | ViewKind::Image)
+                && descends_from(&nodes, node, tab.id)
+        })
+        .unwrap_or_else(|| panic!("`{tab_id}` lays out its glyph"));
+    (bounds_of(app, glyph.id), bounds_of(app, slot.id))
 }
 
 fn descends_from(
@@ -8437,9 +8472,10 @@ fn properties_copy_replaces_inspector_and_details_in_the_sheet() {
         .unwrap();
 }
 
-/// The right rail shows both tabs with the shared tool-tab anatomy: rotated
-/// labels always visible, a raised band on the active tab, a quiet inactive
-/// tab, Tablist/Tab roles with selected state and accessible names, and no
+/// The right rail shows both tabs with the shared tool-tab anatomy mirrored
+/// from the left: titles read top-to-bottom with the glyph above them, always
+/// visible, a raised band on the active tab, a quiet inactive tab,
+/// Tablist/Tab roles with selected state and accessible names, and no
 /// reordering.
 #[test]
 fn the_right_rail_shows_both_tabs_with_shared_anatomy_and_order() {
@@ -8489,6 +8525,11 @@ fn the_right_rail_shows_both_tabs_with_shared_anatomy_and_order() {
         assert!(
             (height - expected).abs() < 0.5,
             "{tab_id} is content-sized: {height} px vs {expected} px"
+        );
+        let (glyph, slot) = tab_glyph_and_label_box(&app, tab_id, label);
+        assert!(
+            glyph.3 <= slot.1 + 0.5,
+            "{tab_id}: the glyph sits above the top-to-bottom label square ({glyph:?} vs {slot:?})"
         );
     }
 

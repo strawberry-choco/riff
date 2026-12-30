@@ -753,8 +753,7 @@ pub(crate) fn activate(model: Stored<UiModel>, at: usize) {
             .and_then(|&index| view.groups.get(index).map(|group| group.key.clone()))
         {
             state.duplicate_selected.set(Some(key));
-            state.duplicate_keep.set(None);
-            state.duplicate_checked.set(std::sync::Arc::from([]));
+            crate::screens::duplicate_tracks::selection::clear(state);
             state.duplicate_failures_open.set(false);
         }
         return;

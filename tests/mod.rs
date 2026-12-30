@@ -1256,6 +1256,9 @@ pub mod mocks {
     /// shareable mock possible.
     /// The shared ignored-pair mirror the mutation and query mocks read.
     type SharedIgnoredPairs = Arc<Mutex<Vec<(TrackId, TrackId)>>>;
+    /// Called with every Track-id batch passed to `remove_tracks`, before
+    /// the Library generation bumps.
+    pub type RemoveTracksHook = Arc<dyn Fn(&[TrackId]) + Send + Sync>;
 
     #[derive(Clone)]
     pub struct MockLibraryMutationStore {
@@ -1290,6 +1293,9 @@ pub mod mocks {
         restored_pairs: Arc<Mutex<Vec<(TrackId, TrackId)>>>,
         /// Every Track id passed to `remove_tracks`.
         removed_tracks: Arc<Mutex<Vec<TrackId>>>,
+        /// When set, called with every id batch passed to `remove_tracks`
+        /// before the Library generation bumps.
+        on_remove_tracks: Option<RemoveTracksHook>,
         /// When set, the mutation mirror the duplicate query store reads.
         duplicate_ignores_shared: Option<SharedIgnoredPairs>,
         /// When set, the Library generation bumped after a duplicate
@@ -1322,6 +1328,7 @@ pub mod mocks {
                 ignored_pairs: Arc::new(Mutex::new(Vec::new())),
                 restored_pairs: Arc::new(Mutex::new(Vec::new())),
                 removed_tracks: Arc::new(Mutex::new(Vec::new())),
+                on_remove_tracks: None,
                 duplicate_ignores_shared: None,
                 library_generation: None,
             }
@@ -1441,6 +1448,14 @@ pub mod mocks {
         pub fn removed_tracks(&self) -> Vec<TrackId> {
             self.removed_tracks.lock().unwrap().clone()
         }
+
+        /// Run `hook` with every id batch passed to `remove_tracks`, before
+        /// the Library generation bumps.
+        #[must_use]
+        pub fn on_remove_tracks(mut self, hook: RemoveTracksHook) -> Self {
+            self.on_remove_tracks = Some(hook);
+            self
+        }
     }
 
     impl LibraryMutationStore for MockLibraryMutationStore {
@@ -1513,6 +1528,9 @@ pub mod mocks {
                 .lock()
                 .unwrap()
                 .extend(ids.iter().cloned());
+            if let Some(hook) = &self.on_remove_tracks {
+                hook(ids);
+            }
             if !ids.is_empty()
                 && let Some(generation) = &self.library_generation
             {

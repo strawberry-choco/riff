@@ -76,10 +76,15 @@ fn dismiss_sheet(state: UiState) -> bool {
 }
 
 /// Layer 3, an armed destructive confirmation: the playlist delete band,
-/// the settings clear-library band, the Up Next clear band, the smart
-/// editor's discard band, the tag editor's discard band, and the saved smart
-/// list's delete band. Only the band closes; the surface that asked stays.
+/// the settings clear-library band, the Up Next clear band, the Duplicates
+/// trash band, the smart editor's discard band, the tag editor's discard
+/// band, and the saved smart list's delete band. Only the band closes; the
+/// surface that asked stays.
 fn dismiss_confirmation(state: UiState) -> bool {
+    if state.duplicate_confirm.get_untracked().is_some() {
+        state.duplicate_confirm.set(None);
+        return true;
+    }
     if state.playlist_delete_confirm.get_untracked() {
         state.playlist_delete_confirm.set(false);
         return true;

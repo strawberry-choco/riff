@@ -170,15 +170,6 @@ key_enum! {
         DuplicateHideIgnored => "library.duplicates.hide_ignored",
         /// The ignored tag on a restored group row.
         DuplicateIgnoredTag => "library.duplicates.ignored",
-        /// The per-copy Keep control.
-        DuplicateKeepThisCopy => "library.duplicates.keep_this_copy",
-        /// The per-copy Keeping state.
-        DuplicateKeeping => "library.duplicates.keeping",
-        /// The move-to-Trash action.
-        DuplicateMoveToTrash => "library.duplicates.move_to_trash",
-        /// The keep-and-trash confirmation question; `keep` is a file name
-        /// and `count` is counted.
-        @plural DuplicateTrashConfirm => "library.duplicates.trash_confirm",
         /// The checked-copies trash confirmation; `count` is counted.
         @plural DuplicateTrashCheckedConfirm => "library.duplicates.trash_checked_confirm",
         /// The checked-copy count.

@@ -1,6 +1,6 @@
 //! The Duplicates stage: the selected group as a decision surface (evidence,
-//! facts, keep/ignore actions and one row per copy), the failed-fingerprint
-//! review, and the scope's empty states.
+//! facts, selection and ignore actions, and one row per copy), the
+//! failed-fingerprint review, and the scope's empty states.
 
 use nsh_core::Checked;
 use nsh_core::prelude::*;
@@ -13,7 +13,7 @@ use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
 use crate::i18n::{tr, tr_args, tr_plural};
 use crate::model::display_path;
-use crate::screens::duplicate_tracks::{pass, resolve, selected_group};
+use crate::screens::duplicate_tracks::{pass, resolve, selected_group, selection};
 use crate::shell::{Focus, reveal_focused_row};
 use riff_gui_components::button::{self, Density, Weight};
 use riff_gui_components::empty_state;
@@ -117,8 +117,8 @@ fn group_stage(
     let evidence = evidence_line(&group);
     let evidence_tip = matcher_line(&group);
     let facts = group_facts(&group);
-    let keep = state.duplicate_keep.get();
     let checked = state.duplicate_checked.get();
+    let confirm = state.duplicate_confirm.get();
     let mut column = view()
         .flex_1()
         .min_w(px(0.0))
@@ -136,7 +136,7 @@ fn group_stage(
                     LibraryKey::DuplicateBackToGroups,
                     move || {
                         state.duplicate_failures_open.set(false);
-                        state.duplicate_keep.set(None);
+                        selection::clear(state);
                         crate::shell::tool_tabs::leave_duplicates(model, state);
                     },
                 ))
@@ -220,122 +220,99 @@ fn group_stage(
                 )),
         );
     }
-    if let Some(keep_id) = keep.clone() {
-        let group_keep = group.clone();
-        if let Some(keep_copy) = group.copies.iter().find(|copy| copy.track.id == keep_id) {
-            let discard: Vec<TrackId> = group
-                .copies
-                .iter()
-                .filter(|copy| copy.track.id != keep_id)
-                .map(|copy| copy.track.id.clone())
-                .collect();
-            let name = keep_copy
-                .track
-                .file_path
-                .file_name()
-                .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
-            column = column.child(
-                view()
-                    .w_full()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(tokens::SPACE_SM))
-                    .px(px(tokens::SPACE_SM))
-                    .py(px(tokens::SPACE_XS))
-                    .rounded(px(tokens::RADIUS_SM))
-                    .bg(move || palette.get().surface_2)
-                    .test_id("duplicate-keep-band")
-                    .child(
-                        text(tr_plural(
-                            LibraryKey::DuplicateTrashConfirm,
-                            discard.len() as u64,
-                            &[("keep", name)],
-                        ))
-                        .flex_1()
-                        .role_label()
-                        .text_color(move || palette.get().ink_2),
-                    )
-                    .child(button::text(
-                        palette,
-                        "duplicate-trash-confirm",
-                        tr(LibraryKey::DuplicateMoveToTrash),
-                        tr(LibraryKey::DuplicateMoveToTrash),
-                        Weight::Secondary,
-                        Density::Dense,
-                        move || resolve::trash_keep(model, state, &group_keep),
-                    ))
-                    .child(button::text(
-                        palette,
-                        "duplicate-keep-cancel",
-                        tr(ShellKey::SidebarCancel),
-                        tr(ShellKey::SidebarCancel),
-                        Weight::Secondary,
-                        Density::Dense,
-                        move || state.duplicate_keep.set(None),
-                    )),
-            );
-        }
-    }
-    if checked.is_empty() {
-        column = column.child(copy_list(
-            model,
-            state,
-            focus,
-            list,
-            Arc::clone(&group.copies),
-        ));
-    } else {
+    if !checked.is_empty() {
         let group_checked = group.clone();
-        column = column
-            .child(
-                view()
-                    .w_full()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(tokens::SPACE_SM))
-                    .px(px(tokens::SPACE_SM))
-                    .py(px(tokens::SPACE_XS))
-                    .rounded(px(tokens::RADIUS_SM))
-                    .bg(move || palette.get().surface_2)
-                    .test_id("duplicate-checked-band")
-                    .child(
-                        text(tr_plural(
-                            LibraryKey::DuplicateCheckedCount,
-                            checked.len() as u64,
-                            &[],
-                        ))
-                        .flex_1()
-                        .role_label()
-                        .text_color(move || palette.get().ink_2),
-                    )
-                    .child(button::text(
-                        palette,
-                        "duplicate-trash-checked",
-                        tr(LibraryKey::DuplicateMoveChecked),
-                        tr(LibraryKey::DuplicateMoveChecked),
-                        Weight::Secondary,
-                        Density::Dense,
-                        move || resolve::trash_checked(model, state, &group_checked),
+        column = column.child(
+            view()
+                .w_full()
+                .flex_row()
+                .items_center()
+                .gap(px(tokens::SPACE_SM))
+                .px(px(tokens::SPACE_SM))
+                .py(px(tokens::SPACE_XS))
+                .rounded(px(tokens::RADIUS_SM))
+                .bg(move || palette.get().surface_2)
+                .test_id("duplicate-checked-band")
+                .child(
+                    text(tr_plural(
+                        LibraryKey::DuplicateCheckedCount,
+                        checked.len() as u64,
+                        &[],
                     ))
-                    .child(button::text(
-                        palette,
-                        "duplicate-checked-cancel",
-                        tr(LibraryKey::DuplicateClearChecked),
-                        tr(LibraryKey::DuplicateClearChecked),
-                        Weight::Secondary,
-                        Density::Dense,
-                        move || state.duplicate_checked.set(Arc::from([])),
-                    )),
-            )
-            .child(copy_list(
-                model,
-                state,
-                focus,
-                list,
-                Arc::clone(&group.copies),
-            ));
+                    .flex_1()
+                    .role_label()
+                    .text_color(move || palette.get().ink_2),
+                )
+                .child(button::text(
+                    palette,
+                    "duplicate-trash-checked",
+                    tr(LibraryKey::DuplicateMoveChecked),
+                    tr(LibraryKey::DuplicateMoveChecked),
+                    Weight::Secondary,
+                    Density::Dense,
+                    move || resolve::trash_selection(model, state, &group_checked),
+                ))
+                .child(button::text(
+                    palette,
+                    "duplicate-checked-cancel",
+                    tr(LibraryKey::DuplicateClearChecked),
+                    tr(LibraryKey::DuplicateClearChecked),
+                    Weight::Secondary,
+                    Density::Dense,
+                    move || selection::clear(state),
+                )),
+        );
     }
-    column
+    if let Some(armed) = confirm {
+        let group_confirm = group.clone();
+        column = column.child(
+            view()
+                .w_full()
+                .flex_row()
+                .items_center()
+                .gap(px(tokens::SPACE_SM))
+                .px(px(tokens::SPACE_SM))
+                .py(px(tokens::SPACE_XS))
+                .rounded(px(tokens::RADIUS_SM))
+                .bg(move || palette.get().surface_2)
+                .test_id("duplicate-trash-band")
+                .child(
+                    text(tr_plural(
+                        LibraryKey::DuplicateTrashCheckedConfirm,
+                        armed.len() as u64,
+                        &[],
+                    ))
+                    .flex_1()
+                    .role_label()
+                    .text_color(move || palette.get().ink_2),
+                )
+                .child(button::text(
+                    palette,
+                    "duplicate-trash-confirm",
+                    tr(LibraryKey::DuplicateMoveChecked),
+                    tr(LibraryKey::DuplicateMoveChecked),
+                    Weight::Secondary,
+                    Density::Dense,
+                    move || resolve::confirm_trash(model, state, &group_confirm),
+                ))
+                .child(button::text(
+                    palette,
+                    "duplicate-trash-cancel",
+                    tr(ShellKey::SidebarCancel),
+                    tr(ShellKey::SidebarCancel),
+                    Weight::Secondary,
+                    Density::Dense,
+                    move || selection::disarm(state),
+                )),
+        );
+    }
+    column.child(copy_list(
+        model,
+        state,
+        focus,
+        list,
+        Arc::clone(&group.copies),
+    ))
 }
 
 /// The virtualized copy list.
@@ -353,7 +330,7 @@ fn copy_list(
             let Some(copy) = copies.get(at.index()).cloned() else {
                 return view().into_element();
             };
-            duplicate_copy_row(model, state, focus, at.index(), copy)
+            duplicate_copy_row(model, state, focus, at.index(), copy, Arc::clone(&copies))
         },
     )
     .estimated_item_size(px(tokens::ROW_H))
@@ -362,8 +339,10 @@ fn copy_list(
     .test_id("duplicate-tracks")
 }
 
-/// One copy row: a bulk checkbox, the Keep radio, the comparison columns
-/// (title, path, format, size, duration) and a reveal button.
+/// One copy row: a selection checkbox, the comparison columns (title, path,
+/// format, size, duration) and a reveal button. A plain click replaces the
+/// selection, Ctrl/Cmd toggles one copy and Shift selects the range from the
+/// anchor.
 #[allow(clippy::too_many_lines)]
 fn duplicate_copy_row(
     model: Stored<UiModel>,
@@ -371,6 +350,7 @@ fn duplicate_copy_row(
     focus: Focus,
     index: usize,
     copy: DuplicateCopyView,
+    copies: Arc<[DuplicateCopyView]>,
 ) -> AnyElement {
     let palette = state.palette;
     let id = copy.track.id.clone();
@@ -384,16 +364,14 @@ fn duplicate_copy_row(
                 .any(|checked| checked == &id)
         }
     };
-    let keeping = {
-        let id = id.clone();
-        move || state.duplicate_keep.get().as_ref() == Some(&id)
-    };
     let selected = {
         let id = id.clone();
         move || state.selection.get().as_ref() == Some(&id)
     };
     let selected_state = selected.clone();
     let press_id = id.clone();
+    let range_copies = copies;
+    let row_slot = crate::bridge::rows::row_slot(0, index);
     let favorite = copy.track.favorite;
     let favorite_id = id.clone();
     let focused = move || focus.is(crate::bridge::rows::row_slot(0, index));
@@ -427,6 +405,14 @@ fn duplicate_copy_row(
         })
         .selected_row(palette, selected)
         .on_press(move |event: &PressEvent| {
+            focus.set(row_slot);
+            if event.modifiers.shift {
+                selection::select_range(state, &range_copies, &press_id);
+            } else if event.modifiers.ctrl || event.modifiers.cmd {
+                selection::toggle_selection(state, &press_id);
+            } else {
+                selection::select_plain(state, &press_id);
+            }
             crate::bridge::rows::select_track(model, press_id.clone());
             if event.clicks == 2 {
                 crate::menus::track::play(model, press_id.clone());
@@ -446,8 +432,7 @@ fn duplicate_copy_row(
             );
         })
         .child(favorite_cell(model, state, &favorite_id, favorite))
-        .child(checked_box(state, &id, checked))
-        .child(keep_button(state, &id, keeping))
+        .child(checked_box(state, focus, row_slot, &id, checked))
         .child(
             text(title)
                 .flex_grow(tokens::COLUMN_GROW[0])
@@ -569,6 +554,8 @@ fn favorite_cell(
 
 fn checked_box(
     state: UiState,
+    focus: Focus,
+    row_slot: crate::shell::Slot,
     id: &TrackId,
     checked: impl Fn() -> bool + Clone + 'static,
 ) -> impl IntoElement {
@@ -601,7 +588,10 @@ fn checked_box(
             ..AccessibilityState::default()
         })
         .label(tr(LibraryKey::DuplicateSelectCopy))
-        .on_press(move || resolve::toggle_checked(state, &id))
+        .on_press(move || {
+            focus.set(row_slot);
+            selection::toggle_selection(state, &id);
+        })
         .test_id("duplicate-copy-check")
         .child(when(checked, move || {
             icon(Icon::Check, tokens::ICON_MICRO, move || {
@@ -609,67 +599,6 @@ fn checked_box(
             })
         }))
         .into_element()
-}
-
-fn keep_button(
-    state: UiState,
-    id: &TrackId,
-    keeping: impl Fn() -> bool + Clone + 'static,
-) -> impl IntoElement {
-    let palette = state.palette;
-    let id = id.clone();
-    let keeping_now = keeping.clone();
-    let keeping_border = keeping.clone();
-    let keeping_bg = keeping.clone();
-    let keeping_text = keeping.clone();
-    view()
-        .px(px(tokens::SPACE_XS))
-        .py(px(tokens::SPACE_XS))
-        .rounded(px(tokens::RADIUS_XS))
-        .border(px(tokens::BORDER_HAIRLINE))
-        .border_color(move || {
-            if keeping_border() {
-                palette.get().brand_primary
-            } else {
-                palette.get().border
-            }
-        })
-        .bg(move || {
-            if keeping_bg() {
-                palette.get().surface_3
-            } else {
-                transparent_black()
-            }
-        })
-        .role(AccessibilityRole::Radio)
-        .accessibility_state(move || AccessibilityState {
-            checked: Some(if keeping() {
-                Checked::True
-            } else {
-                Checked::False
-            }),
-            ..AccessibilityState::default()
-        })
-        .label(tr(LibraryKey::DuplicateKeepThisCopy))
-        .on_press(move || state.duplicate_keep.set(Some(id.clone())))
-        .test_id("duplicate-copy-keep")
-        .child(
-            text(move || {
-                if keeping_text() {
-                    tr(LibraryKey::DuplicateKeeping)
-                } else {
-                    tr(LibraryKey::DuplicateKeepThisCopy)
-                }
-            })
-            .role_label()
-            .text_color(move || {
-                if keeping_now() {
-                    palette.get().brand_ink
-                } else {
-                    palette.get().ink_3
-                }
-            }),
-        )
 }
 
 /// The failed-fingerprint review: why the scope's unreadable Tracks failed,

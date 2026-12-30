@@ -42,8 +42,22 @@ use crate::mocks::{
 use crate::nsh_bridge_tests::spawn_command_applier;
 use crate::test_utils::create_test_track_with_metadata;
 
+/// The headless platform refuses a Trash request whose path is not absolute
+/// on the host, so the scenario's roots carry a drive on Windows and a
+/// leading slash elsewhere.
+#[cfg(windows)]
+const ROOT_A: &str = "C:/music-a";
+#[cfg(not(windows))]
 const ROOT_A: &str = "/music-a";
+#[cfg(windows)]
+const ROOT_B: &str = "C:/music-b";
+#[cfg(not(windows))]
 const ROOT_B: &str = "/music-b";
+
+/// `rest` below `root`, with the platform's separator.
+fn under(root: &str, rest: &str) -> String {
+    format!("{root}/{rest}")
+}
 
 /// The in-test Fingerprints front end: records every submission and cancel
 /// and answers the running flag, progress and settled report the test sets.
@@ -147,6 +161,21 @@ impl SharedFingerprints {
             state.generation.bump();
         }
         removed
+    }
+
+    /// Remove the Tracks' metadata rows and every edge touching them,
+    /// bumping the generation so the projection refresh observes the
+    /// shortened group list.
+    fn remove_tracks(&self, ids: &[TrackId]) {
+        let mut state = self.state.lock_or_recover();
+        let before = state.metadata.len();
+        state.metadata.retain(|row| !ids.contains(&row.path));
+        state
+            .edges
+            .retain(|edge| !ids.contains(&edge.track_a) && !ids.contains(&edge.track_b));
+        if state.metadata.len() != before {
+            state.generation.bump();
+        }
     }
 }
 
@@ -258,50 +287,58 @@ impl DupScenario {
     /// `/music-a` and `/music-b`, one pending Track, and one failed Track.
     /// Total 8 Tracks; 6 analyzed (6 matched), 1 pending, 1 failed.
     fn seeded() -> Self {
+        let a1_path = under(ROOT_A, "copies/one.flac");
+        let a2_path = under(ROOT_A, "transcodes/one.mp3");
+        let a3_path = under(ROOT_A, "transcodes/one.aac");
+        let b1_path = under(ROOT_B, "other/one.ogg");
+        let cross_a_path = under(ROOT_A, "cross/track.flac");
+        let cross_b_path = under(ROOT_B, "cross/track.mp3");
+        let pending_path = under(ROOT_A, "pending.wav");
+        let failed_path = under(ROOT_B, "failed.wav");
         let a1 = track(
-            "/music-a/copies/one.flac",
+            &a1_path,
             "Same Song",
             "Same Artist",
             Some(Duration::from_secs(200)),
         );
         let a2 = track(
-            "/music-a/transcodes/one.mp3",
+            &a2_path,
             "Same Song",
             "Same Artist",
             Some(Duration::from_secs(201)),
         );
         let a3 = track(
-            "/music-a/transcodes/one.aac",
+            &a3_path,
             "Same Song",
             "Same Artist",
             Some(Duration::from_secs(202)),
         );
         let b1 = track(
-            "/music-b/other/one.ogg",
+            &b1_path,
             "Same Song",
             "Same Artist",
             Some(Duration::from_secs(200)),
         );
         let cross_a = track(
-            "/music-a/cross/track.flac",
+            &cross_a_path,
             "Cross Root",
             "Artist",
             Some(Duration::from_secs(100)),
         );
         let cross_b = track(
-            "/music-b/cross/track.mp3",
+            &cross_b_path,
             "Cross Root",
             "Artist",
             Some(Duration::from_secs(100)),
         );
         let pending = track(
-            "/music-a/pending.wav",
+            &pending_path,
             "Pending Track",
             "Artist",
             Some(Duration::from_secs(90)),
         );
         let failed = track(
-            "/music-b/failed.wav",
+            &failed_path,
             "Failed Track",
             "Artist",
             Some(Duration::from_secs(90)),
@@ -322,14 +359,20 @@ impl DupScenario {
         }
         metadata.push(meta(&failed.id, FingerprintStatus::Unreadable, false));
         for row in &mut metadata {
-            row.source_len = match row.path.0.as_str() {
-                "/music-a/copies/one.flac" => 1000,
-                "/music-a/transcodes/one.mp3" => 100,
-                "/music-a/transcodes/one.aac" => 100,
-                "/music-b/other/one.ogg" => 500,
-                "/music-a/cross/track.flac" => 600,
-                "/music-b/cross/track.mp3" => 100,
-                _ => 1,
+            let path = row.path.0.as_str();
+            row.source_len = if path == a1_path.as_str() {
+                1000
+            } else if path == a2_path.as_str()
+                || path == a3_path.as_str()
+                || path == cross_b_path.as_str()
+            {
+                100
+            } else if path == b1_path.as_str() {
+                500
+            } else if path == cross_a_path.as_str() {
+                600
+            } else {
+                1
             };
         }
         if let Some(failed_row) = metadata
@@ -470,11 +513,13 @@ pub(crate) fn DuplicateProbeApp() -> impl IntoElement {
     );
 
     let fingerprints = scenario.fingerprints.clone();
+    let removal_fingerprints = shared_fingerprints.clone();
     let mutations = scenario
         .mutations
         .clone()
         .sharing_duplicate_ignores(Arc::clone(&ignored_pairs))
-        .sharing_generation(library_generation);
+        .sharing_generation(library_generation)
+        .on_remove_tracks(Arc::new(move |ids| removal_fingerprints.remove_tracks(ids)));
     let runtime = mock_runtime(MockRuntime {
         playback,
         library: Arc::clone(&library),
@@ -503,6 +548,8 @@ pub(crate) fn DuplicateProbeApp() -> impl IntoElement {
     let restored_out = restored_line;
     let removed_tracks_line = signal(String::new());
     let removed_tracks_out = removed_tracks_line;
+    let removed_ids_line = signal(String::new());
+    let removed_ids_out = removed_ids_line;
     let progress_line = signal(String::new());
     let progress_out = progress_line;
     let open_line = signal(String::new());
@@ -529,6 +576,7 @@ pub(crate) fn DuplicateProbeApp() -> impl IntoElement {
     let mutation_ignored = mutations.clone();
     let mutation_restored = mutations.clone();
     let mutation_removed = mutations.clone();
+    let mutation_removed_ids = mutations.clone();
 
     view()
         .flex_1()
@@ -715,6 +763,16 @@ pub(crate) fn DuplicateProbeApp() -> impl IntoElement {
                 )
                 .child(
                     button()
+                        .test_id("dup-read-removed-ids")
+                        .on_press(move || {
+                            let removed = mutation_removed_ids.removed_tracks();
+                            let ids: Vec<String> = removed.iter().map(|id| id.0.clone()).collect();
+                            removed_ids_out.set(format!("dup removed ids {}", ids.join(",")));
+                        })
+                        .child(text("read removed ids")),
+                )
+                .child(
+                    button()
                         .test_id("dup-read-open")
                         .on_press(move || {
                             open_out.set(format!(
@@ -805,6 +863,11 @@ pub(crate) fn DuplicateProbeApp() -> impl IntoElement {
                 .into_element(),
         )
         .child(
+            text(move || removed_ids_line.get())
+                .test_id("dup-removed-ids")
+                .into_element(),
+        )
+        .child(
             text(move || progress_line.get())
                 .test_id("dup-progress")
                 .into_element(),
@@ -842,10 +905,29 @@ fn manual_desktop() -> EngineConfig {
 }
 
 fn open_duplicate_view(app: &mut Headless) {
+    // The headless platform trashes paths without touching them once the
+    // environment grants file requests.
+    app.on_open_dialog(Vec::new()).unwrap();
     app.wait_for("id:player-bar").unwrap();
     app.press("id:rail-tab-duplicates").unwrap();
     app.wait_for("id:duplicate-stage").unwrap();
     app.wait_for("id:duplicates-pane").unwrap();
+}
+
+/// Walk the traversal cursor from nothing to a copy row in the stage: the
+/// rail's Duplicates tab, the pane's first group, then the stage's copies.
+fn focus_duplicate_copy_row(app: &mut Headless, row: usize) {
+    for _ in 0..(11 + 1) {
+        app.press_key("down").unwrap();
+    }
+    for _ in 0..3 {
+        app.press_key("down").unwrap();
+    }
+    app.press_key("right").unwrap();
+    app.press_key("right").unwrap();
+    for _ in 0..row {
+        app.press_key("down").unwrap();
+    }
 }
 
 #[test]
@@ -1107,7 +1189,7 @@ fn the_scope_selector_filters_groups_and_coverage_and_scopes_the_pass() {
     app.press("id:dup-read-submitted").unwrap();
     app.wait_for("text:dup submitted 1").unwrap();
     app.press("id:dup-read-last-submit").unwrap();
-    app.wait_for("text:last command scoped /music-a false")
+    app.wait_for(&format!("text:last command scoped {ROOT_A} false"))
         .unwrap();
 
     // The Settings → Library card stays library-wide even while the
@@ -1362,8 +1444,11 @@ fn track_rows_play_select_open_the_menu_and_toggle_favorite() {
     app.press("id:duplicate-tracks >> id:duplicate-copy-favorite >> nth=0")
         .unwrap();
     app.press("id:dup-read-favorites").unwrap();
-    app.wait_for("text:dup favorites 1 /music-a/copies/one.flac true")
-        .unwrap();
+    app.wait_for(&format!(
+        "text:dup favorites 1 {} true",
+        under(ROOT_A, "copies/one.flac")
+    ))
+    .unwrap();
 
     // Double-click plays the Track.
     app.press("id:duplicate-tracks >> id:duplicate-copy >> nth=0")
@@ -1599,10 +1684,12 @@ fn the_settings_library_clears_analysis_data_per_path_and_reports_the_outcome() 
     );
     app.press("id:library-clear-analysis >> nth=0").unwrap();
     app.press("id:dup-read-last-submit").unwrap();
-    app.wait_for("text:last command clear /music-a").unwrap();
+    app.wait_for(&format!("text:last command clear {ROOT_A}"))
+        .unwrap();
     app.press("id:library-clear-analysis >> nth=1").unwrap();
     app.press("id:dup-read-last-submit").unwrap();
-    app.wait_for("text:last command clear /music-b").unwrap();
+    app.wait_for(&format!("text:last command clear {ROOT_B}"))
+        .unwrap();
 
     // Serving the clear report removes that root's rows and edges (bumping
     // the fingerprint generation the projection observes), lands the status
@@ -1731,26 +1818,339 @@ fn failed_fingerprints_open_a_review_and_retry_their_tracks() {
 }
 
 #[test]
-fn copies_offer_keep_bulk_trash_and_ignore_with_undo() {
+fn checkbox_band_confirms_two_selected_copies_and_the_group_leaves_the_pane() {
     let mut app = Headless::start(desktop()).unwrap();
     open_duplicate_view(&mut app);
-
-    // Keeping one copy previews the Trash move for the other two.
-    app.press("id:duplicate-copy-keep >> nth=2").unwrap();
-    app.wait_for("id:duplicate-keep-band").unwrap();
-    app.wait_for("text:/Keep one\\.mp3 and move 2 tracks to Trash/")
-        .unwrap();
-    app.press("id:duplicate-keep-cancel").unwrap();
-    app.wait_for_gone("id:duplicate-keep-band", Duration::from_secs(2))
+    app.wait_for("id:duplicate-tracks >> id:duplicate-copy")
         .unwrap();
 
-    // Checking copies offers the bulk Trash preview.
+    // Ticking two copies shows the selection band's count.
     app.press("id:duplicate-copy-check >> nth=0").unwrap();
     app.press("id:duplicate-copy-check >> nth=1").unwrap();
     app.wait_for("id:duplicate-checked-band").unwrap();
-    app.wait_for("text:2 selected").unwrap();
+    app.wait_for("id:duplicate-checked-band >> text:2 selected")
+        .unwrap();
+
+    // The band's move action arms the inline confirmation; the selection
+    // stays visible while armed.
+    app.press("id:duplicate-trash-checked").unwrap();
+    app.wait_for("id:duplicate-trash-band").unwrap();
+    app.wait_for("id:duplicate-trash-band >> text:/Move 2 selected tracks to Trash\\?/")
+        .unwrap();
+    app.wait_for("id:duplicate-checked-band")
+        .expect("the selection band stays visible while armed");
+
+    // Confirm moves exactly those ids to Trash and clears the bands.
+    app.press("id:duplicate-trash-confirm").unwrap();
+    app.press("id:dup-read-removed-ids").unwrap();
+    app.wait_for("text:/2 tracks moved to Trash\\./").unwrap();
+    app.wait_for(&format!(
+        "text:dup removed ids {},{}",
+        under(ROOT_A, "copies/one.flac"),
+        under(ROOT_A, "transcodes/one.aac")
+    ))
+    .unwrap();
+    app.wait_for_gone("id:duplicate-checked-band", Duration::from_secs(2))
+        .unwrap();
+    app.wait_for_gone("id:duplicate-trash-band", Duration::from_secs(2))
+        .unwrap();
+    app.wait_for_gone("id:duplicate-trash-checked", Duration::from_secs(2))
+        .unwrap();
+
+    // The group drops below two copies and leaves the pane; the next
+    // visible group takes the stage.
+    app.wait_for("id:duplicate-stage >> text:Cross Root")
+        .unwrap();
+    app.press("id:dup-read-open").unwrap();
+    app.wait_for("text:dup open true selected 0 scope all")
+        .unwrap();
+}
+
+#[test]
+fn copy_clicks_select_one_toggle_and_range_with_checkboxes_sharing_the_selection() {
+    let mut app = Headless::start(desktop()).unwrap();
+    open_duplicate_view(&mut app);
+    app.wait_for("id:duplicate-tracks >> id:duplicate-copy")
+        .unwrap();
+
+    // A plain click replaces the selection with one copy.
+    app.press("id:duplicate-tracks >> id:duplicate-copy >> nth=0")
+        .unwrap();
+    app.wait_for("id:duplicate-checked-band >> text:1 selected")
+        .unwrap();
+
+    // Ctrl-click adds a second copy without clearing the first.
+    app.hold_keys("ctrl", true).unwrap();
+    app.press("id:duplicate-tracks >> id:duplicate-copy >> nth=2")
+        .unwrap();
+    app.hold_keys("ctrl", false).unwrap();
+    app.wait_for("id:duplicate-checked-band >> text:2 selected")
+        .unwrap();
+
+    // Shift-click ranges from the last Ctrl-clicked copy to the clicked
+    // one, inclusive.
+    app.hold_keys("shift", true).unwrap();
+    app.press("id:duplicate-tracks >> id:duplicate-copy >> nth=0")
+        .unwrap();
+    app.hold_keys("shift", false).unwrap();
+    app.wait_for("id:duplicate-checked-band >> text:3 selected")
+        .unwrap();
+
+    // Clear, then tick a checkbox and Shift-click another row: the tick is
+    // the anchor and both controls write one selection.
     app.press("id:duplicate-checked-cancel").unwrap();
     app.wait_for_gone("id:duplicate-checked-band", Duration::from_secs(2))
+        .unwrap();
+    app.press("id:duplicate-copy-check >> nth=1").unwrap();
+    app.wait_for("id:duplicate-checked-band >> text:1 selected")
+        .unwrap();
+    app.hold_keys("shift", true).unwrap();
+    app.press("id:duplicate-tracks >> id:duplicate-copy >> nth=0")
+        .unwrap();
+    app.hold_keys("shift", false).unwrap();
+    app.wait_for("id:duplicate-checked-band >> text:2 selected")
+        .unwrap();
+
+    // A plain row click replaces the checkbox selection; a checkbox tick
+    // joins the row's selection.
+    app.press("id:duplicate-tracks >> id:duplicate-copy >> nth=2")
+        .unwrap();
+    app.wait_for("id:duplicate-checked-band >> text:1 selected")
+        .unwrap();
+    app.press("id:duplicate-copy-check >> nth=0").unwrap();
+    app.wait_for("id:duplicate-checked-band >> text:2 selected")
+        .unwrap();
+    app.press("id:duplicate-copy-check >> nth=2").unwrap();
+    app.wait_for("id:duplicate-checked-band >> text:1 selected")
+        .unwrap();
+}
+
+#[test]
+fn delete_arms_the_selection_then_a_second_delete_confirms_it() {
+    let mut app = Headless::start(desktop()).unwrap();
+    open_duplicate_view(&mut app);
+    app.wait_for("id:duplicate-tracks >> id:duplicate-copy")
+        .unwrap();
+
+    app.press("id:duplicate-copy-check >> nth=0").unwrap();
+    app.press("id:duplicate-copy-check >> nth=1").unwrap();
+    app.wait_for("id:duplicate-checked-band >> text:2 selected")
+        .unwrap();
+
+    // A checkbox press moves the traversal cursor to its row, so Delete
+    // names the selection.
+    app.press_key("delete").unwrap();
+    app.wait_for("id:duplicate-trash-band").unwrap();
+    app.wait_for("id:duplicate-trash-band >> text:/Move 2 selected tracks to Trash\\?/")
+        .unwrap();
+    app.wait_for("id:duplicate-checked-band")
+        .expect("the selection band stays visible while armed");
+
+    // A second Delete naming the same ids confirms instead of re-arming.
+    app.press_key("delete").unwrap();
+    app.wait_for("text:/2 tracks moved to Trash\\./").unwrap();
+    app.press("id:dup-read-removed-ids").unwrap();
+    app.wait_for(&format!(
+        "text:dup removed ids {},{}",
+        under(ROOT_A, "copies/one.flac"),
+        under(ROOT_A, "transcodes/one.aac")
+    ))
+    .unwrap();
+}
+
+#[test]
+fn delete_with_an_empty_selection_arms_the_focused_copy() {
+    let mut app = Headless::start(desktop()).unwrap();
+    open_duplicate_view(&mut app);
+    app.wait_for("id:duplicate-tracks >> id:duplicate-copy")
+        .unwrap();
+
+    focus_duplicate_copy_row(&mut app, 1);
+    app.press_key("delete").unwrap();
+    app.wait_for("id:duplicate-trash-band").unwrap();
+    app.wait_for("id:duplicate-trash-band >> text:/Move 1 selected track to Trash\\?/")
+        .unwrap();
+    assert_eq!(
+        app.screen().count("id:duplicate-checked-band").unwrap_or(0),
+        0,
+        "an empty selection keeps the selection band hidden"
+    );
+
+    app.press("id:duplicate-trash-confirm").unwrap();
+    app.wait_for("text:/1 track moved to Trash\\./").unwrap();
+    app.press("id:dup-read-removed-ids").unwrap();
+    app.wait_for(&format!(
+        "text:dup removed ids {}",
+        under(ROOT_A, "transcodes/one.aac")
+    ))
+    .unwrap();
+}
+
+#[test]
+fn the_band_action_arms_and_a_second_press_confirms_the_same_snapshot() {
+    let mut app = Headless::start(desktop()).unwrap();
+    open_duplicate_view(&mut app);
+    app.wait_for("id:duplicate-tracks >> id:duplicate-copy")
+        .unwrap();
+
+    app.press("id:duplicate-copy-check >> nth=0").unwrap();
+    app.press("id:duplicate-copy-check >> nth=1").unwrap();
+    app.wait_for("id:duplicate-checked-band >> text:2 selected")
+        .unwrap();
+
+    // First press arms, second press on the same action confirms.
+    app.press("id:duplicate-trash-checked").unwrap();
+    app.wait_for("id:duplicate-trash-band").unwrap();
+    app.press("id:duplicate-trash-checked").unwrap();
+    app.wait_for("text:/2 tracks moved to Trash\\./").unwrap();
+    app.press("id:dup-read-removed-ids").unwrap();
+    app.wait_for(&format!(
+        "text:dup removed ids {},{}",
+        under(ROOT_A, "copies/one.flac"),
+        under(ROOT_A, "transcodes/one.aac")
+    ))
+    .unwrap();
+}
+
+#[test]
+fn cancel_and_escape_disarm_the_confirmation_and_keep_the_selection() {
+    let mut app = Headless::start(desktop()).unwrap();
+    open_duplicate_view(&mut app);
+    app.wait_for("id:duplicate-tracks >> id:duplicate-copy")
+        .unwrap();
+
+    app.press("id:duplicate-copy-check >> nth=0").unwrap();
+    app.press("id:duplicate-copy-check >> nth=1").unwrap();
+    app.wait_for("id:duplicate-checked-band >> text:2 selected")
+        .unwrap();
+
+    // Cancel closes only the confirmation band.
+    app.press("id:duplicate-trash-checked").unwrap();
+    app.wait_for("id:duplicate-trash-band").unwrap();
+    app.press("id:duplicate-trash-cancel").unwrap();
+    app.wait_for_gone("id:duplicate-trash-band", Duration::from_secs(2))
+        .unwrap();
+    app.wait_for("id:duplicate-checked-band >> text:2 selected")
+        .unwrap();
+    app.wait_for("id:duplicate-stage >> text:Same Song")
+        .unwrap();
+    assert_eq!(app.screen().count("id:duplicate-copy").unwrap(), 3);
+
+    // Escape disarms the same band without touching the selection.
+    app.press("id:duplicate-trash-checked").unwrap();
+    app.wait_for("id:duplicate-trash-band").unwrap();
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:duplicate-trash-band", Duration::from_secs(2))
+        .unwrap();
+    app.wait_for("id:duplicate-checked-band >> text:2 selected")
+        .unwrap();
+    assert_eq!(app.screen().count("id:duplicate-copy").unwrap(), 3);
+}
+
+#[test]
+fn a_selection_change_disarms_and_a_new_confirmation_names_the_new_snapshot() {
+    let mut app = Headless::start(desktop()).unwrap();
+    open_duplicate_view(&mut app);
+    app.wait_for("id:duplicate-tracks >> id:duplicate-copy")
+        .unwrap();
+
+    app.press("id:duplicate-copy-check >> nth=0").unwrap();
+    app.press("id:duplicate-copy-check >> nth=1").unwrap();
+    app.wait_for("id:duplicate-checked-band >> text:2 selected")
+        .unwrap();
+    app.press("id:duplicate-trash-checked").unwrap();
+    app.wait_for("id:duplicate-trash-band >> text:/Move 2 selected tracks to Trash\\?/")
+        .unwrap();
+
+    // Changing the selection disarms the old snapshot; the stale confirm
+    // cannot fire and the next request arms the new selection.
+    app.press("id:duplicate-copy-check >> nth=2").unwrap();
+    app.wait_for_gone("id:duplicate-trash-band", Duration::from_secs(2))
+        .unwrap();
+    app.wait_for("id:duplicate-checked-band >> text:3 selected")
+        .unwrap();
+    app.press("id:duplicate-trash-checked").unwrap();
+    app.wait_for("id:duplicate-trash-band >> text:/Move 3 selected tracks to Trash\\?/")
+        .unwrap();
+    app.press("id:duplicate-trash-checked").unwrap();
+    app.wait_for("text:/3 tracks moved to Trash\\./").unwrap();
+    app.press("id:dup-read-removed-ids").unwrap();
+    app.wait_for(&format!(
+        "text:dup removed ids {},{},{}",
+        under(ROOT_A, "copies/one.flac"),
+        under(ROOT_A, "transcodes/one.aac"),
+        under(ROOT_A, "transcodes/one.mp3")
+    ))
+    .unwrap();
+}
+
+#[test]
+fn switching_group_scope_or_sort_clears_the_selection_and_confirmation() {
+    let mut app = Headless::start(desktop()).unwrap();
+    open_duplicate_view(&mut app);
+    app.wait_for("id:duplicate-tracks >> id:duplicate-copy")
+        .unwrap();
+
+    // Switching the Duplicate Group clears both bands.
+    app.press("id:duplicate-copy-check >> nth=0").unwrap();
+    app.wait_for("id:duplicate-checked-band >> text:1 selected")
+        .unwrap();
+    app.press("id:duplicate-trash-checked").unwrap();
+    app.wait_for("id:duplicate-trash-band").unwrap();
+    app.press("id:duplicate-group >> nth=1").unwrap();
+    app.wait_for_gone("id:duplicate-checked-band", Duration::from_secs(2))
+        .unwrap();
+    app.wait_for_gone("id:duplicate-trash-band", Duration::from_secs(2))
+        .unwrap();
+    app.wait_for("id:duplicate-stage >> text:/These 2 tracks contain the same recording/")
+        .unwrap();
+
+    // Returning to the first group and changing scope clears again.
+    app.press("id:duplicate-group >> nth=0").unwrap();
+    app.wait_for("id:duplicate-tracks >> id:duplicate-copy")
+        .unwrap();
+    app.press("id:duplicate-copy-check >> nth=0").unwrap();
+    app.wait_for("id:duplicate-checked-band >> text:1 selected")
+        .unwrap();
+    app.press("id:duplicate-scope").unwrap();
+    app.press("role:option[/music-a/]").unwrap();
+    app.wait_for_gone("id:duplicate-checked-band", Duration::from_secs(2))
+        .unwrap();
+
+    // A sort change clears a fresh selection too.
+    app.press("id:duplicate-copy-check >> nth=0").unwrap();
+    app.wait_for("id:duplicate-checked-band >> text:1 selected")
+        .unwrap();
+    app.press("id:duplicate-sort").unwrap();
+    app.press("role:option[Most wasted space]").unwrap();
+    app.wait_for_gone("id:duplicate-checked-band", Duration::from_secs(2))
+        .unwrap();
+}
+
+#[test]
+fn clear_selection_empties_the_band_and_leaves_the_group() {
+    let mut app = Headless::start(desktop()).unwrap();
+    open_duplicate_view(&mut app);
+    app.wait_for("id:duplicate-tracks >> id:duplicate-copy")
+        .unwrap();
+
+    app.press("id:duplicate-tracks >> id:duplicate-copy >> nth=0")
+        .unwrap();
+    app.wait_for("id:duplicate-checked-band >> text:1 selected")
+        .unwrap();
+    app.press("id:duplicate-checked-cancel").unwrap();
+    app.wait_for_gone("id:duplicate-checked-band", Duration::from_secs(2))
+        .unwrap();
+    app.wait_for("id:duplicate-stage >> text:Same Song")
+        .unwrap();
+    assert_eq!(app.screen().count("id:duplicate-copy").unwrap(), 3);
+}
+
+#[test]
+fn ignore_group_with_undo_and_restore_still_works() {
+    let mut app = Headless::start(desktop()).unwrap();
+    open_duplicate_view(&mut app);
+    app.wait_for("id:duplicate-tracks >> id:duplicate-copy")
         .unwrap();
 
     // Not a duplicate records all three pairs and removes the group.
@@ -1838,10 +2238,10 @@ fn NoFoldersDupApp() -> impl IntoElement {
 /// Complete coverage over three unique Tracks plus one unreadable Track.
 #[component]
 fn CompleteEmptyDupApp() -> impl IntoElement {
-    let one = track("/music-a/u1.flac", "Unique One", "Artist", None);
-    let two = track("/music-a/u2.flac", "Unique Two", "Artist", None);
-    let three = track("/music-a/u3.flac", "Unique Three", "Artist", None);
-    let failed = track("/music-a/bad.flac", "Bad File", "Artist", None);
+    let one = track(&under(ROOT_A, "u1.flac"), "Unique One", "Artist", None);
+    let two = track(&under(ROOT_A, "u2.flac"), "Unique Two", "Artist", None);
+    let three = track(&under(ROOT_A, "u3.flac"), "Unique Three", "Artist", None);
+    let failed = track(&under(ROOT_A, "bad.flac"), "Bad File", "Artist", None);
     let ids = vec![
         one.id.clone(),
         two.id.clone(),
@@ -1874,7 +2274,7 @@ fn CompleteEmptyDupApp() -> impl IntoElement {
 /// Complete coverage over one too-short Track: analyzed, no group.
 #[component]
 fn TooShortDupApp() -> impl IntoElement {
-    let short = track("/music-a/short.flac", "Short Clip", "Artist", None);
+    let short = track(&under(ROOT_A, "short.flac"), "Short Clip", "Artist", None);
     let ids = vec![short.id.clone()];
     let metadata = vec![meta(&short.id, FingerprintStatus::TooShort, false)];
     scenario_probe(ScenarioProbe {
@@ -1897,10 +2297,10 @@ fn TooShortDupApp() -> impl IntoElement {
 /// Partial coverage: two matched-unique Tracks plus two pending Tracks.
 #[component]
 fn PartialEmptyDupApp() -> impl IntoElement {
-    let one = track("/music-a/u1.flac", "Unique One", "Artist", None);
-    let two = track("/music-a/u2.flac", "Unique Two", "Artist", None);
-    let p1 = track("/music-a/p1.flac", "Pending One", "Artist", None);
-    let p2 = track("/music-a/p2.flac", "Pending Two", "Artist", None);
+    let one = track(&under(ROOT_A, "u1.flac"), "Unique One", "Artist", None);
+    let two = track(&under(ROOT_A, "u2.flac"), "Unique Two", "Artist", None);
+    let p1 = track(&under(ROOT_A, "p1.flac"), "Pending One", "Artist", None);
+    let p2 = track(&under(ROOT_A, "p2.flac"), "Pending Two", "Artist", None);
     let ids = vec![one.id.clone(), two.id.clone(), p1.id.clone(), p2.id.clone()];
     let metadata = vec![
         meta(&one.id, FingerprintStatus::Ready, true),

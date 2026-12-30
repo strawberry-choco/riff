@@ -12,7 +12,9 @@ use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
 use crate::i18n::{tr, tr_args, tr_plural};
 use crate::model::{DuplicateSort, display_path};
-use crate::screens::duplicate_tracks::{group_label, refresh_order, refresh_projection, resolve};
+use crate::screens::duplicate_tracks::{
+    group_label, refresh_order, refresh_projection, resolve, selection,
+};
 use crate::shell::{Focus, reveal_focused_row};
 use riff_gui_components::button::{self, Density, Weight};
 use riff_gui_theme::icons::{Icon, icon};
@@ -193,8 +195,7 @@ fn scope_selector(
                 return;
             }
             state.duplicate_selected.set(None);
-            state.duplicate_keep.set(None);
-            state.duplicate_checked.set(Arc::from([]));
+            selection::clear(state);
             state.duplicate_failures_open.set(false);
             refresh_projection(model, state);
         })
@@ -221,6 +222,7 @@ fn search_field(state: UiState) -> impl IntoElement {
                 .value(needle)
                 .on_change(move |text: &str| {
                     write.set(text.to_owned());
+                    selection::disarm(state);
                     refresh_order(state);
                 })
                 .placeholder(tr(LibraryKey::DuplicateSearchPlaceholder))
@@ -264,6 +266,7 @@ fn sort_selector(_model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                 "confidence" => DuplicateSort::Confidence,
                 _ => DuplicateSort::Path,
             });
+            selection::clear(state);
             refresh_order(state);
         })
 }
@@ -488,8 +491,7 @@ fn group_row(
         .selected_row(palette, selected)
         .on_press(move || {
             state.duplicate_selected.set(Some(group.key.clone()));
-            state.duplicate_keep.set(None);
-            state.duplicate_checked.set(Arc::from([]));
+            selection::clear(state);
             state.duplicate_failures_open.set(false);
             focus.set(crate::shell::Slot::Sidebar(visible));
         })

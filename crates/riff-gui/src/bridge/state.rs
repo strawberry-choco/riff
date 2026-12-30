@@ -526,10 +526,14 @@ pub struct UiState {
     pub duplicate_order: Signal<Arc<[usize]>>,
     /// Whether ignored groups are shown alongside the active ones.
     pub duplicate_show_ignored: Signal<bool>,
-    /// The copy the listener picked to keep, in the selected group.
-    pub duplicate_keep: Signal<Option<TrackId>>,
-    /// The copies checked for a bulk action in the selected group.
+    /// The last copy a plain or Ctrl/Cmd click selected, or a checkbox
+    /// ticked: the anchor Shift-click ranges from.
+    pub duplicate_anchor: Signal<Option<TrackId>>,
+    /// The copies selected for a bulk action in the selected group.
     pub duplicate_checked: Signal<Arc<[TrackId]>>,
+    /// The copy ids an armed move-to-Trash confirmation holds. The snapshot
+    /// is immutable, so a selection change cannot swap the targets.
+    pub duplicate_confirm: Signal<Option<Arc<[TrackId]>>>,
     /// Whether the stage shows the failed-fingerprint list instead of the
     /// selected group.
     pub duplicate_failures_open: Signal<bool>,
@@ -679,8 +683,9 @@ impl UiState {
             duplicate_sort: signal(DuplicateSort::default()),
             duplicate_order: signal(Arc::from([])),
             duplicate_show_ignored: signal(false),
-            duplicate_keep: signal(None),
+            duplicate_anchor: signal(None),
             duplicate_checked: signal(Arc::from([])),
+            duplicate_confirm: signal(None),
             duplicate_failures_open: signal(false),
             duplicate_ignore_undo: signal(None),
             duplicate_recheck_confirm: signal(false),

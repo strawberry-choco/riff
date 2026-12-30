@@ -11,6 +11,7 @@
 mod pane;
 mod pass;
 mod resolve;
+pub(crate) mod selection;
 mod stage;
 
 use std::cmp::Ordering;
@@ -47,6 +48,7 @@ pub(crate) fn dismiss_escape(model: Stored<UiModel>, state: UiState) -> bool {
     if !stage_active(&state) {
         return false;
     }
+    selection::clear(state);
     crate::shell::tool_tabs::leave_duplicates(model, state);
     true
 }
@@ -135,10 +137,31 @@ pub(crate) fn refresh_order(state: UiState) {
         .as_ref()
         .is_some_and(|key| order.iter().any(|&index| &view.groups[index].key == key));
     if !still_visible {
-        let next = order.first().map(|&index| view.groups[index].key.clone());
-        state.duplicate_selected.set(next);
-        state.duplicate_keep.set(None);
-        state.duplicate_checked.set(Arc::from([]));
+        // A Trash move that leaves a group with two or more copies changes
+        // the group's key (the key is the member set), but a partial
+        // failure's untrashed copies must stay selected in it. Follow the
+        // selection to the surviving group before falling back to the next
+        // visible group.
+        let checked = state.duplicate_checked.get_untracked();
+        let surviving = (!checked.is_empty())
+            .then(|| {
+                order.iter().copied().find(|&index| {
+                    let group = &view.groups[index];
+                    checked
+                        .iter()
+                        .all(|id| group.copies.iter().any(|copy| &copy.track.id == id))
+                })
+            })
+            .flatten();
+        if let Some(index) = surviving {
+            state
+                .duplicate_selected
+                .set(Some(view.groups[index].key.clone()));
+        } else {
+            let next = order.first().map(|&index| view.groups[index].key.clone());
+            state.duplicate_selected.set(next);
+            selection::clear(state);
+        }
     }
     state.duplicate_order.set(order);
 }
@@ -180,7 +203,9 @@ pub fn screen(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl Into
 
 /// The row verb dispatch for the Duplicate Tracks stage: its single column
 /// runs the standard track verbs on the selected group's copy. Group rows
-/// are pane rows and go through `sidebar::activate`.
+/// are pane rows and go through `sidebar::activate`; Delete and Backspace
+/// reach the copy selection's Trash confirmation instead of the no-op track
+/// verb.
 pub(crate) fn row_verb(
     model: Stored<UiModel>,
     state: UiState,
@@ -190,6 +215,10 @@ pub(crate) fn row_verb(
     let Some(group) = selected_group(&state) else {
         return;
     };
+    if verb == crate::shell::actions::RowVerb::Remove {
+        resolve::trash_row(model, state, &group, row);
+        return;
+    }
     let Some(copy) = group.copies.get(row) else {
         return;
     };

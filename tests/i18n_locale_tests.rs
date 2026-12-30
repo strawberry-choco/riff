@@ -197,11 +197,11 @@ fn a_polish_os_locale_renders_polish_text() {
 
 #[test]
 fn the_first_preferred_language_with_a_translation_wins() {
-    let app = start("fr-FR", &["fr-FR", "pl-PL", "en"]);
+    let app = start("ar", &["ar", "pl-PL", "en"]);
     assert_eq!(
         crate::text_of(&app, "id:locale-version"),
         "Wersja",
-        "French has no dictionary, so the second preference (Polish) is used"
+        "Arabic has no dictionary, so the second preference (Polish) is used"
     );
 }
 
@@ -224,7 +224,7 @@ fn a_regional_variant_uses_its_base_translation() {
 
 #[test]
 fn a_language_with_no_translation_falls_back_to_english() {
-    let app = start("fr-FR", &["fr-FR"]);
+    let app = start("ar", &["ar"]);
     assert_eq!(crate::text_of(&app, "id:locale-version"), "Version");
 }
 

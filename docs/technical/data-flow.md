@@ -1,6 +1,6 @@
 # Data Flow
 
-This document walks through the primary runtime flows in riff — playing a track, scanning a library, resolving cover art, reading a paged listing, answering a column action, running a Fingerprint Pass and reviewing Duplicate Tracks, clearing analysis data for a Library Path, and relinking a removable Library Path — as step-by-step sequences. Each flow crosses several threads and crates; the filenames referenced are the real ones in the workspace. For the threads involved and the constraints that govern them, see [./threading-model.md](./threading-model.md).
+This document walks through the primary runtime flows in riff — playing a track, scanning a library, editing tags in the Store, resolving cover art, reading a paged listing, answering a column action, running a Fingerprint Pass and reviewing Duplicate Tracks, clearing analysis data for a Library Path, and relinking a removable Library Path — as step-by-step sequences. Each flow crosses several threads and crates; the filenames referenced are the real ones in the workspace. For the threads involved and the constraints that govern them, see [./threading-model.md](./threading-model.md).
 
 ## Flow 1: Play a Track
 
@@ -78,8 +78,12 @@ User clicks "Scan" (or "Scan All") in the settings view (riff-gui/src/ui/setting
                 tags, duration, cover source, and format; per-file failures are
                 logged and skipped so a scan never aborts on one bad file
              -> The chunk commits as ONE immediate durable transaction through the
-                LibraryMutationStore port (apply_scan_batch), preserving existing
-                play history for known tracks; a new Track also imports the file's
+                LibraryMutationStore port (apply_scan_batch): the scanned tags
+                upsert track_source_tags as the imported base, any stored
+                track_tag_edits overrides re-apply over that fresh base, and the
+                effective tracks row plus its search_text, album keys, genres and
+                parents are projected in the same transaction; play history is
+                preserved for known tracks. A new Track also imports the file's
                 four ReplayGain tags, while a known Track never has its stored
                 ReplayGain values rewritten by a rescan
              -> On success the store bumps the session generation counters, so
@@ -101,6 +105,39 @@ Root availability gates the same flow. Before dispatching an automatic watcher r
 Watched folders feed the same seam from the other side: the filesystem-event forwarder hands each already-debounced batch to the Library Path module (`library_paths.rs`, riff-backend), which owns the installed live watcher and the deferred-rescan ledger and requests rescans through the shared `ScanService` — a manual scan and a watch-triggered rescan are the same flow.
 
 Settings' **Clear Library** is the manual equivalent of a version-lag re-read: it drops the collection so the next scan indexes every file from scratch again. The version exists so a metadata-shape change does not require that — the user keeps their play history and favorites through the backfill.
+
+## Flow 2a: Edit Tags (Store-only)
+
+Tag editing never touches an audio file. The descriptor edit and any ReplayGain edits commit in one Application Store transaction; audio files are read-only until an explicit Tag Export.
+
+```
+The listener edits fields in the Inline Tag Editor (Track or Album scope)
+  -> TagDraft::changed_from builds a sparse TagEdit (Set/Clear per field) and
+     sparse ReplayGainTags; an Album scope submits one request per Track
+  -> TagEditService::submit sends TagEditRequest { track_id, edit, replaygain }
+     to the dedicated Tag Edit worker over its unbounded channel
+  -> TagEditWorker::process calls LibraryMutationStore::apply_tag_edit(id,
+     edit, replaygain); no MetadataWriter and no audio file path are involved
+  -> SqliteStore opens ONE immediate durable transaction:
+       a. resolve the Track's current effective row; unknown -> TrackUnknown
+       b. compare each requested field with the current effective value; a Set
+          that matches the displayed value and a Clear of an absent field are
+          no-ops. Apply the sparse ReplayGain fields the same way
+       c. if nothing changed -> Unchanged (no write, no generation bump)
+       d. ensure track_source_tags has the imported base row, then upsert the
+          changed field rows in track_tag_edits (value or NULL/NULL tombstone)
+       e. merge the base tags with the overrides as the effective Track and
+          project tracks + derived search_text/album keys/parents/genre counts
+          through the same scan projection path; write the sparse ReplayGain
+          fields; re-derive affected albums' year/genre; drop empty parents
+       f. return Applied, which bumps the Library generation so Session
+          Projections refetch their rows
+  -> TagEditOutcome::Saved (or Failed with the keyed Store reason) returns over
+     the poll channel; the UI pump settles the inline status and one toast
+     naming Tracks, not files
+```
+
+A `Clear` writes a tombstone row, so a later rescan that changes the imported base tag still reads as absent; deleting a Track or clearing the Library cascades the edit rows with the Track. `MetadataWriter::write_tags` is reserved for the future explicit Tag Export and is not called by this flow.
 
 ## Flow 3: Resolve Cover Art
 
@@ -412,10 +449,11 @@ The listener presses Confirm relocation
      collision exists. On success it rewrites in one transaction:
        tracks (raw path and recomputed path_key), playlist_entries,
        track_fingerprints, track_fidelity, duplicate_edges (canonical
-       track_a < track_b order), the Library Path record, its legacy library_paths
-       row, and its Watch State; non-path facts (play count, last played, date
-       added, Favorite, ReplayGain, Fidelity findings, playlist positions,
-       duplicate confidence/overlap) are preserved
+       track_a < track_b order), track_source_tags, track_tag_edits, the
+       Library Path record, its legacy library_paths row, and its Watch State;
+       non-path facts (play count, last played, date added, Favorite,
+       ReplayGain, imported tags, user tag edits, Fidelity findings, playlist
+       positions, duplicate confidence/overlap) are preserved
      Library, Playlist, Fingerprint and Fidelity generations each move once.
      The session then updates the record root/policy, clears the pending
      candidate, and rebinds the watcher at the new mount; a watcher start

@@ -795,7 +795,8 @@ struct RgRunState<'a> {
 mod tests {
     use super::*;
     use crate::app::errors::LibraryError;
-    use crate::app::store::{FullScanSummary, ReplayGainWrite, SmartPlaylistTree, StoreError};
+    use crate::app::store::{FullScanSummary, SmartPlaylistTree, StoreError, TagEditCommit};
+    use crate::app::traits::{ReplayGainTags, TagEdit};
     use crate::app::work_budget::{LoadProfile, LoadSample};
     use crate::test_support::{AlwaysAvailable, FnRootAvailability, RecordingThreadQos};
     use crossbeam_channel::{Receiver, Sender, unbounded};
@@ -951,12 +952,13 @@ mod tests {
             self.noop.set_track_favorite(id, favorite)
         }
 
-        fn apply_tag_refresh(
+        fn apply_tag_edit(
             &mut self,
-            track: &Track,
-            replaygain: ReplayGainWrite,
-        ) -> Result<(), StoreError> {
-            self.noop.apply_tag_refresh(track, replaygain)
+            id: &TrackId,
+            edit: &TagEdit,
+            replaygain: &ReplayGainTags,
+        ) -> Result<TagEditCommit, StoreError> {
+            self.noop.apply_tag_edit(id, edit, replaygain)
         }
 
         fn apply_replaygain_batch(&mut self, tracks: &[Track]) -> Result<usize, StoreError> {

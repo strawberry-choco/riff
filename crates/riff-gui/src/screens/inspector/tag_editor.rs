@@ -8,10 +8,8 @@
 //! The draft lives in the bridge signals; the form mounts once per edit
 //! session (a `when` on the editor slot), so typing never rebuilds the
 //! fields. The pump drains the outcomes in submission order and pairs each
-//! with the file its request named, so a failure reads as
-//! `<path>: <reason>` even after the inspector closes.
-
-use std::path::PathBuf;
+//! with the track its request named, so a failure reads as
+//! `<track id>: <reason>` even after the inspector closes.
 
 use nsh_base::input;
 use nsh_core::prelude::*;
@@ -399,9 +397,9 @@ fn save(model: Stored<UiModel>, state: UiState) {
         state.tag_status.set(Some(message));
         return;
     }
-    let requests: Vec<(TrackId, PathBuf, TagEdit, ReplayGainTags)> = tracks
+    let requests: Vec<(TrackId, TagEdit, ReplayGainTags)> = tracks
         .into_iter()
-        .map(|track| (track.id, track.file_path, edit.clone(), replaygain))
+        .map(|track| (track.id, edit.clone(), replaygain))
         .collect();
     submit(model, state, target, requests);
 }
@@ -410,12 +408,9 @@ fn submit(
     model: Stored<UiModel>,
     state: UiState,
     target: TagEditTarget,
-    requests: Vec<(TrackId, PathBuf, TagEdit, ReplayGainTags)>,
+    requests: Vec<(TrackId, TagEdit, ReplayGainTags)>,
 ) {
-    let pending: Vec<PathBuf> = requests
-        .iter()
-        .map(|(_, path, _, _)| path.clone())
-        .collect();
+    let pending: Vec<TrackId> = requests.iter().map(|(id, _, _)| id.clone()).collect();
     let count = requests.len();
     model.with(|m| {
         // Seed the batch in the same borrow that submits: the pump drains it
@@ -429,10 +424,9 @@ fn submit(
             total: count,
             reported: 0,
         };
-        for (id, path, edit, replaygain) in requests {
+        for (id, edit, replaygain) in requests {
             m.rt.tag_edits.submit(TagEditRequest {
                 track_id: id,
-                path,
                 edit,
                 replaygain,
             });

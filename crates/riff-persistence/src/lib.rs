@@ -28,6 +28,7 @@ pub mod playlist;
 pub mod rule;
 pub mod store;
 pub mod sync;
+pub mod tag_edit;
 pub mod test_support;
 pub mod thumbnail;
 pub mod track;

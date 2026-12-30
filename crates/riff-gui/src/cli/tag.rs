@@ -1,12 +1,12 @@
 //! The `tag` noun: write descriptive tags for one track.
 //!
-//! The edit goes to the Tag Edit worker, which writes the file's tags first
-//! and only then commits the Application Store. That order is the product's:
-//! the file is the authority the store follows, so a failed file write never
-//! leaves the store claiming a change that never reached the file.
+//! Tag Edit is Store-only (ADR 0024): the edit goes to the Tag Edit worker,
+//! which commits it to the Application Store as one durable change. No file
+//! is written; the imported base tags stay in the Store beside the user's
+//! overrides.
 //!
 //! The CLI submits the edit and waits for the worker's outcome, so one
-//! command leaves both halves — the file and the store — in the same state.
+//! command leaves the Store in a settled state.
 
 use std::time::Duration;
 
@@ -14,7 +14,7 @@ use clap::Subcommand;
 use riff_backend::app::tag_edit_service::{TagEditOutcome, TagEditRequest};
 use riff_backend::app::traits::{ReplayGainTags, TagEdit};
 use riff_backend::composition::AppRuntime;
-use riff_backend::domain::TrackId;
+use riff_backend::domain::{TagChange, TrackId};
 
 use crate::cli::command::{Command, store_path};
 use crate::cli::messages;
@@ -24,19 +24,19 @@ use crate::cli::session::with_runtime;
 
 /// How long one tag edit may run before the command gives up waiting.
 ///
-/// A tag edit is one file write and one small transaction, so it settles in
-/// milliseconds; the budget is generous only so a worker that never settles
-/// fails the command instead of hanging the process.
+/// A tag edit is one small Store transaction, so it settles in milliseconds;
+/// the budget is generous only so a worker that never settles fails the
+/// command instead of hanging the process.
 const TAG_BUDGET: Duration = Duration::from_secs(300);
 
 /// The `tag` noun's verbs.
 #[derive(Debug, Subcommand)]
 pub enum TagCommand {
-    /// Write descriptive tags for one track.
+    /// Write descriptive tags for one track in the Application Store.
     ///
-    /// The edit writes the file's tags first and then commits the Application
-    /// Store, so the store follows the file. A field that is not named is
-    /// left untouched; an edit that names no field at all is refused.
+    /// The edit is Store-only and never touches the audio file. A field that
+    /// is not named is left untouched; an empty text value clears the field;
+    /// an edit that names no field at all is refused.
     Set {
         /// The track id: the track's full file path.
         #[arg(value_name = "TRACK_ID")]
@@ -92,16 +92,16 @@ pub fn run(command: &TagCommand, global: &Command) -> CommandResult {
             comment,
         } => {
             let edit = TagEdit {
-                title: title.clone(),
-                artist: artist.clone(),
-                album: album.clone(),
-                album_artist: album_artist.clone(),
-                track_number: *track_number,
-                disc_number: *disc_number,
-                genre: genre.clone(),
-                year: *year,
-                composer: composer.clone(),
-                comment: comment.clone(),
+                title: text_change(title.as_deref()),
+                artist: text_change(artist.as_deref()),
+                album: text_change(album.as_deref()),
+                album_artist: text_change(album_artist.as_deref()),
+                track_number: track_number.map(TagChange::Set),
+                disc_number: disc_number.map(TagChange::Set),
+                genre: text_change(genre.as_deref()),
+                year: year.map(TagChange::Set),
+                composer: text_change(composer.as_deref()),
+                comment: text_change(comment.as_deref()),
             };
             with_runtime(&store_path, |runtime| set(runtime, track_id, &edit))
         }
@@ -120,14 +120,12 @@ fn set(runtime: &mut AppRuntime, track_id: &str, edit: &TagEdit) -> CommandResul
     }
 
     let id = TrackId(track_id.to_string());
-    let track = runtime
-        .session_views
-        .selected_track(&id)
-        .ok_or_else(|| CliError::new(format!("no track matches {track_id}")))?;
+    if runtime.session_views.selected_track(&id).is_none() {
+        return Err(CliError::new(format!("no track matches {track_id}")));
+    }
 
     runtime.tag_edits.submit(TagEditRequest {
         track_id: id,
-        path: track.file_path,
         edit: edit.clone(),
         replaygain: ReplayGainTags::default(),
     });
@@ -149,6 +147,18 @@ fn set(runtime: &mut AppRuntime, track_id: &str, edit: &TagEdit) -> CommandResul
         }
         TagEditOutcome::Failed { message } => Err(CliError::new(messages::render(&message).text)),
     }
+}
+
+/// A named text argument: absent leaves the field alone, an empty (or
+/// whitespace-only) value clears it, and anything else sets it.
+fn text_change(value: Option<&str>) -> Option<TagChange<String>> {
+    value.map(|raw| {
+        if raw.trim().is_empty() {
+            TagChange::Clear
+        } else {
+            TagChange::Set(raw.to_owned())
+        }
+    })
 }
 
 /// The names of the fields an edit carries, in the order the readout lists

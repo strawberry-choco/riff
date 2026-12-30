@@ -1547,3 +1547,97 @@ fn post_relocation_scan_sees_existing_tracks_through_freshness_and_preserves_his
             .is_empty()
     );
 }
+
+/// The tag-edit tables are path-keyed too: a relocation moves a Track's
+/// imported base and its stored overrides to the new path, and the user's
+/// edit still applies there.
+#[test]
+fn commit_moves_the_tag_base_and_the_user_edit_to_the_new_path() {
+    let fixture = fixture();
+    let Fixture {
+        _dir,
+        mut store,
+        old_root,
+        new_root,
+        track_a,
+        new_a,
+        ..
+    } = fixture;
+
+    let edit = TagEdit {
+        title: Some(TagChange::Set("My Title".to_string())),
+        genre: Some(TagChange::Clear),
+        ..TagEdit::default()
+    };
+    assert_eq!(
+        store
+            .apply_tag_edit(
+                &TrackId(track_a.to_string()),
+                &edit,
+                &ReplayGainTags::default()
+            )
+            .expect("edit applies"),
+        TagEditCommit::Applied
+    );
+
+    let req = request(
+        "lp-reloc",
+        old_root,
+        new_root,
+        PathIdentityPolicy::DEFAULT,
+        PathIdentityPolicy::DEFAULT,
+        Some("vol-123"),
+    );
+    let preview = store.preview_relocation(&req).expect("preview");
+    assert!(preview.is_confirmable(), "{:?}", preview.collisions);
+    let plan = RelocationPlan::from_preview(&preview, req);
+    store.commit_relocation(&plan).expect("commit");
+
+    let base: Option<(String, Option<String>)> = store
+        .with_connection(|conn| {
+            Ok(conn
+                .query_row(
+                    "SELECT path, title FROM track_source_tags WHERE path = ?1",
+                    [new_a],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .ok())
+        })
+        .expect("reading the moved base row works");
+    assert_eq!(
+        base,
+        Some((new_a.to_string(), Some("Track".to_string()),)),
+        "the imported base moved to the new path"
+    );
+
+    let overrides: Vec<(String, Option<String>)> = store
+        .with_connection(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT field, text_value FROM track_tag_edits WHERE path = ?1 ORDER BY field",
+            )?;
+            let rows = stmt.query_map([new_a], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+            })?;
+            rows.collect::<Result<Vec<_>, _>>()
+        })
+        .expect("reading the moved override rows works");
+    assert_eq!(
+        overrides,
+        vec![
+            ("genre".to_string(), None),
+            ("title".to_string(), Some("My Title".to_string())),
+        ],
+        "the user's overrides moved with the track"
+    );
+
+    let moved = store
+        .get_track(&TrackId(new_a.to_string()))
+        .unwrap()
+        .expect("the relocated track");
+    assert_eq!(
+        moved.metadata.title.as_deref(),
+        Some("My Title"),
+        "the edit still applies at the new path"
+    );
+    assert_eq!(moved.metadata.genre, None, "the clear still applies");
+}

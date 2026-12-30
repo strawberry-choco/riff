@@ -44,12 +44,13 @@ fn test_store_fresh_start_creates_file_and_applies_initial_migration_once() {
     //   + v30 (the Library Path record table and derived Track path key)
     //   + v31 (the Library Path collection-marker opt-in and label-confirmation flags).
     //   + v32 (the Background load profile code)
-    //   + v33 (the duplicate ignore-pair table) + v34 (the language preference).
+    //   + v33 (the duplicate ignore-pair table) + v34 (the language preference)
+    //   + v35 (the imported tag base and per-field tag edit override tables).
     assert_eq!(
         applied.iter().map(|(v, _)| *v).collect::<Vec<_>>(),
         vec![
             1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
-            25, 26, 27, 28, 29, 30, 31, 32, 33, 34
+            25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35
         ]
     );
 }
@@ -102,12 +103,12 @@ fn test_store_double_apply_is_idempotent() {
             mapped.collect()
         })
         .expect("reading schema_migrations must work");
-    assert_eq!(rows.len(), 34, "no duplicate migration rows allowed");
+    assert_eq!(rows.len(), 35, "no duplicate migration rows allowed");
     assert_eq!(
         rows.iter().map(|(v, _)| *v).collect::<Vec<_>>(),
         vec![
             1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
-            25, 26, 27, 28, 29, 30, 31, 32, 33, 34
+            25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35
         ]
     );
 
@@ -382,7 +383,7 @@ fn test_store_checksum_tamper_is_fatal() {
             )
             .expect("the tampered bookkeeping row must still be there");
     assert_eq!(
-        tampered, 34,
+        tampered, 35,
         "the store's own migration rows are untouched: nothing re-applied, nothing replaced"
     );
 }
@@ -902,8 +903,8 @@ fn test_store_migration_026_adds_the_tool_layout_columns() {
             })
             .expect("counting migration rows must work");
         assert_eq!(
-            count, 34,
-            "migration 026 is re-recorded beside 027 through 034, not duplicated"
+            count, 35,
+            "migration 026 is re-recorded beside 027 through 035, not duplicated"
         );
 
         // Both boolean columns are constrained to 0/1.
@@ -977,7 +978,7 @@ fn test_store_migration_026_adds_the_tool_layout_columns() {
                 })
             })
             .expect("reading the latest version must work");
-        assert_eq!(latest, 34, "034 is the latest recorded migration");
+        assert_eq!(latest, 35, "035 is the latest recorded migration");
     }
 }
 
@@ -1070,8 +1071,8 @@ fn test_store_migration_032_adds_the_load_profile_column() {
             })
             .expect("counting migration rows must work");
         assert_eq!(
-            count, 34,
-            "migration 032 is recorded beside 033 and 034 and every earlier migration, not duplicated"
+            count, 35,
+            "migration 032 is recorded beside 033 through 035 and every earlier migration, not duplicated"
         );
 
         // The column default survives in the schema, not just in the row.
@@ -2161,7 +2162,9 @@ fn test_store_playlist_entries_report_library_validity_via_left_join() {
 
 // --- Application Store: Library collection (ticket 05) ---------------------
 
-use riff_persistence::store::{LibraryMutationStore, LibraryQueryStore, Page, TrackListOrder};
+use riff_persistence::store::{
+    FidelityStore, LibraryMutationStore, LibraryQueryStore, Page, TrackListOrder,
+};
 use std::time::Duration;
 
 /// Build a Track fixture with full metadata control (compilation cases need
@@ -2764,7 +2767,7 @@ fn test_apply_replaygain_batch_writes_only_the_four_facts() {
 }
 
 #[test]
-fn test_tag_refresh_writes_replaygain_only_when_the_edit_carries_it() {
+fn test_tag_edit_writes_replaygain_only_when_the_edit_carries_it() {
     let (_dir, mut store, _changes_rx) = open_store();
 
     let mut seeded = library_track(
@@ -2782,17 +2785,17 @@ fn test_tag_refresh_writes_replaygain_only_when_the_edit_carries_it() {
         .apply_scan_batch(std::slice::from_ref(&seeded))
         .expect("seed applies");
 
-    // A metadata-only edit carries no ReplayGain: the stored facts stand even
-    // though the Track handed to the store holds different values.
-    let mut keep = seeded.clone();
-    keep.metadata.title = Some("Renamed".to_string());
-    keep.metadata.replaygain_track_gain = Some(-1.0);
-    keep.metadata.replaygain_track_peak = Some(0.1);
-    keep.metadata.replaygain_album_gain = Some(-2.0);
-    keep.metadata.replaygain_album_peak = Some(0.2);
-    store
-        .apply_tag_refresh(&keep, ReplayGainWrite::Keep)
-        .expect("refresh applies");
+    // A metadata-only edit carries no ReplayGain: the stored facts stand.
+    let metadata_only = TagEdit {
+        title: Some(TagChange::Set("Renamed".to_string())),
+        ..TagEdit::default()
+    };
+    assert_eq!(
+        store
+            .apply_tag_edit(&seeded.id, &metadata_only, &ReplayGainTags::default())
+            .expect("edit applies"),
+        TagEditCommit::Applied
+    );
 
     let kept = store
         .get_track(&seeded.id)
@@ -2804,12 +2807,24 @@ fn test_tag_refresh_writes_replaygain_only_when_the_edit_carries_it() {
     assert_eq!(kept.metadata.replaygain_album_gain, Some(-7.0));
     assert_eq!(kept.metadata.replaygain_album_peak, Some(0.6));
 
-    // An edit that carries ReplayGain writes all four with the metadata.
-    let mut write = keep;
-    write.metadata.title = Some("Renamed Again".to_string());
-    store
-        .apply_tag_refresh(&write, ReplayGainWrite::Write)
-        .expect("refresh applies");
+    // An edit that carries ReplayGain writes the sparse facts in the same
+    // commit.
+    let rename_again = TagEdit {
+        title: Some(TagChange::Set("Renamed Again".to_string())),
+        ..TagEdit::default()
+    };
+    let replaygain = ReplayGainTags {
+        track_gain: Some(-1.0),
+        track_peak: Some(0.1),
+        album_gain: Some(-2.0),
+        album_peak: Some(0.2),
+    };
+    assert_eq!(
+        store
+            .apply_tag_edit(&seeded.id, &rename_again, &replaygain)
+            .expect("edit applies"),
+        TagEditCommit::Applied
+    );
 
     let written = store
         .get_track(&seeded.id)
@@ -3349,7 +3364,7 @@ fn test_record_track_played_persists_immediately_across_reopen() {
 }
 
 #[test]
-fn test_tag_refresh_preserves_history_and_updates_album_derivation() {
+fn test_tag_edit_preserves_history_and_updates_album_derivation() {
     let (_dir, db_path, mut store, _changes_rx) = open_store_with_path();
 
     // Track A carries the album's derivation (first-added); B is newer.
@@ -3382,15 +3397,20 @@ fn test_tag_refresh_preserves_history_and_updates_album_derivation() {
         })
         .expect("seeding history must work");
 
-    // Tag edit: title/year/genre change, everything else carried over —
-    // exactly what `TagEdit::apply_to` produces before handing us the Track.
-    let mut refreshed = track_a;
-    refreshed.metadata.title = Some("New Title".to_string());
-    refreshed.metadata.year = Some(2010);
-    refreshed.metadata.genre = Some("Metal".to_string());
-    store
-        .apply_tag_refresh(&refreshed, ReplayGainWrite::Keep)
-        .expect("refresh applies");
+    // Tag edit: title/year/genre change, everything else stays as imported.
+    let edit = TagEdit {
+        title: Some(TagChange::Set("New Title".to_string())),
+        year: Some(TagChange::Set(2010)),
+        genre: Some(TagChange::Set("Metal".to_string())),
+        ..TagEdit::default()
+    };
+    assert_eq!(
+        store
+            .apply_tag_edit(&track_a.id, &edit, &ReplayGainTags::default())
+            .expect("edit applies"),
+        TagEditCommit::Applied
+    );
+    let refreshed = track_a;
 
     // Durability: assert against a freshly opened store.
     drop(store);
@@ -3445,7 +3465,7 @@ fn test_tag_refresh_preserves_history_and_updates_album_derivation() {
 }
 
 #[test]
-fn test_tag_refresh_moving_between_albums_cleans_orphans() {
+fn test_tag_edit_moving_between_albums_cleans_orphans() {
     let (_dir, db_path, mut store, _changes_rx) = open_store_with_path();
 
     let original = library_track("f:\\x\\a.mp3", "A", Some("Solo"), "X", None);
@@ -3463,14 +3483,20 @@ fn test_tag_refresh_moving_between_albums_cleans_orphans() {
         .expect("seeding history must work");
 
     // Move the track to another album/artist via a tag edit.
-    let mut moved = original;
-    moved.metadata.album_artist = Some("Duo".to_string());
-    moved.metadata.album = Some("Y".to_string());
-    moved.metadata.year = Some(1970);
-    moved.metadata.genre = Some("Prog".to_string());
-    store
-        .apply_tag_refresh(&moved, ReplayGainWrite::Keep)
-        .expect("refresh applies");
+    let edit = TagEdit {
+        album_artist: Some(TagChange::Set("Duo".to_string())),
+        album: Some(TagChange::Set("Y".to_string())),
+        year: Some(TagChange::Set(1970)),
+        genre: Some(TagChange::Set("Prog".to_string())),
+        ..TagEdit::default()
+    };
+    assert_eq!(
+        store
+            .apply_tag_edit(&original.id, &edit, &ReplayGainTags::default())
+            .expect("edit applies"),
+        TagEditCommit::Applied
+    );
+    let moved = original;
 
     drop(store);
     let (changes_tx, _changes_rx) =
@@ -7390,7 +7416,7 @@ fn favorite_flag_survives_store_reopen() {
 }
 
 #[test]
-fn rescanning_and_tag_refreshing_a_favorited_track_preserve_the_flag() {
+fn rescanning_and_tag_editing_a_favorited_track_preserve_the_flag() {
     let (_dir, mut store, _changes_rx) = open_store();
 
     let path = "m:\\music\\fav\\01.mp3";
@@ -7410,12 +7436,14 @@ fn rescanning_and_tag_refreshing_a_favorited_track_preserve_the_flag() {
         "a rescan must not clear the favorite flag"
     );
 
-    // The tag-edit refresh shares the upsert; it must preserve the flag too.
+    // The tag edit's effective projection shares the upsert; it must preserve
+    // the flag too.
+    let edit = TagEdit {
+        title: Some(TagChange::Set("Renamed".to_string())),
+        ..TagEdit::default()
+    };
     store
-        .apply_tag_refresh(
-            &library_track(path, "Renamed", None, "Album", None),
-            ReplayGainWrite::Keep,
-        )
+        .apply_tag_edit(&id, &edit, &ReplayGainTags::default())
         .unwrap();
     assert!(
         store.get_track(&id).unwrap().expect("still known").favorite,
@@ -7697,10 +7725,17 @@ fn library_mutations_are_durable_and_bump_the_library_generation() {
         assert_eq!(library_gen.current(), 2, "record_track_played commit bumps");
         assert!(store.set_track_favorite(&track.id, true).unwrap());
         assert_eq!(library_gen.current(), 3, "set_track_favorite commit bumps");
-        store
-            .apply_tag_refresh(&track, ReplayGainWrite::Keep)
-            .unwrap();
-        assert_eq!(library_gen.current(), 4, "apply_tag_refresh commit bumps");
+        let rename = TagEdit {
+            title: Some(TagChange::Set("Renamed".to_string())),
+            ..TagEdit::default()
+        };
+        assert_eq!(
+            store
+                .apply_tag_edit(&track.id, &rename, &ReplayGainTags::default())
+                .unwrap(),
+            TagEditCommit::Applied
+        );
+        assert_eq!(library_gen.current(), 4, "apply_tag_edit commit bumps");
         store.record_full_scan_completed(summary).unwrap();
         assert_eq!(
             library_gen.current(),
@@ -12417,7 +12452,7 @@ fn opening_a_pre_25_store_converts_to_incremental_auto_vacuum_once() {
         .expect("reading schema_migrations");
     assert_eq!(
         versions.last(),
-        Some(&34),
+        Some(&35),
         "the latest migration applies before the conversion in the same open"
     );
     let library_paths: Vec<String> = store
@@ -12952,6 +12987,8 @@ mod library_path_record_and_path_key_tests {
                      ALTER TABLE tracks DROP COLUMN path_key;
                      DROP TABLE library_path_records;
                      DROP TABLE duplicate_ignores;
+                     DROP TABLE track_tag_edits;
+                     DROP TABLE track_source_tags;
                      ALTER TABLE app_settings DROP COLUMN load_profile;
                      ALTER TABLE app_settings DROP COLUMN language;
                      DELETE FROM schema_migrations WHERE version >= 30;",
@@ -13520,4 +13557,935 @@ mod library_path_record_and_path_key_tests {
             .expect("counting remaining tracks");
         assert_eq!(usize::try_from(remaining).unwrap(), TRACKS - PER_FOLDER);
     }
+}
+
+// --- Store-only Tag Edits (ADR 0024) ---------------------------------------
+//
+// The imported base tags live in `track_source_tags`, the user's per-field
+// overrides in `track_tag_edits`, and `tracks` holds the effective projection
+// every read query already uses. These tests pin that shape from the user's
+// side: an edit changes the effective row, the base stays untouched, a clear
+// survives a rescan, and the read surfaces answer with the edited values.
+
+/// One Track fixture with full metadata control.
+fn tag_edit_track(path: &str, title: &str, artist: &str, album: &str) -> Track {
+    Track::fresh_scan(
+        TrackId::from_path(std::path::Path::new(path)),
+        PathBuf::from(path),
+        TrackMetadata {
+            title: Some(title.to_string()),
+            artist: Some(artist.to_string()),
+            album: Some(album.to_string()),
+            album_artist: Some(artist.to_string()),
+            genre: Some("Rock".to_string()),
+            year: Some(2001),
+            track_number: Some(3),
+            ..TrackMetadata::default()
+        },
+        None,
+        None,
+        None,
+        None,
+    )
+}
+
+/// The stored base row of `path`, as the ten imported columns.
+fn source_tags(store: &SqliteStore, path: &str) -> Option<(Option<String>, Option<String>)> {
+    store
+        .with_connection(|conn| {
+            Ok(conn
+                .query_row(
+                    "SELECT title, artist FROM track_source_tags WHERE path = ?1",
+                    [path],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .ok())
+        })
+        .expect("reading the base row works")
+}
+
+/// The stored override rows of `path`, as `(field, value)` pairs.
+fn tag_edits(store: &SqliteStore, path: &str) -> Vec<(String, Option<String>)> {
+    store
+        .with_connection(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT field, text_value FROM track_tag_edits WHERE path = ?1 ORDER BY field",
+            )?;
+            let rows = stmt.query_map([path], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+            })?;
+            rows.collect::<Result<Vec<_>, _>>()
+        })
+        .expect("reading the override rows works")
+}
+
+#[test]
+fn a_tag_edit_changes_the_effective_row_and_keeps_the_imported_base() {
+    let (_dir, mut store, _changes_rx) = open_store();
+    let track = tag_edit_track("m:\\music\\edit.mp3", "Old Title", "Artist A", "Album A");
+    store
+        .apply_scan_batch(std::slice::from_ref(&track))
+        .expect("seed applies");
+
+    let edit = TagEdit {
+        title: Some(TagChange::Set("New Title".to_string())),
+        artist: Some(TagChange::Set("Artist B".to_string())),
+        album: Some(TagChange::Set("Album B".to_string())),
+        genre: Some(TagChange::Set("Jazz".to_string())),
+        year: Some(TagChange::Set(2020)),
+        track_number: Some(TagChange::Set(7)),
+        ..TagEdit::default()
+    };
+    assert_eq!(
+        store
+            .apply_tag_edit(&track.id, &edit, &ReplayGainTags::default())
+            .expect("edit applies"),
+        TagEditCommit::Applied
+    );
+
+    let stored = store
+        .get_track(&track.id)
+        .expect("get_track works")
+        .expect("known id resolves");
+    assert_eq!(stored.metadata.title.as_deref(), Some("New Title"));
+    assert_eq!(stored.metadata.artist.as_deref(), Some("Artist B"));
+    assert_eq!(stored.metadata.album.as_deref(), Some("Album B"));
+    assert_eq!(stored.metadata.genre.as_deref(), Some("Jazz"));
+    assert_eq!(stored.metadata.year, Some(2020));
+    assert_eq!(stored.metadata.track_number, Some(7));
+
+    // The imported base is untouched: the user's edit is an override beside
+    // it, not a rewrite of it.
+    assert_eq!(
+        source_tags(&store, "m:\\music\\edit.mp3"),
+        Some((Some("Old Title".to_string()), Some("Artist A".to_string()))),
+        "the imported base tags stay as the file carried them"
+    );
+    let overrides = tag_edits(&store, "m:\\music\\edit.mp3");
+    assert_eq!(overrides.len(), 6, "one override row per edited field");
+    assert!(
+        overrides
+            .iter()
+            .any(|(field, value)| field == "title" && value.as_deref() == Some("New Title"))
+    );
+}
+
+#[test]
+fn an_untouched_field_keeps_the_imported_base_value() {
+    let (_dir, mut store, _changes_rx) = open_store();
+    let track = tag_edit_track("m:\\music\\edit.mp3", "Old Title", "Artist A", "Album A");
+    store
+        .apply_scan_batch(std::slice::from_ref(&track))
+        .expect("seed applies");
+
+    let edit = TagEdit {
+        title: Some(TagChange::Set("New Title".to_string())),
+        ..TagEdit::default()
+    };
+    store
+        .apply_tag_edit(&track.id, &edit, &ReplayGainTags::default())
+        .expect("edit applies");
+
+    let stored = store
+        .get_track(&track.id)
+        .expect("get_track works")
+        .expect("known id resolves");
+    assert_eq!(stored.metadata.title.as_deref(), Some("New Title"));
+    assert_eq!(
+        stored.metadata.artist.as_deref(),
+        Some("Artist A"),
+        "an untouched field keeps the base value"
+    );
+    assert_eq!(stored.metadata.album.as_deref(), Some("Album A"));
+    assert_eq!(stored.metadata.genre.as_deref(), Some("Rock"));
+    assert_eq!(stored.metadata.year, Some(2001));
+}
+
+#[test]
+fn a_clear_removes_the_effective_field_and_survives_a_rescan() {
+    let (_dir, mut store, _changes_rx) = open_store();
+    let track = tag_edit_track("m:\\music\\edit.mp3", "Old Title", "Artist A", "Album A");
+    store
+        .apply_scan_batch(std::slice::from_ref(&track))
+        .expect("seed applies");
+
+    let edit = TagEdit {
+        title: Some(TagChange::Clear),
+        genre: Some(TagChange::Clear),
+        ..TagEdit::default()
+    };
+    assert_eq!(
+        store
+            .apply_tag_edit(&track.id, &edit, &ReplayGainTags::default())
+            .expect("edit applies"),
+        TagEditCommit::Applied
+    );
+
+    let stored = store
+        .get_track(&track.id)
+        .expect("get_track works")
+        .expect("known id resolves");
+    assert_eq!(stored.metadata.title, None, "the cleared title is gone");
+    assert_eq!(stored.metadata.genre, None, "the cleared genre is gone");
+    assert_eq!(
+        stored.metadata.artist.as_deref(),
+        Some("Artist A"),
+        "the other fields stay"
+    );
+
+    // The tombstone outlives a rescan: the base still carries the title, and
+    // the user's clear keeps it out of the effective row.
+    store
+        .apply_scan_batch(std::slice::from_ref(&track))
+        .expect("rescan applies");
+    let rescan = store
+        .get_track(&track.id)
+        .expect("get_track works")
+        .expect("known id resolves");
+    assert_eq!(
+        rescan.metadata.title, None,
+        "a cleared field stays cleared across a rescan"
+    );
+    assert_eq!(
+        source_tags(&store, "m:\\music\\edit.mp3"),
+        Some((Some("Old Title".to_string()), Some("Artist A".to_string()))),
+        "the rescan refreshed the base, and the clear still wins"
+    );
+}
+
+#[test]
+fn a_rescan_refreshes_the_base_and_keeps_the_user_edit() {
+    let (_dir, mut store, _changes_rx) = open_store();
+    let track = tag_edit_track("m:\\music\\edit.mp3", "Old Title", "Artist A", "Album A");
+    store
+        .apply_scan_batch(std::slice::from_ref(&track))
+        .expect("seed applies");
+
+    let edit = TagEdit {
+        title: Some(TagChange::Set("My Title".to_string())),
+        ..TagEdit::default()
+    };
+    store
+        .apply_tag_edit(&track.id, &edit, &ReplayGainTags::default())
+        .expect("edit applies");
+
+    // The file's own tags changed under the library.
+    let mut rescanned = track.clone();
+    rescanned.metadata.title = Some("File Title".to_string());
+    rescanned.metadata.artist = Some("File Artist".to_string());
+    store
+        .apply_scan_batch(std::slice::from_ref(&rescanned))
+        .expect("rescan applies");
+
+    let stored = store
+        .get_track(&track.id)
+        .expect("get_track works")
+        .expect("known id resolves");
+    assert_eq!(
+        stored.metadata.title.as_deref(),
+        Some("My Title"),
+        "the edited field keeps the user's value"
+    );
+    assert_eq!(
+        stored.metadata.artist.as_deref(),
+        Some("File Artist"),
+        "an untouched field follows the refreshed base"
+    );
+    assert_eq!(
+        source_tags(&store, "m:\\music\\edit.mp3"),
+        Some((
+            Some("File Title".to_string()),
+            Some("File Artist".to_string())
+        )),
+        "the base carries the file's current tags"
+    );
+}
+
+/// One-field edit for the exhaustive `TagField` round-trip test.
+fn single_field_edit(field: TagField, set: bool) -> TagEdit {
+    fn text(set: bool) -> TagChange<String> {
+        if set {
+            TagChange::Set("V".to_string())
+        } else {
+            TagChange::Clear
+        }
+    }
+    fn number(set: bool) -> TagChange<u32> {
+        if set {
+            TagChange::Set(1999)
+        } else {
+            TagChange::Clear
+        }
+    }
+    let mut edit = TagEdit::default();
+    match field {
+        TagField::Title => edit.title = Some(text(set)),
+        TagField::Artist => edit.artist = Some(text(set)),
+        TagField::Album => edit.album = Some(text(set)),
+        TagField::AlbumArtist => edit.album_artist = Some(text(set)),
+        TagField::TrackNumber => edit.track_number = Some(number(set)),
+        TagField::DiscNumber => edit.disc_number = Some(number(set)),
+        TagField::Genre => edit.genre = Some(text(set)),
+        TagField::Year => edit.year = Some(number(set)),
+        TagField::Composer => edit.composer = Some(text(set)),
+        TagField::Comment => edit.comment = Some(text(set)),
+    }
+    edit
+}
+
+#[test]
+fn every_editable_field_applies_and_reads_back() {
+    let (_dir, mut store, _changes_rx) = open_store();
+    let track = tag_edit_track("m:\\music\\edit.mp3", "Old Title", "Artist A", "Album A");
+    store
+        .apply_scan_batch(std::slice::from_ref(&track))
+        .expect("seed applies");
+
+    for field in TagField::ALL {
+        assert_eq!(
+            store
+                .apply_tag_edit(
+                    &track.id,
+                    &single_field_edit(field, true),
+                    &ReplayGainTags::default()
+                )
+                .expect("edit applies"),
+            TagEditCommit::Applied,
+            "{field:?} applies"
+        );
+        let stored = store
+            .get_track(&track.id)
+            .expect("get_track works")
+            .expect("known id resolves");
+        let expected = match field {
+            TagField::TrackNumber | TagField::DiscNumber | TagField::Year => TagValue::Number(1999),
+            _ => TagValue::Text("V".to_string()),
+        };
+        assert_eq!(
+            field.get(&stored.metadata),
+            Some(expected),
+            "{field:?} reads back with the edited value"
+        );
+
+        assert_eq!(
+            store
+                .apply_tag_edit(
+                    &track.id,
+                    &single_field_edit(field, false),
+                    &ReplayGainTags::default()
+                )
+                .expect("clear applies"),
+            TagEditCommit::Applied,
+            "{field:?} clears"
+        );
+        let stored = store
+            .get_track(&track.id)
+            .expect("get_track works")
+            .expect("known id resolves");
+        assert_eq!(
+            field.get(&stored.metadata),
+            None,
+            "{field:?} reads back cleared"
+        );
+    }
+}
+
+#[test]
+fn clearing_the_album_keys_falls_back_to_the_display_values() {
+    let (_dir, mut store, _changes_rx) = open_store();
+    let track = tag_edit_track("m:\\music\\edit.mp3", "Old Title", "Artist A", "Album A");
+    store
+        .apply_scan_batch(std::slice::from_ref(&track))
+        .expect("seed applies");
+
+    let clear_album_artist = TagEdit {
+        album_artist: Some(TagChange::Clear),
+        ..TagEdit::default()
+    };
+    store
+        .apply_tag_edit(&track.id, &clear_album_artist, &ReplayGainTags::default())
+        .expect("edit applies");
+    let stored = store
+        .get_track(&track.id)
+        .expect("get_track works")
+        .expect("known id resolves");
+    assert_eq!(stored.metadata.album_artist, None);
+    assert_eq!(
+        stored.metadata.display_album_artist(),
+        "Artist A",
+        "the album artist falls back to the track artist"
+    );
+
+    let clear_album = TagEdit {
+        album: Some(TagChange::Clear),
+        ..TagEdit::default()
+    };
+    store
+        .apply_tag_edit(&track.id, &clear_album, &ReplayGainTags::default())
+        .expect("edit applies");
+    let stored = store
+        .get_track(&track.id)
+        .expect("get_track works")
+        .expect("known id resolves");
+    assert_eq!(stored.metadata.album, None);
+    assert_eq!(
+        stored.metadata.display_album(),
+        "Unknown Album",
+        "the cleared album reads as the unknown album"
+    );
+}
+
+#[test]
+fn clearing_the_genre_drops_the_genre_count() {
+    let (_dir, mut store, _changes_rx) = open_store();
+    let track = tag_edit_track("m:\\music\\edit.mp3", "Old Title", "Artist A", "Album A");
+    store
+        .apply_scan_batch(std::slice::from_ref(&track))
+        .expect("seed applies");
+    assert!(
+        store
+            .genre_counts()
+            .expect("genre counts read")
+            .iter()
+            .any(|entry| entry.genre == "Rock")
+    );
+
+    let edit = TagEdit {
+        genre: Some(TagChange::Clear),
+        ..TagEdit::default()
+    };
+    store
+        .apply_tag_edit(&track.id, &edit, &ReplayGainTags::default())
+        .expect("edit applies");
+
+    assert!(
+        !store
+            .genre_counts()
+            .expect("genre counts read")
+            .iter()
+            .any(|entry| entry.genre == "Rock"),
+        "the cleared genre leaves the genre aggregate"
+    );
+}
+
+#[test]
+fn a_replaygain_only_edit_leaves_the_metadata_alone() {
+    let (_dir, mut store, _changes_rx) = open_store();
+    let track = tag_edit_track("m:\\music\\edit.mp3", "Old Title", "Artist A", "Album A");
+    store
+        .apply_scan_batch(std::slice::from_ref(&track))
+        .expect("seed applies");
+
+    let replaygain = ReplayGainTags {
+        track_gain: Some(-6.0),
+        track_peak: Some(0.5),
+        album_gain: Some(-7.0),
+        album_peak: Some(0.6),
+    };
+    assert_eq!(
+        store
+            .apply_tag_edit(&track.id, &TagEdit::default(), &replaygain)
+            .expect("edit applies"),
+        TagEditCommit::Applied
+    );
+
+    let stored = store
+        .get_track(&track.id)
+        .expect("get_track works")
+        .expect("known id resolves");
+    assert_eq!(stored.metadata.replaygain_track_gain, Some(-6.0));
+    assert_eq!(stored.metadata.replaygain_album_peak, Some(0.6));
+    assert_eq!(
+        stored.metadata.title.as_deref(),
+        Some("Old Title"),
+        "the descriptive metadata is untouched"
+    );
+    assert!(
+        tag_edits(&store, "m:\\music\\edit.mp3").is_empty(),
+        "a ReplayGain-only edit writes no override rows"
+    );
+}
+
+#[test]
+fn a_no_op_edit_writes_nothing_and_bumps_no_generation() {
+    let (_dir, mut store, _changes_rx) = open_store();
+    let track = tag_edit_track("m:\\music\\edit.mp3", "Old Title", "Artist A", "Album A");
+    store
+        .apply_scan_batch(std::slice::from_ref(&track))
+        .expect("seed applies");
+    let generation = store.library_generation();
+
+    let same = TagEdit {
+        title: Some(TagChange::Set("Old Title".to_string())),
+        artist: Some(TagChange::Set("Artist A".to_string())),
+        ..TagEdit::default()
+    };
+    assert_eq!(
+        store
+            .apply_tag_edit(&track.id, &same, &ReplayGainTags::default())
+            .expect("edit applies"),
+        TagEditCommit::Unchanged
+    );
+    assert_eq!(generation.current(), 1, "a no-op edit bumps no generation");
+    assert!(
+        tag_edits(&store, "m:\\music\\edit.mp3").is_empty(),
+        "a no-op edit writes no override rows"
+    );
+
+    // Clearing an already-absent field is a no-op too.
+    let clear_absent = TagEdit {
+        composer: Some(TagChange::Clear),
+        ..TagEdit::default()
+    };
+    assert_eq!(
+        store
+            .apply_tag_edit(&track.id, &clear_absent, &ReplayGainTags::default())
+            .expect("edit applies"),
+        TagEditCommit::Unchanged
+    );
+}
+
+#[test]
+fn an_unknown_track_is_refused_without_a_write_or_a_bump() {
+    let (_dir, mut store, _changes_rx) = open_store();
+    let generation = store.library_generation();
+
+    let edit = TagEdit {
+        title: Some(TagChange::Set("New Title".to_string())),
+        ..TagEdit::default()
+    };
+    assert_eq!(
+        store
+            .apply_tag_edit(
+                &TrackId("m:\\music\\gone.mp3".to_string()),
+                &edit,
+                &ReplayGainTags::default()
+            )
+            .expect("edit applies"),
+        TagEditCommit::TrackUnknown
+    );
+    assert_eq!(
+        generation.current(),
+        0,
+        "an unknown track bumps no generation"
+    );
+    let rows: i64 = store
+        .with_connection(|conn| {
+            conn.query_row("SELECT COUNT(*) FROM track_tag_edits", [], |row| row.get(0))
+        })
+        .expect("counting the override rows works");
+    assert_eq!(rows, 0, "an unknown track writes no override rows");
+}
+
+#[test]
+fn removing_a_track_cascades_its_base_and_override_rows() {
+    let (_dir, mut store, _changes_rx) = open_store();
+    let track = tag_edit_track("m:\\music\\edit.mp3", "Old Title", "Artist A", "Album A");
+    store
+        .apply_scan_batch(std::slice::from_ref(&track))
+        .expect("seed applies");
+    let edit = TagEdit {
+        title: Some(TagChange::Set("New Title".to_string())),
+        ..TagEdit::default()
+    };
+    store
+        .apply_tag_edit(&track.id, &edit, &ReplayGainTags::default())
+        .expect("edit applies");
+
+    store
+        .remove_tracks(std::slice::from_ref(&track.id))
+        .expect("removal applies");
+
+    let (sources, edits): (i64, i64) = store
+        .with_connection(|conn| {
+            Ok((
+                conn.query_row("SELECT COUNT(*) FROM track_source_tags", [], |row| {
+                    row.get(0)
+                })?,
+                conn.query_row("SELECT COUNT(*) FROM track_tag_edits", [], |row| row.get(0))?,
+            ))
+        })
+        .expect("counting the tag rows works");
+    assert_eq!(sources, 0, "the base row is gone with the track");
+    assert_eq!(edits, 0, "the override row is gone with the track");
+}
+
+#[test]
+fn clearing_the_library_cascades_every_tag_row() {
+    let (_dir, mut store, _changes_rx) = open_store();
+    let track = tag_edit_track("m:\\music\\edit.mp3", "Old Title", "Artist A", "Album A");
+    store
+        .apply_scan_batch(std::slice::from_ref(&track))
+        .expect("seed applies");
+    let edit = TagEdit {
+        title: Some(TagChange::Set("New Title".to_string())),
+        ..TagEdit::default()
+    };
+    store
+        .apply_tag_edit(&track.id, &edit, &ReplayGainTags::default())
+        .expect("edit applies");
+
+    store.clear_library().expect("clear applies");
+
+    let (sources, edits): (i64, i64) = store
+        .with_connection(|conn| {
+            Ok((
+                conn.query_row("SELECT COUNT(*) FROM track_source_tags", [], |row| {
+                    row.get(0)
+                })?,
+                conn.query_row("SELECT COUNT(*) FROM track_tag_edits", [], |row| row.get(0))?,
+            ))
+        })
+        .expect("counting the tag rows works");
+    assert_eq!(sources, 0, "the base rows are gone with the library");
+    assert_eq!(edits, 0, "the override rows are gone with the library");
+}
+
+#[test]
+fn the_read_surfaces_answer_with_the_edited_values() {
+    let (_dir, mut store, _changes_rx) = open_store();
+    let first = tag_edit_track("m:\\music\\a.mp3", "Alpha", "Artist A", "Album A");
+    let second = tag_edit_track("m:\\music\\b.mp3", "Beta", "Artist B", "Album B");
+    store
+        .apply_scan_batch(&[first.clone(), second.clone()])
+        .expect("seed applies");
+
+    let edit = TagEdit {
+        title: Some(TagChange::Set("Zulu".to_string())),
+        artist: Some(TagChange::Set("Zeta Artist".to_string())),
+        album: Some(TagChange::Set("Zeta Album".to_string())),
+        album_artist: Some(TagChange::Set("Zeta Artist".to_string())),
+        genre: Some(TagChange::Set("Jazz".to_string())),
+        ..TagEdit::default()
+    };
+    store
+        .apply_tag_edit(&first.id, &edit, &ReplayGainTags::default())
+        .expect("edit applies");
+
+    // The flat listing sorts by the effective title: the edited track moved
+    // from first to second, behind the untouched "Beta".
+    let by_title = page_rows(
+        store.tracks_page(TrackListOrder::TitleAsc, 0, 10),
+        "tracks page reads",
+    );
+    assert_eq!(by_title.len(), 2);
+    assert_eq!(by_title[0].id, second.id, "the untouched track sorts first");
+    assert_eq!(
+        by_title[1].metadata.title.as_deref(),
+        Some("Zulu"),
+        "the title listing answers with the edited title"
+    );
+
+    // The search reads the effective search text.
+    let searched = page_rows(
+        store.search_page("zulu", TrackListOrder::PathAsc, 0, 10),
+        "search page reads",
+    );
+    assert_eq!(searched.len(), 1, "the edited title is searchable");
+    assert_eq!(searched[0].id, first.id);
+
+    // The entity listings answer with the edited names.
+    let artists = store.all_artists().expect("artists read");
+    assert!(
+        artists.iter().any(|artist| artist.name == "Zeta Artist"),
+        "the artist listing answers with the edited artist"
+    );
+    let albums = store
+        .albums_page(riff_persistence::store::SortDirection::Ascending, 0, 10)
+        .expect("albums page reads");
+    assert!(
+        albums
+            .rows()
+            .iter()
+            .any(|album| album.title == "Zeta Album"),
+        "the album listing answers with the edited album"
+    );
+
+    // The genre aggregate counts the edited genre.
+    let genres = store.genre_counts().expect("genre counts read");
+    assert!(
+        genres.iter().any(|entry| entry.genre == "Jazz"),
+        "the genre aggregate answers with the edited genre"
+    );
+
+    // The pickers offer the edited values.
+    let artists_offered = store
+        .picker_texts("artist", 50)
+        .expect("artist picker reads");
+    assert!(
+        artists_offered.iter().any(|artist| artist == "Zeta Artist"),
+        "the artist picker offers the edited artist"
+    );
+    let genres_offered = store.picker_texts("genre", 50).expect("genre picker reads");
+    assert!(
+        genres_offered.iter().any(|genre| genre == "Jazz"),
+        "the genre picker offers the edited genre"
+    );
+
+    // The album's tracks answer with the edited values.
+    let album_tracks = store
+        .album_tracks("Zeta Artist", "Zeta Album")
+        .expect("album tracks read");
+    assert_eq!(album_tracks.len(), 1);
+    assert_eq!(album_tracks[0].metadata.title.as_deref(), Some("Zulu"));
+}
+
+#[test]
+fn a_custom_smart_playlist_rule_reads_the_edited_values() {
+    let (_dir, mut store, _changes_rx) = open_store();
+    let track = tag_edit_track("m:\\music\\a.mp3", "Alpha", "Artist A", "Album A");
+    store
+        .apply_scan_batch(std::slice::from_ref(&track))
+        .expect("seed applies");
+
+    let tree = RuleTree::Rule {
+        field_id: "title".to_string(),
+        operator_id: "is".to_string(),
+        negated: false,
+        value: Some(RuleValue::Text("Alpha".to_string())),
+    };
+    let before = page_rows(
+        store.custom_smart_playlist_page(&tree, TrackListOrder::PathAsc, None, 0, 10),
+        "custom smart playlist reads",
+    );
+    assert_eq!(before.len(), 1, "the rule matches the imported title");
+
+    let edit = TagEdit {
+        title: Some(TagChange::Set("Renamed".to_string())),
+        ..TagEdit::default()
+    };
+    store
+        .apply_tag_edit(&track.id, &edit, &ReplayGainTags::default())
+        .expect("edit applies");
+
+    let after = page_rows(
+        store.custom_smart_playlist_page(&tree, TrackListOrder::PathAsc, None, 0, 10),
+        "custom smart playlist reads",
+    );
+    assert!(
+        after.is_empty(),
+        "the rule no longer matches the replaced title"
+    );
+}
+
+/// Migration 035 splits the stored metadata into the imported base
+/// (`track_source_tags`) and the user's per-field overrides
+/// (`track_tag_edits`). A store that predates it upgrades with its existing
+/// rows backfilled as the base, its effective `tracks` rows unchanged, and an
+/// empty override table; the typed CHECK constraints then refuse a row whose
+/// value does not match its field's kind.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one test rolls back migration 35, checks the backfill, effective rows and every typed CHECK"
+)]
+fn test_store_migration_035_splits_the_base_tags_from_the_user_edits() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("riff.sqlite3");
+
+    let (changes_tx, _changes_rx) =
+        crossbeam_channel::unbounded::<riff_persistence::store::StoreChanged>();
+    let mut store = riff_infra::store::SqliteStore::open_and_migrate(&db_path, changes_tx).unwrap();
+    let track = library_track(
+        "m:\\music\\a.mp3",
+        "Song",
+        Some("Artist A"),
+        "Album A",
+        None,
+    );
+    store
+        .apply_scan_batch(std::slice::from_ref(&track))
+        .expect("seed applies");
+    store
+        .stamp_metadata_version(riff_persistence::track::METADATA_VERSION)
+        .expect("stamping the metadata version must work");
+    let version_before = store
+        .metadata_version()
+        .expect("reading the metadata version works");
+
+    // Roll the store back to the pre-035 shape: the two new tables are gone
+    // and the migration row is forgotten.
+    store
+        .with_connection(|conn| {
+            conn.execute_batch(
+                "DROP TABLE track_tag_edits;
+                 DROP TABLE track_source_tags;
+                 DELETE FROM schema_migrations WHERE version = 35;",
+            )
+        })
+        .expect("rolling back to the pre-035 schema must work");
+    drop(store);
+
+    let (changes_tx, _changes_rx) =
+        crossbeam_channel::unbounded::<riff_persistence::store::StoreChanged>();
+    let upgraded = riff_infra::store::SqliteStore::open_and_migrate(&db_path, changes_tx)
+        .expect("reopening a pre-035 store applies migration 035");
+
+    // The existing row backfills as the imported base, and the effective row
+    // is unchanged.
+    let base: Option<(Option<String>, Option<String>, Option<String>)> = upgraded
+        .with_connection(|conn| {
+            Ok(conn
+                .query_row(
+                    "SELECT title, artist, album FROM track_source_tags WHERE path = ?1",
+                    ["m:\\music\\a.mp3"],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )
+                .ok())
+        })
+        .expect("reading the backfilled base row works");
+    assert_eq!(
+        base,
+        Some((
+            Some("Song".to_string()),
+            Some("Artist A".to_string()),
+            Some("Album A".to_string()),
+        )),
+        "the pre-035 metadata became the imported base"
+    );
+    let stored = upgraded
+        .get_track(&track.id)
+        .expect("get_track works")
+        .expect("known id resolves");
+    assert_eq!(stored.metadata.title.as_deref(), Some("Song"));
+    assert_eq!(stored.metadata.artist.as_deref(), Some("Artist A"));
+
+    // No override rows yet: every field still inherits the base.
+    let overrides: i64 = upgraded
+        .with_connection(|conn| {
+            conn.query_row("SELECT COUNT(*) FROM track_tag_edits", [], |row| row.get(0))
+        })
+        .expect("counting the override rows works");
+    assert_eq!(overrides, 0, "the upgrade writes no override rows");
+
+    // The metadata version did not move: the stored metadata shape is the
+    // same one the scan already reads.
+    assert_eq!(
+        upgraded
+            .metadata_version()
+            .expect("reading the metadata version works"),
+        version_before,
+        "migration 035 leaves the metadata version alone"
+    );
+
+    // The typed CHECK constraints refuse a row whose value does not match
+    // its field's kind.
+    let wrong_kind = upgraded
+        .with_connection(|conn| {
+            conn.execute(
+                "INSERT INTO track_tag_edits(path, field, text_value, number_value)
+                 VALUES (?1, 'year', 'nineteen', NULL)",
+                ["m:\\music\\a.mp3"],
+            )
+        })
+        .expect_err("a numeric field refuses a text value");
+    assert!(
+        wrong_kind.to_string().contains("CHECK"),
+        "the rejection is the table's CHECK constraint: {wrong_kind}"
+    );
+    let wrong_field = upgraded
+        .with_connection(|conn| {
+            conn.execute(
+                "INSERT INTO track_tag_edits(path, field, text_value, number_value)
+                 VALUES (?1, 'mood', 'happy', NULL)",
+                ["m:\\music\\a.mp3"],
+            )
+        })
+        .expect_err("an unknown field is refused");
+    assert!(
+        wrong_field.to_string().contains("CHECK"),
+        "the rejection is the field's CHECK constraint: {wrong_field}"
+    );
+    let both_values = upgraded
+        .with_connection(|conn| {
+            conn.execute(
+                "INSERT INTO track_tag_edits(path, field, text_value, number_value)
+                 VALUES (?1, 'title', 'Song', 7)",
+                ["m:\\music\\a.mp3"],
+            )
+        })
+        .expect_err("a row refuses both value columns");
+    assert!(
+        both_values.to_string().contains("CHECK"),
+        "the rejection is the value-columns CHECK constraint: {both_values}"
+    );
+}
+
+/// The flagged review list joins the Library Track to its Passport, so an
+/// edited Track shows up under its new title.
+#[test]
+fn the_flagged_page_shows_the_edited_title() {
+    let (_dir, mut store, _changes_rx) = open_store();
+    let track = tag_edit_track("m:\\music\\edit.mp3", "Old Title", "Artist A", "Album A");
+    store
+        .apply_scan_batch(std::slice::from_ref(&track))
+        .expect("seed applies");
+
+    let facts = riff_persistence::fidelity::FidelityFacts {
+        codec: riff_persistence::fidelity::AudioCodec::Flac,
+        sample_rate: 44_100,
+        channels: 2,
+        bit_depth: Some(16),
+        bitrate_bps: None,
+        loudness_lufs: Some(-14.0),
+        true_peak_dbtp: Some(-1.0),
+        sample_peak_dbfs: Some(-1.0),
+        loudness_range_lu: Some(8.0),
+        plr_lu: Some(13.0),
+        clipped_samples: 0,
+        clipped_runs: 0,
+        bandwidth_hz: Some(20_000.0),
+        edge_db_per_octave: Some(6.0),
+        dead_zone_share: Some(0.1),
+        effective_bit_depth: Some(16),
+        expected_frames: Some(1_000),
+        decoded_frames: 1_000,
+        integrity: riff_persistence::fidelity::IntegrityOutcome::NoChecksum,
+    };
+    let row = riff_persistence::fidelity::TrackFidelity {
+        path: track.id.clone(),
+        analysis_version: riff_library::app::fidelity::FIDELITY_ANALYSIS_VERSION,
+        source_len: 4_096,
+        source_mtime_nanos: 42,
+        status: riff_persistence::fidelity::FidelityStatus::Ready,
+        error: None,
+        facts: Some(facts),
+        computed_at_nanos: 77,
+        finding_mask: 1,
+    };
+    store
+        .upsert_fidelity_batch(std::slice::from_ref(&row))
+        .expect("the fidelity row lands");
+
+    let before = store
+        .flagged_page(
+            riff_library::app::fidelity::FIDELITY_ANALYSIS_VERSION,
+            0,
+            10,
+        )
+        .expect("flagged page reads");
+    assert_eq!(before.len(), 1);
+    assert_eq!(before[0].track.metadata.title.as_deref(), Some("Old Title"));
+
+    let edit = TagEdit {
+        title: Some(TagChange::Set("Renamed".to_string())),
+        ..TagEdit::default()
+    };
+    store
+        .apply_tag_edit(&track.id, &edit, &ReplayGainTags::default())
+        .expect("edit applies");
+
+    let after = store
+        .flagged_page(
+            riff_library::app::fidelity::FIDELITY_ANALYSIS_VERSION,
+            0,
+            10,
+        )
+        .expect("flagged page reads");
+    assert_eq!(after.len(), 1);
+    assert_eq!(
+        after[0].track.metadata.title.as_deref(),
+        Some("Renamed"),
+        "the flagged row carries the edited title"
+    );
 }

@@ -55,11 +55,12 @@ use riff_persistence::store::{
     CustomSmartPlaylist, DEFAULT_LEFT_TOOL_ACTIVE, DEFAULT_LEFT_TOOL_ORDER,
     DEFAULT_RIGHT_TOOL_ACTIVE, FullScanSummary, LOST_GEMS_THRESHOLD, LibraryCounts,
     LibraryMutationStore, LibraryPathKind, LibraryPathRecord, LibraryQueryStore, Page,
-    PlaylistEntry, PlaylistStore, ReplayGainWrite, RuleTree, ScalarSettings, Settings,
-    SettingsStore, SmartPlaylistTree, SortDirection, StoreChanged, StoreGeneration,
-    StoreMigrations, TrackListOrder, VolumeIdentitySource, WatchState, library_path_id_for,
+    PlaylistEntry, PlaylistStore, RuleTree, ScalarSettings, Settings, SettingsStore,
+    SmartPlaylistTree, SortDirection, StoreChanged, StoreGeneration, StoreMigrations,
+    TagEditCommit, TrackListOrder, VolumeIdentitySource, WatchState, library_path_id_for,
 };
 use riff_persistence::sync::MutexExt;
+use riff_persistence::tag_edit::{ReplayGainTags, TagEdit, TagField, TagOverride, TagValue};
 use riff_persistence::track::{
     Album, Artist, GenreCount, SmartPlaylistKind, Track, TrackId, TrackMetadata,
 };
@@ -1559,7 +1560,7 @@ impl LibraryMutationStore for SqliteStore {
             SessionGeneration::Library,
             Result::is_ok,
             "failed to apply scan batch",
-            |conn| Self::apply_scan_batch_in_tx(conn, tracks),
+            |conn| Self::apply_scan_batch_with_overrides_in_tx(conn, tracks),
         )
     }
 
@@ -1686,20 +1687,22 @@ impl LibraryMutationStore for SqliteStore {
         )
     }
 
-    /// One immediate durable transaction for a tag edit: the metadata upsert
-    /// (history columns excluded) plus the album year/genre re-derivation and
-    /// orphan cleanup commit together or not at all. An edit that carries
-    /// `ReplayGain` writes the four facts in the same transaction.
-    fn apply_tag_refresh(
+    /// One immediate durable transaction for a tag edit: the override rows,
+    /// the sparse `ReplayGain` columns, the effective projection, and the
+    /// album year/genre re-derivation plus orphan cleanup commit together or
+    /// not at all. Unknown tracks and no-op edits write nothing and bump no
+    /// generation.
+    fn apply_tag_edit(
         &mut self,
-        track: &Track,
-        replaygain: ReplayGainWrite,
-    ) -> Result<(), StoreError> {
+        id: &TrackId,
+        edit: &TagEdit,
+        replaygain: &ReplayGainTags,
+    ) -> Result<TagEditCommit, StoreError> {
         self.mutate(
             SessionGeneration::Library,
-            Result::is_ok,
-            "failed to apply tag refresh",
-            |conn| Self::apply_tag_refresh_in_tx(conn, track, replaygain),
+            |result| matches!(result, Ok(TagEditCommit::Applied)),
+            "failed to apply tag edit",
+            |conn| Self::apply_tag_edit_in_tx(conn, id, edit, replaygain),
         )
     }
 
@@ -2303,74 +2306,6 @@ impl SqliteStore {
         Ok(())
     }
 
-    /// Tag-refresh body shared with the transaction wrapper above: upsert the
-    /// edited track (history columns excluded by the scan-batch upsert), write
-    /// the four `ReplayGain` facts when the edit carries them, then re-derive
-    /// year/genre for every affected album from its first-added remaining
-    /// track, and drop albums left empty plus artists left without albums so a
-    /// track moving between albums cannot leave phantoms behind.
-    fn apply_tag_refresh_in_tx(
-        conn: &Connection,
-        track: &Track,
-        replaygain: ReplayGainWrite,
-    ) -> rusqlite::Result<()> {
-        // Where the track lived before the edit, so the album it vacated is
-        // re-derived (or cleaned up) too.
-        let previous_keys: Option<(String, String)> = conn
-            .query_row(
-                "SELECT album_artist_key, album_title_key FROM tracks WHERE path = ?1",
-                [&track.id.0],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()?;
-
-        Self::apply_scan_batch_in_tx(conn, std::slice::from_ref(track))?;
-        if replaygain == ReplayGainWrite::Write {
-            Self::apply_replaygain_batch_in_tx(conn, std::slice::from_ref(track))?;
-        }
-
-        let new_key = (
-            track.metadata.display_album_artist().into_owned(),
-            track.metadata.display_album().into_owned(),
-        );
-        let mut affected: Vec<(String, String)> = Vec::with_capacity(2);
-        if let Some(old) = previous_keys
-            && old != new_key
-        {
-            affected.push(old);
-        }
-        affected.push(new_key);
-
-        for (album_artist, album_title) in affected {
-            // First-added remaining track drives the derivation; tracks
-            // without a date sort last so insertion order (rowid) decides.
-            let derived = conn
-                .query_row(
-                    "SELECT year, genre FROM tracks
-                     WHERE album_artist_key = ?1 AND album_title_key = ?2
-                     ORDER BY COALESCE(date_added_nanos, 9223372036854775807) ASC, rowid ASC
-                     LIMIT 1",
-                    rusqlite::params![album_artist, album_title],
-                    |row| {
-                        Ok((
-                            row.get::<_, Option<i64>>(0)?,
-                            row.get::<_, Option<String>>(1)?,
-                        ))
-                    },
-                )
-                .optional()?;
-            if let Some((year, genre)) = derived {
-                conn.execute(
-                    "UPDATE albums SET year = ?1, genre = ?2
-                     WHERE album_artist = ?3 AND title = ?4",
-                    rusqlite::params![year, genre, album_artist, album_title],
-                )?;
-            }
-        }
-
-        Self::delete_orphaned_parents(conn)
-    }
-
     /// The four `ReplayGain` facts of every Track, by path, in one prepared
     /// statement. Only the analysis columns move; everything a Track carries
     /// besides them stays as the Store holds it. Must run inside an open
@@ -2412,6 +2347,309 @@ impl SqliteStore {
             [],
         )?;
         Ok(())
+    }
+
+    /// The scan-batch body with the user's stored overrides merged into each
+    /// scanned track's effective metadata: the imported base goes to
+    /// `track_source_tags` and `tracks` receives the projection.
+    fn apply_scan_batch_with_overrides_in_tx(
+        conn: &Connection,
+        tracks: &[Track],
+    ) -> rusqlite::Result<usize> {
+        if tracks.is_empty() {
+            return Ok(0);
+        }
+        let paths: Vec<String> = tracks.iter().map(|track| track.id.0.clone()).collect();
+        let overrides = Self::load_overrides_in_tx(conn, &paths)?;
+        let mut affected_albums = Self::load_album_keys_in_tx(conn, &paths)?;
+        let effective: Vec<Track> = tracks
+            .iter()
+            .map(|track| {
+                let mut effective = track.clone();
+                if let Some(changes) = overrides.get(&track.id.0) {
+                    effective.metadata = track.metadata.with_overrides(changes);
+                }
+                effective
+            })
+            .collect();
+        let written = Self::apply_scan_batch_in_tx(conn, &effective)?;
+        Self::upsert_source_tags_in_tx(conn, tracks)?;
+        for track in &effective {
+            affected_albums.insert((
+                track.metadata.display_album_artist().into_owned(),
+                track.metadata.display_album().into_owned(),
+            ));
+        }
+        Self::refresh_albums_in_tx(conn, &affected_albums)?;
+        Ok(written)
+    }
+
+    /// Tag-edit body shared with the transaction wrapper above: write only the
+    /// overrides whose effective value actually moves, materialize the
+    /// effective row, and re-derive the albums the track left or joined.
+    fn apply_tag_edit_in_tx(
+        conn: &Connection,
+        id: &TrackId,
+        edit: &TagEdit,
+        replaygain: &ReplayGainTags,
+    ) -> rusqlite::Result<TagEditCommit> {
+        let current: Option<Track> = {
+            let mut stmt = conn.prepare_cached(TRACK_BY_PATH_SQL)?;
+            let mut rows = stmt.query_map([&id.0], track_from_row)?;
+            rows.next().transpose()?
+        };
+        let Some(current) = current else {
+            return Ok(TagEditCommit::TrackUnknown);
+        };
+        let previous_keys: Option<(String, String)> = conn
+            .query_row(
+                "SELECT album_artist_key, album_title_key FROM tracks WHERE path = ?1",
+                [&id.0],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+
+        let changed: Vec<TagOverride> = edit
+            .changes()
+            .into_iter()
+            .filter(|change| change.field.get(&current.metadata) != change.value)
+            .collect();
+        let rg_dirty = replaygain
+            .track_gain
+            .is_some_and(|value| current.metadata.replaygain_track_gain != Some(value))
+            || replaygain
+                .track_peak
+                .is_some_and(|value| current.metadata.replaygain_track_peak != Some(value))
+            || replaygain
+                .album_gain
+                .is_some_and(|value| current.metadata.replaygain_album_gain != Some(value))
+            || replaygain
+                .album_peak
+                .is_some_and(|value| current.metadata.replaygain_album_peak != Some(value));
+        if changed.is_empty() && !rg_dirty {
+            return Ok(TagEditCommit::Unchanged);
+        }
+
+        Self::ensure_source_row_in_tx(conn, &current)?;
+        {
+            let mut upsert = conn.prepare_cached(
+                "INSERT INTO track_tag_edits(path, field, text_value, number_value)
+                 VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(path, field) DO UPDATE SET
+                    text_value = excluded.text_value,
+                    number_value = excluded.number_value",
+            )?;
+            for change in &changed {
+                let (text_value, number_value): (Option<&str>, Option<i64>) = match &change.value {
+                    Some(TagValue::Text(text)) => (Some(text.as_str()), None),
+                    Some(TagValue::Number(number)) => (None, Some(i64::from(*number))),
+                    None => (None, None),
+                };
+                upsert.execute(rusqlite::params![
+                    id.0,
+                    change.field.id(),
+                    text_value,
+                    number_value
+                ])?;
+            }
+        }
+
+        let mut effective = current;
+        edit.apply_to(&mut effective.metadata);
+        replaygain.apply_to(&mut effective.metadata);
+        Self::apply_scan_batch_in_tx(conn, std::slice::from_ref(&effective))?;
+        if rg_dirty {
+            Self::apply_replaygain_batch_in_tx(conn, std::slice::from_ref(&effective))?;
+        }
+
+        let mut affected_albums = HashSet::new();
+        if let Some(old) = previous_keys {
+            affected_albums.insert(old);
+        }
+        affected_albums.insert((
+            effective.metadata.display_album_artist().into_owned(),
+            effective.metadata.display_album().into_owned(),
+        ));
+        Self::refresh_albums_in_tx(conn, &affected_albums)?;
+        Ok(TagEditCommit::Applied)
+    }
+
+    /// Every stored user override for `paths`, grouped by path. A row whose
+    /// field identifier this build does not know is a corrupt store and is
+    /// refused rather than skipped.
+    fn load_overrides_in_tx(
+        conn: &Connection,
+        paths: &[String],
+    ) -> rusqlite::Result<HashMap<String, Vec<TagOverride>>> {
+        let mut overrides: HashMap<String, Vec<TagOverride>> = HashMap::new();
+        for chunk in paths.chunks(500) {
+            let mut sql = String::from(
+                "SELECT path, field, text_value, number_value FROM track_tag_edits WHERE path IN (",
+            );
+            for index in 0..chunk.len() {
+                if index > 0 {
+                    sql.push(',');
+                }
+                sql.push('?');
+            }
+            sql.push(')');
+            let mut stmt = conn.prepare_cached(&sql)?;
+            let rows = stmt.query_map(
+                rusqlite::params_from_iter(chunk.iter().map(String::as_str)),
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, Option<String>>(2)?,
+                        row.get::<_, Option<i64>>(3)?,
+                    ))
+                },
+            )?;
+            for row in rows {
+                let (path, field_id, text_value, number_value) = row?;
+                let Some(field) = TagField::from_id(&field_id) else {
+                    return Err(rusqlite::Error::FromSqlConversionFailure(
+                        1,
+                        rusqlite::types::Type::Text,
+                        Box::new(StoreError::InvalidOperation(format!(
+                            "track_tag_edits row for `{path}` names unknown field `{field_id}`"
+                        ))),
+                    ));
+                };
+                let value = if field.is_numeric() {
+                    narrow_u32(number_value).map(TagValue::Number)
+                } else {
+                    text_value.map(TagValue::Text)
+                };
+                overrides
+                    .entry(path)
+                    .or_default()
+                    .push(TagOverride { field, value });
+            }
+        }
+        Ok(overrides)
+    }
+
+    /// The stored effective album keys of the existing rows among `paths`.
+    fn load_album_keys_in_tx(
+        conn: &Connection,
+        paths: &[String],
+    ) -> rusqlite::Result<HashSet<(String, String)>> {
+        let mut keys = HashSet::new();
+        for chunk in paths.chunks(500) {
+            let mut sql = String::from(
+                "SELECT album_artist_key, album_title_key FROM tracks WHERE path IN (",
+            );
+            for index in 0..chunk.len() {
+                if index > 0 {
+                    sql.push(',');
+                }
+                sql.push('?');
+            }
+            sql.push(')');
+            let mut stmt = conn.prepare_cached(&sql)?;
+            let rows = stmt.query_map(
+                rusqlite::params_from_iter(chunk.iter().map(String::as_str)),
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+            )?;
+            for row in rows {
+                keys.insert(row?);
+            }
+        }
+        Ok(keys)
+    }
+
+    /// Write each scanned track's imported base metadata into
+    /// `track_source_tags`.
+    fn upsert_source_tags_in_tx(conn: &Connection, tracks: &[Track]) -> rusqlite::Result<()> {
+        let mut upsert = conn.prepare_cached(
+            "INSERT INTO track_source_tags(
+                path, title, artist, album, album_artist,
+                track_number, disc_number, genre, year, composer, comment
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+             ON CONFLICT(path) DO UPDATE SET
+                title = excluded.title, artist = excluded.artist,
+                album = excluded.album, album_artist = excluded.album_artist,
+                track_number = excluded.track_number, disc_number = excluded.disc_number,
+                genre = excluded.genre, year = excluded.year,
+                composer = excluded.composer, comment = excluded.comment",
+        )?;
+        for track in tracks {
+            upsert.execute(rusqlite::params![
+                track.id.0,
+                track.metadata.title,
+                track.metadata.artist,
+                track.metadata.album,
+                track.metadata.album_artist,
+                track.metadata.track_number.map(i64::from),
+                track.metadata.disc_number.map(i64::from),
+                track.metadata.genre,
+                track.metadata.year.map(i64::from),
+                track.metadata.composer,
+                track.metadata.comment,
+            ])?;
+        }
+        Ok(())
+    }
+
+    /// Seed the base row for a Track that predates `track_source_tags` (a
+    /// raw-seeded legacy row) from its current effective metadata, so an
+    /// override always has a base to merge onto.
+    fn ensure_source_row_in_tx(conn: &Connection, track: &Track) -> rusqlite::Result<()> {
+        conn.execute(
+            "INSERT OR IGNORE INTO track_source_tags(
+                path, title, artist, album, album_artist,
+                track_number, disc_number, genre, year, composer, comment
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            rusqlite::params![
+                track.id.0,
+                track.metadata.title,
+                track.metadata.artist,
+                track.metadata.album,
+                track.metadata.album_artist,
+                track.metadata.track_number.map(i64::from),
+                track.metadata.disc_number.map(i64::from),
+                track.metadata.genre,
+                track.metadata.year.map(i64::from),
+                track.metadata.composer,
+                track.metadata.comment,
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Re-derive year/genre for every affected album from its first-added
+    /// remaining track, then drop albums left empty plus artists left without
+    /// albums so a track moving between albums cannot leave phantoms behind.
+    fn refresh_albums_in_tx(
+        conn: &Connection,
+        keys: &HashSet<(String, String)>,
+    ) -> rusqlite::Result<()> {
+        for (album_artist, album_title) in keys {
+            let derived = conn
+                .query_row(
+                    "SELECT year, genre FROM tracks
+                     WHERE album_artist_key = ?1 AND album_title_key = ?2
+                     ORDER BY COALESCE(date_added_nanos, 9223372036854775807) ASC, rowid ASC
+                     LIMIT 1",
+                    rusqlite::params![album_artist, album_title],
+                    |row| {
+                        Ok((
+                            row.get::<_, Option<i64>>(0)?,
+                            row.get::<_, Option<String>>(1)?,
+                        ))
+                    },
+                )
+                .optional()?;
+            if let Some((year, genre)) = derived {
+                conn.execute(
+                    "UPDATE albums SET year = ?1, genre = ?2
+                     WHERE album_artist = ?3 AND title = ?4",
+                    rusqlite::params![year, genre, album_artist, album_title],
+                )?;
+            }
+        }
+        Self::delete_orphaned_parents(conn)
     }
 }
 

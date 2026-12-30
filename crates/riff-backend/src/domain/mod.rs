@@ -9,6 +9,9 @@ pub use field_catalog::{
 };
 pub use playlist::{Playlist, PlaylistId};
 pub use riff_persistence::messages;
+pub use riff_persistence::tag_edit::{
+    ReplayGainTags, TagChange, TagEdit, TagField, TagOverride, TagValue,
+};
 pub use riff_playback::domain::{
     Continuation, PlaybackCommand, PlaybackPosition, PlaybackQueue, PlaybackState, PlaybackUpdate,
     RepeatMode, Trigger,

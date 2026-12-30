@@ -44,6 +44,7 @@ use riff_backend::app::views::{
     DuplicateCoverage, DuplicateFailureView, DuplicateGroupView, DuplicateScope,
 };
 use riff_backend::composition::AppRuntime;
+use riff_backend::domain::TrackId;
 use riff_backend::domain::messages::{CommonKey, Message};
 
 use crate::bridge::covers::{CoverArrival, CoverCache};
@@ -152,15 +153,15 @@ struct StageStamp {
     entity_desc: (bool, bool),
 }
 
-/// One in-flight tag batch: the files still awaiting an outcome, oldest
-/// first, the count saved so far, and the failures as `<path>: <reason>`.
+/// One in-flight tag batch: the tracks still awaiting an outcome, oldest
+/// first, the count saved so far, and the failures as `<track id>: <reason>`.
 /// Seeded by the editor's Save; drained here so the batch settles even when
 /// the inspector unmounts before the outcomes arrive. The saved target and
 /// total let the settle close only the editor session that submitted it and
 /// report the intermediate progress.
 #[derive(Default)]
 pub(crate) struct TagBatch {
-    pub(crate) pending: Vec<PathBuf>,
+    pub(crate) pending: Vec<TrackId>,
     pub(crate) saved: usize,
     pub(crate) failures: Vec<String>,
     /// The editor session that submitted the batch: its counter and target.
@@ -590,17 +591,14 @@ fn entity_desc_of(stage: &StageKind, (root, drill): (bool, bool)) -> bool {
     if stage.is_root_listing() { root } else { drill }
 }
 
-/// A failed outcome's file label: the path the request named, or a neutral
-/// label when the service answered with more outcomes than requests.
-fn path_label(path: Option<&PathBuf>) -> String {
-    path.map_or_else(
-        || tr(CommonKey::TagsUnknownFile),
-        |path| path.display().to_string(),
-    )
+/// A failed outcome's track label: the `TrackId` the request named, or a
+/// neutral label when the service answered with more outcomes than requests.
+fn path_label(id: Option<&TrackId>) -> String {
+    id.map_or_else(|| tr(CommonKey::TagsUnknownFile), |id| id.0.clone())
 }
 
 /// The editor's settled status: a bare save count, or the failures with
-/// their file names.
+/// their track ids.
 fn status_line(saved: usize, failures: &[String]) -> Message {
     if failures.is_empty() {
         return if saved == 1 {
@@ -1716,7 +1714,7 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
     }
     // 8d. The tag edit batch: the pump owns the drain, so closing the
     //     inspector before the outcomes arrive no longer strands the batch.
-    //     Only a live batch polls; each outcome is paired with the file its
+    //     Only a live batch polls; each outcome is paired with the track its
     //     request named, in submission order.
     if !cache.tag.pending.is_empty() {
         while let Some(tag_outcome) = rt.tag_edits.poll() {
@@ -1747,7 +1745,7 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
             if batch.failures.is_empty() {
                 let session = batch.session;
                 outcome.tag_close = batch.target.map(|target| (session, target));
-                let body = Message::plural(CommonKey::FileCount, batch.saved as u64);
+                let body = Message::plural(CommonKey::TrackCount, batch.saved as u64);
                 outcome.settled.push(ToastEvent {
                     severity: NoticeSeverity::Success,
                     title: CommonKey::TagsSavedTitle.into(),

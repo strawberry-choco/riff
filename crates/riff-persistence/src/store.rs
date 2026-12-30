@@ -10,6 +10,7 @@ use crate::fidelity::{FlaggedTrack, TrackFidelity};
 use crate::path_identity::PathIdentityPolicy;
 use crate::playlist::{Playlist, PlaylistId};
 use crate::rule::{RootBox, RuleBox, RuleChild, RuleValue};
+use crate::tag_edit::{ReplayGainTags, TagEdit};
 use crate::track::{Album, Artist, GenreCount, SmartPlaylistKind, Track, TrackId};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -910,20 +911,18 @@ impl CustomSmartPlaylist {
     }
 }
 
-/// Whether one Tag Edit's Store commit also writes the Track's `ReplayGain`
-/// facts.
-///
-/// `ReplayGain` values are analysis data: they enter the Store at first
-/// catalog from the file's tags, and afterwards move only through a
-/// measurement or an edit that carries them. A metadata-only edit therefore
-/// leaves them alone, so a snapshot resolved before a concurrent measurement
-/// can never write stale facts back.
+/// What one Tag Edit's Store commit did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ReplayGainWrite {
-    /// The edit carries no `ReplayGain` facts; leave the stored ones standing.
-    Keep,
-    /// Write the edited Track's four `ReplayGain` facts with the metadata.
-    Write,
+pub enum TagEditCommit {
+    /// The edit changed the effective metadata or the `ReplayGain` facts and
+    /// committed as one durable transaction.
+    Applied,
+    /// The edit named only values the Track already had; nothing was written
+    /// and no projection was invalidated.
+    Unchanged,
+    /// No Track with the request's id exists; nothing was written and no
+    /// projection was invalidated.
+    TrackUnknown,
 }
 
 /// Port for writing the Library collection section of the Application Store.
@@ -940,14 +939,17 @@ pub trait LibraryMutationStore {
     /// `last_played`, `date_added`) when a track already exists. Returns the
     /// number of tracks written.
     ///
+    /// The scanned metadata is the Track's imported base: it lands in
+    /// `track_source_tags`, while `tracks` receives the effective projection
+    /// (the base merged with the Track's stored user overrides), so a rescan
+    /// refreshes base tags without discarding user edits. Tag Edits are never
+    /// served by this method; they go through [`Self::apply_tag_edit`].
+    ///
     /// The file's four `ReplayGain` tags import into a **new** Track's row
     /// only: a stored analysis value is never refreshed by a rescan, so an
     /// external re-tag cannot overwrite a measurement. `ReplayGain` moves
     /// through [`Self::apply_replaygain_batch`] and a Tag Edit that carries
     /// it.
-    ///
-    /// Also serves single-track metadata persistence (e.g. a tag edit): the
-    /// same upsert semantics apply.
     fn apply_scan_batch(&mut self, tracks: &[Track]) -> Result<usize, StoreError>;
 
     /// Record one completed play for `id` as ONE immediate durable
@@ -968,21 +970,25 @@ pub trait LibraryMutationStore {
     /// (and invalidate no projections).
     fn set_track_favorite(&mut self, id: &TrackId, favorite: bool) -> Result<bool, StoreError>;
 
-    /// The targeted tag-edit refresh: upsert `track`'s metadata as ONE
-    /// immediate durable transaction without ever touching its play history
-    /// (`play_count`, `last_played`, `date_added`). Unlike a plain rescan,
-    /// this flow re-derives every affected album's year/genre from its
-    /// first-added remaining track and cleans up albums left empty (and
-    /// artists left with no albums) when the edit moves the track to another
-    /// album.
+    /// Apply one user Tag Edit (and its sparse `ReplayGain` facts, when it
+    /// carries any) as ONE immediate durable transaction: write the edit's
+    /// changed fields into `track_tag_edits` as user overrides, write the
+    /// sparse `ReplayGain` columns, and re-materialize the effective `tracks`
+    /// row plus its derived state (search text, album keys, parents, genre
+    /// counts) and the affected albums' year/genre/orphans. Play history and
+    /// favorite state are untouched.
     ///
-    /// The four `ReplayGain` facts move only for [`ReplayGainWrite::Write`];
-    /// [`ReplayGainWrite::Keep`] leaves the stored ones standing.
-    fn apply_tag_refresh(
+    /// An unknown Track answers [`TagEditCommit::TrackUnknown`] with no write
+    /// and no generation bump; an edit that changes no effective value answers
+    /// [`TagEditCommit::Unchanged`] with no write and no bump. Only
+    /// [`TagEditCommit::Applied`] bumps the Library generation and emits
+    /// [`StoreChanged::Library`].
+    fn apply_tag_edit(
         &mut self,
-        track: &Track,
-        replaygain: ReplayGainWrite,
-    ) -> Result<(), StoreError>;
+        id: &TrackId,
+        edit: &TagEdit,
+        replaygain: &ReplayGainTags,
+    ) -> Result<TagEditCommit, StoreError>;
 
     /// Write the four `ReplayGain` facts of every Track in `tracks` as ONE
     /// immediate durable transaction — the `ReplayGain` Pass's commit.

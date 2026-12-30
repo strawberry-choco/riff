@@ -10,7 +10,9 @@
 use riff_infra::audio::ChromaprintFingerprinter;
 use riff_infra::audio::fingerprinter::CURRENT_ALGORITHM_VERSION;
 use riff_infra::media::LoftyMetadataWriter;
-use riff_library::app::traits::{AudioFingerprinter, FingerprintOutcome, MetadataWriter, TagEdit};
+use riff_library::app::traits::{
+    AudioFingerprinter, FingerprintOutcome, MetadataWriter, TagChange, TagEdit,
+};
 
 /// Write a PCM WAV carrying `seconds` of a 440 Hz sine — long enough for the
 /// fingerprint engine to emit sub-fingerprints.
@@ -73,9 +75,9 @@ fn fingerprint_is_independent_of_missing_or_wrong_tags() {
         .write_tags(
             &path,
             &TagEdit {
-                title: Some("Wrong Title".to_string()),
-                artist: Some("Wrong Artist".to_string()),
-                album: Some("Wrong Album".to_string()),
+                title: Some(TagChange::Set("Wrong Title".to_string())),
+                artist: Some(TagChange::Set("Wrong Artist".to_string())),
+                album: Some(TagChange::Set("Wrong Album".to_string())),
                 ..TagEdit::default()
             },
         )

@@ -14,7 +14,7 @@ pub use ports::{
     AlwaysAvailable, AudioFingerprinter, AudioFormatInfo, CoverLoader, DecodedCover,
     FidelityAnalyzer, FidelityInspector, FidelitySourceStamps, FilesystemWatch, FingerprintOutcome,
     LoadMonitor, LoudnessAnalyzer, MetadataReader, MetadataWriter, NoopThreadQos, ReplayGainTags,
-    ReplayGainWriter, RequestedSize, RootAvailability, SourceStamp, Spectrogram, TagEdit,
-    ThreadQos, ThreadQosClass, TrackAnalysis, TrackFingerprint, TrackInspection, TrackLoudness,
-    VolumeObserver,
+    ReplayGainWriter, RequestedSize, RootAvailability, SourceStamp, Spectrogram, TagChange,
+    TagEdit, TagField, TagOverride, TagValue, ThreadQos, ThreadQosClass, TrackAnalysis,
+    TrackFingerprint, TrackInspection, TrackLoudness, VolumeObserver,
 };

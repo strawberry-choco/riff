@@ -34,8 +34,9 @@ use crate::playlist::{Playlist, PlaylistId};
 use crate::store::{
     CustomSmartPlaylist, FidelityCoverage, FidelityStamp, FidelityStore, FullScanSummary,
     LibraryCounts, LibraryMutationStore, LibraryQueryStore, Page, PlaylistEntry, PlaylistStore,
-    ReplayGainWrite, RuleTree, SmartPlaylistTree, SortDirection, StoreGeneration, TrackListOrder,
+    RuleTree, SmartPlaylistTree, SortDirection, StoreGeneration, TagEditCommit, TrackListOrder,
 };
+use crate::tag_edit::{ReplayGainTags, TagEdit};
 use crate::thumbnail::{EncodedThumbnail, ThumbnailBox, ThumbnailCache};
 use crate::track::{
     Album, Artist, GenreCount, METADATA_VERSION, SmartPlaylistKind, Track, TrackId, TrackMetadata,
@@ -477,12 +478,13 @@ impl LibraryMutationStore for StubLibraryMutationStore {
         Ok(false)
     }
 
-    fn apply_tag_refresh(
+    fn apply_tag_edit(
         &mut self,
-        _track: &Track,
-        _replaygain: ReplayGainWrite,
-    ) -> Result<(), StoreError> {
-        Ok(())
+        _id: &TrackId,
+        _edit: &TagEdit,
+        _replaygain: &ReplayGainTags,
+    ) -> Result<TagEditCommit, StoreError> {
+        Ok(TagEditCommit::Unchanged)
     }
 
     fn apply_replaygain_batch(&mut self, _tracks: &[Track]) -> Result<usize, StoreError> {
@@ -1385,12 +1387,13 @@ impl<T: LibraryMutationStore + ?Sized> LibraryMutationStore for Arc<Mutex<T>> {
         self.lock().unwrap().set_track_favorite(id, favorite)
     }
 
-    fn apply_tag_refresh(
+    fn apply_tag_edit(
         &mut self,
-        track: &Track,
-        replaygain: ReplayGainWrite,
-    ) -> Result<(), StoreError> {
-        self.lock().unwrap().apply_tag_refresh(track, replaygain)
+        id: &TrackId,
+        edit: &TagEdit,
+        replaygain: &ReplayGainTags,
+    ) -> Result<TagEditCommit, StoreError> {
+        self.lock().unwrap().apply_tag_edit(id, edit, replaygain)
     }
 
     fn apply_replaygain_batch(&mut self, tracks: &[Track]) -> Result<usize, StoreError> {

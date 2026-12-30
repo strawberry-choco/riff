@@ -3,7 +3,9 @@ use lofty::prelude::*;
 use lofty::read_from_path;
 use lofty::tag::{ItemKey, Tag, TagItem};
 use riff_library::app::errors::LibraryError;
-use riff_library::app::traits::{MetadataWriter, ReplayGainTags, ReplayGainWriter, TagEdit};
+use riff_library::app::traits::{
+    MetadataWriter, ReplayGainTags, ReplayGainWriter, TagChange, TagEdit,
+};
 use std::path::Path;
 
 /// [`MetadataWriter`] implementation backed by `lofty`.
@@ -82,8 +84,9 @@ fn writable_tag(tagged_file: &mut lofty::file::TaggedFile) -> &mut Tag {
 }
 
 impl MetadataWriter for LoftyMetadataWriter {
-    /// Write the `Some` fields of `edit` to the tags of the file at `path`;
-    /// `None` fields leave the existing tag values untouched.
+    /// Write the `Set` fields of `edit` to the tags of the file at `path`,
+    /// remove the `Clear` fields' tag items, and leave absent fields
+    /// untouched.
     fn write_tags(&self, path: &Path, edit: &TagEdit) -> Result<(), LibraryError> {
         let mut tagged_file = read_from_path(path)
             .map_err(|e| LibraryError::MetadataWrite(format!("failed to read file: {e}")))?;
@@ -93,44 +96,95 @@ impl MetadataWriter for LoftyMetadataWriter {
 
         // Accessor setters handle format-specific key mapping, replace any
         // same-key item, and preserve every other item in the tag.
-        if let Some(ref title) = edit.title {
-            tag.set_title(title.clone());
+        match &edit.title {
+            Some(TagChange::Set(title)) => tag.set_title(title.clone()),
+            Some(TagChange::Clear) => {
+                tag.remove_key(ItemKey::TrackTitle);
+            }
+            None => {}
         }
-        if let Some(ref artist) = edit.artist {
-            tag.set_artist(artist.clone());
+        match &edit.artist {
+            Some(TagChange::Set(artist)) => tag.set_artist(artist.clone()),
+            Some(TagChange::Clear) => {
+                tag.remove_key(ItemKey::TrackArtist);
+            }
+            None => {}
         }
-        if let Some(ref album) = edit.album {
-            tag.set_album(album.clone());
+        match &edit.album {
+            Some(TagChange::Set(album)) => tag.set_album(album.clone()),
+            Some(TagChange::Clear) => {
+                tag.remove_key(ItemKey::AlbumTitle);
+            }
+            None => {}
         }
-        if let Some(ref album_artist) = edit.album_artist {
+        match &edit.album_artist {
             // `Accessor` has no album-artist setter; write the keyed item
             // directly (replaces any same-key item, preserves the rest).
-            tag.insert_text(ItemKey::AlbumArtist, album_artist.clone());
+            Some(TagChange::Set(album_artist)) => {
+                tag.insert_text(ItemKey::AlbumArtist, album_artist.clone());
+            }
+            Some(TagChange::Clear) => {
+                tag.remove_key(ItemKey::AlbumArtist);
+            }
+            None => {}
         }
-        if let Some(track_number) = edit.track_number {
-            tag.set_track(track_number);
+        match edit.track_number {
+            Some(TagChange::Set(track_number)) => tag.set_track(track_number),
+            Some(TagChange::Clear) => {
+                tag.remove_key(ItemKey::TrackNumber);
+            }
+            None => {}
         }
-        if let Some(disc_number) = edit.disc_number {
+        match edit.disc_number {
             // No `Accessor` disc setter; write the keyed item directly —
             // the reader parses `DiscNumber` back through its text form.
-            tag.insert_text(ItemKey::DiscNumber, disc_number.to_string());
+            Some(TagChange::Set(disc_number)) => {
+                tag.insert_text(ItemKey::DiscNumber, disc_number.to_string());
+            }
+            Some(TagChange::Clear) => {
+                tag.remove_key(ItemKey::DiscNumber);
+            }
+            None => {}
         }
-        if let Some(ref genre) = edit.genre {
-            tag.set_genre(genre.clone());
+        match &edit.genre {
+            Some(TagChange::Set(genre)) => tag.set_genre(genre.clone()),
+            Some(TagChange::Clear) => {
+                tag.remove_key(ItemKey::Genre);
+            }
+            None => {}
         }
-        if let Some(year) = edit.year {
+        match edit.year {
             // `Accessor::set_year` was removed in lofty 0.25; write the keyed
             // item directly (replaces any same-key item, preserves the rest).
             // `RecordingDate` is what the old setter mapped to per format
             // (RIFF `ICRD`, ID3v2 `TDRC`, Vorbis `DATE`) — a bare `Year`
             // item has no RIFF INFO key and would be dropped on save.
-            tag.insert_text(ItemKey::RecordingDate, year.to_string());
+            Some(TagChange::Set(year)) => {
+                tag.insert_text(ItemKey::RecordingDate, year.to_string());
+            }
+            Some(TagChange::Clear) => {
+                tag.remove_key(ItemKey::RecordingDate);
+                tag.remove_key(ItemKey::Year);
+            }
+            None => {}
         }
-        if let Some(ref composer) = edit.composer {
-            tag.insert_text(ItemKey::Composer, composer.clone());
+        match &edit.composer {
+            Some(TagChange::Set(composer)) => {
+                tag.insert_text(ItemKey::Composer, composer.clone());
+            }
+            Some(TagChange::Clear) => {
+                tag.remove_key(ItemKey::Composer);
+            }
+            None => {}
         }
-        if let Some(ref comment) = edit.comment {
-            tag.insert_text(ItemKey::Comment, comment.clone());
+        match &edit.comment {
+            Some(TagChange::Set(comment)) => {
+                tag.insert_text(ItemKey::Comment, comment.clone());
+            }
+            Some(TagChange::Clear) => {
+                tag.remove_key(ItemKey::Comment);
+            }
+            None => {}
         }
         // `ReplayGain` is deliberately absent here: `TagEdit` has no gain
         // field, so a Metadata save can neither set nor clear the file's own

@@ -8,6 +8,9 @@ use crate::domain::TrackId;
 use crate::domain::load::LoadSample;
 use crate::domain::volume::{VolumeChangeEvent, VolumeSnapshot};
 use riff_persistence::fidelity::{FidelityFacts, FidelityStatus};
+pub use riff_persistence::tag_edit::{
+    ReplayGainTags, TagChange, TagEdit, TagField, TagOverride, TagValue,
+};
 use riff_persistence::thumbnail::EncodedThumbnail;
 use riff_persistence::track::CoverSource;
 use std::time::Duration;
@@ -86,113 +89,15 @@ pub trait MetadataReader: Send + Sync {
     fn read_cover_source(&self, path: &std::path::Path) -> Result<CoverSource, LibraryError>;
 }
 
-/// A requested edit to a track's metadata tags.
-///
-/// Pure application-layer DTO: only `Some` fields are written, `None` fields
-/// leave the existing tag value untouched. Contains no infrastructure types.
-///
-/// `ReplayGain` is deliberately not an editable field here: the [`TagEdit`]
-/// DTO stays closed, and `ReplayGain` travels its own port path. Both that
-/// path's writes are Store-only — the `ReplayGain` Pass commits measured
-/// facts and the Inline Tag Editor's `ReplayGain` rows commit edited ones —
-/// while [`ReplayGainWriter`] is the explicit Tag Export's path and neither
-/// calls it.
-#[derive(Debug, Clone, Default)]
-pub struct TagEdit {
-    pub title: Option<String>,
-    pub artist: Option<String>,
-    pub album: Option<String>,
-    pub album_artist: Option<String>,
-    pub track_number: Option<u32>,
-    pub disc_number: Option<u32>,
-    pub genre: Option<String>,
-    pub year: Option<u32>,
-    pub composer: Option<String>,
-    pub comment: Option<String>,
-}
-
-impl TagEdit {
-    /// Whether this edit would change anything.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.title.is_none()
-            && self.artist.is_none()
-            && self.album.is_none()
-            && self.album_artist.is_none()
-            && self.track_number.is_none()
-            && self.disc_number.is_none()
-            && self.genre.is_none()
-            && self.year.is_none()
-            && self.composer.is_none()
-            && self.comment.is_none()
-    }
-}
-
-/// Trait for metadata (tag) writers (implemented by infrastructure).
+/// Trait for metadata (tag) writers (implemented by infrastructure): the
+/// explicit Tag Export's path (ADR 0024). No Tag Edit calls it — a user edit
+/// is a Store-only change materialized from the imported base tags and the
+/// user's overrides.
 pub trait MetadataWriter: Send {
-    /// Write the given edit to the file at `path`.
+    /// Write the given edit to the file at `path`: a `Set` field writes its
+    /// tag, a `Clear` removes it, and an absent field leaves the file
+    /// untouched.
     fn write_tags(&self, path: &std::path::Path, edit: &TagEdit) -> Result<(), LibraryError>;
-}
-
-/// The Store's four `ReplayGain` facts, as one write carries them: gains in
-/// dB, peaks as linear ratios. Only `Some` fields move; `None` fields leave
-/// the stored value untouched — a write never clears a value it was not
-/// asked to set.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub struct ReplayGainTags {
-    pub track_gain: Option<f32>,
-    pub track_peak: Option<f32>,
-    pub album_gain: Option<f32>,
-    pub album_peak: Option<f32>,
-}
-
-impl ReplayGainTags {
-    /// A write of just a Track's own measured pair.
-    #[must_use]
-    pub fn track_pair(gain: f32, peak: f32) -> Self {
-        Self {
-            track_gain: Some(gain),
-            track_peak: Some(peak),
-            ..Self::default()
-        }
-    }
-
-    /// A write of just an Album's shared pair.
-    #[must_use]
-    pub fn album_pair(gain: f32, peak: f32) -> Self {
-        Self {
-            album_gain: Some(gain),
-            album_peak: Some(peak),
-            ..Self::default()
-        }
-    }
-
-    /// Whether this write would change anything.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.track_gain.is_none()
-            && self.track_peak.is_none()
-            && self.album_gain.is_none()
-            && self.album_peak.is_none()
-    }
-
-    /// Apply these facts to a Track's stored metadata: only the fields this
-    /// write carries move, and a field it does not carry never clears what is
-    /// there. There is no file mirror — the Store commit is the write.
-    pub fn apply_to(&self, metadata: &mut TrackMetadata) {
-        if let Some(gain) = self.track_gain {
-            metadata.replaygain_track_gain = Some(gain);
-        }
-        if let Some(peak) = self.track_peak {
-            metadata.replaygain_track_peak = Some(peak);
-        }
-        if let Some(gain) = self.album_gain {
-            metadata.replaygain_album_gain = Some(gain);
-        }
-        if let Some(peak) = self.album_peak {
-            metadata.replaygain_album_peak = Some(peak);
-        }
-    }
 }
 
 /// Trait for `ReplayGain` tag writers (implemented by infrastructure): the
@@ -513,41 +418,3 @@ pub struct DecodedCover {
 }
 
 use crate::domain::TrackMetadata;
-
-impl TagEdit {
-    /// Apply only the `Some` fields of this edit to `metadata`, leaving every
-    /// other field untouched. Used to refresh the Store facts after a
-    /// successful write to the (source-of-truth) file tags.
-    pub fn apply_to(&self, metadata: &mut TrackMetadata) {
-        if let Some(ref title) = self.title {
-            metadata.title = Some(title.clone());
-        }
-        if let Some(ref artist) = self.artist {
-            metadata.artist = Some(artist.clone());
-        }
-        if let Some(ref album) = self.album {
-            metadata.album = Some(album.clone());
-        }
-        if let Some(ref album_artist) = self.album_artist {
-            metadata.album_artist = Some(album_artist.clone());
-        }
-        if let Some(track_number) = self.track_number {
-            metadata.track_number = Some(track_number);
-        }
-        if let Some(disc_number) = self.disc_number {
-            metadata.disc_number = Some(disc_number);
-        }
-        if let Some(ref genre) = self.genre {
-            metadata.genre = Some(genre.clone());
-        }
-        if let Some(year) = self.year {
-            metadata.year = Some(year);
-        }
-        if let Some(ref composer) = self.composer {
-            metadata.composer = Some(composer.clone());
-        }
-        if let Some(ref comment) = self.comment {
-            metadata.comment = Some(comment.clone());
-        }
-    }
-}

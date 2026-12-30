@@ -75,13 +75,13 @@ fn test_lofty_writer_full_edit_lands_on_disk_and_reads_back() {
     write_minimal_wav(&path);
 
     let edit = TagEdit {
-        title: Some("Kind of Blue".to_string()),
-        artist: Some("Miles Davis".to_string()),
-        album: Some("Kind of Blue (Legacy Edition)".to_string()),
-        album_artist: Some("Miles Davis Sextet".to_string()),
-        genre: Some("Jazz".to_string()),
-        year: Some(1959),
-        track_number: Some(1),
+        title: Some(TagChange::Set("Kind of Blue".to_string())),
+        artist: Some(TagChange::Set("Miles Davis".to_string())),
+        album: Some(TagChange::Set("Kind of Blue (Legacy Edition)".to_string())),
+        album_artist: Some(TagChange::Set("Miles Davis Sextet".to_string())),
+        genre: Some(TagChange::Set("Jazz".to_string())),
+        year: Some(TagChange::Set(1959)),
+        track_number: Some(TagChange::Set(1)),
         ..Default::default()
     };
     LoftyMetadataWriter::new()
@@ -249,13 +249,13 @@ fn test_lofty_writer_partial_edit_preserves_untouched_tags_on_disk() {
         .write_tags(
             &path,
             &TagEdit {
-                title: Some("Flamenco Sketches".to_string()),
-                artist: Some("Miles Davis".to_string()),
-                album: Some("Kind of Blue".to_string()),
+                title: Some(TagChange::Set("Flamenco Sketches".to_string())),
+                artist: Some(TagChange::Set("Miles Davis".to_string())),
+                album: Some(TagChange::Set("Kind of Blue".to_string())),
                 album_artist: None,
-                genre: Some("Jazz".to_string()),
-                year: Some(1959),
-                track_number: Some(5),
+                genre: Some(TagChange::Set("Jazz".to_string())),
+                year: Some(TagChange::Set(1959)),
+                track_number: Some(TagChange::Set(5)),
                 ..Default::default()
             },
         )
@@ -266,7 +266,7 @@ fn test_lofty_writer_partial_edit_preserves_untouched_tags_on_disk() {
         .write_tags(
             &path,
             &TagEdit {
-                title: Some("So What".to_string()),
+                title: Some(TagChange::Set("So What".to_string())),
                 ..Default::default()
             },
         )
@@ -283,6 +283,52 @@ fn test_lofty_writer_partial_edit_preserves_untouched_tags_on_disk() {
 }
 
 #[test]
+fn test_lofty_writer_clear_removes_only_the_named_tags() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("song.wav");
+    write_minimal_wav(&path);
+    let writer = LoftyMetadataWriter::new();
+
+    writer
+        .write_tags(
+            &path,
+            &TagEdit {
+                title: Some(TagChange::Set("Old Title".to_string())),
+                artist: Some(TagChange::Set("Miles Davis".to_string())),
+                album: Some(TagChange::Set("Old Album".to_string())),
+                genre: Some(TagChange::Set("Jazz".to_string())),
+                year: Some(TagChange::Set(1959)),
+                composer: Some(TagChange::Set("Bill Evans".to_string())),
+                comment: Some(TagChange::Set("take 1".to_string())),
+                ..Default::default()
+            },
+        )
+        .expect("initial tag write must succeed");
+
+    writer
+        .write_tags(
+            &path,
+            &TagEdit {
+                title: Some(TagChange::Clear),
+                year: Some(TagChange::Clear),
+                comment: Some(TagChange::Clear),
+                album: Some(TagChange::Set("New Album".to_string())),
+                ..Default::default()
+            },
+        )
+        .expect("clear write must succeed");
+
+    let metadata = LoftyMetadataReader::new().read_metadata(&path).unwrap();
+    assert_eq!(metadata.title, None, "cleared title is removed");
+    assert_eq!(metadata.year, None, "cleared year is removed");
+    assert_eq!(metadata.comment, None, "cleared comment is removed");
+    assert_eq!(metadata.album.as_deref(), Some("New Album"));
+    assert_eq!(metadata.artist.as_deref(), Some("Miles Davis"));
+    assert_eq!(metadata.genre.as_deref(), Some("Jazz"));
+    assert_eq!(metadata.composer.as_deref(), Some("Bill Evans"));
+}
+
+#[test]
 fn test_lofty_writer_extended_fields_round_trip() {
     // The tag-edit DTO's non-textual fields (disc number, composer, comment)
     // must every one reach the file tags and read back through the real
@@ -294,10 +340,10 @@ fn test_lofty_writer_extended_fields_round_trip() {
     write_minimal_wav(&path);
 
     let edit = TagEdit {
-        title: Some("Blue in Green".to_string()),
-        disc_number: Some(2),
-        composer: Some("Bill Evans".to_string()),
-        comment: Some("take 3".to_string()),
+        title: Some(TagChange::Set("Blue in Green".to_string())),
+        disc_number: Some(TagChange::Set(2)),
+        composer: Some(TagChange::Set("Bill Evans".to_string())),
+        comment: Some(TagChange::Set("take 3".to_string())),
         ..Default::default()
     };
     LoftyMetadataWriter::new()
@@ -423,7 +469,7 @@ fn test_writer_neither_writes_nor_clobbers_replaygain_tags() {
         .write_tags(
             &path,
             &TagEdit {
-                title: Some("Renamed".to_string()),
+                title: Some(TagChange::Set("Renamed".to_string())),
                 ..Default::default()
             },
         )
@@ -524,7 +570,7 @@ fn test_lofty_writer_unsupported_file_returns_graceful_error() {
     let result = LoftyMetadataWriter::new().write_tags(
         &path,
         &TagEdit {
-            title: Some("Nope".to_string()),
+            title: Some(TagChange::Set("Nope".to_string())),
             ..Default::default()
         },
     );

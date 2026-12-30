@@ -10,6 +10,7 @@ mod tests {
     use riff_backend::app::playlist_manager;
     use riff_backend::app::state::AppearanceMode;
     use riff_backend::app::traits::{MetadataWriter, TagEdit};
+    use riff_backend::domain::TagChange;
     use riff_library::app::errors::LibraryError;
     use riff_library::app::traits::{AudioFormatInfo, MetadataReader};
     use std::collections::HashMap;
@@ -704,8 +705,8 @@ mod tests {
         let writer = MockMetadataWriter::recording();
         let path = PathBuf::from("music/artist/album/song.flac");
         let edit = TagEdit {
-            title: Some("New Title".to_string()),
-            year: Some(1999),
+            title: Some(TagChange::Set("New Title".to_string())),
+            year: Some(TagChange::Set(1999)),
             ..Default::default()
         };
 
@@ -714,8 +715,11 @@ mod tests {
         let recorded = writer.recorded();
         assert_eq!(recorded.len(), 1);
         assert_eq!(recorded[0].0, path);
-        assert_eq!(recorded[0].1.title.as_deref(), Some("New Title"));
-        assert_eq!(recorded[0].1.year, Some(1999));
+        assert_eq!(
+            recorded[0].1.title,
+            Some(TagChange::Set("New Title".to_string()))
+        );
+        assert_eq!(recorded[0].1.year, Some(TagChange::Set(1999)));
         // Unset fields stay `None` (partial-edit contract).
         assert!(recorded[0].1.artist.is_none());
         assert!(recorded[0].1.track_number.is_none());
@@ -756,15 +760,15 @@ mod tests {
             ..Default::default()
         };
         let edit = TagEdit {
-            title: Some("New Title".to_string()),
-            year: Some(2020),
-            track_number: Some(7),
+            title: Some(TagChange::Set("New Title".to_string())),
+            year: Some(TagChange::Set(2020)),
+            track_number: Some(TagChange::Set(7)),
             ..Default::default()
         };
 
         edit.apply_to(&mut metadata);
 
-        // `Some` fields overwrite...
+        // `Set` fields overwrite...
         assert_eq!(metadata.title.as_deref(), Some("New Title"));
         assert_eq!(metadata.year, Some(2020));
         assert_eq!(metadata.track_number, Some(7));
@@ -4859,16 +4863,14 @@ mod audio_engine_tests {
 // what prove the substitutes were driven.
 mod tag_edit_service_tests {
     use super::*;
-    use crate::mocks::{MockLibraryMutationStore, MockLibraryQueryStore, MockMetadataWriter};
-    use riff_backend::app::store::ReplayGainWrite;
+    use crate::mocks::{MockLibraryMutationStore, MockLibraryQueryStore};
     use riff_backend::app::tag_edit_service::{
         TagEditOutcome, TagEditRequest, TagEditService, TagEdits,
     };
     use riff_backend::app::traits::TagEdit;
     use riff_backend::domain::messages::{CommonKey, DetailMessage};
-    use riff_library::app::traits::ReplayGainTags;
+    use riff_backend::domain::{ReplayGainTags, TagChange};
     use std::collections::HashMap;
-    use std::path::PathBuf;
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
 
@@ -4879,7 +4881,6 @@ mod tag_edit_service_tests {
     /// Ports under test plus the front-end handle to drive them with.
     struct Harness {
         service: TagEditService,
-        writer: Arc<Mutex<MockMetadataWriter>>,
         queries: Arc<Mutex<MockLibraryQueryStore>>,
         mutations: MockLibraryMutationStore,
     }
@@ -4888,25 +4889,17 @@ mod tag_edit_service_tests {
     /// blocking worker on its own thread, exactly like the composition root
     /// will (ADR 0006). Dropping `Harness.service` ends the thread.
     fn spawn_service(
-        writer: MockMetadataWriter,
         library: HashMap<TrackId, Track>,
         mutations: MockLibraryMutationStore,
     ) -> Harness {
-        let writer = Arc::new(Mutex::new(writer));
         let queries = Arc::new(Mutex::new(MockLibraryQueryStore {
             library,
             ..Default::default()
         }));
-        let (service, worker) = TagEditService::new(
-            Box::new(Arc::clone(&writer)),
-            Box::new(Arc::clone(&queries)),
-            Box::new(mutations.clone()),
-            inert_stop_flag(),
-        );
+        let (service, worker) = TagEditService::new(Box::new(mutations.clone()), inert_stop_flag());
         std::thread::spawn(move || worker.run());
         Harness {
             service,
-            writer,
             queries,
             mutations,
         }
@@ -4940,148 +4933,133 @@ mod tag_edit_service_tests {
     /// An edit that only renames the title.
     fn title_edit(new_title: &str) -> TagEdit {
         TagEdit {
-            title: Some(new_title.to_string()),
+            title: Some(TagChange::Set(new_title.to_string())),
             ..Default::default()
         }
     }
 
     #[test]
-    fn test_replaygain_edit_commits_the_values_without_touching_the_file() {
+    fn test_tag_edit_success_records_the_edit_and_reports_saved() {
         let track = stored_track();
+        let track_id = track.id.clone();
         let h = spawn_service(
-            MockMetadataWriter::recording(),
             HashMap::from([(track.id.clone(), track)]),
             MockLibraryMutationStore::new(),
         );
 
-        let path = PathBuf::from("/music/t1.mp3");
+        let edit = TagEdit {
+            title: Some(TagChange::Set("New Title".to_string())),
+            year: Some(TagChange::Clear),
+            ..Default::default()
+        };
         h.service.submit(TagEditRequest {
-            track_id: TrackId::from_path(&path),
-            path: path.clone(),
-            edit: TagEdit::default(),
-            replaygain: ReplayGainTags {
-                track_gain: Some(-6.54),
-                track_peak: Some(0.98),
-                album_gain: Some(-7.12),
-                album_peak: Some(0.81),
-            },
+            track_id: track_id.clone(),
+            edit: edit.clone(),
+            replaygain: ReplayGainTags::default(),
         });
 
-        let outcome = poll_outcome(&h.service);
-        assert_eq!(outcome, Some(TagEditOutcome::Saved));
+        assert_eq!(poll_outcome(&h.service), Some(TagEditOutcome::Saved));
 
-        // ReplayGain is a Store fact: the metadata write path saw nothing,
-        // and the tag refresh carried the Write flag with the four values.
+        let recorded = h.mutations.tag_edits();
+        assert_eq!(recorded.len(), 1, "exactly one store commit");
+        assert_eq!(recorded[0].0, track_id);
+        assert_eq!(recorded[0].1, edit);
+        assert_eq!(recorded[0].2, ReplayGainTags::default());
         assert!(
-            h.writer.lock().unwrap().recorded().is_empty(),
-            "a ReplayGain edit never writes the file"
+            h.queries.lock().unwrap().get_track_calls().is_empty(),
+            "the store-only edit never resolves the Track first"
         );
-        assert_eq!(
-            h.mutations.refreshed_replaygain(),
-            vec![ReplayGainWrite::Write]
-        );
-        let committed = h.mutations.refreshed();
-        assert_eq!(committed.len(), 1);
-        assert_eq!(committed[0].metadata.replaygain_track_gain, Some(-6.54));
-        assert_eq!(committed[0].metadata.replaygain_album_peak, Some(0.81));
     }
 
     #[test]
-    fn test_tag_edit_success_reports_saved_and_commits_edited_track() {
+    fn test_replaygain_only_edit_passes_sparse_facts_and_saves() {
         let track = stored_track();
+        let track_id = track.id.clone();
         let h = spawn_service(
-            MockMetadataWriter::recording(),
             HashMap::from([(track.id.clone(), track)]),
             MockLibraryMutationStore::new(),
         );
+        let replaygain = ReplayGainTags {
+            track_gain: Some(-6.54),
+            track_peak: Some(0.98),
+            album_gain: Some(-7.12),
+            album_peak: Some(0.81),
+        };
 
-        let path = PathBuf::from("/music/t1.mp3");
         h.service.submit(TagEditRequest {
-            track_id: TrackId::from_path(&path),
-            path: path.clone(),
-            edit: title_edit("New Title"),
-            replaygain: Default::default(),
+            track_id: track_id.clone(),
+            edit: TagEdit::default(),
+            replaygain,
         });
 
-        let outcome = poll_outcome(&h.service);
-        assert_eq!(outcome, Some(TagEditOutcome::Saved));
-
-        // The file write reached the Metadata Writer port with path + edit.
-        let writes = h.writer.lock().unwrap().recorded();
-        assert_eq!(writes.len(), 1, "exactly one file write");
-        assert_eq!(writes[0].0, path);
-        assert_eq!(writes[0].1.title.as_deref(), Some("New Title"));
-
-        // The store commit received a Track whose metadata carries the
-        // applied edit; untouched fields stay as resolved from the store.
-        let refreshed = h.mutations.refreshed();
-        assert_eq!(refreshed.len(), 1, "exactly one tag refresh commit");
-        assert_eq!(
-            h.mutations.refreshed_replaygain(),
-            vec![ReplayGainWrite::Keep],
-            "a metadata-only edit leaves the stored ReplayGain facts alone"
-        );
-        assert_eq!(refreshed[0].metadata.title.as_deref(), Some("New Title"));
-        assert_eq!(refreshed[0].metadata.artist.as_deref(), Some("Artist"));
-        assert_eq!(refreshed[0].metadata.album.as_deref(), Some("Album"));
+        assert_eq!(poll_outcome(&h.service), Some(TagEditOutcome::Saved));
+        let recorded = h.mutations.tag_edits();
+        assert_eq!(recorded.len(), 1);
+        assert_eq!(recorded[0].1, TagEdit::default());
+        assert_eq!(recorded[0].2, replaygain);
     }
 
     #[test]
-    fn test_tag_edit_writer_failure_fails_without_store_interaction() {
+    fn test_empty_edit_reaches_the_store_and_saves() {
         let track = stored_track();
+        let track_id = track.id.clone();
         let h = spawn_service(
-            MockMetadataWriter::failing(),
             HashMap::from([(track.id.clone(), track)]),
             MockLibraryMutationStore::new(),
         );
 
-        let path = PathBuf::from("/music/t1.mp3");
         h.service.submit(TagEditRequest {
-            track_id: TrackId::from_path(&path),
-            path,
+            track_id: track_id.clone(),
+            edit: TagEdit::default(),
+            replaygain: ReplayGainTags::default(),
+        });
+
+        assert_eq!(poll_outcome(&h.service), Some(TagEditOutcome::Saved));
+        let recorded = h.mutations.tag_edits();
+        assert_eq!(recorded.len(), 1);
+        assert_eq!(recorded[0].1, TagEdit::default());
+    }
+
+    #[test]
+    fn test_tag_edit_store_failure_reports_failed_invalid_operation() {
+        let track = stored_track();
+        let h = spawn_service(
+            HashMap::from([(track.id.clone(), track)]),
+            MockLibraryMutationStore::failing_tag_edit(),
+        );
+
+        h.service.submit(TagEditRequest {
+            track_id: stored_track().id,
             edit: title_edit("New Title"),
             replaygain: Default::default(),
         });
 
         match poll_outcome(&h.service) {
             Some(TagEditOutcome::Failed { message }) => {
-                assert_eq!(message.key, CommonKey::MetadataWriteError.into());
+                assert_eq!(message.key, CommonKey::InvalidOperation.into());
                 assert!(
-                    message.detail.contains("permission denied"),
+                    message.detail.contains("mock tag edit failure"),
                     "unexpected failure detail: {}",
                     message.detail
                 );
             }
             other => panic!("expected Failed with a keyed message, got {other:?}"),
         }
-
-        // A failed file write must not touch the store at all: no resolve,
-        // no commit.
         assert!(
-            h.queries.lock().unwrap().get_track_calls().is_empty(),
-            "the store was queried despite the write failing"
-        );
-        assert!(
-            h.mutations.refreshed().is_empty(),
-            "the store was committed despite the write failing"
+            h.mutations.tag_edits().is_empty(),
+            "a failed commit records nothing"
         );
     }
 
     #[test]
-    fn test_tag_edit_vanished_track_fails_without_commit() {
-        // Empty library: the track was removed from the store mid-edit, so
-        // the resolve comes back empty even though the file write succeeded.
+    fn test_tag_edit_unknown_track_reports_track_no_longer_in_library() {
         let h = spawn_service(
-            MockMetadataWriter::recording(),
             HashMap::new(),
-            MockLibraryMutationStore::new(),
+            MockLibraryMutationStore::track_unknown_tag_edit(),
         );
 
-        let path = PathBuf::from("/music/t1.mp3");
-        let track_id = TrackId::from_path(&path);
         h.service.submit(TagEditRequest {
-            track_id: track_id.clone(),
-            path,
+            track_id: stored_track().id,
             edit: title_edit("New Title"),
             replaygain: Default::default(),
         });
@@ -5093,137 +5071,46 @@ mod tag_edit_service_tests {
             }),
             "the detail-less key for an unknown track"
         );
-
-        // The file write happened and the store WAS consulted, but nothing
-        // was persisted for a track the store no longer knows.
-        assert_eq!(h.writer.lock().unwrap().recorded().len(), 1);
-        assert_eq!(h.queries.lock().unwrap().get_track_calls(), vec![track_id]);
         assert!(
-            h.mutations.refreshed().is_empty(),
-            "the store was committed for a vanished track"
-        );
-    }
-
-    #[test]
-    fn test_tag_edit_commit_failure_fails_despite_successful_write() {
-        // The file write succeeds and the track resolves, but the store
-        // commit fails: the combined outcome must be a failure, never a
-        // silent success (spec testing decisions).
-        let track = stored_track();
-        let mutations = MockLibraryMutationStore::failing_refresh();
-        let h = spawn_service(
-            MockMetadataWriter::recording(),
-            HashMap::from([(track.id.clone(), track)]),
-            mutations,
-        );
-
-        let path = PathBuf::from("/music/t1.mp3");
-        h.service.submit(TagEditRequest {
-            track_id: TrackId::from_path(&path),
-            path,
-            edit: title_edit("New Title"),
-            replaygain: Default::default(),
-        });
-
-        match poll_outcome(&h.service) {
-            Some(TagEditOutcome::Failed { message }) => {
-                assert_eq!(message.key, CommonKey::InvalidOperation.into());
-                assert!(
-                    message.detail.contains("mock tag refresh failure"),
-                    "unexpected failure detail: {}",
-                    message.detail
-                );
-            }
-            other => panic!("expected Failed despite successful file write, got {other:?}"),
-        }
-
-        // The file write DID happen (it succeeded); only the commit failed.
-        assert_eq!(h.writer.lock().unwrap().recorded().len(), 1);
-    }
-
-    #[test]
-    fn test_tag_edit_preserves_play_history_in_committed_track() {
-        // The Track handed to the commit must be the store's fresh copy with
-        // only metadata edited: play history (play_count, last_played,
-        // date_added) survives so Most Played-style smart playlists keep
-        // working (spec user story 5).
-        let mut track = stored_track();
-        track.play_count = 7;
-        track.last_played = Some(std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1_000));
-        track.date_added = Some(std::time::SystemTime::UNIX_EPOCH);
-        let h = spawn_service(
-            MockMetadataWriter::recording(),
-            HashMap::from([(track.id.clone(), track)]),
-            MockLibraryMutationStore::new(),
-        );
-
-        let path = PathBuf::from("/music/t1.mp3");
-        h.service.submit(TagEditRequest {
-            track_id: TrackId::from_path(&path),
-            path,
-            edit: title_edit("New Title"),
-            replaygain: Default::default(),
-        });
-
-        assert_eq!(poll_outcome(&h.service), Some(TagEditOutcome::Saved));
-
-        let refreshed = h.mutations.refreshed();
-        assert_eq!(refreshed.len(), 1, "exactly one tag refresh commit");
-        let committed = &refreshed[0];
-        assert_eq!(committed.metadata.title.as_deref(), Some("New Title"));
-        assert_eq!(committed.play_count, 7, "play_count must survive the edit");
-        assert_eq!(
-            committed.last_played,
-            Some(std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1_000)),
-            "last_played must survive the edit"
-        );
-        assert_eq!(
-            committed.date_added,
-            Some(std::time::SystemTime::UNIX_EPOCH),
-            "date_added must survive the edit"
+            h.mutations.tag_edits().is_empty(),
+            "an unknown track records nothing"
         );
     }
 
     #[test]
     fn test_tag_edit_poll_returns_none_when_idle_and_delivers_each_outcome_once() {
-        // First write succeeds, second fails: the two outcomes are
+        // First edit succeeds, second fails: the two outcomes are
         // distinguishable, so exactly-once delivery is observable.
         let track = stored_track();
+        let track_id = track.id.clone();
         let h = spawn_service(
-            MockMetadataWriter::failing_after(1),
             HashMap::from([(track.id.clone(), track)]),
-            MockLibraryMutationStore::new(),
+            MockLibraryMutationStore::failing_after(1),
         );
 
-        // Nothing submitted yet: polling is a non-blocking `None`.
         assert!(h.service.poll().is_none(), "idle service must not yield");
 
-        // Two edits with distinguishable fates: the first saves, the second
-        // fails its file write. Outcomes come back exactly once each, oldest
-        // first.
-        let path = PathBuf::from("/music/t1.mp3");
         h.service.submit(TagEditRequest {
-            track_id: TrackId::from_path(&path),
-            path: path.clone(),
+            track_id: track_id.clone(),
             edit: title_edit("New Title"),
             replaygain: Default::default(),
         });
         h.service.submit(TagEditRequest {
-            track_id: TrackId::from_path(&path),
-            path,
+            track_id,
             edit: title_edit("Doomed"),
             replaygain: Default::default(),
         });
 
-        let first = poll_outcome(&h.service);
-        assert_eq!(first, Some(TagEditOutcome::Saved), "first edit saved");
-        let second = poll_outcome(&h.service);
-        match second {
+        assert_eq!(
+            poll_outcome(&h.service),
+            Some(TagEditOutcome::Saved),
+            "first edit saved"
+        );
+        match poll_outcome(&h.service) {
             Some(TagEditOutcome::Failed { .. }) => {}
             other => panic!("expected the second outcome to be Failed, got {other:?}"),
         }
 
-        // Both submitted edits were delivered; nothing else exists to poll.
         assert!(
             h.service.poll().is_none(),
             "each completed edit is delivered exactly once"
@@ -9872,7 +9759,7 @@ mod cover_thumbnail_cache_tests {
 // editor's manual values land the same way.
 mod replaygain_mirror_tests {
     use super::*;
-    use crate::mocks::{MockLibraryMutationStore, MockLibraryQueryStore, MockMetadataWriter};
+    use crate::mocks::{MockLibraryMutationStore, MockLibraryQueryStore};
     use riff_backend::app::replaygain_pass::{PassCommand, ReplayGainPass};
     use riff_backend::app::tag_edit_service::{
         TagEditOutcome, TagEditRequest, TagEditService, TagEdits,
@@ -9975,16 +9862,9 @@ mod replaygain_mirror_tests {
 
     /// The Tag Edit path: save an edit carrying the same `ReplayGain` facts.
     fn tag_edit_path_metadata() -> TrackMetadata {
-        let track = manually_edited_track();
-        let track_id = track.id.clone();
-        let queries = MockLibraryQueryStore {
-            library: std::collections::HashMap::from([(track_id.clone(), track)]),
-            ..Default::default()
-        };
+        let track_id = manually_edited_track().id;
         let mutations = MockLibraryMutationStore::new();
         let (service, worker) = TagEditService::new(
-            Box::new(MockMetadataWriter::recording()),
-            Box::new(queries),
             Box::new(mutations.clone()),
             Arc::new(AtomicBool::new(false)),
         );
@@ -9992,7 +9872,6 @@ mod replaygain_mirror_tests {
 
         service.submit(TagEditRequest {
             track_id,
-            path: std::path::PathBuf::from("/music/t1.mp3"),
             edit: TagEdit::default(),
             replaygain: mirror_tags(),
         });
@@ -10007,12 +9886,15 @@ mod replaygain_mirror_tests {
         };
         assert_eq!(outcome, TagEditOutcome::Saved);
 
-        mutations
-            .refreshed()
+        let (_, edit, replaygain) = mutations
+            .tag_edits()
             .into_iter()
             .next()
-            .expect("the tag edit committed the measured Track")
-            .metadata
+            .expect("the tag edit committed the measured Track");
+        let mut metadata = manually_edited_track().metadata;
+        edit.apply_to(&mut metadata);
+        replaygain.apply_to(&mut metadata);
+        metadata
     }
 
     #[test]

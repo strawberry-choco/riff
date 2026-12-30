@@ -817,9 +817,9 @@ mod tests {
     use super::*;
     use crate::app::errors::LibraryError;
     use crate::app::store::{
-        FullScanSummary, LibraryMutationStore, ReplayGainWrite, SmartPlaylistTree, StoreError,
+        FullScanSummary, LibraryMutationStore, SmartPlaylistTree, StoreError, TagEditCommit,
     };
-    use crate::app::traits::{AudioFormatInfo, MetadataReader};
+    use crate::app::traits::{AudioFormatInfo, MetadataReader, ReplayGainTags, TagEdit};
     use crate::app::work_budget::WorkBudget;
     use crate::domain::CoverSource;
     use crate::domain::load::{LoadProfile, LoadSample};
@@ -1251,12 +1251,13 @@ mod tests {
             Ok(false)
         }
 
-        fn apply_tag_refresh(
+        fn apply_tag_edit(
             &mut self,
-            _track: &Track,
-            _replaygain: ReplayGainWrite,
-        ) -> Result<(), StoreError> {
-            Ok(())
+            _id: &TrackId,
+            _edit: &TagEdit,
+            _replaygain: &ReplayGainTags,
+        ) -> Result<TagEditCommit, StoreError> {
+            Ok(TagEditCommit::Unchanged)
         }
 
         fn apply_replaygain_batch(&mut self, _tracks: &[Track]) -> Result<usize, StoreError> {

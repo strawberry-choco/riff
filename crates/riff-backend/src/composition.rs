@@ -33,9 +33,7 @@ use riff_infra::audio::{
 use riff_infra::filesystem::{
     AudioFileScanner, FileSourceStamps, FilesystemWatcher, SystemVolumeObserver,
 };
-use riff_infra::media::{
-    FileThumbnailCache, ImageCoverLoader, LoftyMetadataReader, LoftyMetadataWriter,
-};
+use riff_infra::media::{FileThumbnailCache, ImageCoverLoader, LoftyMetadataReader};
 use riff_infra::store::{SqliteStore, StorePlaybackLibrary};
 use riff_infra::system::{SystemLoadMonitor, SystemThreadQos};
 use riff_persistence::errors::StoreError;
@@ -1013,12 +1011,8 @@ fn spawn_background_services(
     // immediately (design-handoff issue 12); a read failure falls back to
     // the historical read-embedded default.
     let cover_settings = library_queries.clone();
-    let (tag_edits, tag_worker) = TagEditService::new(
-        Box::new(LoftyMetadataWriter::new()),
-        Box::new(library_queries.clone()),
-        Box::new(library_mutations.clone()),
-        tag_edit_stop,
-    );
+    let (tag_edits, tag_worker) =
+        TagEditService::new(Box::new(library_mutations.clone()), tag_edit_stop);
     let tag_edit = thread::spawn(move || tag_worker.run());
 
     let cover_policy: CoverPolicy = Box::new(move || {

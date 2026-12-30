@@ -1,66 +1,62 @@
-//! The Tag Edit Service: persists one user Tag Edit as ONE durable change —
-//! its descriptive file tags first, then the Application Store facts — and
-//! reports a single combined outcome (ADR 0006).
+//! The Tag Edit Service: persists one user Tag Edit as ONE durable Store
+//! change and reports a single combined outcome (ADR 0006, ADR 0024).
+//!
+//! Tag Edit is Store-only: the imported base tags stay in the Application
+//! Store, the user's edit is recorded as per-field overrides, and no file is
+//! written anywhere. `ReplayGain` rides the same Store commit; the
+//! [`MetadataWriter`] port belongs to the explicit Tag Export and nothing
+//! here calls it.
 //!
 //! The module splits into two halves wired over unbounded crossbeam channels:
 //!
 //! - [`TagEditService`] is the front-end seam the UI holds as
 //!   `Box<dyn TagEdits>`: it submits intent and polls outcomes. It never
 //!   blocks and never touches disk.
-//! - [`TagEditWorker`] is the blocking back-end that owns the entire save
-//!   flow: Lofty write of the descriptive edit via the [`MetadataWriter`]
-//!   port, resolving the edited Track from the Application Store through the
-//!   Library query port, applying the edit to the fresh copy, committing
-//!   through the Library mutation port's targeted tag-refresh flow (which
-//!   bumps the session generation per ADR 0002), and collapsing file-write
-//!   and store-commit into one reported [`TagEditOutcome`]. `ReplayGain` is a
-//!   Store fact here: it rides the same commit but never the file (ADR 0024).
+//! - [`TagEditWorker`] is the blocking back-end that owns the save flow:
+//!   committing the edit through the Library mutation port's `apply_tag_edit`
+//!   flow (which bumps the session generation per ADR 0002) and reporting
+//!   one [`TagEditOutcome`].
 //!
 //! Threading follows the Audio Engine pattern: nothing here spawns threads.
 //! The composition root constructs both halves and runs
 //! [`TagEditWorker::run`] on its own dedicated thread; the UI keeps only the
 //! boxed front-end handle.
 
-use crate::app::store::{LibraryMutationStore, LibraryQueryStore, ReplayGainWrite};
-use crate::app::traits::{MetadataWriter, ReplayGainTags, TagEdit};
+use crate::app::store::LibraryMutationStore;
+use crate::app::traits::{ReplayGainTags, TagEdit};
 use crate::app::worker_channel::{WorkerChannel, WorkerEndpoint, Workflow, worker_channel};
-use crate::domain::{Track, TrackId};
+use crate::domain::TrackId;
 use riff_persistence::messages::{CommonKey, DetailMessage};
-use std::path::PathBuf;
+use riff_persistence::store::TagEditCommit;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use crate::app::WORKER_POLL;
 
-/// One requested Tag Edit: the Track's identity (its full file path), the
-/// file to write, and the edit itself. Pure application-layer DTO.
+/// One requested Tag Edit: the Track's identity and the edit itself. Pure
+/// application-layer DTO.
 #[derive(Debug, Clone)]
 pub struct TagEditRequest {
     /// Identity of the edited Track in the Application Store.
     pub track_id: TrackId,
-    /// File whose tags the edit writes to.
-    pub path: PathBuf,
-    /// The requested edit; only `Some` fields are written.
+    /// The requested edit; absent fields are left alone, `Set` fields write
+    /// the user's value, and `Clear` fields remove it.
     pub edit: TagEdit,
     /// The requested `ReplayGain` facts, when the edit carries any. These
-    /// are Store analysis facts — never written to the file (the `TagEdit`
-    /// DTO stays closed, and ADR 0024 makes a file write an explicit Tag
-    /// Export) — but they ride the same service and the same one durable
-    /// store change as the descriptive edit.
+    /// are Store analysis facts and ride the same one durable store change as
+    /// the descriptive edit.
     pub replaygain: ReplayGainTags,
 }
 
-/// The single combined outcome of one submitted Tag Edit: either the whole
-/// durable change landed (the descriptive file tags and the Store facts), or
-/// it failed with a keyed sentence over its opaque detail. A successful file
-/// write with a failed store commit surfaces as [`TagEditOutcome::Failed`],
-/// never silent success.
+/// The single outcome of one submitted Tag Edit: either the durable Store
+/// change landed (or there was nothing to change), or it failed with a keyed
+/// sentence over its opaque detail.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TagEditOutcome {
-    /// The edit persisted: its descriptive file tags and the Store facts.
+    /// The edit persisted in the Store (or was already in effect).
     Saved,
-    /// Nothing durable happened (or the store commit failed); the message is
-    /// fit to show in the still-open Tag Edit dialog.
+    /// Nothing durable happened; the message is fit to show in the still-open
+    /// Tag Edit dialog.
     Failed { message: DetailMessage },
 }
 
@@ -88,13 +84,8 @@ impl TagEditService {
     /// `Box<dyn TagEdits>` handle and run the worker on its own thread
     /// (`worker.run()`), exactly like the Audio Engine. `stop` is the
     /// Composition Root's shutdown request for that thread.
-    ///
-    /// `writer` serves the descriptive file write; `ReplayGain` never reaches
-    /// a file here.
     #[must_use]
     pub fn new(
-        writer: Box<dyn MetadataWriter + Send>,
-        library_queries: Box<dyn LibraryQueryStore + Send>,
         library_mutations: Box<dyn LibraryMutationStore + Send>,
         stop: Arc<AtomicBool>,
     ) -> (Self, TagEditWorker) {
@@ -103,8 +94,6 @@ impl TagEditService {
             Self { channel },
             TagEditWorker {
                 endpoint,
-                writer,
-                library_queries,
                 library_mutations,
                 stop,
             },
@@ -128,8 +117,6 @@ impl TagEdits for TagEditService {
 /// thread.
 pub struct TagEditWorker {
     endpoint: WorkerEndpoint<TagEditRequest, TagEditOutcome>,
-    writer: Box<dyn MetadataWriter + Send>,
-    library_queries: Box<dyn LibraryQueryStore + Send>,
     library_mutations: Box<dyn LibraryMutationStore + Send>,
     /// Cooperative stop request from the Composition Root; see [`Self::run`].
     stop: Arc<AtomicBool>,
@@ -148,84 +135,31 @@ impl TagEditWorker {
     pub fn run(self) {
         let Self {
             endpoint,
-            writer,
-            library_queries,
             mut library_mutations,
             stop,
         } = self;
         endpoint.serve(&stop, WORKER_POLL, |request| {
-            Workflow::Emit(process(
-                request,
-                writer.as_ref(),
-                library_queries.as_ref(),
-                library_mutations.as_mut(),
-            ))
+            Workflow::Emit(process(request, library_mutations.as_mut()))
         });
     }
 }
 
-/// The entire save flow for one request, collapsed into one outcome:
-/// write the descriptive file tags, resolve the edited Track from the
-/// Application Store, apply the edit to the fresh copy, commit the Store
-/// facts through the targeted tag-refresh flow.
+/// The save flow for one request, collapsed into one outcome: commit the
+/// edit (and its sparse `ReplayGain` facts) to the Store in one transaction.
 fn process(
     request: TagEditRequest,
-    writer: &dyn MetadataWriter,
-    library_queries: &dyn LibraryQueryStore,
     library_mutations: &mut dyn LibraryMutationStore,
 ) -> TagEditOutcome {
-    // Descriptive file tags first. A failed write ends the flow here —
-    // nothing is resolved or persisted. A request that carries no
-    // descriptive edit writes nothing but still resolves and re-commits
-    // the Track unchanged. `ReplayGain` is a Store fact, so it has no
-    // file write to order against.
-    if !request.edit.is_empty()
-        && let Err(e) = writer.write_tags(&request.path, &request.edit)
-    {
-        tracing::warn!("Tag write failed for {:?}: {e}", request.path);
-        return TagEditOutcome::Failed {
-            message: e.to_detail(),
-        };
-    }
-
-    // Resolve the edited Track from the Store — the sole authority.
-    // Unknown (removed mid-edit, or read failed): nothing to persist.
-    let Some(mut track) = resolve_track(library_queries, &request.track_id) else {
-        return TagEditOutcome::Failed {
+    match library_mutations.apply_tag_edit(&request.track_id, &request.edit, &request.replaygain) {
+        Ok(TagEditCommit::Applied | TagEditCommit::Unchanged) => TagEditOutcome::Saved,
+        Ok(TagEditCommit::TrackUnknown) => TagEditOutcome::Failed {
             message: DetailMessage::new(CommonKey::TrackNoLongerInLibrary, ""),
-        };
-    };
-
-    // Apply the edit to the fresh copy; play history fields are untouched.
-    request.edit.apply_to(&mut track.metadata);
-    request.replaygain.apply_to(&mut track.metadata);
-
-    // Persist the Store facts as one durable transaction. A failed
-    // commit collapses the whole save into a failure — never a silent
-    // success behind an Ok file write.
-    let replaygain = if request.replaygain.is_empty() {
-        ReplayGainWrite::Keep
-    } else {
-        ReplayGainWrite::Write
-    };
-    if let Err(e) = library_mutations.apply_tag_refresh(&track, replaygain) {
-        tracing::error!("Failed to persist tag edit for {:?}: {e}", request.path);
-        return TagEditOutcome::Failed {
-            message: e.to_detail(),
-        };
-    }
-
-    TagEditOutcome::Saved
-}
-
-/// Point read of one Track from the store; read failures collapse to
-/// `None`, like the UI's former `SessionViews::resolve_track`.
-fn resolve_track(library_queries: &dyn LibraryQueryStore, id: &TrackId) -> Option<Track> {
-    match library_queries.get_track(id) {
-        Ok(track) => track,
+        },
         Err(e) => {
-            tracing::warn!("Failed to resolve track {id:?} from the store: {e}");
-            None
+            tracing::error!("Failed to persist tag edit for {:?}: {e}", request.track_id);
+            TagEditOutcome::Failed {
+                message: e.to_detail(),
+            }
         }
     }
 }

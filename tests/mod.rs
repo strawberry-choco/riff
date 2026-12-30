@@ -614,12 +614,13 @@ pub mod mocks {
     use riff_backend::app::store::{
         CustomSmartPlaylist, LibraryMutationStore, LibraryQueryStore, PlaylistStore,
         RelocationPlan, RelocationPreview, RelocationPreviewStore, RelocationRequest,
-        RelocationResult, ReplayGainWrite, Settings, SettingsStore, SmartPlaylistTree,
-        SortDirection, StoreGeneration,
+        RelocationResult, Settings, SettingsStore, SmartPlaylistTree, SortDirection,
+        StoreGeneration, TagEditCommit,
     };
     use riff_backend::app::tag_edit_service::{TagEditOutcome, TagEditRequest, TagEdits};
     use riff_backend::app::traits::{
-        CoverLoader, DecodedCover, MetadataReader, MetadataWriter, RequestedSize, TagEdit,
+        CoverLoader, DecodedCover, MetadataReader, MetadataWriter, ReplayGainTags, RequestedSize,
+        TagEdit,
     };
     use riff_backend::app::transport::clamp_seek;
     use riff_backend::domain::{
@@ -1236,40 +1237,41 @@ pub mod mocks {
         }
     }
 
-    /// Recording [`LibraryMutationStore`] fake: `apply_tag_refresh` snapshots
-    /// every Track it was handed (so tests can pin the refreshed metadata AND
-    /// the untouched play history), with the `ReplayGainWrite` flag beside it
-    /// (so a test pins whether the edit carried `ReplayGain`), and can be
-    /// switched to fail, simulating a failed store commit.
-    /// `record_track_played` snapshots every `(id, played_at)` pair (so
-    /// playback-continuation tests can pin the committed plays),
+    /// Recording [`LibraryMutationStore`] fake: `apply_tag_edit` records every
+    /// `(id, edit, replaygain)` it was handed and answers
+    /// [`TagEditCommit::Applied`] (or a scripted failure / unknown track /
+    /// countdown). `record_track_played` snapshots every `(id, played_at)`
+    /// pair (so playback-continuation tests can pin the committed plays),
     /// `apply_scan_batch` records every Track it was handed, flat, in call
     /// order, and `apply_replaygain_batch` records every measured Track (so a
     /// pass-flow test reads one mock's vocabulary); the remaining mutations
     /// are no-ops returning benign defaults.
     ///
-    /// `Clone` hands out another handle on the SAME recordings: the mock is
-    /// the shared recording handle, so a component that takes ownership of
-    /// the port and the test that reads the recordings each hold one clone
-    /// and neither wraps the other. The failure flag is the one thing a clone
-    /// does not carry — it is fixed at construction (`new` records and never
-    /// fails, `failing_refresh` always fails), which is what makes a
-    /// shareable mock possible.
+    /// `Clone` hands out another handle on the SAME recordings and failure
+    /// script: the mock is the shared recording handle, so a component that
+    /// takes ownership of the port and the test that reads the recordings
+    /// each hold one clone and neither wraps the other.
     /// The shared ignored-pair mirror the mutation and query mocks read.
     type SharedIgnoredPairs = Arc<Mutex<Vec<(TrackId, TrackId)>>>;
     /// Called with every Track-id batch passed to `remove_tracks`, before
     /// the Library generation bumps.
     pub type RemoveTracksHook = Arc<dyn Fn(&[TrackId]) + Send + Sync>;
 
+    /// How the mock answers `apply_tag_edit`.
+    #[derive(Clone)]
+    enum TagEditMode {
+        Record,
+        FailAlways,
+        FailAfter(Arc<Mutex<usize>>),
+        TrackUnknown,
+    }
+
     #[derive(Clone)]
     pub struct MockLibraryMutationStore {
-        /// When set, `apply_tag_refresh` fails with an `InvalidOperation`
-        /// error and records nothing.
-        pub fail_tag_refresh: bool,
-        refreshed: Arc<Mutex<Vec<Track>>>,
-        /// The flag handed to each `apply_tag_refresh`, in the same order as
-        /// the refreshed Tracks.
-        refreshed_replaygain: Arc<Mutex<Vec<ReplayGainWrite>>>,
+        tag_edit_mode: TagEditMode,
+        /// Every `(id, edit, replaygain)` passed to `apply_tag_edit`, in call
+        /// order. Failed and unknown-track calls record nothing.
+        tag_edits: Arc<Mutex<Vec<(TrackId, TagEdit, ReplayGainTags)>>>,
         /// Every Track handed to `apply_scan_batch`, flat, in call order.
         batches: Arc<Mutex<Vec<Track>>>,
         /// Every Track handed to `apply_replaygain_batch`, flat, in call
@@ -1315,9 +1317,8 @@ pub mod mocks {
         #[must_use]
         pub fn new() -> Self {
             Self {
-                fail_tag_refresh: false,
-                refreshed: Arc::new(Mutex::new(Vec::new())),
-                refreshed_replaygain: Arc::new(Mutex::new(Vec::new())),
+                tag_edit_mode: TagEditMode::Record,
+                tag_edits: Arc::new(Mutex::new(Vec::new())),
                 batches: Arc::new(Mutex::new(Vec::new())),
                 measured: Arc::new(Mutex::new(Vec::new())),
                 played: Arc::new(Mutex::new(Vec::new())),
@@ -1335,13 +1336,33 @@ pub mod mocks {
             }
         }
 
-        /// A mutation store whose every tag refresh fails with an
+        /// A mutation store whose every tag edit fails with an
         /// `InvalidOperation` error and records nothing, simulating a failed
         /// store commit.
         #[must_use]
-        pub fn failing_refresh() -> Self {
+        pub fn failing_tag_edit() -> Self {
             Self {
-                fail_tag_refresh: true,
+                tag_edit_mode: TagEditMode::FailAlways,
+                ..Self::new()
+            }
+        }
+
+        /// A mutation store whose first `applied` tag edits succeed and every
+        /// later one fails with the same `InvalidOperation` error.
+        #[must_use]
+        pub fn failing_after(applied: usize) -> Self {
+            Self {
+                tag_edit_mode: TagEditMode::FailAfter(Arc::new(Mutex::new(applied))),
+                ..Self::new()
+            }
+        }
+
+        /// A mutation store whose every tag edit answers `TrackUnknown` and
+        /// records nothing, simulating a Track removed mid-edit.
+        #[must_use]
+        pub fn track_unknown_tag_edit() -> Self {
+            Self {
+                tag_edit_mode: TagEditMode::TrackUnknown,
                 ..Self::new()
             }
         }
@@ -1369,18 +1390,12 @@ pub mod mocks {
             self.batches.lock().unwrap().clone()
         }
 
-        /// Snapshot of every Track passed to `apply_tag_refresh`, in call
-        /// order. Failed commits record nothing.
+        /// Snapshot of every `(id, edit, replaygain)` passed to
+        /// `apply_tag_edit`, in call order. Failed and unknown-track calls
+        /// record nothing.
         #[must_use]
-        pub fn refreshed(&self) -> Vec<Track> {
-            self.refreshed.lock().unwrap().clone()
-        }
-
-        /// The `ReplayGainWrite` flag of every `apply_tag_refresh`, in the
-        /// same order as [`Self::refreshed`].
-        #[must_use]
-        pub fn refreshed_replaygain(&self) -> Vec<ReplayGainWrite> {
-            self.refreshed_replaygain.lock().unwrap().clone()
+        pub fn tag_edits(&self) -> Vec<(TrackId, TagEdit, ReplayGainTags)> {
+            self.tag_edits.lock().unwrap().clone()
         }
 
         /// Snapshot of every Track passed to `apply_replaygain_batch`, flat,
@@ -1483,19 +1498,35 @@ pub mod mocks {
             Ok(true)
         }
 
-        fn apply_tag_refresh(
+        fn apply_tag_edit(
             &mut self,
-            track: &Track,
-            replaygain: ReplayGainWrite,
-        ) -> Result<(), StoreError> {
-            if self.fail_tag_refresh {
-                return Err(StoreError::InvalidOperation(
-                    "mock tag refresh failure".to_string(),
-                ));
+            id: &TrackId,
+            edit: &TagEdit,
+            replaygain: &ReplayGainTags,
+        ) -> Result<TagEditCommit, StoreError> {
+            match &self.tag_edit_mode {
+                TagEditMode::Record => {}
+                TagEditMode::FailAlways => {
+                    return Err(StoreError::InvalidOperation(
+                        "mock tag edit failure".to_string(),
+                    ));
+                }
+                TagEditMode::FailAfter(remaining) => {
+                    let mut remaining = remaining.lock().unwrap();
+                    if *remaining == 0 {
+                        return Err(StoreError::InvalidOperation(
+                            "mock tag edit failure".to_string(),
+                        ));
+                    }
+                    *remaining -= 1;
+                }
+                TagEditMode::TrackUnknown => return Ok(TagEditCommit::TrackUnknown),
             }
-            self.refreshed.lock().unwrap().push(track.clone());
-            self.refreshed_replaygain.lock().unwrap().push(replaygain);
-            Ok(())
+            self.tag_edits
+                .lock()
+                .unwrap()
+                .push((id.clone(), edit.clone(), *replaygain));
+            Ok(TagEditCommit::Applied)
         }
 
         fn apply_replaygain_batch(&mut self, tracks: &[Track]) -> Result<usize, StoreError> {

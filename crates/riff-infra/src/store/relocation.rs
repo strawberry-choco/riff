@@ -50,8 +50,9 @@
 //! stale preview, then rewrites every path-keyed row atomically.
 //!
 //! [`commit_relocation_in_tx`] handles the schema's delete-cascade-only
-//! foreign keys (`track_fingerprints` and `track_fidelity` reference
-//! `tracks(path)`, and `duplicate_edges` references `track_fingerprints(path)`)
+//! foreign keys (`track_fingerprints`, `track_fidelity`, `track_source_tags`,
+//! and `track_tag_edits` reference `tracks(path)`, and `duplicate_edges`
+//! references `track_fingerprints(path)`)
 //! with `PRAGMA defer_foreign_keys = ON` inside the transaction plus a
 //! temporary-path staging pass: every moving row is first moved to a unique
 //! temporary path, then moved to its final destination, so nested roots and
@@ -229,6 +230,14 @@ fn commit_relocation_in_tx(
             params![temp.as_str(), from.as_str()],
         )?;
         conn.execute(
+            "UPDATE track_source_tags SET path = ?1 WHERE path = ?2",
+            params![temp.as_str(), from.as_str()],
+        )?;
+        conn.execute(
+            "UPDATE track_tag_edits SET path = ?1 WHERE path = ?2",
+            params![temp.as_str(), from.as_str()],
+        )?;
+        conn.execute(
             "UPDATE playlist_entries SET track_id = ?1 WHERE track_id = ?2",
             params![marker.as_str(), from.as_str()],
         )?;
@@ -255,6 +264,14 @@ fn commit_relocation_in_tx(
         )?;
         result.fidelity += conn.execute(
             "UPDATE track_fidelity SET path = ?1 WHERE path = ?2",
+            params![to.as_str(), temp.as_str()],
+        )?;
+        conn.execute(
+            "UPDATE track_source_tags SET path = ?1 WHERE path = ?2",
+            params![to.as_str(), temp.as_str()],
+        )?;
+        conn.execute(
+            "UPDATE track_tag_edits SET path = ?1 WHERE path = ?2",
             params![to.as_str(), temp.as_str()],
         )?;
         result.playlist_entries += conn.execute(

@@ -27,7 +27,7 @@ use riff_backend::domain::Playlist;
 use riff_backend::domain::messages::{CommonKey, DetailMessage};
 use riff_backend::domain::{
     Album, Combine, Comparison, MatchableField, PlaybackCommand, PlaylistId, RootBox, Rule,
-    RuleBox, RuleChild, RuleValue, Track, TrackId,
+    RuleBox, RuleChild, RuleValue, TagChange, Track, TrackId,
 };
 use riff_gui::bridge::{UiModel, install};
 use riff_persistence::errors::StoreError;
@@ -362,17 +362,18 @@ pub(crate) fn FlowProbeApp() -> impl IntoElement {
                             let requests = payload_handle.requests();
                             let years: Vec<String> = requests
                                 .iter()
-                                .map(|request| {
-                                    request
-                                        .edit
-                                        .year
-                                        .map_or_else(|| "-".to_owned(), |year| year.to_string())
+                                .map(|request| match &request.edit.year {
+                                    Some(TagChange::Set(year)) => year.to_string(),
+                                    Some(TagChange::Clear) => "clear".to_owned(),
+                                    None => "-".to_owned(),
                                 })
                                 .collect();
                             let titles: Vec<String> = requests
                                 .iter()
-                                .map(|request| {
-                                    request.edit.title.clone().unwrap_or_else(|| "-".to_owned())
+                                .map(|request| match &request.edit.title {
+                                    Some(TagChange::Set(title)) => title.clone(),
+                                    Some(TagChange::Clear) => "clear".to_owned(),
+                                    None => "-".to_owned(),
                                 })
                                 .collect();
                             payload_out.set(format!(
@@ -397,7 +398,7 @@ pub(crate) fn FlowProbeApp() -> impl IntoElement {
                             failed_outcomes.serve_outcome(TagEditOutcome::Failed {
                                 message: DetailMessage::new(
                                     CommonKey::MetadataWriteError,
-                                    "the file is locked",
+                                    "the store is locked",
                                 ),
                             });
                         })
@@ -1158,7 +1159,7 @@ fn a_single_track_tag_save_settles_one_success_toast() {
     app.wait_for("text:flow tag status Saving 1...").unwrap();
 
     app.press("id:flow-serve-tag-saved").unwrap();
-    app.wait_for("text:flow toast Success Tags saved 1 file in 1")
+    app.wait_for("text:flow toast Success Tags saved 1 track in 1")
         .expect("the settled single-track batch is one success toast");
     app.wait_for("text:flow tag status Saved")
         .expect("the inline line reads the settled save");
@@ -1167,7 +1168,7 @@ fn a_single_track_tag_save_settles_one_success_toast() {
 }
 
 /// An album's batch: every track saves, yet the user sees one toast naming
-/// the whole batch rather than one card per file.
+/// the whole batch rather than one card per track.
 #[test]
 fn an_album_tag_save_settles_one_toast_for_the_whole_batch() {
     let mut app = Headless::start(flow_desktop()).unwrap();
@@ -1187,20 +1188,20 @@ fn an_album_tag_save_settles_one_toast_for_the_whole_batch() {
 
     app.press("id:flow-serve-tag-saved").unwrap();
     app.wait_for("text:flow tag status Saving 1 of 2...")
-        .expect("the first outcome leaves a per-file progress line");
+        .expect("the first outcome leaves a per-track progress line");
     app.wait_for("id:tag-editor")
-        .expect("the one remaining file keeps the batch open");
+        .expect("the one remaining track keeps the batch open");
 
     app.press("id:flow-serve-tag-saved").unwrap();
-    app.wait_for("text:flow toast Success Tags saved 2 files in 1")
-        .expect("two saved files still make one toast");
+    app.wait_for("text:flow toast Success Tags saved 2 tracks in 1")
+        .expect("two saved tracks still make one toast");
     app.wait_for("text:flow tag status Saved 2 tracks")
         .expect("the inline line names the batch size");
     app.wait_for_gone("id:tag-editor", Duration::from_secs(2))
         .expect("a clean batch closes the editor");
 }
 
-/// A failed file reports the service's reason as a sticky Error toast and
+/// A failed save reports the service's reason as a sticky Error toast and
 /// leaves the editor open so the user can retry or fix the field.
 #[test]
 fn a_failed_tag_save_reports_the_reason_and_keeps_the_editor_open() {
@@ -1218,12 +1219,12 @@ fn a_failed_tag_save_reports_the_reason_and_keeps_the_editor_open() {
     app.wait_for("text:flow tag status Saving 1...").unwrap();
 
     app.press("id:flow-serve-tag-failed").unwrap();
-    app.wait_for("text:/flow toast Error Tags not saved .*the file is locked in 1/")
+    app.wait_for("text:/flow toast Error Tags not saved .*the store is locked in 1/")
         .expect("the failure is one Error toast carrying the reason");
     app.wait_for("id:tag-editor")
         .expect("a failed save keeps the editor open");
-    app.wait_for("text:/flow tag status Saved 0, 1 failed: .*the file is locked/")
-        .expect("the inline line keeps the failure with its file");
+    app.wait_for("text:/flow tag status Saved 0, 1 failed: .*the store is locked/")
+        .expect("the inline line keeps the failure with its track");
 }
 
 /// The batch outlives Properties: Save, close the editor and the panel,
@@ -1254,7 +1255,7 @@ fn a_tag_batch_settles_after_properties_closes() {
     // The outcome arrives with no Properties pane mounted to poll it: the pump
     // must still drain it.
     app.press("id:flow-serve-tag-saved").unwrap();
-    app.wait_for("text:flow toast Success Tags saved 1 file in 1")
+    app.wait_for("text:flow toast Success Tags saved 1 track in 1")
         .expect("the closed pane's batch still settles a toast");
     app.wait_for("text:flow tag status Saved")
         .expect("the settled signal updates with the panel gone");
@@ -1295,7 +1296,7 @@ fn a_settled_batch_does_not_close_the_same_target_reopened() {
     app.type_text("id:tag-field-0", "Second draft").unwrap();
 
     app.press("id:flow-serve-tag-saved").unwrap();
-    app.wait_for("text:flow toast Success Tags saved 1 file in 1")
+    app.wait_for("text:flow toast Success Tags saved 1 track in 1")
         .expect("the first session's outcome still toasts");
     app.wait_for("id:tag-editor")
         .expect("the same-target reopened editor stays open");
@@ -1342,7 +1343,7 @@ fn a_settled_batch_does_not_close_a_reopened_editor() {
     .unwrap();
 
     app.press("id:flow-serve-tag-saved").unwrap();
-    app.wait_for("text:flow toast Success Tags saved 1 file in 1")
+    app.wait_for("text:flow toast Success Tags saved 1 track in 1")
         .expect("the first session's outcome still toasts");
     app.wait_for("id:tag-editor")
         .expect("the reopened editor stays open");

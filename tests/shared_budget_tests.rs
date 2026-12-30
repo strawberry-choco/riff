@@ -44,8 +44,9 @@ use riff_persistence::path_identity::PathIdentityPolicy;
 use riff_persistence::playlist::PlaylistId;
 use riff_persistence::store::{
     FidelityCoverage, FidelityStamp, FidelityStore, FullScanSummary, LibraryMutationStore,
-    ReplayGainWrite, SmartPlaylistTree, StoreGeneration,
+    SmartPlaylistTree, StoreGeneration, TagEditCommit,
 };
+use riff_persistence::tag_edit::{ReplayGainTags, TagEdit};
 use riff_persistence::test_support::{
     StubFingerprintQueryStore, StubLibraryQueryStore, StubStoreMaintenance,
 };
@@ -250,12 +251,13 @@ impl LibraryMutationStore for RecordingLibraryMutations {
         Ok(false)
     }
 
-    fn apply_tag_refresh(
+    fn apply_tag_edit(
         &mut self,
-        _track: &Track,
-        _replaygain: ReplayGainWrite,
-    ) -> Result<(), StoreError> {
-        Ok(())
+        _id: &TrackId,
+        _edit: &TagEdit,
+        _replaygain: &ReplayGainTags,
+    ) -> Result<TagEditCommit, StoreError> {
+        Ok(TagEditCommit::Unchanged)
     }
 
     fn apply_replaygain_batch(&mut self, tracks: &[Track]) -> Result<usize, StoreError> {

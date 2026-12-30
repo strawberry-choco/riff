@@ -1181,7 +1181,6 @@ mod composition_root_tests {
 
             tag_edits.submit(TagEditRequest {
                 track_id: TrackId("gone.wav".to_string()),
-                path: nowhere.clone(),
                 edit: TagEdit::default(),
                 replaygain: Default::default(),
             });

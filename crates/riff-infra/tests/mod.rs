@@ -47,7 +47,9 @@ pub use riff_infra::media::{
 };
 pub use riff_infra::store::SqliteStore;
 pub use riff_library::app::errors::LibraryError;
-pub use riff_library::app::traits::TagEdit;
+pub use riff_library::app::traits::{
+    ReplayGainTags, TagChange, TagEdit, TagField, TagOverride, TagValue,
+};
 pub use riff_persistence::errors::StoreError;
 pub use riff_persistence::field_catalog::{LOSSLESS_EXTENSIONS, LOSSY_EXTENSIONS};
 pub use riff_persistence::fingerprint::{
@@ -59,9 +61,9 @@ pub use riff_persistence::playlist::{Playlist, PlaylistId};
 pub use riff_persistence::rule::{CivilDateTime, RuleValue};
 pub use riff_persistence::store::{
     CustomSmartPlaylist, LOST_GEMS_THRESHOLD, LibraryMutationStore, LibraryQueryStore, Page,
-    PlaylistEntry, PlaylistStore, ReplayGainWrite, RuleTree, ScalarSettings, ScanOptions, Settings,
-    SettingsStore, SmartPlaylistTree, SortDirection, StoreChanged, StoreGeneration,
-    StoreMigrations, TrackListOrder, UnreadableRule, WatchState,
+    PlaylistEntry, PlaylistStore, RuleTree, ScalarSettings, ScanOptions, Settings, SettingsStore,
+    SmartPlaylistTree, SortDirection, StoreChanged, StoreGeneration, StoreMigrations,
+    TagEditCommit, TrackListOrder, UnreadableRule, WatchState,
 };
 pub use riff_persistence::track::{
     Album, Artist, CoverSource, GenreCount, SmartPlaylistKind, Track, TrackId, TrackMetadata,

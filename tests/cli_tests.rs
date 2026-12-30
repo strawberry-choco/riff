@@ -1299,7 +1299,7 @@ fn library_tracks_json_stays_pure_while_logging_is_enabled() {
 }
 
 /// A temporary music folder holding a copy of a committed FLAC fixture, so
-/// the tag writer has a real audio file it can rewrite.
+/// the tag tests have a real audio file whose bytes stay unchanged.
 fn flac_fixture() -> (TempDir, PathBuf) {
     let dir = temp_store();
     let music = dir.path().join("music");
@@ -2112,12 +2112,14 @@ fn smart_unknown_ids_fail() {
 // --- `tag` noun ------------------------------------------------------------
 
 #[test]
-fn tag_set_writes_the_store_and_the_file() {
+fn tag_set_writes_only_the_store() {
     let (dir, music) = flac_fixture();
     let store = store_file(&dir);
     let scan = add_and_scan(&store, &music);
     assert_eq!(scan.code(), 0, "stderr: {}", scan.stderr);
     let id = track_ids(&store)[0].clone();
+    let file = music.join("main.flac");
+    let before = std::fs::read(&file).expect("the fixture file is readable");
 
     let set = run_cli(
         &store,
@@ -2142,16 +2144,62 @@ fn tag_set_writes_the_store_and_the_file() {
     assert_eq!(track.json()["title"], "From The CLI");
     assert_eq!(track.json()["artist"], "CLI Artist");
 
-    // The write reached the file: a store deleted and a rescan of the same
-    // folder recovers the new title and artist from the file itself.
+    // The edit never touched the file: its bytes are the ones it had.
+    assert_eq!(
+        std::fs::read(&file).expect("the fixture file is readable"),
+        before,
+        "a store-only edit never writes the audio file"
+    );
+
+    // A store deleted and a rescan of the same folder recovers the file's
+    // own tags, not the edited ones.
     std::fs::remove_file(&store).expect("the store file is removable");
     let rescan = add_and_scan(&store, &music);
     assert_eq!(rescan.code(), 0, "stderr: {}", rescan.stderr);
     let tracks = run_cli(&store, &[], &["--json", "library", "tracks"]);
     let rows = tracks.json();
     let track = &rows.as_array().expect("tracks answers an array")[0];
-    assert_eq!(track["title"], "From The CLI", "the file carries the title");
-    assert_eq!(track["artist"], "CLI Artist", "the file carries the artist");
+    assert_ne!(
+        track["title"], "From The CLI",
+        "the rescan reads the file's own title"
+    );
+}
+
+#[test]
+fn tag_set_with_an_empty_value_clears_the_field() {
+    let (dir, music) = flac_fixture();
+    let store = store_file(&dir);
+    let scan = add_and_scan(&store, &music);
+    assert_eq!(scan.code(), 0, "stderr: {}", scan.stderr);
+    let id = track_ids(&store)[0].clone();
+    let file = music.join("main.flac");
+    let before = std::fs::read(&file).expect("the fixture file is readable");
+
+    // Give the track a title in the Store first: the fixture file carries
+    // none, and a clear needs a present value to remove.
+    let set = run_cli(
+        &store,
+        &[],
+        &["tag", "set", &id, "--title", "Temporary", "--json"],
+    );
+    assert_eq!(set.code(), 0, "stderr: {}", set.stderr);
+    let set_track = run_cli(&store, &[], &["--json", "library", "track", &id]);
+    assert_eq!(set_track.json()["title"], "Temporary");
+
+    let cleared = run_cli(&store, &[], &["tag", "set", &id, "--title", "", "--json"]);
+    assert_eq!(cleared.code(), 0, "stderr: {}", cleared.stderr);
+
+    let track = run_cli(&store, &[], &["--json", "library", "track", &id]);
+    assert!(
+        track.json()["title"].is_null(),
+        "the cleared title is gone from the store: {}",
+        track.stdout
+    );
+    assert_eq!(
+        std::fs::read(&file).expect("the fixture file is readable"),
+        before,
+        "a store-only clear never writes the audio file"
+    );
 }
 
 #[test]
@@ -2193,29 +2241,23 @@ fn tag_set_refuses_an_unknown_track() {
 }
 
 #[test]
-fn tag_set_reports_a_worker_failure() {
+fn tag_set_succeeds_when_the_audio_file_is_missing() {
     let (dir, music) = flac_fixture();
     let store = store_file(&dir);
     let scan = add_and_scan(&store, &music);
     assert_eq!(scan.code(), 0, "stderr: {}", scan.stderr);
     let id = track_ids(&store)[0].clone();
 
-    // The file is gone, so the tag writer cannot write it: the worker
-    // reports a failure and the command exits 1 with the message on stderr.
+    // The file is gone, but a store-only edit never opens it: the commit
+    // lands in the Store regardless.
     std::fs::remove_file(music.join("main.flac")).expect("the fixture file is removable");
 
     let run = run_cli(&store, &[], &["tag", "set", &id, "--title", "x", "--json"]);
-    assert_eq!(run.code(), 1, "stdout: {}", run.stdout);
-    assert!(
-        run.stdout.is_empty(),
-        "a failure writes nothing to stdout: {}",
-        run.stdout
-    );
-    assert!(
-        run.stderr.contains("Failed to write tags"),
-        "the failure message reaches stderr: {}",
-        run.stderr
-    );
+    assert_eq!(run.code(), 0, "stderr: {}", run.stderr);
+    assert_eq!(run.json()["saved"], true);
+
+    let track = run_cli(&store, &[], &["--json", "library", "track", &id]);
+    assert_eq!(track.json()["title"], "x");
 }
 
 // --- `replaygain`, `fidelity`, `fingerprint` and `duplicate` nouns ---------

@@ -831,4 +831,40 @@ const MIGRATIONS: &[Migration] = &[
         sql: "ALTER TABLE app_settings
               ADD COLUMN language TEXT NOT NULL DEFAULT '';",
     },
+    Migration {
+        version: 35,
+        name: "035_track_tag_edits",
+        // The imported base tags and the user's per-field overrides stay
+        // separate from the effective `tracks` row so a rescan can refresh
+        // the base without discarding an edit. Three states per field: no
+        // row inherits the base, a value overrides it, and a row with both
+        // value columns NULL is an explicit clear that survives rescans.
+        // Existing rows backfill their effective values as the base, and
+        // `METADATA_VERSION` stays 2 because the stored metadata shape did
+        // not move.
+        sql: "CREATE TABLE track_source_tags (
+          path TEXT PRIMARY KEY REFERENCES tracks(path) ON DELETE CASCADE,
+          title TEXT, artist TEXT, album TEXT, album_artist TEXT,
+          track_number INTEGER, disc_number INTEGER, genre TEXT, year INTEGER,
+          composer TEXT, comment TEXT
+        );
+        INSERT INTO track_source_tags(path, title, artist, album, album_artist, track_number,
+          disc_number, genre, year, composer, comment)
+          SELECT path, title, artist, album, album_artist, track_number, disc_number,
+                 genre, year, composer, comment FROM tracks;
+
+        CREATE TABLE track_tag_edits (
+          path TEXT NOT NULL REFERENCES tracks(path) ON DELETE CASCADE,
+          field TEXT NOT NULL CHECK (field IN ('title','artist','album','album_artist','track_number','disc_number','genre','year','composer','comment')),
+          text_value TEXT,
+          number_value INTEGER,
+          PRIMARY KEY (path, field),
+          CHECK (text_value IS NULL OR number_value IS NULL),
+          CHECK (number_value IS NULL OR number_value >= 0),
+          CHECK (
+            (field IN ('title','artist','album','album_artist','genre','composer','comment') AND number_value IS NULL)
+            OR (field IN ('track_number','disc_number','year') AND text_value IS NULL)
+          )
+        );",
+    },
 ];

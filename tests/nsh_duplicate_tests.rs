@@ -17,6 +17,7 @@ use std::time::{Duration, SystemTime};
 use crate::{MockRuntime, mock_runtime};
 use crossbeam_channel::unbounded;
 use nsh_base::button;
+use nsh_core::Checked;
 use nsh_core::prelude::*;
 use nsh_engine::EngineConfig;
 use nsh_testing::Headless;
@@ -930,6 +931,47 @@ fn focus_duplicate_copy_row(app: &mut Headless, row: usize) {
     }
 }
 
+/// Wait until `expected` copy checkboxes are checked.
+fn wait_checked_copies(app: &mut Headless, expected: usize) {
+    let what = format!("{expected} copy checkboxes checked");
+    app.wait_until(&what, Duration::from_secs(5), move |screen| {
+        let count = screen.count("id:duplicate-copy-check").unwrap_or(0);
+        (0..count)
+            .filter(|index| {
+                screen
+                    .accessibility_state(&format!("id:duplicate-copy-check >> nth={index}"))
+                    .is_ok_and(|state| state.checked == Some(Checked::True))
+            })
+            .count()
+            == expected
+    })
+    .unwrap_or_else(|error| panic!("{error}"));
+}
+
+/// Wait until the stage shows `expected` copy rows.
+fn wait_copy_rows(app: &mut Headless, expected: usize) {
+    let what = format!("{expected} copy rows");
+    app.wait_until(&what, Duration::from_secs(5), move |screen| {
+        screen.count("id:duplicate-copy").unwrap_or(0) == expected
+    })
+    .unwrap_or_else(|error| panic!("{error}"));
+}
+
+/// Wait until the stage's Trash icon reaches `enabled`.
+fn wait_trash_enabled(app: &mut Headless, enabled: bool) {
+    let what = if enabled {
+        "the Trash icon enabled"
+    } else {
+        "the Trash icon disabled"
+    };
+    app.wait_until(what, Duration::from_secs(5), move |screen| {
+        screen
+            .accessibility_state("id:duplicate-trash-checked")
+            .is_ok_and(|state| state.disabled != enabled)
+    })
+    .unwrap_or_else(|error| panic!("{error}"));
+}
+
 #[test]
 fn the_duplicates_tab_opens_the_split_pane_and_stage_with_no_tools_or_back() {
     let mut app = Headless::start(desktop()).unwrap();
@@ -988,8 +1030,6 @@ fn the_duplicates_tab_opens_the_split_pane_and_stage_with_no_tools_or_back() {
         app.screen().texts().contains(&"Same Song"),
         "the stage names the selected group"
     );
-    app.wait_for("id:duplicate-stage >> id:duplicate-evidence")
-        .unwrap();
     app.wait_for("id:duplicate-stage >> id:duplicate-tracks >> id:duplicate-copy")
         .unwrap();
     assert_eq!(app.screen().count("id:duplicate-back").unwrap_or(0), 1);
@@ -1078,7 +1118,7 @@ fn the_split_view_remembers_the_selected_group_and_escape_returns_the_previous_t
     app.wait_for("id:duplicate-group >> text:3 tracks").unwrap();
     app.wait_for("id:duplicate-group >> text:2 tracks").unwrap();
 
-    // The group row carries the selection band and the evidence line.
+    // The group row carries the selection band.
     let first = app
         .screen()
         .view_style("id:duplicate-group >> nth=0")
@@ -1087,8 +1127,7 @@ fn the_split_view_remembers_the_selected_group_and_escape_returns_the_previous_t
         first.is_some_and(|style| style.background_color.is_some()),
         "the first group is selected by default"
     );
-    app.wait_for("text:/These 3 tracks contain the same recording/")
-        .unwrap();
+    wait_copy_rows(&mut app, 3);
 
     // Track rows show path, format and duration, and carry the standard
     // heart control.
@@ -1100,13 +1139,11 @@ fn the_split_view_remembers_the_selected_group_and_escape_returns_the_previous_t
     app.wait_for("id:duplicate-tracks >> id:duplicate-copy-favorite")
         .unwrap();
 
-    // Selecting the third group swaps the stage to the cross-root pair,
-    // whose evidence is the strongest in the fixture.
+    // Selecting the third group swaps the stage to the cross-root pair.
     app.press("id:duplicate-group >> nth=2").unwrap();
-    app.wait_for("id:duplicate-stage >> text:/These 2 tracks contain the same recording/")
-        .unwrap();
     app.wait_for("id:duplicate-tracks >> text:Cross Root")
         .unwrap();
+    wait_copy_rows(&mut app, 2);
     app.press("id:dup-read-open").unwrap();
     app.wait_for("text:dup open true selected 2 scope all")
         .unwrap();
@@ -1123,8 +1160,7 @@ fn the_split_view_remembers_the_selected_group_and_escape_returns_the_previous_t
     // Re-entering Duplicates restores the remembered group.
     app.press("id:rail-tab-duplicates").unwrap();
     app.wait_for("id:duplicate-stage").unwrap();
-    app.wait_for("id:duplicate-stage >> text:/These 2 tracks contain the same recording/")
-        .expect("the Duplicates tab remembers its selected group");
+    wait_copy_rows(&mut app, 2);
     assert_eq!(app.screen().count("id:duplicate-group").unwrap(), 3);
 
     // Clicking another tab leaves Duplicates for that tab's view.
@@ -1140,8 +1176,7 @@ fn the_split_view_remembers_the_selected_group_and_escape_returns_the_previous_t
     // tab that opened Duplicates (Playlists).
     app.press("id:rail-tab-duplicates").unwrap();
     app.wait_for("id:duplicates-pane").unwrap();
-    app.wait_for("id:duplicate-stage >> text:/These 2 tracks contain the same recording/")
-        .expect("the remembered group survives leaving and returning");
+    wait_copy_rows(&mut app, 2);
     app.press("id:rail-tab-duplicates").unwrap();
     app.wait_for_gone("id:duplicates-pane", Duration::from_secs(2))
         .expect("the active Duplicates tab folds its pane");
@@ -1486,8 +1521,7 @@ fn keyboard_traversal_reaches_groups_in_the_pane_and_tracks_in_the_stage() {
     app.press("id:dup-read-open").unwrap();
     app.wait_for("text:dup open true selected 1 scope all")
         .unwrap();
-    app.wait_for("id:duplicate-stage >> text:/These 2 tracks contain the same recording/")
-        .unwrap();
+    wait_copy_rows(&mut app, 2);
     assert!(
         app.screen()
             .accessibility_state("id:duplicate-group >> nth=1")
@@ -1511,8 +1545,7 @@ fn now_playing_keeps_the_duplicates_view_and_returns_to_the_selected_group() {
     app.wait_for("id:duplicate-groups >> id:duplicate-group")
         .unwrap();
     app.press("id:duplicate-group >> nth=1").unwrap();
-    app.wait_for("id:duplicate-stage >> text:/These 2 tracks contain the same recording/")
-        .unwrap();
+    wait_copy_rows(&mut app, 2);
 
     app.press("id:now-playing-toggle").unwrap();
     app.wait_for("id:now-playing").unwrap();
@@ -1528,8 +1561,7 @@ fn now_playing_keeps_the_duplicates_view_and_returns_to_the_selected_group() {
     app.press("id:now-playing-close").unwrap();
     app.wait_for("id:duplicate-stage")
         .expect("closing Now Playing returns to the active tab's view");
-    app.wait_for("id:duplicate-stage >> text:/These 2 tracks contain the same recording/")
-        .expect("the selected group survives the Now Playing round trip");
+    wait_copy_rows(&mut app, 2);
     assert!(app.screen().selected("id:rail-tab-duplicates").unwrap());
 
     // Clicking another tab while Now Playing is open exits Now Playing for
@@ -1735,8 +1767,6 @@ fn the_pane_searches_sorts_counts_and_scopes_with_track_counts() {
     open_duplicate_view(&mut app);
     app.wait_for("id:duplicate-group-count").unwrap();
     app.wait_for("text:3 groups").unwrap();
-    app.wait_for("text:/AAC \\+ FLAC \\+ MP3 . 2 folders/")
-        .unwrap();
 
     // Scope options carry the stored Track count per root.
     app.press("id:duplicate-scope").unwrap();
@@ -1818,29 +1848,29 @@ fn failed_fingerprints_open_a_review_and_retry_their_tracks() {
 }
 
 #[test]
-fn checkbox_band_confirms_two_selected_copies_and_the_group_leaves_the_pane() {
+fn checkbox_selection_confirms_two_selected_copies_and_the_group_leaves_the_pane() {
     let mut app = Headless::start(desktop()).unwrap();
     open_duplicate_view(&mut app);
     app.wait_for("id:duplicate-tracks >> id:duplicate-copy")
         .unwrap();
+    app.wait_for("id:duplicate-trash-checked").unwrap();
+    wait_trash_enabled(&mut app, false);
 
-    // Ticking two copies shows the selection band's count.
+    // Ticking two copies enables the stage's Trash icon.
     app.press("id:duplicate-copy-check >> nth=0").unwrap();
     app.press("id:duplicate-copy-check >> nth=1").unwrap();
-    app.wait_for("id:duplicate-checked-band").unwrap();
-    app.wait_for("id:duplicate-checked-band >> text:2 selected")
-        .unwrap();
+    wait_checked_copies(&mut app, 2);
+    wait_trash_enabled(&mut app, true);
 
-    // The band's move action arms the inline confirmation; the selection
-    // stays visible while armed.
+    // The Trash icon arms the inline confirmation; the selection stays
+    // visible while armed.
     app.press("id:duplicate-trash-checked").unwrap();
     app.wait_for("id:duplicate-trash-band").unwrap();
     app.wait_for("id:duplicate-trash-band >> text:/Move 2 selected tracks to Trash\\?/")
         .unwrap();
-    app.wait_for("id:duplicate-checked-band")
-        .expect("the selection band stays visible while armed");
+    wait_checked_copies(&mut app, 2);
 
-    // Confirm moves exactly those ids to Trash and clears the bands.
+    // Confirm moves exactly those ids to Trash and clears the selection.
     app.press("id:duplicate-trash-confirm").unwrap();
     app.press("id:dup-read-removed-ids").unwrap();
     app.wait_for("text:/2 tracks moved to Trash\\./").unwrap();
@@ -1850,17 +1880,14 @@ fn checkbox_band_confirms_two_selected_copies_and_the_group_leaves_the_pane() {
         under(ROOT_A, "transcodes/one.aac")
     ))
     .unwrap();
-    app.wait_for_gone("id:duplicate-checked-band", Duration::from_secs(2))
-        .unwrap();
     app.wait_for_gone("id:duplicate-trash-band", Duration::from_secs(2))
-        .unwrap();
-    app.wait_for_gone("id:duplicate-trash-checked", Duration::from_secs(2))
         .unwrap();
 
     // The group drops below two copies and leaves the pane; the next
-    // visible group takes the stage.
+    // visible group takes the stage and the Trash icon is disabled again.
     app.wait_for("id:duplicate-stage >> text:Cross Root")
         .unwrap();
+    wait_trash_enabled(&mut app, false);
     app.press("id:dup-read-open").unwrap();
     app.wait_for("text:dup open true selected 0 scope all")
         .unwrap();
@@ -1876,16 +1903,15 @@ fn copy_clicks_select_one_toggle_and_range_with_checkboxes_sharing_the_selection
     // A plain click replaces the selection with one copy.
     app.press("id:duplicate-tracks >> id:duplicate-copy >> nth=0")
         .unwrap();
-    app.wait_for("id:duplicate-checked-band >> text:1 selected")
-        .unwrap();
+    wait_checked_copies(&mut app, 1);
+    wait_trash_enabled(&mut app, true);
 
     // Ctrl-click adds a second copy without clearing the first.
     app.hold_keys("ctrl", true).unwrap();
     app.press("id:duplicate-tracks >> id:duplicate-copy >> nth=2")
         .unwrap();
     app.hold_keys("ctrl", false).unwrap();
-    app.wait_for("id:duplicate-checked-band >> text:2 selected")
-        .unwrap();
+    wait_checked_copies(&mut app, 2);
 
     // Shift-click ranges from the last Ctrl-clicked copy to the clicked
     // one, inclusive.
@@ -1893,36 +1919,33 @@ fn copy_clicks_select_one_toggle_and_range_with_checkboxes_sharing_the_selection
     app.press("id:duplicate-tracks >> id:duplicate-copy >> nth=0")
         .unwrap();
     app.hold_keys("shift", false).unwrap();
-    app.wait_for("id:duplicate-checked-band >> text:3 selected")
-        .unwrap();
+    wait_checked_copies(&mut app, 3);
 
-    // Clear, then tick a checkbox and Shift-click another row: the tick is
-    // the anchor and both controls write one selection.
-    app.press("id:duplicate-checked-cancel").unwrap();
-    app.wait_for_gone("id:duplicate-checked-band", Duration::from_secs(2))
-        .unwrap();
+    // Untick every copy, then tick a checkbox and Shift-click another row:
+    // the tick is the anchor and both controls write one selection.
+    for index in 0..3 {
+        app.press(&format!("id:duplicate-copy-check >> nth={index}"))
+            .unwrap();
+    }
+    wait_checked_copies(&mut app, 0);
+    wait_trash_enabled(&mut app, false);
     app.press("id:duplicate-copy-check >> nth=1").unwrap();
-    app.wait_for("id:duplicate-checked-band >> text:1 selected")
-        .unwrap();
+    wait_checked_copies(&mut app, 1);
     app.hold_keys("shift", true).unwrap();
     app.press("id:duplicate-tracks >> id:duplicate-copy >> nth=0")
         .unwrap();
     app.hold_keys("shift", false).unwrap();
-    app.wait_for("id:duplicate-checked-band >> text:2 selected")
-        .unwrap();
+    wait_checked_copies(&mut app, 2);
 
     // A plain row click replaces the checkbox selection; a checkbox tick
     // joins the row's selection.
     app.press("id:duplicate-tracks >> id:duplicate-copy >> nth=2")
         .unwrap();
-    app.wait_for("id:duplicate-checked-band >> text:1 selected")
-        .unwrap();
+    wait_checked_copies(&mut app, 1);
     app.press("id:duplicate-copy-check >> nth=0").unwrap();
-    app.wait_for("id:duplicate-checked-band >> text:2 selected")
-        .unwrap();
+    wait_checked_copies(&mut app, 2);
     app.press("id:duplicate-copy-check >> nth=2").unwrap();
-    app.wait_for("id:duplicate-checked-band >> text:1 selected")
-        .unwrap();
+    wait_checked_copies(&mut app, 1);
 }
 
 #[test]
@@ -1934,8 +1957,8 @@ fn delete_arms_the_selection_then_a_second_delete_confirms_it() {
 
     app.press("id:duplicate-copy-check >> nth=0").unwrap();
     app.press("id:duplicate-copy-check >> nth=1").unwrap();
-    app.wait_for("id:duplicate-checked-band >> text:2 selected")
-        .unwrap();
+    wait_checked_copies(&mut app, 2);
+    wait_trash_enabled(&mut app, true);
 
     // A checkbox press moves the traversal cursor to its row, so Delete
     // names the selection.
@@ -1943,8 +1966,7 @@ fn delete_arms_the_selection_then_a_second_delete_confirms_it() {
     app.wait_for("id:duplicate-trash-band").unwrap();
     app.wait_for("id:duplicate-trash-band >> text:/Move 2 selected tracks to Trash\\?/")
         .unwrap();
-    app.wait_for("id:duplicate-checked-band")
-        .expect("the selection band stays visible while armed");
+    wait_checked_copies(&mut app, 2);
 
     // A second Delete naming the same ids confirms instead of re-arming.
     app.press_key("delete").unwrap();
@@ -1966,15 +1988,14 @@ fn delete_with_an_empty_selection_arms_the_focused_copy() {
         .unwrap();
 
     focus_duplicate_copy_row(&mut app, 1);
+    app.wait_for("id:duplicate-trash-checked").unwrap();
+    wait_trash_enabled(&mut app, false);
     app.press_key("delete").unwrap();
     app.wait_for("id:duplicate-trash-band").unwrap();
     app.wait_for("id:duplicate-trash-band >> text:/Move 1 selected track to Trash\\?/")
         .unwrap();
-    assert_eq!(
-        app.screen().count("id:duplicate-checked-band").unwrap_or(0),
-        0,
-        "an empty selection keeps the selection band hidden"
-    );
+    wait_checked_copies(&mut app, 0);
+    wait_trash_enabled(&mut app, false);
 
     app.press("id:duplicate-trash-confirm").unwrap();
     app.wait_for("text:/1 track moved to Trash\\./").unwrap();
@@ -1995,8 +2016,7 @@ fn the_band_action_arms_and_a_second_press_confirms_the_same_snapshot() {
 
     app.press("id:duplicate-copy-check >> nth=0").unwrap();
     app.press("id:duplicate-copy-check >> nth=1").unwrap();
-    app.wait_for("id:duplicate-checked-band >> text:2 selected")
-        .unwrap();
+    wait_checked_copies(&mut app, 2);
 
     // First press arms, second press on the same action confirms.
     app.press("id:duplicate-trash-checked").unwrap();
@@ -2021,8 +2041,7 @@ fn cancel_and_escape_disarm_the_confirmation_and_keep_the_selection() {
 
     app.press("id:duplicate-copy-check >> nth=0").unwrap();
     app.press("id:duplicate-copy-check >> nth=1").unwrap();
-    app.wait_for("id:duplicate-checked-band >> text:2 selected")
-        .unwrap();
+    wait_checked_copies(&mut app, 2);
 
     // Cancel closes only the confirmation band.
     app.press("id:duplicate-trash-checked").unwrap();
@@ -2030,8 +2049,7 @@ fn cancel_and_escape_disarm_the_confirmation_and_keep_the_selection() {
     app.press("id:duplicate-trash-cancel").unwrap();
     app.wait_for_gone("id:duplicate-trash-band", Duration::from_secs(2))
         .unwrap();
-    app.wait_for("id:duplicate-checked-band >> text:2 selected")
-        .unwrap();
+    wait_checked_copies(&mut app, 2);
     app.wait_for("id:duplicate-stage >> text:Same Song")
         .unwrap();
     assert_eq!(app.screen().count("id:duplicate-copy").unwrap(), 3);
@@ -2042,8 +2060,7 @@ fn cancel_and_escape_disarm_the_confirmation_and_keep_the_selection() {
     app.press_key("escape").unwrap();
     app.wait_for_gone("id:duplicate-trash-band", Duration::from_secs(2))
         .unwrap();
-    app.wait_for("id:duplicate-checked-band >> text:2 selected")
-        .unwrap();
+    wait_checked_copies(&mut app, 2);
     assert_eq!(app.screen().count("id:duplicate-copy").unwrap(), 3);
 }
 
@@ -2056,8 +2073,7 @@ fn a_selection_change_disarms_and_a_new_confirmation_names_the_new_snapshot() {
 
     app.press("id:duplicate-copy-check >> nth=0").unwrap();
     app.press("id:duplicate-copy-check >> nth=1").unwrap();
-    app.wait_for("id:duplicate-checked-band >> text:2 selected")
-        .unwrap();
+    wait_checked_copies(&mut app, 2);
     app.press("id:duplicate-trash-checked").unwrap();
     app.wait_for("id:duplicate-trash-band >> text:/Move 2 selected tracks to Trash\\?/")
         .unwrap();
@@ -2067,8 +2083,7 @@ fn a_selection_change_disarms_and_a_new_confirmation_names_the_new_snapshot() {
     app.press("id:duplicate-copy-check >> nth=2").unwrap();
     app.wait_for_gone("id:duplicate-trash-band", Duration::from_secs(2))
         .unwrap();
-    app.wait_for("id:duplicate-checked-band >> text:3 selected")
-        .unwrap();
+    wait_checked_copies(&mut app, 3);
     app.press("id:duplicate-trash-checked").unwrap();
     app.wait_for("id:duplicate-trash-band >> text:/Move 3 selected tracks to Trash\\?/")
         .unwrap();
@@ -2091,56 +2106,55 @@ fn switching_group_scope_or_sort_clears_the_selection_and_confirmation() {
     app.wait_for("id:duplicate-tracks >> id:duplicate-copy")
         .unwrap();
 
-    // Switching the Duplicate Group clears both bands.
+    // Switching the Duplicate Group clears the selection and confirmation.
     app.press("id:duplicate-copy-check >> nth=0").unwrap();
-    app.wait_for("id:duplicate-checked-band >> text:1 selected")
-        .unwrap();
+    wait_checked_copies(&mut app, 1);
+    wait_trash_enabled(&mut app, true);
     app.press("id:duplicate-trash-checked").unwrap();
     app.wait_for("id:duplicate-trash-band").unwrap();
     app.press("id:duplicate-group >> nth=1").unwrap();
-    app.wait_for_gone("id:duplicate-checked-band", Duration::from_secs(2))
-        .unwrap();
     app.wait_for_gone("id:duplicate-trash-band", Duration::from_secs(2))
         .unwrap();
-    app.wait_for("id:duplicate-stage >> text:/These 2 tracks contain the same recording/")
-        .unwrap();
+    wait_checked_copies(&mut app, 0);
+    wait_trash_enabled(&mut app, false);
+    wait_copy_rows(&mut app, 2);
 
     // Returning to the first group and changing scope clears again.
     app.press("id:duplicate-group >> nth=0").unwrap();
     app.wait_for("id:duplicate-tracks >> id:duplicate-copy")
         .unwrap();
     app.press("id:duplicate-copy-check >> nth=0").unwrap();
-    app.wait_for("id:duplicate-checked-band >> text:1 selected")
-        .unwrap();
+    wait_checked_copies(&mut app, 1);
     app.press("id:duplicate-scope").unwrap();
     app.press("role:option[/music-a/]").unwrap();
-    app.wait_for_gone("id:duplicate-checked-band", Duration::from_secs(2))
-        .unwrap();
+    wait_checked_copies(&mut app, 0);
+    wait_trash_enabled(&mut app, false);
 
     // A sort change clears a fresh selection too.
     app.press("id:duplicate-copy-check >> nth=0").unwrap();
-    app.wait_for("id:duplicate-checked-band >> text:1 selected")
-        .unwrap();
+    wait_checked_copies(&mut app, 1);
     app.press("id:duplicate-sort").unwrap();
     app.press("role:option[Most wasted space]").unwrap();
-    app.wait_for_gone("id:duplicate-checked-band", Duration::from_secs(2))
-        .unwrap();
+    wait_checked_copies(&mut app, 0);
+    wait_trash_enabled(&mut app, false);
 }
 
 #[test]
-fn clear_selection_empties_the_band_and_leaves_the_group() {
+fn unticking_the_last_copy_disables_the_trash_icon_and_leaves_the_group() {
     let mut app = Headless::start(desktop()).unwrap();
     open_duplicate_view(&mut app);
     app.wait_for("id:duplicate-tracks >> id:duplicate-copy")
         .unwrap();
+    wait_trash_enabled(&mut app, false);
 
     app.press("id:duplicate-tracks >> id:duplicate-copy >> nth=0")
         .unwrap();
-    app.wait_for("id:duplicate-checked-band >> text:1 selected")
-        .unwrap();
-    app.press("id:duplicate-checked-cancel").unwrap();
-    app.wait_for_gone("id:duplicate-checked-band", Duration::from_secs(2))
-        .unwrap();
+    wait_checked_copies(&mut app, 1);
+    wait_trash_enabled(&mut app, true);
+    app.press("id:duplicate-copy-check >> nth=0").unwrap();
+    wait_checked_copies(&mut app, 0);
+    wait_trash_enabled(&mut app, false);
+
     app.wait_for("id:duplicate-stage >> text:Same Song")
         .unwrap();
     assert_eq!(app.screen().count("id:duplicate-copy").unwrap(), 3);

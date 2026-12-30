@@ -1,6 +1,6 @@
-//! The Duplicates stage: the selected group as a decision surface (evidence,
-//! facts, selection and ignore actions, and one row per copy), the
-//! failed-fingerprint review, and the scope's empty states.
+//! The Duplicates stage: the selected group as a decision surface (selection
+//! and ignore actions, and one row per copy), the failed-fingerprint review,
+//! and the scope's empty states.
 
 use nsh_core::Checked;
 use nsh_core::prelude::*;
@@ -23,9 +23,9 @@ use riff_gui_theme::motion::MotionWash;
 use riff_gui_theme::tokens;
 use riff_gui_theme::type_roles::TypeRole;
 
-/// The stage: the selected group's one-line title, evidence, decision facts,
-/// action bands and virtualized copy rows, the failed-read review, or the
-/// shared empty state for the scope.
+/// The stage: the selected group's one-line title, action bands and
+/// virtualized copy rows, the failed-read review, or the shared empty state
+/// for the scope.
 pub fn screen(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl IntoElement {
     let palette = state.palette;
     let list = element_ref();
@@ -100,8 +100,8 @@ fn stage_content(
     }
 }
 
-/// One selected group: the back control, title, plain-language evidence,
-/// decision facts, resolution bands and copy rows.
+/// One selected group: the back control, title, resolution bands and copy
+/// rows.
 #[allow(clippy::too_many_lines)]
 fn group_stage(
     model: Stored<UiModel>,
@@ -114,9 +114,6 @@ fn group_stage(
     let palette = state.palette;
     let title = group.title.clone();
     let title_tip = title.clone();
-    let evidence = evidence_line(&group);
-    let evidence_tip = matcher_line(&group);
-    let facts = group_facts(&group);
     let checked = state.duplicate_checked.get();
     let confirm = state.duplicate_confirm.get();
     let mut column = view()
@@ -152,33 +149,36 @@ fn group_stage(
                                 .into_element(),
                         ),
                 )
-                .child(
-                    text(tr_plural(
-                        LibraryKey::DuplicateTrackCount,
-                        group.track_count() as u64,
-                        &[],
-                    ))
-                    .role_label()
-                    .tabular_nums()
-                    .text_color(move || palette.get().ink_3)
-                    .test_id("duplicate-group-track-count"),
-                ),
-        )
-        .child(
-            text(evidence)
-                .role_label()
-                .text_color(move || palette.get().ink_2)
-                .test_id("duplicate-evidence")
-                .tooltip(
-                    text_tooltip(palette, "duplicate-evidence-tooltip", evidence_tip)
-                        .into_element(),
-                ),
-        )
-        .child(
-            text(facts)
-                .role_label()
-                .text_color(move || palette.get().ink_3)
-                .test_id("duplicate-group-facts-stage"),
+                .child({
+                    let group_trash = group.clone();
+                    let disabled = checked.is_empty();
+                    riff_gui_theme::ring::tab_ring(
+                        view()
+                            .w(px(tokens::ICON_PRIMARY))
+                            .h(px(tokens::ICON_PRIMARY))
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(tokens::RADIUS_FULL))
+                            .role(AccessibilityRole::Button)
+                            .label(tr(LibraryKey::DuplicateMoveChecked))
+                            .disabled(disabled)
+                            .disabled_style(|style| style.bg(transparent_black()))
+                            .hover_wash()
+                            .hover(|s| s.bg(move || palette.get().surface_3))
+                            .on_press(move || {
+                                resolve::trash_selection(model, state, &group_trash);
+                            })
+                            .test_id("duplicate-trash-checked")
+                            .child(icon(Icon::Trash, tokens::ICON_INLINE, move || {
+                                if disabled {
+                                    palette.get().ink_3
+                                } else {
+                                    palette.get().ink_2
+                                }
+                            })),
+                        palette,
+                    )
+                }),
         );
     if group.ignored {
         let group_restore = group.clone();
@@ -217,49 +217,6 @@ fn group_stage(
                     Weight::Secondary,
                     Density::Compact,
                     move || resolve::ignore_group(model, state, &group_ignore),
-                )),
-        );
-    }
-    if !checked.is_empty() {
-        let group_checked = group.clone();
-        column = column.child(
-            view()
-                .w_full()
-                .flex_row()
-                .items_center()
-                .gap(px(tokens::SPACE_SM))
-                .px(px(tokens::SPACE_SM))
-                .py(px(tokens::SPACE_XS))
-                .rounded(px(tokens::RADIUS_SM))
-                .bg(move || palette.get().surface_2)
-                .test_id("duplicate-checked-band")
-                .child(
-                    text(tr_plural(
-                        LibraryKey::DuplicateCheckedCount,
-                        checked.len() as u64,
-                        &[],
-                    ))
-                    .flex_1()
-                    .role_label()
-                    .text_color(move || palette.get().ink_2),
-                )
-                .child(button::text(
-                    palette,
-                    "duplicate-trash-checked",
-                    tr(LibraryKey::DuplicateMoveChecked),
-                    tr(LibraryKey::DuplicateMoveChecked),
-                    Weight::Secondary,
-                    Density::Dense,
-                    move || resolve::trash_selection(model, state, &group_checked),
-                ))
-                .child(button::text(
-                    palette,
-                    "duplicate-checked-cancel",
-                    tr(LibraryKey::DuplicateClearChecked),
-                    tr(LibraryKey::DuplicateClearChecked),
-                    Weight::Secondary,
-                    Density::Dense,
-                    move || selection::clear(state),
                 )),
         );
     }
@@ -857,52 +814,4 @@ fn back_button(
         .child(icon(Icon::ArrowLeft, tokens::ICON_INLINE, move || {
             palette.get().ink_2
         }))
-}
-
-/// The plain-language evidence sentence.
-#[must_use]
-pub fn evidence_line(group: &DuplicateGroupView) -> String {
-    tr_plural(
-        LibraryKey::DuplicateEvidence,
-        group.track_count() as u64,
-        &[],
-    )
-}
-
-/// The matcher numbers, moved off the decision surface into the evidence
-/// tooltip.
-#[must_use]
-pub fn matcher_line(group: &DuplicateGroupView) -> String {
-    tr_args(
-        LibraryKey::MatchEvidence,
-        &[
-            ("confidence", format!("{:.0}", group.confidence * 100.0)),
-            ("overlap", format!("{:.0}", group.overlap_ratio * 100.0)),
-        ],
-    )
-}
-
-/// The group's decision facts: formats, distinct folders and total size.
-#[must_use]
-pub fn group_facts(group: &DuplicateGroupView) -> String {
-    let formats = if group.formats.is_empty() {
-        "—".to_owned()
-    } else {
-        group.formats.join(" + ")
-    };
-    tr_args(
-        LibraryKey::DuplicateGroupFacts,
-        &[
-            ("formats", formats),
-            (
-                "folders",
-                tr_plural(
-                    LibraryKey::DuplicateFolderCount,
-                    group.folder_count as u64,
-                    &[],
-                ),
-            ),
-            ("size", super::pane::format_bytes(group.total_bytes)),
-        ],
-    )
 }

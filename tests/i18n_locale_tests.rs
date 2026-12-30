@@ -74,9 +74,8 @@ fn LocaleProbeApp() -> impl IntoElement {
 }
 
 /// Wave 3's probe: the library empty state, queue headings, duplicate
-/// coverage and evidence lines, playlist error sentence and tag-editor
-/// button, all rendered through the production `tr`/`tr_plural`/`error_text`
-/// path.
+/// coverage and scope lines, playlist error sentence and tag-editor button,
+/// all rendered through the production `tr`/`tr_plural`/`error_text` path.
 #[component]
 fn LibraryPlaybackProbeApp() -> impl IntoElement {
     let coverage = DuplicateCoverage {
@@ -96,14 +95,11 @@ fn LibraryPlaybackProbeApp() -> impl IntoElement {
         .child(
             text(|| {
                 tr_args(
-                    LibraryKey::MatchEvidence,
-                    &[
-                        ("confidence", "85".to_owned()),
-                        ("overlap", "75".to_owned()),
-                    ],
+                    LibraryKey::DuplicateScopeOption,
+                    &[("label", "Muzyka".to_owned()), ("count", "3".to_owned())],
                 )
             })
-            .test_id("dup-evidence"),
+            .test_id("dup-scope-option"),
         )
         .child(
             text(move || riff_gui::screens::duplicate_tracks::coverage_line(&coverage))
@@ -276,8 +272,8 @@ fn polish_library_and_playback_surfaces_render_polish_text() {
         "Następne — 5 w kolejce"
     );
     assert_eq!(
-        crate::text_of(&app, "id:dup-evidence"),
-        "Pewność dopasowania 85% · pokrycie 75%"
+        crate::text_of(&app, "id:dup-scope-option"),
+        "Muzyka (3 utworów)"
     );
     assert_eq!(
         crate::text_of(&app, "id:dup-coverage"),
@@ -303,7 +299,6 @@ fn polish_library_and_playback_surfaces_render_polish_text() {
             text.contains("No tracks yet")
                 || text.contains("Up Next")
                 || text.contains("Save track")
-                || text.contains("Match confidence")
         }),
         "no English fixture text leaks into the Polish probe: {texts:?}"
     );

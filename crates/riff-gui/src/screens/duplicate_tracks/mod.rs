@@ -194,9 +194,8 @@ pub(crate) fn pane(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl
     pane::pane(model, state, focus)
 }
 
-/// The stage: the selected group's title, evidence, decision facts, action
-/// bands and copy rows, the failed-read review, or the shared empty state
-/// for the scope.
+/// The stage: the selected group's title, action bands and copy rows, the
+/// failed-read review, or the shared empty state for the scope.
 pub fn screen(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl IntoElement {
     stage::screen(model, state, focus)
 }

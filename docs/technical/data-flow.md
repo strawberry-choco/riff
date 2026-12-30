@@ -282,8 +282,8 @@ The listener activates the Duplicates left tab (shell/tool_tabs.rs::activate)
      registered Library Path, policy-key membership), the pass control
      ("Find duplicates" / "Analyze remaining" / "Cancel" + live progress), the
      coverage line and the Duplicate Group rows; the stage renders the selected
-     group's title, match-evidence line and standard playable Track rows (with
-     path, format, duration) — no page title and no Back button
+     group's title and standard playable Track rows (with path, format,
+     duration) — no page title and no Back button
   -> Pressing the pass control submits FingerprintCommand::RunPass through the
      Fingerprints front end (the Settings -> Library Duplicate detection card
      submits the same command)

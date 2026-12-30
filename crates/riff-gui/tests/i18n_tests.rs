@@ -909,10 +909,6 @@ fn english_library_text_is_unchanged() {
             LibraryKey::CoverageDuplicateLine,
             "Analyzed %{analyzed} of %{total} tracks \u{b7} %{pending} \u{b7} %{failed}",
         ),
-        (
-            LibraryKey::MatchEvidence,
-            "Match confidence %{confidence}% \u{b7} overlap %{overlap}%",
-        ),
         (LibraryKey::DuplicateGroups, "Duplicate groups"),
         (LibraryKey::DuplicateGroup, "Duplicate group"),
         (
@@ -1145,17 +1141,6 @@ fn english_library_counts_and_placeholders_are_unchanged() {
             ]
         ),
         "Nothing in your library matches 'foo'."
-    );
-    assert_eq!(
-        translations.translate(
-            "en",
-            LibraryKey::MatchEvidence.as_str(),
-            &[
-                ("confidence", "85".to_owned()),
-                ("overlap", "75".to_owned()),
-            ]
-        ),
-        "Match confidence 85% \u{b7} overlap 75%"
     );
     assert_eq!(
         translations.translate(

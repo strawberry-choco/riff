@@ -423,8 +423,7 @@ fn group_rows(
     .empty(view().into_element())
 }
 
-/// One Duplicate Group row: title and Track count, then artist and the facts
-/// that tell the group apart (formats, folders, reclaimable size). The row
+/// One Duplicate Group row: title and Track count over the artist. The row
 /// keeps the shared selected band, hover and Tab ring.
 #[allow(clippy::too_many_lines)]
 fn group_row(
@@ -454,25 +453,6 @@ fn group_row(
         group.track_count() as u64,
         &[],
     );
-    let formats = if group.formats.is_empty() {
-        "—".to_owned()
-    } else {
-        group.formats.join(" + ")
-    };
-    let folders = tr_plural(
-        LibraryKey::DuplicateFolderCount,
-        group.folder_count as u64,
-        &[],
-    );
-    let facts = tr_args(
-        LibraryKey::DuplicateGroupFacts,
-        &[
-            ("formats", formats.clone()),
-            ("folders", folders.clone()),
-            ("size", format_bytes(group.total_bytes)),
-        ],
-    );
-    let tooltip_facts = facts.clone();
     let row = view()
         .w_full()
         .h(px(tokens::ROW_H))
@@ -560,29 +540,12 @@ fn group_row(
             }
         })
         .child(
-            view()
-                .flex_row()
-                .items_center()
-                .gap(px(tokens::SPACE_SM))
-                .child(
-                    text(group.artist.clone())
-                        .flex_1()
-                        .role_label()
-                        .truncate()
-                        .text_color(move || palette.get().ink_2)
-                        .test_id("duplicate-group-artist"),
-                )
-                .child(
-                    text(facts)
-                        .role_label()
-                        .truncate()
-                        .text_color(move || palette.get().ink_3)
-                        .test_id("duplicate-group-facts")
-                        .tooltip(
-                            text_tooltip(palette, "duplicate-group-facts-tooltip", tooltip_facts)
-                                .into_element(),
-                        ),
-                ),
+            text(group.artist.clone())
+                .flex_1()
+                .role_label()
+                .truncate()
+                .text_color(move || palette.get().ink_2)
+                .test_id("duplicate-group-artist"),
         );
     riff_gui_theme::ring::ring_when(
         riff_gui_theme::ring::tab_ring(row, palette),
@@ -591,8 +554,6 @@ fn group_row(
     )
     .into_element()
 }
-
-use riff_gui_components::track_row::text_tooltip;
 
 /// Format bytes as the value line's size fragment.
 #[must_use]

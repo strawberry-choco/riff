@@ -126,10 +126,6 @@ key_enum! {
         CoverageDuplicateLine => "library.duplicates.coverage_line",
         /// A counted `pending` coverage fragment.
         @plural DuplicatePendingCount => "library.duplicates.pending",
-        /// The plain-language evidence line for one verified group.
-        @plural DuplicateEvidence => "library.duplicates.evidence_same_recording",
-        /// The matcher confidence and overlap tooltip template.
-        MatchEvidence => "library.duplicates.evidence",
         /// The Duplicate groups listbox label.
         DuplicateGroups => "library.duplicates.groups",
         /// The fallback Duplicate group row label.
@@ -160,10 +156,6 @@ key_enum! {
         @plural DuplicateGroupCount => "library.duplicates.group_count",
         /// The filtered group count; `shown` and `total` are numbers.
         DuplicateGroupCountFiltered => "library.duplicates.group_count_filtered",
-        /// A group row's facts line; formats, folders and size are fragments.
-        DuplicateGroupFacts => "library.duplicates.group_facts",
-        /// A counted folder-count fragment.
-        @plural DuplicateFolderCount => "library.duplicates.folder_count",
         /// The show-ignored toggle.
         DuplicateShowIgnored => "library.duplicates.show_ignored",
         /// The hide-ignored toggle.
@@ -172,12 +164,8 @@ key_enum! {
         DuplicateIgnoredTag => "library.duplicates.ignored",
         /// The checked-copies trash confirmation; `count` is counted.
         @plural DuplicateTrashCheckedConfirm => "library.duplicates.trash_checked_confirm",
-        /// The checked-copy count.
-        @plural DuplicateCheckedCount => "library.duplicates.checked_count",
         /// The move-checked-to-Trash action.
         DuplicateMoveChecked => "library.duplicates.move_checked",
-        /// The clear-checked action.
-        DuplicateClearChecked => "library.duplicates.clear_checked",
         /// The select-one-copy checkbox's accessible label; `title` is the
         /// copy's display title.
         DuplicateSelectCopy => "library.duplicates.select_copy",

@@ -3,7 +3,7 @@
   "cssVars": {
     "theme": {
       "radius": "10px",
-      "font-sans": "Inter"
+      "font-sans": "IBM Plex Sans"
     },
     "light": {
       "background": "#f1f2f3",

@@ -28,9 +28,10 @@ pub fn App() -> impl IntoElement {
 
 #[component]
 fn AppBody() -> impl IntoElement {
-    // The vendored Inter set registers before the first frame, from bytes
-    // compiled in (see `riff_gui_theme::fonts` for why not the `asset:/` path).
-    riff_gui_theme::fonts::register_inter_fonts();
+    // The vendored IBM Plex Sans set registers before the first frame, from
+    // bytes compiled in (see `riff_gui_theme::fonts` for why not the
+    // `asset:/` path).
+    riff_gui_theme::fonts::register_sans_fonts();
 
     // The bridge: spawn the runtime over the Application Store, move it into
     // the engine-thread model, and start the pump (the one signal writer).

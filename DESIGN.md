@@ -23,27 +23,27 @@ colors:
   info-blue: "#3b82f6"
 typography:
   display:
-    fontFamily: "Inter"
+    fontFamily: "IBM Plex Sans"
     fontSize: "30px"
     fontWeight: 600
   headline:
-    fontFamily: "Inter"
+    fontFamily: "IBM Plex Sans"
     fontSize: "20px"
     fontWeight: 600
   title:
-    fontFamily: "Inter"
+    fontFamily: "IBM Plex Sans"
     fontSize: "18px"
     fontWeight: 600
   body:
-    fontFamily: "Inter"
+    fontFamily: "IBM Plex Sans"
     fontSize: "14px"
     fontWeight: 400
   label:
-    fontFamily: "Inter"
+    fontFamily: "IBM Plex Sans"
     fontSize: "12px"
     fontWeight: 400
   label-strong:
-    fontFamily: "Inter"
+    fontFamily: "IBM Plex Sans"
     fontSize: "12px"
     fontWeight: 500
   readout:
@@ -148,7 +148,7 @@ The visual anti-reference is the streaming client: gradient cards, cover-art wal
 - One material: warm near-black surfaces in five tonal steps, #0e0d0c to #282521.
 - One lamp: amber reserved for live state (playing, selected, on, primary action) and the brand mark. Fills stay `#f0821e` in both families; text and icons take the brand ink, which deepens to `#9a3412` on light.
 - Amber-tinted hover washes instead of grey ones — hovering a row warms it rather than lightening it.
-- Four type sizes (12 / 14 / 20 / 30), one family (Inter), one monospace role (clock readouts).
+- Four type sizes (12 / 14 / 20 / 30), one family (IBM Plex Sans with regional CJK extensions), one monospace role (clock readouts).
 - Flat at rest, hairline-separated; no riff-authored surface casts a shadow.
 - Chrome is a fixed titlebar (56px) and player bar (88px) around two 40px tool rails and foldable in-flow panes — a 280px left tool pane and a 300px right tool pane shared by Properties and Fidelity — that never scroll away.
 - Every control is invisible until pointed at or keyboard-focused.
@@ -190,11 +190,11 @@ The light family is **derived, not designed separately**: surfaces mirror channe
 
 ## Typography
 
-**Display Font:** Inter (embedded Regular / Medium / SemiBold — no system fallback chain, the three TTFs ship in the binary)
-**Body Font:** Inter
+**Display Font:** IBM Plex Sans (embedded Regular / Medium / SemiBold, plus the regional IBM Plex Sans SC / TC / JP / KR faces; no system fallback chain, all TTFs ship in the binary)
+**Body Font:** IBM Plex Sans
 **Label/Mono Font:** the platform's `monospace` (Consolas / Menlo / DejaVu Sans Mono), used only for time readouts
 
-**Character:** one humanist sans at three weights, doing every job in the room. Inter's tall x-height and tight apertures keep 12px metadata legible at a glance and 14px track rows scannable down a column of four hundred. There is no display face: the largest type in the app is the same family as the smallest, scaled up and given weight. The restraint is the point — a second family would be a second voice in a room built for one.
+**Character:** one humanist sans at three weights, doing every job in the room. IBM Plex Sans's tall x-height and open apertures keep 12px metadata legible at a glance and 14px track rows scannable down a column of four hundred. There is no display face: the largest type in the app is the same family as the smallest, scaled up and given weight. The restraint is the point — a second family would be a second voice in a room built for one. The SC, TC, JP and KR faces are regional extensions of that same family, selected by the active interface locale.
 
 ### Hierarchy
 - **Display** (600, 30px): the Now Playing title, and nothing else. One per screen.
@@ -210,7 +210,7 @@ No line-height or letter-spacing tokens are declared: the framework's defaults c
 
 **The Four Steps Rule.** 12, 14, 20, 30. Nothing between them. A 16px heading or a 13px hint is a bug, not a refinement — the scale's power is that every jump is visible.
 
-**The One Family Rule.** Inter for everything except clock readouts. No second sans, no serif for "warmth", no decorative face for the Now Playing title.
+**The One Family Rule.** IBM Plex Sans for everything except clock readouts. No second sans, no serif for "warmth", no decorative face for the Now Playing title. A CJK locale appends its regional IBM Plex face to the end of the same stack so Han forms match the interface language without introducing a second family.
 
 ## Layout
 
@@ -363,7 +363,7 @@ The Fidelity report is a right-pane readout, not a stage screen. It shares the 3
 - **Do** paint amber only for live state: playing, selected, on, primary action, brand mark. Text and icons take the brand ink, `#9a3412` on light. Audit any screen for more than three amber marks and remove the weakest.
 - **Do** use the amber spill (`#2a1c0e`) for hover and the `Raised` step (`#282521`) for selection, in that order, so hover and selection never collapse into the same tone.
 - **Do** separate regions with a tonal step **or** a 1px hairline — pick one per boundary, and use `Hairline` between bands and `Edge` on controls.
-- **Do** keep to 12 / 14 / 20 / 30 (plus the 18px wordmark), and to Inter at three weights.
+- **Do** keep to 12 / 14 / 20 / 30 (plus the 18px wordmark), and to IBM Plex Sans at three weights.
 - **Do** keep the frame fixed — 56px titlebar, 88px player bar, 40px tool rails, 280px left pane, 300px right pane — so the room never moves while the stage and panes scroll.
 - **Do** give the keyboard a 1px violet ring on every focusable control, and keep the traversal order matching the visual order — chrome, left rail, left pane rows, stage, right rail (Properties then Fidelity), queue.
 - **Do** render a missing file as a still-visible row with muted `(missing)` text; the collection can be broken and the interface must not flinch.

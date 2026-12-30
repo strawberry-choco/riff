@@ -11,9 +11,31 @@ use std::fmt::Display;
 
 use riff_backend::domain::messages::{DetailMessage, Key};
 
-pub use riff_i18n::{
-    Language, apply_language, language_locale, languages, locale_keys, locales, translations,
-};
+pub use riff_i18n::{Language, language_locale, languages, locale_keys, locales, translations};
+
+/// Apply `tag` to the running engine and align the nsh base theme's font stack
+/// with the resulting locale. The Latin family stays `IBM Plex Sans`; a CJK
+/// locale appends its regional extension so Han shapes match the interface
+/// language.
+///
+/// Type roles read nsh's reactive locale directly; the token update is for
+/// `nsh_base` controls that use the default font.
+///
+/// **Engine thread only**, like nsh's own locale call.
+pub fn apply_language(tag: &str) {
+    riff_i18n::apply_language(tag);
+    let active = language_locale(tag).map_or_else(
+        || {
+            nsh_core::element::locale_settings()
+                .languages
+                .first()
+                .as_str()
+                .to_owned()
+        },
+        |locale| locale.as_str().to_owned(),
+    );
+    nsh_core::element::set_tokens(riff_gui_theme::theme_tokens_for_locale(&active));
+}
 
 /// Render `key` in the app's active locale through nsh's `t!` macro.
 ///

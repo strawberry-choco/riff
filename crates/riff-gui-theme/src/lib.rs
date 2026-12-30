@@ -18,7 +18,8 @@
 //!   family meet.
 //! - [`motion`] — the motion tokens applied: the hover and default color
 //!   transition helpers, collapsing to zero under Reduce Motion.
-//! - [`fonts`] — the four vendored Inter weights and their asset constants.
+//! - [`fonts`] — the vendored IBM Plex Sans weights, the four regional CJK
+//!   extensions, and the locale stack selector.
 //! - [`icons`] — the 44 vendored glyphs with the size-and-tint API.
 //! - [`brand`] — the riff equalizer mark shared by the titlebar and tray.
 //! - [`ring`] — the focus-ring treatment every widget paints, so a widget
@@ -26,8 +27,8 @@
 //!
 //! The theme crate is a leaf of the frontend: it names no `riff-*` crate,
 //! and the app (and later the components crate) reads it through this
-//! crate's root. `theme_tokens` is the one `nsh_base`-facing function it
-//! exports.
+//! crate's root. `theme_tokens` and its locale-aware sibling
+//! `theme_tokens_for_locale` are the `nsh_base`-facing functions it exports.
 
 pub mod brand;
 pub mod fonts;
@@ -48,7 +49,8 @@ use nsh_core::prelude::*;
 /// `Signal<Palette>` in the app's `UiState`.
 const THEME_JSON: &str = include_str!("../theme.json");
 
-/// The design tokens the app renders with: `theme.json` over nsh's defaults.
+/// The design tokens the app renders with: `theme.json` over nsh's defaults,
+/// with the Latin-only default font stack.
 ///
 /// A `theme.json` that does not parse is logged and falls back to nsh's
 /// default tokens instead of panicking: the file is committed beside this
@@ -59,7 +61,23 @@ const THEME_JSON: &str = include_str!("../theme.json");
 /// theme's tokens), so the `Err` arm here is defensive only.
 #[must_use]
 pub fn theme_tokens() -> Tokens {
-    match nsh_base::tokens_of(Some(THEME_JSON)) {
+    theme_tokens_for_locale("")
+}
+
+/// The design tokens for `locale`: the same theme file with `font-sans` set to
+/// that locale's IBM Plex Sans stack. `nsh_base` controls inherit the stack
+/// while riff's own type roles read [`fonts::ui_family`] directly.
+///
+/// Called when the app applies a language, so the default font and the type
+/// roles agree on the regional CJK face.
+#[must_use]
+pub fn theme_tokens_for_locale(locale: &str) -> Tokens {
+    let family = fonts::ui_family_for_locale(locale);
+    let theme_json = THEME_JSON.replace(
+        "\"font-sans\": \"IBM Plex Sans\"",
+        &format!("\"font-sans\": \"{family}\""),
+    );
+    match nsh_base::tokens_of(Some(theme_json.as_str())) {
         Ok(tokens) => tokens,
         Err(e) => {
             tracing::warn!("theme.json did not parse, using nsh defaults: {e}");

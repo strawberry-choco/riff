@@ -2757,7 +2757,7 @@ fn the_traversal_reaches_the_list_and_enter_selects() {
 /// without the debug readout in front of it.
 #[component]
 pub(crate) fn DriveApp() -> impl IntoElement {
-    riff_gui_theme::fonts::register_inter_fonts();
+    riff_gui_theme::fonts::register_sans_fonts();
     let store_path = riff_gui::store_path().expect("store path resolves");
     let (rt, lifecycle) = riff_backend::composition::AppRuntime::spawn(&store_path)
         .expect("the fixture store spawns");

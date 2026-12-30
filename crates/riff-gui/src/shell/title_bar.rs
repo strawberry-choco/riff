@@ -184,7 +184,7 @@ fn brand(palette: Signal<Palette>) -> impl IntoElement {
         .child(wordmark(palette))
 }
 
-/// The wordmark, at the egui strip's 18 px `SemiBold` Inter, in the brand
+/// The wordmark, at the egui strip's 18 px `SemiBold` IBM Plex Sans, in the brand
 /// orange.
 fn wordmark(palette: Signal<Palette>) -> impl IntoElement {
     text(APP_NAME)

@@ -65,14 +65,14 @@ Technical constraints that shape design work:
 
 - Frontend is `riff-gui` on the nsh UI stack; its `riff-*` dependencies are `riff-backend`, `riff-i18n`, `riff-gui-theme` and `riff-gui-components`. The design system lives in `crates/riff-gui-theme/` with dual-theme tokens (ADR 0004).
 - Rust, edition 2024, `rust-version = "1.97"`; clippy warnings are errors; CI enforces fmt, clippy, tests, a link step and warning-free rustdoc.
-- Inter and Lucide are embedded in the binary, so type and icons travel with the executable.
+- IBM Plex Sans and Lucide are embedded in the binary, so type and icons travel with the executable.
 
 ## Brand Commitments
 
 - **Name**: riff (lowercase, always).
 - **Voice**: plain, declarative, unhurried. States what the product does and what it refuses, without marketing inflation or exclamation. "A quiet collection manager for the music you already own" is the standing one-line position.
 - **Personality**: quiet, exacting, evidence-first, respectful of the collection. Restraint is the brand; spectacle would contradict the promise.
-- **Assets**: `docs/assets/readme/*.png` screenshots, the embedded Inter and Lucide sets, and the Apache-2.0 license.
+- **Assets**: `docs/assets/readme/*.png` screenshots, the embedded IBM Plex Sans and Lucide sets, and the Apache-2.0 license.
 
 ## Evidence on Hand
 

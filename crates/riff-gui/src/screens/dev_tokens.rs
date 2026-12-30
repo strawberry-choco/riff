@@ -14,7 +14,7 @@ use nsh_core::prelude::*;
 
 use riff_gui_theme::Variant;
 use riff_gui_theme::fonts::{
-    INTER_FACES, INTER_FAMILY, WEIGHT_MEDIUM, WEIGHT_REGULAR, WEIGHT_SEMIBOLD,
+    SANS_FACES, SANS_FAMILY, WEIGHT_MEDIUM, WEIGHT_REGULAR, WEIGHT_SEMIBOLD,
 };
 use riff_gui_theme::icons::{Icon, icon};
 use riff_gui_theme::palette::{self, Palette};
@@ -70,7 +70,7 @@ fn header(palette: Signal<Palette>) -> impl IntoElement {
         .child(
             text(title)
                 .text_xl()
-                .font_family(INTER_FAMILY)
+                .font_family(SANS_FAMILY)
                 .font_weight(WEIGHT_SEMIBOLD)
                 .text_color(move || palette.get().ink),
         )
@@ -167,7 +167,7 @@ fn sections(palette: Signal<Palette>) -> impl IntoElement {
 fn section_title(palette: Signal<Palette>, title: &str) -> impl IntoElement {
     text(title.to_owned())
         .text_sm()
-        .font_family(INTER_FAMILY)
+        .font_family(SANS_FAMILY)
         .font_weight(WEIGHT_MEDIUM)
         .text_color(move || palette.get().ink_2)
 }
@@ -241,7 +241,7 @@ fn swatch_row(
         .child(
             text(label)
                 .text_xs()
-                .font_family(INTER_FAMILY)
+                .font_family(SANS_FAMILY)
                 .text_color(move || palette.get().ink),
         )
 }
@@ -375,7 +375,7 @@ fn type_section(palette: Signal<Palette>) -> impl IntoElement {
                         tokens::TEXT_3XL
                     ))
                     .text_size(px(tokens::TEXT_3XL))
-                    .font_family(INTER_FAMILY)
+                    .font_family(SANS_FAMILY)
                     .font_weight(WEIGHT_SEMIBOLD),
                 ),
         )
@@ -497,11 +497,11 @@ fn gradient_section(palette: Signal<Palette>) -> impl IntoElement {
         )
 }
 
-/// The three vendored Inter weights, on one family line each, under the
-/// family name the asset macros read from the TTFs at compile time (the
-/// one `font_family` value riff text names; registration itself happens
-/// through `assets!()`). The wordmark rides `SemiBold`, so no Bold face
-/// ships.
+/// The three vendored IBM Plex Sans weights, on one family line each, under
+/// the family name the asset macros read from the TTFs at compile time (the
+/// first family riff's locale stack names; registration itself happens
+/// through `register_sans_fonts`). The wordmark rides `SemiBold`, so no Bold
+/// face ships.
 fn fonts_section(palette: Signal<Palette>) -> impl IntoElement {
     let samples: [(&str, FontWeight); 3] = [
         ("Regular 400 — body text", WEIGHT_REGULAR),
@@ -517,9 +517,9 @@ fn fonts_section(palette: Signal<Palette>) -> impl IntoElement {
         .child(section_title(
             palette,
             &format!(
-                "Fonts — the {} Inter weights (family {:?})",
+                "Fonts — the {} IBM Plex Sans weights (family {:?})",
                 samples.len(),
-                INTER_FACES[0].family
+                SANS_FACES[0].family
             ),
         ))
         .child(
@@ -529,7 +529,7 @@ fn fonts_section(palette: Signal<Palette>) -> impl IntoElement {
                 .children(samples.map(|(label, weight)| {
                     text(label.to_owned())
                         .text_size(px(tokens::TEXT_SM))
-                        .font_family(INTER_FAMILY)
+                        .font_family(SANS_FAMILY)
                         .font_weight(weight)
                         .text_color(move || palette.get().ink)
                 })),

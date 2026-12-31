@@ -29,7 +29,6 @@ use riff_gui_components::button::{Density, Weight};
 use riff_gui_model::i18n::tr;
 use riff_gui_model::{LeftTab, SettingsPage};
 use riff_gui_theme::Palette;
-use riff_gui_theme::icons::Icon;
 use riff_gui_theme::motion::MotionWash;
 use riff_gui_theme::tokens;
 use riff_gui_theme::type_roles::TypeRole;
@@ -102,18 +101,6 @@ fn blurb(page: SettingsPage) -> SettingsKey {
     }
 }
 
-/// The glyph each Settings page row carries.
-pub(crate) fn page_icon(page: SettingsPage) -> Icon {
-    match page {
-        SettingsPage::Library => Icon::Library,
-        SettingsPage::Playback => Icon::VolumeHigh,
-        SettingsPage::Appearance => Icon::Sun,
-        SettingsPage::Advanced => Icon::Settings,
-        SettingsPage::About => Icon::Disc,
-        SettingsPage::Language => Icon::Globe,
-    }
-}
-
 /// The selected page.
 fn page(model: Stored<UiModel>, state: UiState) -> AnyElement {
     match state.settings_page.get() {
@@ -124,21 +111,6 @@ fn page(model: Stored<UiModel>, state: UiState) -> AnyElement {
         SettingsPage::About => about::page(state),
         SettingsPage::Language => language::page(model, state),
     }
-}
-
-/// Clear the page-local transient state when Settings is entered or left:
-/// an armed Clear library band and a stale status line belong to one visit
-/// and never survive a tab switch. Shared by the rail, the Escape return
-/// and the explicit Settings openers.
-pub(crate) fn entered(state: UiState) {
-    state.clear_confirm.set(false);
-    state.settings_status.set(None);
-    state.library_locate_row.set(None);
-    state
-        .library_locate_candidates
-        .set(std::sync::Arc::from([]));
-    state.library_relocation.set(None);
-    state.library_diagnostics.set(None);
 }
 
 /// Open the Settings tab on its remembered page, its pane open and the

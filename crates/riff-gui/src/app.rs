@@ -121,10 +121,10 @@ fn AppBody(props: AppProps) -> impl IntoElement {
         when(show_fixture, move || {
             crate::screens::dev_tokens::fixture(palette)
         })
-        .otherwise(move || crate::shell::install(model))
+        .otherwise(move || crate::shell::install(model, crate::composition::surfaces()))
     });
     #[cfg(not(debug_assertions))]
-    let content = crate::shell::install(model);
+    let content = crate::shell::install(model, crate::composition::surfaces());
 
     view()
         .flex_1()

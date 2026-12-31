@@ -941,7 +941,10 @@ pub(crate) fn SettingsProbeApp() -> impl IntoElement {
     view()
         .flex_1()
         .flex_col()
-        .child(riff_gui::shell::install(model))
+        .child(riff_gui::shell::install(
+            model,
+            riff_gui::composition::surfaces(),
+        ))
         .child(
             view()
                 .flex_row()
@@ -1450,7 +1453,10 @@ pub(crate) fn IdentityProbeApp() -> impl IntoElement {
     view()
         .flex_1()
         .flex_col()
-        .child(riff_gui::shell::install(model))
+        .child(riff_gui::shell::install(
+            model,
+            riff_gui::composition::surfaces(),
+        ))
         .child(
             button()
                 .test_id("identity-probe-read")
@@ -1682,7 +1688,7 @@ pub(crate) fn ScanCancelProbeApp() -> impl IntoElement {
     view()
         .flex_1()
         .flex_col()
-        .child(riff_gui::shell::install(model))
+        .child(riff_gui::shell::install(model, riff_gui::composition::surfaces()))
         .child(
             view()
                 .flex_row()

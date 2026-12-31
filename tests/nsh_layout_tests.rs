@@ -185,7 +185,10 @@ pub(crate) fn LayoutProbeApp() -> impl IntoElement {
     view()
         .flex_1()
         .flex_col()
-        .child(riff_gui::shell::install(probe.model))
+        .child(riff_gui::shell::install(
+            probe.model,
+            riff_gui::composition::surfaces(),
+        ))
         .child(toast_controls(
             probe.model,
             probe.state,
@@ -571,7 +574,10 @@ fn scan_probe_with(
     view()
         .flex_1()
         .flex_col()
-        .child(riff_gui::shell::install(probe.model))
+        .child(riff_gui::shell::install(
+            probe.model,
+            riff_gui::composition::surfaces(),
+        ))
         .child(scan_controls(
             probe.model,
             probe.state,

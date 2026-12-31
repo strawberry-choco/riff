@@ -33,6 +33,17 @@
 //!   sink the platform adapter installs to show them.
 //! - [`shortcuts`] — the keyboard map's one source of truth, shared by the
 //!   menus and the shell's sheet.
+//! - [`duplicates`] — the Duplicate Tracks view's signal-level operations:
+//!   the projection refresh, the visible-order rebuild, the visible-group
+//!   count, the stage predicate, the selected group and the selection clear.
+//! - [`smart_editor`] — the Smart Playlist editor's signal-level operations:
+//!   the unsaved-draft predicate, the close, the new draft and the rename
+//!   band's opening write.
+//! - [`settings`] — the Settings page's signal-level operations: the
+//!   page-local transient clear and the page's glyph.
+//! - [`search`] — the Library search's signal-level write: the session query
+//!   and its render mirror, and the clear a navigation out of the filtered
+//!   listing runs.
 //! - [`riff_gui_model`] — the view vocabulary and the projection reads.
 //!
 //! Everything here runs on the engine thread: nsh signals are `!Send` (P0
@@ -45,6 +56,7 @@
 //! path. `tests/fence_tests.rs` fails the build if the manifest drifts.
 
 pub mod covers;
+pub mod duplicates;
 pub mod fidelity;
 pub mod intent;
 pub mod menus;
@@ -52,10 +64,14 @@ pub mod notifications;
 pub mod pump;
 pub mod rows;
 pub mod runtime;
+pub mod search;
+pub mod settings;
 pub mod shortcuts;
+pub mod smart_editor;
 pub mod sort;
 pub mod state;
 pub mod toasts;
 
+pub use duplicates::refresh_projection;
 pub use pump::install;
 pub use runtime::UiModel;

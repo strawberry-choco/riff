@@ -31,7 +31,7 @@ use riff_gui_theme::type_roles::TypeRole;
 
 use riff_gui_theme::ring::{ring_when, tab_ring};
 
-use super::{Focus, Slot};
+use super::{Focus, Slot, Surfaces};
 
 /// The rows' selection identity: what one nav row opens, exactly the egui
 /// sidebar's action set (`SidebarAction::Navigate`, `NavigateFolders`,
@@ -237,7 +237,7 @@ fn settings_page_rows() -> Vec<NavRow> {
         .map(|page| NavRow {
             target: SidebarTarget::SettingsPage(page),
             label: NavLabel::Key(page.label().into()),
-            glyph: Some(crate::screens::settings::page_icon(page)),
+            glyph: Some(riff_gui_bridge::settings::page_icon(page)),
             count: None,
         })
         .collect()
@@ -259,7 +259,7 @@ pub(crate) fn pane_row_count(state: &UiState) -> usize {
         return 0;
     }
     if state.left_tab.get() == LeftTab::Duplicates {
-        return crate::screens::duplicate_tracks::visible_group_count(state);
+        return riff_gui_bridge::duplicates::visible_group_count(state);
     }
     active_pane_rows(state).len()
 }
@@ -276,24 +276,31 @@ fn count_of(view: &SidebarView, section: LibrarySection) -> usize {
 
 /// The active tab's pane: the 280 px in-flow column beside the rail. The
 /// active tab owns which rows render; the pane scrolls itself.
-pub fn pane(model: Stored<UiModel>, state: UiState, focus: Focus) -> AnyElement {
+pub fn pane(
+    model: Stored<UiModel>,
+    state: UiState,
+    focus: Focus,
+    surfaces: &'static dyn Surfaces,
+) -> AnyElement {
     match state.left_tab.get() {
-        LeftTab::Library => library_pane(model, state, focus).into_element(),
-        LeftTab::SmartLists => smart_lists_pane(model, state, focus).into_element(),
-        LeftTab::Playlists => playlists_pane(model, state, focus).into_element(),
-        LeftTab::Duplicates => {
-            crate::screens::duplicate_tracks::pane(model, state, focus).into_element()
+        LeftTab::Library => library_pane(model, state, focus, surfaces).into_element(),
+        LeftTab::SmartLists => smart_lists_pane(model, state, focus, surfaces).into_element(),
+        LeftTab::Playlists => playlists_pane(model, state, focus, surfaces).into_element(),
+        LeftTab::Duplicates | LeftTab::Flagged => {
+            surfaces.view_pane(state.left_tab.get(), model, state, focus)
         }
-        LeftTab::Flagged => {
-            crate::screens::library::flagged::pane(model, state, focus).into_element()
-        }
-        LeftTab::Settings => settings_pane(model, state, focus).into_element(),
+        LeftTab::Settings => settings_pane(model, state, focus, surfaces).into_element(),
     }
 }
 
 /// The SETTINGS pane: the six pages with their icons and labels, the selected
 /// page on the raised band, no heading and no inner rail.
-fn settings_pane(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl IntoElement {
+fn settings_pane(
+    model: Stored<UiModel>,
+    state: UiState,
+    focus: Focus,
+    surfaces: &'static dyn Surfaces,
+) -> impl IntoElement {
     let palette = state.palette;
     pane_shell(
         palette,
@@ -306,7 +313,7 @@ fn settings_pane(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl I
             .role(AccessibilityRole::Tablist)
             .label(tr(ShellKey::SidebarSettingsPages))
             .child(dynamic(move || {
-                pane_rows(model, state, focus, LeftTab::Settings)
+                pane_rows(model, state, focus, surfaces, LeftTab::Settings)
             })),
     )
 }
@@ -330,7 +337,12 @@ pub(crate) fn pane_shell(
 }
 
 /// The LIBRARY pane: its five browse rows and nothing above them.
-fn library_pane(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl IntoElement {
+fn library_pane(
+    model: Stored<UiModel>,
+    state: UiState,
+    focus: Focus,
+    surfaces: &'static dyn Surfaces,
+) -> impl IntoElement {
     let palette = state.palette;
     pane_shell(
         palette,
@@ -343,14 +355,19 @@ fn library_pane(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl In
             .role(AccessibilityRole::Tablist)
             .label(tr(ShellKey::SidebarLibraryRows))
             .child(dynamic(move || {
-                pane_rows(model, state, focus, LeftTab::Library)
+                pane_rows(model, state, focus, surfaces, LeftTab::Library)
             })),
     )
 }
 
 /// The SMART LISTS pane: the SMART LISTS toolbar with its New control, then
 /// the built-in and custom rows.
-fn smart_lists_pane(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl IntoElement {
+fn smart_lists_pane(
+    model: Stored<UiModel>,
+    state: UiState,
+    focus: Focus,
+    surfaces: &'static dyn Surfaces,
+) -> impl IntoElement {
     let palette = state.palette;
     pane_shell(
         palette,
@@ -364,14 +381,19 @@ fn smart_lists_pane(model: Stored<UiModel>, state: UiState, focus: Focus) -> imp
             .label(tr(ShellKey::SidebarSmartListsRows))
             .child(smart_lists_toolbar(state))
             .child(dynamic(move || {
-                pane_rows(model, state, focus, LeftTab::SmartLists)
+                pane_rows(model, state, focus, surfaces, LeftTab::SmartLists)
             })),
     )
 }
 
 /// The PLAYLISTS pane: the PLAYLISTS toolbar with its New control, the
 /// inline create row while it is open, then the playlist rows.
-fn playlists_pane(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl IntoElement {
+fn playlists_pane(
+    model: Stored<UiModel>,
+    state: UiState,
+    focus: Focus,
+    surfaces: &'static dyn Surfaces,
+) -> impl IntoElement {
     let palette = state.palette;
     pane_shell(
         palette,
@@ -384,9 +406,9 @@ fn playlists_pane(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl 
             .role(AccessibilityRole::Tablist)
             .label(tr(ShellKey::SidebarPlaylistsRows))
             .child(playlists_header(state))
-            .child(dynamic(move || create_row(model, state)))
+            .child(dynamic(move || create_row(model, state, surfaces)))
             .child(dynamic(move || {
-                pane_rows(model, state, focus, LeftTab::Playlists)
+                pane_rows(model, state, focus, surfaces, LeftTab::Playlists)
             })),
     )
 }
@@ -398,6 +420,7 @@ fn pane_rows(
     model: Stored<UiModel>,
     state: UiState,
     focus: Focus,
+    surfaces: &'static dyn Surfaces,
     tab: LeftTab,
 ) -> Vec<impl IntoElement> {
     let view = state.sidebar.get();
@@ -406,7 +429,7 @@ fn pane_rows(
     rows_for(tab, &view, advanced, &custom)
         .into_iter()
         .enumerate()
-        .map(|(at, row)| nav_row(model, state, focus, at, row))
+        .map(|(at, row)| nav_row(model, state, focus, surfaces, at, row))
         .collect()
 }
 
@@ -445,7 +468,11 @@ fn playlists_header(state: UiState) -> impl IntoElement {
 
 /// The inline create row: a name field and Create/Cancel, with the refusal
 /// line under it. Rendered only while the header's plus is engaged.
-fn create_row(model: Stored<UiModel>, state: UiState) -> AnyElement {
+fn create_row(
+    model: Stored<UiModel>,
+    state: UiState,
+    surfaces: &'static dyn Surfaces,
+) -> AnyElement {
     let palette = state.palette;
     if !state.playlist_creating.get() {
         return view().into_element();
@@ -515,9 +542,7 @@ fn create_row(model: Stored<UiModel>, state: UiState) -> AnyElement {
                     palette,
                 )),
         )
-        .child(dynamic(move || {
-            crate::screens::playlists::error_line(state)
-        }))
+        .child(dynamic(move || surfaces.playlist_error_line(state)))
         .into_element()
 }
 
@@ -563,7 +588,7 @@ fn smart_lists_toolbar(state: UiState) -> impl IntoElement {
         .child(tab_ring(
             view()
                 .on_press(move || {
-                    crate::screens::smart_playlists::editor::create_new(state);
+                    riff_gui_bridge::smart_editor::create_new(state);
                 })
                 .test_id("smart-list-create")
                 .label(tr(ShellKey::SidebarNewSmartList))
@@ -588,6 +613,7 @@ fn nav_row(
     model: Stored<UiModel>,
     state: UiState,
     focus: Focus,
+    surfaces: &'static dyn Surfaces,
     at: usize,
     row: NavRow,
 ) -> impl IntoElement {
@@ -663,7 +689,7 @@ fn nav_row(
         }));
     if let SidebarTarget::CustomList(list) = menu_target {
         element = element.on_context_menu(move |event: &ContextMenuEvent| {
-            custom_list_menu(model, state, list.clone(), event.page_position);
+            custom_list_menu(model, state, surfaces, list.clone(), event.page_position);
         });
     }
     element = element.role(AccessibilityRole::Tab);
@@ -676,27 +702,33 @@ fn nav_row(
 /// A custom list row's menu, the egui row's four choices in their old order:
 /// open the rule editor, copy the list, rename it in the header band, or ask
 /// the header band to confirm its deletion.
-fn custom_list_menu(model: Stored<UiModel>, state: UiState, id: PlaylistId, at: Point<Points>) {
+fn custom_list_menu(
+    model: Stored<UiModel>,
+    state: UiState,
+    surfaces: &'static dyn Surfaces,
+    id: PlaylistId,
+    at: Point<Points>,
+) {
     let edit_id = id.clone();
     let duplicate_id = id.clone();
     let rename_id = id.clone();
     let delete_id = id;
     let items = vec![
         MenuItem::new(tr(ShellKey::SidebarMenuEdit)).on_select(move || {
-            crate::screens::smart_playlists::editor::edit_list(model, state, edit_id.clone());
+            surfaces.editor_edit_list(model, state, edit_id.clone());
         }),
         MenuItem::new(tr(ShellKey::SidebarMenuDuplicate)).on_select(move || {
-            crate::screens::smart_playlists::duplicate(model, state, &duplicate_id);
+            surfaces.smart_duplicate(model, state, &duplicate_id);
         }),
         MenuItem::new(tr(ShellKey::SidebarMenuRename)).on_select(move || {
-            crate::screens::smart_playlists::editor::close(state);
-            crate::screens::smart_playlists::editor::open_list(model, state, rename_id.clone());
-            crate::screens::smart_playlists::begin_rename(state, &rename_id);
+            riff_gui_bridge::smart_editor::close(state);
+            surfaces.editor_open_list(model, state, rename_id.clone());
+            riff_gui_bridge::smart_editor::begin_rename(state, &rename_id);
         }),
         MenuItem::new(tr(ShellKey::SidebarMenuDelete))
             .destructive(true)
             .on_select(move || {
-                crate::screens::smart_playlists::request_delete(model, state, &delete_id);
+                surfaces.smart_request_delete(model, state, &delete_id);
             }),
     ];
     drop(popup_menu_at(items, at));
@@ -754,7 +786,7 @@ pub(crate) fn activate(model: Stored<UiModel>, at: usize) {
             .and_then(|&index| view.groups.get(index).map(|group| group.key.clone()))
         {
             state.duplicate_selected.set(Some(key));
-            crate::screens::duplicate_tracks::selection::clear(state);
+            riff_gui_bridge::duplicates::clear_selection(state);
             state.duplicate_failures_open.set(false);
         }
         return;
@@ -787,21 +819,21 @@ pub(crate) fn apply(model: Stored<UiModel>, target: SidebarTarget) {
     }
     // A row press closes the rule editor: the row names the surface that
     // takes the stage back.
-    crate::screens::smart_playlists::editor::close(state);
+    riff_gui_bridge::smart_editor::close(state);
     match target {
         SidebarTarget::Section(section) => {
             select_library_target(model, state, |library| {
                 land_on_library(library, false);
                 library.library_section = section;
             });
-            crate::screens::library::search::clear(model, state);
+            riff_gui_bridge::search::clear(model, state);
         }
         SidebarTarget::Folders => {
             select_library_target(model, state, |library| {
                 land_on_library(library, false);
                 library.browse_mode = BrowseMode::Folders;
             });
-            crate::screens::library::search::clear(model, state);
+            riff_gui_bridge::search::clear(model, state);
         }
         SidebarTarget::SmartList(kind) => {
             crate::shell::tool_tabs::select_smart_list(
@@ -809,7 +841,7 @@ pub(crate) fn apply(model: Stored<UiModel>, target: SidebarTarget) {
                 state,
                 SmartListSelection::Builtin(kind),
             );
-            crate::screens::library::search::clear(model, state);
+            riff_gui_bridge::search::clear(model, state);
         }
         SidebarTarget::CustomList(id) => {
             crate::shell::tool_tabs::select_smart_list(
@@ -817,7 +849,7 @@ pub(crate) fn apply(model: Stored<UiModel>, target: SidebarTarget) {
                 state,
                 SmartListSelection::Custom(id),
             );
-            crate::screens::library::search::clear(model, state);
+            riff_gui_bridge::search::clear(model, state);
         }
         SidebarTarget::Playlist(id) => {
             // A playlist row lands on the Library view (leaving Settings or
@@ -841,7 +873,7 @@ fn select_library_target(
         crate::shell::tool_tabs::remember_library_view(state);
     }
     if previous == LeftTab::Settings {
-        crate::screens::settings::entered(state);
+        riff_gui_bridge::settings::entered(state);
     }
     let nav_signal = state.nav;
     let mut nav = nav_signal.get_untracked();

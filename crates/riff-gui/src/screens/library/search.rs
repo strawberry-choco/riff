@@ -40,28 +40,9 @@ pub(crate) type CopyPair = (LibraryKey, LibraryKey);
 /// is kept — moving the view is not clearing the query.
 pub fn query_input(model: Stored<UiModel>, text: &str) {
     let state = model.with(|m| m.signals());
-    let search = state.search;
-    model.with(|m| {
-        text.clone_into(&mut m.rt.library.lock_or_recover().search_query);
-    });
-    search.set(text.to_owned());
+    riff_gui_bridge::search::set_query(model, state, text);
     if !text.is_empty() {
         retarget(model, state);
-    }
-}
-
-/// Clear the search from a navigation that leaves the filtered listing: the
-/// session query through [`query_input`], and — only when the render mirror
-/// actually held a needle — the epoch bump that remounts the visible field
-/// empty. An empty mirror bumps nothing, so a plain row press does not
-/// remount the titlebar for no reason.
-pub(crate) fn clear(model: Stored<UiModel>, state: UiState) {
-    let was_searching = !state.search.get_untracked().is_empty();
-    query_input(model, "");
-    if was_searching {
-        state
-            .search_epoch
-            .update(|epoch| *epoch = epoch.wrapping_add(1));
     }
 }
 
@@ -99,7 +80,7 @@ pub(crate) fn retarget(model: Stored<UiModel>, state: UiState) -> bool {
         return false;
     }
     if state.smart_editing.get_untracked() {
-        crate::screens::smart_playlists::editor::close(state);
+        riff_gui_bridge::smart_editor::close(state);
     }
     let nav_signal = state.nav;
     let mut nav = nav_signal.get_untracked();
@@ -124,7 +105,7 @@ pub(crate) fn retarget(model: Stored<UiModel>, state: UiState) -> bool {
     let previous = state.left_tab.get_untracked();
     let switched = previous != LeftTab::Library;
     if previous == LeftTab::Settings {
-        crate::screens::settings::entered(state);
+        riff_gui_bridge::settings::entered(state);
     }
     state.left_tab.set(LeftTab::Library);
     state.library_memory.set(memory);

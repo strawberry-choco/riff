@@ -8,11 +8,10 @@ use nsh_core::prelude::*;
 use riff_backend::domain::messages::{LibraryKey, MenusKey};
 use std::sync::Arc;
 
-use crate::screens::duplicate_tracks::{
-    group_label, refresh_order, refresh_projection, resolve, selection,
-};
+use crate::screens::duplicate_tracks::{group_label, resolve, selection};
 use crate::shell::{Focus, reveal_focused_row};
 use riff_gui_bridge::UiModel;
+use riff_gui_bridge::duplicates::{clear_selection, refresh_order, refresh_projection};
 use riff_gui_bridge::state::UiState;
 use riff_gui_components::button::{self, Density, Weight};
 use riff_gui_model::i18n::{tr, tr_args, tr_plural};
@@ -195,7 +194,7 @@ fn scope_selector(
                 return;
             }
             state.duplicate_selected.set(None);
-            selection::clear(state);
+            clear_selection(state);
             state.duplicate_failures_open.set(false);
             refresh_projection(model, state);
         })
@@ -266,7 +265,7 @@ fn sort_selector(_model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                 "confidence" => DuplicateSort::Confidence,
                 _ => DuplicateSort::Path,
             });
-            selection::clear(state);
+            clear_selection(state);
             refresh_order(state);
         })
 }
@@ -471,7 +470,7 @@ fn group_row(
         .selected_row(palette, selected)
         .on_press(move || {
             state.duplicate_selected.set(Some(group.key.clone()));
-            selection::clear(state);
+            clear_selection(state);
             state.duplicate_failures_open.set(false);
             focus.set(crate::shell::Slot::Sidebar(visible));
         })

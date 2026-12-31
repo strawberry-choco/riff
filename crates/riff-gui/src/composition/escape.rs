@@ -3,6 +3,13 @@
 //! search, band and cursor layers; tickets 07/08/09/10 fill their own layer
 //! functions below — they never reorder the list or bind a second Escape.
 //!
+//! Ticket 09 moved the chain into the app crate's composition: the layers
+//! that name a View surface (the tag editor's cancel, Up Next, the search
+//! flow, Now Playing, the Duplicates stage, Settings, the smart-list editor
+//! and the right pane) live here, the framework layers around them (the rail
+//! drag, the sheet, the armed confirmations and the traversal cursor) stay
+//! the shell's. The order is the documented one and is not reordered.
+//!
 //! The shell binds this once at the root with `When::Always`, the only
 //! reliable path while a native field owns the keyboard: `Input`'s own
 //! `on_key_down` never sees Escape on a desktop backend (and headless never
@@ -13,7 +20,7 @@ use nsh_core::prelude::*;
 use riff_gui_bridge::UiModel;
 use riff_gui_bridge::state::UiState;
 
-use super::{ChromeSlot, Slot};
+use crate::shell::{ChromeSlot, Slot};
 
 /// Escape, in order: a live left-rail drag; the framework menu (OS-owned,
 /// nothing to call here); a shell sheet (the keyboard reference, then the
@@ -30,7 +37,7 @@ pub(crate) fn handle(
 ) {
     // 0. A live rail drag: cancel it and restore the original order before
     //    any other layer sees the key.
-    if super::tool_tabs::cancel_drag(state) {
+    if crate::shell::tool_tabs::cancel_drag(state) {
         return;
     }
     // 1. The framework's native menu is OS-owned: the platform dismisses it
@@ -158,7 +165,7 @@ fn dismiss_search(model: Stored<UiModel>, state: UiState, search: ElementRef) ->
 /// Settings (09), the smart-list editor (09), and the active right-pane tab
 /// when it shows a readout (Properties) or a report (Fidelity), never a
 /// placeholder-only pane. Each surface keeps its own function.
-fn dismiss_screen(model: Stored<UiModel>, state: UiState) -> bool {
+pub(crate) fn dismiss_screen(model: Stored<UiModel>, state: UiState) -> bool {
     if crate::screens::now_playing::dismiss_escape(model, state) {
         return true;
     }

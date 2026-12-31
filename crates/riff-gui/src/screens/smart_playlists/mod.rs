@@ -21,6 +21,7 @@ use crate::shell::Focus;
 use crate::shell::sidebar::{self, SidebarTarget};
 use riff_gui_bridge::UiModel;
 use riff_gui_bridge::rows::row_of;
+use riff_gui_bridge::smart_editor::close;
 use riff_gui_bridge::state::UiState;
 use riff_gui_components::empty_state;
 use riff_gui_components::track_row::{RowMode, TrackRowView};
@@ -525,7 +526,7 @@ fn more_action(
                 model.with(|m| target.track_ids(&mut m.rt.session_views)),
             ),
             "edit" => editor::edit_list(model, state, edit_id.clone()),
-            "rename" => begin_rename(state, &rename_id),
+            "rename" => riff_gui_bridge::smart_editor::begin_rename(state, &rename_id),
             "duplicate" => duplicate(model, state, &duplicate_id),
             "delete" => request_delete(model, state, &delete_id),
             _ => {}
@@ -630,20 +631,6 @@ fn rename_error_line(state: UiState) -> AnyElement {
     }
 }
 
-/// Open the rename band, prefilled with the list's current name.
-pub(crate) fn begin_rename(state: UiState, id: &PlaylistId) {
-    let name = state
-        .custom_lists
-        .get()
-        .iter()
-        .find(|row| &row.id == id)
-        .map_or_else(|| id.0.clone(), |row| row.name.clone());
-    state.smart_rename_draft.set(name);
-    state.smart_rename_error.set(None);
-    state.smart_delete_confirm.set(false);
-    state.smart_renaming.set(true);
-}
-
 fn cancel_rename(state: UiState) {
     state.smart_renaming.set(false);
     state.smart_rename_draft.set(String::new());
@@ -681,7 +668,7 @@ pub(crate) fn duplicate(model: Stored<UiModel>, state: UiState, id: &PlaylistId)
     match model.with(|m| m.rt.library_mutations.duplicate_smart_playlist(id)) {
         Ok(Some(new_id)) => {
             state.smart_status.set(None);
-            editor::close(state);
+            close(state);
             editor::open_list(model, state, new_id);
         }
         Ok(None) => state
@@ -695,7 +682,7 @@ pub(crate) fn duplicate(model: Stored<UiModel>, state: UiState, id: &PlaylistId)
 /// not the one on stage. The band itself is the one delete path.
 pub(crate) fn request_delete(model: Stored<UiModel>, state: UiState, id: &PlaylistId) {
     let open = state.nav.get().custom_list().as_ref() == Some(id);
-    editor::close(state);
+    close(state);
     if !open {
         editor::open_list(model, state, id.clone());
     }

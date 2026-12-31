@@ -9,9 +9,10 @@ use riff_backend::domain::TrackId;
 use riff_backend::domain::messages::{ComponentsKey, LibraryKey, MenusKey, ShellKey};
 use std::sync::Arc;
 
-use crate::screens::duplicate_tracks::{pass, resolve, selected_group, selection};
+use crate::screens::duplicate_tracks::{pass, resolve, selection};
 use crate::shell::{Focus, reveal_focused_row};
 use riff_gui_bridge::UiModel;
+use riff_gui_bridge::duplicates::{clear_selection, selected_group};
 use riff_gui_bridge::state::UiState;
 use riff_gui_components::button::{self, Density, Weight};
 use riff_gui_components::empty_state;
@@ -133,7 +134,7 @@ fn group_stage(
                     LibraryKey::DuplicateBackToGroups,
                     move || {
                         state.duplicate_failures_open.set(false);
-                        selection::clear(state);
+                        clear_selection(state);
                         crate::shell::tool_tabs::leave_duplicates(model, state);
                     },
                 ))
@@ -755,7 +756,7 @@ fn no_match_block(state: UiState) -> impl IntoElement {
                 LibraryKey::DuplicateClearSearch,
                 move || {
                     state.duplicate_search.set(String::new());
-                    super::refresh_order(state);
+                    riff_gui_bridge::duplicates::refresh_order(state);
                 },
             )
             .into_element()

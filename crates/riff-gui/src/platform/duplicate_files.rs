@@ -80,7 +80,7 @@ pub fn trash_tracks(model: Stored<UiModel>, state: UiState, items: Vec<(TrackId,
                 .duplicate_checked
                 .set(Arc::<[TrackId]>::from(failed_ids));
             if !trashed.is_empty() {
-                crate::screens::duplicate_tracks::refresh_projection(model, state);
+                riff_gui_bridge::duplicates::refresh_projection(model, state);
             }
             if !failures.is_empty() {
                 riff_gui_bridge::toasts::push(

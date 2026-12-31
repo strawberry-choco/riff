@@ -1,0 +1,225 @@
+//! The frontend's composition: the one place that names a View surface and
+//! hands it to the shell.
+//!
+//! The shell owns the chrome, the traversal, the focus-request mapping and
+//! the window-frame loop, and names no View surface. This module owns the
+//! Stage's occupant switch ([`stage`]), the Escape chain
+//! ([`escape`]), the row activation dispatch ([`rows`]) and the install
+//! hook that wires the platform adapters, the intent registry and the
+//! tab-activation choreography's effects. Adding a View surface is one arm
+//! in [`stage`] plus the surface's own code.
+
+mod escape;
+mod rows;
+mod stage;
+
+use nsh_core::prelude::*;
+use riff_backend::app::state::ViewMode;
+use riff_backend::domain::PlaylistId;
+use riff_gui_bridge::UiModel;
+use riff_gui_bridge::state::UiState;
+use riff_gui_model::LeftTab;
+use riff_gui_model::intent::RowVerb;
+
+use crate::shell::surfaces::{QueueRefs, StageOccupant, StageRefs, Surfaces};
+use crate::shell::{Dir, Focus, Slot};
+
+/// The shell's View-surface seam over this crate's screens: the one
+/// implementation of [`Surfaces`].
+struct AppSurfaces;
+
+static APP_SURFACES: AppSurfaces = AppSurfaces;
+
+/// The shell's View-surface seam: what `shell::install` takes at mount.
+#[must_use]
+pub fn surfaces() -> &'static dyn Surfaces {
+    &APP_SURFACES
+}
+
+impl Surfaces for AppSurfaces {
+    /// The composition's install hook, at the position the shell used to call
+    /// the platform adapters from: the platform adapters, the intent
+    /// registry's handler, the locale and tray effect wiring and the
+    /// tab-activation choreography's view-mode effect.
+    fn install(&self, model: Stored<UiModel>) {
+        let state = model.with(|m| m.signals());
+        crate::platform::install(model);
+        // The Track-menu effect registry: the app composition installs its
+        // one handler here, the one mount path every harness and the app
+        // share. Idempotent: the last install wins.
+        crate::intent_registry::install();
+        effect(move || {
+            let _ = nsh_core::element::locale();
+            crate::platform::tray::install(model);
+        });
+        // The view-mode choreography: the bridge publishes the view-mode
+        // change it already publishes (the nav signal's `view_mode`) and this
+        // effect is the composition's reaction to it — the same one the
+        // tab-switch handlers run. A view-mode move closes the Smart Playlist
+        // editor, and landing back on Library while the Duplicates tab is
+        // active refreshes the Duplicate Tracks projection. The last seen mode
+        // is tracked beside the signal so the effect runs only on a real move.
+        let last_view_mode = stored(None::<ViewMode>);
+        effect(move || {
+            let mode = state.nav.get().view_mode;
+            if last_view_mode.replace(Some(mode)) == Some(mode) {
+                return;
+            }
+            riff_gui_bridge::smart_editor::close(state);
+            if mode == ViewMode::Library && state.left_tab.get_untracked() == LeftTab::Duplicates {
+                riff_gui_bridge::duplicates::refresh_projection(model, state);
+            }
+        });
+    }
+
+    fn stage(
+        &self,
+        occupant: &StageOccupant,
+        model: Stored<UiModel>,
+        state: UiState,
+        focus: Focus,
+        refs: StageRefs,
+    ) -> AnyElement {
+        stage::stage(occupant, model, state, focus, refs)
+    }
+
+    fn escape(
+        &self,
+        model: Stored<UiModel>,
+        state: UiState,
+        focus: Signal<Option<Slot>>,
+        search: ElementRef,
+    ) {
+        escape::handle(model, state, focus, search);
+    }
+
+    fn row_verb(
+        &self,
+        model: Stored<UiModel>,
+        state: UiState,
+        focus: Signal<Option<Slot>>,
+        verb: RowVerb,
+    ) {
+        rows::row(model, state, focus, verb);
+    }
+
+    fn toggle_now_playing(&self, model: Stored<UiModel>, state: UiState) {
+        if state.nav.get().view_mode == ViewMode::NowPlaying {
+            crate::screens::now_playing::close(model, state);
+        } else {
+            crate::screens::now_playing::open(model, state);
+        }
+    }
+
+    fn folder_step(
+        &self,
+        model: Stored<UiModel>,
+        state: UiState,
+        focus: Signal<Option<Slot>>,
+        dir: Dir,
+    ) -> Option<Slot> {
+        crate::screens::library::folders::tree_step(model, state, focus, dir)
+    }
+
+    fn reveal_folder_row(&self, tree: ElementRef, state: UiState, row: usize) -> bool {
+        crate::screens::library::folders::reveal_focused(tree, state, row)
+    }
+
+    fn queue_refs(&self) -> QueueRefs {
+        crate::screens::queue::refs()
+    }
+
+    fn queue_reveal(&self, focus: Focus, rows: QueueRefs) {
+        crate::screens::queue::reveal(focus, rows);
+    }
+
+    fn queue_panel(
+        &self,
+        model: Stored<UiModel>,
+        state: UiState,
+        focus: Focus,
+        rows: QueueRefs,
+        width: f32,
+    ) -> AnyElement {
+        crate::screens::queue::panel(model, state, focus, rows, width).into_element()
+    }
+
+    fn queue_dismiss(&self, model: Stored<UiModel>, state: UiState) -> bool {
+        crate::screens::queue::dismiss_escape(model, state)
+    }
+
+    fn inspector_panel(&self, model: Stored<UiModel>, state: UiState) -> AnyElement {
+        crate::screens::inspector::panel(model, state).into_element()
+    }
+
+    fn inspector_rail(&self, model: Stored<UiModel>, state: UiState, focus: Focus) -> AnyElement {
+        crate::screens::inspector::rail(model, state, focus).into_element()
+    }
+
+    fn inspector_activate(&self, model: Stored<UiModel>, state: UiState, at: usize) {
+        crate::screens::inspector::activate_at(model, state, at);
+    }
+
+    fn toggle_properties(&self, model: Stored<UiModel>, state: UiState) {
+        crate::screens::inspector::toggle_properties(model, state);
+    }
+
+    fn tag_editor_cancel(&self, model: Stored<UiModel>) {
+        crate::screens::inspector::tag_editor::cancel(model);
+    }
+
+    fn dismiss_surface(&self, model: Stored<UiModel>, state: UiState) -> bool {
+        escape::dismiss_screen(model, state)
+    }
+
+    fn search_input(&self, model: Stored<UiModel>, text: &str) {
+        crate::screens::library::search::query_input(model, text);
+    }
+
+    fn search_escape(&self, model: Stored<UiModel>, search: ElementRef) {
+        crate::screens::library::search::escape(model, search);
+    }
+
+    fn search_retarget(&self, model: Stored<UiModel>, state: UiState) -> bool {
+        crate::screens::library::search::retarget(model, state)
+    }
+
+    fn open_settings(&self, model: Stored<UiModel>, state: UiState) {
+        crate::screens::settings::open(model, state);
+    }
+
+    fn view_pane(
+        &self,
+        tab: LeftTab,
+        model: Stored<UiModel>,
+        state: UiState,
+        focus: Focus,
+    ) -> AnyElement {
+        match tab {
+            LeftTab::Duplicates => {
+                crate::screens::duplicate_tracks::pane(model, state, focus).into_element()
+            }
+            _ => crate::screens::library::flagged::pane(model, state, focus).into_element(),
+        }
+    }
+
+    fn playlist_error_line(&self, state: UiState) -> AnyElement {
+        crate::screens::playlists::error_line(state)
+    }
+
+    fn editor_edit_list(&self, model: Stored<UiModel>, state: UiState, id: PlaylistId) {
+        crate::screens::smart_playlists::editor::edit_list(model, state, id);
+    }
+
+    fn editor_open_list(&self, model: Stored<UiModel>, state: UiState, id: PlaylistId) {
+        crate::screens::smart_playlists::editor::open_list(model, state, id);
+    }
+
+    fn smart_duplicate(&self, model: Stored<UiModel>, state: UiState, id: &PlaylistId) {
+        crate::screens::smart_playlists::duplicate(model, state, id);
+    }
+
+    fn smart_request_delete(&self, model: Stored<UiModel>, state: UiState, id: &PlaylistId) {
+        crate::screens::smart_playlists::request_delete(model, state, id);
+    }
+}

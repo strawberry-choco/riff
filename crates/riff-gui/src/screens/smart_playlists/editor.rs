@@ -30,6 +30,7 @@ use riff_backend::domain::{CivilDateTime, Combine, Comparison, MatchableField, R
 
 use crate::components::{POPUP_CLASS, POPUP_LIST_CLASS};
 use riff_gui_bridge::UiModel;
+use riff_gui_bridge::smart_editor::{close, has_unsaved_draft};
 use riff_gui_bridge::state::UiState;
 use riff_gui_components::button::{self, Density, Weight};
 use riff_gui_model::date_picker as dates;
@@ -58,21 +59,6 @@ fn number_width() -> f32 {
 /// well, so the three sit beside each other in the form.
 fn part_width() -> f32 {
     tokens::EDITOR_WELL_W / 3.0
-}
-
-/// Start a fresh draft and open the editor.
-pub fn create_new(state: UiState) {
-    let draft = SmartDraft::new();
-    state.smart_draft.set(Some(draft.clone()));
-    state.smart_saved.set(Some(draft));
-    state.smart_name.set(String::new());
-    state.smart_name_reason.set(None);
-    state.smart_row_reasons.set(Vec::new());
-    state.smart_status.set(None);
-    state.smart_confirm_discard.set(false);
-    clear_picker(state);
-    state.smart_editing.set(true);
-    state.smart_draft_rev.update(|rev| *rev += 1);
 }
 
 /// Load a saved list into the draft and open the editor.
@@ -1166,6 +1152,7 @@ fn read_picker(model: Stored<UiModel>, state: UiState, field: MatchableField) {
     }
 }
 
+/// Drop the value picker's scratch rows: they belong to the open draft.
 fn clear_picker(state: UiState) {
     state.smart_picker_field.set(None);
     state.smart_picker_texts.set(Arc::from([]));
@@ -1611,34 +1598,6 @@ fn back(state: UiState) {
         return;
     }
     close(state);
-}
-
-/// Whether the open editor holds a draft a view switch would throw away: a
-/// changed draft or one whose baseline never landed. Used by Back, Escape and
-/// the tool-tab switch guard so all three ask through the same discard band.
-pub(crate) fn has_unsaved_draft(state: UiState) -> bool {
-    if !state.smart_editing.get_untracked() {
-        return false;
-    }
-    let dirty = state
-        .smart_draft
-        .get_untracked()
-        .zip(state.smart_saved.get_untracked())
-        .is_some_and(|(draft, saved)| draft.differs_from(&saved));
-    dirty || state.smart_saved.get_untracked().is_none()
-}
-
-/// Abandon the editor: the flag, the draft and every line it carried go
-/// together.
-pub(crate) fn close(state: UiState) {
-    state.smart_editing.set(false);
-    state.smart_confirm_discard.set(false);
-    state.smart_status.set(None);
-    state.smart_name_reason.set(None);
-    state.smart_row_reasons.set(Vec::new());
-    state.smart_draft.set(None);
-    state.smart_name.set(String::new());
-    clear_picker(state);
 }
 
 /// Escape leaves the editor — a dirty draft asks in the discard band first

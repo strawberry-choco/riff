@@ -1,7 +1,8 @@
 //! Platform integration: the folder picker and drop acceptance, the window's
 //! close resolution, and the tray. Every piece is installed by the shell's
 //! mount, on the engine thread, and none writes a bridge signal the pump owns.
-//! OS notifications are settled by the pump through [`notifications::notify`].
+//! OS notifications are settled by the pump's intents through
+//! [`notifications::install`], the sink this module registers at mount.
 
 pub mod dev_env;
 pub mod duplicate_files;
@@ -39,4 +40,5 @@ pub fn window_icon() -> Option<PathBuf> {
 pub fn install(model: Stored<UiModel>) {
     window_state::install(model);
     tray::install(model);
+    notifications::install();
 }

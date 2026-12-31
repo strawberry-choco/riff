@@ -15,6 +15,8 @@
 //! - [`intent`] — the Track-menu effect registry: the bridge's dispatch
 //!   surface for the intent vocabulary, installed once by the app
 //!   composition.
+//! - [`notifications`] — the OS notification intents the pump emits and the
+//!   sink the platform adapter installs to show them.
 //! - [`shortcuts`] — the keyboard map's one source of truth, shared by the
 //!   menus and the shell's sheet.
 //! - [`riff_gui_model`] — the view vocabulary and the projection reads.
@@ -26,6 +28,7 @@ pub mod covers;
 pub mod fidelity;
 pub mod intent;
 pub mod menus;
+pub mod notifications;
 pub mod pump;
 pub mod rows;
 pub mod runtime;

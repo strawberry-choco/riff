@@ -1,0 +1,56 @@
+id: model-names-no-bridge-shell-or-screens
+snapshots:
+  "fn f() { let _ = crate::bridge::state::UiState; }":
+    labels:
+    - source: crate::bridge::state
+      style: primary
+      start: 17
+      end: 37
+  "fn f() { let _ = crate::screens::library::page; }":
+    labels:
+    - source: crate::screens::library
+      style: primary
+      start: 17
+      end: 40
+  "fn f() { let _ = crate::shell::focus::Focus; }":
+    labels:
+    - source: crate::shell::focus
+      style: primary
+      start: 17
+      end: 36
+  "fn f() { let _ = riff_gui::bridge::rows::track_row_of; }":
+    labels:
+    - source: riff_gui::bridge::rows
+      style: primary
+      start: 17
+      end: 39
+  "fn f() { let _ = riff_gui::menus::smart_list_limit; }":
+    labels:
+    - source: riff_gui::menus::smart_list_limit
+      style: primary
+      start: 17
+      end: 50
+  "fn f() { let _ = riff_gui::screens::library::page; }":
+    labels:
+    - source: riff_gui::screens::library
+      style: primary
+      start: 17
+      end: 43
+  "fn f() { let _ = riff_gui::shell::focus::Focus; }":
+    labels:
+    - source: riff_gui::shell::focus
+      style: primary
+      start: 17
+      end: 39
+  "fn f() { let _ = riff_gui_model::bridge::UiState; }":
+    labels:
+    - source: riff_gui_model::bridge::UiState
+      style: primary
+      start: 17
+      end: 48
+  "use riff_gui::App;":
+    labels:
+    - source: riff_gui::App
+      style: primary
+      start: 4
+      end: 17

@@ -1,0 +1,27 @@
+# The view vocabulary crate is a leaf of the frontend: the bridge, the shell
+# and the screens consume it, never the other way round. The `frontend-model`
+# layer and the per-crate allowlist in strata.toml check the manifest edge;
+# this rule checks the source, so a re-exported or aliased path still fails
+# the gate.
+id: model-names-no-bridge-shell-or-screens
+language: Rust
+severity: error
+message: riff-gui-model names no bridge, no shell and no screen path
+files:
+  - "crates/riff-gui-model/src/**"
+rule:
+  any:
+    # a path into the app crate's own modules, however it was reached
+    - pattern: riff_gui::$X
+    - pattern: riff_gui::bridge::$X
+    - pattern: riff_gui::shell::$X
+    - pattern: riff_gui::screens::$X
+    - pattern: riff_gui::menus::$X
+    - pattern: crate::bridge::$X
+    - pattern: crate::shell::$X
+    - pattern: crate::screens::$X
+    - pattern: crate::menus::$X
+    # the vocabulary's own bridge/shell/screens submodules, if one is ever cut
+    - pattern: riff_gui_model::bridge::$X
+    - pattern: riff_gui_model::shell::$X
+    - pattern: riff_gui_model::screens::$X

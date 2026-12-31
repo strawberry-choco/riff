@@ -8,6 +8,15 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
+/// The displayed path of a probe root: `canonicalize` prefixes Windows paths
+/// with the `\\?\` verbatim form; the picker card renders without it.
+fn displayed_path(path: &std::path::Path) -> String {
+    let mut display = path.display().to_string();
+    if let Some(rest) = display.strip_prefix(r"\\?\") {
+        display = rest.to_owned();
+    }
+    display
+}
 
 use crate::{MockRuntime, mock_runtime};
 use crossbeam_channel::{Sender, unbounded};
@@ -2079,7 +2088,7 @@ fn the_titlebar_paints_no_toast_text() {
 #[test]
 fn a_picker_scan_skips_its_completion_toast() {
     let picker = picker_probe_path();
-    let displayed = picker.display().to_string();
+    let displayed = displayed_path(&picker);
     let mut app = start_scan_probe();
 
     app.press("id:scan-picker").unwrap();

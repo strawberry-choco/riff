@@ -876,7 +876,7 @@ mod tests {
                 completed: 0,
             }
         );
-        assert!(delivered.is_empty());
+        assert_eq!(delivered, [] as [(usize, u32); 0]);
         assert_eq!(
             started.load(Ordering::SeqCst),
             0,

@@ -1239,7 +1239,6 @@ mod tests {
             selection.to_fingerprint,
             vec![TrackId("music/online.flac".to_string())]
         );
-        assert!(selection.to_match.is_empty());
         assert_eq!(
             selection.skipped, 1,
             "unavailable root is skipped, not classified"

@@ -75,6 +75,10 @@ fn desktop() -> EngineConfig {
 fn desktop_restore() -> EngineConfig {
     let mut config = EngineConfig::new(crate::windowed_root::<ShellRestoreProbeApp>());
     config.environment.os = nsh_core::platform::Os::Windows;
+    // The shell restores the frame on the first pump tick after mount; the
+    // system clock can deliver the read before that tick, so run the probe
+    // on the manual clock and settle the frame before asserting.
+    config.clock = nsh_core::time::Clock::manual(std::time::SystemTime::now());
     config
 }
 
@@ -1711,6 +1715,7 @@ fn the_active_tab_folds_and_opens_its_pane() {
 fn the_shell_restores_the_persisted_frame_at_launch() {
     let mut app = Headless::start(desktop_restore()).unwrap();
     app.wait_for("id:player-bar").unwrap();
+    app.run_for(Duration::from_millis(10)).unwrap();
 
     let state = app
         .window_state("main")

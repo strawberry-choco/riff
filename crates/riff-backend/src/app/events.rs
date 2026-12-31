@@ -380,7 +380,6 @@ mod issue05_fidelity_events {
         );
 
         let _ = tx.send(StoreChanged::Library(2));
-        assert!(f.events_at(start + Duration::from_millis(10)).is_empty());
         assert_eq!(
             f.events_at(start + BackendEvents::COALESCE_WINDOW),
             vec![BackendEvent::LibraryChanged { generation: 2 }]

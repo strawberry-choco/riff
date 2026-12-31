@@ -869,7 +869,7 @@ mod tests {
                 error: None,
             },
         ] {
-            assert!(findings(&input).is_empty());
+            assert_eq!(findings(&input), [] as [crate::app::fidelity::Finding; 0]);
             assert_eq!(finding_mask(&input), 0);
         }
     }

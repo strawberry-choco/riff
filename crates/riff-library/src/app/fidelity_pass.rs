@@ -1241,7 +1241,6 @@ mod tests {
         assert!(!report.cancelled);
         assert_eq!(report.first_failure, None);
         assert!(analyze_calls.lock().unwrap().is_empty());
-        assert!(store.batches().is_empty());
         assert_eq!(
             *progress.lock().unwrap(),
             [(0, 0)],

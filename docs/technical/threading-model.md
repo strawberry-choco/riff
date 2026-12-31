@@ -50,7 +50,7 @@ The Composition Root also owns the root `CancelToken`: the scan service token, i
 
 ## Shutdown
 
-`AppRuntime::spawn` returns `(AppRuntime, RuntimeLifecycle)`. The nsh frontend stores the lifecycle in `UiModel` (`crates/riff-gui/src/bridge/runtime.rs`), but no quit path calls `shutdown()` yet, so the process lifetime bounds the worker threads. Tray Quit sets `quit_flag` and calls nsh's `quit()`, which ends the platform event loop and exits the process. Nothing reads `quit_flag` in the current tree.
+`AppRuntime::spawn` returns `(AppRuntime, RuntimeLifecycle)`. The nsh frontend stores the lifecycle in `UiModel` (`crates/riff-gui-bridge/src/runtime.rs`), but no quit path calls `shutdown()` yet, so the process lifetime bounds the worker threads. Tray Quit sets `quit_flag` and calls nsh's `quit()`, which ends the platform event loop and exits the process. Nothing reads `quit_flag` in the current tree.
 
 `shutdown` is idempotent (each handle is taken before it is joined, so a second call returns immediately) and runs in a fixed order:
 

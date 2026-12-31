@@ -42,7 +42,8 @@ const CHROMAPRINT_LGPL_URL: &str = "https://raw.githubusercontent.com/attilagyor
 
 /// The vendored attribution notice, rendered verbatim as plain text (it is
 /// English-only by design: a legal notice, not a translated surface).
-const CHROMAPRINT_NOTICE: &str = include_str!("../../riff-gui/assets/licenses/chromaprint-next/NOTICE.txt");
+const CHROMAPRINT_NOTICE: &str =
+    include_str!("../../riff-gui/assets/licenses/chromaprint-next/NOTICE.txt");
 
 /// Open the sheet. The one writer of the open flag and the focus clock:
 /// the About action and the Escape layer all call this or [`dismiss`].

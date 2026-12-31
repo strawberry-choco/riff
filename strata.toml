@@ -305,6 +305,7 @@ public_modules = [
     "actions",
     "focus",
     "layout",
+    "license_sheet",
     "player_bar",
     "sheet",
     "sidebar",

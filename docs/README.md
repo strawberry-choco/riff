@@ -62,6 +62,7 @@ What riff is, what it does, and how to use it.
 - [ADR 0024: The Application Store is the source of truth; file tags are import and export](adr/0024-application-store-is-the-source-of-truth.md) — the Store is authoritative for descriptive metadata and derived data; files are read-only unless the user explicitly requests an export; external tag changes surface as drift for review.
 - [ADR 0025: Removable drives are Library Paths with explicitly confirmed path relocation](adr/0025-removable-drives-library-paths-and-path-relocation.md) — one Local/Removable/Network Library Path lifecycle, record-backed identity and path policy, derived indexed path keys, cross-platform volume observation, pure availability states, and one atomic confirmed relocation; no drive-local database or cache.
 - [ADR 0026: The nsh frontend splits into a Theme crate and a Components crate](adr/0026-nsh-frontend-splits-into-theme-and-components-crates.md) — three frontend crates with compiler-enforced manifest edges, a declared public surface, the `Palette` authority and two source rules fencing the leaves; supersedes the crate shape of ADR 0018 for the nsh stack.
+- [ADR 0027: The nsh frontend splits into view crates](adr/0027-nsh-frontend-splits-into-view-crates.md) — the boundary model for the console library, the view vocabulary, the bridge, the shell, the View surfaces and the app crate: the layer edges, the wide-DAG shape, the inversions that broke the module cycles, the deviations from the spec's sketch, and the rejected re-export façade.
 
 The numbering skips 0008: no ADR 0008 was ever written, so a missing `0008` is expected rather than a lost file.
 
@@ -70,11 +71,12 @@ The numbering skips 0008: no ADR 0008 was ever written, so a missing `0008` is e
 How riff is built and how it works at runtime.
 
 - [Architecture](technical/architecture.md) — the workspace crate split, the dependency chain, each crate's membership criterion, boundary rules, validation checklist, and anti-patterns.
-- [Design tokens](engineering/coding-standards.md#design-tokens) — where a design value lives (`riff-gui`'s `theme/` module), what view code may read and derive, and the per-crate source sweeps that enforce it.
+- [Design tokens](engineering/coding-standards.md#design-tokens) — where a design value lives (`riff-gui-theme`), what view code may read and derive, and the per-crate source sweeps that enforce it.
 - [Threading model](technical/threading-model.md) — the threads (all workers spawned by the Composition Root), the crossbeam channels between them, shared state, and real-time constraints.
 - [Data flow](technical/data-flow.md) — step-by-step sequences for the primary flows: play a track, scan a library, resolve cover art, read paged listings, run a Fingerprint Pass and review Duplicate Tracks, clear analysis data for a Library Path, and relocate a removable Library Path.
 - [Data model](technical/data-model.md) — the domain entities, `AppState`, the Application Store ports, the Library Path records, path identity and volume types, relocation DTOs, and the port traits.
 - [Volume adapter smoke path](technical/volume-adapter-smoke.md) — how the cross-platform volume observer is contract-tested and manually smoke-tested with one real removable volume per platform.
+- [Frontend split research memo](research/splitting-riff-gui.md) — the evidence base for ADR 0027: the Zed, rust-analyzer and Helix wide-DAG precedent, the Lapce and Tokio counterexamples, and the module cycles the inversions break.
 
 ### Engineering
 

@@ -29,7 +29,6 @@
 
 mod app;
 pub mod bridge;
-pub mod cli;
 pub mod components;
 pub use platform::dev_env;
 pub mod i18n;
@@ -42,6 +41,26 @@ pub mod shell;
 pub use app::App;
 pub use i18n::translations;
 use nsh_core::prelude::*;
+
+/// The Application Store the one-shot console front end works against when a
+/// command carries no `--store` override: the same rules the GUI path applies
+/// in `main`.
+///
+/// The console path never reaches back into this crate for the location — the
+/// binary hands the CLI this resolver as a parameter (see `riff_cli::run`), so
+/// the console crate keeps its own dependency edge. A failure is a rendered
+/// CLI error sentence, not a process exit, so a command reports it through
+/// the same `error: <message>` channel as every other failure.
+///
+/// # Errors
+///
+/// Returns the store-location failure when the platform provides no
+/// data-local directory.
+pub fn cli_store_path() -> Result<std::path::PathBuf, riff_cli::output::CliError> {
+    store_path().map_err(|error| {
+        riff_cli::output::CliError::new(riff_cli::messages::render(&error.to_detail()).text)
+    })
+}
 
 /// The window title, and the name `nsh.json` carries. A scaffold test keeps
 /// the two equal.

@@ -156,7 +156,7 @@ fn run_cli(args: &[std::ffi::OsString]) -> u8 {
         .finish();
     let _ = tracing::subscriber::set_global_default(subscriber);
 
-    riff_gui::cli::run(args.iter().cloned())
+    riff_cli::run(args.iter().cloned(), riff_gui::cli_store_path)
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]

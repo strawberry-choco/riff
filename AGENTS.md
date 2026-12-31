@@ -1,6 +1,6 @@
 # riff — Collection Manager & Player (Rust)
 
-A lightweight, offline-first desktop collection manager and player for large local audio libraries. A Cargo workspace of ten members: five backend capability crates, one translations crate, two frontend crates on the nsh UI stack (the app and the ported design system crate), an integration-test crate, and the dev-only architecture-tool crate (`tools/arch`). The `riff` binary renders through nsh (ADR 0022). See `docs/technical/architecture.md` for the split.
+A lightweight, offline-first desktop collection manager and player for large local audio libraries. A Cargo workspace of twelve members: five backend capability crates, the shared `riff-load-balancer` coordination crate beneath them, one translations crate, three frontend crates on the nsh UI stack (the app, the presentation primitives crate and the ported design system crate), an integration-test crate, and the dev-only architecture-tool crate (`tools/arch`). The `riff` binary renders through nsh (ADR 0022). See `docs/technical/architecture.md` for the split.
 
 ## Quick Start
 
@@ -25,6 +25,8 @@ riff-gui (frontend, `riff` binary)
     -> riff-backend (application API + Composition Root)
         -> riff-infra (adapters + native deps)
             -> riff-library / riff-playback -> riff-persistence
+            -> riff-load-balancer -> riff-persistence
+        -> riff-library / riff-playback / riff-load-balancer
     -> riff-i18n (compiled translation dictionaries; no riff-* edge)
     -> riff-gui-theme (ported design system; no riff-* edge)
     -> riff-gui-components (presentation primitives; theme crate + contract crate)
@@ -34,6 +36,7 @@ riff-gui (frontend, `riff` binary)
 Each crate's contents and membership criterion, one line each; `docs/technical/architecture.md#crate-definitions-and-membership-criteria` is the full reference.
 
 - **`riff-persistence`** — types that cross the persistence boundary, and shared `std`-only utilities that belong to no single capability; the standing case is `MutexExt` (poison recovery), defined once in `riff-persistence/src/sync.rs` and re-exported as `riff_backend::app::MutexExt`.
+- **`riff-load-balancer`** — background-load policy, work admission and scheduling, shared work cancellation, and the load/QoS ports those consume, independent of any collection or playback capability: `LoadProfile`/`LoadSample` and the pressure policy, `WorkBudget`/`WorkPermit`/`PermitError`, `run_ordered_parallel` with `RunControl`/`WorkPause`/`OrderedRunOutcome`, the `CancelToken` tree, `LoadCoordinator` with its monitor worker helper, and the `LoadMonitor`/`ThreadQos` ports with `NoopThreadQos` and the `RecordingThreadQos` test fake. A shared coordination primitive below the slices, not a sixth capability slice: it depends on `riff-persistence` plus `crossbeam-channel` and `tracing` only, carries no native dependencies, and no capability crate's code flows back into it.
 - **`riff-library`** — the collection capability: collection use cases and the ports they consume. Sibling of `riff-playback` — no edge between them.
 - **`riff-playback`** — the playback capability: playback use cases and the ports they consume.
 - **`riff-infra`** — an item belongs here iff it implements a port defined in another crate or wraps a native/external dependency — nothing else.
@@ -52,7 +55,7 @@ Inside the slices, the layering is preserved as module convention: `domain/` (pu
 
 The Composition Root (`crates/riff-backend/src/composition.rs`) spawns and joins worker threads: `AppRuntime::spawn` returns `(AppRuntime, RuntimeLifecycle)` — the handles the frontend renders with, and the worker threads plus the flags that end them. `RuntimeLifecycle::shutdown` is explicit and idempotent, and joins in dependency order (audio engine first, since its exit disconnects the coordinator). The thread inventory — one entry per worker, with the channels between them — lives in `docs/technical/threading-model.md`; it includes the volume-observer poll worker, which applies observed snapshots to the Library Path module under the Library Session lock.
 
-Cross-thread communication: `crossbeam_channel::unbounded()` for all message passing. Shared state: `Arc<Mutex<PlaybackSession>>` and `Arc<Mutex<LibrarySession>>` (one mutex per session — never nested), `Arc<Mutex<BackendEvents>>`, an `Arc<AtomicBool>` cancel flag for library scans, one `Arc<AtomicBool>` stop flag per request-channel worker (engine, scan, tag-edit, cover), and a quit flag. The audio ring buffer between decode loop and cpal callback lives inside `riff-infra`'s output adapter.
+Cross-thread communication: `crossbeam_channel::unbounded()` for all message passing. The load monitor worker is spawned by `riff-load-balancer`'s app-layer helper (`spawn_load_monitor_worker`) that the Composition Root calls with the stop flag it creates; the Composition Root still stores the join handle in `RuntimeLifecycle` and joins it on shutdown in the existing order. Shared state: `Arc<Mutex<PlaybackSession>>` and `Arc<Mutex<LibrarySession>>` (one mutex per session — never nested), `Arc<Mutex<BackendEvents>>`, an `Arc<AtomicBool>` cancel flag for library scans, one `Arc<AtomicBool>` stop flag per request-channel worker (engine, scan, tag-edit, cover), and a quit flag. The audio ring buffer between decode loop and cpal callback lives inside `riff-infra`'s output adapter.
 
 ## Platform-Specific Code
 

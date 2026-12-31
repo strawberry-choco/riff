@@ -684,14 +684,14 @@ mod tests {
         assert!(!missing.exists());
 
         let scanner = AudioFileScanner::new();
-        let cancel = riff_library::app::cancel_token::CancelToken::new();
+        let cancel = riff_load_balancer::app::cancel_token::CancelToken::new();
         assert!(
             scanner
                 .scan(
                     &missing,
                     &ScanOptions::default(),
                     &cancel,
-                    &riff_library::app::work_budget::WorkBudget::default()
+                    &riff_load_balancer::app::work_budget::WorkBudget::default()
                 )
                 .is_empty()
         );
@@ -3187,8 +3187,8 @@ mod scan_service_tests {
             Box::new(scratch.queries.clone()),
             Box::new(scratch.mutations.clone()),
             Arc::new(riff_library::test_support::AlwaysAvailable),
-            riff_library::app::cancel_token::CancelToken::new(),
-            riff_library::app::work_budget::WorkBudget::default(),
+            riff_load_balancer::app::cancel_token::CancelToken::new(),
+            riff_load_balancer::app::work_budget::WorkBudget::default(),
             inert_stop_flag(),
             move |path, cancel, budget| scanner.scan(path, &ScanOptions::default(), cancel, budget),
         );
@@ -3300,8 +3300,8 @@ mod scan_service_tests {
             Box::new(StubLibraryQueryStore::empty().with_failing_get_track("freshness probe boom")),
             Box::new(scratch.mutations.clone()),
             Arc::new(riff_library::test_support::AlwaysAvailable),
-            riff_library::app::cancel_token::CancelToken::new(),
-            riff_library::app::work_budget::WorkBudget::default(),
+            riff_load_balancer::app::cancel_token::CancelToken::new(),
+            riff_load_balancer::app::work_budget::WorkBudget::default(),
             inert_stop_flag(),
             move |path, cancel, budget| scanner.scan(path, &ScanOptions::default(), cancel, budget),
         );
@@ -3408,8 +3408,8 @@ mod scan_service_tests {
                     .with_failing_scan_batches("scan batch commit boom"),
             ),
             Arc::new(riff_library::test_support::AlwaysAvailable),
-            riff_library::app::cancel_token::CancelToken::new(),
-            riff_library::app::work_budget::WorkBudget::default(),
+            riff_load_balancer::app::cancel_token::CancelToken::new(),
+            riff_load_balancer::app::work_budget::WorkBudget::default(),
             inert_stop_flag(),
             move |path, cancel, budget| scanner.scan(path, &ScanOptions::default(), cancel, budget),
         );
@@ -6940,8 +6940,8 @@ mod library_path_tests {
             Box::new(MockLibraryQueryStore::default()),
             Box::new(MockLibraryMutationStore::new()),
             Arc::new(riff_library::test_support::AlwaysAvailable),
-            riff_library::app::cancel_token::CancelToken::new(),
-            riff_library::app::work_budget::WorkBudget::default(),
+            riff_load_balancer::app::cancel_token::CancelToken::new(),
+            riff_load_balancer::app::work_budget::WorkBudget::default(),
             crate::inert_stop_flag(),
             move |_path, _cancel, _budget| Vec::new(),
         );
@@ -8037,19 +8037,19 @@ mod preferences_tests {
     /// profile publish edge, not pressure sampling.
     struct ZeroLoadMonitor;
 
-    impl riff_library::infra::ports::LoadMonitor for ZeroLoadMonitor {
-        fn sample(&self) -> riff_library::domain::load::LoadSample {
-            riff_library::domain::load::LoadSample::ZERO
+    impl riff_load_balancer::infra::ports::LoadMonitor for ZeroLoadMonitor {
+        fn sample(&self) -> riff_load_balancer::domain::load::LoadSample {
+            riff_load_balancer::domain::load::LoadSample::ZERO
         }
     }
 
     /// A coordinator over `budget` seeded at `profile` with a zero-pressure
     /// monitor, matching the Composition Root's construction.
     fn coordinator_over(
-        budget: &riff_library::app::work_budget::WorkBudget,
+        budget: &riff_load_balancer::app::work_budget::WorkBudget,
         profile: riff_backend::app::state::LoadProfile,
-    ) -> riff_backend::app::load_coordinator::LoadCoordinator {
-        riff_backend::app::load_coordinator::LoadCoordinator::new(
+    ) -> riff_load_balancer::app::load_coordinator::LoadCoordinator {
+        riff_load_balancer::app::load_coordinator::LoadCoordinator::new(
             budget.clone(),
             Arc::new(ZeroLoadMonitor),
             profile,
@@ -8062,7 +8062,7 @@ mod preferences_tests {
     #[test]
     fn a_successful_profile_commit_publishes_to_the_live_budget() {
         use riff_backend::app::state::{LoadPrefs, LoadProfile};
-        use riff_library::app::work_budget::WorkBudget;
+        use riff_load_balancer::app::work_budget::WorkBudget;
 
         let playback = Arc::new(Mutex::new(PlaybackSession::default()));
         let library = Arc::new(Mutex::new(LibrarySession::default()));
@@ -8096,7 +8096,7 @@ mod preferences_tests {
     #[test]
     fn a_failed_save_keeps_the_previous_live_profile_and_retries() {
         use riff_backend::app::state::{LoadPrefs, LoadProfile};
-        use riff_library::app::work_budget::WorkBudget;
+        use riff_load_balancer::app::work_budget::WorkBudget;
 
         let playback = Arc::new(Mutex::new(PlaybackSession::default()));
         let library = Arc::new(Mutex::new(LibrarySession::default()));
@@ -8138,7 +8138,7 @@ mod preferences_tests {
     #[test]
     fn hydration_and_attach_seed_the_budget_at_the_stored_profile() {
         use riff_backend::app::state::LoadProfile;
-        use riff_library::app::work_budget::WorkBudget;
+        use riff_load_balancer::app::work_budget::WorkBudget;
 
         for (stored_code, expected) in [
             (0, LoadProfile::Light),
@@ -8164,7 +8164,7 @@ mod preferences_tests {
     #[test]
     fn an_unchanged_profile_publishes_nothing() {
         use riff_backend::app::state::LoadProfile;
-        use riff_library::app::work_budget::WorkBudget;
+        use riff_load_balancer::app::work_budget::WorkBudget;
 
         let playback = Arc::new(Mutex::new(PlaybackSession::default()));
         let library = Arc::new(Mutex::new(LibrarySession::default()));
@@ -9765,10 +9765,10 @@ mod replaygain_mirror_tests {
         TagEditOutcome, TagEditRequest, TagEditService, TagEdits,
     };
     use riff_backend::app::traits::TagEdit;
-    use riff_library::app::cancel_token::CancelToken;
     use riff_library::app::errors::LibraryError;
     use riff_library::app::traits::{LoudnessAnalyzer, ReplayGainTags, TrackLoudness};
-    use riff_library::app::work_budget::{LoadProfile, WorkBudget};
+    use riff_load_balancer::app::cancel_token::CancelToken;
+    use riff_load_balancer::app::work_budget::{LoadProfile, WorkBudget};
     use std::path::Path;
     use std::sync::Arc;
     use std::sync::atomic::AtomicBool;

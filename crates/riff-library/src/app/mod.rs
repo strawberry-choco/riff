@@ -7,7 +7,6 @@ use std::time::Duration;
 /// waits for its next request, without busy-spinning.
 pub const WORKER_POLL: Duration = Duration::from_millis(10);
 
-pub mod cancel_token;
 pub mod cover_resolver;
 pub mod cover_service;
 pub mod duplicate_detection;
@@ -24,7 +23,5 @@ pub mod scan;
 pub mod scan_service;
 pub mod store;
 pub mod traits;
-pub mod work_budget;
-pub mod work_runner;
 // pub mod tag_edit_service;
 // pub mod views;

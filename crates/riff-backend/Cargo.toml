@@ -39,6 +39,8 @@ riff-playback = { path = "../riff-playback" }
 # / `app::projection` / `app::views` paths).
 riff-library = { path = "../riff-library" }
 
+riff-load-balancer = { path = "../riff-load-balancer" }
+
 # Adapter crate (extracted to `riff-infra` by backend-crate-split issue 07;
 # named only by the Composition Root in src/composition.rs).
 riff-infra = { path = "../riff-infra" }

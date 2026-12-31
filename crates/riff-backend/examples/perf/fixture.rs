@@ -511,9 +511,9 @@ fn seed_query_fixture(dir: &Path, count: usize) -> Result<(), String> {
 
 /// Walk a scan fixture with the production scanner, for the breakdown cases.
 pub fn walk_fixture(root: &Path, expected: usize) -> Result<Vec<PathBuf>, String> {
-    let cancel = riff_library::app::cancel_token::CancelToken::new();
+    let cancel = riff_load_balancer::app::cancel_token::CancelToken::new();
     let scanner = AudioFileScanner::new();
-    let budget = riff_library::app::work_budget::WorkBudget::default();
+    let budget = riff_load_balancer::app::work_budget::WorkBudget::default();
     let paths = scanner.scan(root, &ScanOptions::default(), &cancel, &budget);
     if paths.len() != expected {
         return Err(format!(

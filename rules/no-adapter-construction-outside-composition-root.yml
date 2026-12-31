@@ -21,6 +21,7 @@ files:
   - "crates/riff-gui/src/**"
   - "crates/riff-gui-theme/src/**"
   - "crates/riff-gui-components/src/**"
+  - "crates/riff-load-balancer/src/**"
   - "crates/riff-library/src/**"
   - "crates/riff-playback/src/**"
 ignores:

@@ -19,7 +19,6 @@
 //! runs once the pass returns, so no fingerprint for the cleared root commits
 //! after the clear.
 
-use riff_library::app::cancel_token::CancelToken;
 use riff_library::app::fingerprint_pass::{
     FingerprintPass, FingerprintPassReport, FingerprintPhase, SourceStampFn, file_source_stamp,
 };
@@ -27,7 +26,8 @@ use riff_library::app::store::{
     FingerprintMutationStore, FingerprintQueryStore, LibraryQueryStore, StoreMaintenance,
 };
 use riff_library::app::traits::{AudioFingerprinter, RootAvailability};
-use riff_library::app::work_budget::WorkBudget;
+use riff_load_balancer::app::cancel_token::CancelToken;
+use riff_load_balancer::app::work_budget::WorkBudget;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -494,7 +494,7 @@ mod tests {
     use riff_library::app::errors::LibraryError;
     use riff_library::app::store::{FingerprintMetadata, FingerprintStatus};
     use riff_library::app::traits::{FingerprintOutcome, TrackFingerprint};
-    use riff_library::app::work_budget::{LoadProfile, LoadSample};
+    use riff_load_balancer::app::work_budget::{LoadProfile, LoadSample};
     use riff_persistence::errors::StoreError;
     use riff_persistence::fingerprint::{DuplicateEdge, FingerprintWrite, VacuumBytes};
     use riff_persistence::test_support::{

@@ -20,7 +20,6 @@
 //! selects every `matched = 0` Track again while already-matched Tracks stay
 //! indexed, so resuming still pairs against them.
 
-use crate::app::cancel_token::CancelToken;
 use crate::app::duplicate_detection::blocking::{BlockingIndex, CandidatePair};
 use crate::app::duplicate_detection::matcher::match_at_offsets;
 use crate::app::store::{
@@ -28,6 +27,7 @@ use crate::app::store::{
     FingerprintStatus, StoredFingerprint,
 };
 use crate::app::traits::AudioFingerprinter;
+use riff_load_balancer::app::cancel_token::CancelToken;
 use riff_persistence::track::TrackId;
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;

@@ -29,8 +29,8 @@
 use std::sync::Mutex;
 use std::time::Instant;
 
-use riff_library::domain::load::LoadSample;
-use riff_library::infra::ports::LoadMonitor;
+use riff_load_balancer::domain::load::LoadSample;
+use riff_load_balancer::infra::ports::LoadMonitor;
 use riff_persistence::sync::MutexExt;
 use sysinfo::{DiskRefreshKind, Disks, MINIMUM_CPU_UPDATE_INTERVAL, System};
 
@@ -275,7 +275,7 @@ mod tests {
         IO_REFERENCE_BYTES_PER_SEC, cpu_pressure, memory_pressure, normalize_throughput,
         throughput_pressure,
     };
-    use riff_library::infra::ports::LoadMonitor;
+    use riff_load_balancer::infra::ports::LoadMonitor;
     use std::time::Duration;
 
     #[test]

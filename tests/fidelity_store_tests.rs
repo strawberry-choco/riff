@@ -21,14 +21,14 @@ use riff_backend::app::fidelity_service::{
 };
 use riff_backend::app::pass_service::PassServiceLevers;
 use riff_infra::store::SqliteStore;
-use riff_library::app::cancel_token::CancelToken;
 use riff_library::app::errors::LibraryError;
 use riff_library::app::fidelity::FIDELITY_ANALYSIS_VERSION;
 use riff_library::app::fidelity_pass::{FidelityCommand, FidelityReport};
 use riff_library::app::traits::{
     FidelityAnalyzer, FidelitySourceStamps, SourceStamp, TrackAnalysis,
 };
-use riff_library::app::work_budget::{LoadProfile, WorkBudget};
+use riff_load_balancer::app::cancel_token::CancelToken;
+use riff_load_balancer::app::work_budget::{LoadProfile, WorkBudget};
 use riff_persistence::fidelity::{AudioCodec, FidelityFacts, FidelityStatus, IntegrityOutcome};
 use riff_persistence::store::{
     FidelityStamp, FidelityStore, LibraryMutationStore, LibraryQueryStore, StoreChanged,

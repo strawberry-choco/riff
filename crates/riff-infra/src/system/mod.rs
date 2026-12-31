@@ -3,8 +3,8 @@
 //! production [`ThreadQos`] over the platform's background scheduling class,
 //! and the Windows console attach helper.
 //!
-//! [`LoadMonitor`]: riff_library::infra::ports::LoadMonitor
-//! [`ThreadQos`]: riff_library::infra::ports::ThreadQos
+//! [`LoadMonitor`]: riff_load_balancer::infra::ports::LoadMonitor
+//! [`ThreadQos`]: riff_load_balancer::infra::ports::ThreadQos
 
 pub mod console;
 pub mod monitor;

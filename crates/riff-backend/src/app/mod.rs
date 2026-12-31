@@ -4,7 +4,6 @@ pub mod fidelity_inspect_service;
 pub mod fidelity_service;
 pub mod fingerprint_service;
 pub mod library_paths;
-pub mod load_coordinator;
 pub mod pass_service;
 pub mod playlist_name;
 pub mod preferences;
@@ -53,9 +52,8 @@ pub use riff_library::app::{
 /// frontend and integration tests keep their historical
 /// `riff_backend::app::<module>::` import paths across the crate split.
 pub use riff_library::app::{
-    cancel_token, cover_service, duplicate_detection, fidelity, fidelity_pass, fingerprint_pass,
-    playlist_manager, projection, replaygain, replaygain_pass, scan, scan_service, work_budget,
-    work_runner,
+    cover_service, duplicate_detection, fidelity, fidelity_pass, fingerprint_pass,
+    playlist_manager, projection, replaygain, replaygain_pass, scan, scan_service,
 };
 pub use riff_playback::app::{gapless, playback_coordinator, transport};
 pub use riff_playback::infra::audio_engine;

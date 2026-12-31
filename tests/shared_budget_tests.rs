@@ -21,7 +21,6 @@ use riff_backend::app::fingerprint_service::{
     FingerprintCommand, FingerprintService, FingerprintServicePorts, Fingerprints,
 };
 use riff_backend::app::pass_service::{PassService, PassServiceLevers, PassServicePorts, Passes};
-use riff_library::app::cancel_token::CancelToken;
 use riff_library::app::errors::LibraryError;
 use riff_library::app::fidelity_pass::{FidelityCommand, FidelityReport};
 use riff_library::app::fingerprint_pass::FingerprintPassReport;
@@ -30,9 +29,10 @@ use riff_library::app::traits::{
     AudioFingerprinter, FidelityAnalyzer, FidelitySourceStamps, FingerprintOutcome,
     LoudnessAnalyzer, SourceStamp, TrackAnalysis, TrackFingerprint, TrackLoudness,
 };
-use riff_library::app::work_budget::{LoadProfile, WorkBudget};
-use riff_library::domain::load::LoadSample;
 use riff_library::test_support::{AlwaysAvailable, track};
+use riff_load_balancer::app::cancel_token::CancelToken;
+use riff_load_balancer::app::work_budget::{LoadProfile, WorkBudget};
+use riff_load_balancer::domain::load::LoadSample;
 use riff_persistence::errors::StoreError;
 use riff_persistence::fidelity::{
     AudioCodec, FidelityFacts, FidelityStatus, FlaggedTrack, IntegrityOutcome, TrackFidelity,

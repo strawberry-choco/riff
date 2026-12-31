@@ -18,12 +18,12 @@ snapshots:
       style: primary
       start: 17
       end: 39
-  fn f() { let _ = riff_gui::screens::library::page; }:
+  fn f() { let _ = riff_gui_screens::library::page; }:
     labels:
-    - source: riff_gui::screens::library
+    - source: riff_gui_screens::library
       style: primary
       start: 17
-      end: 43
+      end: 42
   fn f() { let _ = riff_gui_bridge::rows::track_row_of; }:
     labels:
     - source: riff_gui_bridge::rows

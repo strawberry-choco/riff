@@ -20,7 +20,7 @@ invalid:
   - "fn f() { let _ = riff_gui::bridge::rows::track_row_of; }"
   - "fn f() { let _ = riff_gui_bridge::rows::track_row_of; }"
   - "fn f() { let _ = riff_gui::shell::focus::Focus; }"
-  - "fn f() { let _ = riff_gui::screens::library::page; }"
+  - "fn f() { let _ = riff_gui_screens::library::page; }"
   - "fn f() { let _ = riff_gui::menus::smart_list_limit; }"
   # the app crate's root
   - "use riff_gui::App;"

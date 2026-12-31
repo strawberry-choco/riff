@@ -1,19 +1,23 @@
 # The frontend names no egui crate and no riff-* crate but riff-backend,
 # riff-i18n, the theme crate, the components crate, the view vocabulary,
-# the bridge and the shell crate (ADR 0022; the scaffold manifest fence checks
-# the manifest, this rule checks the source). The nsh framework is the only UI
-# stack. The theme crate is the frontend's own leaf (`riff-gui-theme`), so the
-# app may name it; the components crate (`riff-gui-components`) names only the
-# theme crate; the view vocabulary (`riff-gui-model`) names the backend, the
-# dictionaries and the theme crate; the bridge crate (`riff-gui-bridge`) names
-# the backend, the dictionaries, the view vocabulary, the theme crate and the
-# components crate, and is policed for its own forbidden edges by
-# `bridge-names-no-screens-or-platform`; the shell crate (`riff-gui-shell`)
-# names the same edges the app does and is policed for its own forbidden edges
-# by `shell-names-no-screens`. The theme crate's own files are additionally
-# guarded by `theme-names-no-riff-crates`, which bans every riff-* root
-# (including the theme crate's own and the app's) from the theme crate's
-# source.
+# the bridge, the shell crate and the screens crate (ADR 0022; the scaffold
+# manifest fence checks the manifest, this rule checks the source). The nsh
+# framework is the only UI stack. The theme crate is the frontend's own leaf
+# (`riff-gui-theme`), so the app may name it; the components crate
+# (`riff-gui-components`) names only the theme crate; the view vocabulary
+# (`riff-gui-model`) names the backend, the dictionaries and the theme crate;
+# the bridge crate (`riff-gui-bridge`) names the backend, the dictionaries,
+# the view vocabulary, the theme crate and the components crate, and is
+# policed for its own forbidden edges by `bridge-names-no-screens-or-platform`;
+# the shell crate (`riff-gui-shell`) names the same edges the app does and is
+# policed for its own forbidden edges by `shell-names-no-screens`; the screens
+# crate (`riff-gui-screens`) is the View-surfaces crate — its workspace edges
+# are the backend, the view vocabulary, the theme crate, the components crate,
+# the bridge and the shell crate, and its own fence (`tests/fence_tests.rs`)
+# and `strata.toml`'s `frontend-screens` layer pin them. The theme crate's own
+# files are additionally guarded by `theme-names-no-riff-crates`, which bans
+# every riff-* root (including the theme crate's own and the app's) from the
+# theme crate's source.
 id: frontend-names-no-egui-and-only-riff-backend
 language: Rust
 severity: error

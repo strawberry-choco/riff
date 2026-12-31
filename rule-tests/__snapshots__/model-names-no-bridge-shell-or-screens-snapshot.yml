@@ -30,12 +30,12 @@ snapshots:
       style: primary
       start: 17
       end: 50
-  "fn f() { let _ = riff_gui::screens::library::page; }":
+  "fn f() { let _ = riff_gui_screens::library::page; }":
     labels:
-    - source: riff_gui::screens::library
+    - source: riff_gui_screens::library
       style: primary
       start: 17
-      end: 43
+      end: 42
   "fn f() { let _ = riff_gui::shell::focus::Focus; }":
     labels:
     - source: riff_gui::shell::focus

@@ -17,10 +17,10 @@
 # tree names no View path, so the ignore list is empty.
 #
 # Ticket 11 cut the shell out of the app crate into `riff-gui-shell`: the
-# shell is its own crate now, so the glob follows it. The shell crate is the
-# shell, and its tree must still name no View-surface path — a
-# `riff_gui::screens::` path in the new crate would be the same regression
-# the rule was written for.
+# shell is its own crate now, so the glob follows it. Ticket 13 moved the
+# View surfaces into `riff-gui-screens`, so the one View-surface root the
+# shell must not name is `riff_gui_screens`; a `crate::screens::` path in
+# the shell tree would be the same regression the rule was written for.
 id: shell-names-no-screens
 language: Rust
 severity: error
@@ -44,6 +44,5 @@ rule:
         - kind: use_declaration
         - regex: '^(pub(\(crate\))?\s+)?use crate::screens\b'
     # a qualified use without an import (crate-local shadow, macro-generated)
-    - pattern: riff_gui::screens::$X
     - pattern: riff_gui_screens::$X
-    - pattern: riff_gui::screens
+    - pattern: riff_gui_screens

@@ -11,8 +11,8 @@ invalid:
   - "use crate::screens as s;"
   - "use crate::screens;"
   # a qualified use without an import
-  - "fn f() { let _ = riff_gui::screens::queue::panel(model, state); }"
-  - "fn f() { let _ = riff_gui::screens; }"
+  - "fn f() { let _ = riff_gui_screens::queue::panel(model, state); }"
+  - "fn f() { let _ = riff_gui_screens; }"
 valid:
   # the shell's own contract: the traversal slots, the chrome slots and the
   # focus-request mapping

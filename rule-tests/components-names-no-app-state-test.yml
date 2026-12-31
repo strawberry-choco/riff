@@ -23,5 +23,5 @@ invalid:
   - "fn f() { let _ = riff_gui::bridge::rows::track_row_of; }"
   - "fn f() { let _ = riff_gui_bridge::rows::track_row_of; }"
   - "fn f() { let _ = crate::shell::focus::Focus; }"
-  - "fn f() { let _ = riff_gui::screens::library::page; }"
+  - "fn f() { let _ = riff_gui_screens::library::page; }"
   - "fn f() { let _ = crate::model::StageKind; }"

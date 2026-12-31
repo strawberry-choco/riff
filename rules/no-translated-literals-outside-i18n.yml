@@ -1,6 +1,12 @@
 # Translated copy lives in the `riff-i18n` crate; a frontend or
 # backend source file must render user-visible text through `tr` / `tr_args` /
-# `tr_plural` with a typed key, never a raw string literal.
+# `tr_plural` with a typed key, never a raw string literal. The frontend's
+# helpers are the `riff_gui_model::i18n` re-exports; the View surfaces in
+# `riff-gui-screens` call them the same way the app crate does.
+#
+# Two debug-only fixture files are exempt by path: the token switcher and the
+# bridge readout render developer probes, not product copy, and they live in
+# `riff-gui-screens/src/` after the View surfaces moved there.
 #
 # The rule anchors on a string literal that is a direct argument to a UI text,
 # label, placeholder, tooltip, title, menu or notification call. The typed-key
@@ -17,10 +23,11 @@ severity: error
 message: user-visible text must be rendered through tr/tr_args/tr_plural, not a raw literal
 note: |
   Ticket 05: every user-visible literal in the frontend is a typed key rendered
-  through `riff_gui::i18n::tr` / `tr_args` / `tr_plural`. Raw literals pass
-  directly to UI text/menu/notification APIs and render English for
-  non-English users. The translations crate is
-  crates/riff-i18n; only `riff-gui` may import it.
+  through `riff_gui_model::i18n::tr` / `tr_args` / `tr_plural`. Raw literals
+  pass directly to UI text/menu/notification APIs and render English for
+  non-English users. The translations crate is crates/riff-i18n; the
+  view vocabulary (`riff-gui-model`) re-exports the helpers, and the frontend
+  crates call them there.
 
   The rule flags a string literal that is a direct argument to a UI text,
   label, placeholder, tooltip, title, menu or notification call, and exempts
@@ -30,8 +37,8 @@ files:
   - crates/*/src/**/*.rs
 ignores:
   - crates/riff-i18n/**
-  - crates/riff-gui/src/screens/dev_tokens.rs
-  - crates/riff-gui/src/screens/bridge_readout.rs
+  - crates/riff-gui-screens/src/dev_tokens.rs
+  - crates/riff-gui-screens/src/bridge_readout.rs
 rule:
   all:
   - kind: string_literal

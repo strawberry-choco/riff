@@ -20,7 +20,6 @@ rule:
     - pattern: riff_gui::$X
     - pattern: riff_gui::bridge::$X
     - pattern: riff_gui::shell::$X
-    - pattern: riff_gui::screens::$X
     - pattern: riff_gui_screens::$X
     - pattern: riff_gui::model::$X
     - pattern: riff_gui::menus::$X

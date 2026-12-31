@@ -9,8 +9,8 @@
 # (`state::FocusRequest`) and the right-pane-supported predicate
 # (`fidelity::supports_right_pane_*`) now live in the bridge and carry no
 # shell-crate type. The ignore list is empty — every file under the crate's
-# `src/` is policed, and any path to the app crate's View surfaces, shell or
-# platform adapters is a violation.
+# `src/` is policed, and any path to the View surfaces (`riff-gui-screens`,
+# since ticket 13), the shell or the platform adapters is a violation.
 id: bridge-names-no-screens-or-platform
 language: Rust
 severity: error
@@ -42,7 +42,6 @@ rule:
         - kind: extern_crate_declaration
         - regex: '^extern crate riff_gui\b'
     # a qualified use without an import (crate-local shadow, macro-generated)
-    - pattern: riff_gui::screens::$X
     - pattern: riff_gui_screens::$X
     - pattern: riff_gui::shell::$X
     - pattern: riff_gui_shell::$X

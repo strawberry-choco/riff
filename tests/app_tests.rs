@@ -8926,7 +8926,7 @@ mod paged_listing_real_store_tests {
     use app::views::SessionViews;
     use riff_infra::store::SqliteStore;
     use riff_persistence::store::{LibraryMutationStore, StoreChanged};
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     /// One scratch Application Store plus a `SessionViews` wired to it over
     /// clones of the real handle, with one clone kept outside the seam so a
@@ -9085,6 +9085,13 @@ mod paged_listing_real_store_tests {
 
         let seeding = Arc::new(AtomicBool::new(true));
         let seeding_in_seeder = Arc::clone(&seeding);
+        // How many frames the reader has taken. The seeder waits for the
+        // reader to reach the floor below before it clears the flag, so the
+        // concurrency the test proves is not a race with the scheduler: a
+        // seeder that finishes before the reader has read enough frames would
+        // fail the `frames > 20` guard without proving anything about the seam.
+        let frames_seen = Arc::new(AtomicUsize::new(0));
+        let frames_in_seeder = Arc::clone(&frames_seen);
         let mut seeder = real.mutations.clone();
         let seeder = std::thread::spawn(move || {
             let path = format!("{TOGGLED}/one.mp3");
@@ -9098,6 +9105,9 @@ mod paged_listing_real_store_tests {
                 seeder
                     .remove_library_path(std::path::Path::new(TOGGLED))
                     .expect("concurrent removal commits");
+            }
+            while frames_in_seeder.load(Ordering::Acquire) <= 20 {
+                std::thread::yield_now();
             }
             seeding_in_seeder.store(false, Ordering::Release);
         });
@@ -9123,6 +9133,7 @@ mod paged_listing_real_store_tests {
                 );
             }
             frames += 1;
+            frames_seen.store(frames, Ordering::Release);
         }
         seeder.join().unwrap();
         assert!(

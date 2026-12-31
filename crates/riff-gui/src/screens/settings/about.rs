@@ -1,5 +1,7 @@
 //! The About page: the version, the offline statement and the third-party
-//! notices.
+//! notices. The license row's name opens the in-app license sheet; the
+//! bundled components' license names open their canonical texts, and the
+//! dual-licensed engine's opens the sheet where both texts are linked.
 
 use nsh_core::prelude::*;
 use riff_backend::domain::messages::SettingsKey;
@@ -13,11 +15,8 @@ use riff_gui_theme::type_roles::TypeRole;
 
 use super::{action_row, section, value_row};
 
-/// The canonical license text the license name opens.
-const LICENSE_URL: &str = "https://www.apache.org/licenses/LICENSE-2.0";
-
 /// The license row: the project's real license, with its name opening the
-/// canonical text.
+/// in-app license sheet.
 fn license_row(state: UiState) -> impl IntoElement {
     let palette = state.palette;
     view()
@@ -35,7 +34,7 @@ fn license_row(state: UiState) -> impl IntoElement {
         .child(tab_ring(
             text(tr(SettingsKey::AboutLicenseName))
                 .on_press(move || {
-                    drop(open_url(LICENSE_URL));
+                    crate::shell::license_sheet::open(state);
                 })
                 .test_id("about-license-link")
                 .label(tr(SettingsKey::AboutOpenLicense))
@@ -49,46 +48,63 @@ fn license_row(state: UiState) -> impl IntoElement {
 }
 
 /// One bundled component's license notice: the component's name, the
-/// license it ships under, and the canonical text the license name opens.
+/// license it ships under, and where its license name leads — the canonical
+/// text it opens, or `None` for the in-app license sheet when the license
+/// has more than one text to show.
 #[derive(Clone, Copy)]
 struct Notice {
     /// The row's headless test id.
     id: &'static str,
+    /// The pressable license name's headless test id.
+    link_id: &'static str,
     /// The component's name, as it is branded.
     name: &'static str,
     /// The license's name, shown and linked.
     license: &'static str,
-    /// The canonical license text the name opens.
-    url: &'static str,
+    /// The canonical license text the name opens; `None` opens the license
+    /// sheet.
+    url: Option<&'static str>,
 }
 
 /// The bundled components and the license each ships under.
-const LICENSE_NOTICES: [Notice; 3] = [
+const LICENSE_NOTICES: [Notice; 4] = [
     Notice {
         id: "about-notice-plex",
+        link_id: "about-notice-plex-license",
         name: "IBM Plex Sans",
         license: "SIL Open Font License 1.1",
-        url: "https://openfontlicense.org",
+        url: Some("https://openfontlicense.org"),
     },
     Notice {
         id: "about-notice-lucide",
-        name: "Lucide",
+        link_id: "about-notice-lucide-license",
+        name: "Lucide icons",
         license: "ISC License",
-        url: "https://opensource.org/licenses/ISC",
+        url: Some("https://opensource.org/licenses/ISC"),
     },
     Notice {
         id: "about-notice-nsh",
+        link_id: "about-notice-nsh-license",
         name: "nsh",
         license: "Apache License 2.0",
-        url: LICENSE_URL,
+        url: Some(crate::shell::license_sheet::APACHE_LICENSE_URL),
+    },
+    Notice {
+        id: "about-notice-chromaprint-next",
+        link_id: "about-notice-chromaprint-next-license",
+        name: "chromaprint-next",
+        license: "MIT AND LGPL-2.1-or-later",
+        url: None,
     },
 ];
 
 /// One bundled component's notice row: the component's name on the left,
-/// the license's name opening the canonical text on the right.
+/// the license's name on the right, opening its canonical text or the
+/// license sheet.
 fn notice_row(state: UiState, notice: &Notice) -> impl IntoElement {
     let Notice {
         id,
+        link_id,
         name,
         license,
         url,
@@ -108,9 +124,11 @@ fn notice_row(state: UiState, notice: &Notice) -> impl IntoElement {
         )
         .child(tab_ring(
             text(license)
-                .on_press(move || {
-                    drop(open_url(url));
+                .on_press(move || match url {
+                    Some(url) => drop(open_url(url)),
+                    None => crate::shell::license_sheet::open(state),
                 })
+                .test_id(link_id)
                 .label(license)
                 .role_body()
                 .underline()

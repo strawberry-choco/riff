@@ -1,6 +1,8 @@
 //! The keyboard reference: a focus-contained sheet over the whole window,
 //! opened by F1 or `?` and dismissed by Escape, its Close control or the
-//! platform's own modal dismissal.
+//! platform's own modal dismissal. Its sibling is the
+//! [`super::license_sheet`], and only one shell sheet is ever open: each
+//! opener refuses while the peer's flag holds (see [`open`]).
 //!
 //! It is a `dialog()` — a Modal — rather than a bare overlay because the
 //! modal is what confines Tab to the sheet on every desktop; a plain overlay
@@ -22,34 +24,27 @@ use riff_backend::domain::messages::ShellKey;
 use crate::bridge::state::UiState;
 use crate::i18n::{tr, tr_args};
 use riff_gui_theme::Palette;
-use riff_gui_theme::motion::MotionWash;
 use riff_gui_theme::tokens;
 use riff_gui_theme::type_roles::TypeRole;
 
+use super::sheet_seam::{self, Mount};
 use super::shortcuts::{self, Group, Shortcut};
-use riff_gui_theme::ring::tab_ring;
 
 /// Open the sheet. The one writer of the open flag and the focus clock: the
 /// key map, the About action and the Escape layer all call this or
-/// [`dismiss`].
+/// [`dismiss`]. Refused while the license sheet covers the app (the
+/// one-sheet rule: refuse, never close the peer).
 pub(crate) fn open(state: UiState) {
-    if state.shortcut_sheet.get_untracked() {
+    if state.shortcut_sheet.get_untracked() || super::license_sheet::is_open(state) {
         return;
     }
-    state.shortcut_sheet.set(true);
-    state
-        .shortcut_sheet_focus
-        .update(|request| *request = request.wrapping_add(1));
+    sheet_seam::open(state.shortcut_sheet, state.shortcut_sheet_focus);
 }
 
 /// Close the sheet; true when it was open, so the Escape dispatcher knows
 /// whether this layer consumed the key.
 pub(crate) fn dismiss(state: UiState) -> bool {
-    if !state.shortcut_sheet.get_untracked() {
-        return false;
-    }
-    state.shortcut_sheet.set(false);
-    true
+    sheet_seam::dismiss(state.shortcut_sheet)
 }
 
 /// Whether the sheet currently covers the app. The global key map reads this
@@ -63,106 +58,22 @@ pub(crate) fn is_open(state: UiState) -> bool {
 /// only while the flag holds, and leaving the modal out is the dismissal
 /// every desktop understands.
 pub(crate) fn sheet(state: UiState) -> impl IntoElement {
-    let close = element_ref();
-    let palette = state.palette;
-    dynamic(move || {
-        state.shortcut_sheet.get().then(|| {
-            nsh_base::dialog()
-                .test_id("shortcut-sheet")
-                .label(tr(ShellKey::ShortcutsTitle))
-                .animation(if riff_gui_theme::motion::wants_reduced_motion() {
-                    nsh_core::ModalAnimation::None
-                } else {
-                    nsh_core::ModalAnimation::Fade
-                })
-                .close_on_escape(true)
-                .on_cancel(move || {
-                    let _ = dismiss(state);
-                })
-                .child(
-                    view()
-                        .flex_1()
-                        .items_center()
-                        .justify_center()
-                        .p(px(tokens::SPACE_XXL))
-                        .bg(move || palette.get().background)
-                        .child(
-                            view()
-                                .w(px(tokens::SHORTCUT_SHEET_W))
-                                .h(px(tokens::SHORTCUT_SHEET_MAX_H))
-                                .flex_col()
-                                .test_id("shortcut-sheet-card")
-                                .rounded(px(tokens::RADIUS_MD))
-                                .border(px(tokens::BORDER_HAIRLINE))
-                                .border_color(move || palette.get().border)
-                                .bg(move || palette.get().surface)
-                                .child(header(state, close, palette))
-                                .child(
-                                    scroll()
-                                        .flex_1()
-                                        .flex_col()
-                                        .p(px(tokens::SPACE_XL))
-                                        .gap(px(tokens::SPACE_LG))
-                                        .test_id("shortcut-sheet-body")
-                                        .children(body(palette)),
-                                ),
-                        ),
-                )
-        })
-    })
-}
-
-/// The card's head: what this is, the one platform caveat, and Close.
-fn header(state: UiState, close: ElementRef, palette: Signal<Palette>) -> impl IntoElement {
-    view()
-        .flex_col()
-        .gap(px(tokens::SPACE_XS))
-        .p(px(tokens::SPACE_XL))
-        .border(px(tokens::BORDER_HAIRLINE))
-        .border_color(move || palette.get().border)
-        .child(
-            view()
-                .flex_row()
-                .items_center()
-                .gap(px(tokens::SPACE_MD))
-                .child(
-                    text(tr(ShellKey::ShortcutsTitle))
-                        .flex_1()
-                        .role_headline()
-                        .text_color(move || palette.get().ink),
-                )
-                .child(tab_ring(
-                    view()
-                        .element_ref(&close)
-                        .on_layout(move |_: &Bounds<Points>| {
-                            if state.shortcut_sheet_focus.get_untracked() != 0 {
-                                state.shortcut_sheet_focus.set(0);
-                                close.focus();
-                            }
-                        })
-                        .on_press(move || {
-                            let _ = dismiss(state);
-                        })
-                        .test_id("shortcut-sheet-close")
-                        .label(tr(ShellKey::ShortcutsClose))
-                        .px(px(tokens::SPACE_MD))
-                        .py(px(tokens::SPACE_XS))
-                        .rounded(px(tokens::RADIUS_SM))
-                        .hover_wash()
-                        .hover(|s| s.bg(move || palette.get().row_hover))
-                        .child(
-                            text(tr(ShellKey::ShortcutsCloseButton))
-                                .role_label_strong()
-                                .text_color(move || palette.get().ink),
-                        ),
-                    palette,
-                )),
-        )
-        .child(
-            text(tr(ShellKey::ShortcutsMacNote))
-                .role_label()
-                .text_color(move || palette.get().ink_3),
-        )
+    sheet_seam::mount(
+        state.shortcut_sheet,
+        state.shortcut_sheet_focus,
+        state.palette,
+        Mount {
+            id: "shortcut-sheet",
+            card_id: "shortcut-sheet-card",
+            body_id: "shortcut-sheet-body",
+            close_id: "shortcut-sheet-close",
+            label: || tr(ShellKey::ShortcutsTitle),
+            close_label: || tr(ShellKey::ShortcutsClose),
+            close_text: || tr(ShellKey::ShortcutsCloseButton),
+            note: Some(|| tr(ShellKey::ShortcutsMacNote)),
+        },
+        body,
+    )
 }
 
 /// The six groups and their rows, in [`Group::ALL`]'s order.

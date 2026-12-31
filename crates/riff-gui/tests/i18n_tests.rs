@@ -1353,6 +1353,16 @@ fn english_about_screen_text_is_unchanged() {
         (SettingsKey::AboutLicenseName, "Apache-2.0"),
         (SettingsKey::AboutOpenLicense, "Open the Apache-2.0 license"),
         (SettingsKey::AboutBundled, "Bundled"),
+        (SettingsKey::AboutLicenses, "Licenses"),
+        (SettingsKey::AboutLicensesClose, "Close licenses"),
+        (SettingsKey::AboutLicensesCloseButton, "Close"),
+        (
+            SettingsKey::AboutChromaprintNext,
+            "chromaprint-next (MIT AND LGPL-2.1-or-later)",
+        ),
+        (SettingsKey::AboutApacheLicenseLink, "Apache-2.0 license"),
+        (SettingsKey::AboutMitLicenseLink, "MIT license"),
+        (SettingsKey::AboutLgplLicenseLink, "LGPL-2.1 license"),
         (SettingsKey::AboutHelp, "Help"),
         (SettingsKey::AboutKeyboardShortcuts, "Keyboard shortcuts"),
         (

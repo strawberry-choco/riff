@@ -16,6 +16,20 @@ key_enum! {
         AboutLicenseName => "settings.about.license_name",
         /// The accessible label for the license link.
         AboutOpenLicense => "settings.about.open_license",
+        /// The license sheet's title and accessible name.
+        AboutLicenses => "settings.about.licenses",
+        /// The license sheet's Close control accessible name.
+        AboutLicensesClose => "settings.about.licenses_close",
+        /// The license sheet's Close control visible text.
+        AboutLicensesCloseButton => "settings.about.licenses_close_button",
+        /// The license sheet's chromaprint-next section heading.
+        AboutChromaprintNext => "settings.about.chromaprint_next",
+        /// The license sheet's Apache-2.0 link label.
+        AboutApacheLicenseLink => "settings.about.apache_license_link",
+        /// The license sheet's MIT link label.
+        AboutMitLicenseLink => "settings.about.mit_license_link",
+        /// The license sheet's LGPL-2.1 link label.
+        AboutLgplLicenseLink => "settings.about.lgpl_license_link",
         /// The About page's bundled-components card heading.
         AboutBundled => "settings.about.bundled",
         /// The About page's "Help" card heading.

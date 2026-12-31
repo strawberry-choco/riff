@@ -119,10 +119,12 @@ pub fn install(model: Stored<UiModel>) -> impl IntoElement {
             stage_width,
         )))
         .child(player_bar::bar(model, state, focus, search))
-        // The keyboard reference: a modal layer that presents itself only
-        // while its flag holds. Mounted here, once, so its Close ref and
-        // the one-shot focus request outlive every open/close rebuild.
+        // The shell sheets (the keyboard reference and the license sheet):
+        // modal layers that present themselves only while their flag holds.
+        // Mounted here, once, so each sheet's Close ref and one-shot focus
+        // request outlive every open/close rebuild.
         .child(super::sheet::sheet(state))
+        .child(super::license_sheet::sheet(state))
         // The neutral anchor, last in tree order: one transparent point out
         // of the layout's flow. A zero-sized view is not `shown`, so the
         // focus call would ignore it; a point is shown, paints no fill and
@@ -423,12 +425,13 @@ fn normalize_focus(state: UiState, position: Signal<Option<super::Slot>>) {
     });
 }
 
-/// Whether the shortcut sheet owns the keyboard right now. While it shows,
-/// the global map stands down: only the sheet's own controls, Escape and the
-/// two openers act, so pressing Down or M does not move or toggle the app
-/// behind the reference.
+/// Whether a shell sheet owns the keyboard right now — the keyboard
+/// reference or the license sheet, whichever is open (only one ever is).
+/// While one shows, the global map stands down: only that sheet's own
+/// controls, Escape and the two openers act, so pressing Down or M does not
+/// move or toggle the app behind the sheet.
 fn sheet_covers(state: UiState) -> bool {
-    super::sheet::is_open(state)
+    super::sheet::is_open(state) || super::license_sheet::is_open(state)
 }
 
 /// The global shortcuts: Space toggles playback exactly like the egui

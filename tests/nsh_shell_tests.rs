@@ -6910,10 +6910,10 @@ fn the_switch_press_target_reaches_past_its_drawn_track() {
     .expect("the 4 px-out press toggles the switch");
 }
 
-/// About names the project's real license, opens its canonical text and
-/// carries the bundled components' notices.
+/// About names the project's real license, opens the in-app license sheet
+/// (not the browser) and lists the bundled components with linked licenses.
 #[test]
-fn the_about_page_shows_and_opens_the_apache_license() {
+fn the_about_page_opens_the_license_sheet() {
     let mut app = Headless::start(actions_desktop()).unwrap();
     app.wait_for("id:player-bar").unwrap();
     app.press("id:rail-tab-settings").unwrap();
@@ -6922,14 +6922,106 @@ fn the_about_page_shows_and_opens_the_apache_license() {
     app.wait_for("id:settings-about").unwrap();
     app.wait_for("text:Apache-2.0")
         .expect("About names Apache-2.0, not MIT");
-    app.wait_for("text:SIL Open Font License 1.1")
-        .expect("About carries the IBM Plex Sans notice");
-    app.wait_for("text:ISC License")
-        .expect("About carries the Lucide notice");
+    app.wait_for("id:about-notice-plex").unwrap();
+    app.wait_for("id:about-notice-lucide").unwrap();
+    app.wait_for("id:about-notice-nsh").unwrap();
+    app.wait_for("id:about-notice-chromaprint-next").unwrap();
 
+    let handed_off = app.screen().opened_urls().len();
+    // The font, icon and UI toolkit rows hand their canonical license text
+    // to the platform's URL opener.
+    for (link, label, url) in [
+        (
+            "id:about-notice-plex-license",
+            "the IBM Plex Sans license opens its canonical text",
+            "https://openfontlicense.org",
+        ),
+        (
+            "id:about-notice-lucide-license",
+            "the Lucide icons license opens its canonical text",
+            "https://opensource.org/licenses/ISC",
+        ),
+        (
+            "id:about-notice-nsh-license",
+            "the nsh license opens its canonical text",
+            "https://www.apache.org/licenses/LICENSE-2.0",
+        ),
+    ] {
+        app.press(link).unwrap();
+        app.wait_until(label, Duration::from_secs(2), |screen| {
+            screen
+                .opened_urls()
+                .iter()
+                .any(|opened| opened.as_str() == url)
+        })
+        .unwrap_or_else(|e| panic!("{link}: {e}"));
+    }
+
+    // The dual-licensed engine's row opens the in-app license sheet (where
+    // both texts are linked) and hands no URL to the platform itself.
+    app.press("id:about-notice-chromaprint-next-license")
+        .unwrap();
+    app.wait_for("id:license-sheet")
+        .expect("the chromaprint-next license opens the license sheet");
+    assert_eq!(
+        app.screen().opened_urls().len(),
+        handed_off + 3,
+        "opening the license sheet from a bundled notice hands no URL to the platform"
+    );
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:license-sheet", Duration::from_secs(2))
+        .expect("Escape closes the license sheet");
+    app.wait_for("id:settings-about").unwrap();
+
+    // The license name opens the in-app sheet and hands no URL to the
+    // platform from the About page itself.
+    let handed_off = app.screen().opened_urls().len();
     app.press("id:about-license-link").unwrap();
+    app.wait_for("id:license-sheet")
+        .expect("the license name opens the license sheet");
+    app.wait_for("id:license-sheet >> text:Licenses")
+        .expect("the sheet is titled Licenses");
+    assert_eq!(
+        app.screen().opened_urls().len(),
+        handed_off,
+        "opening the sheet from About hands no URL to the platform"
+    );
+    let close = app.screen().id("id:license-sheet-close").unwrap();
     app.wait_until(
-        "the license name opens the canonical text",
+        "the license sheet's Close control takes the keyboard focus",
+        Duration::from_secs(3),
+        move |screen| {
+            screen
+                .commands()
+                .iter()
+                .any(|(id, command)| *id == close && *command == Command::Focus)
+        },
+    )
+    .expect("focus starts inside the license sheet, on Close");
+
+    // The body carries the chromaprint-next attribution and the three links.
+    // The notice is one plain-text node, so read the sheet's text as a whole.
+    let sheet_text = app.screen().texts().join("\n");
+    assert!(
+        sheet_text.contains("chromaprint-next 0.1.0"),
+        "the attribution notice names the engine and version"
+    );
+    assert!(
+        sheet_text.contains("8a952942731aad8751aff27356ad0924e8565162"),
+        "the attribution notice names the pinned commit"
+    );
+    assert!(
+        sheet_text.contains("Lukas Lalinsky"),
+        "the attribution notice names the original Chromaprint copyright holder"
+    );
+    app.wait_for("id:license-sheet-apache").unwrap();
+    app.wait_for("id:license-sheet-mit").unwrap();
+    app.wait_for("id:license-sheet-lgpl").unwrap();
+
+    // Each link hands its canonical URL to the platform's URL opener.
+    app.press("id:license-sheet-apache").unwrap();
+    app.wait_until(
+        "the Apache link opens its canonical text",
         Duration::from_secs(2),
         |screen| {
             screen
@@ -6938,7 +7030,111 @@ fn the_about_page_shows_and_opens_the_apache_license() {
                 .any(|url| url.as_str() == "https://www.apache.org/licenses/LICENSE-2.0")
         },
     )
-    .expect("the license link opens");
+    .expect("the Apache link opens");
+    app.press("id:license-sheet-mit").unwrap();
+    app.wait_until(
+        "the MIT link opens the crate's license file",
+        Duration::from_secs(2),
+        |screen| {
+            screen.opened_urls().iter().any(|url| {
+                url.as_str()
+                    == "https://raw.githubusercontent.com/attilagyorffy/chromaprint-next/8a952942731aad8751aff27356ad0924e8565162/chromaprint-next/LICENSE-MIT"
+            })
+        },
+    )
+    .expect("the MIT link opens");
+    app.press("id:license-sheet-lgpl").unwrap();
+    app.wait_until(
+        "the LGPL link opens the crate's license file",
+        Duration::from_secs(2),
+        |screen| {
+            screen.opened_urls().iter().any(|url| {
+                url.as_str()
+                    == "https://raw.githubusercontent.com/attilagyorffy/chromaprint-next/8a952942731aad8751aff27356ad0924e8565162/chromaprint-next/LICENSE-LGPL-2.1"
+            })
+        },
+    )
+    .expect("the LGPL link opens");
+
+    // Escape closes the sheet and Settings stays where it was.
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:license-sheet", Duration::from_secs(2))
+        .expect("Escape closes the license sheet");
+    app.wait_for("id:settings-about")
+        .expect("closing the sheet leaves Settings where it was");
+
+    // The Close control does the same.
+    app.press("id:about-license-link").unwrap();
+    app.wait_for("id:license-sheet").unwrap();
+    app.press("id:license-sheet-close").unwrap();
+    app.wait_for_gone("id:license-sheet", Duration::from_secs(2))
+        .expect("Close dismisses the license sheet");
+    app.wait_for("id:settings-about")
+        .expect("Settings stays after Close");
+}
+
+/// While the license sheet covers the app, a global shortcut (Space) does not
+/// act on the page behind it, and F1/`?` open nothing: only one shell sheet
+/// is ever visible, and the license opener refuses behind the keyboard
+/// reference.
+#[test]
+fn the_license_sheet_stands_down_global_keys_and_refuses_a_peer_sheet() {
+    let mut app = Headless::start(actions_desktop()).unwrap();
+    app.wait_for("id:player-bar").unwrap();
+    app.press("id:rail-tab-settings").unwrap();
+    app.wait_for("id:settings").unwrap();
+    app.press("id:settings-page-about").unwrap();
+    app.wait_for("id:settings-about").unwrap();
+
+    // Open the license sheet. While it is open F1/`?` open nothing over it:
+    // only one shell sheet is ever visible.
+    app.press("id:about-license-link").unwrap();
+    app.wait_for("id:license-sheet").unwrap();
+    app.press_key("f1").unwrap();
+    app.settle();
+    assert!(
+        app.screen().id("id:shortcut-sheet").is_err(),
+        "F1 is refused while the license sheet is open"
+    );
+    app.press_key("shift+/").unwrap();
+    app.settle();
+    assert!(
+        app.screen().id("id:shortcut-sheet").is_err(),
+        "`?` is refused while the license sheet is open"
+    );
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:license-sheet", Duration::from_secs(2))
+        .expect("Escape closes the license sheet");
+    app.wait_for("id:settings-about").unwrap();
+
+    // The keyboard reference is the only sheet present; the About license
+    // name is covered by it, so only one sheet's test id is ever on screen.
+    app.press_key("f1").unwrap();
+    app.wait_for("id:shortcut-sheet").unwrap();
+    assert!(
+        app.screen().id("id:license-sheet").is_err(),
+        "the keyboard reference is the only sheet present"
+    );
+    app.press("id:shortcut-sheet-close").unwrap();
+    app.wait_for_gone("id:shortcut-sheet", Duration::from_secs(2))
+        .unwrap();
+    app.wait_for("id:settings-about").unwrap();
+
+    // A global key (Space) does not act on the page behind the sheet: the
+    // actions probe starts playing, so the play button shows Pause, and
+    // Space leaves it there. Space may close the sheet itself by pressing
+    // its focused Close control — the modal's own action, not the page's.
+    app.press("id:about-license-link").unwrap();
+    app.wait_for("id:license-sheet").unwrap();
+    app.wait_for("label:Pause").unwrap();
+    app.press_key("space").unwrap();
+    app.settle();
+    app.wait_for("label:Pause")
+        .expect("Space does not toggle playback while the sheet covers the app");
+    assert!(
+        app.screen().id("id:shortcut-sheet").is_err(),
+        "no second sheet is present over the license sheet"
+    );
 }
 
 /// The tag form's fields reserve the ring: on the Linux probe, Tab — not the

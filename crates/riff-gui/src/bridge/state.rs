@@ -269,6 +269,15 @@ pub struct UiState {
     /// layout, when its node exists; a pointer opener (About) still focuses
     /// Close, but the request is only a keyboard-path safeguard.
     pub(crate) shortcut_sheet_focus: Signal<u64>,
+    /// Whether the license sheet covers the app. Written only by
+    /// `shell::license_sheet::{open, dismiss}`: the About license name and
+    /// the Escape layer go through those two, and each refuses while the
+    /// keyboard reference's flag holds (the one-sheet rule).
+    pub(crate) license_sheet: Signal<bool>,
+    /// The license sheet's one-shot request to move the platform's keyboard
+    /// focus to its Close control, consumed in its first layout the same
+    /// way the keyboard reference's is.
+    pub(crate) license_sheet_focus: Signal<u64>,
     /// The selected track, the Library session's `selected_track` as the
     /// row-press handlers last wrote it — the same mirror the nav signal
     /// is for the view fields (a selection write mutates no store, the
@@ -595,6 +604,8 @@ impl UiState {
             focus_request: signal(None),
             shortcut_sheet: signal(false),
             shortcut_sheet_focus: signal(0),
+            license_sheet: signal(false),
+            license_sheet_focus: signal(0),
             selection: signal(None),
             list_total: signal(0),
             list_revision: signal(0),

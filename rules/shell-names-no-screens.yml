@@ -11,10 +11,16 @@
 # builds the per-surface row counts (`Shape`) and the folder tree's rows and
 # reveal offsets from the signal bundle — the Duplicate Tracks stage's rows
 # through the bridge (`riff_gui_bridge::duplicates::selected_group`), the
-# sidebar's through the bridge and the shell's own pane rows. The shell's
-# `shell/tree.rs` walks that value, `shell/layout.rs`'s `keyboard` consumes
-# it, and the tree's Left/Right toggle is the one remaining effect on the
-# seam. The shell tree names no View path, so the ignore list is empty.
+# sidebar's through the bridge and the shell's own pane rows. `shell/tree.rs`
+# walks that value, `shell/layout.rs`'s `keyboard` consumes it, and the
+# tree's Left/Right toggle is the one remaining effect on the seam. The shell
+# tree names no View path, so the ignore list is empty.
+#
+# Ticket 11 cut the shell out of the app crate into `riff-gui-shell`: the
+# shell is its own crate now, so the glob follows it. The shell crate is the
+# shell, and its tree must still name no View-surface path — a
+# `riff_gui::screens::` path in the new crate would be the same regression
+# the rule was written for.
 id: shell-names-no-screens
 language: Rust
 severity: error
@@ -26,7 +32,7 @@ note: |
   the View-owned panes through it. A `crate::screens::` path inside the shell
   tree means a View-surface case grew back into the chrome.
 files:
-  - "crates/riff-gui/src/shell/**"
+  - "crates/riff-gui-shell/src/**"
 rule:
   any:
     # a path into the app crate's View surfaces, however it was reached

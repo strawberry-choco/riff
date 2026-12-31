@@ -19,6 +19,7 @@ note: |
   and channel reads poll with `try_recv()`.
 files:
   - "crates/riff-gui/src/**"
+  - "crates/riff-gui-shell/src/**"
   - "crates/riff-gui-theme/src/**"
   - "crates/riff-gui-components/src/**"
   - "crates/riff-gui-model/src/**"

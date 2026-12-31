@@ -136,10 +136,23 @@ crates = ["riff-gui-bridge"]
 may_depend_on = ["backend", "i18n", "frontend-model", "frontend-theme", "frontend-components"]
 external_allow = ["nsh-core", "tracing"]
 
+# The app shell: the window chrome, the traversal and the pane-shell contracts
+# the View surfaces render inside. Its workspace edges are the backend (events
+# and domain), the view vocabulary, the theme crate, the presentation
+# primitives and the bridge; it names no View-surface path, no platform path
+# and no nsh engine or platform crate. Its own `tests/fence_tests.rs` asserts
+# the same edges at `cargo test`, and `rules/shell-names-no-screens.yml` keeps
+# the View-surface ban at the architecture gate.
+[[layer]]
+name = "frontend-shell"
+crates = ["riff-gui-shell"]
+may_depend_on = ["backend", "i18n", "frontend-model", "frontend-theme", "frontend-components", "frontend-bridge"]
+external_allow = ["nsh-base", "nsh-core"]
+
 [[layer]]
 name = "frontend"
 crates = ["riff-gui"]
-may_depend_on = ["backend", "frontend-model", "frontend-theme", "frontend-components", "frontend-bridge", "cli"]
+may_depend_on = ["backend", "frontend-model", "frontend-theme", "frontend-components", "frontend-bridge", "frontend-shell", "cli"]
 external_allow = [
     "color-eyre",
     "dotenvy",
@@ -156,7 +169,7 @@ external_allow = [
 [[layer]]
 name = "tests"
 crates = ["riff-tests"]
-may_depend_on = ["persistence", "library", "playback", "infra", "backend", "frontend", "frontend-theme", "frontend-components", "frontend-model", "frontend-bridge", "load-balancer"]
+may_depend_on = ["persistence", "library", "playback", "infra", "backend", "frontend", "frontend-theme", "frontend-components", "frontend-model", "frontend-bridge", "frontend-shell", "load-balancer"]
 external_allow = [
     "crossbeam-channel",
     "nsh-base",
@@ -263,6 +276,29 @@ public_modules = [
     "sort",
     "state",
     "toasts",
+]
+deny = ["ast-grep", "cargo-strata"]
+unsafe = "forbid"
+
+[[crate]]
+name = "riff-gui-shell"
+allow = ["riff-backend", "riff-gui-model", "riff-gui-theme", "riff-gui-components", "riff-gui-bridge"]
+# The shell's public surface: the crate root (the `Focus`/`Slot`/`Dir`/
+# `ChromeSlot`/`Shape`/`Step` vocabulary, the `Surfaces` seam, `install`, the
+# row-slot mapping and the focused-row reveal) plus every module the View
+# surfaces and the app crate reach. Exact, not their submodules.
+public_modules = [
+    "actions",
+    "focus",
+    "layout",
+    "player_bar",
+    "sheet",
+    "sidebar",
+    "surfaces",
+    "title_bar",
+    "toasts",
+    "tool_tabs",
+    "tree",
 ]
 deny = ["ast-grep", "cargo-strata"]
 unsafe = "forbid"
@@ -376,4 +412,4 @@ type = "Palette"
 literal = true
 assoc = ["dark", "light", "high_contrast", "of"]
 allow = ["crates/riff-gui-theme/src/**"]
-crates = ["riff-gui", "riff-gui-components", "riff-gui-model", "riff-gui-bridge"]
+crates = ["riff-gui", "riff-gui-shell", "riff-gui-components", "riff-gui-model", "riff-gui-bridge"]

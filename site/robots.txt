@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://strawberry-choco.github.io/riff/sitemap.xml

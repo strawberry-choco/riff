@@ -1,0 +1,424 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>riff — a quiet collection manager for the music you already own</title>
+  <meta name="description" content="riff catalogs 100,000 to a million local tracks across internal drives, external disks and a NAS into one local record. No network, no account, no audio file written unless you ask.">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0e0d0c">
+  <link rel="canonical" href="https://strawberry-choco.github.io/riff/">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="riff">
+  <meta property="og:url" content="https://strawberry-choco.github.io/riff/">
+  <meta property="og:title" content="riff — a quiet collection manager">
+  <meta property="og:description" content="Your music, on one local record. Built for 100,000 to a million tracks across every drive you own.">
+  <meta property="og:image" content="https://strawberry-choco.github.io/riff/assets/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="riff — a quiet collection manager for the music you already own.">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="riff — a quiet collection manager">
+  <meta name="twitter:description" content="Your music, on one local record. Built for 100,000 to a million tracks across every drive you own.">
+  <meta name="twitter:image" content="https://strawberry-choco.github.io/riff/assets/og.png">
+  <link rel="icon" href="assets/mark.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="assets/icon-180.png">
+  <link rel="preload" href="assets/fonts/plex/IBMPlexSans-Regular.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="assets/fonts/plex/IBMPlexSans-Medium.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="assets/fonts/plex/IBMPlexSans-SemiBold.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="assets/screens/library-960.webp" as="image" type="image/webp" imagesrcset="assets/screens/library-640.webp 640w, assets/screens/library-960.webp 960w, assets/screens/library.webp 1280w" imagesizes="(max-width: 640px) calc(100vw - 40px), (max-width: 1120px) calc(100vw - 48px), 480px" fetchpriority="high">
+  <link rel="stylesheet" href="css/site.css">
+</head>
+<body>
+  <a class="skip" href="#stage">Skip to content</a>
+
+  <header class="titlebar">
+    <a class="brand" href="index.html" aria-label="riff home">
+      <svg class="brand-mark" viewBox="0 0 1024 1024" aria-hidden="true" focusable="false">
+        <rect x="102.4" y="286.72" width="128" height="450.56" rx="64"/>
+        <rect x="332.8" y="122.88" width="128" height="778.24" rx="64"/>
+        <rect x="563.2" y="225.28" width="128" height="573.44" rx="64"/>
+        <rect x="793.6" y="348.16" width="128" height="327.68" rx="64"/>
+      </svg>
+      <span class="wordmark">riff</span>
+    </a>
+    <p class="titlebar-note"><span>Collection manager</span><span class="sep" aria-hidden="true">·</span><span>Local-first</span></p>
+    <nav class="titlebar-nav" aria-label="Primary">
+      <a class="quiet-link" href="https://github.com/strawberry-choco/riff" target="_blank" rel="noopener">GitHub <span aria-hidden="true">↗</span></a>
+      <a class="button button-primary button-small" href="https://github.com/strawberry-choco/riff/releases/latest" target="_blank" rel="noopener">Download<span class="dl-os"></span></a>
+    </nav>
+  </header>
+
+  <div class="frame">
+    <aside class="rail" aria-label="Page sections">
+      <p class="rail-label">Collection</p>
+      <nav class="rail-nav" aria-label="Sections">
+        <a class="rail-row is-current" href="#overview" aria-current="location"><span class="rail-tick" aria-hidden="true"></span>Overview</a>
+        <a class="rail-row" href="#store"><span class="rail-tick" aria-hidden="true"></span>The Store</a>
+        <a class="rail-row" href="#fidelity"><span class="rail-tick" aria-hidden="true"></span>Fidelity</a>
+        <a class="rail-row" href="#duplicates"><span class="rail-tick" aria-hidden="true"></span>Duplicates</a>
+        <a class="rail-row" href="#paths"><span class="rail-tick" aria-hidden="true"></span>Library Paths</a>
+        <a class="rail-row" href="#player"><span class="rail-tick" aria-hidden="true"></span>Player</a>
+        <a class="rail-row" href="#more"><span class="rail-tick" aria-hidden="true"></span>More</a>
+        <a class="rail-row" href="#download"><span class="rail-tick" aria-hidden="true"></span>Download</a>
+      </nav>
+      <div class="rail-foot">
+        <p class="rail-label">Status</p>
+        <p class="status-line"><span class="status-dot" aria-hidden="true"></span>Offline by default</p>
+        <p class="status-note">No account. No telemetry.<br>Pre-1.0 · Apache-2.0</p>
+      </div>
+    </aside>
+
+    <main id="stage">
+      <section class="hero" id="overview" aria-labelledby="hero-title">
+        <div class="hero-copy">
+          <h1 id="hero-title">A quiet collection manager for the music you already own.</h1>
+          <p class="lede">riff catalogs 100,000 to a million tracks across every drive you own — internal, external, a share on the NAS — into one local record. It never uploads anything, and it never touches a file unless you ask.</p>
+          <div class="hero-actions">
+            <a class="button button-primary" href="https://github.com/strawberry-choco/riff/releases/latest" target="_blank" rel="noopener">Download<span class="dl-os"></span></a>
+            <a class="text-link" href="https://github.com/strawberry-choco/riff#download-and-install" target="_blank" rel="noopener">Install notes <span aria-hidden="true">↗</span></a>
+          </div>
+          <p class="hero-meta">Free · Apache-2.0 · macOS, Windows, Linux</p>
+        </div>
+
+        <figure class="hero-shot">
+          <div class="shot-frame">
+            <img src="assets/screens/library.webp" srcset="assets/screens/library-640.webp 640w, assets/screens/library-960.webp 960w, assets/screens/library.webp 1280w" sizes="(max-width: 640px) calc(100vw - 40px), (max-width: 1120px) calc(100vw - 48px), 480px" width="1280" height="800" fetchpriority="high" decoding="async" alt="riff's Library view: a row of artists, albums and tracks with cover art and a details pane.">
+          </div>
+          <figcaption><span>Library</span><span>Demo collection · invented artists</span></figcaption>
+        </figure>
+      </section>
+
+      <section class="band" id="store" aria-labelledby="store-title">
+        <div class="band-head">
+          <h2 id="store-title">One record. Every drive.</h2>
+          <p>riff catalogs what is on disk into one local SQLite store: artists, albums, tracks, ReplayGain values, Fidelity Passports, fingerprints, playlists and play history. The library opens from that index, not by walking your drives again.</p>
+        </div>
+        <div class="ledger">
+          <div class="ledger-row">
+            <p class="ledger-key">Scale</p>
+            <div class="ledger-body">
+              <h3>Built for the hoard</h3>
+              <p>Designed for 100,000 to a million tracks and 5–20 TB. A large archive scans in batches, and the library stays usable while the scan runs.</p>
+            </div>
+            <p class="ledger-fact">100k–1M<br>tracks</p>
+          </div>
+          <div class="ledger-row">
+            <p class="ledger-key">Formats</p>
+            <div class="ledger-body">
+              <h3>Seven formats, decoded as they are</h3>
+              <p>MP3, FLAC, AAC (M4A, including ALAC), Opus, OGG Vorbis and WAV. Decode only — no encoding, ripping or conversion.</p>
+            </div>
+            <p class="ledger-fact">7<br>formats</p>
+          </div>
+          <div class="ledger-row">
+            <p class="ledger-key">Offline</p>
+            <div class="ledger-body">
+              <h3>An absent drive is still part of the collection</h3>
+              <p>An ejected disk or unmounted share keeps its tracks cataloged, marked offline with the last time riff saw it. A drive returning at a new mount path waits for an explicit, previewed relocation.</p>
+            </div>
+            <p class="ledger-fact">Last seen<br>not lost</p>
+          </div>
+          <div class="ledger-row">
+            <p class="ledger-key">Safety</p>
+            <div class="ledger-body">
+              <h3>Read-only until you say otherwise</h3>
+              <p>No scan, measurement or analysis writes to an audio file. Tag edits and ReplayGain live in the store. The one file action today is moving copies you select to the system Trash, after confirmation.</p>
+            </div>
+            <p class="ledger-fact">0 writes<br>by default</p>
+          </div>
+          <div class="ledger-row">
+            <p class="ledger-key">Privacy</p>
+            <div class="ledger-body">
+              <h3>No network in v1</h3>
+              <p>No account, no telemetry, no phone-home, no online lookups. Everything riff knows about your collection stays on your machine.</p>
+            </div>
+            <p class="ledger-fact">0 calls<br>home</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="band" id="fidelity" aria-labelledby="fidelity-title">
+        <div class="band-head band-head-wide">
+          <h2 id="fidelity-title">Evidence, not verdicts.</h2>
+          <p>The Fidelity Pass inspects the audio inside each file and records what it finds: clipping, truncation, FLAC checksum mismatches, and possible transcodes, upscales or inflated bit depth. Findings are facts and possible readings. A clean spectrum is not a certificate of lossless provenance — and riff never labels a file “fake”.</p>
+        </div>
+
+        <div class="passport" role="group" aria-label="Fidelity Passport specimen">
+          <div class="passport-head">
+            <div>
+              <p class="passport-kicker">Fidelity Passport</p>
+              <p class="passport-title">Flagged Tracks · specimen</p>
+            </div>
+            <p class="passport-count">4 findings <span aria-hidden="true">/</span> 18,402 tracks</p>
+          </div>
+          <table class="passport-table">
+            <caption class="visually-hidden">Fidelity Passport specimen: four flagged tracks from a synthetic demo library</caption>
+            <thead>
+              <tr>
+                <th scope="col">Track</th>
+                <th scope="col">Finding</th>
+                <th scope="col">Evidence</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row" class="passport-track"><strong>Low Tide</strong><em>Mira Vale</em></th>
+                <td class="passport-finding">FLAC checksum mismatch</td>
+                <td class="passport-evidence">STREAMINFO MD5 differs from the decoded audio</td>
+              </tr>
+              <tr>
+                <th scope="row" class="passport-track"><strong>Auburn Hills</strong><em>The Long Way</em></th>
+                <td class="passport-finding">Clipping</td>
+                <td class="passport-evidence">14 consecutive samples at full scale, 00:02:07.8–00:02:08.1</td>
+              </tr>
+              <tr>
+                <th scope="row" class="passport-track"><strong>Paper Radio</strong><em>Sable</em></th>
+                <td class="passport-finding">Possible transcode</td>
+                <td class="passport-evidence">Spectral cutoff at 16.0 kHz in a 24-bit / 96 kHz file</td>
+              </tr>
+              <tr>
+                <th scope="row" class="passport-track"><strong>Northbound</strong><em>Mira Vale</em></th>
+                <td class="passport-finding">Truncated</td>
+                <td class="passport-evidence">Decoded length 3:42.1; header says 4:01.7</td>
+              </tr>
+            </tbody>
+          </table>
+          <p class="passport-foot">Specimen rows from a synthetic demo library. No customer data. <a href="https://github.com/strawberry-choco/riff/blob/master/docs/product/features.md" target="_blank" rel="noopener">How the pass works <span aria-hidden="true">↗</span></a></p>
+        </div>
+      </section>
+
+      <section class="band split-band" id="duplicates" aria-labelledby="duplicates-title">
+        <div class="split-copy">
+          <h2 id="duplicates-title">Duplicates by the audio, not the tags.</h2>
+          <p>Duplicate Tracks fingerprints the recording itself, so the same song matches across formats and encodings. Review the groups, choose the copies to keep, then confirm the move to the system Trash. Nothing is removed automatically.</p>
+          <a class="text-link" href="https://github.com/strawberry-choco/riff/blob/master/docs/product/features.md" target="_blank" rel="noopener">Read about duplicate resolution <span aria-hidden="true">↗</span></a>
+        </div>
+        <div class="match-panel" role="group" aria-label="Duplicate group specimen">
+          <div class="match-head"><span>Duplicate group · specimen</span><span class="match-badge">Fingerprints match</span></div>
+          <div class="match-file">
+            <span class="file-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg></span>
+            <span class="match-name"><strong>Auburn Hills</strong><em>The Long Way</em></span>
+            <span class="match-spec">FLAC · 24/96<br>312.4 MB</span>
+          </div>
+          <div class="match-file">
+            <span class="file-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg></span>
+            <span class="match-name"><strong>Auburn Hills</strong><em>The Long Way</em></span>
+            <span class="match-spec">MP3 · 320 kbps<br>9.8 MB</span>
+          </div>
+          <p class="match-foot">Synthetic demo library. Same recording, different encodings, one group.</p>
+        </div>
+      </section>
+
+      <section class="band" id="paths" aria-labelledby="paths-title">
+        <div class="band-head band-head-wide">
+          <h2 id="paths-title">Every drive. One record.</h2>
+          <p>Internal disks, external drives and a share mounted from the NAS are Library Paths in the same store. A removable disk that comes back at a different mount point is relinked only through one explicit, previewed confirmation.</p>
+        </div>
+        <div class="paths-panel">
+          <div class="path-row">
+            <span class="path-kind">Internal</span>
+            <span class="path-name">Studio Archive</span>
+            <span class="path-meta">8 TB · online</span>
+            <span class="path-state path-state-on">Indexed</span>
+          </div>
+          <div class="path-row">
+            <span class="path-kind">External</span>
+            <span class="path-name">Field Recordings</span>
+            <span class="path-meta">4 TB · offline since 12 Nov</span>
+            <span class="path-state">Last seen</span>
+          </div>
+          <div class="path-row">
+            <span class="path-kind">Network</span>
+            <span class="path-name">Media</span>
+            <span class="path-meta">12 TB · mounted</span>
+            <span class="path-state path-state-on">Indexed</span>
+          </div>
+          <div class="paths-join" aria-hidden="true"></div>
+          <div class="store-block">
+            <span class="store-glyph" aria-hidden="true"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 11v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg></span>
+            <span class="store-name"><strong>riff.sqlite3</strong><em>One local Application Store · yours to back up</em></span>
+            <span class="store-count">18,402 tracks</span>
+          </div>
+        </div>
+        <p class="panel-note">Library Path labels are illustrative. Each path keeps a label and a location inside its volume, identified by volume rather than raw path text.</p>
+      </section>
+
+      <section class="band" id="player" aria-labelledby="player-title">
+        <div class="band-head">
+          <h2 id="player-title">It still plays the music.</h2>
+          <p>Gapless playback across an album, optional ReplayGain 2, shuffle and repeat, an explicit queue, playlists and smart lists. Close the window and playback keeps running from the tray on macOS and Windows; on GNOME the tray needs the AppIndicator extension.</p>
+        </div>
+        <div class="shots">
+          <figure>
+            <div class="shot-frame"><img src="assets/screens/now-playing.webp" srcset="assets/screens/now-playing-640.webp 640w, assets/screens/now-playing-960.webp 960w, assets/screens/now-playing.webp 1280w" sizes="(max-width: 640px) calc(100vw - 40px), (max-width: 960px) calc(100vw - 48px), 514px" width="1280" height="800" loading="lazy" decoding="async" alt="riff's Now Playing view with large cover art, metadata and the up-next queue."></div>
+            <figcaption><span>Now Playing</span><span>Gapless · ReplayGain optional</span></figcaption>
+          </figure>
+          <figure>
+            <div class="shot-frame"><img src="assets/screens/playlist-queue.webp" srcset="assets/screens/playlist-queue-640.webp 640w, assets/screens/playlist-queue-960.webp 960w, assets/screens/playlist-queue.webp 1280w" sizes="(max-width: 640px) calc(100vw - 40px), (max-width: 960px) calc(100vw - 48px), 514px" width="1280" height="800" loading="lazy" decoding="async" alt="riff's queue and playlist view with a track listing."></div>
+            <figcaption><span>Playlists &amp; queue</span><span>Named playlists · smart lists</span></figcaption>
+          </figure>
+        </div>
+      </section>
+
+      <section class="band" id="more" aria-labelledby="more-title">
+        <div class="band-head">
+          <h2 id="more-title">Also in the app.</h2>
+          <p>A few more things that come with it, none of which needs a network connection.</p>
+        </div>
+        <div class="ledger ledger-compact">
+          <div class="ledger-row">
+            <p class="ledger-key">Command line</p>
+            <div class="ledger-body">
+              <h3>The same riff, from a terminal</h3>
+              <p>One-shot commands for Library Paths, scans, playlists, tag edits, ReplayGain, Fidelity, fingerprinting, duplicate groups and settings. <code>--json</code> prints JSON instead of text tables; <code>--store</code> points a command at another library.</p>
+            </div>
+            <p class="ledger-fact">riff --help</p>
+          </div>
+          <div class="ledger-row">
+            <p class="ledger-key">Languages</p>
+            <div class="ledger-body">
+              <h3>Seventeen interface languages</h3>
+              <p>Compiled dictionaries follow the OS locale or a language chosen in Settings → Language.</p>
+            </div>
+            <p class="ledger-fact">17 locales</p>
+          </div>
+          <div class="ledger-row">
+            <p class="ledger-key">Access</p>
+            <div class="ledger-body">
+              <h3>Usable from the keyboard alone</h3>
+              <p>A visible focus ring, a high-contrast theme, and reduced motion that shortens transitions rather than desaturating the palette.</p>
+            </div>
+            <p class="ledger-fact">Keyboard first</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="band download-band" id="download" aria-labelledby="download-title">
+        <div class="download-head">
+          <h2 id="download-title">Take it for a listen.</h2>
+          <p>riff is free and open source. Pre-1.0 builds are unsigned, so macOS and Windows ask you to confirm the first launch. The install notes cover the one-time steps.</p>
+          <a class="button button-primary" href="https://github.com/strawberry-choco/riff/releases/latest" target="_blank" rel="noopener">Download<span class="dl-os"></span></a>
+        </div>
+        <table class="platform-table">
+          <caption class="visually-hidden">riff downloads by platform</caption>
+          <thead>
+            <tr>
+              <th scope="col">Platform</th>
+              <th scope="col">Build</th>
+              <th scope="col">Get it</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row">macOS</th>
+              <td>Universal · Apple silicon and Intel</td>
+              <td><a href="https://github.com/strawberry-choco/riff#macos" target="_blank" rel="noopener">Install notes <span aria-hidden="true">↗</span></a></td>
+            </tr>
+            <tr>
+              <th scope="row">Windows</th>
+              <td>x86-64 · per-user installer, no admin</td>
+              <td><a href="https://github.com/strawberry-choco/riff#windows" target="_blank" rel="noopener">Install notes <span aria-hidden="true">↗</span></a></td>
+            </tr>
+            <tr>
+              <th scope="row">Linux</th>
+              <td>x86-64 · deb, rpm, Flatpak, tar.gz</td>
+              <td><a href="https://github.com/strawberry-choco/riff#linux" target="_blank" rel="noopener">Install notes <span aria-hidden="true">↗</span></a></td>
+            </tr>
+            <tr>
+              <th scope="row">From source</th>
+              <td>Rust 1.97 or newer</td>
+              <td><a href="https://github.com/strawberry-choco/riff#building-from-source" target="_blank" rel="noopener">Build steps <span aria-hidden="true">↗</span></a></td>
+            </tr>
+          </tbody>
+        </table>
+        <p class="panel-note">Every download opens GitHub Releases. No pricing, no account, no mailing list.</p>
+      </section>
+
+      <footer class="site-footer">
+        <div class="footer-brand">
+          <svg class="brand-mark" viewBox="0 0 1024 1024" aria-hidden="true" focusable="false">
+            <rect x="102.4" y="286.72" width="128" height="450.56" rx="64"/>
+            <rect x="332.8" y="122.88" width="128" height="778.24" rx="64"/>
+            <rect x="563.2" y="225.28" width="128" height="573.44" rx="64"/>
+            <rect x="793.6" y="348.16" width="128" height="327.68" rx="64"/>
+          </svg>
+          <span class="wordmark">riff</span>
+        </div>
+        <p class="footer-line">A local-first collection manager. Your files stay your files.</p>
+        <nav class="footer-nav" aria-label="Footer">
+          <a href="https://github.com/strawberry-choco/riff" target="_blank" rel="noopener">GitHub</a>
+          <a href="https://github.com/strawberry-choco/riff#download-and-install" target="_blank" rel="noopener">Install</a>
+          <a href="https://github.com/strawberry-choco/riff/blob/master/LICENSE" target="_blank" rel="noopener">Apache-2.0</a>
+          <a href="assets/fonts/plex/OFL.txt">Font license</a>
+        </nav>
+      </footer>
+    </main>
+  </div>
+
+  <aside class="download-bar" aria-label="Get riff">
+    <div class="bar-now">
+      <span class="bar-tile" aria-hidden="true">
+        <svg class="brand-mark" viewBox="0 0 1024 1024"><rect x="102.4" y="286.72" width="128" height="450.56" rx="64"/><rect x="332.8" y="122.88" width="128" height="778.24" rx="64"/><rect x="563.2" y="225.28" width="128" height="573.44" rx="64"/><rect x="793.6" y="348.16" width="128" height="327.68" rx="64"/></svg>
+      </span>
+      <span class="bar-title"><strong>riff</strong><em>Pre-1.0 · local-first</em></span>
+    </div>
+    <nav class="bar-platforms" aria-label="Platform install notes">
+      <a href="https://github.com/strawberry-choco/riff#macos" target="_blank" rel="noopener">macOS</a>
+      <span aria-hidden="true">/</span>
+      <a href="https://github.com/strawberry-choco/riff#windows" target="_blank" rel="noopener">Windows</a>
+      <span aria-hidden="true">/</span>
+      <a href="https://github.com/strawberry-choco/riff#linux" target="_blank" rel="noopener">Linux</a>
+    </nav>
+    <a class="button button-primary" href="https://github.com/strawberry-choco/riff/releases/latest" target="_blank" rel="noopener">Download<span class="dl-os"></span></a>
+  </aside>
+
+  <script>
+    (function () {
+      document.documentElement.classList.add('js');
+
+      // Platform-aware button labels. Links always land on the Releases page,
+      // which lists every current asset; the label only saves a lookup.
+      var ua = navigator.userAgent || '';
+      var platform = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '';
+      var os = '';
+      if (/iPhone|iPad|iPod/i.test(ua) || (/Mac/i.test(platform) && navigator.maxTouchPoints > 1)) {
+        os = '';
+      } else if (/Mac/i.test(platform) || /Mac OS X/i.test(ua)) {
+        os = 'macOS';
+      } else if (/Win/i.test(platform) || /Windows/i.test(ua)) {
+        os = 'Windows';
+      } else if (/Linux|X11/i.test(platform) || (/Linux/i.test(ua) && !/Android/i.test(ua))) {
+        os = 'Linux';
+      }
+      if (os) {
+        var labels = document.querySelectorAll('.dl-os');
+        for (var i = 0; i < labels.length; i++) labels[i].textContent = ' for ' + os;
+      }
+
+      // Section spy for the tool rail. The rail's active row is the one lamp
+      // mark that moves; aria-current keeps it meaningful without colour.
+      var rows = Array.prototype.slice.call(document.querySelectorAll('.rail-row'));
+      var sections = rows.map(function (row) {
+        return document.querySelector(row.getAttribute('href'));
+      }).filter(Boolean);
+      if ('IntersectionObserver' in window && sections.length) {
+        var setCurrent = function (id) {
+          rows.forEach(function (row) {
+            var on = row.getAttribute('href') === '#' + id;
+            row.classList.toggle('is-current', on);
+            if (on) row.setAttribute('aria-current', 'location');
+            else row.removeAttribute('aria-current');
+          });
+        };
+        var observer = new IntersectionObserver(function (entries) {
+          entries.forEach(function (entry) {
+            if (entry.isIntersecting) setCurrent(entry.target.id);
+          });
+        }, { rootMargin: '-20% 0px -65% 0px', threshold: 0 });
+        sections.forEach(function (section) { observer.observe(section); });
+      }
+    })();
+  </script>
+</body>
+</html>

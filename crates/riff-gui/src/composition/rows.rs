@@ -15,13 +15,13 @@ use nsh_core::element::desktop::popup_menu;
 use nsh_core::prelude::*;
 
 use crate::screens::library::list::{self, Listing};
-use crate::shell::{Slot, actions::track_verb};
 use riff_gui_bridge::UiModel;
 use riff_gui_bridge::intent;
 use riff_gui_bridge::menus::track;
 use riff_gui_bridge::state::{FolderTarget, UiState};
 use riff_gui_model::intent::{QueueRowIntent, RowVerb, TrackMenuIntent};
 use riff_gui_model::{LeftTab, StageKind};
+use riff_gui_shell::{Slot, actions::track_verb};
 
 /// Activate the traversal-focused stage row.
 #[allow(
@@ -143,7 +143,7 @@ pub(crate) fn row(
             if after == nav {
                 // The row was already the path's selection, so no nav write
                 // will run the normalize effect; move the cursor here.
-                focus.set(Some(crate::shell::slot_of_request(target)));
+                focus.set(Some(riff_gui_shell::slot_of_request(target)));
             } else {
                 state.focus_request.set(Some(target));
             }

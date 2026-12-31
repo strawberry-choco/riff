@@ -4176,6 +4176,7 @@ dependencies = [
  "riff-gui-bridge",
  "riff-gui-components",
  "riff-gui-model",
+ "riff-gui-shell",
  "riff-gui-theme",
  "tracing",
  "tracing-subscriber",
@@ -4212,6 +4213,19 @@ dependencies = [
  "riff-backend",
  "riff-gui-theme",
  "riff-i18n",
+]
+
+[[package]]
+name = "riff-gui-shell"
+version = "0.3.0"
+dependencies = [
+ "nsh-base",
+ "nsh-core",
+ "riff-backend",
+ "riff-gui-bridge",
+ "riff-gui-components",
+ "riff-gui-model",
+ "riff-gui-theme",
 ]
 
 [[package]]
@@ -4314,6 +4328,7 @@ dependencies = [
  "riff-gui-bridge",
  "riff-gui-components",
  "riff-gui-model",
+ "riff-gui-shell",
  "riff-gui-theme",
  "riff-infra",
  "riff-library",

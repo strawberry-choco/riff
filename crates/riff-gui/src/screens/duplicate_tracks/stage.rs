@@ -10,7 +10,6 @@ use riff_backend::domain::messages::{ComponentsKey, LibraryKey, MenusKey, ShellK
 use std::sync::Arc;
 
 use crate::screens::duplicate_tracks::{pass, resolve, selection};
-use crate::shell::{Focus, reveal_focused_row};
 use riff_gui_bridge::UiModel;
 use riff_gui_bridge::duplicates::{clear_selection, selected_group};
 use riff_gui_bridge::state::UiState;
@@ -19,6 +18,7 @@ use riff_gui_components::empty_state;
 use riff_gui_components::track_row::text_tooltip;
 use riff_gui_model::display_path;
 use riff_gui_model::i18n::{tr, tr_args, tr_plural};
+use riff_gui_shell::{Focus, reveal_focused_row};
 use riff_gui_theme::icons::{Icon, icon};
 use riff_gui_theme::motion::MotionWash;
 use riff_gui_theme::tokens;
@@ -135,7 +135,7 @@ fn group_stage(
                     move || {
                         state.duplicate_failures_open.set(false);
                         clear_selection(state);
-                        crate::shell::tool_tabs::leave_duplicates(model, state);
+                        riff_gui_shell::tool_tabs::leave_duplicates(model, state);
                     },
                 ))
                 .child(
@@ -329,10 +329,10 @@ fn duplicate_copy_row(
     let selected_state = selected.clone();
     let press_id = id.clone();
     let range_copies = copies;
-    let row_slot = crate::shell::row_slot(0, index);
+    let row_slot = riff_gui_shell::row_slot(0, index);
     let favorite = copy.track.favorite;
     let favorite_id = id.clone();
-    let focused = move || focus.is(crate::shell::row_slot(0, index));
+    let focused = move || focus.is(riff_gui_shell::row_slot(0, index));
     let format = copy
         .track
         .file_path
@@ -513,7 +513,7 @@ fn favorite_cell(
 fn checked_box(
     state: UiState,
     focus: Focus,
-    row_slot: crate::shell::Slot,
+    row_slot: riff_gui_shell::Slot,
     id: &TrackId,
     checked: impl Fn() -> bool + Clone + 'static,
 ) -> impl IntoElement {

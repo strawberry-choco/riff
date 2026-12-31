@@ -38,7 +38,7 @@ use super::{Focus, Slot, Surfaces};
 /// `OpenSmartList`, the playlist row's Open). The rows' create/rename/
 /// delete flows are N10's.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum SidebarTarget {
+pub enum SidebarTarget {
     /// A LIBRARY row: the browser variant it opens.
     Section(LibrarySection),
     /// The Folders row: the browse mode it switches to.
@@ -56,7 +56,7 @@ pub(crate) enum SidebarTarget {
 /// One nav row's label: a translated key for the built-in rows or user data
 /// for playlist and custom-list names.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum NavLabel {
+pub enum NavLabel {
     /// User data shown verbatim.
     Text(String),
     /// A key rendered in the active locale when the row paints.
@@ -76,14 +76,14 @@ impl NavLabel {
 /// render and the keyboard traversal share, so both agree on the display
 /// order and the row count.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct NavRow {
-    pub(crate) target: SidebarTarget,
-    pub(crate) label: NavLabel,
-    pub(crate) glyph: Option<Icon>,
+pub struct NavRow {
+    pub target: SidebarTarget,
+    pub label: NavLabel,
+    pub glyph: Option<Icon>,
     /// The live count shown right-aligned in muted ink; `None` paints no
     /// count (a custom list's rules decide its total, so its row keeps the
     /// label alone).
-    pub(crate) count: Option<usize>,
+    pub count: Option<usize>,
 }
 
 /// The LIBRARY rows, in `features.md`'s order.
@@ -244,7 +244,7 @@ fn settings_page_rows() -> Vec<NavRow> {
 }
 
 /// The active tab's pane rows from the live signals.
-pub(crate) fn active_pane_rows(state: &UiState) -> Vec<NavRow> {
+pub fn active_pane_rows(state: &UiState) -> Vec<NavRow> {
     let view = state.sidebar.get();
     let advanced = state.settings.get().flags.advanced_mode;
     let custom = state.custom_lists.get();
@@ -307,7 +307,7 @@ fn settings_pane(
 
 /// The shared pane shell: 280 px of `Wall` surface with a right hairline and
 /// the scrolling body as its only child.
-pub(crate) fn pane_shell(
+pub fn pane_shell(
     palette: Signal<Palette>,
     test_id: &'static str,
     body: impl IntoElement,
@@ -793,7 +793,7 @@ pub(crate) fn activate(model: Stored<UiModel>, at: usize) {
 /// The list the selection opens is one value the two sides both carry, so a
 /// section write clearing the open list and a list write opening one are the
 /// same line — there is no second slot to forget.
-pub(crate) fn apply(model: Stored<UiModel>, target: SidebarTarget) {
+pub fn apply(model: Stored<UiModel>, target: SidebarTarget) {
     let state = model.with(|m| m.signals());
     if let SidebarTarget::SettingsPage(page) = target {
         state.settings_page.set(page);
@@ -801,7 +801,7 @@ pub(crate) fn apply(model: Stored<UiModel>, target: SidebarTarget) {
     }
     // A view switch never silently drops a dirty smart-rule or tag draft:
     // the existing discard guard asks first and the switch waits.
-    if crate::shell::tool_tabs::guard_dirty_drafts(state) {
+    if crate::tool_tabs::guard_dirty_drafts(state) {
         return;
     }
     // A row press closes the rule editor: the row names the surface that
@@ -823,25 +823,17 @@ pub(crate) fn apply(model: Stored<UiModel>, target: SidebarTarget) {
             riff_gui_bridge::search::clear(model, state);
         }
         SidebarTarget::SmartList(kind) => {
-            crate::shell::tool_tabs::select_smart_list(
-                model,
-                state,
-                SmartListSelection::Builtin(kind),
-            );
+            crate::tool_tabs::select_smart_list(model, state, SmartListSelection::Builtin(kind));
             riff_gui_bridge::search::clear(model, state);
         }
         SidebarTarget::CustomList(id) => {
-            crate::shell::tool_tabs::select_smart_list(
-                model,
-                state,
-                SmartListSelection::Custom(id),
-            );
+            crate::tool_tabs::select_smart_list(model, state, SmartListSelection::Custom(id));
             riff_gui_bridge::search::clear(model, state);
         }
         SidebarTarget::Playlist(id) => {
             // A playlist row lands on the Library view (leaving Settings or
             // Folders like every other row) but keeps the typed needle.
-            crate::shell::tool_tabs::select_playlist(model, state, Some(id));
+            crate::tool_tabs::select_playlist(model, state, Some(id));
         }
         SidebarTarget::SettingsPage(_) => unreachable!("handled above"),
     }
@@ -857,7 +849,7 @@ fn select_library_target(
 ) {
     let previous = state.left_tab.get_untracked();
     if previous == LeftTab::Library {
-        crate::shell::tool_tabs::remember_library_view(state);
+        crate::tool_tabs::remember_library_view(state);
     }
     if previous == LeftTab::Settings {
         riff_gui_bridge::settings::entered(state);
@@ -878,7 +870,7 @@ fn select_library_target(
     state.left_tab.set(LeftTab::Library);
     state.library_memory.set(memory);
     if switched {
-        crate::shell::tool_tabs::persist_layout(model, state);
+        crate::tool_tabs::persist_layout(model, state);
     }
 }
 
@@ -887,7 +879,7 @@ fn select_library_target(
 /// path and search filter cleared. `keep_search` is the search retarget's
 /// one difference — typing moves the view to the listing its query filters
 /// without discarding the needle being typed.
-pub(crate) fn land_on_library(library: &mut LibrarySession, keep_search: bool) {
+pub fn land_on_library(library: &mut LibrarySession, keep_search: bool) {
     library.view_mode = ViewMode::Library;
     library.browse_mode = BrowseMode::Library;
     library.reset_browser_path();

@@ -13,9 +13,9 @@ use riff_gui_bridge::state::{FolderTarget, UiState};
 use riff_gui_model::{LeftTab, NavView, OpenedList, RightTab, stage_plan_parts};
 use riff_gui_theme::tokens;
 
-use crate::shell::sidebar;
-use crate::shell::tree::{FolderOpen, FolderRow, FolderTree};
-use crate::shell::{Shape, chrome_slots};
+use riff_gui_shell::sidebar;
+use riff_gui_shell::tree::{FolderOpen, FolderRow, FolderTree};
+use riff_gui_shell::{Shape, chrome_slots};
 
 /// The shape of what is on screen now: the chrome's availability, the
 /// sidebar's row count, and the stage's row count per column.

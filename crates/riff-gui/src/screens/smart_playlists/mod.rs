@@ -17,8 +17,6 @@ use riff_backend::domain::messages::{Key, LibraryKey, MenusKey, ModelKey, ShellK
 use riff_backend::domain::{PlaylistId, SmartPlaylistKind, Track, TrackId};
 use std::sync::Arc;
 
-use crate::shell::Focus;
-use crate::shell::sidebar::{self, SidebarTarget};
 use riff_gui_bridge::UiModel;
 use riff_gui_bridge::rows::row_of;
 use riff_gui_bridge::smart_editor::close;
@@ -28,6 +26,8 @@ use riff_gui_components::track_row::{RowMode, TrackRowView};
 use riff_gui_model::OpenedList;
 use riff_gui_model::i18n::{error_text, tr, tr_args};
 use riff_gui_model::intent::RowVerb;
+use riff_gui_shell::Focus;
+use riff_gui_shell::sidebar::{self, SidebarTarget};
 use riff_gui_theme::motion::MotionWash;
 use riff_gui_theme::ring::tab_ring;
 use riff_gui_theme::type_roles::TypeRole;
@@ -49,7 +49,7 @@ pub fn stage(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl IntoE
 /// The built-in list: header over the shared track listing.
 fn builtin_stage(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl IntoElement {
     let list = element_ref();
-    crate::shell::reveal_focused_row(
+    riff_gui_shell::reveal_focused_row(
         focus,
         list,
         || 0,
@@ -281,7 +281,7 @@ fn builtin_header(model: Stored<UiModel>, state: UiState) -> AnyElement {
 /// bands, the settled-action line, and its virtual listing.
 fn custom_list_stage(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl IntoElement {
     let list = element_ref();
-    crate::shell::reveal_focused_row(focus, list, || 0, move || state.custom_list_total.get());
+    riff_gui_shell::reveal_focused_row(focus, list, || 0, move || state.custom_list_total.get());
     let listing = view()
         .flex_1()
         .flex_col()
@@ -824,7 +824,7 @@ pub(crate) fn builtin_entry_verb(
     else {
         return;
     };
-    crate::shell::actions::track_verb(model, &track, verb);
+    riff_gui_shell::actions::track_verb(model, &track, verb);
 }
 
 /// One custom smart-list row's keyboard verbs. The row is read through the
@@ -846,5 +846,5 @@ pub(crate) fn custom_entry_verb(
     }) else {
         return;
     };
-    crate::shell::actions::track_verb(model, &track, verb);
+    riff_gui_shell::actions::track_verb(model, &track, verb);
 }

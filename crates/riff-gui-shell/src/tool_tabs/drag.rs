@@ -4,7 +4,7 @@
 
 use nsh_core::prelude::*;
 
-use crate::shell::{Focus, Slot};
+use crate::{Focus, Slot};
 use riff_gui_bridge::UiModel;
 use riff_gui_bridge::state::{RailDrag, UiState};
 use riff_gui_model::LeftTab;
@@ -189,7 +189,7 @@ pub(super) fn terminate_drag(state: UiState, tab: LeftTab) {
 }
 
 /// Whether a rail drag is live; Escape cancels it before any other layer.
-pub(crate) fn cancel_drag(state: UiState) -> bool {
+pub fn cancel_drag(state: UiState) -> bool {
     if state.rail_drag.get_untracked().is_some() {
         state.rail_drag.set(None);
         true

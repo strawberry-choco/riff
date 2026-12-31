@@ -2240,7 +2240,7 @@ pub(crate) fn RelocationProbeApp() -> impl IntoElement {
     view()
         .flex_1()
         .flex_col()
-        .child(riff_gui::shell::install(model, riff_gui::composition::surfaces()))
+        .child(riff_gui_shell::install(model, riff_gui::composition::surfaces()))
         .child(
             view()
                 .flex_row()

@@ -582,7 +582,7 @@ pub(crate) fn DuplicateProbeApp() -> impl IntoElement {
     view()
         .flex_1()
         .flex_col()
-        .child(riff_gui::shell::install(
+        .child(riff_gui_shell::install(
             model,
             riff_gui::composition::surfaces(),
         ))
@@ -2417,7 +2417,7 @@ fn scenario_probe(probe: ScenarioProbe) -> impl IntoElement {
     view()
         .flex_1()
         .flex_col()
-        .child(riff_gui::shell::install(
+        .child(riff_gui_shell::install(
             model,
             riff_gui::composition::surfaces(),
         ))

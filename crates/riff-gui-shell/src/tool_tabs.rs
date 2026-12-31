@@ -35,7 +35,7 @@ use super::{Dir, Focus, Slot};
 
 mod drag;
 
-pub(crate) use drag::cancel_drag;
+pub use drag::cancel_drag;
 
 /// The left rail: a 40 px strip of `Tab`s in a `Tablist`, each tab 32 px
 /// wide inside it. Six titled tabs no longer fit the 800×600 floor's
@@ -218,7 +218,7 @@ fn rail_tab(
 /// below it, so the glyph is still the first thing read. The glyph itself
 /// stays upright on both rails.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum RailSide {
+pub enum RailSide {
     Left,
     Right,
 }
@@ -253,7 +253,7 @@ impl RailSide {
 /// itself never rotates. The raised band and `Bone` ink mark the active tab
 /// or a picked-up left tab; every other tab stays transparent with `Bone
 /// Dim` ink until hover brightens it.
-pub(crate) fn tool_tab_face(
+pub fn tool_tab_face(
     tab: View,
     palette: Signal<Palette>,
     side: RailSide,
@@ -402,7 +402,7 @@ pub(crate) fn toggle_pane(model: Stored<UiModel>, state: UiState) {
 /// Copy the frontend's layout signals onto the library session's UI flags so
 /// the pump's frame-end Preferences diff commits them. The one write path for
 /// active-tab, order and pane-fold changes: no handler touches the store.
-pub(crate) fn persist_layout(model: Stored<UiModel>, state: UiState) {
+pub fn persist_layout(model: Stored<UiModel>, state: UiState) {
     let order = LeftTab::encode_order(&state.left_tool_order.get_untracked());
     let active = state.left_tab.get_untracked();
     let open = state.left_pane_open.get_untracked();
@@ -425,7 +425,7 @@ pub(crate) fn persist_layout(model: Stored<UiModel>, state: UiState) {
 /// Whether an unsaved smart-rule draft or an open tag edit blocks a tab or
 /// view switch. The existing discard bands own the question; the switch
 /// stands still until they answer.
-pub(crate) fn guard_dirty_drafts(state: UiState) -> bool {
+pub fn guard_dirty_drafts(state: UiState) -> bool {
     if riff_gui_bridge::smart_editor::has_unsaved_draft(state) {
         state.smart_confirm_discard.set(true);
         return true;
@@ -460,11 +460,7 @@ pub(crate) fn remember_library_view(state: UiState) {
 /// becomes active, the selection is remembered, and the stage opens that
 /// list. Used by the pane rows, the editor's save/open paths and the built-in
 /// empty-state actions.
-pub(crate) fn select_smart_list(
-    model: Stored<UiModel>,
-    state: UiState,
-    selection: SmartListSelection,
-) {
+pub fn select_smart_list(model: Stored<UiModel>, state: UiState, selection: SmartListSelection) {
     let previous = state.left_tab.get_untracked();
     let switched = previous != LeftTab::SmartLists;
     if previous == LeftTab::Library {
@@ -483,7 +479,7 @@ pub(crate) fn select_smart_list(
 
 /// Select a playlist (or none, for the `No playlists yet` stage) in the
 /// Playlists tab. Used by the pane rows, playlist creation and deletion.
-pub(crate) fn select_playlist(
+pub fn select_playlist(
     model: Stored<UiModel>,
     state: UiState,
     chosen: Option<riff_backend::domain::PlaylistId>,
@@ -522,7 +518,7 @@ fn resolved_smart_list(state: UiState) -> SmartListSelection {
     let advanced = state.settings.get_untracked().flags.advanced_mode;
     match state.smart_list_selection.get_untracked() {
         SmartListSelection::Builtin(kind) => {
-            if crate::shell::sidebar::smart_list_kinds(advanced).contains(&kind) {
+            if crate::sidebar::smart_list_kinds(advanced).contains(&kind) {
                 SmartListSelection::Builtin(kind)
             } else {
                 SmartListSelection::default()
@@ -619,7 +615,7 @@ fn restore_tab(model: Stored<UiModel>, state: UiState, tab: LeftTab) {
 
 /// Escape from Duplicates returns to the remembered navigation tab without
 /// changing the pane's folded state.
-pub(crate) fn leave_duplicates(model: Stored<UiModel>, state: UiState) {
+pub fn leave_duplicates(model: Stored<UiModel>, state: UiState) {
     if state.left_tab.get_untracked() != LeftTab::Duplicates {
         return;
     }
@@ -636,7 +632,7 @@ pub(crate) fn leave_duplicates(model: Stored<UiModel>, state: UiState) {
 
 /// Escape from Settings returns to the remembered navigation tab without
 /// changing the pane's folded state.
-pub(crate) fn leave_settings(model: Stored<UiModel>, state: UiState) {
+pub fn leave_settings(model: Stored<UiModel>, state: UiState) {
     if state.left_tab.get_untracked() != LeftTab::Settings {
         return;
     }
@@ -656,7 +652,7 @@ pub(crate) fn leave_settings(model: Stored<UiModel>, state: UiState) {
 /// surface: the active tab becomes Settings, its pane opens, and the
 /// session's view mode is synchronized with the tab. Returns whether the
 /// switch was allowed through the dirty-draft guard.
-pub(crate) fn open_settings(
+pub fn open_settings(
     model: Stored<UiModel>,
     state: UiState,
     page: Option<riff_gui_model::SettingsPage>,
@@ -693,7 +689,7 @@ pub(crate) fn open_settings(
 
 /// The view mode the active left tab's stage needs after a stage override
 /// (Now Playing) closes.
-pub(crate) fn active_tab_view_mode(state: UiState) -> ViewMode {
+pub fn active_tab_view_mode(state: UiState) -> ViewMode {
     if state.left_tab.get_untracked() == LeftTab::Settings {
         ViewMode::Settings
     } else {

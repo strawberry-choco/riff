@@ -24,7 +24,6 @@ use riff_backend::app::MutexExt;
 use riff_backend::domain::Track;
 use riff_backend::domain::messages::LibraryKey;
 
-use crate::shell::{Focus, Slot};
 use riff_gui_bridge::UiModel;
 use riff_gui_bridge::rows::{row_of, track_row_of};
 use riff_gui_bridge::state::{FolderTarget, UiState};
@@ -32,6 +31,7 @@ use riff_gui_components::empty_state;
 use riff_gui_components::track_row::RowMode;
 use riff_gui_model::i18n::tr;
 use riff_gui_model::{COVER_THUMB, cover_cache_key};
+use riff_gui_shell::{Focus, Slot};
 use riff_gui_theme::icons::{Icon, icon};
 use riff_gui_theme::motion::MotionWash;
 use riff_gui_theme::tokens;

@@ -20,7 +20,7 @@
 use nsh_core::prelude::*;
 use riff_backend::domain::messages::SettingsKey;
 
-use crate::bridge::state::UiState;
+use riff_gui_bridge::state::UiState;
 use riff_gui_model::i18n::tr;
 use riff_gui_theme::Palette;
 use riff_gui_theme::motion::MotionWash;
@@ -32,7 +32,7 @@ use super::sheet_seam::{self, Mount};
 
 /// riff's own canonical Apache-2.0 license text (also the About page's nsh
 /// row link).
-pub(crate) const APACHE_LICENSE_URL: &str = "https://www.apache.org/licenses/LICENSE-2.0";
+pub const APACHE_LICENSE_URL: &str = "https://www.apache.org/licenses/LICENSE-2.0";
 
 /// chromaprint-next's MIT license file at the pinned upstream commit.
 const CHROMAPRINT_MIT_URL: &str = "https://raw.githubusercontent.com/attilagyorffy/chromaprint-next/8a952942731aad8751aff27356ad0924e8565162/chromaprint-next/LICENSE-MIT";
@@ -42,18 +42,14 @@ const CHROMAPRINT_LGPL_URL: &str = "https://raw.githubusercontent.com/attilagyor
 
 /// The vendored attribution notice, rendered verbatim as plain text (it is
 /// English-only by design: a legal notice, not a translated surface).
-const CHROMAPRINT_NOTICE: &str = include_str!("../../assets/licenses/chromaprint-next/NOTICE.txt");
+const CHROMAPRINT_NOTICE: &str = include_str!("../../riff-gui/assets/licenses/chromaprint-next/NOTICE.txt");
 
 /// Open the sheet. The one writer of the open flag and the focus clock:
 /// the About action and the Escape layer all call this or [`dismiss`].
-/// Refused while the keyboard reference, the spectrogram popup or the cover
-/// popup covers the app (the one-sheet rule: refuse, never close the peer).
-pub(crate) fn open(state: UiState) {
-    if state.license_sheet.get_untracked()
-        || super::sheet::is_open(state)
-        || crate::screens::fidelity::is_spectrogram_open(state)
-        || crate::screens::inspector::is_cover_open(state)
-    {
+/// Refused while the keyboard reference covers the app (the one-sheet rule:
+/// refuse, never close the peer).
+pub fn open(state: UiState) {
+    if state.license_sheet.get_untracked() || super::sheet::is_open(state) {
         return;
     }
     sheet_seam::open(state.license_sheet, state.license_sheet_focus);
@@ -61,20 +57,20 @@ pub(crate) fn open(state: UiState) {
 
 /// Close the sheet; true when it was open, so the Escape dispatcher knows
 /// whether this layer consumed the key.
-pub(crate) fn dismiss(state: UiState) -> bool {
+pub fn dismiss(state: UiState) -> bool {
     sheet_seam::dismiss(state.license_sheet)
 }
 
 /// Whether the sheet currently covers the app. The global key map reads this
 /// to stand down while it shows.
-pub(crate) fn is_open(state: UiState) -> bool {
+pub fn is_open(state: UiState) -> bool {
     state.license_sheet.get_untracked()
 }
 
 /// The sheet, mounted once by the shell; its `dynamic` presents the modal
 /// only while the flag holds, and leaving the modal out is the dismissal
 /// every desktop understands.
-pub(crate) fn sheet(state: UiState) -> impl IntoElement {
+pub fn sheet(state: UiState) -> impl IntoElement {
     sheet_seam::mount(
         state.license_sheet,
         state.license_sheet_focus,

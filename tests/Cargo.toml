@@ -69,6 +69,10 @@ riff-gui-components = { path = "../crates/riff-gui-components" }
 # and drive the pump and the menus headless.
 riff-gui-bridge = { path = "../crates/riff-gui-bridge" }
 
+# The app shell: the headless suites mount the chrome and the traversal over
+# the bridge and the composition's seam.
+riff-gui-shell = { path = "../crates/riff-gui-shell" }
+
 # The nsh UI stack, for the headless bridge tests: the engine's
 # `EngineConfig`/`Root`, `nsh-base`'s button, and `nsh-testing`'s `Headless`
 # driver. Same exact pins the workspace single-sources; the engine inherits

@@ -20,8 +20,6 @@ use riff_backend::app::state::LibrarySection;
 use riff_backend::domain::messages::{DetailMessage, LibraryKey, MenusKey, ModelKey, ShellKey};
 use riff_backend::domain::{PlaylistId, TrackId};
 
-use crate::shell::sidebar::{self, SidebarTarget};
-use crate::shell::{Focus, Slot};
 use riff_gui_bridge::UiModel;
 use riff_gui_bridge::menus::track::{self, TrackMenuSubject};
 use riff_gui_bridge::rows::{row_of, select_track, track_row_of};
@@ -32,6 +30,8 @@ use riff_gui_components::track_row::{RowMode, TrackRowView, sequence_cell};
 use riff_gui_model::i18n::{error_text, tr};
 use riff_gui_model::intent::RowVerb;
 use riff_gui_model::{PlaylistDetail, PlaylistRowView};
+use riff_gui_shell::sidebar::{self, SidebarTarget};
+use riff_gui_shell::{Focus, Slot};
 use riff_gui_theme::icons::{Icon, icon};
 use riff_gui_theme::motion::MotionWash;
 use riff_gui_theme::ring::tab_ring;
@@ -43,7 +43,7 @@ use riff_gui_theme::type_roles::TypeRole;
 /// ring and reveals on a step.
 pub fn stage(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl IntoElement {
     let list = element_ref();
-    crate::shell::reveal_focused_row(
+    riff_gui_shell::reveal_focused_row(
         focus,
         list,
         || 0,
@@ -691,7 +691,7 @@ fn delete(model: Stored<UiModel>, state: UiState) {
             state.playlist_detail.set(None);
             state.playlist_delete_confirm.set(false);
             state.playlist_error.set(None);
-            crate::shell::tool_tabs::select_playlist(model, state, next);
+            riff_gui_shell::tool_tabs::select_playlist(model, state, next);
         }
         Err(e) => state.playlist_error.set(Some(error_text(&e.to_detail()))),
     }

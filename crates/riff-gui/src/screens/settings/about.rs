@@ -34,7 +34,7 @@ fn license_row(state: UiState) -> impl IntoElement {
         .child(tab_ring(
             text(tr(SettingsKey::AboutLicenseName))
                 .on_press(move || {
-                    crate::shell::license_sheet::open(state);
+                    riff_gui_shell::license_sheet::open(state);
                 })
                 .test_id("about-license-link")
                 .label(tr(SettingsKey::AboutOpenLicense))
@@ -87,7 +87,7 @@ const LICENSE_NOTICES: [Notice; 4] = [
         link_id: "about-notice-nsh-license",
         name: "nsh",
         license: "Apache License 2.0",
-        url: Some(crate::shell::license_sheet::APACHE_LICENSE_URL),
+        url: Some(riff_gui_shell::license_sheet::APACHE_LICENSE_URL),
     },
     Notice {
         id: "about-notice-chromaprint-next",
@@ -126,7 +126,7 @@ fn notice_row(state: UiState, notice: &Notice) -> impl IntoElement {
             text(license)
                 .on_press(move || match url {
                     Some(url) => drop(open_url(url)),
-                    None => crate::shell::license_sheet::open(state),
+                    None => riff_gui_shell::license_sheet::open(state),
                 })
                 .test_id(link_id)
                 .label(license)
@@ -183,7 +183,7 @@ pub fn page(state: UiState) -> AnyElement {
                         "about-shortcuts",
                         SettingsKey::AboutKeyboardShortcuts,
                         move || {
-                            crate::shell::sheet::open(state);
+                            riff_gui_shell::sheet::open(state);
                         },
                     )
                     .into_element(),

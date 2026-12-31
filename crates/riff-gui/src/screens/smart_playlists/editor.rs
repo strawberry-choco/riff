@@ -1628,7 +1628,7 @@ pub(crate) fn dismiss_escape(_model: Stored<UiModel>, state: UiState) -> bool {
 
 /// Navigate to a saved list: the nav's open slot and the pump's mirror of it.
 pub fn open_list(model: Stored<UiModel>, state: UiState, id: riff_backend::domain::PlaylistId) {
-    crate::shell::tool_tabs::select_smart_list(
+    riff_gui_shell::tool_tabs::select_smart_list(
         model,
         state,
         riff_gui_model::SmartListSelection::Custom(id),
@@ -1647,7 +1647,7 @@ pub fn delete_open(model: Stored<UiModel>, state: UiState) {
             // The deleted custom list is no longer offered: the Smart Lists
             // tab selects its default built-in list instead of leaving the
             // stage without a selection.
-            crate::shell::tool_tabs::select_smart_list(
+            riff_gui_shell::tool_tabs::select_smart_list(
                 model,
                 state,
                 riff_gui_model::SmartListSelection::default(),

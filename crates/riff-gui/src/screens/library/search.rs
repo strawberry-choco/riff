@@ -76,7 +76,7 @@ pub(crate) fn retarget(model: Stored<UiModel>, state: UiState) -> bool {
     }
     // Dirty drafts route through the existing discard guards: the switch
     // does not land until the listener answers the band.
-    if crate::shell::tool_tabs::guard_dirty_drafts(state) {
+    if riff_gui_shell::tool_tabs::guard_dirty_drafts(state) {
         return false;
     }
     if state.smart_editing.get_untracked() {
@@ -94,7 +94,7 @@ pub(crate) fn retarget(model: Stored<UiModel>, state: UiState) -> bool {
     // state: Ctrl+K and typing only land the filtered listing.
     nav = model.with(|m| {
         let mut library = m.rt.library.lock_or_recover();
-        crate::shell::sidebar::land_on_library(&mut library, true);
+        riff_gui_shell::sidebar::land_on_library(&mut library, true);
         m.open = None;
         nav.open = None;
         riff_gui_model::mirror_view_fields(&library, &mut nav);
@@ -110,7 +110,7 @@ pub(crate) fn retarget(model: Stored<UiModel>, state: UiState) -> bool {
     state.left_tab.set(LeftTab::Library);
     state.library_memory.set(memory);
     if switched {
-        crate::shell::tool_tabs::persist_layout(model, state);
+        riff_gui_shell::tool_tabs::persist_layout(model, state);
     }
     true
 }

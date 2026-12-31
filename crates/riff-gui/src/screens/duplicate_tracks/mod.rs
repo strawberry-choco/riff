@@ -17,9 +17,9 @@ mod stage;
 use nsh_core::prelude::*;
 use riff_backend::domain::messages::LibraryKey;
 
-use crate::shell::Focus;
 use riff_gui_bridge::UiModel;
 use riff_gui_bridge::state::UiState;
+use riff_gui_shell::Focus;
 
 pub use pass::coverage_line;
 pub(crate) use pass::pass_control;
@@ -32,7 +32,7 @@ pub(crate) fn dismiss_escape(model: Stored<UiModel>, state: UiState) -> bool {
         return false;
     }
     riff_gui_bridge::duplicates::clear_selection(state);
-    crate::shell::tool_tabs::leave_duplicates(model, state);
+    riff_gui_shell::tool_tabs::leave_duplicates(model, state);
     true
 }
 
@@ -70,7 +70,7 @@ pub(crate) fn row_verb(
     let Some(copy) = group.copies.get(row) else {
         return;
     };
-    crate::shell::actions::track_verb(model, &copy.track, verb);
+    riff_gui_shell::actions::track_verb(model, &copy.track, verb);
 }
 
 /// The group row's label, shared by the row and its menu affordance.

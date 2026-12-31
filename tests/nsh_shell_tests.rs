@@ -269,7 +269,7 @@ fn probe_full(
     view()
         .flex_1()
         .flex_col()
-        .child(riff_gui::shell::install(
+        .child(riff_gui_shell::install(
             model,
             riff_gui::composition::surfaces(),
         ))
@@ -886,7 +886,7 @@ fn the_shell_persists_its_window_frame_through_the_settings_commit() {
         .window_state("main")
         .unwrap()
         .expect("a headless desktop has a main window");
-    let expected = geometry_text(riff_gui::shell::layout::geometry_of(state.placement));
+    let expected = geometry_text(riff_gui_shell::layout::geometry_of(state.placement));
 
     // The first press's catch_up runs the pump ticks that settle the
     // commit; the second reads the settled row through the port.
@@ -1884,7 +1884,7 @@ pub(crate) fn ListProbeApp() -> impl IntoElement {
     view()
         .flex_1()
         .flex_col()
-        .child(riff_gui::shell::install(
+        .child(riff_gui_shell::install(
             model,
             riff_gui::composition::surfaces(),
         ))
@@ -2042,7 +2042,7 @@ pub(crate) fn ActionsProbeApp() -> impl IntoElement {
     view()
         .flex_1()
         .flex_col()
-        .child(riff_gui::shell::install(model, riff_gui::composition::surfaces()))
+        .child(riff_gui_shell::install(model, riff_gui::composition::surfaces()))
         // Probe controls are an absolute overlay, so the shell keeps the
         // full window height at the 800x600 floor rather than losing a band
         // below the player bar.
@@ -2778,7 +2778,7 @@ pub(crate) fn DriveApp() -> impl IntoElement {
         .expect("the fixture store spawns");
     let model = stored(UiModel::new(rt, Some(lifecycle)));
     riff_gui_bridge::install(model);
-    riff_gui::shell::install(model, riff_gui::composition::surfaces())
+    riff_gui_shell::install(model, riff_gui::composition::surfaces())
 }
 
 #[test]
@@ -3208,7 +3208,7 @@ pub(crate) fn BrowseProbeApp() -> impl IntoElement {
     view()
         .flex_1()
         .flex_col()
-        .child(riff_gui::shell::install(
+        .child(riff_gui_shell::install(
             model,
             riff_gui::composition::surfaces(),
         ))
@@ -6010,7 +6010,7 @@ pub(crate) fn PlaylistProbeApp() -> impl IntoElement {
     view()
         .flex_1()
         .flex_col()
-        .child(riff_gui::shell::install(
+        .child(riff_gui_shell::install(
             model,
             riff_gui::composition::surfaces(),
         ))
@@ -7485,7 +7485,7 @@ fn queue_probe(seed: QueueSeed) -> impl IntoElement {
     view()
         .flex_1()
         .flex_col()
-        .child(riff_gui::shell::install(
+        .child(riff_gui_shell::install(
             model,
             riff_gui::composition::surfaces(),
         ))
@@ -10621,7 +10621,7 @@ fn FidelityCoverageProbeApp() -> impl IntoElement {
     view()
         .flex_1()
         .flex_col()
-        .child(riff_gui::shell::install(
+        .child(riff_gui_shell::install(
             model,
             riff_gui::composition::surfaces(),
         ))
@@ -10777,7 +10777,7 @@ fn FidelityPassProbeApp() -> impl IntoElement {
     view()
         .flex_1()
         .flex_col()
-        .child(riff_gui::shell::install(
+        .child(riff_gui_shell::install(
             model,
             riff_gui::composition::surfaces(),
         ))
@@ -11212,7 +11212,7 @@ fn FidelityAfterScanProbeApp() -> impl IntoElement {
     view()
         .flex_1()
         .flex_col()
-        .child(riff_gui::shell::install(
+        .child(riff_gui_shell::install(
             model,
             riff_gui::composition::surfaces(),
         ))

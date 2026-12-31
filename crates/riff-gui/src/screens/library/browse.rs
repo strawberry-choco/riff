@@ -25,10 +25,10 @@ use riff_backend::domain::messages::LibraryKey;
 use crate::components::loading;
 use crate::screens::library::list::{self, Listing, remember_position, restore_position};
 use crate::screens::library::search;
-use crate::shell::{Focus, Slot};
 use riff_gui_bridge::UiModel;
 use riff_gui_bridge::state::UiState;
 use riff_gui_model::{EntityView, StageKind, StageRows, stage_plan_parts};
+use riff_gui_shell::{Focus, Slot};
 use riff_gui_theme::icons::Icon;
 use riff_gui_theme::motion::MotionWash;
 use riff_gui_theme::tokens;
@@ -153,7 +153,7 @@ fn column(
     // keep theirs in their own listing.
     if track_column {
         let reveal_kind = kind.clone();
-        crate::shell::reveal_focused_row(
+        riff_gui_shell::reveal_focused_row(
             focus,
             list,
             move || index.get(),
@@ -254,7 +254,7 @@ fn entity_listing(
     // The cursor's row scrolls this column into view — this column only:
     // every other column's effect sees the slot's column differ and stands
     // down.
-    crate::shell::reveal_focused_row(
+    riff_gui_shell::reveal_focused_row(
         focus,
         reveal,
         move || column.get(),

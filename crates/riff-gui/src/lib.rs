@@ -23,9 +23,13 @@
 //! the `riff-backend` edge: the `riff-gui-bridge` crate owns the `AppRuntime`
 //! from the Composition Root and the `riff-gui-model` view vocabulary, and
 //! the pump in [`riff_gui_bridge::pump`] is the app's one signal writer. N4
-//! adds the [`shell`]: the titlebar/sidebar/player-bar chrome over the
-//! signals and the transport, the keyboard map, and the window-geometry loop
-//! through the settings store.
+//! adds the shell: the titlebar/sidebar/player-bar chrome over the signals
+//! and the transport, the keyboard map, and the window-geometry loop through
+//! the settings store. The shell is its own crate ([`riff_gui_shell`]) since
+//! the frontend split; the app composition hands it one [`Surfaces`] value at
+//! mount.
+//!
+//! [`Surfaces`]: riff_gui_shell::Surfaces
 
 mod app;
 pub mod components;
@@ -34,7 +38,11 @@ pub use platform::dev_env;
 mod intent_registry;
 pub mod platform;
 pub mod screens;
-pub mod shell;
+
+/// The window title, and the name `nsh.json` carries. The shell paints it
+/// (`riff_gui_shell::APP_NAME`); the app crate re-exports it so the binary
+/// and the scaffold tests keep naming one constant.
+pub use riff_gui_shell::APP_NAME;
 
 pub use app::{App, AppProps};
 use nsh_core::prelude::*;
@@ -58,10 +66,6 @@ pub fn cli_store_path() -> Result<std::path::PathBuf, riff_cli::output::CliError
         riff_cli::output::CliError::new(riff_cli::messages::render(&error.to_detail()).text)
     })
 }
-
-/// The window title, and the name `nsh.json` carries. A scaffold test keeps
-/// the two equal.
-pub const APP_NAME: &str = "riff";
 
 /// The application id: the taskbar's grouping key on Windows, the data
 /// directory's name on Linux. `nsh.json` carries the same string; a scaffold

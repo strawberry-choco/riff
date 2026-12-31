@@ -11,8 +11,8 @@ use riff_backend::app::state::LibrarySection;
 use riff_gui_bridge::UiModel;
 use riff_gui_bridge::state::UiState;
 
-use crate::shell::Focus;
-use crate::shell::surfaces::{StageOccupant, StageRefs};
+use riff_gui_shell::Focus;
+use riff_gui_shell::surfaces::{StageOccupant, StageRefs};
 
 /// The element the occupant's surface draws into the stage slot.
 pub(crate) fn stage(

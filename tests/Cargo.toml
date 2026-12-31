@@ -53,6 +53,10 @@ riff-persistence = { path = "../crates/riff-persistence" }
 # `UiModel` over this suite's mock ports and drive the pump headless.
 riff-gui = { path = "../crates/riff-gui" }
 
+# The view vocabulary: the headless suites name the view types the signals
+# carry, the cover-cache boxes and the typed-key rendering helpers.
+riff-gui-model = { path = "../crates/riff-gui-model" }
+
 # The ported design system: the shell/layout/flow suites name its palette,
 # tokens and icon set directly.
 riff-gui-theme = { path = "../crates/riff-gui-theme" }

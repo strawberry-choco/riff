@@ -1,0 +1,74 @@
+# riff-gui-model — the view vocabulary: the shapes the bridge populates from
+# the backend and the screens render from, the covers View half, the Smart
+# Playlist draft vocabulary and the translation helpers. A leaf of the
+# frontend above the theme: its `riff-*` edges are `riff-backend`, the
+# compiled translation dictionaries and `riff-gui-theme`, and no other
+# frontend crate — it names no components, no bridge, no shell and no
+# screens. `tests/fence_tests.rs` fails the build if the manifest drifts.
+#
+# No `[profile.*]` table here. The workspace owns LTO, codegen-units and
+# strip; cargo ignores a member's profile table and warns about it.
+
+[package]
+name = "riff-gui-model"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "The riff frontend's view vocabulary: the signal shapes, the covers View half, the Smart Playlist draft vocabulary and the translation helpers."
+publish = false
+
+[lib]
+name = "riff_gui_model"
+path = "src/lib.rs"
+
+[dependencies]
+# The view types are the backend's own shapes: the session snapshots, the
+# domain types and the message keys this crate's helpers render.
+riff-backend = { path = "../riff-backend" }
+
+# The compiled translation dictionaries and locale plumbing, re-exported by
+# the translation helpers. strata.toml pins it to the `i18n` layer with no
+# `riff-*` dependencies.
+riff-i18n = { path = "../riff-i18n" }
+
+# The design system: the palette the appearance helpers hand back and the
+# token retune `apply_language` runs. A leaf of the frontend; strata.toml
+# pins it to the `frontend-theme` layer with no `riff-*` dependency.
+riff-gui-theme = { path = "../riff-gui-theme" }
+
+# nsh's core crate: the `t!` macro and the reactive locale the translation
+# helpers read. No engine, no platform crate.
+nsh-core.workspace = true
+
+# The Smart Playlist editor's date picker hands a `chrono::NaiveDateTime` in
+# and out (`nsh_base`'s `DatePicker` value type), so the rule editor's
+# conversion has to name the same type. The workspace already resolves chrono
+# through nsh; this edge only makes the type nameable here, with the same
+# minimal feature set nsh declares so nothing extra is compiled in.
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+
+# Mirrors the workspace lints (Cargo forbids mixing `workspace = true` with
+# crate overrides) plus the frontend panic lints: the vocabulary must not
+# panic on a recoverable error. Test code is exempted at the crate roots and
+# test files.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+nursery = { level = "allow", priority = -1 }
+needless_pass_by_value = "allow"
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+must_use_candidate = "allow"
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+
+[lints.rustdoc]
+private_intra_doc_links = "allow"

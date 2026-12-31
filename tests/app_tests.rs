@@ -9260,7 +9260,7 @@ mod cover_thumbnail_cache_tests {
     use super::*;
     use riff_backend::app::cover_service::{ClearCacheOutcome, CoverService, Covers};
     use riff_backend::domain::CoverSource;
-    use riff_gui::model::{COVER_CARD, COVER_HERO, COVER_THUMB};
+    use riff_gui_model::{COVER_CARD, COVER_HERO, COVER_THUMB};
     use riff_infra::media::FileThumbnailCache;
     use riff_library::app::errors::LibraryError;
     use riff_library::app::traits::{

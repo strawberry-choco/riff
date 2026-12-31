@@ -46,16 +46,16 @@ use std::time::SystemTime;
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
-use crate::i18n::{tr, tr_args, tr_plural};
-use crate::model::{
-    LeftTab, RightTab, TAG_FIELDS, TagDraft, TagEditTarget, album_word, render_text_or_key,
-    track_word,
-};
 use crate::screens::fidelity_shared::{
     self, FidelityRow, FidelityRowId, FidelityRowIds, FindingState, FlagsView, channel_word,
     flags_for, format_sample_rate, rows_for,
 };
 use crate::shell::{Focus, Slot};
+use riff_gui_model::i18n::{tr, tr_args, tr_plural};
+use riff_gui_model::{
+    LeftTab, RightTab, TAG_FIELDS, TagDraft, TagEditTarget, album_word, render_text_or_key,
+    track_word,
+};
 use riff_gui_theme::icons::{Icon, icon};
 use riff_gui_theme::motion::MotionWash;
 use riff_gui_theme::ring::{ring_when, tab_ring};
@@ -154,15 +154,20 @@ impl TagValue {
     fn text_in(&self, locale: &str) -> String {
         match self {
             Self::Text(value) => value.clone(),
-            Self::Different { tracks, .. } => crate::i18n::tr_in(
+            Self::Different { tracks, .. } => riff_gui_model::i18n::tr_in(
                 locale,
                 ShellKey::InspectorMixedAcross,
                 &[(
                     "tracks",
-                    crate::i18n::tr_plural_in(locale, CommonKey::TrackCount, *tracks as u64, &[]),
+                    riff_gui_model::i18n::tr_plural_in(
+                        locale,
+                        CommonKey::TrackCount,
+                        *tracks as u64,
+                        &[],
+                    ),
                 )],
             ),
-            Self::Missing => crate::i18n::tr_in(locale, ShellKey::InspectorNoValue, &[]),
+            Self::Missing => riff_gui_model::i18n::tr_in(locale, ShellKey::InspectorNoValue, &[]),
         }
     }
 
@@ -197,7 +202,7 @@ impl TagValue {
     #[cfg(test)]
     fn detail_in(&self, locale: &str) -> Option<String> {
         self.detail_with(|count| {
-            crate::i18n::tr_plural_in(locale, ShellKey::InspectorAndMore, count, &[])
+            riff_gui_model::i18n::tr_plural_in(locale, ShellKey::InspectorAndMore, count, &[])
         })
     }
 }
@@ -725,7 +730,7 @@ fn readout_view(model: Stored<UiModel>, state: UiState, readout: Readout) -> imp
     // and an arrival that fills the tile arms the popup.
     let _ = state.covers.get();
     let has_cover = art.as_ref().is_some_and(|id| {
-        let key = crate::model::cover_cache_key(&id.0, crate::model::COVER_CARD);
+        let key = riff_gui_model::cover_cache_key(&id.0, riff_gui_model::COVER_CARD);
         model.with(|m| m.cover_views.get(&key).is_some())
     });
     let art_block = view()
@@ -734,7 +739,7 @@ fn readout_view(model: Stored<UiModel>, state: UiState, readout: Readout) -> imp
         .child(riff_gui_components::cover::tile_natural(
             state.palette,
             move || art.clone().map_or_else(String::new, |id| id.0),
-            crate::model::COVER_CARD,
+            riff_gui_model::COVER_CARD,
             crate::bridge::covers::cover_lookup(model, state.covers),
         ));
     let cover: AnyElement = if has_cover {
@@ -1168,7 +1173,7 @@ fn track_readout(track: &Track, fidelity: Option<TrackFidelityRead>) -> Readout 
             ),
             (
                 ShellKey::InspectorDetailPath.into(),
-                crate::model::display_path(&track.file_path),
+                riff_gui_model::display_path(&track.file_path),
             ),
         ],
         edit: Some(TagEditTarget::Track(track.id.clone())),
@@ -1229,7 +1234,7 @@ fn album_readout(views: &mut SessionViews, artist: &str, title: &str) -> Option<
                     track
                         .file_path
                         .parent()
-                        .map_or_else(String::new, crate::model::display_path)
+                        .map_or_else(String::new, riff_gui_model::display_path)
                 }),
             ),
         ],
@@ -1389,8 +1394,8 @@ fn last_played_line_with(
 fn last_played_line_in(locale: &str, last_played: Option<SystemTime>) -> String {
     last_played_line_with(
         last_played,
-        |key| crate::i18n::tr_in(locale, key, &[]),
-        |key, count| crate::i18n::tr_plural_in(locale, key, count, &[]),
+        |key| riff_gui_model::i18n::tr_in(locale, key, &[]),
+        |key, count| riff_gui_model::i18n::tr_plural_in(locale, key, count, &[]),
     )
 }
 
@@ -1414,7 +1419,7 @@ fn request_cover_on_selection(model: Stored<UiModel>, state: UiState) {
                 m.rt.covers.as_ref(),
                 id.clone(),
                 std::path::PathBuf::from(id.0.as_str()),
-                crate::model::COVER_CARD,
+                riff_gui_model::COVER_CARD,
             );
         });
     });
@@ -1491,7 +1496,7 @@ pub(crate) fn cover_popup(model: Stored<UiModel>, state: UiState) -> impl IntoEl
                 m.rt.covers.as_ref(),
                 id.clone(),
                 std::path::PathBuf::from(id.0.as_str()),
-                crate::model::COVER_HERO,
+                riff_gui_model::COVER_HERO,
             );
         });
     });
@@ -1542,7 +1547,7 @@ fn cover_popup_body(
                     .child(riff_gui_components::cover::tile_natural(
                         palette,
                         move || identity.clone(),
-                        crate::model::COVER_HERO,
+                        riff_gui_model::COVER_HERO,
                         crate::bridge::covers::cover_lookup(model, state.covers),
                     )),
             )

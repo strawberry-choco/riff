@@ -22,8 +22,8 @@ use riff_backend::domain::{Track, TrackId};
 use crate::bridge::UiModel;
 use crate::bridge::state::{FolderTarget, UiState};
 use crate::menus::track::{self, TrackMenuSubject};
-use crate::model::{LeftTab, PlaybackView, StageKind};
 use crate::screens::library::list::{self, Listing};
+use riff_gui_model::{LeftTab, PlaybackView, StageKind};
 
 use super::{ChromeSlot, Slot};
 
@@ -179,15 +179,15 @@ pub(crate) fn row(
     // through the list's own read and takes its own verbs, one arm each.
     if column == 0 {
         match nav.open.as_ref() {
-            Some(crate::model::OpenedList::Playlist(id)) => {
+            Some(riff_gui_model::OpenedList::Playlist(id)) => {
                 crate::screens::playlists::entry_verb(model, state, focus, id, row, verb);
                 return;
             }
-            Some(crate::model::OpenedList::SmartList(_)) => {
+            Some(riff_gui_model::OpenedList::SmartList(_)) => {
                 crate::screens::smart_playlists::builtin_entry_verb(model, state, row, verb);
                 return;
             }
-            Some(crate::model::OpenedList::CustomList(id)) => {
+            Some(riff_gui_model::OpenedList::CustomList(id)) => {
                 crate::screens::smart_playlists::custom_entry_verb(model, state, id, row, verb);
                 return;
             }
@@ -197,7 +197,7 @@ pub(crate) fn row(
     // The folder tree is its own single-column stage: a folder row's press
     // toggles the expansion and selects the folder, a track row keeps the
     // track verbs.
-    if crate::model::stage_of(&nav) == Some(StageKind::Folders) {
+    if riff_gui_model::stage_of(&nav) == Some(StageKind::Folders) {
         let targets = state.folder_targets.get_untracked();
         match targets.get(row) {
             // Enter and Space on a folder row are the row's press:
@@ -214,11 +214,11 @@ pub(crate) fn row(
         }
         return;
     }
-    if crate::model::stage_of(&nav).is_none() {
+    if riff_gui_model::stage_of(&nav).is_none() {
         return;
     }
     let plan =
-        crate::model::stage_plan_parts(nav.browse_mode, nav.library_section, &nav.browser_path);
+        riff_gui_model::stage_plan_parts(nav.browse_mode, nav.library_section, &nav.browser_path);
     let Some(kind) = plan.get(column) else {
         return;
     };
@@ -247,7 +247,7 @@ pub(crate) fn row(
         };
         let after = state.nav.get_untracked();
         if column + 1
-            < crate::model::stage_plan_parts(
+            < riff_gui_model::stage_plan_parts(
                 after.browse_mode,
                 after.library_section,
                 &after.browser_path,

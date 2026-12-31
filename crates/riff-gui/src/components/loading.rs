@@ -5,7 +5,7 @@
 use nsh_core::prelude::*;
 use riff_backend::domain::messages::ComponentsKey;
 
-use crate::i18n::tr;
+use riff_gui_model::i18n::tr;
 use riff_gui_theme::icons::{Icon, icon};
 use riff_gui_theme::tokens;
 use riff_gui_theme::type_roles::TypeRole;

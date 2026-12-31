@@ -26,8 +26,8 @@ use riff_backend::domain::messages::LibraryKey;
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
-use crate::model::{DuplicateSort, DuplicateView, LeftTab};
 use crate::shell::Focus;
+use riff_gui_model::{DuplicateSort, DuplicateView, LeftTab};
 
 pub use pass::coverage_line;
 pub(crate) use pass::pass_control;
@@ -233,14 +233,14 @@ pub(crate) fn visible_group_count(state: &UiState) -> usize {
 /// The group row's label, shared by the row and its menu affordance.
 #[must_use]
 pub(crate) fn group_label(group: &riff_backend::app::views::DuplicateGroupView) -> String {
-    crate::i18n::tr_args(
+    riff_gui_model::i18n::tr_args(
         LibraryKey::DuplicateGroupLabel,
         &[
             ("title", group.title.clone()),
             ("artist", group.artist.clone()),
             (
                 "tracks",
-                crate::i18n::tr_plural(
+                riff_gui_model::i18n::tr_plural(
                     LibraryKey::DuplicateTrackCount,
                     group.track_count() as u64,
                     &[],

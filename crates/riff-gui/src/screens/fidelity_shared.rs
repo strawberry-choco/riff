@@ -11,10 +11,10 @@ use riff_backend::app::store::{
 };
 use riff_backend::domain::messages::{CommonKey, FidelityKey, Key, LibraryKey, ShellKey};
 
-use crate::i18n::{tr, tr_args, tr_plural};
 use riff_gui_components::button::{self, Density, Weight};
 use riff_gui_components::time;
 use riff_gui_components::track_row::text_tooltip;
+use riff_gui_model::i18n::{tr, tr_args, tr_plural};
 use riff_gui_theme::Palette;
 use riff_gui_theme::icons::{Icon, icon};
 use riff_gui_theme::tokens;

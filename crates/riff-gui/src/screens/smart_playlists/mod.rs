@@ -20,13 +20,13 @@ use std::sync::Arc;
 use crate::bridge::UiModel;
 use crate::bridge::rows::row_of;
 use crate::bridge::state::UiState;
-use crate::i18n::{error_text, tr, tr_args};
-use crate::model::OpenedList;
 use crate::shell::Focus;
 use crate::shell::actions::RowVerb;
 use crate::shell::sidebar::{self, SidebarTarget};
 use riff_gui_components::empty_state;
 use riff_gui_components::track_row::{RowMode, TrackRowView};
+use riff_gui_model::OpenedList;
+use riff_gui_model::i18n::{error_text, tr, tr_args};
 use riff_gui_theme::motion::MotionWash;
 use riff_gui_theme::ring::tab_ring;
 use riff_gui_theme::type_roles::TypeRole;
@@ -212,13 +212,13 @@ fn builtin_header(model: Stored<UiModel>, state: UiState) -> AnyElement {
             SmartKey::HeaderShowingOf,
             &[
                 ("shown", shown.to_string()),
-                ("tracks", crate::model::track_word(total)),
+                ("tracks", riff_gui_model::track_word(total)),
             ],
         )
     } else {
         tr_args(
             SmartKey::HeaderReadOnly,
-            &[("tracks", crate::model::track_word(total))],
+            &[("tracks", riff_gui_model::track_word(total))],
         )
     };
     let play = Arc::clone(&detail.tracks);
@@ -382,7 +382,7 @@ fn custom_header(model: Stored<UiModel>, state: UiState) -> AnyElement {
                 .test_id("custom-list-name"),
         )
         .child(
-            text(move || crate::model::track_word(count))
+            text(move || riff_gui_model::track_word(count))
                 .role_label()
                 .text_color(move || palette.get().ink_3)
                 .test_id("custom-list-count"),
@@ -399,7 +399,7 @@ fn custom_header(model: Stored<UiModel>, state: UiState) -> AnyElement {
                 let id = play_id;
                 move || {
                     let ids = model.with(|m| {
-                        crate::model::custom_list_ids_sorted(&mut m.rt.session_views, &id, sort)
+                        riff_gui_model::custom_list_ids_sorted(&mut m.rt.session_views, &id, sort)
                     });
                     crate::menus::play_batch(model, ids);
                 }
@@ -638,7 +638,8 @@ fn commit_rename(model: Stored<UiModel>, state: UiState) {
         return;
     };
     let name =
-        match crate::model::judged_name(&state.smart_rename_draft.get(), ModelKey::EnterListName) {
+        match riff_gui_model::judged_name(&state.smart_rename_draft.get(), ModelKey::EnterListName)
+        {
             Ok(name) => name,
             Err(reason) => {
                 state.smart_rename_error.set(Some(reason.render()));

@@ -16,7 +16,7 @@ use riff_gui_components::track_row::RowMode;
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
-use crate::model::StageKind;
+use riff_gui_model::StageKind;
 
 /// The app's track listing header: the components crate's header with the
 /// app's state resolved into its props. `mode` is the column set the

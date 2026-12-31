@@ -31,15 +31,12 @@ mod app;
 pub mod bridge;
 pub mod components;
 pub use platform::dev_env;
-pub mod i18n;
 pub mod menus;
-pub mod model;
 pub mod platform;
 pub mod screens;
 pub mod shell;
 
 pub use app::App;
-pub use i18n::translations;
 use nsh_core::prelude::*;
 
 /// The Application Store the one-shot console front end works against when a

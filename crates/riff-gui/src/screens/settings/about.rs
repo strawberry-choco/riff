@@ -7,7 +7,7 @@ use nsh_core::prelude::*;
 use riff_backend::domain::messages::SettingsKey;
 
 use crate::bridge::state::UiState;
-use crate::i18n::tr;
+use riff_gui_model::i18n::tr;
 use riff_gui_theme::motion::MotionWash;
 use riff_gui_theme::ring::tab_ring;
 use riff_gui_theme::tokens;

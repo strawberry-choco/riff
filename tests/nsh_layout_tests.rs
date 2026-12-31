@@ -429,8 +429,8 @@ fn error_text_readout() -> impl IntoElement {
         let playback = riff_playback::app::errors::PlaybackError::Decode("decoder text".to_owned());
         format!(
             "{} | {}",
-            riff_gui::i18n::error_text(&library.to_detail()),
-            riff_gui::i18n::error_text(&playback.to_detail())
+            riff_gui_model::i18n::error_text(&library.to_detail()),
+            riff_gui_model::i18n::error_text(&playback.to_detail())
         )
     })
     .test_id("error-text-readout")
@@ -1951,7 +1951,7 @@ fn a_picker_failure_becomes_a_warning_toast_with_the_typed_path_fallback() {
     // The keyed body's English dictionary text: the platform error carried
     // untranslated beside the typed-path fallback sentence.
     use riff_backend::domain::messages::MenusKey;
-    let body = riff_gui::translations().translate(
+    let body = riff_gui_model::i18n::translations().translate(
         "en",
         MenusKey::ToastPickerFailedBody.as_str(),
         &[("detail", "no display".to_owned())],
@@ -1980,7 +1980,8 @@ fn a_notice_renders_from_keys_in_a_non_english_locale() {
             "Nie udało się zapisać historii odtwarzania: %{detail}".to_owned(),
         ),
     ]);
-    let translations = riff_gui::translations().extend(HashMap::from([("pl".to_owned(), polish)]));
+    let translations =
+        riff_gui_model::i18n::translations().extend(HashMap::from([("pl".to_owned(), polish)]));
     let mut config = EngineConfig::new(
         nsh_testing::windowed_root::<LayoutProbeApp>().translations(translations),
     );
@@ -2018,7 +2019,8 @@ fn errors_render_from_keys_with_the_detail_untranslated_in_a_non_english_locale(
             "Błąd dekodowania: %{detail}".to_owned(),
         ),
     ]);
-    let translations = riff_gui::translations().extend(HashMap::from([("pl".to_owned(), polish)]));
+    let translations =
+        riff_gui_model::i18n::translations().extend(HashMap::from([("pl".to_owned(), polish)]));
     let mut config = EngineConfig::new(
         nsh_testing::windowed_root::<LayoutProbeApp>().translations(translations),
     );

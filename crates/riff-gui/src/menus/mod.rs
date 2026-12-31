@@ -21,7 +21,7 @@ use riff_backend::domain::messages::MenusKey;
 use riff_backend::domain::{PlaylistId, SmartPlaylistKind, TrackId};
 
 use crate::bridge::UiModel;
-use crate::i18n::tr;
+use riff_gui_model::i18n::tr;
 
 /// The set of tracks one collection menu acts on, resolved at dispatch time
 /// through the read seam (the egui `entity_track_ids` walk).
@@ -107,26 +107,12 @@ impl CollectionTarget {
                 .playlist_view(id)
                 .map_or_else(Vec::new, |view| view.valid_ids.to_vec()),
             CollectionTarget::SmartList(kind) => views
-                .smart_list(*kind, smart_list_limit(*kind))
+                .smart_list(*kind, riff_gui_model::smart_list_limit(*kind))
                 .iter()
                 .map(|track| track.id.clone())
                 .collect(),
-            CollectionTarget::CustomList(id) => crate::model::custom_list_ids(views, id),
+            CollectionTarget::CustomList(id) => riff_gui_model::custom_list_ids(views, id),
         }
-    }
-}
-
-/// The bounded lists cap at 50 entries; open-ended ones list all (the egui
-/// smart-list listing's own limit choice).
-#[must_use]
-pub fn smart_list_limit(kind: SmartPlaylistKind) -> usize {
-    match kind {
-        SmartPlaylistKind::RecentlyAdded
-        | SmartPlaylistKind::MostPlayed
-        | SmartPlaylistKind::RecentlyPlayed => 50,
-        SmartPlaylistKind::Favorites
-        | SmartPlaylistKind::NeverPlayed
-        | SmartPlaylistKind::LostGems => usize::MAX,
     }
 }
 

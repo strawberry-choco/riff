@@ -18,8 +18,8 @@ use riff_backend::domain::{PlaylistId, SmartPlaylistKind};
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
-use crate::i18n::{error_text, tr};
-use crate::model::{
+use riff_gui_model::i18n::{error_text, tr};
+use riff_gui_model::{
     CustomListRow, LeftTab, LibraryMemory, OpenedList, SettingsPage, SidebarView,
     SmartListSelection,
 };
@@ -526,7 +526,8 @@ fn create_row(model: Stored<UiModel>, state: UiState) -> AnyElement {
 /// holds) is shown verbatim.
 fn create_playlist(model: Stored<UiModel>, state: UiState) {
     let name =
-        match crate::model::judged_name(&state.playlist_draft.get(), ModelKey::EnterPlaylistName) {
+        match riff_gui_model::judged_name(&state.playlist_draft.get(), ModelKey::EnterPlaylistName)
+        {
             Ok(name) => name,
             Err(reason) => {
                 state.playlist_error.set(Some(reason.render()));
@@ -849,7 +850,7 @@ fn select_library_target(
         write(&mut library);
         m.open = None;
         nav.open = None;
-        crate::model::mirror_view_fields(&library, &mut nav);
+        riff_gui_model::mirror_view_fields(&library, &mut nav);
         nav
     });
     let memory = LibraryMemory::of(&nav);
@@ -960,7 +961,7 @@ mod tests {
             genres: 9,
             folder_roots: 2,
             smart_lists: [(SmartPlaylistKind::Favorites, 41)].into(),
-            playlists: [crate::model::PlaylistRow {
+            playlists: [riff_gui_model::PlaylistRow {
                 id: PlaylistId("night-drive".to_owned()),
                 name: "Night Drive".to_owned(),
                 tracks: 12,

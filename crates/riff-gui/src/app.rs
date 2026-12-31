@@ -14,7 +14,7 @@
 use nsh_core::prelude::*;
 
 use crate::bridge::{UiModel, install, runtime::spawn_runtime};
-use crate::model::AppearanceMode;
+use riff_gui_model::AppearanceMode;
 use riff_gui_theme::Palette;
 
 /// The app's root: the bridge model on the engine thread, and the shell

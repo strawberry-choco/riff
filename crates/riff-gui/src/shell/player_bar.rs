@@ -19,10 +19,10 @@ use riff_backend::domain::messages::ShellKey;
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
-use crate::i18n::tr;
-use crate::model::COVER_THUMB;
 use riff_gui_components::cover::{self, Placeholder};
 use riff_gui_components::track_row::text_tooltip;
+use riff_gui_model::COVER_THUMB;
+use riff_gui_model::i18n::tr;
 use riff_gui_theme::icons::{Icon, icon};
 use riff_gui_theme::motion::MotionWash;
 use riff_gui_theme::palette::BRAND_GRADIENT;
@@ -202,7 +202,9 @@ fn title_line(current: Option<Arc<Track>>) -> String {
     current.map_or_else(
         || tr(ShellKey::PlayerNothingPlaying),
         |track| {
-            crate::model::render_text_or_key(track.metadata.display_title_or_key(&track.file_path))
+            riff_gui_model::render_text_or_key(
+                track.metadata.display_title_or_key(&track.file_path),
+            )
         },
     )
 }
@@ -230,7 +232,7 @@ fn now_playing_label(current: Option<Arc<Track>>) -> String {
         return tr(ShellKey::PlayerNothingPlaying);
     };
     let title =
-        crate::model::render_text_or_key(track.metadata.display_title_or_key(&track.file_path));
+        riff_gui_model::render_text_or_key(track.metadata.display_title_or_key(&track.file_path));
     let meta = meta_line(Some(Arc::clone(&track)));
     if meta.is_empty() {
         title

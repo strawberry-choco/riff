@@ -23,15 +23,15 @@ use riff_backend::domain::{PlaylistId, TrackId};
 use crate::bridge::UiModel;
 use crate::bridge::rows::{row_of, select_track, track_row_of};
 use crate::bridge::state::UiState;
-use crate::i18n::{error_text, tr};
 use crate::menus::track::{self, TrackMenuSubject};
-use crate::model::{PlaylistDetail, PlaylistRowView};
 use crate::shell::actions::RowVerb;
 use crate::shell::sidebar::{self, SidebarTarget};
 use crate::shell::{Focus, Slot};
 use riff_gui_components::button::{self, Density, Weight};
 use riff_gui_components::empty_state;
 use riff_gui_components::track_row::{RowMode, TrackRowView, sequence_cell};
+use riff_gui_model::i18n::{error_text, tr};
+use riff_gui_model::{PlaylistDetail, PlaylistRowView};
 use riff_gui_theme::icons::{Icon, icon};
 use riff_gui_theme::motion::MotionWash;
 use riff_gui_theme::ring::tab_ring;
@@ -116,7 +116,7 @@ fn header(model: Stored<UiModel>, state: UiState) -> AnyElement {
                 .test_id("playlist-name"),
         )
         .child(
-            text(move || crate::model::track_word(count))
+            text(move || riff_gui_model::track_word(count))
                 .role_label()
                 .text_color(move || palette.get().ink_3)
                 .test_id("playlist-count"),
@@ -648,7 +648,8 @@ fn rename(model: Stored<UiModel>, state: UiState) {
         return;
     };
     let name =
-        match crate::model::judged_name(&state.playlist_draft.get(), ModelKey::EnterPlaylistName) {
+        match riff_gui_model::judged_name(&state.playlist_draft.get(), ModelKey::EnterPlaylistName)
+        {
             Ok(name) => name,
             Err(reason) => {
                 state.playlist_error.set(Some(reason.render()));

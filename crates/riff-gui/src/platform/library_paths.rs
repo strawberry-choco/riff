@@ -16,8 +16,8 @@ use riff_backend::domain::messages::{DetailMessage, MenusKey};
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
-use crate::i18n::{error_text, tr, tr_args, tr_plural};
-use crate::model::display_path;
+use riff_gui_model::display_path;
+use riff_gui_model::i18n::{error_text, tr, tr_args, tr_plural};
 
 /// One typed path refusal: the keyed sentence plus the candidate's own path.
 pub(crate) type Refusal = DetailMessage;

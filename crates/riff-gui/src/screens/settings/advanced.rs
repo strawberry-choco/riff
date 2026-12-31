@@ -9,7 +9,7 @@ use riff_backend::domain::messages::{LibraryKey, SettingsKey};
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
-use crate::i18n::tr;
+use riff_gui_model::i18n::tr;
 use riff_gui_theme::tokens;
 use riff_gui_theme::type_roles::TypeRole;
 

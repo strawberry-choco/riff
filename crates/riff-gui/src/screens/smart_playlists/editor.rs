@@ -31,13 +31,13 @@ use riff_backend::domain::{CivilDateTime, Combine, Comparison, MatchableField, R
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
 use crate::components::{POPUP_CLASS, POPUP_LIST_CLASS};
-use crate::i18n::{error_text, tr, tr_plural};
-use crate::model::date_picker as dates;
-use crate::model::rules::{
+use riff_gui_components::button::{self, Density, Weight};
+use riff_gui_model::date_picker as dates;
+use riff_gui_model::i18n::{error_text, tr, tr_plural};
+use riff_gui_model::rules::{
     self, ADD_RULE_TO_SAVE, BoxDraft, ChildDraft, MAX_RULE_BOX_LEVELS, PICKER_LIMIT, RuleDraft,
     RuleProblem, RuleValueDraft, SmartDraft, UNREADABLE_ROW_WORDS, problem_at,
 };
-use riff_gui_components::button::{self, Density, Weight};
 use riff_gui_theme::icons::{Icon, icon};
 use riff_gui_theme::motion::MotionWash;
 use riff_gui_theme::type_roles::TypeRole;
@@ -106,7 +106,7 @@ pub fn edit_list(model: Stored<UiModel>, state: UiState, id: riff_backend::domai
 /// elsewhere is adopted while the listener has typed no name of their own.
 ///
 /// Called by the pump, never by this screen: the frame's own order owns it.
-pub fn reconcile(state: UiState, lists: &[crate::model::CustomListRow]) {
+pub fn reconcile(state: UiState, lists: &[riff_gui_model::CustomListRow]) {
     let Some(draft) = state.smart_draft.get_untracked() else {
         return;
     };
@@ -1557,7 +1557,7 @@ fn save(model: Stored<UiModel>, state: UiState) {
         state.smart_status.set(Some(tr(ADD_RULE_TO_SAVE)));
         return;
     }
-    let name = match crate::model::judged_name(&state.smart_name.get(), ModelKey::EnterListName) {
+    let name = match riff_gui_model::judged_name(&state.smart_name.get(), ModelKey::EnterListName) {
         Ok(name) => name,
         Err(reason) => {
             state.smart_name_reason.set(Some(reason.render()));
@@ -1656,7 +1656,7 @@ pub fn open_list(model: Stored<UiModel>, state: UiState, id: riff_backend::domai
     crate::shell::tool_tabs::select_smart_list(
         model,
         state,
-        crate::model::SmartListSelection::Custom(id),
+        riff_gui_model::SmartListSelection::Custom(id),
     );
 }
 
@@ -1675,7 +1675,7 @@ pub fn delete_open(model: Stored<UiModel>, state: UiState) {
             crate::shell::tool_tabs::select_smart_list(
                 model,
                 state,
-                crate::model::SmartListSelection::default(),
+                riff_gui_model::SmartListSelection::default(),
             );
         }
         Err(e) => state.smart_status.set(Some(error_text(&e.to_detail()))),
@@ -1688,5 +1688,5 @@ pub fn open_list_ids(
     model: &mut UiModel,
     id: &riff_backend::domain::PlaylistId,
 ) -> Vec<riff_backend::domain::TrackId> {
-    crate::model::custom_list_ids(&mut model.rt.session_views, id)
+    riff_gui_model::custom_list_ids(&mut model.rt.session_views, id)
 }

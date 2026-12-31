@@ -22,8 +22,8 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use crate::model::rules::{RuleProblem, SmartDraft};
-use crate::model::{
+use riff_gui_model::rules::{RuleProblem, SmartDraft};
+use riff_gui_model::{
     AppearanceMode, CustomListRow, DuplicateSort, DuplicateView, FlaggedView, LeftTab,
     LibraryMemory, LibraryPathView, LocateCandidateView, NavView, PlaybackView, PlaylistDetail,
     RelocationDraftView, RightTab, SettingsPage, SettingsSnapshot, SidebarView, SmartListDetail,
@@ -327,7 +327,7 @@ pub struct UiState {
     /// The cover map's revision count: bumped on every arrival batch. A
     /// screen's `dynamic` block reads this signal so its closure re-runs
     /// when covers land (P0 correction 21); the pixels live in the model's
-    /// [`crate::model::CoverMap`].
+    /// [`riff_gui_model::CoverMap`].
     pub covers: Signal<u64>,
     /// The titlebar search field's needle, as the field's handler last
     /// wrote it — the session's `search_query` mirror (that write mutates no

@@ -11,8 +11,8 @@ use std::sync::Arc;
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
-use crate::i18n::{tr, tr_args, tr_plural};
 use riff_backend::domain::messages::MenusKey;
+use riff_gui_model::i18n::{tr, tr_args, tr_plural};
 
 /// Show one Track's file selected in the system file manager. A failure is
 /// a warning toast; there is no other visible outcome to report.

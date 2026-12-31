@@ -9,7 +9,7 @@ use nsh_core::prelude::*;
 use riff_backend::domain::messages::MenusKey;
 
 use crate::bridge::UiModel;
-use crate::i18n::tr;
+use riff_gui_model::i18n::tr;
 
 use super::{CollectionTarget, add_batch_to_queue, play_batch, play_next_batch, shuffle_batch};
 

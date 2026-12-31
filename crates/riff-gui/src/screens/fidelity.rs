@@ -34,10 +34,10 @@ use crate::bridge::fidelity::{
     FidelitySceneView, drop_visuals, request_inspection, submit_analysis,
 };
 use crate::bridge::state::{FidelityAnalysisView, FidelityInspectView, UiState};
-use crate::i18n::{error_text, tr, tr_args, tr_plural};
-use crate::model::RightTab;
 use crate::screens::fidelity_shared::{self, FidelityRow, FidelityRowIds, FindingLine, FlagsView};
 use riff_gui_components::{button, empty_state, time};
+use riff_gui_model::RightTab;
+use riff_gui_model::i18n::{error_text, tr, tr_args, tr_plural};
 use riff_gui_theme::Palette;
 use riff_gui_theme::icons::{Icon, icon};
 use riff_gui_theme::motion::MotionWash;

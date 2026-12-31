@@ -25,10 +25,10 @@ use riff_backend::domain::messages::LibraryKey;
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
 use crate::components::loading;
-use crate::model::{EntityView, StageKind, StageRows, stage_plan_parts};
 use crate::screens::library::list::{self, Listing, remember_position, restore_position};
 use crate::screens::library::search;
 use crate::shell::{Focus, Slot};
+use riff_gui_model::{EntityView, StageKind, StageRows, stage_plan_parts};
 use riff_gui_theme::icons::Icon;
 use riff_gui_theme::motion::MotionWash;
 use riff_gui_theme::tokens;
@@ -374,7 +374,7 @@ fn want_entity_covers(
                 m.rt.covers.as_ref(),
                 track_id.clone(),
                 std::path::PathBuf::from(track_id.0.as_str()),
-                crate::model::COVER_THUMB,
+                riff_gui_model::COVER_THUMB,
             );
         }
     });
@@ -478,7 +478,7 @@ fn entity_row(
                             .and_then(|row| model.with(|m| row_cover_track(m, &cover_kind, &row)))
                             .map_or_else(String::new, |id| id.0)
                     },
-                    crate::model::COVER_THUMB,
+                    riff_gui_model::COVER_THUMB,
                     crate::bridge::covers::cover_lookup(model, state.covers),
                 )),
         )
@@ -521,7 +521,7 @@ pub fn select_entity(model: Stored<UiModel>, level: usize, selection: BrowserSel
     nav = model.with(|m| {
         let mut library = m.rt.library.lock_or_recover();
         library.select_at(level, selection);
-        crate::model::mirror_view_fields(&library, &mut nav);
+        riff_gui_model::mirror_view_fields(&library, &mut nav);
         nav
     });
     nav_signal.set(nav);

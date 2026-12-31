@@ -23,8 +23,8 @@ use riff_backend::domain::messages::{DetailMessage, SettingsKey, ShellKey};
 
 use crate::bridge::UiModel;
 use crate::bridge::state::{RelocationPending, UiState};
-use crate::i18n::{error_text, tr, tr_args};
-use crate::model::{LibraryPathView, LocateCandidateView, RelocationDraftView};
+use riff_gui_model::i18n::{error_text, tr, tr_args};
+use riff_gui_model::{LibraryPathView, LocateCandidateView, RelocationDraftView};
 use riff_gui_theme::Palette;
 use riff_gui_theme::motion::MotionWash;
 use riff_gui_theme::tokens;
@@ -323,7 +323,7 @@ fn row_identity_column(
 ) -> impl IntoElement {
     let palette = state.palette;
     let label = entry.label.clone();
-    let mount = crate::model::display_path(path);
+    let mount = riff_gui_model::display_path(path);
     view()
         .flex_1()
         .flex_col()
@@ -1493,7 +1493,7 @@ fn last_scan_row(state: UiState) -> AnyElement {
                 .text_color(move || palette.get().ink),
         )
         .child(dynamic(move || {
-            text(crate::model::relative_age(
+            text(riff_gui_model::relative_age(
                 state.sidebar.get().last_scan,
                 SystemTime::now(),
             ))
@@ -1794,7 +1794,7 @@ fn clear_library(model: Stored<UiModel>, state: UiState) {
         Ok(removed) => {
             state.settings_status.set(Some(tr_args(
                 SettingsKey::LibraryClearedStatus,
-                &[("tracks", crate::model::track_word(removed))],
+                &[("tracks", riff_gui_model::track_word(removed))],
             )));
         }
         Err(e) => state.settings_status.set(Some(error_text(&e.to_detail()))),
@@ -1829,32 +1829,35 @@ mod tests {
     fn relative_time_reads_in_the_pages_unit_steps() {
         let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
         let at = |secs| Some(now - Duration::from_secs(secs));
-        assert_eq!(crate::model::relative_age_in("en", at(59), now), "just now");
         assert_eq!(
-            crate::model::relative_age_in("en", at(60), now),
+            riff_gui_model::relative_age_in("en", at(59), now),
+            "just now"
+        );
+        assert_eq!(
+            riff_gui_model::relative_age_in("en", at(60), now),
             "1 minute ago"
         );
         assert_eq!(
-            crate::model::relative_age_in("en", at(120), now),
+            riff_gui_model::relative_age_in("en", at(120), now),
             "2 minutes ago"
         );
         assert_eq!(
-            crate::model::relative_age_in("en", at(3_600), now),
+            riff_gui_model::relative_age_in("en", at(3_600), now),
             "1 hour ago"
         );
         assert_eq!(
-            crate::model::relative_age_in("en", at(90_000), now),
+            riff_gui_model::relative_age_in("en", at(90_000), now),
             "1 day ago"
         );
         assert_eq!(
-            crate::model::relative_age_in("en", at(200_000), now),
+            riff_gui_model::relative_age_in("en", at(200_000), now),
             "2 days ago"
         );
         assert_eq!(
-            crate::model::relative_age_in("en", Some(now + Duration::from_secs(5)), now),
+            riff_gui_model::relative_age_in("en", Some(now + Duration::from_secs(5)), now),
             "just now",
             "a clock-skewed future stamp never reads as negative"
         );
-        assert_eq!(crate::model::relative_age_in("en", None, now), "Never");
+        assert_eq!(riff_gui_model::relative_age_in("en", None, now), "Never");
     }
 }

@@ -22,11 +22,11 @@ use riff_backend::domain::{PlaylistId, SmartPlaylistKind};
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
-use crate::i18n::tr;
-#[cfg(debug_assertions)]
-use crate::model::SettingsPage;
-use crate::model::{LeftTab, NavView, OpenedList, StageKind};
 use crate::screens::library::folders;
+#[cfg(debug_assertions)]
+use riff_gui_model::SettingsPage;
+use riff_gui_model::i18n::tr;
+use riff_gui_model::{LeftTab, NavView, OpenedList, StageKind};
 use riff_gui_theme::ring::tab_ring;
 use riff_gui_theme::tokens;
 
@@ -38,7 +38,7 @@ use super::title_bar;
 
 /// Resolve the appearance choice into the palette signal and the `nsh_base`
 /// token set. Reading the mode subscribes this effect to a choice; while
-/// `System` is selected, [`crate::model::appearance_variant`] also reads the
+/// `System` is selected, [`riff_gui_model::appearance_variant`] also reads the
 /// platform's color scheme, so an OS light/dark switch repaints the whole
 /// shell in place instead of leaving it in the family it launched under.
 /// `apply_appearance` keeps the `nsh_base` controls (menus, dialogs, toasts)
@@ -47,9 +47,9 @@ fn install_appearance(state: UiState) {
     let mode = state.appearance;
     let palette = state.palette;
     effect(move || {
-        let variant = crate::model::appearance_variant(mode.get());
+        let variant = riff_gui_model::appearance_variant(mode.get());
         palette.set(riff_gui_theme::palette::of(variant));
-        crate::i18n::apply_appearance(variant);
+        riff_gui_model::i18n::apply_appearance(variant);
     });
 }
 
@@ -512,7 +512,7 @@ fn keyboard(
             // so a step there must not also scroll the Tracks column the ref
             // may hold.
             && matches!(
-                crate::model::stage_of(&state.nav.get_untracked()),
+                riff_gui_model::stage_of(&state.nav.get_untracked()),
                 Some(StageKind::Flat)
             )
         {

@@ -13,6 +13,8 @@ invalid:
   - "use riff_gui_theme::palette;"
   # the app crate's root
   - "use riff_gui::App;"
+  # the bridge crate's root (its own rule governs what the bridge may name)
+  - "use riff_gui_bridge::state::UiState;"
   # a backend crate
   - "use riff_backend::composition::AppRuntime;"
   # the translations crate
@@ -20,3 +22,4 @@ invalid:
   # qualified paths without imports
   - "fn f() { let _ = riff_backend::composition::AppRuntime; }"
   - "fn f() { let _ = riff_gui_theme::palette; }"
+  - "fn f() { let _ = riff_gui_bridge::state::UiState; }"

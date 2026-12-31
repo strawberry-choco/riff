@@ -15,6 +15,9 @@ invalid:
     fn f() {}
   # the app crate's root
   - "use riff_gui::App;"
+  # the bridge crate's root: the bridge is above the components crate, never
+  # the other way round
+  - "use riff_gui_bridge::state::UiState;"
   # a crate that is not one of the two allowed edges
   - "use riff_backend::composition::AppRuntime;"
   - "use riff_library::app::traits::MetadataReader;"

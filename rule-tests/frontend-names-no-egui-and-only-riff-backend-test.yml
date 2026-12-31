@@ -13,6 +13,10 @@ valid:
   - |
     use riff_gui_components::button::Weight;
     fn f() { let _ = riff_gui_components::time::clock(1.0); }
+  # the app may name the bridge crate: the signal bundle and the pump
+  - |
+    use riff_gui_bridge::state::UiState;
+    fn f() { let _ = riff_gui_bridge::pump::install; }
 invalid:
   # egui import, renamed
   - |

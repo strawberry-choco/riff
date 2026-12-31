@@ -1,16 +1,16 @@
-# The bridge tree names no View surface, no shell path and no platform
+# The bridge crate names no View surface, no shell path and no platform
 # adapter. The bridge is the one signal writer over the runtime; it dispatches
 # intents through the effect registry the app composition installs
-# (`bridge::intent`), so its menus module — now part of the bridge tree —
-# never names the functions that own the effects.
+# (`intent::apply`), so its menus module never names the functions that own
+# the effects.
 #
-# The ignore list names the edges tickets 07–08 still remove, each with its
-# owner: the runtime's editor close and duplicate refresh (07), and the
-# ticket-08 contract moves — the right-pane predicate and the focus-request
-# payload the signal bundle still carries. Ticket 06's notification edge is
-# gone: the pump emits notification intents and the platform adapter installs
-# itself as their sink, so `bridge/pump.rs` is policed like the rest of the
-# tree. Every other edge in the bridge tree is a violation.
+# Ticket 08 cut the bridge into `riff-gui-bridge`, and the contract moves that
+# were the last exemptions went with it: the focus-request payload
+# (`state::FocusRequest`) and the right-pane-supported predicate
+# (`fidelity::supports_right_pane_*`) now live in the bridge and carry no
+# shell-crate type. The ignore list is empty — every file under the crate's
+# `src/` is policed, and any path to the app crate's View surfaces, shell or
+# platform adapters is a violation.
 id: bridge-names-no-screens-or-platform
 language: Rust
 severity: error
@@ -25,17 +25,7 @@ note: |
   `crate::shell::` or `crate::platform::` path inside the bridge tree means an
   effect leaked back into the bridge, or a contract the later tickets move.
 files:
-  - "crates/riff-gui/src/bridge/**"
-ignores:
-  # Ticket 07: the runtime's editor close and duplicate refresh — the last
-  # pump→View-surface edges. The pump's reconcile call is gone (the editor
-  # reconciles from the custom-lists signal), so the pump is policed again.
-  - "crates/riff-gui/src/bridge/runtime.rs"
-  # Ticket 08: the right-pane-supported predicate and the focus-request
-  # payload type ride signals into the bridge crate.
-  - "crates/riff-gui/src/bridge/fidelity.rs"
-  - "crates/riff-gui/src/bridge/state.rs"
-  - "crates/riff-gui/src/bridge/rows.rs"
+  - "crates/riff-gui-bridge/src/**"
 rule:
   any:
     # a path into the app crate's View surfaces, shell or platform adapters,

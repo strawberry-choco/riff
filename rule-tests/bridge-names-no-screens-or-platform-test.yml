@@ -18,21 +18,24 @@ invalid:
   - "fn f() { let _ = riff_gui::shell::focus::Focus; }"
   - "fn f() { let _ = riff_gui::menus::track::play(model, id); }"
 valid:
-  # the bridge's own edges: the backend, the dictionaries, the theme and the
-  # vocabulary
+  # the bridge's own edges: the backend, the dictionaries, the theme, the
+  # vocabulary, the presentation primitives and nsh core
   - |
     use riff_backend::domain::{PlaylistId, TrackId};
+    use riff_gui_components::track_row::{RowMode, RowProps};
     use riff_gui_model::intent::TrackMenuIntent;
     use riff_gui_theme::Palette;
+    use nsh_core::prelude::*;
     fn f() {}
-  # the bridge's own modules and the effect registry seam
+  # the bridge's own modules and the effect registry seam — the crate root
+  # since ticket 08 cut `riff-gui-bridge`
   - |
-    use crate::bridge::intent;
-    use crate::bridge::rows::select_track;
-    use crate::bridge::menus::track;
+    use crate::intent;
+    use crate::rows::select_track;
+    use crate::menus::track;
     fn f() { intent::apply(model, state, &TrackMenuIntent::Play(id)); }
   # the shell, the screens and the platform adapters are the app crate's
   # direction: they may name the bridge, the bridge may not name them
   - |
     fn f() { let _ = riff_gui_model::stage_plan_parts(mode, section, path); }
-    fn g() { crate::bridge::intent::apply(model, state, &intent); }
+    fn g() { crate::intent::apply(model, state, &intent); }

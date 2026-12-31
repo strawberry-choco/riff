@@ -1,9 +1,9 @@
 //! The `library` noun: reads of the catalogued collection.
 //!
 //! Every command here is read-only, so it runs on the lightweight
-//! [`ViewSession`] — the store opened and migrated, the one read seam wired
-//! over it, and no worker thread, no watcher, no volume poller and no audio
-//! host.
+//! [`ViewSession`](riff_backend::composition::ViewSession) — the store opened
+//! and migrated, the one read seam wired over it, and no worker thread, no
+//! watcher, no volume poller and no audio host.
 //!
 //! Every listing answers the same shape in both modes: one shared track JSON
 //! object, one shared listing table, and nothing at all on stdout when the

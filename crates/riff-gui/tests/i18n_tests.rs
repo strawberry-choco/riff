@@ -1353,10 +1353,6 @@ fn english_about_screen_text_is_unchanged() {
         (SettingsKey::AboutLicenseName, "Apache-2.0"),
         (SettingsKey::AboutOpenLicense, "Open the Apache-2.0 license"),
         (SettingsKey::AboutBundled, "Bundled"),
-        (
-            SettingsKey::AboutBundledValue,
-            "IBM Plex Sans, Lucide icons, nsh",
-        ),
         (SettingsKey::AboutHelp, "Help"),
         (SettingsKey::AboutKeyboardShortcuts, "Keyboard shortcuts"),
         (

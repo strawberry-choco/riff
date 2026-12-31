@@ -16,10 +16,8 @@ key_enum! {
         AboutLicenseName => "settings.about.license_name",
         /// The accessible label for the license link.
         AboutOpenLicense => "settings.about.open_license",
-        /// The About page's "Bundled" row label.
+        /// The About page's bundled-components card heading.
         AboutBundled => "settings.about.bundled",
-        /// The bundled third-party names on the About page.
-        AboutBundledValue => "settings.about.bundled_value",
         /// The About page's "Help" card heading.
         AboutHelp => "settings.about.help",
         /// The About page's keyboard-shortcuts action label.

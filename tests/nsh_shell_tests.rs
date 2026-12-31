@@ -6910,7 +6910,8 @@ fn the_switch_press_target_reaches_past_its_drawn_track() {
     .expect("the 4 px-out press toggles the switch");
 }
 
-/// About names the project's real license and opens its canonical text.
+/// About names the project's real license, opens its canonical text and
+/// carries the bundled components' notices.
 #[test]
 fn the_about_page_shows_and_opens_the_apache_license() {
     let mut app = Headless::start(actions_desktop()).unwrap();
@@ -6921,6 +6922,10 @@ fn the_about_page_shows_and_opens_the_apache_license() {
     app.wait_for("id:settings-about").unwrap();
     app.wait_for("text:Apache-2.0")
         .expect("About names Apache-2.0, not MIT");
+    app.wait_for("text:SIL Open Font License 1.1")
+        .expect("About carries the IBM Plex Sans notice");
+    app.wait_for("text:ISC License")
+        .expect("About carries the Lucide notice");
 
     app.press("id:about-license-link").unwrap();
     app.wait_until(

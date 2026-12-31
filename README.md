@@ -178,5 +178,3 @@ riff makes no network calls in v1 and keeps everything local; [docs/product/deci
 ## License
 
 riff is licensed under the Apache License 2.0; see [LICENSE](LICENSE).
-
-It ships with the [IBM Plex Sans family](crates/riff-gui-theme/assets/fonts/IBMPlexSans-LICENSE-OFL.txt) (SIL Open Font License) and [Lucide](crates/riff-gui-theme/assets/icons/LICENSE-Lucide.txt) icons (ISC license). Both are embedded in the executable.

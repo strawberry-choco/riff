@@ -48,6 +48,79 @@ fn license_row(state: UiState) -> impl IntoElement {
         ))
 }
 
+/// One bundled component's license notice: the component's name, the
+/// license it ships under, and the canonical text the license name opens.
+#[derive(Clone, Copy)]
+struct Notice {
+    /// The row's headless test id.
+    id: &'static str,
+    /// The component's name, as it is branded.
+    name: &'static str,
+    /// The license's name, shown and linked.
+    license: &'static str,
+    /// The canonical license text the name opens.
+    url: &'static str,
+}
+
+/// The bundled components and the license each ships under.
+const LICENSE_NOTICES: [Notice; 3] = [
+    Notice {
+        id: "about-notice-plex",
+        name: "IBM Plex Sans",
+        license: "SIL Open Font License 1.1",
+        url: "https://openfontlicense.org",
+    },
+    Notice {
+        id: "about-notice-lucide",
+        name: "Lucide",
+        license: "ISC License",
+        url: "https://opensource.org/licenses/ISC",
+    },
+    Notice {
+        id: "about-notice-nsh",
+        name: "nsh",
+        license: "Apache License 2.0",
+        url: LICENSE_URL,
+    },
+];
+
+/// One bundled component's notice row: the component's name on the left,
+/// the license's name opening the canonical text on the right.
+fn notice_row(state: UiState, notice: &Notice) -> impl IntoElement {
+    let Notice {
+        id,
+        name,
+        license,
+        url,
+    } = *notice;
+    let palette = state.palette;
+    view()
+        .flex_row()
+        .items_center()
+        .gap(px(tokens::SPACE_XL))
+        .py(px(tokens::SPACE_SM))
+        .test_id(id)
+        .child(
+            text(name)
+                .flex_1()
+                .role_body()
+                .text_color(move || palette.get().ink),
+        )
+        .child(tab_ring(
+            text(license)
+                .on_press(move || {
+                    drop(open_url(url));
+                })
+                .label(license)
+                .role_body()
+                .underline()
+                .text_color(move || palette.get().brand_ink)
+                .hover_wash()
+                .hover(|s| s.text_color(move || palette.get().ink)),
+            palette,
+        ))
+}
+
 /// The page.
 pub fn page(state: UiState) -> AnyElement {
     let palette = state.palette;
@@ -68,14 +141,15 @@ pub fn page(state: UiState) -> AnyElement {
                 )
                 .into_element(),
                 license_row(state).into_element(),
-                value_row(
-                    state,
-                    "about-third-party",
-                    SettingsKey::AboutBundled,
-                    tr(SettingsKey::AboutBundledValue),
-                )
-                .into_element(),
             ],
+        ))
+        .child(section(
+            state,
+            "settings-about-licenses",
+            SettingsKey::AboutBundled,
+            LICENSE_NOTICES
+                .iter()
+                .map(|notice| notice_row(state, notice).into_element()),
         ))
         .child(section(
             state,

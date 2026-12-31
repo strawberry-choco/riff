@@ -4131,7 +4131,7 @@ dependencies = [
 
 [[package]]
 name = "riff-backend"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "crossbeam-channel",
  "libc",
@@ -4151,7 +4151,7 @@ dependencies = [
 
 [[package]]
 name = "riff-gui"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "chrono",
  "clap",
@@ -4174,7 +4174,7 @@ dependencies = [
 
 [[package]]
 name = "riff-gui-components"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "nsh-core",
  "riff-gui-theme",
@@ -4183,7 +4183,7 @@ dependencies = [
 
 [[package]]
 name = "riff-gui-theme"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "nsh-base",
  "nsh-core",
@@ -4192,7 +4192,7 @@ dependencies = [
 
 [[package]]
 name = "riff-i18n"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "icu_locale_core",
  "icu_plurals",
@@ -4202,7 +4202,7 @@ dependencies = [
 
 [[package]]
 name = "riff-infra"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "bgrt",
  "chromaprint-next",
@@ -4234,7 +4234,7 @@ dependencies = [
 
 [[package]]
 name = "riff-library"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "crossbeam-channel",
  "riff-load-balancer",
@@ -4246,7 +4246,7 @@ dependencies = [
 
 [[package]]
 name = "riff-load-balancer"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "crossbeam-channel",
  "riff-persistence",
@@ -4255,11 +4255,11 @@ dependencies = [
 
 [[package]]
 name = "riff-persistence"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "riff-playback"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "crossbeam-channel",
  "fastrand",
@@ -4269,7 +4269,7 @@ dependencies = [
 
 [[package]]
 name = "riff-tests"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "crossbeam-channel",
  "nsh-base",

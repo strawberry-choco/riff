@@ -57,7 +57,7 @@ resolver = "2"
 # that every member inherits via `<key>.workspace = true`. Releases touch this
 # one block instead of nine manifests, so the crates can never disagree.
 [workspace.package]
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 # 1.97, not 1.95: nsh-core, nsh-base, nsh-engine, nsh-macros and
 # nsh-platform-windows all declare `rust-version = "1.97"` in their own

@@ -49,6 +49,7 @@ use riff_backend::domain::messages::{CommonKey, Message};
 
 use crate::bridge::covers::{CoverArrival, CoverCache};
 use crate::bridge::fidelity::{FidelityAnalysisQueue, FidelityVisuals};
+use crate::bridge::notifications::{NotificationIntent, notice_intent};
 use crate::bridge::runtime::UiModel;
 use crate::bridge::state::{FidelityAnalysisView, FidelityInspectView, RelocationPending, UiState};
 use crate::bridge::toasts::{ToastBody, ToastEvent};
@@ -113,7 +114,7 @@ struct TickOutcome {
     /// The settled outcomes this tick, each one toast.
     settled: Vec<ToastEvent>,
     /// The manual scan outcomes this tick, each one OS notification.
-    desktop_notifications: Vec<ToastEvent>,
+    desktop_notifications: Vec<NotificationIntent>,
     cache_status: Option<String>,
     pass_progress: Option<(usize, usize)>,
     pass_status: Option<String>,
@@ -459,10 +460,10 @@ pub fn install(model: Stored<UiModel>) {
         }
         for notice in &outcome.new_notices {
             crate::bridge::toasts::notice(sigs, notice);
-            crate::platform::notifications::notify(model, notice);
+            crate::bridge::notifications::deliver(model, &notice_intent(notice));
         }
-        for event in &outcome.desktop_notifications {
-            crate::platform::notifications::notify_scan(model, event);
+        for intent in &outcome.desktop_notifications {
+            crate::bridge::notifications::deliver(model, intent);
         }
         for event in outcome.settled {
             event.emit(sigs);
@@ -830,16 +831,18 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
     {
         let mut library = rt.library.lock_or_recover();
         for scan_outcome in scan_outcomes {
-            let scan_event = crate::platform::notifications::scan_outcome_event(&scan_outcome);
+            let scan_event = crate::bridge::notifications::scan_outcome_event(&scan_outcome);
             // A manual scan with OS notifications on settles as the system
             // notification only. With the setting off, the in-app card is the
             // only feedback left. Failures always keep the in-app Error card so
             // the reason stays readable when the OS cannot show one.
             let manual_notification =
-                crate::platform::notifications::scan_outcome_is_manual(&scan_outcome);
+                crate::bridge::notifications::scan_outcome_is_manual(&scan_outcome);
             let suppress_toast = manual_notification && library.ui_flags.system_notifications;
             if manual_notification && let Some(event) = &scan_event {
-                outcome.desktop_notifications.push(event.clone());
+                outcome
+                    .desktop_notifications
+                    .push(crate::bridge::notifications::scan_intent(event));
             }
             match scan_outcome {
                 ScanOutcome::Progress { path, files_found } => {

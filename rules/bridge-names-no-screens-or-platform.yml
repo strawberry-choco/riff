@@ -4,12 +4,13 @@
 # (`bridge::intent`), so its menus module — now part of the bridge tree —
 # never names the functions that own the effects.
 #
-# The ignore list names the edges tickets 06–08 still remove, each with its
-# owner: the pump's platform notifications and the Smart Playlist editor's
-# reconcile (06, 07), the runtime's editor close and duplicate refresh (07),
-# and the ticket-08 contract moves — the right-pane predicate and the
-# focus-request payload the signal bundle still carries. Every other edge in
-# the bridge tree is a violation.
+# The ignore list names the edges tickets 07–08 still remove, each with its
+# owner: the runtime's editor close and duplicate refresh (07), and the
+# ticket-08 contract moves — the right-pane predicate and the focus-request
+# payload the signal bundle still carries. Ticket 06's notification edge is
+# gone: the pump emits notification intents and the platform adapter installs
+# itself as their sink, so `bridge/pump.rs` is policed like the rest of the
+# tree. Every other edge in the bridge tree is a violation.
 id: bridge-names-no-screens-or-platform
 language: Rust
 severity: error
@@ -26,11 +27,9 @@ note: |
 files:
   - "crates/riff-gui/src/bridge/**"
 ignores:
-  # Ticket 06: the pump's notification sink. The classification and the
-  # manual-only policy move to the bridge; the OS call stays in the adapter.
-  - "crates/riff-gui/src/bridge/pump.rs"
-  # Ticket 07: the pump's reconcile call and the runtime's editor close and
-  # duplicate refresh — the last pump→View-surface edges.
+  # Ticket 07: the runtime's editor close and duplicate refresh — the last
+  # pump→View-surface edges. The pump's reconcile call is gone (the editor
+  # reconciles from the custom-lists signal), so the pump is policed again.
   - "crates/riff-gui/src/bridge/runtime.rs"
   # Ticket 08: the right-pane-supported predicate and the focus-request
   # payload type ride signals into the bridge crate.

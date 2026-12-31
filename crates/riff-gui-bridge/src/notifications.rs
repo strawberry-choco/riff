@@ -25,8 +25,8 @@ use riff_backend::app::events::{NoticePayload, NoticeSeverity};
 use riff_backend::app::{ScanOutcome, ScanTrigger};
 use riff_backend::domain::messages::{CommonKey, Message};
 
-use crate::bridge::UiModel;
-use crate::bridge::toasts::{ToastBody, ToastEvent};
+use crate::UiModel;
+use crate::toasts::{ToastBody, ToastEvent};
 use riff_gui_model::display_path;
 
 /// A per-process counter gives each notice notification its own id, so a
@@ -81,7 +81,7 @@ pub fn deliver(model: Stored<UiModel>, intent: &NotificationIntent) {
 /// The typed toast event a settled scan outcome earns. Every outcome earns
 /// the in-app toast; only a manual scan earns an OS notification (a watcher
 /// rescan is the app's own work, not a command the listener is waiting on).
-pub(crate) fn scan_outcome_event(outcome: &ScanOutcome) -> Option<ToastEvent> {
+pub fn scan_outcome_event(outcome: &ScanOutcome) -> Option<ToastEvent> {
     match outcome {
         ScanOutcome::Complete {
             path, total_files, ..
@@ -106,7 +106,7 @@ pub(crate) fn scan_outcome_event(outcome: &ScanOutcome) -> Option<ToastEvent> {
 
 /// Whether this settled outcome is a command the listener is waiting on, so
 /// it also earns an OS notification.
-pub(crate) fn scan_outcome_is_manual(outcome: &ScanOutcome) -> bool {
+pub fn scan_outcome_is_manual(outcome: &ScanOutcome) -> bool {
     matches!(
         outcome,
         ScanOutcome::Complete {
@@ -121,9 +121,9 @@ pub(crate) fn scan_outcome_is_manual(outcome: &ScanOutcome) -> bool {
 
 /// The OS notification a newly drained typed notice earns: its own id, so a
 /// later notice never replaces an earlier one, rendered silently.
-pub(crate) fn notice_intent(notice: &NoticePayload) -> NotificationIntent {
+pub fn notice_intent(notice: &NoticePayload) -> NotificationIntent {
     let id = NEXT_NOTIFICATION.fetch_add(1, Ordering::Relaxed);
-    let (_, title, body) = crate::bridge::toasts::notice_parts(notice);
+    let (_, title, body) = crate::toasts::notice_parts(notice);
     NotificationIntent {
         id: format!("riff-{id}"),
         title,
@@ -134,7 +134,7 @@ pub(crate) fn notice_intent(notice: &NoticePayload) -> NotificationIntent {
 
 /// The OS notification a manual scan outcome earns under the shared scan id,
 /// so a multi-folder action leaves one visible result rather than a stack.
-pub(crate) fn scan_intent(event: &ToastEvent) -> NotificationIntent {
+pub fn scan_intent(event: &ToastEvent) -> NotificationIntent {
     let rendered = event.rendered();
     NotificationIntent {
         id: SCAN_NOTIFICATION_ID.to_owned(),

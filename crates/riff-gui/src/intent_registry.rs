@@ -1,6 +1,6 @@
 //! The app composition's install of the Track-menu effect registry.
 //!
-//! The bridge's [`crate::bridge::intent`] seam is where the row adapter and
+//! The bridge's [`riff_gui_bridge::intent`] seam is where the row adapter and
 //! the Track-menu host hand an intent; this module is the one place that
 //! names the functions which own the effects — the View surfaces' seams
 //! (Fidelity analyze/inspect, the Inline Tag Editor's entry point, playlist
@@ -18,10 +18,10 @@ use nsh_core::prelude::*;
 use riff_gui_model::TagEditTarget;
 use riff_gui_model::intent::{QueueRowIntent, TrackMenuIntent};
 
-use crate::bridge::UiModel;
-use crate::bridge::intent::{IntentHandler, IntentRegistry, QueueRowHandler};
-use crate::bridge::menus::track;
-use crate::bridge::state::UiState;
+use riff_gui_bridge::UiModel;
+use riff_gui_bridge::intent::{IntentHandler, IntentRegistry, QueueRowHandler};
+use riff_gui_bridge::menus::track;
+use riff_gui_bridge::state::UiState;
 
 /// Build the handler that owns every Track-menu intent.
 ///
@@ -125,7 +125,7 @@ fn queue_handler() -> QueueRowHandler {
 
 /// Install the app composition's registry. Idempotent: the last install wins.
 pub fn install() {
-    crate::bridge::intent::install(
+    riff_gui_bridge::intent::install(
         IntentRegistry::with_handler(handler()).with_queue_handler(queue_handler()),
     );
 }

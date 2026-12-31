@@ -6,8 +6,8 @@ use nsh_core::prelude::*;
 use riff_backend::app::MutexExt;
 use riff_backend::domain::messages::SettingsKey;
 
-use crate::bridge::UiModel;
-use crate::bridge::state::UiState;
+use riff_gui_bridge::UiModel;
+use riff_gui_bridge::state::UiState;
 use riff_gui_model::i18n::tr;
 use riff_gui_model::{
     APPEARANCE_MODES, AppearanceMode, appearance_id, appearance_label, appearance_palette,

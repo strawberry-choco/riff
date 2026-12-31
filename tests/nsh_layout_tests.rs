@@ -37,8 +37,8 @@ use riff_backend::app::transport::ChannelTransport;
 use riff_backend::app::views::SessionViews;
 use riff_backend::domain::messages::{CommonKey, DetailMessage, Message};
 use riff_backend::domain::{PlaybackCommand, Track, TrackId};
-use riff_gui::bridge::state::UiState;
-use riff_gui::bridge::{UiModel, install};
+use riff_gui_bridge::state::UiState;
+use riff_gui_bridge::{UiModel, install};
 use riff_gui_theme::tokens;
 use riff_library::app::scan_service::{ScanOutcome, ScanTrigger, Scans};
 
@@ -223,7 +223,7 @@ fn toast_controls(
             button()
                 .test_id("toast-success")
                 .on_press(move || {
-                    riff_gui::bridge::toasts::push(
+                    riff_gui_bridge::toasts::push(
                         state,
                         NoticeSeverity::Success,
                         "Folder added",
@@ -236,7 +236,7 @@ fn toast_controls(
             button()
                 .test_id("toast-warning")
                 .on_press(move || {
-                    riff_gui::bridge::toasts::push(
+                    riff_gui_bridge::toasts::push(
                         state,
                         NoticeSeverity::Warning,
                         "Library scan",
@@ -249,7 +249,7 @@ fn toast_controls(
             button()
                 .test_id("toast-error")
                 .on_press(move || {
-                    riff_gui::bridge::toasts::push(
+                    riff_gui_bridge::toasts::push(
                         state,
                         NoticeSeverity::Error,
                         "Playback error",
@@ -262,7 +262,7 @@ fn toast_controls(
             button()
                 .test_id("toast-info")
                 .on_press(move || {
-                    riff_gui::bridge::toasts::push(
+                    riff_gui_bridge::toasts::push(
                         state,
                         NoticeSeverity::Info,
                         "System",
@@ -364,7 +364,7 @@ fn toast_controls(
             button()
                 .test_id("notice-localized")
                 .on_press(move || {
-                    riff_gui::bridge::toasts::notice(
+                    riff_gui_bridge::toasts::notice(
                         state,
                         &NoticePayload::Keyed {
                             severity: NoticeSeverity::Info,
@@ -409,7 +409,7 @@ fn toast_controls(
                                     .arg("detail", format!("probe {source:?}")),
                             }
                         };
-                        riff_gui::bridge::toasts::notice(state, &notice);
+                        riff_gui_bridge::toasts::notice(state, &notice);
                     })
                     .child(text("N"))
             }),

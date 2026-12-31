@@ -9,10 +9,10 @@ use riff_backend::domain::TrackId;
 use riff_backend::domain::messages::{ComponentsKey, LibraryKey, MenusKey, ShellKey};
 use std::sync::Arc;
 
-use crate::bridge::UiModel;
-use crate::bridge::state::UiState;
 use crate::screens::duplicate_tracks::{pass, resolve, selected_group, selection};
 use crate::shell::{Focus, reveal_focused_row};
+use riff_gui_bridge::UiModel;
+use riff_gui_bridge::state::UiState;
 use riff_gui_components::button::{self, Density, Weight};
 use riff_gui_components::empty_state;
 use riff_gui_components::track_row::text_tooltip;
@@ -328,10 +328,10 @@ fn duplicate_copy_row(
     let selected_state = selected.clone();
     let press_id = id.clone();
     let range_copies = copies;
-    let row_slot = crate::bridge::rows::row_slot(0, index);
+    let row_slot = crate::shell::row_slot(0, index);
     let favorite = copy.track.favorite;
     let favorite_id = id.clone();
-    let focused = move || focus.is(crate::bridge::rows::row_slot(0, index));
+    let focused = move || focus.is(crate::shell::row_slot(0, index));
     let format = copy
         .track
         .file_path
@@ -370,15 +370,15 @@ fn duplicate_copy_row(
             } else {
                 selection::select_plain(state, &press_id);
             }
-            crate::bridge::rows::select_track(model, press_id.clone());
+            riff_gui_bridge::rows::select_track(model, press_id.clone());
             if event.clicks == 2 {
-                crate::bridge::menus::track::play(model, press_id.clone());
+                riff_gui_bridge::menus::track::play(model, press_id.clone());
             }
         })
         .on_context_menu(move |event: &ContextMenuEvent| {
-            crate::bridge::menus::track::open_track_menu(
+            riff_gui_bridge::menus::track::open_track_menu(
                 model,
-                crate::bridge::menus::track::TrackMenuSubject {
+                riff_gui_bridge::menus::track::TrackMenuSubject {
                     id: menu_id.clone(),
                     favorite,
                     resolved: true,
@@ -490,7 +490,7 @@ fn favorite_cell(
         } else {
             ComponentsKey::TrackFavoriteLabel
         }))
-        .on_press(move || crate::bridge::menus::track::set_favorite(model, id.clone(), !favorite))
+        .on_press(move || riff_gui_bridge::menus::track::set_favorite(model, id.clone(), !favorite))
         .test_id("duplicate-copy-favorite")
         .child(icon(
             if favorite {

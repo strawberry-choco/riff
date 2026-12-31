@@ -40,7 +40,7 @@ use riff_backend::domain::{
     Continuation, PlaybackCommand, PlaybackPosition, PlaybackQueue, PlaybackState, Playlist,
     PlaylistId, SmartPlaylistKind, Track, TrackId, Trigger,
 };
-use riff_gui::bridge::{UiModel, install};
+use riff_gui_bridge::{UiModel, install};
 use riff_gui_theme::type_roles::TypeRole;
 
 use riff_backend::app::MutexExt;
@@ -356,7 +356,7 @@ fn probe_full(
             button()
                 .test_id("toast-push")
                 .on_press(move || {
-                    riff_gui::bridge::toasts::push(
+                    riff_gui_bridge::toasts::push(
                         state,
                         riff_backend::app::events::NoticeSeverity::Error,
                         "Playback error",
@@ -1737,10 +1737,16 @@ fn the_shell_restores_the_persisted_frame_at_launch() {
 // --- The N6 list and inspector probes ---------------------------------------
 
 use riff_backend::app::traits::{DecodedCover, RequestedSize};
-use riff_gui::bridge::rows::{row_of, track_row_of};
 use riff_gui::screens::library::list::{PREFETCH_LOOKAHEAD, PREFETCH_LOOKBACK};
-use riff_gui::shell::Focus;
+use riff_gui_bridge::rows::{RowFocus, row_of, track_row_of};
 use riff_gui_components::track_row::{RowMode, TrackRowView};
+
+/// The row-focus predicate the probes hand the row builder: a production
+/// listing gets the shell's `Focus` mapped onto its slot; these probes draw
+/// rows outside the traversal, so no row is ever focused.
+fn outside_traversal() -> RowFocus {
+    std::sync::Arc::new(|_| false)
+}
 
 /// How many rows the list probe's store carries: enough that scrolling
 /// recycles every visible cell several times over, small enough that a
@@ -2150,9 +2156,8 @@ pub(crate) fn MissingRowProbeApp() -> impl IntoElement {
         model,
         state,
         RowMode::Library,
-        0,
         facts,
-        Focus::OFF,
+        outside_traversal(),
         None,
     ))
 }
@@ -2190,9 +2195,8 @@ pub(crate) fn RowModesProbeApp() -> impl IntoElement {
             model,
             state,
             mode,
-            0,
             move || facts.clone(),
-            Focus::OFF,
+            outside_traversal(),
             None,
         )
     };
@@ -2297,18 +2301,16 @@ pub(crate) fn OfflineRowProbeApp() -> impl IntoElement {
             model,
             state,
             RowMode::Library,
-            0,
             offline_facts,
-            Focus::OFF,
+            outside_traversal(),
             None,
         )))
         .child(view().test_id("available-row").child(row_of(
             model,
             state,
             RowMode::Library,
-            0,
             available_facts,
-            Focus::OFF,
+            outside_traversal(),
             None,
         )))
 }
@@ -2769,7 +2771,7 @@ pub(crate) fn DriveApp() -> impl IntoElement {
     let (rt, lifecycle) = riff_backend::composition::AppRuntime::spawn(&store_path)
         .expect("the fixture store spawns");
     let model = stored(UiModel::new(rt, Some(lifecycle)));
-    riff_gui::bridge::install(model);
+    riff_gui_bridge::install(model);
     riff_gui::shell::install(model)
 }
 

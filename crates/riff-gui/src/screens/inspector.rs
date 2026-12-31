@@ -38,23 +38,22 @@
 
 use nsh_core::prelude::*;
 use riff_backend::app::fidelity_pass::FidelityCommand;
-use riff_backend::app::state::{BrowserSelection, ViewMode};
+use riff_backend::app::state::BrowserSelection;
 use riff_backend::app::views::{SessionViews, TrackFidelityRead};
 use riff_backend::domain::messages::{CommonKey, Key, ShellKey};
 use riff_backend::domain::{Track, TrackId};
 use std::time::SystemTime;
 
-use crate::bridge::UiModel;
-use crate::bridge::state::UiState;
 use crate::screens::fidelity_shared::{
     self, FidelityRow, FidelityRowId, FidelityRowIds, FindingState, FlagsView, channel_word,
     flags_for, format_sample_rate, rows_for,
 };
 use crate::shell::{Focus, Slot};
+use riff_gui_bridge::UiModel;
+use riff_gui_bridge::state::UiState;
 use riff_gui_model::i18n::{tr, tr_args, tr_plural};
 use riff_gui_model::{
-    LeftTab, RightTab, TAG_FIELDS, TagDraft, TagEditTarget, album_word, render_text_or_key,
-    track_word,
+    RightTab, TAG_FIELDS, TagDraft, TagEditTarget, album_word, render_text_or_key, track_word,
 };
 use riff_gui_theme::icons::{Icon, icon};
 use riff_gui_theme::motion::MotionWash;
@@ -365,7 +364,7 @@ pub(crate) fn activate_right_tab(model: Stored<UiModel>, state: UiState, tab: Ri
         state.properties_open.set(true);
     }
     if leaving_fidelity {
-        crate::bridge::fidelity::drop_visuals(model, state);
+        riff_gui_bridge::fidelity::drop_visuals(model, state);
     }
     crate::shell::tool_tabs::persist_layout(model, state);
 }
@@ -399,7 +398,7 @@ pub(crate) fn toggle_properties(model: Stored<UiModel>, state: UiState) {
     }
     state.right_tab.set(RightTab::Properties);
     state.properties_open.set(true);
-    crate::bridge::fidelity::drop_visuals(model, state);
+    riff_gui_bridge::fidelity::drop_visuals(model, state);
     crate::shell::tool_tabs::persist_layout(model, state);
 }
 
@@ -412,7 +411,7 @@ pub(crate) fn open(model: Stored<UiModel>, state: UiState) {
     let open = state.properties_open.get_untracked();
     if !showing_properties || !open {
         if !showing_properties {
-            crate::bridge::fidelity::drop_visuals(model, state);
+            riff_gui_bridge::fidelity::drop_visuals(model, state);
         }
         state.right_tab.set(RightTab::Properties);
         state.properties_open.set(true);
@@ -425,25 +424,11 @@ pub(crate) fn open(model: Stored<UiModel>, state: UiState) {
 /// stage. Settings, Now Playing and the Smart Playlist editor always show
 /// their placeholder.
 pub(crate) fn supports_right_pane(state: UiState) -> bool {
-    supports_right_pane_state(
+    riff_gui_bridge::fidelity::supports_right_pane_state(
         state.smart_editing.get(),
         state.nav.get().view_mode,
         state.left_tab.get(),
     )
-}
-
-/// [`supports_right_pane`]'s rule over untracked reads, for the pump's
-/// per-tick reconciliation (a pump tick subscribes to nothing).
-pub(crate) fn supports_right_pane_untracked(state: UiState) -> bool {
-    supports_right_pane_state(
-        state.smart_editing.get_untracked(),
-        state.nav.get_untracked().view_mode,
-        state.left_tab.get_untracked(),
-    )
-}
-
-fn supports_right_pane_state(smart_editing: bool, view_mode: ViewMode, left_tab: LeftTab) -> bool {
-    !smart_editing && view_mode == ViewMode::Library && left_tab != LeftTab::Settings
 }
 
 /// The column: the header strip over the scrolling readout. The body keeps
@@ -592,7 +577,7 @@ pub(crate) fn close(model: Stored<UiModel>, state: UiState) {
     tag_editor::cancel(model);
     if state.properties_open.get_untracked() {
         state.properties_open.set(false);
-        crate::bridge::fidelity::drop_visuals(model, state);
+        riff_gui_bridge::fidelity::drop_visuals(model, state);
         crate::shell::tool_tabs::persist_layout(model, state);
     }
 }
@@ -740,7 +725,7 @@ fn readout_view(model: Stored<UiModel>, state: UiState, readout: Readout) -> imp
             state.palette,
             move || art.clone().map_or_else(String::new, |id| id.0),
             riff_gui_model::COVER_CARD,
-            crate::bridge::covers::cover_lookup(model, state.covers),
+            riff_gui_bridge::covers::cover_lookup(model, state.covers),
         ));
     let cover: AnyElement = if has_cover {
         tab_ring(
@@ -1548,7 +1533,7 @@ fn cover_popup_body(
                         palette,
                         move || identity.clone(),
                         riff_gui_model::COVER_HERO,
-                        crate::bridge::covers::cover_lookup(model, state.covers),
+                        riff_gui_bridge::covers::cover_lookup(model, state.covers),
                     )),
             )
             .into_element(),

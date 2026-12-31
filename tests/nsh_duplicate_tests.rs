@@ -35,7 +35,7 @@ use riff_backend::app::store::{
 use riff_backend::app::transport::ChannelTransport;
 use riff_backend::app::views::SessionViews;
 use riff_backend::domain::{PlaybackCommand, Track, TrackId};
-use riff_gui::bridge::{UiModel, install};
+use riff_gui_bridge::{UiModel, install};
 
 use crate::mocks::{
     MockLibraryMutationStore, MockLibraryQueryStore, MockPlaylistStore, MockSettingsStore,

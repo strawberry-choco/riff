@@ -20,12 +20,12 @@ use riff_backend::app::state::LibrarySection;
 use riff_backend::domain::messages::{DetailMessage, LibraryKey, MenusKey, ModelKey, ShellKey};
 use riff_backend::domain::{PlaylistId, TrackId};
 
-use crate::bridge::UiModel;
-use crate::bridge::menus::track::{self, TrackMenuSubject};
-use crate::bridge::rows::{row_of, select_track, track_row_of};
-use crate::bridge::state::UiState;
 use crate::shell::sidebar::{self, SidebarTarget};
 use crate::shell::{Focus, Slot};
+use riff_gui_bridge::UiModel;
+use riff_gui_bridge::menus::track::{self, TrackMenuSubject};
+use riff_gui_bridge::rows::{row_of, select_track, track_row_of};
+use riff_gui_bridge::state::UiState;
 use riff_gui_components::button::{self, Density, Weight};
 use riff_gui_components::empty_state;
 use riff_gui_components::track_row::{RowMode, TrackRowView, sequence_cell};
@@ -128,7 +128,7 @@ fn header(model: Stored<UiModel>, state: UiState) -> AnyElement {
             tr(LibraryKey::PlayPlaylist),
             tr(ShellKey::ActionPlay),
             empty,
-            move || crate::bridge::menus::play_batch(model, valid_ids(&play_detail)),
+            move || riff_gui_bridge::menus::play_batch(model, valid_ids(&play_detail)),
         ))
         .child(header_action(
             palette,
@@ -136,7 +136,7 @@ fn header(model: Stored<UiModel>, state: UiState) -> AnyElement {
             tr(LibraryKey::ShufflePlaylist),
             tr(MenusKey::ItemShuffle),
             empty,
-            move || crate::bridge::menus::shuffle_batch(model, valid_ids(&shuffle_detail)),
+            move || riff_gui_bridge::menus::shuffle_batch(model, valid_ids(&shuffle_detail)),
         ))
         .child(icon_action(
             palette,
@@ -495,9 +495,8 @@ fn resolved_row(
         // A playlist is its order: the row's place in the list leads it, and
         // the art and the artist say what the entry is.
         RowMode::Playlist,
-        0,
         view_facts,
-        focus,
+        focus.row_focus(0),
         Some(playlist),
     )
 }
@@ -720,7 +719,7 @@ pub fn reorder(model: Stored<UiModel>, playlist: PlaylistId, from: usize, to: us
     let outcome = model.with(|m| m.rt.playlists.reorder_playlist_entries(&playlist, &ids));
     if let Err(e) = outcome {
         tracing::warn!("Failed to reorder the playlist: {e}");
-        crate::bridge::toasts::push(
+        riff_gui_bridge::toasts::push(
             state,
             NoticeSeverity::Error,
             tr(MenusKey::ToastPlaylistTitle),

@@ -48,6 +48,7 @@ members = [
     "crates/riff-gui-theme",
     "crates/riff-gui-components",
     "crates/riff-gui-model",
+    "crates/riff-gui-bridge",
     "crates/riff-cli",
     "crates/riff-gui",
     "tests",

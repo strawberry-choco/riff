@@ -4,9 +4,9 @@
 
 use nsh_core::prelude::*;
 
-use crate::bridge::UiModel;
-use crate::bridge::state::{RailDrag, UiState};
 use crate::shell::{Focus, Slot};
+use riff_gui_bridge::UiModel;
+use riff_gui_bridge::state::{RailDrag, UiState};
 use riff_gui_model::LeftTab;
 use riff_gui_theme::Palette;
 use riff_gui_theme::tokens;

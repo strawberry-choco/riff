@@ -20,15 +20,14 @@
 //! palette, tokens, fonts and icons ported from
 //! `crates/riff-gui-theme/src/theme.rs`, and `theme.json`'s `cssVars` maps
 //! restyle the `nsh_base` defaults. N3 adds
-//! the `riff-backend` edge: [`bridge`] owns the `AppRuntime` from the
-//! Composition Root and the [`model`] view vocabulary, and the pump in
-//! [`bridge::pump`] is the app's one signal writer. N4 adds the [`shell`]:
-//! the titlebar/sidebar/player-bar chrome over the signals and the
-//! transport, the keyboard map, and the window-geometry loop through the
-//! settings store.
+//! the `riff-backend` edge: the `riff-gui-bridge` crate owns the `AppRuntime`
+//! from the Composition Root and the `riff-gui-model` view vocabulary, and
+//! the pump in [`riff_gui_bridge::pump`] is the app's one signal writer. N4
+//! adds the [`shell`]: the titlebar/sidebar/player-bar chrome over the
+//! signals and the transport, the keyboard map, and the window-geometry loop
+//! through the settings store.
 
 mod app;
-pub mod bridge;
 pub mod components;
 pub use platform::dev_env;
 mod intent_registry;
@@ -36,7 +35,7 @@ pub mod platform;
 pub mod screens;
 pub mod shell;
 
-pub use app::App;
+pub use app::{App, AppProps};
 use nsh_core::prelude::*;
 
 /// The Application Store the one-shot console front end works against when a

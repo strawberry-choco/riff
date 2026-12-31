@@ -19,11 +19,11 @@ use riff_backend::app::MutexExt;
 use riff_backend::app::state::{PlaybackState, ViewMode};
 use riff_backend::domain::{Track, TrackId};
 
-use crate::bridge::UiModel;
-use crate::bridge::intent;
-use crate::bridge::menus::track::{self, TrackMenuSubject};
-use crate::bridge::state::{FolderTarget, UiState};
 use crate::screens::library::list::{self, Listing};
+use riff_gui_bridge::UiModel;
+use riff_gui_bridge::intent;
+use riff_gui_bridge::menus::track::{self, TrackMenuSubject};
+use riff_gui_bridge::state::{FolderTarget, UiState};
 use riff_gui_model::intent::TrackMenuIntent;
 use riff_gui_model::{LeftTab, PlaybackView, StageKind};
 
@@ -48,13 +48,13 @@ pub(crate) fn chrome(model: Stored<UiModel>, state: UiState, slot: ChromeSlot, s
             m.rt.ui_transport
                 .toggle_repeat(&mut m.rt.playback.lock_or_recover());
         }),
-        ChromeSlot::Queue => crate::bridge::runtime::toggle_queue_open(model, state),
+        ChromeSlot::Queue => riff_gui_bridge::runtime::toggle_queue_open(model, state),
         ChromeSlot::Mute => model.with(|m| {
             m.rt.ui_transport
                 .toggle_mute(&mut m.rt.playback.lock_or_recover());
         }),
         ChromeSlot::Shortcuts => super::sheet::open(state),
-        ChromeSlot::Toast => crate::bridge::toasts::dismiss_newest(state),
+        ChromeSlot::Toast => riff_gui_bridge::toasts::dismiss_newest(state),
     }
 }
 
@@ -226,7 +226,7 @@ pub(crate) fn row(
         // The drill's nav write is a stage switch: name the column it opened
         // in the one-shot request so the cursor follows it instead of
         // clearing. The next normalize pass clamps it if the column is empty.
-        let target = Slot::Stage {
+        let target = riff_gui_bridge::state::FocusRequest::Stage {
             column: column + 1,
             row: 0,
         };
@@ -242,7 +242,7 @@ pub(crate) fn row(
             if after == nav {
                 // The row was already the path's selection, so no nav write
                 // will run the normalize effect; move the cursor here.
-                focus.set(Some(target));
+                focus.set(Some(crate::shell::slot_of_request(target)));
             } else {
                 state.focus_request.set(Some(target));
             }
@@ -344,7 +344,7 @@ pub(crate) fn track_verb(model: Stored<UiModel>, track: &Track, verb: RowVerb) {
     let state = model.with(|m| m.signals());
     match verb {
         RowVerb::Activate => {
-            crate::bridge::rows::select_track(model, track.id.clone());
+            riff_gui_bridge::rows::select_track(model, track.id.clone());
         }
         RowVerb::Play => intent::apply(model, state, &TrackMenuIntent::Play(track.id.clone())),
         RowVerb::PlayNext => {
@@ -366,7 +366,7 @@ pub(crate) fn track_verb(model: Stored<UiModel>, track: &Track, verb: RowVerb) {
         RowVerb::Menu => {
             // The menu's press selects first; the keyboard verb mirrors that
             // order so the menu's own items act on the row it names.
-            crate::bridge::rows::select_track(model, track.id.clone());
+            riff_gui_bridge::rows::select_track(model, track.id.clone());
             let subject = TrackMenuSubject {
                 id: track.id.clone(),
                 favorite: track.favorite,

@@ -24,12 +24,12 @@ use riff_backend::domain::Track;
 use riff_backend::domain::messages::LibraryKey;
 use std::sync::Arc;
 
-use crate::bridge::UiModel;
-use crate::bridge::rows::{row_of, track_row_of};
-use crate::bridge::state::UiState;
 use crate::components::loading;
 use crate::screens::library::search;
 use crate::shell::Focus;
+use riff_gui_bridge::UiModel;
+use riff_gui_bridge::rows::{row_of, track_row_of};
+use riff_gui_bridge::state::UiState;
 use riff_gui_components::track_row::{RowMode, TrackRowView};
 use riff_gui_model::StageKind;
 use riff_gui_theme::icons::Icon;
@@ -90,7 +90,7 @@ pub fn stage(
     crate::screens::library::browse::stage_shell_with_header(
         state.palette,
         Some(
-            crate::bridge::sort::track_header(model, state, Listing::Flat.row_mode())
+            riff_gui_bridge::sort::track_header(model, state, Listing::Flat.row_mode())
                 .into_element(),
         ),
         listing,
@@ -189,7 +189,7 @@ pub(crate) fn track_listing(
                 let _ = revision.get();
                 facts_of(model, at.index(), kind)
             };
-            row_of(model, state, mode, column, facts, focus, None)
+            row_of(model, state, mode, facts, focus.row_focus(column), None)
         },
     )
     .estimated_item_size(px(tokens::ROW_H))

@@ -23,8 +23,8 @@ use nsh_core::Checked;
 use nsh_core::prelude::*;
 use riff_backend::domain::messages::{Key, SettingsKey};
 
-use crate::bridge::UiModel;
-use crate::bridge::state::UiState;
+use riff_gui_bridge::UiModel;
+use riff_gui_bridge::state::UiState;
 use riff_gui_components::button::{Density, Weight};
 use riff_gui_model::i18n::tr;
 use riff_gui_model::{LeftTab, SettingsPage};
@@ -153,7 +153,7 @@ pub fn open_keyboard(model: Stored<UiModel>, state: UiState) {
     if crate::shell::tool_tabs::open_settings(model, state, None) {
         state
             .focus_request
-            .set(Some(crate::shell::Slot::Sidebar(0)));
+            .set(Some(riff_gui_bridge::state::FocusRequest::Sidebar(0)));
     }
 }
 

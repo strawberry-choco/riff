@@ -6,8 +6,8 @@
 use nsh_core::prelude::*;
 use riff_backend::domain::messages::LibraryKey;
 
-use crate::bridge::UiModel;
-use crate::bridge::state::UiState;
+use riff_gui_bridge::UiModel;
+use riff_gui_bridge::state::UiState;
 use riff_gui_theme::tokens;
 
 pub mod browse;
@@ -31,7 +31,7 @@ pub(crate) fn add_music_folder(model: Stored<UiModel>, state: UiState) -> AnyEle
         "empty-add-music-folder",
         LibraryKey::AddMusicFolder,
         move || {
-            crate::bridge::intent::apply(
+            riff_gui_bridge::intent::apply(
                 model,
                 state,
                 &riff_gui_model::intent::TrackMenuIntent::PickFolders,

@@ -24,10 +24,10 @@ use riff_backend::app::MutexExt;
 use riff_backend::domain::Track;
 use riff_backend::domain::messages::LibraryKey;
 
-use crate::bridge::UiModel;
-use crate::bridge::rows::{row_of, track_row_of};
-use crate::bridge::state::{FolderTarget, UiState};
 use crate::shell::{Dir, Focus, Slot};
+use riff_gui_bridge::UiModel;
+use riff_gui_bridge::rows::{row_of, track_row_of};
+use riff_gui_bridge::state::{FolderTarget, UiState};
 use riff_gui_components::empty_state;
 use riff_gui_components::track_row::RowMode;
 use riff_gui_model::i18n::tr;
@@ -376,18 +376,18 @@ fn folder_row(
         .on_press(move |event: &PressEvent| {
             if event.clicks == 2 {
                 let ids = model.with(|m| {
-                    crate::bridge::menus::CollectionTarget::Folder(press_path.clone())
+                    riff_gui_bridge::menus::CollectionTarget::Folder(press_path.clone())
                         .track_ids(&mut m.rt.session_views)
                 });
-                crate::bridge::menus::play_batch(model, ids);
+                riff_gui_bridge::menus::play_batch(model, ids);
             } else {
                 toggle_folder(model, press_path.clone());
             }
         })
         .on_context_menu(move |event: &ContextMenuEvent| {
-            crate::bridge::menus::collection::open_collection_menu(
+            riff_gui_bridge::menus::collection::open_collection_menu(
                 model,
-                crate::bridge::menus::CollectionTarget::Folder(menu_path.clone()),
+                riff_gui_bridge::menus::CollectionTarget::Folder(menu_path.clone()),
                 event.page_position,
             );
         })
@@ -422,7 +422,7 @@ fn folder_row(
 /// egui tree row's `art_slot`. The art fills the square (cropping rather than
 /// letterboxing) the way the egui painter's `Fit::Fill` drew it.
 ///
-/// The identity is the directory's path — the same key [`crate::bridge::covers::CoverCache::want_folder`]
+/// The identity is the directory's path — the same key [`riff_gui_bridge::covers::CoverCache::want_folder`]
 /// requested and the cover worker answers under — so the row and the request
 /// name one subject. The lookup reads the covers revision beside it so an
 /// arrival repaints the row that asked (P0 correction 21), and a directory
@@ -500,9 +500,8 @@ fn folder_track_row(
         // A folder is a way of seeing the collection: its rows keep the
         // collection's columns.
         RowMode::Library,
-        0,
         move || track_row_of(model, track.as_ref(), index),
-        focus,
+        focus.row_focus(0),
         None,
     ))
 }

@@ -24,9 +24,9 @@ use riff_backend::app::state::ViewMode;
 use riff_backend::app::views::{DuplicateScope, DuplicateScopedView};
 use riff_backend::domain::messages::LibraryKey;
 
-use crate::bridge::UiModel;
-use crate::bridge::state::UiState;
 use crate::shell::Focus;
+use riff_gui_bridge::UiModel;
+use riff_gui_bridge::state::UiState;
 use riff_gui_model::{DuplicateSort, DuplicateView, LeftTab};
 
 pub use pass::coverage_line;

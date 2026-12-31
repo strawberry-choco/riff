@@ -17,8 +17,8 @@ use riff_backend::app::state::{RepeatMode, ViewMode};
 use riff_backend::domain::Track;
 use riff_backend::domain::messages::ShellKey;
 
-use crate::bridge::UiModel;
-use crate::bridge::state::UiState;
+use riff_gui_bridge::UiModel;
+use riff_gui_bridge::state::UiState;
 use riff_gui_components::cover::{self, Placeholder};
 use riff_gui_components::track_row::text_tooltip;
 use riff_gui_model::COVER_THUMB;
@@ -153,7 +153,7 @@ fn info(
                             .map_or_else(String::new, |track| track.id.0.clone())
                     },
                     COVER_THUMB,
-                    crate::bridge::covers::cover_lookup(model, state.covers),
+                    riff_gui_bridge::covers::cover_lookup(model, state.covers),
                     Placeholder::Gradient {
                         radius: tokens::RADIUS_MD,
                     },

@@ -28,9 +28,9 @@ use riff_backend::domain::field_catalog::{ValueWidget, spec};
 use riff_backend::domain::messages::{Key, LibraryKey, ModelKey, ShellKey, SmartKey};
 use riff_backend::domain::{CivilDateTime, Combine, Comparison, MatchableField, RuleValue};
 
-use crate::bridge::UiModel;
-use crate::bridge::state::UiState;
 use crate::components::{POPUP_CLASS, POPUP_LIST_CLASS};
+use riff_gui_bridge::UiModel;
+use riff_gui_bridge::state::UiState;
 use riff_gui_components::button::{self, Density, Weight};
 use riff_gui_model::date_picker as dates;
 use riff_gui_model::i18n::{error_text, tr, tr_plural};

@@ -19,8 +19,8 @@ use riff_backend::app::MutexExt;
 use riff_backend::app::state::{BrowseMode, ViewMode};
 use riff_backend::domain::messages::ShellKey;
 
-use crate::bridge::UiModel;
-use crate::bridge::state::UiState;
+use riff_gui_bridge::UiModel;
+use riff_gui_bridge::state::UiState;
 use riff_gui_model::i18n::tr;
 use riff_gui_model::{LeftTab, LibraryMemory, OpenedList, SmartListSelection};
 use riff_gui_theme::Palette;
@@ -387,7 +387,9 @@ pub(crate) fn activate_at(model: Stored<UiModel>, state: UiState, at: usize) {
         && state.left_pane_open.get_untracked()
         && (before != LeftTab::Settings || !was_open)
     {
-        state.focus_request.set(Some(Slot::Sidebar(0)));
+        state
+            .focus_request
+            .set(Some(riff_gui_bridge::state::FocusRequest::Sidebar(0)));
     }
 }
 
@@ -798,5 +800,23 @@ pub(crate) fn install(model: Stored<UiModel>) {
     effect(move || {
         let _ = state.duplicates.get();
         crate::screens::duplicate_tracks::refresh_order(state);
+    });
+    // The view-mode choreography: the bridge publishes the view-mode change
+    // it already publishes (the nav signal's `view_mode`) and this effect is
+    // the composition's reaction to it — the same one the tab-switch handlers
+    // run. A view-mode move closes the Smart Playlist editor, and landing
+    // back on Library while the Duplicates tab is active refreshes the
+    // Duplicate Tracks projection. The last seen mode is tracked beside the
+    // signal so the effect runs only on a real move.
+    let last_view_mode = stored(None::<ViewMode>);
+    effect(move || {
+        let mode = state.nav.get().view_mode;
+        if last_view_mode.replace(Some(mode)) == Some(mode) {
+            return;
+        }
+        crate::screens::smart_playlists::editor::close(state);
+        if mode == ViewMode::Library && state.left_tab.get_untracked() == LeftTab::Duplicates {
+            crate::screens::duplicate_tracks::refresh_projection(model, state);
+        }
     });
 }

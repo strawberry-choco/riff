@@ -16,8 +16,8 @@ use riff_backend::app::state::{BrowseMode, LibrarySection, LibrarySession, ViewM
 use riff_backend::domain::messages::{Key, ModelKey, ShellKey};
 use riff_backend::domain::{PlaylistId, SmartPlaylistKind};
 
-use crate::bridge::UiModel;
-use crate::bridge::state::UiState;
+use riff_gui_bridge::UiModel;
+use riff_gui_bridge::state::UiState;
 use riff_gui_model::i18n::{error_text, tr};
 use riff_gui_model::{
     CustomListRow, LeftTab, LibraryMemory, OpenedList, SettingsPage, SidebarView,

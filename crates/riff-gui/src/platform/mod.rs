@@ -15,7 +15,7 @@ use nsh_core::prelude::*;
 #[cfg(any(target_os = "windows", target_os = "macos"))]
 use std::path::PathBuf;
 
-use crate::bridge::UiModel;
+use riff_gui_bridge::UiModel;
 
 /// The window icon while the app runs from its source tree: the packaged
 /// app carries its own (`nsh package` writes the executable's `.ico` on

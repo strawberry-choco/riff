@@ -20,9 +20,9 @@ use riff_backend::app::state::{BrowseMode, LibrarySection, ViewMode};
 use riff_backend::domain::messages::ShellKey;
 use riff_backend::domain::{PlaylistId, SmartPlaylistKind};
 
-use crate::bridge::UiModel;
-use crate::bridge::state::UiState;
 use crate::screens::library::folders;
+use riff_gui_bridge::UiModel;
+use riff_gui_bridge::state::UiState;
 #[cfg(debug_assertions)]
 use riff_gui_model::SettingsPage;
 use riff_gui_model::i18n::tr;
@@ -418,6 +418,7 @@ fn normalize_focus(state: UiState, position: Signal<Option<super::Slot>>) {
         // and every other nav change keeps the ordinary clear.
         if let Some(requested) = state.focus_request.get_untracked() {
             state.focus_request.set(None);
+            let requested = super::slot_of_request(requested);
             if Some(requested) != at {
                 position.set(Some(requested));
             }
@@ -600,7 +601,7 @@ fn keyboard(
             return;
         }
         if !state.queue_open.get_untracked() {
-            crate::bridge::runtime::toggle_queue_open(model, state);
+            riff_gui_bridge::runtime::toggle_queue_open(model, state);
         }
         focus.set(Some(super::Slot::Queue(0)));
         anchor.focus();
@@ -691,12 +692,12 @@ fn keyboard(
     });
     on_key("ctrl+up", move |_| {
         if !sheet_covers(state) {
-            crate::bridge::runtime::nudge_volume(model, 0.05);
+            riff_gui_bridge::runtime::nudge_volume(model, 0.05);
         }
     });
     on_key("ctrl+down", move |_| {
         if !sheet_covers(state) {
-            crate::bridge::runtime::nudge_volume(model, -0.05);
+            riff_gui_bridge::runtime::nudge_volume(model, -0.05);
         }
     });
     on_key("m", move |_| {
@@ -867,7 +868,7 @@ fn debug_toggle_now_playing(model: Stored<UiModel>, state: UiState, _: ElementRe
 
 #[cfg(debug_assertions)]
 fn toggle_queue(model: Stored<UiModel>, state: UiState, _: ElementRef) {
-    crate::bridge::runtime::toggle_queue_open(model, state);
+    riff_gui_bridge::runtime::toggle_queue_open(model, state);
 }
 
 #[cfg(debug_assertions)]

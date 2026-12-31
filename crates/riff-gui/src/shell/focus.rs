@@ -10,7 +10,7 @@
 
 use riff_backend::app::state::{BrowseMode, ViewMode};
 
-use crate::bridge::state::UiState;
+use riff_gui_bridge::state::UiState;
 use riff_gui_model::{LeftTab, NavView, OpenedList, RightTab, stage_plan_parts};
 
 use super::sidebar;

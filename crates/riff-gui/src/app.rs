@@ -13,21 +13,37 @@
 
 use nsh_core::prelude::*;
 
-use crate::bridge::{UiModel, install, runtime::spawn_runtime};
+use riff_gui_bridge::{UiModel, install, runtime::spawn_runtime};
 use riff_gui_model::AppearanceMode;
 use riff_gui_theme::Palette;
+
+/// The props of the app root: the Application Store path the binary resolved
+/// once.
+///
+/// The runtime spawn takes the path as a parameter, so the bridge never
+/// reaches back into the app crate for the store-location rules. `None`
+/// resolves them with the app's own rules — the registry's TSX entry and a
+/// `Root::of::<App>()` caller that names no path keep working through
+/// `Default`.
+#[derive(Clone, PartialEq, nsh_core::element::Props)]
+pub struct AppProps {
+    /// The Application Store path the binary resolved, or `None` for the
+    /// app's own store-location rules.
+    pub store_path: Option<String>,
+}
 
 /// The app's root: the bridge model on the engine thread, and the shell
 /// over it.
 #[component]
-pub fn App() -> impl IntoElement {
+pub fn App(props: AppProps) -> impl IntoElement {
+    let store_path = props.store_path.clone();
     nsh_core::element::desktop::window()
         .id("main")
-        .content(app_body)
+        .content(move || app_body().store_path(store_path.clone()))
 }
 
 #[component]
-fn AppBody() -> impl IntoElement {
+fn AppBody(props: AppProps) -> impl IntoElement {
     // The vendored IBM Plex Sans set registers before the first frame, from
     // bytes compiled in (see `riff_gui_theme::fonts` for why not the
     // `asset:/` path).
@@ -36,7 +52,19 @@ fn AppBody() -> impl IntoElement {
     // The bridge: spawn the runtime over the Application Store, move it into
     // the engine-thread model, and start the pump (the one signal writer).
     // A store failure is fatal: `spawn_runtime` logs and exits non-zero.
-    let (rt, lifecycle) = spawn_runtime();
+    // The path is the binary's resolved one when it passed one, else the
+    // app's own store-location rules.
+    let store_path = match props.store_path.as_deref() {
+        Some(path) => std::path::PathBuf::from(path),
+        None => match crate::store_path() {
+            Ok(path) => path,
+            Err(e) => {
+                tracing::error!("Fatal: cannot resolve the Application Store path: {e}");
+                std::process::exit(1);
+            }
+        },
+    };
+    let (rt, lifecycle) = spawn_runtime(&store_path);
     let model = stored(UiModel::new(rt, Some(lifecycle)));
     install(model);
 

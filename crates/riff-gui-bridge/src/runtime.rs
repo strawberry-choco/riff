@@ -16,10 +16,10 @@ use riff_backend::composition::{AppRuntime, RuntimeLifecycle};
 use riff_backend::domain::Track;
 use std::sync::Arc;
 
-use crate::bridge::covers::CoverCache;
-use crate::bridge::fidelity::{FidelityAnalysisQueue, FidelityVisuals};
-use crate::bridge::pump::PumpCache;
-use crate::bridge::state::UiState;
+use crate::covers::CoverCache;
+use crate::fidelity::{FidelityAnalysisQueue, FidelityVisuals};
+use crate::pump::PumpCache;
+use crate::state::UiState;
 use riff_gui_model::{
     CoverViews, LeftTab, ListWindow, OpenedList, PlaylistRow, RightTab, ScrollMemory,
     SmartListSelection,
@@ -31,7 +31,7 @@ use riff_gui_model::{
 /// (P0 correction 20).
 pub struct UiModel {
     /// The composed application, moved in from `AppRuntime::spawn`.
-    pub(crate) rt: AppRuntime,
+    pub rt: AppRuntime,
     /// The worker threads' levers, kept so a future quit path can
     /// `shutdown()` explicitly (it has no `Drop`). `None` for a mock runtime
     /// (the headless bridge tests compose one from mock ports, whose engine
@@ -39,39 +39,39 @@ pub struct UiModel {
     /// the process lifetime currently bounds the workers, exactly as the
     /// spike's did.
     #[allow(dead_code)]
-    pub(crate) lifecycle: Option<RuntimeLifecycle>,
+    pub lifecycle: Option<RuntimeLifecycle>,
     /// The signals. Written on the engine thread only: the pump at runtime,
     /// the debug fixture and readout controls in debug builds.
-    pub(crate) state: UiState,
+    pub state: UiState,
     /// The covers decision half: what is wanted, in flight, arrived.
-    pub(crate) covers: CoverCache,
+    pub covers: CoverCache,
     /// The covers View half: the pixels, bounded (N6's eviction policy,
     /// P0 corrections 10 and 24).
-    pub(crate) cover_views: CoverViews,
+    pub cover_views: CoverViews,
     /// The Fidelity pane's one held spectrogram grid and RGBA frame,
     /// dropped on fold, tab leave, replacement or Track change. Never part
     /// of the cover cache or its byte budget.
-    pub(crate) fidelity_visuals: FidelityVisuals,
+    pub fidelity_visuals: FidelityVisuals,
     /// The submitted targeted analyses, matched FIFO to worker reports and
     /// row landings so an earlier Track never settles a later Track.
-    pub(crate) fidelity_pending: FidelityAnalysisQueue,
+    pub fidelity_pending: FidelityAnalysisQueue,
     /// The list screen's warm row window, filled by the viewability handler
     /// (sequential reads, P0 correction 22) and reset by the pump when the
     /// listing's rows move.
-    pub(crate) list_window: ListWindow,
+    pub list_window: ListWindow,
     /// The track stage's display copy (an album's tracks, genre-scoped in
     /// the Genres section, filtered and sorted) — read once by the pump per
     /// stage build, indexed by the window's refill with no store read.
-    pub(crate) album_rows: Vec<Arc<Track>>,
+    pub album_rows: Vec<Arc<Track>>,
     /// The per-stage scroll memory (the egui contract, stage-keyed).
-    pub(crate) scroll_memory: ScrollMemory,
+    pub scroll_memory: ScrollMemory,
     /// The pump's per-tick comparison cache.
-    pub(crate) pump: PumpCache,
+    pub pump: PumpCache,
     /// The list the stage currently shows, written by the sidebar's selection
     /// handler (and cleared by every other navigation) so the pump can refresh
     /// its detail without reading the nav signal. One slot, because one list
     /// stands open (see [`riff_gui_model::OpenedList`]).
-    pub(crate) open: Option<riff_gui_model::OpenedList>,
+    pub open: Option<riff_gui_model::OpenedList>,
 }
 
 impl UiModel {
@@ -204,11 +204,12 @@ impl UiModel {
 /// view-mode write mutates no store row, so the pump cannot carry it — a
 /// handler that wrote only one side would leave the shell showing one mode
 /// while the session held another.
-pub(crate) fn set_view_mode(model: Stored<UiModel>, state: UiState, mode: ViewMode) {
-    // A view-mode move names the stage's occupant, so it closes the Smart
-    // Playlist editor; the active left tab keeps its own remembered
-    // view and returns when the override clears.
-    crate::screens::smart_playlists::editor::close(state);
+pub fn set_view_mode(model: Stored<UiModel>, state: UiState, mode: ViewMode) {
+    // A view-mode move names the stage's occupant: the bridge publishes the
+    // state change it already publishes (the nav signal's `view_mode`), and
+    // the composition/choreography layer (the shell's tab-state effects)
+    // closes the Smart Playlist editor and refreshes the Duplicate Tracks
+    // projection when the override lands back on Library.
     let nav = state.nav;
     let mut view = nav.get();
     model.with(|m| {
@@ -217,15 +218,12 @@ pub(crate) fn set_view_mode(model: Stored<UiModel>, state: UiState, mode: ViewMo
         riff_gui_model::mirror_view_fields(&library, &mut view);
     });
     nav.set(view);
-    if mode == ViewMode::Library && state.left_tab.get_untracked() == LeftTab::Duplicates {
-        crate::screens::duplicate_tracks::refresh_projection(model, state);
-    }
 }
 
 /// Flip the Up Next panel, written on both sides for [`set_view_mode`]'s
 /// reason: the session's flag is the durable half, the signal is what repaints
 /// the shell, and a caller that wrote only one would leave them disagreeing.
-pub(crate) fn toggle_queue_open(model: Stored<UiModel>, state: UiState) {
+pub fn toggle_queue_open(model: Stored<UiModel>, state: UiState) {
     let open = state.queue_open;
     let next = model.with(|m| {
         let mut library = m.rt.library.lock_or_recover();
@@ -240,7 +238,7 @@ pub(crate) fn toggle_queue_open(model: Stored<UiModel>, state: UiState) {
 
 /// Nudge the volume by `delta`, clamped to the session's 0..=1 range, through
 /// the transport's `set_volume`.
-pub(crate) fn nudge_volume(model: Stored<UiModel>, delta: f32) {
+pub fn nudge_volume(model: Stored<UiModel>, delta: f32) {
     model.with(|m| {
         let mut session = m.rt.playback.lock_or_recover();
         let next = (session.current_volume + delta).clamp(0.0, 1.0);
@@ -248,19 +246,15 @@ pub(crate) fn nudge_volume(model: Stored<UiModel>, delta: f32) {
     });
 }
 
-/// Spawn the runtime for the app's Application Store. The store path is
-/// resolved once (`crate::store_path`); a store path resolution or
-/// open/migration failure is fatal at startup — logged, and the process
-/// exits non-zero (the plan's "handle the error at startup").
-pub(crate) fn spawn_runtime() -> (AppRuntime, RuntimeLifecycle) {
-    let store_path = match crate::store_path() {
-        Ok(path) => path,
-        Err(e) => {
-            tracing::error!("Fatal: cannot resolve the Application Store path: {e}");
-            std::process::exit(1);
-        }
-    };
-    match AppRuntime::spawn(&store_path) {
+/// Spawn the runtime for the app's Application Store.
+///
+/// The store path is a parameter: the binary resolves it once (the app
+/// crate's store-location rules) and hands it down, so the bridge never
+/// reaches back into the app crate for it. An open/migration failure is
+/// fatal at startup — logged, and the process exits non-zero (the plan's
+/// "handle the error at startup").
+pub fn spawn_runtime(store_path: &std::path::Path) -> (AppRuntime, RuntimeLifecycle) {
+    match AppRuntime::spawn(store_path) {
         Ok(pair) => {
             tracing::info!("Backend runtime spawned over {}", store_path.display());
             pair

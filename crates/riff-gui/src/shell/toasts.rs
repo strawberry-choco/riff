@@ -14,8 +14,8 @@ use riff_backend::app::events::NoticeSeverity;
 use riff_backend::app::state::ViewMode;
 use riff_backend::domain::messages::ShellKey;
 
-use crate::bridge::state::UiState;
-use crate::bridge::toasts::Toast;
+use riff_gui_bridge::state::UiState;
+use riff_gui_bridge::toasts::Toast;
 use riff_gui_model::i18n::tr;
 use riff_gui_theme::Palette;
 use riff_gui_theme::icons::{Icon, icon};
@@ -37,7 +37,7 @@ pub(crate) fn layer(state: UiState, focus: Focus) -> impl IntoElement {
     effect(move || {
         let on_toast = focus.is(Slot::Chrome(ChromeSlot::Toast));
         let newest = state.toasts.get().last().map(|toast| toast.id);
-        crate::bridge::toasts::set_cursor(state, newest.filter(|_| on_toast));
+        riff_gui_bridge::toasts::set_cursor(state, newest.filter(|_| on_toast));
     });
     view()
         .absolute()
@@ -77,13 +77,13 @@ fn toast_card(state: UiState, focus: Focus, toast: ReadSignal<Toast>) -> AnyElem
         .items_center()
         .justify_center()
         .rounded(px(tokens::RADIUS_SM))
-        .on_press(move || crate::bridge::toasts::dismiss(state, id))
+        .on_press(move || riff_gui_bridge::toasts::dismiss(state, id))
         .label(tr(ShellKey::ToastsDismiss))
         .test_id("toast-dismiss")
         .hover_wash()
         .hover(move |s| s.bg(move || palette.get().surface_3))
-        .on_focus(move || crate::bridge::toasts::set_focused(state, id, true))
-        .on_blur(move || crate::bridge::toasts::set_focused(state, id, false))
+        .on_focus(move || riff_gui_bridge::toasts::set_focused(state, id, true))
+        .on_blur(move || riff_gui_bridge::toasts::set_focused(state, id, false))
         .child(icon(Icon::Close, tokens::ICON_INLINE, move || {
             palette.get().ink_2
         }));
@@ -113,8 +113,10 @@ fn toast_card(state: UiState, focus: Focus, toast: ReadSignal<Toast>) -> AnyElem
                 toast.body
             )
         })
-        .on_mouse_enter(move |_: &MouseEvent| crate::bridge::toasts::set_hovered(state, id, true))
-        .on_mouse_leave(move |_: &MouseEvent| crate::bridge::toasts::set_hovered(state, id, false))
+        .on_mouse_enter(move |_: &MouseEvent| riff_gui_bridge::toasts::set_hovered(state, id, true))
+        .on_mouse_leave(move |_: &MouseEvent| {
+            riff_gui_bridge::toasts::set_hovered(state, id, false);
+        })
         .test_id("toast-card")
         .child(icon(
             severity_icon(severity()),

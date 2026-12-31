@@ -20,9 +20,9 @@ use riff_backend::app::state::ViewMode;
 use riff_backend::domain::messages::{LibraryKey, MenusKey, ShellKey};
 use std::rc::Rc;
 
-use crate::bridge::UiModel;
-use crate::bridge::state::UiState;
 use crate::shell::{Focus, Slot};
+use riff_gui_bridge::UiModel;
+use riff_gui_bridge::state::UiState;
 use riff_gui_components::button::{self, Density, Weight};
 use riff_gui_components::track_row::text_tooltip;
 use riff_gui_model::i18n::{tr, tr_plural};
@@ -49,7 +49,7 @@ pub(crate) type QueueRefs = Rc<Vec<ElementRef>>;
 /// pump's own cap, so a row the projection can publish always has a ref.
 pub(crate) fn refs() -> QueueRefs {
     Rc::new(
-        (0..=crate::bridge::pump::UP_NEXT_LIMIT)
+        (0..=riff_gui_bridge::pump::UP_NEXT_LIMIT)
             .map(|_| element_ref())
             .collect(),
     )
@@ -230,7 +230,7 @@ fn clear_confirm_band(model: Stored<UiModel>, state: UiState) -> AnyElement {
             Weight::Secondary,
             Density::Dense,
             move || {
-                crate::bridge::menus::track::clear_upcoming(model);
+                riff_gui_bridge::menus::track::clear_upcoming(model);
                 state.queue_clear_confirm.set(false);
             },
         ))
@@ -517,12 +517,12 @@ fn row_actions<E: nsh_core::element::Accessible + nsh_core::element::Interactive
                     .get(position)
                     .map(|track| track.id.clone())
             {
-                crate::bridge::menus::track::play(model, id);
+                riff_gui_bridge::menus::track::play(model, id);
             }
         })
         .on_context_menu(move |event: &ContextMenuEvent| {
             focus.set(Slot::Queue(queue_row));
-            crate::bridge::menus::track::open_queue_menu(model, position, event.page_position);
+            riff_gui_bridge::menus::track::open_queue_menu(model, position, event.page_position);
         })
 }
 
@@ -537,7 +537,7 @@ fn remove_action(
     palette: Signal<riff_gui_theme::Palette>,
 ) -> impl IntoElement {
     let remove = view()
-        .on_press(move || crate::bridge::menus::track::remove_upcoming(model, position))
+        .on_press(move || riff_gui_bridge::menus::track::remove_upcoming(model, position))
         .test_id("queue-remove")
         .label(tr(MenusKey::ItemRemoveFromQueue))
         .p(px(tokens::SPACE_XS))
@@ -565,6 +565,6 @@ pub(crate) fn dismiss_escape(model: Stored<UiModel>, state: UiState) -> bool {
     if !state.queue_open.get_untracked() {
         return false;
     }
-    crate::bridge::runtime::toggle_queue_open(model, state);
+    riff_gui_bridge::runtime::toggle_queue_open(model, state);
     true
 }

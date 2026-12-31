@@ -20,10 +20,10 @@ use riff_backend::app::events::NoticeSeverity;
 use riff_backend::domain::messages::{DetailMessage, MenusKey};
 use riff_backend::domain::{PlaylistId, TrackId};
 
-use crate::bridge::UiModel;
-use crate::bridge::intent;
-use crate::bridge::rows::select_track;
-use crate::bridge::shortcuts::{ADD_TO_QUEUE, PLAY, PLAY_NEXT, QUEUE_PLAY, REMOVE, Shortcut};
+use crate::UiModel;
+use crate::intent;
+use crate::rows::select_track;
+use crate::shortcuts::{ADD_TO_QUEUE, PLAY, PLAY_NEXT, QUEUE_PLAY, REMOVE, Shortcut};
 use riff_gui_model::i18n::{error_text, tr};
 use riff_gui_model::intent::{QueueRowIntent, TrackMenuIntent};
 
@@ -219,15 +219,15 @@ fn playlist_entry_items(
     );
 }
 
-pub(crate) fn play(model: Stored<UiModel>, id: TrackId) {
+pub fn play(model: Stored<UiModel>, id: TrackId) {
     model.with(|m| m.rt.ui_transport.play(id));
 }
 
-pub(crate) fn play_next(model: Stored<UiModel>, id: TrackId) {
+pub fn play_next(model: Stored<UiModel>, id: TrackId) {
     model.with(|m| m.rt.ui_transport.play_next(id));
 }
 
-pub(crate) fn add_to_queue(model: Stored<UiModel>, id: TrackId) {
+pub fn add_to_queue(model: Stored<UiModel>, id: TrackId) {
     model.with(|m| m.rt.ui_transport.add_to_queue(id));
 }
 
@@ -235,25 +235,25 @@ pub(crate) fn add_to_queue(model: Stored<UiModel>, id: TrackId) {
 /// no current track the whole queue clears (everything is upcoming), which
 /// is the one case the old destructive clear is still reachable — labeled
 /// "Clear queue" by the surface.
-pub(crate) fn clear_upcoming(model: Stored<UiModel>) {
+pub fn clear_upcoming(model: Stored<UiModel>) {
     model.with(|m| m.rt.ui_transport.clear_upcoming());
 }
 
 /// Remove the `position`-th upcoming track (0 = the next to play).
-pub(crate) fn remove_upcoming(model: Stored<UiModel>, position: usize) {
+pub fn remove_upcoming(model: Stored<UiModel>, position: usize) {
     model.with(|m| m.rt.ui_transport.remove_upcoming(position));
 }
 
 /// Move the `position`-th upcoming track (0 = the next to play) to play
 /// next, without duplicating it.
-pub(crate) fn promote_upcoming(model: Stored<UiModel>, position: usize) {
+pub fn promote_upcoming(model: Stored<UiModel>, position: usize) {
     model.with(|m| m.rt.ui_transport.promote_upcoming(position));
 }
 
 /// Open an Up Next row's menu at the context event's page position. The
 /// caller selects the row first; the items read the live window, so Play
 /// now names the track the row shows.
-pub(crate) fn open_queue_menu(model: Stored<UiModel>, position: usize, at: Point<Points>) {
+pub fn open_queue_menu(model: Stored<UiModel>, position: usize, at: Point<Points>) {
     let items = queue_menu_items(model, position);
     drop(popup_menu_at(items, at));
 }
@@ -262,7 +262,7 @@ pub(crate) fn open_queue_menu(model: Stored<UiModel>, position: usize, at: Point
 /// Play now takes the row's track id; the other two address the same
 /// upcoming window position the row does.
 #[must_use]
-pub(crate) fn queue_menu_items(model: Stored<UiModel>, position: usize) -> Vec<MenuItem> {
+pub fn queue_menu_items(model: Stored<UiModel>, position: usize) -> Vec<MenuItem> {
     let mut items = Vec::new();
     let state = model.with(|m| m.state);
     let id = model.with(|m| {
@@ -302,12 +302,12 @@ pub(crate) fn queue_menu_items(model: Stored<UiModel>, position: usize) -> Vec<M
 /// mutation bumps the generation, so the projections and the pump answer
 /// with no caller action). A refusal is a sticky Error toast, the same
 /// surface every other handler failure reports on.
-pub(crate) fn set_favorite(model: Stored<UiModel>, id: TrackId, favorite: bool) {
+pub fn set_favorite(model: Stored<UiModel>, id: TrackId, favorite: bool) {
     let state = model.with(|m| m.signals());
     let outcome = model.with(|m| m.rt.library_mutations.set_track_favorite(&id, favorite));
     if let Err(e) = outcome {
         tracing::warn!("Failed to commit the favorite flag for {}: {e}", id.0);
-        crate::bridge::toasts::push(
+        crate::toasts::push(
             state,
             NoticeSeverity::Error,
             tr(MenusKey::ToastFavoriteTitle),
@@ -316,12 +316,12 @@ pub(crate) fn set_favorite(model: Stored<UiModel>, id: TrackId, favorite: bool) 
     }
 }
 
-pub(crate) fn remove_from_playlist(model: Stored<UiModel>, playlist: PlaylistId, id: TrackId) {
+pub fn remove_from_playlist(model: Stored<UiModel>, playlist: PlaylistId, id: TrackId) {
     let state = model.with(|m| m.signals());
     let outcome = model.with(|m| m.rt.playlists.remove_playlist_entries(&playlist, &id));
     if let Err(e) = outcome {
         tracing::warn!("Failed to remove the track from the playlist: {e}");
-        crate::bridge::toasts::push(
+        crate::toasts::push(
             state,
             NoticeSeverity::Error,
             tr(MenusKey::ToastPlaylistTitle),
@@ -332,7 +332,7 @@ pub(crate) fn remove_from_playlist(model: Stored<UiModel>, playlist: PlaylistId,
 
 /// One targeted `ReplayGain` measurement, submitted through the pass service
 /// (the egui menu's command). The pass writes the measured pair itself.
-pub(crate) fn measure_replaygain(model: Stored<UiModel>, id: TrackId) {
+pub fn measure_replaygain(model: Stored<UiModel>, id: TrackId) {
     model.with(|m| {
         if m.rt.session_views.selected_track(&id).is_some() {
             m.rt.passes

@@ -14,8 +14,8 @@ use riff_backend::app::MutexExt;
 use riff_backend::app::events::NoticeSeverity;
 use riff_backend::domain::messages::{DetailMessage, MenusKey};
 
-use crate::bridge::UiModel;
-use crate::bridge::state::UiState;
+use riff_gui_bridge::UiModel;
+use riff_gui_bridge::state::UiState;
 use riff_gui_model::display_path;
 use riff_gui_model::i18n::{error_text, tr, tr_args, tr_plural};
 
@@ -75,7 +75,7 @@ pub fn accept_paths(model: Stored<UiModel>, state: UiState, candidates: &[PathBu
     }
     if !registered.is_empty() {
         for path in &registered {
-            crate::bridge::toasts::push(
+            riff_gui_bridge::toasts::push(
                 state,
                 NoticeSeverity::Success,
                 tr(MenusKey::ToastFolderAddedTitle),
@@ -92,7 +92,7 @@ pub fn accept_paths(model: Stored<UiModel>, state: UiState, candidates: &[PathBu
         )));
     }
     for refusal in rejections {
-        crate::bridge::toasts::push(
+        riff_gui_bridge::toasts::push(
             state,
             NoticeSeverity::Warning,
             tr(MenusKey::ToastFolderNotAddedTitle),
@@ -116,7 +116,7 @@ pub fn picker_failure_body(error: &dyn std::fmt::Display) -> String {
 /// Report a picker failure: the one Warning toast every platform error
 /// carries, before the typed-path fallback opens.
 pub fn report_picker_failure(state: UiState, error: &dyn std::fmt::Display) {
-    crate::bridge::toasts::push(
+    riff_gui_bridge::toasts::push(
         state,
         NoticeSeverity::Warning,
         tr(MenusKey::ToastPickerFailedTitle),

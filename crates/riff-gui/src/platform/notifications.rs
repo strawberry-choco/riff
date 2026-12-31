@@ -1,7 +1,7 @@
 //! OS notifications for background work, through nsh's notification service.
 //!
 //! This adapter is the sink: it installs itself on the bridge's notification
-//! seam ([`crate::bridge::notifications::install`]) and translates each
+//! seam ([`riff_gui_bridge::notifications::install`]) and translates each
 //! [`NotificationIntent`] the pump emits into one OS notification. The
 //! classification and the manual-only policy live in the bridge; this file
 //! keeps only the OS call and the persisted "System notifications" flag read.
@@ -17,13 +17,13 @@ use nsh_core::notifications::Notification;
 use nsh_core::prelude::*;
 use riff_backend::app::MutexExt;
 
-use crate::bridge::UiModel;
-use crate::bridge::notifications::NotificationIntent;
+use riff_gui_bridge::UiModel;
+use riff_gui_bridge::notifications::NotificationIntent;
 
 /// Install this adapter as the bridge's notification sink. Idempotent by
 /// construction: the last install wins.
 pub fn install() {
-    crate::bridge::notifications::install(Rc::new(show));
+    riff_gui_bridge::notifications::install(Rc::new(show));
 }
 
 /// Show one intent as an OS notification when the persisted flag is on. A

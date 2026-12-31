@@ -20,11 +20,11 @@ use riff_backend::app::fidelity_pass::FidelityCommand;
 use riff_backend::app::store::{FidelityCoverage, FidelityStatus, FlaggedTrack};
 use riff_backend::domain::messages::{FidelityKey, Key, LibraryKey, ModelKey};
 
-use crate::bridge::UiModel;
-use crate::bridge::rows::{row_of, track_row_of};
-use crate::bridge::state::UiState;
 use crate::components::loading;
 use crate::shell::Focus;
+use riff_gui_bridge::UiModel;
+use riff_gui_bridge::rows::{row_of, track_row_of};
+use riff_gui_bridge::state::UiState;
 use riff_gui_components::button::{self, Density, Weight};
 use riff_gui_components::empty_state;
 use riff_gui_components::track_row::{RowMode, TrackRowView};
@@ -407,7 +407,14 @@ pub fn screen(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl Into
                     },
                 )
             };
-            row_of(model, state, RowMode::Library, 0, facts, focus, None)
+            row_of(
+                model,
+                state,
+                RowMode::Library,
+                facts,
+                focus.row_focus(0),
+                None,
+            )
         },
     )
     .estimated_item_size(px(tokens::ROW_H))

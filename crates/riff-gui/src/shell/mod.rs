@@ -69,6 +69,36 @@ impl Focus {
             focus.set(Some(slot));
         }
     }
+
+    /// The focus predicate the bridge's row builder takes as data: whether
+    /// the traversal stands on the row at `index` of the listing drawn in
+    /// `column`. The shell maps the `(column, index)` pair onto its own
+    /// [`Slot`], so the row builder never names the shell's focus type.
+    #[must_use]
+    pub(crate) fn row_focus(self, column: usize) -> riff_gui_bridge::rows::RowFocus {
+        std::sync::Arc::new(move |index| self.is(row_slot(column, index)))
+    }
+}
+
+/// The cursor slot of one row: the stage column the listing is drawn in
+/// (the [`riff_gui_model::stage_plan_parts`] index) and the row's index in
+/// that listing. The flat and album-listing stages are the plan's single
+/// column, 0; a browse plan's Tracks column carries its own index.
+#[must_use]
+pub(crate) fn row_slot(column: usize, index: usize) -> Slot {
+    Slot::Stage { column, row: index }
+}
+
+/// The shell's traversal slot for a bridge focus request: the bridge
+/// publishes a [`riff_gui_bridge::state::FocusRequest`], the shell maps it
+/// onto its own [`Slot`]. The payload carries no shell-crate type, so the
+/// signal bundle stays free of it.
+#[must_use]
+pub(crate) fn slot_of_request(request: riff_gui_bridge::state::FocusRequest) -> Slot {
+    match request {
+        riff_gui_bridge::state::FocusRequest::Stage { column, row } => Slot::Stage { column, row },
+        riff_gui_bridge::state::FocusRequest::Sidebar(index) => Slot::Sidebar(index),
+    }
 }
 
 /// The chrome cursor ring's paint: focused while the arrow cursor names

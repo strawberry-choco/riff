@@ -16,8 +16,8 @@ use nsh_core::prelude::*;
 use nsh_core::element::{Signal, Stored};
 use riff_backend::app::MutexExt;
 
-use crate::bridge::UiModel;
-use crate::bridge::state::UiState;
+use riff_gui_bridge::UiModel;
+use riff_gui_bridge::state::UiState;
 use riff_gui_theme::tokens;
 use riff_gui_theme::type_roles::TypeRole;
 
@@ -122,7 +122,7 @@ fn notice_line(state: UiState) -> impl IntoElement {
                 format!(
                     "notice {:?}: {}",
                     notice.severity(),
-                    crate::bridge::toasts::notice_text(notice)
+                    riff_gui_bridge::toasts::notice_text(notice)
                 )
             },
         )
@@ -181,13 +181,13 @@ fn controls(model: Stored<UiModel>) -> impl IntoElement {
         .child(
             button()
                 .test_id("vol-down")
-                .on_press(move || crate::bridge::runtime::nudge_volume(model, -0.1))
+                .on_press(move || riff_gui_bridge::runtime::nudge_volume(model, -0.1))
                 .child(text("Vol −")),
         )
         .child(
             button()
                 .test_id("vol-up")
-                .on_press(move || crate::bridge::runtime::nudge_volume(model, 0.1))
+                .on_press(move || riff_gui_bridge::runtime::nudge_volume(model, 0.1))
                 .child(text("Vol +")),
         )
         .child(

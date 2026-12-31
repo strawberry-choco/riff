@@ -2,7 +2,7 @@
 //! module owns what the field's edits mean. A keystroke writes the Library
 //! session's `search_query` — the backend's matching rules take it from
 //! there, each stage's reads scope themselves — and mirrors it to the
-//! [`UiState::search`](crate::bridge::state::UiState::search) signal the
+//! [`UiState::search`](riff_gui_bridge::state::UiState::search) signal the
 //! render bindings subscribe to (the sidebar's `apply` shape: a search
 //! write mutates no store, so the pump cannot carry it; the pump reads the
 //! session directly and retargets the listing, and the row window's reset
@@ -18,8 +18,8 @@ use riff_backend::app::state::ViewMode;
 
 use riff_backend::domain::messages::LibraryKey;
 
-use crate::bridge::UiModel;
-use crate::bridge::state::UiState;
+use riff_gui_bridge::UiModel;
+use riff_gui_bridge::state::UiState;
 use riff_gui_model::LeftTab;
 use riff_gui_model::i18n::{tr, tr_args};
 use riff_gui_theme::icons::Icon;

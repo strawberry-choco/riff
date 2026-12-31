@@ -1,5 +1,5 @@
-use riff_library::app::cancel_token::CancelToken;
-use riff_library::app::work_budget::{WorkBudget, WorkPermit};
+use riff_load_balancer::app::cancel_token::CancelToken;
+use riff_load_balancer::app::work_budget::{WorkBudget, WorkPermit};
 use riff_persistence::store::ScanOptions;
 use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
@@ -250,8 +250,8 @@ fn is_hidden(entry: &walkdir::DirEntry) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use riff_library::app::work_budget::LoadProfile;
-    use riff_library::domain::load::LoadSample;
+    use riff_load_balancer::app::work_budget::LoadProfile;
+    use riff_load_balancer::domain::load::LoadSample;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, Instant};

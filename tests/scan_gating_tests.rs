@@ -23,7 +23,6 @@ use riff_backend::app::traits::{
     VolumeObserver,
 };
 use riff_infra::store::SqliteStore;
-use riff_library::app::cancel_token::CancelToken;
 use riff_library::app::errors::LibraryError;
 use riff_library::app::fidelity_pass::{FidelityCommand, FidelityPass};
 use riff_library::app::fingerprint_pass::FingerprintPass;
@@ -32,8 +31,9 @@ use riff_library::app::traits::{
     AudioFingerprinter, FidelityAnalyzer, FidelitySourceStamps, FingerprintOutcome,
     LoudnessAnalyzer, RootAvailability, TrackAnalysis, TrackLoudness,
 };
-use riff_library::app::work_budget::{LoadProfile, WorkBudget};
 use riff_library::test_support::{AlwaysAvailable, FakeVolumeObserver};
+use riff_load_balancer::app::cancel_token::CancelToken;
+use riff_load_balancer::app::work_budget::{LoadProfile, WorkBudget};
 use riff_persistence::path_identity::PathIdentityPolicy;
 use riff_persistence::store::{
     FidelityStore, LibraryMutationStore, LibraryPathRecord, LibraryQueryStore, RelocationPlan,
@@ -260,8 +260,8 @@ fn unavailable_removable_root_keeps_tracks_visible_and_gates_scan_and_passes() {
         Box::new(store.clone()),
         Box::new(store.clone()),
         Arc::clone(&availability),
-        riff_library::app::cancel_token::CancelToken::new(),
-        riff_library::app::work_budget::WorkBudget::default(),
+        riff_load_balancer::app::cancel_token::CancelToken::new(),
+        riff_load_balancer::app::work_budget::WorkBudget::default(),
         Arc::clone(&stop),
         move |path, _cancel, _budget| {
             walk_calls_in_walk.lock().unwrap().push(path.to_path_buf());
@@ -411,8 +411,8 @@ fn volume_transitions_gate_scans_until_the_identified_volume_returns_to_its_moun
         Box::new(store.clone()),
         Box::new(store),
         Arc::clone(&availability),
-        riff_library::app::cancel_token::CancelToken::new(),
-        riff_library::app::work_budget::WorkBudget::default(),
+        riff_load_balancer::app::cancel_token::CancelToken::new(),
+        riff_load_balancer::app::work_budget::WorkBudget::default(),
         Arc::clone(&stop),
         move |path, _cancel, _budget| {
             walk_calls_in_walk.lock().unwrap().push(path.to_path_buf());
@@ -573,8 +573,8 @@ fn scan_after_confirmed_relocation_uses_freshness_and_creates_no_duplicate_rows(
         Box::new(store.clone()),
         Box::new(store.clone()),
         Arc::new(AlwaysAvailable),
-        riff_library::app::cancel_token::CancelToken::new(),
-        riff_library::app::work_budget::WorkBudget::default(),
+        riff_load_balancer::app::cancel_token::CancelToken::new(),
+        riff_load_balancer::app::work_budget::WorkBudget::default(),
         Arc::clone(&stop),
         move |_path, _cancel, _budget| vec![new_path_buf.clone()],
     );

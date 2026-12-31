@@ -268,58 +268,6 @@ impl VolumeObserver for FakeVolumeObserver {
 pub use crate::infra::ports::AlwaysAvailable;
 use crate::infra::ports::RootAvailability;
 
-// --- Recording thread QoS fake ----------------------------------------------
-
-use crate::infra::ports::{ThreadQos, ThreadQosClass};
-use std::thread::{self, ThreadId};
-
-/// In-memory [`ThreadQos`] fake: records every requested class together with
-/// the thread it ran on, so tests can assert which threads requested the OS
-/// background class without touching real OS scheduling.
-#[derive(Default)]
-pub struct RecordingThreadQos {
-    calls: Mutex<Vec<(ThreadId, ThreadQosClass)>>,
-}
-
-impl RecordingThreadQos {
-    /// A fresh recording fake with no calls.
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Every recorded request, in order, with the calling thread's id.
-    #[must_use]
-    pub fn calls(&self) -> Vec<(ThreadId, ThreadQosClass)> {
-        self.calls.lock().unwrap().clone()
-    }
-
-    /// The requested classes, in order.
-    #[must_use]
-    pub fn classes(&self) -> Vec<ThreadQosClass> {
-        self.calls
-            .lock()
-            .unwrap()
-            .iter()
-            .map(|(_, class)| *class)
-            .collect()
-    }
-
-    /// Forget every recorded request.
-    pub fn clear(&self) {
-        self.calls.lock().unwrap().clear();
-    }
-}
-
-impl ThreadQos for RecordingThreadQos {
-    fn apply(&self, class: ThreadQosClass) {
-        self.calls
-            .lock()
-            .unwrap()
-            .push((thread::current().id(), class));
-    }
-}
-
 /// [`RootAvailability`] backed by a closure, for tests that flip individual
 /// roots available or unavailable while a scan or analysis pass runs.
 ///

@@ -3,6 +3,9 @@
 # Pure virtual workspace: this directory owns no source files, no library,
 # no binary, and no integration tests. The actual code lives in:
 #   * `riff-persistence` — stored entities + Application Store contract (std-only)
+#   * `riff-load-balancer` — background-load policy, work admission and
+#                          scheduling, shared work cancellation, and the
+#                          load/thread-QoS ports (pure Rust)
 #   * `riff-library`     — collection capability slice (pure Rust)
 #   * `riff-playback`    — playback capability slice (pure Rust)
 #   * `riff-infra`       — every port implementation + every native dependency
@@ -31,6 +34,7 @@
 [workspace]
 members = [
     "crates/riff-persistence",
+    "crates/riff-load-balancer",
     "crates/riff-playback",
     "crates/riff-library",
     "crates/riff-infra",

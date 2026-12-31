@@ -8,8 +8,8 @@
 //! accounted. Each pass keeps only what is genuinely its own: its per-Track
 //! classifier, its batch size, and its apply/flush and album recompute.
 
-use crate::app::cancel_token::CancelToken;
 use crate::app::traits::RootAvailability;
+use riff_load_balancer::app::cancel_token::CancelToken;
 use riff_persistence::errors::StoreError;
 use riff_persistence::store::LibraryQueryStore;
 use riff_persistence::track::TrackId;

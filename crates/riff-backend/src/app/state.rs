@@ -71,10 +71,10 @@ pub use riff_playback::domain::{
     PlaybackCommand, PlaybackPosition, PlaybackQueue, PlaybackState, PlaybackUpdate, RepeatMode,
 };
 
-/// Re-exported from `riff_library::domain::load`: the Background load
+/// Re-exported from `riff_load_balancer::domain::load`: the Background load
 /// profile the Settings Library card chooses and the persisted scalar row
 /// encodes.
-pub use riff_library::domain::load::LoadProfile;
+pub use riff_load_balancer::domain::load::LoadProfile;
 /// Re-exported from `riff_persistence::store`.
 pub use riff_persistence::store::{
     DEFAULT_LEFT_TOOL_ACTIVE, DEFAULT_LEFT_TOOL_ORDER, DEFAULT_RIGHT_TOOL_ACTIVE, ScalarSettings,
@@ -390,7 +390,7 @@ impl LibrarySession {
 #[cfg(test)]
 mod tests {
     use super::{LoadPrefs, ScanPrefs};
-    use riff_library::domain::load::LoadProfile;
+    use riff_load_balancer::domain::load::LoadProfile;
     use riff_persistence::store::{AUDIO_EXTENSIONS, ScalarSettings, ScanOptions};
 
     /// The three Library Scan columns resolve to the same values wherever

@@ -277,8 +277,8 @@ fn inert_scans(store: &SqliteStore) -> ScanService {
         Box::new(store.clone()),
         Box::new(store.clone()),
         Arc::new(AlwaysAvailable),
-        riff_library::app::cancel_token::CancelToken::new(),
-        riff_library::app::work_budget::WorkBudget::default(),
+        riff_load_balancer::app::cancel_token::CancelToken::new(),
+        riff_load_balancer::app::work_budget::WorkBudget::default(),
         crate::inert_stop_flag(),
         |_, _, _| Vec::new(),
     );
@@ -1894,8 +1894,8 @@ fn scan_after_confirmed_relocation_finds_the_moved_track_without_duplicates() {
         Box::new(pending.store.clone()),
         Box::new(pending.store.clone()),
         availability,
-        riff_library::app::cancel_token::CancelToken::new(),
-        riff_library::app::work_budget::WorkBudget::default(),
+        riff_load_balancer::app::cancel_token::CancelToken::new(),
+        riff_load_balancer::app::work_budget::WorkBudget::default(),
         Arc::clone(&stop),
         move |_path, _cancel, _budget| vec![new_path.clone()],
     );
@@ -2159,8 +2159,8 @@ pub(crate) fn RelocationProbeApp() -> impl IntoElement {
         Box::new(MockLibraryQueryStore::default()),
         Box::new(MockLibraryMutationStore::new()),
         Arc::new(AlwaysAvailable),
-        riff_library::app::cancel_token::CancelToken::new(),
-        riff_library::app::work_budget::WorkBudget::default(),
+        riff_load_balancer::app::cancel_token::CancelToken::new(),
+        riff_load_balancer::app::work_budget::WorkBudget::default(),
         crate::inert_stop_flag(),
         |_, _, _| Vec::new(),
     );

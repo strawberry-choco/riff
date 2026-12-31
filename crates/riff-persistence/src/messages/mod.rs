@@ -7,7 +7,7 @@
 //! live here.
 //!
 //! Adding a namespace is mechanical: write its submodule beside `settings.rs`
-//! with [`key_enum!`], add a `Key` variant and its `From` impl, and add one
+//! with `key_enum!`, add a `Key` variant and its `From` impl, and add one
 //! `Key::all()` chain entry.
 
 /// Defines a namespace key enum whose variants each carry their dotted
@@ -15,7 +15,7 @@
 ///
 /// A variant marked `@plural` names a plural family: its dictionary keys are
 /// `base.zero`, `base.one`, `base.two`, `base.few`, `base.many` and
-/// `base.other`. [`Self::dictionary_keys`] expands it; [`Self::as_str`] keeps
+/// `base.other`. `dictionary_keys` expands it; `as_str` keeps
 /// returning the base. The variant cannot exist without its key string, so
 /// the code-side key set is always total and duplicate-checkable.
 macro_rules! key_enum {

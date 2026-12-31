@@ -10,6 +10,8 @@ note: |
   types and logic. Filesystem access belongs to a port trait (implemented in
   riff-infra), reached from the app layer — never from domain code.
 files:
+  - "crates/riff-load-balancer/src/domain/**"
+  - "crates/riff-load-balancer/src/domain.rs"
   - "crates/riff-library/src/domain/**"
   - "crates/riff-library/src/domain.rs"
   - "crates/riff-playback/src/domain/**"

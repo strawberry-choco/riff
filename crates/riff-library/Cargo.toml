@@ -22,6 +22,7 @@ publish = false
 
 [dependencies]
 riff-persistence = { path = "../riff-persistence" }
+riff-load-balancer = { path = "../riff-load-balancer" }
 crossbeam-channel = "0.5"
 thiserror = "2"
 tracing = "0.1"

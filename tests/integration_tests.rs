@@ -94,8 +94,8 @@ mod tests {
             Box::new(queries.clone()),
             Box::new(mutations),
             Arc::new(riff_library::test_support::AlwaysAvailable),
-            riff_library::app::cancel_token::CancelToken::new(),
-            riff_library::app::work_budget::WorkBudget::default(),
+            riff_load_balancer::app::cancel_token::CancelToken::new(),
+            riff_load_balancer::app::work_budget::WorkBudget::default(),
             crate::inert_stop_flag(),
             move |path, cancel, budget| scanner.scan(path, &ScanOptions::default(), cancel, budget),
         );
@@ -166,8 +166,8 @@ mod tests {
             Box::new(MockLibraryQueryStore::default()),
             Box::new(MockLibraryMutationStore::new()),
             Arc::new(riff_library::test_support::AlwaysAvailable),
-            riff_library::app::cancel_token::CancelToken::new(),
-            riff_library::app::work_budget::WorkBudget::default(),
+            riff_load_balancer::app::cancel_token::CancelToken::new(),
+            riff_load_balancer::app::work_budget::WorkBudget::default(),
             crate::inert_stop_flag(),
             move |_path, _cancel, _budget| Vec::new(),
         );
@@ -224,8 +224,8 @@ mod tests {
             Box::new(MockLibraryQueryStore::default()),
             Box::new(MockLibraryMutationStore::new()),
             Arc::new(riff_library::test_support::AlwaysAvailable),
-            riff_library::app::cancel_token::CancelToken::new(),
-            riff_library::app::work_budget::WorkBudget::default(),
+            riff_load_balancer::app::cancel_token::CancelToken::new(),
+            riff_load_balancer::app::work_budget::WorkBudget::default(),
             crate::inert_stop_flag(),
             move |_path, _cancel, _budget| {
                 let _ = release_rx.recv();

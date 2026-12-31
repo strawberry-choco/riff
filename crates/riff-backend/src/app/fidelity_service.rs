@@ -20,11 +20,11 @@
 //! queued but not yet picked up), never an interleaved targeted command;
 //! cancelling the service token cancels both.
 
-use riff_library::app::cancel_token::CancelToken;
 use riff_library::app::fidelity_pass::{FidelityCommand, FidelityPass, FidelityReport};
 use riff_library::app::traits::{FidelityAnalyzer, FidelitySourceStamps, RootAvailability};
-use riff_library::app::work_budget::WorkBudget;
-use riff_library::app::work_runner::WorkPause;
+use riff_load_balancer::app::cancel_token::CancelToken;
+use riff_load_balancer::app::work_budget::WorkBudget;
+use riff_load_balancer::app::work_runner::WorkPause;
 use riff_persistence::store::{FidelityStore, LibraryQueryStore};
 use riff_persistence::track::TrackId;
 use std::collections::VecDeque;
@@ -407,9 +407,9 @@ mod tests {
     use riff_library::app::errors::LibraryError;
     use riff_library::app::replaygain_pass::PassCommand;
     use riff_library::app::traits::{LoudnessAnalyzer, SourceStamp, TrackAnalysis, TrackLoudness};
-    use riff_library::app::work_budget::LoadProfile;
-    use riff_library::domain::load::LoadSample;
     use riff_library::infra::ports::{FidelityInspector, Spectrogram, TrackInspection};
+    use riff_load_balancer::app::work_budget::LoadProfile;
+    use riff_load_balancer::domain::load::LoadSample;
     use riff_persistence::fidelity::{AudioCodec, FidelityFacts, FidelityStatus, IntegrityOutcome};
     use riff_persistence::test_support::{
         StubFidelityStore, StubLibraryMutationStore, StubLibraryQueryStore,

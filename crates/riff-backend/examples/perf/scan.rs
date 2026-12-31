@@ -43,8 +43,8 @@ impl ScanHarness {
             Box::new(store.clone()),
             Box::new(store),
             Arc::new(riff_library::test_support::AlwaysAvailable),
-            riff_library::app::cancel_token::CancelToken::new(),
-            riff_library::app::work_budget::WorkBudget::default(),
+            riff_load_balancer::app::cancel_token::CancelToken::new(),
+            riff_load_balancer::app::work_budget::WorkBudget::default(),
             stop.clone(),
             move |path, cancel, budget| scanner.scan(path, &ScanOptions::default(), cancel, budget),
         );
@@ -355,7 +355,7 @@ pub fn run_scan_suite(
         let measurement = match case.kind {
             CaseKind::Scan(ScanKind::WalkOnly) => {
                 let scanner = AudioFileScanner::new();
-                let cancel = riff_library::app::cancel_token::CancelToken::new();
+                let cancel = riff_load_balancer::app::cancel_token::CancelToken::new();
                 measure_case(
                     case,
                     runs,
@@ -363,7 +363,8 @@ pub fn run_scan_suite(
                     Some("files"),
                     WALK_NOTES,
                     || {
-                        let walk_budget = riff_library::app::work_budget::WorkBudget::default();
+                        let walk_budget =
+                            riff_load_balancer::app::work_budget::WorkBudget::default();
                         let found = scanner.scan(
                             &fixture.root,
                             &ScanOptions::default(),

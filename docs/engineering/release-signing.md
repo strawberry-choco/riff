@@ -73,7 +73,7 @@ In the macOS leg of `.github/workflows/release.yml`:
    - verifies both artifacts with `stapler validate` and `spctl`,
    - writes `dist/riff-<tag>-macos-universal.dmg` only after every check passes.
 3. **Upload.** The leg uploads everything in `dist/`, which is the single DMG.
-4. **Publish.** The `release` job on `ubuntu-latest` checks that `riff-<tag>-macos-universal.dmg` is present and attaches it to the GitHub pre-release. The publish job never sees Apple credentials and never runs on macOS.
+4. **Publish.** The `release` job on `ubuntu-latest` checks that `riff-<tag>-macos-universal.dmg` is present and attaches it to the GitHub release. The publish job never sees Apple credentials and never runs on macOS.
 
 Nothing in this setup affects the Windows and Linux builds.
 

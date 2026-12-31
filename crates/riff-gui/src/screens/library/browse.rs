@@ -462,7 +462,11 @@ fn entity_row(
                 if let Some((level, selection)) = selection_at(&menu_kind, &row.key) {
                     select_entity(model, level, selection);
                 }
-                crate::menus::collection::open_collection_menu(model, target, event.page_position);
+                crate::bridge::menus::collection::open_collection_menu(
+                    model,
+                    target,
+                    event.page_position,
+                );
             }
         })
         .child(
@@ -565,8 +569,11 @@ fn split_album_key(key: &str) -> Option<(String, String)> {
 /// The collection a row's context menu acts on, keyed off the stage: the
 /// entity the row denotes, resolved to a track batch at dispatch time.
 #[must_use]
-fn collection_target(stage: &StageKind, key: &str) -> Option<crate::menus::CollectionTarget> {
-    use crate::menus::CollectionTarget;
+fn collection_target(
+    stage: &StageKind,
+    key: &str,
+) -> Option<crate::bridge::menus::CollectionTarget> {
+    use crate::bridge::menus::CollectionTarget;
     match stage {
         StageKind::ArtistsRoot => Some(CollectionTarget::Artist(key.to_owned())),
         StageKind::AlbumsRoot | StageKind::ArtistAlbums { .. } => {

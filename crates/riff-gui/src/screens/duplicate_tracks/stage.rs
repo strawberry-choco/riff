@@ -372,13 +372,13 @@ fn duplicate_copy_row(
             }
             crate::bridge::rows::select_track(model, press_id.clone());
             if event.clicks == 2 {
-                crate::menus::track::play(model, press_id.clone());
+                crate::bridge::menus::track::play(model, press_id.clone());
             }
         })
         .on_context_menu(move |event: &ContextMenuEvent| {
-            crate::menus::track::open_track_menu(
+            crate::bridge::menus::track::open_track_menu(
                 model,
-                crate::menus::track::TrackMenuSubject {
+                crate::bridge::menus::track::TrackMenuSubject {
                     id: menu_id.clone(),
                     favorite,
                     resolved: true,
@@ -490,7 +490,7 @@ fn favorite_cell(
         } else {
             ComponentsKey::TrackFavoriteLabel
         }))
-        .on_press(move || crate::menus::track::set_favorite(model, id.clone(), !favorite))
+        .on_press(move || crate::bridge::menus::track::set_favorite(model, id.clone(), !favorite))
         .test_id("duplicate-copy-favorite")
         .child(icon(
             if favorite {

@@ -64,6 +64,10 @@ pub fn install(model: Stored<UiModel>) -> impl IntoElement {
     title_bar::install_chrome();
     restore_window_geometry(model);
     crate::platform::install(model);
+    // The Track-menu effect registry: the app composition installs its one
+    // handler here, the one mount path every harness and the app share.
+    // Idempotent: the last install wins.
+    crate::intent_registry::install();
     effect(move || {
         let _ = nsh_core::element::locale();
         crate::platform::tray::install(model);

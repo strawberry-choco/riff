@@ -9,7 +9,7 @@
 //! It is a `dialog()` — a Modal — rather than a bare overlay because the
 //! modal is what confines Tab to the sheet on every desktop; a plain overlay
 //! would leave the app's controls behind it in the Tab cycle. The content is
-//! [`super::shortcuts`]'s table, so the keys it teaches are the keys the
+//! [`crate::bridge::shortcuts`]'s table, so the keys it teaches are the keys the
 //! handlers bind.
 //!
 //! Focus starts on Close. The opener bumps a one-shot clock and the Close
@@ -30,7 +30,8 @@ use riff_gui_theme::tokens;
 use riff_gui_theme::type_roles::TypeRole;
 
 use super::sheet_seam::{self, Mount};
-use super::shortcuts::{self, Group, Shortcut};
+use crate::bridge::shortcuts::{self, Group, Shortcut};
+use riff_gui_theme::ring::tab_ring;
 
 /// Open the sheet. The one writer of the open flag and the focus clock: the
 /// key map, the About action and the Escape layer all call this or

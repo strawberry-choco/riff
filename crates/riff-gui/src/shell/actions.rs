@@ -20,9 +20,11 @@ use riff_backend::app::state::{PlaybackState, ViewMode};
 use riff_backend::domain::{Track, TrackId};
 
 use crate::bridge::UiModel;
+use crate::bridge::intent;
+use crate::bridge::menus::track::{self, TrackMenuSubject};
 use crate::bridge::state::{FolderTarget, UiState};
-use crate::menus::track::{self, TrackMenuSubject};
 use crate::screens::library::list::{self, Listing};
+use riff_gui_model::intent::TrackMenuIntent;
 use riff_gui_model::{LeftTab, PlaybackView, StageKind};
 
 use super::{ChromeSlot, Slot};
@@ -110,24 +112,7 @@ pub(crate) fn toggle_now_playing(model: Stored<UiModel>, state: UiState) {
     }
 }
 
-/// What a focused row's key asks for. Later tickets add their own arms to
-/// [`row`]: playlists reorder and remove, queue rows play, promote and
-/// remove. The vocabulary is one enum from the start.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum RowVerb {
-    /// Enter or Space: the row's press.
-    Activate,
-    Play,
-    PlayNext,
-    AddToQueue,
-    /// Shift+F10: select the row, then open its context menu.
-    Menu,
-    /// F: toggle the focused track's favorite flag.
-    Favorite,
-    ReorderUp,
-    ReorderDown,
-    Remove,
-}
+pub(crate) use riff_gui_model::intent::RowVerb;
 
 /// Activate the traversal-focused stage row. Every listing resolves the row
 /// through the same read its pointer press takes — the flat and album
@@ -298,7 +283,14 @@ fn queue_verb(
         if verb == RowVerb::Favorite
             && let Some(current) = playback.current.as_ref()
         {
-            track::set_favorite(model, current.id.clone(), !current.favorite);
+            intent::apply(
+                model,
+                state,
+                &TrackMenuIntent::SetFavorite {
+                    track: current.id.clone(),
+                    favorite: !current.favorite,
+                },
+            );
         }
         return;
     }
@@ -306,21 +298,38 @@ fn queue_verb(
     match verb {
         RowVerb::Activate | RowVerb::Play => {
             if let Some(id) = playback.up_next.get(position).map(|track| track.id.clone()) {
-                track::play(model, id);
+                intent::apply(model, state, &TrackMenuIntent::Play(id));
             }
         }
-        RowVerb::PlayNext => track::promote_upcoming(model, position),
+        RowVerb::PlayNext => {
+            intent::apply_queue(
+                model,
+                state,
+                &riff_gui_model::intent::QueueRowIntent::Promote(position),
+            );
+        }
         RowVerb::Menu => {
             focus.set(Some(Slot::Queue(row)));
             drop(popup_menu(track::queue_menu_items(model, position)));
         }
         RowVerb::Favorite => {
             if let Some(track) = playback.up_next.get(position) {
-                track::set_favorite(model, track.id.clone(), !track.favorite);
+                intent::apply(
+                    model,
+                    state,
+                    &TrackMenuIntent::SetFavorite {
+                        track: track.id.clone(),
+                        favorite: !track.favorite,
+                    },
+                );
             }
         }
         RowVerb::Remove => {
-            track::remove_upcoming(model, position);
+            intent::apply_queue(
+                model,
+                state,
+                &riff_gui_model::intent::QueueRowIntent::Remove(position),
+            );
             let upcoming = state.playback.get_untracked().up_next.len();
             let rows = pinned + upcoming;
             focus.set((rows > 0).then(|| Slot::Queue(row.min(rows - 1))));
@@ -332,15 +341,27 @@ fn queue_verb(
 /// One focused track's verbs — the one dispatch every track row shares, the
 /// folder tree, the flat and album listings and the smart-list rows alike.
 pub(crate) fn track_verb(model: Stored<UiModel>, track: &Track, verb: RowVerb) {
+    let state = model.with(|m| m.signals());
     match verb {
         RowVerb::Activate => {
             crate::bridge::rows::select_track(model, track.id.clone());
         }
-        RowVerb::Play => track::play(model, track.id.clone()),
-        RowVerb::PlayNext => track::play_next(model, track.id.clone()),
-        RowVerb::AddToQueue => track::add_to_queue(model, track.id.clone()),
+        RowVerb::Play => intent::apply(model, state, &TrackMenuIntent::Play(track.id.clone())),
+        RowVerb::PlayNext => {
+            intent::apply(model, state, &TrackMenuIntent::PlayNext(track.id.clone()));
+        }
+        RowVerb::AddToQueue => {
+            intent::apply(model, state, &TrackMenuIntent::AddToQueue(track.id.clone()));
+        }
         RowVerb::Favorite => {
-            track::set_favorite(model, track.id.clone(), !track.favorite);
+            intent::apply(
+                model,
+                state,
+                &TrackMenuIntent::SetFavorite {
+                    track: track.id.clone(),
+                    favorite: !track.favorite,
+                },
+            );
         }
         RowVerb::Menu => {
             // The menu's press selects first; the keyboard verb mirrors that

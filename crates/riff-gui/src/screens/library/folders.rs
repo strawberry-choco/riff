@@ -376,18 +376,18 @@ fn folder_row(
         .on_press(move |event: &PressEvent| {
             if event.clicks == 2 {
                 let ids = model.with(|m| {
-                    crate::menus::CollectionTarget::Folder(press_path.clone())
+                    crate::bridge::menus::CollectionTarget::Folder(press_path.clone())
                         .track_ids(&mut m.rt.session_views)
                 });
-                crate::menus::play_batch(model, ids);
+                crate::bridge::menus::play_batch(model, ids);
             } else {
                 toggle_folder(model, press_path.clone());
             }
         })
         .on_context_menu(move |event: &ContextMenuEvent| {
-            crate::menus::collection::open_collection_menu(
+            crate::bridge::menus::collection::open_collection_menu(
                 model,
-                crate::menus::CollectionTarget::Folder(menu_path.clone()),
+                crate::bridge::menus::CollectionTarget::Folder(menu_path.clone()),
                 event.page_position,
             );
         })

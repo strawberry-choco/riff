@@ -14,6 +14,7 @@ use riff_backend::domain::TrackId;
 use riff_gui_components::track_row::{self, RowActions, RowMode, RowProps, TrackRowView};
 
 use crate::bridge::UiModel;
+use crate::bridge::intent;
 use crate::bridge::state::UiState;
 use crate::shell::{Focus, Slot};
 
@@ -69,20 +70,33 @@ pub fn row_of(
     let lookup = crate::bridge::covers::cover_lookup(model, state.covers);
     let actions = RowActions {
         on_select: std::sync::Arc::new(move |id: TrackId| select_track(model, id)),
-        on_play: std::sync::Arc::new(move |id: TrackId| crate::menus::track::play(model, id)),
+        on_play: std::sync::Arc::new(move |id: TrackId| {
+            intent::apply(
+                model,
+                state,
+                &riff_gui_model::intent::TrackMenuIntent::Play(id),
+            );
+        }),
         on_favorite: std::sync::Arc::new(move |id: TrackId, favorite: bool| {
-            crate::menus::track::set_favorite(model, id, favorite);
+            intent::apply(
+                model,
+                state,
+                &riff_gui_model::intent::TrackMenuIntent::SetFavorite {
+                    track: id,
+                    favorite,
+                },
+            );
         }),
         on_menu: std::sync::Arc::new(
             move |row: &TrackRowView, playlist: Option<PlaylistId>, at: Point<Points>| {
-                let subject = crate::menus::track::TrackMenuSubject {
+                let subject = crate::bridge::menus::track::TrackMenuSubject {
                     id: row.id.clone(),
                     favorite: row.favorite,
                     resolved: !row.missing,
                     entry_position: playlist.as_ref().map(|_| row.index),
                     playlist,
                 };
-                crate::menus::track::open_track_menu(model, subject, at);
+                crate::bridge::menus::track::open_track_menu(model, subject, at);
             },
         ),
     };

@@ -21,12 +21,12 @@ use crate::bridge::UiModel;
 use crate::bridge::rows::row_of;
 use crate::bridge::state::UiState;
 use crate::shell::Focus;
-use crate::shell::actions::RowVerb;
 use crate::shell::sidebar::{self, SidebarTarget};
 use riff_gui_components::empty_state;
 use riff_gui_components::track_row::{RowMode, TrackRowView};
 use riff_gui_model::OpenedList;
 use riff_gui_model::i18n::{error_text, tr, tr_args};
+use riff_gui_model::intent::RowVerb;
 use riff_gui_theme::motion::MotionWash;
 use riff_gui_theme::ring::tab_ring;
 use riff_gui_theme::type_roles::TypeRole;
@@ -252,7 +252,7 @@ fn builtin_header(model: Stored<UiModel>, state: UiState) -> AnyElement {
             SmartKey::ActionPlaySmartList,
             ShellKey::ActionPlay,
             empty,
-            move || crate::menus::play_batch(model, ids_of(&play)),
+            move || crate::bridge::menus::play_batch(model, ids_of(&play)),
         ))
         .child(action(
             palette,
@@ -260,7 +260,7 @@ fn builtin_header(model: Stored<UiModel>, state: UiState) -> AnyElement {
             SmartKey::ActionShuffleSmartList,
             MenusKey::ItemShuffle,
             empty,
-            move || crate::menus::shuffle_batch(model, ids_of(&shuffle)),
+            move || crate::bridge::menus::shuffle_batch(model, ids_of(&shuffle)),
         ))
         .into_element()
 }
@@ -401,7 +401,7 @@ fn custom_header(model: Stored<UiModel>, state: UiState) -> AnyElement {
                     let ids = model.with(|m| {
                         riff_gui_model::custom_list_ids_sorted(&mut m.rt.session_views, &id, sort)
                     });
-                    crate::menus::play_batch(model, ids);
+                    crate::bridge::menus::play_batch(model, ids);
                 }
             },
         ))
@@ -478,7 +478,7 @@ fn more_action(
     palette: Signal<Palette>,
     id: PlaylistId,
 ) -> impl IntoElement {
-    let target = crate::menus::CollectionTarget::CustomList(id.clone());
+    let target = crate::bridge::menus::CollectionTarget::CustomList(id.clone());
     let edit_id = id.clone();
     let rename_id = id.clone();
     let duplicate_id = id.clone();
@@ -496,13 +496,13 @@ fn more_action(
         .on_select(move |choice: &SharedString| match choice.as_ref() {
             "play_next" => {
                 let tracks = model.with(|m| target.track_ids(&mut m.rt.session_views));
-                crate::menus::play_next_batch(model, &tracks);
+                crate::bridge::menus::play_next_batch(model, &tracks);
             }
-            "add_to_queue" => crate::menus::add_batch_to_queue(
+            "add_to_queue" => crate::bridge::menus::add_batch_to_queue(
                 model,
                 model.with(|m| target.track_ids(&mut m.rt.session_views)),
             ),
-            "shuffle" => crate::menus::shuffle_batch(
+            "shuffle" => crate::bridge::menus::shuffle_batch(
                 model,
                 model.with(|m| target.track_ids(&mut m.rt.session_views)),
             ),

@@ -31,7 +31,7 @@ mod app;
 pub mod bridge;
 pub mod components;
 pub use platform::dev_env;
-pub mod menus;
+mod intent_registry;
 pub mod platform;
 pub mod screens;
 pub mod shell;

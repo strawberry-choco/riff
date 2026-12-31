@@ -153,5 +153,9 @@ pub(crate) fn confirm_trash(model: Stored<UiModel>, state: UiState, group: &Dupl
         .map(|copy| (copy.track.id.clone(), copy.track.file_path.clone()))
         .collect();
     selection::clear(state);
-    crate::platform::duplicate_files::trash_tracks(model, state, items);
+    crate::bridge::intent::apply(
+        model,
+        state,
+        &riff_gui_model::intent::TrackMenuIntent::TrashTracks(items),
+    );
 }

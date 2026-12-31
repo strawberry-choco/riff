@@ -21,10 +21,11 @@ use riff_backend::domain::messages::{DetailMessage, MenusKey};
 use riff_backend::domain::{PlaylistId, TrackId};
 
 use crate::bridge::UiModel;
+use crate::bridge::intent;
 use crate::bridge::rows::select_track;
-use crate::shell::shortcuts::{ADD_TO_QUEUE, PLAY, PLAY_NEXT, QUEUE_PLAY, REMOVE, Shortcut};
-use riff_gui_model::TagEditTarget;
+use crate::bridge::shortcuts::{ADD_TO_QUEUE, PLAY, PLAY_NEXT, QUEUE_PLAY, REMOVE, Shortcut};
 use riff_gui_model::i18n::{error_text, tr};
+use riff_gui_model::intent::{QueueRowIntent, TrackMenuIntent};
 
 use super::{add_to_playlist_items, playlist_choices};
 
@@ -73,6 +74,7 @@ pub fn open_track_menu(model: Stored<UiModel>, subject: TrackMenuSubject, at: Po
 #[must_use]
 pub fn track_menu_items(model: Stored<UiModel>, subject: &TrackMenuSubject) -> Vec<MenuItem> {
     let mut items = Vec::new();
+    let state = model.with(|m| m.state);
     if subject.resolved {
         let id = subject.id.clone();
         items.push(
@@ -124,10 +126,7 @@ pub fn track_menu_items(model: Stored<UiModel>, subject: &TrackMenuSubject) -> V
         let edit_id = subject.id.clone();
         items.push(
             MenuItem::new(tr(MenusKey::ItemEditTags)).on_select(move || {
-                crate::screens::inspector::tag_editor::begin(
-                    model,
-                    TagEditTarget::Track(edit_id.clone()),
-                );
+                intent::apply(model, state, &TrackMenuIntent::EditTags(edit_id.clone()));
             }),
         );
         items.push(
@@ -138,19 +137,19 @@ pub fn track_menu_items(model: Stored<UiModel>, subject: &TrackMenuSubject) -> V
         );
         items.push(MenuItem::new(tr(MenusKey::ItemAnalyzeFidelity)).on_select({
             let id = subject.id.clone();
-            move || analyze_fidelity(model, id.clone())
+            move || intent::apply(model, state, &TrackMenuIntent::AnalyzeFidelity(id.clone()))
         }));
         items.push(MenuItem::new(tr(MenusKey::ItemInspectFidelity)).on_select({
             let id = subject.id.clone();
-            move || inspect_fidelity(model, id.clone())
+            move || intent::apply(model, state, &TrackMenuIntent::InspectFidelity(id.clone()))
         }));
-        let state = model.with(|m| m.state);
-        let reveal_id = subject.id.0.clone();
+        let reveal_id = subject.id.clone();
         items.push(
             MenuItem::new(tr(MenusKey::ItemRevealInFolder)).on_select(move || {
-                crate::platform::duplicate_files::reveal(
+                intent::apply(
+                    model,
                     state,
-                    std::path::PathBuf::from(reveal_id.clone()),
+                    &TrackMenuIntent::RevealInFolder(reveal_id.clone()),
                 );
             }),
         );
@@ -168,6 +167,7 @@ fn playlist_entry_items(
     items: &mut Vec<MenuItem>,
 ) {
     items.push(MenuItem::separator());
+    let state = model.with(|m| m.state);
     if let Some(position) = subject.entry_position {
         let len = model.with(|m| {
             m.rt.session_views
@@ -180,14 +180,14 @@ fn playlist_entry_items(
                 .on_select({
                     let playlist = playlist.clone();
                     move || {
-                        if position > 0 {
-                            crate::screens::playlists::reorder(
-                                model,
-                                playlist.clone(),
-                                position,
-                                position - 1,
-                            );
-                        }
+                        intent::apply(
+                            model,
+                            state,
+                            &TrackMenuIntent::ReorderUp {
+                                playlist: playlist.clone(),
+                                from: position,
+                            },
+                        );
                     }
                 }),
         );
@@ -197,14 +197,14 @@ fn playlist_entry_items(
                 .on_select({
                     let playlist = playlist.clone();
                     move || {
-                        if position + 1 < len {
-                            crate::screens::playlists::reorder(
-                                model,
-                                playlist.clone(),
-                                position,
-                                position + 1,
-                            );
-                        }
+                        intent::apply(
+                            model,
+                            state,
+                            &TrackMenuIntent::ReorderDown {
+                                playlist: playlist.clone(),
+                                from: position,
+                            },
+                        );
                     }
                 }),
         );
@@ -264,6 +264,7 @@ pub(crate) fn open_queue_menu(model: Stored<UiModel>, position: usize, at: Point
 #[must_use]
 pub(crate) fn queue_menu_items(model: Stored<UiModel>, position: usize) -> Vec<MenuItem> {
     let mut items = Vec::new();
+    let state = model.with(|m| m.state);
     let id = model.with(|m| {
         m.signals()
             .playback
@@ -276,18 +277,22 @@ pub(crate) fn queue_menu_items(model: Stored<UiModel>, position: usize) -> Vec<M
         items.push(
             MenuItem::new(tr(MenusKey::ItemPlayNow))
                 .menu_shortcut(QUEUE_PLAY)
-                .on_select(move || play(model, id.clone())),
+                .on_select(move || intent::apply(model, state, &TrackMenuIntent::Play(id.clone()))),
         );
     }
     items.push(
         MenuItem::new(tr(MenusKey::ItemPlayNextQueue))
             .menu_shortcut(PLAY_NEXT)
-            .on_select(move || promote_upcoming(model, position)),
+            .on_select(move || {
+                intent::apply_queue(model, state, &QueueRowIntent::Promote(position));
+            }),
     );
     items.push(
         MenuItem::new(tr(MenusKey::ItemRemoveFromQueue))
             .menu_shortcut(REMOVE)
-            .on_select(move || remove_upcoming(model, position)),
+            .on_select(move || {
+                intent::apply_queue(model, state, &QueueRowIntent::Remove(position));
+            }),
     );
     items
 }
@@ -334,20 +339,4 @@ pub(crate) fn measure_replaygain(model: Stored<UiModel>, id: TrackId) {
                 .submit(riff_backend::app::replaygain_pass::PassCommand::Track(id));
         }
     });
-}
-
-/// One targeted Fidelity analysis, submitted unconditionally even when a
-/// current Passport exists. The explicit-open seam selects the Track,
-/// activates the Fidelity tab and unfolds the right pane first.
-pub(crate) fn analyze_fidelity(model: Stored<UiModel>, id: TrackId) {
-    let state = model.with(|m| m.signals());
-    crate::screens::fidelity::analyze_track(model, state, id);
-}
-
-/// Open the Fidelity pane on one Track: select it, activate the Fidelity
-/// tab and unfold the right pane, showing a current Passport or submitting
-/// analysis when none exists. The explicit-open seam owns those rules.
-pub(crate) fn inspect_fidelity(model: Stored<UiModel>, id: TrackId) {
-    let state = model.with(|m| m.signals());
-    crate::screens::fidelity::inspect_track(model, state, id);
 }

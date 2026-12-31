@@ -489,9 +489,9 @@ jobs:
             # whichever release GitHub marks as latest without knowing the
             # tag. Each release carries its own alias set, so there is no
             # stale alias to clean up.
-            alias="release-assets/riff-${suffix}"
-            cp "${asset}" "${alias}"
-            assets+=("${asset}" "${alias}")
+            alias_path="release-assets/riff-${suffix}"
+            cp "${asset}" "${alias_path}"
+            assets+=("${asset}" "${alias_path}")
           done
           # Every tag push publishes a normal GitHub release.
           gh release create "${GITHUB_REF_NAME}" \

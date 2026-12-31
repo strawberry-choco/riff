@@ -4,8 +4,8 @@
 //! Tag Edit is Store-only: the imported base tags stay in the Application
 //! Store, the user's edit is recorded as per-field overrides, and no file is
 //! written anywhere. `ReplayGain` rides the same Store commit; the
-//! [`MetadataWriter`] port belongs to the explicit Tag Export and nothing
-//! here calls it.
+//! [`MetadataWriter`](crate::app::traits::MetadataWriter) port belongs to the
+//! explicit Tag Export and nothing here calls it.
 //!
 //! The module splits into two halves wired over unbounded crossbeam channels:
 //!

@@ -6,7 +6,7 @@
 //! instead of naming a size (`text_xl()`), a weight or a family. The role
 //! is the size + weight + family as one contract; colour stays contextual
 //! at the call site, because a role has no colour. The family comes from
-//! [`ui_family`](super::fonts::ui_family), so a CJK locale appends its
+//! [`ui_family`], so a CJK locale appends its
 //! regional IBM Plex face to the same stack. The wordmark is the
 //! one text the roles do not cover: 18 px is outside the four-step scale
 //! on purpose (DESIGN.md's `title`), so [`TypeRole::role_wordmark`] owns

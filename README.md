@@ -19,34 +19,28 @@ https://github.com/user-attachments/assets/255c9c7f-8b3a-495e-9ebb-6475b90b26a6
 
 ## Download and install
 
-Download the file for your platform from [GitHub Releases](https://github.com/strawberry-choco/riff/releases). Every release is a pre-1.0 build with unsigned binaries. Newer releases publish these files:
+Download the file for your platform from [GitHub Releases](https://github.com/strawberry-choco/riff/releases). The current release publishes these files:
 
 | Platform | File |
 |---|---|
-| macOS, Apple silicon and Intel | `riff-<tag>-macos-universal.zip` |
+| macOS, Apple silicon and Intel | `riff-<tag>-macos-universal.dmg` |
 | Linux, x86-64, portable | `riff-<tag>-linux-x86_64.tar.gz` |
 | Linux, Debian and Ubuntu | `riff-<tag>-linux-x86_64.deb` |
 | Linux, Fedora and openSUSE | `riff-<tag>-linux-x86_64.rpm` |
 | Linux, Flatpak | `riff-<tag>-linux-x86_64.flatpak` |
 | Windows, x86-64 | `riff-<tag>-windows-x86_64-setup.exe` |
 
-`<tag>` is the release tag, so every file name starts with `riff-` followed by that tag. The first release, v0.1.0, used earlier formats for macOS and Windows. To build from source instead, see [Building from source](#building-from-source).
+`<tag>` is the release tag, so every file name starts with `riff-` followed by that tag. To build from source instead, see [Building from source](#building-from-source).
 
 ### Windows
 
 The `setup.exe` is a per-user installer. Run it to install riff with a Start menu shortcut and an Installed apps entry; it needs no administrator rights and upgrades in place.
 
-The Windows installer is unsigned, so SmartScreen warns the first time. Choose **More info**, then **Run anyway**. Only a code-signing certificate removes that warning, and riff does not have one.
+SmartScreen warns the first time you run the installer. Choose **More info**, then **Run anyway**.
 
 ### macOS
 
-Newer releases ship a universal `riff.app` for Apple silicon and Intel in a zip; the first release shipped per-architecture disk images (`.dmg`). Open the download and drag riff into Applications, then clear the quarantine from the installed app:
-
-```bash
-xattr -dr com.apple.quarantine /Applications/riff.app
-```
-
-The app is ad-hoc signed but not identified with Apple, so Gatekeeper blocks the first launch. To clear the block without Terminal, launch riff once and let it fail, then open **System Settings** → **Privacy & Security**, scroll to the blocked app, and choose **Open Anyway**. That button only appears for about an hour after a blocked launch.
+Open the DMG, drag riff into Applications, and launch it. The app is universal for Apple silicon and Intel and opens without a Gatekeeper warning.
 
 ### Linux
 

@@ -28,7 +28,7 @@ A **local-first collection manager for hoarders**, not another player with a lib
 
 ## Operating Context
 
-- Personal project, single machine, single user, no monetisation. Builds come from source or GitHub Releases: unsigned pre-1.0 builds, so SmartScreen or Gatekeeper warns on first launch (see README for install steps).
+- Personal project, single machine, single user, no monetisation. Builds come from source or GitHub Releases (see README for install steps).
 - Collection envelope: ~100k–1M tracks, 5–20 TB; internal drives, external/removable drives and a NAS share; some volumes are offline when riff runs. Windows, macOS and Linux are all first-class. Removable drives and mounted network shares are Library Paths in the one Application Store: an absent volume keeps its Tracks cataloged, a drive returning at a new mount path is relinked only through an explicit, previewed relocation, and no drive-local database or cache exists.
 - Files are read-only by default. A file's tags are imported into the Store when it is first cataloged; after that, external tag edits are drift for review, and writing tags back to files is a planned explicit export. **Clear Library removes Store facts that may exist nowhere else — keep the Store backed up.**
 - A full local player remains part of riff for day-to-day listening; manager surfaces lead and player features are not a priority.

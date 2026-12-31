@@ -32,7 +32,7 @@ use nsh_platform_macos as platform;
 use nsh_platform_windows as platform;
 
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-fn main() -> impl std::process::Termination {
+fn main() -> std::process::ExitCode {
     // The console path runs before anything else: arguments mean one
     // one-shot command, and the CLI never initialises the UI toolkit. No
     // arguments means the GUI, exactly as it always did.
@@ -81,7 +81,7 @@ fn main() -> impl std::process::Termination {
     }
     tracing::info!("Store path: {}", store.display());
 
-    platform::run_app(
+    let exit = platform::run_app(
         platform::AppSource::Rust(
             platform::Root::of::<riff_gui::App>()
                 .tokens(riff_gui_theme::theme_tokens())
@@ -120,7 +120,12 @@ fn main() -> impl std::process::Termination {
             // default.
             ..Default::default()
         },
-    )
+    );
+    // nsh-platform-linux returns glib's exit code; macOS and Windows
+    // return std::process::ExitCode already.
+    #[cfg(target_os = "linux")]
+    let exit = std::process::ExitCode::from(exit);
+    exit
 }
 
 /// Run the one-shot console command over `args` and answer with its exit

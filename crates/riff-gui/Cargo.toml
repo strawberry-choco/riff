@@ -82,6 +82,11 @@ riff-gui-theme = { path = "../riff-gui-theme" }
 # crate; strata.toml pins it to the `frontend-components` layer.
 riff-gui-components = { path = "../riff-gui-components" }
 
+# The one-shot console front end. A library crate the `riff` binary dispatches
+# to when arguments are present; the GUI crates name none of the console's own
+# dependencies (`clap`, `serde_json`) — those belong to `riff-cli`'s manifest.
+riff-cli = { path = "../riff-cli" }
+
 # Logging. riff's one convention is `tracing`
 # (docs/technical/architecture.md, Logging). nsh logs through `log`, and
 # tracing-subscriber's default `tracing-log` feature bridges the two, so one
@@ -105,11 +110,6 @@ dotenvy = { version = "0.15.7", optional = true }
 # minimal feature set nsh declares so nothing extra is compiled in.
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 
-# The one-shot console front end (`src/cli/`): `clap` parses the noun-verb
-# command tree, and `serde_json` renders a command's JSON report. Both are
-# used by the CLI module only; nothing else in this crate names them.
-clap = { version = "4", features = ["derive"] }
-serde_json = "1"
 
 # The platform backend, one per desktop OS. The feature list lives in the
 # root manifest and is identical on all three, so there is no per-platform

@@ -4164,7 +4164,6 @@ name = "riff-gui"
 version = "0.3.0"
 dependencies = [
  "chrono",
- "clap",
  "color-eyre",
  "dotenvy",
  "nsh-base",
@@ -4174,10 +4173,10 @@ dependencies = [
  "nsh-platform-macos",
  "nsh-platform-windows",
  "riff-backend",
+ "riff-cli",
  "riff-gui-components",
  "riff-gui-theme",
  "riff-i18n",
- "serde_json",
  "tracing",
  "tracing-subscriber",
 ]

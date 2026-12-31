@@ -110,12 +110,23 @@ crates = ["riff-gui-components"]
 may_depend_on = ["frontend-theme", "persistence"]
 external_allow = ["nsh-core"]
 
+# The view vocabulary: the view types the signals carry, the covers View half,
+# the Smart Playlist draft vocabulary and the translation helpers. A leaf of
+# the frontend above the theme: its only workspace edges are the backend, the
+# compiled translation dictionaries and the theme crate — no components, no
+# bridge, no shell and no screens. `tests/fence_tests.rs` in the crate asserts
+# the same edges at `cargo test`.
+[[layer]]
+name = "frontend-model"
+crates = ["riff-gui-model"]
+may_depend_on = ["backend", "i18n", "frontend-theme"]
+external_allow = ["chrono", "nsh-core"]
+
 [[layer]]
 name = "frontend"
 crates = ["riff-gui"]
-may_depend_on = ["backend", "i18n", "frontend-theme", "frontend-components", "cli"]
+may_depend_on = ["backend", "frontend-model", "frontend-theme", "frontend-components", "cli"]
 external_allow = [
-    "chrono",
     "color-eyre",
     "dotenvy",
     "nsh-base",
@@ -131,7 +142,7 @@ external_allow = [
 [[layer]]
 name = "tests"
 crates = ["riff-tests"]
-may_depend_on = ["persistence", "library", "playback", "infra", "backend", "frontend", "frontend-theme", "frontend-components", "load-balancer"]
+may_depend_on = ["persistence", "library", "playback", "infra", "backend", "frontend", "frontend-theme", "frontend-components", "frontend-model", "load-balancer"]
 external_allow = [
     "crossbeam-channel",
     "nsh-base",
@@ -243,6 +254,16 @@ deny = ["ast-grep", "cargo-strata"]
 unsafe = "forbid"
 
 [[crate]]
+name = "riff-gui-model"
+allow = ["riff-backend", "riff-i18n", "riff-gui-theme"]
+# The view vocabulary's public surface: the crate root (the view types, the
+# covers View half and the display helpers) plus the translation helpers, the
+# Smart Playlist draft vocabulary and the date/duration value helpers.
+public_modules = ["date_picker", "i18n", "rules"]
+deny = ["ast-grep", "cargo-strata"]
+unsafe = "forbid"
+
+[[crate]]
 name = "riff-tests"
 deny = ["ast-grep", "cargo-strata"]
 
@@ -311,4 +332,4 @@ type = "Palette"
 literal = true
 assoc = ["dark", "light", "high_contrast", "of"]
 allow = ["crates/riff-gui-theme/src/**"]
-crates = ["riff-gui", "riff-gui-components"]
+crates = ["riff-gui", "riff-gui-components", "riff-gui-model"]

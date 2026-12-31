@@ -1,0 +1,29 @@
+id: model-names-no-bridge-shell-or-screens
+valid:
+  # the vocabulary's own edges: the backend, the dictionaries and the theme
+  - |
+    use riff_backend::domain::messages::Key;
+    use riff_gui_theme::palette;
+    use riff_i18n::translations;
+    fn f() {}
+  # qualified without import
+  - "fn f() { let _ = riff_backend::domain::messages::Key::SettingsPageLanguage; }"
+  # the vocabulary's own modules
+  - |
+    use crate::i18n::tr;
+    use crate::rules::SmartDraft;
+    use crate::date_picker::parse_civil;
+    fn f() {}
+invalid:
+  # a path into the app crate's bridge, shell, screens or menus
+  - "fn f() { let _ = riff_gui::bridge::rows::track_row_of; }"
+  - "fn f() { let _ = riff_gui::shell::focus::Focus; }"
+  - "fn f() { let _ = riff_gui::screens::library::page; }"
+  - "fn f() { let _ = riff_gui::menus::smart_list_limit; }"
+  # the app crate's root
+  - "use riff_gui::App;"
+  # the crate's own would-be bridge/shell/screens submodules
+  - "fn f() { let _ = riff_gui_model::bridge::UiState; }"
+  - "fn f() { let _ = crate::screens::library::page; }"
+  - "fn f() { let _ = crate::shell::focus::Focus; }"
+  - "fn f() { let _ = crate::bridge::state::UiState; }"

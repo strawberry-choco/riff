@@ -1,16 +1,17 @@
 # The frontend names no egui crate and no riff-* crate but riff-backend,
-# riff-i18n, the theme crate and the components crate (ADR 0022; the scaffold
-# manifest fence checks the manifest, this rule checks the source). The nsh
-# framework is the only UI stack. The theme crate is the frontend's own leaf
-# (`riff-gui-theme`), so the app may name it; the components crate
-# (`riff-gui-components`) names only the theme crate. The theme crate's
-# own files are additionally guarded by `theme-names-no-riff-crates`, which
-# bans every riff-* root (including the theme crate's own and the app's) from
-# the theme crate's source.
+# riff-i18n, the theme crate, the components crate and the view vocabulary
+# (ADR 0022; the scaffold manifest fence checks the manifest, this rule checks
+# the source). The nsh framework is the only UI stack. The theme crate is the
+# frontend's own leaf (`riff-gui-theme`), so the app may name it; the
+# components crate (`riff-gui-components`) names only the theme crate; the
+# view vocabulary (`riff-gui-model`) names the backend, the dictionaries and
+# the theme crate. The theme crate's own files are additionally guarded by
+# `theme-names-no-riff-crates`, which bans every riff-* root (including the
+# theme crate's own and the app's) from the theme crate's source.
 id: frontend-names-no-egui-and-only-riff-backend
 language: Rust
 severity: error
-message: the frontend names no egui crate, and no riff-* crate except riff-backend, riff-i18n, riff-gui-theme and riff-gui-components
+message: the frontend names no egui crate, and no riff-* crate except riff-backend, riff-i18n, riff-gui-theme, riff-gui-components and riff-gui-model
 files:
   - "crates/riff-gui/src/**"
   - "crates/riff-gui-theme/src/**"
@@ -22,7 +23,11 @@ files:
   # the same reason: its one riff-* source edge is the backend plus the
   # compiled translation dictionaries (`riff_i18n`), which this rule bans in
   # the frontend's source; its manifest edges are guarded by strata's `cli`
-  # layer and the crate's own manifest fence.
+  # layer and the crate's own manifest fence. The `riff-gui-model` crate is
+  # absent for the same reason: its own rule is
+  # `model-names-no-bridge-shell-or-screens`, and its manifest edges are
+  # guarded by strata's `frontend-model` layer and the crate's own manifest
+  # fence.
 rule:
   any:
     # import root, any form (`use egui;`, `use egui as g;`,
@@ -42,18 +47,20 @@ rule:
     # name them.
     - all:
         - kind: use_declaration
-        - regex: '^(pub(\(crate\))?\s+)?use (riff_persistence|riff_library|riff_playback|riff_infra|riff_gui|riff_gui|riff_gui_theme|riff_gui_components|riff_tests)\b'
+        - regex: '^(pub(\(crate\))?\s+)?use (riff_persistence|riff_library|riff_playback|riff_infra|riff_gui|riff_gui|riff_gui_theme|riff_gui_components|riff_gui_model|riff_tests)\b'
         - not:
             any:
               - regex: '^(pub(\(crate\))?\s+)?use riff_gui_theme\b'
               - regex: '^(pub(\(crate\))?\s+)?use riff_gui_components\b'
+              - regex: '^(pub(\(crate\))?\s+)?use riff_gui_model\b'
     - all:
         - kind: extern_crate_declaration
-        - regex: '^extern crate (riff_persistence|riff_library|riff_playback|riff_infra|riff_gui|riff_gui|riff_gui_theme|riff_gui_components|riff_tests)\b'
+        - regex: '^extern crate (riff_persistence|riff_library|riff_playback|riff_infra|riff_gui|riff_gui|riff_gui_theme|riff_gui_components|riff_gui_model|riff_tests)\b'
         - not:
             any:
               - regex: '^extern crate riff_gui_theme\b'
               - regex: '^extern crate riff_gui_components\b'
+              - regex: '^extern crate riff_gui_model\b'
     # qualified use without an import (crate-local shadow, macro output)
     - pattern: egui::$X
     - pattern: eframe::$X

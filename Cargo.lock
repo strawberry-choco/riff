@@ -4150,6 +4150,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "riff-cli"
+version = "0.3.0"
+dependencies = [
+ "clap",
+ "riff-backend",
+ "riff-i18n",
+ "serde_json",
+]
+
+[[package]]
 name = "riff-gui"
 version = "0.3.0"
 dependencies = [

@@ -19,6 +19,11 @@
 #                          readout, the empty state, the text button); a
 #                          leaf of the frontend that names only the theme
 #                          crate.
+#   * `riff-cli`         — the one-shot console front end as a library crate:
+#                          the clap grammar, the command tree and the report
+#                          rendering the `riff` binary dispatches to. No
+#                          binary of its own; no nsh UI-stack or platform
+#                          crate.
 #   * `riff-gui`         — the frontend (nsh UI) + the `riff` binary entry
 #                          point: a thin composition over
 #                          `riff_backend::composition::AppRuntime::spawn`.
@@ -42,6 +47,7 @@ members = [
     "crates/riff-i18n",
     "crates/riff-gui-theme",
     "crates/riff-gui-components",
+    "crates/riff-cli",
     "crates/riff-gui",
     "tests",
     "tools/arch",

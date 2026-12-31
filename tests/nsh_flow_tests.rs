@@ -64,6 +64,14 @@ impl FlowPlaylists {
         }
     }
 
+    /// Record a committed mutation the probe did not perform through the
+    /// store's own methods, so the projection's cache refetches and the
+    /// pump's sidebar re-reads the custom lists — the way a rename or a
+    /// delete committed elsewhere reaches the editor's draft.
+    pub(crate) fn bump_generation(&self) {
+        self.generation.bump();
+    }
+
     /// One playlist's entries in store order — the order a reorder and a
     /// removal must leave behind.
     pub(crate) fn tracks_of(&self, id: &PlaylistId) -> Vec<TrackId> {
@@ -249,6 +257,14 @@ pub(crate) fn FlowProbeApp() -> impl IntoElement {
         genre: None,
     };
     let playlists = FlowPlaylists::new(tracks.clone());
+    // The probe's custom-list rows: a shared cell a probe button can rename
+    // or delete, so a change committed elsewhere reaches the open editor's
+    // draft through the pump's enumeration and the editor's own reconcile.
+    let custom_lists = Arc::new(Mutex::new(vec![CustomSmartPlaylist::new(
+        probe_smart_list_id(),
+        "Probe Picks".to_owned(),
+        std::time::SystemTime::UNIX_EPOCH,
+    )]));
     let views = SessionViews::new(
         Box::new(MockLibraryQueryStore {
             library: library_map,
@@ -262,12 +278,9 @@ pub(crate) fn FlowProbeApp() -> impl IntoElement {
             albums: vec![album.clone()],
             paged_albums: vec![album],
             // One saved smart list, the row the editor's Save answers with —
-            // so the stage it opens can show the name and the count.
-            custom_smart_playlists: vec![CustomSmartPlaylist::new(
-                probe_smart_list_id(),
-                "Probe Picks".to_owned(),
-                std::time::SystemTime::UNIX_EPOCH,
-            )],
+            // so the stage it opens can show the name and the count. Read
+            // through the shared cell the probe buttons mutate.
+            custom_smart_playlists_shared: Some(Arc::clone(&custom_lists)),
             custom_page: vec![one.clone(), two.clone()],
             smart_playlist_trees: [(probe_smart_list_id(), probe_smart_tree())]
                 .into_iter()
@@ -292,6 +305,10 @@ pub(crate) fn FlowProbeApp() -> impl IntoElement {
     let failed_outcomes = tag_edits.clone();
     let smart_lists = MockLibraryMutationStore::with_smart_playlist(probe_smart_list_id());
     let smart_saves = smart_lists.smart_saves();
+    // The external-change probes: the shared custom-list rows and the
+    // playlist store whose generation the pump's sidebar follows.
+    let external_lists = Arc::clone(&custom_lists);
+    let external_playlists = playlists.clone();
 
     let runtime = mock_runtime(MockRuntime {
         playback,
@@ -300,7 +317,7 @@ pub(crate) fn FlowProbeApp() -> impl IntoElement {
         ui_transport: Box::new(ChannelTransport::new(cmd_tx)),
         preferences,
         settings: Box::new(settings_store),
-        playlists: Box::new(playlists),
+        playlists: Box::new(playlists.clone()),
         library_mutations: Box::new(smart_lists),
         session_views: views,
         tag_edits: Box::new(tag_edits),
@@ -428,6 +445,38 @@ pub(crate) fn FlowProbeApp() -> impl IntoElement {
                             smart_flag_out.set(format!("flow smart flag {word}"));
                         })
                         .child(text("read smart flag")),
+                )
+                .child(
+                    button()
+                        .test_id("flow-external-rename")
+                        .on_press({
+                            let lists = Arc::clone(&external_lists);
+                            let playlists = external_playlists.clone();
+                            move || {
+                                for row in lists.lock_or_recover().iter_mut() {
+                                    if row.id == probe_smart_list_id() {
+                                        row.name = "Renamed Picks".to_owned();
+                                    }
+                                }
+                                playlists.bump_generation();
+                            }
+                        })
+                        .child(text("external rename")),
+                )
+                .child(
+                    button()
+                        .test_id("flow-external-delete")
+                        .on_press({
+                            let lists = Arc::clone(&external_lists);
+                            let playlists = external_playlists.clone();
+                            move || {
+                                lists
+                                    .lock_or_recover()
+                                    .retain(|row| row.id != probe_smart_list_id());
+                                playlists.bump_generation();
+                            }
+                        })
+                        .child(text("external delete")),
                 )
                 .child(
                     button()
@@ -824,6 +873,85 @@ fn a_favorite_rule_commits_yes_from_the_boolean_control() {
     app.press("id:flow-read-smart-flag").unwrap();
     app.wait_for("text:flow smart flag yes")
         .expect("the saved tree holds YesNo(true)");
+}
+
+/// Open the editor on the probe's seeded custom list through the production
+/// controls: the Smart Lists pane's row opens the list's stage, and the
+/// stage's overflow menu opens its rule editor.
+fn open_probe_list_editor(app: &mut Headless) {
+    app.press("id:rail-tab-smart-lists").unwrap();
+    app.wait_for("id:smart-lists-pane").unwrap();
+    app.press("id:nav-list-spl-probe-picks").unwrap();
+    app.wait_for("id:custom-list-stage").unwrap();
+    app.press("id:custom-list-more").unwrap();
+    app.choose_menu_item("Edit rules").unwrap();
+    app.wait_for("id:smart-editor").unwrap();
+}
+
+/// A list deleted while its editor is open closes the editor: the draft has
+/// nothing left to be written against, so it goes the way the discard band's
+/// Discard goes, with no confirmation asked and no band left armed.
+#[test]
+fn deleting_the_open_list_closes_the_editor() {
+    let mut app = Headless::start(flow_desktop()).unwrap();
+    app.wait_for("id:player-bar").unwrap();
+    open_probe_list_editor(&mut app);
+
+    app.press("id:flow-external-delete").unwrap();
+    app.wait_for_gone("id:smart-editor", Duration::from_secs(3))
+        .expect("the deleted list's draft closes the editor");
+    app.wait_for_gone("id:smart-discard-band", Duration::from_secs(2))
+        .expect("the close asks no confirmation");
+    app.wait_for("id:smart-lists-pane").unwrap();
+}
+
+/// A rename committed elsewhere is adopted into the open draft while the
+/// listener has typed no name of their own: the editor's name field shows
+/// the renamed list's name.
+#[test]
+fn an_external_rename_is_adopted_while_the_draft_name_is_untouched() {
+    let mut app = Headless::start(flow_desktop()).unwrap();
+    app.wait_for("id:player-bar").unwrap();
+    open_probe_list_editor(&mut app);
+    app.wait_until(
+        "the editor holds the saved list's name",
+        Duration::from_secs(2),
+        |screen| screen.input_text("id:smart-name").ok().flatten() == Some("Probe Picks"),
+    )
+    .unwrap();
+
+    app.press("id:flow-external-rename").unwrap();
+    app.wait_until(
+        "the untouched draft adopts the rename committed elsewhere",
+        Duration::from_secs(2),
+        |screen| screen.input_text("id:smart-name").ok().flatten() == Some("Renamed Picks"),
+    )
+    .unwrap();
+    app.wait_for("id:smart-editor").unwrap();
+}
+
+/// A rename committed elsewhere does not overwrite a name the listener has
+/// typed: the rename still lands in the sidebar, the draft keeps its own.
+#[test]
+fn an_external_rename_does_not_override_a_typed_name() {
+    let mut app = Headless::start(flow_desktop()).unwrap();
+    app.wait_for("id:player-bar").unwrap();
+    open_probe_list_editor(&mut app);
+    app.clear("id:smart-name").unwrap();
+    app.type_text("id:smart-name", "My Own Name").unwrap();
+
+    app.press("id:flow-external-rename").unwrap();
+    app.wait_for("id:smart-lists-pane >> label:Renamed Picks")
+        .expect("the rename committed elsewhere lands in the sidebar");
+    // The sidebar row and the editor's reconcile ride the same pump tick, so
+    // the row landing means the effect has run; the draft keeps the typed
+    // name instead of adopting the rename.
+    assert_eq!(
+        app.screen().input_text("id:smart-name").unwrap(),
+        Some("My Own Name"),
+        "the typed name is not overwritten by the external rename"
+    );
+    app.wait_for("id:smart-editor").unwrap();
 }
 
 #[test]

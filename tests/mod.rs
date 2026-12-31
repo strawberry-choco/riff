@@ -2244,6 +2244,11 @@ pub mod mocks {
         /// was loaded — the mock hands back creation order exactly as a test
         /// staged it.
         pub custom_smart_playlists: Vec<CustomSmartPlaylist>,
+        /// A shared override for `custom_smart_playlists`: a probe can rename
+        /// or delete a list after construction and bump the playlist
+        /// generation, the way a change committed elsewhere reaches the
+        /// editor's draft.
+        pub custom_smart_playlists_shared: Option<Arc<Mutex<Vec<CustomSmartPlaylist>>>>,
         /// Rows served by `custom_smart_playlist_page`, sliced per window in
         /// list order (the total is the list's length). An empty list answers
         /// the empty Listing Page, which is all a suite that never opens a
@@ -2288,6 +2293,7 @@ pub mod mocks {
                 smart_list_counts: Vec::new(),
                 folder_track_counts: std::collections::HashMap::new(),
                 duplicate_ignores: Arc::new(Mutex::new(Vec::new())),
+                custom_smart_playlists_shared: None,
                 last_full_scan: None,
                 last_full_scan_shared: None,
                 genre_counts: Vec::new(),
@@ -3147,7 +3153,10 @@ pub mod mocks {
                     "custom list enumeration read boom".to_string(),
                 ));
             }
-            Ok(self.custom_smart_playlists.clone())
+            Ok(self.custom_smart_playlists_shared.as_ref().map_or_else(
+                || self.custom_smart_playlists.clone(),
+                |cell| lock_cell(cell).clone(),
+            ))
         }
     }
 

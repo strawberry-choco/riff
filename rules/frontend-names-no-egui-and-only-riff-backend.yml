@@ -18,7 +18,11 @@ files:
   # `components-names-only-theme-and-contract`, which allows it to name
   # `riff-persistence` (the shared contract crate) beside the theme.
   # ast-grep takes a plain glob list and has no `!` negation syntax, so
-  # omitting the path is what excludes it.
+  # omitting the path is what excludes it. The `riff-cli` crate is absent for
+  # the same reason: its one riff-* source edge is the backend plus the
+  # compiled translation dictionaries (`riff_i18n`), which this rule bans in
+  # the frontend's source; its manifest edges are guarded by strata's `cli`
+  # layer and the crate's own manifest fence.
 rule:
   any:
     # import root, any form (`use egui;`, `use egui as g;`,

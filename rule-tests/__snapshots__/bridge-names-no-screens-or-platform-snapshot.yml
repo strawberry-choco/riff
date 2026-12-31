@@ -1,0 +1,86 @@
+id: bridge-names-no-screens-or-platform
+snapshots:
+  fn f() { crate::platform::duplicate_files::reveal(state, path); }:
+    labels:
+    - source: crate::platform::duplicate_files
+      style: primary
+      start: 9
+      end: 41
+  fn f() { crate::platform::library_paths::pick_folders(model, state); }:
+    labels:
+    - source: crate::platform::library_paths
+      style: primary
+      start: 9
+      end: 39
+  fn f() { let _ = crate::screens::fidelity::analyze_track(model, state, id); }:
+    labels:
+    - source: crate::screens::fidelity
+      style: primary
+      start: 17
+      end: 41
+  fn f() { let _ = crate::screens::inspector::supports_right_pane_untracked(state); }:
+    labels:
+    - source: crate::screens::inspector
+      style: primary
+      start: 17
+      end: 42
+  fn f() { let _ = crate::screens::playlists::reorder(model, p, a, b); }:
+    labels:
+    - source: crate::screens::playlists
+      style: primary
+      start: 17
+      end: 42
+  'fn f() { let _ = crate::shell::Slot::Stage { column: 0, row: 0 }; }':
+    labels:
+    - source: crate::shell::Slot
+      style: primary
+      start: 17
+      end: 35
+  fn f() { let _ = riff_gui::menus::track::play(model, id); }:
+    labels:
+    - source: riff_gui::menus::track
+      style: primary
+      start: 17
+      end: 39
+  fn f() { let _ = riff_gui::platform::notifications::notify(model, notice); }:
+    labels:
+    - source: riff_gui::platform::notifications
+      style: primary
+      start: 17
+      end: 50
+  fn f() { let _ = riff_gui::screens::library::page(); }:
+    labels:
+    - source: riff_gui::screens::library
+      style: primary
+      start: 17
+      end: 43
+  fn f() { let _ = riff_gui::shell::focus::Focus; }:
+    labels:
+    - source: riff_gui::shell::focus
+      style: primary
+      start: 17
+      end: 39
+  use crate::platform::duplicate_files::reveal;:
+    labels:
+    - source: use crate::platform::duplicate_files::reveal;
+      style: primary
+      start: 0
+      end: 45
+  use crate::screens as s;:
+    labels:
+    - source: use crate::screens as s;
+      style: primary
+      start: 0
+      end: 24
+  use crate::screens::inspector;:
+    labels:
+    - source: use crate::screens::inspector;
+      style: primary
+      start: 0
+      end: 30
+  use crate::shell::{Focus, Slot};:
+    labels:
+    - source: use crate::shell::{Focus, Slot};
+      style: primary
+      start: 0
+      end: 32

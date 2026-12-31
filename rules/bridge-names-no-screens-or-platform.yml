@@ -1,0 +1,59 @@
+# The bridge tree names no View surface, no shell path and no platform
+# adapter. The bridge is the one signal writer over the runtime; it dispatches
+# intents through the effect registry the app composition installs
+# (`bridge::intent`), so its menus module — now part of the bridge tree —
+# never names the functions that own the effects.
+#
+# The ignore list names the edges tickets 06–08 still remove, each with its
+# owner: the pump's platform notifications and the Smart Playlist editor's
+# reconcile (06, 07), the runtime's editor close and duplicate refresh (07),
+# and the ticket-08 contract moves — the right-pane predicate and the
+# focus-request payload the signal bundle still carries. Every other edge in
+# the bridge tree is a violation.
+id: bridge-names-no-screens-or-platform
+language: Rust
+severity: error
+message: the bridge names no View-surface, shell or platform path — dispatch through the effect registry instead
+note: |
+  Ticket 05 (spec: inversion A). The bridge's row adapter and the Track-menu
+  host hand a typed intent to the effect registry the app composition
+  installs once at mount; the registry's implementations call the menus'
+  dispatch functions, the View-surface seams (Fidelity analyze/inspect, the
+  Inline Tag Editor's entry point, playlist reorder) and the platform adapters
+  (reveal in folder, move to Trash, the folder picker). A `crate::screens::`,
+  `crate::shell::` or `crate::platform::` path inside the bridge tree means an
+  effect leaked back into the bridge, or a contract the later tickets move.
+files:
+  - "crates/riff-gui/src/bridge/**"
+ignores:
+  # Ticket 06: the pump's notification sink. The classification and the
+  # manual-only policy move to the bridge; the OS call stays in the adapter.
+  - "crates/riff-gui/src/bridge/pump.rs"
+  # Ticket 07: the pump's reconcile call and the runtime's editor close and
+  # duplicate refresh — the last pump→View-surface edges.
+  - "crates/riff-gui/src/bridge/runtime.rs"
+  # Ticket 08: the right-pane-supported predicate and the focus-request
+  # payload type ride signals into the bridge crate.
+  - "crates/riff-gui/src/bridge/fidelity.rs"
+  - "crates/riff-gui/src/bridge/state.rs"
+  - "crates/riff-gui/src/bridge/rows.rs"
+rule:
+  any:
+    # a path into the app crate's View surfaces, shell or platform adapters,
+    # however it was reached
+    - pattern: crate::screens::$X
+    - pattern: crate::shell::$X
+    - pattern: crate::platform::$X
+    # the same through an import root, any form (`use crate::screens;`,
+    # `use crate::screens as s;`, `use crate::platform::duplicate_files;`)
+    - all:
+        - kind: use_declaration
+        - regex: '^(pub(\(crate\))?\s+)?use crate::(screens|shell|platform)\b'
+    - all:
+        - kind: extern_crate_declaration
+        - regex: '^extern crate riff_gui\b'
+    # a qualified use without an import (crate-local shadow, macro-generated)
+    - pattern: riff_gui::screens::$X
+    - pattern: riff_gui::shell::$X
+    - pattern: riff_gui::platform::$X
+    - pattern: riff_gui::menus::$X

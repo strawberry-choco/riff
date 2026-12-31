@@ -24,7 +24,7 @@ use riff_backend::domain::{
 };
 use riff_backend::domain::{ValueType, field_catalog};
 
-use crate::screens::smart_playlists::date_picker;
+use super::date_picker;
 
 /// The words an unreadable row wears, the egui editor's copy.
 pub const UNREADABLE_ROW_WORDS: SmartKey = SmartKey::RulesUnreadableRowWords;

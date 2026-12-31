@@ -1,4 +1,5 @@
-//! The date and duration value helpers for the rule editor.
+//! The date and duration value helpers for the rule editor's draft: the
+//! Smart Playlist draft vocabulary's value half.
 //!
 //! Two kinds of answer live here, both deliberately lossless:
 //!
@@ -20,6 +21,9 @@ use super::rules::UNREADABLE_VALUE;
 
 /// A `YYYY-MM-DD[ HH:MM[:SS]]` wall-clock value, checked against the range
 /// the store's text shape can mean.
+///
+/// The draft's parse half of [`format_civil`]; the editor only formats, so
+/// production code names it through no call site.
 pub fn parse_civil(text: &str) -> Result<CivilDateTime, SmartKey> {
     let text = text.trim();
     let (date, time) = text.split_once(' ').unwrap_or((text, ""));

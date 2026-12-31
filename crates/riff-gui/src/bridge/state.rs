@@ -22,13 +22,13 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use crate::model::rules::{RuleProblem, SmartDraft};
 use crate::model::{
     AppearanceMode, CustomListRow, DuplicateSort, DuplicateView, FlaggedView, LeftTab,
     LibraryMemory, LibraryPathView, LocateCandidateView, NavView, PlaybackView, PlaylistDetail,
     RelocationDraftView, RightTab, SettingsPage, SettingsSnapshot, SidebarView, SmartListDetail,
     SmartListSelection, StageKind, StageRows, TagDraft, TagEditTarget,
 };
-use crate::screens::smart_playlists::rules::{RuleProblem, SmartDraft};
 use riff_gui_theme::Palette;
 
 /// One group's ignored duplicate pairs, as the Duplicates pane's undo band

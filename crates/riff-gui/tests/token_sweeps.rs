@@ -510,7 +510,19 @@ fn test_the_scan_covers_the_non_store_sources() {
     assert!(
         lines
             .iter()
-            .any(|(path, _, _)| path.ends_with("screens/dev_tokens.rs")),
+            .any(|(path, _, _)| path.ends_with("riff-gui-screens/src/dev_tokens.rs")),
         "the fixture screen must be among the swept sources"
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|(path, _, _)| path.ends_with("riff-gui-screens/src/bridge_readout.rs")),
+        "the bridge readout screen must be among the swept sources"
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|(path, _, _)| path.ends_with("riff-gui-screens/src/settings/mod.rs")),
+        "the screens crate's Settings surface must be among the swept sources"
     );
 }

@@ -32,12 +32,10 @@
 //! [`Surfaces`]: riff_gui_shell::Surfaces
 
 mod app;
-pub mod components;
 pub mod composition;
 pub use platform::dev_env;
 mod intent_registry;
 pub mod platform;
-pub mod screens;
 
 /// The window title, and the name `nsh.json` carries. The shell paints it
 /// (`riff_gui_shell::APP_NAME`); the app crate re-exports it so the binary

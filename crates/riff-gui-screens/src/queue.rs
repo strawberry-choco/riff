@@ -47,7 +47,7 @@ pub(crate) type QueueRefs = Rc<Vec<ElementRef>>;
 
 /// A fresh set of row refs, one per addressable queue row. The window is the
 /// pump's own cap, so a row the projection can publish always has a ref.
-pub(crate) fn refs() -> QueueRefs {
+pub fn refs() -> QueueRefs {
     Rc::new(
         (0..=riff_gui_bridge::pump::UP_NEXT_LIMIT)
             .map(|_| element_ref())
@@ -59,7 +59,7 @@ pub(crate) fn refs() -> QueueRefs {
 /// and reveals only the row it stands on; the refs belong to the surface
 /// that drew the rows, so the panel and Now Playing's inline block each
 /// reveal their own copy.
-pub(crate) fn reveal(focus: Focus, rows: QueueRefs) {
+pub fn reveal(focus: Focus, rows: QueueRefs) {
     effect(move || {
         if let Some(Slot::Queue(row)) = focus.slot()
             && let Some(row_ref) = rows.get(row)
@@ -558,7 +558,7 @@ fn remove_action(
 /// function runs. Now Playing's inline Up Next is that screen's own
 /// surface, so this layer declines there and the stage overlay's close
 /// layer runs.
-pub(crate) fn dismiss_escape(model: Stored<UiModel>, state: UiState) -> bool {
+pub fn dismiss_escape(model: Stored<UiModel>, state: UiState) -> bool {
     if state.nav.get_untracked().view_mode == ViewMode::NowPlaying {
         return false;
     }

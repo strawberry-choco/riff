@@ -74,6 +74,11 @@ pub fn accept_paths(model: Stored<UiModel>, state: UiState, candidates: &[PathBu
         }
     }
     if !registered.is_empty() {
+        // The acceptance rule owns the typed-path field's draft: a
+        // registration clears it, a refusal leaves the text for correction.
+        // Only the typed field writes this signal, so the picker and the drop
+        // handler see it empty and the clear is a no-op there.
+        state.library_add_draft.set(String::new());
         for path in &registered {
             riff_gui_bridge::toasts::push(
                 state,
@@ -139,7 +144,7 @@ pub fn pick_folders(model: Stored<UiModel>, state: UiState) {
             }
             Err(e) => {
                 report_picker_failure(state, &e);
-                crate::screens::settings::open_library(model, state);
+                riff_gui_screens::settings::open_library(model, state);
             }
         }
     });

@@ -79,6 +79,23 @@ pub enum TrackMenuIntent {
     PickFolders,
 }
 
+/// A platform effect a View surface asks for by name: the file manager and
+/// the library-path acceptance live in the platform adapters, and a surface
+/// must not name them.
+///
+/// The vocabulary is a leaf type of the frontend: the screens speak it, the
+/// bridge's effect registry answers it, and the app composition's handler
+/// calls the platform adapter that owns the effect.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum PlatformIntent {
+    /// Show the file at this path selected in the system file manager.
+    RevealPath(PathBuf),
+    /// Register this directory as a library root. The platform's acceptance
+    /// rule owns the judgment — the existence check, the canonical form, the
+    /// dedupe and the report — and the settings surface asks for it by path.
+    AddLibraryPath(PathBuf),
+}
+
 /// The effect registry's dispatch key for a queue-row verb: the upcoming
 /// window position the row addresses and what the key asks for.
 ///

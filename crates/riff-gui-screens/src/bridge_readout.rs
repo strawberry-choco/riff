@@ -205,7 +205,7 @@ fn controls(model: Stored<UiModel>) -> impl IntoElement {
 
 /// The debug key surface: the transport intents on keystrokes, so the
 /// windowed drive scripts press keys instead of clicking coordinates.
-pub(crate) fn install_transport_keys(model: Stored<UiModel>) {
+pub fn install_transport_keys(model: Stored<UiModel>) {
     on_key("space", move |_| {
         model.with(|m| {
             let session = m.rt.playback.lock_or_recover();

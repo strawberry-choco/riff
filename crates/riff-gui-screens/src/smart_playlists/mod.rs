@@ -110,7 +110,7 @@ fn builtin_stage(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl I
                 .empty(builtin_empty(model, state)),
             )
     };
-    riff_gui_screens::shared::stage_shell(state.palette, listing)
+    crate::shared::stage_shell(state.palette, listing)
 }
 
 /// The built-in listing's empty block: the kind's own words, and the one
@@ -154,7 +154,7 @@ fn builtin_empty(model: Stored<UiModel>, state: UiState) -> AnyElement {
                 false,
                 move || {
                     if add_folder {
-                        crate::screens::settings::open_library(model, state);
+                        crate::settings::open_library(model, state);
                     } else {
                         sidebar::apply(model, SidebarTarget::Section(LibrarySection::AllTracks));
                     }
@@ -340,7 +340,7 @@ fn custom_list_stage(model: Stored<UiModel>, state: UiState, focus: Focus) -> im
             .test_id("custom-list-list")
             .empty(custom_empty(model, state)),
         );
-    riff_gui_screens::shared::stage_shell(state.palette, listing)
+    crate::shared::stage_shell(state.palette, listing)
 }
 
 /// The custom listing's empty block: no rule matched, and the editor is the
@@ -664,7 +664,7 @@ fn commit_rename(model: Stored<UiModel>, state: UiState) {
 
 /// Copy the list through the store, then open the copy — the sidebar row's
 /// Duplicate and the header's duplicate control share this one path.
-pub(crate) fn duplicate(model: Stored<UiModel>, state: UiState, id: &PlaylistId) {
+pub fn duplicate(model: Stored<UiModel>, state: UiState, id: &PlaylistId) {
     match model.with(|m| m.rt.library_mutations.duplicate_smart_playlist(id)) {
         Ok(Some(new_id)) => {
             state.smart_status.set(None);
@@ -680,7 +680,7 @@ pub(crate) fn duplicate(model: Stored<UiModel>, state: UiState, id: &PlaylistId)
 
 /// Ask for the delete confirmation on the list, opening it first when it is
 /// not the one on stage. The band itself is the one delete path.
-pub(crate) fn request_delete(model: Stored<UiModel>, state: UiState, id: &PlaylistId) {
+pub fn request_delete(model: Stored<UiModel>, state: UiState, id: &PlaylistId) {
     let open = state.nav.get().custom_list().as_ref() == Some(id);
     close(state);
     if !open {
@@ -811,12 +811,7 @@ fn ids_of(tracks: &[Track]) -> Vec<TrackId> {
 /// One built-in smart-list row's keyboard verbs. The row is resolved through
 /// the detail the stage renders; the list's order is rule-derived, so there
 /// is no reorder or removal verb.
-pub(crate) fn builtin_entry_verb(
-    model: Stored<UiModel>,
-    state: UiState,
-    row: usize,
-    verb: RowVerb,
-) {
+pub fn builtin_entry_verb(model: Stored<UiModel>, state: UiState, row: usize, verb: RowVerb) {
     let Some(track) = state
         .smart_list_detail
         .get_untracked()
@@ -830,7 +825,7 @@ pub(crate) fn builtin_entry_verb(
 /// One custom smart-list row's keyboard verbs. The row is read through the
 /// same bounded listing the stage draws from; its order is rule- or
 /// sort-derived, so there is no reorder or removal verb.
-pub(crate) fn custom_entry_verb(
+pub fn custom_entry_verb(
     model: Stored<UiModel>,
     state: UiState,
     id: &PlaylistId,

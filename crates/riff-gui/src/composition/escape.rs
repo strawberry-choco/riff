@@ -61,7 +61,7 @@ pub(crate) fn handle(
     }
     // 5. Up Next (ticket 08 closes the panel and returns the cursor to the
     //    queue toggle, so the next Enter reopens it).
-    if crate::screens::queue::dismiss_escape(model, state) {
+    if riff_gui_screens::queue::dismiss_escape(model, state) {
         focus.set(Some(Slot::Chrome(ChromeSlot::Queue)));
         return;
     }
@@ -163,16 +163,16 @@ fn dismiss_search(model: Stored<UiModel>, state: UiState, search: ElementRef) ->
 /// when it shows a readout (Properties) or a report (Fidelity), never a
 /// placeholder-only pane. Each surface keeps its own function.
 pub(crate) fn dismiss_screen(model: Stored<UiModel>, state: UiState) -> bool {
-    if crate::screens::now_playing::dismiss_escape(model, state) {
+    if riff_gui_screens::now_playing::dismiss_escape(model, state) {
         return true;
     }
-    if crate::screens::duplicate_tracks::dismiss_escape(model, state) {
+    if riff_gui_screens::duplicate_tracks::dismiss_escape(model, state) {
         return true;
     }
-    if crate::screens::settings::dismiss_escape(model, state) {
+    if riff_gui_screens::settings::dismiss_escape(model, state) {
         return true;
     }
-    if crate::screens::smart_playlists::editor::dismiss_escape(model, state) {
+    if riff_gui_screens::smart_playlists::editor::dismiss_escape(model, state) {
         return true;
     }
     riff_gui_screens::inspector::dismiss_escape(model, state)

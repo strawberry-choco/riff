@@ -33,9 +33,9 @@ const ALLOWED_RIFF_DEPS: [&str; 6] = [
 
 /// The external dependencies the surfaces may name: nsh's core and base
 /// crates (signals, the element tree, the reactive locale and the input
-/// vocabulary the Inline Tag Editor's field reads). No engine, no platform
-/// crate, no other third-party crate.
-const ALLOWED_EXTERNAL_DEPS: [&str; 2] = ["nsh-core", "nsh-base"];
+/// vocabulary the Inline Tag Editor's field reads) and `tracing` for logging.
+/// No engine, no platform crate, no other third-party crate.
+const ALLOWED_EXTERNAL_DEPS: [&str; 3] = ["nsh-core", "nsh-base", "tracing"];
 
 #[test]
 fn the_manifest_keeps_the_screens_crate_off_the_ui_stack() {
@@ -68,7 +68,7 @@ fn the_manifest_keeps_the_screens_crate_off_the_ui_stack() {
         "the screens crate names no riff-* crate but riff-backend, the view \
          vocabulary, riff-gui-theme, riff-gui-components, riff-gui-bridge and \
          riff-gui-shell, no nsh crate but nsh-core and nsh-base, no other \
-         third-party dependency, and no profile table:\n{}",
+         third-party dependency but tracing, and no profile table:\n{}",
         offenders.join("\n")
     );
 }

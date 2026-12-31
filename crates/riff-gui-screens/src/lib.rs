@@ -30,4 +30,16 @@ pub mod inspector;
 pub mod library;
 pub mod shared;
 
+pub mod duplicate_tracks;
+pub mod now_playing;
+pub mod playlists;
+pub mod queue;
+pub mod settings;
+pub mod smart_playlists;
+
+#[cfg(debug_assertions)]
+pub mod bridge_readout;
+#[cfg(debug_assertions)]
+pub mod dev_tokens;
+
 pub(crate) mod loading;

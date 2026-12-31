@@ -23,7 +23,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use nsh_core::prelude::*;
-use riff_gui_model::intent::{QueueRowIntent, TrackMenuIntent};
+use riff_gui_model::intent::{PlatformIntent, QueueRowIntent, TrackMenuIntent};
 
 use crate::UiModel;
 use crate::state::UiState;
@@ -36,6 +36,12 @@ pub type IntentHandler = Rc<dyn Fn(Stored<UiModel>, UiState, &TrackMenuIntent)>;
 /// window position the row addresses.
 pub type QueueRowHandler = Rc<dyn Fn(Stored<UiModel>, UiState, &QueueRowIntent)>;
 
+/// The platform-effect handler: one function per platform effect a View
+/// surface asks for (reveal a file in the file manager, register a library
+/// path). The adapters that own the effects live in the app crate, so a
+/// surface never names them.
+pub type PlatformHandler = Rc<dyn Fn(Stored<UiModel>, UiState, &PlatformIntent)>;
+
 /// The effect registry: the app composition's one dispatch surface.
 ///
 /// Every intent the menus emit is answered here. The default handler does
@@ -44,6 +50,7 @@ pub type QueueRowHandler = Rc<dyn Fn(Stored<UiModel>, UiState, &QueueRowIntent)>
 pub struct IntentRegistry {
     handler: Option<IntentHandler>,
     queue_handler: Option<QueueRowHandler>,
+    platform_handler: Option<PlatformHandler>,
 }
 
 impl IntentRegistry {
@@ -53,6 +60,7 @@ impl IntentRegistry {
         Self {
             handler: None,
             queue_handler: None,
+            platform_handler: None,
         }
     }
 
@@ -62,6 +70,7 @@ impl IntentRegistry {
         Self {
             handler: Some(handler),
             queue_handler: None,
+            platform_handler: None,
         }
     }
 
@@ -69,6 +78,14 @@ impl IntentRegistry {
     #[must_use]
     pub fn with_queue_handler(mut self, handler: QueueRowHandler) -> Self {
         self.queue_handler = Some(handler);
+        self
+    }
+
+    /// The platform-effect handler, installed beside the Track-menu and
+    /// queue-row ones.
+    #[must_use]
+    pub fn with_platform_handler(mut self, handler: PlatformHandler) -> Self {
+        self.platform_handler = Some(handler);
         self
     }
 
@@ -84,6 +101,14 @@ impl IntentRegistry {
     /// nothing.
     pub fn apply_queue(&self, model: Stored<UiModel>, state: UiState, intent: &QueueRowIntent) {
         if let Some(handler) = &self.queue_handler {
+            handler(model, state, intent);
+        }
+    }
+
+    /// Apply one platform effect. A registry with no handler installed does
+    /// nothing.
+    pub fn apply_platform(&self, model: Stored<UiModel>, state: UiState, intent: &PlatformIntent) {
+        if let Some(handler) = &self.platform_handler {
             handler(model, state, intent);
         }
     }
@@ -109,6 +134,11 @@ pub fn apply(model: Stored<UiModel>, state: UiState, intent: &TrackMenuIntent) {
 /// Apply one queue-row verb through the installed registry.
 pub fn apply_queue(model: Stored<UiModel>, state: UiState, intent: &QueueRowIntent) {
     REGISTRY.with(|cell| cell.borrow().apply_queue(model, state, intent));
+}
+
+/// Apply one platform effect through the installed registry.
+pub fn apply_platform(model: Stored<UiModel>, state: UiState, intent: &PlatformIntent) {
+    REGISTRY.with(|cell| cell.borrow().apply_platform(model, state, intent));
 }
 
 /// Whether a registry with a handler is installed. A headless harness that

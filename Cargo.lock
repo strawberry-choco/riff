@@ -4174,7 +4174,6 @@ dependencies = [
  "riff-backend",
  "riff-cli",
  "riff-gui-bridge",
- "riff-gui-components",
  "riff-gui-model",
  "riff-gui-screens",
  "riff-gui-shell",
@@ -4228,6 +4227,7 @@ dependencies = [
  "riff-gui-model",
  "riff-gui-shell",
  "riff-gui-theme",
+ "tracing",
 ]
 
 [[package]]

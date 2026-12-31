@@ -2,13 +2,14 @@
 # mounts it. The workspace's one frontend since the egui crates were deleted
 # (ADR 0022).
 #
-# Membership criterion: rendering, input and platform integration on nsh.
-# Its `riff-*` edges are `riff-backend` (the bridge, N3), the compiled
-# translation dictionaries, `riff-gui-theme` (the ported design
-# system, a leaf of the frontend with no `riff-*` edge of its own) and
-# `riff-gui-components` (the presentation primitives, which names only
-# the theme crate). `tests/scaffold_tests.rs` fails the build if the
-# manifest drifts.
+# Membership criterion: the binary entry, the app root, the composition and
+# the platform integration on nsh. Its `riff-*` edges are `riff-backend` (the
+# bridge, N3), `riff-gui-theme` (the ported design system, a leaf of the
+# frontend with no `riff-*` edge of its own), `riff-gui-bridge` (the signal
+# bundle), `riff-gui-shell` (the window chrome and the traversal),
+# `riff-gui-screens` (the View surfaces) and `riff-cli` (the one-shot console
+# front end). `tests/scaffold_tests.rs` fails the build if the manifest
+# drifts.
 #
 # No `[profile.*]` table here. The workspace owns LTO, codegen-units and
 # strip; cargo ignores a member's profile table and warns about it.
@@ -78,11 +79,6 @@ riff-gui-model = { path = "../riff-gui-model" }
 # the brand mark. A leaf of the frontend; strata.toml pins it to the
 # `frontend-theme` layer with no `riff-*` dependency.
 riff-gui-theme = { path = "../riff-gui-theme" }
-
-# The presentation primitives: the time readout, the empty state and the
-# text button. A leaf of the frontend whose one `riff-*` edge is the theme
-# crate; strata.toml pins it to the `frontend-components` layer.
-riff-gui-components = { path = "../riff-gui-components" }
 
 # The bridge family: the signal bundle, the runtime model, the pump, the
 # Cover Cache decision half, the toast queue, the notification intents, the

@@ -24,24 +24,24 @@ pub(crate) fn stage(
 ) -> AnyElement {
     match occupant {
         StageOccupant::DuplicateTracks => {
-            crate::screens::duplicate_tracks::screen(model, state, focus).into_element()
+            riff_gui_screens::duplicate_tracks::screen(model, state, focus).into_element()
         }
         StageOccupant::SmartEditor => {
-            crate::screens::smart_playlists::editor::screen(model, state).into_element()
+            riff_gui_screens::smart_playlists::editor::screen(model, state).into_element()
         }
         StageOccupant::NowPlaying => {
-            crate::screens::now_playing::screen(model, state, focus, refs.now_playing_close)
+            riff_gui_screens::now_playing::screen(model, state, focus, refs.now_playing_close)
                 .into_element()
         }
-        StageOccupant::Settings => crate::screens::settings::screen(model, state).into_element(),
+        StageOccupant::Settings => riff_gui_screens::settings::screen(model, state).into_element(),
         StageOccupant::Playlist(_) => {
-            crate::screens::playlists::stage(model, state, focus).into_element()
+            riff_gui_screens::playlists::stage(model, state, focus).into_element()
         }
         StageOccupant::SmartList(_) | StageOccupant::CustomList(_) => {
-            crate::screens::smart_playlists::stage(model, state, focus).into_element()
+            riff_gui_screens::smart_playlists::stage(model, state, focus).into_element()
         }
         StageOccupant::PlaylistsEmpty => {
-            crate::screens::playlists::empty_stage(model, state).into_element()
+            riff_gui_screens::playlists::empty_stage(model, state).into_element()
         }
         StageOccupant::Folders => {
             riff_gui_screens::library::folders::stage(model, state, refs.tree, focus).into_element()

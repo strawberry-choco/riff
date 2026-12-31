@@ -108,9 +108,9 @@ impl Surfaces for AppSurfaces {
 
     fn toggle_now_playing(&self, model: Stored<UiModel>, state: UiState) {
         if state.nav.get().view_mode == ViewMode::NowPlaying {
-            crate::screens::now_playing::close(model, state);
+            riff_gui_screens::now_playing::close(model, state);
         } else {
-            crate::screens::now_playing::open(model, state);
+            riff_gui_screens::now_playing::open(model, state);
         }
     }
 
@@ -127,11 +127,11 @@ impl Surfaces for AppSurfaces {
     }
 
     fn queue_refs(&self) -> QueueRefs {
-        crate::screens::queue::refs()
+        riff_gui_screens::queue::refs()
     }
 
     fn queue_reveal(&self, focus: Focus, rows: QueueRefs) {
-        crate::screens::queue::reveal(focus, rows);
+        riff_gui_screens::queue::reveal(focus, rows);
     }
 
     fn queue_panel(
@@ -142,11 +142,11 @@ impl Surfaces for AppSurfaces {
         rows: QueueRefs,
         width: f32,
     ) -> AnyElement {
-        crate::screens::queue::panel(model, state, focus, rows, width).into_element()
+        riff_gui_screens::queue::panel(model, state, focus, rows, width).into_element()
     }
 
     fn queue_dismiss(&self, model: Stored<UiModel>, state: UiState) -> bool {
-        crate::screens::queue::dismiss_escape(model, state)
+        riff_gui_screens::queue::dismiss_escape(model, state)
     }
 
     fn inspector_panel(&self, model: Stored<UiModel>, state: UiState) -> AnyElement {
@@ -190,7 +190,7 @@ impl Surfaces for AppSurfaces {
     }
 
     fn open_settings(&self, model: Stored<UiModel>, state: UiState) {
-        crate::screens::settings::open(model, state);
+        riff_gui_screens::settings::open(model, state);
     }
 
     fn view_pane(
@@ -202,29 +202,29 @@ impl Surfaces for AppSurfaces {
     ) -> AnyElement {
         match tab {
             LeftTab::Duplicates => {
-                crate::screens::duplicate_tracks::pane(model, state, focus).into_element()
+                riff_gui_screens::duplicate_tracks::pane(model, state, focus).into_element()
             }
             _ => riff_gui_screens::library::flagged::pane(model, state, focus).into_element(),
         }
     }
 
     fn playlist_error_line(&self, state: UiState) -> AnyElement {
-        crate::screens::playlists::error_line(state)
+        riff_gui_screens::playlists::error_line(state)
     }
 
     fn editor_edit_list(&self, model: Stored<UiModel>, state: UiState, id: PlaylistId) {
-        crate::screens::smart_playlists::editor::edit_list(model, state, id);
+        riff_gui_screens::smart_playlists::editor::edit_list(model, state, id);
     }
 
     fn editor_open_list(&self, model: Stored<UiModel>, state: UiState, id: PlaylistId) {
-        crate::screens::smart_playlists::editor::open_list(model, state, id);
+        riff_gui_screens::smart_playlists::editor::open_list(model, state, id);
     }
 
     fn smart_duplicate(&self, model: Stored<UiModel>, state: UiState, id: &PlaylistId) {
-        crate::screens::smart_playlists::duplicate(model, state, id);
+        riff_gui_screens::smart_playlists::duplicate(model, state, id);
     }
 
     fn smart_request_delete(&self, model: Stored<UiModel>, state: UiState, id: &PlaylistId) {
-        crate::screens::smart_playlists::request_delete(model, state, id);
+        riff_gui_screens::smart_playlists::request_delete(model, state, id);
     }
 }

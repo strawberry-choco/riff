@@ -378,7 +378,7 @@ fn want_covers(model: &mut UiModel, start: usize, end: usize) {
             model.rt.covers.as_ref(),
             track.id.clone(),
             track.file_path.clone(),
-            crate::bridge::covers::COVER_THUMB,
+            crate::model::COVER_THUMB,
         ) {}
     }
 }
@@ -505,9 +505,9 @@ mod tests {
             "the cover window [{start}, {end}] lies inside the row window [{row_start}, {row_end}]"
         );
         let key = |index: usize| {
-            crate::bridge::covers::cover_cache_key(
+            crate::model::cover_cache_key(
                 &format!("/music/{index:05}.wav"),
-                crate::bridge::covers::COVER_THUMB,
+                crate::model::COVER_THUMB,
             )
         };
         let mut views = crate::model::CoverViews::default();

@@ -18,7 +18,7 @@ use riff_backend::app::state::{
 use riff_backend::app::store::{
     FidelityCoverage, LibraryPathKind, RelocationCollision, SortDirection,
 };
-use riff_backend::app::traits::{ReplayGainTags, TagEdit};
+use riff_backend::app::traits::{ReplayGainTags, RequestedSize, TagEdit};
 use riff_backend::app::views::{
     DuplicateCoverage, DuplicateFailureView, DuplicateGroupView, SessionViews,
 };
@@ -1793,9 +1793,49 @@ pub fn appearance_palette(mode: AppearanceMode) -> riff_gui_theme::Palette {
     riff_gui_theme::palette::of(appearance_variant(mode))
 }
 
-/// The covers the View half holds, keyed by the decision half's composite
-/// [`crate::bridge::covers::CoverCacheKey`]: one artwork identity at one
-/// requested box.
+/// Key of the Cover Cache: one artwork identity at one requested box.
+///
+/// The identity is a track path — albums and artists resolve through their
+/// first track — so it is a `String` rather than a `TrackId`. The size is
+/// part of the key because a hero upload and a thumbnail upload of the same
+/// track are different pixels, and neither may stand in for the other.
+///
+/// Both halves of the Cover Cache key on this one type: the decision half
+/// (the bridge's in-flight and arrived sets) and the View half ([`CoverMap`]).
+pub type CoverCacheKey = (String, u32, u32);
+
+/// The cache key for one artwork identity at one requested box.
+#[must_use]
+pub fn cover_cache_key(identity: &str, size: RequestedSize) -> CoverCacheKey {
+    (identity.to_string(), size.width, size.height)
+}
+
+/// The canonical display boxes, one per kind of surface, ported from the
+/// egui crate's `artwork.rs` unchanged.
+///
+/// Surfaces ask for the nearest of these rather than their own exact pixel
+/// size: every distinct `(identity, size)` pair is a separate worker job and
+/// a separate cache entry, so an unbounded set of boxes would multiply both.
+/// The View half's byte budget that bounded the egui map has no port here —
+/// nsh's image cache carries no numeric bound, and the eviction policy that
+/// replaces it is N6's to build and measure (P0 corrections 10 and 24).
+pub const COVER_THUMB: RequestedSize = RequestedSize {
+    width: 56,
+    height: 56,
+};
+/// The card box (a grid tile), as the egui store defines it.
+pub const COVER_CARD: RequestedSize = RequestedSize {
+    width: 200,
+    height: 200,
+};
+/// The hero box (Now Playing), as the egui store defines it.
+pub const COVER_HERO: RequestedSize = RequestedSize {
+    width: 512,
+    height: 512,
+};
+
+/// The covers the View half holds, keyed by [`CoverCacheKey`]: one artwork
+/// identity at one requested box.
 ///
 /// Not a `Signal<CoverMap>` as the plan sketched: nsh signals dedup by
 /// `PartialEq`, which would compare every image's bytes per write, and the
@@ -1805,8 +1845,7 @@ pub fn appearance_palette(mode: AppearanceMode) -> riff_gui_theme::Palette {
 /// `dynamic` blocks — reading a signal is what re-runs a block on arrival
 /// (P0 correction 21). The map itself is [`CoverViews`], the bounded View
 /// half.
-pub type CoverMap =
-    std::collections::HashMap<crate::bridge::covers::CoverCacheKey, nsh_core::element::ImageSrc>;
+pub type CoverMap = std::collections::HashMap<CoverCacheKey, ImageSrc>;
 
 /// The View half's bounds, ported from the egui crate (`ui/artwork.rs`) so
 /// the nsh map keeps the entry cap and the byte budget the texture map
@@ -1836,7 +1875,7 @@ pub const COVER_VIEWS_BYTE_BUDGET: usize = 64 * 1024 * 1024;
 #[derive(Default)]
 pub struct CoverViews {
     map: CoverMap,
-    order: Vec<(crate::bridge::covers::CoverCacheKey, usize)>,
+    order: Vec<(CoverCacheKey, usize)>,
     bytes: usize,
 }
 
@@ -1848,10 +1887,10 @@ impl CoverViews {
     /// pushed out.
     pub fn insert(
         &mut self,
-        key: crate::bridge::covers::CoverCacheKey,
+        key: CoverCacheKey,
         image: ImageSrc,
         rgba_bytes: usize,
-    ) -> Vec<crate::bridge::covers::CoverCacheKey> {
+    ) -> Vec<CoverCacheKey> {
         let replaced = self.map.insert(key.clone(), image).is_some();
         if !replaced {
             self.bytes += rgba_bytes;
@@ -1868,7 +1907,7 @@ impl CoverViews {
     /// The pixels under `key`, if held. Read-only: a render binding's read
     /// never mutates the eviction order.
     #[must_use]
-    pub fn get(&self, key: &crate::bridge::covers::CoverCacheKey) -> Option<&ImageSrc> {
+    pub fn get(&self, key: &CoverCacheKey) -> Option<&ImageSrc> {
         self.map.get(key)
     }
 
@@ -1878,6 +1917,13 @@ impl CoverViews {
     #[cfg(test)]
     pub fn len(&self) -> usize {
         self.map.len()
+    }
+
+    /// Whether the View half holds no cover at all.
+    #[must_use]
+    #[cfg(test)]
+    pub fn is_empty(&self) -> bool {
+        self.map.is_empty()
     }
 
     /// The RGBA bytes the cover View half currently accounts for, for the
@@ -1890,7 +1936,7 @@ impl CoverViews {
 
     /// Drop entries oldest-first until the map fits the byte budget,
     /// reporting what went.
-    fn enforce_byte_budget(&mut self) -> Vec<(crate::bridge::covers::CoverCacheKey, usize)> {
+    fn enforce_byte_budget(&mut self) -> Vec<(CoverCacheKey, usize)> {
         let mut dropped = Vec::new();
         while self.bytes > COVER_VIEWS_BYTE_BUDGET {
             let Some((key, cost)) = self.order.first().cloned() else {
@@ -2414,12 +2460,7 @@ mod tests {
     #[test]
     fn the_view_half_evicts_to_its_cap_and_reports_the_drops() {
         let mut views = CoverViews::default();
-        let key = |n: usize| {
-            crate::bridge::covers::cover_cache_key(
-                &format!("cover-{n}"),
-                crate::bridge::covers::COVER_THUMB,
-            )
-        };
+        let key = |n: usize| cover_cache_key(&format!("cover-{n}"), COVER_THUMB);
         let image = |n: usize| {
             ImageSrc::rgba(
                 56,
@@ -2451,7 +2492,7 @@ mod tests {
     #[test]
     fn a_re_arrival_replaces_without_growth() {
         let mut views = CoverViews::default();
-        let key = crate::bridge::covers::cover_cache_key("one", crate::bridge::covers::COVER_THUMB);
+        let key = cover_cache_key("one", COVER_THUMB);
         views.insert(
             key.clone(),
             ImageSrc::rgba(56, 56, vec![0; 56 * 56 * 4]),
@@ -2473,12 +2514,7 @@ mod tests {
         // A tiny budget of one 56x56 entry, reached through the real
         // constant by scaling the entries: each arrival carries one entry's
         // bytes, so the budget passed here is the real one divided.
-        let key = |n: usize| {
-            crate::bridge::covers::cover_cache_key(
-                &format!("big-{n}"),
-                crate::bridge::covers::COVER_HERO,
-            )
-        };
+        let key = |n: usize| cover_cache_key(&format!("big-{n}"), COVER_HERO);
         let bytes = COVER_VIEWS_BYTE_BUDGET / 2;
         let mut dropped = Vec::new();
         for n in 0..4 {

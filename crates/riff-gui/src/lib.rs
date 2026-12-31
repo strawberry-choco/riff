@@ -34,7 +34,7 @@ pub mod components;
 pub use platform::dev_env;
 pub mod i18n;
 pub mod menus;
-mod model;
+pub mod model;
 pub mod platform;
 pub mod screens;
 pub mod shell;

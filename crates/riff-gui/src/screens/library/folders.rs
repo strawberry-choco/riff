@@ -25,10 +25,10 @@ use riff_backend::domain::Track;
 use riff_backend::domain::messages::LibraryKey;
 
 use crate::bridge::UiModel;
-use crate::bridge::covers::{COVER_THUMB, cover_cache_key};
 use crate::bridge::rows::{row_of, track_row_of};
 use crate::bridge::state::{FolderTarget, UiState};
 use crate::i18n::tr;
+use crate::model::{COVER_THUMB, cover_cache_key};
 use crate::model::{StageKind, stage_of};
 use crate::shell::{Dir, Focus, Slot};
 use riff_gui_components::empty_state;

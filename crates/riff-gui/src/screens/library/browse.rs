@@ -374,7 +374,7 @@ fn want_entity_covers(
                 m.rt.covers.as_ref(),
                 track_id.clone(),
                 std::path::PathBuf::from(track_id.0.as_str()),
-                crate::bridge::covers::COVER_THUMB,
+                crate::model::COVER_THUMB,
             );
         }
     });
@@ -478,7 +478,7 @@ fn entity_row(
                             .and_then(|row| model.with(|m| row_cover_track(m, &cover_kind, &row)))
                             .map_or_else(String::new, |id| id.0)
                     },
-                    crate::bridge::covers::COVER_THUMB,
+                    crate::model::COVER_THUMB,
                     crate::bridge::covers::cover_lookup(model, state.covers),
                 )),
         )

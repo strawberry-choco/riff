@@ -17,9 +17,8 @@
 use riff_backend::app::cover_service::{ClearCacheOutcome, Covers};
 use riff_backend::app::traits::{DecodedCover, RequestedSize};
 use riff_backend::domain::TrackId;
-use riff_gui::bridge::covers::{
-    COVER_HERO, COVER_IN_FLIGHT_CAP, COVER_THUMB, CoverCache, cover_cache_key,
-};
+use riff_gui::bridge::covers::{COVER_IN_FLIGHT_CAP, CoverCache};
+use riff_gui::model::{COVER_HERO, COVER_THUMB, cover_cache_key};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 

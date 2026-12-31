@@ -24,8 +24,10 @@ pub(crate) mod sheet;
 pub(crate) mod sheet_seam;
 pub(crate) mod toasts;
 pub(crate) mod tool_tabs;
+pub(crate) mod tree;
 
-pub(crate) use focus::{ChromeSlot, Dir, Shape, Slot, normalize, shape, step};
+pub(crate) use focus::{ChromeSlot, Dir, Shape, Slot, chrome_slots, normalize, step};
+pub(crate) use tree::{TreeStep, reveal_folder_row, tree_step};
 
 /// The traversal's focus as a chrome region or a listing holds it: the
 /// shell's one focus signal, or [`Focus::OFF`] for a surface the arrows

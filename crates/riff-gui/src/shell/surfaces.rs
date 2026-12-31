@@ -19,7 +19,8 @@ use riff_gui_bridge::state::UiState;
 use riff_gui_model::intent::RowVerb;
 use riff_gui_model::{LeftTab, NavView};
 
-use super::{Dir, Focus, Slot};
+use super::tree::FolderTree;
+use super::{Focus, Shape, Slot};
 
 /// Which top-level surface the stage slot mounts. The shell resolves it from
 /// the view state; the composition builds the element for it. It names only
@@ -145,19 +146,19 @@ pub trait Surfaces: 'static {
     /// is not up, the library when it is.
     fn toggle_now_playing(&self, model: Stored<UiModel>, state: UiState);
 
-    /// The folder tree's own Left/Right grammar: a tree move when the key
-    /// belongs to the tree, `None` when the generic step keeps the key.
-    fn folder_step(
-        &self,
-        model: Stored<UiModel>,
-        state: UiState,
-        focus: Signal<Option<Slot>>,
-        dir: Dir,
-    ) -> Option<Slot>;
+    /// The traversal's live shape: the chrome's availability, the sidebar's
+    /// row count and the stage's row count per column, built from the signal
+    /// bundle. The shell's steps and its clamp walk consume it.
+    fn shape(&self, state: &UiState) -> Shape;
 
-    /// Reveal the folder tree's focused row by its accumulated offset.
-    /// Returns whether the tree owned the row.
-    fn reveal_folder_row(&self, tree: ElementRef, state: UiState, row: usize) -> bool;
+    /// The folder tree's rows and the content offset each is revealed at, or
+    /// `None` when the Folders stage does not own the stage. The shell's
+    /// Left/Right grammar and its reveal read these values.
+    fn folder_tree(&self, state: &UiState) -> Option<FolderTree>;
+
+    /// Toggle a folder's expansion (the tree's Left/Right grammar's own
+    /// effect: the row press performs the same write).
+    fn toggle_folder(&self, model: Stored<UiModel>, path: std::path::PathBuf);
 
     /// A fresh set of queue row refs, one per addressable queue row.
     fn queue_refs(&self) -> QueueRefs;

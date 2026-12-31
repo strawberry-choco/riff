@@ -102,7 +102,7 @@ pub fn install(model: Stored<UiModel>, surfaces: &'static dyn Surfaces) -> impl 
             anchor,
         },
     );
-    normalize_focus(state, position);
+    normalize_focus(state, position, surfaces);
     let nav = state.nav;
     let editing = state.smart_editing;
     let left_tab = state.left_tab;
@@ -294,7 +294,11 @@ fn middle(
 ///
 /// The read of `position` is untracked and the write is skipped when the
 /// normalized slot is unchanged, so the effect never retriggers itself.
-fn normalize_focus(state: UiState, position: Signal<Option<super::Slot>>) {
+fn normalize_focus(
+    state: UiState,
+    position: Signal<Option<super::Slot>>,
+    surfaces: &'static dyn Surfaces,
+) {
     let last_nav = stored(None::<NavView>);
     let last_tab = stored(None::<LeftTab>);
     effect(move || {
@@ -323,7 +327,7 @@ fn normalize_focus(state: UiState, position: Signal<Option<super::Slot>>) {
         let switched = last_nav.replace(Some(nav.clone())) != Some(nav.clone())
             || last_tab.replace(Some(tab)) != Some(tab);
         let at = position.get_untracked();
-        let shape = super::shape(&state);
+        let shape = surfaces.shape(&state);
         // A browse drill's nav write is a stage switch, so the ordinary rule
         // would clear the cursor. The handler names the column it opened in
         // the one-shot request instead: write it now, and the next normalize
@@ -414,22 +418,30 @@ fn keyboard(
         if sheet_covers(state) {
             return;
         }
+        let folders = surfaces.folder_tree(&state);
         // The folder tree's own Left/Right grammar runs before the generic
         // step: expanding, entering the first child and climbing to the
-        // parent are tree moves, not column moves. The hook declines every
+        // parent are tree moves, not column moves. The value declines every
         // key it does not own, so the other stages keep the generic rules.
-        if let Some(next) = surfaces.folder_step(model, state, focus, dir) {
+        if let Some(step) = super::tree_step(folders.as_ref(), focus.get_untracked(), dir) {
+            let next = match step {
+                super::TreeStep::Move(slot) => slot,
+                super::TreeStep::Toggle { path, at } => {
+                    surfaces.toggle_folder(model, path);
+                    at
+                }
+            };
             focus.set(Some(next));
             // The arrows own the cursor; leaving the platform's keyboard
             // focus on the anchor keeps a stale Tab stop from pressing itself
             // when Enter or Space arrives.
             anchor.focus();
             if let super::Slot::Stage { row, .. } = next {
-                surfaces.reveal_folder_row(tree, state, row);
+                super::reveal_folder_row(tree, folders.as_ref(), row);
             }
             return;
         }
-        let shape: super::Shape = super::shape(&state);
+        let shape: super::Shape = surfaces.shape(&state);
         let next = super::step(focus.get(), dir, &shape);
         focus.set(next);
         // The arrows own the cursor; leaving the platform's keyboard focus
@@ -438,7 +450,7 @@ fn keyboard(
         anchor.focus();
         if let Some(super::Slot::Stage { row, .. }) = next
             && !riff_gui_bridge::duplicates::stage_active(&state)
-            && !surfaces.reveal_folder_row(tree, state, row)
+            && !super::reveal_folder_row(tree, folders.as_ref(), row)
             // The shell's one ref is the flat listing's. A browse stage's
             // columns each reveal their own row (the column's local effect),
             // so a step there must not also scroll the Tracks column the ref

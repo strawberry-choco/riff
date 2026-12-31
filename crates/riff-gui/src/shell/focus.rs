@@ -1,19 +1,13 @@
 //! The one focus model: which chrome controls are on screen, the segments
 //! the arrows walk, and the clamp that keeps the cursor on a live row.
 //!
-//! The shape is read from the same signals the surfaces render from, so a
-//! step enumerates only what is really there: the search field always, the
-//! Advanced-only Stop, the queue toggle only while it has a panel, the
-//! sidebar's rows as the fold leaves them, and the stage's columns with the
-//! row count the listing publishes. A segment with no rows is never a
-//! landing target.
-
-use riff_backend::app::state::{BrowseMode, ViewMode};
-
-use riff_gui_bridge::state::UiState;
-use riff_gui_model::{LeftTab, NavView, OpenedList, RightTab, stage_plan_parts};
-
-use super::sidebar;
+//! The shell owns the algorithm and the `Shape` it walks; the composition
+//! builds the shape's counts from the signal bundle and hands the value over
+//! (`crate::composition::shape`), so a step enumerates only what is really
+//! there: the search field always, the Advanced-only Stop, the queue toggle
+//! only while it has a panel, the sidebar's rows as the fold leaves them, and
+//! the stage's columns with the row count the listing publishes. A segment
+//! with no rows is never a landing target.
 
 /// The chrome controls the cursor can stand on, in paint order. Later
 /// screens add availability rules here rather than in the key map: a step
@@ -109,8 +103,9 @@ pub enum Dir {
     Right,
 }
 
-/// Everything a step needs, read from live signals at the moment of the
-/// step. Row counts are per segment; an empty segment is never a target.
+/// Everything a step needs, supplied by the composition from the live signal
+/// bundle at the moment of the step. Row counts are per segment; an empty
+/// segment is never a target.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Shape {
     /// The chrome slots on screen, in paint order.
@@ -130,103 +125,6 @@ pub struct Shape {
     pub stage: Vec<usize>,
     /// The queue segment's row count; 0 = no queue segment.
     pub queue_rows: usize,
-}
-
-/// The shape of what is on screen now: the chrome's availability, the
-/// sidebar's row count, and the stage's row count per column.
-///
-/// The Library stage's row counts. The opened lists publish their single
-/// column: a playlist's entry count, a smart list's track count, a custom
-/// list's total. A Library browse stage publishes its plan's full vector, one
-/// entry per [`stage_plan_parts`] column in plan order: the entity columns'
-/// counts from the pump's `columns` batches and the Tracks column's from the
-/// listing total. A stage whose read has not landed yet counts as zero rows,
-/// so the cursor cannot land where the loading block stands. A flat stage is
-/// the plan's single column. The folders stage
-/// publishes its flattened target cache: one single-listing column whose
-/// count the tree and the cursor share. Every other surface reports no stage
-/// rows.
-pub fn shape(state: &UiState) -> Shape {
-    let nav = state.nav.get();
-    let flags = state.settings.get().flags;
-    let tab = state.left_tab.get();
-    let toast = !state.toasts.get().is_empty();
-    // The active tab owns the stage family: Settings, Now Playing and the
-    // smart-list editor take the stage without rows, so a list left open
-    // behind them must not publish rows the cursor can land on. The
-    // Duplicates tab publishes its selected group's single Tracks column.
-    let stage_rows = if nav.view_mode != ViewMode::Library || state.smart_editing.get() {
-        Vec::new()
-    } else {
-        match tab {
-            LeftTab::Library => match nav.browse_mode {
-                BrowseMode::Folders => vec![state.folder_targets.get().len()],
-                BrowseMode::Library => {
-                    let plan =
-                        stage_plan_parts(nav.browse_mode, nav.library_section, &nav.browser_path);
-                    plan.iter()
-                        .map(|kind| state.stage_row_count(kind))
-                        .collect()
-                }
-            },
-            LeftTab::SmartLists => match nav.open.as_ref() {
-                Some(OpenedList::SmartList(_)) => vec![
-                    state
-                        .smart_list_detail
-                        .get()
-                        .map_or(0, |detail| detail.tracks.len()),
-                ],
-                Some(OpenedList::CustomList(_)) => vec![state.custom_list_total.get()],
-                _ => Vec::new(),
-            },
-            LeftTab::Playlists => match nav.open.as_ref() {
-                Some(OpenedList::Playlist(_)) => {
-                    vec![
-                        state
-                            .playlist_detail
-                            .get()
-                            .map_or(0, |detail| detail.rows.len()),
-                    ]
-                }
-                _ => Vec::new(),
-            },
-            LeftTab::Duplicates => {
-                if state.duplicate_failures_open.get() {
-                    vec![state.duplicates.get().failures.len()]
-                } else {
-                    riff_gui_bridge::duplicates::selected_group(state)
-                        .map_or_else(Vec::new, |group| vec![group.copies.len()])
-                }
-            }
-            LeftTab::Flagged => vec![state.flagged.get().coverage.flagged],
-            LeftTab::Settings => Vec::new(),
-        }
-    };
-    Shape {
-        chrome: chrome_slots(
-            flags.advanced_mode,
-            nav.view_mode == ViewMode::NowPlaying,
-            toast,
-        ),
-        rail_tabs: state.left_tool_order.get().len(),
-        sidebar_rows: sidebar::pane_row_count(state),
-        right_rail_tabs: RightTab::ALL.len(),
-        stage: stage_rows,
-        queue_rows: queue_rows(state, &nav),
-    }
-}
-
-/// The queue segment's live row count: the floating panel on every screen
-/// but Now Playing, and that screen's inline block always. The pinned
-/// current row exists only while something plays, so with no current track
-/// the segment starts at the first upcoming row.
-fn queue_rows(state: &UiState, nav: &NavView) -> usize {
-    if nav.view_mode == ViewMode::NowPlaying || state.queue_open.get() {
-        let playback = state.playback.get();
-        usize::from(playback.current.is_some()) + playback.up_next.len()
-    } else {
-        0
-    }
 }
 
 /// Steps the cursor one arrow. The current position is normalized first, so

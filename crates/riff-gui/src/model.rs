@@ -29,6 +29,9 @@ use riff_backend::domain::{Album, PlaylistId, SmartPlaylistKind, Track, TrackId}
 use crate::i18n::{error_text, tr, tr_args, tr_plural};
 use riff_gui_theme::icons::Icon;
 
+pub mod date_picker;
+pub mod rules;
+
 /// One playback snapshot, exactly the plan's lines 200-213.
 ///
 /// [`PartialEq`] is manual on purpose: `Track` carries no `PartialEq`, and

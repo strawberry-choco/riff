@@ -32,9 +32,7 @@ use riff_gui_theme::ring::tab_ring;
 use riff_gui_theme::type_roles::TypeRole;
 use riff_gui_theme::{Palette, tokens};
 
-pub mod date_picker;
 pub mod editor;
-pub mod rules;
 
 /// The stage: the opened custom list or the opened built-in list. The rule
 /// editor is its own shell branch, so it never reaches here; the branches

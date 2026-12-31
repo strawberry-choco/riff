@@ -32,8 +32,8 @@ use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
 use crate::components::{POPUP_CLASS, POPUP_LIST_CLASS};
 use crate::i18n::{error_text, tr, tr_plural};
-use crate::screens::smart_playlists::date_picker as dates;
-use crate::screens::smart_playlists::rules::{
+use crate::model::date_picker as dates;
+use crate::model::rules::{
     self, ADD_RULE_TO_SAVE, BoxDraft, ChildDraft, MAX_RULE_BOX_LEVELS, PICKER_LIMIT, RuleDraft,
     RuleProblem, RuleValueDraft, SmartDraft, UNREADABLE_ROW_WORDS, problem_at,
 };

@@ -30,6 +30,73 @@ fn the_registry_ships_the_brand_mark() {
     );
 }
 
+/// Every vendored license file rides the packaged asset registry, with a real
+/// file behind it — a release that dropped the notices would fail here.
+#[test]
+fn the_registry_ships_the_license_files() {
+    const EXPECTED: [&str; 5] = [
+        "asset:/@riff-gui/licenses/chromaprint-next/LICENSE-MIT",
+        "asset:/@riff-gui/licenses/chromaprint-next/LICENSE-LGPL-2.1",
+        "asset:/@riff-gui/licenses/chromaprint-next/NOTICE.txt",
+        "asset:/@riff-gui-theme/fonts/IBMPlexSans-LICENSE-OFL.txt",
+        "asset:/@riff-gui-theme/icons/LICENSE-Lucide.txt",
+    ];
+    let registry = riff_gui::registry();
+    for uri in EXPECTED {
+        let file = registry
+            .asset_files()
+            .find(|file| file.uri == uri)
+            .unwrap_or_else(|| panic!("the registry ships {uri}"));
+        assert_eq!(file.kind, AssetKind::File, "{uri} is a plain file");
+        let source = file
+            .source
+            .unwrap_or_else(|| panic!("{uri} carries a file source"));
+        assert!(
+            Path::new(source).is_file(),
+            "{uri} must point at a real file (source: {source})"
+        );
+    }
+}
+
+/// The vendored attribution notice names the engine, its version, the pinned
+/// commit and both copyright holders (original C/C++ and the Rust port).
+#[test]
+fn the_chromaprint_notice_names_the_engine() {
+    let notice = include_str!("../assets/licenses/chromaprint-next/NOTICE.txt");
+    for needle in [
+        "chromaprint-next 0.1.0",
+        "MIT AND LGPL-2.1-or-later",
+        "8a952942731aad8751aff27356ad0924e8565162",
+        "Lukas Lalinsky",
+        "Attila Györffy",
+    ] {
+        assert!(notice.contains(needle), "NOTICE.txt must carry {needle:?}");
+    }
+}
+
+/// The vendored license texts keep their upstream markers: a truncated or
+/// edited copy would fail here.
+#[test]
+fn the_vendored_license_texts_carry_the_upstream_markers() {
+    let mit = include_str!("../assets/licenses/chromaprint-next/LICENSE-MIT");
+    for needle in [
+        "Copyright (c) 2010-2016 Lukas Lalinsky",
+        "Copyright (c) 2026 Attila Györffy",
+    ] {
+        assert!(mit.contains(needle), "LICENSE-MIT must carry {needle:?}");
+    }
+    let lgpl = include_str!("../assets/licenses/chromaprint-next/LICENSE-LGPL-2.1");
+    for needle in [
+        "GNU LESSER GENERAL PUBLIC LICENSE",
+        "Version 2.1, February 1999",
+    ] {
+        assert!(
+            lgpl.contains(needle),
+            "LICENSE-LGPL-2.1 must carry {needle:?}"
+        );
+    }
+}
+
 #[test]
 fn nsh_json_agrees_with_the_bootstrap() {
     let json: JsonValue = include_str!("../nsh.json")

@@ -43,6 +43,56 @@ pub use palette::{Palette, Variant};
 
 use nsh_core::prelude::*;
 
+/// The file path a shipped asset was built from: `Some` in development and
+/// test builds, `None` in packaged release builds — the same contract as
+/// `nsh_core::__asset_source!`, which accepts only a literal and so cannot
+/// carry `concat!(env!("CARGO_MANIFEST_DIR"), ...)`. `assets!()` emits the
+/// absolute path and `nsh run`/`nsh package` open the source directly.
+#[cfg(any(test, debug_assertions))]
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "this cfg arm is always Some; the paired release arm returns None, so the contract is Option"
+)]
+const fn asset_source(path: &'static str) -> Option<&'static str> {
+    Some(path)
+}
+
+#[cfg(not(any(test, debug_assertions)))]
+const fn asset_source(_path: &'static str) -> Option<&'static str> {
+    None
+}
+
+/// The theme crate's two license files, published under the crate's asset
+/// namespace so every package shape carries them beside the binary.
+///
+/// The theme's ~38 MB of vendored TTFs and icons are compiled into the binary
+/// through `include_bytes!`/`asset!` already, so `assets!()` here would also
+/// list all of them and double the font weight in every package copy. This
+/// const therefore hand-lists only the IBM Plex Sans OFL and Lucide ISC
+/// notices — the two files that were silently dropped from packages when the
+/// theme crate was extracted. Each source is the absolute path
+/// `<CARGO_MANIFEST_DIR>/assets/<rel>`, mirroring `assets!()`, so `nsh run`
+/// and `nsh package` can open it regardless of their working directory; it is
+/// `None` in a packaged release build.
+pub const LICENSE_ASSETS: &[nsh_core::element::AssetFile] = &[
+    nsh_core::element::AssetFile {
+        uri: "asset:/@riff-gui-theme/fonts/IBMPlexSans-LICENSE-OFL.txt",
+        source: asset_source(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/assets/fonts/IBMPlexSans-LICENSE-OFL.txt"
+        )),
+        kind: nsh_core::element::AssetKind::File,
+    },
+    nsh_core::element::AssetFile {
+        uri: "asset:/@riff-gui-theme/icons/LICENSE-Lucide.txt",
+        source: asset_source(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/assets/icons/LICENSE-Lucide.txt"
+        )),
+        kind: nsh_core::element::AssetKind::File,
+    },
+];
+
 /// The theme file, compiled in: riff's palette under shadcn's token names
 /// over the nsh defaults, so `nsh_base` controls (menus, dialogs, toasts)
 /// sit close to riff. Never the riff palette's store — that is the

@@ -1,0 +1,17 @@
+chromaprint-next 0.1.0 (MIT AND LGPL-2.1-or-later)
+
+Copyright (c) 2010-2016 Lukas Lalinsky (original C/C++ Chromaprint)
+Copyright (c) 2026 Attila Györffy (Rust port)
+
+The resampler module (src/audio/resample.rs) is a port of FFmpeg's
+av_resample. Original C code: Copyright (c) 2004 Michael Niedermayer.
+The resampler is licensed LGPL-2.1-or-later; see LICENSE-LGPL-2.1.
+
+Source: crates.io package chromaprint-next 0.1.0
+Repository: https://github.com/attilagyorffy/chromaprint-next
+Pinned commit: 8a952942731aad8751aff27356ad0924e8565162
+
+riff uses this crate unmodified as a static Cargo dependency. You may
+modify the crate and rebuild riff against your patched copy with Cargo's
+dependency override mechanism ([patch] section or a forked path
+dependency).

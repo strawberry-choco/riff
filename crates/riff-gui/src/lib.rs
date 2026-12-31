@@ -88,4 +88,8 @@ pub fn store_path() -> Result<std::path::PathBuf, riff_backend::app::errors::Sto
 fn native(registry: &mut Registry) {
     registry.register::<App>();
     registry.assets(assets!());
+    // The theme crate's two license files: hand-listed in the theme crate so
+    // they ride every package shape without dragging the vendored TTFs along
+    // (those are compiled in already).
+    registry.assets(riff_gui_theme::LICENSE_ASSETS);
 }

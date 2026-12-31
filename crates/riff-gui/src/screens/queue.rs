@@ -230,7 +230,7 @@ fn clear_confirm_band(model: Stored<UiModel>, state: UiState) -> AnyElement {
             Weight::Secondary,
             Density::Dense,
             move || {
-                crate::menus::track::clear_upcoming(model);
+                crate::bridge::menus::track::clear_upcoming(model);
                 state.queue_clear_confirm.set(false);
             },
         ))
@@ -517,12 +517,12 @@ fn row_actions<E: nsh_core::element::Accessible + nsh_core::element::Interactive
                     .get(position)
                     .map(|track| track.id.clone())
             {
-                crate::menus::track::play(model, id);
+                crate::bridge::menus::track::play(model, id);
             }
         })
         .on_context_menu(move |event: &ContextMenuEvent| {
             focus.set(Slot::Queue(queue_row));
-            crate::menus::track::open_queue_menu(model, position, event.page_position);
+            crate::bridge::menus::track::open_queue_menu(model, position, event.page_position);
         })
 }
 
@@ -537,7 +537,7 @@ fn remove_action(
     palette: Signal<riff_gui_theme::Palette>,
 ) -> impl IntoElement {
     let remove = view()
-        .on_press(move || crate::menus::track::remove_upcoming(model, position))
+        .on_press(move || crate::bridge::menus::track::remove_upcoming(model, position))
         .test_id("queue-remove")
         .label(tr(MenusKey::ItemRemoveFromQueue))
         .p(px(tokens::SPACE_XS))

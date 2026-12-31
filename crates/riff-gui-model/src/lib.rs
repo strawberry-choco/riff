@@ -26,6 +26,9 @@
 //!   refusal sentences.
 //! - [`date_picker`] — the date and duration value helpers the draft's value
 //!   half reads.
+//! - [`intent`] — the row-verb and Track-menu intent vocabulary: the typed
+//!   values the shell, the screens and the bridge's effect registry dispatch
+//!   through.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -54,6 +57,7 @@ use riff_gui_theme::icons::Icon;
 
 pub mod date_picker;
 pub mod i18n;
+pub mod intent;
 pub mod rules;
 
 /// One playback snapshot, exactly the plan's lines 200-213.

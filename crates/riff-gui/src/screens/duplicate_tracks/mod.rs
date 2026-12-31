@@ -209,12 +209,12 @@ pub(crate) fn row_verb(
     model: Stored<UiModel>,
     state: UiState,
     row: usize,
-    verb: crate::shell::actions::RowVerb,
+    verb: riff_gui_model::intent::RowVerb,
 ) {
     let Some(group) = selected_group(&state) else {
         return;
     };
-    if verb == crate::shell::actions::RowVerb::Remove {
+    if verb == riff_gui_model::intent::RowVerb::Remove {
         resolve::trash_row(model, state, &group, row);
         return;
     }

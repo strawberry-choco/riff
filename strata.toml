@@ -258,8 +258,9 @@ name = "riff-gui-model"
 allow = ["riff-backend", "riff-i18n", "riff-gui-theme"]
 # The view vocabulary's public surface: the crate root (the view types, the
 # covers View half and the display helpers) plus the translation helpers, the
-# Smart Playlist draft vocabulary and the date/duration value helpers.
-public_modules = ["date_picker", "i18n", "rules"]
+# Smart Playlist draft vocabulary, the date/duration value helpers and the
+# row-verb and Track-menu intent vocabulary.
+public_modules = ["date_picker", "i18n", "intent", "rules"]
 deny = ["ast-grep", "cargo-strata"]
 unsafe = "forbid"
 

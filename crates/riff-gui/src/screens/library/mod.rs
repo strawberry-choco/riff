@@ -30,7 +30,13 @@ pub(crate) fn add_music_folder(model: Stored<UiModel>, state: UiState) -> AnyEle
         state,
         "empty-add-music-folder",
         LibraryKey::AddMusicFolder,
-        move || crate::platform::library_paths::pick_folders(model, state),
+        move || {
+            crate::bridge::intent::apply(
+                model,
+                state,
+                &riff_gui_model::intent::TrackMenuIntent::PickFolders,
+            );
+        },
     )
     .into_element()
 }

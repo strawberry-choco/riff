@@ -21,16 +21,16 @@ use riff_backend::domain::messages::{DetailMessage, LibraryKey, MenusKey, ModelK
 use riff_backend::domain::{PlaylistId, TrackId};
 
 use crate::bridge::UiModel;
+use crate::bridge::menus::track::{self, TrackMenuSubject};
 use crate::bridge::rows::{row_of, select_track, track_row_of};
 use crate::bridge::state::UiState;
-use crate::menus::track::{self, TrackMenuSubject};
-use crate::shell::actions::RowVerb;
 use crate::shell::sidebar::{self, SidebarTarget};
 use crate::shell::{Focus, Slot};
 use riff_gui_components::button::{self, Density, Weight};
 use riff_gui_components::empty_state;
 use riff_gui_components::track_row::{RowMode, TrackRowView, sequence_cell};
 use riff_gui_model::i18n::{error_text, tr};
+use riff_gui_model::intent::RowVerb;
 use riff_gui_model::{PlaylistDetail, PlaylistRowView};
 use riff_gui_theme::icons::{Icon, icon};
 use riff_gui_theme::motion::MotionWash;
@@ -128,7 +128,7 @@ fn header(model: Stored<UiModel>, state: UiState) -> AnyElement {
             tr(LibraryKey::PlayPlaylist),
             tr(ShellKey::ActionPlay),
             empty,
-            move || crate::menus::play_batch(model, valid_ids(&play_detail)),
+            move || crate::bridge::menus::play_batch(model, valid_ids(&play_detail)),
         ))
         .child(header_action(
             palette,
@@ -136,7 +136,7 @@ fn header(model: Stored<UiModel>, state: UiState) -> AnyElement {
             tr(LibraryKey::ShufflePlaylist),
             tr(MenusKey::ItemShuffle),
             empty,
-            move || crate::menus::shuffle_batch(model, valid_ids(&shuffle_detail)),
+            move || crate::bridge::menus::shuffle_batch(model, valid_ids(&shuffle_detail)),
         ))
         .child(icon_action(
             palette,

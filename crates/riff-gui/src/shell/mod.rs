@@ -21,7 +21,6 @@ pub(crate) mod focus;
 pub(crate) mod license_sheet;
 pub(crate) mod sheet;
 pub(crate) mod sheet_seam;
-pub(crate) mod shortcuts;
 pub(crate) mod toasts;
 pub(crate) mod tool_tabs;
 

@@ -240,7 +240,13 @@ fn add_row(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
             state,
             "library-browse",
             SettingsKey::LibraryBrowse,
-            move || crate::platform::library_paths::pick_folders(model, state),
+            move || {
+                crate::bridge::intent::apply(
+                    model,
+                    state,
+                    &riff_gui_model::intent::TrackMenuIntent::PickFolders,
+                );
+            },
         ))
 }
 

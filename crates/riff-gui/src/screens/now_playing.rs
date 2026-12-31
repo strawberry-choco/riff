@@ -16,9 +16,9 @@ use riff_backend::domain::messages::{LibraryKey, ShellKey};
 use std::sync::Arc;
 
 use crate::bridge::UiModel;
-use crate::bridge::covers::COVER_HERO;
 use crate::bridge::state::UiState;
 use crate::i18n::{tr, tr_args};
+use crate::model::COVER_HERO;
 use crate::model::render_text_or_key;
 use crate::shell::Focus;
 use crate::shell::player_bar::seek_slider;
@@ -145,7 +145,7 @@ fn body(model: Stored<UiModel>, state: UiState) -> AnyElement {
                 .child(riff_gui_components::cover::tile(
                     state.palette,
                     move || cover_id.clone(),
-                    crate::bridge::covers::COVER_HERO,
+                    crate::model::COVER_HERO,
                     crate::bridge::covers::cover_lookup(model, state.covers),
                 )),
         )

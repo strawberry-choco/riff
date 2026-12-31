@@ -725,7 +725,7 @@ fn readout_view(model: Stored<UiModel>, state: UiState, readout: Readout) -> imp
     // and an arrival that fills the tile arms the popup.
     let _ = state.covers.get();
     let has_cover = art.as_ref().is_some_and(|id| {
-        let key = crate::bridge::covers::cover_cache_key(&id.0, crate::bridge::covers::COVER_CARD);
+        let key = crate::model::cover_cache_key(&id.0, crate::model::COVER_CARD);
         model.with(|m| m.cover_views.get(&key).is_some())
     });
     let art_block = view()
@@ -734,7 +734,7 @@ fn readout_view(model: Stored<UiModel>, state: UiState, readout: Readout) -> imp
         .child(riff_gui_components::cover::tile_natural(
             state.palette,
             move || art.clone().map_or_else(String::new, |id| id.0),
-            crate::bridge::covers::COVER_CARD,
+            crate::model::COVER_CARD,
             crate::bridge::covers::cover_lookup(model, state.covers),
         ));
     let cover: AnyElement = if has_cover {
@@ -1414,7 +1414,7 @@ fn request_cover_on_selection(model: Stored<UiModel>, state: UiState) {
                 m.rt.covers.as_ref(),
                 id.clone(),
                 std::path::PathBuf::from(id.0.as_str()),
-                crate::bridge::covers::COVER_CARD,
+                crate::model::COVER_CARD,
             );
         });
     });
@@ -1491,7 +1491,7 @@ pub(crate) fn cover_popup(model: Stored<UiModel>, state: UiState) -> impl IntoEl
                 m.rt.covers.as_ref(),
                 id.clone(),
                 std::path::PathBuf::from(id.0.as_str()),
-                crate::bridge::covers::COVER_HERO,
+                crate::model::COVER_HERO,
             );
         });
     });
@@ -1542,7 +1542,7 @@ fn cover_popup_body(
                     .child(riff_gui_components::cover::tile_natural(
                         palette,
                         move || identity.clone(),
-                        crate::bridge::covers::COVER_HERO,
+                        crate::model::COVER_HERO,
                         crate::bridge::covers::cover_lookup(model, state.covers),
                     )),
             )

@@ -92,7 +92,7 @@ pub fn row_of(
             selection: state.selection,
             mode,
             playlist,
-            cover_requested: crate::bridge::covers::COVER_THUMB,
+            cover_requested: crate::model::COVER_THUMB,
         },
         facts,
         move |id: &TrackId| {

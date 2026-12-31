@@ -18,9 +18,9 @@ use riff_backend::domain::Track;
 use riff_backend::domain::messages::ShellKey;
 
 use crate::bridge::UiModel;
-use crate::bridge::covers::COVER_THUMB;
 use crate::bridge::state::UiState;
 use crate::i18n::tr;
+use crate::model::COVER_THUMB;
 use riff_gui_components::cover::{self, Placeholder};
 use riff_gui_components::track_row::text_tooltip;
 use riff_gui_theme::icons::{Icon, icon};

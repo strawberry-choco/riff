@@ -31,47 +31,11 @@ use riff_backend::app::cover_service::{Covers, lru_insert};
 use riff_backend::app::traits::{DecodedCover, RequestedSize};
 use riff_backend::domain::TrackId;
 
-/// Key of the cover cache: one artwork identity at one requested box.
-///
-/// The identity is a track path — albums and artists resolve through their
-/// first track — so it is a `String` rather than a `TrackId`. The size is
-/// part of the key because a hero upload and a thumbnail upload of the same
-/// track are different pixels, and neither may stand in for the other.
-pub type CoverCacheKey = (String, u32, u32);
-
-/// The cache key for one artwork identity at one requested box.
-#[must_use]
-pub fn cover_cache_key(identity: &str, size: RequestedSize) -> CoverCacheKey {
-    (identity.to_string(), size.width, size.height)
-}
+use crate::model::{CoverCacheKey, cover_cache_key};
 
 /// How many requests may be outstanding at once; the oldest ask is dropped
 /// LRU-style beyond this cap. Ported unchanged from the egui crate.
 pub const COVER_IN_FLIGHT_CAP: usize = 512;
-
-/// The canonical display boxes, one per kind of surface, ported from the
-/// egui crate's `artwork.rs` unchanged.
-///
-/// Surfaces ask for the nearest of these rather than their own exact pixel
-/// size: every distinct `(identity, size)` pair is a separate worker job and
-/// a separate cache entry, so an unbounded set of boxes would multiply both.
-/// The View half's byte budget that bounded the egui map has no port here —
-/// nsh's image cache carries no numeric bound, and the eviction policy that
-/// replaces it is N6's to build and measure (P0 corrections 10 and 24).
-pub const COVER_THUMB: RequestedSize = RequestedSize {
-    width: 56,
-    height: 56,
-};
-/// The card box (a grid tile), as the egui store defines it.
-pub const COVER_CARD: RequestedSize = RequestedSize {
-    width: 200,
-    height: 200,
-};
-/// The hero box (Now Playing), as the egui store defines it.
-pub const COVER_HERO: RequestedSize = RequestedSize {
-    width: 512,
-    height: 512,
-};
 
 /// One Cover that has arrived, on its way to the View's map.
 ///

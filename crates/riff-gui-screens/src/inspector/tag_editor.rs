@@ -39,7 +39,7 @@ pub fn begin(model: Stored<UiModel>, target: TagEditTarget) {
     // Editing tags is an explicit request for the editor's surface, so it
     // opens the Properties pane when folded. Without this a menu's Edit Tags
     // would write a draft no visible panel could reach.
-    crate::screens::inspector::open(model, state);
+    crate::inspector::open(model, state);
     let open = state.tag_edit.get();
     if open.as_ref() == Some(&target) {
         // The open session owns the draft and the mounted inputs. Raising the

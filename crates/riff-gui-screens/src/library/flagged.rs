@@ -20,7 +20,8 @@ use riff_backend::app::fidelity_pass::FidelityCommand;
 use riff_backend::app::store::{FidelityCoverage, FidelityStatus, FlaggedTrack};
 use riff_backend::domain::messages::{FidelityKey, Key, LibraryKey, ModelKey};
 
-use crate::components::loading;
+use crate::loading;
+use crate::shared::format_count;
 use riff_gui_bridge::UiModel;
 use riff_gui_bridge::rows::{row_of, track_row_of};
 use riff_gui_bridge::state::UiState;
@@ -86,24 +87,10 @@ fn not_analyzed_fragment(count: usize) -> String {
     counted_fragment(LibraryKey::CoverageNotAnalyzed, count)
 }
 
-/// Group a count's digits in thousands with commas.
-pub(crate) fn format_count(value: usize) -> String {
-    let digits = value.to_string();
-    let len = digits.len();
-    let mut out = String::with_capacity(len + len / 3);
-    for (index, ch) in digits.chars().enumerate() {
-        if index > 0 && (len - index).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(ch);
-    }
-    out
-}
-
 /// The Flagged Tracks left pane: the library-wide Fidelity pass's status and
 /// run controls moved out of Settings, so starting, cancelling and watching
 /// a pass sits beside the list it fills.
-pub(crate) fn pane(model: Stored<UiModel>, state: UiState, _focus: Focus) -> impl IntoElement {
+pub fn pane(model: Stored<UiModel>, state: UiState, _focus: Focus) -> impl IntoElement {
     let palette = state.palette;
     riff_gui_shell::sidebar::pane_shell(
         palette,
@@ -490,7 +477,7 @@ pub fn screen(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl Into
         .p(px(tokens::SPACE_LG))
         .child(header)
         .child(listing);
-    crate::screens::library::browse::stage_frame(palette, "flagged-stage", column)
+    crate::shared::stage_frame(palette, "flagged-stage", column)
 }
 
 /// The loaded empty state: what the coverage says the space is. An empty
@@ -507,19 +494,16 @@ fn empty_block(model: Stored<UiModel>, state: UiState) -> AnyElement {
         // The standard empty-Library state — the flat stage's own copy,
         // first-run action pair included: the Flagged Tracks tab opens the
         // same state the All Tracks listing shows.
-        return crate::screens::library::search::empty_state_for_with_action_glyph(
+        return crate::library::search::empty_state_for_with_action_glyph(
             palette,
             Icon::ListMusic,
             move || state.search.get(),
-            (
-                LibraryKey::NoTracksYet,
-                crate::screens::library::ADD_FOLDER_HINT,
-            ),
+            (LibraryKey::NoTracksYet, crate::library::ADD_FOLDER_HINT),
             (
                 LibraryKey::NoMatchingTracks,
                 LibraryKey::NothingInLibraryMatches,
             ),
-            move || crate::screens::library::empty_actions(model, state),
+            move || crate::library::empty_actions(model, state),
         )
         .into_element();
     }

@@ -8,6 +8,9 @@ use riff_backend::domain::messages::LibraryKey;
 
 use riff_gui_bridge::UiModel;
 use riff_gui_bridge::state::UiState;
+use riff_gui_components::button::{self, Density, Weight};
+use riff_gui_model::SettingsPage;
+use riff_gui_model::i18n::tr;
 use riff_gui_theme::tokens;
 
 pub mod browse;
@@ -26,10 +29,14 @@ pub(crate) const ADD_FOLDER_HINT: LibraryKey = LibraryKey::EmptyAddFolderHint;
 /// whose dialog errors lands on Settings, Library, where the typed field
 /// takes the same path.
 pub(crate) fn add_music_folder(model: Stored<UiModel>, state: UiState) -> AnyElement {
-    crate::screens::settings::primary_row(
-        state,
+    let label = tr(LibraryKey::AddMusicFolder);
+    button::text(
+        state.palette,
         "empty-add-music-folder",
-        LibraryKey::AddMusicFolder,
+        label.clone(),
+        label,
+        Weight::Primary,
+        Density::Standard,
         move || {
             riff_gui_bridge::intent::apply(
                 model,
@@ -44,11 +51,18 @@ pub(crate) fn add_music_folder(model: Stored<UiModel>, state: UiState) -> AnyEle
 /// The first-run empty state's secondary path: open Settings on its Library
 /// page, for a typed path, a rescan, or a platform without a working picker.
 pub(crate) fn open_library_settings(model: Stored<UiModel>, state: UiState) -> AnyElement {
-    crate::screens::settings::action_row(
-        state,
+    let label = tr(LibraryKey::OpenLibrarySettings);
+    button::text(
+        state.palette,
         "empty-open-library-settings",
-        LibraryKey::OpenLibrarySettings,
-        move || crate::screens::settings::open_library(model, state),
+        label.clone(),
+        label,
+        Weight::Secondary,
+        Density::Standard,
+        move || {
+            let _ =
+                riff_gui_shell::tool_tabs::open_settings(model, state, Some(SettingsPage::Library));
+        },
     )
     .into_element()
 }

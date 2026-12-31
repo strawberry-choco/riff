@@ -137,7 +137,7 @@ fn dismiss_inline_edit(model: Stored<UiModel>, state: UiState) -> bool {
         return true;
     }
     if state.tag_edit.get_untracked().is_some() {
-        crate::screens::inspector::tag_editor::cancel(model);
+        riff_gui_screens::inspector::tag_editor::cancel(model);
         return true;
     }
     false
@@ -150,7 +150,7 @@ fn dismiss_search(model: Stored<UiModel>, state: UiState, search: ElementRef) ->
     if state.search.get_untracked().is_empty() {
         return false;
     }
-    crate::screens::library::search::escape(model, search);
+    riff_gui_screens::library::search::escape(model, search);
     state.search_focused.set(false);
     state
         .search_epoch
@@ -175,5 +175,5 @@ pub(crate) fn dismiss_screen(model: Stored<UiModel>, state: UiState) -> bool {
     if crate::screens::smart_playlists::editor::dismiss_escape(model, state) {
         return true;
     }
-    crate::screens::inspector::dismiss_escape(model, state)
+    riff_gui_screens::inspector::dismiss_escape(model, state)
 }

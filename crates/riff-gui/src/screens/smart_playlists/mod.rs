@@ -110,7 +110,7 @@ fn builtin_stage(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl I
                 .empty(builtin_empty(model, state)),
             )
     };
-    crate::screens::library::browse::stage_shell(state.palette, listing)
+    riff_gui_screens::shared::stage_shell(state.palette, listing)
 }
 
 /// The built-in listing's empty block: the kind's own words, and the one
@@ -340,7 +340,7 @@ fn custom_list_stage(model: Stored<UiModel>, state: UiState, focus: Focus) -> im
             .test_id("custom-list-list")
             .empty(custom_empty(model, state)),
         );
-    crate::screens::library::browse::stage_shell(state.palette, listing)
+    riff_gui_screens::shared::stage_shell(state.palette, listing)
 }
 
 /// The custom listing's empty block: no rule matched, and the editor is the

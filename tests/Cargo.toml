@@ -73,6 +73,10 @@ riff-gui-bridge = { path = "../crates/riff-gui-bridge" }
 # the bridge and the composition's seam.
 riff-gui-shell = { path = "../crates/riff-gui-shell" }
 
+# The View surfaces, batch 1: the headless suites drive the Library family,
+# the Properties readout and the Fidelity pane through their entry points.
+riff-gui-screens = { path = "../crates/riff-gui-screens" }
+
 # The nsh UI stack, for the headless bridge tests: the engine's
 # `EngineConfig`/`Root`, `nsh-base`'s button, and `nsh-testing`'s `Headless`
 # driver. Same exact pins the workspace single-sources; the engine inherits

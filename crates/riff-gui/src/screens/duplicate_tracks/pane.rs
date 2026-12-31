@@ -149,10 +149,7 @@ fn scope_selector(
                 LibraryKey::DuplicateScopeOption,
                 &[
                     ("label", row.label.clone()),
-                    (
-                        "count",
-                        crate::screens::library::flagged::format_count(count),
-                    ),
+                    ("count", riff_gui_screens::shared::format_count(count)),
                 ],
             ),
         ));
@@ -345,14 +342,8 @@ fn group_count(state: UiState) -> impl IntoElement {
         tr_args(
             LibraryKey::DuplicateGroupCountFiltered,
             &[
-                (
-                    "shown",
-                    crate::screens::library::flagged::format_count(shown),
-                ),
-                (
-                    "total",
-                    crate::screens::library::flagged::format_count(total),
-                ),
+                ("shown", riff_gui_screens::shared::format_count(shown)),
+                ("total", riff_gui_screens::shared::format_count(total)),
             ],
         )
     };

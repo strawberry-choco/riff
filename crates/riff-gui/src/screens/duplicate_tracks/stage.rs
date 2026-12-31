@@ -54,7 +54,7 @@ pub fn screen(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl Into
         .child(dynamic(move || {
             stage_content(model, state, focus, list).into_element()
         }));
-    crate::screens::library::browse::stage_frame(palette, "duplicate-stage", column)
+    riff_gui_screens::shared::stage_frame(palette, "duplicate-stage", column)
 }
 
 /// The stage's body.

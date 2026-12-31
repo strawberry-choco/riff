@@ -22,6 +22,8 @@
 #   * `riff-gui-shell`   — the app shell: the window chrome, the traversal
 #                          and the pane-shell contracts the View surfaces
 #                          render inside.
+#   * `riff-gui-screens` — the View surfaces, batch 1: the Library family,
+#                          the Properties readout and the Fidelity pane.
 #   * `riff-cli`         — the one-shot console front end as a library crate:
 #                          the clap grammar, the command tree and the report
 #                          rendering the `riff` binary dispatches to. No
@@ -53,6 +55,7 @@ members = [
     "crates/riff-gui-model",
     "crates/riff-gui-bridge",
     "crates/riff-gui-shell",
+    "crates/riff-gui-screens",
     "crates/riff-cli",
     "crates/riff-gui",
     "tests",

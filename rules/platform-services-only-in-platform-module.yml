@@ -9,6 +9,7 @@ severity: error
 message: nsh desktop services (tray, native picker, notifications) are called only from the platform layer
 files:
   - "crates/riff-gui/src/**"
+  - "crates/riff-gui-shell/src/**"
   - "crates/riff-gui-theme/src/**"
   - "crates/riff-gui-components/src/**"
   - "crates/riff-gui-model/src/**"

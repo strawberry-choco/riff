@@ -53,6 +53,12 @@ pub fn env_file_value(key: &str) -> Option<String> {
 
 /// [`env_file_value`] over an explicit file, so a test can drive the reader
 /// without a workspace `.env`.
+///
+/// Compiled only under the `dev-env` feature: a release build
+/// (`--no-default-features`) drops the `dotenvy` dependency entirely, and the
+/// `.env` is never consulted there — [`dev_workspace_root`] answers `None` and
+/// so does the reader.
+#[cfg(feature = "dev-env")]
 fn read_env_file_value(path: &std::path::Path, key: &str) -> Option<String> {
     let file = std::fs::File::open(path).ok()?;
     let pairs = dotenvy::from_read_iter(std::io::BufReader::new(file));
@@ -62,7 +68,13 @@ fn read_env_file_value(path: &std::path::Path, key: &str) -> Option<String> {
         .map(|(_, value)| value)
 }
 
-#[cfg(test)]
+/// The release build's reader: the `.env` is ignored entirely.
+#[cfg(not(feature = "dev-env"))]
+fn read_env_file_value(_path: &std::path::Path, _key: &str) -> Option<String> {
+    None
+}
+
+#[cfg(all(test, feature = "dev-env"))]
 mod tests {
     use super::read_env_file_value;
     use std::io::Write;

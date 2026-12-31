@@ -26,6 +26,7 @@ files:
   - "crates/riff-backend/src/**"
   - "crates/riff-gui/src/**"
   - "crates/riff-gui-shell/src/**"
+  - "crates/riff-gui-screens/src/**"
   - "crates/riff-gui-theme/src/**"
   - "crates/riff-gui-components/src/**"
   - "crates/riff-gui-model/src/**"

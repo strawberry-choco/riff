@@ -45,4 +45,5 @@ rule:
         - regex: '^(pub(\(crate\))?\s+)?use crate::screens\b'
     # a qualified use without an import (crate-local shadow, macro-generated)
     - pattern: riff_gui::screens::$X
+    - pattern: riff_gui_screens::$X
     - pattern: riff_gui::screens

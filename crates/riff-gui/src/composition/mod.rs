@@ -22,9 +22,9 @@ use riff_gui_bridge::state::UiState;
 use riff_gui_model::LeftTab;
 use riff_gui_model::intent::RowVerb;
 
-use crate::shell::surfaces::{QueueRefs, StageOccupant, StageRefs, Surfaces};
-use crate::shell::tree::FolderTree;
-use crate::shell::{Focus, Shape, Slot};
+use riff_gui_shell::surfaces::{QueueRefs, StageOccupant, StageRefs, Surfaces};
+use riff_gui_shell::tree::FolderTree;
+use riff_gui_shell::{Focus, Shape, Slot};
 
 /// The shell's View-surface seam over this crate's screens: the one
 /// implementation of [`Surfaces`].
@@ -32,7 +32,8 @@ struct AppSurfaces;
 
 static APP_SURFACES: AppSurfaces = AppSurfaces;
 
-/// The shell's View-surface seam: what `shell::install` takes at mount.
+/// The shell's View-surface seam: what `riff_gui_shell::install` takes at
+/// mount.
 #[must_use]
 pub fn surfaces() -> &'static dyn Surfaces {
     &APP_SURFACES
@@ -170,6 +171,10 @@ impl Surfaces for AppSurfaces {
 
     fn dismiss_surface(&self, model: Stored<UiModel>, state: UiState) -> bool {
         escape::dismiss_screen(model, state)
+    }
+
+    fn accept_drop(&self, model: Stored<UiModel>, state: UiState, uris: &[String]) {
+        crate::platform::library_paths::accept_drop(model, state, uris);
     }
 
     fn search_input(&self, model: Stored<UiModel>, text: &str) {

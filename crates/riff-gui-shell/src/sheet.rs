@@ -35,15 +35,10 @@ use riff_gui_theme::ring::tab_ring;
 
 /// Open the sheet. The one writer of the open flag and the focus clock: the
 /// key map, the About action and the Escape layer all call this or
-/// [`dismiss`]. Refused while the license sheet, the spectrogram popup or the
-/// cover popup covers the app (the one-sheet rule: refuse, never close the
-/// peer).
-pub(crate) fn open(state: UiState) {
-    if state.shortcut_sheet.get_untracked()
-        || super::license_sheet::is_open(state)
-        || crate::screens::fidelity::is_spectrogram_open(state)
-        || crate::screens::inspector::is_cover_open(state)
-    {
+/// [`dismiss`]. Refused while the license sheet covers the app (the
+/// one-sheet rule: refuse, never close the peer).
+pub fn open(state: UiState) {
+    if state.shortcut_sheet.get_untracked() || super::license_sheet::is_open(state) {
         return;
     }
     sheet_seam::open(state.shortcut_sheet, state.shortcut_sheet_focus);
@@ -51,7 +46,7 @@ pub(crate) fn open(state: UiState) {
 
 /// Close the sheet; true when it was open, so the Escape dispatcher knows
 /// whether this layer consumed the key.
-pub(crate) fn dismiss(state: UiState) -> bool {
+pub fn dismiss(state: UiState) -> bool {
     sheet_seam::dismiss(state.shortcut_sheet)
 }
 

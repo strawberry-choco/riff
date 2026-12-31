@@ -20,13 +20,13 @@ use riff_backend::app::state::ViewMode;
 use riff_backend::domain::messages::{LibraryKey, MenusKey, ShellKey};
 use std::rc::Rc;
 
-use crate::shell::{Focus, Slot};
 use riff_gui_bridge::UiModel;
 use riff_gui_bridge::state::UiState;
 use riff_gui_components::button::{self, Density, Weight};
 use riff_gui_components::track_row::text_tooltip;
 use riff_gui_model::i18n::{tr, tr_plural};
 use riff_gui_model::render_text_or_key;
+use riff_gui_shell::{Focus, Slot};
 use riff_gui_theme::icons::{Icon, icon};
 use riff_gui_theme::motion::{MotionArrival, MotionWash, RevealOnHover, queue_entrance};
 use riff_gui_theme::tokens;
@@ -74,7 +74,7 @@ pub(crate) fn reveal(focus: Focus, rows: QueueRefs) {
 }
 
 /// The panel: header, rows (virtual-free: the cap is 50), empty copy. The
-/// card alone — where it sits is the shell's business ([`crate::shell`]
+/// card alone — where it sits is the shell's business ([`riff_gui_shell`]
 /// floats it over the stage, against the player bar's top edge), so nothing
 /// here takes part in the shell's layout.
 pub fn panel(

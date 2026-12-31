@@ -2,7 +2,7 @@
 //! (see `bridge`), and this mounts the N4 app shell over it: the
 //! titlebar/sidebar/player-bar chrome reading the palette and view signals,
 //! the transport intents dispatching through the model, and the window
-//! geometry loop in `shell::layout`. The palette still comes out of the
+//! geometry loop in `riff_gui_shell::layout`. The palette still comes out of the
 //! bridge's `UiState` — the same one `Signal<Palette>` store ADR 0004's
 //! amendment names.
 //!
@@ -121,10 +121,10 @@ fn AppBody(props: AppProps) -> impl IntoElement {
         when(show_fixture, move || {
             crate::screens::dev_tokens::fixture(palette)
         })
-        .otherwise(move || crate::shell::install(model, crate::composition::surfaces()))
+        .otherwise(move || riff_gui_shell::install(model, crate::composition::surfaces()))
     });
     #[cfg(not(debug_assertions))]
-    let content = crate::shell::install(model, crate::composition::surfaces());
+    let content = riff_gui_shell::install(model, crate::composition::surfaces());
 
     view()
         .flex_1()

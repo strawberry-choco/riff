@@ -170,7 +170,7 @@ fn probe(library_empty: bool) -> impl IntoElement {
     view()
         .flex_1()
         .flex_col()
-        .child(riff_gui::shell::install(
+        .child(riff_gui_shell::install(
             model,
             riff_gui::composition::surfaces(),
         ))

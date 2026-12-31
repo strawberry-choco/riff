@@ -91,6 +91,11 @@ riff-gui-components = { path = "../riff-gui-components" }
 # signal writer; the app composition installs its seams once at mount.
 riff-gui-bridge = { path = "../riff-gui-bridge" }
 
+# The app shell: the window chrome, the traversal and the pane-shell
+# contracts the View surfaces render inside. The app composition hands it one
+# `Surfaces` value at mount and names no chrome path of its own.
+riff-gui-shell = { path = "../riff-gui-shell" }
+
 # The one-shot console front end. A library crate the `riff` binary dispatches
 # to when arguments are present; the GUI crates name none of the console's own
 # dependencies (`clap`, `serde_json`) — those belong to `riff-cli`'s manifest.

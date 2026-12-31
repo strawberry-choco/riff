@@ -86,7 +86,7 @@ pub fn inspect_track(model: Stored<UiModel>, state: UiState, track_id: TrackId) 
     riff_gui_bridge::rows::select_track(model, track_id.clone());
     state.right_tab.set(RightTab::Fidelity);
     state.properties_open.set(true);
-    crate::shell::tool_tabs::persist_layout(model, state);
+    riff_gui_shell::tool_tabs::persist_layout(model, state);
 
     let (exists, read) = model.with(|m| {
         let exists = m.rt.session_views.selected_track(&track_id).is_some();
@@ -128,7 +128,7 @@ pub fn analyze_track(model: Stored<UiModel>, state: UiState, track_id: TrackId) 
     riff_gui_bridge::rows::select_track(model, track_id.clone());
     state.right_tab.set(RightTab::Fidelity);
     state.properties_open.set(true);
-    crate::shell::tool_tabs::persist_layout(model, state);
+    riff_gui_shell::tool_tabs::persist_layout(model, state);
     submit_analysis(model, state, track_id);
 }
 

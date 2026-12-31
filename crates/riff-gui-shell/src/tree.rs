@@ -155,7 +155,7 @@ pub fn reveal_folder_row(tree: ElementRef, rows: Option<&FolderTree>, row: usize
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shell::ChromeSlot;
+    use crate::ChromeSlot;
 
     fn folder(path: &str, depth: usize, expanded: bool) -> FolderRow {
         FolderRow {

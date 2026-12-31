@@ -111,7 +111,7 @@ pub(crate) use riff_gui_model::intent::RowVerb;
 
 /// One focused track's verbs — the one dispatch every track row shares, the
 /// folder tree, the flat and album listings and the smart-list rows alike.
-pub(crate) fn track_verb(model: Stored<UiModel>, track: &Track, verb: RowVerb) {
+pub fn track_verb(model: Stored<UiModel>, track: &Track, verb: RowVerb) {
     let state = model.with(|m| m.signals());
     match verb {
         RowVerb::Activate => {

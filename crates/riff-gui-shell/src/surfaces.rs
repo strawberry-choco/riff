@@ -202,6 +202,11 @@ pub trait Surfaces: 'static {
     /// that order.
     fn dismiss_surface(&self, model: Stored<UiModel>, state: UiState) -> bool;
 
+    /// A file-drop gesture: the platform adapters accept the dropped URIs as
+    /// library paths. The shell owns the gesture, the composition owns the
+    /// platform acceptance rule.
+    fn accept_drop(&self, model: Stored<UiModel>, state: UiState, uris: &[String]);
+
     /// The search field's keystroke: write the query and retarget the listing.
     fn search_input(&self, model: Stored<UiModel>, text: &str);
 

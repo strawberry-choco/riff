@@ -9,13 +9,13 @@ use riff_backend::domain::messages::{LibraryKey, MenusKey};
 use std::sync::Arc;
 
 use crate::screens::duplicate_tracks::{group_label, resolve, selection};
-use crate::shell::{Focus, reveal_focused_row};
 use riff_gui_bridge::UiModel;
 use riff_gui_bridge::duplicates::{clear_selection, refresh_order, refresh_projection};
 use riff_gui_bridge::state::UiState;
 use riff_gui_components::button::{self, Density, Weight};
 use riff_gui_model::i18n::{tr, tr_args, tr_plural};
 use riff_gui_model::{DuplicateSort, display_path};
+use riff_gui_shell::{Focus, reveal_focused_row};
 use riff_gui_theme::icons::{Icon, icon};
 use riff_gui_theme::motion::MotionWash;
 use riff_gui_theme::tokens;
@@ -28,7 +28,7 @@ pub(crate) fn pane(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl
     let palette = state.palette;
     let list = element_ref();
     reveal_focused_row(focus, list, || 0, move || state.duplicate_order.get().len());
-    crate::shell::sidebar::pane_shell(
+    riff_gui_shell::sidebar::pane_shell(
         palette,
         "duplicates-pane",
         view()
@@ -472,7 +472,7 @@ fn group_row(
             state.duplicate_selected.set(Some(group.key.clone()));
             clear_selection(state);
             state.duplicate_failures_open.set(false);
-            focus.set(crate::shell::Slot::Sidebar(visible));
+            focus.set(riff_gui_shell::Slot::Sidebar(visible));
         })
         .on_context_menu(move |event: &ContextMenuEvent| {
             let Some(group) = state.duplicates.get().groups.get(index).cloned() else {
@@ -548,7 +548,7 @@ fn group_row(
         );
     riff_gui_theme::ring::ring_when(
         riff_gui_theme::ring::tab_ring(row, palette),
-        move || focus.is(crate::shell::Slot::Sidebar(visible)),
+        move || focus.is(riff_gui_shell::Slot::Sidebar(visible)),
         palette,
     )
     .into_element()

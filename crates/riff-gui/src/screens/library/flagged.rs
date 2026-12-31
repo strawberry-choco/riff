@@ -21,7 +21,6 @@ use riff_backend::app::store::{FidelityCoverage, FidelityStatus, FlaggedTrack};
 use riff_backend::domain::messages::{FidelityKey, Key, LibraryKey, ModelKey};
 
 use crate::components::loading;
-use crate::shell::Focus;
 use riff_gui_bridge::UiModel;
 use riff_gui_bridge::rows::{row_of, track_row_of};
 use riff_gui_bridge::state::UiState;
@@ -29,6 +28,7 @@ use riff_gui_components::button::{self, Density, Weight};
 use riff_gui_components::empty_state;
 use riff_gui_components::track_row::{RowMode, TrackRowView};
 use riff_gui_model::i18n::{tr, tr_args, tr_plural};
+use riff_gui_shell::Focus;
 use riff_gui_theme::Palette;
 use riff_gui_theme::icons::Icon;
 use riff_gui_theme::tokens;
@@ -105,7 +105,7 @@ pub(crate) fn format_count(value: usize) -> String {
 /// a pass sits beside the list it fills.
 pub(crate) fn pane(model: Stored<UiModel>, state: UiState, _focus: Focus) -> impl IntoElement {
     let palette = state.palette;
-    crate::shell::sidebar::pane_shell(
+    riff_gui_shell::sidebar::pane_shell(
         palette,
         "flagged-pane",
         scroll()
@@ -331,7 +331,7 @@ pub fn screen(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl Into
     let palette = state.palette;
     let list = element_ref();
     let viewport_height = signal(0.0_f32);
-    crate::shell::reveal_focused_row(
+    riff_gui_shell::reveal_focused_row(
         focus,
         list,
         || 0,

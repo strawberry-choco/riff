@@ -128,19 +128,21 @@ fn nsh_json_agrees_with_the_bootstrap() {
 
 #[test]
 fn the_manifest_keeps_the_nsh_frontend_out_of_egui() {
-    // The six `riff-*` edges this frontend may ever name: `riff-backend` for
+    // The seven `riff-*` edges this frontend may ever name: `riff-backend` for
     // the runtime the bridge drives, `riff-gui-model` for the view vocabulary
     // and the translation helpers, `riff-gui-theme` for the ported design
     // system, `riff-gui-components` for the presentation primitives,
-    // `riff-gui-bridge` for the signal bundle, the pump and the menus, and
+    // `riff-gui-bridge` for the signal bundle, the pump and the menus,
+    // `riff-gui-shell` for the window chrome and the traversal, and
     // `riff-cli` for the one-shot console front end the `riff` binary
     // dispatches to.
-    const ALLOWED_RIFF_DEPS: [&str; 6] = [
+    const ALLOWED_RIFF_DEPS: [&str; 7] = [
         "riff-backend",
         "riff-gui-model",
         "riff-gui-theme",
         "riff-gui-components",
         "riff-gui-bridge",
+        "riff-gui-shell",
         "riff-cli",
     ];
 
@@ -168,8 +170,8 @@ fn the_manifest_keeps_the_nsh_frontend_out_of_egui() {
     assert!(
         offenders.is_empty(),
         "the nsh frontend names no egui crate, no riff-* crate but riff-backend, \
-         riff-gui-model, riff-gui-theme, riff-gui-components, riff-gui-bridge \
-         and riff-cli, and no profile table:\n{}",
+         riff-gui-model, riff-gui-theme, riff-gui-components, riff-gui-bridge, \
+         riff-gui-shell and riff-cli, and no profile table:\n{}",
         offenders.join("\n")
     );
 }

@@ -116,13 +116,13 @@ fn page(model: Stored<UiModel>, state: UiState) -> AnyElement {
 /// Open the Settings tab on its remembered page, its pane open and the
 /// session's view mode synchronized with the active tab.
 pub fn open(model: Stored<UiModel>, state: UiState) {
-    let _ = crate::shell::tool_tabs::open_settings(model, state, None);
+    let _ = riff_gui_shell::tool_tabs::open_settings(model, state, None);
 }
 
 /// The keyboard's Settings arm: open and land the traversal cursor on the
 /// first page row once the pane is on screen.
 pub fn open_keyboard(model: Stored<UiModel>, state: UiState) {
-    if crate::shell::tool_tabs::open_settings(model, state, None) {
+    if riff_gui_shell::tool_tabs::open_settings(model, state, None) {
         state
             .focus_request
             .set(Some(riff_gui_bridge::state::FocusRequest::Sidebar(0)));
@@ -133,7 +133,7 @@ pub fn open_keyboard(model: Stored<UiModel>, state: UiState) {
 /// picker's error fallback, the library empty states and the Duplicates
 /// no-folder action share this target.
 pub fn open_library(model: Stored<UiModel>, state: UiState) {
-    let _ = crate::shell::tool_tabs::open_settings(model, state, Some(SettingsPage::Library));
+    let _ = riff_gui_shell::tool_tabs::open_settings(model, state, Some(SettingsPage::Library));
 }
 
 // --- Shared controls -------------------------------------------------------
@@ -589,6 +589,6 @@ pub(crate) fn dismiss_escape(model: Stored<UiModel>, state: UiState) -> bool {
     if state.left_tab.get_untracked() != LeftTab::Settings {
         return false;
     }
-    crate::shell::tool_tabs::leave_settings(model, state);
+    riff_gui_shell::tool_tabs::leave_settings(model, state);
     true
 }

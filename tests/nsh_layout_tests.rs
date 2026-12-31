@@ -185,7 +185,7 @@ pub(crate) fn LayoutProbeApp() -> impl IntoElement {
     view()
         .flex_1()
         .flex_col()
-        .child(riff_gui::shell::install(
+        .child(riff_gui_shell::install(
             probe.model,
             riff_gui::composition::surfaces(),
         ))
@@ -574,7 +574,7 @@ fn scan_probe_with(
     view()
         .flex_1()
         .flex_col()
-        .child(riff_gui::shell::install(
+        .child(riff_gui_shell::install(
             probe.model,
             riff_gui::composition::surfaces(),
         ))

@@ -15,14 +15,14 @@ use riff_backend::domain::Track;
 use riff_backend::domain::messages::{LibraryKey, ShellKey};
 use std::sync::Arc;
 
-use crate::shell::Focus;
-use crate::shell::player_bar::seek_slider;
 use riff_gui_bridge::UiModel;
 use riff_gui_bridge::state::UiState;
 use riff_gui_components::empty_state;
 use riff_gui_model::COVER_HERO;
 use riff_gui_model::i18n::{tr, tr_args};
 use riff_gui_model::render_text_or_key;
+use riff_gui_shell::Focus;
+use riff_gui_shell::player_bar::seek_slider;
 use riff_gui_theme::icons::{Icon, icon};
 use riff_gui_theme::motion::MotionWash;
 use riff_gui_theme::tokens;
@@ -276,7 +276,7 @@ fn seek_row(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                 .text_color(move || palette.get().ink_2),
         )
         .child(
-            crate::shell::player_bar::slider_ring(
+            riff_gui_shell::player_bar::slider_ring(
                 palette,
                 "now-playing-seek-ring",
                 seek_slider(model, state, "now-playing-seek-slider").w_full(),
@@ -345,7 +345,7 @@ fn up_next(
 /// active, otherwise Library), the session field and the nav mirror written
 /// together.
 pub fn close(model: Stored<UiModel>, state: UiState) {
-    let mode = crate::shell::tool_tabs::active_tab_view_mode(state);
+    let mode = riff_gui_shell::tool_tabs::active_tab_view_mode(state);
     riff_gui_bridge::runtime::set_view_mode(model, state, mode);
 }
 

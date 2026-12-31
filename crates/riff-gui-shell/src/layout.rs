@@ -168,7 +168,7 @@ pub fn install(model: Stored<UiModel>, surfaces: &'static dyn Surfaces) -> impl 
             palette,
         ))
         .on_file_drop(move |event: &FileDropEvent| {
-            crate::platform::library_paths::accept_drop(model, state, &event.uris);
+            surfaces.accept_drop(model, state, &event.uris);
         })
 }
 

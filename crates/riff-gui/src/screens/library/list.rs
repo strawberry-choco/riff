@@ -26,12 +26,12 @@ use std::sync::Arc;
 
 use crate::components::loading;
 use crate::screens::library::search;
-use crate::shell::Focus;
 use riff_gui_bridge::UiModel;
 use riff_gui_bridge::rows::{row_of, track_row_of};
 use riff_gui_bridge::state::UiState;
 use riff_gui_components::track_row::{RowMode, TrackRowView};
 use riff_gui_model::StageKind;
+use riff_gui_shell::Focus;
 use riff_gui_theme::icons::Icon;
 use riff_gui_theme::tokens;
 

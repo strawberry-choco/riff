@@ -315,7 +315,7 @@ fn seek_row(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
 // The slider's f64 steps to the transport's f32 seconds: the step already
 // quantized the value, nothing to lose.
 #[allow(clippy::cast_possible_truncation)]
-pub(crate) fn seek_slider(
+pub fn seek_slider(
     model: Stored<UiModel>,
     state: UiState,
     id: &'static str,
@@ -381,7 +381,7 @@ pub fn seek_parts(
 /// that styles itself with `focus_within`: the hairline is reserved at rest
 /// (transparent) and only its colour changes while the thumb is focused.
 /// The arrows nudge the value through nsh-base's own slider bindings.
-pub(crate) fn slider_ring(
+pub fn slider_ring(
     palette: Signal<Palette>,
     test_id: &'static str,
     slider: impl IntoElement + 'static,

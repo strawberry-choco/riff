@@ -48,13 +48,13 @@ use crate::screens::fidelity_shared::{
     self, FidelityRow, FidelityRowId, FidelityRowIds, FindingState, FlagsView, channel_word,
     flags_for, format_sample_rate, rows_for,
 };
-use crate::shell::{Focus, Slot};
 use riff_gui_bridge::UiModel;
 use riff_gui_bridge::state::UiState;
 use riff_gui_model::i18n::{tr, tr_args, tr_plural};
 use riff_gui_model::{
     RightTab, TAG_FIELDS, TagDraft, TagEditTarget, album_word, render_text_or_key, track_word,
 };
+use riff_gui_shell::{Focus, Slot};
 use riff_gui_theme::icons::{Icon, icon};
 use riff_gui_theme::motion::MotionWash;
 use riff_gui_theme::ring::{ring_when, tab_ring};
@@ -307,10 +307,10 @@ fn right_rail_tab(
                 }
             })
         });
-    let element = crate::shell::tool_tabs::tool_tab_face(
+    let element = riff_gui_shell::tool_tabs::tool_tab_face(
         element,
         palette,
-        crate::shell::tool_tabs::RailSide::Right,
+        riff_gui_shell::tool_tabs::RailSide::Right,
         tab.icon(),
         tr(tab.label()),
         move || active,
@@ -366,7 +366,7 @@ pub(crate) fn activate_right_tab(model: Stored<UiModel>, state: UiState, tab: Ri
     if leaving_fidelity {
         riff_gui_bridge::fidelity::drop_visuals(model, state);
     }
-    crate::shell::tool_tabs::persist_layout(model, state);
+    riff_gui_shell::tool_tabs::persist_layout(model, state);
 }
 
 /// Enter/Space on a traversal-focused right-rail tab: the same rules as the
@@ -385,7 +385,7 @@ pub(crate) fn toggle(model: Stored<UiModel>, state: UiState) {
         close(model, state);
     } else {
         state.properties_open.set(true);
-        crate::shell::tool_tabs::persist_layout(model, state);
+        riff_gui_shell::tool_tabs::persist_layout(model, state);
     }
 }
 
@@ -399,7 +399,7 @@ pub(crate) fn toggle_properties(model: Stored<UiModel>, state: UiState) {
     state.right_tab.set(RightTab::Properties);
     state.properties_open.set(true);
     riff_gui_bridge::fidelity::drop_visuals(model, state);
-    crate::shell::tool_tabs::persist_layout(model, state);
+    riff_gui_shell::tool_tabs::persist_layout(model, state);
 }
 
 /// Open Properties when it is folded or another tab is active, persisting
@@ -415,7 +415,7 @@ pub(crate) fn open(model: Stored<UiModel>, state: UiState) {
         }
         state.right_tab.set(RightTab::Properties);
         state.properties_open.set(true);
-        crate::shell::tool_tabs::persist_layout(model, state);
+        riff_gui_shell::tool_tabs::persist_layout(model, state);
     }
 }
 
@@ -578,7 +578,7 @@ pub(crate) fn close(model: Stored<UiModel>, state: UiState) {
     if state.properties_open.get_untracked() {
         state.properties_open.set(false);
         riff_gui_bridge::fidelity::drop_visuals(model, state);
-        crate::shell::tool_tabs::persist_layout(model, state);
+        riff_gui_shell::tool_tabs::persist_layout(model, state);
     }
 }
 

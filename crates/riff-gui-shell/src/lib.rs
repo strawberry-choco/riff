@@ -1,33 +1,58 @@
+#![forbid(unsafe_code)]
 //! The app shell: the port of the egui frontend's chrome — `ui/frame.rs`'s
 //! layout, `ui/chrome.rs`'s titlebar, `ui/sidebar.rs`'s nav panel and
 //! `ui/playerbar.rs`'s control bar — onto the nsh element tree. Every color
 //! reads the palette signal and every dimension the token store (ADR 0004);
 //! the transport intents dispatch through the model's `rt.ui_transport` and
 //! write no signal (the pump is the one writer).
+//!
+//! The shell names no View surface: the composition (`riff_gui`) owns which
+//! View surface fills the Stage, the Escape chain's View layers, the row
+//! activation dispatch and the tab-activation choreography, and hands the
+//! shell one [`Surfaces`] value at mount. The shell owns the chrome, the
+//! traversal, the focus-request mapping and the window-frame loop; the View
+//! surfaces and the app crate consume it.
 
+#![cfg_attr(
+    test,
+    allow(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        reason = "tests assert by unwrap/expect/panic"
+    )
+)]
+#![allow(
+    clippy::large_types_passed_by_value,
+    reason = "UiState is a Copy bundle of signal handles, not data; a reference would outlive every closure that renders from it"
+)]
+
+pub mod actions;
+pub mod focus;
 pub mod layout;
+pub mod license_sheet;
 pub mod player_bar;
+pub mod sheet;
+pub(crate) mod sheet_seam;
 pub mod sidebar;
 pub mod surfaces;
 pub mod title_bar;
+pub mod toasts;
+pub mod tool_tabs;
+pub mod tree;
+
+pub use focus::{ChromeSlot, Dir, Shape, Slot, chrome_slots, normalize, step};
 pub use layout::install;
 pub use surfaces::{QueueRefs, StageOccupant, StageRefs, Surfaces};
+pub use tree::{FolderOpen, FolderRow, FolderTree, TreeStep, reveal_folder_row, tree_step};
 
 use nsh_core::prelude::*;
 
 use riff_gui_theme::Palette;
 
-pub(crate) mod actions;
-pub(crate) mod focus;
-pub(crate) mod license_sheet;
-pub(crate) mod sheet;
-pub(crate) mod sheet_seam;
-pub(crate) mod toasts;
-pub(crate) mod tool_tabs;
-pub(crate) mod tree;
-
-pub(crate) use focus::{ChromeSlot, Dir, Shape, Slot, chrome_slots, normalize, step};
-pub(crate) use tree::{TreeStep, reveal_folder_row, tree_step};
+/// The window title, and the name `nsh.json` carries. A scaffold test keeps
+/// the two equal.
+pub const APP_NAME: &str = "riff";
 
 /// The traversal's focus as a chrome region or a listing holds it: the
 /// shell's one focus signal, or [`Focus::OFF`] for a surface the arrows
@@ -43,7 +68,7 @@ pub struct Focus(Option<Signal<Option<Slot>>>);
 impl Focus {
     /// A surface inside the traversal, over the shell's focus signal.
     #[must_use]
-    pub(crate) fn on(focus: Signal<Option<Slot>>) -> Self {
+    pub fn on(focus: Signal<Option<Slot>>) -> Self {
         Self(Some(focus))
     }
 
@@ -54,20 +79,20 @@ impl Focus {
     /// Whether the traversal stands on `slot`. Reads the signal, so a call
     /// inside a render binding subscribes it (P0 correction 21).
     #[must_use]
-    pub(crate) fn is(self, slot: Slot) -> bool {
+    pub fn is(self, slot: Slot) -> bool {
         self.0.is_some_and(|focus| focus.get() == Some(slot))
     }
 
     /// The slot the traversal stands on, if any. A screen's reveal effect
     /// reads it (subscribing the effect) and scrolls only its own column.
     #[must_use]
-    pub(crate) fn slot(self) -> Option<Slot> {
+    pub fn slot(self) -> Option<Slot> {
         self.0.and_then(|focus| focus.get())
     }
 
     /// Move the traversal cursor. A pointer press on a row writes the slot
     /// it lands on, so the click and the arrow keys share one selection.
-    pub(crate) fn set(self, slot: Slot) {
+    pub fn set(self, slot: Slot) {
         if let Some(focus) = self.0 {
             focus.set(Some(slot));
         }
@@ -78,7 +103,7 @@ impl Focus {
     /// `column`. The shell maps the `(column, index)` pair onto its own
     /// [`Slot`], so the row builder never names the shell's focus type.
     #[must_use]
-    pub(crate) fn row_focus(self, column: usize) -> riff_gui_bridge::rows::RowFocus {
+    pub fn row_focus(self, column: usize) -> riff_gui_bridge::rows::RowFocus {
         std::sync::Arc::new(move |index| self.is(row_slot(column, index)))
     }
 }
@@ -88,7 +113,7 @@ impl Focus {
 /// that listing. The flat and album-listing stages are the plan's single
 /// column, 0; a browse plan's Tracks column carries its own index.
 #[must_use]
-pub(crate) fn row_slot(column: usize, index: usize) -> Slot {
+pub fn row_slot(column: usize, index: usize) -> Slot {
     Slot::Stage { column, row: index }
 }
 
@@ -97,7 +122,7 @@ pub(crate) fn row_slot(column: usize, index: usize) -> Slot {
 /// onto its own [`Slot`]. The payload carries no shell-crate type, so the
 /// signal bundle stays free of it.
 #[must_use]
-pub(crate) fn slot_of_request(request: riff_gui_bridge::state::FocusRequest) -> Slot {
+pub fn slot_of_request(request: riff_gui_bridge::state::FocusRequest) -> Slot {
     match request {
         riff_gui_bridge::state::FocusRequest::Stage { column, row } => Slot::Stage { column, row },
         riff_gui_bridge::state::FocusRequest::Sidebar(index) => Slot::Sidebar(index),
@@ -108,7 +133,7 @@ pub(crate) fn slot_of_request(request: riff_gui_bridge::state::FocusRequest) -> 
 /// `slot`. The treatment itself lives in the theme crate's [`ring`](riff_gui_theme::ring)
 /// module, so a widget paints a focus ring without naming the shell; only
 /// this cursor-driven binding needs the shell's own `Focus` and `ChromeSlot`.
-pub(crate) fn ring<E: nsh_core::element::Interactive + nsh_core::element::Styled>(
+pub fn ring<E: nsh_core::element::Interactive + nsh_core::element::Styled>(
     element: E,
     slot: ChromeSlot,
     focus: Focus,
@@ -120,7 +145,7 @@ pub(crate) fn ring<E: nsh_core::element::Interactive + nsh_core::element::Styled
 /// Scroll one stage row into the middle of its listing. Every reveal uses
 /// this one call — the flat step's and each listing's effect — so the scroll
 /// target cannot drift between them.
-pub(crate) fn scroll_row_into_view(list: ElementRef, row: usize) {
+pub fn scroll_row_into_view(list: ElementRef, row: usize) {
     list.scroll_to_index(
         u32::try_from(row).unwrap_or(u32::MAX),
         percentage(0.5),
@@ -133,7 +158,7 @@ pub(crate) fn scroll_row_into_view(list: ElementRef, row: usize) {
 /// re-runs the clamp's landing, and scroll `list` only when the cursor stands
 /// in `column`. The folder tree keeps its own offset-based reveal; its rows
 /// are not a virtual list.
-pub(crate) fn reveal_focused_row(
+pub fn reveal_focused_row(
     focus: Focus,
     list: ElementRef,
     column: impl Fn() -> usize + 'static,

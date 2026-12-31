@@ -20,7 +20,7 @@ use nsh_core::prelude::*;
 use riff_gui_bridge::UiModel;
 use riff_gui_bridge::state::UiState;
 
-use crate::shell::{ChromeSlot, Slot};
+use riff_gui_shell::{ChromeSlot, Slot};
 
 /// Escape, in order: a live left-rail drag; the framework menu (OS-owned,
 /// nothing to call here); a shell sheet (the keyboard reference, then the
@@ -37,7 +37,7 @@ pub(crate) fn handle(
 ) {
     // 0. A live rail drag: cancel it and restore the original order before
     //    any other layer sees the key.
-    if crate::shell::tool_tabs::cancel_drag(state) {
+    if riff_gui_shell::tool_tabs::cancel_drag(state) {
         return;
     }
     // 1. The framework's native menu is OS-owned: the platform dismisses it
@@ -84,10 +84,7 @@ pub(crate) fn handle(
 /// `close_on_escape` reports the same dismissal through `on_cancel`, and
 /// both paths are idempotent.
 fn dismiss_sheet(state: UiState) -> bool {
-    crate::shell::sheet::dismiss(state)
-        || crate::shell::license_sheet::dismiss(state)
-        || crate::screens::fidelity::dismiss_spectrogram(state)
-        || crate::screens::inspector::dismiss_cover_popup(state)
+    riff_gui_shell::sheet::dismiss(state) || riff_gui_shell::license_sheet::dismiss(state)
 }
 
 /// Layer 3, an armed destructive confirmation: the playlist delete band,

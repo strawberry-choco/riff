@@ -483,10 +483,10 @@ pub fn install(model: Stored<UiModel>) {
             sigs.folder_roots.set(roots);
         }
         if let Some(rows) = outcome.custom_lists {
-            // A moved enumeration is the only moment a rename or a delete can
-            // reach the editor's draft, so the adoption/close runs here.
-            sigs.custom_lists.set(rows.clone());
-            crate::screens::smart_playlists::editor::reconcile(sigs, &rows);
+            // The editor reconciles its own draft from this signal (its
+            // effect re-runs after the write lands); the pump writes the rows
+            // and nothing else.
+            sigs.custom_lists.set(rows);
         }
         if let Some(sort) = outcome.track_sort {
             sigs.track_sort.set(sort);

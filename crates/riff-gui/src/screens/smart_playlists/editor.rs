@@ -105,8 +105,13 @@ pub fn edit_list(model: Stored<UiModel>, state: UiState, id: riff_backend::domai
 /// longer there cannot be written against it, and a rename committed
 /// elsewhere is adopted while the listener has typed no name of their own.
 ///
-/// Called by the pump, never by this screen: the frame's own order owns it.
-pub fn reconcile(state: UiState, lists: &[riff_gui_model::CustomListRow]) {
+/// Runs as an effect over the custom-lists signal, registered by the editor
+/// itself: the pump writes the rows and nothing else, and the effect re-runs
+/// after that write lands — nsh runs a write's effects in the batch it closes,
+/// so the rows it reads are the rows the pump just wrote, never a frame older.
+/// The draft, the baseline and the name are read untracked, so typing never
+/// re-runs this and the effect stays on the rows alone.
+fn reconcile(state: UiState, lists: &[riff_gui_model::CustomListRow]) {
     let Some(draft) = state.smart_draft.get_untracked() else {
         return;
     };
@@ -138,8 +143,19 @@ pub fn reconcile(state: UiState, lists: &[riff_gui_model::CustomListRow]) {
     }
 }
 
+/// Register the reconcile as an effect over the custom-lists signal: the
+/// editor's one reaction to a rename or a delete committed elsewhere. Called
+/// by [`screen`], so it is owned by the mounted editor and dies with it.
+fn install_reconcile(state: UiState) {
+    effect(move || {
+        let lists = state.custom_lists.get();
+        reconcile(state, &lists);
+    });
+}
+
 /// The editor screen.
 pub fn screen(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
+    install_reconcile(state);
     let palette = state.palette;
     view()
         .flex_1()

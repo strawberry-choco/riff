@@ -24,18 +24,18 @@ snapshots:
       style: primary
       start: 17
       end: 31
-  fn f() { let _ = riff_gui::screens::queue::panel(model, state); }:
+  fn f() { let _ = riff_gui_screens::queue::panel(model, state); }:
     labels:
-    - source: riff_gui::screens::queue
+    - source: riff_gui_screens::queue
       style: primary
       start: 17
-      end: 41
-  fn f() { let _ = riff_gui::screens; }:
+      end: 40
+  fn f() { let _ = riff_gui_screens; }:
     labels:
-    - source: riff_gui::screens
+    - source: riff_gui_screens
       style: primary
       start: 17
-      end: 34
+      end: 33
   use crate::screens as s;:
     labels:
     - source: use crate::screens as s;

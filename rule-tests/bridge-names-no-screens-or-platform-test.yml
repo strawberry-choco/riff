@@ -13,7 +13,7 @@ invalid:
   - "use crate::platform::duplicate_files::reveal;"
   - "use crate::shell::{Focus, Slot};"
   # a qualified use without an import
-  - "fn f() { let _ = riff_gui::screens::library::page(); }"
+  - "fn f() { let _ = riff_gui_screens::library::page(); }"
   - "fn f() { let _ = riff_gui::platform::notifications::notify(model, notice); }"
   - "fn f() { let _ = riff_gui::shell::focus::Focus; }"
   - "fn f() { let _ = riff_gui::menus::track::play(model, id); }"

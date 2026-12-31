@@ -149,17 +149,19 @@ crates = ["riff-gui-shell"]
 may_depend_on = ["backend", "i18n", "frontend-model", "frontend-theme", "frontend-components", "frontend-bridge"]
 external_allow = ["nsh-base", "nsh-core"]
 
-# The View surfaces, batch 1: the Library family, the Properties readout with
-# its Inline Tag Editor, and the Fidelity pane. Its workspace edges are the
-# backend, the view vocabulary, the theme crate, the presentation primitives,
-# the bridge and the shell crate; it names no app-crate path, no platform path
-# and no nsh engine or platform crate. Its own `tests/fence_tests.rs` asserts
-# the same edges at `cargo test`.
+# The View surfaces: the Library family, the Properties readout with its
+# Inline Tag Editor, the Fidelity pane, Playlists, the Smart Lists stage and
+# rule editor, Duplicates, the queue panel, Now Playing, Settings and the
+# debug-only fixtures. Its workspace edges are the backend, the view
+# vocabulary, the theme crate, the presentation primitives, the bridge and the
+# shell crate; it names no app-crate path, no platform path and no nsh engine
+# or platform crate. Its own `tests/fence_tests.rs` asserts the same edges at
+# `cargo test`.
 [[layer]]
 name = "frontend-screens"
 crates = ["riff-gui-screens"]
 may_depend_on = ["backend", "frontend-model", "frontend-theme", "frontend-components", "frontend-bridge", "frontend-shell"]
-external_allow = ["nsh-base", "nsh-core"]
+external_allow = ["nsh-base", "nsh-core", "tracing"]
 
 [[layer]]
 name = "frontend"
@@ -323,6 +325,9 @@ allow = ["riff-backend", "riff-gui-model", "riff-gui-theme", "riff-gui-component
 # presentation module the other surfaces' helpers live in. Exact, not their
 # submodules.
 public_modules = [
+    "bridge_readout",
+    "dev_tokens",
+    "duplicate_tracks",
     "fidelity",
     "fidelity_shared",
     "inspector",
@@ -333,7 +338,13 @@ public_modules = [
     "library::folders",
     "library::list",
     "library::search",
+    "now_playing",
+    "playlists",
+    "queue",
+    "settings",
     "shared",
+    "smart_playlists",
+    "smart_playlists::editor",
 ]
 deny = ["ast-grep", "cargo-strata"]
 unsafe = "forbid"

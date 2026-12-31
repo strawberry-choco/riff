@@ -1,0 +1,38 @@
+id: bridge-names-no-screens-or-platform
+invalid:
+  # a path into the app crate's View surfaces, shell or platform adapters
+  - "fn f() { let _ = crate::screens::inspector::supports_right_pane_untracked(state); }"
+  - "fn f() { let _ = crate::screens::fidelity::analyze_track(model, state, id); }"
+  - "fn f() { let _ = crate::screens::playlists::reorder(model, p, a, b); }"
+  - "fn f() { crate::platform::duplicate_files::reveal(state, path); }"
+  - "fn f() { crate::platform::library_paths::pick_folders(model, state); }"
+  - "fn f() { let _ = crate::shell::Slot::Stage { column: 0, row: 0 }; }"
+  # the same through an import root, any form
+  - "use crate::screens::inspector;"
+  - "use crate::screens as s;"
+  - "use crate::platform::duplicate_files::reveal;"
+  - "use crate::shell::{Focus, Slot};"
+  # a qualified use without an import
+  - "fn f() { let _ = riff_gui::screens::library::page(); }"
+  - "fn f() { let _ = riff_gui::platform::notifications::notify(model, notice); }"
+  - "fn f() { let _ = riff_gui::shell::focus::Focus; }"
+  - "fn f() { let _ = riff_gui::menus::track::play(model, id); }"
+valid:
+  # the bridge's own edges: the backend, the dictionaries, the theme and the
+  # vocabulary
+  - |
+    use riff_backend::domain::{PlaylistId, TrackId};
+    use riff_gui_model::intent::TrackMenuIntent;
+    use riff_gui_theme::Palette;
+    fn f() {}
+  # the bridge's own modules and the effect registry seam
+  - |
+    use crate::bridge::intent;
+    use crate::bridge::rows::select_track;
+    use crate::bridge::menus::track;
+    fn f() { intent::apply(model, state, &TrackMenuIntent::Play(id)); }
+  # the shell, the screens and the platform adapters are the app crate's
+  # direction: they may name the bridge, the bridge may not name them
+  - |
+    fn f() { let _ = riff_gui_model::stage_plan_parts(mode, section, path); }
+    fn g() { crate::bridge::intent::apply(model, state, &intent); }

@@ -1,0 +1,56 @@
+id: shell-names-no-screens
+snapshots:
+  fn f() { crate::screens::now_playing::close(model, state); }:
+    labels:
+    - source: crate::screens::now_playing
+      style: primary
+      start: 9
+      end: 36
+  fn f() { let _ = crate::screens::inspector::panel(model, state); }:
+    labels:
+    - source: crate::screens::inspector
+      style: primary
+      start: 17
+      end: 42
+  fn f() { let _ = crate::screens::library::list::stage(model, state, list, focus); }:
+    labels:
+    - source: crate::screens::library
+      style: primary
+      start: 17
+      end: 40
+  fn f() { let _ = crate::screens; }:
+    labels:
+    - source: crate::screens
+      style: primary
+      start: 17
+      end: 31
+  fn f() { let _ = riff_gui::screens::queue::panel(model, state); }:
+    labels:
+    - source: riff_gui::screens::queue
+      style: primary
+      start: 17
+      end: 41
+  fn f() { let _ = riff_gui::screens; }:
+    labels:
+    - source: riff_gui::screens
+      style: primary
+      start: 17
+      end: 34
+  use crate::screens as s;:
+    labels:
+    - source: use crate::screens as s;
+      style: primary
+      start: 0
+      end: 24
+  use crate::screens::library::folders;:
+    labels:
+    - source: use crate::screens::library::folders;
+      style: primary
+      start: 0
+      end: 37
+  use crate::screens;:
+    labels:
+    - source: use crate::screens;
+      style: primary
+      start: 0
+      end: 19

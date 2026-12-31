@@ -1,0 +1,42 @@
+# The shell tree names no View-surface path. The shell owns the chrome, the
+# traversal, the focus-request mapping and the window-frame loop; the app
+# crate's composition owns which View surface fills the Stage, the Escape
+# chain's View layers, the row activation dispatch and the tab-activation
+# choreography. The shell asks for them through its `Surfaces` seam, so a
+# `crate::screens::` path in the shell tree means a surface-specific case
+# grew back into the chrome.
+#
+# Ticket 10's shape probes are not exempt because ticket 09 routed them:
+# the Duplicate Tracks stage's row count goes through the bridge
+# (`riff_gui_bridge::duplicates::selected_group`), and the folder tree's
+# Left/Right grammar and its focused-row reveal go through the seam
+# (`Surfaces::folder_step`, `Surfaces::reveal_folder_row`). The shell tree is
+# clean, so the ignore list is empty. Ticket 10 replaces those reads with the
+# composed shape — `shell/focus.rs`'s `shape()` (the per-surface row counts),
+# `shell/layout.rs`'s `keyboard` (the folder tree's step and reveal) and
+# `shell/sidebar.rs`'s `pane_row_count` (the Duplicates pane's row count).
+id: shell-names-no-screens
+language: Rust
+severity: error
+message: the shell names no View-surface path — ask the composition's seam instead
+note: |
+  Ticket 09 (spec: inversion D). The shell's `Surfaces` trait is the one
+  seam: the composition implements it over the app crate's screens, and the
+  shell asks for the stage's occupant, the Escape layers, the row verbs and
+  the View-owned panes through it. A `crate::screens::` path inside the shell
+  tree means a View-surface case grew back into the chrome.
+files:
+  - "crates/riff-gui/src/shell/**"
+rule:
+  any:
+    # a path into the app crate's View surfaces, however it was reached
+    - pattern: crate::screens::$X
+    - pattern: crate::screens
+    # the same through an import root, any form (`use crate::screens;`,
+    # `use crate::screens as s;`, `use crate::screens::library::list;`)
+    - all:
+        - kind: use_declaration
+        - regex: '^(pub(\(crate\))?\s+)?use crate::screens\b'
+    # a qualified use without an import (crate-local shadow, macro-generated)
+    - pattern: riff_gui::screens::$X
+    - pattern: riff_gui::screens

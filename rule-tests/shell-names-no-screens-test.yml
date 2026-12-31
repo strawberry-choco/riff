@@ -1,0 +1,32 @@
+id: shell-names-no-screens
+invalid:
+  # a path into the app crate's View surfaces
+  - "fn f() { let _ = crate::screens::library::list::stage(model, state, list, focus); }"
+  - "fn f() { let _ = crate::screens::inspector::panel(model, state); }"
+  - "fn f() { crate::screens::now_playing::close(model, state); }"
+  # the module root itself
+  - "fn f() { let _ = crate::screens; }"
+  # the same through an import root, any form
+  - "use crate::screens::library::folders;"
+  - "use crate::screens as s;"
+  - "use crate::screens;"
+  # a qualified use without an import
+  - "fn f() { let _ = riff_gui::screens::queue::panel(model, state); }"
+  - "fn f() { let _ = riff_gui::screens; }"
+valid:
+  # the shell's own contract: the traversal slots, the chrome slots and the
+  # focus-request mapping
+  - |
+    use crate::shell::surfaces::{StageOccupant, StageRefs, Surfaces};
+    use crate::shell::{ChromeSlot, Dir, Focus, Slot};
+    fn f(surfaces: &'static dyn Surfaces) { let _ = surfaces.stage(&StageOccupant::Folders, model, state, focus, refs); }
+  # the bridge's own signal-level operations and the composition's seam
+  - |
+    use riff_gui_bridge::duplicates::{refresh_order, stage_active};
+    use riff_gui_bridge::settings::entered;
+    use riff_gui_bridge::smart_editor::close;
+    fn f() { close(state); }
+  # the app crate's composition is the shell's seam, not a View surface
+  - |
+    use crate::composition::surfaces;
+    fn f() { let _ = surfaces(); }

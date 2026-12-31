@@ -33,7 +33,6 @@
 //! for the whole match run. Cancellation is a [`CancelToken`]: dispatch stops,
 //! in-flight extraction settles in order, and every committed batch stays.
 
-use crate::app::cancel_token::CancelToken;
 use crate::app::duplicate_detection::matching::{MatchReport, match_pending};
 use crate::app::errors::LibraryError;
 use crate::app::pass_planner::{Eligibility, PassPlanner};
@@ -42,8 +41,9 @@ use crate::app::store::{
     FingerprintWrite, LibraryQueryStore, StoreError,
 };
 use crate::app::traits::{AudioFingerprinter, FingerprintOutcome, RootAvailability};
-use crate::app::work_budget::{PermitError, WorkBudget};
-use crate::app::work_runner::{RunControl, run_ordered_parallel};
+use riff_load_balancer::app::cancel_token::CancelToken;
+use riff_load_balancer::app::work_budget::{PermitError, WorkBudget};
+use riff_load_balancer::app::work_runner::{RunControl, run_ordered_parallel};
 use riff_persistence::track::TrackId;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -749,10 +749,9 @@ mod tests {
     use super::*;
     use crate::app::store::{DuplicateEdge, StoreGeneration};
     use crate::app::traits::TrackFingerprint;
-    use crate::app::work_budget::{LoadProfile, LoadSample};
-    use crate::test_support::{
-        AlwaysAvailable, FnRootAvailability, RecordingThreadQos, sequence, track,
-    };
+    use crate::test_support::{AlwaysAvailable, FnRootAvailability, sequence, track};
+    use riff_load_balancer::app::work_budget::{LoadProfile, LoadSample};
+    use riff_load_balancer::test_support::RecordingThreadQos;
     use riff_persistence::test_support::{StubFingerprintQueryStore, StubLibraryQueryStore};
     use riff_persistence::track::TrackId;
     use std::sync::{Arc, Condvar, Mutex};

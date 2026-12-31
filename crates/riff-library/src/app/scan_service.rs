@@ -30,13 +30,13 @@
 //! taking one background permit per read and releasing it before results are
 //! handed back to the root's committing side.
 
-use crate::app::cancel_token::CancelToken;
 use crate::app::scan::{ReadTrack, read_track};
 use crate::app::store::{FullScanSummary, LibraryMutationStore, LibraryQueryStore};
 use crate::app::traits::{MetadataReader, RootAvailability};
-use crate::app::work_budget::WorkBudget;
-use crate::app::work_runner::{RunControl, run_ordered_parallel};
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, unbounded};
+use riff_load_balancer::app::cancel_token::CancelToken;
+use riff_load_balancer::app::work_budget::WorkBudget;
+use riff_load_balancer::app::work_runner::{RunControl, run_ordered_parallel};
 use riff_persistence::sync::MutexExt;
 use riff_persistence::track::{METADATA_VERSION, TrackId};
 use std::collections::HashMap;
@@ -820,11 +820,12 @@ mod tests {
         FullScanSummary, LibraryMutationStore, SmartPlaylistTree, StoreError, TagEditCommit,
     };
     use crate::app::traits::{AudioFormatInfo, MetadataReader, ReplayGainTags, TagEdit};
-    use crate::app::work_budget::WorkBudget;
     use crate::domain::CoverSource;
-    use crate::domain::load::{LoadProfile, LoadSample};
-    use crate::infra::ports::ThreadQosClass;
-    use crate::test_support::{AlwaysAvailable, FnRootAvailability, RecordingThreadQos};
+    use crate::test_support::{AlwaysAvailable, FnRootAvailability};
+    use riff_load_balancer::app::work_budget::WorkBudget;
+    use riff_load_balancer::domain::load::{LoadProfile, LoadSample};
+    use riff_load_balancer::infra::ports::ThreadQosClass;
+    use riff_load_balancer::test_support::RecordingThreadQos;
     use riff_persistence::test_support::StubLibraryMutationStore;
     use riff_persistence::track::{Track, TrackId, TrackMetadata};
     use std::collections::HashSet;

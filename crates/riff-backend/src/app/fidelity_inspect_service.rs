@@ -13,11 +13,11 @@
 //! token is cancelled.
 
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, bounded};
-use riff_library::app::cancel_token::CancelToken;
 use riff_library::app::errors::LibraryError;
-use riff_library::app::work_budget::WorkBudget;
 use riff_library::infra::ports::FidelityInspector;
 use riff_library::infra::ports::TrackInspection;
+use riff_load_balancer::app::cancel_token::CancelToken;
+use riff_load_balancer::app::work_budget::WorkBudget;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -161,8 +161,8 @@ impl FidelityInspectWorker {
 mod tests {
     use super::*;
     use crossbeam_channel::unbounded;
-    use riff_library::app::work_budget::LoadProfile;
     use riff_library::infra::ports::Spectrogram;
+    use riff_load_balancer::app::work_budget::LoadProfile;
     use std::thread::{self, JoinHandle};
     use std::time::{Duration, Instant};
 
@@ -445,7 +445,7 @@ mod tests {
 
     #[test]
     fn test_inspector_worker_never_requests_background_thread_qos() {
-        let recording = Arc::new(riff_library::test_support::RecordingThreadQos::new());
+        let recording = Arc::new(riff_load_balancer::test_support::RecordingThreadQos::new());
         let budget =
             WorkBudget::with_cores(LoadProfile::Light, 2).with_thread_qos(Arc::clone(&recording));
         let mut harness = Harness::with_budget(None, false, budget, CancelToken::new());

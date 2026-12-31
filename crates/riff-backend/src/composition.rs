@@ -40,12 +40,15 @@ use riff_persistence::errors::StoreError;
 use riff_persistence::store::{LibraryMutationStore, PlaylistStore, ScanOptions, SettingsStore};
 use riff_persistence::thumbnail::ThumbnailCache;
 
-use riff_library::app::cancel_token::CancelToken;
 use riff_library::app::cover_service::{CoverPolicy, CoverService};
 use riff_library::app::scan_service::{ScanService, Scans};
-use riff_library::app::work_budget::WorkBudget;
-use riff_library::domain::load::LoadProfile;
 use riff_library::infra::ports::{RootAvailability, VolumeObserver};
+use riff_load_balancer::app::cancel_token::CancelToken;
+use riff_load_balancer::app::load_coordinator::{
+    LOAD_TICK_INTERVAL, LoadCoordinator, spawn_load_monitor_worker,
+};
+use riff_load_balancer::app::work_budget::WorkBudget;
+use riff_load_balancer::domain::load::LoadProfile;
 
 use riff_playback::app::playback_coordinator::PlaybackCoordinator;
 use riff_playback::app::transport::{ChannelTransport, Transport};
@@ -58,9 +61,6 @@ use crate::app::fidelity_inspect_service::{FidelityInspectHandle, FidelityInspec
 use crate::app::fidelity_service::{FidelityPassService, FidelityService, FidelityServicePorts};
 use crate::app::fingerprint_service::{FingerprintService, FingerprintServicePorts, Fingerprints};
 use crate::app::library_paths::{LibraryRootAvailability, apply_and_persist_volume_snapshot};
-use crate::app::load_coordinator::{
-    LOAD_TICK_INTERVAL, LoadCoordinator, spawn_load_monitor_worker,
-};
 use crate::app::pass_service::{PassService, PassServiceLevers, PassServicePorts};
 use crate::app::preferences::Preferences;
 use crate::app::relocation_service::{

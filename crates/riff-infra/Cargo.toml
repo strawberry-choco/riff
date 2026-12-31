@@ -38,6 +38,7 @@ path = "tests/volume_adapter_tests.rs"
 [dependencies]
 riff-persistence = { path = "../riff-persistence" }
 riff-library = { path = "../riff-library" }
+riff-load-balancer = { path = "../riff-load-balancer" }
 riff-playback = { path = "../riff-playback" }
 
 # Audio decoding (pure Rust)

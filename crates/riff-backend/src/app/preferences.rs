@@ -36,13 +36,13 @@ use riff_playback::app::state::{PlaybackSession, ReplayGainMode};
 use riff_playback::app::transport::Transport;
 
 use crate::app::MutexExt;
-use crate::app::load_coordinator::LoadCoordinator;
 use crate::app::state::{
     AppearanceMode, FidelityPrefs, LibrarySession, LoadPrefs, PassPrefs, ScanPrefs,
 };
 use crate::app::store::{Settings, SettingsStore};
 use crate::domain::RepeatMode;
-use riff_library::domain::load::LoadProfile;
+use riff_load_balancer::app::load_coordinator::LoadCoordinator;
+use riff_load_balancer::domain::load::LoadProfile;
 
 /// The window's frame as the frontend reports it, riding the scalar row's
 /// window columns: the normal-mode position and size in screen points, and

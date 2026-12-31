@@ -1,7 +1,7 @@
 //! The production [`ThreadQos`] adapter: request the operating system's
 //! background scheduling class for dedicated background worker threads.
 //!
-//! [`ThreadQos`]: riff_library::infra::ports::ThreadQos
+//! [`ThreadQos`]: riff_load_balancer::infra::ports::ThreadQos
 //!
 //! One thin mapping onto `bgrt`'s per-thread energy class:
 //!
@@ -24,7 +24,7 @@
 //! panic background work. The budget's permit count remains the hard cap.
 
 use bgrt::{QosClass, apply as apply_qos};
-use riff_library::infra::ports::{ThreadQos, ThreadQosClass};
+use riff_load_balancer::infra::ports::{ThreadQos, ThreadQosClass};
 use std::fmt;
 use std::sync::Once;
 

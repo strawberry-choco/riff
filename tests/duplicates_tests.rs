@@ -21,9 +21,9 @@ mod tests {
     use riff_infra::audio::ChromaprintFingerprinter;
     use riff_infra::audio::fingerprinter::CURRENT_ALGORITHM_VERSION;
     use riff_infra::store::SqliteStore;
-    use riff_library::app::cancel_token::CancelToken;
-    use riff_library::app::work_budget::{LoadProfile, WorkBudget};
     use riff_library::test_support::sequence;
+    use riff_load_balancer::app::cancel_token::CancelToken;
+    use riff_load_balancer::app::work_budget::{LoadProfile, WorkBudget};
     use riff_persistence::fingerprint::{FingerprintStatus, FingerprintWrite};
     use riff_persistence::track::{Track, TrackId, TrackMetadata};
     use serde_json::Value;

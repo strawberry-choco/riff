@@ -33,14 +33,14 @@
 //! and a running library-wide pass can yield to it at a work-unit boundary
 //! ([`FidelityPass::run_with_boundary`]) without disturbing its own progress.
 
-use crate::app::cancel_token::CancelToken;
 use crate::app::fidelity::{FIDELITY_ANALYSIS_VERSION, FindingInput, finding_mask};
 use crate::app::pass_planner::{Eligibility, PassPlanner};
 use crate::app::traits::{
     FidelityAnalyzer, FidelitySourceStamps, RootAvailability, SourceStamp, TrackAnalysis,
 };
-use crate::app::work_budget::{PermitError, WorkBudget};
-use crate::app::work_runner::{RunControl, WorkPause, run_ordered_parallel};
+use riff_load_balancer::app::cancel_token::CancelToken;
+use riff_load_balancer::app::work_budget::{PermitError, WorkBudget};
+use riff_load_balancer::app::work_runner::{RunControl, WorkPause, run_ordered_parallel};
 use riff_persistence::fidelity::{FidelityStatus, TrackFidelity};
 use riff_persistence::store::{FidelityStore, LibraryQueryStore};
 use riff_persistence::track::TrackId;
@@ -585,9 +585,10 @@ mod tests {
     use crate::app::errors::LibraryError;
     use crate::app::fidelity::Finding;
     use crate::app::traits::{SourceStamp, TrackAnalysis};
-    use crate::app::work_budget::LoadProfile;
-    use crate::test_support::{AlwaysAvailable, FnRootAvailability, RecordingThreadQos, track};
+    use crate::test_support::{AlwaysAvailable, FnRootAvailability, track};
     use crossbeam_channel::{Receiver, Sender, unbounded};
+    use riff_load_balancer::app::work_budget::LoadProfile;
+    use riff_load_balancer::test_support::RecordingThreadQos;
     use riff_persistence::errors::StoreError;
     use riff_persistence::fidelity::{
         AudioCodec, FidelityFacts, FlaggedTrack, IntegrityOutcome, TrackFidelity,

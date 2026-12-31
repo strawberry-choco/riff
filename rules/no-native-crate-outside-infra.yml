@@ -20,6 +20,7 @@ note: |
   Root; riff-gui sees only riff-backend and riff-i18n. A native crate
   named outside riff-infra means a port was bypassed instead of defined.
 files:
+  - "crates/riff-load-balancer/src/**"
   - "crates/riff-library/src/**"
   - "crates/riff-playback/src/**"
   - "crates/riff-backend/src/**"

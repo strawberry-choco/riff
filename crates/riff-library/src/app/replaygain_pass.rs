@@ -41,13 +41,13 @@
 //! background pass can hand the coordinator to it at a work-unit boundary
 //! ([`ReplayGainPass::run_with_boundary`]) without losing its own progress.
 
-use crate::app::cancel_token::CancelToken;
 use crate::app::pass_planner::{Eligibility, PassPlanner};
 use crate::app::replaygain::{AlbumAggregate, MeasuredMember, album_aggregate};
 use crate::app::store::{LibraryMutationStore, LibraryQueryStore};
 use crate::app::traits::{LoudnessAnalyzer, ReplayGainTags, RootAvailability, TrackLoudness};
-use crate::app::work_budget::{PermitError, WorkBudget};
-use crate::app::work_runner::{RunControl, WorkPause, run_ordered_parallel};
+use riff_load_balancer::app::cancel_token::CancelToken;
+use riff_load_balancer::app::work_budget::{PermitError, WorkBudget};
+use riff_load_balancer::app::work_runner::{RunControl, WorkPause, run_ordered_parallel};
 use riff_persistence::track::{Track, TrackId};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -797,9 +797,10 @@ mod tests {
     use crate::app::errors::LibraryError;
     use crate::app::store::{FullScanSummary, SmartPlaylistTree, StoreError, TagEditCommit};
     use crate::app::traits::{ReplayGainTags, TagEdit};
-    use crate::app::work_budget::{LoadProfile, LoadSample};
-    use crate::test_support::{AlwaysAvailable, FnRootAvailability, RecordingThreadQos};
+    use crate::test_support::{AlwaysAvailable, FnRootAvailability};
     use crossbeam_channel::{Receiver, Sender, unbounded};
+    use riff_load_balancer::app::work_budget::{LoadProfile, LoadSample};
+    use riff_load_balancer::test_support::RecordingThreadQos;
     use riff_persistence::playlist::PlaylistId;
     use riff_persistence::test_support::{StubLibraryMutationStore, StubLibraryQueryStore};
     use riff_persistence::track::TrackMetadata;

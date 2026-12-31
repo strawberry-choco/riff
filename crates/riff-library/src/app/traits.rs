@@ -9,9 +9,9 @@
 pub use crate::infra::ports::{
     AlwaysAvailable, AudioFingerprinter, AudioFormatInfo, CoverLoader, DecodedCover,
     FidelityAnalyzer, FidelityInspector, FidelitySourceStamps, FilesystemWatch, FingerprintOutcome,
-    LoudnessAnalyzer, MetadataReader, MetadataWriter, NoopThreadQos, ReplayGainTags,
-    ReplayGainWriter, RequestedSize, RootAvailability, SourceStamp, Spectrogram, TagChange,
-    TagEdit, TagField, TagOverride, TagValue, ThreadQos, ThreadQosClass, TrackAnalysis,
-    TrackFingerprint, TrackInspection, TrackLoudness, VolumeObserver,
+    LoudnessAnalyzer, MetadataReader, MetadataWriter, ReplayGainTags, ReplayGainWriter,
+    RequestedSize, RootAvailability, SourceStamp, Spectrogram, TagChange, TagEdit, TagField,
+    TagOverride, TagValue, TrackAnalysis, TrackFingerprint, TrackInspection, TrackLoudness,
+    VolumeObserver,
 };
 pub use riff_persistence::track::CoverSource;

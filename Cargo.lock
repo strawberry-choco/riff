@@ -4138,6 +4138,7 @@ dependencies = [
  "lofty",
  "riff-infra",
  "riff-library",
+ "riff-load-balancer",
  "riff-persistence",
  "riff-playback",
  "rusqlite",
@@ -4215,6 +4216,7 @@ dependencies = [
  "notify-debouncer-full",
  "realfft",
  "riff-library",
+ "riff-load-balancer",
  "riff-persistence",
  "riff-playback",
  "ringbuf",
@@ -4235,10 +4237,20 @@ name = "riff-library"
 version = "0.2.0"
 dependencies = [
  "crossbeam-channel",
+ "riff-load-balancer",
  "riff-persistence",
  "thiserror 2.0.24",
  "tracing",
  "unicode-normalization",
+]
+
+[[package]]
+name = "riff-load-balancer"
+version = "0.2.0"
+dependencies = [
+ "crossbeam-channel",
+ "riff-persistence",
+ "tracing",
 ]
 
 [[package]]
@@ -4270,6 +4282,7 @@ dependencies = [
  "riff-gui-theme",
  "riff-infra",
  "riff-library",
+ "riff-load-balancer",
  "riff-persistence",
  "riff-playback",
  "serde_json",

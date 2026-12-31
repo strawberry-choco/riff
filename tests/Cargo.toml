@@ -45,6 +45,7 @@ path = "mod.rs"
 [dependencies]
 riff-backend = { path = "../crates/riff-backend" }
 riff-infra = { path = "../crates/riff-infra" }
+riff-load-balancer = { path = "../crates/riff-load-balancer" }
 riff-library = { path = "../crates/riff-library" }
 riff-playback = { path = "../crates/riff-playback" }
 riff-persistence = { path = "../crates/riff-persistence" }

@@ -18,11 +18,11 @@
 //! picked up), never an interleaved targeted command; cancelling the service
 //! token cancels both.
 
-use riff_library::app::cancel_token::CancelToken;
 use riff_library::app::replaygain_pass::{PassCommand, PassReport, ReplayGainPass};
 use riff_library::app::traits::{LoudnessAnalyzer, RootAvailability};
-use riff_library::app::work_budget::WorkBudget;
-use riff_library::app::work_runner::WorkPause;
+use riff_load_balancer::app::cancel_token::CancelToken;
+use riff_load_balancer::app::work_budget::WorkBudget;
+use riff_load_balancer::app::work_runner::WorkPause;
 use riff_persistence::store::{LibraryMutationStore, LibraryQueryStore};
 use riff_persistence::track::TrackId;
 use std::collections::VecDeque;
@@ -470,8 +470,8 @@ mod tests {
         AudioFingerprinter, FidelityAnalyzer, FidelitySourceStamps, FingerprintOutcome,
         SourceStamp, TrackAnalysis, TrackFingerprint, TrackLoudness,
     };
-    use riff_library::app::work_budget::LoadProfile;
-    use riff_library::domain::load::LoadSample;
+    use riff_load_balancer::app::work_budget::LoadProfile;
+    use riff_load_balancer::domain::load::LoadSample;
     use riff_persistence::fidelity::{AudioCodec, FidelityFacts, FidelityStatus, IntegrityOutcome};
     use riff_persistence::store::LibraryQueryStore;
     use riff_persistence::test_support::{

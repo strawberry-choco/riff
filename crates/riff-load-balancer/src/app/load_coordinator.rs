@@ -32,11 +32,10 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use riff_library::app::work_budget::{LoadProfile, LoadSample, WorkBudget};
-use riff_library::infra::ports::LoadMonitor;
-
-use crate::app::MutexExt;
 use crate::app::WORKER_POLL;
+use crate::app::work_budget::{LoadProfile, LoadSample, WorkBudget};
+use crate::infra::ports::LoadMonitor;
+use riff_persistence::sync::MutexExt;
 
 /// The weight of the newest raw reading in each metric's EWMA:
 /// `smoothed = 0.3 * raw + 0.7 * previous`.
@@ -195,8 +194,8 @@ pub fn spawn_load_monitor_worker(
 #[cfg(test)]
 mod tests {
     use super::{LOAD_EWMA_ALPHA, LoadCoordinator, spawn_load_monitor_worker};
-    use riff_library::app::work_budget::{LoadProfile, LoadSample, WorkBudget};
-    use riff_library::infra::ports::LoadMonitor;
+    use crate::app::work_budget::{LoadProfile, LoadSample, WorkBudget};
+    use crate::infra::ports::LoadMonitor;
     use std::collections::VecDeque;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};

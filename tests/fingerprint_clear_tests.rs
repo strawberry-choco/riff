@@ -19,14 +19,14 @@ use riff_backend::app::fingerprint_service::{
 };
 use riff_backend::app::pass_service::PassServiceLevers;
 use riff_infra::store::SqliteStore;
-use riff_library::app::cancel_token::CancelToken;
 use riff_library::app::errors::LibraryError;
 use riff_library::app::fingerprint_pass::{FingerprintPassReport, file_source_stamp};
 use riff_library::app::store::{
     FingerprintMutationStore, FingerprintQueryStore, LibraryMutationStore, StoreMaintenance,
 };
 use riff_library::app::traits::{AudioFingerprinter, FingerprintOutcome, TrackFingerprint};
-use riff_library::app::work_budget::{LoadProfile, WorkBudget};
+use riff_load_balancer::app::cancel_token::CancelToken;
+use riff_load_balancer::app::work_budget::{LoadProfile, WorkBudget};
 use riff_persistence::errors::StoreError;
 use riff_persistence::fingerprint::{
     DuplicateEdge, FingerprintStatus, FingerprintWrite, VacuumBytes,

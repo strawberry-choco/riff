@@ -1,0 +1,34 @@
+# riff-load-balancer — the background-load subsystem.
+#
+# Membership criterion: background-load policy, work admission and scheduling,
+# shared work cancellation, and the load/thread-QoS ports those consume —
+# independent of any collection or playback capability. It sits below the
+# capability slices: a capability depends on it, it depends on none of them.
+#
+# It owns the `LoadProfile` / `LoadSample` policy and pressure scaling, the
+# two-pool `WorkBudget` permit budget, the ordered parallel work runner, the
+# shared `CancelToken` tree, the `LoadMonitor` / `ThreadQos` ports, and the
+# recording QoS test fake.
+#
+# Dependencies: `riff-persistence` (the poison-recovery mutex helper), plus
+# pure-Rust `crossbeam-channel` and `tracing`. No native dependencies.
+
+[package]
+name = "riff-load-balancer"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Background-load policy, work admission and scheduling, shared cancellation, and the load/thread-QoS ports for riff."
+publish = false
+
+[dependencies]
+riff-persistence = { path = "../riff-persistence" }
+crossbeam-channel = "0.5"
+tracing = "0.1"
+
+[lints]
+workspace = true

@@ -23,10 +23,19 @@ crates = ["riff-persistence"]
 may_depend_on = []
 external_allow = []
 
+# The background-load subsystem: load policy, the work budget, the ordered
+# runner, the cancel tree and the load/thread-QoS ports. It sits below the
+# capability slices and depends on the persistence contract crate only.
+[[layer]]
+name = "load-balancer"
+crates = ["riff-load-balancer"]
+may_depend_on = ["persistence"]
+external_allow = ["crossbeam-channel", "tracing"]
+
 [[layer]]
 name = "library"
 crates = ["riff-library"]
-may_depend_on = ["persistence"]
+may_depend_on = ["persistence", "load-balancer"]
 external_allow = ["crossbeam-channel", "thiserror", "tracing", "unicode-normalization"]
 
 [[layer]]
@@ -38,7 +47,7 @@ external_allow = ["crossbeam-channel", "fastrand", "thiserror"]
 [[layer]]
 name = "infra"
 crates = ["riff-infra"]
-may_depend_on = ["persistence", "library", "playback"]
+may_depend_on = ["persistence", "library", "playback", "load-balancer"]
 external_allow = [
     "bgrt",
     "chromaprint-next",
@@ -65,7 +74,7 @@ external_allow = [
 [[layer]]
 name = "backend"
 crates = ["riff-backend"]
-may_depend_on = ["persistence", "library", "playback", "infra"]
+may_depend_on = ["persistence", "library", "playback", "infra", "load-balancer"]
 external_allow = ["crossbeam-channel", "tracing"]
 
 [[layer]]
@@ -116,7 +125,7 @@ external_allow = [
 [[layer]]
 name = "tests"
 crates = ["riff-tests"]
-may_depend_on = ["persistence", "library", "playback", "infra", "backend", "frontend", "frontend-theme", "frontend-components"]
+may_depend_on = ["persistence", "library", "playback", "infra", "backend", "frontend", "frontend-theme", "frontend-components", "load-balancer"]
 external_allow = [
     "crossbeam-channel",
     "nsh-base",
@@ -142,6 +151,11 @@ external_allow = ["ast-grep", "cargo-strata"]
 # dev-dependency (and they cover normal and build edges too).
 [[crate]]
 name = "riff-persistence"
+deny = ["ast-grep", "cargo-strata"]
+unsafe = "forbid"
+
+[[crate]]
+name = "riff-load-balancer"
 deny = ["ast-grep", "cargo-strata"]
 unsafe = "forbid"
 
@@ -201,6 +215,17 @@ deny = ["ast-grep", "cargo-strata"]
 # vocabulary and policy: it may reference only itself and its submodules. The
 # `app` module may orchestrate domain types and the port traits in
 # `infra::ports`, but never the Composition Root, `test_support`, or an adapter.
+[[crate]]
+name = "riff-load-balancer"
+
+[[crate.module]]
+path = "domain"
+depends_on = []
+
+[[crate.module]]
+path = "app"
+depends_on = ["app", "domain", "infra::ports"]
+
 [[crate]]
 name = "riff-library"
 

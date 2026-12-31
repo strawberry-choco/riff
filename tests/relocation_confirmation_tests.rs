@@ -60,7 +60,7 @@ use riff_backend::app::transport::ChannelTransport;
 use riff_backend::app::views::{DuplicateScope, SessionViews};
 use riff_backend::composition::{AppRuntime, RuntimeLifecycle};
 use riff_backend::domain::PlaybackCommand;
-use riff_gui::bridge::{UiModel, install};
+use riff_gui_bridge::{UiModel, install};
 use riff_gui_theme::type_roles::TypeRole;
 use riff_infra::store::SqliteStore;
 use riff_library::app::errors::LibraryError;

@@ -17,11 +17,11 @@ use riff_backend::domain::messages::{Key, LibraryKey, MenusKey, ModelKey, ShellK
 use riff_backend::domain::{PlaylistId, SmartPlaylistKind, Track, TrackId};
 use std::sync::Arc;
 
-use crate::bridge::UiModel;
-use crate::bridge::rows::row_of;
-use crate::bridge::state::UiState;
 use crate::shell::Focus;
 use crate::shell::sidebar::{self, SidebarTarget};
+use riff_gui_bridge::UiModel;
+use riff_gui_bridge::rows::row_of;
+use riff_gui_bridge::state::UiState;
 use riff_gui_components::empty_state;
 use riff_gui_components::track_row::{RowMode, TrackRowView};
 use riff_gui_model::OpenedList;
@@ -82,13 +82,24 @@ fn builtin_stage(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl I
                                 .map_or_else(
                                     || TrackRowView::blank(at.index()),
                                     |track| {
-                                        crate::bridge::rows::track_row_of(model, &track, at.index())
+                                        riff_gui_bridge::rows::track_row_of(
+                                            model,
+                                            &track,
+                                            at.index(),
+                                        )
                                     },
                                 )
                         };
                         // A smart list is an ordered list of chosen tracks:
                         // its rows carry their place, like a playlist's.
-                        row_of(model, state, RowMode::Playlist, 0, facts, focus, None)
+                        row_of(
+                            model,
+                            state,
+                            RowMode::Playlist,
+                            facts,
+                            focus.row_focus(0),
+                            None,
+                        )
                     },
                 )
                 .estimated_item_size(px(tokens::ROW_H))
@@ -252,7 +263,7 @@ fn builtin_header(model: Stored<UiModel>, state: UiState) -> AnyElement {
             SmartKey::ActionPlaySmartList,
             ShellKey::ActionPlay,
             empty,
-            move || crate::bridge::menus::play_batch(model, ids_of(&play)),
+            move || riff_gui_bridge::menus::play_batch(model, ids_of(&play)),
         ))
         .child(action(
             palette,
@@ -260,7 +271,7 @@ fn builtin_header(model: Stored<UiModel>, state: UiState) -> AnyElement {
             SmartKey::ActionShuffleSmartList,
             MenusKey::ItemShuffle,
             empty,
-            move || crate::bridge::menus::shuffle_batch(model, ids_of(&shuffle)),
+            move || riff_gui_bridge::menus::shuffle_batch(model, ids_of(&shuffle)),
         ))
         .into_element()
 }
@@ -306,13 +317,20 @@ fn custom_list_stage(model: Stored<UiModel>, state: UiState, focus: Focus) -> im
                             .map_or_else(
                                 || TrackRowView::blank(at.index()),
                                 |track| {
-                                    crate::bridge::rows::track_row_of(model, &track, at.index())
+                                    riff_gui_bridge::rows::track_row_of(model, &track, at.index())
                                 },
                             )
                     };
                     // A saved list is an ordered list of chosen tracks: its
                     // rows carry their place, like a playlist's.
-                    row_of(model, state, RowMode::Playlist, 0, facts, focus, None)
+                    row_of(
+                        model,
+                        state,
+                        RowMode::Playlist,
+                        facts,
+                        focus.row_focus(0),
+                        None,
+                    )
                 },
             )
             .estimated_item_size(px(tokens::ROW_H))
@@ -401,7 +419,7 @@ fn custom_header(model: Stored<UiModel>, state: UiState) -> AnyElement {
                     let ids = model.with(|m| {
                         riff_gui_model::custom_list_ids_sorted(&mut m.rt.session_views, &id, sort)
                     });
-                    crate::bridge::menus::play_batch(model, ids);
+                    riff_gui_bridge::menus::play_batch(model, ids);
                 }
             },
         ))
@@ -478,7 +496,7 @@ fn more_action(
     palette: Signal<Palette>,
     id: PlaylistId,
 ) -> impl IntoElement {
-    let target = crate::bridge::menus::CollectionTarget::CustomList(id.clone());
+    let target = riff_gui_bridge::menus::CollectionTarget::CustomList(id.clone());
     let edit_id = id.clone();
     let rename_id = id.clone();
     let duplicate_id = id.clone();
@@ -496,13 +514,13 @@ fn more_action(
         .on_select(move |choice: &SharedString| match choice.as_ref() {
             "play_next" => {
                 let tracks = model.with(|m| target.track_ids(&mut m.rt.session_views));
-                crate::bridge::menus::play_next_batch(model, &tracks);
+                riff_gui_bridge::menus::play_next_batch(model, &tracks);
             }
-            "add_to_queue" => crate::bridge::menus::add_batch_to_queue(
+            "add_to_queue" => riff_gui_bridge::menus::add_batch_to_queue(
                 model,
                 model.with(|m| target.track_ids(&mut m.rt.session_views)),
             ),
-            "shuffle" => crate::bridge::menus::shuffle_batch(
+            "shuffle" => riff_gui_bridge::menus::shuffle_batch(
                 model,
                 model.with(|m| target.track_ids(&mut m.rt.session_views)),
             ),

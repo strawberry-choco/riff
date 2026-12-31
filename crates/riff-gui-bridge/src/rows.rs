@@ -13,20 +13,14 @@ use riff_backend::domain::Track;
 use riff_backend::domain::TrackId;
 use riff_gui_components::track_row::{self, RowActions, RowMode, RowProps, TrackRowView};
 
-use crate::bridge::UiModel;
-use crate::bridge::intent;
-use crate::bridge::state::UiState;
-use crate::shell::{Focus, Slot};
+use crate::UiModel;
+use crate::intent;
+use crate::state::UiState;
 
-/// The row's cursor slot: its listing's stage column (the
-/// [`riff_gui_model::stage_plan_parts`] index the listing is drawn in) and the
-/// row's index in that listing. The flat and album-listing stages are the
-/// plan's single column, 0; a browse plan's Tracks column carries its own
-/// index.
-#[must_use]
-pub(crate) fn row_slot(column: usize, index: usize) -> Slot {
-    Slot::Stage { column, row: index }
-}
+/// Whether the traversal stands on one row of a listing: a closure the
+/// caller (the shell, over its own `Focus` handle) supplies, so the row
+/// builder never names the shell's focus type.
+pub type RowFocus = std::sync::Arc<dyn Fn(usize) -> bool>;
 
 /// One row's display facts with its Library Path availability resolved from
 /// the Library Session's cached availability decisions: a Track under a
@@ -45,7 +39,7 @@ pub fn track_row_of(model: Stored<UiModel>, track: &Track, index: usize) -> Trac
 /// `apply` shape — a selection write mutates no store, so the pump is not
 /// its carrier). A row press updates an already-open Properties pane; it
 /// never opens or folds the pane itself.
-pub(crate) fn select_track(model: Stored<UiModel>, id: TrackId) {
+pub fn select_track(model: Stored<UiModel>, id: TrackId) {
     let selection = model.with(|m| m.state.selection);
     model.with(|m| {
         m.rt.library.lock_or_recover().selected_track = Some(id.clone());
@@ -55,19 +49,20 @@ pub(crate) fn select_track(model: Stored<UiModel>, id: TrackId) {
 
 /// The app's track row: the components crate's row with the app's state
 /// resolved into its props. `facts` is the caller's one display model;
-/// `column` is the stage column the listing is drawn in; `playlist` is the
-/// user playlist the row is an entry of, when it is one.
+/// `focused` answers
+/// whether the traversal stands on a row index (the shell supplies it over
+/// its own focus handle); `playlist` is the user playlist the row is an
+/// entry of, when it is one.
 pub fn row_of(
     model: Stored<UiModel>,
     state: UiState,
     mode: RowMode,
-    column: usize,
     facts: impl Fn() -> TrackRowView + Clone + 'static,
-    focus: Focus,
+    focused: RowFocus,
     playlist: Option<PlaylistId>,
 ) -> impl IntoElement {
     let playback = state.playback;
-    let lookup = crate::bridge::covers::cover_lookup(model, state.covers);
+    let lookup = crate::covers::cover_lookup(model, state.covers);
     let actions = RowActions {
         on_select: std::sync::Arc::new(move |id: TrackId| select_track(model, id)),
         on_play: std::sync::Arc::new(move |id: TrackId| {
@@ -89,14 +84,14 @@ pub fn row_of(
         }),
         on_menu: std::sync::Arc::new(
             move |row: &TrackRowView, playlist: Option<PlaylistId>, at: Point<Points>| {
-                let subject = crate::bridge::menus::track::TrackMenuSubject {
+                let subject = crate::menus::track::TrackMenuSubject {
                     id: row.id.clone(),
                     favorite: row.favorite,
                     resolved: !row.missing,
                     entry_position: playlist.as_ref().map(|_| row.index),
                     playlist,
                 };
-                crate::bridge::menus::track::open_track_menu(model, subject, at);
+                crate::menus::track::open_track_menu(model, subject, at);
             },
         ),
     };
@@ -116,7 +111,7 @@ pub fn row_of(
                 .as_ref()
                 .is_some_and(|current| current.id == *id)
         },
-        move |index: usize| focus.is(row_slot(column, index)),
+        move |index: usize| focused(index),
         lookup,
         actions,
     )
@@ -127,16 +122,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_rows_ring_names_the_stage_column_it_is_drawn_in() {
-        assert_eq!(
-            row_slot(2, 7),
-            Slot::Stage { column: 2, row: 7 },
-            "a browse plan's Tracks column keeps its plan index"
-        );
-        assert_eq!(
-            row_slot(0, 0),
-            Slot::Stage { column: 0, row: 0 },
-            "the flat and album listings are the single column"
-        );
+    fn the_row_focus_is_the_callers_closure() {
+        // The shell supplies the focus predicate as data; the bridge never
+        // names the shell's `Focus` or `Slot`. A closure that names one row
+        // is the only thing the builder asks.
+        let focused: RowFocus = std::sync::Arc::new(|index| index == 7);
+        assert!(focused(7), "the row the shell says is focused");
+        assert!(!focused(0), "the other rows are not focused");
     }
 }

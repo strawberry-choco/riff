@@ -7,7 +7,7 @@ use riff_backend::app::views::DuplicateCopyView;
 use riff_backend::domain::TrackId;
 use std::sync::Arc;
 
-use crate::bridge::state::UiState;
+use riff_gui_bridge::state::UiState;
 
 /// Replace the selection with exactly one copy and make it the range anchor.
 pub(crate) fn select_plain(state: UiState, id: &TrackId) {

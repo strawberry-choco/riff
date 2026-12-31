@@ -29,12 +29,12 @@ use riff_backend::domain::messages::{
     CommonKey, DetailMessage, FidelityKey, MenusKey, Message, ShellKey,
 };
 
-use crate::bridge::UiModel;
-use crate::bridge::fidelity::{
+use crate::screens::fidelity_shared::{self, FidelityRow, FidelityRowIds, FindingLine, FlagsView};
+use riff_gui_bridge::UiModel;
+use riff_gui_bridge::fidelity::{
     FidelitySceneView, drop_visuals, request_inspection, submit_analysis,
 };
-use crate::bridge::state::{FidelityAnalysisView, FidelityInspectView, UiState};
-use crate::screens::fidelity_shared::{self, FidelityRow, FidelityRowIds, FindingLine, FlagsView};
+use riff_gui_bridge::state::{FidelityAnalysisView, FidelityInspectView, UiState};
 use riff_gui_components::{button, empty_state, time};
 use riff_gui_model::RightTab;
 use riff_gui_model::i18n::{error_text, tr, tr_args, tr_plural};
@@ -83,7 +83,7 @@ pub(crate) fn shows_report(_model: Stored<UiModel>, state: UiState) -> bool {
 /// with no automatic retry. Ticket 09's `Inspect Fidelity` entry point calls
 /// this seam.
 pub fn inspect_track(model: Stored<UiModel>, state: UiState, track_id: TrackId) {
-    crate::bridge::rows::select_track(model, track_id.clone());
+    riff_gui_bridge::rows::select_track(model, track_id.clone());
     state.right_tab.set(RightTab::Fidelity);
     state.properties_open.set(true);
     crate::shell::tool_tabs::persist_layout(model, state);
@@ -125,7 +125,7 @@ pub fn inspect_track(model: Stored<UiModel>, state: UiState, track_id: TrackId) 
 /// until the new row lands or the report settles. Ticket 09's
 /// `Analyze Fidelity` entry point calls this seam.
 pub fn analyze_track(model: Stored<UiModel>, state: UiState, track_id: TrackId) {
-    crate::bridge::rows::select_track(model, track_id.clone());
+    riff_gui_bridge::rows::select_track(model, track_id.clone());
     state.right_tab.set(RightTab::Fidelity);
     state.properties_open.set(true);
     crate::shell::tool_tabs::persist_layout(model, state);
@@ -502,7 +502,7 @@ fn inspector_error(palette: Signal<Palette>, message: Message) -> impl IntoEleme
                 .text_color(move || palette.get().ink_2),
         )
         .child(
-            text(move || crate::bridge::toasts::message_text(&message))
+            text(move || riff_gui_bridge::toasts::message_text(&message))
                 .role_label()
                 .text_color(move || palette.get().ink_3)
                 .test_id("fidelity-inspector-error-reason"),

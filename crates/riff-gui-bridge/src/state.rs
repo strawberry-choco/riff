@@ -1,8 +1,8 @@
 //! The [`UiState`]: the signals the bridge owns.
 //!
 //! Every signal here is written on the engine thread and nowhere else — at
-//! runtime through the pump (and [`crate::shell::sidebar`]'s selection
-//! handlers, which own the nav signal), and in debug builds through the
+//! runtime through the pump (and the shell sidebar's selection handlers,
+//! which own the nav signal), and in debug builds through the
 //! fixture's variant switcher and the readout's toggles. The worker threads
 //! hand results over by channel and never write (the plan's "Worker threads
 //! never touch a signal"). nsh signals are `!Send`
@@ -64,7 +64,7 @@ impl RelocationPending {
 /// The number of typed notices the signal's history keeps. The notices
 /// signal carries the recent history (the plan's `Signal<Vec<NoticePayload>>`);
 /// N5's toast surface reads the newest entries off it.
-pub(crate) const NOTICE_HISTORY: usize = 50;
+pub const NOTICE_HISTORY: usize = 50;
 
 /// One visible row of the Folders tree in display order: a folder row, or a
 /// track directly inside its parent folder. The folders screen builds the
@@ -87,7 +87,7 @@ pub enum FolderTarget {
 impl FolderTarget {
     /// The tree level of the row: roots are 0; a folder's children and its
     /// direct tracks are one deeper.
-    pub(crate) fn depth(&self) -> usize {
+    pub fn depth(&self) -> usize {
         match self {
             Self::Folder { depth, .. } | Self::Track { depth, .. } => *depth,
         }
@@ -259,45 +259,49 @@ pub struct UiState {
     /// follow into it. The normalize effect consumes it: the requested slot
     /// is written instead of the ordinary stage-switch clear, then the
     /// shape's next normalize pass clamps it if the column has no rows.
-    pub(crate) focus_request: Signal<Option<crate::shell::Slot>>,
+    ///
+    /// The payload is the bridge's own [`FocusRequest`]: the shell maps it
+    /// onto its traversal slots, so the signal bundle carries no shell-crate
+    /// type.
+    pub focus_request: Signal<Option<FocusRequest>>,
     /// Whether the keyboard shortcut sheet covers the app (ticket 10).
     /// Written only by `shell::sheet::{open, dismiss}`: the F1/? bindings,
     /// the About action and the Escape layer all go through those two.
-    pub(crate) shortcut_sheet: Signal<bool>,
+    pub shortcut_sheet: Signal<bool>,
     /// The sheet opener's one-shot request to move the platform's keyboard
     /// focus to the Close control. The control consumes it in its first
     /// layout, when its node exists; a pointer opener (About) still focuses
     /// Close, but the request is only a keyboard-path safeguard.
-    pub(crate) shortcut_sheet_focus: Signal<u64>,
+    pub shortcut_sheet_focus: Signal<u64>,
     /// Whether the license sheet covers the app. Written only by
     /// `shell::license_sheet::{open, dismiss}`: the About license name and
     /// the Escape layer go through those two, and each refuses while the
     /// keyboard reference's flag holds (the one-sheet rule).
-    pub(crate) license_sheet: Signal<bool>,
+    pub license_sheet: Signal<bool>,
     /// The license sheet's one-shot request to move the platform's keyboard
     /// focus to its Close control, consumed in its first layout the same
     /// way the keyboard reference's is.
-    pub(crate) license_sheet_focus: Signal<u64>,
+    pub license_sheet_focus: Signal<u64>,
     /// Whether the enlarged spectrogram popup covers the app. Written only
     /// by `screens::fidelity::{open_spectrogram, dismiss_spectrogram}`: the
     /// pane chart's press, the Escape layer and the dialog's own cancel all
     /// go through those two, and each refuses while a shell sheet covers
     /// the app (the one-sheet rule).
-    pub(crate) spectrogram_popup: Signal<bool>,
+    pub spectrogram_popup: Signal<bool>,
     /// The spectrogram popup's one-shot request to move the platform's
     /// keyboard focus to its Close control, consumed in its first layout
     /// the same way the two shell sheets' clocks are.
-    pub(crate) spectrogram_popup_focus: Signal<u64>,
+    pub spectrogram_popup_focus: Signal<u64>,
     /// Whether the enlarged cover popup covers the app. Written only by
     /// `screens::inspector::{open_cover_popup, dismiss_cover_popup}`: the
     /// Properties cover's press, the Escape layer and the dialog's own
     /// cancel all go through those two, and each refuses while another
     /// sheet covers the app (the one-sheet rule).
-    pub(crate) cover_popup: Signal<bool>,
+    pub cover_popup: Signal<bool>,
     /// The cover popup's one-shot request to move the platform's keyboard
     /// focus to its Close control, consumed in its first layout the same
     /// way the other sheets' clocks are.
-    pub(crate) cover_popup_focus: Signal<u64>,
+    pub cover_popup_focus: Signal<u64>,
     /// The selected track, the Library session's `selected_track` as the
     /// row-press handlers last wrote it — the same mirror the nav signal
     /// is for the view fields (a selection write mutates no store, the
@@ -322,8 +326,8 @@ pub struct UiState {
     /// The typed notices' recent history, oldest first.
     pub notices: Signal<Vec<NoticePayload>>,
     /// The visible toast stack, oldest first. Written only by
-    /// [`crate::bridge::toasts`].
-    pub toasts: Signal<Vec<crate::bridge::toasts::Toast>>,
+    /// [`crate::toasts`].
+    pub toasts: Signal<Vec<crate::toasts::Toast>>,
     /// The cover map's revision count: bumped on every arrival batch. A
     /// screen's `dynamic` block reads this signal so its closure re-runs
     /// when covers land (P0 correction 21); the pixels live in the model's
@@ -377,7 +381,7 @@ pub struct UiState {
     /// folders screen's one effect: each visible folder followed by its
     /// direct tracks when it is open, depth-first and pruned by the search
     /// needle exactly as the tree paints. The tree renders this list and
-    /// [`crate::shell::shape`] sizes the cursor from it, so the row identity
+    /// the shell's traversal shape sizes the cursor from it, so the row identity
     /// and its traversal address cannot drift. A query, an expansion or a
     /// Library refresh rewrites it.
     pub folder_targets: Signal<Vec<FolderTarget>>,
@@ -394,17 +398,17 @@ pub struct UiState {
     /// baseline. Written once by `tag_editor::begin` and refreshed when a
     /// save settles clean, so a selection move can tell a typed correction
     /// from an untouched field.
-    pub(crate) tag_baseline: Signal<TagDraft>,
+    pub tag_baseline: Signal<TagDraft>,
     /// Whether a selection move found a dirty tag draft and is asking before
     /// it closes the editor. Raised by the inspector's selection effect,
     /// cleared by Begin, Cancel and a clean save. The panel keeps the editor
     /// open while it shows; the ask's own controls are the only way past it.
-    pub(crate) tag_confirm_discard: Signal<bool>,
+    pub tag_confirm_discard: Signal<bool>,
     /// An Edit Tags request that arrived while a dirty session was open: the
     /// target the draft would be replaced with. It lives exactly as long as
     /// [`Self::tag_confirm_discard`]; Discard opens it, Keep editing drops it
     /// and the open session stays.
-    pub(crate) tag_pending_target: Signal<Option<TagEditTarget>>,
+    pub tag_pending_target: Signal<Option<TagEditTarget>>,
     /// The tag editor's session counter, bumped each time a new session
     /// opens. A settling batch names the session that submitted it, so a
     /// reopened editor on the same target is not closed by the old batch.
@@ -428,9 +432,9 @@ pub struct UiState {
     /// Whether the tag editor's four measurement fields are expanded. The
     /// disclosure starts closed, so a tag edit opens on the six tag fields
     /// a collector edits daily.
-    pub(crate) tag_measurements: Signal<bool>,
+    pub tag_measurements: Signal<bool>,
     /// Whether the queue's Clear control is asking for confirmation.
-    pub(crate) queue_clear_confirm: Signal<bool>,
+    pub queue_clear_confirm: Signal<bool>,
     /// The custom smart playlists the editor and the sidebar's SMART LISTS
     /// section read; written by the pump when the playlist generation or the
     /// library moves, and after a save.
@@ -585,7 +589,7 @@ pub struct UiState {
     pub duplicates: Signal<DuplicateView>,
     /// The Flagged Tracks tab's projection: the four coverage counters and
     /// whether the coverage read has landed. The rows are the listing's own
-    /// dynamic reads ([`crate::screens::library::flagged`]), so the signal
+    /// dynamic reads, so the signal
     /// holds only the header's facts.
     pub flagged: Signal<FlaggedView>,
     /// Bumped when a refresh re-read the flagged coverage, so a rebuild
@@ -596,11 +600,31 @@ pub struct UiState {
     pub pass_force: Signal<bool>,
 }
 
+/// One cursor move a handler asks for when its own write is a stage switch —
+/// a browse drill opens a column, and the cursor must follow into it.
+///
+/// The bridge publishes the request; the shell maps it onto its traversal
+/// slots (the app crate's `Slot` is the shell's type, so the signal bundle
+/// carries no shell-crate type).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum FocusRequest {
+    /// A stage row: `column` is the stage plan's index (0 = leftmost), `row`
+    /// the listing's row.
+    Stage {
+        /// The stage plan's index the listing is drawn in.
+        column: usize,
+        /// The row's index in that listing.
+        row: usize,
+    },
+    /// A pane row's index in the active tab's display order.
+    Sidebar(usize),
+}
+
 impl UiState {
     /// The bundle a fresh model starts with: everything empty except the
     /// palette, which opens dark like the N1/N2 app did.
     #[allow(clippy::too_many_lines)]
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             playback: signal(PlaybackView::default()),
             library_revision: signal(0),
@@ -762,5 +786,11 @@ impl UiState {
                 .find(|column| &column.stage == stage)
                 .map_or(0, |column| column.rows.len()),
         }
+    }
+}
+
+impl Default for UiState {
+    fn default() -> Self {
+        Self::new()
     }
 }

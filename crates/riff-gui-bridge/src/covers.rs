@@ -65,7 +65,7 @@ pub fn arrival_image(cover: DecodedCover) -> ImageSrc {
 /// crate's tile takes this as a prop and names neither the model nor the
 /// bridge.
 pub fn cover_lookup(
-    model: Stored<crate::bridge::UiModel>,
+    model: Stored<crate::UiModel>,
     covers: Signal<u64>,
 ) -> impl Fn(&str, RequestedSize) -> Option<ImageSrc> + Clone + 'static {
     move |identity: &str, requested: RequestedSize| {

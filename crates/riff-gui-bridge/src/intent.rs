@@ -17,7 +17,7 @@
 //! only mounts the shell still compiles and runs.
 //!
 //! This module is the seam only. The implementations are the app crate's:
-//! see `crate::intent_registry::install`.
+//! the app composition installs them once at mount.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -25,8 +25,8 @@ use std::rc::Rc;
 use nsh_core::prelude::*;
 use riff_gui_model::intent::{QueueRowIntent, TrackMenuIntent};
 
-use crate::bridge::UiModel;
-use crate::bridge::state::UiState;
+use crate::UiModel;
+use crate::state::UiState;
 
 /// The installed implementation: one function per intent, called with the
 /// engine-thread model and the signal bundle.

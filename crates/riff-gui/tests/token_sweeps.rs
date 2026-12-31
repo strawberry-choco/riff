@@ -5,8 +5,8 @@
 //!
 //! The model is `crates/riff-gui-theme/tests/token_sweeps.rs`, adapted to
 //! the nsh vocabulary: this file sweeps **this crate's `src`, the theme
-//! crate's `src`, the components crate's `src` and the view vocabulary
-//! crate's `src`** for what a reader of the
+//! crate's `src`, the components crate's `src`, the view vocabulary
+//! crate's `src` and the bridge crate's `src`** for what a reader of the
 //! design system must not do —
 //! construct or derive an nsh color, declare a measured dimension of its
 //! own, or set a spacing gap by number. The theme crate's store files
@@ -187,9 +187,10 @@ fn raw_type_outside_store(lines: &[&(std::path::PathBuf, usize, String)]) -> Vec
     )
 }
 /// Every `(path, line number, trimmed source)` triple the sweeps judge:
-/// `.rs` files under this crate's `src`, the theme crate's `src` and the
-/// components crate's `src`, minus the theme store files, minus comment
-/// lines, so prose may name the APIs a sweep bans.
+/// `.rs` files under this crate's `src`, the theme crate's `src`, the
+/// components crate's `src`, the view vocabulary crate's `src` and the bridge
+/// crate's `src`, minus the theme store files, minus comment lines, so prose
+/// may name the APIs a sweep bans.
 fn source_lines() -> Vec<(std::path::PathBuf, usize, String)> {
     /// The store files the sweeps skip: the ported design system itself,
     /// now living in `riff-gui-theme`. `type_roles.rs` (the
@@ -252,6 +253,11 @@ fn source_lines() -> Vec<(std::path::PathBuf, usize, String)> {
     scan_dir(
         &EXEMPT_FILES,
         &manifest.join("..").join("riff-gui-model").join("src"),
+        &mut lines,
+    );
+    scan_dir(
+        &EXEMPT_FILES,
+        &manifest.join("..").join("riff-gui-bridge").join("src"),
         &mut lines,
     );
     lines
@@ -459,6 +465,12 @@ fn test_the_scan_covers_the_non_store_sources() {
             .iter()
             .any(|(path, _, _)| path.ends_with("riff-gui-model/src/lib.rs")),
         "the view vocabulary crate's sources must be among the swept sources"
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|(path, _, _)| path.ends_with("riff-gui-bridge/src/lib.rs")),
+        "the bridge crate's sources must be among the swept sources"
     );
     assert!(
         lines

@@ -21,8 +21,8 @@ use riff_backend::app::store::LibraryPathKind;
 use riff_backend::app::traits::VolumeKind;
 use riff_backend::domain::messages::{DetailMessage, SettingsKey, ShellKey};
 
-use crate::bridge::UiModel;
-use crate::bridge::state::{RelocationPending, UiState};
+use riff_gui_bridge::UiModel;
+use riff_gui_bridge::state::{RelocationPending, UiState};
 use riff_gui_model::i18n::{error_text, tr, tr_args};
 use riff_gui_model::{LibraryPathView, LocateCandidateView, RelocationDraftView};
 use riff_gui_theme::Palette;
@@ -241,7 +241,7 @@ fn add_row(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
             "library-browse",
             SettingsKey::LibraryBrowse,
             move || {
-                crate::bridge::intent::apply(
+                riff_gui_bridge::intent::apply(
                     model,
                     state,
                     &riff_gui_model::intent::TrackMenuIntent::PickFolders,

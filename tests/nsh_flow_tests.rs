@@ -29,7 +29,7 @@ use riff_backend::domain::{
     Album, Combine, Comparison, MatchableField, PlaybackCommand, PlaylistId, RootBox, Rule,
     RuleBox, RuleChild, RuleValue, TagChange, Track, TrackId,
 };
-use riff_gui::bridge::{UiModel, install};
+use riff_gui_bridge::{UiModel, install};
 use riff_persistence::errors::StoreError;
 
 use crate::mocks::{

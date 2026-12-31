@@ -7,7 +7,7 @@ use nsh_core::element::desktop::current_window;
 use nsh_core::prelude::*;
 use riff_backend::app::MutexExt;
 
-use crate::bridge::UiModel;
+use riff_gui_bridge::UiModel;
 
 /// Install the close handler and stop the platform's own close-on-press.
 pub fn install(model: Stored<UiModel>) {

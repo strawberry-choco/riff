@@ -1,0 +1,84 @@
+# riff-gui-bridge — the bridge family: the signal bundle (`UiState`), the
+# runtime model (`UiModel`), the pump, the Cover Cache decision half, the
+# toast queue, the notification intents, the row-facts builder, the sort
+# intents, the Fidelity view/queue/visual bookkeeping, and the menus family
+# with the shared shortcut vocabulary and the effect registry seam.
+#
+# Still the one signal writer and still the only frontend code that owns the
+# `AppRuntime` handles. Its `riff-*` edges are the backend, the view
+# vocabulary, the compiled translation dictionaries, the theme crate and the
+# presentation primitives (the row and sort-header builders name them); it
+# names no shell or View-surface path. `tests/fence_tests.rs` fails the build
+# if the manifest drifts.
+#
+# No `[profile.*]` table here. The workspace owns LTO, codegen-units and
+# strip; cargo ignores a member's profile table and warns about it.
+
+[package]
+name = "riff-gui-bridge"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "The riff frontend's bridge: the one signal writer over the backend runtime, the row-facts builder, the menus family and the effect registry seam."
+publish = false
+
+[lib]
+name = "riff_gui_bridge"
+path = "src/lib.rs"
+
+[dependencies]
+# The backend edge: the Composition Root's runtime, the sessions, the event
+# inbox and the Cover service the bridge drives.
+riff-backend = { path = "../riff-backend" }
+
+# The view vocabulary: the view types the signals carry, the covers View
+# half, the Smart Playlist draft vocabulary, the row-verb and Track-menu
+# intent vocabulary and the translation helpers.
+riff-gui-model = { path = "../riff-gui-model" }
+
+# The compiled translation dictionaries and locale plumbing, re-exported by
+# the model crate's translation helpers; named directly where the bridge
+# renders a keyed sentence.
+riff-i18n = { path = "../riff-i18n" }
+
+# The design system: the palette the signals carry and the tokens the
+# fidelity bookkeeping reads.
+riff-gui-theme = { path = "../riff-gui-theme" }
+
+# The presentation primitives: the track row and the sort header the
+# row-facts and sort builders resolve the app's state into. A leaf of the
+# frontend whose one `riff-*` edge is the theme crate.
+riff-gui-components = { path = "../riff-gui-components" }
+
+# The framework: nsh signals, the element tree and the reactive locale. The
+# bridge names no engine or platform crate.
+nsh-core.workspace = true
+
+# Logging. riff's one convention is `tracing`.
+tracing = "0.1"
+
+# Mirrors the workspace lints (Cargo forbids mixing `workspace = true` with
+# crate overrides) plus the frontend panic lints: the bridge must not panic
+# on a recoverable error. Test code is exempted at the crate roots and test
+# files.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+nursery = { level = "allow", priority = -1 }
+needless_pass_by_value = "allow"
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+must_use_candidate = "allow"
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+
+[lints.rustdoc]
+private_intra_doc_links = "allow"

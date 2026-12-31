@@ -10,8 +10,8 @@
 
 use nsh_core::prelude::*;
 
-use crate::bridge::UiModel;
-use crate::bridge::state::UiState;
+use riff_gui_bridge::UiModel;
+use riff_gui_bridge::state::UiState;
 
 use super::{ChromeSlot, Slot};
 

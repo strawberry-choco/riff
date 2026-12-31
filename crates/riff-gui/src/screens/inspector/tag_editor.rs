@@ -18,9 +18,9 @@ use riff_backend::app::traits::{ReplayGainTags, TagEdit};
 use riff_backend::domain::messages::{CommonKey, LibraryKey, ShellKey};
 use riff_backend::domain::{Track, TrackId};
 
-use crate::bridge::UiModel;
-use crate::bridge::pump::TagBatch;
-use crate::bridge::state::UiState;
+use riff_gui_bridge::UiModel;
+use riff_gui_bridge::pump::TagBatch;
+use riff_gui_bridge::state::UiState;
 use riff_gui_components::button::{self, Density, Weight};
 use riff_gui_model::i18n::{tr, tr_plural};
 use riff_gui_model::{TAG_FIELDS, TagDraft, TagEditTarget};
@@ -64,7 +64,7 @@ pub fn begin(model: Stored<UiModel>, target: TagEditTarget) {
         .update(|session| *session = session.wrapping_add(1));
     let draft = match &target {
         TagEditTarget::Track(id) => {
-            crate::bridge::rows::select_track(model, id.clone());
+            riff_gui_bridge::rows::select_track(model, id.clone());
             model.with(|m| {
                 m.rt.session_views
                     .selected_track(id)

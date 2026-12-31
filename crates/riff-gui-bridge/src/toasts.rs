@@ -1,4 +1,4 @@
-//! The toast queue: the one writer of [`UiState::toasts`](crate::bridge::state::UiState).
+//! The toast queue: the one writer of [`UiState::toasts`](crate::state::UiState).
 //!
 //! A toast is a transient or sticky event's settled outcome. The queue keeps
 //! at most [`tokens::TOAST_MAX`] cards,
@@ -18,7 +18,7 @@ use nsh_core::time::{Instant, now};
 use riff_backend::app::events::{NoticePayload, NoticeSeverity, NoticeSource};
 use riff_backend::domain::messages::{CommonKey, Key, Message};
 
-use crate::bridge::state::UiState;
+use crate::state::UiState;
 use riff_gui_model::i18n::{tr, tr_args, tr_plural};
 use riff_gui_theme::tokens;
 
@@ -36,8 +36,8 @@ pub struct Toast {
     pub hovered: bool,
     /// A platform focus (the dismiss button) stands on the card.
     pub focused: bool,
-    /// The traversal cursor stands on [`ChromeSlot::Toast`](crate::shell::ChromeSlot::Toast);
-    /// it rings the newest card.
+    /// The traversal cursor stands on the toasts' chrome slot; it rings the
+    /// newest card.
     pub cursor: bool,
     /// When the current pause began; unpausing extends `expires` by the
     /// elapsed pause.
@@ -182,10 +182,7 @@ pub fn notice_parts(notice: &NoticePayload) -> (NoticeSeverity, String, String) 
 /// [`notice_parts`] in an explicit locale, for unit tests without a
 /// reactive runtime.
 #[cfg(test)]
-pub(crate) fn notice_parts_in(
-    locale: &str,
-    notice: &NoticePayload,
-) -> (NoticeSeverity, String, String) {
+pub fn notice_parts_in(locale: &str, notice: &NoticePayload) -> (NoticeSeverity, String, String) {
     let event = notice_event(notice);
     let rendered = event.rendered_in(locale);
     (event.severity, rendered.title, rendered.body)
@@ -235,7 +232,7 @@ fn notice_event(notice: &NoticePayload) -> ToastEvent {
 
 /// Render one typed [`Message`] in the active locale.
 #[must_use]
-pub(crate) fn message_text(message: &Message) -> String {
+pub fn message_text(message: &Message) -> String {
     match message.count {
         Some(count) => tr_plural(message.key, count, &message.args),
         None => tr_args(message.key, &message.args),
@@ -332,7 +329,7 @@ pub fn sweep(state: UiState, at: Instant) {
 
 /// One piece of a toast body: a keyed message or opaque third-party detail.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum ToastBody {
+pub enum ToastBody {
     /// A key plus the arguments that fill its placeholders.
     Message(Message),
     /// Text that is never translated (a decoder's or OS's own message).
@@ -342,21 +339,21 @@ pub(crate) enum ToastBody {
 /// One settled outcome the pump turns into a toast and the platform layer
 /// turns into an OS notification. Both render from this one typed value.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct ToastEvent {
-    pub(crate) severity: NoticeSeverity,
-    pub(crate) title: Key,
-    pub(crate) body: ToastBody,
+pub struct ToastEvent {
+    pub severity: NoticeSeverity,
+    pub title: Key,
+    pub body: ToastBody,
 }
 
 /// One typed outcome rendered for its two surfaces.
-pub(crate) struct RenderedOutcome {
-    pub(crate) title: String,
-    pub(crate) body: String,
+pub struct RenderedOutcome {
+    pub title: String,
+    pub body: String,
 }
 
 impl ToastEvent {
     /// Render the title and body in the active locale.
-    pub(crate) fn rendered(&self) -> RenderedOutcome {
+    pub fn rendered(&self) -> RenderedOutcome {
         RenderedOutcome {
             title: tr(self.title),
             body: match &self.body {
@@ -369,7 +366,7 @@ impl ToastEvent {
     /// Render the title and body in an explicit locale from the compiled
     /// dictionaries; a test seam for assertions with no reactive runtime.
     #[cfg(test)]
-    pub(crate) fn rendered_in(&self, locale: &str) -> RenderedOutcome {
+    pub fn rendered_in(&self, locale: &str) -> RenderedOutcome {
         RenderedOutcome {
             title: riff_gui_model::i18n::tr_in(locale, self.title, &[]),
             body: match &self.body {
@@ -387,7 +384,7 @@ impl ToastEvent {
         }
     }
 
-    pub(crate) fn emit(self, state: UiState) {
+    pub fn emit(self, state: UiState) {
         let rendered = self.rendered();
         push(state, self.severity, rendered.title, rendered.body);
     }

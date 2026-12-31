@@ -19,8 +19,8 @@ use nsh_core::prelude::*;
 use riff_backend::domain::messages::ShellKey;
 
 use crate::APP_NAME;
-use crate::bridge::UiModel;
-use crate::bridge::state::UiState;
+use riff_gui_bridge::UiModel;
+use riff_gui_bridge::state::UiState;
 use riff_gui_model::i18n::tr;
 use riff_gui_theme::Palette;
 use riff_gui_theme::brand::MARK_SVG;
@@ -201,7 +201,7 @@ fn wordmark(palette: Signal<Palette>) -> impl IntoElement {
 /// input's own `on_key_down` is dead on every desktop, so the field binds
 /// no second Escape.
 ///
-/// The field is keyed on [`UiState::search_epoch`](crate::bridge::state::UiState::search_epoch)
+/// The field is keyed on [`UiState::search_epoch`](riff_gui_bridge::state::UiState::search_epoch)
 /// inside a `dynamic` that reads it: Escape bumps the epoch, the input is
 /// made again with the empty value, and the visible text is genuinely gone
 /// — a controlled reset alone cannot promise that for a native field the

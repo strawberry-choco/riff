@@ -90,7 +90,7 @@ use nsh_core::prelude::*;
 use nsh_core::{MountItem, NodeId};
 use nsh_testing::Headless;
 use riff_backend::app::store::TrackFidelity;
-use riff_gui::bridge::state::UiState;
+use riff_gui_bridge::state::UiState;
 use riff_gui_theme::Palette;
 use std::collections::HashMap;
 

@@ -16,7 +16,7 @@ use riff_backend::domain::messages::ShellKey;
 
 /// The sheet's six groups, in reading order.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum Group {
+pub enum Group {
     Global,
     Transport,
     Navigation,
@@ -27,7 +27,7 @@ pub(crate) enum Group {
 
 impl Group {
     /// Every group, in the order the sheet paints them.
-    pub(crate) const ALL: [Self; 6] = [
+    pub const ALL: [Self; 6] = [
         Self::Global,
         Self::Transport,
         Self::Navigation,
@@ -37,7 +37,7 @@ impl Group {
     ];
 
     /// The heading key the sheet shows.
-    pub(crate) const fn label(self) -> ShellKey {
+    pub const fn label(self) -> ShellKey {
         match self {
             Self::Global => ShellKey::ShortcutsGroupGlobal,
             Self::Transport => ShellKey::ShortcutsGroupTransport,
@@ -53,18 +53,18 @@ impl Group {
 /// that fires it (`None` for a gesture or a row naming several keys), the
 /// keys as the sheet shows them, and what they do.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Shortcut {
-    pub(crate) group: Group,
-    pub(crate) keystroke: Option<&'static str>,
-    pub(crate) keys: &'static str,
-    pub(crate) action: ShellKey,
+pub struct Shortcut {
+    pub group: Group,
+    pub keystroke: Option<&'static str>,
+    pub keys: &'static str,
+    pub action: ShellKey,
 }
 
 impl Shortcut {
     /// The keystroke a menu item shows for this row, when it names exactly
     /// one: a gesture or a row naming several keys has none, and a menu never
     /// labels an item with it.
-    pub(crate) fn menu_keystroke(self) -> Option<&'static str> {
+    pub fn menu_keystroke(self) -> Option<&'static str> {
         self.keystroke
     }
 }
@@ -98,7 +98,7 @@ const fn gesture(group: Group, keys: &'static str, action: ShellKey) -> Shortcut
 // constants, so a menu label cannot drift from the sheet's row.
 
 /// Play the focused track (`Ctrl+Enter`).
-pub(crate) const PLAY: Shortcut = key(
+pub const PLAY: Shortcut = key(
     Group::Lists,
     "ctrl+enter",
     "Ctrl+Enter",
@@ -106,7 +106,7 @@ pub(crate) const PLAY: Shortcut = key(
 );
 
 /// Put the focused track next (`Shift+Enter`).
-pub(crate) const PLAY_NEXT: Shortcut = key(
+pub const PLAY_NEXT: Shortcut = key(
     Group::Lists,
     "shift+enter",
     "Shift+Enter",
@@ -114,7 +114,7 @@ pub(crate) const PLAY_NEXT: Shortcut = key(
 );
 
 /// Append the focused track to the queue (`Ctrl+Shift+Enter`).
-pub(crate) const ADD_TO_QUEUE: Shortcut = key(
+pub const ADD_TO_QUEUE: Shortcut = key(
     Group::Lists,
     "ctrl+shift+enter",
     "Ctrl+Shift+Enter",
@@ -122,7 +122,7 @@ pub(crate) const ADD_TO_QUEUE: Shortcut = key(
 );
 
 /// Remove the focused row (a playlist entry or an upcoming queue row).
-pub(crate) const REMOVE: Shortcut = key(
+pub const REMOVE: Shortcut = key(
     Group::Lists,
     "delete",
     "Delete",
@@ -130,7 +130,7 @@ pub(crate) const REMOVE: Shortcut = key(
 );
 
 /// Show or hide the Properties pane (`Ctrl+I`).
-pub(crate) const INSPECTOR: Shortcut = key(
+pub const INSPECTOR: Shortcut = key(
     Group::Global,
     "ctrl+i",
     "Ctrl+I",
@@ -138,7 +138,7 @@ pub(crate) const INSPECTOR: Shortcut = key(
 );
 
 /// Play the focused upcoming queue row now (`Enter`).
-pub(crate) const QUEUE_PLAY: Shortcut = key(
+pub const QUEUE_PLAY: Shortcut = key(
     Group::Queue,
     "enter",
     "Enter",
@@ -146,7 +146,7 @@ pub(crate) const QUEUE_PLAY: Shortcut = key(
 );
 
 /// Every row the sheet teaches and the docs repeat, in table order.
-pub(crate) const ALL: &[Shortcut] = &[
+pub const ALL: &[Shortcut] = &[
     // Global.
     key(
         Group::Global,

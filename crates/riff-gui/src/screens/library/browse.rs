@@ -22,12 +22,12 @@ use riff_backend::app::state::{BrowseMode, BrowserSelection, LibrarySection};
 use riff_backend::domain::TrackId;
 use riff_backend::domain::messages::LibraryKey;
 
-use crate::bridge::UiModel;
-use crate::bridge::state::UiState;
 use crate::components::loading;
 use crate::screens::library::list::{self, Listing, remember_position, restore_position};
 use crate::screens::library::search;
 use crate::shell::{Focus, Slot};
+use riff_gui_bridge::UiModel;
+use riff_gui_bridge::state::UiState;
 use riff_gui_model::{EntityView, StageKind, StageRows, stage_plan_parts};
 use riff_gui_theme::icons::Icon;
 use riff_gui_theme::motion::MotionWash;
@@ -165,14 +165,14 @@ fn column(
     // its group's direction (the section roots' or the drill columns').
     let header = match &kind {
         StageKind::Tracks { .. } => Some(
-            crate::bridge::sort::track_header(model, state, Listing::Album.row_mode())
+            riff_gui_bridge::sort::track_header(model, state, Listing::Album.row_mode())
                 .into_element(),
         ),
         entity if entity.is_entity_listing() => {
             let rows_kind = kind.clone();
             let total = move || state.stage_row_count(&rows_kind);
             Some(
-                crate::bridge::sort::entity_sort_bar(model, state, kind.clone(), total)
+                riff_gui_bridge::sort::entity_sort_bar(model, state, kind.clone(), total)
                     .into_element(),
             )
         }
@@ -462,7 +462,7 @@ fn entity_row(
                 if let Some((level, selection)) = selection_at(&menu_kind, &row.key) {
                     select_entity(model, level, selection);
                 }
-                crate::bridge::menus::collection::open_collection_menu(
+                riff_gui_bridge::menus::collection::open_collection_menu(
                     model,
                     target,
                     event.page_position,
@@ -483,7 +483,7 @@ fn entity_row(
                             .map_or_else(String::new, |id| id.0)
                     },
                     riff_gui_model::COVER_THUMB,
-                    crate::bridge::covers::cover_lookup(model, state.covers),
+                    riff_gui_bridge::covers::cover_lookup(model, state.covers),
                 )),
         )
         .child(
@@ -572,8 +572,8 @@ fn split_album_key(key: &str) -> Option<(String, String)> {
 fn collection_target(
     stage: &StageKind,
     key: &str,
-) -> Option<crate::bridge::menus::CollectionTarget> {
-    use crate::bridge::menus::CollectionTarget;
+) -> Option<riff_gui_bridge::menus::CollectionTarget> {
+    use riff_gui_bridge::menus::CollectionTarget;
     match stage {
         StageKind::ArtistsRoot => Some(CollectionTarget::Artist(key.to_owned())),
         StageKind::AlbumsRoot | StageKind::ArtistAlbums { .. } => {

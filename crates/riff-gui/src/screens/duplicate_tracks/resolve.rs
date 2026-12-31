@@ -12,9 +12,9 @@ use riff_backend::domain::messages::MenusKey;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use crate::bridge::UiModel;
-use crate::bridge::state::UiState;
 use crate::screens::duplicate_tracks::{refresh_projection, selection};
+use riff_gui_bridge::UiModel;
+use riff_gui_bridge::state::UiState;
 use riff_gui_model::i18n::{tr, tr_args};
 
 /// The sorted pair set one group's "not a duplicate" decision records. The
@@ -47,7 +47,7 @@ pub(crate) fn ignore_group(model: Stored<UiModel>, state: UiState, group: &Dupli
             state.duplicate_ignore_undo.set(Some(pairs));
             refresh_projection(model, state);
         }
-        Err(error) => crate::bridge::toasts::push(
+        Err(error) => riff_gui_bridge::toasts::push(
             state,
             NoticeSeverity::Error,
             tr(MenusKey::ToastDuplicateIgnoreFailedTitle),
@@ -78,7 +78,7 @@ pub(crate) fn undo_ignore(model: Stored<UiModel>, state: UiState) {
 fn restore_pairs(model: Stored<UiModel>, state: UiState, pairs: &[(TrackId, TrackId)]) {
     match model.with(|m| m.rt.library_mutations.restore_duplicate_pairs(pairs)) {
         Ok(_) => refresh_projection(model, state),
-        Err(error) => crate::bridge::toasts::push(
+        Err(error) => riff_gui_bridge::toasts::push(
             state,
             NoticeSeverity::Error,
             tr(MenusKey::ToastDuplicateIgnoreFailedTitle),
@@ -153,7 +153,7 @@ pub(crate) fn confirm_trash(model: Stored<UiModel>, state: UiState, group: &Dupl
         .map(|copy| (copy.track.id.clone(), copy.track.file_path.clone()))
         .collect();
     selection::clear(state);
-    crate::bridge::intent::apply(
+    riff_gui_bridge::intent::apply(
         model,
         state,
         &riff_gui_model::intent::TrackMenuIntent::TrashTracks(items),

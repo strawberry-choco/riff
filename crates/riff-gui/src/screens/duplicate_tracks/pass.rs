@@ -11,9 +11,9 @@ use riff_backend::app::views::DuplicateCoverage;
 use riff_backend::domain::messages::{Key, LibraryKey, ShellKey};
 use std::path::PathBuf;
 
-use crate::bridge::UiModel;
-use crate::bridge::state::UiState;
 use crate::screens::library::flagged::format_count;
+use riff_gui_bridge::UiModel;
+use riff_gui_bridge::state::UiState;
 use riff_gui_components::button::{self, Density, Weight};
 use riff_gui_model::i18n::{tr, tr_args, tr_plural};
 use riff_gui_theme::tokens;

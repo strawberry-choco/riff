@@ -3,7 +3,7 @@
 //! The bridge's concrete `AppRuntime` composes over this crate's mock ports
 //! directly (every field is a port handle the `composed_shell` twin already
 //! wires), so no seam was invented: the test component below builds the
-//! runtime from the mocks, the pump (`riff_gui::bridge::install`) is
+//! runtime from the mocks, the pump (`riff_gui_bridge::install`) is
 //! installed once, and `nsh_testing::Headless` drives the buttons and reads
 //! the readout the way a user would.
 //!
@@ -42,8 +42,8 @@ use riff_backend::app::transport::{ChannelTransport, Transport};
 use riff_backend::app::views::SessionViews;
 use riff_backend::domain::messages::{CommonKey, DetailMessage};
 use riff_backend::domain::{PlaybackCommand, Track, TrackId};
-use riff_gui::bridge::{UiModel, install};
 use riff_gui::screens::library::search;
+use riff_gui_bridge::{UiModel, install};
 use riff_infra::store::SqliteStore;
 use riff_library::app::fidelity::FIDELITY_ANALYSIS_VERSION;
 use riff_persistence::fidelity::{FidelityStatus, TrackFidelity};
@@ -383,7 +383,7 @@ pub(crate) fn BridgeProbeApp() -> impl IntoElement {
             text(move || {
                 notices_sig.get().last().map_or_else(
                     || "no notices".to_owned(),
-                    |notice| format!("notice {}", riff_gui::bridge::toasts::notice_text(notice)),
+                    |notice| format!("notice {}", riff_gui_bridge::toasts::notice_text(notice)),
                 )
             })
             .test_id("notice"),

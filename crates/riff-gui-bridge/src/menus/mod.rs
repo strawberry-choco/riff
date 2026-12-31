@@ -20,7 +20,7 @@ use riff_backend::app::views::SessionViews;
 use riff_backend::domain::messages::MenusKey;
 use riff_backend::domain::{PlaylistId, SmartPlaylistKind, TrackId};
 
-use crate::bridge::UiModel;
+use crate::UiModel;
 use riff_gui_model::i18n::tr;
 
 /// The set of tracks one collection menu acts on, resolved at dispatch time
@@ -120,7 +120,7 @@ impl CollectionTarget {
 /// ported: Play is the one `play_many`, Play Next queues in reverse so the
 /// first track ends up next, Add to Queue is one `AddMany`, and Shuffle
 /// engages shuffle then plays the same batch.
-pub(crate) fn play_batch(model: Stored<UiModel>, ids: Vec<TrackId>) {
+pub fn play_batch(model: Stored<UiModel>, ids: Vec<TrackId>) {
     let Some(first) = ids.first().cloned() else {
         return;
     };
@@ -128,7 +128,7 @@ pub(crate) fn play_batch(model: Stored<UiModel>, ids: Vec<TrackId>) {
     model.with(|m| m.rt.ui_transport.play_many(first, rest));
 }
 
-pub(crate) fn play_next_batch(model: Stored<UiModel>, ids: &[TrackId]) {
+pub fn play_next_batch(model: Stored<UiModel>, ids: &[TrackId]) {
     model.with(|m| {
         for id in ids.iter().rev() {
             m.rt.ui_transport.play_next(id.clone());
@@ -136,14 +136,14 @@ pub(crate) fn play_next_batch(model: Stored<UiModel>, ids: &[TrackId]) {
     });
 }
 
-pub(crate) fn add_batch_to_queue(model: Stored<UiModel>, ids: Vec<TrackId>) {
+pub fn add_batch_to_queue(model: Stored<UiModel>, ids: Vec<TrackId>) {
     if ids.is_empty() {
         return;
     }
     model.with(|m| m.rt.ui_transport.add_many(ids));
 }
 
-pub(crate) fn shuffle_batch(model: Stored<UiModel>, ids: Vec<TrackId>) {
+pub fn shuffle_batch(model: Stored<UiModel>, ids: Vec<TrackId>) {
     if ids.is_empty() {
         return;
     }
@@ -155,14 +155,14 @@ pub(crate) fn shuffle_batch(model: Stored<UiModel>, ids: Vec<TrackId>) {
 
 /// One playlist row's summary for the Add-to-Playlist submenu.
 #[derive(Debug, Clone)]
-pub(crate) struct PlaylistChoice {
+pub struct PlaylistChoice {
     pub id: PlaylistId,
     pub name: String,
 }
 
 /// Every user playlist, in creation order — read through the seam so a menu
 /// opened between pump ticks sees a fresh list.
-pub(crate) fn playlist_choices(model: &mut UiModel) -> Vec<PlaylistChoice> {
+pub fn playlist_choices(model: &mut UiModel) -> Vec<PlaylistChoice> {
     model
         .rt
         .session_views
@@ -177,7 +177,7 @@ pub(crate) fn playlist_choices(model: &mut UiModel) -> Vec<PlaylistChoice> {
 
 /// The "Add to Playlist" submenu: one row per playlist, or the inert line
 /// that says there are none to pick.
-pub(crate) fn add_to_playlist_items(
+pub fn add_to_playlist_items(
     model: Stored<UiModel>,
     choices: &[PlaylistChoice],
     track: &TrackId,

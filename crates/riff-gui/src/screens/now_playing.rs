@@ -15,10 +15,10 @@ use riff_backend::domain::Track;
 use riff_backend::domain::messages::{LibraryKey, ShellKey};
 use std::sync::Arc;
 
-use crate::bridge::UiModel;
-use crate::bridge::state::UiState;
 use crate::shell::Focus;
 use crate::shell::player_bar::seek_slider;
+use riff_gui_bridge::UiModel;
+use riff_gui_bridge::state::UiState;
 use riff_gui_components::empty_state;
 use riff_gui_model::COVER_HERO;
 use riff_gui_model::i18n::{tr, tr_args};
@@ -146,7 +146,7 @@ fn body(model: Stored<UiModel>, state: UiState) -> AnyElement {
                     state.palette,
                     move || cover_id.clone(),
                     riff_gui_model::COVER_HERO,
-                    crate::bridge::covers::cover_lookup(model, state.covers),
+                    riff_gui_bridge::covers::cover_lookup(model, state.covers),
                 )),
         )
         .child(
@@ -346,12 +346,12 @@ fn up_next(
 /// together.
 pub fn close(model: Stored<UiModel>, state: UiState) {
     let mode = crate::shell::tool_tabs::active_tab_view_mode(state);
-    crate::bridge::runtime::set_view_mode(model, state, mode);
+    riff_gui_bridge::runtime::set_view_mode(model, state, mode);
 }
 
 /// Open: the Now Playing mode, mirrored to the nav signal.
 pub fn open(model: Stored<UiModel>, state: UiState) {
-    crate::bridge::runtime::set_view_mode(model, state, ViewMode::NowPlaying);
+    riff_gui_bridge::runtime::set_view_mode(model, state, ViewMode::NowPlaying);
 }
 
 /// Escape closes Now Playing back to the Library view. The dispatcher calls

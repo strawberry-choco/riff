@@ -9,9 +9,9 @@ use riff_backend::domain::TrackId;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use crate::bridge::UiModel;
-use crate::bridge::state::UiState;
 use riff_backend::domain::messages::MenusKey;
+use riff_gui_bridge::UiModel;
+use riff_gui_bridge::state::UiState;
 use riff_gui_model::i18n::{tr, tr_args, tr_plural};
 
 /// Show one Track's file selected in the system file manager. A failure is
@@ -19,7 +19,7 @@ use riff_gui_model::i18n::{tr, tr_args, tr_plural};
 pub fn reveal(state: UiState, path: PathBuf) {
     spawn(async move {
         if let Err(detail) = reveal_path(path).await {
-            crate::bridge::toasts::push(
+            riff_gui_bridge::toasts::push(
                 state,
                 NoticeSeverity::Warning,
                 tr(MenusKey::ToastRevealFailedTitle),
@@ -59,13 +59,13 @@ pub fn trash_tracks(model: Stored<UiModel>, state: UiState, items: Vec<(TrackId,
             if !trashed.is_empty() {
                 let removed = model.with(|m| m.rt.library_mutations.remove_tracks(&trashed));
                 match removed {
-                    Ok(_) => crate::bridge::toasts::push(
+                    Ok(_) => riff_gui_bridge::toasts::push(
                         state,
                         NoticeSeverity::Success,
                         tr(MenusKey::ToastTrashTitle),
                         tr_plural(MenusKey::ToastTrashBody, trashed.len() as u64, &[]),
                     ),
-                    Err(error) => crate::bridge::toasts::push(
+                    Err(error) => riff_gui_bridge::toasts::push(
                         state,
                         NoticeSeverity::Error,
                         tr(MenusKey::ToastTrashFailedTitle),
@@ -83,7 +83,7 @@ pub fn trash_tracks(model: Stored<UiModel>, state: UiState, items: Vec<(TrackId,
                 crate::screens::duplicate_tracks::refresh_projection(model, state);
             }
             if !failures.is_empty() {
-                crate::bridge::toasts::push(
+                riff_gui_bridge::toasts::push(
                     state,
                     NoticeSeverity::Warning,
                     tr(MenusKey::ToastTrashFailedTitle),

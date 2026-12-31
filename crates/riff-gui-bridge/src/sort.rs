@@ -14,8 +14,8 @@ use riff_backend::app::state::TrackSort;
 use riff_gui_components::sort_header::{EntitySortProps, SortHeaderActions, SortHeaderProps};
 use riff_gui_components::track_row::RowMode;
 
-use crate::bridge::UiModel;
-use crate::bridge::state::UiState;
+use crate::UiModel;
+use crate::state::UiState;
 use riff_gui_model::StageKind;
 
 /// The app's track listing header: the components crate's header with the
@@ -60,7 +60,7 @@ pub fn entity_sort_bar(
 /// re-stamps, so the scroll memory's fingerprint moves with it) and mirrors
 /// it to the signal the control reads. Mutates no store, so it needs no
 /// revision bump of its own.
-pub(crate) fn set_sort(model: Stored<UiModel>, sort: TrackSort) {
+pub fn set_sort(model: Stored<UiModel>, sort: TrackSort) {
     model.with(|m| {
         m.rt.library.lock_or_recover().track_sort = sort;
     });

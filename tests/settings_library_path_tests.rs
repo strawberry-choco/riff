@@ -44,7 +44,7 @@ use riff_backend::app::transport::ChannelTransport;
 use riff_backend::app::views::SessionViews;
 use riff_backend::domain::PlaybackCommand;
 use riff_backend::domain::{Track, TrackId, TrackMetadata};
-use riff_gui::bridge::{UiModel, install};
+use riff_gui_bridge::{UiModel, install};
 use riff_gui_theme::type_roles::TypeRole;
 use riff_infra::store::SqliteStore;
 use riff_library::app::scan_service::ScanOutcome;

@@ -47,12 +47,12 @@ use riff_backend::composition::AppRuntime;
 use riff_backend::domain::TrackId;
 use riff_backend::domain::messages::{CommonKey, Message};
 
-use crate::bridge::covers::{CoverArrival, CoverCache};
-use crate::bridge::fidelity::{FidelityAnalysisQueue, FidelityVisuals};
-use crate::bridge::notifications::{NotificationIntent, notice_intent};
-use crate::bridge::runtime::UiModel;
-use crate::bridge::state::{FidelityAnalysisView, FidelityInspectView, RelocationPending, UiState};
-use crate::bridge::toasts::{ToastBody, ToastEvent};
+use crate::covers::{CoverArrival, CoverCache};
+use crate::fidelity::{FidelityAnalysisQueue, FidelityVisuals};
+use crate::notifications::{NotificationIntent, notice_intent};
+use crate::runtime::UiModel;
+use crate::state::{FidelityAnalysisView, FidelityInspectView, RelocationPending, UiState};
+use crate::toasts::{ToastBody, ToastEvent};
 use riff_gui_model::i18n::{tr, tr_args, tr_plural};
 use riff_gui_model::{
     CoverViews, DuplicateView, EntityView, LeftTab, ListWindow, PlaybackView, PlaylistRow,
@@ -65,7 +65,7 @@ use riff_gui_model::{
 /// (the two surfaces that render the window) both read this — the old 8
 /// hid 42 of the 50 rows those surfaces asked for, with no count to say so
 /// (F8).
-pub(crate) const UP_NEXT_LIMIT: usize = 50;
+pub const UP_NEXT_LIMIT: usize = 50;
 
 /// The pump tick's period: the plan's 16 ms.
 const TICK: Duration = Duration::from_millis(16);
@@ -161,22 +161,22 @@ struct StageStamp {
 /// total let the settle close only the editor session that submitted it and
 /// report the intermediate progress.
 #[derive(Default)]
-pub(crate) struct TagBatch {
-    pub(crate) pending: Vec<TrackId>,
-    pub(crate) saved: usize,
-    pub(crate) failures: Vec<String>,
+pub struct TagBatch {
+    pub pending: Vec<TrackId>,
+    pub saved: usize,
+    pub failures: Vec<String>,
     /// The editor session that submitted the batch: its counter and target.
-    pub(crate) session: u64,
-    pub(crate) target: Option<TagEditTarget>,
+    pub session: u64,
+    pub target: Option<TagEditTarget>,
     /// The request count, for the `Saving {done} of {total}` progress line.
-    pub(crate) total: usize,
+    pub total: usize,
     /// The outcome count the last tick's progress line named.
-    pub(crate) reported: usize,
+    pub reported: usize,
 }
 
 /// The pump's per-tick comparison state: what the last tick saw, so a tick
 /// where nothing moved writes nothing.
-pub(crate) struct PumpCache {
+pub struct PumpCache {
     cheap: Option<CheapSnapshot>,
     last_view: Option<PlaybackView>,
     last_settings: Option<SettingsSnapshot>,
@@ -233,11 +233,11 @@ pub(crate) struct PumpCache {
     /// The Flagged review's header facts the last tick read and served.
     flagged: Option<riff_gui_model::FlaggedView>,
     /// The tag edit batch the last tick drained.
-    pub(crate) tag: TagBatch,
+    pub tag: TagBatch,
 }
 
 impl PumpCache {
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             cheap: None,
             last_view: None,
@@ -288,10 +288,16 @@ impl PumpCache {
     /// (`NOTICE_HISTORY`), so the ring and the OS notifier agree.
     fn push_notice(&mut self, notice: NoticePayload) -> Vec<NoticePayload> {
         self.notice_log.push_back(notice);
-        while self.notice_log.len() > crate::bridge::state::NOTICE_HISTORY {
+        while self.notice_log.len() > crate::state::NOTICE_HISTORY {
             self.notice_log.pop_front();
         }
         self.notice_log.iter().cloned().collect()
+    }
+}
+
+impl Default for PumpCache {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -396,7 +402,7 @@ pub fn install(model: Stored<UiModel>) {
     // the borrow (P0 correction 20).
     let sigs = model.with(|m| m.state);
     set_interval(TICK, move || {
-        crate::bridge::toasts::sweep(sigs, nsh_core::time::now());
+        crate::toasts::sweep(sigs, nsh_core::time::now());
         let duplicates_active = sigs.left_tab.get_untracked() == LeftTab::Duplicates;
         let duplicate_scope = sigs.duplicate_scope.get_untracked();
         let flagged_active = sigs.left_tab.get_untracked() == LeftTab::Flagged;
@@ -459,11 +465,11 @@ pub fn install(model: Stored<UiModel>) {
             sigs.notices.set(notices);
         }
         for notice in &outcome.new_notices {
-            crate::bridge::toasts::notice(sigs, notice);
-            crate::bridge::notifications::deliver(model, &notice_intent(notice));
+            crate::toasts::notice(sigs, notice);
+            crate::notifications::deliver(model, &notice_intent(notice));
         }
         for intent in &outcome.desktop_notifications {
-            crate::bridge::notifications::deliver(model, intent);
+            crate::notifications::deliver(model, intent);
         }
         for event in outcome.settled {
             event.emit(sigs);
@@ -831,18 +837,17 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
     {
         let mut library = rt.library.lock_or_recover();
         for scan_outcome in scan_outcomes {
-            let scan_event = crate::bridge::notifications::scan_outcome_event(&scan_outcome);
+            let scan_event = crate::notifications::scan_outcome_event(&scan_outcome);
             // A manual scan with OS notifications on settles as the system
             // notification only. With the setting off, the in-app card is the
             // only feedback left. Failures always keep the in-app Error card so
             // the reason stays readable when the OS cannot show one.
-            let manual_notification =
-                crate::bridge::notifications::scan_outcome_is_manual(&scan_outcome);
+            let manual_notification = crate::notifications::scan_outcome_is_manual(&scan_outcome);
             let suppress_toast = manual_notification && library.ui_flags.system_notifications;
             if manual_notification && let Some(event) = &scan_event {
                 outcome
                     .desktop_notifications
-                    .push(crate::bridge::notifications::scan_intent(event));
+                    .push(crate::notifications::scan_intent(event));
             }
             match scan_outcome {
                 ScanOutcome::Progress { path, files_found } => {
@@ -1312,7 +1317,7 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
     for arrival in covers.settle(rt.covers.as_ref()) {
         let CoverArrival { key, cover } = arrival;
         let bytes = cover.rgba.len();
-        let evicted = cover_views.insert(key, crate::bridge::covers::arrival_image(cover), bytes);
+        let evicted = cover_views.insert(key, crate::covers::arrival_image(cover), bytes);
         covers.forget(evicted);
         outcome.covers_arrived = true;
     }
@@ -1684,7 +1689,7 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
     }
     if let Some(report) = rt.fingerprints.poll_clear() {
         let (message, severity) = clear_report_line(&report);
-        let line = crate::bridge::toasts::message_text(&message);
+        let line = crate::toasts::message_text(&message);
         outcome.settled.push(ToastEvent {
             severity,
             title: CommonKey::AnalysisClearedTitle.into(),
@@ -1709,7 +1714,7 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
             ),
         };
         let line = match &body {
-            ToastBody::Message(message) => crate::bridge::toasts::message_text(message),
+            ToastBody::Message(message) => crate::toasts::message_text(message),
             ToastBody::Detail(detail) => detail.clone(),
         };
         outcome.settled.push(ToastEvent {
@@ -1748,7 +1753,7 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
         }
         if cache.tag.pending.is_empty() {
             let batch = std::mem::take(&mut cache.tag);
-            outcome.tag_status = Some(crate::bridge::toasts::message_text(&status_line(
+            outcome.tag_status = Some(crate::toasts::message_text(&status_line(
                 batch.saved,
                 &batch.failures,
             )));
@@ -1787,7 +1792,7 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
     // 8e. The Fidelity pane: settle the inspect and targeted analysis
     //     workers, drop stale results and reconcile the one held grid/RGBA
     //     pair with the open pane's Track and visibility.
-    let fidelity = crate::bridge::fidelity::tick(
+    let fidelity = crate::fidelity::tick(
         rt,
         state,
         fidelity_visuals,

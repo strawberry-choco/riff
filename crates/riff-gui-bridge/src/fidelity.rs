@@ -21,19 +21,49 @@ use riff_backend::domain::messages::{CommonKey, DetailMessage, FidelityKey, Mess
 use std::collections::VecDeque;
 use std::sync::Arc;
 
-use crate::bridge::runtime::UiModel;
-use crate::bridge::state::{FidelityAnalysisView, FidelityInspectView, UiState};
+use crate::runtime::UiModel;
+use crate::state::{FidelityAnalysisView, FidelityInspectView, UiState};
 use riff_gui_model::RightTab;
 use riff_gui_theme::Palette;
 use riff_gui_theme::palette::spectrogram_ramp;
 
+/// Whether the current stage supports right-pane content: Library listings
+/// (including Folders), Playlists, Smart Lists and the Duplicate Tracks
+/// stage. Settings, Now Playing and the Smart Playlist editor always show
+/// their placeholder.
+///
+/// The predicate rides the signal bundle's editing/view/left-tab state and
+/// lives here, with the Fidelity bookkeeping that consumes it, so the
+/// bridge carries no View-surface type. The inspector's own
+/// `supports_right_pane` is this rule over tracked reads.
+#[must_use]
+pub fn supports_right_pane_untracked(state: UiState) -> bool {
+    supports_right_pane_state(
+        state.smart_editing.get_untracked(),
+        state.nav.get_untracked().view_mode,
+        state.left_tab.get_untracked(),
+    )
+}
+
+/// [`supports_right_pane_untracked`]'s rule over the three inputs it reads.
+#[must_use]
+pub fn supports_right_pane_state(
+    smart_editing: bool,
+    view_mode: riff_backend::app::state::ViewMode,
+    left_tab: riff_gui_model::LeftTab,
+) -> bool {
+    !smart_editing
+        && view_mode == riff_backend::app::state::ViewMode::Library
+        && left_tab != riff_gui_model::LeftTab::Settings
+}
+
 /// The most bytes one spectrogram grid may hold: the inspector's 1024 x 256
 /// bound.
-pub(crate) const FIDELITY_GRID_MAX_BYTES: usize = 1024 * 256;
+pub const FIDELITY_GRID_MAX_BYTES: usize = 1024 * 256;
 /// The most bytes one RGBA frame may hold: four times the grid bound.
-pub(crate) const FIDELITY_FRAME_MAX_BYTES: usize = FIDELITY_GRID_MAX_BYTES * 4;
+pub const FIDELITY_FRAME_MAX_BYTES: usize = FIDELITY_GRID_MAX_BYTES * 4;
 /// The loudness distribution's bin count.
-pub(crate) const FIDELITY_HISTOGRAM_BINS: usize = 120;
+pub const FIDELITY_HISTOGRAM_BINS: usize = 120;
 const MAX_GRID_WIDTH: u16 = 1024;
 const MAX_GRID_HEIGHT: u16 = 256;
 
@@ -48,7 +78,7 @@ struct FidelityFrame {
 
 /// One validated inspection held for the Fidelity pane: the bounded grid,
 /// its monochrome RGBA frame, and the 120-bin loudness distribution.
-pub(crate) struct FidelityScene {
+pub struct FidelityScene {
     track_id: TrackId,
     grid: Spectrogram,
     frame: Option<FidelityFrame>,
@@ -60,7 +90,7 @@ pub(crate) struct FidelityScene {
 /// and RGBA bytes themselves stay in the model, and `ImageSrc` clones its
 /// shared buffer by `Arc` rather than copying pixels.
 #[derive(Clone)]
-pub(crate) struct FidelitySceneView {
+pub struct FidelitySceneView {
     pub image: ImageSrc,
     pub max_frequency_hz: u32,
     pub histogram: Arc<[u16]>,
@@ -70,7 +100,7 @@ impl FidelityScene {
     /// Validate one inspector answer, build its mono frame, and keep the
     /// grid and histogram. Any violated bound is a readable failure for the
     /// visual parts; facts stay visible above it.
-    pub(crate) fn from_inspection(
+    pub fn from_inspection(
         track_id: TrackId,
         inspection: TrackInspection,
         palette: &Palette,
@@ -150,7 +180,7 @@ impl FidelityScene {
 /// The pane's one held pair. `Default` holds nothing, and every replacement
 /// drops the previous pair first.
 #[derive(Default)]
-pub(crate) struct FidelityVisuals {
+pub struct FidelityVisuals {
     scene: Option<FidelityScene>,
 }
 
@@ -176,7 +206,7 @@ struct PendingAnalysis {
 /// that order keeps an earlier Track's report or row landing from settling a
 /// later Track's analyzing state or failure.
 #[derive(Default)]
-pub(crate) struct FidelityAnalysisQueue {
+pub struct FidelityAnalysisQueue {
     /// Commands whose worker report has not been polled yet, in submission
     /// order. An entry stays here until its report arrives even after its row
     /// landed, so FIFO report matching cannot shift.
@@ -260,13 +290,13 @@ impl FidelityAnalysisQueue {
 
 impl FidelityVisuals {
     /// The held scene, if any.
-    pub(crate) fn scene(&self) -> Option<&FidelityScene> {
+    pub fn scene(&self) -> Option<&FidelityScene> {
         self.scene.as_ref()
     }
 
     /// The render view when the held scene belongs to `id`: a stale scene for
     /// another Track is never handed to the pane.
-    pub(crate) fn scene_view_for(&self, id: &TrackId) -> Option<FidelitySceneView> {
+    pub fn scene_view_for(&self, id: &TrackId) -> Option<FidelitySceneView> {
         self.scene
             .as_ref()
             .filter(|scene| scene.track_id() == id)
@@ -274,19 +304,19 @@ impl FidelityVisuals {
     }
 
     /// Drop the held pair. Returns whether anything was held.
-    pub(crate) fn clear(&mut self) -> bool {
+    pub fn clear(&mut self) -> bool {
         self.scene.take().is_some()
     }
 
     /// Replace the held pair, dropping whatever was held first.
-    pub(crate) fn replace(&mut self, scene: FidelityScene) -> bool {
+    pub fn replace(&mut self, scene: FidelityScene) -> bool {
         let had = self.scene.take().is_some();
         self.scene = Some(scene);
         had
     }
 
     /// Rebuild the held frame for `palette` when the appearance changed.
-    pub(crate) fn recolor(&mut self, palette: &Palette) -> bool {
+    pub fn recolor(&mut self, palette: &Palette) -> bool {
         self.scene
             .as_mut()
             .is_some_and(|scene| scene.recolor(palette))
@@ -363,7 +393,7 @@ fn bump_visual_revision(state: UiState) {
 
 /// Drop the pane's held grid and RGBA frame immediately (pane fold, tab
 /// leave, or a new inspection replacing the pair).
-pub(crate) fn drop_visuals(model: Stored<UiModel>, state: UiState) {
+pub fn drop_visuals(model: Stored<UiModel>, state: UiState) {
     let dropped = model.with(|m| m.fidelity_visuals.clear());
     if dropped {
         bump_visual_revision(state);
@@ -372,7 +402,7 @@ pub(crate) fn drop_visuals(model: Stored<UiModel>, state: UiState) {
 
 /// Submit a targeted analysis for one Track and show the analyzing state
 /// until the current row lands or the worker report settles.
-pub(crate) fn submit_analysis(model: Stored<UiModel>, state: UiState, track_id: TrackId) {
+pub fn submit_analysis(model: Stored<UiModel>, state: UiState, track_id: TrackId) {
     let since_revision = state.fidelity_revision.get_untracked();
     drop_visuals(model, state);
     state.fidelity_inspect.set(FidelityInspectView::Idle);
@@ -393,7 +423,7 @@ pub(crate) fn submit_analysis(model: Stored<UiModel>, state: UiState, track_id: 
 
 /// Request inspector data for one Track's visual parts, replacing any pair
 /// already held and showing the loading state until a matching result lands.
-pub(crate) fn request_inspection(model: Stored<UiModel>, state: UiState, track_id: TrackId) {
+pub fn request_inspection(model: Stored<UiModel>, state: UiState, track_id: TrackId) {
     drop_visuals(model, state);
     state.fidelity_inspect.set(FidelityInspectView::Loading {
         track_id: track_id.clone(),
@@ -404,7 +434,7 @@ pub(crate) fn request_inspection(model: Stored<UiModel>, state: UiState, track_i
 }
 
 /// The signal writes one pump tick's Fidelity reconciliation decided.
-pub(crate) struct FidelityTick {
+pub struct FidelityTick {
     pub inspect: Option<FidelityInspectView>,
     pub analysis: Option<FidelityAnalysisView>,
     pub visuals_changed: bool,
@@ -414,7 +444,7 @@ pub(crate) struct FidelityTick {
 /// for the Track the open Fidelity pane shows, and keep the held pair bounded
 /// and aligned with the current pane content.
 #[allow(clippy::too_many_lines)]
-pub(crate) fn tick(
+pub fn tick(
     rt: &mut AppRuntime,
     state: UiState,
     visuals: &mut FidelityVisuals,
@@ -430,7 +460,7 @@ pub(crate) fn tick(
 
     let open = state.properties_open.get_untracked();
     let on_fidelity = state.right_tab.get_untracked() == RightTab::Fidelity;
-    let supported = crate::screens::inspector::supports_right_pane_untracked(state);
+    let supported = supports_right_pane_untracked(state);
     let selected = state.selection.get_untracked();
     let visible_track = if open && on_fidelity && supported {
         selected

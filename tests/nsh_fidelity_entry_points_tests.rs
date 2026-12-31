@@ -25,8 +25,8 @@ use riff_backend::app::store::{
 use riff_backend::app::transport::ChannelTransport;
 use riff_backend::app::views::SessionViews;
 use riff_backend::domain::{PlaybackCommand, Playlist, PlaylistId, Track, TrackId, TrackMetadata};
-use riff_gui::bridge::{UiModel, install};
-use riff_gui::bridge::menus::track::{TrackMenuSubject, track_menu_items};
+use riff_gui_bridge::menus::track::{TrackMenuSubject, track_menu_items};
+use riff_gui_bridge::{UiModel, install};
 use riff_gui_theme::Palette;
 use riff_gui_theme::tokens;
 use riff_gui_theme::type_roles::TypeRole;

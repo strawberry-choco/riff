@@ -1,3 +1,17 @@
+#![forbid(unsafe_code)]
+#![cfg_attr(
+    test,
+    allow(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        reason = "tests assert by unwrap/expect/panic"
+    )
+)]
+#![allow(
+    clippy::large_types_passed_by_value,
+    reason = "UiState is a Copy bundle of signal handles, not data; a reference would outlive every closure that renders from it"
+)]
 //! The backend bridge: the `riff-backend` edge made live. It owns the
 //! `AppRuntime` (moved in from the Composition Root's
 //! [`riff_backend::composition::AppRuntime::spawn`]), the signal store, and
@@ -23,6 +37,12 @@
 //!
 //! Everything here runs on the engine thread: nsh signals are `!Send` (P0
 //! correction 9), so the model is engine-thread-only by construction.
+//!
+//! The crate is a leaf of the frontend above the model and the theme: it
+//! names `riff-backend`, `riff-gui-model`, the compiled translation
+//! dictionaries, `riff-gui-theme`, the presentation primitives (the row and
+//! sort-header builders) and `nsh-core`, and no shell, screens or platform
+//! path. `tests/fence_tests.rs` fails the build if the manifest drifts.
 
 pub mod covers;
 pub mod fidelity;

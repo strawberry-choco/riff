@@ -12,7 +12,7 @@ The docs are split into four reader-facing buckets that follow how different rea
 |---|---|---|
 | [Product](product/overview.md) | Users, prospective users, and anyone explaining the product | "What is riff, what does it do, and who is it for?" |
 | [Technical](technical/architecture.md) | Maintainers and contributors | "How is it built and how does it work internally?" |
-| [Engineering](engineering/development-setup.md) | Contributors | "How do I build, change, and release it correctly?" |
+| [Engineering](engineering/development-setup.md) | Contributors | "How do I build and change it correctly?" |
 | [Reference](reference/glossary.md) | Everyone | "What does term X mean, and where does state Y live?" |
 
 If you are new, start with [Product → Overview](product/overview.md). If you want to build or change riff, start with [Engineering → Development setup](engineering/development-setup.md) and read [Coding standards](engineering/coding-standards.md) before your first change.

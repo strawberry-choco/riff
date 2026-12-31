@@ -6,9 +6,7 @@ labels: ["bug"]
 assignees: []
 ---
 
-<!-- riff is pre-1.0 and no packaged build has been published, so "version" below means the commit you built. -->
-
-**What are you running?** The commit SHA is most useful — `git rev-parse --short HEAD`. There are no release tags yet, so `git describe` will not name a version. If you built from a fork, say which.
+**What are you running?** The version shown in Settings → About. If you built from a fork, say which.
 
 **Which OS, and which version?** For example: Windows 11 24H2, macOS 15.3, Fedora 41, Debian 13. If the audio device or backend seems relevant (ALSA, WASAPI, CoreAudio), include it.
 

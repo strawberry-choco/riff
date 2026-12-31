@@ -12,7 +12,7 @@ If the **Report a vulnerability** button or the link above is missing, private r
 
 ## What to include
 
-- **Affected version or commit.** riff is pre-1.0 and no packaged build has been published, so this is the commit you built: `git rev-parse --short HEAD`. There are no release tags yet, so `git describe` will not name a version.
+- **Affected version.** The version shown in Settings → About.
 - **Platform.** Operating system and version, and the audio backend in use if it is relevant (ALSA, WASAPI, CoreAudio).
 - **Reproduction steps.** What you did, what file or library you pointed riff at, and how reliably it reproduces. A small file that triggers it is the single most useful thing you can bring.
 - **Impact.** What you observed: a crash, a hang, memory corruption, an out-of-bounds write into one of your media files, or a hang on a hostile network or mounted share. If you do not know, say so rather than guessing.
@@ -24,12 +24,12 @@ Please do not attach a real media file you care about. A minimal, synthetic file
 
 | Version | Supported |
 |---|---|
-| `0.1.x` — the current in-development series (`0.1.0` is the current version) | Yes |
+| `0.2.x` — the current series | Yes |
 | `master` | Yes |
 | Any earlier series | No |
 | Any fork | No |
 
-riff has not reached 1.0 and has no published release cadence. Fixes land on `master`, and there is no backport policy: an older series will not receive a patch. If you are on a fork, the fix will land here and you will need to merge it yourself.
+riff has not reached 1.0. Fixes land on `master`, and there is no backport policy: an older series will not receive a patch. If you are on a fork, the fix will land here and you will need to merge it yourself.
 
 ## What to expect
 

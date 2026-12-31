@@ -127,7 +127,7 @@ riff is a collection manager for hoarders and archivers. Your library record is 
 Plays MP3, FLAC, AAC (M4A, including ALAC), Opus, OGG Vorbis, and WAV.
 
 <p align="center">
-  <img src="docs/assets/readme/library.png" alt="riff's library: artists, albums and tracks in one row of columns, with cover art and a detail inspector" width="440">
+  <img src="docs/assets/readme/library.png" alt="riff's Library view: the All Tracks listing with cover art and the Properties details pane" width="440">
   &nbsp;&nbsp;
   <img src="docs/assets/readme/now-playing.png" alt="riff's Now Playing view: large cover art, full metadata, and the up-next list" width="440">
   <br>

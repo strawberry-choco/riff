@@ -38,8 +38,8 @@ pub fn screen(
     close_ref: ElementRef,
 ) -> impl IntoElement {
     request_cover(model, state);
-    let queue_refs = crate::screens::queue::refs();
-    crate::screens::queue::reveal(focus, queue_refs.clone());
+    let queue_refs = crate::queue::refs();
+    crate::queue::reveal(focus, queue_refs.clone());
     let palette = state.palette;
     view()
         .flex_1()
@@ -293,7 +293,7 @@ fn seek_row(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
 }
 
 /// Up Next: the centered column with the shared heading words and the queue
-/// module's one list body ([`crate::screens::queue::up_next_list`]), capped
+/// module's one list body ([`crate::queue::up_next_list`]), capped
 /// at [`tokens::UP_NEXT_MAX_W`] the way the egui stage capped it, so the
 /// queue reads under the hero rather than stretching across the stage. With
 /// nothing playing and nothing queued the block renders nothing, so the
@@ -318,14 +318,14 @@ fn up_next(
         .child(
             text(move || {
                 let playback = state.playback.get();
-                crate::screens::queue::heading(playback.current.is_some(), playback.up_next_total)
+                crate::queue::heading(playback.current.is_some(), playback.up_next_total)
             })
             .w_full()
             .text_center()
             .role_label()
             .text_color(move || palette.get().ink_3),
         )
-        .children(crate::screens::queue::up_next_list(
+        .children(crate::queue::up_next_list(
             model,
             state,
             focus,
@@ -357,7 +357,7 @@ pub fn open(model: Stored<UiModel>, state: UiState) {
 /// Escape closes Now Playing back to the Library view. The dispatcher calls
 /// this at the stage-overlay layer, after the query and the bands, so a
 /// listener always gets the same way out.
-pub(crate) fn dismiss_escape(model: Stored<UiModel>, state: UiState) -> bool {
+pub fn dismiss_escape(model: Stored<UiModel>, state: UiState) -> bool {
     if state.nav.get_untracked().view_mode != ViewMode::NowPlaying {
         return false;
     }

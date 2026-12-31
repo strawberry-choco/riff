@@ -24,6 +24,7 @@ use riff_backend::domain::messages::{DetailMessage, SettingsKey, ShellKey};
 use riff_gui_bridge::UiModel;
 use riff_gui_bridge::state::{RelocationPending, UiState};
 use riff_gui_model::i18n::{error_text, tr, tr_args};
+use riff_gui_model::intent::PlatformIntent;
 use riff_gui_model::{LibraryPathView, LocateCandidateView, RelocationDraftView};
 use riff_gui_theme::Palette;
 use riff_gui_theme::motion::MotionWash;
@@ -174,7 +175,7 @@ fn duplicates_card(model: Stored<UiModel>, state: UiState) -> AnyElement {
         [
             dynamic(move || {
                 let coverage = state.duplicates.get().coverage;
-                text(crate::screens::duplicate_tracks::coverage_line(&coverage))
+                text(crate::duplicate_tracks::coverage_line(&coverage))
                     .role_label()
                     .text_color(move || palette.get().ink_2)
                     .test_id("settings-duplicate-coverage")
@@ -183,7 +184,7 @@ fn duplicates_card(model: Stored<UiModel>, state: UiState) -> AnyElement {
             .into_element(),
             dynamic(move || {
                 let coverage = state.duplicates.get().coverage;
-                crate::screens::duplicate_tracks::pass_control(
+                crate::duplicate_tracks::pass_control(
                     model,
                     state,
                     &coverage,
@@ -1551,8 +1552,9 @@ fn clear_band(model: Stored<UiModel>, state: UiState) -> AnyElement {
 /// Add the typed path: the empty draft is this field's own refusal, and
 /// everything else — the existence check, the canonical form, the dedupe and
 /// the report — is the one acceptance rule the picker and the drop handler
-/// share ([`crate::platform::library_paths::accept_paths`]). A refusal keeps
-/// the draft so the text can be corrected.
+/// share. The platform adapter owns that rule, so the surface asks for it by
+/// path through the bridge's platform-effect registry; the adapter clears the
+/// draft when it accepts, so a refusal keeps the text for correction.
 fn add_path(model: Stored<UiModel>, state: UiState) {
     let text = state.library_add_draft.get().trim().to_owned();
     if text.is_empty() {
@@ -1561,14 +1563,11 @@ fn add_path(model: Stored<UiModel>, state: UiState) {
             .set(Some(tr(SettingsKey::LibraryEnterFolderPath)));
         return;
     }
-    let added = crate::platform::library_paths::accept_paths(
+    riff_gui_bridge::intent::apply_platform(
         model,
         state,
-        &[std::path::PathBuf::from(&text)],
+        &PlatformIntent::AddLibraryPath(std::path::PathBuf::from(&text)),
     );
-    if added > 0 {
-        state.library_add_draft.set(String::new());
-    }
 }
 
 /// The row actions: Path Type override, Forget, Locate, Diagnostics, Remove.

@@ -8,7 +8,7 @@
 //! Escape returns to the previously active navigation tab without changing
 //! the pane's folded state.
 
-mod pane;
+mod pane_view;
 mod pass;
 mod resolve;
 pub(crate) mod selection;
@@ -27,7 +27,7 @@ pub(crate) use pass::pass_control;
 /// Escape's stage-overlay layer: leave the Duplicates view for the
 /// previously active navigation tab (Library when none) without touching
 /// the pane's folded state.
-pub(crate) fn dismiss_escape(model: Stored<UiModel>, state: UiState) -> bool {
+pub fn dismiss_escape(model: Stored<UiModel>, state: UiState) -> bool {
     if !riff_gui_bridge::duplicates::stage_active(&state) {
         return false;
     }
@@ -39,8 +39,8 @@ pub(crate) fn dismiss_escape(model: Stored<UiModel>, state: UiState) -> bool {
 /// The Duplicates left pane: the scope and pass controls when Library Paths
 /// exist, the search and sort controls, the coverage and status lines, and
 /// the Duplicate Group rows in a virtualized list.
-pub(crate) fn pane(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl IntoElement {
-    pane::pane(model, state, focus)
+pub fn pane(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl IntoElement {
+    pane_view::pane(model, state, focus)
 }
 
 /// The stage: the selected group's title, action bands and copy rows, the
@@ -54,7 +54,7 @@ pub fn screen(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl Into
 /// are pane rows and go through `sidebar::activate`; Delete and Backspace
 /// reach the copy selection's Trash confirmation instead of the no-op track
 /// verb.
-pub(crate) fn row_verb(
+pub fn row_verb(
     model: Stored<UiModel>,
     state: UiState,
     row: usize,
@@ -75,7 +75,7 @@ pub(crate) fn row_verb(
 
 /// The group row's label, shared by the row and its menu affordance.
 #[must_use]
-pub(crate) fn group_label(group: &riff_backend::app::views::DuplicateGroupView) -> String {
+pub fn group_label(group: &riff_backend::app::views::DuplicateGroupView) -> String {
     riff_gui_model::i18n::tr_args(
         LibraryKey::DuplicateGroupLabel,
         &[

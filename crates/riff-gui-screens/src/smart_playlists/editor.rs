@@ -28,7 +28,7 @@ use riff_backend::domain::field_catalog::{ValueWidget, spec};
 use riff_backend::domain::messages::{Key, LibraryKey, ModelKey, ShellKey, SmartKey};
 use riff_backend::domain::{CivilDateTime, Combine, Comparison, MatchableField, RuleValue};
 
-use crate::components::{POPUP_CLASS, POPUP_LIST_CLASS};
+use crate::shared::{POPUP_CLASS, POPUP_LIST_CLASS};
 use riff_gui_bridge::UiModel;
 use riff_gui_bridge::smart_editor::{close, has_unsaved_draft};
 use riff_gui_bridge::state::UiState;
@@ -752,7 +752,7 @@ fn not_switch(state: UiState, rule: &RuleDraft, path: &[usize], at: usize) -> im
     let negated = rule.negated;
     let path = path.to_vec();
     let id = format!("smart-rule-not-{}", slot_key(&path, at));
-    crate::screens::settings::switch(
+    crate::settings::switch(
         state,
         Cow::Owned(id),
         SmartKey::EditorNot,
@@ -1605,7 +1605,7 @@ fn back(state: UiState) {
 /// band's own Escape closes the band alone (the armed-confirmation layer
 /// sits before this one), then a second Escape with a still-dirty draft
 /// asks again.
-pub(crate) fn dismiss_escape(_model: Stored<UiModel>, state: UiState) -> bool {
+pub fn dismiss_escape(_model: Stored<UiModel>, state: UiState) -> bool {
     if !state.smart_editing.get_untracked() {
         return false;
     }

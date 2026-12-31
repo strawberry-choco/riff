@@ -48,7 +48,7 @@ pub(crate) fn row(
     // The Duplicates stage owns its own single Tracks column: the standard
     // track verbs run on the selected group's row.
     if riff_gui_bridge::duplicates::stage_active(&state) {
-        crate::screens::duplicate_tracks::row_verb(model, state, row, verb);
+        riff_gui_screens::duplicate_tracks::row_verb(model, state, row, verb);
         return;
     }
     // The Flagged Tracks stage owns its own single Tracks column: its rows
@@ -66,15 +66,15 @@ pub(crate) fn row(
     if column == 0 {
         match nav.open.as_ref() {
             Some(riff_gui_model::OpenedList::Playlist(id)) => {
-                crate::screens::playlists::entry_verb(model, state, focus, id, row, verb);
+                riff_gui_screens::playlists::entry_verb(model, state, focus, id, row, verb);
                 return;
             }
             Some(riff_gui_model::OpenedList::SmartList(_)) => {
-                crate::screens::smart_playlists::builtin_entry_verb(model, state, row, verb);
+                riff_gui_screens::smart_playlists::builtin_entry_verb(model, state, row, verb);
                 return;
             }
             Some(riff_gui_model::OpenedList::CustomList(id)) => {
-                crate::screens::smart_playlists::custom_entry_verb(model, state, id, row, verb);
+                riff_gui_screens::smart_playlists::custom_entry_verb(model, state, id, row, verb);
                 return;
             }
             None => {}

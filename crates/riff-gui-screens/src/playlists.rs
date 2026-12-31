@@ -55,7 +55,7 @@ pub fn stage(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl IntoE
         },
     );
     let palette = state.palette;
-    riff_gui_screens::shared::stage_frame(
+    crate::shared::stage_frame(
         palette,
         "playlist-stage",
         view()
@@ -73,7 +73,7 @@ pub fn stage(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl IntoE
 /// the stage never duplicates it.
 pub fn empty_stage(_model: Stored<UiModel>, state: UiState) -> impl IntoElement {
     let palette = state.palette;
-    riff_gui_screens::shared::stage_frame(
+    crate::shared::stage_frame(
         palette,
         "playlists-empty-stage",
         view()
@@ -351,7 +351,7 @@ fn body(model: Stored<UiModel>, state: UiState, focus: Focus, list: ElementRef) 
                 tr(LibraryKey::PlaylistEmptyTitle),
                 || tr(LibraryKey::PlaylistEmptyHint),
                 move || {
-                    crate::screens::settings::primary_row(
+                    crate::settings::primary_row(
                         state,
                         "playlist-browse-all",
                         LibraryKey::BrowseAllTracks,
@@ -629,7 +629,7 @@ fn path_bubble(palette: Signal<riff_gui_theme::Palette>, path: String) -> impl I
         .border_color(move || palette.get().line)
 }
 
-pub(crate) fn error_line(state: UiState) -> AnyElement {
+pub fn error_line(state: UiState) -> AnyElement {
     let Some(reason) = state.playlist_error.get() else {
         return view().into_element();
     };
@@ -732,7 +732,7 @@ pub fn reorder(model: Stored<UiModel>, playlist: PlaylistId, from: usize, to: us
 /// detail the stage renders, so the entry the cursor names is the entry the
 /// verb acts on. A dangling entry has no playback verb, but keeps its place
 /// for the reorder and removal ones.
-pub(crate) fn entry_verb(
+pub fn entry_verb(
     model: Stored<UiModel>,
     state: UiState,
     focus: Signal<Option<Slot>>,

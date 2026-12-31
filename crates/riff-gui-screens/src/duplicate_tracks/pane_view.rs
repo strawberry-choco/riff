@@ -8,12 +8,13 @@ use nsh_core::prelude::*;
 use riff_backend::domain::messages::{LibraryKey, MenusKey};
 use std::sync::Arc;
 
-use crate::screens::duplicate_tracks::{group_label, resolve, selection};
+use crate::duplicate_tracks::{group_label, resolve, selection};
 use riff_gui_bridge::UiModel;
 use riff_gui_bridge::duplicates::{clear_selection, refresh_order, refresh_projection};
 use riff_gui_bridge::state::UiState;
 use riff_gui_components::button::{self, Density, Weight};
 use riff_gui_model::i18n::{tr, tr_args, tr_plural};
+use riff_gui_model::intent::PlatformIntent;
 use riff_gui_model::{DuplicateSort, display_path};
 use riff_gui_shell::{Focus, reveal_focused_row};
 use riff_gui_theme::icons::{Icon, icon};
@@ -62,7 +63,7 @@ fn controls(model: Stored<UiModel>, state: UiState) -> AnyElement {
             }))
             .child(dynamic(move || {
                 let coverage = state.duplicates.get().coverage;
-                crate::screens::duplicate_tracks::pass_control(
+                crate::duplicate_tracks::pass_control(
                     model,
                     state,
                     &coverage,
@@ -77,7 +78,7 @@ fn controls(model: Stored<UiModel>, state: UiState) -> AnyElement {
     }
     if has_paths && coverage.total > 0 {
         column = column.child(
-            text(crate::screens::duplicate_tracks::coverage_line(&coverage))
+            text(crate::duplicate_tracks::coverage_line(&coverage))
                 .role_label()
                 .text_color(move || palette.get().ink_3)
                 .test_id("duplicate-coverage"),
@@ -149,7 +150,7 @@ fn scope_selector(
                 LibraryKey::DuplicateScopeOption,
                 &[
                     ("label", row.label.clone()),
-                    ("count", riff_gui_screens::shared::format_count(count)),
+                    ("count", crate::shared::format_count(count)),
                 ],
             ),
         ));
@@ -160,8 +161,8 @@ fn scope_selector(
             current_value,
         ))))
         .accessibility_label(tr(LibraryKey::Scope))
-        .popup_class(crate::components::POPUP_CLASS)
-        .list_class(crate::components::POPUP_LIST_CLASS)
+        .popup_class(crate::shared::POPUP_CLASS)
+        .list_class(crate::shared::POPUP_LIST_CLASS)
         .trigger(chip(
             palette,
             current_label,
@@ -249,8 +250,8 @@ fn sort_selector(_model: Stored<UiModel>, state: UiState) -> impl IntoElement {
             current_value,
         ))))
         .accessibility_label(tr(LibraryKey::DuplicateSort))
-        .popup_class(crate::components::POPUP_CLASS)
-        .list_class(crate::components::POPUP_LIST_CLASS)
+        .popup_class(crate::shared::POPUP_CLASS)
+        .list_class(crate::shared::POPUP_LIST_CLASS)
         .trigger(chip(palette, label, "duplicate-sort", Some(Icon::Sort)))
         .on_change(move |value: &Option<SharedString>| {
             let Some(value) = value.as_deref() else {
@@ -342,8 +343,8 @@ fn group_count(state: UiState) -> impl IntoElement {
         tr_args(
             LibraryKey::DuplicateGroupCountFiltered,
             &[
-                ("shown", riff_gui_screens::shared::format_count(shown)),
-                ("total", riff_gui_screens::shared::format_count(total)),
+                ("shown", crate::shared::format_count(shown)),
+                ("total", crate::shared::format_count(total)),
             ],
         )
     };
@@ -490,7 +491,11 @@ fn group_row(
                             .map(|copy| copy.track.file_path.clone());
                         move || {
                             if let Some(path) = path.clone() {
-                                crate::platform::duplicate_files::reveal(state, path);
+                                riff_gui_bridge::intent::apply_platform(
+                                    model,
+                                    state,
+                                    &PlatformIntent::RevealPath(path),
+                                );
                             }
                         }
                     }),

@@ -58,6 +58,9 @@ nsh-core.workspace = true
 # The platform input vocabulary the Inline Tag Editor's field reads.
 nsh-base.workspace = true
 
+# Logging. riff's one convention is `tracing`.
+tracing = "0.1"
+
 # Mirrors the workspace lints (Cargo forbids mixing `workspace = true` with
 # crate overrides) plus the frontend panic lints: a View surface must not
 # panic on a recoverable error. Test code is exempted at the crate root and

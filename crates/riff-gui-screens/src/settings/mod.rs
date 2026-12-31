@@ -585,7 +585,7 @@ pub(crate) fn status_line(
 /// Escape leaves Settings for the previously active navigation tab without
 /// changing the pane's folded state (after the clear band's own layer has
 /// had its chance).
-pub(crate) fn dismiss_escape(model: Stored<UiModel>, state: UiState) -> bool {
+pub fn dismiss_escape(model: Stored<UiModel>, state: UiState) -> bool {
     if state.left_tab.get_untracked() != LeftTab::Settings {
         return false;
     }

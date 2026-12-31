@@ -102,7 +102,7 @@ fn LibraryPlaybackProbeApp() -> impl IntoElement {
             .test_id("dup-scope-option"),
         )
         .child(
-            text(move || riff_gui::screens::duplicate_tracks::coverage_line(&coverage))
+            text(move || riff_gui_screens::duplicate_tracks::coverage_line(&coverage))
                 .test_id("dup-coverage"),
         )
         .child(

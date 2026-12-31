@@ -9,7 +9,7 @@ use riff_backend::domain::TrackId;
 use riff_backend::domain::messages::{ComponentsKey, LibraryKey, MenusKey, ShellKey};
 use std::sync::Arc;
 
-use crate::screens::duplicate_tracks::{pass, resolve, selection};
+use crate::duplicate_tracks::{pass, resolve, selection};
 use riff_gui_bridge::UiModel;
 use riff_gui_bridge::duplicates::{clear_selection, selected_group};
 use riff_gui_bridge::state::UiState;
@@ -18,6 +18,7 @@ use riff_gui_components::empty_state;
 use riff_gui_components::track_row::text_tooltip;
 use riff_gui_model::display_path;
 use riff_gui_model::i18n::{tr, tr_args, tr_plural};
+use riff_gui_model::intent::PlatformIntent;
 use riff_gui_shell::{Focus, reveal_focused_row};
 use riff_gui_theme::icons::{Icon, icon};
 use riff_gui_theme::motion::MotionWash;
@@ -54,7 +55,7 @@ pub fn screen(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl Into
         .child(dynamic(move || {
             stage_content(model, state, focus, list).into_element()
         }));
-    riff_gui_screens::shared::stage_frame(palette, "duplicate-stage", column)
+    crate::shared::stage_frame(palette, "duplicate-stage", column)
 }
 
 /// The stage's body.
@@ -340,7 +341,7 @@ fn duplicate_copy_row(
         .and_then(|extension| extension.to_str())
         .map(str::to_uppercase)
         .unwrap_or_default();
-    let size = super::pane::format_bytes(copy.source_len);
+    let size = super::pane_view::format_bytes(copy.source_len);
     let duration = riff_gui_components::time::duration(copy.track.duration);
     let path = display_path(&copy.track.file_path);
     let title = copy.track.metadata.display_title(&copy.track.file_path);
@@ -449,7 +450,11 @@ fn duplicate_copy_row(
                 .hover_wash()
                 .hover(|s| s.bg(move || palette.get().surface_3))
                 .on_press(move || {
-                    crate::platform::duplicate_files::reveal(state, reveal_path.clone());
+                    riff_gui_bridge::intent::apply_platform(
+                        model,
+                        state,
+                        &PlatformIntent::RevealPath(reveal_path.clone()),
+                    );
                 })
                 .test_id("duplicate-copy-reveal")
                 .child(icon(Icon::FolderOpen, tokens::ICON_INLINE, move || {
@@ -682,11 +687,11 @@ fn empty_block(model: Stored<UiModel>, state: UiState, kind: EmptyKind) -> impl 
             tr(LibraryKey::NoFoldersInLibrary),
             || tr(LibraryKey::NoFoldersInLibraryHint),
             move || {
-                crate::screens::settings::primary_row(
+                crate::settings::primary_row(
                     state,
                     "duplicate-open-settings",
                     LibraryKey::OpenSettings,
-                    move || crate::screens::settings::open_library(model, state),
+                    move || crate::settings::open_library(model, state),
                 )
                 .into_element()
             },
@@ -750,7 +755,7 @@ fn no_match_block(state: UiState) -> impl IntoElement {
         tr_args(LibraryKey::DuplicateNoSearchMatch, &[("query", query)]),
         || tr(LibraryKey::DuplicateNoSearchMatchHint),
         move || {
-            crate::screens::settings::primary_row(
+            crate::settings::primary_row(
                 state,
                 "duplicate-clear-search",
                 LibraryKey::DuplicateClearSearch,

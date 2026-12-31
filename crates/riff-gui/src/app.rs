@@ -104,22 +104,22 @@ fn AppBody(props: AppProps) -> impl IntoElement {
     // The dev fixture's control surface (N2), plus the N3 readout's toggles.
     // Both are compiled out in release with their screens.
     #[cfg(debug_assertions)]
-    let show_fixture = crate::screens::dev_tokens::install_switcher(palette);
+    let show_fixture = riff_gui_screens::dev_tokens::install_switcher(palette);
     #[cfg(debug_assertions)]
-    let show_readout = crate::screens::bridge_readout::install();
+    let show_readout = riff_gui_screens::bridge_readout::install();
     #[cfg(debug_assertions)]
-    crate::screens::bridge_readout::install_transport_keys(model);
+    riff_gui_screens::bridge_readout::install_transport_keys(model);
     // The readout and the shell are mutually exclusive subtrees, so their
     // window-level key bindings never live at once: the readout carries its
     // transport keys while it is up, the shell's map (space, mod+k, the
     // arrows) while it is.
     #[cfg(debug_assertions)]
     let content = when(show_readout, move || {
-        crate::screens::bridge_readout::readout(model, state)
+        riff_gui_screens::bridge_readout::readout(model, state)
     })
     .otherwise(move || {
         when(show_fixture, move || {
-            crate::screens::dev_tokens::fixture(palette)
+            riff_gui_screens::dev_tokens::fixture(palette)
         })
         .otherwise(move || riff_gui_shell::install(model, crate::composition::surfaces()))
     });

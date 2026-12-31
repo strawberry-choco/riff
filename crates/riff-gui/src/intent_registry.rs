@@ -16,10 +16,10 @@ use std::rc::Rc;
 
 use nsh_core::prelude::*;
 use riff_gui_model::TagEditTarget;
-use riff_gui_model::intent::{QueueRowIntent, TrackMenuIntent};
+use riff_gui_model::intent::{PlatformIntent, QueueRowIntent, TrackMenuIntent};
 
 use riff_gui_bridge::UiModel;
-use riff_gui_bridge::intent::{IntentHandler, IntentRegistry, QueueRowHandler};
+use riff_gui_bridge::intent::{IntentHandler, IntentRegistry, PlatformHandler, QueueRowHandler};
 use riff_gui_bridge::menus::track;
 use riff_gui_bridge::state::UiState;
 
@@ -51,7 +51,7 @@ fn handler() -> IntentHandler {
                 // The menu disables Move Up on the first entry; the guard
                 // keeps the same rule when the intent arrives from elsewhere.
                 if *from > 0 {
-                    crate::screens::playlists::reorder(model, playlist.clone(), *from, from - 1);
+                    riff_gui_screens::playlists::reorder(model, playlist.clone(), *from, from - 1);
                 }
             }
             TrackMenuIntent::ReorderDown { playlist, from } => {
@@ -63,7 +63,7 @@ fn handler() -> IntentHandler {
                         .map_or(0, |view| view.rows.len())
                 });
                 if from + 1 < len {
-                    crate::screens::playlists::reorder(model, playlist.clone(), *from, from + 1);
+                    riff_gui_screens::playlists::reorder(model, playlist.clone(), *from, from + 1);
                 }
             }
             TrackMenuIntent::EditTags(id) => {
@@ -123,9 +123,35 @@ fn queue_handler() -> QueueRowHandler {
     )
 }
 
+/// Build the handler that owns every platform effect a View surface asks
+/// for by path: revealing a file in the system file manager, and registering
+/// a typed library path. The adapters own the effects; the surfaces ask for
+/// them by name, so no surface names the platform.
+#[must_use]
+fn platform_handler() -> PlatformHandler {
+    Rc::new(
+        move |model: Stored<UiModel>, state: UiState, intent: &PlatformIntent| match intent {
+            PlatformIntent::RevealPath(path) => {
+                crate::platform::duplicate_files::reveal(state, path.clone());
+            }
+            PlatformIntent::AddLibraryPath(path) => {
+                // The acceptance rule owns the report and the draft: it
+                // clears the typed field only when it accepted the path.
+                crate::platform::library_paths::accept_paths(
+                    model,
+                    state,
+                    std::slice::from_ref(path),
+                );
+            }
+        },
+    )
+}
+
 /// Install the app composition's registry. Idempotent: the last install wins.
 pub fn install() {
     riff_gui_bridge::intent::install(
-        IntentRegistry::with_handler(handler()).with_queue_handler(queue_handler()),
+        IntentRegistry::with_handler(handler())
+            .with_queue_handler(queue_handler())
+            .with_platform_handler(platform_handler()),
     );
 }

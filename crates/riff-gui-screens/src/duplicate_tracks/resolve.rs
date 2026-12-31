@@ -104,12 +104,7 @@ pub(crate) fn trash_selection(model: Stored<UiModel>, state: UiState, group: &Du
 /// Delete's row verb: arm the confirmation for the selection, or for the
 /// focused copy when the selection is empty. A second request naming the
 /// same ids confirms.
-pub(crate) fn trash_row(
-    model: Stored<UiModel>,
-    state: UiState,
-    group: &DuplicateGroupView,
-    row: usize,
-) {
+pub fn trash_row(model: Stored<UiModel>, state: UiState, group: &DuplicateGroupView, row: usize) {
     let checked = state.duplicate_checked.get_untracked();
     let ids: Vec<TrackId> = if checked.is_empty() {
         group

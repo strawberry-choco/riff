@@ -16,17 +16,15 @@ use nsh_core::keymap::When;
 use nsh_core::prelude::*;
 use riff_backend::app::MutexExt;
 use riff_backend::app::preferences::WindowGeometry;
-use riff_backend::app::state::{BrowseMode, LibrarySection, ViewMode};
+use riff_backend::app::state::ViewMode;
 use riff_backend::domain::messages::ShellKey;
-use riff_backend::domain::{PlaylistId, SmartPlaylistKind};
 
-use crate::screens::library::folders;
 use riff_gui_bridge::UiModel;
 use riff_gui_bridge::state::UiState;
 #[cfg(debug_assertions)]
 use riff_gui_model::SettingsPage;
 use riff_gui_model::i18n::tr;
-use riff_gui_model::{LeftTab, NavView, OpenedList, StageKind};
+use riff_gui_model::{LeftTab, NavView, StageKind};
 use riff_gui_theme::ring::tab_ring;
 use riff_gui_theme::tokens;
 
@@ -34,6 +32,7 @@ use super::actions;
 use super::actions::RowVerb;
 use super::player_bar;
 use super::sidebar;
+use super::surfaces::{StageOccupant, StageRefs, Surfaces};
 use super::title_bar;
 
 /// Resolve the appearance choice into the palette signal and the `nsh_base`
@@ -56,22 +55,17 @@ fn install_appearance(state: UiState) {
 /// The shell: chrome, geometry, keyboard, and the one tree. Runs once at
 /// mount (and again on a return from the debug readout, whose toggles
 /// unmount this subtree); every piece is idempotent or owner-scoped.
-pub fn install(model: Stored<UiModel>) -> impl IntoElement {
+pub fn install(model: Stored<UiModel>, surfaces: &'static dyn Surfaces) -> impl IntoElement {
     let state = model.with(|m| m.signals());
     let palette = state.palette;
 
     install_appearance(state);
     title_bar::install_chrome();
     restore_window_geometry(model);
-    crate::platform::install(model);
-    // The Track-menu effect registry: the app composition installs its one
-    // handler here, the one mount path every harness and the app share.
-    // Idempotent: the last install wins.
-    crate::intent_registry::install();
-    effect(move || {
-        let _ = nsh_core::element::locale();
-        crate::platform::tray::install(model);
-    });
+    // The composition's install hook: the platform adapters, the intent
+    // registry's handler, the locale and tray effect wiring and the
+    // tab-activation choreography's effects. The shell names none of them.
+    surfaces.install(model);
     super::tool_tabs::install(model);
 
     let search = element_ref();
@@ -96,12 +90,23 @@ pub fn install(model: Stored<UiModel>) -> impl IntoElement {
     // The stage's measured width, so the Up Next card clamps inside the stage
     // rectangle rather than the whole middle.
     let stage_width = signal(0.0_f32);
-    keyboard(model, state, position, search, list, tree, anchor);
+    keyboard(
+        model,
+        state,
+        position,
+        surfaces,
+        KeyboardRefs {
+            search,
+            list,
+            tree,
+            anchor,
+        },
+    );
     normalize_focus(state, position);
     let nav = state.nav;
     let editing = state.smart_editing;
     let left_tab = state.left_tab;
-    let branch = computed(move || ShellBranch::of(&nav.get(), editing.get(), left_tab.get()));
+    let branch = computed(move || StageOccupant::of(&nav.get(), editing.get(), left_tab.get()));
     // Now Playing's own answer to "is the queue panel wanted here": a memo on
     // the one field that decides it, so a selection or a stage switch with
     // the panel open never rebuilds — and resets — the panel's own list.
@@ -113,7 +118,7 @@ pub fn install(model: Stored<UiModel>) -> impl IntoElement {
         .test_id("shell")
         .bg(move || palette.get().background)
         .text_color(move || palette.get().ink)
-        .child(title_bar::bar(model, &search, focus))
+        .child(title_bar::bar(model, &search, focus, surfaces))
         // The stage and every floating layer that belongs to it share one
         // box, so Up Next is placed against the stage's own edges and takes
         // no height from it: opening it must not move the columns it covers.
@@ -121,14 +126,17 @@ pub fn install(model: Stored<UiModel>) -> impl IntoElement {
             model,
             state,
             focus,
-            list,
-            tree,
-            now_playing_close,
+            surfaces,
+            StageRefs {
+                list,
+                tree,
+                now_playing_close,
+            },
             branch,
             now_playing,
             stage_width,
         )))
-        .child(player_bar::bar(model, state, focus, search))
+        .child(player_bar::bar(model, state, focus, search, surfaces))
         // The shell sheets (the keyboard reference, the license sheet, the
         // enlarged spectrogram popup and the enlarged cover popup): modal
         // layers that present themselves only while their flag holds.
@@ -180,14 +188,15 @@ fn queue_layer(
     model: Stored<UiModel>,
     state: UiState,
     focus: super::Focus,
+    surfaces: &'static dyn Surfaces,
     now_playing: Memo<bool>,
     stage_width: Signal<f32>,
 ) -> impl IntoElement {
     // One ref per queue row, made once with the shell: the panel's rows
     // reuse them across opens and closes, and the reveal effect lives with
     // the shell instead of inside the rebuild.
-    let row_refs = crate::screens::queue::refs();
-    crate::screens::queue::reveal(focus, row_refs.clone());
+    let row_refs = surfaces.queue_refs();
+    surfaces.queue_reveal(focus, row_refs.clone());
     dynamic(move || {
         if !state.queue_open.get() || now_playing.get() {
             return view().into_element();
@@ -208,73 +217,9 @@ fn queue_layer(
             .items_end()
             .justify_end()
             .pointer_events(PointerEvents::BoxNone)
-            .child(crate::screens::queue::panel(
-                model,
-                state,
-                focus,
-                row_refs.clone(),
-                width,
-            ))
+            .child(surfaces.queue_panel(model, state, focus, row_refs.clone(), width))
             .into_element()
     })
-}
-
-/// Which top-level surface the stage slot mounts. It names only the fields
-/// that change the surface itself, so a selection write inside the browse
-/// columns leaves the composed tree mounted and the columns' `each` diffs in
-/// place instead of remounting every column.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum ShellBranch {
-    /// The Smart Playlist editor on the stage: the `+` route's new draft or a
-    /// saved list's Edit. It is a stage occupant of its own, so it wins over
-    /// whichever View the nav names.
-    SmartEditor,
-    NowPlaying,
-    Settings,
-    /// The Duplicate Tracks split stage owned by the active Duplicates tab.
-    DuplicateTracks,
-    Playlist(PlaylistId),
-    SmartList(SmartPlaylistKind),
-    CustomList(PlaylistId),
-    /// The Playlists tab with no playlist to show: its stage empty state.
-    PlaylistsEmpty,
-    Folders,
-    Section(LibrarySection),
-    /// The Flagged Tracks review owned by the Flagged Tracks tab.
-    Flagged,
-}
-
-impl ShellBranch {
-    /// The branch the view state names.
-    fn of(nav: &NavView, smart_editing: bool, left_tab: LeftTab) -> Self {
-        if smart_editing {
-            return Self::SmartEditor;
-        }
-        if nav.view_mode == ViewMode::NowPlaying {
-            return Self::NowPlaying;
-        }
-        match left_tab {
-            LeftTab::Library => {
-                if nav.browse_mode == BrowseMode::Folders {
-                    Self::Folders
-                } else {
-                    Self::Section(nav.library_section)
-                }
-            }
-            LeftTab::SmartLists => match &nav.open {
-                Some(OpenedList::SmartList(kind)) => Self::SmartList(*kind),
-                Some(OpenedList::CustomList(id)) => Self::CustomList(id.clone()),
-                _ => Self::SmartList(SmartPlaylistKind::RecentlyAdded),
-            },
-            LeftTab::Playlists => match &nav.open {
-                Some(OpenedList::Playlist(id)) => Self::Playlist(id.clone()),
-                _ => Self::PlaylistsEmpty,
-            },
-            LeftTab::Duplicates => Self::DuplicateTracks,
-            LeftTab::Flagged => Self::Flagged,
-            LeftTab::Settings => Self::Settings,
-        }
-    }
 }
 
 /// The middle region: left tool rail, optional left pane, elastic stage,
@@ -290,10 +235,9 @@ fn middle(
     model: Stored<UiModel>,
     state: UiState,
     focus: super::Focus,
-    list: ElementRef,
-    tree: ElementRef,
-    now_playing_close: ElementRef,
-    branch: Memo<ShellBranch>,
+    surfaces: &'static dyn Surfaces,
+    refs: StageRefs,
+    branch: Memo<StageOccupant>,
     now_playing: Memo<bool>,
     stage_width: Signal<f32>,
 ) -> impl IntoElement {
@@ -303,7 +247,7 @@ fn middle(
         .child(super::tool_tabs::rail(model, state, focus))
         .child(dynamic(move || {
             if state.left_pane_open.get() {
-                sidebar::pane(model, state, focus)
+                sidebar::pane(model, state, focus, surfaces)
             } else {
                 view().into_element()
             }
@@ -320,54 +264,24 @@ fn middle(
                         stage_width.set(width);
                     }
                 })
-                .child(dynamic(move || match branch.get() {
-                    ShellBranch::DuplicateTracks => {
-                        crate::screens::duplicate_tracks::screen(model, state, focus).into_element()
-                    }
-                    ShellBranch::SmartEditor => {
-                        crate::screens::smart_playlists::editor::screen(model, state).into_element()
-                    }
-                    ShellBranch::NowPlaying => {
-                        crate::screens::now_playing::screen(model, state, focus, now_playing_close)
-                            .into_element()
-                    }
-                    ShellBranch::Settings => {
-                        crate::screens::settings::screen(model, state).into_element()
-                    }
-                    ShellBranch::Playlist(_) => {
-                        crate::screens::playlists::stage(model, state, focus).into_element()
-                    }
-                    ShellBranch::SmartList(_) | ShellBranch::CustomList(_) => {
-                        crate::screens::smart_playlists::stage(model, state, focus).into_element()
-                    }
-                    ShellBranch::PlaylistsEmpty => {
-                        crate::screens::playlists::empty_stage(model, state).into_element()
-                    }
-                    ShellBranch::Folders => {
-                        folders::stage(model, state, tree, focus).into_element()
-                    }
-                    ShellBranch::Section(section) => match section {
-                        LibrarySection::AllTracks => {
-                            crate::screens::library::list::stage(model, state, list, focus)
-                                .into_element()
-                        }
-                        _ => crate::screens::library::browse::stage(
-                            model, state, section, list, focus,
-                        )
-                        .into_element(),
-                    },
-                    ShellBranch::Flagged => {
-                        crate::screens::library::flagged::screen(model, state, focus).into_element()
-                    }
+                .child(dynamic(move || {
+                    surfaces.stage(&branch.get(), model, state, focus, refs)
                 }))
-                .child(queue_layer(model, state, focus, now_playing, stage_width))
+                .child(queue_layer(
+                    model,
+                    state,
+                    focus,
+                    surfaces,
+                    now_playing,
+                    stage_width,
+                ))
                 .child(super::toasts::layer(state, focus)),
         )
         // The shared 300 px right-pane slot: `panel` dispatches its content
         // by the active right tab, so Properties and Fidelity share one
         // open/folded state and one fixed width beside the stage.
-        .child(crate::screens::inspector::panel(model, state))
-        .child(crate::screens::inspector::rail(model, state, focus))
+        .child(surfaces.inspector_panel(model, state))
+        .child(surfaces.inspector_rail(model, state, focus))
 }
 /// The one cursor-hygiene effect: it observes every signal that can move a
 /// segment's shape and maps the current cursor onto the live shape — the
@@ -452,6 +366,15 @@ fn sheet_covers(state: UiState) -> bool {
         || crate::screens::inspector::is_cover_open(state)
 }
 
+/// The element refs the key map owns: the search field, the flat listing's
+/// row ref, the folder tree's scroll region and the neutral focus anchor.
+struct KeyboardRefs {
+    search: ElementRef,
+    list: ElementRef,
+    tree: ElementRef,
+    anchor: ElementRef,
+}
+
 /// The global shortcuts: Space toggles playback exactly like the egui
 /// frame's `apply_keyboard` (pause while playing, resume otherwise — a
 /// stopped session stays stopped, the play button is the one that starts
@@ -459,7 +382,7 @@ fn sheet_covers(state: UiState) -> bool {
 /// activate the focused row like the egui frame's keyboard did on its
 /// focused widget; Ctrl+K retargets the Library listing and focuses the
 /// search field; Escape is one `When::Always` delegation to
-/// [`super::escape::handle`], whose documented order owns the search query,
+/// the composition's Escape chain, whose documented order owns the search query,
 /// the field's visible text, every open band and the traversal cursor; the
 /// arrows step the traversal — the chrome ring, the sidebar rows and the
 /// track list's rows as one sequence (the egui rows took no arrow
@@ -474,11 +397,15 @@ fn keyboard(
     model: Stored<UiModel>,
     state: UiState,
     focus: Signal<Option<super::Slot>>,
-    search: ElementRef,
-    list: ElementRef,
-    tree: ElementRef,
-    anchor: ElementRef,
+    surfaces: &'static dyn Surfaces,
+    refs: KeyboardRefs,
 ) {
+    let KeyboardRefs {
+        search,
+        list,
+        tree,
+        anchor,
+    } = refs;
     // The step's shape is read fresh every time: the fold and the playlists
     // move the sidebar count, the listing moves the stage's rows, the nav
     // moves which chrome slots exist.
@@ -491,14 +418,14 @@ fn keyboard(
         // step: expanding, entering the first child and climbing to the
         // parent are tree moves, not column moves. The hook declines every
         // key it does not own, so the other stages keep the generic rules.
-        if let Some(next) = folders::tree_step(model, state, focus, dir) {
+        if let Some(next) = surfaces.folder_step(model, state, focus, dir) {
             focus.set(Some(next));
             // The arrows own the cursor; leaving the platform's keyboard
             // focus on the anchor keeps a stale Tab stop from pressing itself
             // when Enter or Space arrives.
             anchor.focus();
             if let super::Slot::Stage { row, .. } = next {
-                folders::reveal_focused(tree, state, row);
+                surfaces.reveal_folder_row(tree, state, row);
             }
             return;
         }
@@ -510,8 +437,8 @@ fn keyboard(
         // Enter or Space arrives.
         anchor.focus();
         if let Some(super::Slot::Stage { row, .. }) = next
-            && !crate::screens::duplicate_tracks::stage_active(&state)
-            && !folders::reveal_focused(tree, state, row)
+            && !riff_gui_bridge::duplicates::stage_active(&state)
+            && !surfaces.reveal_folder_row(tree, state, row)
             // The shell's one ref is the flat listing's. A browse stage's
             // columns each reveal their own row (the column's local effect),
             // so a step there must not also scroll the Tracks column the ref
@@ -538,7 +465,7 @@ fn keyboard(
             return;
         }
         let queue_was_open = state.queue_open.get_untracked();
-        actions::chrome(model, state, slot, search);
+        actions::chrome(model, state, slot, search, surfaces);
         if slot == super::ChromeSlot::Queue && !queue_was_open {
             focus.set(Some(super::Slot::Queue(0)));
             anchor.focus();
@@ -566,10 +493,10 @@ fn keyboard(
             Some(super::Slot::Rail(tab)) => super::tool_tabs::activate_at(model, state, tab),
             Some(super::Slot::Sidebar(row)) => sidebar::activate(model, row),
             Some(super::Slot::RightRail(at)) => {
-                crate::screens::inspector::activate_at(model, state, at);
+                surfaces.inspector_activate(model, state, at);
             }
             Some(super::Slot::Stage { .. } | super::Slot::Queue(_)) => {
-                actions::row(model, state, focus, RowVerb::Activate);
+                surfaces.row_verb(model, state, focus, RowVerb::Activate);
             }
             None => play_pause(model),
         }
@@ -583,10 +510,10 @@ fn keyboard(
             Some(super::Slot::Rail(tab)) => super::tool_tabs::activate_at(model, state, tab),
             Some(super::Slot::Sidebar(row)) => sidebar::activate(model, row),
             Some(super::Slot::RightRail(at)) => {
-                crate::screens::inspector::activate_at(model, state, at);
+                surfaces.inspector_activate(model, state, at);
             }
             Some(super::Slot::Stage { .. } | super::Slot::Queue(_)) => {
-                actions::row(model, state, focus, RowVerb::Activate);
+                surfaces.row_verb(model, state, focus, RowVerb::Activate);
             }
             None => {}
         }
@@ -620,7 +547,7 @@ fn keyboard(
         if sheet_covers(state) {
             return;
         }
-        crate::screens::inspector::toggle_properties(model, state);
+        surfaces.toggle_properties(model, state);
     });
     // The focused row's verbs: play, play next, add to queue, the favorite
     // toggle, and the context menu that names the same actions. The screens
@@ -636,7 +563,7 @@ fn keyboard(
             if sheet_covers(state) {
                 return;
             }
-            actions::row(model, state, focus, verb);
+            surfaces.row_verb(model, state, focus, verb);
         });
     }
     // Reorder verbs: Alt+Up/Down moves the focused left-rail tab one slot
@@ -656,7 +583,7 @@ fn keyboard(
                 super::Dir::Up => RowVerb::ReorderUp,
                 _ => RowVerb::ReorderDown,
             };
-            actions::row(model, state, focus, verb);
+            surfaces.row_verb(model, state, focus, verb);
         });
     }
     for key in ["delete", "backspace"] {
@@ -664,7 +591,7 @@ fn keyboard(
             if sheet_covers(state) {
                 return;
             }
-            actions::row(model, state, focus, RowVerb::Remove);
+            surfaces.row_verb(model, state, focus, RowVerb::Remove);
         });
     }
     // The global transport shortcuts. Each performs its button's own
@@ -731,7 +658,7 @@ fn keyboard(
         if sheet_covers(state) {
             return;
         }
-        let landed = crate::screens::library::search::retarget(model, state);
+        let landed = surfaces.search_retarget(model, state);
         focus.set(None);
         if landed {
             search.focus();
@@ -755,16 +682,16 @@ fn keyboard(
             when: When::Always,
             ..nsh_core::element::KeyOptions::default()
         },
-        move |_| super::escape::handle(model, state, focus, search_ref),
+        move |_| surfaces.escape(model, state, focus, search_ref),
     );
     on_key("left", move |_| step_traversal(super::Dir::Left));
     on_key("right", move |_| step_traversal(super::Dir::Right));
     on_key("up", move |_| step_traversal(super::Dir::Up));
     on_key("down", move |_| step_traversal(super::Dir::Down));
     #[cfg(debug_assertions)]
-    debug_keys(model, state, list);
+    debug_keys(model, state, surfaces, list);
     #[cfg(not(debug_assertions))]
-    let _ = list;
+    let _ = (list, surfaces);
 }
 
 /// The global Space binding with no traversal cursor: pause while playing,
@@ -815,8 +742,13 @@ fn toggle_mute(model: Stored<UiModel>) {
 /// The page keys open Settings on the page they name, so a row never depends
 /// on another row having been pressed first.
 #[cfg(debug_assertions)]
-fn debug_keys(model: Stored<UiModel>, state: UiState, list: ElementRef) {
-    type Lever = fn(Stored<UiModel>, UiState, ElementRef);
+fn debug_keys(
+    model: Stored<UiModel>,
+    state: UiState,
+    surfaces: &'static dyn Surfaces,
+    list: ElementRef,
+) {
+    type Lever = fn(Stored<UiModel>, UiState, &'static dyn Surfaces, ElementRef);
     const LEVERS: &[(&[&str], Lever)] = &[
         // The perf drive's jump (N6 evidence): the production UI has no deep
         // jump affordance, so the drive script lands the list on a deep row
@@ -844,52 +776,67 @@ fn debug_keys(model: Stored<UiModel>, state: UiState, list: ElementRef) {
     ];
     for &(keys, action) in LEVERS {
         for &key in keys {
-            on_key(key, move |_| action(model, state, list));
+            on_key(key, move |_| action(model, state, surfaces, list));
         }
     }
     for &(page, keys) in PAGE_KEYS {
         for key in keys {
             on_key(key, move |_| {
-                open_settings_page(model, state, page);
+                open_settings_page(model, state, surfaces, page);
             });
         }
     }
 }
 
 #[cfg(debug_assertions)]
-fn jump_deep(_: Stored<UiModel>, _: UiState, list: ElementRef) {
+fn jump_deep(_: Stored<UiModel>, _: UiState, _: &'static dyn Surfaces, list: ElementRef) {
     list.scroll_to_index(40000, percentage(0.5), px(0.0), false);
 }
 
 #[cfg(debug_assertions)]
-fn debug_toggle_now_playing(model: Stored<UiModel>, state: UiState, _: ElementRef) {
-    actions::toggle_now_playing(model, state);
+fn debug_toggle_now_playing(
+    model: Stored<UiModel>,
+    state: UiState,
+    surfaces: &'static dyn Surfaces,
+    _: ElementRef,
+) {
+    surfaces.toggle_now_playing(model, state);
 }
 
 #[cfg(debug_assertions)]
-fn toggle_queue(model: Stored<UiModel>, state: UiState, _: ElementRef) {
+fn toggle_queue(model: Stored<UiModel>, state: UiState, _: &'static dyn Surfaces, _: ElementRef) {
     riff_gui_bridge::runtime::toggle_queue_open(model, state);
 }
 
 #[cfg(debug_assertions)]
-fn open_settings(model: Stored<UiModel>, state: UiState, _: ElementRef) {
-    crate::screens::settings::open(model, state);
+fn open_settings(
+    model: Stored<UiModel>,
+    state: UiState,
+    surfaces: &'static dyn Surfaces,
+    _: ElementRef,
+) {
+    surfaces.open_settings(model, state);
 }
 
 #[cfg(debug_assertions)]
-fn open_settings_page(model: Stored<UiModel>, state: UiState, page: SettingsPage) {
-    crate::screens::settings::open(model, state);
+fn open_settings_page(
+    model: Stored<UiModel>,
+    state: UiState,
+    surfaces: &'static dyn Surfaces,
+    page: SettingsPage,
+) {
+    surfaces.open_settings(model, state);
     state.settings_page.set(page);
 }
 
 #[cfg(debug_assertions)]
-fn new_playlist(_: Stored<UiModel>, state: UiState, _: ElementRef) {
+fn new_playlist(_: Stored<UiModel>, state: UiState, _: &'static dyn Surfaces, _: ElementRef) {
     state.playlist_creating.set(true);
 }
 
 #[cfg(debug_assertions)]
-fn new_smart_list(_: Stored<UiModel>, state: UiState, _: ElementRef) {
-    crate::screens::smart_playlists::editor::create_new(state);
+fn new_smart_list(_: Stored<UiModel>, state: UiState, _: &'static dyn Surfaces, _: ElementRef) {
+    riff_gui_bridge::smart_editor::create_new(state);
 }
 
 /// Launch: give the window the frame the store carries once the platform

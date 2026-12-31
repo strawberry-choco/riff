@@ -8,15 +8,16 @@
 pub mod layout;
 pub mod player_bar;
 pub mod sidebar;
+pub mod surfaces;
 pub mod title_bar;
 pub use layout::install;
+pub use surfaces::{QueueRefs, StageOccupant, StageRefs, Surfaces};
 
 use nsh_core::prelude::*;
 
 use riff_gui_theme::Palette;
 
 pub(crate) mod actions;
-pub(crate) mod escape;
 pub(crate) mod focus;
 pub(crate) mod license_sheet;
 pub(crate) mod sheet;

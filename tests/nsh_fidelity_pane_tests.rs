@@ -469,7 +469,10 @@ fn FidelityPaneProbeApp() -> impl IntoElement {
     view()
         .flex_1()
         .flex_col()
-        .child(riff_gui::shell::install(model))
+        .child(riff_gui::shell::install(
+            model,
+            riff_gui::composition::surfaces(),
+        ))
         .child(probe_button("probe-select-alpha", {
             let id = alpha_id.clone();
             move || state.selection.set(Some(id.clone()))

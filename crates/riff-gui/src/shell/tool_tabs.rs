@@ -354,12 +354,12 @@ pub(crate) fn activate(model: Stored<UiModel>, state: UiState, tab: LeftTab) {
     if guard_dirty_drafts(state) {
         return;
     }
-    crate::screens::smart_playlists::editor::close(state);
+    riff_gui_bridge::smart_editor::close(state);
     if current == LeftTab::Library {
         remember_library_view(state);
     }
     if current == LeftTab::Settings {
-        crate::screens::settings::entered(state);
+        riff_gui_bridge::settings::entered(state);
     }
     if tab == LeftTab::Duplicates {
         state.duplicate_return_tab.set(current);
@@ -426,7 +426,7 @@ pub(crate) fn persist_layout(model: Stored<UiModel>, state: UiState) {
 /// view switch. The existing discard bands own the question; the switch
 /// stands still until they answer.
 pub(crate) fn guard_dirty_drafts(state: UiState) -> bool {
-    if crate::screens::smart_playlists::editor::has_unsaved_draft(state) {
+    if riff_gui_bridge::smart_editor::has_unsaved_draft(state) {
         state.smart_confirm_discard.set(true);
         return true;
     }
@@ -471,7 +471,7 @@ pub(crate) fn select_smart_list(
         remember_library_view(state);
     }
     if previous == LeftTab::Settings {
-        crate::screens::settings::entered(state);
+        riff_gui_bridge::settings::entered(state);
     }
     state.left_tab.set(LeftTab::SmartLists);
     state.smart_list_selection.set(selection.clone());
@@ -494,7 +494,7 @@ pub(crate) fn select_playlist(
         remember_library_view(state);
     }
     if previous == LeftTab::Settings {
-        crate::screens::settings::entered(state);
+        riff_gui_bridge::settings::entered(state);
     }
     state.left_tab.set(LeftTab::Playlists);
     state.playlist_selection.set(chosen.clone());
@@ -546,7 +546,7 @@ fn resolved_smart_list(state: UiState) -> SmartListSelection {
 /// Restore one tab's remembered or default selection after it becomes active.
 fn restore_tab(model: Stored<UiModel>, state: UiState, tab: LeftTab) {
     if tab == LeftTab::Settings {
-        crate::screens::settings::entered(state);
+        riff_gui_bridge::settings::entered(state);
     }
     match tab {
         LeftTab::Library => {
@@ -588,7 +588,7 @@ fn restore_tab(model: Stored<UiModel>, state: UiState, tab: LeftTab) {
                 nav
             });
             nav_signal.set(nav);
-            crate::screens::duplicate_tracks::refresh_projection(model, state);
+            riff_gui_bridge::duplicates::refresh_projection(model, state);
         }
         LeftTab::Flagged => {
             let nav_signal = state.nav;
@@ -640,7 +640,7 @@ pub(crate) fn leave_settings(model: Stored<UiModel>, state: UiState) {
     if state.left_tab.get_untracked() != LeftTab::Settings {
         return;
     }
-    crate::screens::settings::entered(state);
+    riff_gui_bridge::settings::entered(state);
     let remembered = state.settings_return_tab.get_untracked();
     let target = if remembered == LeftTab::Settings {
         LeftTab::Library
@@ -666,7 +666,7 @@ pub(crate) fn open_settings(
         return false;
     }
     if current != LeftTab::Settings {
-        crate::screens::smart_playlists::editor::close(state);
+        riff_gui_bridge::smart_editor::close(state);
         if current == LeftTab::Library {
             remember_library_view(state);
         }
@@ -677,7 +677,7 @@ pub(crate) fn open_settings(
         state.settings_page.set(page);
     }
     state.left_pane_open.set(true);
-    crate::screens::settings::entered(state);
+    riff_gui_bridge::settings::entered(state);
     let nav_signal = state.nav;
     let mut nav = nav_signal.get_untracked();
     nav = model.with(|m| {
@@ -799,24 +799,6 @@ pub(crate) fn install(model: Stored<UiModel>) {
     });
     effect(move || {
         let _ = state.duplicates.get();
-        crate::screens::duplicate_tracks::refresh_order(state);
-    });
-    // The view-mode choreography: the bridge publishes the view-mode change
-    // it already publishes (the nav signal's `view_mode`) and this effect is
-    // the composition's reaction to it — the same one the tab-switch handlers
-    // run. A view-mode move closes the Smart Playlist editor, and landing
-    // back on Library while the Duplicates tab is active refreshes the
-    // Duplicate Tracks projection. The last seen mode is tracked beside the
-    // signal so the effect runs only on a real move.
-    let last_view_mode = stored(None::<ViewMode>);
-    effect(move || {
-        let mode = state.nav.get().view_mode;
-        if last_view_mode.replace(Some(mode)) == Some(mode) {
-            return;
-        }
-        crate::screens::smart_playlists::editor::close(state);
-        if mode == ViewMode::Library && state.left_tab.get_untracked() == LeftTab::Duplicates {
-            crate::screens::duplicate_tracks::refresh_projection(model, state);
-        }
+        riff_gui_bridge::duplicates::refresh_order(state);
     });
 }

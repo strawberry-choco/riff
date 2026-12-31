@@ -29,6 +29,7 @@
 
 mod app;
 pub mod components;
+pub mod composition;
 pub use platform::dev_env;
 mod intent_registry;
 pub mod platform;

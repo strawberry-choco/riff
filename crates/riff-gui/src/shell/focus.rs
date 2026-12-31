@@ -20,7 +20,7 @@ use super::sidebar;
 /// walks the shape's own vector, so a control that is not rendered cannot
 /// be landed on.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum ChromeSlot {
+pub enum ChromeSlot {
     Search,
     Info,
     Previous,
@@ -61,7 +61,7 @@ impl ChromeSlot {
 /// Advanced-only; the queue toggle is drawn on every screen but Now
 /// Playing, which shows the queue inline; the toast slot exists only while
 /// the stack has a card.
-pub(crate) fn chrome_slots(advanced: bool, now_playing: bool, toast: bool) -> Vec<ChromeSlot> {
+pub fn chrome_slots(advanced: bool, now_playing: bool, toast: bool) -> Vec<ChromeSlot> {
     ChromeSlot::ALL
         .into_iter()
         .filter(|slot| match slot {
@@ -77,7 +77,7 @@ pub(crate) fn chrome_slots(advanced: bool, now_playing: bool, toast: bool) -> Ve
 /// signals kept exclusive by hand, so a step writes one handle and every
 /// leaf asks the one question it has — "does the cursor stand on my slot?".
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum Slot {
+pub enum Slot {
     Chrome(ChromeSlot),
     /// A left-rail tab's index in the rail's visual order.
     Rail(usize),
@@ -102,7 +102,7 @@ pub(crate) enum Slot {
 /// One arrow's direction. Up/Left step back, Down/Right forward; the side
 /// pairs differ only at the segment edges.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum Dir {
+pub enum Dir {
     Up,
     Down,
     Left,
@@ -112,7 +112,7 @@ pub(crate) enum Dir {
 /// Everything a step needs, read from live signals at the moment of the
 /// step. Row counts are per segment; an empty segment is never a target.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
-pub(crate) struct Shape {
+pub struct Shape {
     /// The chrome slots on screen, in paint order.
     pub chrome: Vec<ChromeSlot>,
     /// The left rail's tab count; every tab is always visible.
@@ -146,7 +146,7 @@ pub(crate) struct Shape {
 /// publishes its flattened target cache: one single-listing column whose
 /// count the tree and the cursor share. Every other surface reports no stage
 /// rows.
-pub(crate) fn shape(state: &UiState) -> Shape {
+pub fn shape(state: &UiState) -> Shape {
     let nav = state.nav.get();
     let flags = state.settings.get().flags;
     let tab = state.left_tab.get();
@@ -194,7 +194,7 @@ pub(crate) fn shape(state: &UiState) -> Shape {
                 if state.duplicate_failures_open.get() {
                     vec![state.duplicates.get().failures.len()]
                 } else {
-                    crate::screens::duplicate_tracks::selected_group(state)
+                    riff_gui_bridge::duplicates::selected_group(state)
                         .map_or_else(Vec::new, |group| vec![group.copies.len()])
                 }
             }
@@ -233,7 +233,7 @@ fn queue_rows(state: &UiState, nav: &NavView) -> usize {
 /// a stale slot (a control that just left the screen, a row past a shrunken
 /// listing) moves from where it really is.
 #[allow(clippy::too_many_lines)]
-pub(crate) fn step(at: Option<Slot>, dir: Dir, shape: &Shape) -> Option<Slot> {
+pub fn step(at: Option<Slot>, dir: Dir, shape: &Shape) -> Option<Slot> {
     let Some(at) = at else {
         return shape.chrome.first().copied().map(Slot::Chrome);
     };
@@ -376,7 +376,7 @@ pub(crate) fn step(at: Option<Slot>, dir: Dir, shape: &Shape) -> Option<Slot> {
 /// neighbour; a row past the end clamps to the last row; a stage column
 /// past the plan or an empty column clamps to the nearest column with rows;
 /// a segment that lost all its rows clears the cursor.
-pub(crate) fn normalize(at: Option<Slot>, shape: &Shape) -> Option<Slot> {
+pub fn normalize(at: Option<Slot>, shape: &Shape) -> Option<Slot> {
     match at? {
         Slot::Chrome(slot) => {
             if shape.chrome.contains(&slot) {

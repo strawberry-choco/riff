@@ -269,7 +269,10 @@ fn probe_full(
     view()
         .flex_1()
         .flex_col()
-        .child(riff_gui::shell::install(model))
+        .child(riff_gui::shell::install(
+            model,
+            riff_gui::composition::surfaces(),
+        ))
         .child(
             text(move || {
                 let view = state.sidebar.get();
@@ -1881,7 +1884,10 @@ pub(crate) fn ListProbeApp() -> impl IntoElement {
     view()
         .flex_1()
         .flex_col()
-        .child(riff_gui::shell::install(model))
+        .child(riff_gui::shell::install(
+            model,
+            riff_gui::composition::surfaces(),
+        ))
         .child(
             // The viewability report is the live handler's own trigger; the
             // probe's button drives the same window fn with a scripted pair,
@@ -2036,7 +2042,7 @@ pub(crate) fn ActionsProbeApp() -> impl IntoElement {
     view()
         .flex_1()
         .flex_col()
-        .child(riff_gui::shell::install(model))
+        .child(riff_gui::shell::install(model, riff_gui::composition::surfaces()))
         // Probe controls are an absolute overlay, so the shell keeps the
         // full window height at the 800x600 floor rather than losing a band
         // below the player bar.
@@ -2772,7 +2778,7 @@ pub(crate) fn DriveApp() -> impl IntoElement {
         .expect("the fixture store spawns");
     let model = stored(UiModel::new(rt, Some(lifecycle)));
     riff_gui_bridge::install(model);
-    riff_gui::shell::install(model)
+    riff_gui::shell::install(model, riff_gui::composition::surfaces())
 }
 
 #[test]
@@ -3202,7 +3208,10 @@ pub(crate) fn BrowseProbeApp() -> impl IntoElement {
     view()
         .flex_1()
         .flex_col()
-        .child(riff_gui::shell::install(model))
+        .child(riff_gui::shell::install(
+            model,
+            riff_gui::composition::surfaces(),
+        ))
         .child(text(move || format!("nav {:?}", nav_line.get())).test_id("nav-view"))
         .child(text(move || session_line.get()).test_id("session-view"))
         .child(text(move || format!("needle {}", search_line.get())).test_id("needle-view"))
@@ -6001,7 +6010,10 @@ pub(crate) fn PlaylistProbeApp() -> impl IntoElement {
     view()
         .flex_1()
         .flex_col()
-        .child(riff_gui::shell::install(model))
+        .child(riff_gui::shell::install(
+            model,
+            riff_gui::composition::surfaces(),
+        ))
         .child(text(playback_line).test_id("playback-view"))
         .child(text(move || store_out.get()).test_id("store-view"))
         .child(
@@ -7473,7 +7485,10 @@ fn queue_probe(seed: QueueSeed) -> impl IntoElement {
     view()
         .flex_1()
         .flex_col()
-        .child(riff_gui::shell::install(model))
+        .child(riff_gui::shell::install(
+            model,
+            riff_gui::composition::surfaces(),
+        ))
         .child(
             text(move || {
                 let view = state.playback.get();
@@ -10606,7 +10621,10 @@ fn FidelityCoverageProbeApp() -> impl IntoElement {
     view()
         .flex_1()
         .flex_col()
-        .child(riff_gui::shell::install(model))
+        .child(riff_gui::shell::install(
+            model,
+            riff_gui::composition::surfaces(),
+        ))
         .child(
             button()
                 .test_id("probe-fidelity-coverage")
@@ -10759,7 +10777,10 @@ fn FidelityPassProbeApp() -> impl IntoElement {
     view()
         .flex_1()
         .flex_col()
-        .child(riff_gui::shell::install(model))
+        .child(riff_gui::shell::install(
+            model,
+            riff_gui::composition::surfaces(),
+        ))
         .child(
             button()
                 .test_id("probe-fidelity-progress")
@@ -11191,7 +11212,10 @@ fn FidelityAfterScanProbeApp() -> impl IntoElement {
     view()
         .flex_1()
         .flex_col()
-        .child(riff_gui::shell::install(model))
+        .child(riff_gui::shell::install(
+            model,
+            riff_gui::composition::surfaces(),
+        ))
         .child(
             button()
                 .test_id("probe-after-scan-on")

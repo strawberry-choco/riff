@@ -66,15 +66,6 @@ pub(crate) fn select_range(state: UiState, copies: &[DuplicateCopyView], id: &Tr
     disarm(state);
 }
 
-/// Clear the selection and the range anchor. Used by a group or scope switch,
-/// a sort or search that can invalidate the visible copies, an ignore, and
-/// leaving the stage.
-pub(crate) fn clear(state: UiState) {
-    state.duplicate_checked.set(Arc::from([]));
-    state.duplicate_anchor.set(None);
-    disarm(state);
-}
-
 /// Drop any armed confirmation without touching the selection.
 pub(crate) fn disarm(state: UiState) {
     state.duplicate_confirm.set(None);

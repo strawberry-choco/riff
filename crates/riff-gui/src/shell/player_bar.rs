@@ -32,7 +32,7 @@ use riff_gui_theme::{Palette, tokens};
 use super::actions::PrimaryIntent;
 use riff_gui_theme::ring::tab_ring;
 
-use super::{ChromeSlot, actions, ring};
+use super::{ChromeSlot, Surfaces, actions, ring};
 
 /// The bar: the now-playing zone, the center column and the right cluster,
 /// separated by the store's 20 px zone gap.
@@ -41,6 +41,7 @@ pub fn bar(
     state: UiState,
     focus: super::Focus,
     search: ElementRef,
+    surfaces: &'static dyn Surfaces,
 ) -> impl IntoElement {
     request_cover(model, state);
     let palette = state.palette;
@@ -59,9 +60,9 @@ pub fn bar(
                 .flex_row()
                 .items_center()
                 .gap(px(tokens::PLAYERBAR_CENTER_GAP))
-                .child(info(model, state, focus, search))
-                .child(center(model, state, focus, search))
-                .child(controls(model, state, focus, search)),
+                .child(info(model, state, focus, search, surfaces))
+                .child(center(model, state, focus, search, surfaces))
+                .child(controls(model, state, focus, search, surfaces)),
         )
 }
 
@@ -96,9 +97,10 @@ fn pointer_now_playing(
     state: UiState,
     slot: ChromeSlot,
     search: ElementRef,
+    surfaces: &'static dyn Surfaces,
 ) {
     state.now_playing_focus.set(0);
-    actions::chrome(model, state, slot, search);
+    actions::chrome(model, state, slot, search, surfaces);
 }
 
 /// The left zone: the cover, the two text lines, and the press that opens or
@@ -110,10 +112,11 @@ fn info(
     state: UiState,
     focus: super::Focus,
     search: ElementRef,
+    surfaces: &'static dyn Surfaces,
 ) -> impl IntoElement {
     let palette = state.palette;
     let zone = view()
-        .on_press(move || pointer_now_playing(model, state, ChromeSlot::Info, search))
+        .on_press(move || pointer_now_playing(model, state, ChromeSlot::Info, search, surfaces))
         .test_id("player-now-playing")
         .label(move || now_playing_label(state.playback.get().current))
         .tooltip(
@@ -249,6 +252,7 @@ fn center(
     state: UiState,
     focus: super::Focus,
     search: ElementRef,
+    surfaces: &'static dyn Surfaces,
 ) -> impl IntoElement {
     view()
         .flex_1()
@@ -257,7 +261,7 @@ fn center(
         .h_full()
         .relative()
         .child(seek_row(model, state))
-        .child(transport(model, state, focus, search))
+        .child(transport(model, state, focus, search, surfaces))
 }
 
 /// The seek row: elapsed and total in the monospace readout font, with the
@@ -398,6 +402,7 @@ fn transport(
     state: UiState,
     focus: super::Focus,
     search: ElementRef,
+    surfaces: &'static dyn Surfaces,
 ) -> impl IntoElement {
     let palette = state.palette;
     view()
@@ -418,9 +423,9 @@ fn transport(
             "transport-previous",
             || ShellKey::ActionPreviousTrack,
             || false,
-            move || actions::chrome(model, state, ChromeSlot::Previous, search),
+            move || actions::chrome(model, state, ChromeSlot::Previous, search, surfaces),
         ))
-        .child(primary(model, state, focus, search))
+        .child(primary(model, state, focus, search, surfaces))
         .child(ghost(
             palette,
             focus,
@@ -429,7 +434,7 @@ fn transport(
             "transport-next",
             || ShellKey::ActionNextTrack,
             || false,
-            move || actions::chrome(model, state, ChromeSlot::Next, search),
+            move || actions::chrome(model, state, ChromeSlot::Next, search, surfaces),
         ))
         .child(dynamic(move || {
             if state.settings.get().flags.advanced_mode {
@@ -441,7 +446,7 @@ fn transport(
                     "transport-stop",
                     || ShellKey::ActionStop,
                     || false,
-                    move || actions::chrome(model, state, ChromeSlot::Stop, search),
+                    move || actions::chrome(model, state, ChromeSlot::Stop, search, surfaces),
                 )
                 .into_element()
             } else {
@@ -459,6 +464,7 @@ fn primary(
     state: UiState,
     focus: super::Focus,
     search: ElementRef,
+    surfaces: &'static dyn Surfaces,
 ) -> impl IntoElement {
     let palette = state.palette;
     let face = move || match actions::primary_intent(&state.playback.get()) {
@@ -466,7 +472,7 @@ fn primary(
         PrimaryIntent::Resume | PrimaryIntent::Play(_) => (Icon::Play, ShellKey::ActionPlay),
         PrimaryIntent::PlayRandom => (Icon::Shuffle, ShellKey::ActionShufflePlay),
     };
-    let on_press = move || actions::chrome(model, state, ChromeSlot::Play, search);
+    let on_press = move || actions::chrome(model, state, ChromeSlot::Play, search, surfaces);
     let [from, to] = BRAND_GRADIENT;
     let element = view()
         .on_press(on_press)
@@ -512,6 +518,7 @@ fn controls(
     state: UiState,
     focus: super::Focus,
     search: ElementRef,
+    surfaces: &'static dyn Surfaces,
 ) -> impl IntoElement {
     let palette = state.palette;
     view()
@@ -528,7 +535,7 @@ fn controls(
                 "shuffle",
                 || ShellKey::ActionToggleShuffle,
                 move || state.playback.get().shuffle,
-                move || actions::chrome(model, state, ChromeSlot::Shuffle, search),
+                move || actions::chrome(model, state, ChromeSlot::Shuffle, search, surfaces),
             ),
             tokens::SPACE_SM,
         ))
@@ -547,12 +554,12 @@ fn controls(
                 "repeat",
                 || ShellKey::ActionCycleRepeat,
                 move || state.playback.get().repeat != RepeatMode::None,
-                move || actions::chrome(model, state, ChromeSlot::Repeat, search),
+                move || actions::chrome(model, state, ChromeSlot::Repeat, search, surfaces),
             ),
             tokens::SPACE_SM,
         ))
         .child(trailing(
-            queue_toggle(model, state, palette, focus, search),
+            queue_toggle(model, state, palette, focus, search, surfaces),
             tokens::PLAYERBAR_CLUSTER_GAP,
         ))
         .child(trailing(
@@ -570,7 +577,7 @@ fn controls(
                 "volume-mute",
                 || ShellKey::ActionMute,
                 move || state.playback.get().muted,
-                move || actions::chrome(model, state, ChromeSlot::Mute, search),
+                move || actions::chrome(model, state, ChromeSlot::Mute, search, surfaces),
             ),
             tokens::SPACE_MD,
         ))
@@ -578,7 +585,7 @@ fn controls(
             slider_ring(palette, "volume-ring", volume(model, state)),
             tokens::PLAYERBAR_CLUSTER_EDGE_GAP,
         ))
-        .child(expand_toggle(model, state, focus, search))
+        .child(expand_toggle(model, state, focus, search, surfaces))
 }
 
 /// One cluster item carrying the gap that follows it, so the cluster reads
@@ -597,6 +604,7 @@ fn queue_toggle(
     palette: Signal<Palette>,
     focus: super::Focus,
     search: ElementRef,
+    surfaces: &'static dyn Surfaces,
 ) -> impl IntoElement {
     when(
         move || state.nav.get().view_mode != ViewMode::NowPlaying,
@@ -609,7 +617,7 @@ fn queue_toggle(
                 "queue-toggle",
                 || ShellKey::ActionOpenQueue,
                 move || state.queue_open.get(),
-                move || actions::chrome(model, state, ChromeSlot::Queue, search),
+                move || actions::chrome(model, state, ChromeSlot::Queue, search, surfaces),
             )
             .into_element()
         },
@@ -681,6 +689,7 @@ fn expand_toggle(
     state: UiState,
     focus: super::Focus,
     search: ElementRef,
+    surfaces: &'static dyn Surfaces,
 ) -> impl IntoElement {
     let palette = state.palette;
     let open = move || state.nav.get().view_mode == ViewMode::NowPlaying;
@@ -700,7 +709,7 @@ fn expand_toggle(
             }
         },
         open,
-        move || pointer_now_playing(model, state, ChromeSlot::Expand, search),
+        move || pointer_now_playing(model, state, ChromeSlot::Expand, search, surfaces),
     )
 }
 

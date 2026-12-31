@@ -63,7 +63,12 @@ pub fn install_chrome() {
 /// the shortcuts flank's own padding, which reserves the caption buttons'
 /// width (as the chrome spike proved the widths report) while leaving the
 /// strip's padding box symmetric.
-pub fn bar(model: Stored<UiModel>, search: &ElementRef, focus: super::Focus) -> impl IntoElement {
+pub fn bar(
+    model: Stored<UiModel>,
+    search: &ElementRef,
+    focus: super::Focus,
+    surfaces: &'static dyn super::Surfaces,
+) -> impl IntoElement {
     let state = model.with(|m| m.signals());
     let palette = state.palette;
     // The clear control's one-shot focus request: the epoch remount drops
@@ -96,9 +101,16 @@ pub fn bar(model: Stored<UiModel>, search: &ElementRef, focus: super::Focus) -> 
                 .items_center()
                 .justify_center()
                 .pointer_events(PointerEvents::BoxNone)
-                .child(search_field(model, state, search, focus, search_refocus)),
+                .child(search_field(
+                    model,
+                    state,
+                    search,
+                    focus,
+                    search_refocus,
+                    surfaces,
+                )),
         )
-        .child(right_flank(model, state, search, focus))
+        .child(right_flank(model, state, search, focus, surfaces))
 }
 
 /// The left cluster: the brand, on the left half of the strip. The
@@ -129,6 +141,7 @@ fn right_flank(
     state: UiState,
     search: &ElementRef,
     focus: super::Focus,
+    surfaces: &'static dyn super::Surfaces,
 ) -> impl IntoElement {
     let palette = state.palette;
     view()
@@ -140,7 +153,9 @@ fn right_flank(
         .gap(px(tokens::SPACE_SM))
         .pr(move || title_bar().right + px(tokens::SPACE_LG))
         .pointer_events(PointerEvents::BoxNone)
-        .child(shortcuts_button(model, state, *search, focus, palette))
+        .child(shortcuts_button(
+            model, state, *search, focus, palette, surfaces,
+        ))
 }
 
 /// The keyboard-shortcuts control: the question-mark glyph at the bar's
@@ -153,9 +168,10 @@ fn shortcuts_button(
     search: ElementRef,
     focus: super::Focus,
     palette: Signal<Palette>,
+    surfaces: &'static dyn super::Surfaces,
 ) -> impl IntoElement {
     let button = view()
-        .on_press(move || actions::chrome(model, state, ChromeSlot::Shortcuts, search))
+        .on_press(move || actions::chrome(model, state, ChromeSlot::Shortcuts, search, surfaces))
         .test_id("shortcuts-open")
         .label(tr(ShellKey::ShortcutsTitle))
         .p(px(tokens::SPACE_XS))
@@ -195,7 +211,7 @@ fn wordmark(palette: Signal<Palette>) -> impl IntoElement {
 
 /// The global search field — the pill Ctrl+K focuses, now wired to the
 /// search flow (N7): a keystroke writes the session's `search_query`
-/// through [`crate::screens::library::search::query_input`] (which also
+/// through [`riff_gui_bridge::search::set_query`] (which also
 /// retargets an invisible listing), and Escape clears and blurs through the
 /// shell's one dispatcher, bound `When::Always` at the root — a native
 /// input's own `on_key_down` is dead on every desktop, so the field binds
@@ -219,6 +235,7 @@ fn search_field(
     search: &ElementRef,
     focus: super::Focus,
     refocus: Signal<u64>,
+    surfaces: &'static dyn super::Surfaces,
 ) -> impl IntoElement {
     let palette = state.palette;
     let search_ref = *search;
@@ -240,7 +257,7 @@ fn search_field(
                         })
                         .value(move || state.search.get())
                         .on_change(move |text: &str| {
-                            crate::screens::library::search::query_input(model, text);
+                            surfaces.search_input(model, text);
                         })
                         .on_focus(move || state.search_focused.set(true))
                         .on_blur(move || state.search_focused.set(false))
@@ -300,7 +317,8 @@ fn search_field(
                         .otherwise(move || view().into_element())
                         .into_element()
                     } else {
-                        clear_search(model, state, search_ref, palette, refocus).into_element()
+                        clear_search(model, state, search_ref, palette, refocus, surfaces)
+                            .into_element()
                     }
                 })),
         )
@@ -320,10 +338,11 @@ fn clear_search(
     search: ElementRef,
     palette: Signal<Palette>,
     refocus: Signal<u64>,
+    surfaces: &'static dyn super::Surfaces,
 ) -> impl IntoElement {
     let button = view()
         .on_press(move || {
-            crate::screens::library::search::escape(model, search);
+            surfaces.search_escape(model, search);
             state.search_focused.set(false);
             state
                 .search_epoch

@@ -246,6 +246,7 @@ allow = ["riff-backend", "riff-i18n", "riff-gui-model", "riff-gui-theme", "riff-
 # the View surfaces reach. Exact, not their submodules.
 public_modules = [
     "covers",
+    "duplicates",
     "fidelity",
     "intent",
     "menus",
@@ -255,7 +256,10 @@ public_modules = [
     "pump",
     "rows",
     "runtime",
+    "search",
+    "settings",
     "shortcuts",
+    "smart_editor",
     "sort",
     "state",
     "toasts",

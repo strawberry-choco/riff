@@ -170,7 +170,10 @@ fn probe(library_empty: bool) -> impl IntoElement {
     view()
         .flex_1()
         .flex_col()
-        .child(riff_gui::shell::install(model))
+        .child(riff_gui::shell::install(
+            model,
+            riff_gui::composition::surfaces(),
+        ))
         .child(probe_button("probe-advanced-on", {
             let library = Arc::clone(&library_toggle);
             move || {

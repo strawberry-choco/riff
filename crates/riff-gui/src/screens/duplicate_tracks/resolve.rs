@@ -12,8 +12,8 @@ use riff_backend::domain::messages::MenusKey;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use crate::screens::duplicate_tracks::{refresh_projection, selection};
 use riff_gui_bridge::UiModel;
+use riff_gui_bridge::duplicates::{clear_selection, refresh_projection};
 use riff_gui_bridge::state::UiState;
 use riff_gui_model::i18n::{tr, tr_args};
 
@@ -41,7 +41,7 @@ pub fn group_pairs(group: &DuplicateGroupView) -> Arc<[(TrackId, TrackId)]> {
 /// undo band until the listener restores it or ignores another group.
 pub(crate) fn ignore_group(model: Stored<UiModel>, state: UiState, group: &DuplicateGroupView) {
     let pairs = group_pairs(group);
-    selection::clear(state);
+    clear_selection(state);
     match model.with(|m| m.rt.library_mutations.ignore_duplicate_pairs(&pairs)) {
         Ok(_) => {
             state.duplicate_ignore_undo.set(Some(pairs));
@@ -61,7 +61,7 @@ pub(crate) fn ignore_group(model: Stored<UiModel>, state: UiState, group: &Dupli
 
 /// Restore one ignored group by deleting its ignore pairs.
 pub(crate) fn restore_group(model: Stored<UiModel>, state: UiState, group: &DuplicateGroupView) {
-    selection::clear(state);
+    clear_selection(state);
     restore_pairs(model, state, &group_pairs(group));
 }
 
@@ -70,7 +70,7 @@ pub(crate) fn undo_ignore(model: Stored<UiModel>, state: UiState) {
     let Some(pairs) = state.duplicate_ignore_undo.get() else {
         return;
     };
-    selection::clear(state);
+    clear_selection(state);
     restore_pairs(model, state, &pairs);
     state.duplicate_ignore_undo.set(None);
 }
@@ -152,7 +152,7 @@ pub(crate) fn confirm_trash(model: Stored<UiModel>, state: UiState, group: &Dupl
         .filter(|copy| armed.iter().any(|id| id == &copy.track.id))
         .map(|copy| (copy.track.id.clone(), copy.track.file_path.clone()))
         .collect();
-    selection::clear(state);
+    clear_selection(state);
     riff_gui_bridge::intent::apply(
         model,
         state,

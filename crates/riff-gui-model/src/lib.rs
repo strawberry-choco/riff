@@ -1,8 +1,31 @@
+#![forbid(unsafe_code)]
+#![cfg_attr(
+    test,
+    allow(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        reason = "tests assert by unwrap/expect/panic"
+    )
+)]
 //! The view vocabulary: the shapes the bridge populates from the backend and
 //! the screens render from (plan "Bridge surface"). Every type here is what
 //! one signal carries — [`PlaybackView`] the plan's literal, the rest only as
 //! wide as today's reads can fill them. N13 widens [`SettingsSnapshot`] to
 //! the settings pages; the deferred fields are listed on each type.
+//!
+//! This crate is a leaf of the frontend above the theme: it names
+//! `riff-backend`, the compiled translation dictionaries and `riff-gui-theme`
+//! and no other frontend crate — no components, no bridge, no shell and no
+//! screens. The modules beside this root are:
+//!
+//! - [`i18n`] — the translation helpers: typed key in, the active locale's
+//!   text out, the keyed-error renderer and the language application.
+//! - [`rules`] — the Smart Playlist draft vocabulary: the editable mirror of
+//!   the Rule Box tree, its typed value buffers, the save gate and its keyed
+//!   refusal sentences.
+//! - [`date_picker`] — the date and duration value helpers the draft's value
+//!   half reads.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -30,6 +53,7 @@ use crate::i18n::{error_text, tr, tr_args, tr_plural};
 use riff_gui_theme::icons::Icon;
 
 pub mod date_picker;
+pub mod i18n;
 pub mod rules;
 
 /// One playback snapshot, exactly the plan's lines 200-213.
@@ -521,7 +545,7 @@ impl NavView {
 ///
 /// The one place the mirrored set is named: a field added to
 /// [`LibrarySession`]'s view state reaches every handler by landing here.
-pub(crate) fn mirror_view_fields(library: &LibrarySession, nav: &mut NavView) {
+pub fn mirror_view_fields(library: &LibrarySession, nav: &mut NavView) {
     nav.view_mode = library.view_mode;
     nav.browse_mode = library.browse_mode;
     nav.library_section = library.library_section;
@@ -794,7 +818,7 @@ impl SettingsSnapshot {
     /// The snapshot the sessions currently imply, from the playback scalars
     /// the pump already read and the library session it is holding. `volume`
     /// and `muted` live on [`PlaybackView`] and are not duplicated here.
-    pub(crate) fn of_sessions(
+    pub fn of_sessions(
         replaygain_enabled: bool,
         replaygain_mode: ReplayGainMode,
         library: &LibrarySession,
@@ -811,7 +835,7 @@ impl SettingsSnapshot {
     /// Whether the sessions still imply this snapshot — the pump's cheap
     /// comparison, which avoids rebuilding (and re-allocating the
     /// scan-format list) on ticks where nothing moved.
-    pub(crate) fn matches_sessions(
+    pub fn matches_sessions(
         &self,
         replaygain_enabled: bool,
         replaygain_mode: ReplayGainMode,
@@ -868,7 +892,7 @@ impl PartialEq for PlaylistRowView {
 /// Why a sidebar-row name draft was refused: an empty name (the caller's own
 /// wording key) or a Built-in Smart Playlist already holding the name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum NameRefusal {
+pub enum NameRefusal {
     /// The trimmed draft was empty; the key is the surface's wording.
     Empty(ModelKey),
     /// A Built-in Smart Playlist already answers to the name.
@@ -878,7 +902,7 @@ pub(crate) enum NameRefusal {
 impl NameRefusal {
     /// Render the refusal in the active locale.
     #[must_use]
-    pub(crate) fn render(self) -> String {
+    pub fn render(self) -> String {
         match self {
             Self::Empty(key) => tr(key),
             Self::BuiltinConflict(conflict) => {
@@ -911,7 +935,7 @@ impl NameRefusal {
 /// create, the playlist header's rename, and the smart-list editor's save. The
 /// store's own cross-table half of the rule sits behind the commit calls, so a
 /// caller that asks this cannot ship half a check.
-pub(crate) fn judged_name(draft: &str, empty: ModelKey) -> Result<String, NameRefusal> {
+pub fn judged_name(draft: &str, empty: ModelKey) -> Result<String, NameRefusal> {
     let name = draft.trim().to_owned();
     if name.is_empty() {
         return Err(NameRefusal::Empty(empty));
@@ -926,7 +950,7 @@ pub(crate) fn judged_name(draft: &str, empty: ModelKey) -> Result<String, NameRe
 /// the collection menu's Play/Queue batch and the open list's own Play/Shuffle
 /// both need. Rows are read ascending through the seam's bounded window, the
 /// same order the list renders in.
-pub(crate) fn custom_list_ids(views: &mut SessionViews, id: &PlaylistId) -> Vec<TrackId> {
+pub fn custom_list_ids(views: &mut SessionViews, id: &PlaylistId) -> Vec<TrackId> {
     custom_list_ids_sorted(views, id, TrackSort::NumberAsc)
 }
 
@@ -934,7 +958,7 @@ pub(crate) fn custom_list_ids(views: &mut SessionViews, id: &PlaylistId) -> Vec<
 /// listing renders them — what the header's Play/Shuffle batch needs so it
 /// plays the order on screen. Rows are read through the same bounded window
 /// the virtual list reads.
-pub(crate) fn custom_list_ids_sorted(
+pub fn custom_list_ids_sorted(
     views: &mut SessionViews,
     id: &PlaylistId,
     sort: TrackSort,
@@ -948,7 +972,7 @@ pub(crate) fn custom_list_ids_sorted(
 
 /// Build one playlist's detail from the read seam, or `None` when the store
 /// no longer knows the list.
-pub(crate) fn playlist_detail(views: &mut SessionViews, id: &PlaylistId) -> Option<PlaylistDetail> {
+pub fn playlist_detail(views: &mut SessionViews, id: &PlaylistId) -> Option<PlaylistDetail> {
     let name = views
         .playlists()
         .iter()
@@ -1057,7 +1081,7 @@ pub struct FlaggedView {
 /// so the screen's loading block holds only until a read lands and a failed
 /// first read shows the error state. Shared by the pump (the view's own
 /// freshness) and the screen's mount refresh (the first paint's read).
-pub(crate) fn refresh_flagged_view(views: &mut SessionViews) -> FlaggedView {
+pub fn refresh_flagged_view(views: &mut SessionViews) -> FlaggedView {
     match views.try_flagged_coverage() {
         Some(coverage) => FlaggedView {
             coverage,
@@ -1072,15 +1096,26 @@ pub(crate) fn refresh_flagged_view(views: &mut SessionViews) -> FlaggedView {
     }
 }
 
+/// The bounded lists cap at 50 entries; open-ended ones list all (the egui
+/// smart-list listing's own limit choice).
+#[must_use]
+pub fn smart_list_limit(kind: SmartPlaylistKind) -> usize {
+    match kind {
+        SmartPlaylistKind::RecentlyAdded
+        | SmartPlaylistKind::MostPlayed
+        | SmartPlaylistKind::RecentlyPlayed => 50,
+        SmartPlaylistKind::Favorites
+        | SmartPlaylistKind::NeverPlayed
+        | SmartPlaylistKind::LostGems => usize::MAX,
+    }
+}
+
 /// Build one built-in smart list's detail through the seam.
-pub(crate) fn smart_list_detail(
-    views: &mut SessionViews,
-    kind: SmartPlaylistKind,
-) -> SmartListDetail {
+pub fn smart_list_detail(views: &mut SessionViews, kind: SmartPlaylistKind) -> SmartListDetail {
     SmartListDetail {
         kind,
         name: kind.display_name_key(),
-        tracks: views.smart_list(kind, crate::menus::smart_list_limit(kind)),
+        tracks: views.smart_list(kind, smart_list_limit(kind)),
     }
 }
 
@@ -1607,7 +1642,7 @@ fn describe_collision(collision: &RelocationCollision) -> String {
 /// Render a relocation failure in the active locale, feeding any Store
 /// failure through the keyed error sentence.
 #[must_use]
-pub(crate) fn relocation_error_text(error: &RelocationError) -> String {
+pub fn relocation_error_text(error: &RelocationError) -> String {
     match error {
         RelocationError::Store(error) => error_text(&error.to_detail()),
         RelocationError::PreviewFailed { label, error } => tr_args(
@@ -1659,8 +1694,7 @@ pub fn relative_age(then: Option<SystemTime>, now: SystemTime) -> String {
 /// [`relative_age`] in an explicit locale from the compiled dictionaries.
 ///
 /// A test seam: unit tests have no engine environment for the ambient locale.
-#[cfg(test)]
-pub(crate) fn relative_age_in(locale: &str, then: Option<SystemTime>, now: SystemTime) -> String {
+pub fn relative_age_in(locale: &str, then: Option<SystemTime>, now: SystemTime) -> String {
     match age_of(then, now) {
         Age::Never => crate::i18n::tr_in(locale, CommonKey::AgeNever, &[]),
         Age::JustNow => crate::i18n::tr_in(locale, CommonKey::AgeJustNow, &[]),
@@ -1870,7 +1904,7 @@ pub const COVER_VIEWS_BYTE_BUDGET: usize = 64 * 1024 * 1024;
 /// The eviction order is insertion order (`lru_insert`, no touch on read):
 /// a read inside a render binding stays read-only. That order is sound only
 /// because the list's ask window is bounded by this cap
-/// ([`crate::screens::library::list::COVER_LOOKAHEAD`]): the list never wants
+/// (`screens::library::list::COVER_LOOKAHEAD`): the list never wants
 /// more covers than the map holds around the viewport, so what an arrival
 /// pushes out is a cover the scroll walked away from, not one on screen.
 /// The order's pairs carry each entry's byte cost, the number the budget is
@@ -1917,14 +1951,12 @@ impl CoverViews {
     /// How many entries the View half holds — the bound's live read (the
     /// eviction tests read it; no screen does).
     #[must_use]
-    #[cfg(test)]
     pub fn len(&self) -> usize {
         self.map.len()
     }
 
     /// Whether the View half holds no cover at all.
     #[must_use]
-    #[cfg(test)]
     pub fn is_empty(&self) -> bool {
         self.map.is_empty()
     }
@@ -1932,7 +1964,6 @@ impl CoverViews {
     /// The RGBA bytes the cover View half currently accounts for, for the
     /// isolation test proving Fidelity pixels never enter its budget.
     #[must_use]
-    #[cfg(test)]
     pub fn bytes(&self) -> usize {
         self.bytes
     }
@@ -1963,7 +1994,7 @@ impl CoverViews {
 /// filled by the viewability handler (ascending reads, P0 correction 22's
 /// sequential discipline) and reset by the pump when the listing's content
 /// identity moves (a committed Library mutation, or a sort change) — a
-/// reset the [`crate::bridge::state::UiState::list_revision`] bump
+/// reset the `bridge::state::UiState::list_revision` bump
 /// announces to the bindings, which re-read the window when it fires.
 #[derive(Default)]
 pub struct ListWindow {
@@ -2149,7 +2180,7 @@ impl ScrollMemory {
 /// a query, the Genres root and its drills through the genre-scoped hit
 /// reads, a name-hit drill expanding to its full list.
 #[allow(clippy::too_many_lines)]
-pub(crate) fn entity_rows(
+pub fn entity_rows(
     views: &mut SessionViews,
     stage: &StageKind,
     query: &str,
@@ -2309,7 +2340,7 @@ pub(crate) fn entity_rows(
 /// the drill never dead-ends empty — then sorted into the display order the
 /// session's track sort names. One read per stage build; the row window
 /// copies from it.
-pub(crate) fn album_rows(
+pub fn album_rows(
     views: &mut SessionViews,
     stage: &StageKind,
     query: &str,
@@ -2358,19 +2389,19 @@ fn album_view(album: &Album, cover: Option<TrackId>) -> EntityView {
 }
 
 /// The "N albums" detail line's plural shape, the egui count line's.
-pub(crate) fn album_word(count: usize) -> String {
+pub fn album_word(count: usize) -> String {
     tr_plural(CommonKey::AlbumCount, count as u64, &[])
 }
 
 /// The "N tracks" detail line's plural shape.
-pub(crate) fn track_word(count: usize) -> String {
+pub fn track_word(count: usize) -> String {
     tr_plural(CommonKey::TrackCount, count as u64, &[])
 }
 
 /// Render a backend display value: user data verbatim, a key in the active
 /// locale.
 #[must_use]
-pub(crate) fn render_text_or_key(value: TextOrKey) -> String {
+pub fn render_text_or_key(value: TextOrKey) -> String {
     match value {
         TextOrKey::Text(text) => text,
         TextOrKey::Key(key) => tr(key),
@@ -2720,7 +2751,7 @@ mod tests {
 
     fn tag_track(title: &str, year: u32) -> Track {
         Track::fresh_scan(
-            crate::model::TrackId(format!("/music/{title}.wav")),
+            crate::TrackId(format!("/music/{title}.wav")),
             std::path::PathBuf::from(format!("/music/{title}.wav")),
             riff_backend::domain::TrackMetadata {
                 title: Some(title.to_owned()),

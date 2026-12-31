@@ -25,9 +25,9 @@ use riff_backend::domain::messages::{Key, SettingsKey};
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
-use crate::i18n::tr;
-use crate::model::{LeftTab, SettingsPage};
 use riff_gui_components::button::{Density, Weight};
+use riff_gui_model::i18n::tr;
+use riff_gui_model::{LeftTab, SettingsPage};
 use riff_gui_theme::Palette;
 use riff_gui_theme::icons::Icon;
 use riff_gui_theme::motion::MotionWash;

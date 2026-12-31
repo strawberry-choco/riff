@@ -67,10 +67,12 @@ nsh-engine.workspace = true
 # declares — no feature set to choose between.
 riff-backend = { path = "../riff-backend" }
 
-# The compiled translation dictionaries and locale plumbing. The frontend is
-# its only consumer; strata.toml pins it to the `i18n` layer with no `riff-*`
-# dependencies.
-riff-i18n = { path = "../riff-i18n" }
+# The view vocabulary and the translation helpers: the view types the signals
+# carry, the covers View half, the Smart Playlist draft vocabulary and the
+# typed-key rendering. A leaf of the frontend above the theme; strata.toml
+# pins it to the `frontend-model` layer. The app names no other frontend crate
+# below the bridge, the shell and the screens.
+riff-gui-model = { path = "../riff-gui-model" }
 
 # The design system: palette, tokens, type roles, motion, fonts, icons and
 # the brand mark. A leaf of the frontend; strata.toml pins it to the
@@ -102,13 +104,6 @@ color-eyre = "0.6"
 # pairs without calling `std::env::set_var`, which is `unsafe` under edition
 # 2024 in a crate that forbids unsafe code.
 dotenvy = { version = "0.15.7", optional = true }
-
-# The Smart Playlist editor's date picker hands a `chrono::NaiveDateTime` in
-# and out (`nsh_base`'s `DatePicker` value type), so the rule editor's
-# conversion has to name the same type. The workspace already resolves chrono
-# through nsh; this edge only makes the type nameable here, with the same
-# minimal feature set nsh declares so nothing extra is compiled in.
-chrono = { version = "0.4", default-features = false, features = ["std"] }
 
 
 # The platform backend, one per desktop OS. The feature list lives in the

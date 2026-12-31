@@ -16,7 +16,7 @@ use riff_backend::domain::messages::ShellKey;
 
 use crate::bridge::state::UiState;
 use crate::bridge::toasts::Toast;
-use crate::i18n::tr;
+use riff_gui_model::i18n::tr;
 use riff_gui_theme::Palette;
 use riff_gui_theme::icons::{Icon, icon};
 use riff_gui_theme::motion::{MotionArrival, MotionWash, toast_entrance};
@@ -193,15 +193,15 @@ mod tests {
             severity_icon(NoticeSeverity::Error)
         );
         assert_eq!(
-            crate::i18n::tr_in("en", severity_word(NoticeSeverity::Success), &[]),
+            riff_gui_model::i18n::tr_in("en", severity_word(NoticeSeverity::Success), &[]),
             "Success"
         );
         assert_eq!(
-            crate::i18n::tr_in("en", severity_word(NoticeSeverity::Warning), &[]),
+            riff_gui_model::i18n::tr_in("en", severity_word(NoticeSeverity::Warning), &[]),
             "Warning"
         );
         assert_eq!(
-            crate::i18n::tr_in("en", severity_word(NoticeSeverity::Error), &[]),
+            riff_gui_model::i18n::tr_in("en", severity_word(NoticeSeverity::Error), &[]),
             "Error"
         );
     }

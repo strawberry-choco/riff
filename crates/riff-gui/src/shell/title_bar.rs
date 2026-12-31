@@ -21,7 +21,7 @@ use riff_backend::domain::messages::ShellKey;
 use crate::APP_NAME;
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
-use crate::i18n::tr;
+use riff_gui_model::i18n::tr;
 use riff_gui_theme::Palette;
 use riff_gui_theme::brand::MARK_SVG;
 use riff_gui_theme::icons::{Icon, icon};

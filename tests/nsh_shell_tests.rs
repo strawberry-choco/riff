@@ -371,13 +371,15 @@ fn probe_full(
         .child(text(move || stored_language_line.get()).test_id("store-language"))
         .child(
             text(|| {
-                riff_gui::i18n::tr(riff_backend::domain::messages::ModelKey::SettingsPageLanguage)
+                riff_gui_model::i18n::tr(
+                    riff_backend::domain::messages::ModelKey::SettingsPageLanguage,
+                )
             })
             .test_id("language-probe"),
         )
         .child(
             text(|| {
-                riff_gui::i18n::tr_plural(
+                riff_gui_model::i18n::tr_plural(
                     riff_backend::domain::messages::CommonKey::TrackCount,
                     2,
                     &[],

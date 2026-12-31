@@ -19,7 +19,7 @@ use riff_backend::app::events::{NoticePayload, NoticeSeverity, NoticeSource};
 use riff_backend::domain::messages::{CommonKey, Key, Message};
 
 use crate::bridge::state::UiState;
-use crate::i18n::{tr, tr_args, tr_plural};
+use riff_gui_model::i18n::{tr, tr_args, tr_plural};
 use riff_gui_theme::tokens;
 
 /// One card's data. Both text fields are rendered in the active locale at
@@ -194,7 +194,7 @@ pub(crate) fn notice_parts_in(
 /// The one-line sentence the dev status readout shows for a typed notice.
 pub fn notice_text(notice: &NoticePayload) -> String {
     match notice {
-        NoticePayload::PlaybackError { message, .. } => crate::i18n::error_text(message),
+        NoticePayload::PlaybackError { message, .. } => riff_gui_model::i18n::error_text(message),
         NoticePayload::Keyed { message, .. } => message_text(message),
     }
 }
@@ -371,13 +371,16 @@ impl ToastEvent {
     #[cfg(test)]
     pub(crate) fn rendered_in(&self, locale: &str) -> RenderedOutcome {
         RenderedOutcome {
-            title: crate::i18n::tr_in(locale, self.title, &[]),
+            title: riff_gui_model::i18n::tr_in(locale, self.title, &[]),
             body: match &self.body {
                 ToastBody::Message(message) => match message.count {
-                    Some(count) => {
-                        crate::i18n::tr_plural_in(locale, message.key, count, &message.args)
-                    }
-                    None => crate::i18n::tr_in(locale, message.key, &message.args),
+                    Some(count) => riff_gui_model::i18n::tr_plural_in(
+                        locale,
+                        message.key,
+                        count,
+                        &message.args,
+                    ),
+                    None => riff_gui_model::i18n::tr_in(locale, message.key, &message.args),
                 },
                 ToastBody::Detail(detail) => detail.clone(),
             },
@@ -439,7 +442,7 @@ mod tests {
             (NoticeSource::Fingerprint, "Fingerprint"),
         ] {
             assert_eq!(
-                crate::i18n::tr_in("en", source_title_key(source), &[]),
+                riff_gui_model::i18n::tr_in("en", source_title_key(source), &[]),
                 title
             );
         }

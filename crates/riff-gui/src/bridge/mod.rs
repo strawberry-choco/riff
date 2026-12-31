@@ -10,7 +10,7 @@
 //! - [`pump`] — the poller and its per-tick comparison contract.
 //! - [`runtime`] — the `UiModel` the engine thread owns.
 //! - [`state`] — the `UiState` signals.
-//! - [`crate::model`] — the view vocabulary and the projection reads.
+//! - [`riff_gui_model`] — the view vocabulary and the projection reads.
 //!
 //! Everything here runs on the engine thread: nsh signals are `!Send` (P0
 //! correction 9), so the model is engine-thread-only by construction.

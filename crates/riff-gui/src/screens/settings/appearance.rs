@@ -8,8 +8,8 @@ use riff_backend::domain::messages::SettingsKey;
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
-use crate::i18n::tr;
-use crate::model::{
+use riff_gui_model::i18n::tr;
+use riff_gui_model::{
     APPEARANCE_MODES, AppearanceMode, appearance_id, appearance_label, appearance_palette,
 };
 use riff_gui_theme::motion::MotionWash;

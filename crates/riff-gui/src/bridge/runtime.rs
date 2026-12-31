@@ -20,7 +20,7 @@ use crate::bridge::covers::CoverCache;
 use crate::bridge::fidelity::{FidelityAnalysisQueue, FidelityVisuals};
 use crate::bridge::pump::PumpCache;
 use crate::bridge::state::UiState;
-use crate::model::{
+use riff_gui_model::{
     CoverViews, LeftTab, ListWindow, OpenedList, PlaylistRow, RightTab, ScrollMemory,
     SmartListSelection,
 };
@@ -70,8 +70,8 @@ pub struct UiModel {
     /// The list the stage currently shows, written by the sidebar's selection
     /// handler (and cleared by every other navigation) so the pump can refresh
     /// its detail without reading the nav signal. One slot, because one list
-    /// stands open (see [`crate::model::OpenedList`]).
-    pub(crate) open: Option<crate::model::OpenedList>,
+    /// stands open (see [`riff_gui_model::OpenedList`]).
+    pub(crate) open: Option<riff_gui_model::OpenedList>,
 }
 
 impl UiModel {
@@ -90,7 +90,7 @@ impl UiModel {
         state.appearance.set(appearance);
         state
             .palette
-            .set(crate::model::appearance_palette(appearance));
+            .set(riff_gui_model::appearance_palette(appearance));
         state
             .left_tool_order
             .set(LeftTab::normalize_order(&flags.left_tool_order));
@@ -101,9 +101,9 @@ impl UiModel {
             .right_tab
             .set(RightTab::from_id(&flags.right_tool_active).unwrap_or_default());
         state.properties_open.set(flags.properties_open);
-        crate::i18n::apply_language(
+        riff_gui_model::i18n::apply_language(
             &flags.language,
-            crate::model::appearance_variant(appearance),
+            riff_gui_model::appearance_variant(appearance),
         );
 
         // An active tab resolves its stage selection before the first paint,
@@ -151,7 +151,7 @@ impl UiModel {
                     library.browse_mode = BrowseMode::Library;
                     library.reset_browser_path();
                     nav.open.clone_from(&opened);
-                    crate::model::mirror_view_fields(&library, &mut nav);
+                    riff_gui_model::mirror_view_fields(&library, &mut nav);
                     nav
                 };
                 state.nav.set(nav);
@@ -162,7 +162,7 @@ impl UiModel {
                 nav = {
                     let mut library = rt.library.lock_or_recover();
                     library.view_mode = ViewMode::Settings;
-                    crate::model::mirror_view_fields(&library, &mut nav);
+                    riff_gui_model::mirror_view_fields(&library, &mut nav);
                     nav
                 };
                 state.nav.set(nav);
@@ -214,7 +214,7 @@ pub(crate) fn set_view_mode(model: Stored<UiModel>, state: UiState, mode: ViewMo
     model.with(|m| {
         let mut library = m.rt.library.lock_or_recover();
         library.view_mode = mode;
-        crate::model::mirror_view_fields(&library, &mut view);
+        riff_gui_model::mirror_view_fields(&library, &mut view);
     });
     nav.set(view);
     if mode == ViewMode::Library && state.left_tab.get_untracked() == LeftTab::Duplicates {

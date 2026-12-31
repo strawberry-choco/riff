@@ -9,7 +9,7 @@ use riff_backend::domain::messages::SettingsKey;
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
-use crate::i18n::{Language, apply_language, language_locale, languages, tr};
+use riff_gui_model::i18n::{Language, apply_language, language_locale, languages, tr};
 use riff_gui_theme::motion::MotionWash;
 use riff_gui_theme::ring::tab_ring;
 use riff_gui_theme::tokens;
@@ -55,7 +55,7 @@ fn choose(model: Stored<UiModel>, state: UiState, tag: &str) {
         .update(|revision| *revision = revision.wrapping_add(1));
     apply_language(
         tag,
-        crate::model::appearance_variant(state.appearance.get_untracked()),
+        riff_gui_model::appearance_variant(state.appearance.get_untracked()),
     );
 }
 

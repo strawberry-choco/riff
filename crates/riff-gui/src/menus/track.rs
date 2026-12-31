@@ -22,9 +22,9 @@ use riff_backend::domain::{PlaylistId, TrackId};
 
 use crate::bridge::UiModel;
 use crate::bridge::rows::select_track;
-use crate::i18n::{error_text, tr};
-use crate::model::TagEditTarget;
 use crate::shell::shortcuts::{ADD_TO_QUEUE, PLAY, PLAY_NEXT, QUEUE_PLAY, REMOVE, Shortcut};
+use riff_gui_model::TagEditTarget;
+use riff_gui_model::i18n::{error_text, tr};
 
 use super::{add_to_playlist_items, playlist_choices};
 

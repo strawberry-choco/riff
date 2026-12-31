@@ -85,7 +85,7 @@ fn main() -> std::process::ExitCode {
         platform::AppSource::Rust(
             platform::Root::of::<riff_gui::App>()
                 .tokens(riff_gui_theme::theme_tokens())
-                .translations(riff_gui::translations()),
+                .translations(riff_gui_model::i18n::translations()),
         ),
         platform::AppOptions {
             title: riff_gui::APP_NAME.to_owned(),

@@ -13,9 +13,9 @@ use std::path::PathBuf;
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
-use crate::i18n::{tr, tr_args, tr_plural};
 use crate::screens::library::flagged::format_count;
 use riff_gui_components::button::{self, Density, Weight};
+use riff_gui_model::i18n::{tr, tr_args, tr_plural};
 use riff_gui_theme::tokens;
 use riff_gui_theme::type_roles::TypeRole;
 

@@ -141,7 +141,7 @@ pub fn windowed_root<C: Component>() -> nsh_core::element::Root
 where
     C::Props: Default,
 {
-    nsh_testing::windowed_root::<C>().translations(riff_gui::translations())
+    nsh_testing::windowed_root::<C>().translations(riff_gui_model::i18n::translations())
 }
 
 /// A probe button that shows its `test_id` as its label and runs `on_press`.

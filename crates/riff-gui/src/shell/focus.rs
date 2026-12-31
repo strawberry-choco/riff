@@ -11,7 +11,7 @@
 use riff_backend::app::state::{BrowseMode, ViewMode};
 
 use crate::bridge::state::UiState;
-use crate::model::{LeftTab, NavView, OpenedList, RightTab, stage_plan_parts};
+use riff_gui_model::{LeftTab, NavView, OpenedList, RightTab, stage_plan_parts};
 
 use super::sidebar;
 
@@ -122,7 +122,7 @@ pub(crate) struct Shape {
     /// The right rail's tab count; Properties and Fidelity are always there.
     pub right_rail_tabs: usize,
     /// Row count per stage column, indexed by the
-    /// [`crate::model::stage_plan_parts`] position the column is drawn in
+    /// [`riff_gui_model::stage_plan_parts`] position the column is drawn in
     /// (0 = leftmost). A single-listing stage — the flat list, an album's
     /// Tracks — is column 0. Empty = no stage segment. A column with zero
     /// rows stays in the vector (the plan still has it) but is skipped by

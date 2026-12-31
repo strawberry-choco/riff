@@ -14,7 +14,7 @@ use nsh_engine::EngineConfig;
 use nsh_testing::Headless;
 use riff_backend::app::views::DuplicateCoverage;
 use riff_backend::domain::messages::{CommonKey, DetailMessage, LibraryKey, SettingsKey, SmartKey};
-use riff_gui::i18n::{error_text, tr, tr_args, tr_plural};
+use riff_gui_model::i18n::{error_text, tr, tr_args, tr_plural};
 
 /// The locale probe: one plain sentence (the About page's version label),
 /// the counted scan body in four categories, and a button that switches the

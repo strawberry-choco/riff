@@ -21,8 +21,8 @@ use riff_backend::domain::messages::ShellKey;
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
-use crate::i18n::tr;
-use crate::model::{LeftTab, LibraryMemory, OpenedList, SmartListSelection};
+use riff_gui_model::i18n::tr;
+use riff_gui_model::{LeftTab, LibraryMemory, OpenedList, SmartListSelection};
 use riff_gui_theme::Palette;
 use riff_gui_theme::icons::{Icon, icon};
 use riff_gui_theme::motion::MotionWash;
@@ -559,7 +559,7 @@ fn restore_tab(model: Stored<UiModel>, state: UiState, tab: LeftTab) {
                 library.browser_path.clone_from(&memory.browser_path);
                 m.open = None;
                 nav.open = None;
-                crate::model::mirror_view_fields(&library, &mut nav);
+                riff_gui_model::mirror_view_fields(&library, &mut nav);
                 nav
             });
             nav_signal.set(nav);
@@ -582,7 +582,7 @@ fn restore_tab(model: Stored<UiModel>, state: UiState, tab: LeftTab) {
                 library.view_mode = ViewMode::Library;
                 m.open = None;
                 nav.open = None;
-                crate::model::mirror_view_fields(&library, &mut nav);
+                riff_gui_model::mirror_view_fields(&library, &mut nav);
                 nav
             });
             nav_signal.set(nav);
@@ -596,7 +596,7 @@ fn restore_tab(model: Stored<UiModel>, state: UiState, tab: LeftTab) {
                 library.view_mode = ViewMode::Library;
                 m.open = None;
                 nav.open = None;
-                crate::model::mirror_view_fields(&library, &mut nav);
+                riff_gui_model::mirror_view_fields(&library, &mut nav);
                 nav
             });
             nav_signal.set(nav);
@@ -607,7 +607,7 @@ fn restore_tab(model: Stored<UiModel>, state: UiState, tab: LeftTab) {
             nav = model.with(|m| {
                 let mut library = m.rt.library.lock_or_recover();
                 library.view_mode = ViewMode::Settings;
-                crate::model::mirror_view_fields(&library, &mut nav);
+                riff_gui_model::mirror_view_fields(&library, &mut nav);
                 nav
             });
             nav_signal.set(nav);
@@ -657,7 +657,7 @@ pub(crate) fn leave_settings(model: Stored<UiModel>, state: UiState) {
 pub(crate) fn open_settings(
     model: Stored<UiModel>,
     state: UiState,
-    page: Option<crate::model::SettingsPage>,
+    page: Option<riff_gui_model::SettingsPage>,
 ) -> bool {
     let current = state.left_tab.get_untracked();
     if current != LeftTab::Settings && guard_dirty_drafts(state) {
@@ -681,7 +681,7 @@ pub(crate) fn open_settings(
     nav = model.with(|m| {
         let mut library = m.rt.library.lock_or_recover();
         library.view_mode = ViewMode::Settings;
-        crate::model::mirror_view_fields(&library, &mut nav);
+        riff_gui_model::mirror_view_fields(&library, &mut nav);
         nav
     });
     nav_signal.set(nav);
@@ -734,7 +734,7 @@ pub(crate) fn write_open(model: Stored<UiModel>, state: UiState, open: Option<Op
         library.reset_browser_path();
         m.open = open.clone();
         nav.open = open;
-        crate::model::mirror_view_fields(&library, &mut nav);
+        riff_gui_model::mirror_view_fields(&library, &mut nav);
         nav
     });
     nav_signal.set(nav);

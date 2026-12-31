@@ -4163,7 +4163,6 @@ dependencies = [
 name = "riff-gui"
 version = "0.3.0"
 dependencies = [
- "chrono",
  "color-eyre",
  "dotenvy",
  "nsh-base",
@@ -4175,8 +4174,8 @@ dependencies = [
  "riff-backend",
  "riff-cli",
  "riff-gui-components",
+ "riff-gui-model",
  "riff-gui-theme",
- "riff-i18n",
  "tracing",
  "tracing-subscriber",
 ]
@@ -4188,6 +4187,17 @@ dependencies = [
  "nsh-core",
  "riff-gui-theme",
  "riff-persistence",
+]
+
+[[package]]
+name = "riff-gui-model"
+version = "0.3.0"
+dependencies = [
+ "chrono",
+ "nsh-core",
+ "riff-backend",
+ "riff-gui-theme",
+ "riff-i18n",
 ]
 
 [[package]]
@@ -4288,6 +4298,7 @@ dependencies = [
  "riff-backend",
  "riff-gui",
  "riff-gui-components",
+ "riff-gui-model",
  "riff-gui-theme",
  "riff-infra",
  "riff-library",

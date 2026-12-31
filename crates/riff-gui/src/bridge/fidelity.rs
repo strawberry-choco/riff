@@ -23,7 +23,7 @@ use std::sync::Arc;
 
 use crate::bridge::runtime::UiModel;
 use crate::bridge::state::{FidelityAnalysisView, FidelityInspectView, UiState};
-use crate::model::RightTab;
+use riff_gui_model::RightTab;
 use riff_gui_theme::Palette;
 use riff_gui_theme::palette::spectrogram_ramp;
 
@@ -827,7 +827,7 @@ mod tests {
             let error = FidelityScene::from_inspection(id.clone(), case, &palette)
                 .err()
                 .unwrap_or_else(|| panic!("{name} must be rejected"));
-            let rendered = crate::i18n::tr_in("en", error.key, &error.args);
+            let rendered = riff_gui_model::i18n::tr_in("en", error.key, &error.args);
             assert!(
                 rendered.contains(expected),
                 "{name}: expected {expected:?} in {rendered:?}"
@@ -966,7 +966,7 @@ mod tests {
 
     #[test]
     fn the_pixels_never_enter_the_cover_cache() {
-        let covers = crate::model::CoverViews::default();
+        let covers = riff_gui_model::CoverViews::default();
         assert_eq!(covers.len(), 0);
         assert_eq!(covers.bytes(), 0);
         let mut visuals = FidelityVisuals::default();

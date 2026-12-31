@@ -13,8 +13,8 @@ use riff_backend::app::MutexExt;
 use riff_backend::domain::messages::MenusKey;
 
 use crate::bridge::UiModel;
-use crate::i18n::tr;
 use crate::platform::window_state;
+use riff_gui_model::i18n::tr;
 use riff_gui_theme::brand::MARK_SVG;
 
 /// Install the tray. Off desktops `set_tray` is a no-op.

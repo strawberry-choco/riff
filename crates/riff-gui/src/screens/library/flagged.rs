@@ -24,11 +24,11 @@ use crate::bridge::UiModel;
 use crate::bridge::rows::{row_of, track_row_of};
 use crate::bridge::state::UiState;
 use crate::components::loading;
-use crate::i18n::{tr, tr_args, tr_plural};
 use crate::shell::Focus;
 use riff_gui_components::button::{self, Density, Weight};
 use riff_gui_components::empty_state;
 use riff_gui_components::track_row::{RowMode, TrackRowView};
+use riff_gui_model::i18n::{tr, tr_args, tr_plural};
 use riff_gui_theme::Palette;
 use riff_gui_theme::icons::Icon;
 use riff_gui_theme::tokens;
@@ -342,7 +342,8 @@ pub fn screen(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl Into
             let _ = state.library_revision.get();
             let _ = state.fidelity_revision.get();
             let _ = state.flagged_revision.get();
-            let view = model.with(|m| crate::model::refresh_flagged_view(&mut m.rt.session_views));
+            let view =
+                model.with(|m| riff_gui_model::refresh_flagged_view(&mut m.rt.session_views));
             if state.flagged.get_untracked() != view {
                 state.flagged.set(view);
             }

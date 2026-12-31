@@ -14,7 +14,7 @@
 //! falls back to the seam's own read. Covers ride their own, narrower window
 //! over the same rows — the viewport plus its lookback and
 //! [`COVER_LOOKAHEAD`] — because the View half holding them is bounded
-//! ([`crate::model::COVER_VIEWS_CAP`]) and evicts in insertion order: asking
+//! ([`riff_gui_model::COVER_VIEWS_CAP`]) and evicts in insertion order: asking
 //! it for more covers than it can hold makes it push out the covers the
 //! viewport is showing, and the tiles flicker between art and placeholder as
 //! the list scrolls. The arrivals land through the covers revision signal.
@@ -28,10 +28,10 @@ use crate::bridge::UiModel;
 use crate::bridge::rows::{row_of, track_row_of};
 use crate::bridge::state::UiState;
 use crate::components::loading;
-use crate::model::StageKind;
 use crate::screens::library::search;
 use crate::shell::Focus;
 use riff_gui_components::track_row::{RowMode, TrackRowView};
+use riff_gui_model::StageKind;
 use riff_gui_theme::icons::Icon;
 use riff_gui_theme::tokens;
 
@@ -48,7 +48,7 @@ pub const PREFETCH_LOOKAHEAD: usize = 250;
 ///
 /// Far shorter than [`PREFETCH_LOOKAHEAD`] on purpose. A prefetched row costs
 /// only its `Arc`, while a cover lives in the View half only until
-/// [`crate::model::COVER_VIEWS_CAP`] pushes it out, and the View half evicts
+/// [`riff_gui_model::COVER_VIEWS_CAP`] pushes it out, and the View half evicts
 /// in insertion order. An ask window wider than that cap therefore makes each
 /// report re-ask the covers the viewport is showing — its own arrivals have
 /// already evicted them — so the tiles flip between art and placeholder while
@@ -378,7 +378,7 @@ fn want_covers(model: &mut UiModel, start: usize, end: usize) {
             model.rt.covers.as_ref(),
             track.id.clone(),
             track.file_path.clone(),
-            crate::model::COVER_THUMB,
+            riff_gui_model::COVER_THUMB,
         ) {}
     }
 }
@@ -505,12 +505,12 @@ mod tests {
             "the cover window [{start}, {end}] lies inside the row window [{row_start}, {row_end}]"
         );
         let key = |index: usize| {
-            crate::model::cover_cache_key(
+            riff_gui_model::cover_cache_key(
                 &format!("/music/{index:05}.wav"),
-                crate::model::COVER_THUMB,
+                riff_gui_model::COVER_THUMB,
             )
         };
-        let mut views = crate::model::CoverViews::default();
+        let mut views = riff_gui_model::CoverViews::default();
         for index in start..=end {
             views.insert(
                 key(index),

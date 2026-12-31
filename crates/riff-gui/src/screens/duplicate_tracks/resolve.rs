@@ -14,8 +14,8 @@ use std::sync::Arc;
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
-use crate::i18n::{tr, tr_args};
 use crate::screens::duplicate_tracks::{refresh_projection, selection};
+use riff_gui_model::i18n::{tr, tr_args};
 
 /// The sorted pair set one group's "not a duplicate" decision records. The
 /// store's CHECK requires the first path to sort before the second.

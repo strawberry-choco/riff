@@ -24,7 +24,7 @@ use nsh_core::prelude::*;
 use riff_backend::domain::messages::ShellKey;
 
 use crate::bridge::state::UiState;
-use crate::i18n::{tr, tr_args};
+use riff_gui_model::i18n::{tr, tr_args};
 use riff_gui_theme::Palette;
 use riff_gui_theme::tokens;
 use riff_gui_theme::type_roles::TypeRole;

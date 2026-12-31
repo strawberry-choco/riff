@@ -18,7 +18,7 @@ use crate::bridge::state::UiState;
 use crate::shell::{Focus, Slot};
 
 /// The row's cursor slot: its listing's stage column (the
-/// [`crate::model::stage_plan_parts`] index the listing is drawn in) and the
+/// [`riff_gui_model::stage_plan_parts`] index the listing is drawn in) and the
 /// row's index in that listing. The flat and album-listing stages are the
 /// plan's single column, 0; a browse plan's Tracks column carries its own
 /// index.
@@ -92,7 +92,7 @@ pub fn row_of(
             selection: state.selection,
             mode,
             playlist,
-            cover_requested: crate::model::COVER_THUMB,
+            cover_requested: riff_gui_model::COVER_THUMB,
         },
         facts,
         move |id: &TrackId| {

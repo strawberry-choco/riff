@@ -17,12 +17,12 @@ use std::sync::Arc;
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
-use crate::i18n::{tr, tr_args};
-use crate::model::COVER_HERO;
-use crate::model::render_text_or_key;
 use crate::shell::Focus;
 use crate::shell::player_bar::seek_slider;
 use riff_gui_components::empty_state;
+use riff_gui_model::COVER_HERO;
+use riff_gui_model::i18n::{tr, tr_args};
+use riff_gui_model::render_text_or_key;
 use riff_gui_theme::icons::{Icon, icon};
 use riff_gui_theme::motion::MotionWash;
 use riff_gui_theme::tokens;
@@ -145,7 +145,7 @@ fn body(model: Stored<UiModel>, state: UiState) -> AnyElement {
                 .child(riff_gui_components::cover::tile(
                     state.palette,
                     move || cover_id.clone(),
-                    crate::model::COVER_HERO,
+                    riff_gui_model::COVER_HERO,
                     crate::bridge::covers::cover_lookup(model, state.covers),
                 )),
         )

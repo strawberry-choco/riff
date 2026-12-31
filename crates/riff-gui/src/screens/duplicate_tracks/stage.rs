@@ -11,13 +11,13 @@ use std::sync::Arc;
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
-use crate::i18n::{tr, tr_args, tr_plural};
-use crate::model::display_path;
 use crate::screens::duplicate_tracks::{pass, resolve, selected_group, selection};
 use crate::shell::{Focus, reveal_focused_row};
 use riff_gui_components::button::{self, Density, Weight};
 use riff_gui_components::empty_state;
 use riff_gui_components::track_row::text_tooltip;
+use riff_gui_model::display_path;
+use riff_gui_model::i18n::{tr, tr_args, tr_plural};
 use riff_gui_theme::icons::{Icon, icon};
 use riff_gui_theme::motion::MotionWash;
 use riff_gui_theme::tokens;

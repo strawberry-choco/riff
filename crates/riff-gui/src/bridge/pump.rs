@@ -52,8 +52,8 @@ use crate::bridge::fidelity::{FidelityAnalysisQueue, FidelityVisuals};
 use crate::bridge::runtime::UiModel;
 use crate::bridge::state::{FidelityAnalysisView, FidelityInspectView, RelocationPending, UiState};
 use crate::bridge::toasts::{ToastBody, ToastEvent};
-use crate::i18n::{tr, tr_args, tr_plural};
-use crate::model::{
+use riff_gui_model::i18n::{tr, tr_args, tr_plural};
+use riff_gui_model::{
     CoverViews, DuplicateView, EntityView, LeftTab, ListWindow, PlaybackView, PlaylistRow,
     SettingsSnapshot, SidebarView, StageKind, StageRows, TagEditTarget, album_rows, entity_rows,
     stage_plan_parts,
@@ -90,19 +90,19 @@ struct TickOutcome {
     list_revision: Option<u64>,
     columns: Option<Arc<[StageRows]>>,
     stage_plan: Option<Arc<[StageKind]>>,
-    flagged_view: Option<crate::model::FlaggedView>,
+    flagged_view: Option<riff_gui_model::FlaggedView>,
     folder_roots: Option<Arc<[PathBuf]>>,
-    custom_lists: Option<Arc<[crate::model::CustomListRow]>>,
+    custom_lists: Option<Arc<[riff_gui_model::CustomListRow]>>,
     #[allow(clippy::option_option)]
     // Some(None) clears the signal when the open list goes; None keeps it.
-    playlist_detail: Option<Option<crate::model::PlaylistDetail>>,
+    playlist_detail: Option<Option<riff_gui_model::PlaylistDetail>>,
     #[allow(clippy::option_option)]
-    smart_list_detail: Option<Option<crate::model::SmartListDetail>>,
+    smart_list_detail: Option<Option<riff_gui_model::SmartListDetail>>,
     custom_list_total: Option<usize>,
-    library_paths: Option<Arc<[crate::model::LibraryPathView]>>,
+    library_paths: Option<Arc<[riff_gui_model::LibraryPathView]>>,
     #[allow(clippy::option_option)]
     /// Some(Some(view)) opens/replaces the relocation band, Some(None) closes it.
-    relocation_preview: Option<Option<crate::model::RelocationDraftView>>,
+    relocation_preview: Option<Option<riff_gui_model::RelocationDraftView>>,
     #[allow(clippy::option_option)]
     /// Some(Some(pending)) sets the in-flight marker, Some(None) clears it.
     relocation_pending: Option<Option<RelocationPending>>,
@@ -199,9 +199,9 @@ pub(crate) struct PumpCache {
     entity_rows: Vec<(StageKind, Arc<[EntityView]>)>,
     /// The custom smart lists last read, as the id/name pairs the sidebar
     /// and editor paint.
-    custom_lists: Option<Vec<crate::model::CustomListRow>>,
+    custom_lists: Option<Vec<riff_gui_model::CustomListRow>>,
     /// The list whose detail the last build served.
-    open: Option<crate::model::OpenedList>,
+    open: Option<riff_gui_model::OpenedList>,
     /// The custom list's live total.
     custom_total: usize,
     /// The Library session's listing sort the last tick saw.
@@ -230,7 +230,7 @@ pub(crate) struct PumpCache {
     duplicate_scope: Option<DuplicateScope>,
     duplicate_scope_counts: Option<Arc<[(PathBuf, usize)]>>,
     /// The Flagged review's header facts the last tick read and served.
-    flagged: Option<crate::model::FlaggedView>,
+    flagged: Option<riff_gui_model::FlaggedView>,
     /// The tag edit batch the last tick drained.
     pub(crate) tag: TagBatch,
 }
@@ -401,7 +401,7 @@ pub fn install(model: Stored<UiModel>) {
         let flagged_active = sigs.left_tab.get_untracked() == LeftTab::Flagged;
         let settings_library = sigs.left_tab.get_untracked() == LeftTab::Settings
             && sigs.nav.get_untracked().view_mode == ViewMode::Settings
-            && sigs.settings_page.get_untracked() == crate::model::SettingsPage::Library;
+            && sigs.settings_page.get_untracked() == riff_gui_model::SettingsPage::Library;
         let outcome = model.with(|m| {
             let open = m.open.clone();
             tick(TickInputs {
@@ -708,7 +708,7 @@ struct TickInputs<'a> {
     fidelity_pending: &'a mut FidelityAnalysisQueue,
     list_window: &'a mut ListWindow,
     album_rows_out: &'a mut Vec<Arc<riff_backend::domain::Track>>,
-    open: Option<&'a crate::model::OpenedList>,
+    open: Option<&'a riff_gui_model::OpenedList>,
     duplicate: DuplicateRead,
     /// Whether a surface that shows the Flagged review is visible; only
     /// that surface pays for the coverage read.
@@ -933,7 +933,7 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
                 );
                 if matches_pending {
                     outcome.relocation_preview =
-                        Some(Some(crate::model::RelocationDraftView::new(draft)));
+                        Some(Some(riff_gui_model::RelocationDraftView::new(draft)));
                     outcome.relocation_pending = Some(None);
                     outcome.clear_locate = true;
                 }
@@ -957,7 +957,7 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
                     outcome.relocation_preview = Some(None);
                     outcome.relocation_pending = Some(None);
                     outcome.clear_locate = true;
-                    outcome.settings_status = Some(crate::model::relocation_error_text(&error));
+                    outcome.settings_status = Some(riff_gui_model::relocation_error_text(&error));
                 }
             }
             RelocationOutcome::Confirmed { draft, result: _ } => {
@@ -976,8 +976,8 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
                 let pending = state.library_relocation_pending.get_untracked();
                 if matches!(pending, Some(RelocationPending::Confirm)) {
                     outcome.relocation_preview = Some(Some(
-                        crate::model::RelocationDraftView::new(draft)
-                            .with_error(crate::model::relocation_error_text(&error)),
+                        riff_gui_model::RelocationDraftView::new(draft)
+                            .with_error(riff_gui_model::relocation_error_text(&error)),
                     ));
                     outcome.relocation_pending = Some(None);
                 }
@@ -1014,7 +1014,7 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
     let plan;
     let entity_desc;
     let mut stage_query: Option<String> = None;
-    let mut path_views: Option<Arc<[crate::model::LibraryPathView]>> = None;
+    let mut path_views: Option<Arc<[riff_gui_model::LibraryPathView]>> = None;
     let roots_moved;
     {
         let library = rt.library.lock_or_recover();
@@ -1041,7 +1041,10 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
                         let readiness = if record.forgotten {
                             tr_args(CommonKey::PathForgotten, &[("label", record.label.clone())])
                         } else {
-                            crate::model::LibraryPathView::availability_line(&record.label, &status)
+                            riff_gui_model::LibraryPathView::availability_line(
+                                &record.label,
+                                &status,
+                            )
                         };
                         let observed_identity =
                             library.library_paths.observed_volume(path).map(|volume| {
@@ -1051,8 +1054,8 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
                                     volume.identity.value
                                 )
                             });
-                        let path_policy = crate::model::policy_phrase(record.path_policy);
-                        crate::model::LibraryPathView {
+                        let path_policy = riff_gui_model::policy_phrase(record.path_policy);
+                        riff_gui_model::LibraryPathView {
                             id: record.id.clone(),
                             label: record.label.clone(),
                             kind: record.kind,
@@ -1241,9 +1244,9 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
     if (sidebar_dirty || cache.custom_lists.is_none())
         && let Ok(lists) = rt.session_views.try_custom_smart_playlists()
     {
-        let rows: Vec<crate::model::CustomListRow> = lists
+        let rows: Vec<riff_gui_model::CustomListRow> = lists
             .into_iter()
-            .map(|list| crate::model::CustomListRow {
+            .map(|list| riff_gui_model::CustomListRow {
                 id: list.id,
                 name: list.name,
             })
@@ -1270,19 +1273,23 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
         || outcome.library_revision.is_some()
     {
         cache.open = open.cloned();
-        outcome.playlist_detail =
-            Some(match open.and_then(crate::model::OpenedList::as_playlist) {
-                Some(id) => crate::model::playlist_detail(&mut rt.session_views, id),
+        outcome.playlist_detail = Some(
+            match open.and_then(riff_gui_model::OpenedList::as_playlist) {
+                Some(id) => riff_gui_model::playlist_detail(&mut rt.session_views, id),
                 None => None,
-            });
+            },
+        );
         outcome.smart_list_detail = Some(
-            match open.and_then(crate::model::OpenedList::as_smart_list) {
-                Some(kind) => Some(crate::model::smart_list_detail(&mut rt.session_views, kind)),
+            match open.and_then(riff_gui_model::OpenedList::as_smart_list) {
+                Some(kind) => Some(riff_gui_model::smart_list_detail(
+                    &mut rt.session_views,
+                    kind,
+                )),
                 None => None,
             },
         );
         let total = open
-            .and_then(crate::model::OpenedList::as_custom_list)
+            .and_then(riff_gui_model::OpenedList::as_custom_list)
             .map_or(0, |id| {
                 rt.session_views
                     .custom_list_count(id, track_sort, None)
@@ -1541,7 +1548,7 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
     // counters'; the screen's revision bump is what makes a same-value
     // re-read visible to a binding that must rebuild anyway.
     if flagged_view {
-        let view = crate::model::refresh_flagged_view(&mut rt.session_views);
+        let view = riff_gui_model::refresh_flagged_view(&mut rt.session_views);
         if cache.flagged.as_ref() != Some(&view) {
             cache.flagged = Some(view.clone());
             outcome.flagged_view = Some(view);
@@ -1731,7 +1738,7 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
                     cache.tag.failures.push(format!(
                         "{}: {}",
                         path_label(path.as_ref()),
-                        crate::i18n::error_text(&message)
+                        riff_gui_model::i18n::error_text(&message)
                     ));
                 }
             }

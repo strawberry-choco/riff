@@ -20,8 +20,8 @@ use riff_backend::domain::messages::LibraryKey;
 
 use crate::bridge::UiModel;
 use crate::bridge::state::UiState;
-use crate::i18n::{tr, tr_args};
-use crate::model::LeftTab;
+use riff_gui_model::LeftTab;
+use riff_gui_model::i18n::{tr, tr_args};
 use riff_gui_theme::icons::Icon;
 
 /// A plain/filtered empty-state pair: the title and hint keys a listing shows
@@ -116,10 +116,10 @@ pub(crate) fn retarget(model: Stored<UiModel>, state: UiState) -> bool {
         crate::shell::sidebar::land_on_library(&mut library, true);
         m.open = None;
         nav.open = None;
-        crate::model::mirror_view_fields(&library, &mut nav);
+        riff_gui_model::mirror_view_fields(&library, &mut nav);
         nav
     });
-    let memory = crate::model::LibraryMemory::of(&nav);
+    let memory = riff_gui_model::LibraryMemory::of(&nav);
     nav_signal.set(nav);
     let previous = state.left_tab.get_untracked();
     let switched = previous != LeftTab::Library;

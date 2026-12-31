@@ -105,7 +105,8 @@ fn SortHeaderProbeApp() -> impl IntoElement {
 
 fn sort_header_desktop() -> EngineConfig {
     let mut config = EngineConfig::new(
-        nsh_testing::windowed_root::<SortHeaderProbeApp>().translations(riff_gui::translations()),
+        nsh_testing::windowed_root::<SortHeaderProbeApp>()
+            .translations(riff_gui_model::i18n::translations()),
     );
     config.environment.os = nsh_core::platform::Os::Windows;
     config.viewport = size(px(1280.0), px(800.0));

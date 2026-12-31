@@ -11,7 +11,7 @@
 //! (`CONTEXT.md`'s term, implemented as written, including the clause that
 //! it holds no picture). A decoded Cover is pixels on their way to the View;
 //! here the View is the nsh image cache: [`arrival_image`] wraps a decoded
-//! cover as an [`ImageSrc`] the caller files into its [`CoverMap`](crate::model::CoverMap), and nsh
+//! cover as an [`ImageSrc`] the caller files into its [`CoverMap`](riff_gui_model::CoverMap), and nsh
 //! caches the decoded image by source. The egui View half's texture LRU and
 //! byte budget have no direct port — nsh's image cache purges under memory
 //! pressure but carries no numeric bound (P0 corrections 10 and 24), so the
@@ -31,7 +31,7 @@ use riff_backend::app::cover_service::{Covers, lru_insert};
 use riff_backend::app::traits::{DecodedCover, RequestedSize};
 use riff_backend::domain::TrackId;
 
-use crate::model::{CoverCacheKey, cover_cache_key};
+use riff_gui_model::{CoverCacheKey, cover_cache_key};
 
 /// How many requests may be outstanding at once; the oldest ask is dropped
 /// LRU-style beyond this cap. Ported unchanged from the egui crate.

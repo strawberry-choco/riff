@@ -21,7 +21,7 @@ use riff_backend::domain::messages::{CommonKey, Message};
 
 use crate::bridge::UiModel;
 use crate::bridge::toasts::{ToastBody, ToastEvent};
-use crate::model::display_path;
+use riff_gui_model::display_path;
 
 /// A per-process counter gives each notice notification its own id, so a
 /// later notice never replaces an earlier one.

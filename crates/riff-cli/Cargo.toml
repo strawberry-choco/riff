@@ -1,0 +1,64 @@
+# riff-cli — the one-shot console front end of the `riff` binary, as a library
+# crate. No binary of its own: the workspace's one frontend binary is `riff`
+# in `riff-gui`, and it dispatches arguments here before any UI
+# initialisation.
+#
+# Membership criterion: the console front end only — the clap grammar, the
+# command tree (one module per noun), the report rendering and the
+# English-only keyed-sentence renderer. It names no nsh UI-stack crate, no
+# nsh platform crate, and no riff crate besides the backend and the compiled
+# translation dictionaries; `tests/fence_tests.rs` fails the build if the
+# manifest drifts.
+#
+# No `[profile.*]` table here. The workspace owns LTO, codegen-units and
+# strip; cargo ignores a member's profile table and warns about it.
+
+[package]
+name = "riff-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "The riff music player's one-shot console front end: the clap grammar, the command tree and the report rendering the `riff` binary dispatches to."
+publish = false
+
+[lib]
+name = "riff_cli"
+path = "src/lib.rs"
+
+[dependencies]
+# The backend edge: the command tree drives the Composition Root's runtime
+# and the Application Store's sessions. The single riff-* backend edge, no
+# feature set to choose between.
+riff-backend = { path = "../riff-backend" }
+
+# The compiled translation dictionaries: the keyed sentences the backend
+# hands a failure are rendered English-only through this crate's
+# `translations()` lookup, without an ambient UI locale.
+riff-i18n = { path = "../riff-i18n" }
+
+# The console front end's own parsing and report-rendering dependencies:
+# `clap` parses the noun-verb command tree, `serde_json` renders a command's
+# JSON report. They belong to this crate alone; the GUI crates name neither.
+clap = { version = "4", features = ["derive"] }
+serde_json = "1"
+
+# Mirrors the workspace lints (Cargo forbids mixing `workspace = true` with
+# crate overrides).
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+nursery = { level = "allow", priority = -1 }
+needless_pass_by_value = "allow"
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+must_use_candidate = "allow"
+
+[lints.rustdoc]
+private_intra_doc_links = "allow"

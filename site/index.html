@@ -74,10 +74,11 @@
         </div>
 
         <figure class="hero-shot">
-          <div class="shot-frame">
-            <img src="assets/screens/library.webp" srcset="assets/screens/library-640.webp 640w, assets/screens/library-960.webp 960w, assets/screens/library.webp 1280w" sizes="(max-width: 640px) calc(100vw - 40px), (max-width: 1120px) calc(100vw - 48px), 480px" width="1280" height="800" fetchpriority="high" decoding="async" alt="riff's Library view: the All Tracks listing with cover art and the Properties details pane.">
-          </div>
-          <figcaption>Demo collection · invented artists</figcaption>
+          <video class="hero-video" src="https://github.com/user-attachments/assets/255c9c7f-8b3a-495e-9ebb-6475b90b26a6" width="1280" height="800" autoplay muted loop playsinline poster="assets/screens/library.webp" preload="auto" aria-label="An introduction to riff: the library, search, playback, and playlists, all offline.">
+            <img src="assets/screens/library.webp" alt="riff's Library view: the All Tracks listing with cover art and the Properties details pane.">
+          </video>
+          <img class="hero-video-fallback" src="assets/screens/library.webp" srcset="assets/screens/library-640.webp 640w, assets/screens/library-960.webp 960w, assets/screens/library.webp 1280w" width="1280" height="800" alt="riff's Library view: the All Tracks listing with cover art and the Properties details pane.">
+          <figcaption>A tour of riff, 36 seconds. Audio muted.</figcaption>
         </figure>
       </section>
 
@@ -301,6 +302,42 @@
         var labels = document.querySelectorAll('.dl-os');
         for (var i = 0; i < labels.length; i++) labels[i].textContent = ' for ' + os;
       }
+
+      // Section spy for the tool rail. The rail's active row is the one lamp
+      // mark that moves; aria-current keeps it meaningful without colour.
+      var rows = Array.prototype.slice.call(document.querySelectorAll('.rail-row'));
+      // If the hosted intro fails to load (CORS, signed-URL expiry, hotlink
+      // blocks), reveal the static screenshot under the same frame so the
+      // hero never ships broken.
+      (function () {
+        var v = document.querySelector('.hero-video');
+        if (!v || !v.addEventListener) return;
+        var vImg = v.querySelector('img');
+        var fallback = v.parentElement.querySelector('.hero-video-fallback');
+        var onErr = function () {
+          if (v.classList.contains('error')) return;
+          v.classList.add('error');
+          v.style.display = 'none';
+          if (vImg) vImg.style.display = 'none';
+          if (fallback) fallback.style.display = 'block';
+        };
+        var clearErr = function () {
+          v.classList.remove('error');
+          v.style.display = '';
+          if (vImg) vImg.style.display = '';
+          if (fallback) fallback.style.display = '';
+        };
+        v.addEventListener('error', onErr);
+        // Some browsers fire `stalled` repeatedly but not `error` when the
+        // server refuses the fetch (403/404 are reported as `error` in
+        // most modern browsers, but the stalled path is common too).
+        v.addEventListener('stalled', function () {
+          // wait a beat; if it recovers, `loadeddata` below clears the flag.
+          setTimeout(onErr, 4000);
+        });
+        v.addEventListener('loadeddata', clearErr);
+        v.addEventListener('canplay', clearErr);
+      })();
 
       // Section spy for the tool rail. The rail's active row is the one lamp
       // mark that moves; aria-current keeps it meaningful without colour.

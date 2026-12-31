@@ -11,10 +11,10 @@ riff is a quiet, offline-first desktop collection manager for large local music 
 
 It is for people who treat their music as a collection: those with 100,000 tracks across several drives who want to know what they actually have, where the evidence says a file is not what it claims to be, what is duplicated, and what is out of order, without an app touching their audio files unless they ask.
 
-https://github.com/user-attachments/assets/a5ce0d1d-9e03-430f-8e3e-e789ed3ce1bf
+https://github.com/user-attachments/assets/255c9c7f-8b3a-495e-9ebb-6475b90b26a6
 
 <p align="center">
-  <em>riff in 37 seconds: the library, search, playback, and playlists, completely offline.</em>
+  <em>riff, one local record for everything on your drives, completely offline.</em>
 </p>
 
 ## Download and install

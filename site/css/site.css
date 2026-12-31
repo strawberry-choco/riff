@@ -361,6 +361,18 @@ figure {
   border-radius: var(--radius-md);
   background: var(--wall);
 }
+.hero-video {
+  display: block;
+  width: 100%;
+  height: auto;
+  object-fit: cover;
+}
+.hero-video-fallback {
+  display: none;
+}
+.hero-video.error ~ .hero-video-fallback {
+  display: block;
+}
 .shot-frame img {
   display: block;
   width: 100%;

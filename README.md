@@ -30,7 +30,7 @@ Download the file for your platform from [GitHub Releases](https://github.com/st
 | Linux, Flatpak | `riff-<tag>-linux-x86_64.flatpak` |
 | Windows, x86-64 | `riff-<tag>-windows-x86_64-setup.exe` |
 
-`<tag>` is the release tag, so every file name starts with `riff-` followed by that tag. To build from source instead, see [Building from source](#building-from-source).
+`<tag>` is the release tag, so every file name starts with `riff-` followed by that tag. Each release also uploads the same files under version-less alias names (`riff-macos-universal.dmg`, `riff-linux-x86_64.tar.gz`, `riff-windows-x86_64-setup.exe`, …), so `https://github.com/strawberry-choco/riff/releases/latest/download/<alias>` always downloads the latest release's file. To build from source instead, see [Building from source](#building-from-source).
 
 ### Windows
 

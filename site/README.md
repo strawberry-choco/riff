@@ -35,9 +35,13 @@ site/
   pricing, press or download figures — none exist.
 - **Specimen data is labelled.** The Fidelity Passport rows, duplicate group and Library
   Path names are synthetic demo data, marked as such in the page.
-- **Downloads** always link to `https://github.com/strawberry-choco/riff/releases/latest`
-  and the install-note anchors in the repository README. The download buttons append the
-  detected OS to their label on wider screens; the link target does not change.
+- **Downloads** point at `https://github.com/strawberry-choco/riff/releases/latest/download/riff-<platform>`,
+  the version-less alias the release workflow uploads beside every versioned file, so a
+  link follows whichever release GitHub marks latest. The download buttons ship the
+  Releases page as a fallback href; the inline script swaps in the detected OS's asset
+  when it recognises one, and the Download column of the platform table lists every
+  artifact directly for no-script and mobile cases. Install notes link to the anchors in
+  the repository README.
 - **URL and social card.** The site is published at
   `https://strawberry-choco.github.io/riff/`. `canonical`, `og:url`, `og:image`,
   `twitter:image`, `robots.txt` and `sitemap.xml` all use that URL. If a custom domain

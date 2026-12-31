@@ -44,7 +44,7 @@
     </a>
     <nav class="titlebar-nav" aria-label="Primary">
       <a class="quiet-link" href="https://github.com/strawberry-choco/riff" target="_blank" rel="noopener">GitHub <span aria-hidden="true">↗</span></a>
-      <a class="button button-primary button-small" href="https://github.com/strawberry-choco/riff/releases/latest" target="_blank" rel="noopener">Download<span class="dl-os"></span></a>
+      <a class="button button-primary button-small download-button" href="https://github.com/strawberry-choco/riff/releases/latest" target="_blank" rel="noopener">Download<span class="dl-os"></span></a>
     </nav>
   </header>
 
@@ -67,7 +67,7 @@
           <h1 id="hero-title">A quiet collection manager for the music you already own.</h1>
           <p class="lede">riff catalogs 100,000 to a million tracks across every drive you own — internal, external, a share on the NAS — into one local record. It never uploads anything, and it never touches a file unless you ask.</p>
           <div class="hero-actions">
-            <a class="button button-primary" href="https://github.com/strawberry-choco/riff/releases/latest" target="_blank" rel="noopener">Download<span class="dl-os"></span></a>
+            <a class="button button-primary download-button" href="https://github.com/strawberry-choco/riff/releases/latest" target="_blank" rel="noopener">Download<span class="dl-os"></span></a>
             <a class="text-link" href="https://github.com/strawberry-choco/riff#download-and-install" target="_blank" rel="noopener">Install notes <span aria-hidden="true">↗</span></a>
           </div>
           <p class="hero-meta">Free · Apache-2.0 · macOS, Windows, Linux</p>
@@ -222,27 +222,31 @@
         <div class="download-head">
           <h2 id="download-title">Take it for a listen.</h2>
           <p>riff is free and open source. The install notes cover installation on macOS, Windows and Linux.</p>
-          <a class="button button-primary" href="https://github.com/strawberry-choco/riff/releases/latest" target="_blank" rel="noopener">Download<span class="dl-os"></span></a>
+          <a class="button button-primary download-button" href="https://github.com/strawberry-choco/riff/releases/latest" target="_blank" rel="noopener">Download<span class="dl-os"></span></a>
         </div>
         <table class="platform-table">
-          <caption class="visually-hidden">riff install notes by platform</caption>
+          <caption class="visually-hidden">riff downloads and install notes by platform</caption>
           <thead>
             <tr>
               <th scope="col">Platform</th>
+              <th scope="col">Download</th>
               <th scope="col">Install notes</th>
             </tr>
           </thead>
           <tbody>
             <tr>
               <th scope="row">macOS</th>
+              <td><a href="https://github.com/strawberry-choco/riff/releases/latest/download/riff-macos-universal.dmg">Universal .dmg</a></td>
               <td><a href="https://github.com/strawberry-choco/riff#macos" target="_blank" rel="noopener">Install notes <span aria-hidden="true">↗</span></a></td>
             </tr>
             <tr>
               <th scope="row">Windows</th>
+              <td><a href="https://github.com/strawberry-choco/riff/releases/latest/download/riff-windows-x86_64-setup.exe">x86-64 setup .exe</a></td>
               <td><a href="https://github.com/strawberry-choco/riff#windows" target="_blank" rel="noopener">Install notes <span aria-hidden="true">↗</span></a></td>
             </tr>
             <tr>
               <th scope="row">Linux</th>
+              <td><a href="https://github.com/strawberry-choco/riff/releases/latest/download/riff-linux-x86_64.tar.gz">Portable .tar.gz</a> · <a href="https://github.com/strawberry-choco/riff/releases/latest/download/riff-linux-x86_64.deb">.deb</a> · <a href="https://github.com/strawberry-choco/riff/releases/latest/download/riff-linux-x86_64.rpm">.rpm</a> · <a href="https://github.com/strawberry-choco/riff/releases/latest/download/riff-linux-x86_64.flatpak">.flatpak</a></td>
               <td><a href="https://github.com/strawberry-choco/riff#linux" target="_blank" rel="noopener">Install notes <span aria-hidden="true">↗</span></a></td>
             </tr>
           </tbody>
@@ -277,15 +281,23 @@
       <span aria-hidden="true">/</span>
       <a href="https://github.com/strawberry-choco/riff#linux" target="_blank" rel="noopener">Linux</a>
     </nav>
-    <a class="button button-primary" href="https://github.com/strawberry-choco/riff/releases/latest" target="_blank" rel="noopener">Download<span class="dl-os"></span></a>
+    <a class="button button-primary download-button" href="https://github.com/strawberry-choco/riff/releases/latest" target="_blank" rel="noopener">Download<span class="dl-os"></span></a>
   </aside>
 
   <script>
     (function () {
       document.documentElement.classList.add('js');
 
-      // Platform-aware button labels. Links always land on the Releases page,
-      // which lists every current asset; the label only saves a lookup.
+      // Platform-aware download buttons. Each button's href is the Releases
+      // page, which works with no script and on an unrecognised OS; when the
+      // OS is known the href is pointed straight at that platform's
+      // version-less asset on whichever release GitHub marks latest, so the
+      // click downloads the artifact instead of opening the release page.
+      var assets = {
+        macOS: 'https://github.com/strawberry-choco/riff/releases/latest/download/riff-macos-universal.dmg',
+        Windows: 'https://github.com/strawberry-choco/riff/releases/latest/download/riff-windows-x86_64-setup.exe',
+        Linux: 'https://github.com/strawberry-choco/riff/releases/latest/download/riff-linux-x86_64.tar.gz'
+      };
       var ua = navigator.userAgent || '';
       var platform = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '';
       var os = '';
@@ -301,6 +313,8 @@
       if (os) {
         var labels = document.querySelectorAll('.dl-os');
         for (var i = 0; i < labels.length; i++) labels[i].textContent = ' for ' + os;
+        var buttons = document.querySelectorAll('.download-button');
+        for (var j = 0; j < buttons.length; j++) buttons[j].href = assets[os];
       }
 
       // Section spy for the tool rail. The rail's active row is the one lamp

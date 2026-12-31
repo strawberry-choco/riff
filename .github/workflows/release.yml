@@ -69,10 +69,8 @@ jobs:
           # a SemVer pre-release and/or build suffix (`vX.Y.Z`, `vX.Y.Z-rc.1`,
           # `vX.Y.Z+20260928`, `vX.Y.Z-rc.1+20260928`, with X.Y.Z being whatever
           # Cargo.toml says). The numeric core must match exactly. Allowing the
-          # suffix means a pre-1.0 release candidate can be cut without editing
-          # this guard; it is deliberately orthogonal to the GitHub pre-release
-          # MARKER, which the `release` job always sets regardless of the tag's
-          # shape.
+          # suffix lets a tagged build carry a suffix without editing this
+          # guard; the release itself is always a normal GitHub release.
           core="${tag%%+*}"
           core="${core%%-*}"
           if [ "${core}" != "v${workspace_version}" ]; then
@@ -194,15 +192,12 @@ jobs:
               'https://github.com/strawberry-choco/riff#download-and-install' \
               ''
             # The generated section sits here, between the short introduction
-            # and the pre-release statement. The README owns the per-platform
+            # and the closing feedback pointer. The README owns the per-platform
             # download and installation instructions so they do not drift
             # between release notes; the notes link to them instead.
             printf '%s\n' "${section}" \
               ''
             printf '%s\n' \
-              '## This is a pre-release' \
-              '' \
-              'It is published as a GitHub pre-release.' \
               'Reports and feature requests:' \
               '' \
               'https://github.com/strawberry-choco/riff/issues'
@@ -419,7 +414,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    name: publish pre-release
+    name: publish release
     # `build` depends on `verify` and `notes`, so a version mismatch or a
     # notes failure already stopped the run before any of this is reached —
     # the notes transitively, since the build matrix cannot start until
@@ -467,30 +462,39 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # Every asset the packaging steps produce. This list is the contract:
-          # if an output name changes in a packaging step, it has to change
-          # here too, and the existence check below turns a stale list into a
-          # clear error instead of a release quietly missing an asset.
-          assets=(
-            "release-assets/riff-${GITHUB_REF_NAME}-macos-universal.dmg"
-            "release-assets/riff-${GITHUB_REF_NAME}-linux-x86_64.tar.gz"
-            "release-assets/riff-${GITHUB_REF_NAME}-linux-x86_64.deb"
-            "release-assets/riff-${GITHUB_REF_NAME}-linux-x86_64.rpm"
-            "release-assets/riff-${GITHUB_REF_NAME}-linux-x86_64.flatpak"
-            "release-assets/riff-${GITHUB_REF_NAME}-windows-x86_64-setup.exe"
+          # Every asset the packaging steps produce, by the suffix that follows
+          # `riff-<tag>-`. This list is the contract: if an output name changes
+          # in a packaging step, it has to change here too, and the existence
+          # check below turns a stale list into a clear error instead of a
+          # release quietly missing an asset.
+          suffixes=(
+            macos-universal.dmg
+            linux-x86_64.tar.gz
+            linux-x86_64.deb
+            linux-x86_64.rpm
+            linux-x86_64.flatpak
+            windows-x86_64-setup.exe
           )
-          for asset in "${assets[@]}"; do
+          assets=()
+          for suffix in "${suffixes[@]}"; do
+            asset="release-assets/riff-${GITHUB_REF_NAME}-${suffix}"
             if [ ! -f "${asset}" ]; then
               echo "::error::expected release asset is missing: ${asset}"
               echo "The download step merged: $(ls -1 release-assets)"
               exit 1
             fi
+            # A version-less alias of the same file, uploaded beside the
+            # versioned one. The website links to
+            # /releases/latest/download/riff-<suffix>, which resolves to
+            # whichever release GitHub marks as latest without knowing the
+            # tag. Each release carries its own alias set, so there is no
+            # stale alias to clean up.
+            alias="release-assets/riff-${suffix}"
+            cp "${asset}" "${alias}"
+            assets+=("${asset}" "${alias}")
           done
-          # Always a pre-release, whatever the tag says.
-          # Promoting out of pre-release is a deliberate manual act, not a side
-          # effect of the tag.
+          # Every tag push publishes a normal GitHub release.
           gh release create "${GITHUB_REF_NAME}" \
-            --prerelease \
             --title "riff ${GITHUB_REF_NAME}" \
             --notes-file release-notes/release-notes.md \
             "${assets[@]}"

@@ -24,7 +24,7 @@ use riff_backend::app::MutexExt;
 use riff_backend::domain::Track;
 use riff_backend::domain::messages::LibraryKey;
 
-use crate::shell::{Dir, Focus, Slot};
+use crate::shell::{Focus, Slot};
 use riff_gui_bridge::UiModel;
 use riff_gui_bridge::rows::{row_of, track_row_of};
 use riff_gui_bridge::state::{FolderTarget, UiState};
@@ -32,7 +32,6 @@ use riff_gui_components::empty_state;
 use riff_gui_components::track_row::RowMode;
 use riff_gui_model::i18n::tr;
 use riff_gui_model::{COVER_THUMB, cover_cache_key};
-use riff_gui_model::{StageKind, stage_of};
 use riff_gui_theme::icons::{Icon, icon};
 use riff_gui_theme::motion::MotionWash;
 use riff_gui_theme::tokens;
@@ -213,109 +212,6 @@ fn collect_node(
             depth: depth + 1,
         });
     }
-}
-
-/// The tree's own Left/Right grammar, run before the generic stage step. It
-/// consumes a key only while the Folders stage is active and the cursor
-/// stands on a tree row; `None` falls through to the generic step, which
-/// takes Left on a top-level folder out to the sidebar and Right on a direct
-/// track out of the column.
-///
-/// Right on a collapsed folder expands it (the row press's own toggle) and
-/// stays; Right on an expanded folder enters its first child. Left on an
-/// expanded folder collapses it and stays; Left on a collapsed folder or a
-/// direct track climbs to the parent folder row.
-pub(crate) fn tree_step(
-    model: Stored<UiModel>,
-    state: UiState,
-    focus: Signal<Option<Slot>>,
-    dir: Dir,
-) -> Option<Slot> {
-    if !matches!(dir, Dir::Left | Dir::Right) {
-        return None;
-    }
-    if stage_of(&state.nav.get_untracked()) != Some(StageKind::Folders) {
-        return None;
-    }
-    let Some(Slot::Stage { column: 0, row }) = focus.get_untracked() else {
-        return None;
-    };
-    let targets = state.folder_targets.get_untracked();
-    let target = targets.get(row)?;
-    let stay = Some(Slot::Stage { column: 0, row });
-    match (dir, target) {
-        (
-            Dir::Right,
-            FolderTarget::Folder {
-                path,
-                expanded: false,
-                ..
-            },
-        )
-        | (
-            Dir::Left,
-            FolderTarget::Folder {
-                path,
-                expanded: true,
-                ..
-            },
-        ) => {
-            toggle_folder(model, path.clone());
-            stay
-        }
-        (Dir::Right, FolderTarget::Folder { expanded: true, .. }) => targets
-            .get(row + 1)
-            .filter(|next| next.depth() > target.depth())
-            .map(|_| Slot::Stage {
-                column: 0,
-                row: row + 1,
-            })
-            .or(stay),
-        (Dir::Left, FolderTarget::Folder { depth, .. } | FolderTarget::Track { depth, .. }) => {
-            parent_row(&targets, row, *depth).map(|parent| Slot::Stage {
-                column: 0,
-                row: parent,
-            })
-        }
-        _ => None,
-    }
-}
-
-/// The nearest folder row above `row` that is shallower than `depth`: the
-/// display order makes it the row's parent.
-fn parent_row(targets: &[FolderTarget], row: usize, depth: usize) -> Option<usize> {
-    (0..row).rev().find(
-        |at| matches!(&targets[*at], FolderTarget::Folder { depth: parent, .. } if *parent < depth),
-    )
-}
-
-/// Reveal a focused tree row in the tree's scroll region. The tree is a plain
-/// scroll, not a virtual list, so it has no row addresses: the offset is
-/// accumulated from the cached rows' own heights — a folder row is the cover
-/// plus its vertical padding, a track row is [`tokens::ROW_H`], and the
-/// tree's gap sits between rows. Returns `false` when the active stage is not
-/// the tree, so the caller keeps its listing reveal.
-pub(crate) fn reveal_focused(tree: ElementRef, state: UiState, row: usize) -> bool {
-    if stage_of(&state.nav.get_untracked()) != Some(StageKind::Folders) {
-        return false;
-    }
-    let targets = state.folder_targets.get_untracked();
-    tree.scroll_to_offset(px(row_offset(&targets, row)), false);
-    true
-}
-
-/// The content offset of the `row`-th flattened target: the rows above it,
-/// each plus the tree's inter-row gap.
-fn row_offset(targets: &[FolderTarget], row: usize) -> f32 {
-    targets
-        .iter()
-        .take(row)
-        .map(|target| match target {
-            FolderTarget::Folder { .. } => tokens::ROW_COVER + 2.0 * tokens::SPACE_XS,
-            FolderTarget::Track { .. } => tokens::ROW_H,
-        })
-        .map(|height| height + tokens::SPACE_XS)
-        .sum()
 }
 
 /// One folder row: the glyph per state (closed/open), the folder's own

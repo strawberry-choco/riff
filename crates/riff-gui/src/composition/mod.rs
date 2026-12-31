@@ -11,6 +11,7 @@
 
 mod escape;
 mod rows;
+mod shape;
 mod stage;
 
 use nsh_core::prelude::*;
@@ -22,7 +23,8 @@ use riff_gui_model::LeftTab;
 use riff_gui_model::intent::RowVerb;
 
 use crate::shell::surfaces::{QueueRefs, StageOccupant, StageRefs, Surfaces};
-use crate::shell::{Dir, Focus, Slot};
+use crate::shell::tree::FolderTree;
+use crate::shell::{Focus, Shape, Slot};
 
 /// The shell's View-surface seam over this crate's screens: the one
 /// implementation of [`Surfaces`].
@@ -111,18 +113,16 @@ impl Surfaces for AppSurfaces {
         }
     }
 
-    fn folder_step(
-        &self,
-        model: Stored<UiModel>,
-        state: UiState,
-        focus: Signal<Option<Slot>>,
-        dir: Dir,
-    ) -> Option<Slot> {
-        crate::screens::library::folders::tree_step(model, state, focus, dir)
+    fn shape(&self, state: &UiState) -> Shape {
+        shape::shape(state)
     }
 
-    fn reveal_folder_row(&self, tree: ElementRef, state: UiState, row: usize) -> bool {
-        crate::screens::library::folders::reveal_focused(tree, state, row)
+    fn folder_tree(&self, state: &UiState) -> Option<FolderTree> {
+        shape::folder_tree(state)
+    }
+
+    fn toggle_folder(&self, model: Stored<UiModel>, path: std::path::PathBuf) {
+        crate::screens::library::folders::toggle_folder(model, path);
     }
 
     fn queue_refs(&self) -> QueueRefs {

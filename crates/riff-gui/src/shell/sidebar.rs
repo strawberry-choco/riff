@@ -251,19 +251,6 @@ pub(crate) fn active_pane_rows(state: &UiState) -> Vec<NavRow> {
     rows_for(state.left_tab.get(), &view, advanced, &custom)
 }
 
-/// The pane row count the traversal's shape reads: zero while the pane is
-/// folded, so hidden rows cannot be focused. The Duplicates pane's rows are
-/// its Duplicate Groups, in the same shared cursor slot.
-pub(crate) fn pane_row_count(state: &UiState) -> usize {
-    if !state.left_pane_open.get() {
-        return 0;
-    }
-    if state.left_tab.get() == LeftTab::Duplicates {
-        return riff_gui_bridge::duplicates::visible_group_count(state);
-    }
-    active_pane_rows(state).len()
-}
-
 /// The LIBRARY row's count: the sidebar's own field per section.
 fn count_of(view: &SidebarView, section: LibrarySection) -> usize {
     match section {

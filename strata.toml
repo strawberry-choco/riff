@@ -149,10 +149,22 @@ crates = ["riff-gui-shell"]
 may_depend_on = ["backend", "i18n", "frontend-model", "frontend-theme", "frontend-components", "frontend-bridge"]
 external_allow = ["nsh-base", "nsh-core"]
 
+# The View surfaces, batch 1: the Library family, the Properties readout with
+# its Inline Tag Editor, and the Fidelity pane. Its workspace edges are the
+# backend, the view vocabulary, the theme crate, the presentation primitives,
+# the bridge and the shell crate; it names no app-crate path, no platform path
+# and no nsh engine or platform crate. Its own `tests/fence_tests.rs` asserts
+# the same edges at `cargo test`.
+[[layer]]
+name = "frontend-screens"
+crates = ["riff-gui-screens"]
+may_depend_on = ["backend", "frontend-model", "frontend-theme", "frontend-components", "frontend-bridge", "frontend-shell"]
+external_allow = ["nsh-base", "nsh-core"]
+
 [[layer]]
 name = "frontend"
 crates = ["riff-gui"]
-may_depend_on = ["backend", "frontend-model", "frontend-theme", "frontend-components", "frontend-bridge", "frontend-shell", "cli"]
+may_depend_on = ["backend", "frontend-model", "frontend-theme", "frontend-components", "frontend-bridge", "frontend-shell", "frontend-screens", "cli"]
 external_allow = [
     "color-eyre",
     "dotenvy",
@@ -169,7 +181,7 @@ external_allow = [
 [[layer]]
 name = "tests"
 crates = ["riff-tests"]
-may_depend_on = ["persistence", "library", "playback", "infra", "backend", "frontend", "frontend-theme", "frontend-components", "frontend-model", "frontend-bridge", "frontend-shell", "load-balancer"]
+may_depend_on = ["persistence", "library", "playback", "infra", "backend", "frontend", "frontend-theme", "frontend-components", "frontend-model", "frontend-bridge", "frontend-shell", "frontend-screens", "load-balancer"]
 external_allow = [
     "crossbeam-channel",
     "nsh-base",
@@ -304,6 +316,29 @@ deny = ["ast-grep", "cargo-strata"]
 unsafe = "forbid"
 
 [[crate]]
+name = "riff-gui-screens"
+allow = ["riff-backend", "riff-gui-model", "riff-gui-theme", "riff-gui-components", "riff-gui-bridge", "riff-gui-shell"]
+# The View surfaces' public surface: the surfaces the composition hands the
+# Stage, the Escape chain and the row activation dispatch, plus the shared
+# presentation module the other surfaces' helpers live in. Exact, not their
+# submodules.
+public_modules = [
+    "fidelity",
+    "fidelity_shared",
+    "inspector",
+    "inspector::tag_editor",
+    "library",
+    "library::browse",
+    "library::flagged",
+    "library::folders",
+    "library::list",
+    "library::search",
+    "shared",
+]
+deny = ["ast-grep", "cargo-strata"]
+unsafe = "forbid"
+
+[[crate]]
 name = "riff-cli"
 allow = ["riff-backend", "riff-i18n"]
 # The console front end's public surface: the command grammar, the report
@@ -412,4 +447,4 @@ type = "Palette"
 literal = true
 assoc = ["dark", "light", "high_contrast", "of"]
 allow = ["crates/riff-gui-theme/src/**"]
-crates = ["riff-gui", "riff-gui-shell", "riff-gui-components", "riff-gui-model", "riff-gui-bridge"]
+crates = ["riff-gui", "riff-gui-shell", "riff-gui-screens", "riff-gui-components", "riff-gui-model", "riff-gui-bridge"]

@@ -17,10 +17,11 @@
 id: frontend-names-no-egui-and-only-riff-backend
 language: Rust
 severity: error
-message: the frontend names no egui crate, and no riff-* crate except riff-backend, riff-i18n, riff-gui-theme, riff-gui-components, riff-gui-model, riff-gui-bridge and riff-gui-shell
+message: the frontend names no egui crate, and no riff-* crate except riff-backend, riff-i18n, riff-gui-theme, riff-gui-components, riff-gui-model, riff-gui-bridge, riff-gui-shell and riff-gui-screens
 files:
   - "crates/riff-gui/src/**"
   - "crates/riff-gui-shell/src/**"
+  - "crates/riff-gui-screens/src/**"
   - "crates/riff-gui-theme/src/**"
   - "crates/riff-gui-bridge/src/**"
   # The components crate is deliberately absent: its own rule is
@@ -55,7 +56,7 @@ rule:
     # name them.
     - all:
         - kind: use_declaration
-        - regex: '^(pub(\(crate\))?\s+)?use (riff_persistence|riff_library|riff_playback|riff_infra|riff_gui|riff_gui_shell|riff_gui_theme|riff_gui_components|riff_gui_model|riff_gui_bridge|riff_tests)\b'
+        - regex: '^(pub(\(crate\))?\s+)?use (riff_persistence|riff_library|riff_playback|riff_infra|riff_gui|riff_gui_shell|riff_gui_screens|riff_gui_theme|riff_gui_components|riff_gui_model|riff_gui_bridge|riff_tests)\b'
         - not:
             any:
               - regex: '^(pub(\(crate\))?\s+)?use riff_gui_theme\b'
@@ -63,9 +64,10 @@ rule:
               - regex: '^(pub(\(crate\))?\s+)?use riff_gui_model\b'
               - regex: '^(pub(\(crate\))?\s+)?use riff_gui_bridge\b'
               - regex: '^(pub(\(crate\))?\s+)?use riff_gui_shell\b'
+              - regex: '^(pub(\(crate\))?\s+)?use riff_gui_screens\b'
     - all:
         - kind: extern_crate_declaration
-        - regex: '^extern crate (riff_persistence|riff_library|riff_playback|riff_infra|riff_gui|riff_gui_shell|riff_gui_theme|riff_gui_components|riff_gui_model|riff_gui_bridge|riff_tests)\b'
+        - regex: '^extern crate (riff_persistence|riff_library|riff_playback|riff_infra|riff_gui|riff_gui_shell|riff_gui_screens|riff_gui_theme|riff_gui_components|riff_gui_model|riff_gui_bridge|riff_tests)\b'
         - not:
             any:
               - regex: '^extern crate riff_gui_theme\b'
@@ -73,6 +75,7 @@ rule:
               - regex: '^extern crate riff_gui_model\b'
               - regex: '^extern crate riff_gui_bridge\b'
               - regex: '^extern crate riff_gui_shell\b'
+              - regex: '^extern crate riff_gui_screens\b'
     # qualified use without an import (crate-local shadow, macro output)
     - pattern: egui::$X
     - pattern: eframe::$X

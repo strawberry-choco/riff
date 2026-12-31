@@ -211,7 +211,7 @@ fn the_file_order_standing_shows_its_own_label() {
         .unwrap();
     let texts = app.screen().texts();
     assert!(
-        texts.iter().any(|t| *t == "# \u{2191}"),
+        texts.contains(&"# \u{2191}"),
         "file order: the leading cell reads \"# \u{2191}\", got {texts:?}"
     );
     assert_eq!(

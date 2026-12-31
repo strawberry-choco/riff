@@ -245,16 +245,15 @@ figure {
 /* Frame */
 .frame {
   display: grid;
-  grid-template-columns: 220px minmax(0, 1fr);
+  grid-template-columns: 300px minmax(0, 1fr);
   padding-top: 56px;
-  padding-bottom: 80px;
 }
 
 .rail {
   position: sticky;
   top: 56px;
   align-self: start;
-  height: calc(100vh - 136px);
+  height: calc(100vh - 56px);
   display: flex;
   flex-direction: column;
   padding: 20px 12px;
@@ -754,40 +753,6 @@ figure figcaption {
   color: var(--amber);
 }
 
-/* Download bar */
-.download-bar {
-  position: fixed;
-  inset: auto 0 0 0;
-  z-index: 100;
-  height: 80px;
-  display: flex;
-  align-items: center;
-  gap: 24px;
-  padding: 0 20px;
-  background: var(--wall);
-  border-top: 1px solid var(--edge);
-}
-
-.bar-platforms {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  color: var(--smoke);
-  font-size: 12px;
-}
-.bar-platforms a {
-  color: var(--bone-dim);
-  text-decoration: none;
-}
-.bar-platforms a:hover {
-  color: var(--amber);
-}
-
-.download-bar .button {
-  margin-left: auto;
-  min-height: 38px;
-  padding: 8px 16px;
-}
 
 /* Motion */
 @keyframes bar-rise {
@@ -898,7 +863,6 @@ figure figcaption {
   }
   .frame {
     padding-top: 52px;
-    padding-bottom: 68px;
   }
   .rail {
     padding: 8px 10px;
@@ -975,21 +939,6 @@ figure figcaption {
   }
   .footer-nav {
     margin-left: 0;
-  }
-  .download-bar {
-    height: 64px;
-    gap: 12px;
-    padding: 0 12px;
-  }
-  .bar-platforms {
-    display: none;
-  }
-  .download-bar .button {
-    flex: 1;
-    justify-content: center;
-    min-height: 34px;
-    padding: 6px 12px;
-    font-size: 12px;
   }
 }
 

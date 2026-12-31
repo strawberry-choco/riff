@@ -8,9 +8,9 @@ Seed: none (unavailable — concept-seed launcher failed; directions authored di
 ## Direction contract — The Listening Room
 
 THESIS: The website is riff's own room, open. Refuses the SaaS landing template; the product interface is the page's grammar, not a screenshot dropped into a hero.
-OWN-WORLD: Warm charcoal ladder (#0e0d0c → #282521), one amber lamp (#f0821e), IBM Plex Sans, hairline rules, 6px controls. Chrome is a fixed 56px titlebar, a left tool rail, a bottom download bar that stands in for the player bar.
+OWN-WORLD: Warm charcoal ladder (#0e0d0c → #282521), one amber lamp (#f0821e), IBM Plex Sans, hairline rules, 6px controls. Chrome is a fixed 56px titlebar, a left tool rail, a fixed download button in the titlebar, and a full download section at the bottom with a platform table.
 STORY: This is a serious, quiet tool for a serious collection; it will not touch my files. I can download it for my platform.
-FIRST VIEWPORT: Fixed titlebar + left rail. Stage holds the 62px headline, a plain promise, two actions, and the real library screenshot in a hairline frame. Download bar pinned bottom with platform notes links.
+FIRST VIEWPORT: Fixed titlebar + left rail. Stage holds the 62px headline, a plain promise, two actions, and the real library screenshot in a hairline frame. Download section pinned bottom with platform notes links and a platform table.
 FORM: App-as-page. Density, rows, rails, no cards, no centred hero.
 SIGNATURE: Amber lamp handoff across the rail via scroll spy; brand bars rise once on load. One authored moment.
 
